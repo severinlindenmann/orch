@@ -1085,7 +1085,8 @@ def own_words(q: dict, d: dict) -> bool:
     if d.get("action") != "send_back":
         return False
     card = q.get("card")
-    return card.get("kind") == "choice" if isinstance(card, dict) else not isinstance(q.get("ideas"), list)
+    kind = card.get("kind") if isinstance(card, dict) else None
+    return kind == "choice" if kind else not isinstance(q.get("ideas"), list)
 
 
 def _plain_answer(q: dict, d: dict) -> str:
