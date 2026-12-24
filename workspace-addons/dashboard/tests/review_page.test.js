@@ -321,6 +321,8 @@ test('Review answers on a ticket: only those with a card answer, newest first', 
   const list = vm.runInContext('ticketReviewAnswers', c)(t);
   assert.deepEqual(list.map(e => e.id), ['core:q:t_abcdef:q3', 'core:q:t_abcdef:q1'], 'an answer without a decision is not one');
   assert.equal(vm.runInContext('ticketReviewAnswers', c)({id:'t_abcdef', questions:[{id:'q4', answer:'x'}]}).length, 0);
+  // ORCH-5102: an ideas list says so, so the record can tell words on it (changes) from an answer in own words
+  assert.deepEqual([...vm.runInContext('ticketReviewAnswers', c)({id:'t_abcdef', questions:[answered('q5', '2026-11-15T11:00:00Z', {card:undefined, ideas:['A', 'B']})]})[0].ideas], ['A', 'B']);
 });
 
 test('ORCH-420: the subtitle never says nothing waits above cards (a card put off on Home is still a card here)', () => {
