@@ -25,6 +25,11 @@ def _fold(text: str) -> str:
     return unicodedata.normalize("NFC", text).casefold()
 
 
+def _nfc(text: str) -> str:
+    """One spelling for a path: "ü" as one letter or as u + two dots is the same note (case is kept)."""
+    return unicodedata.normalize("NFC", text)
+
+
 def version(text: str) -> str:
     """A short fingerprint of a note's text: what a helper saw when it read the note."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
@@ -73,6 +78,7 @@ class Vault:
         self._notes: dict[str, Note] = {}
         self._texts: dict[str, str] = {}
         self._titles: dict[str, list[str]] = {}
+        self._paths: dict[str, list[str]] = {}
 
     def _path(self, note_id: str) -> Path:
         parts = note_id.split("/")
@@ -117,6 +123,7 @@ class Vault:
             texts: dict[str, str] = {}
             notes: dict[str, Note] = {}
             titles: dict[str, list[str]] = {}
+            paths: dict[str, list[str]] = {}  # a path however its letters are stored (see _nfc)
             for note_id in sorted(fingerprint):
                 if fingerprint[note_id][1] > _MAX_BYTES:
                     continue  # a very large file is not a note to look things up in: skipped, never refused
@@ -129,6 +136,7 @@ class Vault:
                 group = note_id.split("/", 1)[0] if "/" in note_id else ""
                 notes[note_id] = Note(note_id, title, group, changed[note_id], (), ())
                 titles.setdefault(_fold(title), []).append(note_id)
+                paths.setdefault(_nfc(note_id), []).append(note_id)
             incoming: dict[str, list[str]] = {note_id: [] for note_id in notes}
             for note_id, body in texts.items():
                 links: dict[str, None] = {}
@@ -146,8 +154,15 @@ class Vault:
                     for match in _LINK.finditer(line):
                         target = re.split(r"[|#]", match[1], maxsplit=1)[0].strip()
                         candidates = titles.get(_fold(target), [])
+                        same = paths.get(_nfc(target), [])
                         resolved = (
-                            target if target in notes else candidates[0] if len(candidates) == 1 else None
+                            target
+                            if target in notes
+                            else same[0]
+                            if len(same) == 1
+                            else candidates[0]
+                            if len(candidates) == 1
+                            else None
                         )
                         if resolved is not None:
                             links[resolved] = None
@@ -158,7 +173,7 @@ class Vault:
                 sources.sort(key=lambda source: (notes[source].title.casefold(), source))
                 notes[note_id] = replace(notes[note_id], linked_from=tuple(sources))
             self._folded = {i: _fold(notes[i].title + "\n" + t) for i, t in texts.items()}
-            self._notes, self._texts, self._titles = notes, texts, titles
+            self._notes, self._texts, self._titles, self._paths = notes, texts, titles, paths
             self._fingerprint = fingerprint
         except OSError as exc:
             raise Refused(
@@ -168,7 +183,7 @@ class Vault:
     def notes(self, group: str | None = None) -> list[Note]:
         self._refresh()
         return sorted(
-            (note for note in self._notes.values() if group is None or note.group == group),
+            (note for note in self._notes.values() if group is None or _nfc(note.group) == _nfc(group)),
             key=lambda note: (-note.changed, note.id),
         )
 
@@ -183,6 +198,10 @@ class Vault:
         self._refresh()
         if ref in self._notes:
             return self._notes[ref]
+        same = self._paths.get(_nfc(ref), [])
+        # the same path, typed composed while the folder keeps it decomposed (or the reverse)
+        if len(same) == 1:
+            return self._notes[same[0]]
         matches = self._titles.get(_fold(ref), [])
         if len(matches) == 1:
             return self._notes[matches[0]]

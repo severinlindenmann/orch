@@ -846,7 +846,7 @@ function render(arrived = new Set()) {
   const shown = shownAddon();
   if (shown) {
     if (activeAddon !== shown) startAddon(shown);
-    else if (!document.getElementById('addon-body')?.childNodes.length) paintAddon(shown);
+    else if (!document.getElementById('addon-body')?.childNodes.length || addonStoppedWas !== !!stoppedNotice(shown, true)) paintAddon(shown);
   } else {
     clearInterval(addonTimer); activeAddon = null;
   }
@@ -945,6 +945,7 @@ async function addonSet(name, on, tries = 24, pause = 1500, settle = true, again
   const result = await act('addon.set', {name, on}, {check:false});  // the server restarts: its click ids are gone
   if (snapshot || (!result.ok && result.status !== 0)) return result;
   if (result.ok && !settle) return result;
+  if (result.ok && on && typeof addonPeek === 'function') addonPeek(name);  // its page shows now, not after the wait
   return addonWait(name, async () => {
     const next = await afterRestart(boot, tries, pause);
     if (result.ok || !next) return result;
@@ -1619,6 +1620,7 @@ main.addEventListener('click', async event => {
       window.orch.toast(result.ok ? 'Removed.' : result.text, result.ok ? 'ok' : 'error');
       if (result.ok) { settingsBack = null; location.hash = '#settings/addons'; }
       render();
+      addonCatchUp();
     };
     settingsConfirm('Remove ' + addonRowLabel(addon) + '?', 'It is turned off and removed. Your tickets stay as they are. You can add it again any time.', '', 'Remove', send);
     return;
@@ -1702,13 +1704,14 @@ main.addEventListener('click', async event => {
     control.disabled = true;
     control.setAttribute('aria-busy', 'true');
     control.textContent = 'Starting…';
-    const result = await act('addon.start', {});
+    const result = await act('addon.start', control.dataset.name ? {name:control.dataset.name} : {});
     if (!result.ok) window.orch.toast(result.text, 'error');
     locks.delete('background');
     control.disabled = false;
     control.removeAttribute('aria-busy');
     control.textContent = was;
     render();
+    if (result.ok && shownAddon()) loadAddon(shownAddon());  // its view was read while it was stopped
   }
 });
 window.addEventListener('hashchange', async event => {

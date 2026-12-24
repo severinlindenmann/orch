@@ -163,6 +163,8 @@ async fn pair(State(app): State<AppState>, body: Bytes) -> Res<(StatusCode, Json
     let reply = json!({"phone_id": pid, "token": token, "name": dev_name, "workspaces": ws,
         "msg": crate::msgv2::caps_or_v1(&tx, &pid)});
     tx.commit()?;
+    // its workspaces hear the hint at once, not when their inbox long poll runs out
+    app.notify.notify_waiters();
     Ok((StatusCode::CREATED, Json(reply)))
 }
 
@@ -793,6 +795,10 @@ async fn answer(
                 q.typ == "question" && (q.to == "phones" || q.to == pid) && ws.contains(&q.from)
             })
             .ok_or_else(|| not_found("No such question."))?;
+        // ORCH-2798: nothing is stored for an unlinked workspace, also not an answer to its question
+        if crate::idle::unlinked(&c, &q.from) {
+            return Err(not_allowed(crate::idle::unlinked_refusal(&c, &q.from)));
+        }
         // ORCH-4140: a web browser needs a fresh code to approve (Always, a permission, Merge)
         if crate::webapp::is_web(&c, &pid) {
             let (qb, _) = store::open_payload(&app.key, &q);
@@ -1503,6 +1509,7 @@ async fn patch_settings(
         if crate::msgv2::caps(&c, &pid).as_ref() != Some(caps) {
             crate::msgv2::set_caps(&c, &pid, caps)?;
             store::bump_and_hint(&c, &app.key, &store::phone_workspaces(&c, &pid))?;
+            app.notify.notify_waiters();
         }
     }
     Ok(Json(settings_json(&c, &pid)))
@@ -1653,6 +1660,7 @@ async fn delete_workspace(
         return Err(not_found("No such workspace."));
     }
     drop_from_list(&c, &app.key, &pid, &ws, &wsid)?;
+    app.notify.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1680,6 +1688,7 @@ pub async fn workspace_drops_phone(
         return Err(not_found("No such phone."));
     }
     drop_from_list(&c, &app.key, &pid, &ws, &me)?;
+    app.notify.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1800,6 +1809,7 @@ async fn redeem(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<J
         )?;
     }
     tx.commit()?;
+    app.notify.notify_waiters();
     let out: Vec<Value> = list
         .iter()
         .filter_map(|w| store::ws_name(&c, w).map(|n| json!({"id": w, "name": n})))
@@ -1817,6 +1827,8 @@ async fn signout(State(app): State<AppState>, h: HeaderMap) -> Res<StatusCode> {
     store::forget_phone_mutes(&c, &pid);
     // Its workspaces no longer list this phone.
     store::bump_and_hint(&c, &app.key, &ws)?;
+    // the hint reaches a waiting inbox at once, and this device's live stream ends now
+    app.notify.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
 }
 

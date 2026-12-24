@@ -319,13 +319,24 @@ def _permission_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]
                 "kind": "helper:permission",
                 "ticket": t["id"],
                 "title": _title(t),
-                "text": f"The helper has waited {runwatch.span(secs)} for your OK on its screen.",
+                "text": f"{_start_screen(rec)}The helper has waited {runwatch.span(secs)} for your OK on its "
+                "screen.",
                 "tone": "needs-you",
                 "since": live["since"],
                 "cli": f"orch run screen {key}",
             }
         )
     return rows
+
+
+def _start_screen(rec: dict) -> str:
+    """ORCH-5695: what the helper's tool asks on a start screen orch knows (runs_live.check_starting keeps
+    the words on the run: "<tool> asks whether to trust this folder. Open the live session ..."): its first
+    sentence, so the row says what the OK is for. "" once the tool has been up, or when nothing is known."""
+    why = (rec.get("live") or {}).get("why")
+    if rec.get("up") or not isinstance(why, str) or ". " not in why:
+        return ""
+    return _clip(why.split(". ", 1)[0], 200) + ". "
 
 
 def _check_runs(item: dict) -> list[dict]:
