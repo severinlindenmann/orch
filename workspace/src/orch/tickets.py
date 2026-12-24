@@ -1513,6 +1513,7 @@ def add_history(
     by_name: str | None = None,
     summary: str | None = None,
     report: dict | None = None,
+    moved: tuple[str, str] | None = None,
 ) -> None:
     """THE one point where core appends a history line (contracts/history.md). chat=True marks a real Chat or
     group message (`chat_message: true`): the only lines the Chat shows. A chat line also gets a stable `id`
@@ -1536,6 +1537,8 @@ def add_history(
         raise Refused("Only a chat line carries an id, a typed name and a short line.")
     if report is not None:  # a report line in a space lead's chat (ORCH-4225, orch.spacelead)
         entry["report"] = dict(report)
+    if moved is not None:  # ORCH-5448: the move of a line whose words name no "a -> b"
+        entry["moved"] = {"from": moved[0], "to": moved[1]}
     addon = _env_addon(by)
     if addon:
         entry["addon"] = addon
@@ -2157,7 +2160,8 @@ def _finish_target(root: Path, ticket: dict, status: str, by: str, person: bool 
             _check_can_finish(ticket, root)
             if _waits_on_open_kids(root, ticket, by):  # ORCH-4615: a draft epic waits like any other
                 return "waiting", by
-            add_history(ticket, by, f"{by} finished the work and sent it to Review: {DRAFT_TO_CHECK}")
+            line = f"{by} finished the work and sent it to Review: {DRAFT_TO_CHECK}"
+            add_history(ticket, by, line, moved=(ticket["status"], "review"))
             return "review", by
         ownerpick.refuse_ticket(ticket, person)
     if status in ("done", "review") and by.startswith("agent:") and ticket["status"] != status:
@@ -2171,7 +2175,8 @@ def _finish_target(root: Path, ticket: dict, status: str, by: str, person: bool 
     if status == "done" and by.startswith("agent:"):
         _check_can_finish(ticket, root)
         if not config.agents_may_finish(root):
-            add_history(ticket, by, f"{by} finished the work and sent it to Review")
+            line = f"{by} finished the work and sent it to Review"
+            add_history(ticket, by, line, moved=(ticket["status"], "review"))
             return "review", by
     return status, by
 
