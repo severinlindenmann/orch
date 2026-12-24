@@ -52,6 +52,8 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
   const browser = await headless.launch(chromium, {});
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36' });
   const page = await ctx.newPage();
+  // the page's 10 s timer can be held (window.__noPoll) to see what the live stream alone brings (ORCH-4939)
+  await page.addInitScript(() => { const every = window.setInterval.bind(window); window.setInterval = (f, ms, ...a) => every(ms === 10000 ? () => { if (!window.__noPoll) f(); } : f, ms, ...a); });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   // an old invitation link says browser links are over and offers the sign-in
@@ -80,11 +82,52 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
 
   // she writes to Sales desk: the write carries her browser's key proof and arrives from her browser
   await page.getByText('Quote Meier AG').first().click();
-  await page.getByPlaceholder('Write about this ticket').fill('Please send it today.');
+  await page.getByLabel('Write about this ticket').fill('Please send it today.');
   await page.getByRole('button', { name: 'Send' }).click();
   await page.locator('.msg-row.mine .thread-line-text', { hasText: 'Please send it today.' }).first().waitFor();
   const got = (await inboxOf(sales)).find((m) => m.type === 'text' && m.body?.text === 'Please send it today.');
   must(got && got.from === dev.id, 'Sales desk got her text from her browser');
+
+  // ORCH-4939 at phone width: the box's hint is readable in full, a text on its way has one mark (the clock)
+  await page.setViewportSize({ width: 390, height: 844 });
+  const hintFits = () => page.locator('[data-composer] [name=text]').evaluate((el) => {
+    const cs = getComputedStyle(el), g = document.createElement('canvas').getContext('2d');
+    g.font = cs.font;
+    return g.measureText(el.placeholder).width <= el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  });
+  must(await hintFits(), 'the hint of the ticket box is readable in full at 390');
+  await page.screenshot({ path: `${OUT}/webapp-ticket-box-390.png` });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // a helper's text and question in the old format show within 2 seconds while the page says Live
+  await page.locator('#b-conn[data-conn=live]').waitFor();
+  await page.evaluate(() => { window.__noPoll = true; }); // only the live stream may bring them, never the 10 s timer
+  const within2s = async (what, send, ...locs) => {
+    const from = Date.now();
+    await send();
+    const ok = (await Promise.all(locs.map((l) => l.first().waitFor({ timeout: 2000 }).then(() => true, () => false)))).every(Boolean);
+    must(ok && (await page.locator('#b-conn').getAttribute('data-conn')) === 'live', `${what} within 2 s while Live (${Date.now() - from} ms)`);
+  };
+  await page.locator('.x-filter [data-tab=chats]').click();
+  await within2s('an old-format text shows in the Chats list', () => wsSend(sales, { to: 'phones', type: 'text', body: { text: 'The printer is back.' } }), page.locator('#b-list').getByText('The printer is back.'));
+  await page.locator('#b-list').getByText('Sales desk').first().click();
+  const chat = page.getByRole('log', { name: 'Chat with Sales desk' });
+  await chat.waitFor();
+  await within2s('an old-format text shows in the open chat', () => wsSend(sales, { to: 'phones', type: 'text', body: { text: 'Toner is here too.' } }), chat.getByText('Toner is here too.'));
+  await within2s('an old-format question shows in the open chat and in the Chats list', () => wsSend(sales, { to: 'phones', type: 'question', ticket: 't_dddddd', key: 'S-2', body: { question_id: 'q0', text: 'Order more paper?', options: ['Order', 'Wait'], recommended: 'Order' } }), chat.getByText('Order more paper?'), page.locator('#b-list').getByText('Order more paper?'));
+  // the lines above were read by nobody yet: her own text waits, with the clock and no dot
+  await page.getByLabel('Write a message').fill('Thank you.');
+  await page.getByRole('button', { name: 'Send' }).click();
+  const waits = chat.locator('.msg-state.x-wait').first();
+  await waits.waitFor();
+  must((await waits.locator('svg').count()) === 1 && (await waits.evaluate((el) => getComputedStyle(el, '::before').display)) === 'none', 'Waiting to send shows one mark');
+  await page.setViewportSize({ width: 390, height: 844 });
+  must(await hintFits(), 'the hint of the chat box is readable in full at 390');
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: `${OUT}/webapp-waiting-390.png` });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.evaluate(() => { window.__noPoll = false; });
+  await tickets(page);
+  await page.getByText('Quote Meier AG').first().click();
 
   // a plain answer needs no code; Always asks for a fresh one first
   await wsSend(sales, { to: 'phones', type: 'question', ticket: 't_aaaaaa', key: 'S-1', body: { question_id: 'q1', text: 'Add the 5% discount?', options: ['Yes', 'No'], recommended: 'Yes' } });

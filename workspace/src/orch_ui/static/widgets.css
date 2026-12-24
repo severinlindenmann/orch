@@ -2869,6 +2869,7 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app dialog.x-picture{width:min(960px,calc(100% - 32px))}
 .device-app .x-picture img{display:block;max-width:100%;max-height:70dvh;margin:var(--s3) auto 0}
 .device-app .x-wait{color:var(--text);display:inline-flex;align-items:center;gap:var(--s1)}
+.device-app .x-wait::before{display:none} /* the clock is its mark */
 .device-app .msg-bubble.is-card .qcard{margin:0}
 .device-app .x-own{border-style:dashed;justify-content:flex-start;gap:var(--s2)}
 .device-app .x-own .ic{flex:none}
