@@ -254,7 +254,7 @@ def _who_added(t: dict, c: dict, ev: dict) -> str:
 
 
 def _check_lines(root: Path | None, t: dict, c: dict, open_q: list[dict]) -> list[str]:
-    q = next((q for q in open_q if q.get("check") == c["id"]), None)
+    q = next((q for q in open_q if c["id"] in tickets.checks_of(q)), None)
     wont = bool(c.get("wont_do"))
     mark = "✓" if c["done"] else ("–" if wont else ("◐" if c.get("state") == "doing" else "○"))
     line = f"  {mark} {c['id']} {c['text']}"
@@ -347,6 +347,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
         out.append("New answer:" if len(new) == 1 else "New answers:")
         for q in new:
             who = people.line_who(names_, q.get("answered_by") or "")
+            who += f", on {phone}" if (phone := tickets.answered_device(q)) else ""
             out.append(f"  {q['id']}: {q.get('text') or ''} - {q['answer']} ({who})")
         out.append(f"Next step: {nextstep.work_on(t, t['id'], root)}\n")
     out.append(head)
@@ -461,6 +462,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
             out.append(f"  Taken back {q['id']}: {q['text']} - {gone[len(tickets.TAKEN_BACK) :]}")
         else:
             who = people.line_who(names_, q.get("answered_by") or "")
+            who += f", on {phone}" if (phone := tickets.answered_device(q)) else ""
             out.append(f"  Answered {q['id']}: {q['text']} - {q['answer']} ({who})")
     rows = refs.all_refs(root, t)
     if rows:
@@ -547,6 +549,7 @@ def visible(root: Path, t: dict) -> dict:
 
 _PLACEHOLDERS = {"share", "chat", "private"}  # hidden until built
 ADVANCED_TOP = {
+    "rules",
     "wait",
     "log",
     "answer",
@@ -827,7 +830,18 @@ def _leading_parsers(sub, common):
         "changes", parents=[common], help="release notes: done tickets by kind, with their links (read-only)"
     )
     x.add_argument("--since", required=True, metavar="DATE|TAG", help="a date like 2026-11-01 or a git tag")
-    x = sub.add_parser("triage", parents=[common], help="list the tickets that need a look (read-only)")
+    x = sub.add_parser(
+        "triage", parents=[common], help="tidy the ticket list by fixed rules, with one card for the rest"
+    )
+    x.add_argument("--list", action="store_true", help="only list the tickets that need a look (read-only)")
+    x.add_argument(
+        "--undo",
+        nargs="?",
+        const="",
+        metavar="TICKET",
+        help="take back the last triage, or its last change of one ticket",
+    )
+    x.add_argument("--nightly", action="store_true", help=argparse.SUPPRESS)  # the automation, once an hour
     x.add_argument(
         "--start", action="store_true", help="open a Triage ticket with the list and start one helper on it"
     )
@@ -1320,7 +1334,12 @@ def _remaining_parsers(sub, common):
     x.add_argument("--scope", help='with --phone (relay), options Once/Always/No: what "Always" covers')
     x.add_argument("--kind", metavar="KIND", help="plain (default) or <add-on>:<name>")
     x.add_argument("--action", metavar="JSON", help="data for the add-on that acts on the answer")
-    x.add_argument("--check", metavar="CID", help="the task this question belongs to")
+    x.add_argument(
+        "--check",
+        metavar="CID",
+        action="append",
+        help="the task this question belongs to (several only for one won't-do question)",
+    )
     g = x.add_argument_group("show it as a card (something to look at and decide)")
     k = g.add_mutually_exclusive_group()
     k.add_argument("--draft", metavar="TITLE", help="a draft to approve")
@@ -1481,6 +1500,7 @@ _PARSERS = (
     "cli_space",
     "cli_activity",
     "cli_mcp",
+    "cli_rules",
     "cli_lock",
 )
 _OWNER = {
@@ -1520,6 +1540,7 @@ _OWNER = {
     "space": "cli_space",
     "activity": "cli_activity",
     "mcp": "cli_mcp",
+    "rules": "cli_rules",
     "lock": "cli_lock",
 }
 _RUN_HERE = frozenset({"cli_clients", "cli_job", "cli_record", "cli_chat"})  # run() calls these by name
@@ -1784,9 +1805,25 @@ def run(args: argparse.Namespace) -> None:
         data = changes.collect(root, changes.since_time(root, args.since))
         _out(args, data, changes.text(data, args.since))
     elif cmd == "triage":
-        from orch import triage
+        from orch import triage, triagerules
 
-        if args.start:
+        picked = [n for n in ("start", "list", "nightly") if getattr(args, n)]
+        picked += ["undo"] if args.undo is not None else []
+        if len(picked) > 1:
+            raise Refused("Use one of --start, --list and --undo.")
+        if args.nightly:
+            r = triagerules.nightly(root)
+            _out(args, r, triagerules.text(r, root) if r["due"] else "Triage is not due now.")
+        elif args.undo is not None:
+            tid = tickets.resolve(root, args.undo) if args.undo else None
+            r = triagerules.undo(root, tickets.acting_by(args), tid)
+            said = [f"Put back: {', '.join(r['undone'])}."] if r["undone"] else []
+            said += [f"Left alone: {k['key']}, {k['why']}" for k in r["kept"]]
+            _out(args, r, "\n".join(said))
+        elif not args.start and not args.list and args.lanes is None:
+            r = triagerules.run(root, tickets.acting_by(args))
+            _out(args, r, triagerules.text(r, root))
+        elif args.start:
             r = triage.start(
                 root, tickets.acting_by(args), lanes=triage.parse_lanes(args.lanes), run=not args.no_run
             )
@@ -2540,7 +2577,11 @@ def run(args: argparse.Namespace) -> None:
             cardkinds.refuse_bad_question(args.text or "", list(args.option or []), bool(card))
         if card:  # the card goes where every question goes; a phone shows it from the stack
             t, q = cli_review.ask_card(
-                args, root, tickets.resolve_cli(root, args.id, json_output=args.json), by()
+                args,
+                root,
+                tickets.resolve_cli(root, args.id, json_output=args.json),
+                by(),
+                from_ticket=_asking_ticket(root),  # ORCH-5659: a card names the asking helper's ticket too
             )
         else:
             t, q = tickets.ask(
@@ -2565,7 +2606,18 @@ def run(args: argparse.Namespace) -> None:
                 if not args.kind and not args.action and tickets._agent_actor(by())
                 else None,
                 from_ticket=_asking_ticket(root),
+                reuse_answer=not args.kind and not args.action and tickets._agent_actor(by()),
+                previewed=bool(args.preview or args.scope),
             )
+            if q.get("answer") is not None:  # ORCH-4722: the person said it already: no second card
+                _out(
+                    args,
+                    history.shown_item(root, t, "questions", q),
+                    f"Not asked again: {q['id']} on this ticket is the same question, answered at "
+                    f"{q.get('answered_at')}: {q['answer']}\nNext: go on with that answer. If this is a new "
+                    "case, say in the question what is different.",
+                )
+                return 0
         lone = False
         pic_warn: list[str] = []
         if card:
@@ -2592,8 +2644,10 @@ def run(args: argparse.Namespace) -> None:
         _out(
             args,
             q,
-            f"Asked {q['id']}" + (f" on {q['check']}" if q.get("check") else "") + f", waiting. {t['title']} "
-            "is now waiting for an answer."
+            f"Asked {q['id']}"
+            + (f" on {', '.join(tickets.checks_of(q))}" if q.get("check") else "")
+            + f", waiting. {t['title']} is now waiting for an answer."
+            + _changed_hint(root, t, q, by())
             + ("\n" + relay.NO_PHONE.format("question") if lone else "")
             + "".join("\nWarning: " + w for w in pic_warn[:20])
             + (
@@ -2614,9 +2668,15 @@ def run(args: argparse.Namespace) -> None:
     elif cmd == "answer" and args.discard:
         if args.answer is not None:
             raise Refused("--discard goes without an answer: orch answer <ticket> q3 --discard.")
+        # ORCH-5522: a page's Discard names the question as it showed it: one changed since stays open
+        given = getattr(args, "question_digest", None)
+        if given is not None and not re.fullmatch(r"[0-9a-f]{64}", given):
+            raise Refused("This question changed or can't be checked. Ask again.")
         who = tickets.acting_by(args)
         # the one Discard path (the phone's too): the phones drop the card, the helper is told
-        t, q, changed = relay.discard_question(root, args.id, args.question, who)
+        t, q, changed = relay.discard_question(
+            root, args.id, args.question, who, expected_question_digest=given
+        )
         _out(
             args,
             history.shown_item(root, t, "questions", q),
@@ -2681,6 +2741,19 @@ def run(args: argparse.Namespace) -> None:
                 f"[key {key[1]}] in its place. Its helper uses it with: orch secret env {key[1]} -- <command>"
             )
             note = f"{kept}\n{note}" if note else kept
+        if q.get("kind") == "wait:start-when" and q.get("answer") not in (q.get("options") or []):
+            from orch import startwhen  # ORCH-5397: own words start nothing; say so and what does
+
+            said = [str(h.get("text") or "") for h in history.lines(root, t) if isinstance(h, dict)]
+            # only the line written right after this answer, never an earlier answer's
+            at = max((i for i, x in enumerate(said) if x.startswith(f"Answered {q['id']}: ")), default=None)
+            line = (
+                next((x for x in said[at + 1 : at + 2] if x.startswith(startwhen.NOTHING_STARTED)), None)
+                if at is not None
+                else None
+            )
+            if line:
+                note = f"{line}\n{note}" if note else line
         if q.get("kind") == "relay:allow" and args.via in (None, "cli") and _person_at_terminal():
             # ORCH-2530: a person answered the card at a terminal: applied now, in their own process, so the
             # allow that goes back is theirs (the later automation pass has no terminal, and an allow it sends
@@ -3093,6 +3166,23 @@ def _questions_to_phone(root, tid: str, q: dict) -> bool:
     if onesend.relay_ready(root):
         notify.hold_question(root, tid, q["id"])  # a failure here is said; the question is still saved
     return False
+
+
+def _changed_hint(root, t: dict, q: dict, by: str) -> str:
+    """ORCH-4722: the person wrote on the ticket and the helper asks without having read it: said now, so an
+    outdated question is taken back before it is looked at. Only the helper sees this line."""
+    from orch import runs
+
+    if not tickets._agent_actor(by):
+        return ""
+    with contextlib.suppress(Refused, OSError, ValueError):
+        if any(str(i.get("by") or "").startswith("human:") for i in runs.unread_for_finish(root, t["id"])):
+            key = t.get("key") or t["id"]
+            return (
+                f"\nHint: the ticket changed before you asked. Read it now: orch run input {key}. If it "
+                f'settles this question: orch ask {key} --take-back {q["id"]} "<why>"'
+            )
+    return ""
 
 
 def _asking_ticket(root) -> str | None:

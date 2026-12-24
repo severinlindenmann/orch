@@ -817,7 +817,19 @@ def _done_entry(history: list) -> int | None:
 PAGE_ONLY = ("refs", "art")
 # asked_at and answered_at place the question and its answer in a session's chat (ORCH-1658: without them the live
 # layer said "No messages yet" for a session whose question was answered)
-ANSWER_KEEP = {"id", "text", "answer", "answered_by", "via", "at", "asked_at", "answered_at", "kind", "check"}
+ANSWER_KEEP = {
+    "id",
+    "text",
+    "answer",
+    "answered_by",
+    "via",
+    "device",
+    "at",
+    "asked_at",
+    "answered_at",
+    "kind",
+    "check",
+}
 
 
 def _answered_row(q: dict) -> dict:
@@ -922,7 +934,22 @@ def _shape_ticket(
     _mark_missing_proofs(root, t, evidence_tail)
     mobile.mark_chat_history(t)
     _mark_repeat(t)
+    _mark_wait_workspace(root, t)
     return t
+
+
+def _mark_wait_workspace(root: Path, t: dict) -> None:
+    """ORCH-5470: `wait_workspace` on a ticket that waits on a ticket of another workspace: that workspace's name
+    as this workspace knows it (no network), so the page and the lists can say "MKT-7 of Marketing". Left out when
+    the name is not known: the page says "another workspace"."""
+    t.pop("wait_workspace", None)
+    w = t.get("waiting_on") if isinstance(t.get("waiting_on"), dict) else {}
+    ws = w.get("workspace")
+    if w.get("kind") != "ticket" or not isinstance(ws, str) or not ws:
+        return
+    name = mobile.workspace_name(root, ws)
+    if name:
+        t["wait_workspace"] = name
 
 
 def _mark_repeat(t: dict) -> None:
@@ -2926,6 +2953,9 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
         _mark_tickets(root, [t])
         _shape_refs(root, [t], True)
         add_link_views([t], _KINDS.get(str(root), []))
+        # ORCH-3339: whole links in what the person reads, as the full build and the ticket page give them (the
+        # clicked ticket showed the cut `#k=…` link of a shared file until the next full build)
+        t = _own_link_keys(root, t, in_text=True)
         runs = load_runs(root, orch_bin, [t], fresh=True, some=True)
         review = f_review.result()
     out = dict(state)
@@ -2941,14 +2971,22 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
     if tid not in old and not hidden:
         tickets.insert(0, t)
     parent = t.get("parent")
-    if isinstance(parent, str) and parent in old:  # its parent counts done parts
+    # its parent counts its parts: a part made by this click too, not only the done ones
+    if isinstance(parent, str) and parent in old:
         rows = _index_rows(root) if orch_bin == SELF else None
         if rows is not None:  # every part, finished ones too (the live rows hold only recent ones)
-            done = _parts(rows).get(parent, {}).get("parts_done", 0)
+            p = _parts(rows).get(parent) or {}
+            kids, done, total = list(p.get("children") or []), p.get("parts_done", 0), p.get("parts_total", 0)
         else:
-            was = int(before.get("status") == "done") if before else 0
-            done = old[parent].get("parts_done", 0) - was + int(t["status"] == "done")
-        tickets = [{**x, "parts_done": max(0, done)} if x["id"] == parent else x for x in tickets]
+            held = old[parent]
+            kids = list(held.get("children") or [])
+            known = tid in kids  # counted at the last build: only its Done can have changed
+            was = int(known and before.get("status") == "done")
+            done = held.get("parts_done", 0) - was + int(t["status"] == "done")
+            total = held.get("parts_total", 0) + int(not known)
+            kids = kids if known else [tid, *kids]  # newest first, as _parts lists them
+        part = {"children": kids, "parts_done": max(0, done), "parts_total": max(0, total)}
+        tickets = [{**x, **part} if x["id"] == parent else x for x in tickets]
     out["tickets"] = tickets
     # ORCH-1047: a question of this ticket that is no longer open (answered, taken back) leaves the needs list at
     # once; the cached list would bring an answered question back on Home until the background build runs, and a
@@ -2980,7 +3018,7 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
         # A new or edited question must also reach Home's needs list, not just the open ticket.
         needs = run_orch(orch_bin, ["needs", "--json"], root)
         if isinstance(needs, list):
-            out["needs"] = needs
+            out["needs"] = _own_link_keys(root, needs, in_text=True)  # as the full build gives them
     if orch_bin and moved:
         out["parked"] = load_parked(root, orch_bin)
     out["runs"] = {k: v for k, v in (state.get("runs") or {}).items() if k != tid}
@@ -3077,6 +3115,11 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     else:
         add_spend(root, tickets, background=with_settings)
     _shape_refs(root, tickets, with_settings)
+    if (
+        not with_settings
+    ):  # a shared copy names no connected workspace (ORCH-5470); the page says "another workspace"
+        for t in tickets:
+            t.pop("wait_workspace", None)
     kinds = link_kinds(raw) if with_addons else []
     if with_settings:
         _KINDS[str(root)] = kinds  # a click's answer shapes its ticket's links the same way
