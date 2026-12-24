@@ -5988,9 +5988,7 @@ def _keep_waits_after_question(ticket: dict, qid: str) -> None:
         ticket.pop("waits", None)
         return
     ticket["waits"], ticket[AFTER_RUN] = left, True
-    add_history(
-        ticket, SYSTEM, f"{qid} is settled; it still waits {'; '.join(wait_words(w) for w in left)}"
-    )
+    add_history(ticket, SYSTEM, f"{qid} is settled; it still waits {'; '.join(wait_words(w) for w in left)}")
 
 
 PICKED_UP = "Picked up the answer to "
