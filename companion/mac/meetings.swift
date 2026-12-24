@@ -268,7 +268,7 @@ final class Meetings {
                     if ticket == nil { problem = (a.json?["message"] as? String) ?? "orch did not answer" }
                     // kept at once: a later try puts the transcript on this ticket, never makes a second one
                     else if let t = ticket {
-                        _ = writeTicketChoice(m.dir, CardChoice(workspace: nil, remote: m.remote, ticket: t, newTicket: false))
+                        _ = writeTicketChoice(m.dir, madeTicketChoice(m, ticket: t))
                     }
                 }
                 if let t = ticket {
@@ -482,8 +482,37 @@ func copyReplacing(_ from: URL, to: URL) -> Bool {
     return (try? d.write(to: to, options: .atomic)) != nil
 }
 
+/// What ticket.json says once "a new ticket each time" has made its ticket: that ticket, no second one, and still
+/// that "Always for this meeting" sent it there (ORCH-5525). Pure, checked by --selftest.
+func madeTicketChoice(_ m: Meeting, ticket: String) -> CardChoice {
+    CardChoice(workspace: nil, remote: m.remote, ticket: ticket, newTicket: false, byRule: m.byRule)
+}
+
 func meetingsSelftest() -> Int {
     var failed = 0
+    // a rule with "a new ticket each time": the made ticket is kept and the recording still names the rule (ORCH-5525)
+    let made = FileManager.default.temporaryDirectory.appendingPathComponent("made-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
+    _ = writeTicketChoice(made, CardChoice(workspace: "w2", ticket: nil, newTicket: true, byRule: true))
+    let first = readTicketChoice(made)
+    let ruled = Meeting(id: "r", dir: made, app: "Teams", started: Date(), minutes: 1, transcript: "done", workspaces: ["w2"],
+                        ticket: first?.ticket, newTicket: first?.newTicket ?? false, delivered: nil, problem: nil,
+                        byRule: first?.byRule ?? false)
+    _ = writeTicketChoice(made, madeTicketChoice(ruled, ticket: "ALTY-61"))
+    let kept = readTicketChoice(made)
+    if kept?.ticket != "ALTY-61" || kept?.newTicket != false || kept?.byRule != true {
+        failed += 1; print("FAIL a rule's new ticket is kept with 'always for this meeting'")
+    }
+    let onTicket = Meeting(id: "r", dir: made, app: "Teams", started: Date(), minutes: 1, transcript: "done", workspaces: ["w2"],
+                           ticket: kept?.ticket, newTicket: false, delivered: kept?.ticket, problem: nil,
+                           byRule: kept?.byRule ?? false)
+    if recordingStateLines(onTicket, names: ["w2": "Pilatus"])[2] != "On ALTY-61 · always for this meeting" {
+        failed += 1; print("FAIL a recording a rule put on a new ticket says 'always for this meeting'")
+    }
+    let byHand = Meeting(id: "h", dir: made, app: "Teams", started: Date(), minutes: 1, transcript: "done", workspaces: ["w2"],
+                         ticket: nil, newTicket: true, delivered: nil, problem: nil)
+    if madeTicketChoice(byHand, ticket: "ALTY-62").byRule { failed += 1; print("FAIL a new ticket chosen by hand names no rule") }
+    try? FileManager.default.removeItem(at: made)
     let o: [String: Any] = ["v": 1, "state": "done", "app": "Teams", "started": "2026-11-30T07:00:00Z", "minutes": 42,
                             "lines": [["start": 0.0, "end": 3.0, "who": "others", "text": "Morning."],
                                       ["start": 6.5, "end": 9.0, "who": "me", "text": "Yes,\nthe draft."],
