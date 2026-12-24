@@ -17,20 +17,28 @@ module.exports = {
     // By keyboard (ORCH-5118): Enter puts the focus on the first entry, it stays there when the list arrives a moment
     // later and draws the menu again, the arrows move in the menu, Escape gives the focus back
     await page.keyboard.press('Escape');
-    let answered = 0;
+    // the test holds every answer and lets it go itself. The reload makes the page's own first request one of them, so no
+    // earlier request can answer in between, however slow the computer is
+    const held = [];
     await page.route('**/api/places', async route => {
-      await new Promise(r => setTimeout(r, 400));
+      await new Promise(go => held.push(go));
       await route.fulfill({ json: { relay: null } });
-      answered++;
     });
+    const listArrives = async () => {
+      for (let i = 0; !held.length && i < 500; i++) await page.waitForTimeout(20);
+      must(held.length, 'the page did not ask for the list of places');
+      await menu.evaluate(m => { m.firstElementChild.dataset.old = '1'; });
+      held.shift()();
+      await page.waitForFunction(() => !document.querySelector('[data-testid=ws-menu] [data-old]'));
+    };
+    await page.reload();
     const at = () => menu.evaluate(m => [...m.querySelectorAll('[role=menuitem], button')].indexOf(document.activeElement));
     await box.focus();
     await page.keyboard.press('Enter');
     await menu.waitFor();
     must(await at() === 0, 'Enter does not put the focus on the first entry');
-    await menu.evaluate(m => { m.firstElementChild.dataset.old = '1'; });
-    await page.waitForFunction(() => !document.querySelector('[data-testid=ws-menu] [data-old]'));
-    must(answered > 0 && await at() === 0, 'the focus left the first entry when the list arrived');
+    await listArrives();
+    must(await at() === 0, 'the focus left the first entry when the list arrived');
     await page.keyboard.press('ArrowDown');
     must(await at() === 1, 'Arrow down does not move to the next entry');
     await page.keyboard.press('ArrowUp');
@@ -40,9 +48,8 @@ module.exports = {
     // moved on before the list arrives: the focus stays on the entry it is on
     await page.keyboard.press('Enter');
     await menu.waitFor();
-    await menu.evaluate(m => { m.firstElementChild.dataset.old = '1'; });
     await page.keyboard.press('ArrowDown');
-    await page.waitForFunction(() => !document.querySelector('[data-testid=ws-menu] [data-old]'));
+    await listArrives();
     must(await at() === 1, 'the focus jumped when the list arrived');
     await page.unroute('**/api/places');
 
