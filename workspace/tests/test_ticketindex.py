@@ -683,3 +683,16 @@ def test_a_caller_that_changes_a_row_changes_only_its_copy(proj, run):
     again = ticketindex.rows(proj)[0]
     assert (again["id"], again["title"]) == (a, "Invoice export")
     assert (again["steps"]["total"], again["ext"]) == (0, [])
+
+
+def test_a_read_only_pass_asks_once_whether_sync_is_on(proj, run, monkeypatch):
+    """ORCH-5741: asked for every ticket whose lines are read, 8% of what the dashboard used."""
+    run("init")
+    asked = []
+    monkeypatch.setattr(history, "_sync_enabled", lambda root: asked.append(root) or False)
+    with ticketindex.reuse():
+        assert [history.sync_enabled(proj) for _ in range(3)] == [False] * 3
+    assert len(asked) == 1
+    history.sync_enabled(proj)
+    history.sync_enabled(proj)
+    assert len(asked) == 3  # outside a pass it is looked at each time, as before

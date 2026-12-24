@@ -51,11 +51,22 @@ def reuse():
     if _REUSE.get() is not None:
         yield
         return
-    token = _REUSE.set({"lock": threading.Lock(), "files": {}})
+    token = _REUSE.set({"lock": threading.Lock(), "files": {}, "asked": {}})
     try:
         yield
     finally:
         _REUSE.reset(token)
+
+
+def once(what: str, root: Path, ask):
+    """`ask()`; inside reuse() asked once per workspace and the answer kept for that pass."""
+    shared = _REUSE.get()
+    if shared is None:
+        return ask()
+    key = (what, str(root))
+    if key not in shared["asked"]:
+        shared["asked"][key] = ask()  # two threads at once: both ask, the answer is the same
+    return shared["asked"][key]
 
 
 @contextlib.contextmanager

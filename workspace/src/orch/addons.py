@@ -1976,7 +1976,7 @@ def _manifest_marks(file: Path, skill: str) -> list:
 
 
 def _installed_manifest(file: Path, core: bool = False) -> dict:
-    """parse_manifest of an installed package, kept for MANIFEST_FOR seconds while its files stay as they were.
+    """parse_manifest of an installed package, kept for MANIFEST_FOR seconds while its files stay the same.
     A dashboard state build asked for all of them eight times, with every path of every skill folder resolved:
     a tenth of what the dashboard used (ORCH-5741)."""
     key, now = (str(file), core), time.monotonic()

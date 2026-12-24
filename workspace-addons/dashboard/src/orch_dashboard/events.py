@@ -23,8 +23,9 @@ NOT_STATE = frozenset({"logs", "pending", "own-lines"})
 # The watcher rests at least this many times as long as one look took: a big workspace is looked at less often
 # instead of keeping a processor busy. After QUIET_LOOKS looks that found nothing new it rests QUIET_FACTOR times
 # as long, until the next change (ORCH-2507: with 11,000 files in .orch/run the looks alone were a fifth of a
-# processor for as long as a tab stayed open).
-REST_FACTOR = 8
+# processor for as long as a tab stayed open). 16, not 8 (ORCH-5741): at 10,000 tickets a look of 0.1 s still sees a
+# change within 1.6 s, for half the processor; a small workspace looks 4 times a second as before.
+REST_FACTOR = 16
 QUIET_FACTOR = 24
 QUIET_LOOKS = 3
 # Nobody asked for the state this long (a hidden tab keeps its stream open but does not poll, a shown one asks

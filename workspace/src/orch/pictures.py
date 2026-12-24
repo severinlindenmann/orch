@@ -229,8 +229,8 @@ def near(a: list[int] | None, b: list[int] | None, same_size: bool = False) -> b
     )
 
 
-# (path, inode, size, modified, changed) -> (sha256, picture size). The dashboard hashed every picture of every
-# Review card again on each state build, twice per card (ORCH-5741).
+# (path, inode, size, modified, changed) -> (sha256, picture size). The dashboard hashed every picture of
+# every Review card again on each state build, twice per card (ORCH-5741).
 _READ: dict[tuple, tuple] = {}
 READ_MAX = 4000
 
