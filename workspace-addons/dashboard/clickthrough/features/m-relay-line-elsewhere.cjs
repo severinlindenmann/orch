@@ -48,7 +48,7 @@ module.exports = {
       await page.locator('.chat-log').getByText(words).first().waitFor({ timeout: 20000 });
       await open('#home');
       await page.waitForFunction(() => !document.querySelector('#tabbar [data-tab="more"] .dot') && !document.querySelector('#side-nav a.nav-item[href="#chat"] .count'), null, { timeout: 15000 })
-        .catch(() => { throw new Error('the sign stays after the conversation was opened'); });
+        .catch(() => { throw new Error('the dot or the number stays after the conversation was opened'); });
     } finally { await page.setViewportSize({ width: 1280, height: 900 }); }
     await addonOff('relay');   // off again
   },

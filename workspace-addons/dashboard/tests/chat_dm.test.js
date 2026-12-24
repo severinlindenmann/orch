@@ -452,7 +452,7 @@ test('ORCH-5724: a half-written text to another workspace is still there after a
   assert.equal(vm.runInContext(`chatUi.drafts['${WS}']`, context({localStorage:storage})) || '', '');
 });
 // ORCH-5724 with ORCH-5124: a line a person typed in another workspace makes no ticket and no card here, so the Chat
-// number (menu, and the dot on the phone's More) is the only sign of it on Home and every other page.
+// number (menu, and the dot on the phone's More) is all that shows it on Home and every other page.
 function onHome(answers) {
   const looks = [], drawn = [];
   const c = context({route:() => ({kind:'home'}), render:() => drawn.push(1), document:{documentElement:{}, querySelector:() => null, hidden:false},
