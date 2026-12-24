@@ -339,5 +339,21 @@
    "title": "T",
    "status": "done"
   }
+ },
+ {
+  "name": "in Backlog with an open question",
+  "place": "open",
+  "busy": false,
+  "ticket": {
+   "id": "t_aaaaaa",
+   "title": "T",
+   "status": "open",
+   "questions": [
+    {
+     "id": "q1",
+     "text": "Which?"
+    }
+   ]
+  }
  }
 ]

@@ -39,7 +39,7 @@ const standsOf = c => c.place === 'built' ? {built:true, pull:7} : c.place === '
 
 test('the page puts every case where the core does', () => {
   for (const x of CASES) {
-    const t = {...x.ticket, stands:standsOf(x)}, c = ctx([t], {runs:x.busy ? {[t.id]:{running:true, helper:{state:'working'}}} : {}});
+    const t = {...x.ticket, stands:standsOf(x)}, c = ctx([t], {counts:{needs_you:{tickets:x.place === 'needs' ? [t.id] : []}}, runs:x.busy ? {[t.id]:{running:true, helper:{state:'working'}}} : {}});
     assert.equal(c.ticketGroupOf(t), x.place === null ? 'done' : GROUP[x.place] || x.place, x.name);
   }
 });

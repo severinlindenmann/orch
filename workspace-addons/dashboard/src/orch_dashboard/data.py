@@ -934,7 +934,22 @@ def _shape_ticket(
     _mark_missing_proofs(root, t, evidence_tail)
     mobile.mark_chat_history(t)
     _mark_repeat(t)
+    _mark_wait_workspace(root, t)
     return t
+
+
+def _mark_wait_workspace(root: Path, t: dict) -> None:
+    """ORCH-5470: `wait_workspace` on a ticket that waits on a ticket of another workspace: that workspace's name
+    as this workspace knows it (no network), so the page and the lists can say "MKT-7 of Marketing". Left out when
+    the name is not known: the page says "another workspace"."""
+    t.pop("wait_workspace", None)
+    w = t.get("waiting_on") if isinstance(t.get("waiting_on"), dict) else {}
+    ws = w.get("workspace")
+    if w.get("kind") != "ticket" or not isinstance(ws, str) or not ws:
+        return
+    name = mobile.workspace_name(root, ws)
+    if name:
+        t["wait_workspace"] = name
 
 
 def _mark_repeat(t: dict) -> None:
@@ -3152,6 +3167,11 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     else:
         add_spend(root, tickets, background=with_settings)
     _shape_refs(root, tickets, with_settings)
+    if (
+        not with_settings
+    ):  # a shared copy names no connected workspace (ORCH-5470); the page says "another workspace"
+        for t in tickets:
+            t.pop("wait_workspace", None)
     kinds = link_kinds(raw) if with_addons else []
     if with_settings:
         _KINDS[str(root)] = kinds  # a click's answer shapes its ticket's links the same way

@@ -119,9 +119,8 @@ def place(row: dict, busy: bool = False, asked: bool = False, status_of=None) ->
     if n or (status == "waiting" and w.get("start") is True):
         from orch import parked
 
-        if status != "waiting" or not parked.why(
-            row, status_of=status_of
-        ):  # a parked question asks nothing now
+        # a parked question asks nothing now, in Backlog too (ORCH-5633)
+        if not parked.why(row, status_of=status_of):
             return "needs"
     if busy and status in ("ready", "active"):  # one in Review shows its result, also while its helper ends
         return "active"

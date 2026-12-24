@@ -2616,7 +2616,11 @@ def run(args: argparse.Namespace) -> None:
             cardkinds.refuse_bad_question(args.text or "", list(args.option or []), bool(card))
         if card:  # the card goes where every question goes; a phone shows it from the stack
             t, q = cli_review.ask_card(
-                args, root, tickets.resolve_cli(root, args.id, json_output=args.json), by()
+                args,
+                root,
+                tickets.resolve_cli(root, args.id, json_output=args.json),
+                by(),
+                from_ticket=_asking_ticket(root),  # ORCH-5659: a card names the asking helper's ticket too
             )
         else:
             t, q = tickets.ask(
