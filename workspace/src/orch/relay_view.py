@@ -24,7 +24,7 @@ SENT_PEER_DAYS = 30
 SENT_PEER_MAX = 10000  # a size bound only: far above the messages a workspace sends to others in 30 days
 # ORCH-5409: the relay tells us after 90 days that a message was never confirmed. Past the 30 days a line to
 # a workspace stays as a short one (id, to, type, time, ticket) until that note can no longer come: 90 days
-# and a month for a workspace that was off. Short lines are in no conversation or list (_sent leaves them out).
+# and a month for a workspace that was off. Short lines are in no conversation or list (_sent skips them).
 SENT_ID_DAYS = 120
 SENT_ID_KEYS = ("id", "to", "type", "at", "ticket", "update")
 SENT_TEXT_MAX = 20000  # a text's own limit on the wire (message.schema.json): the sent log keeps all of it

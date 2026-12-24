@@ -247,8 +247,8 @@ def _send_long_ago(proj, run, tid, days=90) -> str:
 
 
 def test_the_not_confirmed_note_still_finds_a_message_after_many_later_sends(proj, run, new_ticket, rel):
-    """ORCH-5409: the relay's note comes after 90 days; the sent log forgot the message after 30 days and
-    400 later lines, so the note read as "a message this workspace did not send" and the ticket got no line."""
+    """ORCH-5409: the relay's note comes after 90 days; the sent log forgot the message after 30 days
+    and 400 later lines, so the note read as "did not send" and the ticket got no line."""
     connect(run, rel)
     tid = new_ticket()
     mid = _send_long_ago(proj, run, tid)
