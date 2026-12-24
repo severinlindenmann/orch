@@ -53,7 +53,9 @@ extension AppModel {
             if await loadFeed(generation) { return }
         }
         guard !v2Missing, generation == dataGeneration else { return }
-        var pulled: [V2Message] = [], cursor = v2Cursor, pages = 0
+        let reread = feedReread && feedState == false
+        if reread { feedReread = false }
+        var pulled: [V2Message] = [], cursor = reread ? nil : v2Cursor, pages = 0
         while pages < 10 {
             let page: PhoneItemsPage
             do { page = try await relayClient.items(after: cursor, limit: 200) }
@@ -64,10 +66,12 @@ extension AppModel {
             pages += 1
             if page.more != true { break }
         }
+        let verdicts = await FeedCheck.verdicts(pulled, feedKeys)
         guard generation == dataGeneration else { return }   // signed out or paired again meanwhile
         v2Cursor = cursor
         var fold = v2   // what changed during the pull stays: the pages go on top of the fold as it is now
-        for m in pulled { fold.apply(m) }
+        if reread { fold.waiting = nil; fold.refused = nil }
+        for (m, v) in zip(pulled, verdicts) { fold.take(m, v) }
         settle(fold)
     }
 
@@ -82,17 +86,22 @@ extension AppModel {
         defer { feedPulling = false; if generation == dataGeneration { flushLive(skipping: pulled) } }
         // ORCH-4237: the pages are applied at the end on top of the fold as it is then, not on a copy taken before the
         // awaits (that copy put back an older state). `restart`: the relay did not know the cursor, so read from scratch.
-        var items: [V2Message] = [], restart = false, cursor = feedCursor, pages = 0
-        while pages < 10 {
+        // `reread` (ORCH-5779): after Accept the whole feed is read again on top of the fold, so what waited shows. The
+        // fold on screen stays until the last page is here; a lost connection leaves the wish for the next pull.
+        let reread = feedReread
+        feedReread = false
+        var items: [V2Message] = [], restart = false, cursor = reread ? nil : feedCursor, pages = 0
+        while pages < (reread ? 50 : 10) {
             let page: PhoneItemsPage
             do { page = try await relayClient.feed(after: cursor, limit: 200) }
             catch RelayError.api(404, _, _) where feedState == nil {
                 guard generation == dataGeneration else { return true }
-                feedState = false; return false
+                feedState = false; feedReread = reread; return false
             }
             catch RelayError.api(422, _, _) where cursor != nil { cursor = nil; items = []; pulled = []; restart = true; continue }   // a cursor of another relay: read it again
             catch {
                 guard generation == dataGeneration else { return true }
+                if reread { feedReread = true; return feedState != nil }
                 if feedState == nil { return false } else { break }   // not known yet: ask again with the next refresh
             }
             guard generation == dataGeneration else { return true }   // signed out or paired again meanwhile
@@ -106,9 +115,12 @@ extension AppModel {
             if page.more != true { break }
         }
         guard generation == dataGeneration else { return true }
+        let verdicts = await FeedCheck.verdicts(items, feedKeys)
+        guard generation == dataGeneration else { return true }
         feedCursor = cursor
         var fold = restart ? V2Fold() : v2
-        for m in items { fold.apply(m) }
+        if reread { fold.waiting = nil; fold.refused = nil }
+        for (m, v) in zip(items, verdicts) { fold.take(m, v) }
         settle(fold)
         return true
     }
@@ -187,9 +199,10 @@ extension AppModel {
         let items = livePending
         livePending = []
         var fold = v2
+        let keys = feedKeys
         for item in items {
             if let id = item.message["id"]?.string, skipping.contains(id) { continue }
-            if let m = V2Message(item) { fold.apply(m) }
+            if let m = V2Message(item) { fold.take(m, FeedCheck.verdict(m, keys)) }
             if let c = item.cursor { feedCursor = c }
         }
         settle(fold)

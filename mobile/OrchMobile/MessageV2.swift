@@ -219,6 +219,12 @@ struct V2Message: Codable, Equatable, Sendable, Identifiable {
     var workspaceName: String?
     /// The sender's name as the relay knows it (`from_name`), nil from an older relay or for a device's own write.
     var fromName: String?
+    /// This copy was rebuilt from its workspace's signed bytes (FeedCheck, ORCH-5779); nil = it came without a signature.
+    var signed: Bool? = nil
+
+    init(raw: JSONValue, workspaceName: String?, fromName: String?, signed: Bool?) {
+        self.raw = raw; self.workspaceName = workspaceName; self.fromName = fromName; self.signed = signed
+    }
 
     init?(_ item: PhoneItem) {
         guard item.message["schema"]?.string == V2.schema, let id = item.message["id"]?.string, !id.isEmpty else { return nil }
@@ -432,6 +438,12 @@ struct V2Fold: Codable, Equatable, Sendable {
     var tickets: [String: TicketUpdate] = [:]
     /// ORCH-3550: the workspaces whose ticket pages said `keeps_keys` (optional: older saved folds have none).
     var keepsKeys: Set<String>? = nil
+    /// ORCH-5779, per workspace: ids of messages and requests that wait until the person accepts it, and of those refused
+    /// because their signature does not check out. `checked` = this fold only holds what passed FeedCheck (optional: a
+    /// fold saved before has none and is checked once when it is read).
+    var waiting: [String: Set<String>]? = nil
+    var refused: [String: Set<String>]? = nil
+    var checked: Bool? = nil
 
     struct ReadMark: Codable, Equatable, Sendable { var upTo: Int; var at: String; var ticket: String?; var workspace: String }
     struct ItemState: Codable, Equatable, Sendable { var value: String; var where_: String?; var rev: Int; var reason: String? }
@@ -441,6 +453,13 @@ struct V2Fold: Codable, Equatable, Sendable {
     private var anyRevs: [String: Int] = [:]
     /// The newest full page's revision of "<workspace>|<ticket>" (ORCH-3541: Load on open ends when a newer one came).
     func fullRev(_ key: String) -> Int? { fullRevs[key] }
+    /// Forget the ticket pages of some workspaces, with their revisions, so a later read of the feed brings them back.
+    mutating func dropTickets(of gone: (String) -> Bool) {
+        let keep = { (key: String) in !gone(String(key.prefix { $0 != "|" })) }
+        tickets = tickets.filter { keep($0.key) }
+        fullRevs = fullRevs.filter { keep($0.key) }
+        anyRevs = anyRevs.filter { keep($0.key) }
+    }
 
     /// Values only move forward (§6.2); a lower or equal `rev` is old news.
     static let order: [String: Int] = ["open": 0, "read": 1, "allowed": 2, "answered": 3, "refused": 3, "started": 4,

@@ -117,6 +117,8 @@ final class AppModel {
     var feedState: Bool?
     /// Where the next `GET /v1/feed` (and the live stream) goes on from: the relay's cursor, never a time.
     var feedCursor: String?
+    /// Read the whole feed again with the next pull (ORCH-5779: a workspace was accepted, or its listed key changed).
+    @ObservationIgnored var feedReread = false
     /// This start told the relay what the phone reads.
     var v2CapsTold = false
     /// Live feed items not shown yet: applied together a moment later, so a burst of items redraws once (ORCH-3276).
@@ -327,7 +329,13 @@ final class AppModel {
         updates = s.updates
         answers = s.answers
         messagesNext = s.messagesNext
-        if let kept = s.feed, let fold = kept.fold { v2 = fold; feedCursor = kept.cursor }   // ORCH-3535: go on from here
+        if let kept = s.feed, var fold = kept.fold {   // ORCH-3535: go on from here
+            if fold.checked != true { fold.recheck(feedKeys) }   // saved by an app that did not check the feed (ORCH-5779)
+            // accepted, but the app ended before the feed was read again
+            let accepted = trust.accepted()
+            if fold.waiting?.contains(where: { !$0.value.isEmpty && accepted[$0.key] != nil }) == true { feedReread = true }
+            v2 = fold; feedCursor = kept.cursor
+        }
         merge(s.messages)
         lastUpdated = s.savedAt
         restoredFromSnapshot = true
@@ -841,7 +849,11 @@ final class AppModel {
                     if let now = workspace(newWorkspaces[i].id) { newWorkspaces[i].hidden = now.hidden }
                 }
             }
+            let oldHints = keyHints
             if workspaces != newWorkspaces { workspaces = newWorkspaces }
+            // another listed key decides again what waits or was refused in the feed (ORCH-5779)
+            let hints = keyHints
+            for ws in Set((v2.waiting ?? [:]).keys).union((v2.refused ?? [:]).keys) where oldHints[ws] != hints[ws] { feedReread = true }
             await warmVerdicts(questions: newQuestions0)   // new ones are checked off the main thread
             let newQuestions = checkedQuestions(newQuestions0)   // after the workspaces: their listed keys are the hints
             if questions != newQuestions { questions = newQuestions }
@@ -915,6 +927,14 @@ final class AppModel {
                    uniquingKeysWith: { a, _ in a })
     }
 
+    /// What the feed's items are checked against now (FeedCheck, ORCH-5779).
+    var feedKeys: FeedCheck.Keys { FeedCheck.Keys(accepted: trust.accepted(), hints: keyHints, signedOnly: signedOnly) }
+    /// The Accept card's counts: the older list and the feed together, a message on both once.
+    func waitingCount(_ workspaceId: String) -> Int {
+        Set((held[workspaceId] ?? []).map(\.id)).union(v2.waiting?[workspaceId] ?? []).count
+    }
+    func refusedCount(_ workspaceId: String) -> Int { (notValid[workspaceId] ?? []).union(v2.refused?[workspaceId] ?? []).count }
+
     /// Runs the envelope checks of rows not seen yet off the main thread (ORCH-4235); `checked` then only looks them up.
     private func warmVerdicts(messages: [PhoneMessage] = [], questions: [Question] = []) async {
         guard let me = credentials?.phoneId ?? (useMock ? "ph_mock000000" : nil) else { return }
@@ -985,7 +1005,8 @@ final class AppModel {
             messages = messages.filter { $0.fromPhone || $0.message.envelope != nil }
             questions = questions.filter { $0.message.envelope != nil }
             questionLog = questionLog.filter { $0.value.message.envelope != nil }
-        }
+            var fold = v2; fold.dropUnsigned(); setV2(fold)
+        } else { feedReread = true }   // unsigned items of workspaces not accepted yet come back
         revision &+= 1
         Task { await refresh() }
     }
@@ -1010,6 +1031,7 @@ final class AppModel {
               MessageSignature.fingerprint(raw) == shownFingerprint,
               trust.accept(workspaceId, key: k.publicKey, name: w.displayName) else { return false }
         let waiting = held.removeValue(forKey: workspaceId) ?? []
+        feedReread = true   // what waited in the feed is read again and shown (ORCH-5779)
         revision &+= 1
         merge(waiting)
         Task { await refresh() }   // its held questions come back with the next list
@@ -1803,7 +1825,7 @@ final class AppModel {
         outbox.wipe(); speech.reset(); settings = PhoneSettings(); messagesNext = nil; olderFailed = false
         SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil)   // shared drops of this pairing never go up under the next one (ORCH-4003)
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
-        v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
+        v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; feedReread = false; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
         UserDefaults.standard.removeObject(forKey: "v2KeptCommands")
         UserDefaults.standard.removeObject(forKey: "chatOutbox"); UserDefaults.standard.removeObject(forKey: "chatRead")
