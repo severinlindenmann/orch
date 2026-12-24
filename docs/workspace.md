@@ -108,6 +108,27 @@ visible to people outside this workspace and its connected workspaces; everythin
 list, write your own in `.orch/ask-when.md` (plain lines, one case each); the agent reads it before it asks and it
 replaces the default. While a question waits, the agent keeps working on the steps that do not need the answer.
 
+## Rules of this workspace
+
+What every helper here must know about the services, people and style of this workspace is one plain file,
+`.orch/workspace-rules.md`, with one line per rule and the day it was last checked. Helpers read it first; its lines
+win over orch's general rules, and your own `AGENTS.md` wins over them. Write what `AGENTS.md` does not say.
+
+```sh
+$ orch rules add services "Calendar: use the Microsoft connection"
+$ orch rules add style "Mails: short, in German"
+$ orch rules show
+$ orch rules keep "Microsoft connection"
+$ orch rules change "short, in German" "Mails: short, in English"
+$ orch rules old
+$ orch rules remove "in English"
+```
+
+You can also edit the file by hand; the next helper that starts reads the new text (at most 2 KB of it, the rest stays
+in the file). Once a week `orch work-check`, which helpers run before they finish, lists the lines nobody checked for 4
+weeks. The helper looks each one up and keeps, changes or removes it; nobody asks you. A line without a day counts from
+the file's last change. The file is personal like your tickets: git ignores it, so another computer has its own.
+
 ## Review stack
 
 Things that wait for your yes (a draft, a Test results card, a plan, a link before it goes public, a question with
