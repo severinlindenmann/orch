@@ -386,6 +386,7 @@ class Scheduler:
         self.now: datetime | None = None  # the pass going on (tick)
         self.line_moves = False  # core started a ticket from the line for a free place and more wait in it
         self._input_seen: list = []  # core's input files at the last look (watch_pass)
+        self._no_input: dict[str, tuple] = {}  # tid -> its files when core last said that no input waits
         self._pass = False  # inside tick(): rows() keeps what it read
         self._rows: list[dict] = []
         self._rows_at = -1  # orchcli.CHANGES when they were read
@@ -848,9 +849,11 @@ class Scheduler:
         waited when a person stopped the run (`orch run stop`: core's stop_held_ids) starts nothing; newer does."""
         started: list[str] = []
         skip = list(skip or [])
+        states = load_state(self.root)
         for t in [*self.rows(), *self.chat_stub()]:
             tid = t["id"]
-            self._give_back_after_holder(tid)
+            if (states.get(tid) or {}).get("queued_held"):
+                self._give_back_after_holder(tid)
             if (
                 tid in skip
                 or not self.may_start(t)
@@ -864,9 +867,14 @@ class Scheduler:
                 )
             ):
                 continue
+            files = self._run_files(tid)
+            if self._no_input.get(tid) == files and not (states.get(tid) or {}).get("queued_started"):
+                continue
             st = orchcli.run_status(self.root, tid)
             if not st or st.get("running") is not False:
                 continue
+            if st.get("pending") == 0 and not st.get("claim"):
+                self._no_input[tid] = files  # looked at again when one of its files changes
             held = st.get("stop_held_ids")  # a person stopped the run while these waited: no restart
             held = [i for i in held if isinstance(i, str)] if isinstance(held, list) else []  # else: no hold
             ids = [i for i in st.get("human_pending_ids") or [] if isinstance(i, str) and i not in held]
@@ -879,7 +887,8 @@ class Scheduler:
                 i for i in ids if i not in done and tries.get(i, 0) < QUEUED_TRIES
             ]  # capped ids never again
             if not new:
-                update_state(self.root, tid, queued_started=done, queued_tries=tries)
+                if done != (mine.get("queued_started") or []) or tries != (mine.get("queued_tries") or {}):
+                    update_state(self.root, tid, queued_started=done, queued_tries=tries)
                 continue
             update_state(self.root, tid, queued_started=done + new, queued_tries=tries)  # first: never twice
             res = self.start_run(tid, "input was waiting for it", now, phone=True)
@@ -1037,6 +1046,19 @@ class Scheduler:
                 st = f.stat()
                 out.append((f.name, st.st_size, st.st_mtime_ns))
         return sorted(out)
+
+    def _run_files(self, tid: str) -> tuple:
+        """The size and time of a ticket's input file and run record (None: not there). While both stay as they
+        were, "no input waits and nothing runs" stays true, so core is not asked again: it was asked about every
+        Ready ticket on every pass, 437 of them at 10,000 tickets (ORCH-5741)."""
+        run, out = Path(self.root) / ".orch" / "run", []
+        for f in (run / "pending" / f"{tid}.jsonl", run / "tickets" / f"{tid}.json"):
+            try:
+                st = f.stat()
+                out.append((st.st_size, st.st_mtime_ns))
+            except OSError:
+                out.append(None)
+        return tuple(out)
 
     def _whole_pass_due(self, since: float) -> bool:
         """A whole pass now, `since` seconds after the last one began, or only a look at the runs going on?"""
@@ -1232,7 +1254,8 @@ class Scheduler:
                     upd["change_seen"] = mark
             nxt = next_after(cron, now, tz)
             upd["next_run"] = fmt(nxt) if nxt else None
-            update_state(self.root, tid, **upd)
+            if any(k not in mine or mine[k] != v for k, v in upd.items()):
+                update_state(self.root, tid, **upd)
 
     # -- problem reports ----------------------------------------------------
     def report_tickets(self, now: datetime, skip: list[str] | None = None) -> list[str]:

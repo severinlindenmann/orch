@@ -6,7 +6,7 @@ from datetime import timedelta
 
 from conftest import T, add_ticket, calls, runs_started
 
-from orch_automation import needs, orchcli, startwaits
+from orch_automation import needs, orchcli, runner, startwaits
 from orch_automation.cron import fmt
 from orch_automation.loop import WATCH_FULL, Scheduler
 from orch_automation.runner import update_state
@@ -125,3 +125,49 @@ def test_a_run_that_ended_or_new_input_brings_the_whole_pass_at_once(ws):
     s.watch["t_run00001"]["t0"] -= 3600
     assert s.watch_pass(T(9, 1)) is True
     assert runs_started(ws) == []
+
+
+def test_core_is_asked_about_waiting_input_only_when_a_file_of_the_ticket_changed(ws, monkeypatch):
+    """At 10,000 tickets every pass asked core about 437 Ready tickets nobody wrote to (ORCH-5741)."""
+    add_ticket(ws, "t_quiet001", status="ready")
+    asked, waiting = [], []
+
+    def status(root, tid):
+        asked.append(tid)
+        return {"running": False, "pending": len(waiting), "human_pending_ids": list(waiting)}
+
+    monkeypatch.setattr(orchcli, "run_status", status)
+    s = Scheduler(ws)
+    for _ in range(3):
+        assert s.queued_input(T(9)) == []
+    assert asked == ["t_quiet001"]
+    pending = ws / ".orch" / "run" / "pending"
+    pending.mkdir(parents=True)
+    (pending / "t_quiet001.jsonl").write_text('{"id": "i1"}\n')
+    waiting.append("i1")
+    assert s.queued_input(T(9)) == ["t_quiet001"]
+    assert len(asked) == 2
+
+
+def test_input_that_may_not_start_yet_is_asked_about_again(ws, monkeypatch):
+    """Input waits, but not a person's who may start work now: core decides that anew each time."""
+    add_ticket(ws, "t_later001", status="ready")
+    said = {"running": False, "pending": 1, "human_pending_ids": []}
+    monkeypatch.setattr(orchcli, "run_status", lambda root, tid: dict(said))
+    s = Scheduler(ws)
+    assert s.queued_input(T(9)) == []
+    said["human_pending_ids"] = ["i1"]
+    assert s.queued_input(T(9)) == ["t_later001"]
+
+
+def test_a_pass_that_changes_nothing_writes_no_state(ws, monkeypatch):
+    add_ticket(ws, "t_quiet001", status="ready")
+    add_ticket(ws, "t_rep00001", status="open", ext={"automation": {"recurring": True, "cron": "0 23 * * *"}})
+    s = Scheduler(ws)
+    s.tick(T(9))
+    writes = []
+    monkeypatch.setattr(runner, "save_state", lambda root, state: writes.append(1))
+    s.tick(T(9, 1))
+    assert writes == []
+    update_state(ws, "t_quiet001", queued_started=["i1"])
+    assert writes == [1]
