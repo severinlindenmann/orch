@@ -769,3 +769,16 @@ test('a sent-back ticket says it was sent back, not "Not started" (ORCH-460)', (
   assert.match(ctx.ticketStripModel(asked, null, true).sentence, /^Sent back\./);
   assert.match(ctx.ticketStripModel({...asked, checklist:[]}, null, true).sentence, /^Not started\./);
 });
+test('a started ticket that waits on another one says it waits in line, not when the other is in Review (ORCH-5430)', () => {
+  const start = source.indexOf('function ticketStripModel'), end = source.indexOf('\nconst taskTitle', start);
+  const ctx = {questions:() => [], tickets:() => [], time:x => x, localStamp:x => x, clean:x => x, array:v => Array.isArray(v) ? v : [], state:{start_line:null},
+    window:{UI:{ticketState:() => ({pill:'waiting', word:'Waiting'})}, DashHelpers:helpers}};
+  vm.createContext(ctx); vm.runInContext(source.slice(start, end), ctx);
+  const t = {id:'t_b', status:'waiting', waiting_on:{kind:'ticket', ref:'ORCH-3', on:'review'}}, say = x => ctx.ticketStripModel(x, null, false).sentence;
+  assert.equal(say(t), 'Starts when ORCH-3 is in Review.');
+  ctx.state.start_line = {waiting:['t_other'], why:null};
+  assert.equal(say(t), 'Starts when ORCH-3 is in Review.');
+  ctx.state.start_line = {waiting:['t_other', 't_b'], why:null};
+  assert.equal(say(t), 'Waits in line for a free helper place.');
+  assert.doesNotMatch(say({...t, waiting_on:{kind:'external', ref:'sign-in', start:true}}), /Waits in line/, 'a start held for its own reason keeps that reason');
+});
