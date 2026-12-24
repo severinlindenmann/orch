@@ -23,7 +23,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
-VERSION = 12  # a changed row or entry shape rebuilds the index (12: changes_asked, waits)
+VERSION = 13  # a changed row or entry shape rebuilds the index (13: stands)
 NOTE_HEAD = 200
 _STAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")  # as orch writes times
 _FILE_RE = re.compile(r"^(t_.*)\.json$", re.S)  # as tickets.list_all globs: t_*.json
@@ -156,7 +156,7 @@ def done_at(t: dict):
 
 def _row(t: dict) -> dict:
     """The index row of one parsed ticket file."""
-    from orch import tickets
+    from orch import standing, tickets
 
     steps = [x for x in t.get("checklist") or [] if isinstance(x, dict)]
     stamps = [h["at"] for h in t.get("history") or [] if isinstance(h, dict) and isinstance(h.get("at"), str)]
@@ -195,6 +195,7 @@ def _row(t: dict) -> dict:
         "answered_at": max((q["at"] for q in decided if isinstance(q.get("at"), str)), default=None),
         "waiting_on": waiting if isinstance(waiting, dict) and waiting else None,
         "waits": t.get("waits") if isinstance(t.get("waits"), list) else None,
+        "stands": standing.facts(t) or None,  # ORCH-4985: built, trouble with its pull request, its wait
         "bring_back": back.get("state") == "waiting",
         "steps": {
             "done": sum(1 for x in steps if x.get("done")),

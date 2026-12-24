@@ -753,7 +753,7 @@ def load_live_tickets(root: Path, orch_bin: str | None = None) -> tuple[list[dic
         tickets, skipped, _ = _shape_items(root, orch_bin, keep_items, True)
         counts = ticket_counts(rows)
     _add_parts(tickets, _parts(rows))
-    return tickets, skipped, counts
+    return with_dead_ends(tickets), skipped, counts  # every open ticket is among the live ones
 
 
 def _rows_of(items: list[tuple]) -> list[dict]:
@@ -959,6 +959,7 @@ def _mark_tickets(root: Path, tickets: list[dict]) -> None:
     add_artifact_marks(tickets)
     add_quiet(tickets)
     add_stuck(tickets)
+    add_stands(tickets)
     add_keys(root, tickets)
 
 
@@ -1036,6 +1037,45 @@ def add_stuck(tickets: list[dict]) -> None:
             why = None
         if why:
             t["stuck"] = why
+
+
+def add_stands(tickets: list[dict]) -> None:
+    """`stands` (ORCH-4985): built, its pull request needs work, what it waits for (orch.standing, the rule the
+    Queue tab and `orch ticket list` use), and `quiet_week`. Read here, while the row still has its links."""
+    try:
+        from orch import standing
+    except ImportError:
+        return
+    for t in tickets:
+        t.pop("stands", None)
+        t.pop("quiet_week", None)
+        try:
+            if facts := standing.facts(t):
+                t["stands"] = facts
+            if standing.quiet_week(t):
+                t["quiet_week"] = True
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue  # odd fields in a hand-edited file: the ticket stands by its status
+
+
+def with_dead_ends(tickets: list[dict]) -> list[dict]:
+    """The tickets, each Waiting one that can never start by itself with `held_by`: the ticket in Backlog it
+    waits for ({"id", "key", "title"}). Only a changed ticket is a new dict: a click's answer shares the rest
+    with the last state."""
+    try:
+        from orch import standing
+
+        held = standing.cannot_start(tickets)
+    except (ImportError, TypeError, AttributeError):
+        return tickets
+    out = []
+    for t in tickets:
+        by = held.get(t["id"])
+        view = {k: by.get(k) for k in ("id", "key", "title")} if by else None
+        if view != t.get("held_by"):
+            t = {**t, "held_by": view} if view else {k: v for k, v in t.items() if k != "held_by"}
+        out.append(t)
+    return out
 
 
 def _with_links(root: Path, tickets: list[dict]) -> list[dict]:
@@ -2263,6 +2303,15 @@ def _helpers_now(root) -> dict | None:
         return None
 
 
+def _has_merge_queue(root: Path) -> bool:
+    """The workspace has a merge queue (as the Queue tab asks it): what is built is merged without a person."""
+    with contextlib.suppress(Exception):  # an older core, or two queues at once
+        from orch import mergequeue
+
+        return mergequeue.Queue(root).provider is not None
+    return False
+
+
 def _ws_tags(root: Path) -> list[str]:
     """The workspace's own tags; [] with an older core that has none."""
     from orch import config
@@ -2413,6 +2462,9 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "live_max": live_max(root),  # Settings > Helper > Helpers at once: None = no limit (the default)
         "setting_rules": _setting_rules(root),  # ORCH-4150: who may change each setting, and its value
         "ask_when": _ask_when(root),  # ORCH-4150: When helpers ask you
+        "merge_queue": _has_merge_queue(
+            root
+        ),  # ORCH-4985: who merges what is built (the Tickets list's words)
         "helpers_now": _helpers_now(root),  # ORCH-4530: Now: 2 of 3 working, 1 in line: why
         "budget": _budget(root),  # ORCH-4150: Budget for this workspace (read only; set in Usage)
         "setup_check": _setup_check(root),  # ORCH-4729: Your helper, Setup check
@@ -2972,7 +3024,7 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
             kids = kids if known else [tid, *kids]  # newest first, as _parts lists them
         part = {"children": kids, "parts_done": max(0, done), "parts_total": max(0, total)}
         tickets = [{**x, **part} if x["id"] == parent else x for x in tickets]
-    out["tickets"] = tickets
+    out["tickets"] = with_dead_ends(tickets)  # what waits for the clicked ticket may start now, or no longer
     # ORCH-1047: a question of this ticket that is no longer open (answered, taken back) leaves the needs list at
     # once; the cached list would bring an answered question back on Home until the background build runs, and a
     # click on it is refused ("q1 is already answered.").
