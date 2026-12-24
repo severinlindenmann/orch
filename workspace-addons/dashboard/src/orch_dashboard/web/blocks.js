@@ -1393,18 +1393,21 @@ const OrchBlocks = (() => {
   };
   function serverPagedList(b, p) {
     const shown = arr(b.items).length;
+    // ORCH-5505: a shared copy holds pages 1 to `pagesHeld` and asks nobody: Next ends there, and a line says so
+    const held = Number.isInteger(opts.pagesHeld) && opts.pagesHeld >= 1 && opts.pagesHeld < p.of ? opts.pagesHeld : null, last = held || p.of;
     const s = draw.list({...b, at: p.from});
     s.dataset.listPage = String(p.at);
     const nav = el('nav', 'row blk-pager'); nav.setAttribute('aria-label', b.title + ': pages');
     const go = (label, to) => {
       const btn = el('button', 'btn outline sm', label); btn.type = 'button'; btn.dataset.addonPage = String(to);
-      if (to < 1 || to > p.of) { btn.disabled = true; btn.setAttribute('aria-disabled', 'true'); }
+      if (to < 1 || to > last) { btn.disabled = true; btn.setAttribute('aria-disabled', 'true'); }
       return btn;
     };
     const total = Number.isInteger(b.count) && b.count >= p.from + shown ? b.count : p.from + shown;
     const where = el('span', 'meta', `${shown ? p.from + 1 : p.from}\u2013${p.from + shown} of ${total} \u00b7 page ${p.at} of ${p.of}`); where.setAttribute('role', 'status');
     nav.append(go('Previous page', p.at - 1), go('Next page', p.at + 1), where);
     s.append(nav);
+    if (held) { const note = el('p', 'meta', `This shared copy holds ${held > 1 ? 'pages 1 to ' + held : 'page 1'} of ${p.of}.`); note.dataset.key = 'pages-held'; s.append(note); }
     return s;
   }
   // A pager button was pressed (the page binds the click): remember the page; the page then draws the view again.

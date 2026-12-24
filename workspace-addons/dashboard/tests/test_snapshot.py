@@ -101,7 +101,8 @@ def _lessons_in_pages(fake_orch, total, per=50):
     for k in range(1, of + 1):
         rows = [{"title": f"Lesson {total - i}"} for i in range((k - 1) * per, min(k * per, total))]
         page = {"at": k, "of": of, "from": (k - 1) * per}
-        view = {**base, "blocks": [{"type": "list", "title": "Saved lessons", "count": total, "page": page, "items": rows}]}
+        lst = {"type": "list", "title": "Saved lessons", "count": total, "page": page, "items": rows}
+        view = {**base, "blocks": [lst]}
         (d / ("view.json" if k == 1 else f"view-{k}.json")).write_text(json.dumps(view))
 
 
