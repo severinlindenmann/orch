@@ -159,7 +159,7 @@ def test_phone_hears_once_with_key_and_reason_never_the_title(proj, new_ticket, 
     assert len(phone_stuck.sync(proj)) == 1
     (m,) = wired["sent"]
     assert m["to"] == "phones" and m["type"] == "text" and m["ticket"] == tid
-    assert m["body"]["text"].startswith(f"{key} is stuck. The check failed 2 times")
+    assert m["body"]["text"].startswith(f"{key} is blocked. The check failed 2 times")
     assert "Secret launch plan" not in json.dumps(m)
     assert phone_stuck.sync(proj) == []  # the same stuck row: no second push
     _record(run, tid, "c1", 0)

@@ -1709,7 +1709,7 @@ function convEntry(t, x) {
       h('div', {className:'history-msg-h'}, h('b', {}, 'Helper asked'), overviewPhone(q.via), h('span', {className:'grow'}), convTime(x)),
       h('p', {}, clean(q.text)),
       h('blockquote', {className:'history-reply' + (q.taken_back ? ' muted' : '')}, h('b', {className:'preserve-lines'}, clean(q.answer ?? '')),
-        h('span', {className:'meta'}, ' · ' + [q.taken_back ? 'Taken back' : 'Answered', who, q.via === 'phone' ? 'on the phone' : surface(q.via)].filter(Boolean).join(' · '))));
+        h('span', {className:'meta'}, ' · ' + [q.taken_back ? 'Taken back' : 'Answered', who, q.via === 'phone' ? (q.device ? 'on ' + clean(q.device) : 'on the phone') : surface(q.via)].filter(Boolean).join(' · '))));
   }
   if (x.kind === 'attached') {
     return h('article', {className:'history-msg mine', 'data-key':'history-attached-' + x.files[0].name},
@@ -2025,8 +2025,14 @@ function ticketQuestion(t, q, next = false) {
   const ideas = array(q.ideas).filter(x => typeof x === 'string' && x.trim());
   return h('section', {className:next ? 'card next-step next-question' : 'ticket-question'},
     h('div', {className:'meta ticket-eyeline'}, ticketEyeline(clean((card && card.title) || q.title || ''), words, next), ticketPhone(q)),
-    h('h2', {}, words), typeof questionCommandRows === 'function' ? questionCommandRows(q.text, 'question-' + q.id) : null, card ? ticketCardShown(t, q, card) : ideas.length ? ticketIdeasShown(t, q, ideas) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
+    h('h2', {}, words), typeof questionCommandRows === 'function' ? questionCommandRows(q.text, 'question-' + q.id) : null, card || ideas.length ? null : ticketQuestionFacts(q), card ? ticketCardShown(t, q, card) : ideas.length ? ticketIdeasShown(t, q, ideas) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
     card || ideas.length || snapshot ? null : ticketAfterAnswer(t));
+}
+// ORCH-4722: what the person should know for the answer (`orch ask --fact`; the names of the tasks a won't-do
+// question is about), as the Review card and the phone show it.
+function ticketQuestionFacts(q) {
+  const facts = array(q.facts).filter(x => typeof x === 'string' && x.trim());
+  return facts.length ? h('ul', {className:'found-facts', 'aria-label':'Key facts', 'data-key':'facts-' + q.id}, ...facts.map(x => h('li', {}, clean(x)))) : null;
 }
 // ORCH-4884: an ideas question (orch ask --idea) lists its ideas; they are sorted (Keep / Later / No) on its Review card.
 function ticketIdeasShown(t, q, ideas) {
@@ -2347,7 +2353,7 @@ function ticketStripModel(t, run, fresh) {
   if (q) return m('Waiting for your answer' + (at ? ' since ' + at : '') + '.');
   // ORCH-235: a dated or outside wait says what it waits for and until when, never "Needs you"
   // (a helper that waits has the same word, ORCH-4858: its own line further down says for what)
-  if (s.word === 'Waiting' && !s.helper) return m((clean(window.DashHelpers.waitWords(t, tickets(), v => localStamp(v))) || 'Waiting, with no date or reason given') + '.');
+  if (s.word === 'Waiting' && !s.helper) return {...m((clean(window.DashHelpers.waitWords(t, tickets(), v => localStamp(v))) || 'Waiting, with no date or reason given') + '.'), signin:t.waiting_on?.signin === true};
   if (t.status === 'review') {
     // a person moved it to Check by hand: say who, never that a helper finished
     const moved = ticketMovedBy(t, 'review');
@@ -2364,7 +2370,7 @@ function ticketStripModel(t, run, fresh) {
     const said = {waiting:'In line to be prepared. Start still works.', preparing:'Preparing: reading the links and filling in the ticket.',
       prepared:'Prepared' + (prep.at ? ' ' + time(prep.at) : '') + '.' + (noTool ? '' : ' Press ' + ticketStartWord(t) + ' to begin.'), not_prepared:'Not prepared yet. Start still works.'}[prep.state];
     // ORCH-3774: Save while the helper is signed out starts nothing; the one line says what it waits for
-    if (prep.state === 'waiting' && prep.signin === true && typeof prep.why === 'string' && prep.why) return {...m(clean(prep.why).replace(/[.]?$/, '.')), prepare:prep.state};
+    if (prep.state === 'waiting' && prep.signin === true && typeof prep.why === 'string' && prep.why) return {...m(clean(prep.why).replace(/[.]?$/, '.')), prepare:prep.state, signin:true};
     return {...m(said), prepare:prep.state};
   }
   if (run?.running || run?.state === 'maybe-stale') {
@@ -2587,7 +2593,7 @@ function ticketSelectedTab(t) {
 // shape of the kit's answer record. They show under the ticket's questions, not on a tab of their own.
 function ticketReviewAnswers(t) {
   return array(t.questions).filter(q => q.answer != null && q.decision && typeof q.decision === 'object')
-    .map(q => ({id:'core:q:' + t.id + ':' + q.id, ticket:t.id, key:q.id, text:q.text, by:(window.DashHelpers.listedName && window.DashHelpers.listedName(q.answered_by)) || q.answered_by, via:q.via, at:q.at, card:q.card || {}, shown:q.shown, decision:q.decision}))
+    .map(q => ({id:'core:q:' + t.id + ':' + q.id, ticket:t.id, key:q.id, text:q.text, by:(window.DashHelpers.listedName && window.DashHelpers.listedName(q.answered_by)) || q.answered_by, via:q.via, device:q.device, at:q.at, card:q.card || {}, shown:q.shown, decision:q.decision}))
     .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
 }
 const ticketTabList = t => [['overview', 'Overview', null], ['conversation', 'Conversation', conversationCount(t)], ['tasks', 'Tasks', array(t.checklist).length], ['files', 'Files', ticketFileCount(t)], ['activity', 'Activity', activityRows(t, 'All').length]];
@@ -2878,11 +2884,12 @@ function ticketFocusTalk(tid, i) {
 // menu that holds every other ticket action (Move to, Copy link, Make a copy, Add a sub-ticket, Repeat…). No "⋯".
 function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
   const m = ticketStripModel(t, run, fresh), main = [], kidsDone = !questions(t).length && !run?.running ? ticketKidsAllDone(t) : null;
-  if (kidsDone) { m.sentence = (kidsDone.length === 1 ? 'Its sub-ticket is done.' : 'All ' + kidsDone.length + ' sub-tickets are done.') + ' Mark it Done when nothing else is left.'; delete m.prepare; }
+  if (kidsDone) { m.sentence = (kidsDone.length === 1 ? 'Its sub-ticket is done.' : 'All ' + kidsDone.length + ' sub-tickets are done.') + ' Mark it Done when nothing else is left.'; delete m.prepare; delete m.signin; }
   const quiet = t.quiet_since ? window.DashHelpers.quietWords(t.quiet_since, now()) : '';  // G2
   if (quiet) m.sentence = (/^(Updated |No helper is working on it)/.test(m.sentence || '') || !m.sentence ? '' : m.sentence + ' ') + quiet + '.';  // one line: Quiet since replaces Updated (and the no-helper line, ORCH-415)
   if (ticketHelperLive(t, run)) return ticketWorkingStrip(t, run, m, quiet, menu, tabs);
-  let filled = false, cost = null;
+  // ORCH-4886: a start greyed by the sign-in says so with its Sign in; the line under the title does not say it again
+  let filled = false, cost = null, signInSaid = false;
   if (!snapshot) {
     // Reopen puts it back in To do (ORCH-235): Working is only shown while a helper runs
     // ORCH-2140: Looks good / Send back sit under the Result card (W4) and a question is answered in its card (W3),
@@ -2909,7 +2916,7 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
         // Open in Live (which then is outlined)
         const plain = main.length > 0, next = !plain && !questions(t).length && !window.DashHelpers.helperStartReason?.(state?.logins);
         const start = ticketStartPick(t, next);
-        if (start) { main.push(start); if (!plain) cost = ticketStartCost(t); if (next) filled = true; }
+        if (start) { main.push(start); signInSaid = m.signin === true && !quiet && !!window.DashHelpers.helperStartReason?.(state?.logins); if (!plain) cost = ticketStartCost(t); if (next) filled = true; }
       }
     }
   }
@@ -2922,7 +2929,7 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
       h('div', {className:'grow ticket-strip-text'}, ticketBack(),
         h('div', {className:'t-meta strip-kicker', 'data-key':'ticket-state-line'}, head),
         h('h1', {className:'t-title title-clamp'}, inlineField(t, 'title')),
-        h('p', {className:'t-meta', 'data-key':'ticket-sentence'}, ticketTurnSentence(t, m)), ticketSpaceLine(t), cost, railFacts(t),
+        signInSaid ? null : h('p', {className:'t-meta', 'data-key':'ticket-sentence'}, ticketTurnSentence(t, m)), ticketSpaceLine(t), cost, railFacts(t),
         ticketBar(t, run, main, menu, filled), ticketDropPlace(t))),
     tabs);
 }
@@ -3362,6 +3369,7 @@ function detail(t) {
   // Send back under the result. The full history is on Activity, the chat on Ticket chat; the conversation (O-07
   // improved) on its own tab beside Overview.
   const overview = [
+    typeof serverSigninNotices === 'function' ? serverSigninNotices(t) : null,
     ticketBringBackRow(t),
     ticketPreviewServices(t),
     fresh && !openQuestions.length && ticketNoHelperTool() ? ticketTwoWays(t) : null,
@@ -3721,6 +3729,14 @@ function flushPending() {
 addEventListener('pagehide', flushPending);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushPending(); });
 function mountQuestion(host, q, context = {}) {
+  // ORCH-5315: a merge card takes no typed answer; wherever its question would get a box, it gets the way to its card
+  const raw = array(ticketOf(q.ticket)?.questions).find(x => x && x.id === q.id);
+  if (typeof mergeAsk === 'function' && mergeAsk(raw)) {
+    const link = ticketCardLink({id:q.ticket}, raw);
+    link.addEventListener('click', () => { if (context.dialog) window.orch.close(context.dialog); });
+    host.replaceChildren(link);
+    return;
+  }
   let sendAnswer;
   // ORCH-4616: the question as the page holds it now; a taken-back one is closed, its card has nothing left to do
   const takenBack = () => !!array(ticketOf(q.ticket)?.questions).find(x => x && x.id === q.id)?.taken_back;
@@ -4014,6 +4030,27 @@ async function runEmbedAct(req) {
 }
 addEventListener('message', e => { const req = embedActRequest(e); if (req) runEmbedAct(req); });
 
+// Sign in on a shipped add-on page's row (Skills, ORCH-4619): the page names one of the workspace's servers and what to
+// call it; the dashboard opens its own Sign in window (pages/serversignin.js), only right after the person's click, and
+// tells the page when the person is signed in. Nothing of the sign-in itself ever goes to the page.
+const EMBED_SERVER = /^[a-z0-9_][a-z0-9_-]{0,63}$/;
+function embedSigninRequest(e) {
+  const data = e && e.data;
+  if (!data || typeof data !== 'object' || data.type !== 'orch.signin') return null;
+  const shown = shippedFrame(e);
+  if (!shown || typeof data.id !== 'string' || !EMBED_IDEA_ID.test(data.id)) return null;
+  if (typeof data.server !== 'string' || !EMBED_SERVER.test(data.server)) return null;
+  const label = typeof data.label === 'string' && data.label.trim() && data.label.length <= 80 && !EMBED_ACT_HIDDEN.test(data.label) ? data.label.trim() : data.server;
+  return {...shown, id:data.id, server:data.server, label, clicked:personClicked()};
+}
+function runEmbedSignin(req) {
+  const reply = msg => { try { req.frame.contentWindow?.postMessage({...msg, id:req.id}, '*'); } catch (_) { /* The page was left. */ } };
+  if (!req.clicked) return reply({type:'orch.act.failed', error:NO_CLICK});
+  if (document.querySelector('dialog[open]')) return;
+  serverSignin({name:req.server, label:req.label}, {done:() => reply({type:'orch.act.done', answer:{changed:true}})});
+}
+addEventListener('message', e => { const req = embedSigninRequest(e); if (req) runEmbedSignin(req); });
+
 // Save in a shipped add-on page's editor (Skills, ORCH-840): the shown page names an opaque item id of ITS add-on,
 // the revision it loaded and the text. Only right after the person's own click (Save), one at a time. The dashboard
 // runs `orch <that add-on> act save --value=<revision> -- <id>` with the text on stdin; the add-on resolves the id,
@@ -4139,12 +4176,12 @@ async function sendEmbedMessage(req) {
   embedSendBusy = true;
   try {
     const r = await sendAndStart(req.ticket, req.text);
-    reply(r.ok ? {type:'orch.send.done', ticket:req.ticket, delivered:r.delivered, queued:r.queued, started:r.started} : {type:'orch.send.failed', error:r.error});
+    reply(r.ok ? {type:'orch.send.done', ticket:req.ticket, delivered:r.delivered, queued:r.queued, started:r.started, busy:r.busy} : {type:'orch.send.failed', error:r.error});
   } finally { embedSendBusy = false; }
 }
 // The person's words to the agent on a ticket (`run.send`), and an agent started when none is on it (`run.start`):
 // the Factory page's Plan the run / Ask for changes, and the same buttons on Home and Review (ORCH-479).
-// {ok, delivered, queued, started} or {ok:false, error}.
+// {ok, delivered, queued, started, busy} or {ok:false, error}.
 async function sendAndStart(ticket, text) {
   const sent = await act('run.send', {ticket, text});
   if (!sent.ok) return {ok:false, error:String(sent.text || '').slice(0, 300)};
@@ -4157,7 +4194,8 @@ async function sendAndStart(ticket, text) {
   // words itself, and a second start would only be refused (422) and toast an error.
   const nothingOn = r.state === 'none' && !delivered;
   const started = nothingOn ? await act('run.start', {ticket}) : null;
-  return {ok:true, delivered, queued, started:!!started?.ok};
+  // busy: a helper is on the ticket, or every helper place is in use and the start waits in line (act: queued)
+  return {ok:true, delivered, queued, started:!!started?.ok, busy:!nothingOn || !!started?.queued};
 }
 addEventListener('message', e => { const req = embedSendRequest(e); if (req) sendEmbedMessage(req); });
 

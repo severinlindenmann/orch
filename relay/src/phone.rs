@@ -100,7 +100,7 @@ async fn pair(State(app): State<AppState>, body: Bytes) -> Res<(StatusCode, Json
         )
         .optional()?;
     let Some((pid, exp, used)) = row else {
-        return Err(unauthorized());
+        return Err(unknown_pair_code());
     };
     if used || exp < now() {
         return Err(gone("This pairing code was already used or has expired."));
@@ -1281,30 +1281,38 @@ impl Drop for UploadSlot {
     }
 }
 
-/// `POST /v1/phone/blobs`: raw bytes, stored like workspace blobs (encrypted), uploader = this phone.
-async fn upload_blob(
-    State(app): State<AppState>,
-    h: HeaderMap,
-    body: axum::body::Body,
-) -> Res<(StatusCode, Json<Value>)> {
-    use futures_util::StreamExt;
-    use sha2::{Digest, Sha256};
-    // Authenticate before reading a single body byte.
-    let pid = {
-        let c = app.db.lock().unwrap();
-        auth::phone(&c, &h)?.0
-    };
-    let too_big = || too_large("Files can be at most 25 MB.");
+/// Set on a request whose upload slot and day budget `webapp::session_layer` already holds (it has to read a web
+/// browser's body for the proof, so it reserves first, ORCH-4843).
+#[derive(Clone)]
+pub(crate) struct UploadReserved;
+
+/// What one upload holds; given back when dropped.
+pub(crate) struct UploadHold<'a> {
+    _slot: UploadSlot,
+    _permit: tokio::sync::SemaphorePermit<'a>,
+}
+
+fn announced_len(h: &HeaderMap) -> Res<Option<usize>> {
     let announced = h
         .get(axum::http::header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<usize>().ok());
     if announced.is_some_and(|n| n > MAX_PHONE_BLOB) {
-        return Err(too_big());
+        return Err(too_large("Files can be at most 25 MB."));
     }
-    // One upload at a time per phone, and a daily budget that counts what is in flight: the check and the
-    // reservation happen together under the database lock, before a body byte is read.
-    let _slot = {
+    Ok(announced)
+}
+
+/// One upload at a time per phone, a daily budget that counts what is in flight, and one of the relay's few
+/// memory slots. Called before a body byte is read.
+pub(crate) async fn reserve_upload<'a>(
+    app: &'a AppState,
+    pid: &str,
+    h: &HeaderMap,
+) -> Res<UploadHold<'a>> {
+    let announced = announced_len(h)?;
+    // The check and the reservation happen together under the database lock.
+    let slot = {
         let c = app.db.lock().unwrap();
         let used: i64 = c.query_row(
             "SELECT COALESCE(SUM(size),0) FROM blobs WHERE uploader=?1 AND created_at>?2",
@@ -1313,21 +1321,21 @@ async fn upload_blob(
         )?;
         let want = announced.unwrap_or(MAX_PHONE_BLOB) as i64;
         let mut live = app.upload_inflight.lock().unwrap();
-        if live.contains_key(&pid) || used + want > PHONE_UPLOAD_DAY {
+        if live.contains_key(pid) || used + want > PHONE_UPLOAD_DAY {
             return Err(ApiError {
                 status: StatusCode::TOO_MANY_REQUESTS,
                 code: "rate_limited",
                 message: "Too many uploads. Try again later.".into(),
             });
         }
-        live.insert(pid.clone(), want);
+        live.insert(pid.to_string(), want);
         UploadSlot {
             app: app.clone(),
-            pid: pid.clone(),
+            pid: pid.to_string(),
         }
     };
     // A few uploads in flight per relay (memory); do not wait for ever.
-    let _permit = tokio::time::timeout(app.upload_wait(), app.upload_slots.acquire())
+    let permit = tokio::time::timeout(app.upload_wait(), app.upload_slots.acquire())
         .await
         .map_err(|_| ApiError {
             status: StatusCode::SERVICE_UNAVAILABLE,
@@ -1335,8 +1343,16 @@ async fn upload_blob(
             message: "The relay is busy. Try again in a moment.".into(),
         })?
         .map_err(internal)?;
+    Ok(UploadHold {
+        _slot: slot,
+        _permit: permit,
+    })
+}
+
+/// The upload's body, at most 25 MB, with the idle, total and minimum-speed limits (a slow one frees its slot).
+pub(crate) async fn read_upload(app: &AppState, body: axum::body::Body) -> Res<Vec<u8>> {
+    use futures_util::StreamExt;
     let mut buf: Vec<u8> = Vec::new();
-    let mut hasher = Sha256::new();
     let mut stream = body.into_data_stream();
     let started = std::time::Instant::now();
     let timeout = || ApiError {
@@ -1363,16 +1379,36 @@ async fn upload_blob(
             return Err(timeout());
         }
         if buf.len() + chunk.len() > MAX_PHONE_BLOB {
-            return Err(too_big());
+            return Err(too_large("Files can be at most 25 MB."));
         }
-        hasher.update(&chunk);
         buf.extend_from_slice(&chunk);
     }
+    Ok(buf)
+}
+
+/// `POST /v1/phone/blobs`: raw bytes, stored like workspace blobs (encrypted), uploader = this phone.
+async fn upload_blob(
+    State(app): State<AppState>,
+    reserved: Option<axum::Extension<UploadReserved>>,
+    h: HeaderMap,
+    body: axum::body::Body,
+) -> Res<(StatusCode, Json<Value>)> {
+    use sha2::{Digest, Sha256};
+    // Authenticate before reading a single body byte.
+    let pid = {
+        let c = app.db.lock().unwrap();
+        auth::phone(&c, &h)?.0
+    };
+    let _hold = match reserved {
+        Some(_) => None,
+        None => Some(reserve_upload(&app, &pid, &h).await?),
+    };
+    let mut buf = read_upload(&app, body).await?;
     if buf.is_empty() {
         return Err(invalid("The file is empty."));
     }
     let size = buf.len();
-    let sha = hex::encode(hasher.finalize());
+    let sha = hex::encode(Sha256::digest(&buf));
     let id = rand_id("b_", 16);
     crate::crypto::seal_in_place(&app.key, &id, &mut buf);
     if let Err(e) = tokio::fs::write(app.blob_path(&id), &buf).await {

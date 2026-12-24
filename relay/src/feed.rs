@@ -450,6 +450,9 @@ fn owner_state(c: &Connection, key: &crate::crypto::Key, sender: &str, st: &Valu
         return Ok(()); // a v1 question: no relay state for it
     };
     if fanout::owner_of(&item) != sender {
+        if !msgv2::knows_item(c, of, &item, sender)? {
+            return Err(not_found("No such message to update."));
+        }
         return Err(not_allowed(
             "You may not send this state: only the item's owner settles it.",
         ));
@@ -486,13 +489,14 @@ fn owner_state(c: &Connection, key: &crate::crypto::Key, sender: &str, st: &Valu
 
 /// `POST /v1/messages` with `to` = `person` or a chat id (§12.1). Called by api.rs after auth, `from`, the
 /// envelope rule and the duplicate check. Returns the stored message.
-pub fn accept_ws(
+pub(crate) fn accept_ws(
     c: &Connection,
     key: &crate::crypto::Key,
     me: &str,
     mut m: Value,
     digest: &str,
     chk: &crate::signgate::V2Check,
+    taken: &crate::api::IdUse,
 ) -> Res<Value> {
     if fanout::ms_ingress(&m) == "refused_relay_field" {
         return Err(invalid(
@@ -537,7 +541,7 @@ pub fn accept_ws(
     }
     let world = world_for(c, key, &m)?;
     if kind == "state" && sub == "read" {
-        return ws_read(c, key, me, m, digest, chk);
+        return ws_read(c, key, me, m, digest, chk, taken);
     }
     match fanout::reach(&world, &m) {
         Err("unknown_chat") => {
@@ -577,6 +581,7 @@ pub fn accept_ws(
         }
     }
     msgv2::check_attachments(c, me, &m)?;
+    taken.refuse_other()?;
     m["via"] = json!({"by": "workspace"});
     store_checked(c, key, &mut m, digest, chk)?;
     tx.commit()?;
@@ -669,6 +674,7 @@ fn ws_read(
     mut m: Value,
     digest: &str,
     chk: &crate::signgate::V2Check,
+    taken: &crate::api::IdUse,
 ) -> Res<Value> {
     let Some(reader) = fanout::ms_reader(&m) else {
         return Err(not_allowed(
@@ -688,6 +694,7 @@ fn ws_read(
         match move_mark(c, &reader, &chat_id, &inside, upto)? {
             Mark::Kept(n) => Ok(json!({"id": m["id"], "kept": true, "read_up_to": n})),
             Mark::Moved(_) => {
+                taken.refuse_other()?;
                 m["via"] = json!({"by": "workspace"});
                 store_checked(c, key, &mut m, digest, chk)?;
                 Ok(m)
@@ -1185,8 +1192,31 @@ impl Drop for Slot {
     }
 }
 
+/// The workspaces on the device's list as it is now, as a JSON array.
+fn device_list(c: &Connection, pid: &str) -> rusqlite::Result<String> {
+    let list: String = c.query_row("SELECT workspaces FROM phones WHERE id=?1", [pid], |r| {
+        r.get(0)
+    })?;
+    Ok(serde_json::to_string(&store::parse_ws_list(&list)).unwrap_or("[]".into()))
+}
+
+/// ORCH-4939: did a workspace on the device's list send it something in the old format after `seen`? Those rows are
+/// not feed items (the device reads them over `/v1/phone/*`), so the live stream only says that there is something
+/// new. `seen` moves to the newest row stored, so each look reads only the rows that came since the last one.
+fn old_format_news(c: &Connection, pid: &str, seen: &mut i64) -> rusqlite::Result<bool> {
+    let (newest, news): (Option<i64>, bool) = c.query_row(
+        "SELECT MAX(m.seq), COALESCE(MAX(m.type NOT LIKE 'm2:%' AND m.to_addr IN ('phones', ?1)
+                AND m.from_addr IN (SELECT value FROM json_each(?2))), 0)
+         FROM messages m WHERE m.seq>?3",
+        rusqlite::params![pid, device_list(c, pid)?, *seen],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    *seen = newest.unwrap_or(*seen);
+    Ok(news)
+}
+
 /// `GET /v1/feed/live` (device auth): SSE, `id:` = the cursor, first everything after `Last-Event-ID` (or
-/// `?after=`), then live. Ends when the device is cut (signed out, removed, paired again).
+/// `?after=`), then live. `event: changed` (no id, empty data) = something came in the old format. Ends when the device is cut (signed out, removed, paired again).
 async fn live(
     State(app): State<AppState>,
     h: HeaderMap,
@@ -1198,14 +1228,17 @@ async fn live(
         .map(String::from)
         .or_else(|| q.get("after").cloned());
     let start = cursor_arg(resume.as_ref())?;
-    let (pid, tok) = {
+    let (pid, tok, seen) = {
         let c = app.db.lock().unwrap();
         let (pid, _, _) = auth::phone(&c, &h)?;
         let tok: String =
             c.query_row("SELECT token_hash FROM phones WHERE id=?1", [&pid], |r| {
                 r.get(0)
             })?;
-        (pid, tok)
+        let seen: i64 = c.query_row("SELECT COALESCE(MAX(seq), 0) FROM messages", [], |r| {
+            r.get(0)
+        })?;
+        (pid, tok, seen)
     };
     {
         let mut m = app.feed_streams.lock().unwrap();
@@ -1226,13 +1259,13 @@ async fn live(
         id: pid.clone(),
     };
     let body = futures_util::stream::unfold(
-        (start, std::collections::VecDeque::<Value>::new()),
-        move |(mut cursor, mut queue)| {
+        (start, seen, std::collections::VecDeque::<Value>::new()),
+        move |(mut cursor, mut seen, mut queue)| {
             let (app, pid, tok) = (app.clone(), pid.clone(), tok.clone());
             async move {
                 loop {
                     if let Some(e) = queue.pop_front() {
-                        return Some((e, (cursor, queue)));
+                        return Some((e, (cursor, seen, queue)));
                     }
                     let notified = app.notify.notified();
                     tokio::pin!(notified);
@@ -1248,6 +1281,13 @@ async fn live(
                             .flatten();
                         if cur.as_deref() != Some(tok.as_str()) {
                             return None; // cut: signed out, removed or paired again
+                        }
+                        let news = old_format_news(&c, &pid, &mut seen).unwrap_or_else(|e| {
+                            tracing::warn!("feed stream: {e}");
+                            false
+                        });
+                        if news {
+                            queue.push_back(Value::Null); // no feed item: the `changed` event
                         }
                         match page(&c, &app.key, &pid, cursor, 50) {
                             Ok((items, next, more)) => {
@@ -1275,6 +1315,9 @@ async fn live(
     )
     .map(move |item| {
         let _open = &slot;
+        if item.is_null() {
+            return Ok(Event::default().event("changed").data("{}"));
+        }
         Ok::<_, Infallible>(
             Event::default()
                 .id(item["cursor"].as_str().unwrap_or(""))

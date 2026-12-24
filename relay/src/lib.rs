@@ -2,6 +2,7 @@ pub mod admin;
 pub mod api;
 pub mod auth;
 pub mod cli;
+pub mod connect;
 pub mod crypto;
 pub mod error;
 pub mod fanout;
@@ -52,6 +53,7 @@ pub mod webhook_proof;
 pub mod webhooks;
 pub mod webpush;
 pub mod wipe;
+pub mod wslimits;
 
 use std::time::{Duration, Instant};
 
@@ -105,8 +107,16 @@ pub fn purge_run(app: &state::AppState, at: i64, pause: Duration) -> PurgeRun {
         *gone.borrow_mut() = mac::purge(c, at);
         Ok(0)
     });
-    for id in gone.into_inner() {
-        let _ = std::fs::remove_file(mac::blob_dir(app).join(id));
+    let dir = mac::blob_dir(app);
+    let mut gone = gone.into_inner();
+    let stray = std::cell::RefCell::new(Vec::new());
+    let _ = hold(&|c| {
+        *stray.borrow_mut() = mac::stray_files(c, &dir, at);
+        Ok(0)
+    });
+    gone.extend(stray.into_inner());
+    for id in gone {
+        let _ = std::fs::remove_file(dir.join(id));
     }
     run.into_inner()
 }

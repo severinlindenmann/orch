@@ -565,14 +565,15 @@ def fetch(root: Path, pid: str) -> dict:
     if folder is None:
         raise Refused("Too many reports with this name here. Delete old ones: orch diag delete reports")
     try:
-        try:
-            n = _unpack(data, ref, folder)
-        except (tarfile.TarError, ValueError, OSError):
-            raise Refused("That shared problem could not be read. Nothing was kept.") from None
+        # first who it is from: a half-fetched report never looks like one made here
         keep = ("id", "ref", "from", "from_name", "shared_at", "created_at")
         (folder / FROM).write_text(
             json.dumps({k: meta.get(k) for k in keep}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
+        try:
+            n = _unpack(data, ref, folder)
+        except (tarfile.TarError, ValueError, OSError):
+            raise Refused("That shared problem could not be read. Nothing was kept.") from None
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)  # exactly the folder this call made
         raise
