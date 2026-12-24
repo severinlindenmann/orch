@@ -1087,6 +1087,8 @@ test('ORCH-5451: an ask list orch cannot read is named, never shown as the defau
   assert.match(text(bad), /cannot read \.orch\/ask-when\.md: it is not saved as UTF-8 text; save it again as UTF-8\./);
   assert.ok(!/default list\. Helpers ask you/.test(text(bad)) && !keys(bad).includes('set-ask-list'));
   assert.ok(!keys(bad).includes('set-ask-open') && keys(bad).includes('set-ask-reset'), 'no Edit that Save would refuse, but a way out');
+  const link = card({lines:[], own:true, other:true, unreadable:'it is a link; put a plain text file there', by_hand:true});
+  assert.ok(!keys(link).includes('set-ask-reset') && !keys(link).includes('set-ask-open'), 'no button that can only be refused');
   const own = card({lines:['Money'], own:true, other:false});
   assert.ok(keys(own).includes('set-ask-open') && keys(own).includes('set-ask-list') && !keys(own).includes('set-ask-unreadable'));
 });
