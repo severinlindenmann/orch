@@ -190,8 +190,8 @@ def test_the_result_card_shows_each_picture_once_and_not_the_options(proj, run, 
 
 
 def test_a_result_saved_again_after_its_evidence_shows_on_the_card(proj, run, new_ticket):
-    """ORCH-5461: a helper saves the picture again after ticking its step: the card shows the new version and its digest
-    changes (it kept the old copy only). Saving the same bytes again changes nothing."""
+    """ORCH-5461: a helper saves the picture again after ticking its step: the card shows the new version and
+    its digest changes (it kept the old copy only). Saving the same bytes again changes nothing."""
     tid = new_ticket("Poster")
     art = proj / ".orch" / "tickets" / tid / "artifacts"
     art.mkdir(parents=True, exist_ok=True)
