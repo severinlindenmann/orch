@@ -343,10 +343,11 @@ def missed_nightlies(runs_: list[dict], branch: str, t: datetime) -> list[dict]:
     and was cancelled, and the 03:17 e2e did not run at all). Per workflow that had a scheduled run on the
     branch: no scheduled run for NIGHTLY_DUE_H hours, the newest one cancelled or skipped, still not finished
     NIGHTLY_STUCK_H hours after it was made, or made NIGHTLY_LATE_MIN or more after its usual time of day (the
-    earliest time of day among its runs: GitHub delays a schedule, it never runs one early). A workflow
-    scheduled more than once a day (two scheduled runs under NIGHTLY_MIN_GAP_H apart) is no nightly and is
-    skipped: its earliest time of day is no slot (ORCH-2468, hourly live-check read as 11 h late), and so is
-    one in MANY_A_DAY (ORCH-2962: GitHub delivered only one hourly live-check slot a day)."""
+    earliest time of day among its runs: GitHub delays a schedule, it never runs one early). A workflow with
+    two nightly runs under NIGHTLY_MIN_GAP_H apart is never late: its earliest time of day is no slot
+    (ORCH-2468, hourly live-check read as 11 h late). The other causes still count for it, as a nightly
+    started a second time by hand is such a pair too (ORCH-5658). A workflow in MANY_A_DAY is skipped
+    (ORCH-2962: GitHub delivered only one hourly live-check slot a day)."""
     sched = [r for r in runs_ if r.get("headBranch") == branch and is_nightly(r)]
     out: list[dict] = []
     for wf in sorted({str(r.get("workflowName") or "?") for r in sched}):
@@ -357,8 +358,9 @@ def missed_nightlies(runs_: list[dict], branch: str, t: datetime) -> list[dict]:
         made = [ts(r.get("createdAt")) for r in mine]
         if wf in MANY_A_DAY:
             continue
-        if any(hours(a - b) < NIGHTLY_MIN_GAP_H for a, b in zip(made, made[1:], strict=False)):  # type: ignore[operator]
-            continue
+        # two runs close together: no usual time of day to be late against. The other causes still count:
+        # a nightly started a second time by hand is such a pair too (ORCH-5658)
+        close = any(hours(a - b) < NIGHTLY_MIN_GAP_H for a, b in zip(made, made[1:], strict=False))  # type: ignore[operator]
         newest, when = mine[0], ts(mine[0].get("createdAt"))
         assert when is not None
         slot = min(_minute(ts(r.get("createdAt"))) for r in mine)  # type: ignore[arg-type]
@@ -373,7 +375,7 @@ def missed_nightlies(runs_: list[dict], branch: str, t: datetime) -> list[dict]:
         elif newest.get("status") != "completed" and hours(t - when) >= NIGHTLY_STUCK_H:
             cause = "stuck"
             why = f"the nightly run of {when.strftime('%d %b %H:%M')} UTC is still not finished"
-        elif len(mine) > 1 and late >= NIGHTLY_LATE_MIN:
+        elif len(mine) > 1 and not close and late >= NIGHTLY_LATE_MIN:
             cause = "late"
             why = (
                 f"the nightly run started {late // 60} h {late % 60:02d} min after its usual time "

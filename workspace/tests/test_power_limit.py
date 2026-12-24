@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import cli, doctorpass, health, procs, services, stuck, worktrees
+from orch import cli, doctorpass, health, procs, services, setupcheck, stuck, worktrees
 from orch import needs as needs_mod
 
 SRC = Path(procs.__file__).resolve().parent
@@ -314,6 +314,7 @@ def test_background_work_waits_while_the_computer_is_busy(ws, monkeypatch):
     worktrees._spawn_clean(ws, "--trash")
     assert health.soon(ws, force=True) is False
     assert _doctorpass_soon(ws) is False
+    assert setupcheck.soon(ws) is False
     assert procs.background_start(ws, ["x"]) is False
     assert f.started == []
     load["now"] = 0.4  # the load is gone: the next command starts the work
@@ -376,8 +377,10 @@ THROUGH_THE_BUDGET = {
     ("stuck.py", "_spawn_look"): ["needs", "--look-at-pulls"],
     ("health.py", "soon"): ["logins", "--json"],
     ("doctorpass.py", "soon"): ["doctor", "pass", "--json"],
+    ("setupcheck.py", "soon"): ["doctor", "workspace", "--json"],
     ("worktrees.py", "_spawn_clean"): ["copy", "clean"],
     ("renew.py", "start"): ["logins", "renew"],
+    ("mcpweb.py", "start"): ["mcp", "signin", "docs", "--page", "work"],
 }
 OWN_RULE = {
     ("runs.py", "start"): "a helper's run on a ticket: the run lock, the brake's cap per ticket, live_max",
@@ -444,8 +447,10 @@ def _spawners(ws, monkeypatch):
         ("stuck.py", "_spawn_look"): lambda: stuck._spawn_look(ws),
         ("health.py", "soon"): lambda: health.soon(ws, force=True),
         ("doctorpass.py", "soon"): lambda: _doctorpass_soon(ws),
+        ("setupcheck.py", "soon"): lambda: setupcheck.soon(ws),
         ("worktrees.py", "_spawn_clean"): lambda: worktrees._spawn_clean(ws, "--trash"),
         ("renew.py", "start"): lambda: _renew_start(ws, monkeypatch),
+        ("mcpweb.py", "start"): lambda: _mcp_signin_start(ws, monkeypatch),
     }
 
 
@@ -465,6 +470,21 @@ def _renew_start(ws, monkeypatch):
     )  # a person pressed it
     try:
         renew.start(ws, "claude")
+    except Refused:
+        return False
+    return True
+
+
+def _mcp_signin_start(ws, monkeypatch):
+    from orch import mcpsignin, mcpweb, renew
+    from orch.errors import Refused
+
+    on_the_list = {"name": "docs", "server": {"url": "https://mcp.example.com"}}
+    monkeypatch.setattr(mcpsignin, "target", lambda root, name: on_the_list)
+    monkeypatch.setattr(renew, "person_only", lambda *a, **k: None)  # a person pressed it
+    monkeypatch.setattr(mcpweb, "LINK_WAIT", 0)  # no worker runs here, so no link comes
+    try:
+        mcpweb.start(ws, "docs")
     except Refused:
         return False
     return True
@@ -537,7 +557,7 @@ def test_doctor_names_the_limits_and_the_count(ws, run, monkeypatch):
     monkeypatch.setattr(procs, "_load_per_core", lambda: 0.3)
     helpers = (  # ORCH-2502: the helpers orch starts by itself, their limit and the count
         " It starts no more helpers by itself while 3 work, yours counted too (none works now); "
-        "change it with: orch config set workspace.auto_max <1-10>."
+        "change it with: orch config set workspace.auto_max <1-20>."
     )
     assert procs.power_words(ws) == (
         "orch runs at most 4 background tasks at once in this workspace (none runs now). "

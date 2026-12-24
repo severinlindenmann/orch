@@ -78,11 +78,13 @@ def test_the_helper_cannot_put_its_own_words_on_an_orch_card(tk, run):
 @pytest.mark.parametrize(
     "command, words",
     [
-        ("orch config set workspace.agent codex", "cannot run from a card"),
         ("orch config set workflow.reviewer maybe", "takes on or off"),
-        ("orch config set workflow.reviewer on --by human:x", "cannot run from a card"),
-        ("orch ticket new hello", "cannot run from a card"),
-        ("orch checks run lint", "cannot run from a card"),
+        ("orch config set workflow.reviewer on --by human:x", "Leave --by out"),
+        ("orch review security 5670 fixed-by 5728 --by=human:x", "Leave --by out"),
+        ("orch", "whole orch command"),
+        ("ORCH review security 5670 fixed-by 5728", "by its name"),
+        ("env orch review security 5670 fixed-by 5728", "by its name"),
+        ("uv run orch review security 5670 fixed-by 5728", "by its name"),
         ("/tmp/orch config set workflow.reviewer on", "by its name"),
         ("orch config set workflow.reviewer on; rm -rf ~", "no shell operators"),
         ("orch config set workflow.reviewer on && true", "no shell operators"),
@@ -776,6 +778,50 @@ def test_the_card_answers_itself_only_after_exit_0_and_a_green_check(tk, run, si
     assert "The card is answered" in said[-1]
 
 
+def _asked_by_a_sub_tickets_helper(run, monkeypatch, parent, command):
+    """ORCH-5659: the helper of a sub-ticket asks the run card on its parent. Returns (sub, question) and
+    the list every answer handed on lands in, as (the ticket whose helper gets it, the entry)."""
+    from orch import runs_live
+
+    code, out, err = run("ticket", "new", "Upload the build", "--parent", parent, "--json", "--by", ME)
+    assert code == 0, out + err
+    sub = json.loads(out)["id"]
+    monkeypatch.setenv("ORCH_RUN", "r_sub12345")
+    monkeypatch.setenv("ORCH_TICKET", sub)
+    q = _card(run, parent, command)
+    monkeypatch.delenv("ORCH_RUN")
+    monkeypatch.delenv("ORCH_TICKET")
+    assert q["from_ticket"] == sub
+    passed = []
+    monkeypatch.setattr(
+        runs_live,
+        "pass_answer",
+        lambda root, tid, entry, by, **k: passed.append((runs_live.answer_target(root, tid, entry), entry)),
+    )
+    return sub, q, passed
+
+
+def test_review_run_hands_the_answer_to_the_sub_tickets_helper_that_asked(tk, run, person_grant, monkeypatch):
+    root, tid = tk
+    sub, q, passed = _asked_by_a_sub_tickets_helper(
+        run, monkeypatch, tid, "orch config set workflow.reviewer_look on"
+    )
+    person_grant(root)
+    code, out, err = _run_card(run, root, tid, q["id"])
+    assert code == 0 and json.loads(out)["answered"], out + err
+    assert [(to, e["id"], e["answer"]) for to, e in passed] == [(sub, q["id"], "I ran it")]
+
+
+@POSIX
+def test_a_sign_in_from_the_card_tells_the_sub_tickets_helper_that_asked(tk, run, signin_here, monkeypatch):
+    root, tid = tk
+    sub, q, passed = _asked_by_a_sub_tickets_helper(run, monkeypatch, tid, "codex login")
+    monkeypatch.setattr(runcard, "_green", lambda root, name, exe=None: True)
+    _start(root, tid, q["id"])
+    assert runcard.signin(Path(root), tid, q["id"], _nonce(signin_here), say=lambda s: None) == 0
+    assert [(to, e["id"], e["answer"]) for to, e in passed] == [(sub, q["id"], "I ran it")]
+
+
 @POSIX
 def test_a_green_check_without_a_good_sign_in_answers_nothing(tk, run, signin_here, monkeypatch):
     root, tid = tk
@@ -980,10 +1026,10 @@ def demo_on(monkeypatch):
     )
 
 
-def test_an_addon_command_is_refused_unless_its_manifest_offers_it(tk, run):
+def test_an_addon_command_has_no_run_it_now_unless_its_manifest_offers_it(tk, run):
     _root, tid = tk
-    code, out, err = _ask(run, tid, "orch demo add notes")
-    assert code != 0 and "cannot run from a card" in out + err
+    spec = _card(run, tid, "orch demo add notes")["card"]["run"]
+    assert spec["class"] == "copy" and "op" not in spec  # only the terminal, after Enter (ORCH-4903)
 
 
 def test_an_addon_command_gets_the_addons_own_words(tk, run, demo_on):
@@ -1033,7 +1079,7 @@ def test_a_folder_slot_never_points_at_hidden_or_workspace_files(
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     code, out, err = _ask(run, tid, f"orch demo notes folder {folder}")
-    assert code != 0 and why in out + err and "cannot run from a card" not in out + err
+    assert code != 0 and why in out + err
 
 
 @pytest.mark.parametrize(
@@ -1045,10 +1091,10 @@ def test_a_folder_slot_never_points_at_hidden_or_workspace_files(
         "orch demo remove notes",
     ],
 )
-def test_an_addon_command_off_its_shapes_is_refused(tk, run, demo_on, command):
+def test_an_addon_command_off_its_shapes_has_no_run_it_now(tk, run, demo_on, command):
     _root, tid = tk
-    code, out, err = _ask(run, tid, command)
-    assert code != 0 and "cannot run from a card" in out + err
+    spec = _card(run, tid, command)["card"]["run"]
+    assert spec["class"] == "copy" and "op" not in spec  # only the terminal, after Enter (ORCH-4903)
 
 
 def test_the_person_runs_an_addon_command_from_the_card(tk, run, demo_on, person_grant, monkeypatch):
