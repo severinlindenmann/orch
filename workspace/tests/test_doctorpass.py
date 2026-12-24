@@ -163,7 +163,7 @@ NAMED = {**SETUP, "processes": [{"name": "guard", "label": "Subscription guard",
 
 
 def _real_pass(ws):
-    """A pass that asks the real list of running add-ons and the real rows (services is patched by the test)."""
+    """A pass with the real list of running add-ons and the real rows (the test patches services)."""
     sim = {k: v for k, v in FINE.items() if k != "background"}
     return doctorpass.run_pass(ws, sim=sim, cleanup=False)
 
