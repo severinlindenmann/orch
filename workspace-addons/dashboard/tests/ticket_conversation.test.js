@@ -232,7 +232,7 @@ test('chat "Added N files" counts a web page folder as one site, like the Files 
 const PEER_BY = 'agent:relay from ws_97mm7ei8zm';
 const handed = (extra = []) => ({id:'t_ho', created_at:T0, history:[{at:T0, by:'human:pat', text:'Created'},
   {at:'2026-11-17T08:01:00Z', by:'agent:claude', via:'relay', text:'Handed to Fernscout'},
-  {at:'2026-11-17T08:05:00Z', by:PEER_BY, via:'relay', text:'File from Fernscout: result.md - Result file of: Make the plant list (landed here: answer to your message)'},
+  {at:'2026-11-17T08:05:00Z', by:PEER_BY, via:'relay', text:'File from Fernscout: result.md - Result file of: Make the plant list (on this ticket as result.md) (landed here: answer to your message)'},
   {at:'2026-11-17T08:05:01Z', by:'agent:orch', text:'Attached result.md'},
   {at:'2026-11-17T08:05:02Z', by:PEER_BY, via:'relay', text:'Message from Fernscout: Finished: Make the plant list Fernscout finished 1 task. (landed here: answer to your message)'},
   ...extra]});
@@ -257,13 +257,19 @@ test('ORCH-5126: the hand-over, the other workspace\'s words and its file are in
 test('ORCH-5126: a file kept under another name is found by that name; one that is not on the ticket is named', () => {
   const c = context();
   const t = handed([{at:'2026-11-17T09:00:00Z', by:PEER_BY, via:'relay', text:'File from Fernscout: result.md - Second round (on this ticket as result (2).md) (landed here: answer to your message)'},
-    {at:'2026-11-17T10:00:00Z', by:PEER_BY, via:'relay', text:'File from Fernscout: big - old.zip - All of it (the file is not on this ticket: orch relay download m_abc) (landed here: it names this ticket)'}]);
+    {at:'2026-11-17T10:00:00Z', by:PEER_BY, via:'relay', text:'File from Fernscout: big-old.zip - All of it (the file is not on this ticket: orch relay download m_abc) (landed here: it names this ticket)'}]);
   const r = entries(c, t, [{name:'result.md'}, {name:'result (2).md'}]);
   const [off, second] = r.entries;
   assert.equal(second.peer.file.name, 'result (2).md'); assert.equal(second.peer.words, 'Second round');
-  assert.equal(off.peer.file, null); assert.equal(off.peer.name, 'big');
-  assert.match(text(run(c, 'convEntry(t, x)', {t, x:off})), /Sent a file: big/);
+  assert.equal(off.peer.file, null); assert.equal(off.peer.name, 'big-old.zip');
+  assert.match(text(run(c, 'convEntry(t, x)', {t, x:off})), /Sent a file: big-old\.zip/);
   assert.equal(r.entries.filter(x => x.kind === 'files').length, 0);
+});
+test('ORCH-5126: a sent name alone never picks a file of the ticket', () => {
+  const c = context();
+  const t = {id:'t', created_at:T0, history:[{at:T0, by:PEER_BY, via:'relay', text:'File from Fernscout: contract.pdf - see it (landed here: it names this ticket)'}]};
+  const [said] = entries(c, t, [{name:'contract.pdf'}]).entries.filter(x => x.kind === 'peer');
+  assert.equal(said.peer.file, null, 'our own contract.pdf is not shown as theirs');
 });
 test('ORCH-5126: only a line core wrote for another workspace reads as its message', () => {
   const c = context();

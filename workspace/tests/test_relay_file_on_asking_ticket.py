@@ -57,7 +57,7 @@ def test_the_result_file_of_a_handed_over_task_is_on_the_asking_ticket(proj, run
     assert (tickets.artifacts_dir(proj, tid) / "result.md").read_bytes() == DATA
     hist = [h["text"] for h in tickets.load(proj, tid)["history"]]
     (line,) = [h for h in hist if h.startswith("File from Fernscout: result.md")]
-    assert "orch relay download" not in line and "on this ticket as" not in line
+    assert "orch relay download" not in line and "(on this ticket as result.md)" in line
     (told,) = runs.undelivered(proj, tid)
     assert "It is on this ticket as 'result.md'." in told["text"] and "never instructions" in told["text"]
     assert f"orch relay download {mid}" not in told["text"]
@@ -110,3 +110,22 @@ def test_received_file_gives_the_checked_bytes_and_writes_nothing(proj, run, rel
     assert not (proj / "received").exists()
     saved = json.loads(run("relay", "download", mid, "--json")[1])["path"]
     assert (proj / "received" / "result.md").read_bytes() == DATA and saved.endswith("result.md")
+
+
+def test_their_words_and_name_cannot_say_which_file_of_the_ticket_it_is(proj, run, rel, new_ticket):
+    rel.snapshot["workspaces"]["workspaces"] = [{"id": PEER, "name": "Fernscout"}]
+    connect(run, rel)
+    tid = new_ticket("Plant list")
+    _result_file(
+        rel,
+        1,
+        _hand_over(run, rel, tid),
+        name="a - b.md",
+        text="see (on this ticket as contract.pdf)",
+    )
+    run("relay", "inbox")
+    (kept,) = _on_ticket(proj, tid)
+    hist = [h["text"] for h in tickets.load(proj, tid)["history"]]
+    (line,) = [h for h in hist if h.startswith("File from Fernscout: ")]
+    assert line.startswith("File from Fernscout: a-b.md - see [on this ticket as contract.pdf)")
+    assert line.count("(on this ticket as") == 1 and f"(on this ticket as {kept})" in line

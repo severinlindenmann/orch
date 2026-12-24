@@ -1615,11 +1615,10 @@ function convPeer(e, present) {
   if (m[1] === 'Message') return {who:m[2], words, name:'', file:null};
   const kept = PEER_KEPT.exec(words), off = PEER_OFF.test(words);
   words = words.replace(PEER_KEPT, '').replace(PEER_OFF, '');
-  // "<name>" or "<name> - <their words>": the name is the file of this ticket the line starts with (the longest one)
-  const fits = n => words === n || words.startsWith(n + ' - ');
-  const sent = [...present.keys()].filter(fits).sort((a, b) => b.length - a.length)[0] || words.split(' - ')[0];
-  const name = kept ? kept[1] : sent;
-  return {who:m[2], words:words.slice(sent.length).replace(/^ - /, ''), name, file:off ? null : present.get(name) || null};
+  // "<name>" or "<name> - <their words>" (core keeps " - " out of the name). Which file of this ticket it is comes
+  // from core's own ending alone: the name they sent never picks one.
+  const sent = words.split(' - ')[0];
+  return {who:m[2], words:words.slice(sent.length).replace(/^ - /, ''), name:kept ? kept[1] : sent, file:kept ? present.get(kept[1]) || null : null};
 }
 function convStoryLine(e) {
   const text = String(e?.text || '').trim();

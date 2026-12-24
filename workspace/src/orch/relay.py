@@ -7177,10 +7177,13 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
         text += f"\nIt landed on this ticket because: {why}."  # ORCH-3932
     said = _cut_hidden(root, " ".join(words.split()), 300)
     if is_file:
-        line = f"File from {who}: {fname}" + (f" - {said}" if said else "")
+        # ORCH-5126: a page reads this line. Only core says where the file is: their words and their name cannot
+        # carry that marker, and " - " stands between the name and their words only
+        shown, said_of_it = (_no_file_marker(x) for x in (fname.replace(" - ", "-"), said))
+        line = f"File from {who}: {shown}" + (f" - {said_of_it}" if said_of_it else "")
         if placed and not kept:
             line += f" (the file is not on this ticket: orch relay download {mid})"
-        elif kept and kept != fname:  # ORCH-5126: the page finds the file by the name it has here
+        elif kept:  # always, also under their own name: without it the page shows no file of the ticket
             line += f" (on this ticket as {kept})"
     else:
         line = f"Message from {who}: {said}"
@@ -7318,6 +7321,13 @@ def _other_text(data: bytes) -> bool:
     kinds = (tickets.ATTACH_ORIGINALS, tickets.ATTACH_IMAGES, tickets.ATTACH_AUDIO)
     known = tuple(mark for kind in kinds for marks in kind.values() for mark in marks)
     return bool(data) and b"\x00" not in data and not data.startswith(known)
+
+
+_FILE_MARKER = re.compile(r"\((?=\s*(?:on this ticket as|the file is not on this ticket))")
+
+
+def _no_file_marker(words: str) -> str:
+    return _FILE_MARKER.sub("[", words)
 
 
 def _attach_request_file(root: Path, tid: str, name: str, data: bytes | None) -> tuple[str | None, str]:
