@@ -145,12 +145,14 @@ module.exports = {
     await reload();
     for (const id of [a, b]) await app(id).locator('#t').filter({ hasText: '14 open deals' }).waitFor({ timeout: 20000 });
     // ---- Try again: the new answer is "2 of 2"; one arrow back stands the first answer, with its app
-    await inside().evaluate(() => { window.kept = 'same page'; });
+    // (two apps run now: this is the first one's own frame, whichever loaded first)
+    const first = async () => (await page.locator(`[data-app-host="${a}"] iframe`).elementHandle()).contentFrame();
+    await (await first()).evaluate(() => { window.kept = 'same page'; });
     await act('chat.again', () => page.locator('.chat-page .msg-actions.newest [data-hc="again"]').click());
     orch('chat', 'reply', 'Another answer: 14 deals, 3 of them new.', '--reply-to', asked);
     await page.locator('.msg-versions', { hasText: '2 of 2' }).waitFor({ timeout: 20000 });
     must(!(await card(b).count()), 'the second answer shows the app of the first');
-    await kept('after Try again');
+    must(await (await first()).evaluate(() => window.kept === 'same page' && starts === 1), 'the app started over after Try again');
     await page.locator('.msg-versions [data-hc="ver"][data-to="0"]').click();
     await app(b).locator('#t').filter({ hasText: '14 open deals' }).waitFor({ timeout: 20000 });
     const c = await talk('And on a map?', APP, ['https://cdn.crm.example.com', 'https://maps.example.com']);
