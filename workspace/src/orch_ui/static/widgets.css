@@ -391,7 +391,8 @@ dialog.sheet .sheet-h{display:flex;justify-content:space-between;align-items:cen
 .decision{display:grid;gap:var(--s3);padding:20px;border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface)}
 .decision-h{display:flex;align-items:flex-start;gap:var(--s3);flex-wrap:wrap}
 .decision-h h3{margin:0;font-size:16px;line-height:24px;flex:1;min-width:200px}
-.decision-verdict{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;font-size:13px;line-height:20px;font-weight:600;white-space:nowrap}
+/* a long answer ("Use <a whole sentence>") wraps inside its row instead of pushing the page sideways; 12px is the full pill on one line */
+.decision-verdict{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;padding:2px 10px;border-radius:12px;font-size:13px;line-height:20px;font-weight:600;overflow-wrap:anywhere}
 .decision-verdict.ok{background:var(--brand-soft);color:var(--brand)}.decision-verdict.no{background:var(--danger-soft);color:var(--danger)}.decision-verdict.talk{background:var(--warning-soft);color:var(--warning)}
 .decision-by{font-size:13px;line-height:18px;color:var(--text-muted)}
 /* Tiles about twice the old 172x108 (owner 17 Nov: 50-100 percent bigger, no zoom step); a click or Enter opens one large (.review-viewer) */
@@ -2463,7 +2464,7 @@ dialog.review-viewer[data-kind=pdf] .review-viewer-body{position:relative;overfl
 .review-viewer-head a[hidden]{display:none}
 @container (max-width:560px){
  .swipe-card .swipe-preview{height:auto}
- .swipe-card .swipe-preview>.swipe-opts:not(.plain){grid-template-columns:1fr;grid-auto-rows:auto}
+ .swipe-card .swipe-preview>.swipe-opts:not(.plain){grid-template-columns:minmax(0,1fr);grid-auto-rows:auto}  /* minmax(0): a page option (16:10 frame) never makes the row wider than the card */
  .swipe-card .swipe-opts:not(.big) .opt-thumb[data-type=page]{width:60%}
  .swipe-actions{display:flex;bottom:0;gap:var(--s2)}
  .swipe-actions .swipe-act{flex:1 1 0;min-width:0;padding:0 var(--s2)}
