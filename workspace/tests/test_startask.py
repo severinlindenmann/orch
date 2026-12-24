@@ -176,7 +176,7 @@ def test_unknown_tool_is_ignored_with_a_note(proj, asker):
 
 def test_an_answer_with_a_name_outside_the_code_page_is_taken(proj, asker, monkeypatch):
     """ORCH-5619: on Windows the add-on's piped output took the code page (cp1252); an answer naming an
-    account outside it made the add-on's print fail, so the wait it asked for was lost and the helper started."""
+    account outside it made the add-on's print fail, so the wait it asked for was lost and the helper ran."""
     why = "Account \u7530\u4e2d is full until Mon 08:00."
     asker(json.dumps({"go": False, "why": why}, ensure_ascii=False))
     monkeypatch.setenv("PYTHONIOENCODING", "cp1252")

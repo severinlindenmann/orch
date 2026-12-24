@@ -386,7 +386,8 @@ def test_leave_line_is_utf8_whatever_the_code_page(proj, run, hello, monkeypatch
     """ORCH-5619: the leave step at `orch uninstall` was started without PYTHONIOENCODING, so on Windows its
     line came in the code page and was read as UTF-8: 'Büro-Sync' became 'B\ufffdro-Sync'."""
     toml = hello / "src/orch_hello/orch-addon.toml"
-    toml.write_text(toml.read_text(encoding="utf-8").replace("[dashboard]", "leave = true\n[dashboard]", 1), "utf-8")
+    text = toml.read_text(encoding="utf-8").replace("[dashboard]", "leave = true\n[dashboard]", 1)
+    toml.write_text(text, encoding="utf-8")
     install(run, hello)
     monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
     assert addons.leave(proj, "hello") == "Removed the service Büro-Sync."
