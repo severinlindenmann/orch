@@ -47,7 +47,7 @@
     };
     for (const it of D.messages) {
       const m = it && it.message;
-      if (m && !m.ticket && (m.from === ws || (DEV && m.from === DEV.id && m.to === ws))) take(m.created_at, m.body && m.body.text, m.from !== ws);
+      if (m && !m.ticket && (m.from === ws || (isDev(m.from) && m.to === ws))) take(m.created_at, m.body && m.body.text, m.from !== ws);
     }
     for (const m of v2Of(ws, null)) {
       if (m.kind !== 'message' || ['answer', 'decision', 'receipt'].includes(m.subtype)) continue; // a card's label
@@ -142,13 +142,13 @@
     if (t) {
       const wn = (wsById(t.ws) || {}).name;
       for (const u of D.thread) out.push({ k: u.kind === 'ack' || u.kind === 'working' ? 'sys' : 'helper', at: u.at, text: u.text, id: u.id, result: u.kind === 'result', speak: R.canSpeak({ text: u.text, speak: u.speak }, speakSetting()), who: wn });
-      for (const it of D.messages) { const m = it.message; if (m.from === DEV.id && m.to === t.ws && m.ticket === t.ticket) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, id: m.id }); }
+      for (const it of D.messages) { const m = it.message; if (isDev(m.from) && m.to === t.ws && m.ticket === t.ticket) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, id: m.id }); }
     } else {
       for (const it of D.messages) {
         const m = it.message;
         if (m.ticket) continue;
         if (m.body && m.body.group) continue; // a group's text stands in its own room
-        if (m.from === DEV.id && m.to === ws) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, id: m.id });
+        if (isDev(m.from) && m.to === ws) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, id: m.id });
         else if (m.from === ws) out.push({ k: 'helper', at: m.created_at, text: (m.body && m.body.text) || '', id: m.id, speak: R.canSpeak(m.body, speakSetting()), who: (wsById(ws) || {}).name });
       }
     }
@@ -210,9 +210,10 @@
     const g = o && o.group;
     const note = !reachable(w) ? 'Not reachable. Your message waits until it is back.' : g ? 'Everyone in this group reads it.' : !t ? 'A new message starts a new ticket.' : status(t) === 'done' ? 'Saved for the next run.' : mentionables().length ? 'Your helper reads it after the current step. Type @ to ask another workspace in this chat.' : 'Your helper reads it after the current step.';
     const label = g ? 'Write to the group' : t ? 'Write about this ticket' : 'Write a message';
+    const hint = 'Write a message'; // a longer one is cut at phone width (ORCH-4939); the title says where it goes
     return `<form class="x-composer" data-composer${g ? ` data-group="${esc(g.key)}"` : ''}><div class="menu-pop x-mentions" role="listbox" aria-label="Workspaces in this chat" data-mention-list hidden></div><div class="x-staged" data-staged>${V.staged.map((f, i) => `<span class="x-chip">${fileChip(f)}<button type="button" class="btn ghost icon xs" data-unstage="${i}" aria-label="Remove ${esc(f.name)}">${ic('x', 14)}</button></span>`).join('')}</div>
       <div class="x-composer-line"><label class="btn icon ghost" aria-label="Add files or photos">${ic('clip', 18)}<input type="file" class="sr-only" data-attach multiple></label>
-      <textarea class="input" name="text" rows="1" autocomplete="off" maxlength="20000" aria-label="${esc(label)}" placeholder="${esc(label)}"${V.sending ? ' readonly' : ''}${t && mentionables().length ? ' role="combobox" aria-autocomplete="list" aria-expanded="false"' : ''}></textarea>
+      <textarea class="input" name="text" rows="1" autocomplete="off" maxlength="20000" aria-label="${esc(label)}" placeholder="${esc(hint)}"${V.sending ? ' readonly' : ''}${t && mentionables().length ? ' role="combobox" aria-autocomplete="list" aria-expanded="false"' : ''}></textarea>
       ${geoButton()}${micButton('composer')}
       <button class="btn primary" type="submit" aria-label="Send"${V.sending ? ' disabled aria-busy="true"' : ''}>${ic('send', 16)}<span class="x-send-word">Send</span></button></div>
       ${V.rec === 'composer' ? recBar() : ''}<p class="meta" data-note>${esc(note)}</p></form>`;
@@ -348,6 +349,8 @@
     const pfocus = V.shown === key && document.activeElement && pane.contains(document.activeElement) ? keepFocus() : null;
     if (V.shown === key) { const o = $('#b-thread details[data-more][open]'); F.moreOpen = o ? o.dataset.more : null; }
     const firstDraw = V.shown !== key;
+    // Details somebody opened stay open while the pane is drawn again (ORCH-4939)
+    const folds = new Set(firstDraw ? [] : $$('details[data-fold][open]', pane).map((d) => d.dataset.fold));
     const typed = firstDraw ? null : keepTyped(pane);
     V.shown = key;
     const t = V.kind === 'ticket' ? tById(V.id) : null, w = V.kind === 'chat' ? wsById(V.id) : t ? wsById(t.ws) : null;
@@ -358,6 +361,7 @@
     else if (V.kind === 'new') { if (firstDraw || !pane.querySelector('[data-new]')) pane.innerHTML = newPane(); else refreshNew(); }
     else if (V.kind === 'settings') pane.innerHTML = settingsPane();
     else pane.innerHTML = `<div class="x-pick"><div class="empty-state"><span class="ico">${ic('chat', 20)}</span><strong>Pick a chat on the left</strong><p>Or start something new.</p><button type="button" class="btn outline" data-go="new">${ic('pencil', 16)}New topic</button></div></div>`;
+    $$('details[data-fold]', pane).forEach((d) => { if (folds.has(d.dataset.fold)) d.open = true; });
     // Inline style attributes are blocked by the page's content rules; the workspace colours are set through the DOM.
     $$('[data-c]').forEach((el) => el.style.setProperty('--c', el.dataset.c));
     $$('#b-thread [data-ic], #tabbar [data-ic]').forEach((el) => { if (!el.firstChild) el.innerHTML = ic(el.dataset.ic, 20); });

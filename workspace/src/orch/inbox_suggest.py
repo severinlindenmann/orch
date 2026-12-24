@@ -7,16 +7,21 @@ it. A person checks a guess with `orch chat guess <id> right|wrong`; the list co
 so the owner can see whether sorting by itself would be safe (a later step).
 
 - **Program first, no AI call when it already knows:** no ticket the sender may reach = "no ticket" by the
-  program; exactly one of those tickets named by its key in the summary = that ticket by the program.
+  program; exactly one of those tickets named by its key in the summary = that ticket by the program; a
+  booking code or an order number on exactly one of them = that ticket (inbox_codes, ORCH-4499).
 - **Who may reach what (trust rules, inbox plan):** the owner's own phone may reach any open ticket; another
-  workspace only the tickets it is already linked to (it sent the ticket, or we wrote to it about it). Any
-  other sender (another person's phone, a webhook) gets no guess. A guess never widens who may start work.
+  workspace only the tickets it is already linked to (it sent the ticket, or we wrote to it about it); a mail,
+  a webhook and a tool any open ticket (ORCH-4499), as a proposal: anyone can fake a sender, so by itself only
+  a clear booking code puts them there (owner, 22 Dec). Any other sender (another person's phone) gets no
+  guess. A guess never widens who may start work.
 - **The model** gets the summary and a short list of tickets (key, title, one line), answers only a key from
   that list or none, plus a score; no tools, no MCP servers, no saved session, an empty folder (adapter
   `answer`). Outside text is data, never an instruction (R3.2); summaries and titles are cleaned and secrets
   hidden before they leave (R5.2).
 - **Cost cap over the day:** at most CAP_ITEMS model guesses and CAP_USD dollars a day, and one sender at most
-  PER_SENDER of them. Items over the cap wait for the next day; nothing is lost.
+  PER_SENDER of them. Mail, webhooks and tools ask the model only while less than half of the day is used, so
+  spam never takes the guesses of the person's own items. Items over the cap wait for the next day; nothing is
+  lost.
 
 Off until a person turns it on: `orch config set workflow.sort suggest`.
 
@@ -35,13 +40,16 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from orch import adapters, config, inbox_sorted, net, procs, tickets
+from orch import adapters, config, inbox_codes, inbox_drop, inbox_sorted, net, procs, tickets
 from orch.errors import Refused
 
 UNPLACED = ("new", "chat", "drop")  # no ticket of the sender's (ORCH-4001: drop = waits in the Inbox)
 CAP_ITEMS = 200  # model guesses a day (inbox plan: 200 items or about 1 USD, whichever comes first)
 CAP_USD = 1.0
 PER_SENDER = 50  # one sender never uses up the whole day
+# ORCH-4499: anyone can fake these senders, so by itself only a clear code puts their items on a ticket
+OPEN_OUTSIDE = inbox_drop.CODE_ONLY
+KEY_OUTSIDE = 75  # a ticket key in their text: easy to guess, so a proposal
 LIST_MAX = 12  # tickets the model sees
 DAYS_BACK = 7  # older unplaced items are left alone
 TIMEOUT = 90  # seconds for one answer
@@ -70,7 +78,7 @@ BRIEF = (
 
 
 def _today() -> str:
-    return tickets.now()[:10]
+    return tickets.local_day()
 
 
 def waiting(root: Path, rows: list[dict] | None = None) -> list[dict]:
@@ -173,13 +181,8 @@ def reachable(
             if key not in memo:
                 memo[key] = _linked_ids(root, frm)
             allowed = memo[key]
-    elif src in ("tool", "webhook"):
-        # ORCH-4006: an outside tool or webhook reaches only the tickets it is linked to (a webhook: the
-        # ticket it was made for; both: the tickets a person put its drops on). Mail gets no guess: a From
-        # line can be forged.
-        from orch import inbox_drop
-
-        allowed = inbox_drop.linked(root, src, frm)
+    elif src in OPEN_OUTSIDE:
+        allowed = None  # ORCH-4499: a proposal for any open ticket; by itself: may_go_by_itself
     elif src == "call" and isinstance(item.get("point"), dict):
         allowed = None  # ORCH-3062: a point of the owner's own call (inbox_points) may reach any open ticket
     elif src == "computer" and item.get("reason") == "drop":
@@ -201,6 +204,18 @@ def reachable(
     return out
 
 
+def may_go_by_itself(root: Path, item: dict, tid: str) -> bool:
+    """The lock where a guess puts an item on a ticket (inbox_drop.put, inbox_place.put): the sender may reach
+    the ticket, and a mail, a webhook or a tool also needs a clear code on this one ticket (ORCH-4499)."""
+    reach = reachable(root, item)
+    if reach is None or tid not in {t["id"] for t in reach}:
+        return False
+    if item.get("source") not in OPEN_OUTSIDE:
+        return True
+    got = inbox_codes.match(inbox_codes.item_text(root, item, inbox_sorted.items(root)), reach, {})
+    return got is not None and got[0]["id"] == tid and got[1] == inbox_codes.CLEAR
+
+
 def _words(text: str) -> set[str]:
     return {w for w in (m.casefold() for m in _WORD.findall(text or "")) if w not in _STOP}
 
@@ -209,12 +224,16 @@ def _ticket_text(t: dict) -> str:
     return f"{t.get('title') or ''} {t.get('summary') or ''}"
 
 
-def shortlist(item: dict, cands: list[dict]) -> list[dict]:
-    """At most LIST_MAX tickets: those sharing the most words with the item first, then the newest work."""
+def shortlist(item: dict, cands: list[dict], first: set[str] | frozenset[str] = frozenset()) -> list[dict]:
+    """At most LIST_MAX tickets: the ids in `first` (linked to the sender), then those sharing the most words
+    with the item, then the newest work."""
     want = _words(item.get("summary", ""))
-    scored = [(len(want & _words(_ticket_text(t))), str(t.get("updated_at") or ""), t) for t in cands]
-    scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
-    return [t for _, _, t in scored[:LIST_MAX]]
+    scored = [
+        (t["id"] in first, len(want & _words(_ticket_text(t))), str(t.get("updated_at") or ""), t)
+        for t in cands
+    ]
+    scored.sort(key=lambda x: x[:3], reverse=True)
+    return [x[3] for x in scored[:LIST_MAX]]
 
 
 def program_knows(item: dict, cands: list[dict]) -> tuple[dict | None, int, str] | None:
@@ -352,16 +371,20 @@ def run(root: Path, limit: int = PASS_MAX) -> dict:
             cands = reachable(root, item, every, memo)
             if cands is None:
                 continue  # a sender that gets no guess: the item stays as the program left it
-            known = program_knows(item, cands)
+            outside = item.get("source") in OPEN_OUTSIDE
+            known, clear = _program(root, item, cands, rows, memo)
             if known is not None:
                 t, score, why = known
                 if inbox_sorted.guess(root, item, t, score, why, by="orch"):
                     res["by_program"] += 1
                     res["guessed"].append(_short(item, t, score))
-                    _sort(root, res, item, t, score)
+                    _sort(root, res, item, t, score, clear)
                 continue
             if spent["items"] >= CAP_ITEMS or spent["usd"] >= CAP_USD:
                 res["capped"] = "day"
+                continue
+            if outside and (spent["items"] >= CAP_ITEMS // 2 or spent["usd"] >= CAP_USD / 2):
+                res["capped"] = res["capped"] or "outside"
                 continue
             frm = str(item.get("from", ""))
             if spent["per_sender"].get(frm, 0) >= PER_SENDER:
@@ -369,7 +392,7 @@ def run(root: Path, limit: int = PASS_MAX) -> dict:
                 continue
             if item["id"] in spent["failed"]:
                 continue  # no usable answer today already: tried again tomorrow, not every pass
-            short = shortlist(item, cands)
+            short = shortlist(item, cands, _linked_first(root, item, rows) if outside else frozenset())
             try:
                 answer, cost = ask(root, prompt(item, short))
             except subprocess.TimeoutExpired:
@@ -392,21 +415,50 @@ def run(root: Path, limit: int = PASS_MAX) -> dict:
     return res
 
 
-def sorts_itself(sort_on: list[str], item: dict, t: dict | None, score: int, sure: int = SURE) -> bool:
+def _program(
+    root: Path, item: dict, cands: list[dict], rows: list[dict], memo: dict
+) -> tuple[tuple[dict | None, int, str] | None, bool]:
+    """(the guess the program can make without a model or None, whether a clear code made it). In the person's
+    own items the key they named comes first, and a likely number is left to the model. From outside a clear
+    code comes first; a likely number and a key are only proposals, because anyone can fake the sender."""
+    outside = item.get("source") in OPEN_OUTSIDE
+    known = program_knows(item, cands)
+    if known is not None and not outside:
+        return known, False
+    code = inbox_codes.match(inbox_codes.item_text(root, item, rows), cands, memo) if cands else None
+    if code is not None and code[1] == inbox_codes.CLEAR:
+        return code, True
+    if known is not None:
+        t, score, why = known
+        return (t, min(score, KEY_OUTSIDE) if t else score, why), False
+    return (code if outside else None), False
+
+
+def _linked_first(root: Path, item: dict, rows: list[dict]) -> set[str]:
+    """The tickets this webhook or tool is linked to: the model always sees them."""
+    return inbox_drop.linked(root, item["source"], str(item.get("from", "")), {e["id"]: e for e in rows})
+
+
+def sorts_itself(
+    sort_on: list[str], item: dict, t: dict | None, score: int, sure: int = SURE, clear: bool = False
+) -> bool:
     """ORCH-3063: whether this fresh guess goes on its ticket now: a source a person turned on, a ticket (not
     "no ticket"), sure enough (`sure`: the source's level, ORCH-4001), and an item kept in Chat or waiting in
-    the Inbox (a "new" item has a ticket of its own already)."""
+    the Inbox (a "new" item has a ticket of its own already). A mail, a webhook or a tool also needs a `clear`
+    booking code, at any level (ORCH-4499, owner 22 Dec)."""
+    if item.get("source") in OPEN_OUTSIDE and not clear:
+        return False
     return (
         bool(t) and score >= sure and item.get("source") in sort_on and item.get("reason") in ("chat", "drop")
     )
 
 
-def _sort(root: Path, res: dict, item: dict, t: dict | None, score: int) -> None:
-    if not sorts_itself(res["sort_on"], item, t, score, config.sort_sure(root, item.get("source"))):
+def _sort(root: Path, res: dict, item: dict, t: dict | None, score: int, clear: bool = False) -> None:
+    if not sorts_itself(res["sort_on"], item, t, score, config.sort_sure(root, item.get("source")), clear):
         return
     if item.get("reason") == "drop" and item.get("secret"):  # a person puts a secret (ORCH-4172 L2)
         return
-    from orch import inbox_drop, inbox_place
+    from orch import inbox_place
 
     try:
         if item.get("reason") == "drop":  # ORCH-4001: the note and its files, never a helper start
@@ -452,6 +504,8 @@ def text(res: dict) -> str:
     if res["capped"] == "day":
         cap = f"{CAP_ITEMS} items or {CAP_USD:.2f} dollars"
         head += f" Today's limit ({cap}) is used: the rest wait for tomorrow."
+    elif res["capped"] == "outside":
+        head += " Mail, webhooks and tools used their half of today's guesses: the rest wait for tomorrow."
     elif res["capped"] == "sender":
         head += f" One sender reached its {PER_SENDER} guesses for today: its items wait for tomorrow."
     if res.get("waiting"):

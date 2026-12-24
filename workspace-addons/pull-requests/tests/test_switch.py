@@ -87,7 +87,81 @@ def test_the_runner_starts_when_something_was_queued(ws):
     got = switch.tend(ws, FakeGitHub({1: {}}), log=lambda s: None, start=started.append)
     assert got["added"] == [url(1)] and started == [ws]
     assert switch.tend(ws, FakeGitHub({1: {}}), log=lambda s: None, start=started.append)["added"] == []
-    assert started == [ws]  # nothing new: no second start
+    assert started == [ws, ws]  # it still waits: asked again (start_runner does nothing while a runner lives)
+
+
+def dead_runner(ws):
+    """The lock a runner leaves behind when the computer restarts: its owner is a process that is gone."""
+    lock = cli._runner_lock(ws)
+    lock.mkdir(parents=True)
+    (lock / "owner").write_text("999999999 1", encoding="utf-8")
+
+
+@pytest.fixture
+def starts(monkeypatch):
+    """The real start_runner, with only the process start recorded."""
+    calls, real = [], cli.subprocess.Popen
+
+    def popen(argv, *a, **kw):  # the core's own look at a process (ps) stays real
+        return calls.append(argv) if "orch_pull_requests" in argv else real(argv, *a, **kw)
+
+    monkeypatch.setattr(cli.subprocess, "Popen", popen)
+    monkeypatch.setattr("orch_pull_requests.github.GitHub", lambda: FakeGitHub({}))
+    return calls
+
+
+@pytest.mark.parametrize("state", [store.WAITING, store.RUNNING])
+def test_a_watcher_pass_starts_the_runner_a_restart_killed(ws, starts, state):
+    """ORCH-4592: nothing is added in this pass, an entry is still in line, the lock's owner is dead."""
+    store.add(ws, url(1), None, "agent:t", login="bot")
+    store.set_state(ws, url(1), state, "")
+    dead_runner(ws)
+    assert not cli.runner_alive(ws)
+    assert cli._tend(ws)["added"] == []
+    [argv] = starts
+    assert argv[-4:] == ["queue", "run", "--root", str(ws)]
+
+
+def test_a_watcher_pass_starts_no_runner_while_one_lives_or_nothing_waits(ws, starts):
+    dead_runner(ws)
+    store.add(ws, url(1), None, "agent:t", login="bot")
+    store.set_state(ws, url(1), store.MERGED, "")
+    cli._tend(ws)  # nothing in line
+    store.add(ws, url(2), None, "agent:t", login="bot")
+    assert cli._hold_runner(ws)  # a living runner took the lock over
+    cli._tend(ws)
+    assert starts == []
+
+
+def test_a_watcher_pass_leaves_a_runner_that_gave_up_alone(ws, starts, monkeypatch):
+    """No endless loop (ORCH-2372): a fault that stays ended it; only a new pull request in line starts one."""
+
+    class GivesUp:
+        new_code, gave_up = False, True
+
+        def __init__(self, *a, **k):
+            pass
+
+        def run(self):
+            return 0
+
+        def has_work(self):
+            return False
+
+    store.add(ws, url(1), None, "agent:t", login="helper-bot")
+    monkeypatch.setattr(runner, "Runner", GivesUp)
+    monkeypatch.setattr(cli, "_github", lambda: None)
+    assert cli._run(ws) == 1
+    cli._tend(ws)
+    assert starts == []
+    ticket(ws, 2)
+    monkeypatch.setattr("orch_pull_requests.github.GitHub", lambda: FakeGitHub({2: {}}))
+    assert cli._tend(ws)["added"] == [url(2)] and len(starts) == 1
+    GivesUp.gave_up = False
+    assert cli._run(ws) == 0  # a fresh runner forgets it
+    starts.clear()
+    cli._tend(ws)
+    assert len(starts) == 1
 
 
 def test_never_a_draft_and_never_a_closed_or_merged_one(ws):
