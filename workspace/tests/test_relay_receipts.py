@@ -188,6 +188,14 @@ def test_the_senders_ticket_and_relay_page_show_passed_on(proj, run, rel, new_ti
     assert "On their ticket RPT-12" in run("ticket", "show", tid)[1]
 
 
+def test_the_skill_quotes_the_history_line_orch_writes():
+    """ORCH-5620: the skill still quoted the wire text ("Passed on to ORCH-12") as our history line."""
+    label = relay.receipt_label({"state": "passed_on", "where": "ORCH-12"})
+    skill = Path(relay.__file__).parent / "builtin/relay/skills/orch-relay/topics/arrived.md"
+    text = skill.read_text(encoding="utf-8")
+    assert f'"Message to Reports: {label}"' in text and "Message to Reports: Passed on to" not in text
+
+
 def test_delivered_then_passed_on_and_never_back(proj, run, rel, new_ticket):
     _listed(rel)
     connect(run, rel)
