@@ -625,6 +625,7 @@ dialog.report-dialog{width:min(520px,calc(100% - 32px))}
 .custom-interval{display:flex;align-items:center;gap:12px}.custom-interval input{width:100px}
 .repeat-summary{margin-top:20px;padding-top:16px;border-top:1px solid var(--border);color:var(--text-muted)}
 /* Phone width: the four How-often choices sit two by two, so none is cut off (bug hunt 17 Nov: Custom was clipped). */
+@media(max-width:720px){.day-chip{min-width:var(--touch);min-height:var(--touch)}}
 @media(max-width:599px){.repeat-block .frequency-control{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.schedule-row{grid-template-columns:92px minmax(0,1fr);gap:12px}}
 .strip-panel{overflow:hidden}
 .week-strip{grid-template-columns:repeat(7,minmax(0,1fr))}
@@ -703,7 +704,6 @@ dialog.report-dialog{width:min(520px,calc(100% - 32px))}
 .place-body{display:grid;gap:12px;min-width:0}.place-body .blk-title{font-size:14px;line-height:20px;padding-left:0;padding-right:0}
 @media(min-width:1600px){.blk-pair{grid-template-columns:minmax(0,1fr) 320px}}
 .share-dialog .field{margin-top:16px}.share-dialog>.meta:not(:empty){margin-top:12px}
-@media(max-width:720px){:where(html:not([data-window=wide])) .share-dialog .ui-select-trigger{height:var(--touch)}}
 .blk-pair>.blk{min-width:0}
 /* The quiet text stays on the heading's line, right-aligned, and wraps there: wrapped under the title it sat on the card's
    left edge at 390 px (report r-1130-1253-ws-6). */
@@ -993,6 +993,7 @@ a.helper-title:hover{text-decoration:underline}
   body:has(>.tabbar):not(:has(.sidebar[data-open=true])) .topbar .menu-open-only{display:none}
   body:has(>.tabbar):not(:has(.sidebar[data-open=true])) .topbar-actions{margin-left:auto}
   body:has(>.tabbar):not(:has(.sidebar[data-open=true])) .topbar-search:not([hidden]){display:inline-flex}
+  .topbar a.badge{position:relative}.topbar a.badge::after{content:"";position:absolute;inset:calc(-1 * var(--s3)) 0}  /* small to look at, 44 px to tap */
   body:has(>.tabbar) .page{padding-bottom:calc(var(--touch) + var(--s7) + env(safe-area-inset-bottom))}
   body:has(>.tabbar) .toasts{bottom:calc(var(--touch) + var(--s4) + env(safe-area-inset-bottom))}
 }
@@ -3262,8 +3263,11 @@ button.status-row-none{color:var(--text-muted)}
   .status-row{grid-template-columns:1fr;gap:6px;padding:8px 0}
   .status-row.is-empty{grid-template-columns:auto 1fr;align-items:center}
   .status-row-main>.tile-grid{grid-template-columns:1fr}
-  .tile-foot{min-height:32px}
-  .tile-icon{min-width:32px;height:32px}
+  /* the title's link covers its card: a tap anywhere on it opens the ticket; ⋯, a part or a wait lies above it (ORCH-5731) */
+  .status-rows .tile-title .truncate>a:first-of-type::after{content:"";position:absolute;inset:0}
+  .ticket-tile :is(button,.tile-part,details){position:relative}
+  .tile-foot,.tile-link,.parts-bar,.tile-part,button.status-row-none{min-height:var(--touch)}
+  .tile-icon{min-width:var(--touch);height:var(--touch)}
   .status-rows .move-button{opacity:1}
   .scope-bar{top:4px;flex-wrap:wrap}
 }
@@ -4170,7 +4174,7 @@ dialog.dialog.palette[open]{display:flex;flex-direction:column}
 .palette-hint{flex:none;font-size:var(--fs-meta);color:var(--text-muted)}
 .palette-none{padding:var(--s3) var(--s2)}
 .palette-foot{margin:0;padding:var(--s2) var(--s3);border-top:1px solid var(--border)}
-@media (max-width:720px){.nav-search .nav-kbd{display:none}dialog.dialog.palette{width:calc(100% - 16px);margin-top:8px;max-height:calc(100dvh - 16px)}.palette-row{min-height:var(--touch)}.palette-foot{display:none}}
+@media (max-width:720px){.nav-search .nav-kbd{display:none}dialog.dialog.palette{width:calc(100% - 16px);margin-top:8px;max-height:calc(100dvh - 16px)}.palette-row,.palette-q,.palette-esc{min-height:var(--touch)}.palette-esc{min-width:var(--touch)}.palette-foot{display:none}}
 /* All add-ons (ORCH-3903, owner picked A): one tile per add-on in a grid (3 / 2 / 1 columns). The tile is the link to its
    page: icon in a soft brand square, the name, one live line (on) or what it does (off); an off add-on has its Turn on
    at the end. `.addon-tile-tag` is the quiet "· in menu" after the name. `.addon-find` is the page's find box,
@@ -4480,7 +4484,7 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .chip-row{display:flex;flex-wrap:wrap;gap:var(--s2);min-width:0}
 @media(max-width:1100px){.pulse{--pulse-l:184px;--pulse-r:184px}}
 @media(max-width:720px){.pulse-tools>.grow{display:none}.pulse-tools>.chip-row{flex:1 0 100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:var(--s1)}.pulse-tools>.chip-row .chip-btn{flex:none;min-height:var(--touch)}.pulse-tools>.segmented{flex:1 1 0;min-width:0;flex-wrap:nowrap}.pulse-tools>.segmented .btn{flex:1 1 0;justify-content:center;min-height:var(--touch);padding-inline:var(--s2);white-space:nowrap}.pulse-tools>.btn{min-height:var(--touch)}}
-@media(max-width:720px){.pulse-row{grid-template-columns:minmax(0,1fr);padding-block:var(--s1)}.pulse-row.is-head{display:none}.pulse-l{border-right:0;padding:var(--s2) var(--s3) 0}button.pulse-l,.pulse-go{min-height:var(--touch)}.pulse-tr .pulse-mark{top:0;height:100%;transform:translateX(-50%)}.pulse-tr .pulse-mark::after{top:75%}.pulse-tr .pulse-mark.is-needs::before{bottom:calc(25% + var(--s2))}.pulse-tr{height:var(--touch);margin-inline:var(--s3)}.pulse-r{border-left:0;padding:0 var(--s3) var(--s2)}.since-line{font-size:var(--fs-body);line-height:20px}}
+@media(max-width:720px){.pulse-row{grid-template-columns:minmax(0,1fr);padding-block:var(--s1)}.pulse-row.is-head{display:none}.pulse-l{border-right:0;padding:var(--s2) var(--s3) 0}button.pulse-l,.pulse-go{min-height:var(--touch)}.pulse-tr .pulse-mark{top:0;width:var(--touch);height:100%;transform:translateX(-50%)}.pulse-tr .pulse-mark::after{top:75%}.pulse-tr .pulse-mark.is-needs::before{bottom:calc(25% + var(--s2))}.pulse-tr{height:var(--touch);margin-inline:calc(var(--touch) / 2)}.pulse-r{border-left:0;padding:0 var(--s3) var(--s2)}.since-line{font-size:var(--fs-body);line-height:20px}}
 /* Activity line (ORCH-4232): time, kind icon, ticket with its short title, one sentence, an end mark. Tiers: a person
    is stronger, a helper plain, orch and small updates step back, needs you in the warning colour. .is-fold = several
    lines of one helper folded into one. Built by UI.actRow; on a phone the sentence goes under time and ticket. */
@@ -4642,6 +4646,7 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .space-date{max-width:calc(var(--s9)*3)}
 .nav-sub{display:grid;margin:0 0 var(--s1) var(--s4);padding-left:var(--s2);border-left:1px solid var(--border)}
 .nav-sub-item{min-height:var(--s6);padding-block:var(--s1);gap:var(--s2);font-size:13px}
+@media(max-width:720px){.nav-sub-item{min-height:var(--touch)}}
 .nav-sub-ic{width:16px;text-align:center;font-size:13px;line-height:16px}
 .shell:is([data-side=rail],[data-live-rail]) .nav-sub{display:none}
 /* the list */
@@ -4885,16 +4890,17 @@ a.plan-ask:hover{text-decoration:underline}
   .plan-add-to{flex:1;min-height:var(--touch)}
   .plan-stage{padding-inline:var(--s3)}
   .plan-cols{display:none}
-  .plan-row,.plan-done .plan-row{grid-template-columns:var(--s7) minmax(0,1fr) var(--s7);align-items:start;gap:0 var(--s1);margin:0 calc(var(--s2)*-1);padding:var(--s1) 0}
+  .plan-row,.plan-done .plan-row{grid-template-columns:var(--touch) minmax(0,1fr) var(--touch);align-items:start;gap:0 var(--s1);margin:0 calc(var(--s2)*-1);padding:var(--s1) 0}
   .plan-row>.plan-row-grip{display:none}
-  .plan-row>:is(.plan-row-tick,.plan-row-glyph){grid-column:1;grid-row:1;width:var(--s7);height:var(--s7)}
-  .plan-row-main{grid-column:2;grid-row:1;padding-top:var(--s2)}
+  .plan-row>:is(.plan-row-tick,.plan-row-glyph){grid-column:1;grid-row:1;width:var(--touch);height:var(--touch)}
+  .plan-row-main{position:relative;grid-column:2;grid-row:1;padding-top:var(--s2)}
+  .plan-row-t::after{content:"";position:absolute;inset:0}.plan-row-sub a{position:relative}  /* the whole text opens the row, a link in it keeps its own tap (ORCH-5731) */
   .plan-row>details.plan-row-menu,.plan-row>span:last-of-type:empty{grid-column:3;grid-row:1}
-  .plan-row-menu>summary{width:var(--s7);min-height:var(--s7)}
+  .plan-row-menu>summary{width:var(--touch);min-height:var(--touch)}
   .plan-row-cells{grid-column:2 / -1;grid-row:2}
-  .plan-row-who{width:auto;flex:1;min-height:var(--s7)}
+  .plan-row-who{width:auto;flex:1;min-height:var(--touch)}
   .stage-chip{margin-right:var(--s2)}
-  .stage-chip-btn{min-height:var(--s7)}
+  .stage-chip-btn{min-height:var(--touch)}
   .task-panel{grid-column:1 / -1}
   .task-file{width:calc(var(--s9)*2 + var(--s3))}
   .task-file-x{width:var(--s7);height:var(--s7);top:calc(var(--s1)*-1);right:calc(var(--s1)*-1)}
@@ -5275,6 +5281,8 @@ a.plan-ask:hover{text-decoration:underline}
 .queue-n{display:grid;place-items:center;flex:none;min-width:24px;height:24px;border-radius:99px;background:var(--surface-3);color:var(--text-muted);font:500 12px/16px var(--font-mono)}
 .queue-main{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--s3);flex:1 1 0;min-width:0}
 .queue-t{display:inline-block;min-height:24px;line-height:24px;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);font-weight:500;text-decoration:none}
+/* on a phone the ticket's link covers its row, the button at the end lies above it (ORCH-5731) */
+@media(max-width:720px){.queue-row,.chain-row,.queue-row>.btn{position:relative}a.queue-t::after{content:"";position:absolute;inset:0}}
 .queue-t:hover{text-decoration:underline;text-underline-offset:2px}
 .queue-st{font-size:var(--fs-meta);line-height:16px;color:var(--text-muted)}
 .queue-st:empty{display:none}
