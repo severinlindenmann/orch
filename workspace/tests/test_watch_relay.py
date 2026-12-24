@@ -172,8 +172,8 @@ def test_an_event_starts_the_ticket_once_and_is_confirmed(ws, run, rel, new_tick
 def test_an_event_for_a_ticket_that_is_busy_for_a_moment_starts_it_on_the_next_pull(
     ws, run, rel, new_ticket, starts, monkeypatch
 ):
-    """ORCH-5470: the event counts as told only once it is on the ticket. Marked before, the next pull answered
-    "told already", confirmed it, the other workspace stopped telling and the ticket waited for good."""
+    """ORCH-5470: the event counts as told only once it is on the ticket. Marked before, the next pull said
+    "told already" and confirmed it, the other workspace stopped telling and the ticket waited for good."""
     tid = _waiting(ws, run, new_ticket)
     rel.inbox.append(
         _msg({"kind": "event", "ticket": "MKT-7", "event": "review", "status": "review",
