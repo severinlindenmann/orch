@@ -695,15 +695,26 @@ function reviewCauseOf(it) {
   const title = reviewRowTitle(it).replace(/\s+/g, ' ').trim();
   return title && title !== 'Review' ? {key:'title:' + String(it.kind || '') + ':' + title.toLowerCase(), label:title} : null;
 }
+// ORCH-5058: the set a helper named (orch ask --group NAME); two or more waiting cards of it are one row under that name
+function reviewSetOf(it) {
+  const name = clean(it?.group || '').replace(/\s+/g, ' ').trim();
+  return name ? {key:'set:' + name.toLowerCase(), label:name} : null;
+}
 // {total, rows, all, from, more, back}: the waiting cards in the deck's order, five rows at a time; two or more cards
 // with one cause are one group row. The five shown are the ones that hold the card on screen when it changes.
 function reviewListModel(deck, follow = false) {
   const items = array(deck?.items), answers = deck?.answers || {}, cur = deck?.index;
   const waiting = items.map((it, i) => ({it, i, now:i === cur, cause:it?.joint ? null : reviewCauseOf(it), waits:reviewWaitsOf(it?.raw)})).filter(x => x.it && !answers[x.it.id]);
+  // ORCH-5058: a named set comes first; its cards under one heading are counted alone, so a card with no second one
+  // of its set there is listed as if it had none. A joint card stays a row of its own.
+  const heading = reviewWaitsKnown(waiting.map(x => x.it.raw)) ? x => x.waits.group + '|' : () => '';
+  const sets = new Map();
+  waiting.forEach(x => { const s = x.it.joint ? null : reviewSetOf(x.it); if (s) sets.set(heading(x) + s.key, (sets.get(heading(x) + s.key) || []).concat({x, s})); });
+  sets.forEach(list => { if (list.length > 1) list.forEach(({x, s}) => { x.cause = s; x.inSet = true; }); });
   // ORCH-5059: the cards of one ticket are one row with Open, named by the ticket (by their words when all say the
   // same); every card keeps its own answer. Its joint card is a row of its own. Cards of different tickets still fold by their cause.
   const byTicket = new Map();
-  waiting.forEach(x => { const t = x.it.ticketId; if (t && !x.it.joint) byTicket.set(t, [...(byTicket.get(t) || []), x]); });
+  waiting.forEach(x => { const t = x.it.ticketId; if (t && !x.it.joint && !x.inSet) byTicket.set(t, [...(byTicket.get(t) || []), x]); });
   byTicket.forEach((xs, t) => {
     if (xs.length < 2) return;
     const same = xs.every(x => x.cause && x.cause.key === xs[0].cause?.key);
