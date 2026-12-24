@@ -1102,6 +1102,18 @@ def _triage_start(a):
     return ["triage", "--start", "--no-run", "--json", "--lanes", ",".join(picked)], [], []
 
 
+def _triage_run(a):
+    """Tickets > Triage > Triage now: `orch triage` tidies by fixed rules, no helper (ORCH-4983)."""
+    _only(a, ())
+    return ["triage", "--json"], [], []
+
+
+def _triage_undo(a):
+    """Undo in the same menu: the last triage's changes go back."""
+    _only(a, ())
+    return ["triage", "--undo", "--json"], [], []
+
+
 def _copies_remove_orphaned(a):
     """Remove the copies of a project that is gone or moved (a person's click; changes are saved first when git
     can reach the project, else the copies stay). `ws8` is the 8-character folder name `copies_disk` lists."""
@@ -2479,6 +2491,19 @@ def _app_var_of(a) -> str:
     return var
 
 
+def app_env_not_started(out, name: str, var: str, removed: bool) -> str | None:
+    """The variable is saved (or removed), but the app did not come back with it (ORCH-5610): the sharing server
+    answers status "failed" when the restart does not pass its health check. The page then says so as an error,
+    never "restarted and uses it now". None when the app is fine."""
+    if not (isinstance(out, dict) and out.get("status") == "failed"):
+        return None
+    if removed:
+        did = f"{var} is removed, but {name} did not start without it and is not running now. Add it again"
+    else:
+        did = f"{var} is saved, but {name} did not start with it and is not running now. Check the value"
+    return f"{did}, then start {name} again. Its log shows when your helper deploys {name} again."
+
+
 def _app_env_unset(a):
     """Remove one of an app's own variables (`orch publish env unset <app> NAME`); the app restarts without it."""
     _only(a, ("name", "var"))
@@ -2899,6 +2924,8 @@ OPS = {
     "copies.set": _copies_set,
     "copies.clean": _copies_clean,
     "triage.start": _triage_start,
+    "triage.run": _triage_run,
+    "triage.undo": _triage_undo,
     "copies.remove_orphaned": _copies_remove_orphaned,
     "copies.retry": _copies_retry,
     "copies.approve": _copies_approve,
@@ -3866,6 +3893,10 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             "update.auto",
         ):
             _audit(root, op, args)
+        if op == "app.env.unset" and (
+            down := app_env_not_started(out, args["name"], args["var"], removed=True)
+        ):
+            return 422, down, None
         if op in ("copies.clean", "copies.remove_orphaned", "copies.retry"):
             from . import data as _data
 
@@ -4271,6 +4302,8 @@ def app_env_set(root: Path, orch_bin: str | None, args, session: bool) -> tuple[
         out = None
     if r.returncode == 0:
         _audit(root, "app.env.set", {"name": name, "var": var})
+        if down := app_env_not_started(out, name, var, removed=False):
+            return 422, down, None
         vars_ = out.get("vars") if isinstance(out, dict) else None
         return 200, "", {"name": name, "vars": vars_ if isinstance(vars_, list) else []}
     msg = out.get("error") if isinstance(out, dict) else None

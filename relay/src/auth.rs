@@ -25,7 +25,15 @@ pub fn client_version(h: &HeaderMap) -> Option<String> {
     ok.then(|| v.to_string())
 }
 
+/// A workspace's `last_seen` is written at most once in this many seconds (ORCH-5031). It stays well under
+/// `store::ONLINE_SECS`, so "online" reads the same.
+pub const SEEN_EVERY_SECS: i64 = 60;
+
 /// Workspace id of an authenticated workspace call (also marks it online).
+///
+/// ORCH-5031: the mark is written only when it says something new: the last one is `SEEN_EVERY_SECS` old, an
+/// idle warning has to go, or the version or the local port changed. A waiting inbox call checks the token on
+/// every wake-up, and one stored message wakes every waiting workspace: without this, each one wrote a row.
 pub fn workspace(c: &Connection, h: &HeaderMap) -> Res<String> {
     let (id, tok) = (header(h, "x-orch-workspace"), bearer(h));
     let (Some(id), Some(tok)) = (id, tok) else {
@@ -41,8 +49,16 @@ pub fn workspace(c: &Connection, h: &HeaderMap) -> Res<String> {
             crate::idle::note_contact(c, "workspaces", id);
             c.execute(
                 "UPDATE workspaces SET last_seen=?2, idle_warned_at=NULL, orch_version=COALESCE(?3, orch_version),
-                 local_port=COALESCE(?4, local_port) WHERE id=?1",
-                rusqlite::params![id, now(), client_version(h), crate::places::local_port(h)],
+                 local_port=COALESCE(?4, local_port)
+                 WHERE id=?1 AND (last_seen IS NULL OR last_seen<=?2-?5 OR last_seen>?2 OR idle_warned_at IS NOT NULL
+                   OR (?3 IS NOT NULL AND orch_version IS NOT ?3) OR (?4 IS NOT NULL AND local_port IS NOT ?4))",
+                rusqlite::params![
+                    id,
+                    now(),
+                    client_version(h),
+                    crate::places::local_port(h),
+                    SEEN_EVERY_SECS
+                ],
             )?;
             Ok(id.to_string())
         }

@@ -2025,6 +2025,15 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
+        if path == "/api/triage":  # ORCH-4983: the Triage menu's numbers before the click (read only)
+            from orch import triagerules
+
+            try:
+                d = triagerules.look(self.root)
+            except Exception:  # noqa: BLE001 - the menu says it could not look and offers Try again
+                return self._send(503, b"triage could not be read", "text/plain")
+            d = {k: d[k] for k in ("counts", "tickets", "open", "card", "on_card", "last")}
+            return self._send(200, json.dumps(d).encode(), "application/json", {"Cache-Control": "no-store"})
         if path == "/api/spaces":  # ORCH-4224: the Spaces page (every space, its counts and ticket ids)
             from .data import load_spaces_page
 
@@ -3725,6 +3734,16 @@ def act_reply(body: dict, extra) -> dict:
         reply["created"] = {"id": extra["id"][:40]}
     if body.get("op") == "inbox.new" and isinstance(extra, dict) and isinstance(extra.get("ticket"), str):
         reply["created"] = {"id": extra["ticket"][:40]}  # ORCH-4702: Make ticket and start starts it by id
+    if body.get("op") in ("triage.run", "triage.undo") and isinstance(extra, dict):
+        # ORCH-4983: what the pass did, for the notice
+        n = lambda k: len(extra[k]) if isinstance(extra.get(k), list) else 0
+        asked = extra.get("asked")
+        reply["triage"] = {
+            "moved": n("moved"),
+            "undone": n("undone"),
+            "kept": n("kept"),
+            "asked": asked if type(asked) is int else 0,
+        }
     steps = extra.get("steps") if body.get("op") == "ticket.new" and isinstance(extra, dict) else None
     if isinstance(steps, dict):  # ORCH-185: the tickets of an epic made in the same request, by position
         made, failed = steps.get("made"), steps.get("failed")
