@@ -262,7 +262,8 @@ def test_an_item_of_another_workspace_put_on_from_chat_stops_the_result(proj, ru
     _file(rel, "m_asks000000000002", b"# Theirs\n")
     rel.inbox[-1]["from"] = OTHER
     run("relay", "inbox")
-    assert inbox_place.put(proj, "m_asks000000000002", tid, how="person", by=ME)["put"] is True
+    (g,) = inbox_drop.listing(proj)["groups"]
+    assert inbox_place.put(proj, g["items"][0]["id"], tid, how="person", by=ME)["put"] is True
     _nothing_went_back(proj, run, rel, tid)
 
 
