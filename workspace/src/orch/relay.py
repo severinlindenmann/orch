@@ -7177,7 +7177,7 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
         text += f"\nIt landed on this ticket because: {why}."  # ORCH-3932
     said = _cut_hidden(root, " ".join(words.split()), 300)
     if is_file:
-        # ORCH-5126: a page reads this line. Only core says where the file is: their words and their name cannot
+        # ORCH-5126: a page reads this line. Only core says where the file is: their words and name cannot
         # carry that marker, and " - " stands between the name and their words only
         shown, said_of_it = (_no_file_marker(x) for x in (fname.replace(" - ", "-"), said))
         line = f"File from {who}: {shown}" + (f" - {said_of_it}" if said_of_it else "")
