@@ -84,6 +84,8 @@ NO_VALUE = [
     f"def token():\n    {D3}\n    Return the token.\n    {D3}",
     f"class Token:\n    {D3}A token.{D3}",
     f"    {D3}Read the password from the keychain.\n\n    Never from a file.\n    {D3}",
+    f"token: {D3}The token of the person.{D3}",  # words after a label: a docstring, as without the quotes
+    f"    token: {D3}\n    The token of the person.\n    {D3}",
     'password: ""',  # an empty pair of quotes
     "password = ''",
     f"password = {D3}{D3}",  # an empty text in three quotes

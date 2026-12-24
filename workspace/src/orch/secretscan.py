@@ -1078,8 +1078,13 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
         value = t[start:]
     if _DOUBLED.match(t, start) is not None:  # an empty pair before the value: it goes on after the pair
         value = t[start:]
-    if _TRIPLE.match(t, start) is not None:  # three quotes: the value is the text they hold (ORCH-5604)
+    if (m := _TRIPLE.match(t, start)) is not None:  # three quotes: the value is the text they hold (ORCH-5604)
         value = t[start:]
+        end = _triple_end(t, m.group(1), m.end())
+        if sep == ":" and end >= 0 and len(t[m.end() : end].split()) >= 3:
+            # `token: """The token of the person."""`: words in three quotes after a label (a docstring) are
+            # judged as if the quotes were not there, so the quotes never make a value pass that counts bare
+            return _kv_shape(t[:start] + t[m.end() : end] + " " + t[end + 3 :], code, test)
     words_after = value.split()
     if sep == ":" and len(words_after) >= 3 and _quoted(value.strip()) is None:
         from orch import phone_view
@@ -1595,7 +1600,8 @@ def find(
     # reported on its own line. Blank lines and a placeholder line before the value do not end the block,
     # and there is no cap on its length: a block is read once, the scan goes on after it.
     # A block is judged against its name, separator and quotes only (of a name over 80 characters the end
-    # that is a secret name too, so the work per line stays small), and what follows its closing quotes on their line can open the next one.
+    # that is a secret name too, so the work per line stays small), and what follows its closing quotes on
+    # their line can open the next one.
     n, tail = 0, None
     while (code or shape) and (tail is not None or n < len(lines) - 1):
         if tail is None:
