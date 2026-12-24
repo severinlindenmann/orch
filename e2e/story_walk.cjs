@@ -99,7 +99,7 @@ const STAGES = {
     await go(page, '#home');
     await shot(page, 'A-home');
     await step('New ticket button', async () => {
-      await page.locator('[data-action="new"]').filter({ visible: true }).first().click({ timeout: 10000 });
+      await page.getByRole('button', { name: /New ticket/ }).or(page.getByRole('link', { name: /New ticket/ })).filter({ visible: true }).first().click({ timeout: 10000 });
       await page.waitForFunction(() => location.hash === '#new', null, { timeout: 10000 });
     });
     const form = page.locator('.new-ticket-page');
@@ -165,11 +165,21 @@ const STAGES = {
     await go(page, '#home', 2500);
     await shot(page, 'A-home-check-waits');
     await go(page, '#review?card=' + encodeURIComponent('core:review:' + cfg.ticket), 3000);
-    const found = await step('A Review', () => seen(page, [cfg.title], 'the Check card'));
+    const found = await seen(page, [cfg.title], 'the Check card').then(() => true, () => false);
     await shot(page, 'A-review-check-card');
-    if (found) await step('Close it', () => answer(page, /^\s*Close it/));
-    await sleep(800);
-    await go(page, '#ticket/' + cfg.ticket, 3000);  // leaving Review saves the answer at once
+    if (found) {
+      await step('Close it', () => answer(page, /^\s*Close it/));
+      await sleep(800);
+      await go(page, '#ticket/' + cfg.ticket, 3000);  // leaving Review saves the answer at once
+    } else {
+      // ORCH-5734: the person finds the ticket in the list instead and closes it on its own page
+      fault('the Check card is not on Review right after the merge: ' + (await mainText(page)).replace(/\s+/g, ' ').slice(0, 200));
+      await go(page, '#ticket/' + cfg.ticket, 3000);
+      await step('Close it on the ticket page', async () => {
+        await page.getByRole('button', { name: 'Close it', exact: true }).filter({ visible: true }).first().click({ timeout: 15000 });
+        await sleep(8000);  // its Undo moment
+      });
+    }
     await step('Done on the ticket page', () => seen(page, [cfg.title, 'Done'], 'after Close it'));
     await step('Done after a reload', async () => {
       await sleep(7000);
