@@ -705,6 +705,10 @@
     const picked = FAMILIES.filter(([f]) => g.models && g.models[f]).map(([f, word]) => word + ' ' + g.models[f]);
     return picked.length ? h('p', {className: 'meta', 'data-gateway-models': '', text: 'Models: ' + picked.join(' · ')}) : null;
   }
+  // The allowed list to save: empty (every model, also ones the gateway adds later) while none is turned off (ORCH-5540).
+  function allowedToSave(listed, allowed) {
+    return listed.every(n => allowed.has(n)) ? [] : listed.filter(n => allowed.has(n));
+  }
   function modelsForm(m, a, onCancel) {
     const g = a.gateway, listed = g.listed || [];
     const allowed = new Set((g.allowed || []).length ? g.allowed.filter(n => listed.includes(n)) : listed);
@@ -727,7 +731,7 @@
       const models = {};
       for (const [f] of FAMILIES) if (selects[f].value) models[f] = selects[f].value;
       if (!Object.keys(models).length) return say('Pick at least one model.', 'error');
-      saveGateway(g.item, m.gateway_new.revision, {models, allowed: listed.filter(n => allowed.has(n))}, e.currentTarget, a.label + ' models saved. The check below says whether they work.');
+      saveGateway(g.item, m.gateway_new.revision, {models, allowed: allowedToSave(listed, allowed)}, e.currentTarget, a.label + ' models saved. The check below says whether they work.');
     }}, 'Save');
     return [
       h('h3', {text: 'Models of ' + a.label}),

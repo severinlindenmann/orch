@@ -423,6 +423,60 @@ def test_models_lists_the_gateways_names_with_the_picked_and_not_allowed_ones(se
     assert code == 2 and "--url" in out + err
 
 
+@pytest.mark.parametrize("principal", [False, True])
+def test_models_of_another_address_never_get_the_saved_sign_in(
+    setup, cli, ws, standin, monkeypatch, principal
+):
+    """ORCH-5540: a helper may list models, so --url must not send the saved token (or client secret) elsewhere."""
+    standin.listed = UC
+    if principal:
+        assert setup("Databricks EU", SECRET, "--client-id", CLIENT_ID)[0] == 0
+    else:
+        assert setup()[0] == 0
+    other = StandIn()
+    try:
+        other.listed = ["claude-opus-9"]
+        monkeypatch.setattr("sys.stdin", io.StringIO(""))
+        code, out, err = cli(
+            "gateway", "Databricks EU", "--models", "--url", other.host, "--by", "agent:claude"
+        )
+        assert code == 2 and "Give the gateway's token" in out + err
+        assert other.seen == []  # nothing was sent there at all
+        # with a token of its own the other address is listed, but not kept as this gateway's list
+        monkeypatch.setattr("sys.stdin", io.StringIO(TOKEN + "\n"))
+        code, out, err = cli("gateway", "Databricks EU", "--models", "--url", other.host, "--token", "-")
+        assert code == 0 and "claude-opus-9" in out, out + err
+        assert _page(ws)["accounts"][0]["gateway"]["listed"] == UC
+    finally:
+        other.server.shutdown()
+        other.server.server_close()
+    # the saved address, typed again, still uses the saved sign-in
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    code, out, err = cli("gateway", "Databricks EU", "--models", "--url", standin.host)
+    assert code == 0 and UC[0] in out, out + err
+
+
+def test_the_page_saves_no_allowed_list_while_every_model_is_on():
+    """ORCH-5540: the whole list saved as the allowed one refused every model the gateway added later."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    js = (Path(__file__).resolve().parents[1] / "src/orch_usage/web/usage.js").read_text(encoding="utf-8")
+    start = js.index("  function allowedToSave(")
+    body = js[start : js.index("  function modelsForm(", start)]
+    code = (
+        body
+        + "console.log(JSON.stringify([['a','b'],['b']].map(on => allowedToSave(['a','b'], new Set(on)))))"
+    )
+    out = subprocess.run([node, "-e", code], capture_output=True, text=True, check=True)
+    assert json.loads(out.stdout) == [[], ["b"]]
+    assert "allowed: allowedToSave(listed, allowed)}" in js
+
+
 def test_the_page_shows_the_picked_models_and_saves_a_new_pick(setup, cli, ws, standin, monkeypatch):
     from orch import gateway as core
 
@@ -466,7 +520,7 @@ def test_the_gateway_card_and_form_never_write_null():
     tile = js[js.index("  function tile(") : js.index("  function editRow(")]
     assert "const ml = modelsLine(g); if (ml) kids.push(ml);" in tile
     assert "formIn(modelsForm(model, a, formOut))}, 'Models')" in js
-    assert "'Models'" in js and "data-model" in js and "allowed: listed.filter(" in js
+    assert "'Models'" in js and "data-model" in js and "allowed: allowedToSave(" in js
 
 
 # ---- a service principal instead of a token (ALTY-59) -----------------------------------------------------
