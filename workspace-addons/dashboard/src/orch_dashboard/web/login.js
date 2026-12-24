@@ -20,6 +20,7 @@
   let settingUp = false;  // a setup link is being checked: its steps open next (ORCH-3307)
   let said = null;  // the sentence of the problem screen that is up (ORCH-5519)
   let again = 0, tries = 0;  // the sign-in page's next try by itself, and how many it made
+  let leaving = false;  // the sign-in page is reloading for the dashboard
   window.orchBrowserPerson = null;
 
   const post = (path, body) => fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
@@ -185,9 +186,11 @@
   // without end. Then, or when the browser keeps no data to count with, the page says so with a Try again (ORCH-5519).
   const AGAIN = 'orch_signin_reload';  // when the sign-in page last reloaded itself (cleared once the dashboard is here)
   function onSignInPage() {
+    if (leaving) return;  // two checks at once both said signed in
     let last = 0;
     try { last = Number(sessionStorage.getItem(AGAIN)) || 0; sessionStorage.setItem(AGAIN, String(Date.now())); } catch (_) { last = Infinity; }
     if (!(Date.now() - last > 60000)) { showProblem(NOT_OPEN, () => location.reload()); return; }
+    leaving = true;
     if (document.readyState === 'complete') location.reload();  // a reload while the page still loads can be dropped
     else window.addEventListener('load', () => location.reload(), {once: true});
   }
@@ -195,8 +198,12 @@
   async function load(notice) {
     let r;
     starting = true;
-    if (again) { clearTimeout(again); again = 0; }  // this try takes the place of the one that waits
-    try { r = await fetch('/session/me', {cache: 'no-store'}); } catch (_) { r = null; } finally { starting = false; }
+    const drop = () => { if (again) { clearTimeout(again); again = 0; } };
+    drop();  // this try takes the place of the one that waits
+    // on the sign-in page a check that never comes back is no answer too: given up after 10 s
+    const signal = signInPage() ? window.AbortSignal?.timeout?.(10000) : undefined;
+    try { r = await fetch('/session/me', {cache: 'no-store', signal}); } catch (_) { r = null; } finally { starting = false; }
+    if (r?.ok || r?.status === 401) { drop(); tries = 0; }  // answered: no wait another try may have left goes on
     if (r?.status === 401) { await showLogin(notice); return; }
     if (!r?.ok) {  // offline or a server error: a dashboard page says so itself (app.js). A broken link's line opens
       // the sign-in only on the sign-in page: a dashboard page may belong to a signed-in browser (ORCH-4883)
@@ -206,7 +213,7 @@
       // by itself: after 2 s, then twice as long each time, half a minute at most (a restart for an update is short)
       if (kind && kind !== 'problem') return;  // a sign-in is up: it stays
       showProblem(NO_ANSWER, () => load(notice));
-      if (again) clearTimeout(again);  // two tries at once (the button and the wait) leave one wait
+      drop();  // two tries at once (the button and the wait) leave one wait
       again = setTimeout(() => load(notice), Math.min(30000, 2000 * 2 ** tries++));
       return;
     }

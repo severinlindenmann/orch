@@ -1294,7 +1294,7 @@ UI.doorProblem=o=>{o=o||{};const [g,inner]=shell(o.title||'Sign in',null);
  const card=el('div','door-card'),line=el('p','door-error',o.text||'That did not work. Try again.'),go=el('button','btn primary','Try again');
  line.setAttribute('role','alert');go.type='button';card.append(line,go);inner.append(card);
  go.addEventListener('click',async()=>{if(go.disabled)return;go.disabled=true;go.setAttribute('aria-busy','true');
-  try{if(o.onRetry)await o.onRetry()}catch(_){/* the sentence stays */}go.disabled=false;go.removeAttribute('aria-busy')});
+  try{if(o.onRetry)await o.onRetry()}catch(_){/* the sentence stays */}go.disabled=false;go.removeAttribute('aria-busy');if(g.isConnected)go.focus()});
  setTimeout(()=>go.focus(),0);return g};
 /* Password door (ORCH-3035, look A of ORCH-3027). UI.doorPassword({title, onPassword, onCode, onRecovery,
    notice}) is the full-page sign-in on a network address: name + password, then the 6-digit code of the authenticator

@@ -15,7 +15,7 @@ const NO_ANSWER = /cannot reach the workspace/;
 
 // me: what /session/me answers, in turn ('offline' or a status); the last one stays. signInPage: signin.html or the dashboard
 async function open(me, {signInPage = true, kept = {}, storage = true} = {}) {
-  const doors = [], timers = [], asked = [];
+  const doors = [], timers = [], asked = [], signals = [];
   let reloads = 0, n = 0;
   const answer = (status, body) => ({status, ok: status < 400, text: async () => String(body), json: async () => body});
   const node = (kind, o) => ({kind, o, dataset: {}, remove() { doors.splice(doors.indexOf(this), 1); }});
@@ -32,10 +32,12 @@ async function open(me, {signInPage = true, kept = {}, storage = true} = {}) {
     document: {readyState: 'complete', currentScript: null, documentElement: {hasAttribute: a => signInPage && a === 'data-signin-only'},
       body: {append: d => doors.push(d)}, getElementById: () => null, querySelectorAll: () => []},
     UI: {doorLogin: o => node('card', o), doorProblem: o => node('problem', o)},
-    fetch: async url => {
+    AbortSignal: {timeout: ms => `after ${ms}`},
+    fetch: async (url, opts) => {
       asked.push(url);
+      if (url === '/session/me') signals.push(opts.signal);
       if (url === '/signin/door') return answer(200, {password: false});
-      const now = me[Math.min(n++, me.length - 1)];
+      const now = await me[Math.min(n++, me.length - 1)];
       if (now === 'offline') throw new TypeError('Failed to fetch');
       return answer(now, now === 200 ? {login: 'link'} : 'Server error');
     },
@@ -45,7 +47,7 @@ async function open(me, {signInPage = true, kept = {}, storage = true} = {}) {
   vm.runInContext(login, ctx);
   await tick();
   const next = async () => { const t = timers.find(x => !x.done && !x.off); assert.ok(t, 'the page tries again by itself'); t.done = true; t.fn(); await tick(); return t; };
-  return {doors, timers, asked, next, reloads: () => reloads, checks: () => asked.filter(u => u === '/session/me').length};
+  return {doors, timers, asked, signals, next, reloads: () => reloads, checks: () => asked.filter(u => u === '/session/me').length};
 }
 
 for (const [what, me] of [['there is no connection', 'offline'], ['the workspace answers 500', 500], ['the workspace answers 503', 503]]) {
@@ -124,6 +126,38 @@ test('a dashboard page that gets no answer is left to its own notice (as before)
   const p = await open(['offline'], {signInPage: false});
   assert.equal(p.doors.length, 0);
   assert.equal(p.timers.length, 0);
+});
+
+// a try by itself is still out while the person presses Try again: two checks at once
+test('a check that is answered late leaves no wait behind the sign-in', async () => {
+  let late;
+  const p = await open(['offline', new Promise(r => { late = r; }), 'offline']);
+  await p.next();  // out, not answered yet
+  await p.doors[0].o.onRetry();  // fails and sets a new wait
+  await tick();
+  late(401);
+  await tick();
+  assert.deepEqual(p.doors.map(d => d.kind), ['card']);
+  assert.ok(!p.timers.some(t => !t.done && !t.off), 'nothing tries again behind the sign-in');
+});
+
+test('two checks that both say signed in reload once, with no sentence about a dashboard that did not open', async () => {
+  let one, two;
+  const p = await open(['offline', new Promise(r => { one = r; }), new Promise(r => { two = r; })]);
+  await p.next();
+  p.doors[0].o.onRetry();
+  await tick();
+  one(200);
+  await tick();
+  two(200);
+  await tick();
+  assert.equal(p.reloads(), 1);
+  assert.doesNotMatch(p.doors[0].o.text, /did not open/);
+});
+
+test('the first check on the sign-in page is given up after a while; a dashboard page sets no limit', async () => {
+  assert.equal((await open(['offline'])).signals[0], 'after 10000');
+  assert.equal((await open(['offline'], {signInPage: false})).signals[0], undefined);
 });
 
 // the real builder of the master, on a small stand-in for the DOM
