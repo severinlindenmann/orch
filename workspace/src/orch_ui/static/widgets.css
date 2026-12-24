@@ -4566,6 +4566,9 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .show-menu>summary[data-hiding]>.ic-wrap .ic,.show-menu>summary[data-hiding]>.ic{color:var(--brand)}
 .show-menu>.show-pop{left:auto;right:0;z-index:60;gap:var(--s1);width:calc(var(--s9)*5);max-width:calc(100vw - var(--s6));padding:var(--s3)}
 .show-pop .eyebrow,.show-pop .show-note{margin:0}
+/* Phone (ORCH-5733): the button stands at the left of its row, so a menu hung on its right edge left the screen; like the
+   Start choice it spans the screen under its button. */
+@media (max-width:720px){.show-menu>.show-pop{position:fixed;left:var(--s4);right:var(--s4);top:auto;width:auto;max-width:none;margin-top:var(--s1)}}
 /* State menu (ORCH-4564): a quiet button that says whether a feature runs ("Auto Review: On", a dot that is green while on)
    and opens its switches in place; the rows are ordinary .card-row lines. */
 .state-menu{flex:none}

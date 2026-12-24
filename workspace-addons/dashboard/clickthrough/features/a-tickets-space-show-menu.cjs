@@ -68,5 +68,24 @@ module.exports = {
     must(await page.locator(`[data-key$="${quiet}"]`).count() === 0, 'the Calendar shows a hidden Space ticket');
     must(await page.locator(`[data-key$="${asks}"]`).count() === 0, 'the Calendar shows a Space ticket with a question');
     await shot('calendar');
+
+    // on a phone the menu lies on the screen under its button and its tick can be pressed (ORCH-5733)
+    for (const width of [390, 600]) {
+      await page.setViewportSize({ width, height: 844 });
+      await open('#tickets?layout=list');
+      const btn = page.locator('[data-key="show-menu-btn"]');
+      await btn.click();
+      const tick = page.locator('[data-key="show-opt-spaces"]');
+      await tick.waitFor();
+      const pop = await page.locator('.show-menu > .show-pop').boundingBox();
+      const b = await btn.boundingBox();
+      must(pop.x >= 0 && pop.x + pop.width <= width, `at ${width} px the Show menu leaves the screen: ${Math.round(pop.x)} to ${Math.round(pop.x + pop.width)} px`);
+      must(pop.y >= b.y + b.height - 1 && pop.y <= b.y + b.height + 16, `at ${width} px the Show menu is not under its button: menu top ${Math.round(pop.y)}, button bottom ${Math.round(b.y + b.height)}`);
+      const t = await tick.boundingBox();
+      must(t.x >= 0 && t.x + t.width <= width, `at ${width} px the tick Space tickets is off the screen: ${Math.round(t.x)} px`);
+      await shot('show-menu-phone-' + width);
+      await page.keyboard.press('Escape');
+      must(!(await tick.isVisible()), `at ${width} px Escape does not close the Show menu`);
+    }
   },
 };
