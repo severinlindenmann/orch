@@ -38,7 +38,7 @@ def relay_ws(tmp_path):
     (root / ".orch" / "tickets").mkdir(parents=True)
     _orch(root, "addon", "add", "relay", "--yes")
     _orch(root, "relay", "connect", rel.url, "--workspace", fakes.WS, "--token", rel.token)
-    # the stand-in's messages are not signed: this computer lets unsigned ones in, as a person may choose
+    # the stand-in sends without a message key: this computer lets such messages in, as a person may choose
     code = (
         "import pathlib; from orch import msgtrust;"
         " msgtrust.set_refuse_unsigned(pathlib.Path.cwd(), False, 'human:t')"
