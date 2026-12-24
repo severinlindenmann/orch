@@ -45,7 +45,7 @@ module.exports = {
       await more.locator('.dot').waitFor({ timeout: 15000 }).catch(() => { throw new Error('no dot on More at 390 while a line waits'); });
       must((await more.getAttribute('aria-label')) === 'More, Chat: 1 unread', 'More does not say what waits behind it');
       await open('#chat/' + ws);
-      await page.locator('.chat-page').getByText(words).first().waitFor({ timeout: 20000 });
+      await page.locator('.chat-log').getByText(words).first().waitFor({ timeout: 20000 });
       await open('#home');
       await page.waitForFunction(() => !document.querySelector('#tabbar [data-tab="more"] .dot') && !document.querySelector('#side-nav a.nav-item[href="#chat"] .count'), null, { timeout: 15000 })
         .catch(() => { throw new Error('the sign stays after the conversation was opened'); });
