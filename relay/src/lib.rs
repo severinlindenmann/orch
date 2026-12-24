@@ -57,6 +57,48 @@ pub mod wslimits;
 use std::time::Duration;
 
 /// Delete messages and blobs older than 90 days, now and then.
+/// How long a stop waits for requests and pushes under way (ORCH-5032). No setting.
+pub const DRAIN: Duration = Duration::from_secs(10);
+
+/// Serves the public and the admin listener until `stop` ends. Then no new connection is taken, streams and long
+/// waits end, and requests and pushes under way get `DRAIN` to finish. What the background loops have not sent yet
+/// stays in its table and goes out after the start.
+pub async fn serve(
+    pl: tokio::net::TcpListener,
+    al: tokio::net::TcpListener,
+    app: state::AppState,
+    stop: impl std::future::Future<Output = ()>,
+) -> Result<(), String> {
+    use std::future::IntoFuture;
+    // the peer address feeds the sign-in limits per client address (signin_pages::client_addr)
+    let public = axum::serve(
+        pl,
+        api::router(app.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(app.stopping())
+    .into_future();
+    let admin = axum::serve(al, admin::router(app.clone()))
+        .with_graceful_shutdown(app.stopping())
+        .into_future();
+    let servers = async { tokio::try_join!(public, admin) };
+    tokio::pin!(servers, stop);
+    tokio::select! {
+        r = &mut servers => return r.map(drop).map_err(|e| e.to_string()),
+        _ = &mut stop => {}
+    }
+    app.stop.send_replace(true);
+    let drain = async {
+        let _ = (&mut servers).await;
+        while app.pushes_out.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    if tokio::time::timeout(DRAIN, drain).await.is_err() {
+        tracing::warn!("still busy after {} s, stopping anyway", DRAIN.as_secs());
+    }
+    Ok(())
+}
+
 pub fn spawn_purge(app: state::AppState) {
     tokio::spawn(async move {
         loop {

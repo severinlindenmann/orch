@@ -1225,6 +1225,7 @@ async fn live(
         app: app.clone(),
         id: pid.clone(),
     };
+    let stopping = app.stopping();
     let body = futures_util::stream::unfold(
         (start, std::collections::VecDeque::<Value>::new()),
         move |(mut cursor, mut queue)| {
@@ -1273,6 +1274,7 @@ async fn live(
             }
         },
     )
+    .take_until(stopping)
     .map(move |item| {
         let _open = &slot;
         Ok::<_, Infallible>(

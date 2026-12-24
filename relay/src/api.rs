@@ -852,6 +852,8 @@ async fn inbox(
         tokio::select! {
             _ = &mut notified => {}
             _ = tokio::time::sleep_until(deadline.into()) => {}
+            // the relay stops: nothing yet, ask again after the restart
+            _ = app.stopping() => return Ok(Json(json!({"items": [], "next": null}))),
         }
     }
 }

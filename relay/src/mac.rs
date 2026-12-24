@@ -1607,6 +1607,8 @@ async fn ws_results(
         tokio::select! {
             _ = &mut notified => {}
             _ = tokio::time::sleep_until(until) => {}
+            // the relay stops: nothing yet, ask again after the restart
+            _ = app.stopping() => return Ok(Json(json!({"items": []}))),
             _ = tokio::time::sleep(Duration::from_secs(5)) => {}
         }
     }
@@ -1730,6 +1732,7 @@ async fn live(
         app: app.clone(),
         key,
     };
+    let stopping = app.stopping();
     let body = futures_util::stream::unfold(
         (
             start,
@@ -1801,6 +1804,7 @@ async fn live(
             }
         },
     )
+    .take_until(stopping)
     .map(move |e| {
         let _open = &slot;
         Ok::<_, Infallible>(e)

@@ -711,15 +711,17 @@ async fn stream(
     }
     // Pull-driven: an event is read (token, scope and kinds checked fresh) only when the reader is ready for it,
     // so nothing is built ahead of a stalled reader and nothing outlives a rotate or a scope edit.
-    let body = live_events(app.clone(), s.id.clone(), s.token_hash.clone(), start).map(move |e| {
-        let _open = &slot;
-        Ok::<_, Infallible>(
-            Event::default()
-                .id(e["id"].as_str().unwrap_or(""))
-                .event(sse_name(&e))
-                .data(e.to_string()),
-        )
-    });
+    let body = live_events(app.clone(), s.id.clone(), s.token_hash.clone(), start)
+        .take_until(app.stopping())
+        .map(move |e| {
+            let _open = &slot;
+            Ok::<_, Infallible>(
+                Event::default()
+                    .id(e["id"].as_str().unwrap_or(""))
+                    .event(sse_name(&e))
+                    .data(e.to_string()),
+            )
+        });
     Ok(Sse::new(body)
         .keep_alive(
             KeepAlive::new()

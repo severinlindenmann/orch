@@ -134,6 +134,10 @@ pub struct App {
     pub key: Key,
     pub db: Db,
     pub notify: Notify,
+    /// ORCH-5032: turns true when the process is asked to stop (`serve`); long waits and streams end then.
+    pub stop: tokio::sync::watch::Sender<bool>,
+    /// Pushes that run on their own task (`phone::push_soon`); a stop waits for them.
+    pub pushes_out: std::sync::atomic::AtomicUsize,
     pub pusher: Arc<dyn Pusher>,
     /// Web Push to the web app's browsers (ORCH-4142); tests put a fake in.
     pub web_send: Mutex<Arc<dyn crate::webpush::WebSend>>,
@@ -253,7 +257,33 @@ pub enum WebhookLimit {
     Bytes(i64),
 }
 
+/// Counts one push that runs on its own task until it is dropped.
+pub struct PushOut(AppState);
+
+impl Drop for PushOut {
+    fn drop(&mut self) {
+        self.0
+            .pushes_out
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 impl App {
+    /// Ends when the process was asked to stop; at once when that already happened.
+    pub fn stopping(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let mut rx = self.stop.subscribe();
+        async move {
+            let _ = rx.wait_for(|stop| *stop).await;
+        }
+    }
+
+    /// Hold the answer while a push is on its way: a stop waits until it is dropped.
+    pub fn push_out(self: &Arc<Self>) -> PushOut {
+        self.pushes_out
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        PushOut(self.clone())
+    }
+
     pub fn new(cfg: Config, key: Key, pusher: Arc<dyn Pusher>) -> Result<AppState, String> {
         std::fs::create_dir_all(cfg.data_dir.join("blobs")).map_err(|e| e.to_string())?;
         let mut conn =
@@ -292,6 +322,8 @@ impl App {
             key,
             db: Db(Mutex::new(conn)),
             notify: Notify::new(),
+            stop: tokio::sync::watch::Sender::new(false),
+            pushes_out: Default::default(),
             pusher,
             web_send: Mutex::new(
                 crate::webpush::test_sender().unwrap_or_else(|| Arc::new(crate::webpush::Https)),

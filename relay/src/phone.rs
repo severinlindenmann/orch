@@ -2166,7 +2166,11 @@ pub const PUSH_WAIT: std::time::Duration = std::time::Duration::from_millis(500)
 /// `push_message` for a send request: started on its own task, waited for at most `PUSH_WAIT`.
 pub async fn push_soon(app: &AppState, q: &Value) {
     let (app, q) = (app.clone(), q.clone());
-    let task = tokio::spawn(async move { push_message(&app, &q).await });
+    let out = app.push_out();
+    let task = tokio::spawn(async move {
+        let _out = out;
+        push_message(&app, &q).await
+    });
     let _ = tokio::time::timeout(PUSH_WAIT, task).await;
 }
 
