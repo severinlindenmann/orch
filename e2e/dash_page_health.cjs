@@ -30,6 +30,9 @@ const WIDTHS = [{name: 'desktop', width: 1280, height: 800}, {name: 'wide', widt
   {name: 'small phone', width: 320, height: 700}, {name: 'zoom 150%', width: 960, height: 600}].map(v => ({...v, label: `${v.name} ${v.width}px`}));
 // Smallest tap target at phone width, in CSS px (the master --touch size; WCAG 2.5.8 asks 24 x 24).
 const TAP_MIN = 44;
+// Smallest text in a field a person types in at phone width, in CSS px: under it iPhone Safari zooms the whole page
+// in on a tap and stays zoomed (ORCH-5730).
+const FIELD_FONT_MIN = 16;
 const PHONE = vp => vp.width <= 720;
 // The never-list comes from its one source, docs/wording.md (last column of the table). Entries that only make sense
 // in a sentence (with a note in brackets, quotes or a placeholder) are left to the wording test in brand/.
@@ -54,8 +57,8 @@ function pages(state) {
 }
 
 // Runs in the page: what a person would see as broken.
-function look({never, leak, phone, tapMin}) {
-  const vw = window.innerWidth, out = {tiny: [], rows: 0, sideways: document.documentElement.scrollWidth - vw, cut: [], words: [], leaks: [], text: 0};
+function look({never, leak, phone, tapMin, fieldMin}) {
+  const vw = window.innerWidth, out = {small: [], tiny: [], rows: 0, sideways: document.documentElement.scrollWidth - vw, cut: [], words: [], leaks: [], text: 0};
   const main = document.querySelector('main');
   out.text = main ? main.innerText.trim().length : 0;
   const shown = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
@@ -76,6 +79,12 @@ function look({never, leak, phone, tapMin}) {
     // a checkbox or radio is tapped through its label or row: that is the target
     if (el.matches('input[type=checkbox], input[type=radio]')) { const t = el.closest('label, li, tr, .row') ; if (t && t.getBoundingClientRect().height >= tapMin) continue; }
     if (r.width < tapMin - 0.5 || r.height < tapMin - 0.5) out.tiny.push(`${(el.innerText || el.getAttribute('aria-label') || el.tagName).trim().replace(/\s+/g, ' ').slice(0, 30)} (${Math.round(r.width)}x${Math.round(r.height)})`);
+  }
+  // Field text at phone width, anywhere on the page (an open window too): a typed-in field under 16 px zooms an iPhone.
+  if (phone) for (const el of document.querySelectorAll('input:not([type=hidden], [type=checkbox], [type=radio], [type=range], [type=file], [type=color], [type=button], [type=submit], [type=reset], [type=image]), textarea, select')) {
+    if (!shown(el) || el.getBoundingClientRect().width <= 2) continue;  // a native select kept behind its own control
+    const size = parseFloat(getComputedStyle(el).fontSize);
+    if (size < fieldMin) out.small.push(`${(el.getAttribute('aria-label') || el.placeholder || el.name || el.id || el.className || el.tagName).trim().slice(0, 40)} (${size} px)`);
   }
   const chrome = [...document.querySelectorAll('button, [role=tab], nav a, h1, h2, h3, label, th')].filter(shown).map(e => (e.innerText || '').trim()).filter(Boolean);
   for (const w of never) {
@@ -167,10 +176,11 @@ test('page health: every main page at 1280, 1920 and 390 px', {timeout: 300_000}
         await page.waitForTimeout(300);
         await page.screenshot({path: path.join(OUT, `${vp.name.replace(/\W+/g, "-")}-${hash.replace(/\W+/g, '-').replace(/^-/, '')}.png`)});
         if (!ready) { problems.push(`${vp.label} ${hash}: shows nothing within 15 s`); continue; }
-        const o = await page.evaluate(look, {never, leak: LEAK, phone: PHONE(vp), tapMin: TAP_MIN});
+        const o = await page.evaluate(look, {never, leak: LEAK, phone: PHONE(vp), tapMin: TAP_MIN, fieldMin: FIELD_FONT_MIN});
         if (PHONE(vp) && o.sideways > 4) problems.push(`${vp.label} ${hash}: scrolls sideways (${o.sideways} px too wide)`);
         if (o.rows > 12) problems.push(`${vp.label} ${hash}: top bar on two rows (${Math.round(o.rows)} px apart)`);
         for (const t of o.tiny) problems.push(`${vp.label} ${hash}: tap target too small: ${t}`);
+        for (const f of o.small) problems.push(`${vp.label} ${hash}: field text under ${FIELD_FONT_MIN} px (an iPhone zooms the page): ${f}`);
         for (const c of o.cut) problems.push(`${vp.label} ${hash}: cut off at the right edge: ${c}`);
         for (const w of o.words) problems.push(`${vp.label} ${hash}: never-list word ${w}`);
         for (const l of o.leaks) problems.push(`${vp.label} ${hash}: program value on screen: ${l}`);
@@ -186,6 +196,13 @@ test('page health: every main page at 1280, 1920 and 390 px', {timeout: 300_000}
           const report = await page.locator('#report-problem').isVisible();
           if (!report) problems.push(`${vp.label} menu: no Report a problem`);
           await page.click('#tabbar [data-tab="more"]');
+          // the search window (the top bar's Search icon): its field is typed in too
+          await page.click('#topbar-search');
+          const open = await page.waitForSelector('dialog.palette[open] .palette-q', {timeout: 5_000}).then(() => true, () => false);
+          await page.screenshot({path: path.join(OUT, `${vp.name.replace(/\W+/g, '-')}-search.png`)});
+          if (!open) problems.push(`${vp.label} search: the Search icon opens no search window`);
+          else for (const f of (await page.evaluate(look, {never: [], leak: LEAK, phone: true, tapMin: 0, fieldMin: FIELD_FONT_MIN})).small) problems.push(`${vp.label} search: field text under ${FIELD_FONT_MIN} px (an iPhone zooms the page): ${f}`);
+          await page.keyboard.press('Escape');
         }
       }
       await context.close();

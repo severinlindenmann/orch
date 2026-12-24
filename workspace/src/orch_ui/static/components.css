@@ -636,6 +636,10 @@ body[data-live-narrow] .page-heading-actions{flex-wrap:wrap}
 .card-row>.chip{margin-left:24px}
 .toasts{left:16px;right:16px;width:auto}
 :where(html:not([data-window=wide])) .input{font-size:16px;min-height:44px}
+/* Every field a person types in is 16 px on a phone, whatever its class (ORCH-5730): under 16 px iPhone Safari zooms the
+   whole page in on a tap and stays zoomed. The rule above reached only .input, and even there `input[type=search]` and page
+   rules outweighed it. `:not(#field)` (an id no field has) only adds weight: no page rule can make a field smaller here. */
+:where(html:not([data-window=wide])) :is(input,textarea,select):not(#field,[type=checkbox],[type=radio],[type=range],[type=file],[type=color],[type=button],[type=submit],[type=reset],[type=image],[type=hidden]){font-size:16px}
 :where(html:not([data-window=wide])) .switch:before{content:"";position:absolute;inset:-12px -4px}
 dialog.sheet{width:100%}
 }

@@ -4158,7 +4158,8 @@ dialog.dialog.palette[open]{display:flex;flex-direction:column}
 .palette-top{display:flex;align-items:center;gap:var(--s2);padding:var(--s2) var(--s3);border-bottom:1px solid var(--border)}
 .palette-ic{display:inline-grid;place-items:center;width:20px;flex:none;color:var(--text-muted)}
 .palette-q{flex:1;min-width:0;min-height:40px;border:0;background:transparent;color:var(--text);font-size:var(--fs-body);outline:none}
-.palette-q::placeholder{color:var(--text-faint)}
+/* the hint keeps its size where the field grows to 16 px on a phone, so it still fits whole (ORCH-5730) */
+.palette-q::placeholder{color:var(--text-faint);font-size:var(--fs-body)}
 .palette-esc{flex:none;border:0;background:transparent;padding:var(--s1);cursor:pointer;border-radius:var(--radius)}
 .palette-esc:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
 .palette-list{flex:1 1 auto;min-height:0;overflow:hidden auto;padding:var(--s1) var(--s2) var(--s2)}
