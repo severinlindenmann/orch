@@ -813,6 +813,7 @@ def _answered(root: Path, limit: int | None = None) -> list[dict]:
                     "card": q.get("card") or {},
                     "shown": q.get("shown"),
                     "decision": q["decision"],
+                    **({"ideas": q["ideas"]} if isinstance(q.get("ideas"), list) else {}),
                 }
             )
     out.sort(key=lambda e: (e["at"] or "", e["id"]), reverse=True)

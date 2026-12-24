@@ -789,9 +789,7 @@ def _note(note) -> dict:
             words.setdefault("text", text)
             note["words"] = words
         elif not note.get("words"):
-            note["words"] = {"text": text}
-        if not note.get("changes"):
-            note["changes"] = [text]
+            note["words"] = {"text": text}  # the words are the change (_what_changes), up to their own limit
     if len(_canon(note).encode("utf-8")) > MAX_NOTE_BYTES:
         raise BadVerdict("A note is at most 8 KB.")
     changes = note.get("changes") or []
@@ -1075,10 +1073,20 @@ def _decision(q: dict, card: dict, verdict: str, picked, note) -> dict:
         "replaced_by": None,
     }
     d["summary"] = summary(d, card)
-    if action == "send_back" and card.get("kind") == "choice":
-        # own words on a question (as on Home's "Write your own"): the words are the answer
-        d["summary"] = _clip("; ".join(changes), 400)
+    if own_words(q, d):  # as on Home's "Write your own": the words are the answer, whole (ORCH-5102)
+        d["summary"] = "; ".join(changes)
     return d
+
+
+def own_words(q: dict, d: dict) -> bool:
+    """The person answered a question in their own words (ORCH-246, ORCH-5102): that is the answer, nothing
+    was sent back. True for a question with options and a plain one without a card. Words on a draft, link,
+    plan or result card, or on a list of ideas, ask for changes. review.js (ownWords) has the same rule."""
+    if d.get("action") != "send_back":
+        return False
+    card = q.get("card")
+    kind = card.get("kind") if isinstance(card, dict) else None
+    return kind == "choice" if kind else not isinstance(q.get("ideas"), list)
 
 
 def _plain_answer(q: dict, d: dict) -> str:
@@ -1283,11 +1291,20 @@ def _parent_line(ticket: dict, root: Path | None) -> str:
     return _clip(f"Part of: {name}", 300) if name else ""
 
 
+# A dot that ends no sentence, with the space and the character after it: "order no. 4711", "e.g. Inter".
+_ABBR = re.compile(
+    r"(?<!\w)(?:(?:e\.\s?g|i\.\s?e|z\.\s?B|d\.\s?h|u\.\s?a|bzw|vs|ca|approx|Dr|Mr|Mrs|Ms|Prof|St)\.\s."
+    r"|(?:no|nos|nr|art|fig|p|pp|vol|ch)\.\s\d)$",
+    re.I,
+)
+
+
 def _short(text: str, limit: int) -> str:
     """The first sentence of a text, at most `limit` characters."""
     text = " ".join(text.split())
-    first = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0]
-    return _clip(first, limit)
+    ends = (m for m in re.finditer(r"(?<=[.!?])\s", text) if not _ABBR.search(text[: m.end() + 1]))
+    end = next(ends, None)
+    return _clip(text[: end.start()] if end else text, limit)
 
 
 def _checks_chips(ticket: dict) -> list[dict]:
@@ -2574,6 +2591,7 @@ def applies_now_block(ticket: dict, root: Path | None = None) -> str:
             else f"option {picked}"
         )
         n = len(d.get("changes") or [])
+        own = own_words(cur, d)
         head = {
             "approve": f"{card.get('ok_label') or 'Approved'}.",
             "use": f"Use {opt}.",
@@ -2583,6 +2601,8 @@ def applies_now_block(ticket: dict, root: Path | None = None) -> str:
             "none_of_these": "None of the options.",
         }.get(d.get("action"), d.get("summary", ""))
         then = card.get("then")
+        if own:
+            head, then = f"Answered in their own words ({cur['id']}: {cur.get('text', '')}).", None
         if d.get("action") == "send_back" and card.get("kind") == "check":
             then = "The helper makes a new version."  # not the card's "The ticket is done."
         lines.append(
@@ -2595,7 +2615,9 @@ def applies_now_block(ticket: dict, root: Path | None = None) -> str:
         words = (d.get("words") or {}).get("text")
         if words and not d.get("changes"):
             lines.append(f"  In their words: {words}")
-        if card.get("kind") == "link" and d.get("action") == "approve":
+        if own:
+            pass  # an answer to a question: the words say what they allow, as with `orch answer`
+        elif card.get("kind") == "link" and d.get("action") == "approve":
             lines.append(f"Not allowed by this answer: anything outside {label}.")
         else:
             lines.append(f"Not allowed by this answer: publishing, sending, anything outside {label}.")
