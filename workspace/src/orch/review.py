@@ -2536,9 +2536,9 @@ def stack(root: Path, only: str | None = None) -> list[dict]:
 
 
 def restack(held: list[dict], tid: str, own: list[dict]) -> list[dict]:
-    """`held` (an earlier stack) with `own` (stack(root, only=tid), read just now) in place of the cards of ticket
-    `tid`, in stack's order (ORCH-5740: after each click on the Review page every card was made again, seconds on
-    a busy workspace). The other cards stay as they were; `held` itself is not changed."""
+    """`held` (an earlier stack) with `own` (stack(root, only=tid), read just now) in place of the cards of
+    ticket `tid`, in stack's order (ORCH-5740: after each click on the Review page every card was made again,
+    seconds on a busy workspace). The other cards stay as they were; `held` itself is not changed."""
     from orch import attention
 
     cards = [c for c in held if c.get("ticket") != tid] + own

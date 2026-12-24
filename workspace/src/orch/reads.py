@@ -115,9 +115,9 @@ def review_answered(root: Path) -> list[dict]:
 
 
 def review_again(root: Path, held: dict, tid: str) -> dict:
-    """`held` ({cards, answered, accepted} as the lists print them) after a click on ticket `tid`: only what that
-    ticket holds is read again and put in its place (ORCH-5740). The full lists read every waiting ticket: 0.4 s on a
-    quiet computer with 60 cards, 6 s and more on a busy one, and each click waited for them."""
+    """`held` ({cards, answered, accepted} as the lists print them) after a click on ticket `tid`: only what
+    that ticket holds is read again and put in its place (ORCH-5740). The full lists read every waiting
+    ticket: 0.4 s on a quiet computer with 60 cards, 6 s and more on a busy one, and each click waited."""
     from orch import reviewer
     from orch.cli_review import _answered
 

@@ -119,9 +119,7 @@ def _may_need(r: dict, live: set[str]) -> bool:
     )
 
 
-def _candidates(
-    root: Path, skip: set[str] | frozenset = frozenset(), only: str | None = None
-) -> list[dict]:
+def _candidates(root: Path, skip: set[str] | frozenset = frozenset(), only: str | None = None) -> list[dict]:
     """The tickets core_rows looks at, read in full, in list_all order: only those the index says may
     need a person (ORCH-521: with 10,000 tickets reading every file took seconds). skip: the parked ones.
     only: that ticket alone."""
@@ -831,9 +829,9 @@ def _sorted(rows: list[dict]) -> list[dict]:
 
 
 def again(root: Path, held: list[dict], tid: str) -> list[dict]:
-    """`held` (an earlier needs()) with orch's own rows of ticket `tid` read again (ORCH-5740: a click on one ticket
-    read every ticket and asked every add-on). An add-on's rows stay as they were, minus those of a ticket that is
-    parked now and those that ask what a row of orch's asks already; `held` itself is not changed."""
+    """`held` (an earlier needs()) with orch's own rows of ticket `tid` read again (ORCH-5740: a click on one
+    ticket read every ticket and asked every add-on). An add-on's rows stay as they were, minus those of a
+    ticket that is parked now and those that ask what a row of orch's asks already; `held` is not changed."""
     from orch import parked
 
     own = core_rows(root, only=tid)

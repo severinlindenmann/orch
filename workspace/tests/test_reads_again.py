@@ -1,5 +1,6 @@
-"""ORCH-5740: after a click on one ticket only that ticket's Review cards, answers and needs rows are read again and put
-in their place (reads.review_again, reads.needs_again). The result is what the full lists say, in their order."""
+"""ORCH-5740: after a click on one ticket only that ticket's Review cards, answers and needs rows are read
+again and put in their place (reads.review_again, reads.needs_again). The result is what the full lists say,
+in their order."""
 
 import json
 import os
@@ -59,12 +60,14 @@ def test_one_ticket_read_again_gives_the_full_lists(proj, run, monkeypatch):
 
 
 def test_one_ticket_read_again_opens_no_other_ticket(proj, run, monkeypatch):
-    """The cost does not grow with the pile: a click once made every waiting card again (0.4 s for 60 cards on a quiet
-    computer, 6 s on a busy one)."""
+    """The cost does not grow with the pile: a click once made every waiting card again (0.4 s for 60 cards on
+    a quiet computer, 6 s on a busy one)."""
     ids = [_new(run, f"Ticket {i}", "Which colour?") for i in range(6)]
     held, needs = _full(proj), _needs(proj)
     opened, load = [], tickets.load
-    monkeypatch.setattr(tickets, "load", lambda root, tid, *a, **k: opened.append(tid) or load(root, tid, *a, **k))
+    monkeypatch.setattr(
+        tickets, "load", lambda root, tid, *a, **k: opened.append(tid) or load(root, tid, *a, **k)
+    )
     # a changed file, so nothing is answered from memory
     os.utime(proj / ".orch" / "tickets" / f"{ids[2]}.json")
     reads.review_again(proj, held, ids[2])
