@@ -1,11 +1,15 @@
 """Host slots: one budget for heavy work on a computer that several helpers share (ORCH-4007).
 
 Several helpers on one Mac started full test runs at the same moment (load 309 on 12 cores, 11 Dec). A host
-slot is a counted lock that every heavy run takes first: `tests` (a pytest run with several workers, a
-ci_light set) and `browser` (a headless browser click-through). Default: 1 test slot (the owner's "two
+slot is a counted lock that every heavy run takes first: `tests` (a pytest run, a ci_light set, `cargo test`
+through `run tests`) and `browser` (a headless browser click-through). Default: 1 test slot (the owner's "two
 helpers never run full test suites at once") and 2 browser slots; `limits.json` in the slot folder changes
 them (`python -m orch.hostslots set tests 2`).
 
+- A test slot is a budget of `workers` places (default half the cores) that runs share (ORCH-4864): a pytest
+  run with one process takes 1, `-n N` takes N, a ci_light set its workers, `run tests` and `hold tests` a
+  whole slot. A run waits until all its places are free. A holder whose record names no number (an older
+  orch) counts as a whole slot.
 - A slot is an `flock` on `<folder>/<kind>.<i>.lock`; the lock ends with the process that holds it (no time
   limit, no stale lease). The holder writes one line (pid, tag, since) into its file; `status` trusts a line
   only while the lock is really held.
@@ -295,10 +299,25 @@ def inherited(kind: str, d: Path | None = None, table: dict[int, int] | None = N
 
 
 def _capacity(kind: str, lim: dict) -> int:
+    """The places of this kind: browser runs, or test workers (test slots x workers each)."""
     n = lim[kind]
-    if kind == "tests" and n >= 2 and ci_job():
+    if kind != "tests":
+        return n
+    if n >= 2 and ci_job():
         n -= 1  # the Mac CI job counts as one busy test slot
-    return n
+    return n * lim["workers"]
+
+
+def _places(kind: str, rec: dict, lim: dict) -> int:
+    """How many places a holder takes; a test record without a (sane) number is a whole slot."""
+    if kind != "tests":
+        return 1
+    n = rec.get("workers")
+    return n if isinstance(n, int) and not isinstance(n, bool) and n >= 1 else lim["workers"]
+
+
+def _used(kind: str, d: Path, lim: dict) -> int:
+    return sum(_places(kind, h, lim) for h in holders(kind, d))
 
 
 def _waiters(kind: str, d: Path) -> list[tuple[int, int, int]]:
@@ -332,12 +351,18 @@ def _enter_line(kind: str, d: Path, rec: dict) -> tuple[Path, int]:
     return path, fd
 
 
+def _count(n: int) -> str:
+    return f"{n} worker{'' if n == 1 else 's'}"
+
+
 def _busy_words(kind: str, d: Path) -> str:
     now = time.time()
+    lim = limits(d)
     parts = []
     for h in holders(kind, d):
         mins = int((now - float(h.get("since") or now)) // 60)
-        parts.append(f"{h.get('tag') or '?'} (pid {h.get('pid')}, {mins} min)")
+        n = f"{_count(_places(kind, h, lim))}, " if kind == "tests" else ""
+        parts.append(f"{h.get('tag') or '?'} (pid {h.get('pid')}, {n}{mins} min)")
     ci = ci_job() if kind == "tests" else None
     if ci:
         parts.append(f"Mac CI job (pid {ci['pid']})")
@@ -353,10 +378,12 @@ def acquire(
     poll: float = POLL_S,
     timeout: float | None = None,
     first: bool = False,
+    workers: int | None = None,
 ) -> Slot | None:
     """Take a `kind` slot for this process. Returns a Slot (maybe `inherited` from an ancestor), or None when
     `wait` is False / `timeout` passed and none is free. Slots off: an empty Slot at once. `first`: this
-    waiter goes before the others (the merge queue's own check: the queue is the bottleneck)."""
+    waiter goes before the others (the merge queue's own check: the queue is the bottleneck). `workers`: the
+    places of the test budget this run takes (None: a whole slot; never more than the budget)."""
     if kind not in KINDS:
         raise ValueError(f"unknown slot kind {kind!r} ({', '.join(KINDS)})")
     if off():
@@ -384,8 +411,9 @@ def acquire(
                 )
             lim = limits(d)
             cap = _capacity(kind, lim)
+            need = min(cap, _places(kind, {"workers": workers}, lim))
             line = _waiters(kind, d)
-            if line and line[0][2] == me and len(holders(kind, d)) < cap:
+            if line and line[0][2] == me and _used(kind, d, lim) + need <= cap:
                 for i in range(cap + 4):  # a planted file at one index never blocks the budget
                     path = d / f"{kind}.{i}.lock"
                     try:
@@ -393,7 +421,8 @@ def acquire(
                     except OSError:  # a planted or foreign file: that slot is skipped, the others still count
                         continue
                     if _try_lock(fd):
-                        _write(fd, {"pid": me, "tag": tag, "since": time.time(), "folder": os.getcwd()})
+                        rec = {"pid": me, "tag": tag, "since": time.time(), "folder": os.getcwd()}
+                        _write(fd, {**rec, "workers": need} if kind == "tests" else rec)
                         return Slot(kind, i, fd, path)
                     os.close(fd)
             waited = time.monotonic() - start
@@ -405,7 +434,8 @@ def acquire(
                 return Slot(kind, None, None, None)
             if say and waited - said >= SAY_EVERY_S:
                 who = _busy_words(kind, d)
-                say(f"orch: waiting for a {kind} slot ({cap} on this computer), held by {who}")
+                what = f"{_count(need)} of the test budget" if kind == "tests" else f"a {kind} slot"
+                say(f"orch: waiting for {what} ({cap} on this computer), held by {who}")
                 said = waited
             time.sleep(poll)
     finally:
@@ -428,10 +458,12 @@ def lower_priority(step: int = 10) -> None:
 def status(d: Path | None = None) -> dict:
     d = d or folder()
     lim = limits(d)
+    total, used = _capacity("tests", lim), _used("tests", d, lim)
     return {
         "folder": str(d),
         "off": off(),
         "limits": lim,
+        "workers": {"total": total, "used": used, "free": max(0, total - used)},
         "ci_job": ci_job(),
         "held": {k: holders(k, d) for k in KINDS},
         "waiting": {k: [w[2] for w in _waiters(k, d)] for k in KINDS},
@@ -456,9 +488,13 @@ def main(argv: list[str] | None = None) -> int:
         lim = st["limits"]
         print(f"Slots in {st['folder']}{' (turned off here)' if st['off'] else ''}: tests {lim['tests']} "
               f"(workers {lim['workers']} each), browser {lim['browser']}")  # fmt: skip
+        w = st["workers"]
+        print(f"  test workers: {w['used']} used, {w['free']} free of {w['total']}")
         for k in KINDS:
             hs = st["held"][k]
-            print(f"  {k}: " + (", ".join(f"{h.get('tag')} pid {h.get('pid')}" for h in hs) or "free")
+            print(f"  {k}: " + (", ".join(
+                f"{h.get('tag')} pid {h.get('pid')}"
+                + (f" ({_count(_places(k, h, lim))})" if k == "tests" else "") for h in hs) or "free")
                   + (f"; {len(st['waiting'][k])} waiting" if st["waiting"][k] else ""))  # fmt: skip
         if st["ci_job"]:
             print(f"  Mac CI job: pid {st['ci_job']['pid']} since {st['ci_job']['since']}")

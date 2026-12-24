@@ -228,7 +228,7 @@ function activity(t, where = '') {
   const text = full;
   const note = where === 'row' ? '' : activityNote(t);  // in a row the chip sits on the Move to line, the note goes under the title
   const open = live?.state === 'attention' ? liveLinkFor(t) : null;
-  return h('div', {className:'activity', 'data-key':'activity-' + t.id}, Object.assign(helper ? (window.UI?.helperPill ? window.UI.helperPill(helper.state, helper.word) : chip(text, busy ? 'active' : '')) : chip(text, busy && (text === 'Getting started…' || text.endsWith(' is working')) ? 'active activity-pulse' : 'attn'), text === window.DashHelpers.statusWord('review') ? {title:'Ready for you to review'} : text === 'Needs you' ? {title:'The agent asked you something'} : {}),
+  return h('div', {className:'activity', 'data-key':'activity-' + t.id}, Object.assign(helper ? (window.UI?.helperPill ? window.UI.helperPill(helper.state, helper.word) : chip(text, busy ? 'active' : '')) : chip(text, busy && (text === 'Getting started…' || text.endsWith(' is working')) ? 'active activity-pulse' : 'attn'), text === window.DashHelpers.statusWord('review') ? {title:'Ready for you to review'} : text === 'Needs you' ? {title:'The helper asked you something'} : {}),
     note ? h('p', {className:'meta'}, note) : null,
     open ? h('a', {className:'btn outline xs', href:open.url, 'data-key':'activity-open-' + t.id}, 'Open the live session') : null);
 }
@@ -458,7 +458,7 @@ function sync(target, source) {
     else target.setAttribute(attr.name, attr.value);
   }
   reconcile(target, source);
-  if (target.matches('[data-settings-agent],[data-settings-permissions],[data-sync-where],[data-show-opt],[data-sp-tick]')) target.checked = source.checked;
+  if (target.matches('[data-settings-agent],[data-settings-permissions],[data-sync-where],[data-copy-place],[data-show-opt],[data-sp-tick]')) target.checked = source.checked;
   if (target.matches('[data-pick]')) { target.checked = source.checked; target.indeterminate = source.dataset.mixed === 'true'; }
   if (target.matches('[data-settings-field]')) {
     if (target.type === 'checkbox') target.checked = source.checked;
@@ -803,7 +803,7 @@ function render(arrived = new Set()) {
   reconcile(document.getElementById('side-settings'), fragment(!snapshot && state.settings ? h('a', {className:'nav-item nav-icon-only', href:'#settings', 'aria-label':'Settings', title:'Settings', 'aria-current':here === '#settings' ? 'page' : null}, navIcon('settings')) : null,
     snapshot ? null : h('a', {className:'nav-item nav-icon-only', href:'#docs', 'aria-label':'Documentation', title:'Documentation', 'aria-current':here === '#docs' ? 'page' : null}, navIcon('book'))));
   if (changed) {
-    for (const [host, mounted] of mounts) { if (main.contains(host)) { mounted.destroy(); mounts.delete(host); } }
+    for (const [host, mounted] of mounts) { if (main.contains(host)) leaveMount(host, mounted); }
     main.replaceChildren();
   }
   // ORCH-576: where the board tiles are now, so they glide to their new place after this render
@@ -818,7 +818,7 @@ function render(arrived = new Set()) {
     throw err;
   }
   if (tileRects) boardGlide(main, tileRects);
-  for (const [host, mounted] of mounts) if (!host.isConnected) { mounted.destroy(); mounts.delete(host); }
+  for (const [host, mounted] of mounts) if (!host.isConnected) leaveMount(host, mounted);
   if (typeof armLoadMore === 'function') armLoadMore(main);  // lists draw more rows as their end scrolls into view (ORCH-523)
   if (typeof liveDockSync === 'function') liveDockSync();  // the layer of the live page, outside main
   if (typeof liveOpenFromAddress === 'function') liveOpenFromAddress(r);  // a ticket's address opens its session (ORCH-465)
@@ -845,7 +845,7 @@ function render(arrived = new Set()) {
   const shown = shownAddon();
   if (shown) {
     if (activeAddon !== shown) startAddon(shown);
-    else if (!document.getElementById('addon-body')?.childNodes.length) paintAddon(shown);
+    else if (!document.getElementById('addon-body')?.childNodes.length || addonStoppedWas !== !!stoppedNotice(shown, true)) paintAddon(shown);
   } else {
     clearInterval(addonTimer); activeAddon = null;
   }
@@ -944,6 +944,7 @@ async function addonSet(name, on, tries = 24, pause = 1500, settle = true, again
   const result = await act('addon.set', {name, on}, {check:false});  // the server restarts: its click ids are gone
   if (snapshot || (!result.ok && result.status !== 0)) return result;
   if (result.ok && !settle) return result;
+  if (result.ok && on && typeof addonPeek === 'function') addonPeek(name);  // its page shows now, not after the wait
   return addonWait(name, async () => {
     const next = await afterRestart(boot, tries, pause);
     if (result.ok || !next) return result;
@@ -1041,7 +1042,7 @@ async function act(op, args, opts = {}) {
     } catch (err) {
       // No answer, or a cut one (ERR_CONTENT_LENGTH_MISMATCH): did the click go through?
       if (opts.check === false) throw err;
-      const lost = await actLost(id, boot);
+      const lost = await actLost(id, boot, opts.long);
       if (!lost.ok) return lost;
       succeeded = true;
       if (before) startedAt.set(args.ticket, Date.now());
@@ -1099,7 +1100,9 @@ function noteBoot(res) {
 }
 // The answer was lost: ask whether this id went through (a few tries, the server may still be at it). `boot`: the
 // run of the dashboard the click was sent to; "unknown" from another run (restarted meanwhile) cannot tell.
-async function actLost(id, boot, tries = 20, pause = 1500) {
+// `long`: a step that may run for an hour (a big file on its way out), longer than some browsers keep a call open: it is
+// looked at for as long as it runs (ORCH-5204).
+async function actLost(id, boot, long = false, tries = 20, pause = 1500) {
   for (let i = 0; i < tries; i++) {
     if (i) await new Promise(done => setTimeout(done, pause));
     let st = null;
@@ -1107,6 +1110,7 @@ async function actLost(id, boot, tries = 20, pause = 1500) {
       const res = await fetch('/api/act/status?id=' + encodeURIComponent(id), {cache:'no-store'});
       if (res.ok) st = await res.json();
     } catch (_) { /* not reachable yet */ }
+    if (long && st?.state === 'running') i = 0;
     if (!st || st.state === 'running') continue;
     if (st.state !== 'done') {
       if (!boot || st.boot !== boot) return {ok:false, status:0, text:LOST_UNKNOWN, lost:'unknown'};
@@ -1615,6 +1619,7 @@ main.addEventListener('click', async event => {
       window.orch.toast(result.ok ? 'Removed.' : result.text, result.ok ? 'ok' : 'error');
       if (result.ok) { settingsBack = null; location.hash = '#settings/addons'; }
       render();
+      addonCatchUp();
     };
     settingsConfirm('Remove ' + addonRowLabel(addon) + '?', 'It is turned off and removed. Your tickets stay as they are. You can add it again any time.', '', 'Remove', send);
     return;
@@ -1698,13 +1703,14 @@ main.addEventListener('click', async event => {
     control.disabled = true;
     control.setAttribute('aria-busy', 'true');
     control.textContent = 'Starting…';
-    const result = await act('addon.start', {});
+    const result = await act('addon.start', control.dataset.name ? {name:control.dataset.name} : {});
     if (!result.ok) window.orch.toast(result.text, 'error');
     locks.delete('background');
     control.disabled = false;
     control.removeAttribute('aria-busy');
     control.textContent = was;
     render();
+    if (result.ok && shownAddon()) loadAddon(shownAddon());  // its view was read while it was stopped
   }
 });
 window.addEventListener('hashchange', async event => {
