@@ -601,7 +601,9 @@
     }
    ],
    "good": [
+    "You choose how many, up to 20, in Settings, Limits or on the Queue tab. Helpers can only lower the number.",
     "A brake stops runaway work: at most 20 automatic starts per ticket per day, and Pause stops all new starts.",
+    "Automatic work also waits in line while the helper tool is missing or not signed in, and goes on by itself after that. What you start yourself is not held back.",
     "The Queue tab on the Tickets page shows who works now, what starts next and about when, the tickets that start after another one, and the start settings.",
     "Helpers take turns on a shared browser, mailbox or app deploy. A turn ends by itself, and you never wait for one."
    ],
@@ -1219,17 +1221,17 @@
     {
      "who": "you",
      "text": "You sign in once, if the server needs it",
-     "detail": "orch keeps the sign-in outside the folder, bound to that server's address. No sign-in per tool."
+     "detail": "orch keeps the sign-in outside the folder, bound to that server's address. No sign-in per tool. From another device it finishes by itself when orch has an https address or a relay."
     },
     {
      "who": "orch",
-     "text": "At every helper start, hands the list and a fresh sign-in to the tool",
-     "detail": "Each tool that can take them gets both; the Skills page names a tool that cannot.",
+     "text": "Opens its own local address for each helper run and stands between the helper and the servers",
+     "detail": "It adds the sign-in to each call, renews it during the run and refuses blocked tools. The helper never gets the sign-in.",
      "decision": true,
      "branch": [
       {
        "if": "The sign-in ran out and cannot be renewed",
-       "then": "The start writes on the ticket to sign in again"
+       "then": "The ticket and the helper are told that a person signs in again"
       },
       {
        "if": "The tool has servers of its own or of your account",
@@ -1239,7 +1241,7 @@
     },
     {
      "who": "helper",
-     "text": "Uses the servers it got, with the one sign-in",
+     "text": "Uses the servers; orch notes each call without its contents",
      "end": true
     }
    ],
@@ -1258,13 +1260,9 @@
     "cmds": [
      [
       "orch mcp add <name> --url <address>",
-      "add a server once; a program goes after two dashes"
+      "add a server once (a program goes after two dashes); --block leaves out single tools"
      ],
      [
-      "orch mcp add <name> --url <address> --block <tool>",
-      "leave single tools out, for example to keep a drive read-only"
-      ],
-      [
       "orch mcp import <name>",
       "move a server set up inside a helper tool into this workspace"
      ],
@@ -1279,6 +1277,10 @@
      [
       "orch mcp list",
       "what helpers get, with each sign-in state"
+     ],
+     [
+      "orch mcp log --ticket <id>",
+      "which helper used which tool, and what was refused"
      ]
     ],
     "files": [
@@ -1289,6 +1291,10 @@
      [
       "<orch home>/keys/<workspace>/",
       "each sign-in and the admin's servers, outside the folder"
+     ],
+     [
+      ".orch/run/mcp-calls/",
+      "one line per tool call, kept 30 days; never contents"
      ]
     ]
    }

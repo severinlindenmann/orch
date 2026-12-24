@@ -52,7 +52,8 @@ function queueSay(d) {
 const queueFind = (d, id) => [...qArr(d.running), ...qArr(d.line), ...qArr(d.after), ...qArr(d.timed), ...qArr(d.needs), ...qArr(d.wont)].find(x => x.id === id) || null;
 
 // ---- settings: one bar, the rest under More settings
-const Q_LIVE = [2, 3, 4, 5, 6, 7, 8, 9, 10, null];  // Never more than: null is no limit
+const Q_MOST = 20;  // the most helpers a person can choose, as orch.config.HELPERS_MOST
+const Q_LIVE = [...Array.from({length:Q_MOST - 1}, (_, i) => i + 2), null];  // Never more than: null is no limit
 function qStep(id, label, value, words, less, more, lessOff, moreOff) {
   const b = (dir, aria, off, icon) => h('button', {type:'button', className:'btn outline icon sm', 'data-action':'queue-step', 'data-set':id, 'data-dir':dir, 'data-key':'queue-step-' + id + dir, 'aria-label':aria, 'aria-disabled':String(!!off), disabled:snapshot}, iconEl(icon));
   return h('span', {className:'num-step', role:'group', 'aria-label':label}, b('-1', less, lessOff, 'minus'), h('output', {className:'num-step-v', 'data-key':'queue-v-' + id}, words), b('1', more, moreOff, 'plus'));
@@ -65,6 +66,7 @@ function queueSettings(d) {
   const auto = s.auto_max || 3, live = s.live_max ?? null, cap = s.budget_cap || 100;
   // the budget start aims lower now: say how many and why, beside the number the person set
   const now = s.dispatcher && Number.isInteger(t.target) && t.target < auto ? h('span', {className:'meta muted', 'data-key':'queue-aim'}, (t.held ? 'none now: ' + t.held : t.target + ' now: ' + (b?.word ? b.word + ' this week' : t.why || ''))) : null;
+  const busy = !(now && t.held) && window.DashHelpers.computerBusy(state?.needs);  // one reason is enough
   const li = Q_LIVE.indexOf(live);
   const resets = b?.resets_at ? window.DashHelpers.stamp(b.resets_at, Date.now()) : '';
   const budget = b && Number.isFinite(Number(b.used)) ? fragment(
@@ -74,8 +76,8 @@ function queueSettings(d) {
   return h('section', {className:'card queue-set', 'aria-label':'Settings', 'data-key':'queue-set'},
     h('div', {className:'queue-set-row'},
       item('Start tickets by themselves', qSwitch('dispatcher', 'Start tickets by themselves', s.dispatcher)),
-      item('Helpers at once', qStep('auto', 'Helpers at once', auto, String(auto), 'Fewer helpers at once', 'More helpers at once', auto <= 1, auto >= 10)),
-      now, h('span', {className:'grow'}),
+      item('Helpers at once', qStep('auto', 'Helpers at once', auto, String(auto), 'Fewer helpers at once', 'More helpers at once', auto <= 1, auto >= Q_MOST)),
+      now, busy ? h('span', {className:'meta muted', 'data-key':'queue-busy'}, busy) : null, h('span', {className:'grow'}),
       h('details', {className:'menu menu-layer queue-more', 'data-key':'queue-more'},
         h('summary', {className:'btn ghost sm', 'data-key':'queue-more-btn'}, 'More settings'),
         h('div', {className:'menu-pop menu-pop-wide queue-pop', role:'dialog', 'aria-label':'More settings'},
@@ -272,6 +274,15 @@ function queueWait(id) {
   });
   window.orch.open(sheet);
 }
+// Sets the waits of a row again (its put_back, queueview.py): straight from Backlog to Waiting, never through To do,
+// where it could be started at once. A wait that cannot be set again is said, and nothing after it is tried.
+async function queueWaitAgain(id, back) {
+  for (const [i, w] of back.entries()) {
+    const r = w.until ? await qPatch(id, {status:'waiting', waiting_on:{kind:'time', ...w}}) : await act('ticket.wait', {ticket:id, ...w, ...(i ? {also:true} : {})});
+    if (!r.ok) { window.orch.toast(r.text || 'That did not work. Try again.', 'error'); break; }
+  }
+  return queueLoad(true);
+}
 async function queueRowAct(act0, id, arg) {
   const d = qUi.data || {}, x = queueFind(d, id) || {id};
   if (act0 === 'start' || act0 === 'resume') return queueDo('run.start', {ticket:id}, qQuote(x) + ' started.');
@@ -291,8 +302,10 @@ async function queueRowAct(act0, id, arg) {
     if (arg === 'after' || arg === 'timed') { const r = await act('ticket.wait', {ticket:id, clear:true}); if (!r.ok) { window.orch.toast(r.text || 'That did not work.', 'error'); return queueLoad(true); } }
     const r = await qPatch(id, {status:'open'});
     if (!r.ok) { window.orch.toast(r.text || 'That did not work.', 'error'); return queueLoad(true); }
-    // Undo: back in To do, and a ticket that waited for another one waits for it again
-    window.orch.toast(qQuote(x) + ' will not start by itself. It is in Backlog now.', 'ok', () => { qPatch(id, {status:'ready'}).then(() => x.on_key ? act('ticket.wait', {ticket:id, on:x.on_key, event:x.event || 'review'}) : null).then(() => queueLoad(true)); });
+    // Undo: back in To do; a ticket that waited waits again on all it waited for, or there is no Undo (ORCH-4846)
+    const waited = arg === 'after' || arg === 'timed', back = qArr(x.put_back);
+    const undo = waited ? () => queueWaitAgain(id, back) : () => { qPatch(id, {status:'ready'}).then(() => queueLoad(true)); };
+    window.orch.toast(qQuote(x) + ' will not start by itself. It is in Backlog now.', 'ok', waited && !back.length ? undefined : undo);
     return queueLoad(true);
   }
   return null;
@@ -307,7 +320,7 @@ function queueAction(action, control) {
   if (action === 'queue-switch') { const id = control.dataset.set, s = qUi.data?.settings || {}; queueSet(id, !(id === 'dispatcher' ? s.dispatcher : s.prepare_on_save)); return true; }
   if (action === 'queue-step') {
     const id = control.dataset.set, dir = Number(control.dataset.dir), s = qUi.data?.settings || {};
-    if (id === 'auto') queueSet(id, Math.max(1, Math.min(10, (s.auto_max || 3) + dir)));
+    if (id === 'auto') queueSet(id, Math.max(1, Math.min(Q_MOST, (s.auto_max || 3) + dir)));
     else if (id === 'cap') queueSet(id, Math.max(50, Math.min(100, (s.budget_cap || 100) + 5 * dir)));
     else if (id === 'live') { const i = Q_LIVE.indexOf(s.live_max ?? null), j = Math.max(0, Math.min(Q_LIVE.length - 1, (i < 0 ? Q_LIVE.length - 1 : i) + dir)); if (j !== i) queueSet(id, Q_LIVE[j]); }
     return true;

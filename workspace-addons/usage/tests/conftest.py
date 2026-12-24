@@ -172,6 +172,11 @@ def switcher(tmp_path, monkeypatch):
             answer.write_text(json.dumps(data), encoding="utf-8")
 
         @staticmethod
+        def no_accounts():
+            data = {"schemaVersion": 1, "activeAccountNumber": None, "accounts": []}
+            answer.write_text(json.dumps(data), encoding="utf-8")
+
+        @staticmethod
         def reset_5h(n, at="2026-11-16T23:00:00+00:00"):
             cur = json.loads(answer.read_text())
             for x in cur["accounts"]:
