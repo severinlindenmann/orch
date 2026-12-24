@@ -429,7 +429,9 @@ def _last_cell(t: dict, last: datetime | None, runs: list[dict]) -> str:
         start, end, _mins = helper
         if end is None:
             return f"Running \u00b7 since {start.astimezone():%a %H:%M}"
-        return f"Done \u00b7 {end.astimezone():%a %H:%M}"
+        # core's record has no outcome; automation's line for this start (written with the time just before it) does
+        stopped = line_at and line_at >= start - timedelta(minutes=5) and mine[-1]["exit"] != 0
+        return f"{'Stopped' if stopped else 'Done'} \u00b7 {end.astimezone():%a %H:%M}"
     result = _last_result(runs, t["id"])
     if result:
         return result
