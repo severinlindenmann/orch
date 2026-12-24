@@ -2546,6 +2546,16 @@ def _option_title(card: dict, picked: str | None) -> str:
     return ""
 
 
+def _lets_answer_them(q: dict) -> bool:
+    """A person said yes on the card of another workspace's request (Work on it, Always start theirs) or task
+    (Allow this task, Always allow): that card says the helper may answer them or send the result back."""
+    from orch import relay
+
+    if q.get("kind") == "relay:request":
+        return q.get("answer") in relay.REQUEST_GO
+    return q.get("kind") == "relay:allow" and relay.allow_choice(q.get("answer")) in ("once", "always")
+
+
 def applies_now_block(ticket: dict, root: Path | None = None) -> str:
     """Plain text for helpers: what applies now (the current instruction first). The answers themselves are
     listed under the ticket's questions. "" when nothing was decided
@@ -2597,6 +2607,12 @@ def applies_now_block(ticket: dict, root: Path | None = None) -> str:
             lines.append(f"  In their words: {words}")
         if card.get("kind") == "link" and d.get("action") == "approve":
             lines.append(f"Not allowed by this answer: anything outside {label}.")
+        elif _lets_answer_them(cur):
+            # ORCH-5124: the card said the helper may answer that workspace: this line must not take it back
+            lines.append(
+                f"Not allowed by this answer: publishing, anything outside {label}. Answering the workspace "
+                "that asked, and sending it the result, is allowed."
+            )
         else:
             lines.append(f"Not allowed by this answer: publishing, sending, anything outside {label}.")
     return "\n".join(lines) + "\n"

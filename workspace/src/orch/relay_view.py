@@ -132,7 +132,8 @@ def note_text(body: dict, limit: int) -> str:
 def wrote(body) -> str | None:
     """ORCH-2458: who wrote a text another workspace sent, as it says itself (body.via, relay-api.md "Who
     wrote a text"): "person" or "helper"; None when it does not say (an older sender). A display hint only:
-    it decides whether Chat folds a long text, nothing else."""
+    it decides whether Chat folds a long text, and whether a text for no ticket stays a chat line (ORCH-5124).
+    Never a right."""
     via = body.get("via") if isinstance(body, dict) else None
     if via == "helper":
         return "helper"
@@ -185,7 +186,9 @@ def record_sent(root: Path, msg: dict) -> None:
         with contextlib.suppress(
             Exception
         ):  # who wrote it: a helper's long text is shown short, a person's as written
-            entry["by"] = "helper" if tickets.current_actor().startswith("agent:") else "person"
+            # ORCH-5124: as the text itself says (body.via); the caller's own label only when it says nothing
+            said = wrote(body) or ("helper" if tickets.current_actor().startswith("agent:") else "person")
+            entry["by"] = said
     if (
         msg["type"] == "text"
         and str(msg["to"]).startswith("ws_")
