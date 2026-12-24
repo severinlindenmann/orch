@@ -75,7 +75,9 @@ def test_the_printed_command_keeps_a_folder_with_a_space_together(work):  # noqa
 
 def test_a_late_copy_is_something_to_do_not_a_quiet_note(work):  # noqa: F811
     made(work, time.time() - 5 * DAY)  # Home folds rows of tone "warn" into "nothing to do"
-    assert {r["id"]: r["tone"] for r in needs.rows(work[0])}["sync:copy:late"] == "needs-you"
+    rows = {r["id"]: r for r in needs.rows(work[0])}
+    assert rows["sync:copy:late"]["tone"] == "needs-you"
+    assert "late" in rows["sync:copy:late"]["title"]  # Home shows the title only
 
 
 @pytest.mark.parametrize(

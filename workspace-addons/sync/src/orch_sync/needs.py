@@ -608,7 +608,7 @@ def rows(root):
                 copy["last_ok"] or copy["since"],
                 "orch sync copy now",
                 None,
-                title="Encrypted copy",
+                title="Your encrypted copy is 3 days late or more",
                 tone="needs-you",
             )
         )
@@ -622,7 +622,7 @@ def rows(root):
                 copy["since"],
                 "orch sync copy code",
                 None,
-                title="Encrypted copy",
+                title="Write down the recovery code of your encrypted copy",
                 tone="needs-you",
             )
         )
