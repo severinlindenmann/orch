@@ -51,7 +51,7 @@ def disk_full(e: BaseException) -> Refused | None:
 
 def addon_failed(e: OSError) -> int:
     """For an add-on's own program (its `__main__`), when a command ended in a file error: a full disk is the
-    core's plain sentence and exit 2, as `orch` itself answers. An add-on's command is a program of its own, so
+    core's plain sentence and exit 2, as `orch` itself answers. An add-on's command is its own program, so
     the core's edge never sees its errors (ORCH-5423). Any other error goes on as before."""
     full = disk_full(e)
     if full is None:
