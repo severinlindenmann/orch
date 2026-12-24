@@ -321,7 +321,7 @@ def dispatch(args, root: Path) -> bool:
             c = addongit.back(root, args.name, yes=args.yes)
         _out(args, {"ok": True, **c}, f"{c['name']} went back to {c['version']} ({c['short']}).")
     elif sub == "remove":
-        addons.list_readable(root)  # "not listed" would uninstall it from this computer
+        addons.list_readable(root)  # "not listed" reads as off and would uninstall it
         if args.name not in addons.listed(root) and addons.installed_here(args.name):
             # off here but still installed on this computer (e.g. an add-on orch no longer ships): the person
             # wants it gone, so uninstall it instead of refusing (ORCH-1369)
