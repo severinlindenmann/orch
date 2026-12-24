@@ -161,10 +161,24 @@ function helperNeedsCard() {
     h('header', {className:'card-h row between'}, h('h3', {}, 'What helpers need'), when ? settingsText('span', {className:'meta', 'data-key':'settings-needs-when'}, 'Checked ' + when) : null),
     rows);
 }
+// Setup check (ORCH-4729, `orch doctor workspace`): is this workspace ready for its helpers, one row per part that is
+// on. To look at only: nothing here holds work, asks or notifies. Not looked at yet: no card.
+function setupCheckCard(settings) {
+  const d = settings?.setup_check, list = array(d?.rows);
+  if (snapshot || !list.length) return null;
+  const when = typeof age === 'function' ? age(d.checked_at) : '';
+  const rows = list.map(r => h('div', {className:'setting-row', 'data-key':'settings-setup-' + r.id},
+    h('div', {className:'row-label'}, settingsText('span', {}, r.label)),
+    h('div', {className:'row-value'}, settingsText('p', {}, r.fact), r.next ? settingsText('p', {className:'meta'}, r.next) : null),
+    h('div', {className:'row-action'}, r.ok === null ? null : h('span', {className:'badge ' + (r.ok ? 'done' : 'needs')}, r.ok ? 'Ready' : 'To do'))));
+  return h('section', {className:'card', id:'setup-check', 'data-key':'settings-setup-check'},
+    h('header', {className:'card-h row between'}, h('h3', {}, 'Setup check'), when ? settingsText('span', {className:'meta'}, 'Checked ' + when) : null),
+    rows);
+}
 // Share with team: off by default; on writes one short entry into the team's AGENTS.md (the orch files stay local).
 // Helpers at once (ORCH-16): no limit by default; a number makes the next helper wait in line until one is
 // finished. Saved on change, like the copies cap (a select, no typed words).
-const LIVE_MAX_CHOICES = [2, 3, 4, 5, 6, 7, 8, 9, 10];
+const LIVE_MAX_CHOICES = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
 function helpersAtOnceCard(settings) {
   const want = settingsPending.has('live') ? settingsPending.get('live') : settings.live_max;
   const n = LIVE_MAX_CHOICES.includes(want) ? want : null;
@@ -635,8 +649,10 @@ async function syncLoad() {
   if (!syncPageOpen()) return;  // the page was left: it loads again when Settings or the Sync page opens
   if (syncTurnedOff()) return;  // Sync was turned off: no status read (it would be refused); it loads again once it is on
   syncUi.loading = true;
+  const clicks = copyUi.clicks;
   try {
     const result = await syncRead();
+    if (clicks !== copyUi.clicks && result.answer && syncUi.card?.copy) result.answer.copy = syncUi.card.copy;
     syncUi.failed = !(result.answer && typeof result.answer.shown === 'string');
     if (!syncUi.failed) {
       syncUi.card = result.answer;
@@ -646,7 +662,8 @@ async function syncLoad() {
     }
   } finally {
     syncUi.loading = false;
-    syncUi.timer = setTimeout(syncLoad, 15000);  // before render: a render never starts a second load
+    // before render: a render never starts a second load; sooner while the encrypted copy is being made
+    syncUi.timer = setTimeout(syncLoad, syncUi.card?.copy?.shown === 'copying' ? 3000 : 15000);
     render();
   }
 }
@@ -701,6 +718,8 @@ function syncPlaceWords(card) {
 function syncInfoLine(card, withLink = true) {
   if (!card) return null;
   const link = withLink && !snapshot ? h('a', {className:'btn ghost sm', href:addonSettingsPlace(SYNC), 'data-key':'sync-settings-link'}, 'Backup settings →') : null;
+  // ORCH-5201: the encrypted copy runs on its own, also while the other copy is off
+  if (card.mode === 'off' && card.copy?.on) return !withLink ? null : h('p', {className:'status-line', 'data-key':'sync-line'}, h('span', {}, 'Encrypted copy in ' + (card.copy.place || 'your folder') + ', last time ' + (syncWhen(card.copy.last_ok) || 'not yet') + '.'), link);
   // ORCH-3746 (UX audit 10 Dec): off is the master page-empty card with one button, not a quiet line beside the
   // page's own Settings button.
   // In Backup settings (withLink false) the choice sits right below, so the plain line stays there.
@@ -752,14 +771,14 @@ function syncPageNeeds(card) {
 // The add-on is off: what the card knew is dropped, the 15 s status look stops (ORCH-960), and turning it on again
 // offers "On this computer only" in the review line (wasOff).
 function syncWentOff() {
-  syncUi.wasOff = true; syncUi.card = null; syncUi.draft = null;
+  syncUi.wasOff = true; syncUi.card = null; syncUi.draft = null; copyUi.choose = null; copyUi.error = '';
   clearTimeout(syncUi.timer); syncUi.timer = null;
 }
 function syncCard(settings) {
   const addon = array(settings.addons).find(a => a.name === SYNC);
   if (!addon || snapshot) return null;
   // aria-busy until the setting is read: orch shot waits for it instead of picturing the placeholder (ORCH-2021)
-  const wrap = (body, busy = false) => h('div', {className:'stack sync-wrap', 'data-key':'settings-sync'}, h('div', {className:'card sync-card', id:'sync-card', 'aria-busy':busy ? 'true' : 'false'}, body));
+  const wrap = (body, busy = false) => h('div', {className:'stack sync-wrap', 'data-key':'settings-sync'}, addon.active ? copyCard() : null, h('div', {className:'card sync-card', id:'sync-card', 'aria-busy':busy ? 'true' : 'false'}, body));
   if (!addon.active) {
     syncWentOff();
     return wrap(h('div', {className:'card-row'}, h('span', {className:'grow sync-lbl'}, 'Keep a copy of my tickets'),
@@ -835,6 +854,141 @@ function syncCard(settings) {
     h('fieldset', {className:'sync-where', 'aria-labelledby':'sync-where-title'}, radios),
     unread,
     remoteBox, review, details], !card);
+}
+// The encrypted copy (ORCH-5201; mockup settings/addon-detail-backup.html?copy=...): a card above "Where to keep a copy",
+// drawn from the `copy` part of the add-on's status. choose = the open folder choice; the recovery code is fetched for
+// one open dialog only and never enters page state (POST /api/copy-code, the owner's own session).
+// clicks = how many clicks were sent: a status read that began before the last one is old and is dropped
+const copyUi = {choose:null, places:null, example:'', busy:false, error:'', clicks:0};
+const COPY_STATUS = {copied:['ok', 'Copied'], copying:['live', 'Copying…'], problem:['you', 'Not copied, see below'], never:['', 'Not copied yet']};
+const copyPlaceName = p => p.kind === 'disk' ? 'Disk “' + p.name + '”' : p.name;
+const copyPlaceSays = p => p.kind === 'disk' ? 'Only copied while the disk is connected.' : p.name === 'iCloud Drive' ? 'Also reaches your other Apple devices.' : 'Also reaches your other computers.';
+const copyFolder = () => (copyUi.choose?.pick === 'other' ? copyUi.choose.path : copyUi.choose?.pick || '').trim();
+function copyButton(label, cls, key, run, off = false) {
+  const b = button(label, cls, run);
+  b.dataset.key = key; b.disabled = copyUi.busy || off;
+  return b;
+}
+async function copyChoose() {
+  copyUi.choose = {pick:'', path:''}; copyUi.places = null; copyUi.error = ''; render();
+  const result = await syncAct('copy-places', SYNC);
+  copyUi.places = array(result.answer?.places);
+  copyUi.example = String(result.answer?.example || '');
+  if (!result.ok) copyUi.error = result.text || 'That did not work. Try again.';
+  render();
+}
+async function copySend(verb, target) {
+  if (copyUi.busy) return null;
+  copyUi.busy = true; copyUi.error = ''; copyUi.clicks++; render();
+  const result = await syncAct(verb, target);
+  copyUi.busy = false; copyUi.clicks++;
+  if (result.ok && result.answer?.copy && syncUi.card) syncUi.card.copy = result.answer.copy;
+  return result;
+}
+async function copyTurnOn() {
+  const folder = copyFolder();
+  if (!folder) return;
+  const result = await copySend('copy-on', folder);
+  if (!result) return;
+  if (!result.ok) { copyUi.error = result.text || 'That did not work. Try again.'; render(); return; }
+  copyUi.choose = null; render();
+  if (syncUi.card?.copy && !syncUi.card.copy.code_seen) await copyShowCode();
+  await syncLoad();
+}
+async function copyClick(verb, done = '') {
+  const result = await copySend(verb, SYNC);
+  if (!result) return;
+  if (!result.ok) window.orch.toast(result.text || 'That did not work. Try again.', 'error');
+  else if (done) window.orch.toast(done, 'ok');
+  render();
+  await syncLoad();
+}
+async function copyCode() {
+  try {
+    const r = await fetch('/api/copy-code', {method:'POST', cache:'no-store', headers:{'Content-Type':'application/json'}, body:'{}'});
+    if (!r.ok) return {ok:false, text:window.DashHelpers.answerText(r.status, await r.text()).slice(0, 200)};
+    const j = await r.json();
+    return typeof j?.value === 'string' ? {ok:true, value:j.value} : {ok:false, text:'That did not work. Try again.'};
+  } catch { return {ok:false, text:'The dashboard did not answer. Try again.'}; }
+}
+async function copyShowCode() {
+  if (copyUi.busy) return;
+  copyUi.busy = true; render();
+  const got = await copyCode();
+  copyUi.busy = false; render();
+  if (!got.ok) { window.orch.toast(got.text, 'error'); return; }
+  const known = !!syncUi.card?.copy?.code_seen;
+  const {d, actions} = dialog('Your recovery code', 'dialog dialog-fit ui-bottom-close', 'settings-other');
+  const say = h('p', {className:'meta', role:'status', 'data-key':'copy-code-say'}, '');
+  const copy = button('Copy code', 'outline', async () => { say.textContent = await window.UI.copyText(got.value) ? 'Copied.' : 'Could not copy. Select the code and copy it.'; });
+  copy.autofocus = true;
+  d.append(h('div', {className:'dialog-body stack'},
+    h('p', {}, 'Write it down or save it in your password manager, not only on this computer.'),
+    h('p', {className:'code-show', 'data-key':'copy-code-value'}, got.value),
+    h('p', {className:'meta'}, 'If this computer is lost, only this code opens the copy. orch can’t make it again.'), say), actions);
+  const leave = actions.firstChild;
+  if (leave) leave.textContent = known ? 'Done' : 'Later';  // not 'Close': the kit takes a button of that name out
+  actions.append(copy);
+  if (!known) {
+    const wrote = button('I wrote it down', 'primary', async () => { await window.orch.close(d); await copyClick('copy-written'); });
+    wrote.dataset.key = 'copy-written';
+    actions.append(wrote);
+  }
+  window.orch.open(d);
+}
+function copyChooseBody(copy) {
+  const c = copyUi.choose, places = array(copyUi.places);
+  const row = (value, name, says, key) => {
+    const radio = h('input', {type:'radio', name:'copy-place', value, 'data-copy-place':value, 'data-key':key, disabled:copyUi.busy});
+    radio.checked = c.pick === value;
+    radio.addEventListener('change', () => { copyUi.choose = {...copyUi.choose, pick:value}; copyUi.error = ''; render(); });
+    return h('label', {className:'card-row radio-row', 'data-key':key + '-row'}, radio, h('span', {className:'radio-text'}, h('span', {}, name), h('span', {className:'meta'}, says)));
+  };
+  const path = h('input', {type:'text', className:'input mono', id:'copy-path', 'data-key':'copy-path', 'data-settings-field':'copy-path', value:c.path, placeholder:copyUi.example, spellcheck:'false', autocomplete:'off', disabled:copyUi.busy});
+  path.addEventListener('input', () => { copyUi.choose = {...copyUi.choose, path:path.value}; copyUi.error = ''; render(); });
+  return [
+    copyUi.places ? h('fieldset', {className:'sync-where', 'aria-label':'Folder for the encrypted copy'},
+      places.map((p, i) => row(p.folder, copyPlaceName(p), copyPlaceSays(p), 'copy-place-' + i)),
+      row('other', 'Another folder', 'You type where it is' + (copyUi.example ? ', for example ' + copyUi.example : '') + '.', 'copy-place-other'))
+      : h('p', {className:'meta sync-unread', role:'status', 'data-key':'copy-looking'}, 'Looking for your cloud drives and disks…'),
+    c.pick === 'other' ? h('div', {className:'sync-sub', 'data-key':'copy-other'}, h('div', {className:'sync-field'}, h('label', {className:'meta', for:'copy-path'}, 'Folder'), h('div', {className:'sync-field-line'}, path),
+      h('span', {className:'meta'}, 'The folder must exist already and not be inside this workspace.'))) : null,
+    copyUi.error ? h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-error'}, h('p', {}, copyUi.error)) : null,
+    h('div', {className:'sync-review', role:'group', 'aria-label':copy.on ? 'Change the folder' : 'Turn on the encrypted copy', 'data-key':'copy-review'},
+      h('p', {}, 'The first copy starts now, then once a day. Settings, passwords and keys stay out. '
+        + (copy.code_seen ? 'Your recovery code stays the same.' : 'You see your recovery code next: have a pen or your password manager ready.')),
+      h('div', {className:'row'}, copyButton('Cancel', 'quiet', 'copy-cancel', () => { copyUi.choose = null; copyUi.error = ''; render(); }),
+        copyButton(copy.on ? 'Use this folder' : 'Turn on', 'primary', 'copy-turn-on', copyTurnOn, !copyFolder())))];
+}
+function copyOnBody(copy) {
+  const row = (key, title, says, action) => h('div', {className:'card-row set-item', 'data-key':key}, h('div', {className:'grow'}, h('h3', {}, title), h('p', {className:'meta'}, says)), action || null);
+  const copying = copy.shown === 'copying', problem = copy.shown === 'problem';
+  const show = () => copyButton('Show code', 'outline sm', 'copy-code-show', copyShowCode);
+  const days = Math.floor((now() - new Date(copy.last_ok)) / 864e5);
+  const last = copy.last_ok ? capitalise(time(copy.last_ok)) + (problem && days > 1 ? ', ' + days + ' days ago' : '') + ' · ' + Number(copy.files || 0).toLocaleString('en-US') + (copy.files === 1 ? ' file' : ' files') + ' · ' + syncSize(copy.bytes) + '. The last 14 days stay.' : '';
+  const left = copy.last_ok && copy.left_out ? ' Left out: ' + copy.left_out + (copy.left_out === 1 ? ' file' : ' files') + ' that may be a key or a link.' : '';
+  return [
+    problem ? h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-problem'}, h('p', {}, String(copy.problem || 'The copy was not made. Try again.')),
+      h('div', {className:'row'}, copyButton('Try again', '', 'copy-retry', () => copyClick('copy-now')))) : null,
+    copy.code_seen ? null : h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-unwritten'}, h('p', {}, 'Write down your recovery code. If this computer is lost, only this code opens the copy.'), h('div', {className:'row'}, show())),
+    copy.last_ok ? row('copy-last', 'Last good copy', last + left, copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now')))
+      : row('copy-last', 'First copy', copying ? 'It is being made now. You can keep working.' : 'Not made yet.' + (syncUi.card?.running === false ? ' Backup is not running. Turn Backup off and on.' : ''), copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now'))),
+    row('copy-folder', 'Folder', String(copy.place || copy.folder || ''), copyButton('Change', 'outline sm', 'copy-change', copyChoose)),
+    copy.code_seen ? row('copy-code', 'Recovery code', 'You said you wrote it down.', show()) : null,
+    row('copy-not', 'Not in the copy', 'Settings, passwords and keys. On a new computer you set these up again.'),
+    row('copy-off', 'Stop the daily copy', 'What was copied stays in its folder, and your code still opens it.',
+      copyButton('Turn off', 'outline sm', 'copy-turn-off', () => copyClick('copy-off', 'The encrypted copy is off. What was copied stays in its folder.')))];
+}
+function copyCard() {
+  const copy = syncUi.card?.copy;
+  if (!copy || snapshot) return null;
+  const [dot, words] = COPY_STATUS[copy.shown] || COPY_STATUS.never;
+  const status = copy.on ? h('span', {className:'sync-status' + (copy.shown === 'problem' ? ' you' : ''), role:'status', 'data-key':'copy-status'}, h('span', {className:'dot ' + dot, 'aria-hidden':'true'}), words + (copy.shown === 'copied' ? ' ' + time(copy.last_ok) : '')) : null;
+  const body = copyUi.choose ? copyChooseBody(copy) : copy.on ? copyOnBody(copy)
+    : h('div', {className:'card-row set-item', 'data-key':'copy-what'}, h('div', {className:'grow'}, h('h3', {}, 'Keep a copy outside this computer'),
+      h('p', {className:'meta'}, 'Once a day, your tickets with their files, evidence and chats go into a folder you choose. Only your recovery code opens them.')),
+      copyButton('Choose a folder', 'outline sm', 'copy-choose', copyChoose));
+  return h('div', {className:'card sync-card', id:'copy-card', 'data-key':'settings-copy'}, h('header', {className:'card-h', 'data-key':'copy-head'}, h('h3', {}, 'Encrypted copy'), status), body);
 }
 async function syncSave() {
   const s = syncNow();
@@ -973,7 +1127,7 @@ function phonePanel(phoneAddon, settings) {
   return h('div', {className:'stack', 'data-key':'settings-phone'}, relay, pair, allowed, own,
     h('div', {className:'row'}, h('a', {className:'btn outline sm', href:'#addon/' + encodeURIComponent(phoneAddon.name), 'data-key':'phone-open-messages'}, 'Open Relay →')));
 }
-// Not connected: the line from the phone link's admin page is pasted here and Connect runs it (ORCH-1693).
+// Not connected: the line from the relay's admin page is pasted here and Connect runs it (ORCH-1693).
 const relayUi = {line:'', busy:false, error:''};
 function relayPaste() {
   const input = h('textarea', {rows:4, className:'input', 'data-key':'phone-relay-line', 'aria-label':'Text from your admin', placeholder:'Paste the whole text here. It starts with “Connect this workspace…”', autocomplete:'off', spellcheck:'false', disabled:relayUi.busy});
@@ -1140,7 +1294,7 @@ function settingsPage() {
     panel('people', [...peoplePanel(settings), terminalTypingCard(settings), shareCard(settings)]),
     panel('agent', [h('p', {className:'meta'}, 'Pick the helper tool to use. It is saved right away.'), h('div', {className:'stack'}, h('div', {className:'agent-cards', role:'radiogroup', 'aria-label':'Helper tool'}, agents),
       snapshot ? null : h('div', {className:'agent-foot', 'data-key':'settings-add-slot'}, h('button', {type:'button', className:'btn ghost sm', 'data-key':'settings-add-agent', 'data-action':'agent-add'}, '+ Add your own helper'))),
-      helperNeedsCard(), h('p', {className:'meta', 'data-key':'settings-agent-rules'}, 'What a helper may do without asking: ', h('a', {href:'#settings/rules'}, 'What helpers may do')),
+      helperNeedsCard(), setupCheckCard(settings), h('p', {className:'meta', 'data-key':'settings-agent-rules'}, 'What a helper may do without asking: ', h('a', {href:'#settings/rules'}, 'What helpers may do')),
       subscriptionStops(settings),
       typeof modelKindsCard === 'function' ? modelKindsCard(settings) : null,
       namedSection('prepare', 'New tickets', prepareCard(settings)),
@@ -2722,7 +2876,7 @@ function shareDialog(start = null) {
     const up = await shareUpload(file, () => d.isConnected && d.open, done => { note.textContent = done < 100 ? 'Uploading… ' + done + ' %' : 'Creating the link…'; });
     if (!up.ok) { note.textContent = up.text; free(); return; }
     const before = new Set((sharedLinks || []).map(l => String(l.id)));
-    const out = await act('link.share', {name:file.name, upload:up.upload, days, note:words.value.trim()});
+    const out = await act('link.share', {name:file.name, upload:up.upload, days, note:words.value.trim()}, {long:true}); // a big file on a slow line takes longer than some browsers wait
     free();
     if (!out.ok) { note.textContent = out.text || 'That did not work. Try again.'; return; }
     await loadSharedLinks();

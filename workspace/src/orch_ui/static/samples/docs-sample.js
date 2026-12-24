@@ -351,7 +351,8 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "orch refuses evidence that contains a password or key, and refuses a question that asks you for one.",
-    "When a check it ran fails twice on the same task, the ticket moves up to the big model by itself."
+    "When a check it ran fails twice on the same task, the ticket moves up to the big model by itself.",
+    "Every helper reads the rules of this workspace first: its services, people and style. Once a week a helper checks the lines nobody looked at for 4 weeks."
    ],
    "related": [
     "questions",
@@ -385,6 +386,10 @@ window.DOCS_SAMPLE = {
      [
       ".orch/run/logs/",
       "what each helper run printed"
+     ],
+     [
+      ".orch/workspace-rules.md",
+      "the rules of this workspace (orch rules show)"
      ]
     ],
     "live": [
@@ -622,7 +627,9 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
+    "You choose how many, up to 20, in Settings, Limits or on the Queue tab. Helpers can only lower the number.",
     "A brake stops runaway work: at most 20 automatic starts per ticket per day, and Pause stops all new starts.",
+    "Automatic work also waits in line while the helper tool is missing or not signed in, and goes on by itself after that. What you start yourself is not held back.",
     "The Queue tab on the Tickets page shows who works now, what starts next and about when, the tickets that start after another one, and the start settings.",
     "Helpers take turns on a shared browser, mailbox or app deploy. A turn ends by itself, and you never wait for one."
    ],
@@ -1247,7 +1254,7 @@ window.DOCS_SAMPLE = {
     {
      "who": "you",
      "text": "You sign in once, if the server needs it",
-     "detail": "orch keeps the sign-in outside the folder, bound to that server's address. No sign-in per tool."
+     "detail": "orch keeps the sign-in outside the folder, bound to that server's address. No sign-in per tool. From another device it finishes by itself when orch has an https address or a relay."
     },
     {
      "who": "orch",
@@ -1857,7 +1864,8 @@ window.DOCS_SAMPLE = {
    "good": [
     "Small web apps go online too: the server tests and starts the new version and keeps the old one running if it fails. Apps are not locked: they are private by link unless the admin allows public ones.",
     "Pin the files and apps you open often: they stay on top of the Publish page. Pins are kept on this computer only, so they work while the server can't be reached; stopping a share takes its pin away.",
-    "Chats show a small preview of the link: a cropped picture, or the kind of file, never its name. The preview is not locked, the file is. Turn it off in Settings, or for one file."
+    "Chats show a small preview of the link: a cropped picture, or the kind of file, never its name. The preview is not locked, the file is. Turn it off in Settings, or for one file.",
+    "A program such as a print shop's can get a plain download link: one file, up to 200 MB, for up to 7 days. It is not locked: anyone with the link can download it. The publish admin turns this on for a workspace."
    ],
    "related": [
     "safety"
@@ -1934,10 +1942,14 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
-     "text": "Stopped within 10 seconds, or a script failed?",
+     "text": "Did not start, or a script failed?",
      "branch": [
       {
-       "if": "Yes",
+       "if": "The helper did not start",
+       "then": "Tries again by itself, later each time; asks you only when that did not help"
+      },
+      {
+       "if": "A script failed",
        "then": "Asks you: Try again or Leave it"
       },
       {
@@ -2422,8 +2434,8 @@ window.DOCS_SAMPLE = {
       "the live page of one ticket"
      ],
      [
-      "orch focus status",
-      "is it running, and where?"
+      "orch focus setup",
+      "is everything Focus needs here?"
      ]
     ],
     "live": [
@@ -3014,7 +3026,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "A copy on another computer is a preview; sharing with a team is not there yet."
+    "A copy on another computer is a preview; sharing with a team is not there yet.",
+    "Encrypted copy: once a day into a folder you choose, with evidence and chats; only your recovery code opens it."
    ],
    "related": [],
    "tech": {
@@ -3026,6 +3039,10 @@ window.DOCS_SAMPLE = {
      [
       "orch sync now --json",
       "sync once now"
+     ],
+     [
+      "orch sync copy status",
+      "when was the last encrypted copy?"
      ]
     ],
     "files": [

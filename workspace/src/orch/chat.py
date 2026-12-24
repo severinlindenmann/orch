@@ -1402,7 +1402,7 @@ HELPER_COMMANDS = {
     ("run", "argv"): ("run", {"ticket", "agent", "session"}, ("ticket",)),
     ("run", "event"): ("run", {"ticket", "kind", "run", "session_id"}, ("ticket",)),
 }
-_NO_DEST = {"cmd", "sub", "json", "wsub", "func"}
+_NO_DEST = {"cmd", "sub", "sub_dest", "json", "wsub", "func"}  # sub_dest: set by cli's parser, never typed
 _PHONE_TARGET = re.compile(r"phones|ph_[a-z0-9]{10}")
 
 
