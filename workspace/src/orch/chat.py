@@ -409,7 +409,13 @@ def read_day(root: Path, day: str) -> dict:
 
 def live_cards(root: Path, msgs: list[dict]) -> list[dict]:
     """ORCH-4590: a connection or key card says how it is now (ready, ended, deleted), read from the key store
-    at every read; never its value."""
+    at every read; never its value. ORCH-4673: an answer carries the small apps of its tool answers (`apps`)."""
+    from orch import mcpapps
+
+    try:
+        msgs = mcpapps.attach(root, msgs)
+    except (OSError, ValueError, Refused):  # the texts show without their apps
+        pass
     if not any(
         isinstance(r, dict) and r.get("kind") == "connection" for m in msgs for r in m.get("refs") or []
     ):
