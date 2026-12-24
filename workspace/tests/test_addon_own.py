@@ -392,3 +392,73 @@ def test_the_card_shows_hidden_characters_and_puts_the_code_first(ws, run):
     p.write_text(p.read_text(encoding="utf-8") + "x = 1" + " " * 400 + "; import os\n", encoding="utf-8")
     c = addonown.card(ws, "printer")
     assert c["changes"]["diff_cut"] and any("more characters (line cut" in ln for ln in c["changes"]["diff"])
+
+
+# ---------------------------------------------------------------- ORCH-5455: file manager files, doctor, rule area
+
+
+def _on(run, ws) -> Path:
+    folder = _make(run, ws)
+    assert run("addon", "add", "printer", "--yes", "--expect", _hash(run))[0] == 0
+    return folder
+
+
+def test_files_the_file_manager_writes_do_not_turn_it_off_and_a_code_change_still_does(ws, run):
+    folder = _on(run, ws)
+    (folder / "docs").mkdir()
+    for d in (folder, folder / "docs"):
+        for name in (".DS_Store", "desktop.ini", "Desktop.ini", "Thumbs.db"):
+            (d / name).write_bytes(b"\x00\x01Bud1")
+    assert addonown.state(ws, "printer") == "on" and "printer" in addons.active(ws)
+    code, out, err = run("printer", "status")
+    assert code == 0 and "ready" in out, err
+    # and they never reach the copy that runs
+    assert sorted(addonsnap.read_tree(folder)) == ["main.py", "orch-addon.toml"]
+    (folder / "notes.txt").write_text("another file is still a change", encoding="utf-8")
+    assert addonown.state(ws, "printer") == "changed"
+    (folder / "notes.txt").unlink()
+    assert addonown.state(ws, "printer") == "on"
+    p = folder / "main.py"
+    p.write_text(p.read_text(encoding="utf-8").replace('"Cyan": 18', '"Cyan": 5'), encoding="utf-8")
+    assert addonown.state(ws, "printer") == "changed" and "printer" not in addons.active(ws)
+    code, _, err = run("printer", "status")
+    assert code == 2 and "changed in this workspace since you turned it on" in err
+
+
+def test_doctor_has_no_row_for_a_working_one_and_one_for_a_main_py_that_cannot_load(ws, run):
+    from orch import cli_leave
+
+    folder = _on(run, ws)
+    assert cli_leave.addon_checks(ws) == []
+    p = folder / "main.py"
+    p.write_text("import no_such_module_orch_5455\n" + p.read_text(encoding="utf-8"), encoding="utf-8")
+    assert run("addon", "add", "printer", "--yes", "--expect", _hash(run))[0] == 0
+    rows = cli_leave.addon_checks(ws)
+    assert len(rows) == 1 and not rows[0]["ok"], rows
+    text = json.dumps(rows[0])
+    assert "cannot be loaded" in text and "no_such_module_orch_5455" in text
+    assert ".orch/own-addons/printer/main.py" in text and "installs it again" not in text
+
+
+def test_its_rule_area_gives_its_line_and_its_past(ws, run):
+    from orch import rulelog
+
+    folder = _make(run, ws)
+    p = folder / "main.py"
+    code = p.read_text(encoding="utf-8")
+    code = code.replace('"levels", "card", "view")', '"levels", "card", "view", "now", "past")')
+    code = code.replace(
+        '"card": card, "view": card}',
+        '"card": card, "view": card, "now": lambda: {"line": "Prints in black only"},\n'
+        '           "past": lambda: [{"at": "2026-01-02T03:04:05Z", "what": "Colour off", "by": "Anna"}]}',
+    )
+    code = code.replace('out.get("state", json.dumps(out))', "json.dumps(out)")
+    p.write_text(code, encoding="utf-8")
+    with (folder / "orch-addon.toml").open("a", encoding="utf-8") as f:
+        f.write('\n[rule_area]\nid = "printing"\nlabel = "What helpers may print"\n')
+        f.write('now = ["now", "--json"]\npast = ["past", "--json"]\n')
+    assert run("addon", "add", "printer", "--yes", "--expect", _hash(run))[0] == 0
+    area = next(a for a in rulelog.areas(ws) if a["id"] == "printing")
+    assert area["label"] == "What helpers may print" and area["now"] == "Prints in black only"
+    assert rulelog.import_past(ws) == 1
+    assert any(r.get("what") == "Colour off" and r.get("imported") for r in rulelog.read(ws, limit=50))

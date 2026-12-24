@@ -18,13 +18,21 @@ from orch import saferead
 from orch.errors import Refused
 
 SKIP_TOP = {".git", ".venv", "node_modules", ".pytest_cache", ".ruff_cache", "build", "dist"}
+# files the file manager writes by itself when a person only opens the folder (Finder, Windows Explorer):
+# never part of what was allowed, and never in the copy that runs (ORCH-5455)
+SKIP_FILES = {".ds_store", "desktop.ini", "thumbs.db"}
 MAX_FILES = 2000
 MAX_FILE = 5 * 1024 * 1024
 MAX_TOTAL = 25 * 1024 * 1024
 
 
 def _skip(rel: tuple[str, ...]) -> bool:
-    return rel[0] in SKIP_TOP or rel[0].endswith(".egg-info") or "__pycache__" in rel
+    return (
+        rel[0] in SKIP_TOP
+        or rel[0].endswith(".egg-info")
+        or "__pycache__" in rel
+        or rel[-1].lower() in SKIP_FILES
+    )
 
 
 def read_tree(folder: Path) -> dict[str, bytes]:

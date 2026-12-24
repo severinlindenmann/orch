@@ -1999,6 +1999,16 @@ def command(m: dict, *args: str) -> list[str]:
     return [python_of(m), "-P", "-m", m["run"], *args]
 
 
+def load_check(m: dict) -> list[str]:
+    """The command that only loads an add-on's code, the same way `command` starts it (for orch doctor): the
+    package is imported; the one file of an add-on made in a workspace is read and run up to its commands
+    (it has no package to import; ORCH-5455)."""
+    if m.get("script"):
+        code = "import runpy, sys; runpy.run_path(sys.argv[1], run_name='orch_load_check')"
+        return [sys.executable, "-I", "-c", code, m["script"]]
+    return [python_of(m), "-P", "-c", f"import {m['run']}"]
+
+
 def python_of(m: dict | None) -> str:
     """The Python an add-on runs with: its own environment's (an add-on from a link), else orch's."""
     return (m or {}).get("python") or sys.executable
