@@ -17,7 +17,7 @@ from __future__ import annotations
 import pytest
 from test_relay_client import PEER, connect, msg
 
-from orch import config, inbox_chat, inbox_sorted, relay, review, runs, tickets
+from orch import inbox_chat, inbox_sorted, relay, review, runs, tickets
 
 ME = "human:me"
 
@@ -209,14 +209,14 @@ def test_after_no_the_old_sentence_stays(proj, run, rel):
     assert "Not allowed by this answer: publishing, sending, anything outside" in block
 
 
-def test_a_ticket_that_only_answered_them_does_not_take_the_typed_line(proj, run, rel, new_ticket):
+@pytest.mark.parametrize(
+    "said", ["The scan is fixed since Monday.", 'Answer from Reports: I read "the moss count is 14"']
+)
+def test_a_ticket_that_only_answered_them_does_not_take_the_typed_line(proj, run, rel, new_ticket, said):
     """The ticket made for their earlier request answered them and stays open: it waits for nothing."""
     connect(run, rel)
     old, tid = new_ticket("From them: an earlier request"), new_ticket("Offer for the Golf")
-    assert (
-        run("relay", "send", PEER, "The scan is fixed since Monday.", "--ticket", old, "--by", "agent:x")[0]
-        == 0
-    )
+    assert run("relay", "send", PEER, said, "--ticket", old, "--by", "agent:x")[0] == 0
     assert run("relay", "send", PEER, "Do you want winter tyres?", "--ticket", tid, "--by", "agent:x")[0] == 0
     _typed(rel, "m_line512400000009", "Yes, winter tyres please")
     run("relay", "inbox")

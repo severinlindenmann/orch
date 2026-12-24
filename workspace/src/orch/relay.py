@@ -7079,6 +7079,10 @@ def _typed_line(msg: dict) -> bool:
     return relay_view.wrote(msg["body"]) == "person"
 
 
+# "Answer from Reports: ...", "Antwort: ..." label what follows: that word orders nothing (ORCH-5124)
+_ANSWER_LABEL = re.compile(r"^\s*(?:re|reply|answer|antwort)\b[^:\n]{0,80}:", re.IGNORECASE)
+
+
 def _asking_ticket(root: Path, frm: str) -> str | None:
     """ORCH-5124: the one open ticket of ours that waits for an answer from `frm`: the newest text it sent
     them in the last few days asks for something (a question mark, a please, marked question) and nothing of
@@ -7099,7 +7103,8 @@ def _asking_ticket(root: Path, frm: str) -> str | None:
         age = _age_seconds(e.get("at"))
         if age is None or age > WAITING_ON_DAYS * 86400:
             continue
-        if not (e.get("update") == "question" or thanks.asks(e.get("text") or e.get("preview"))):
+        said = _ANSWER_LABEL.sub("", str(e.get("text") or e.get("preview") or ""))
+        if not (e.get("update") == "question" or thanks.asks(said)):
             continue
         try:
             t = tickets.load(root, tid)
