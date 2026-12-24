@@ -686,14 +686,14 @@ def test_a_line_an_earlier_report_left_out_is_not_counted_as_sent_by_it(proj, ru
     _shared_ago(a, 23)
     assert run("relay", "problem", "share", b["ref"])[0] == 0
     assert "logs/cli.jsonl" not in _archive(srv, 1) and a["ref"] in srv.problems[1]["summary"]
-    kept = json.loads((Path(b["path"]) / relay_problems.SHARED).read_text())
-    assert kept["left"] == {"logs/cli.jsonl": [[1, 2]], "record/r1.jsonl": [[1, 1]]}  # lines in the file here
     _shared_ago(a, 25)
     _shared_ago(b, 2)
     assert run("relay", "problem", "share", c["ref"])[0] == 0
     got = _archive(srv, 2)
-    assert line in got["logs/cli.jsonl"] and got["record/r1.jsonl"] == b'{"kind":"x"}\n'
+    assert line in got.get("logs/cli.jsonl", b"") and got["record/r1.jsonl"] == b'{"kind":"x"}\n'
     assert "Sent before" not in srv.problems[2]["summary"]
+    kept = json.loads((Path(b["path"]) / relay_problems.SHARED).read_text())
+    assert kept["left"] == {"logs/cli.jsonl": [[1, 2]], "record/r1.jsonl": [[1, 1]]}  # lines in the file here
 
 
 def test_a_later_report_names_the_report_that_sent_each_line(proj, run, srv):
