@@ -489,7 +489,8 @@ def cut_words(m: dict) -> str:
     if not at:
         return ""
     return (
-        f"The recording breaks off at {at}. What comes after it could not be read, so it is not in this transcript."
+        f"The recording breaks off at {at}. "
+        "What comes after it could not be read, so it is not in this transcript."
     )
 
 

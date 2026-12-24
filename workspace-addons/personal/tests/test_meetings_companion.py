@@ -98,13 +98,15 @@ def test_a_recording_that_broke_off_says_where_in_meetings_and_on_the_ticket(cli
     """ORCH-5498: Companion writes cut_at into transcript.json (ORCH-3800); Meetings dropped it, so a part of a
     meeting read as the whole one. A whole recording looks as before."""
     write_now(companion_home, "idle")
-    recording(companion_home, transcript={"state": "done", "minutes": 62, "lines": LINES[:2], "cut_at": 602.4})
+    cut_off = {"state": "done", "minutes": 62, "lines": LINES[:2], "cut_at": 602.4}
+    recording(companion_home, transcript=cut_off)
     recording(companion_home, minutes=20, transcript={"state": "done", "minutes": 20, "lines": LINES[:2]})
     on(cli, ws)
     assert jrun(cli, "meetings", "pickup")[1]["taken"] == 2
     rows = {m["minutes"]: m["id"] for m in jrun(cli, "meetings", "list")[1]["meetings"]}
     words = (
-        "The recording breaks off at 10:02. What comes after it could not be read, so it is not in this transcript."
+        "The recording breaks off at 10:02. "
+        "What comes after it could not be read, so it is not in this transcript."
     )
     cut = meetings.load(ws, rows[62])
     assert cut["cut_at"] == "10:02" and meetings.cut_words(cut) == words
