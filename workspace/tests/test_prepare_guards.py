@@ -12,14 +12,14 @@ import os
 import time
 
 import pytest
+from test_usage import SID, SID2
+from test_usage import line as usage_line
+from test_usage import write as usage_write
 
 from orch import config, prepare, runs, runs_live, tickets
 from orch.errors import Refused
 from orch.runs import Busy
 from orch.runs_live import resume_after_answer as _real_resume  # the real one (conftest stubs it per test)
-from test_usage import SID, SID2
-from test_usage import line as usage_line
-from test_usage import write as usage_write
 
 
 @pytest.fixture
