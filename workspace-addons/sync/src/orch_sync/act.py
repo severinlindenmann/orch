@@ -308,8 +308,10 @@ def now(root, settings):
 
     loop.note(root, last_try=loop.iso(time.time()))
     result = run_once(root, "manual")
-    loop.note(root, last_error=None)
-    return {"last_error": result.get("last_error"), "last_ok": result.get("last_ok"), "text": "Synced."}
+    loop.note(root, last_error=loop.unsaved_error(root, result))
+    error = result.get("last_error")
+    text = f"Not synced: {problems.status_line(error) or error}" if error else "Synced."
+    return {"last_error": error, "last_ok": result.get("last_ok"), "text": text}
 
 
 def look_again(root, settings):

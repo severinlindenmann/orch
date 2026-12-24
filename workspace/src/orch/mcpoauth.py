@@ -384,7 +384,10 @@ def given_client(root: Path, key: str) -> dict:
     try:
         value = keystore.get_value(root, key)
     except Refused:
-        raise Refused(f"There is no orch key named {key}. Add it first: orch secret add {key}") from None
+        raise Refused(
+            f"There is no orch key named {key}. Add it first, as json with client_id (and client_secret): "
+            f"orch secret add {key} --type json"
+        ) from None
     if isinstance(value, str) and value.lstrip().startswith("{"):  # a json key comes back as its text
         with contextlib.suppress(ValueError):
             value = json.loads(value)
