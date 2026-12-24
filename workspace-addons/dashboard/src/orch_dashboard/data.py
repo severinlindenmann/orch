@@ -3098,7 +3098,9 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     else:
         add_spend(root, tickets, background=with_settings)
     _shape_refs(root, tickets, with_settings)
-    if not with_settings:  # a shared copy names no connected workspace (ORCH-5470); the page says "another workspace"
+    if (
+        not with_settings
+    ):  # a shared copy names no connected workspace (ORCH-5470); the page says "another workspace"
         for t in tickets:
             t.pop("wait_workspace", None)
     kinds = link_kinds(raw) if with_addons else []

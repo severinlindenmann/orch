@@ -30,7 +30,11 @@ def test_no_name_for_a_wait_here_an_unknown_workspace_or_a_wait_that_is_gone(tmp
     unknown = _waiting(on="review", workspace="ws_gone00001")
     data._mark_wait_workspace(tmp_path, unknown)  # never the bare id: the page says "another workspace"
     assert "wait_workspace" not in unknown
-    for gone in ({"waiting_on": None}, {"waiting_on": "odd"}, {"waiting_on": {"kind": "time", "workspace": "ws_marketing1"}}):
+    for gone in (
+        {"waiting_on": None},
+        {"waiting_on": "odd"},
+        {"waiting_on": {"kind": "time", "workspace": "ws_marketing1"}},
+    ):
         t = {"id": "t_new061", "wait_workspace": "stale", **gone}
         data._mark_wait_workspace(tmp_path, t)
         assert "wait_workspace" not in t
