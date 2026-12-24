@@ -651,32 +651,98 @@ def _tickets_here(base):
     return sorted(base.glob("tickets/t_*.json"))
 
 
-def _unused_starter(base):
-    """The only ticket here is the starter task `orch init` added and nobody touched: its file, else None."""
+STARTER = ("starter",)
+CHAT_LIST = "chat/chats.json"  # orch.chatlist: the chats' names, no words
+
+
+def _empty_folder(base, ticket):
+    return not any(p.is_file() or repo.is_link(p) for p in (base / "tickets" / ticket.stem).rglob("*"))
+
+
+def _chat_words(base):
+    """Someone wrote in the Chat here (a day of its record has a message)."""
+    for p in sorted(base.glob("chat/*.json")):
+        try:
+            if repo.is_link(p) or statefile.read_json(p).get("messages"):
+                return True
+        except (OSError, ValueError, AttributeError):
+            return True  # not readable as an empty day: it counts as the person's
+    return False
+
+
+def _slot(t):
+    """Which hidden ticket this is (the Chat, the Manager, plain terminal 2, ...): a workspace has one of each.
+    None for a ticket in the list."""
+    from orch import tickets
+
+    kind = tickets.hidden_kind(t)
+    if kind is None:
+        return None
+    if kind == tickets.SPACE_LEAD:
+        return kind, str(t.get("space"))
+    return kind, tickets.session_number(t) if kind in tickets.SESSION_KINDS else 1
+
+
+def _unused(base, path):
+    """What this ticket is when nobody used it: STARTER for the starter task `orch init` added, its slot for a
+    hidden ticket orch made when a terminal, the Chat or the Manager was opened (ORCH-5415). None: it is
+    someone's and stays."""
     from orch import init
 
-    found = _tickets_here(base)
-    if len(found) != 1 or repo.is_link(found[0]):
+    if repo.is_link(path):
         return None
     try:
-        t = statefile.read_json(found[0])
-        lines = [str(h.get("text", "")) for h in t.get("history") or []]
+        t = statefile.read_json(path)
+        history = t.get("history") or []
+        lines = [str(h.get("text", "")) for h in history]
+        said = any(h.get("chat_message") for h in history)
         steps = [c.get("text") for c in t.get("checklist") or []]
         done = any(c.get("done") or c.get("evidence") or c.get("state") for c in t.get("checklist") or [])
+        slot = _slot(t)
     except (OSError, ValueError, AttributeError, TypeError):
-        return None  # not readable as the starter task: it stays
-    files = base / "tickets" / found[0].stem
+        return None  # not readable: it stays
+    if t.get("questions") or t.get("refs") or not _empty_folder(base, path):
+        return None
+    if slot:
+        # a hidden ticket holds a conversation, never work: it is the person's once it has words in it
+        mine = steps or said or (slot[0] == "general" and _chat_words(base))
+        return None if mine else slot
     untouched = (
         t.get("title") == init.STARTER_TITLE
         and t.get("note") == init.STARTER_NOTE
         and t.get("status") == "open"
-        and not (t.get("questions") or t.get("refs"))
         and steps == list(init.STARTER_STEPS)
         and not done
         and all(x == "Created" or x.startswith("Added check ") for x in lines)
-        and not any(p.is_file() or repo.is_link(p) for p in files.rglob("*"))
     )
-    return found[0] if untouched else None
+    return STARTER if untouched else None
+
+
+def _unused_here(base):
+    """{ticket file: what it is} when every ticket here is one nobody used ({} in an empty workspace): at most
+    the starter task, and hidden tickets without words. None: a ticket here is someone's."""
+    out = {p: _unused(base, p) for p in _tickets_here(base)}
+    if None in out.values() or list(out.values()).count(STARTER) > 1:
+        return None
+    return out
+
+
+def _slots(ready):
+    """The hidden tickets the copy brings, by slot."""
+    out = set()
+    for rel, tmp in ready:
+        if paths.TICKET.fullmatch(rel):
+            try:
+                out.add(_slot(statefile.read_json(tmp)))
+            except (OSError, ValueError, AttributeError, TypeError):
+                pass
+    return out - {None}
+
+
+def _remove(root, ticket):
+    ticket.unlink()
+    repo.safe(root, f"run/own-lines/{ticket.stem}.json").unlink(missing_ok=True)
+    shutil.rmtree(ticket.with_suffix(""), ignore_errors=True)  # only empty folders: _unused checked
 
 
 def _old_code(root, moved):
@@ -696,12 +762,13 @@ def _old_code(root, moved):
 
 
 def restore(root, folder, code, day=None):
-    """Bring a copy back into a workspace that has no tickets (the unused starter task of `orch init` does not
-    count and makes way). Everything is read and checked in a folder of its own first; only then the files move to
-    their places."""
+    """Bring a copy back into a workspace that has no tickets. The unused starter task of `orch init` and hidden
+    tickets without words (a terminal, the Chat or the Manager was opened) do not count: they make way for the
+    copy's own, so there is one Chat and one Manager after it. Everything is read and checked in a folder of its
+    own first; only then the files move to their places."""
     root = Path(root)
     base = repo.safe(root, "")
-    if _tickets_here(base) and not _unused_starter(base):
+    if _unused_here(base) is None:
         raise repo.Refused(NOT_EMPTY)
     box, target = Box(code), _find(folder)
     days = [d for d in _days(target) if day is None or d.name.startswith(day + "T")]
@@ -736,23 +803,29 @@ def restore(root, folder, code, day=None):
                 failed.append(rel)
         # the tickets themselves last: a ticket never shows up before its files
         ready.sort(key=lambda r: (r[0] == COUNTER, bool(paths.TICKET.fullmatch(r[0]))))
-        starter = _unused_starter(base)
-        if _tickets_here(base) and not starter:
+        unused = _unused_here(base)
+        if unused is None:
             raise repo.Refused("A ticket was made or changed here meanwhile. " + NOT_EMPTY)
         synced = doc.get("synced") is not False
         if synced:
             # before any restored ticket is here: another computer's lines never turn into this person's own
             history.enable_sync(root, adopt=False)
         # only when the copy brings tickets to take its place (its counter and its key would clash with theirs)
-        starter_removed = bool(starter) and any(paths.TICKET.fullmatch(rel) for rel, _ in ready)
-        if starter_removed:
-            starter.unlink()
-            repo.safe(root, f"run/own-lines/{starter.stem}.json").unlink(missing_ok=True)
-            shutil.rmtree(starter.with_suffix(""), ignore_errors=True)  # only empty folders: checked above
+        brings = any(paths.TICKET.fullmatch(rel) for rel, _ in ready)
+        slots = _slots(ready)
+        starter_removed = False
+        for ticket, what in unused.items():
+            if what == STARTER and brings:
+                starter_removed = True
+            elif what not in slots:
+                continue  # the copy has none of this kind: this computer's own stays
+            _remove(root, ticket)
+        # a Chat nobody wrote in: its list (no chats in it) makes way for the copy's, which names the chats
+        replaced = (COUNTER,) if _chat_words(base) else (COUNTER, CHAT_LIST)
         for rel, tmp in ready:
             try:
                 place = repo.safe(root, rel)
-                if rel != COUNTER and place.exists():
+                if rel not in replaced and place.exists():
                     kept.append(rel)
                     continue
                 place.parent.mkdir(parents=True, exist_ok=True)
