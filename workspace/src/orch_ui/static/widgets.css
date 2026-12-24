@@ -4598,7 +4598,7 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .space-icon{display:inline-grid;place-items:center;flex:none;width:var(--s7);height:var(--s7);border-radius:var(--r2);background:var(--surface-2);border:1px solid var(--border);font-size:20px;line-height:1;color:var(--text-muted)}
 .space-icon.sm{width:var(--s6);height:var(--s6);font-size:16px}
 .space-date{max-width:calc(var(--s9)*3)}
-.nav-sub{display:grid;margin:0 0 var(--s1) var(--s4);padding-left:var(--s2);border-left:1px solid var(--border)}
+.nav-sub{display:grid;grid-template-columns:minmax(0,1fr);margin:0 0 var(--s1) var(--s4);padding-left:var(--s2);border-left:1px solid var(--border)}
 .nav-sub-item{min-height:var(--s6);padding-block:var(--s1);gap:var(--s2);font-size:13px}
 .nav-sub-ic{width:16px;text-align:center;font-size:13px;line-height:16px}
 .shell:is([data-side=rail],[data-live-rail]) .nav-sub{display:none}
