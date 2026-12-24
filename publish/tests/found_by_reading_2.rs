@@ -139,18 +139,26 @@ async fn a_rights_change_keeps_the_rights_it_does_not_name() {
     assert_eq!(r.status, 200, "{}", r.text());
     assert_eq!(
         r.json()["rights"],
-        json!({"files": true, "apps": true, "permanent": false, "public": true})
+        json!({"files": true, "apps": true, "permanent": false, "public": true, "raw": false})
     );
-    // a full set still replaces all four
+    // plain download links, once on, stay on when another right changes
+    t.adm("PATCH", &uri, json!({"rights": {"raw": true}})).await;
+    let r = t
+        .adm("PATCH", &uri, json!({"rights": {"public": false}}))
+        .await;
+    assert_eq!(r.json()["rights"]["raw"], true, "{}", r.text());
+    // a full set from before `raw` replaces all of them, and takes `raw` back
     let r = t.adm("PATCH", &uri, json!({"rights": all_rights()})).await;
-    assert_eq!(r.json()["rights"], all_rights());
+    assert_eq!(r.json()["rights"]["raw"], false, "{}", r.text());
+    assert_eq!(r.json()["rights"]["permanent"], true);
+    let now = r.json()["rights"].clone();
     // a right that is not true or false is refused, and nothing changes
     let r = t
         .adm("PATCH", &uri, json!({"rights": {"apps": "no"}}))
         .await;
     assert_eq!(r.status, 422, "{}", r.text());
     let r = t.adm("PATCH", &uri, json!({"name": "A2"})).await;
-    assert_eq!(r.json()["rights"], all_rights());
+    assert_eq!(r.json()["rights"], now);
 }
 
 // 4. `admin.rs`: approve, keep current and move read their JSON body before the admin key was checked. A call

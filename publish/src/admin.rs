@@ -283,11 +283,16 @@ struct PatchWs {
 /// The workspace's rights with those the body's `rights` names set to their new value.
 fn named_rights(raw: &Value, now: &Rights) -> Rights {
     let named = |k: &str, old: bool| raw["rights"][k].as_bool().unwrap_or(old);
+    // all four older rights and no `raw`: an admin page that does not know it, which takes it back (ORCH-5069)
+    let older_set = ["files", "apps", "permanent", "public"]
+        .iter()
+        .all(|k| raw["rights"][k].is_boolean());
     Rights {
         files: named("files", now.files),
         apps: named("apps", now.apps),
         permanent: named("permanent", now.permanent),
         public: named("public", now.public),
+        raw: named("raw", now.raw && !older_set),
     }
 }
 
