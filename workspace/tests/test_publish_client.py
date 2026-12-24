@@ -702,8 +702,8 @@ def test_app_restart_stop_delete(proj, run, pub):
 
 
 def test_a_restart_that_did_not_start_the_app_says_so_with_the_next_step(proj, run, pub, monkeypatch):
-    """ORCH-5665: the server answers a restart with status "failed" when the app does not pass its health check.
-    The line says it did not start and what to do (R8.4), never only 'is now failed'."""
+    """ORCH-5665: the server answers a restart with status "failed" when the app does not pass its health
+    check. The line says it did not start and what to do (R8.4), never only 'is now failed'."""
     connect(run, pub)
     make_app(proj)
     run("publish", "app", "myapp")
@@ -1508,7 +1508,8 @@ def test_env_from_a_dotenv_file(proj, run, pub):
 
 
 def test_env_from_a_dotenv_file_with_a_byte_order_mark(proj, run, pub):
-    """ORCH-5665: Windows PowerShell 5 writes UTF-8 with a byte order mark; line 1 was refused as not NAME=value."""
+    """ORCH-5665: Windows PowerShell 5 writes UTF-8 with a byte order mark; line 1 was refused as not
+    NAME=value."""
     _deployed(proj, run, pub)
     (proj / "app.env").write_bytes(b"\xef\xbb\xbfAPI_KEY=abc\r\nSECOND=x\r\n")
     code, _, err = run("publish", "env", "set", "weekly-report", "--from", "app.env")

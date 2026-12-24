@@ -156,7 +156,10 @@ async fn a_change_during_a_deploy_is_in_use_after_the_switch() {
     let slow = format!(
         "import time\nopen({:?}, 'a').close()\ntime.sleep(3)\n{}",
         started.to_str().unwrap(),
-        ENV_APP.replace("os.environ.get(\"GREETING\", \"-\")", "\"v2:\" + os.environ.get(\"GREETING\", \"-\")")
+        ENV_APP.replace(
+            "os.environ.get(\"GREETING\", \"-\")",
+            "\"v2:\" + os.environ.get(\"GREETING\", \"-\")"
+        )
     );
     let toml = py_toml("envapp", "public = true");
     let second = t.api(
@@ -186,7 +189,10 @@ async fn a_change_during_a_deploy_is_in_use_after_the_switch() {
     assert_eq!(second.status, 200, "{}", second.text());
     assert_eq!(second.json()["status"], "running");
     let p = page(&t, "envapp").await;
-    assert!(p.starts_with("v2:new|"), "the new version, the new value: {p}");
+    assert!(
+        p.starts_with("v2:new|"),
+        "the new version, the new value: {p}"
+    );
     assert!(p.ends_with("|-"), "the removed key is gone: {p}");
 }
 
