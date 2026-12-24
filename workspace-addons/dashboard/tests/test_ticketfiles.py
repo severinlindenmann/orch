@@ -55,6 +55,7 @@ def test_a_long_download_name_is_cut_in_its_stem_never_in_its_type():
     assert cd.split('"')[1].endswith(".pdf") and len(cd.split('"')[1]) == 100
     assert tf.real_name("ü" * 150 + ".pdf") == "ü" * 96 + ".pdf"
     assert tf.real_name("x" * 150) == "x" * 100 and tf.real_name(" . ") == "file"
+    assert tf.real_name("a" * 96 + ".exe." + "b" * 17) == "a" * 96 + "_exe"
 
 
 def test_a_download_keeps_its_real_name_with_umlauts_and_spaces(art):

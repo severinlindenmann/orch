@@ -272,7 +272,10 @@ def real_name(name: str, limit: int = 100) -> str:
     real = unicodedata.normalize("NFC", re.sub(r'[\x00-\x1f\x7f<>:"/\\|?*]', "_", name)).strip(" .")
     if len(real) > limit:  # a long name loses letters of its stem, never its type (no .exe.pdf cut to .exe)
         stem, dot, ext = real.rpartition(".")
-        real = real[:limit] if not dot or len(ext) > 16 else stem[: limit - len(ext) - 1].rstrip(" .") + "." + ext
+        if dot and len(ext) <= 16:
+            real = stem[: limit - len(ext) - 1].rstrip(" .") + "." + ext
+        else:  # no type worth keeping: the cut must not show an inner one either
+            real = real[:limit].replace(".", "_")
     return real or "file"
 
 
