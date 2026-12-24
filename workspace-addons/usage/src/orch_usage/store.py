@@ -1133,12 +1133,13 @@ def limits_words(rule: dict | None, subscription: bool = False, tz=None) -> str:
     return ", ".join(parts) or "no limit"
 
 
-def after_end(a: dict) -> str:
-    """What a temporary rule falls back to when it ends (expire), in words: 'then stops at 90% (week)' (ORCH-3852)."""
-    return f"then {limits_words(a.get('prev'), a['type'] == 'subscription')}"
+def after_end(a: dict, tz=None) -> str:
+    """What a temporary rule falls back to when it ends (expire), in words: 'then stops at 90% (week)' (ORCH-3852).
+    `tz`: the workspace's zone (when.zone), for the last day of a limit until a date."""
+    return f"then {limits_words(a.get('prev'), a['type'] == 'subscription', tz)}"
 
 
-def set_end(a: dict, rows: list[dict], who: str, end: str | None, said: str = "") -> None:
+def set_end(a: dict, rows: list[dict], who: str, end: str | None, said: str = "", tz=None) -> None:
     """End the current rule at a time; it then falls back to the rule before its last change (the history line says
     to what; the owner kept this on ORCH-3852). None: no end.
     `said`: the end in the workspace's words for the history line ('2026-11-19 08:00')."""
@@ -1154,7 +1155,7 @@ def set_end(a: dict, rows: list[dict], who: str, end: str | None, said: str = ""
         return
     a["rule"]["ends"] = end
     if a["rule"] != old:
-        what = f"rule ends {said or local_text(end)}, {after_end(a)}"
+        what = f"rule ends {said or local_text(end, tz)}, {after_end(a, tz)}"
         rows.append(_line(who, what, a, old, copy.deepcopy(a["rule"])))
 
 
@@ -1211,10 +1212,11 @@ def set_on(a: dict, rows: list[dict], who: str, on: bool) -> None:
 
 
 def set_order(
-    accounts: list[dict], a: dict, rows: list[dict], who: str, place: int, end: str | None = None
+    accounts: list[dict], a: dict, rows: list[dict], who: str, place: int, end: str | None = None, tz=None
 ) -> None:
     """Move an account to a place (1 = used first). With an end, or while its rule is temporary, the place is part
-    of that temporary rule: when the rule ends the account goes back to its place before (expire)."""
+    of that temporary rule: when the rule ends the account goes back to its place before (expire).
+    `tz`: the workspace's zone (when.zone), for the day the history line names."""
     _renumber(accounts)
     n = len(accounts) if a.get("removed") else sum(1 for x in accounts if not x.get("removed"))
     if not 1 <= place <= n:
@@ -1241,7 +1243,7 @@ def set_order(
         if end:
             rule["ends"] = end
         a["rule"] = rule
-        what += f" until {last_day(a['rule']['ends'])}"
+        what += f" until {last_day(a['rule']['ends'], tz)}"
     accounts.remove(a)
     accounts.insert(place - 1, a)
     for i, x in enumerate(accounts, 1):
