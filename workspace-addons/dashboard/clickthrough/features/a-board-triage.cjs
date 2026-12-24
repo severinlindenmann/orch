@@ -3,7 +3,7 @@
 module.exports = {
   name: 'Tickets: reorder a board card, start triage',
   covers: ['ticket.order', 'triage.start', 'page:tickets'],
-  async run({ page, open, reload, act, must, text }) {
+  async run({ page, open, reload, act, must, text, shot }) {
     await open('#tickets');
     await page.getByRole('button', { name: 'Board', exact: true }).click();
     const firstCard = () => page.locator('.status-row[data-status=open] summary[aria-label$="to another column"]').first();
@@ -15,6 +15,19 @@ module.exports = {
     must(await firstCard().getAttribute('aria-label') !== before, 'the card is back in its old place after a reload');
 
     await open('#tickets');
+    // ORCH-4959: on a phone the whole menu is inside the screen
+    const size = page.viewportSize(), pop = page.locator('[data-key=triage] > .menu-pop');
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.locator('summary', { hasText: 'Triage' }).click();
+      await page.locator('[data-key=triage-start]').waitFor();
+      await page.waitForTimeout(400);
+      const box = await pop.boundingBox();
+      must(box && box.x >= 0 && box.x + box.width <= width, 'the Triage menu is not inside the screen at ' + width + ': ' + JSON.stringify(box));
+      if (width === 390) await shot('triage');
+      await page.locator('summary', { hasText: 'Triage' }).click();
+    }
+    await page.setViewportSize(size);
     await page.locator('summary', { hasText: 'Triage' }).click();
     await page.locator('[data-key=triage-lane-needs-you]').uncheck();
     await act('triage.start', () => page.locator('[data-key=triage-start]').click());

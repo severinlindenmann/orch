@@ -568,9 +568,9 @@ def test_another_program_on_the_port_is_not_healthy_and_check_says_so(
     clock["t"] = T0 + 60
     res = _check(cli)
     assert res["health"]["ok"] is False and res["unhealthy"] is True
-    assert res["health"]["text"] == "Alive, but another program answers on its address"
+    assert res["health"]["text"] == "Another program holds its port 5173 (process 9999)"  # named: ORCH-5305
     code, out, _ = cli("check")
-    assert code == 0 and "all as expected" not in out and "another program answers" in out
+    assert code == 0 and "all as expected" not in out and "Another program holds its port 5173" in out
 
 
 def test_a_child_of_the_service_listening_is_its_own(cli, fake, ws, clock, orch, monkeypatch):
@@ -1104,7 +1104,7 @@ def test_the_page_reuses_the_checks_answer_on_who_owns_the_port(cli, fake, ws, c
     monkeypatch.setattr(watch, "listeners", lambda port: asked.append(port) or set())
     code, out = jrun(cli, "list")
     assert code == 0 and asked == []  # the checker's answer was used
-    assert out["services"][0]["health"]["text"] == "Alive, but another program answers on its address"
+    assert out["services"][0]["health"]["text"] == "Another program holds its port 5173 (process 9999)"
     clock["t"] = T0 + 60 + watch.STALE + 1  # the check is out of date: look again
     code, out = jrun(cli, "list")
     assert asked == [5173]
@@ -1146,3 +1146,104 @@ def test_a_service_orch_stopped_for_its_missing_folder_is_not_failing_when_the_f
         clock["t"] = T0 + 1200 + 60 * i
         res = _check(cli)
     assert res["failing"] is True and len(orch.asks()) == 1
+
+
+# ---------------------------------------------------------------- another program took the port (ORCH-5305)
+
+
+def _port_taken(monkeypatch, name="python3.12"):
+    monkeypatch.setattr(watch, "port_answers", lambda port: True)
+    monkeypatch.setattr(watch, "listeners", lambda port: {9999})
+    monkeypatch.setattr(watch, "parents", lambda: {9999: 1, 4242: 1})
+    monkeypatch.setattr(watch, "program_name", lambda pid: name)
+
+
+def test_a_taken_port_names_the_program_and_never_recommends_restart(cli, fake, ws, clock, orch, monkeypatch):
+    """Seen on ORCH-4569: a share failed 20 times with 'Port 8784 is taken'; the question recommended Restart."""
+    _port_taken(monkeypatch)
+    fake.run_counts["budget"] = 1
+    _add(cli, "--port", "8784")
+    for i in range(3):
+        clock["t"] = T0 + 60 * (i + 1)
+        fake.entries["budget"]["running"] = False  # it ends at once: it cannot bind its port
+        _crash(fake)
+        res = _check(cli)
+    assert res["failing"] is True
+    assert res["health"]["text"] == "Another program holds its port 8784 (python3.12, process 9999)"
+    q = orch.ticket()["questions"][0]
+    assert (
+        "Another program holds its port 8784 (python3.12, process 9999), so Restart cannot help." in q["text"]
+    )
+    assert q["recommended"] == "Look into it"
+    code, out = jrun(cli, "list")
+    row = out["services"][0]
+    assert row["health"]["text"].startswith("Another program holds its port 8784 (python3.12, process 9999)")
+    assert row["question"]["suggested"] == "Look into it"
+    assert "so Restart cannot help. Suggested: Look into it." in row["question"]["text"]
+    code, page = jrun(cli, "view")
+    assert code == 0 and "Restart cannot help" in json.dumps(page)
+    assert "Suggested: Restart." not in json.dumps(page)
+
+    def questions(x):
+        if isinstance(x, dict):
+            if "buttons" in x and "keeps stopping" in str(x.get("title")):
+                yield x
+            for v in x.values():
+                yield from questions(v)
+        elif isinstance(x, list):
+            for v in x:
+                yield from questions(v)
+
+    (asked,) = questions(page)
+    assert asked["buttons"][0]["label"] == "Look into it"  # the filled button: never Restart here
+
+    monkeypatch.setattr(watch, "port_answers", lambda port: False)  # the other program is gone: as before
+    clock["t"] = T0 + 240
+    assert _check(cli)["health"]["text"] == "Not alive"
+    assert "holder" not in _state(ws)["watch"]
+
+
+def test_a_restart_question_is_asked_again_when_the_port_gets_taken(cli, fake, ws, clock, orch, monkeypatch):
+    """A question from before the other program took the port must not keep recommending Restart."""
+    fake.run_counts["budget"] = 1
+    _add(cli, "--port", "8784")
+    for i in range(3):
+        clock["t"] = T0 + 60 * (i + 1)
+        fake.entries["budget"]["running"] = False
+        _crash(fake)
+        _check(cli)
+    assert orch.ticket()["questions"][0]["recommended"] == "Restart"
+    _port_taken(monkeypatch)
+    for i in range(2):  # asked again once, not on every pass
+        clock["t"] = T0 + 240 + 60 * i
+        fake.entries["budget"]["running"] = False
+        _check(cli)
+    old, new = orch.ticket()["questions"]
+    assert "so Restart cannot help." in old["taken_back"]["reason"]
+    assert new["recommended"] == "Look into it" and "so Restart cannot help." in new["text"]
+
+
+def test_a_taken_port_of_a_share_says_how_to_move_it():
+    held = {"port": 8784, "pid": None, "name": None, "service": "Decision page (decision-page)"}
+    text = watch.question_text("Share out", 3, None, held, share=True)
+    assert "The service Decision page (decision-page) holds its port 8784, so Restart cannot help." in text
+    assert "orch services share" in text
+    assert "orch services share" not in watch.question_text("Budget guard", 3, None, held)
+    assert (
+        watch.taken_text({"port": 8784, "pid": None, "name": None}) == "Another program holds its port 8784"
+    )
+
+
+def test_the_holder_is_named_as_a_service_when_it_is_one(cli, fake, ws, monkeypatch):
+    from orch_services import store
+
+    _add(cli, "--port", "8784")
+    code, out = jrun(cli, "add", "Decision page", "--id", "decision", "--start", "--", "python3", "-V")
+    assert code == 0, out
+    monkeypatch.setattr(
+        watch, "parents", lambda: {7001: 4242, 4242: 1}
+    )  # 7001: a child of the service's 4242
+    fake.entries["budget"]["running"] = False
+    name = watch.holder_service(ws, fake, store.get(ws, "budget"), 7001)
+    assert name == "Decision page (decision)"
+    assert watch.holder_service(ws, fake, store.get(ws, "budget"), 8888) is None
