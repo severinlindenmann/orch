@@ -2194,7 +2194,7 @@ function startAddon(id) {
   activeAddon = id;
   paintAddon(id);
   loadAddon(id);
-  if (!snapshot) addonTimer = setInterval(() => { if (document.visibilityState !== 'hidden') loadAddon(id); }, 15000);
+  if (!snapshot) addonTimer = setInterval(() => { if (document.visibilityState !== 'hidden' && !addonBusy.has(id)) loadAddon(id); }, 15000);  // never beside the last ask (ORCH-5741)
 }
 
 // An add-on row's switch or button: the DOM only carries verb + ticket (blocks.js checked them); the page adds
