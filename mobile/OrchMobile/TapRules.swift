@@ -18,6 +18,18 @@ enum TapRules {
         return s
     }
 
+    /// The settings after the relay refused `patch`: only the fields of that patch go back to what they were at the
+    /// tap, and only while they still show the refused value. A change made meanwhile stays (ORCH-5517: the switches
+    /// are not locked while a change is on its way, so the whole settings from the tap would undo a saved one).
+    static func takenBack(_ patch: SettingsPatch, from now: PhoneSettings, to before: PhoneSettings) -> PhoneSettings {
+        var s = now
+        if let v = patch.speak, s.speak == v { s.speak = before.speak }
+        if let v = patch.swissGerman, s.swissGerman == v { s.swissGerman = before.swissGerman }
+        if let v = patch.ttsCapUsd, s.ttsCapUsd == v { s.ttsCapUsd = before.ttsCapUsd }
+        if let v = patch.msg, s.msg == v { s.msg = before.msg }
+        return s
+    }
+
     /// The group mutes as they read once the relay took `mute` for `key`.
     static func groupMutes(_ mutes: [GroupMute], key: GroupKey, mute: Mute) -> [GroupMute] {
         var out = mutes.filter { $0.key != key }
