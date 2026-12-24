@@ -590,8 +590,8 @@ final class RealRelayE2ETests: XCTestCase {
         let t1 = host("out = mk_done_topic('Archive me')")
         let t2 = host("out = mk_done_topic('Delete me')")
         let app = launch()
-        // Finished ticket chats sit behind "Done (n)" in Ticket chats on Chats (owner 21 Nov, ORCH-1169)
-        openDone(app)
+        // The chats of a workspace sit under it, finished ones in the same list (draft A, ORCH-2599): no Done fold.
+        openChatsOfWorkspace(app)
         let row = el(app, "ticket-\(ws)|\(t1)")
         scrollTo(app, row)
         must(app, row, "Archive me row", timeout: 60)
@@ -603,31 +603,30 @@ final class RealRelayE2ETests: XCTestCase {
         row.swipeLeft()
         must(app, app.buttons["Archive"], "Archive again", timeout: 5); app.buttons["Archive"].tap()
         XCTAssertTrue(row.waitForNonExistence(timeout: 10))
-        let archived = el(app, "archived-row-all")
+        // "Archived" is the last row of the workspace's own screen.
+        let archived = el(app, "archived-row")
         scrollTo(app, archived)
-        must(app, archived, "Archived in Chats", timeout: 10)
-        scrollTo(app, archived)
+        must(app, archived, "Archived under the workspace", timeout: 10)
         archived.tap()
         must(app, el(app, "archived-t:\(ws)|\(t1)"), "archived ticket", timeout: 10)
         shot("128-archived-list")
         back(app)
         host("ws_send('Back again', '--ticket', '\(t1)')")
-        // The active list refreshes on its own; the plain ticket message restores the archived chat.
-        expandDone(app)
-
-        must(app, row, "agent message unarchives ticket", timeout: 40)
+        // The list refreshes on its own; the plain ticket message restores the archived chat. The list may still be
+        // scrolled down to "Archived" and the restored row is near its top: wait first, then scroll back up.
+        if !row.waitForExistence(timeout: 20) { scrollBackTo(app, row) }
+        must(app, row, "agent message unarchives ticket", timeout: 20)
         _ = launch()
-        openDone(app)
+        openChatsOfWorkspace(app)
         let deleted = el(app, "ticket-\(ws)|\(t2)")
         scrollTo(app, deleted)
         must(app, deleted, "Delete me row", timeout: 30); deleted.swipeLeft()
         must(app, app.buttons["Delete"], "Delete action", timeout: 5); app.buttons["Delete"].tap()
         must(app, el(app, "delete-confirm"), "delete confirmation", timeout: 5); el(app, "delete-confirm").tap()
-        XCTAssertTrue(deleted.waitForNonExistence(timeout: 10), "deleted row leaves Chats")
-        // If no Archived entry remains, there are no archived chats (including the deleted ticket).
+        XCTAssertTrue(deleted.waitForNonExistence(timeout: 10), "deleted row leaves the workspace's chats")
+        // If no Archived row remains, there are no archived chats (including the deleted ticket).
         scrollTo(app, archived)
         if archived.exists {
-            scrollTo(app, archived)
             archived.tap()
             must(app, app.navigationBars["Archived"], "Archived list", timeout: 10)
             XCTAssertFalse(el(app, "archived-t:\(ws)|\(t2)").exists, "deleted ticket is not archived")
@@ -637,19 +636,17 @@ final class RealRelayE2ETests: XCTestCase {
         shot("129-archive-unarchive-and-delete")
     }
 
-    /// Done sits below the open topics: in a busy workspace it is off screen. Scroll to it, then open it.
-    private func openDone(_ app: XCUIApplication) {
-        let toggle = app.buttons["done-toggle"]
-        let end = Date().addingTimeInterval(40)
-        while !toggle.exists && Date() < end { app.swipeUp(); sleep(1) }
-        must(app, toggle, "Done (n) in Ticket chats on Chats", timeout: 5)
-        expandDone(app)
+    /// The workspace's own screen with its chats (draft A): the app may have kept its place there, else go by the Chats list.
+    private func openChatsOfWorkspace(_ app: XCUIApplication) {
+        let general = app.buttons["general-\(ws)"]
+        if !general.waitForExistence(timeout: 4) { chats(app); openWorkspace(app) }
+        must(app, general, "the workspace's chats", timeout: 20)
     }
 
-    /// The workspace screen keeps finished topics behind "Done (n)"; open it when it is closed.
-    private func expandDone(_ app: XCUIApplication) {
-        let t = app.buttons["done-toggle"]
-        if t.exists, (t.value as? String) == "Collapsed" { t.tap() }
+    /// Scrolls the list back down towards its top until the element exists.
+    private func scrollBackTo(_ app: XCUIApplication, _ e: XCUIElement) {
+        var n = 0
+        while !e.exists && n < 6 { app.swipeDown(); n += 1 }
     }
 
     /// From the Chats list into the workspace screen (where the Mobile mode banner lives).
