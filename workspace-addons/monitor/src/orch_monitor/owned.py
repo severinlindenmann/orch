@@ -17,6 +17,7 @@ import contextlib
 import os
 import re
 import time
+import unicodedata
 from pathlib import Path
 
 from .sample import Proc
@@ -217,42 +218,62 @@ def copy_roots(root: Path | None = None) -> list[Path]:
 INTERPRETER = re.compile(r"^(python[0-9.]*|Python|node|bash|sh|zsh|ruby|perl|deno|bun)$")
 
 
-def _program_paths(args: str) -> list[str]:
-    """The paths a command line runs from: the program file, the script an interpreter runs (its first argument
-    that is not an option) and uv's --project folder. A file named only as data (an editor opening a file) is
-    not one of them."""
-    toks = (args or "").split()
-    if not toks:
-        return []
-    out = [toks[0]]
-    if INTERPRETER.match(os.path.basename(toks[0])):
-        nxt = next((t for t in toks[1:] if not t.startswith("-")), None)
-        if nxt:
-            out.append(nxt)
-    for i, t in enumerate(toks):
-        if t == "--project" and i + 1 < len(toks):
-            out.append(toks[i + 1])
-        elif t.startswith("--project="):
-            out.append(t.split("=", 1)[1])
-    return out
+_PROJECT_BEFORE = re.compile(r"(?:^|\s)--project(?:=|\s+)$")
 
 
-def gone_copy(args: str, roots: list[Path], exists=os.path.exists) -> str | None:
-    """The deleted copy folder a program runs from (root/<name> no longer there), else None."""
-    for tok in _program_paths(args):
-        if not tok.startswith(os.sep):
-            continue
-        for r in roots:
-            rs = str(r).rstrip(os.sep) + os.sep
-            if tok.startswith(rs):
-                name = tok[len(rs) :].split(os.sep, 1)[0]
-                if name and name not in (".", "..") and exists(str(r)) and not exists(rs + name):
+def _runs_from(before: str) -> bool:
+    """Is the path that follows `before` on a command line one the program runs from: the program file (nothing
+    before it), the script an interpreter runs (its first argument that is not an option) or uv's --project
+    folder? A file named only as data (an editor opening a file) is not. When unsure: no."""
+    if not before:
+        return True
+    if _PROJECT_BEFORE.search(before):
+        return True
+    if not before[-1].isspace():
+        return False  # the root is only the end of a longer path
+    words = before.split()
+    if not words or not all(w.startswith("-") for w in words[1:]):
+        return False
+    return bool(INTERPRETER.match(os.path.basename(words[0])))
+
+
+def _same(name: str) -> str:
+    """A folder name as a disk that ignores case and the form of umlauts compares it."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def gone_copy(args: str, roots: list[Path], listdir=os.listdir) -> str | None:
+    """The deleted copy folder a program runs from (root/<name> no longer there), else None.
+
+    The copy root is looked for in the command line as text, never in words cut at spaces (ORCH-5480): the
+    system gives the line without quotes, so a folder "my home" must not read as a deleted "my", and a root
+    "My Work/.orch-test" must still be found. A folder counts as deleted only when no folder that is in the root
+    fits what follows on the line. When unsure: not deleted. The name given back is the first word of the
+    deleted folder's name."""
+    args = args or ""
+    for r in roots:
+        rs = str(r).rstrip(os.sep) + os.sep
+        at = args.find(rs)
+        there = None
+        while at >= 0:
+            rest = args[at + len(rs) :]
+            name = re.split(r"[\s" + re.escape(os.sep) + "]", rest, maxsplit=1)[0]
+            if name and name not in (".", "..") and _runs_from(args[:at]):
+                if there is None:
+                    try:
+                        there = [_same(n) for n in listdir(str(r))]
+                    except OSError:
+                        break  # the root itself is missing or can not be read
+                low = _same(rest)
+                if not any(low.startswith(n) and (low[len(n) :][:1] in ("", os.sep) or low[len(n)].isspace())
+                           for n in there):  # fmt: skip
                     return rs + name
+            at = args.find(rs, at + 1)
     return None
 
 
 def deleted_copy_programs(
-    table: list[Proc], helper_pids: set[int], roots: list[Path], now: float, exists=os.path.exists
+    table: list[Proc], helper_pids: set[int], roots: list[Path], now: float, listdir=os.listdir
 ) -> list[tuple[Proc, str]]:
     """[(program, its deleted folder)]: children of launchd/init of this user, older than LEFTOVER_AFTER_S, not
     protected, that run from a deleted copy (their children are stopped with them, so only the top one)."""
@@ -260,7 +281,7 @@ def deleted_copy_programs(
     for p in table:
         if p.ppid != 1 or p.age_s is None or p.age_s < LEFTOVER_AFTER_S or protected(p, helper_pids):
             continue
-        gone = gone_copy(p.args, roots, exists)
+        gone = gone_copy(p.args, roots, listdir)
         if gone:
             out.append((p, gone))
     return out
