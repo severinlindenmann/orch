@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 service_guard = pytest.importorskip("orch.service_guard")
-from orch import addons  # noqa: E402
-from orch.errors import Refused  # noqa: E402
+from orch import addons
+from orch.errors import Refused
 
 CHANGES = [
     ["stop"],

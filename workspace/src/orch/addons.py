@@ -1815,7 +1815,9 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         and len(rc) <= 32
         and all(isinstance(r, str) and _args_ok(r.split()) and " ".join(r.split()) == r for r in rc)
     ):
-        raise _bad('read_commands lists at most 32 commands after orch <name>, such as "list" or "script list"')
+        raise _bad(
+            'read_commands lists at most 32 commands after orch <name>, such as "list" or "script list"'
+        )
     tv = m.get("ticket_view", [])
     if not isinstance(tv, list) or len(tv) > 8:
         raise _bad("ticket_view has at most 8 rows")

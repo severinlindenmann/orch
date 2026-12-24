@@ -482,7 +482,12 @@ def test_helper_shell_cannot_stop_an_addon_with_an_option_in_front(workspace, mo
 @pytest.fixture
 def repeats(two, monkeypatch):
     """An add-on that is on in both workspaces and names its read commands; what reached its program."""
-    manifest = {"run": "orch_repeats", "acts": {}, "read_commands": ["list", "status", "script list"]}
+    manifest = {
+        "run": "orch_repeats",
+        "description": "d",
+        "acts": {},
+        "read_commands": ["list", "status", "script list"],
+    }
     monkeypatch.setattr(addons, "active", lambda root: ["repeats"])
     monkeypatch.setattr(addons, "discover", lambda: {"repeats": manifest})
     monkeypatch.setattr(addons, "_registered_workspaces", lambda root: {two.a.resolve(), two.b.resolve()})
@@ -550,7 +555,9 @@ def test_run_of_another_workspace_may_still_read_an_addon_here(two, repeats, arg
     assert repeats == [argv(two)]
 
 
-@pytest.mark.parametrize("argv", [a for a in ADDON_CHANGES if a(SimpleNamespace(b="", ticket_b=""))[-1:] != ["stop"]])
+@pytest.mark.parametrize(
+    "argv", [a for a in ADDON_CHANGES if a(SimpleNamespace(b="", ticket_b=""))[-1:] != ["stop"]]
+)
 def test_addon_commands_from_a_run_of_the_workspace_itself_still_work(two, repeats, argv, monkeypatch):
     w = SimpleNamespace(b=two.a, ticket_b=two.ticket_a)  # the same lines, in A where the run belongs
     assert cli.main(["repeats", *argv(w)]) == 0
@@ -571,7 +578,9 @@ def test_run_cannot_reach_another_workspace_through_the_addons_own_folder_option
 
 def test_addon_without_read_commands_is_as_before(two, repeats, monkeypatch):
     """No key: only start, stop and restart are refused to a run of another workspace."""
-    monkeypatch.setattr(addons, "discover", lambda: {"repeats": {"run": "orch_repeats", "acts": {}}})
+    monkeypatch.setattr(
+        addons, "discover", lambda: {"repeats": {"run": "orch_repeats", "description": "d", "acts": {}}}
+    )
     monkeypatch.setenv("ORCH_ROOT", str(two.b))
     assert cli.main(["repeats", "repeat", two.ticket_b, "every day at 9"]) == 0
     assert cli.main(["repeats", "--dir", str(two.b), "stop"]) == 2
@@ -590,6 +599,6 @@ def test_shipped_addons_that_name_read_commands_keep_changes_out_of_them(two, mo
     for name, m in catalog.items():
         for read in m["read_commands"]:
             service_guard.addon(two.b, name, ["--dir", str(two.b), *read.split(), "--json"])
-        for word in ("start", "stop", "restart", "run", "serve", "set", "act", "repeat", "remote", "on", "off"):
+        for word in "start stop restart run serve set act repeat remote on off".split():
             with pytest.raises(service_guard.Refused, match="belongs to another workspace"):
                 service_guard.addon(two.b, name, ["--dir", str(two.b), word])

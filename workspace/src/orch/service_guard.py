@@ -177,7 +177,7 @@ def addon_lines(argv: list[str]) -> list[list[str]]:
     The core does not know an add-on's parser, so a word behind an option it does not know may be that
     option's value or the subcommand: both are returned and every check reads both. `--dir <folder>` is the
     one option every add-on takes in front (cli._addon_dir_root reads it too). Before, the checks saw only the
-    first word: `orch automation --dir . stop` passed as "--dir" (ORCH-5414). No word at all (`--help`): []."""
+    first word: `orch <name> --dir . stop` passed as "--dir" (ORCH-5414). No word at all (`--help`): []."""
     out, i = [], 0
     while i < len(argv):
         a = argv[i]
@@ -202,7 +202,7 @@ def _reads(cmd: str) -> list[list[str]] | None:
 def addon(root: Path, cmd: str, argv: list[str]) -> list[list[str]]:
     """The checks of `orch <add-on> <argv>`, on every reading of the line (addon_lines, returned). An add-on
     that names its read commands is open to a helper run of another workspace for those only: its settings
-    (`orch automation repeat`) are in no list of the core, which never names an add-on (ORCH-5414)."""
+    (a repeat that starts helpers) are in no list of the core, which never names an add-on (ORCH-5414)."""
     lines = addon_lines(argv)
     for line in lines or [[]]:
         command(root, cmd, line[0] if line else None)
@@ -211,7 +211,11 @@ def addon(root: Path, cmd: str, argv: list[str]) -> list[list[str]]:
         return lines
     # no word at all is the add-on's default command (it may serve): only its help counts as a read
     head = argv[: argv.index("--")] if "--" in argv else argv
-    shows = all(any(line[: len(r)] == r for r in reads) for line in lines) if lines else bool({"-h", "--help"} & set(head))
+    shows = (
+        all(any(line[: len(r)] == r for r in reads) for line in lines)
+        if lines
+        else bool({"-h", "--help"} & set(head))
+    )
     if not shows and run_from_elsewhere(root):
         raise Refused(OTHER_WORKSPACE)
     return lines
