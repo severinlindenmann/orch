@@ -2356,14 +2356,20 @@ def plan(
     items = undelivered(root, tid) if items is None else items
     fresh = fresh or prepare
     sid = None if fresh else tickets.sessions_for(root, tid, ticket, name, host())
-    if (
-        sid
-        and adapters.transcript_exists(name, sid, root, folder=workdir_for(root, read(root, tid), tid))
-        is False
-    ):
-        sid = None  # the tool never saved that conversation: resuming it can only fail, start fresh
     cold_note = None
     folder = workdir_for(root, read(root, tid), tid)
+    subscription = (read(root, tid) or {}).get("subscription") if not prepare else None
+    if sid:
+        from orch import acctrun
+
+        # ORCH-5417: looked for where this run's account keeps its conversations, not only the usual place
+        if acctrun.transcript_exists(name, subscription, sid, root, folder) is False:
+            if subscription and adapters.transcript_exists(name, sid, root, folder=folder) is not False:
+                cold_note = (
+                    "Started fresh from the ticket: the earlier conversation is not kept on "
+                    f"{subscription.get('account')}."
+                )
+            sid = None  # the tool never saved that conversation: resuming it can only fail, start fresh
     # the Chat and the Manager keep their conversation: a fresh start there is the person's choice (ORCH-147)
     if sid and tickets.hidden_kind(ticket) is None:
         cold_note = _session_over(root, name, sid, folder, tickets.session_row(ticket, name, host()))
@@ -2470,7 +2476,6 @@ def plan(
         argv and binary and argv[0] == binary and not shutil.which(binary)
     ):  # not on the PATH of a clean start: use where it really is
         argv = [adapters.find_binary(binary) or binary, *argv[1:]]
-    subscription = (read(root, tid) or {}).get("subscription") if not prepare else None
     if subscription:  # ORCH-4396: every process of this run on the subscription it started on
         from orch import acctrun
 
@@ -3714,7 +3719,10 @@ def _wrap(
                 with contextlib.suppress(Exception):
                     tickets.log(root, tid, HANG_AGAIN, "orch")
         sid = new_session or adapters.parse_session(name, out, root)
-        unsaved = flags.get("hung") or adapters.transcript_exists(name, sid or "", root, folder=work) is False
+        from orch import acctrun
+
+        on = (read(root, tid) or {}).get("subscription")  # saved where this run's account keeps them
+        unsaved = flags.get("hung") or acctrun.transcript_exists(name, on, sid or "", root, work) is False
         if sid and new_session and unsaved:
             sid = None  # orch chose the id, but the tool never saved that conversation: never resume it
         if not sid and resumed and rc == 0:  # a continued conversation: it was used now ("last worked")

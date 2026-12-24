@@ -163,4 +163,9 @@ Claude's question "This session belongs to another account" is answered by orch 
 the account in use now and then sends the message the question held back. One line lands in the ticket's history.
 orch leaves it alone when a person pressed a key in that window in the last 10 seconds or automation is paused.
 
+A helper that Usage starts on another account continues the earlier conversation only when that account holds it.
+The account switcher keeps one tool folder per account and shares the conversations between them only while no other
+session uses the account; when the conversation is not there, the helper starts fresh from the ticket, and the
+ticket says so ("Started fresh from the ticket: the earlier conversation is not kept on <account>.").
+
 Every agent run may use the `orch` command itself, so it can add tasks, tick them and write the summary.
