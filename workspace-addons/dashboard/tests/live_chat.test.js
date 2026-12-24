@@ -450,11 +450,55 @@ test('ORCH-3977: the Terminal view keeps reading the conversation, so Chat draws
   vm.runInContext("liveTalk.get('t_abc123').at = 0", page);
   next[0][0]();
   assert.equal(asked.length, 2, 'the planned read went out while the terminal shows');
+  await new Promise(r => setTimeout(r, 0));
+  const quiet = timers.filter(([, ms]) => ms > 4000 && ms < 5000);
+  quiet[quiet.length - 1][0]();
+  assert.equal(asked.length, 2, 'nothing moved: the next look asks nothing (ORCH-4701)');
+  assert.equal(timers.filter(([, ms]) => ms > 4000 && ms < 5000).length, quiet.length + 1, 'and it looks again');
   box.isConnected = false;  // the pane closed: no more reads
   const before = timers.length;
   await new Promise(r => setTimeout(r, 0));
   timers.slice(before).filter(([, ms]) => ms > 4000 && ms < 5000).forEach(([f]) => f());
   assert.equal(asked.length, 2);
+});
+// ORCH-4701: the chat comes along on every page, so a chat where no helper works must not read every four seconds
+test('ORCH-4701: a chat reads slowly while nothing moves, and fast for a minute after something did', () => {
+  let row = {id: 't_abc123', status: 'working', lines: ['one'], idle_seconds: 1};
+  const page = pageOf({state: {runs: {t_abc123: {running: true}}, tickets: [{id: 't_abc123', updated_at: 'a'}]}, window: {LiveSessions: {get: () => row}}});
+  const t0 = Date.now(), every = (at = 0) => page.liveReadEvery('t_abc123', t0 + at);
+  assert.equal(every(), 60000, 'the first look is no change');
+  row = {...row, idle_seconds: 9};
+  assert.equal(every(1000), 60000, 'a counter is no change');
+  row = {...row, lines: ['two']};
+  assert.equal(every(2000), 4000, 'its screen moved');
+  assert.equal(every(61000), 4000);
+  assert.equal(every(63000), 60000, 'quiet for a minute');
+  page.state.tickets[0].updated_at = 'b';
+  assert.equal(every(64000), 4000, 'the ticket changed');
+  row = null; page.state.runs = {};
+  assert.equal(every(200000), 4000, 'it stopped: its last words come at once');
+  assert.equal(every(300000), 60000);
+});
+test('ORCH-4701: a new answer and a message sent from here make the chat read fast; the same answer does not', () => {
+  const page = pageOf({state: {}}), every = () => page.liveReadEvery('t_abc123');
+  page.liveReadNews('t_abc123', null, {turns: [1]});
+  page.liveReadNews('t_abc123', {turns: [1]}, {turns: [1]});
+  assert.equal(every(), 60000);
+  page.liveReadNews('t_abc123', {turns: [1]}, {turns: [1, 2]});
+  assert.equal(every(), 4000);
+  const other = pageOf({state: {}});
+  other.liveChatNote('t_abc123', 'hello');
+  assert.equal(other.liveReadEvery('t_abc123'), 4000);
+});
+// A page change must not draw the panel again where nothing follows (Focus walk steps 12 and 13).
+test('ORCH-4701: only a lone chat at the right is drawn again when the page shows something else', () => {
+  const src = fs.readFileSync(path.join(web, 'pages/chatfollow.js'), 'utf8');
+  const line = /const chatFollowSig = .*;/.exec(src)[0];
+  const sig = (panes, where, phone) => vm.runInNewContext(line + ` chatFollowSig({panes:${JSON.stringify(panes)}}, '${where}')`, {chatFollowLook: '', chatFollowWas: 't_abc123', liveLayerPhone: () => phone});
+  assert.equal(sig(['a'], 'right', false), '|t_abc123');
+  assert.equal(sig(['a', 'b'], 'right', false), '');
+  assert.equal(sig(['a'], 'bottom', false), '');
+  assert.equal(sig(['a'], 'right', true), '');
 });
 test('ORCH-3977: a read that hangs is given up, the chat keeps what it shows and the next read goes', async () => {
   let n = 0;

@@ -68,7 +68,9 @@ function chatFollowAside(s, where) {
   if (snapshot || ['bar', 'side'].includes(where) || s.panes.length !== 1 || chatOpenedAt === location.hash || liveViewOf(s.cur) === 'term') return false;
   return !!document.querySelector('main [data-live-body="' + CSS.escape(s.cur) + '"]');
 }
-const chatFollowSig = () => chatFollowLook + '|' + chatFollowWas;
+// What of it the panel draws: only the line of a lone chat at the right (chatFollowBar). Anywhere else (several chats, at the
+// bottom, a phone) nothing follows, so a page change must not draw the panel again.
+const chatFollowSig = (s, where) => s.panes.length === 1 && where === 'right' && !liveLayerPhone() ? chatFollowLook + '|' + chatFollowWas : '';
 // The line under the panel's head: what the chat does (follows, pinned), the other chats and Pin; or what the page shows.
 function chatFollowBar(key, menu) {
   if (liveLayerPhone() || !chatFollowWas) return null;

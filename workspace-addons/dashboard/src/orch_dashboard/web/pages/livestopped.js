@@ -93,14 +93,17 @@ if (typeof module === 'object' && module.exports) {
   window.liveNextRunSend = (id, text) => act('log', {ticket:id, text:LIVE_NEXT_RUN + text});
   window.liveContinueWord = id => window.liveNextRun(id) ? 'Send to next run' : liveContinueLabel(ticketNow(id), state?.settings?.agents);
   window.LIVE_STOP_HINT = LIVE_STOP_HINT;
-  // The ticket's commands, read again every second while one runs, else every few seconds.
+  // The ticket's commands, read again every second while one runs, else every few seconds; slowly once no helper works
+  // and nothing moved for a minute (livechat.js liveReadEvery, ORCH-4701).
+  const every = id => typeof liveReadEvery === 'function' ? liveReadEvery(id) : 4000;
   window.liveJobsLoad = function liveJobsLoad(id, now = false) {
     if (!/^t_[a-z0-9]{6,16}$/.test(String(id))) return;
     const hit = liveJobs.get(id), running = (hit?.jobs || []).some(j => j.state === 'running' || j.state === 'waiting');
-    if (hit && (hit.busy || (!now && Date.now() - hit.at < (running ? 1000 : 4000)))) return;
+    if (hit && (hit.busy || (!now && Date.now() - hit.at < (running ? 1000 : every(id))))) return;
     liveJobs.set(id, {at:Date.now(), jobs:hit?.jobs || [], busy:true});
     fetch('/api/jobs/' + encodeURIComponent(id), {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(d => {
       const jobs = Array.isArray(d?.jobs) ? d.jobs : hit?.jobs || [];
+      if (typeof liveReadNews === 'function') liveReadNews(id, hit?.jobs, jobs);
       liveJobs.set(id, {at:Date.now(), jobs, busy:false});
       const boxes = [...document.querySelectorAll(LIVE_CHAT_PLACES + ' [data-live-chat]')].filter(b => b.dataset.liveChat === id && !b.hidden);
       boxes.forEach(b => { if (typeof liveChatFill === 'function') liveChatFill(b); });
@@ -108,7 +111,12 @@ if (typeof module === 'object' && module.exports) {
       // seconds, so a command a helper runs without asking (ORCH-3274) shows up too (one timer per ticket)
       clearTimeout(liveJobsNext.get(id));
       const busy = jobs.some(j => j && (j.state === 'running' || j.state === 'waiting'));
-      if (boxes.length) liveJobsNext.set(id, setTimeout(() => window.liveJobsLoad(id, busy), busy ? 1000 : 4000));
+      if (!boxes.length) return;
+      const again = () => liveJobsNext.set(id, setTimeout(() => {
+        if (!busy && Date.now() - (liveJobs.get(id)?.at || 0) < every(id)) return boxes.some(b => b.isConnected !== false) ? again() : undefined;  // not due yet: look again, ask nothing
+        window.liveJobsLoad(id, busy);
+      }, busy ? 1000 : 4000));
+      again();
     });
   };
   window.liveJobsFor = id => liveJobRows(liveJobs.get(id)?.jobs);

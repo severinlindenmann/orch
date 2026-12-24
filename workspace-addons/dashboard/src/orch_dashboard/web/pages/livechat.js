@@ -391,12 +391,35 @@ let liveViews = null;
 const liveChatSent = new Map();  // messages sent from this page, per session, until the page reloads
 const liveTalk = new Map();      // ticket id -> {at, data, busy}: the real conversation, read again every few seconds
 const LIVE_TALK_EVERY = 4000;
+// ORCH-4701: the chat comes along on every page, so a chat where nothing happens must not read every few seconds (perf
+// check, idle Home minute). It reads fast for a minute after something moved: the helper's session (its screen, its
+// state), the ticket, a message sent from here, or a read that brought something new. The page has the sessions list
+// anyway (livesessions.js), and a change of it draws the chat again, which reads at once.
+const LIVE_READ_QUIET = 60000, LIVE_QUIET_AFTER = 60000;
+const liveMoved = new Map();     // ticket id -> when something last moved
+const liveMoveSig = new Map();   // ticket id -> what its session and ticket looked like at the last look
+function liveMoveLook(id) {
+  const st = typeof state === 'object' && state ? state : {}, run = st.runs?.[id] || null;
+  const {idle_seconds, closes_in_seconds, ...sess} = (typeof window === 'object' && window.LiveSessions?.get?.(id)) || {};  // the counters move by themselves
+  const t = (Array.isArray(st.tickets) ? st.tickets : []).find(x => x?.id === id);
+  return JSON.stringify([sess, run && [run.running, run.live?.state], t?.updated_at]);
+}
+function liveReadEvery(id, now = Date.now()) {
+  const sig = liveMoveLook(id), was = liveMoveSig.get(id);
+  liveMoveSig.set(id, sig);
+  if (was !== undefined && was !== sig) liveMoved.set(id, now);  // the first look is no change
+  return liveMoved.has(id) && now - liveMoved.get(id) < LIVE_QUIET_AFTER ? LIVE_TALK_EVERY : LIVE_READ_QUIET;
+}
+// was and now: the answer before and this one; the first answer is not news.
+function liveReadNews(id, was, now) {
+  if (was && now && JSON.stringify(was) !== JSON.stringify(now)) liveMoved.set(id, Date.now());
+}
 // ORCH-3977: a read that hangs (a bad connection) is given up after this, so the next one can go; the chat keeps what
 // it shows. The server answers an unchanged conversation with 304 and no body (no-cache: the browser asks with its tag).
 const LIVE_TALK_WAIT = 15000;
 function liveTalkLoad(id, box) {
   const hit = liveTalk.get(id);
-  if (hit && (hit.busy || Date.now() - hit.at < LIVE_TALK_EVERY)) return;
+  if (hit && (hit.busy || Date.now() - hit.at < liveReadEvery(id))) return;
   // only a ticket id has a conversation to read (the server answers 404 to anything else): the chat is the summary
   if (!/^t_[a-z0-9]{6,16}$/.test(String(id))) { liveTalk.set(id, {at:Date.now(), data:{available:false, turns:[]}, busy:false}); return; }
   liveTalk.set(id, {at:Date.now(), data:hit?.data || null, busy:true});
@@ -405,6 +428,7 @@ function liveTalkLoad(id, box) {
   fetch('/api/talk/' + encodeURIComponent(id), {cache:'no-cache', ...(stop ? {signal:stop.signal} : {})})
     .then(r => r.ok ? r.json() : null).catch(() => null).then(data => {
     if (limit) clearTimeout(limit);
+    liveReadNews(id, hit?.data, data);
     // a failed read keeps what the chat shows; the first one shows the summary
     liveTalk.set(id, {at:Date.now(), data:data && typeof data === 'object' ? data : hit?.data || {available:false}, busy:false});
     // the box asked for, or when a redraw (a reload's first state, a status change) replaced it while orch read, the
@@ -427,6 +451,9 @@ function liveTalkAgain(id, box) {
     const now = liveChatBoxNow(id, box);
     if (!now) return;
     if (typeof document === 'object' && document.visibilityState === 'hidden') return liveTalkAgain(id, now);
+    // not due yet (a quiet chat, ORCH-4701): look again soon without asking the server, so what moves meanwhile is read at once
+    const hit = liveTalk.get(id);
+    if (hit && !hit.busy && Date.now() - hit.at < liveReadEvery(id)) return liveTalkAgain(id, now);
     if (!now.hidden) liveChatFill(now); else liveTalkLoad(id, now);
   }, LIVE_TALK_EVERY + 50));
 }
@@ -486,6 +513,7 @@ function liveChatNote(id, text, o = {}) {  // shows at once; orch's own list tak
   const list = liveChatSent.get(id) || [], item = {text, at:new Date().toISOString(), ...(o.pending ? {pending:true} : {}), ...(o.done ? {done:true} : {})};
   list.push(item);
   liveChatSent.set(id, list.slice(-20));
+  liveMoved.set(id, Date.now());  // an answer comes soon: read fast (ORCH-4701)
   return item;
 }
 // ORCH-3929: the line shown at Send (dimmed, "Sending") is dropped when the send failed (the box gets the words back)
@@ -1164,6 +1192,10 @@ function liveViewApply(body) {
   else if (typeof fetch === 'function') liveTalkLoad(box.dataset.liveChat, box);
 }
 if (typeof window === 'object' && typeof document === 'object' && !(typeof module === 'object' && module.exports)) {
+  // a session moved: a chat outside the panel (a Space's panes, the Chat page) that read slowly reads now, when it is due
+  window.addEventListener?.('orch:live-sessions', () => {
+    for (const b of document.querySelectorAll('[data-live-chat]')) if (!b.closest('#live-dock')) liveTalkLoad(b.dataset.liveChat, b);
+  });
   document.addEventListener('click', e => {
     const f = e.target.closest?.(LIVE_CHAT_PLACES + ' [data-live-file]');
     if (f && typeof previewFile === 'function') { previewFile(f.dataset.ticket, 'artifacts', f.dataset.liveFile); return; }

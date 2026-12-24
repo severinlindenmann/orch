@@ -236,7 +236,8 @@ async function runOne(ctx, step, [w, h], o, urls) {
     await page.screenshot({ path: path.join(o.out, shot(step, w, o.target === 'draft')), fullPage: false });
     if (o.axeSrc) problems.push(...await axeProblems(page, o.axeSrc));
   } catch (e) {
-    problems.push(String(e.message).split('\n')[0]);
+    const at = /steps\.cjs:(\d+)/.exec(e.stack || '');
+    problems.push(String(e.message).split('\n')[0] + (at ? ` (steps.cjs:${at[1]})` : ''));
   } finally {
     await page.close();
     // --video: the page's recording lands beside its picture once the page is closed
