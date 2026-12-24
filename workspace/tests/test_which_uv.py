@@ -46,7 +46,7 @@ def test_user_install_is_found_from_home(home, monkeypatch, install_dir):
 
 
 # ORCH-5637: the home folder is no project. From there every tool the person installed is "below the current
-# folder", so a uv from winget, scoop, mise, nix, pip --user or ~/bin was skipped and orch said "uv is not installed".
+# folder", so a uv from winget, scoop, mise, nix, pip --user or ~/bin was skipped ("uv is not installed").
 OTHER_INSTALLS = [
     "AppData/Local/Microsoft/WinGet/Links",
     "scoop/shims",
