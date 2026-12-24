@@ -404,3 +404,16 @@ def test_the_waiting_ticket_takes_only_the_ticket_of_theirs_that_answered_it(pro
     _request(rel, "m_stry000000000013", "A correction to the numbers", ticket="t_theirs01")
     assert "added to" in run("relay", "inbox")[1]
     assert relay.pickups(proj)[-1]["ticket"] == tid
+
+
+def test_a_message_that_named_our_ticket_is_not_one_of_their_tickets(proj, run, rel, new_ticket):
+    """ORCH-5735: their answer named OUR ticket (it lands by that name). That says nothing about which ticket
+    of theirs it came from, so their next answer, tagged with their own ticket, still lands on the one ticket
+    waiting on them (ORCH-1762)."""
+    connect(run, rel)
+    tid = new_ticket("Move the server")
+    assert run("relay", "send", PEER, "Please move it", "--ticket", tid)[0] == 0
+    _request(rel, "m_stry000000000021", "Started", ticket=tid)
+    _request(rel, "m_stry000000000022", "Done here", ticket="t_theirs09")
+    run("relay", "inbox")
+    assert [r["ticket"] for r in relay.pickups(proj)] == [tid, tid]

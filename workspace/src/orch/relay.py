@@ -6559,17 +6559,19 @@ def _answered_ticket_why(root: Path, msg: dict) -> tuple[str, bool, str] | None:
 
 def _their_tickets(root: Path, tid: str, frm: str) -> set[str]:
     """The sender's own tickets our ticket `tid` is already about: the one it was made from, those linked by
-    a move, and those the sender's earlier messages on it named."""
+    a move, and those the sender's earlier messages on it named (a message that names OUR ticket says
+    nothing about theirs)."""
     try:
-        r = (tickets.load(root, tid).get("ext") or {}).get("relay") or {}
+        t = tickets.load(root, tid)
     except (Refused, ValueError, OSError):
         return set()
+    r = (t.get("ext") or {}).get("relay") or {}
     links = [r, *(p for p in r.get("peers") or [] if isinstance(p, dict))]
     out = {x["peer_ticket"] for x in links if x.get("from") == frm and isinstance(x.get("peer_ticket"), str)}
     for mid in r.get("messages") or []:
         with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
             m = load_message(root, mid)
-            if m.get("from") == frm and (pt := _peer_ticket(m)):
+            if m.get("from") == frm and (pt := _peer_ticket(m)) and pt[0] not in (t["id"], t.get("key")):
                 out.add(pt[0])
     return out
 
