@@ -12,6 +12,7 @@ function chatDraftsKept() {
   for (const [id, text] of Object.entries(kept && typeof kept === 'object' ? kept : {})) if (typeof text === 'string' && text) drafts[id] = text;
   return new Proxy(drafts, {set(all, id, text) {
     all[id] = text;
+    if (id === 'chat') return true;
     const keep = Object.entries(all).filter(([k, v]) => k !== 'chat' && typeof v === 'string' && v.trim()).slice(-50);
     try { store?.setItem(CHAT_DRAFTS, JSON.stringify(Object.fromEntries(keep))); } catch { /* a private window: kept for this page only */ }
     return true;

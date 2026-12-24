@@ -46,7 +46,8 @@ module.exports = {
       await page.getByRole('button', { name: '‹ Chat' }).first().click();
       await page.locator(`.chat-page [data-hc="open"][data-id="${cid}"]`).click();
       await page.waitForFunction(id => location.hash === '#chat/' + id, cid, { timeout: 10000 });
-      must(await talk.isVisible() && !(await list.isVisible()), 'the tapped chat is not on screen');
+      await talk.waitFor({ state: 'visible', timeout: 10000 }).catch(() => { throw new Error('the tapped chat is not on screen'); });
+      must(!(await list.isVisible()), 'the list stays on screen beside the tapped chat');
       await shot('conversation', null, [[390, 844]]);
       await page.goBack();
       await page.waitForFunction(() => location.hash === '#chat', null, { timeout: 10000 });
