@@ -705,16 +705,19 @@ def fix_now(root: Path, t: dict, q: dict, start_script) -> str:
     return "started"
 
 
-def settle_allowed(root: Path, only: str | None = None) -> None:
+def settle_allowed(root: Path, only: str | None = None, rows: list[dict] | None = None) -> bool:
     """ORCH-5424: a card that only waits for a person's allow is settled once the script is allowed, whichever way
-    (the page, the terminal), so its repeat goes on without a second answer. only: just this script's cards."""
+    (the page, the terminal), so its repeat goes on without a second answer. only: just this script's
+    cards. rows: the tickets when the caller read them already. True when a card was settled."""
+    settled = False
     for tid, st in load_state(root).items():
         fix = (st or {}).get(STATE) if isinstance(st, dict) else None
         name = (fix or {}).get("script")
         if not name or (only and name != only) or scripts.command(root, name) is None:
             continue
         try:
-            t = orchcli.ticket(root, tid)
+            rows = orchcli.tickets(root) if rows is None else rows
+            t = next((x for x in rows if x["id"] == tid), None)
             q = open_card(t) if on_for(root, t) else None  # switch off: a card holds nothing
             why = scripts.missing(root, name)
             if q and q.get("text") in (
@@ -722,9 +725,11 @@ def settle_allowed(root: Path, only: str | None = None) -> None:
                 f"The script did not run: {why}",  # Try again was chosen before the allow
                 f"A script did not run: {name}: {why}",  # the same for a group
             ):
-                orchcli.call(root, "ask", tid, "--take-back", str(q["id"]), ALLOWED)
+                done = orchcli.call(root, "ask", tid, "--take-back", str(q["id"]), ALLOWED)
+                settled = settled or done is not None
         except Exception as error:  # noqa: BLE001 - one ticket never stops the pass or the allow
             print(f"{tid}: allow card: {type(error).__name__}: {error}", flush=True)
+    return settled
 
 
 def _options():

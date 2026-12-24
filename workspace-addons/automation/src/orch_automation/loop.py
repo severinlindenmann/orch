@@ -841,12 +841,13 @@ class Scheduler:
         started += self.held_starts(now, started)
         started += [t for t in self.act_on_answers(now) if t not in started]
         fixcheck.timeouts(self.root, now)  # ORCH-4566: a helper check that brought nothing in time
-        fixcheck.settle_allowed(self.root)  # ORCH-5424: a card that only waited for the allow given since
         self.limit_waits(now)
         started += self.phone_tickets(now)
         started += self.queued_input(now, skip=started)
         state = load_state(self.root)
         rows = read_tickets(self.root)
+        if fixcheck.settle_allowed(self.root, rows=rows):  # ORCH-5424: a card that only waited for the allow
+            rows = read_tickets(self.root)
         for t in rows:
             try:
                 self.tick_ticket(t, now, state, started)
