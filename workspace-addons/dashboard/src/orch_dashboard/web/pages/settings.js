@@ -2110,6 +2110,7 @@ function paintAddon(id) {
 // the view it already has: no request, at most one paint per crossing.
 let addonRoomWas = null;
 function addonRoomChanged() {
+  if (typeof route !== 'function') return;  // app.js (route) loads after this file: a resize in between is no error (ORCH-5736)
   const narrow = OrchBlocks.roomNarrow();
   if (narrow === addonRoomWas) return;
   addonRoomWas = narrow;
