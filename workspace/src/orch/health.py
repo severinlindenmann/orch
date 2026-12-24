@@ -834,13 +834,19 @@ def _next_at(rows: list[dict], now: datetime) -> str:
     return _stamp(min(ends))
 
 
-def save(root: Path, rows: list[dict], now: datetime | None = None, notice: str | None = None) -> dict:
+def save(
+    root: Path,
+    rows: list[dict],
+    now: datetime | None = None,
+    notice: str | None = None,
+    still_due: bool = False,
+) -> dict:
     now = now or datetime.now(UTC)
     conn = [_parse(x.get("checked_at")) for x in rows if x.get("conn")]
     doc = {
         "schema": "orch.health/1",
         "checked_at": _stamp(now),
-        "next_at": _next_at(rows, now),
+        "next_at": _stamp(now) if still_due else _next_at(rows, now),
         **({"connections_at": _stamp(min(c for c in conn if c))} if any(conn) else {}),
         **({"notice": notice} if notice else {}),
         "items": rows,
@@ -884,10 +890,21 @@ def check(
     from orch import checkfiles
 
     now = now or datetime.now(UTC)
-    doc = save(root, overview(root, now, due_only=due_only, only=only), now, checkfiles.notice(root))
+    # one check on its own leaves the others as due as they were (a new workspace has no other row yet)
+    still_due = bool(only) and due(root, now.timestamp() if now else None)
+    rows = overview(root, now, due_only=due_only, only=only)
+    doc = save(root, rows, now, checkfiles.notice(root), still_due=still_due)
     if go_on:
         _go_on_after_signin(root)
+        from orch import toolhold
+
+        toolhold.release(root)  # ORCH-4729: the automatic starts that wait in line for the tool
     return doc
+
+
+def may_ask() -> bool:
+    """False in tests: the real tools of this computer are never asked."""
+    return not os.environ.get("ORCH_NO_HEALTH_CHECK")
 
 
 def _go_on_after_signin(root: Path) -> None:
@@ -895,9 +912,11 @@ def _go_on_after_signin(root: Path) -> None:
     they go on. Asked at every check, not only at the change, so a failed or missed go-on is tried again
     next time."""
     try:
-        from orch import renew
+        from orch import renew, toolhold
 
         if signed_out(root) or not any(renew.waits_for_signin(t) for t in tickets.list_all(root)):
+            return
+        if toolhold.state(root)["line"]:  # ORCH-4729: the tool itself is missing
             return
         renew.go_on(root, adapters.load(adapters.chosen(root), root)["adapter"])
     except Exception as e:  # noqa: BLE001  a check never fails on this; the next one tries again
@@ -964,6 +983,44 @@ def signed_out(root: Path, agent: str | None = None) -> dict | None:
             label = str(r.get("label") or r.get("name") or helper).strip()
             return {"helper": helper, "label": label, "line": SIGNIN_WAIT.format(label=label)}
     return None
+
+
+def sign_in_command(helper: str) -> str | None:
+    """The terminal command that signs in to a built-in helper tool, else None."""
+    r = next((x for x in helper_recipes() if x["name"] == helper), None)
+    if not r:
+        return None
+    renew = (adapters.load(helper).get("login") or {}).get("renew") or []
+    return r.get("sign_in") or (" ".join([r["command"][0], *renew]) if renew else None)
+
+
+def _never_asked(root: Path, agent: str) -> bool:
+    """This helper tool has a login check, and no result of it is saved here yet."""
+    helper = adapters.load(agent, root)["adapter"]
+    if not any(r["name"] == helper for r in helper_recipes()):
+        return False
+    rows = (last(root) or {}).get("items") or []
+    return not any(isinstance(r, dict) and r.get("name") == helper for r in rows)
+
+
+def refuse_signed_out(root: Path, agent: str, again: str) -> None:
+    """ORCH-4887: a start somebody asked for on a helper tool that is signed out is refused with the waiting
+    line and its next step (again: the start command). The saved result can be older than a sign-in just done
+    in a terminal, so this one login is asked again first (its status command, no AI call). It is also asked
+    when nothing is saved about it yet: the first start right after orch init (ORCH-5285)."""
+    if not signed_out(root, agent) and not _never_asked(root, agent):
+        return
+    if not os.environ.get("ORCH_NO_HEALTH_CHECK"):  # tests: never the real tools
+        with contextlib.suppress(Exception):  # a check that cannot run leaves the saved result
+            check(root, only=adapters.load(agent, root)["adapter"], go_on=False)
+    out = signed_out(root, agent)
+    if not out:
+        return
+    how = sign_in_command(out["helper"])
+    first = f"run {how}" if how else f"sign in to {out['label']}"
+    e = Refused(f"{out['line']}. No helper started. Next: {first}, then {again}")
+    e.extra = {"signin": True}
+    raise e
 
 
 # ------------------------------------------------------------------------------------------------ by itself

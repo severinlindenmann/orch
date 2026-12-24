@@ -20,12 +20,12 @@ def P(pid, ppid, name, age=1000.0, rss=1024.0):
     return Proc(pid, ppid, UID, rss, 5.0, age, name, name)
 
 
-def smp(t, mem_avail=8.0, free=100.0, procs=(), procs_ok=True):
+def smp(t, mem_avail=8.0, free=100.0, procs=(), procs_ok=True, cpu=20.0, load=1.0):
     return Sample(
         t=t,
         cores=4,
-        cpu_pct=20.0,
-        load=(1.0, 1.0, 1.0),
+        cpu_pct=cpu,
+        load=(load, load, load),
         memory_total_gb=16.0,
         memory_available_gb=mem_avail,
         pressure_level="normal",
@@ -75,6 +75,34 @@ def test_memory_pressure_holds_new_helpers_and_lifts_by_itself(env, monkeypatch)
     assert doc["holding"] == []
     monkeypatch.setattr("time.time", lambda: T0 + 7 * 60 + 1)
     assert cli.before_start(root) == {"go": True}
+
+
+def _start(env, monkeypatch, t, per_core):
+    monkeypatch.setattr("time.time", lambda: t + 1)
+    return cli.before_start(env["root"], load_now=per_core)
+
+
+def test_a_high_load_on_a_half_idle_processor_holds_no_start(env, monkeypatch):
+    """ORCH-4861: many short programs pushed the load over 1.0 per core while half the processor was idle."""
+    for i in range(8):
+        t = T0 + i * 60
+        doc = tick(env, t, load=8.0, cpu=45.0)  # 4 cores: 2.0 per core
+    assert doc["holding"] == []
+    assert _start(env, monkeypatch, t, 2.0) == {"go": True}
+
+
+def test_a_high_load_on_a_busy_processor_holds_until_the_processor_is_free(env, monkeypatch):
+    for i in range(5):
+        doc = tick(env, T0 + i * 60, load=8.0, cpu=95.0)
+    assert doc["holding"] == []  # not five minutes yet
+    doc = tick(env, T0 + 5 * 60, load=8.0, cpu=95.0)
+    assert [h["rule"] for h in doc["holding"]] == ["b-load-busy"]
+    assert _start(env, monkeypatch, T0 + 5 * 60, 2.0)["go"] is False
+    doc = tick(env, T0 + 6 * 60, load=8.0, cpu=60.0)  # under 70, not yet under the clear level 50
+    assert [h["rule"] for h in doc["holding"]] == ["b-load-busy"]
+    doc = tick(env, T0 + 7 * 60, load=8.0, cpu=40.0)  # the load average still lags behind
+    assert doc["holding"] == []
+    assert _start(env, monkeypatch, T0 + 7 * 60, 2.0) == {"go": True}
 
 
 def test_no_loop_never_blocks_a_start(env):
@@ -335,6 +363,28 @@ def test_a_clean_that_leaves_the_cache_big_runs_once_not_on_every_look(env, fake
     assert fake_clean["find"] == 1 and fake_clean["dirs"] == 1  # no lsof on every look
     tick(env, T0 + act.ACT_GAP_S + 5)
     assert fake_clean["clean"] == 2
+
+
+def test_a_cache_too_big_to_walk_still_fires_its_rule(env, fake_clean, monkeypatch):
+    """The whole way: folders on the disk, Monitor's own measure, the built-in 'over 5 GB for 1 hour' (ORCH-5342)."""
+    cat = loop.catalogue
+    base = Path(os.environ["HOME"]) / ".cache" / "uv" / "archive-v0"  # the guard's private home
+    for i in range(300):
+        d = base / f"p{i}" / "lib"
+        d.mkdir(parents=True)
+        (d / "a.bin").write_bytes(b"x" * 50)
+    monkeypatch.setattr(cat, "GB", 1000)  # the cache is 15 "GB"
+    monkeypatch.setattr(cat, "SIZE_MAX_ENTRIES", 60)  # one look sees a small part: under 5
+    monkeypatch.setattr(cat, "_walked", {})
+    monkeypatch.setattr(cat, "_tool", lambda e: "/bin/uv" if e == "uv-cache" else None)
+    env["mem"].folders_at = 0.0
+    for i in range(6):
+        tick(env, T0 + i * loop.FOLDERS_EVERY_S)
+        env["mem"].folders_at = min(env["mem"].folders_at, T0 + i * loop.FOLDERS_EVERY_S)
+    assert env["mem"].folders["uv-cache"]["size_gb"] > 5
+    log = [json.loads(x) for x in (store.base(env["root"]) / "actions.jsonl").read_text().splitlines()]
+    fired = [x for x in log if x.get("rule") == "b-uv-cache"]
+    assert fired and all(x["try"] for x in fired)  # it fired; a try run only says what it would do
 
 
 def test_a_try_run_clean_looks_for_candidates_only_when_it_fires(env, fake_clean):

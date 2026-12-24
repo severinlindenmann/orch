@@ -22,10 +22,19 @@ def members(gh, calls):
     return [gh.groups[c] for c in calls]
 
 
-def test_a_ci_change_waits_for_a_group_of_its_own_and_the_others_go_on(ws):
+def test_a_ci_change_runs_in_a_group_of_its_own_and_the_others_go_on(ws):
     add(ws, 1, 2, 3)
     gh = FakeGitHub({1: {}, 2: {"files": [".github/actions/setup/action.yml"]}, 3: {}})
     r, calls = make(ws, gh, FakeGit())
+    r.run()  # a lone one is due at the start (ORCH-5215: also past #1, ahead of it in line)
+    assert members(gh, calls) == [[2], [1, 3]] and set(states(ws).values()) == {"merged"}
+
+
+def test_a_ci_change_whose_turn_has_not_come_waits_and_the_others_go_on(ws):
+    add(ws, 1, 2, 3)
+    gh = FakeGitHub({1: {}, 2: {"files": [".github/actions/setup/action.yml"]}, 3: {}})
+    r, calls = make(ws, gh, FakeGit())
+    r._since_lone = 0  # one ran just now
     r.run()
     assert members(gh, calls) == [[1, 3], [2]] and set(states(ws).values()) == {"merged"}
 
@@ -387,6 +396,106 @@ def test_a_lone_fix_goes_first_whatever_the_turn(ws):
     assert [e["number"] for e in r.next_batch()] == [1]
 
 
+QUEUE = {"files": ["workspace-addons/pull-requests/src/x.py"]}  # runs alone, and the queue merges it
+
+
+def _two(ws):
+    (ws / ".orch" / "config.toml").write_text(
+        "[pull_requests]\nmax_group = 2\noverlap = false\n", encoding="utf-8"
+    )
+
+
+def _last_to_front(rows):
+    row = rows.pop()
+    at = next((i for i, x in enumerate(rows) if x.get("state") == "waiting"), len(rows))
+    rows.insert(at, row)
+
+
+def _keep_coming(ws, gh, r, first: int):
+    """Every round two ordinary pull requests come back to the FRONT of the line (as the members of a group
+    that was not merged do) and one new one is added at the end: there is always an ordinary one to take."""
+    inner, n = r.waiter, [first]
+
+    def waiter(u, before_merge=None, merge=True):
+        if n[0] < first + 40:  # an end for the test
+            for _ in range(2):
+                gh.prs[n[0]] = {}
+                add(ws, n[0])
+                store.change(ws, _last_to_front)
+                n[0] += 1
+            gh.prs[n[0]] = {}
+            add(ws, n[0])
+            n[0] += 1
+        return inner(u, before_merge, merge)
+
+    r.waiter = waiter
+
+
+def test_the_oldest_ready_lone_one_is_taken_within_three_rounds_while_ordinary_ones_keep_coming(ws):
+    """ORCH-5215 (23 Dec): 21 lone pull requests waited about a day. Ordinary ones that came back to the front
+    of the line took every round, also the one a lone one was due for. Now every third group is a lone one's,
+    the oldest ready first, whatever stands ahead of it in line."""
+    _two(ws)
+    add(ws, 1, 2, 3, 4, 5, 6, 7, 8)
+    lone = (3, 6, 7, 8)
+    gh = FakeGitHub({n: (dict(QUEUE) if n in lone else {}) for n in range(1, 9)})
+    r, calls = make(ws, gh, FakeGit())
+    _keep_coming(ws, gh, r, 100)
+    r.run()
+    rounds = [gh.groups[c] for c in calls]
+    turns = [i for i, g in enumerate(rounds) if g[0] in lone]
+    assert [rounds[i] for i in turns] == [[3], [6], [7], [8]]  # the oldest first, each alone
+    assert turns == [0, 3, 6, 9], rounds  # every third round, with ordinary ones ahead of it every time
+    assert set(states(ws).values()) == {"merged"}
+
+
+def test_a_lone_one_that_leaves_without_a_check_run_does_not_use_up_the_turn(ws):
+    """ORCH-5215: #5708, #5711, #5712 and #5733 each took the lone turn and left in the same minute (a conflict
+    with develop, no group, no checks); the next lone one then waited two more rounds, behind the next conflict."""
+    _two(ws)
+    add(ws, 1, 2, 3, 4, 5, 6, 7)
+    gh = FakeGitHub({1: dict(QUEUE), 2: dict(QUEUE), 3: dict(QUEUE), 4: {}, 5: {}, 6: {}, 7: {}})
+    r, calls = make(ws, gh, FakeGit(base_conflicts={1, 2}))
+    r.run()
+    assert [gh.groups[c] for c in calls] == [[3], [4, 5], [6, 7]]
+    assert states(ws) == {1: "out", 2: "out", 3: "merged", 4: "merged", 5: "merged", 6: "merged", 7: "merged"}
+
+
+def test_a_due_lone_one_goes_before_ordinary_ones_ahead_of_it_but_never_before_a_fix(ws):
+    _two(ws)
+    add(ws, 1, 2, 3, 4)
+    gh = FakeGitHub({1: {}, 2: {}, 3: CI, 4: CI})
+    r, _ = make(ws, gh, FakeGit())
+    assert [e["number"] for e in r.next_batch()] == [3]  # due: #1 and #2 stay in line, untouched
+    assert states(ws) == {1: "waiting", 2: "waiting", 3: "running", 4: "waiting"}
+    assert store.find(store.read(ws), url(1))["why"] == "waiting in line"
+    store.add(ws, url(5), None, "agent:t", login="bot", first=True)
+    gh.prs[5] = {}
+    assert [e["number"] for e in r.next_batch()] == [5, 1]  # a fix goes first whatever the turn
+
+
+def test_a_lone_one_that_is_not_due_leaves_the_round_to_the_ordinary_ones_ahead_of_it(ws):
+    _two(ws)
+    add(ws, 1, 2, 3)
+    gh = FakeGitHub({1: {}, 2: {}, 3: CI})
+    r, _ = make(ws, gh, FakeGit())
+    r._since_lone = 0
+    assert [e["number"] for e in r.next_batch()] == [1, 2]
+
+
+def test_looking_for_the_due_lone_one_costs_the_others_nothing(ws):
+    """Entries read only to find the lone one whose turn it is keep their place and their tries: GitHub not
+    showing one of them, or one that must leave, is dealt with in the round that would take it."""
+    _two(ws)
+    add(ws, 1, 2, 9, 5, 3)  # GitHub does not show #9
+    gh = FakeGitHub({1: {}, 2: {}, 5: {"isDraft": True}, 3: CI})
+    r, _ = make(ws, gh, FakeGit())
+    assert [e["number"] for e in r.next_batch()] == [3]
+    rows = {x["number"]: x for x in store.read(ws)}
+    assert rows[9]["state"] == "waiting" and not rows[9].get("tries") and not rows[9].get("not_before")
+    assert rows[5]["state"] == "waiting"
+
+
 def test_a_done_ticket_that_does_not_link_the_pull_request_is_not_opened(ws, monkeypatch):
     """Only the ticket the pull request belongs to opens again; a wrong --ticket never reopens someone's work."""
     from orch import tickets
@@ -601,6 +710,7 @@ def test_the_checks_are_read_only_for_pull_requests_that_can_be_taken_now(ws):
         '[pull_requests]\nbases = ["develop", "release"]\n', encoding="utf-8"
     )
     r, _ = make(ws, gh, FakeGit())
+    r._since_lone = 0  # no lone one's turn: #2 is not looked for past the others
     batch = r.next_batch()
     assert [e["number"] for e in batch] == [1, 3]
     assert reads == [url(1), url(3)]  # #2 runs alone later, #4 goes to another base: no check read for them

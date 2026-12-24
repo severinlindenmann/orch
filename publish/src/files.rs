@@ -2,7 +2,6 @@
 use crate::db::{self, FileRow, Workspace};
 use crate::err::{ApiError, ApiResult};
 use crate::{util, web, State};
-use axum::body::Bytes;
 use axum::extract::{Path, State as St};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -16,13 +15,80 @@ fn blob_path(st: &State, id: &str) -> std::path::PathBuf {
     st.cfg.blobs_dir().join(id)
 }
 
-fn check_blob(blob: &Bytes) -> ApiResult<()> {
-    if blob.len() < 32 || &blob[0..4] != b"OPF1" {
-        return Err(ApiError::invalid(
-            "The body is not an encrypted orch file (it must start with OPF1 and be at least 32 bytes).",
-        ));
+/// Ends the name of a file that is still coming in; what a stopped server left is removed at the next start.
+const PART: &str = ".part";
+
+/// The file an upload is written to while it comes in, never held in memory (ORCH-5204). Dropped before it was kept
+/// (refused, too slow, the sender went away, a full disk): removed, so it never takes space nobody counts (ORCH-4802).
+pub struct PartFile {
+    path: std::path::PathBuf,
+    kept: bool,
+}
+
+impl PartFile {
+    pub fn new(st: &State) -> Self {
+        PartFile {
+            path: blob_path(st, &format!("{}{PART}", util::rand_id(16))),
+            kept: false,
+        }
     }
-    Ok(())
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+    /// The part becomes the stored file `id`.
+    pub fn keep_as(&mut self, st: &State, id: &str) -> std::io::Result<()> {
+        std::fs::rename(&self.path, blob_path(st, id))?;
+        self.kept = true;
+        Ok(())
+    }
+}
+
+impl Drop for PartFile {
+    fn drop(&mut self) {
+        if !self.kept {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Removes what uploads left that a stop of the server cut off. Runs before the server takes requests.
+pub fn remove_parts(dir: &std::path::Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        if e.file_name().to_string_lossy().ends_with(PART) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// An encrypted file that came in whole and waits on the disk for its row.
+pub struct Incoming {
+    part: PartFile,
+    len: i64,
+}
+
+impl Incoming {
+    /// Checks the first bytes of the part (`OPF1`, crypto.md); a part that is no encrypted file is removed.
+    pub fn new(part: PartFile, len: u64) -> ApiResult<Self> {
+        use std::io::Read;
+        let mut head = [0u8; 4];
+        if len < 32
+            || std::fs::File::open(&part.path)?
+                .read_exact(&mut head)
+                .is_err()
+            || &head != b"OPF1"
+        {
+            return Err(ApiError::invalid(
+                "The body is not an encrypted orch file (it must start with OPF1 and be at least 32 bytes).",
+            ));
+        }
+        Ok(Incoming {
+            part,
+            len: len as i64,
+        })
+    }
 }
 
 /// The workspace's file quota (ORCH-4008): one more file of `stored` bytes (in place of `except`, for a
@@ -36,6 +102,15 @@ pub fn quota(
     stored: i64,
 ) -> ApiResult<()> {
     let (n, bytes) = db::file_use(c, ws, except)?;
+    // plain files on their way in hold their place already (ORCH-5069)
+    let (rn, rbytes) = st
+        .raw_reserved
+        .lock()
+        .unwrap()
+        .get(ws)
+        .copied()
+        .unwrap_or_default();
+    let (n, bytes) = (n + rn, bytes.saturating_add(rbytes));
     let max_files = st.cfg.workspace_max_files;
     if max_files > 0 && n + 1 > max_files {
         return Err(ApiError::new(
@@ -61,10 +136,10 @@ pub fn quota(
 }
 
 // Old clients omit the original size; invalid claims fall back to the stored blob length.
-fn content_size(blob: &Bytes, original_size: Option<i64>) -> i64 {
+fn content_size(stored: i64, original_size: Option<i64>) -> i64 {
     original_size
-        .filter(|&n| n >= 0 && n <= blob.len() as i64)
-        .unwrap_or(blob.len() as i64)
+        .filter(|&n| n >= 0 && n <= stored)
+        .unwrap_or(stored)
 }
 
 /// Your own, unexpired file (others and missing -> 404, expired -> 410, never revived).
@@ -77,6 +152,12 @@ pub fn own_live(st: &State, w: &Workspace, id: &str) -> ApiResult<FileRow> {
                 .is_some_and(|e| e <= util::now().as_str())
             {
                 return Err(ApiError::gone("This link has expired."));
+            }
+            // ORCH-5069: its end is fixed, its content stays, and it has no chat preview
+            if f.raw_name.is_some() {
+                return Err(ApiError::conflict(
+                    "A plain download link cannot be changed. Delete it and share the file again.",
+                ));
             }
             Ok(f)
         }
@@ -111,36 +192,31 @@ pub fn replace(
     st: &State,
     w: &Workspace,
     id: &str,
-    blob: Bytes,
+    mut blob: Incoming,
     original_size: Option<i64>,
 ) -> ApiResult<Value> {
-    check_blob(&blob)?;
-    let size = content_size(&blob, original_size);
+    let stored = blob.len;
+    let size = content_size(stored, original_size);
     let f = own_live(st, w, id)?;
-    let stored = blob.len() as i64;
     quota(st, &st.db.lock().unwrap(), &w.id, id, stored)?;
-    let tmp = blob_path(st, &format!("{id}.{}.tmp", util::rand_id(12)));
-    std::fs::write(&tmp, &blob)?;
     // the quota again, the swap and the new size under one lock: parallel uploads cannot all pass, and a
     // delete or sweep that removed the row meanwhile leaves no orphan blob. The big-files mover's last step holds
     // this lock too (ORCH-4026), so it never removes the new blob, and the old copy in S3 is dropped in the same step.
-    let swapped = (|| {
+    {
         let c = st.db.lock().unwrap();
         // a delete or sweep may have removed the row meanwhile: do not leave an orphan blob
         if db::get_file(&c, id)?.is_none() {
             return Err(ApiError::not_found("No such file."));
         }
         quota(st, &c, &w.id, id, stored)?;
-        std::fs::rename(&tmp, blob_path(st, id))?;
-        db::update_file_size(&c, id, size, stored)?;
+        // the row first, the swap last: a database step that fails leaves the old file as it was
+        let tx = c.unchecked_transaction()?;
+        db::update_file_size(&tx, id, size, stored)?;
         // a preview shows the old content: the sender's computer sends a new one
-        db::delete_preview(&c, id)?;
-        db::s3_drop(&c, "file", id, None)?;
-        Ok(())
-    })();
-    if let Err(e) = swapped {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
+        db::delete_preview(&tx, id)?;
+        db::s3_drop(&tx, "file", id, None)?;
+        blob.part.keep_as(st, id)?;
+        tx.commit()?;
     }
     crate::bigfiles::nudge(st);
     Ok(json!({
@@ -154,38 +230,33 @@ pub fn replace(
 pub fn upload(
     st: &State,
     w: &Workspace,
-    blob: Bytes,
+    mut blob: Incoming,
     expires_at: Option<String>,
     original_size: Option<i64>,
 ) -> ApiResult<Value> {
-    check_blob(&blob)?;
-    let size = content_size(&blob, original_size);
+    let stored = blob.len;
+    let size = content_size(stored, original_size);
     let id = format!("f_{}", util::rand_id(16));
-    let stored = blob.len() as i64;
     quota(st, &st.db.lock().unwrap(), &w.id, "", stored)?;
-    std::fs::write(blob_path(st, &id), &blob)?;
     let row = FileRow {
         id: id.clone(),
         workspace: w.id.clone(),
         size,
         created_at: util::now(),
         expires_at: expires_at.clone(),
+        raw_name: None,
     };
     // checked again with the insert under one lock: parallel uploads of one workspace cannot all pass
-    let stored_row = {
+    {
         let c = st.db.lock().unwrap();
-        quota(st, &c, &w.id, "", stored).and_then(|_| Ok(db::insert_file(&c, &row, stored)?))
-    };
-    match stored_row {
-        Ok(true) => {}
-        Ok(false) => {
+        quota(st, &c, &w.id, "", stored)?;
+        if !db::insert_file(&c, &row, stored)? {
             // the workspace was deleted while the file came in
-            let _ = std::fs::remove_file(blob_path(st, &id));
             return Err(ApiError::unauthorized());
         }
-        Err(e) => {
-            let _ = std::fs::remove_file(blob_path(st, &id));
-            return Err(e);
+        if let Err(e) = blob.part.keep_as(st, &id) {
+            db::delete_file(&c, &id)?;
+            return Err(e.into());
         }
     }
     crate::bigfiles::nudge(st);
@@ -214,7 +285,8 @@ pub(crate) fn state_of(st: &State, id: &str) -> ApiResult<FileRow> {
     let c = st.db.lock().unwrap();
     let f = db::get_file(&c, id)?.ok_or_else(|| ApiError::not_found("No such file."))?;
     // ORCH-4010: the file of a deleted workspace is gone even before its blob is cleaned up
-    if db::get_workspace(&c, &f.workspace)?.is_none() {
+    // and a plain file has only its own address (`rawfiles`), never the page or the blob of an encrypted one
+    if f.raw_name.is_some() || db::get_workspace(&c, &f.workspace)?.is_none() {
         return Err(ApiError::not_found("No such file."));
     }
     drop(c);
@@ -346,4 +418,31 @@ pub async fn meta(St(st): St<State>, Path(id): Path<String>) -> ApiResult<Respon
         HeaderValue::from_static("nosniff"),
     );
     Ok(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PartFile;
+
+    /// ORCH-4802: an upload that ends early leaves nothing on the disk; a kept one stays.
+    #[test]
+    fn a_dropped_part_is_removed_and_a_kept_one_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = crate::config::Config::new(dir.path().to_path_buf(), "t".into());
+        cfg.apps_dir = dir.path().join("apps");
+        let st = crate::new_state(cfg).unwrap();
+        let gone = PartFile::new(&st);
+        let at = gone.path().to_path_buf();
+        std::fs::write(&at, b"half").unwrap();
+        drop(gone);
+        assert!(!at.exists());
+        let mut kept = PartFile::new(&st);
+        std::fs::write(kept.path(), b"whole").unwrap();
+        kept.keep_as(&st, "f_x").unwrap();
+        drop(kept);
+        assert_eq!(
+            std::fs::read(super::blob_path(&st, "f_x")).unwrap(),
+            b"whole"
+        );
+    }
 }

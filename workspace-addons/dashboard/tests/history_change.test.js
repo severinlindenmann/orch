@@ -34,3 +34,6 @@ test('title, owner, due and task renames show the old and the new text', () => {
   assert.equal(helpers.historyLine(e('Title changed (was: Old | now: New)', 'x'), []), 'Changed the title');
   assert.equal(helpers.historyChange(e('Title changed', 'x')), null);
 });
+test('a link added to a ticket reads "Added a link", never reference (ORCH-4857)', () => {
+  assert.equal(helpers.historyLine(e('Link added: https://example.com', 'x'), []), 'Added a link');
+});

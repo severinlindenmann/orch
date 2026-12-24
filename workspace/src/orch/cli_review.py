@@ -24,6 +24,7 @@ from orch import (
     macheld,
     nextstep,
     ownerpick,
+    refusals,
     review,
     review_server,
     runs_live,
@@ -205,7 +206,9 @@ def _guard(fn, *a, **kw):
     except Refused as e:
         if getattr(e, "extra", None):
             raise
-        raise ReviewError("refused", str(e)) from None
+        err = ReviewError("refused", str(e))
+        err.hint = e.hint  # the command that works goes along (ORCH-4719)
+        raise err from None
 
 
 def _out(args, data, text: str) -> None:
@@ -540,7 +543,11 @@ def build_card(root: Path, args, tid: str | None = None) -> tuple[dict, list[str
             card["preview"]["file"] = _file_preview(root, args.file, "file", tid)
         options = [o["id"] for o in opts]
     elif args.option:
-        raise Refused("A card takes --option only with --choose.")
+        raise Refused(
+            "A card takes --option only with --choose.",
+            hint='orch ask <ticket> "<question>" --choose "<title>" --option "A=<first answer>" '
+            '--option "B=<second answer>" --suggest A --then "<what you do after the answer>"',
+        )
     elif getattr(args, "describe", None):
         raise Refused("--describe goes with the options of --choose.")
     elif bool(args.before) != bool(args.after):
@@ -572,12 +579,7 @@ def build_card(root: Path, args, tid: str | None = None) -> tuple[dict, list[str
         card["ok_label"] = "Merge"  # the button says what the click does (review.merge_url checks it)
         card.setdefault(
             "why",
-            (
-                "It changes a CI workflow, so GitHub waits for you to approve it: your click approves "
-                "this exact version and merges it with your own GitHub login."
-                if wf
-                else "Your click merges it on GitHub with your own GitHub login."
-            )
+            MERGE_WHY[bool(wf)]
             + (
                 " When you allowed it in Settings, it merges by itself once every check is green."
                 if getattr(args, "release", False)
@@ -631,6 +633,22 @@ def _with_workflow(pv: dict, wf: dict | None) -> dict:
         rows.append({"title": f"and {len(wf['files']) - 5} more workflow files"})
     pv["rows"] = rows + (pv.get("rows") or [])
     return pv
+
+
+# why a Merge card is asked, by "it changes a CI workflow" (ORCH-305)
+MERGE_WHY = {
+    False: "Your click merges it on GitHub with your own GitHub login.",
+    True: "It changes a CI workflow, so GitHub waits for you to approve it: your click approves "
+    "this exact version and merges it with your own GitHub login.",
+}
+WORKFLOW_LINK = "Workflow changes"
+
+
+def merge_links(links: list[dict] | None, url: str, wf: dict | None) -> list[dict] | None:
+    """The card's links, with the diff itself when the pull request changes a CI workflow (ORCH-305)."""
+    if not wf or len(links or []) >= LINKS_MAX:
+        return links
+    return [*(links or []), {"label": WORKFLOW_LINK, "url": url + "/files"}]
 
 
 def merge_preview(root: Path, url: str, head: str, info: dict | None, wf: dict | None = None) -> dict:
@@ -687,7 +705,10 @@ def has_card_flags(args) -> bool:
 def ask_card(args, root: Path, tid: str, by: str) -> tuple[dict, dict]:
     """`orch ask TICKET TEXT --draft|--link|--plan|--choose TITLE ...`: the question with a card on it."""
     if not args.then and getattr(args, "run", None) is None:
-        raise Refused("A card needs --then: what happens after the answer.")
+        raise Refused(
+            "A card needs --then: what happens after the answer.",
+            hint=refusals.again(add=("--then", "<what you do after the answer>")),
+        )
     if getattr(args, "ci_shots", None):  # ORCH-312: the pictures CI took, never the helper's own
         if args.file or args.before or args.after or getattr(args, "choose", None) is not None:
             raise Refused(
@@ -700,8 +721,7 @@ def ask_card(args, root: Path, tid: str, by: str) -> tuple[dict, dict]:
             args.open = args.ci_shots
     card, options, suggest, _title = _guard(build_card, root, args, tid)
     links = _guard(links_of, getattr(args, "ref", None) or [])
-    if getattr(args, "merge_workflow", None) and len(links or []) < LINKS_MAX:  # ORCH-305: the diff itself
-        links = [*(links or []), {"label": "Workflow changes", "url": args.open + "/files"}]
+    links = merge_links(links, args.open, getattr(args, "merge_workflow", None))
     card, shown = _guard(review.prepare_card, root, tid, card)
     action = None
     if getattr(args, "merge", False):
@@ -785,6 +805,7 @@ def _answered(root: Path, limit: int | None = None) -> list[dict]:
                     "key": q["id"],
                     "by": q.get("answered_by"),
                     "via": q.get("via"),
+                    **({"device": q["device"]} if q.get("device") else {}),
                     "at": q.get("at"),
                     "card": q.get("card") or {},
                     "shown": q.get("shown"),
@@ -834,14 +855,20 @@ def _list(args, root: Path) -> None:
             in_spaces = _space_numbers(root)
     n = len(cards)
     lines, lane = [], None
-    for c in cards:  # grouped as on the Review page (R2 A): what holds up work first, then by what you do
-        ck = c.get("card_kind") or {}
-        if ck.get("lane") != lane:
-            lane = ck.get("lane")
-            lines.append(cardkinds.LANES.get(lane, ""))
+    for c in cards:  # grouped as on the Review page (ORCH-5059): Work waits, Look at the result, Can wait
+        ck, waits = c.get("card_kind") or {}, c.get("waits") or {}
+        if waits.get("group") != lane:
+            lane = waits.get("group")
+            lines.append(waits.get("name") or cardkinds.LANES.get(ck.get("lane"), ""))
         name = ck.get("name") or c["kind"]
+        holds = f"  ({waits['holds']})" if waits.get("holds") else ""
+        same = (
+            sum((x.get("joint") or {}).get("key") == c["joint"]["key"] for x in cards) if "joint" in c else 0
+        )
+        joint = f"  (1 of {same} with the same words)" if same > 1 else ""  # ORCH-5197: one card on the page
         lines.append(
             f"  {c['ticket_key'] or c['ticket']}  {c['key']}  [{name}]  {c['card'].get('title', '')}"
+            f"{holds}{joint}"
         )
     where = f" in {attention.GROUPS[group]}" if group else ""
     # ORCH-3569: the Review page lists everything the one needs-you number counts; what has no card (a
@@ -1170,6 +1197,8 @@ def _undo(args, root: Path) -> None:
     if q is not None and not re.fullmatch(r"q[0-9]{1,4}", q):
         raise Refused("Give the question like q3.")
     res = autoreview.undo(root, tid, who, q)
+    if res["undone"] == "itself":  # ORCH-4904: the part of orch that did it acts at its next look
+        return _out(args, res, f"{res['key']}: {res['question']} is now: {res['answer']}.")
     said = {
         "accept": "back in Review for you, with “I review the result” on",
         "back": "back in Review for you, with “I review the result” on; the helper's new task is gone",

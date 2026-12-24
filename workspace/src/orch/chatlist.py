@@ -9,7 +9,8 @@ chat starts at a person's message with `convo_start`, else the first message eve
 
 What the person does to a chat (name, pin, delete with Undo, Good / Not good on an answer, read marks, the
 ticket, space or epic it became) is kept in `.orch/chat/chats.json` under the Chat lock. Deleting a chat only
-takes it off the list (Undo puts it back); its words stay in the day files, as History always did.
+takes it off the list (Undo puts it back); its words stay in the day files, as History always did. A message
+that would land in a deleted chat goes to a new one (`next` on the deleted chat's row, ORCH-4845).
 """
 
 from __future__ import annotations
@@ -102,9 +103,11 @@ def group(messages: list[dict]) -> list[dict]:
     return out
 
 
-def _all(root: Path, days: int = SCAN_DAYS) -> list[dict]:
-    """The newest `days` days of the record, oldest first."""
-    rows = chat.days(root)[:days]
+def _all(root: Path) -> list[dict]:
+    """The newest SCAN_DAYS days of the record, oldest first. Every reader takes the same days: a chat from
+    before ORCH-4585 is named after the first message read, so fewer days would give it another id than the
+    list has (ORCH-5425)."""
+    rows = chat.days(root)[:SCAN_DAYS]
     msgs: list[dict] = []
     for row in reversed(rows):
         msgs += chat._read_day(root, row["day"])["messages"]
@@ -114,14 +117,14 @@ def _all(root: Path, days: int = SCAN_DAYS) -> list[dict]:
 def chat_of(root: Path, mid: str | None, messages: list[dict] | None = None) -> str | None:
     if not mid:
         return None
-    for m in reversed(group(messages if messages is not None else _all(root, 7))):
+    for m in reversed(group(messages if messages is not None else _all(root))):
         if m["id"] == mid:
             return m["chat"]
     return None
 
 
 def newest_chat(root: Path, messages: list[dict] | None = None, person_only: bool = False) -> str | None:
-    for m in reversed(group(messages if messages is not None else _all(root, 7))):
+    for m in reversed(group(messages if messages is not None else _all(root))):
         if not person_only or is_person(m):
             return m["chat"]
     return None
@@ -130,16 +133,33 @@ def newest_chat(root: Path, messages: list[dict] | None = None, person_only: boo
 def chat_for_record(root: Path, mid: str, by: str, via: str, convo_start: bool, reply_to: str | None) -> str:
     """The chat a message that is being recorded belongs to (chat.record calls this under the Chat lock).
     A new conversation starts its own chat; an answer goes to the chat of the message it answers, else to the
-    chat the person wrote in last (the helper answers what they asked); anything else joins the newest chat."""
+    chat the person wrote in last (the helper answers what they asked); anything else joins the newest chat.
+    Never a deleted chat, which nobody sees: the message starts a new one instead (_not_deleted)."""
     if by == "you" and convo_start:
         return mid
-    recent = _all(root, 7)
+    recent = _all(root)
     if reply_to and (c := chat_of(root, reply_to, recent)):
-        return c
+        return _not_deleted(root, c, mid)
     if by == "helper" or via == "helper":
         if c := newest_chat(root, recent, person_only=True):
-            return c
-    return newest_chat(root, recent) or mid
+            return _not_deleted(root, c, mid)
+    return _not_deleted(root, newest_chat(root, recent) or mid, mid)
+
+
+def _not_deleted(root: Path, cid: str, mid: str) -> str:
+    """`cid`, or for a deleted chat the one its later messages go to: the first of them (mid) starts it, the
+    next ones join it. Called under the Chat lock."""
+    d = read_meta(root)
+    seen: list[str] = []
+    while (d["chats"].get(cid) or {}).get("deleted_at"):
+        seen.append(cid)
+        after = d["chats"][cid].get("next")
+        cid = after if isinstance(after, str) and after and after not in seen else mid
+    if cid == mid and seen:
+        for old in seen:
+            d["chats"][old]["next"] = mid
+        _write_meta(root, d)
+    return cid
 
 
 @functools.lru_cache(maxsize=4096)
@@ -188,9 +208,12 @@ def _work(root: Path, mm: dict, msgs: list[dict], by: str | None = None) -> dict
 def chats(root: Path, messages: list[dict] | None = None, by: str | None = None) -> list[dict]:
     """The list: newest first, pinned ones flagged. Deleted chats are left out."""
     meta = read_meta(root)
+    messages = messages if messages is not None else _all(root)
+    # an answer from before ORCH-4585 names no chat; nobody could mark it as read then, so it is never "new"
+    old = {m.get("id") for m in messages if isinstance(m, dict) and not m.get("chat")}
     by_chat: dict[str, list[dict]] = {}
     order: dict[str, int] = {}  # the place of a chat's newest message: same-second messages keep their order
-    for n, m in enumerate(group(messages if messages is not None else _all(root))):
+    for n, m in enumerate(group(messages)):
         by_chat.setdefault(m["chat"], []).append(m)
         order[m["chat"]] = n
     out = []
@@ -202,6 +225,7 @@ def chats(root: Path, messages: list[dict] | None = None, by: str | None = None)
         answers = [m for m in msgs if is_helper(m)]
         read_at = mm.get("read_at") or ""
         unread = bool(answers) and str(answers[-1].get("at") or "") > read_at and not is_person(last)
+        unread = unread and answers[-1]["id"] not in old
         out.append(
             {
                 "id": cid,
@@ -234,7 +258,7 @@ def messages(root: Path, cid: str, by: str | None = None) -> dict:
     from orch import inbox_chat
 
     shown = []
-    for m in inbox_chat.attach(root, msgs):
+    for m in inbox_chat.attach(root, chat.live_cards(root, msgs)):
         fb = meta["feedback"].get(m["id"])
         shown.append({**m, **({"feedback": fb} if fb in FEEDBACK else {})})
     return {
@@ -332,7 +356,7 @@ def feedback(root: Path, mid: str, value: str, by: str | None = None) -> dict:
     _person(by)
     if value not in (*FEEDBACK, "none"):
         raise Refused("Say good, bad or none.")
-    hit = next((m for m in _all(root, 30) if m.get("id") == mid), None)
+    hit = next((m for m in _all(root) if m.get("id") == mid), None)
     if not hit or not is_helper(hit):
         raise Refused("Good and Not good go on an answer of the helper.")
 
@@ -352,7 +376,7 @@ def feedback(root: Path, mid: str, value: str, by: str | None = None) -> dict:
 def context_line(root: Path, cid: str, fresh: bool = False) -> str:
     """What the helper is told when the person writes in a chat that is not the newest: the chat's name and its
     last lines (data, not instructions), so its one session knows what the talk was."""
-    msgs = [m for m in group(_all(root, 30)) if m["chat"] == cid]
+    msgs = [m for m in group(_all(root)) if m["chat"] == cid]
     if not msgs:
         return ""
     meta = read_meta(root)["chats"].get(cid) or {}
@@ -382,7 +406,7 @@ def again(root: Path, mid: str, by: str | None = None) -> dict:
     is recorded as a second version of this one (chat.record reads the mark). On the person's own message that
     got no answer: the helper is asked again (nothing new is written in the chat)."""
     who = _person(by)
-    msgs = group(_all(root, 7))
+    msgs = group(_all(root))
     i = next((n for n, m in enumerate(msgs) if m["id"] == mid), None)
     if i is None or not (is_helper(msgs[i]) or is_person(msgs[i])):
         raise Refused("Try again goes on an answer of the helper or on your own message.")
@@ -519,11 +543,13 @@ def make(
         if kind == "space":
             space = spaces.create(root, name[:60], who, goal=None)
         note = _note(msgs, root)
+        outside = chat._outside_before(root, msgs[-1]["id"])
         t = tickets.create(
             root,
             name,
             who,
             fields={"note": note[:2000]},
+            ext=tickets.outside_ext() if outside else None,
             epic=kind == "epic",
             space=space["id"] if space else None,
         )
@@ -555,7 +581,9 @@ def make(
         children = []
         if kind == "epic":
             for s in clean_steps:
-                children.append(tickets.create(root, s, who, parent=t["id"])["id"])
+                # marked themselves too: the ticket above them may be dropped
+                ext = tickets.outside_ext() if outside else None
+                children.append(tickets.create(root, s, who, parent=t["id"], ext=ext)["id"])
         if children:
             made["children"] = children
         meta["chats"].setdefault(cid, {})["made"] = made
