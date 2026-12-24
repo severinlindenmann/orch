@@ -348,11 +348,11 @@ function needsYouTicketIds() {
 // The Dashboard itself is never listed while it serves this page (a background finish can still show it as off).
 function stoppedServices() { return array(state.services).filter(s => s.running === false && !s.idle && (snapshot || s.addon !== 'dashboard')); }
 function stoppedServicesRow() {
-  const names = stoppedServices().map(s => { const a = addons().find(x => x.name === s.addon); const n = a?.dashboard?.label || s.addon; return n.charAt(0).toUpperCase() + n.slice(1); });
+  const stopped = stoppedServices(), names = stopped.map(s => { const a = addons().find(x => x.name === s.addon); const n = a?.dashboard?.label || s.addon; return n.charAt(0).toUpperCase() + n.slice(1); });
   if (!names.length) return null;
   const list = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names[0];
-  const fresh = stoppedServices().every(s => s.last_seen === null);  // ORCH-4912: just turned on, never ran: nothing stopped
-  const start = snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-action':'start'}, names.length > 1 ? 'Start them' : 'Start ' + names[0]);
+  const fresh = stopped.every(s => s.last_seen === null);  // ORCH-4912: just turned on, never ran: nothing stopped
+  const start = snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-action':'start', ...(stopped.length === 1 ? {'data-name':stopped[0].addon} : {})}, names.length > 1 ? 'Start them' : 'Start ' + names[0]);
   return blockedRow('background', 'service', h('strong', {}, list + (fresh ? (names.length > 1 ? ' are' : ' is') + ' not started yet.' : names.length > 1 ? ' have stopped.' : ' has stopped.')),
     fresh ? 'Your tickets and everything else work without ' + (names.length > 1 ? 'them.' : 'it.') : (names.length > 1 ? 'Their' : 'Its') + ' work waits. Your tickets and everything else still work.', start);
 }
