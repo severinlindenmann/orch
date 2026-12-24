@@ -59,6 +59,10 @@
     const pr = ITEMS.find(x => x.type === 'pr'), live = document.createElement('div'); live.className = 'result-grid';
     ['conflict', 'checks failed', 'ready to merge'].forEach(status => live.append(UI.result(Object.assign({}, pr, {status, checks: [], meta: 'Pull request · ' + status}), {size: 'sm'})));
     host.append(live);
+    // ORCH-5078: a page served on the workspace's own computer, seen from another device: words, no link
+    const far = document.createElement('div'); far.className = 'result-links';
+    far.append(UI.result({type: 'link', plain: true, name: '127.0.0.1:8765/draft', meta: 'Runs on the workspace\'s computer'}, {size: 'sm'}));
+    host.append(far);
   }
   // ORCH-3564: a helper's own subagents as one small card each
   function subagents() {

@@ -38,6 +38,22 @@ async fn phone_pair_once_workspaces_and_signout() {
     let pv: serde_json::Value = r.json().await.unwrap();
     assert_eq!(pv["workspaces"], json!([{"id": a.id, "name": "A"}]));
     assert_eq!(pair().await.unwrap().status(), 410, "one use only");
+    // a code the relay does not know: the sentence is about the code, not about a token (ORCH-4938)
+    let r = t
+        .http
+        .post(format!("{}/v1/phone/pair", t.base))
+        .json(&json!({"code": "pc_unknownunknownunknown0", "name": "My iPhone"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    let v: serde_json::Value = r.json().await.unwrap();
+    assert_eq!(v["error"], "unauthorized");
+    let line = v["message"].as_str().unwrap();
+    assert!(
+        line.contains("pairing code") && !line.contains("token"),
+        "{line}"
+    );
     let p = (
         pv["phone_id"].as_str().unwrap().to_string(),
         pv["token"].as_str().unwrap().to_string(),
@@ -995,6 +1011,10 @@ async fn phone_updates_title_rule_is_enforced() {
 #[tokio::test]
 async fn phone_updates_scan_is_capped_per_request() {
     let t = start().await;
+    // more texts than a workspace may send in a minute (ORCH-4843)
+    t.app
+        .sends_per_minute
+        .store(u32::MAX, std::sync::atomic::Ordering::Relaxed);
     let a = t.add_ws("A").await;
     let p = t.pair_phone(&[&a]).await;
     let (s, old) = upd(&t, &a, &p.0, "t_aaaaaa", "result", Some("Old"), "old").await;
@@ -1276,7 +1296,8 @@ async fn a_workspace_cannot_answer_a_proposal() {
     let ans = json!({"schema": "orch.msg/1", "id": mid(), "from": b.id, "to": a.id, "type": "answer", "reply_to": id,
         "created_at": "2026-11-09T10:00:00Z", "body": {"question_id": format!("proposal-{id}"), "answer": "make", "answered_by": "human:x"}});
     let (s, v) = t.call(&b, "POST", "/v1/messages", Some(ans)).await;
-    assert_eq!(s, 403, "{v}");
+    // B neither sent nor got it: as an unknown id (ORCH-4843)
+    assert_eq!(s, 404, "{v}");
 }
 
 #[tokio::test]

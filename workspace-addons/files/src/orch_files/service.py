@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import hmac
 import json
@@ -19,6 +20,7 @@ from .runfiles import alive, valid_pid
 from .server import DEFAULT_PORT
 
 NONCE_RE = re.compile(r"^[0-9a-f]{32}$")
+SLOW = "slow"  # our recorded process, but no answer just now
 
 
 def _dir(root: Path) -> Path:
@@ -61,9 +63,9 @@ def _wait_answer(port: int, pid: object) -> None:
         time.sleep(0.25)
 
 
-def _is_ours(root: Path, pid: int, port: int, nonce: str, started: str | None) -> bool:
-    """pid > 1, alive, started when recorded, our command for this folder (POSIX), and the server on `port`
-    answers a fresh challenge with HMAC(nonce) and this pid."""
+def _check(root: Path, pid: int, port: int, nonce: str, started: str | None) -> bool | str:
+    """True: pid > 1, alive, started when recorded, our command for this folder (POSIX), and the server on `port`
+    answers a fresh challenge with HMAC(nonce) and this pid. SLOW: all but an answer. Else False."""
     if not (valid_pid(pid) and alive(pid) and started and runfiles.proc_start(pid) == started):
         return False
     if os.name != "nt":
@@ -72,12 +74,37 @@ def _is_ours(root: Path, pid: int, port: int, nonce: str, started: str | None) -
             return False
     c = secrets.token_hex(16)
     got = ident(port, c)
-    if not got or got.get("pid") != pid or not isinstance(got.get("mac"), str):
+    if got is None:
+        return SLOW
+    if got.get("pid") != pid or not isinstance(got.get("mac"), str):
         return False
     try:
         return hmac.compare_digest(got["mac"], mac(nonce, c))
     except TypeError:
         return False
+
+
+def _is_ours(root: Path, pid: int, port: int, nonce: str, started: str | None) -> bool:
+    return _check(root, pid, port, nonce, started) is True
+
+
+def _settled(root: Path, rec: dict) -> bool | str:
+    """_check, asked again while the server only answers slowly (at most ANSWER_WAIT s)."""
+    end = time.monotonic() + ANSWER_WAIT
+    while True:
+        got = _check(root, rec["pid"], rec["port"], rec["nonce"], rec["started"])
+        if got != SLOW or time.monotonic() >= end:
+            return got
+        time.sleep(0.25)
+
+
+def _one_at_a_time(root: Path):
+    """One start or stop at a time, over all processes: two starts at once made a second server that no
+    record named, so `orch stop` never ended it."""
+    from orch import statefile
+
+    busy = "Files is being started or stopped. Try again in a moment."
+    return statefile.locked(_dir(root) / "start.lock", wait=90.0, busy=busy, error=RuntimeError)
 
 
 def _record(root: Path) -> dict | None:
@@ -98,10 +125,15 @@ def _record(root: Path) -> dict | None:
 
 
 def running(root: Path) -> dict | None:
-    """Return the verified background process, or drop the stale file and return None."""
+    """Return the verified background process, or drop the stale file and return None. Our own process that
+    only does not answer just now is not returned, but keeps its record (else the next stop misses it)."""
     rec = _record(root)
-    if rec and _is_ours(root, rec["pid"], rec["port"], rec["nonce"], rec["started"]):
-        return {"pid": rec["pid"], "port": rec["port"]}
+    if rec:
+        got = _is_ours(root, rec["pid"], rec["port"], rec["nonce"], rec["started"]) or _settled(root, rec)
+        if got is True:
+            return {"pid": rec["pid"], "port": rec["port"]}
+        if got == SLOW:
+            return None
     runfiles.remove(_dir(root) / "server.json")  # stale or not ours: ignored, rewritten on the next start
     return None
 
@@ -118,12 +150,20 @@ def _preferred_port() -> int | None:
 
 
 def start(root: Path, port: int | None = None) -> dict:
+    root = root.resolve()
+    with _one_at_a_time(root):
+        return _start(root, port)
+
+
+def _start(root: Path, port: int | None) -> dict:
     """The child binds the port itself (8433, else any free one) and writes the bound port to a ready file;
     the start counts only when that port answers with this start's nonce and the child's pid."""
     root = root.resolve()  # --dir, cwd and ORCH_ROOT name one folder
     cur = running(root)
     if cur:
         return cur
+    if not cur and _record(root):  # kept by running(): ours and busy, never start a second one
+        raise RuntimeError("Files is busy and does not answer. Try again, or first: orch files stop")
     d = _dir(root)
     nonce = secrets.token_hex(16)
     ready = d / f"ready-{nonce[:12]}.json"
@@ -208,15 +248,29 @@ def refresh_in_background(root: Path) -> bool:
 
 def stop(root: Path) -> str:
     """Return stopped, not running, or not verified; never signal an unverified process."""
+    try:
+        with _one_at_a_time(root):
+            return _stop(root)
+    except OSError as e:
+        if e.errno != errno.ENOSPC:
+            raise
+        return _stop(root)  # a full disk takes no lock file; stopping needs no space (ORCH-5551)
+
+
+def _stop(root: Path) -> str:
     from orch.procs import stop_tree
 
     rec = _record(root)
     if not rec:
         return "not running"
-    if not stop_tree(
-        rec["pid"],
-        verified=lambda: _is_ours(root, rec["pid"], rec["port"], rec["nonce"], rec["started"]),
-    ):
+
+    def verified() -> bool:
+        if _is_ours(root, rec["pid"], rec["port"], rec["nonce"], rec["started"]):
+            return True
+        # a server that hangs never answers: the recorded pid, start time and command line are enough then
+        return _settled(root, rec) in (True, SLOW)
+
+    if not stop_tree(rec["pid"], verified=verified):
         runfiles.remove(_dir(root) / "server.json")
         return "not verified"
     runfiles.remove(_dir(root) / "server.json")
