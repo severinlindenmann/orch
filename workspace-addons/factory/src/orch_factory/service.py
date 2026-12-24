@@ -214,7 +214,8 @@ def stop(root: Path) -> str:
         _end(root, rec, pid)
     except RuntimeError as error:
         raise StillRunning(f"The Factory watcher (pid {pid}) could not be stopped. {error}") from None
-    end = time.time() + STOP_WAIT  # let it go first: its own cleanup removes the record, a new start sees it gone
+    # let it go first: its own cleanup removes the record, and a new start sees it gone
+    end = time.time() + STOP_WAIT
     while alive(pid) and time.time() < end:
         time.sleep(0.05)
     if _verified(root, rec) == pid:  # still our watcher, not merely a pid that lives
