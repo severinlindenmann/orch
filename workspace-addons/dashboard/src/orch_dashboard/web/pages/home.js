@@ -534,8 +534,9 @@ function lineStandsRow() {
     locks.add('line-stands');
     render();
     try {
-      const result = await act('run.start', {ticket:t.id});
-      window.orch.toast(result.ok ? 'Starting' : changeError(result), result.ok ? 'ok' : 'error');
+      const say = result => window.orch.toast(result.ok ? 'Starting' : changeError(result), result.ok ? 'ok' : 'error');
+      const result = await startDirect({ticket:t.id}, say);  // ORCH-5518: held by another session: it offers Take over
+      if (!result.told) say(result);
     } finally { locks.delete('line-stands'); render(); }
   });
   start.dataset.key = 'line-stands-start';
