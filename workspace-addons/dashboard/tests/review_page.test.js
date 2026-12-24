@@ -703,15 +703,11 @@ test('ORCH-2185: off, the panel is as before; on, three tabs and the address kee
   assert.equal(panelCtx('#review?ticket=t_abcdef&tab=helper&term=t_term01').reviewTicketHref(''), '#review', 'Close drops the ticket, its tab and terminal');
   assert.equal(panelCtx('#review?ticket=t_abcdef&tab=evil').reviewPanelTab(), 'ticket', 'only the three tabs');
 });
-test('ORCH-2185: the Chat tab shows the chat lines, open questions as plain lines and the message box; closed: no box', () => {
-  const items = [{kind:'line', key:'h1', at:'2026-11-26T09:00:00Z', e:{by:'human:me', text:'Keep it short'}}, {kind:'question', key:'q-q1', at:'2026-11-26T10:00:00Z', q:{id:'q1', text:'Send it today?'}}];
-  const p = panelOf(panelCtx('#review?ticket=t_abcdef&tab=chat', undefined, {items}));
-  assert.match(text(p), /line Keep it short/);
-  assert.match(text(p), /Send it today\?/);
-  assert.ok(nodes(p).some(n => n.attrs?.['data-review-chat-box'] === 't_abcdef'), 'the message box host');
-  const closed = panelOf(panelCtx('#review?ticket=t_abcdef&tab=chat', undefined, {status:'done'}));
-  assert.ok(!nodes(closed).some(n => n.attrs?.['data-review-chat-box']), 'a closed ticket takes no reply');
-  assert.match(text(closed), /No messages yet/);
+test('ORCH-4701: the Chat tab is the one chat (pages/onechat.js): its host, with the ticket of the card', () => {
+  const made = [];
+  const p = panelOf(panelCtx('#review?ticket=t_abcdef&tab=chat', undefined, {extra:{oneChat:(t, place) => { made.push([t.id, place]); return h('div', {'data-one-chat':t.id}); }}}));
+  assert.ok(nodes(p).some(n => n.attrs?.['data-one-chat'] === 't_abcdef'), 'the host of the ticket\'s conversation');
+  jeq(made, [['t_abcdef', 'review']]);
 });
 test('ORCH-2185: the helper tab: the live screen, the plain terminal Run it started, or a plain empty state', () => {
   const live = panelOf(panelCtx('#review?ticket=t_abcdef&tab=helper', undefined, {runs:{t_abcdef:{running:true, claim:{mode:'tmux'}}}}));
@@ -731,11 +727,10 @@ test('ORCH-2185: More gets Ask about this (and Watch the helper with a live help
   jeq(items.map(i => i.label), ['Ask about this', 'Watch the helper']);
   jeq(items.map(i => i.href), ['#review?ticket=t_abcdef&tab=chat', '#review?ticket=t_abcdef&tab=helper']);
   jeq(panelCtx('#review').reviewMoreItems({ticketId:'t_abcdef'}).map(i => i.label), ['Ask about this'], 'no live helper: no Watch');
+  const asked = [];
+  c.oneChatAsk = (id, words) => asked.push([id, words]);
   items[0].onClick();
-  assert.equal(vm.runInContext('reviewChatDrafts', c).get('t_abcdef'), 'About: Send the newsletter today?\n');
-  vm.runInContext('reviewChatDrafts', c).set('t_abcdef', 'my own words');
-  items[0].onClick();
-  assert.equal(vm.runInContext('reviewChatDrafts', c).get('t_abcdef'), 'my own words', 'never over words already typed');
+  jeq(asked, [['t_abcdef', 'About: Send the newsletter today?\n']], 'the ticket\'s one message box starts with the decision');
 });
 test('ORCH-2185: the panel keeps its tab when it follows the card; Run it opens the terminal in the panel', () => {
   const moved = [];

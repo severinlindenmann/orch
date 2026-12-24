@@ -2603,7 +2603,7 @@ def resume_after_answer(root: Path, tid: str, q: dict, by: str) -> dict | None:
     return _start_for_answer(root, tid, by, prepare=_goes_on_preparing(root, tid, q))
 
 
-def send(root: Path, tid: str, by: str, text: str, kind: str = "message") -> dict:
+def send(root: Path, tid: str, by: str, text: str, kind: str = "message", *, pid: str | None = None) -> dict:
     """Queue a message for the agent. The words are always put into the ticket's pending input first and never
     typed into the session: only the fixed notice line is, and only when the tool is up and idle at its prompt
     (deliver). Starting up, first-run screens, a busy or waiting session: it stays queued and goes in at
@@ -2611,7 +2611,7 @@ def send(root: Path, tid: str, by: str, text: str, kind: str = "message") -> dic
     tickets.load(root, tid)
     if kind == "answer":
         text = _fit_answer(text, tid)
-    item = runs.pending_add(root, tid, by, kind, text)
+    item = runs.pending_add(root, tid, by, kind, text, pid=pid)
     rec = runs.read(root, tid)
     if not rec or runs.state(rec) != "alive":
         return {"id": item["id"], "delivered": 0, "queued": True, "state": "none"}

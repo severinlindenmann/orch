@@ -51,6 +51,10 @@ ALLOW = {
     ): "shown ticket (_read_many -> history.shown_json); cuts the history to its tail",
     (
         "workspace-addons/dashboard/src/orch_dashboard/data.py",
+        "mark_made_here",
+    ): "takes a stored made_here mark off shown lines, no author; the core sets its own (ORCH-4701)",
+    (
+        "workspace-addons/dashboard/src/orch_dashboard/data.py",
         "_mark_missing_proofs",
     ): "file marks, no author",
     ("workspace-addons/dashboard/src/orch_dashboard/data.py", "add_artifact_marks"): "links, no author",

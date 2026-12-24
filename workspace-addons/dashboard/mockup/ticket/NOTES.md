@@ -386,3 +386,8 @@ product `pages/ticket.js` ticketStartWhenCard (`starts-when.js` here).
   (the box again with what was typed, the line selected), "Change name", "Cancel" (the old text stays). After the press the text says
   [key shop-admin] and the Keys row shows the key. Product: `pages/ticket.js` (`keepInline`), core `orch ticket edit
   --keep-key`.
+
+## One chat (ORCH-4701, owner picked draft C)
+
+- `ticket-chat.html`: the ticket with its chat beside it; the line under the panel's head says it follows the page.
+- `ticket-chat-others.html`: Other chats with the filter. `ticket-chat-held.html`: words not sent yet hold the chat. `ticket-chat-question.html`: the card asks, the chat only says so.
