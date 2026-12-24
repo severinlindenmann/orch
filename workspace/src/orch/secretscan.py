@@ -1594,8 +1594,8 @@ def find(
     # each line of the block, up to its closing quotes, is read as one closed text on the name's line and
     # reported on its own line. Blank lines and a placeholder line before the value do not end the block,
     # and there is no cap on its length: a block is read once, the scan goes on after it.
-    # A block is judged against its name, separator and quotes only (the last 80 characters of a name), and
-    # what follows its closing quotes on their line can open the next one.
+    # A block is judged against its name, separator and quotes only (the last 80 characters of a longer
+    # name when they are a secret name too), and what follows its closing quotes on their line can open the next one.
     n, tail = 0, None
     while (code or shape) and (tail is not None or n < len(lines) - 1):
         if tail is None:
@@ -1608,7 +1608,8 @@ def find(
         o = _TRIPLE_OPEN.search(raw)
         if o is None or n in flagged or not phone_view.secret_name(o.group(1)):
             continue
-        head = raw[max(o.start(1), o.end(1) - 80) : o.end(2)]
+        long = len(o.group(1)) > 80 and phone_view.secret_name(o.group(1)[-80:])
+        head = raw[o.end(1) - 80 if long else o.start(1) : o.end(2)]
         while n < len(lines):
             n += 1
             end = _triple_end(lines[n - 1], o.group(2))

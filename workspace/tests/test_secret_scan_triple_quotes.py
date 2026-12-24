@@ -111,6 +111,13 @@ def test_a_value_after_the_block_has_closed_is_not_read_as_part_of_it(tmp_path):
     secretscan.refuse_if_secret(text.encode(), "file config.toml", tmp_path)
 
 
+@pytest.mark.parametrize("name", ["password_" + "x" * 90, "x" * 90 + "_password"])
+def test_a_long_name_is_judged_as_its_own_line_would_be(name):
+    """The block is read with a name the scanner would refuse on one line too, however long it is."""
+    one_line = bool(shape(f"{name} = {D3}{PASSWORD}{D3}"))
+    assert bool(shape(f"{name} = {D3}\n{PASSWORD}\n{D3}")) == one_line
+
+
 def test_the_same_value_in_one_pair_of_quotes_is_refused_as_before(tmp_path):
     with pytest.raises(Refused):
         secretscan.refuse_if_secret_in(tmp_path, {"text": f'password = "{PASSWORD}"'}, "message")
