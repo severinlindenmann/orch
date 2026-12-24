@@ -512,6 +512,10 @@ async fn extend_sets_new_expiry_and_checks_days() {
     }
     let l = t.api(&ws, "GET", "/v1/files", vec![]).await.json();
     assert_eq!(l["items"][0]["expires_at"], r.json()["expires_at"]);
+    // again and again, also without the permanent right (docs/publish.md, ORCH-4843)
+    let r3 = t.api(&ws, "PATCH", &uri, br#"{"days":90}"#.to_vec()).await;
+    assert_eq!(r3.status, 200, "{}", r3.text());
+    assert!(r3.json()["expires_at"].as_str().unwrap() > r.json()["expires_at"].as_str().unwrap());
 }
 
 #[tokio::test]
@@ -917,4 +921,32 @@ async fn a_failing_row_leaves_no_file_behind() {
     assert_eq!(r.status, 500, "{}", r.text());
     assert_eq!(count(), 1);
     assert_eq!(std::fs::read(blobs.join(&id)).unwrap(), vector_blob());
+}
+
+/// ORCH-5032: a restart between writing an upload and storing its row leaves a file only the start sweep finds.
+#[tokio::test]
+async fn sweep_at_start_removes_old_partial_uploads() {
+    let t = setup();
+    let ws = t.workspace("A", basic_rights()).await;
+    let r = t.api(&ws, "POST", "/v1/files", vector_blob()).await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let kept = t.st.cfg.blobs_dir().join(r.json()["id"].as_str().unwrap());
+    let dir = t.st.cfg.blobs_dir();
+    let gone = [dir.join("f_norow"), dir.join("f_norow.abc.tmp")];
+    let other = dir.join("something-else");
+    for f in gone.iter().chain([&other]) {
+        std::fs::write(f, "1234").unwrap();
+    }
+    let now = std::time::SystemTime::now();
+    assert_eq!(
+        orch_publish::sweep::leftovers_at_start(&t.st, now).await,
+        (0, 0)
+    );
+    let later = now + std::time::Duration::from_secs(2 * 3600);
+    assert_eq!(
+        orch_publish::sweep::leftovers_at_start(&t.st, later).await,
+        (2, 8)
+    );
+    assert!(gone.iter().all(|f| !f.exists()));
+    assert!(kept.is_file() && other.is_file());
 }

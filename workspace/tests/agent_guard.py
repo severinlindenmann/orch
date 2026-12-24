@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import importlib.util
 import json
 import os
 import shlex
@@ -25,9 +26,22 @@ import sys
 import tempfile
 from pathlib import Path
 
-_BASE_JSON = Path(__file__).resolve().parents[1] / "src" / "orch" / "agents" / "base.json"
+_ORCH = Path(__file__).resolve().parents[1] / "src" / "orch"
+_BASE_JSON = _ORCH / "agents" / "base.json"
 _EXTS = [e.lower() for e in os.environ.get("PATHEXT", ".EXE;.CMD;.BAT").split(";") if e]
 FOOTPRINTS = (("Library", "Caches", "copilot"), (".cache", "copilot"))
+
+
+def _load_launchenv():
+    """orch's launchenv.py by its path: the add-on test trees load this file where orch is not installed
+    (launchenv needs only the standard library)."""
+    spec = importlib.util.spec_from_file_location("orch_agent_guard_launchenv", _ORCH / "launchenv.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+launchenv = _load_launchenv()
 
 
 class AgentStarted(RuntimeError):
@@ -73,7 +87,7 @@ def real_agent_paths(path: str | None = None) -> set[str]:
     home = _real_home()
     path = path if path is not None else os.environ.get("PATH", "")
     folders = [Path(p) for p in path.split(os.pathsep) if p]
-    folders += [home / ".local" / "bin", home / ".npm-global" / "bin", home / ".bun" / "bin"]
+    folders += [home / ".local" / "bin", *launchenv.npm_dirs(home), home / ".bun" / "bin"]
     for nvm in {Path(os.environ.get("NVM_DIR") or home / ".nvm"), home / ".nvm"}:
         with contextlib.suppress(OSError):
             folders += [d / "bin" for d in (nvm / "versions" / "node").iterdir()]

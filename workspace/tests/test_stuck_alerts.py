@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from orch import addons, needs, phone_stuck, phone_view, relay, reviewer, runs, stuck, tickets
+from orch import addons, needs, notify, phone_stuck, phone_view, relay, reviewer, runs, stuck, tickets
 
 
 @pytest.fixture
@@ -159,7 +159,7 @@ def test_phone_hears_once_with_key_and_reason_never_the_title(proj, new_ticket, 
     assert len(phone_stuck.sync(proj)) == 1
     (m,) = wired["sent"]
     assert m["to"] == "phones" and m["type"] == "text" and m["ticket"] == tid
-    assert m["body"]["text"].startswith(f"{key} is stuck. The check failed 2 times")
+    assert m["body"]["text"].startswith(f"{key} is blocked. The check failed 2 times")
     assert "Secret launch plan" not in json.dumps(m)
     assert phone_stuck.sync(proj) == []  # the same stuck row: no second push
     _record(run, tid, "c1", 0)
@@ -182,6 +182,28 @@ def test_backlog_arrives_a_few_per_pull(proj, new_ticket, run, wired):
         _failing(proj, new_ticket, run, f"Ticket {i}")
     assert len(phone_stuck.sync(proj)) == phone_stuck.PER_PASS
     assert len(phone_stuck.sync(proj)) == 2
+
+
+def test_stuck_text_waits_in_quiet_hours_and_goes_out_after(proj, new_ticket, run, wired, monkeypatch):
+    """ORCH-5451: held while quiet, sent as itself after; one that is no longer stuck by then is not sent."""
+    quiet = [True]
+    monkeypatch.setattr(notify, "in_quiet", lambda root, now=None: quiet[0])
+    tid, fixed = _failing(proj, new_ticket, run), _failing(proj, new_ticket, run, "Fixed overnight")
+    assert phone_stuck.sync(proj) == [] and wired["sent"] == []
+    _record(run, fixed, "c1", 0)
+    quiet[0] = False
+    assert len(phone_stuck.sync(proj)) == 1
+    assert [m["ticket"] for m in wired["sent"]] == [tid]
+    assert phone_stuck.sync(proj) == []
+
+
+def test_unstuck_in_quiet_hours_is_forgotten(proj, new_ticket, run, wired, monkeypatch):
+    tid = _failing(proj, new_ticket, run)
+    assert len(phone_stuck.sync(proj)) == 1
+    monkeypatch.setattr(notify, "in_quiet", lambda root, now=None: True)
+    _record(run, tid, "c1", 0)
+    phone_stuck.sync(proj)
+    assert json.loads(phone_stuck._state_path(proj).read_text()) == {}  # stuck again later: told again
 
 
 def test_relay_refusal_is_logged_not_raised(proj, new_ticket, run, wired, monkeypatch):

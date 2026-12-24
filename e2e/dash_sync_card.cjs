@@ -49,6 +49,11 @@ function withLookAgain(state) {
   return state;
 }
 
+// The encrypted copy (ORCH-5201) as its card reads it, and the code only its own route gives
+const COPY = {on: true, folder: '/Users/mia/Cloud', place: 'iCloud Drive', shown: 'copied', last_ok: '2026-11-11T08:12:00Z', files: 1284, bytes: 312e6, left_out: 0, code_seen: true};
+const COPY_OFF = {on: false, folder: null, place: null, shown: 'off', last_ok: null, code_seen: false};
+const COPY_CODE = 'K7QM-2XVD-R4TN-6HPB-WZ3J-5CYF-LG7A-M2QE';
+
 // The sync add-on as the dashboard sees it: one in-memory status, changed only by the person's clicks.
 function fakeSync(start) {
   const sync = {mode: 'off', remote: null, interval: 15, shown: 'off', last_ok: null, last_try: null, last_error: null, paused_needs: 0,
@@ -67,6 +72,9 @@ function fakeSync(start) {
       else Object.assign(sync, {mode: 'remote', remote: args.target, interval: Number(args.value), shown: 'never'});
       return {mode: sync.mode, text: 'Saved.'};
     }
+    if (args.verb === 'copy-places') return {places: [{name: 'iCloud Drive', folder: '/Users/mia/Cloud', kind: 'cloud'}, {name: 'OneDrive', folder: '/Users/mia/OneDrive', kind: 'cloud'}, {name: 'Backup', folder: '/Volumes/Backup', kind: 'disk'}], example: '/Users/mia/Documents/Copies'};
+    if (args.verb === 'copy-on') { sync.copy = {...COPY, shown: 'copying', last_ok: null, code_seen: false}; return {copy: sync.copy}; }
+    if (args.verb === 'copy-written') { sync.copy = {...sync.copy, code_seen: true}; return {copy: sync.copy}; }
     if (args.verb === 'look-again') return {paused: false, last_error: 'auth', text: 'Still needs you.'};  // ORCH-3868
     if (args.verb === 'now') {
       if (sync.shown === 'paused') return {still_paused: sync.paused_needs, text: `Still paused: ${sync.paused_needs} things need you`};
@@ -95,6 +103,7 @@ async function serve(context, state, fake) {
       const a = fake.answer(body.op, body.args || {}, state);
       return json(a ? {...state, act_answer: {addon: 'sync', answer: a}} : state);
     }
+    if (url.pathname === '/api/copy-code') return json({value: COPY_CODE});
     if (url.pathname === '/api/events') return route.fulfill({status: 204, body: ''});
     if (url.pathname.startsWith('/api/')) return route.fulfill({status: 404, body: ''});
     const rel = url.pathname === '/' ? 'index.html' : path.normalize(url.pathname).replace(/^[/\\]+/, '');
@@ -238,6 +247,52 @@ test('Sync card: open Backup settings, pick On this computer only, review, Save,
       assert.deepEqual(errors, []);
       await context.close();
     }
+  } finally { await browser.close(); }
+});
+
+test('Encrypted copy: every state at 1280, 1920 and 390, and the code only while its window is open', {timeout: 180_000}, async () => {
+  const {chromium} = require(path.join(PW, 'playwright'));
+  fs.mkdirSync(OUT, {recursive: true});
+  const browser = await headless.launch(chromium);
+  const problem = 'The folder is not there. Connect the disk or the cloud drive, then try again.';
+  try {
+    await Promise.all([1280, 1920, 390].map(async width => {
+      const pic = async (page, name) => {
+        assert.equal(await noSideways(page), true, `${name}-${width}: no sideways scroll`);
+        await page.screenshot({path: path.join(OUT, `copy-${name}-${width}.png`)});
+      };
+      {
+        const {context, page, errors} = await open(browser, width, {copy: COPY_OFF});
+        const key = k => page.locator(`[data-key="${k}"]`);
+        await key('copy-choose').waitFor();
+        await pic(page, '1-off');
+        await key('copy-choose').click();
+        await key('copy-place-other-row').click();
+        await key('copy-path').waitFor();
+        await pic(page, '2-typed');
+        await key('copy-place-0-row').click();
+        assert.equal(await page.locator('input[name="copy-place"]:checked').count(), 1);
+        await pic(page, '3-picked');
+        await key('copy-turn-on').click();
+        await key('copy-code-value').waitFor();
+        await page.waitForTimeout(300);  // the open animation (kit/motion.css) has ended
+        await pic(page, '4-code');
+        await page.locator('dialog[open]').getByRole('button', {name: 'Later'}).click();
+        await key('copy-unwritten').waitFor();
+        await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+        assert.ok(!(await page.content()).includes(COPY_CODE), 'the code left the page with its window');
+        await pic(page, '5-first-copy');
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
+      for (const [name, copy] of [['6-on', COPY], ['7-problem', {...COPY, shown: 'problem', problem, place: 'Disk “Backup”', last_ok: '2026-11-07T08:12:00Z'}]]) {
+        const {context, page, errors} = await open(browser, width, {copy});
+        await page.locator('[data-key="copy-last"]').filter({hasText: '1,284 files · 312 MB'}).waitFor();
+        await pic(page, name);
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
+    }));
   } finally { await browser.close(); }
 });
 

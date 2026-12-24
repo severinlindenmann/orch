@@ -51,7 +51,8 @@ def _rundir(root):
 
 
 def _gone(pid):
-    for _ in range(50):
+    """stop() only sends the signal: wait until the server has ended, else the leftover-program guard finds it."""
+    for _ in range(100):
         if hasattr(os, "WNOHANG"):  # a child of this test process lingers as a zombie that still "is alive"
             try:
                 os.waitpid(pid, os.WNOHANG)
@@ -182,3 +183,48 @@ def test_identity_needs_this_folder_on_the_command_line(ws, monkeypatch):
 
 def test_ident_is_none_when_nothing_answers():
     assert service.ident(_free_port(), "ab" * 16) is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="holds the server with SIGSTOP")
+def test_a_server_that_hangs_keeps_its_record_and_can_still_be_stopped(tmp_path, monkeypatch):
+    """ORCH-4802 (core-9): the record was dropped, the next start made a second server and orch stop ended
+    only that one."""
+    import contextlib
+    import signal
+
+    root = tmp_path / "ws"
+    (root / ".orch").mkdir(parents=True)
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(Path(__file__).resolve().parents[3] / "workspace" / "src"),
+                                                      os.environ.get("PYTHONPATH", "")]))  # fmt: skip
+    cur = service.start(root)
+    try:
+        monkeypatch.setattr(service, "ANSWER_WAIT", 0.5)
+        os.kill(cur["pid"], signal.SIGSTOP)
+        try:
+            assert service.running(root) is None
+            with pytest.raises(RuntimeError, match="busy"):
+                service.start(root)
+            assert service.stop(root) == "stopped"  # hung for good: still ours by pid, start and command
+            assert service._record(root) is None
+        finally:
+            with contextlib.suppress(OSError):
+                os.kill(cur["pid"], signal.SIGCONT)
+    finally:
+        service.stop(root)
+    assert _gone(cur["pid"])
+
+
+def test_two_starts_at_once_make_one_server(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    root = tmp_path / "ws"
+    (root / ".orch").mkdir(parents=True)
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(Path(__file__).resolve().parents[3] / "workspace" / "src"),
+                                                      os.environ.get("PYTHONPATH", "")]))  # fmt: skip
+    with ThreadPoolExecutor(2) as pool:
+        a, b = pool.map(lambda _: service.start(root), range(2))
+    try:
+        assert a == b
+    finally:
+        assert service.stop(root) == "stopped"
+    assert _gone(a["pid"])

@@ -87,6 +87,7 @@ def no_port_owner(monkeypatch):
     from orch_services import watch
 
     monkeypatch.setattr(watch, "listeners", lambda port: None)
+    monkeypatch.setattr(watch, "program_name", lambda pid: None)  # ps: a made-up pid has no program
 
 
 class FakeDriver:
