@@ -49,6 +49,14 @@ def test_names_with_spaces_and_umlauts_are_read_in_a_folder_with_them(art):
     assert tf.read_file(root, TID, "artifacts", "Ordner mit Leerzeichen/Übersicht.csv")[0] == 200
 
 
+def test_a_long_download_name_is_cut_in_its_stem_never_in_its_type():
+    """ORCH-5609: the Inbox keeps names of up to 120 characters; a cut must not turn x.exe.pdf into x.exe."""
+    cd = tf.download_disposition("a" * 96 + ".exe.pdf")
+    assert cd.split('"')[1].endswith(".pdf") and len(cd.split('"')[1]) == 100
+    assert tf.real_name("ü" * 150 + ".pdf") == "ü" * 96 + ".pdf"
+    assert tf.real_name("x" * 150) == "x" * 100 and tf.real_name(" . ") == "file"
+
+
 def test_a_download_keeps_its_real_name_with_umlauts_and_spaces(art):
     """The browser saves under the Content-Disposition name (it wins over the page's `download` attribute):
     "Bericht März 2026.pdf" must not arrive as "Bericht_M_rz_2026.pdf"."""

@@ -269,7 +269,10 @@ def real_name(name: str, limit: int = 100) -> str:
     """A file name as a person reads it: letters of every script stay (Frühling, 東京; NFC, so a decomposed macOS
     name keeps one ü), only the characters no file system takes become `_`. The one name rule of the dashboard
     (ORCH-5609): what orch keeps is decided by orch (tickets.attach_name)."""
-    real = unicodedata.normalize("NFC", re.sub(r'[\x00-\x1f\x7f<>:"/\\|?*]', "_", name)).strip(" .")[:limit]
+    real = unicodedata.normalize("NFC", re.sub(r'[\x00-\x1f\x7f<>:"/\\|?*]', "_", name)).strip(" .")
+    if len(real) > limit:  # a long name loses letters of its stem, never its type (no .exe.pdf cut to .exe)
+        stem, dot, ext = real.rpartition(".")
+        real = real[:limit] if not dot or len(ext) > 16 else stem[: limit - len(ext) - 1].rstrip(" .") + "." + ext
     return real or "file"
 
 
