@@ -868,8 +868,8 @@ def _as_v1_answer(root: Path, m: dict) -> dict | None:
     if not isinstance(asked, dict):
         return None
     if asked.get("review") is True or asked.get("proposal") is True:
-        # ORCH-5607: a review round ("review-N") and a ticket proposal (no ticket) are no ticket question; their
-        # words are fixed, and relay._apply_answer hands them to the review or the proposal path
+        # ORCH-5607: a review round ("review-N") and a ticket proposal (no ticket) are no ticket question:
+        # their words are fixed, and relay._apply_answer hands them to the review or the proposal path
         labels = relay.REVIEW_OPTIONS if asked.get("review") is True else relay.PROPOSAL_OPTIONS
     else:
         try:
@@ -881,7 +881,7 @@ def _as_v1_answer(root: Path, m: dict) -> dict | None:
     by_id = dict(zip(option_ids(labels), labels, strict=False))
     text = by_id.get(str(a.get("option"))) if a.get("option") != "other" else a.get("text")
     if asked.get("review") is True and text != "accept" and str(a.get("text") or "").strip():
-        text = a["text"]  # Ask for changes: the person's words are the note (a bare "changes" sends nothing back)
+        text = a["text"]  # Ask for changes: the person's words are the note (a bare "changes" is none)
     if not isinstance(text, str) or not text.strip():
         return None
     return {

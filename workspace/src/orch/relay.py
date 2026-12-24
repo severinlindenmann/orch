@@ -5609,6 +5609,10 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                 with locked(root):
                     if m["id"] in seen(root):
                         continue  # another reader handled it meanwhile
+                    if m.get("subtype") == "answer" and tickets.agent_tool() and _person_asked(root, m):
+                        # ORCH-5607: as below for the old format. A review round or a ticket proposal is the
+                        # person's decision, never applied from an agent session (not marked seen, no state)
+                        continue
                     try:
                         note = chatstate.apply(root, m)
                     except (Refused, OSError) as e:

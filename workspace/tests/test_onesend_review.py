@@ -1,6 +1,6 @@
 """ORCH-5607: a device's answer to a review round and to a ticket proposal once the relay fans out.
 
-Both leave as orch.msg/2 requests to `person` (onesend.to_person), and the device answers with a signed v2 answer.
+Both leave as orch.msg/2 requests to `person` (onesend.to_person); the device answers with a signed v2 answer.
 onesend._as_v1_answer only knew real ticket questions: a review round (question id review-N, in no ticket's
 question list) and a proposal (no ticket) came back as "The workspace did not accept it" and nothing happened.
 Here: the same answers move the ticket on, send it back with the person's words, or make the ticket, and the
@@ -66,7 +66,7 @@ def owner_states(conn, of):  # noqa: F811
 
 
 def review_round(proj, run, conn, new_ticket):  # noqa: F811
-    """A ticket in Review whose round went out the real way: (ticket id, the request to person, the device key)."""
+    """A ticket in Review whose round went out the real way: (ticket id, the request, the device key)."""
     _serve(proj, conn, run, "fanout", "chat_seq")
     key = _phone_key(proj, conn, run)
     tid = new_ticket("Make the html")
@@ -147,3 +147,20 @@ def test_a_review_answer_before_the_relay_fans_out_is_not_used(proj, run, conn, 
     note, got = onesend.device_answer(proj, device_answer(key, req, option, "Make it bigger"))
     assert got is None and "before the relay fans out" in note
     assert tickets.load(proj, tid)["status"] == "review"
+
+
+def test_an_agent_session_never_applies_a_person_only_answer(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
+    # as on the old path (test_phone_review): the person's decision waits for the workspace's own process
+    tid, req, key = review_round(proj, run, conn, new_ticket)
+    propose(proj, "Book the hall")
+    preq = [m for m in conn.sent if m.get("kind") == "request" and "ticket" not in m][-1]
+    before = len(tickets.list_all(proj))
+    monkeypatch.setenv("CLAUDECODE", "1")
+    deliver(run, conn, device_answer(key, req, "accept"), device_answer(key, preq, "make"))
+    assert tickets.load(proj, tid)["status"] == "review" and len(tickets.list_all(proj)) == before
+    assert not owner_states(conn, req["id"]) and not owner_states(conn, preq["id"])
+    monkeypatch.delenv("CLAUDECODE")
+    assert run("relay", "inbox", "--json")[0] == 0  # the workspace's own pull: both are used now
+    assert tickets.load(proj, tid)["status"] == "done" and len(tickets.list_all(proj)) == before + 1
+    assert owner_states(conn, req["id"]) == [("answered", "phone", None)]
+    assert owner_states(conn, preq["id"]) == [("answered", "phone", None)]
