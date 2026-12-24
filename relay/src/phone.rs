@@ -2091,10 +2091,14 @@ fn link_len(s: &str) -> usize {
 /// a user part or a `~` capability address (where a view token, a file key `#k=` or a password sits), and no
 /// when its message cannot be read. A plain link (a pull request address) keeps it.
 pub fn envelope_may_ride(env: &Value) -> bool {
+    envelope_bytes(env).is_some_and(|raw| message_may_ride(&raw))
+}
+
+/// The message bytes an envelope carries; none when they cannot be read.
+pub fn envelope_bytes(env: &Value) -> Option<Vec<u8>> {
     env["signed"]
         .as_str()
         .and_then(crate::msgsig::b64url_decode_strict)
-        .is_some_and(|raw| message_may_ride(&raw))
 }
 
 /// The message bytes an envelope carries may go to Apple (contracts/vectors/push-text-v1.json): JSON in which

@@ -111,13 +111,13 @@ fn parts(body: &Value) -> Vec<Part> {
     out
 }
 
-/// A text, name or signed message anywhere in the item that may hold a secret. Unreadable signed bytes count as one.
+/// Any text or name in the item that may hold a secret, also in the copy of the message its envelope carries.
 fn holds_secret(v: &Value) -> bool {
     match v {
         Value::String(s) => crate::phone::text_holds_link_secret(s),
         Value::Array(a) => a.iter().any(holds_secret),
         Value::Object(o) => o.iter().any(|(k, v)| {
-            if k == "envelope" && v["signed"].as_str().is_some_and(signed_holds_secret) {
+            if k == "envelope" && v.is_object() && copy_holds_secret(crate::phone::envelope_bytes(v)) {
                 return true;
             }
             k == "keep_key" || crate::phone::text_holds_link_secret(k) || holds_secret(v)
@@ -126,10 +126,9 @@ fn holds_secret(v: &Value) -> bool {
     }
 }
 
-/// The same check on the message a signed copy carries.
-fn signed_holds_secret(signed: &str) -> bool {
-    crate::msgsig::b64url_decode_strict(signed)
-        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+/// The same check on an envelope's copy; one that cannot be read counts as a secret.
+fn copy_holds_secret(raw: Option<Vec<u8>>) -> bool {
+    raw.and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
         .is_none_or(|m| holds_secret(&m))
 }
 
@@ -256,21 +255,19 @@ mod tests {
     }
 
     #[test]
-    fn a_secret_only_in_the_signed_copy_counts_too() {
-        use base64::Engine;
-        let b64 = |s: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(s);
-        let e = |signed: String| json!({"message": {"envelope": {"signed": signed}}});
-        assert!(holds_secret(&e(b64(
-            r#"{"text":"https://x.example/f#k=abc"}"#
-        ))));
-        assert!(holds_secret(&e(b64(
-            r#"{"ext":{"keep_key":{"value":"hunter2"}}}"#
-        ))));
-        assert!(holds_secret(&e(b64("not JSON"))));
-        assert!(holds_secret(&e("not base64!".into())));
-        assert!(!holds_secret(&e(b64(
-            r#"{"text":"https://github.com/a/b/pull/7"}"#
-        ))));
+    fn a_secret_only_in_the_envelopes_copy_counts_too() {
+        let copy = |s: &str| copy_holds_secret(Some(s.as_bytes().to_vec()));
+        assert!(copy(r#"{"text":"https://x.example/f#k=abc"}"#));
+        assert!(copy(r#"{"ext":{"keep_key":{"value":"hunter2"}}}"#));
+        assert!(copy("not JSON") && copy_holds_secret(None));
+        assert!(!copy(r#"{"text":"https://github.com/a/b/pull/7"}"#));
+        // a real envelope of the contract (plain text), then one whose copy is missing
+        let vectors: Value =
+            serde_json::from_str(include_str!("../../contracts/vectors/msgsig-v1.json")).unwrap();
+        let real = &vectors["messages"][0];
+        assert_eq!(real["name"], "good_text");
+        assert!(!holds_secret(&json!({"message": {"envelope": real["envelope"]}})));
+        assert!(holds_secret(&json!({"message": {"envelope": {"sig_v": 1}}})));
     }
 
     #[test]
