@@ -547,6 +547,7 @@ def visible(root: Path, t: dict) -> dict:
 
 _PLACEHOLDERS = {"share", "chat", "private"}  # hidden until built
 ADVANCED_TOP = {
+    "rules",
     "wait",
     "log",
     "answer",
@@ -1481,6 +1482,7 @@ _PARSERS = (
     "cli_space",
     "cli_activity",
     "cli_mcp",
+    "cli_rules",
     "cli_lock",
 )
 _OWNER = {
@@ -1520,6 +1522,7 @@ _OWNER = {
     "space": "cli_space",
     "activity": "cli_activity",
     "mcp": "cli_mcp",
+    "rules": "cli_rules",
     "lock": "cli_lock",
 }
 _RUN_HERE = frozenset({"cli_clients", "cli_job", "cli_record", "cli_chat"})  # run() calls these by name

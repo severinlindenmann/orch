@@ -661,7 +661,7 @@ def choose(
             active,
             cands,
             False,
-            f"{good[0].account['label']} is the first account in order that is under its limits",
+            "the first account in order that has room",
         )
     failed = [c.account["label"] for c in cands if c.account["id"] in skip and c.under and not c.use.active]
     full, near = not failed, "every account is full or near its stop"
@@ -978,15 +978,14 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
     # a look that switches to an account with room warns about nothing, and neither does a failed switch to one
     stuck = _nowhere_to_go(choose(accounts, found, pace, ahead, left=left) if failed else ch)
     if stuck and not memory.get("all_at_limit") and not unread.get("was_full"):
-        where = ch.target or ch.active
         state = "; ".join(_use_words(c) for c in ch.candidates) or "no account to read"
         hist.append(
             _row(
                 "warning: every account is full or near its stop",
-                where.account if where else None,
+                None,  # about every account, not the one in use
                 None,
                 state,
-                ch.why,
+                "",
                 at,
             )
         )
@@ -1020,7 +1019,7 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
             ch.active.account,
             mine_label,
             now_label,
-            f"Usage switched to {mine_label} at {mine.get('at')}; the account in use changed without Usage",
+            f"Usage had chosen {mine_label}",
             at,
         )
     memory.pop("switched", None)  # ORCH-591's memory, replaced by mine / outside
@@ -1085,7 +1084,7 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
                     ch.active.account,
                     t.account["label"],
                     before,
-                    f"Usage would leave {why}; it switched away and was switched back {outside.get('count')} "
+                    f"Usage would leave it ({ch.active.why or ch.why}) and was switched back {outside.get('count')} "
                     "times. Which rule should win? Usage asks once and waits for the answer",
                     at,
                 )
