@@ -34,7 +34,7 @@ module.exports = {
       const more = page.locator('#tabbar [data-tab="more"]');
       await more.locator('.dot').waitFor({ timeout: 15000 }).catch(() => { throw new Error('no dot on More at 390 while Chat has a new answer'); });
       must((await more.getAttribute('aria-label')) === 'More, Chat: New answer', 'More does not say what waits behind it');
-      // More > Chat opens the newest chat: it is read, and every sign goes
+      // More > Chat opens the newest chat: it is read, and every dot goes
       await more.click();
       await act('chat.seen', () => page.locator('#side-nav a.nav-item[href="#chat"]').click());
       await titled(false).catch(() => { throw new Error('the dot stays in the tab title after the chat was opened'); });

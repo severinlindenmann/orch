@@ -279,7 +279,7 @@ test('a live card in yesterday\'s chat has Show, Copy and Delete, and the chat i
   assert.equal(c.hcMessages(cid).length, 2);
 });
 
-// ORCH-5724: the signs of a helper's answer were made only while the Chat page was on screen.
+// ORCH-5724: the dots for a helper's answer were made only while the Chat page was on screen.
 function away(c, kind, hash) {
   Object.getPrototypeOf(c).route = () => ({kind});
   c.location = {hash, origin:'', pathname:'/'};
@@ -294,13 +294,13 @@ test('ORCH-5724: an unread answer shows on every page: the dot at Chat in the me
   assert.equal(mark.attrs['aria-label'], 'New answer');
   away(c, 'tickets', '#tickets');
   assert.equal(c.chatBadge().attrs['aria-label'], 'New answer');
-  // with nothing unread there is no sign
+  // with nothing unread there is no dot
   c.state = {...c.state, chat:{...c.state.chat, chats:CHATS.map(x => ({...x, unread:false}))}};
   assert.equal(c.chatNewAnswer(), false);
   assert.equal(c.chatTitleMark(), '');
   assert.equal(c.chatBadge(), null);
 });
-test('ORCH-5724: the signs go when the chat is opened, and another chat keeps them', () => {
+test('ORCH-5724: the dots go when the chat is opened, and another chat keeps them', () => {
   const c = context({chats:CHATS}, '#chat/m_news000000000000a');
   away(c, 'chat', '#chat/m_news000000000000a');
   c.chatUi.open = 'chat';
