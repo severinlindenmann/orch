@@ -293,9 +293,10 @@ function ticketParents(items) {  // boardParent for every ticket, with maps (ORC
 // ORCH-1687: a ticket whose helper could not start needs the person (Try again): it is in Needs you, as Home counts it
 // Report r-1130-1253-ws: a parked ticket (ORCH-2431: it waits on a time, a ticket or the outside) asks nothing now, even
 // with a question open: it waits, as Home, Review and the one Needs you number (state.counts) say.
+// ORCH-5633: a ticket in Backlog is parked too (parked.py): its question gives no Needs you filter row, lane or word.
 const countedNeeds = () => { const ids = state?.counts?.needs_you?.tickets; return Array.isArray(ids) ? new Set(ids) : null; };
 const PARK_KINDS = ['time', 'ticket', 'external'], FINISHED = ['done', 'dropped', 'superseded'];  // finished asks nothing (counts.OPEN_DONE)
-const parkedAsk = t => { const ids = countedNeeds(), w = t.waiting_on; return !!ids && !ids.has(t.id) && window.DashHelpers.columnOf(shown(t).status) === 'waiting' && PARK_KINDS.includes(w?.kind) && w?.start !== true; };
+const parkedAsk = t => { const ids = countedNeeds(), w = t.waiting_on, col = window.DashHelpers.columnOf(shown(t).status); return !!ids && !ids.has(t.id) && (col === 'open' || (col === 'waiting' && PARK_KINDS.includes(w?.kind) && w?.start !== true)); };
 const ticketWaitsOnly = t => window.DashHelpers.columnOf(shown(t).status) === 'waiting' && (!questions(t).length || parkedAsk(t)) && t.waiting_on?.start !== true;
 function ticketGroupOf(t) { return ticketWaitsOnly(t) ? 'blocked' : ticketColumn(t); }
 function ticketGroups(items) {
@@ -561,7 +562,7 @@ function ticketMenuStart(t, scope) {
 }
 // Status badge of a table row: icon + the shared word (Backlog, To do, Working, Needs you, Waiting, Check, Done, ...).
 const STATUS_BADGE = {open:['○', 'todo'], ready:['○', 'todo'], active:['◉', 'working'], waiting:['!', 'needs'], blocked:['◷', 'todo'], review:['◇', 'review'], done:['✓', 'done'], dropped:['–', 'todo'], superseded:['→', 'todo'], repeating:['↻', 'todo'], kept:['◎', 'todo']};
-function ticketColumn(t) { const status = shown(t).status; return questions(t).length && status !== 'done' ? 'waiting' : window.DashHelpers.columnOf(status); }
+function ticketColumn(t) { const status = shown(t).status; return questions(t).length && !FINISHED.includes(status) && !parkedAsk(t) ? 'waiting' : window.DashHelpers.columnOf(status); }
 // ORCH-62: the group says the status; a row carries a chip only when its helper is Idle or Stuck.
 function helperChip(t) {
   const run = state?.runs?.[t.id], st = window.DashHelpers.helperState(run, t);
@@ -721,7 +722,7 @@ function boardFactsIcon(t) {
 function boardSignal(t, lane, parts) {
   const status = shown(t).status;
   // O-15 C / O-16 C: a card has no button; its state is the word here and the icon in its top right corner
-  if (questions(t).length && status !== 'done' && !parkedAsk(t)) return h('span', {className:'tile-sig warn'}, 'Question');
+  if (questions(t).length && !FINISHED.includes(status) && !parkedAsk(t)) return h('span', {className:'tile-sig warn'}, 'Question');
   if (status === 'review') return h('span', {className:'tile-sig'}, 'Result');
   if (isOngoingLane(lane)) { const line = window.DashHelpers.ongoingLine(t); if (line) return h('span', {className:'tile-sig'}, line); }  // ORCH-2581
   if (t.due && overdue(t)) return h('span', {className:'tile-sig warn'}, dueText(t));
@@ -733,6 +734,8 @@ function boardSignal(t, lane, parts) {
     return h('button', {type:'button', className:'tile-sig tile-link', 'data-action':'board-pair', 'data-ticket':t.id, 'data-other':other?.id || '', title:'Replaced by ' + clean(other?.key || '') + ' ' + clean(other?.title || '')}, 'Replaced by: ' + clean(other?.title || 'another ticket'));
   }
   if (status === 'done') { const at = window.DashHelpers.doneAt(t); return at ? h('span', {className:'tile-sig'}, 'Finished ' + localDay(at)) : null; }
+  // ORCH-5470: a ticket of another workspace is not on this board: named with its workspace, no pair to show
+  if (t.waiting_on?.kind === 'ticket' && t.waiting_on.workspace) { const text = 'Waits for: ' + clean(window.DashHelpers.waitOf(t)); return h('span', {className:'tile-sig', title:text}, text); }
   if (t.waiting_on?.kind === 'ticket') {
     const other = ticketOf(t.waiting_on.ref);
     return h('button', {type:'button', className:'tile-sig tile-link', 'data-action':'board-pair', 'data-ticket':t.id, 'data-other':other?.id || '', title:'Waits for ' + clean(other?.key || t.waiting_on.ref || '') + ' ' + clean(other?.title || '')}, 'Waits for: ' + clean(other?.title || t.waiting_on.ref || 'another ticket'));
@@ -1601,7 +1604,69 @@ function triageCounts() {
   return n;
 }
 const triageTotal = n => [...triagePicked].reduce((sum, id) => sum + (n[id] || 0), 0);
-const triageTitle = total => total ? 'Triage · ' + (total === 1 ? '1 ticket' : total + ' tickets') : 'Pick a lane with tickets';
+const triageTitle = total => total ? (total === 1 ? '1 ticket' : total + ' tickets') + ' for a helper' : 'Pick a lane with tickets';
+// ORCH-4983: orch tidies the list by fixed rules (orch triage, core triagerules.py): the menu shows the numbers before
+// the click (/api/triage, read when it opens), Triage now does it, Undo takes it back. A helper only where a person asks.
+// [rule, words for several, words for one, what happens to several, to one]; the last four go on the card
+const TRIAGE_ROWS = [['merge_left', 'built, only the merge is left', 'built, only the merge is left', 'wait for their pull request', 'waits for its pull request'],
+  ['steps_done', 'have every step ticked but are still open', 'has every step ticked but is still open', 'go to Review', 'goes to Review'],
+  ['wait_passed', 'waited for a day that has passed', 'waited for a day that has passed', 'go back to To do', 'goes back to To do'],
+  ['waits_backlog', 'wait for a ticket in Backlog', 'waits for a ticket in Backlog'], ['parent_closed', 'belong to a ticket that is closed', 'belongs to a ticket that is closed'],
+  ['look_alike', 'have titles that look alike', 'looks like another ticket'], ['stale', 'had no change for two weeks', 'had no change for two weeks']];
+// Where a line of the card is: on the open card, on the one after it, or on both.
+function triageWhere(look, id) {
+  if (!look.card) return 'one card for you';
+  const on = look.on_card?.[id] || 0, later = look.counts[id] - on;
+  return !on ? 'on a later card' : later > 0 ? on + ' on your card, ' + later + ' on a later one' : 'on your card';
+}
+let triageLook = null, triageState = '', triageBusyRule = '';  // the last answer · '' | loading | error · the click under way: run | undo
+let triageBody = null;  // one element for every redraw of the page, made with the first menu
+function drawTriage() {
+  triageBody ||= h('div', {className:'stack', 'data-key':'triage-rules'});
+  const look = triageLook, off = !!triageBusyRule;
+  const btn = (label, key, op, cls) => {
+    const b = button(triageBusyRule === op ? 'Working…' : label, cls, () => triageDo(op));
+    b.setAttribute('data-key', key); b.setAttribute('data-keep-open', ''); b.disabled = off;
+    if (triageBusyRule === op) b.setAttribute('aria-busy', 'true');
+    return b;
+  };
+  if (!look) {
+    if (triageState !== 'error') return triageBody.replaceChildren?.(h('p', {className:'meta', role:'status'}, 'Looking at the tickets…'));
+    const again = button('Try again', 'outline sm', loadTriage); again.setAttribute('data-keep-open', '');
+    return triageBody.replaceChildren?.(h('p', {role:'alert'}, 'orch could not look at the tickets.'), again);
+  }
+  const rows = TRIAGE_ROWS.filter(([id]) => look.counts[id]), acts = TRIAGE_ROWS.slice(0, 3).some(([id]) => look.counts[id]);
+  const asks = !look.card && TRIAGE_ROWS.slice(3).some(([id]) => look.counts[id]);
+  triageBody.replaceChildren?.(...[
+    h('div', {className:'row between'}, h('strong', {'data-key':'triage-count'}, rows.length ? 'Triage · ' + look.tickets + ' of ' + look.open + ' tickets' : 'Nothing to triage'),
+      acts || asks ? btn('Triage now', 'triage-run', 'run', 'outline sm') : null),
+    rows.length ? h('p', {className:'meta'}, 'orch does this by rule, with a line on each ticket and Undo. No helper, no cost.')
+      : h('p', {className:'meta'}, 'Every ticket is where it belongs.'),
+    ...rows.map(([id, many, one, then, thenOne]) => h('div', {'data-key':'triage-row-' + id}, h('strong', {}, String(look.counts[id])), ' ' + (look.counts[id] === 1 ? one : many),
+      h('p', {className:'meta'}, (look.counts[id] === 1 ? thenOne : then) || triageWhere(look, id)))),
+    look.card ? h('a', {className:'btn outline sm', href:'#review', 'data-key':'triage-card'}, 'Answer the card on Review') : null,
+    look.last?.tickets?.length ? btn(look.last.tickets.length === 1 ? 'Undo the last triage (1 ticket)' : 'Undo the last triage (' + look.last.tickets.length + ' tickets)', 'triage-undo', 'undo', 'ghost sm') : null,
+  ].filter(Boolean));
+}
+async function loadTriage() {
+  triageState = 'loading'; drawTriage();
+  try {
+    const res = await fetch('/api/triage', {cache:'no-store'});
+    if (!res.ok) throw new Error(String(res.status));
+    triageLook = await res.json(); triageState = '';
+  } catch (_) { triageLook = null; triageState = 'error'; }
+  drawTriage();
+}
+async function triageDo(op) {
+  if (triageBusyRule || (typeof changeUnavailable === 'function' && changeUnavailable())) return;
+  triageBusyRule = op; drawTriage();
+  let result;
+  try { result = op === 'undo' ? await act('triage.undo', {}) : await act('triage.run', {}); } finally { triageBusyRule = ''; }
+  await loadTriage();
+  if (!result.ok) return window.orch.toast(changeError(result), 'error');
+  const did = result.state?.triage || {}, n = op === 'undo' ? did.undone : did.moved, count = n === 1 ? '1 ticket' : (n || 0) + ' tickets';
+  window.orch.toast(op === 'undo' ? count + ' put back' : [n ? count + ' moved' : 'No ticket moved', did.kept ? did.kept + ' left alone' : '', did.asked ? 'one card for you on Review' : ''].filter(Boolean).join(', '), 'ok');
+}
 function triageButton() {
   const n = triageCounts();
   if (snapshot || !tickets().length) return null;
@@ -1619,11 +1684,17 @@ function triageButton() {
   });
   // Owner pick 17 Nov (draft B): count and Start triage on one line, lanes in two columns, one short line under.
   // Starting a helper is never a one-click accident (UX D2/M1): the menu says what happens, then Start triage.
-  return h('details', {className:'menu', 'data-key':'triage'}, h('summary', {className:'btn outline sm'}, iconEl('spark'), 'Triage'),
-    h('div', {className:'menu-pop menu-pop-wide', role:'dialog', 'aria-label':'Triage'},
-      h('div', {className:'row between'}, title, start),
-      h('div', {className:'grid-2', role:'group', 'aria-label':'Lanes to go through'}, boxes),
-      h('p', {className:'meta'}, 'A helper updates, groups and closes them. Each change gets a line.')));
+  // ORCH-4983: the rules come first; the helper stays one fold below, for when a person wants judgement.
+  drawTriage();
+  const menu = h('details', {className:'menu menu-layer', 'data-key':'triage'}, h('summary', {className:'btn outline sm'}, iconEl('spark'), 'Triage'),
+    h('div', {className:'menu-pop menu-pop-wide', role:'dialog', 'aria-label':'Triage'}, triageBody,
+      h('details', {'data-key':'triage-helper'}, h('summary', {}, 'Ask a helper to look at them'),
+        h('div', {className:'stack'},
+          h('div', {className:'row between'}, title, start),
+          h('div', {className:'grid-2', role:'group', 'aria-label':'Lanes to go through'}, boxes),
+          h('p', {className:'meta'}, 'A helper updates, groups and closes them. Each change gets a line.')))));
+  menu.addEventListener('toggle', () => { if (menu.open && !triageBusyRule && triageState !== 'loading') loadTriage(); });
+  return menu;
 }
 function triageStart() {
   const node = button('Start triage', 'outline sm', startTriage);

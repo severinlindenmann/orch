@@ -220,3 +220,22 @@ def test_file_ref_ok_refuses_a_short_name_on_windows(root, monkeypatch):
     monkeypatch.setattr(safefile, "_DIR_FD", False)  # the Windows path
     assert not safefile.file_ref_ok(root, "ORCH~1/x.md")
     assert safefile.file_ref_ok(root, "docs/x.md")
+
+
+def test_a_space_file_is_read_by_the_same_rules(root, mode):
+    """ORCH-4981: a to-do's file: no hard link, no link, no path, nothing over the cap."""
+    d = root / ".orch" / "spaces" / "s_abc123" / "files"
+    d.mkdir(parents=True)
+    (d / "a plan.txt").write_text("hi")
+    os.link(root / ".orch" / "secrets" / "key.txt", d / "hard.txt")
+    os.symlink(root / ".orch" / "secrets" / "key.txt", d / "soft.txt")
+
+    def rd_space(name, cap=1000, sid="s_abc123"):
+        return safefile.read_space_file(root, sid, name, cap)
+
+    assert rd_space("a plan.txt") == b"hi"
+    for name in ("hard.txt", "soft.txt", "none.txt", "../files/a plan.txt", "..", ""):
+        assert rd_space(name) is None, name
+    assert rd_space("key.txt", sid="../../secrets") is None
+    with pytest.raises(safefile.TooLarge):
+        rd_space("a plan.txt", cap=1)

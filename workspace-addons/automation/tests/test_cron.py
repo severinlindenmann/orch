@@ -87,6 +87,13 @@ from orch_automation.loop import Scheduler
         ("every 15 minutes", "*/15 * * * *"),
         ("every 1 hour", "0 */1 * * *"),
         ("every 2 hours", "0 */2 * * *"),
+        ("every hour", "0 */1 * * *"),  # ORCH-4459
+        ("Every  Hour", "0 */1 * * *"),
+        ("every day at 9", "0 9 * * *"),
+        ("every day 07:30", "30 7 * * *"),
+        ("every day at 03:00", "0 3 * * *"),
+        ("daily at 07:30", "30 7 * * *"),
+        ("every monday at 08:00", "0 8 * * 1"),  # the words of the dashboard's role page
         ("monthly 1 09:00", "0 9 1 * *"),
     ],
 )
@@ -261,8 +268,14 @@ def test_ticket_agent_goes_to_run_start(ws):
 def test_interval_is_at_least_five_minutes():
     """Owner feedback 14 Nov (fb20): a repeat every N minutes starts at 5; hours are unchanged."""
     assert plain.parse("every 5 minutes", "UTC").cron == "*/5 * * * *"
-    for text in ("every 1 minute", "every 4 minutes"):
+    for text in ("every minute", "every 1 minute", "every 4 minutes"):
         with pytest.raises(plain.Plain, match="every 5 minutes"):
+            plain.parse(text, "UTC")
+
+
+def test_a_day_without_a_time_asks_for_the_time():
+    for text in ("every day", "daily"):
+        with pytest.raises(plain.Plain, match="every day 07:30"):
             plain.parse(text, "UTC")
 
 

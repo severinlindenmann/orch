@@ -1,7 +1,7 @@
 import XCTest
 @testable import OrchMobile
 
-/// ORCH-3434: an answer shows at once and is checked in the back: Sending -> Sent -> Accepted, Not sent -> Retry / Discard,
+/// ORCH-3434: an answer shows at once and is checked in the back: Sending -> Sent -> Accepted, Not sent -> Try again / Discard,
 /// with a haptic for the tap, the receipt and a refusal.
 @MainActor
 final class AnswerStatusTests: XCTestCase {

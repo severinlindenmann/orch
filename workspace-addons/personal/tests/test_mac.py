@@ -397,6 +397,110 @@ def test_a_failed_ack_brings_the_answer_again_but_the_file_lands_once(ws, rig, m
     assert again["settled"] == [] and len(attached) == 1 and not relay.results
 
 
+def _two_answers(ws, relay, pub, monkeypatch):
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    who = helper(monkeypatch)
+    relay.mac.folders["f_clients"]["files"]["big.pdf"] = b"%PDF-1.7 " + b"x" * (70 * 1024)
+    first = mac.send(ws, who, "mac.screenshot", {})["id"]
+    second = mac.send(ws, who, "mac.files_get", {"folder": "f_clients", "path": "big.pdf"})["id"]
+    relay.mac_answers(pub)
+    return first, second
+
+
+def _http(monkeypatch, answer):
+    """The real `_fetch_blob` over a relay whose file route answers `answer()` (bytes, or a core refusal)."""
+    from orch import net
+
+    monkeypatch.setattr(mac._relay(), "_cfg", lambda root: {"url": "https://relay.invalid"})
+    monkeypatch.setattr(net, "auth_headers", lambda cfg: {})
+    monkeypatch.setattr(net, "call", lambda *a, **kw: (200, answer()))
+
+
+def _core_refused(status):
+    from orch.errors import Refused as CoreRefused
+
+    e = CoreRefused("The relay can't be reached right now.")
+    e.status = status
+    return e
+
+
+REAL_FETCH = mac._fetch_blob
+
+
+def test_a_failed_file_download_keeps_the_other_answers_and_is_tried_again(ws, rig, monkeypatch):
+    relay, pub, attached = rig
+    first, second = _two_answers(ws, relay, pub, monkeypatch)
+    monkeypatch.setattr(mac, "_fetch_blob", REAL_FETCH)
+    up = {"now": False}
+
+    def answer():
+        if not up["now"]:
+            raise _core_refused(None)
+        return next(b for b in relay.blobs.values())
+
+    _http(monkeypatch, answer)
+    for _ in range(2):
+        got = mac.collect(ws)
+        assert got["later"] == 1 and len(attached) == 1  # the first file is on its ticket once
+    assert mac.request(ws, first)["state"] == "done"
+    assert mac.request(ws, second)["state"] == "open"
+    assert [r["reply_to"] for r in relay.results] == [second]  # only the open one waits at the relay
+    up["now"] = True
+    assert mac.collect(ws)["settled"] == [second]
+    assert len(attached) == 2 and not relay.results
+
+
+def test_a_file_the_relay_no_longer_has_does_not_block_later_answers(ws, rig, monkeypatch):
+    relay, pub, attached = rig
+    first, second = _two_answers(ws, relay, pub, monkeypatch)
+    relay.results.reverse()
+    monkeypatch.setattr(mac, "_fetch_blob", REAL_FETCH)
+
+    def gone():
+        raise _core_refused(404)
+
+    _http(monkeypatch, gone)
+    assert mac.collect(ws) == {"settled": [second, first], "ignored": 0, "later": 0}
+    assert mac.request(ws, second)["state"] == "unreadable" and len(attached) == 1 and not relay.results
+
+
+def test_waiting_for_an_answer_does_not_hammer_a_relay_that_keeps_the_file_back(ws, rig, monkeypatch):
+    monkeypatch.setattr(mac, "request", lambda root, rid: {"state": "open"})
+    calls, clock = [], {"t": 0.0}
+    monkeypatch.setattr(mac, "collect", lambda root, wait=0: calls.append(wait) or {"later": 1})
+    monkeypatch.setattr(mac.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(mac.time, "sleep", lambda s: clock.update(t=clock["t"] + s))
+    mac.wait_for(ws, "mq_x", 20)
+    assert len(calls) == 4
+
+
+def test_a_request_file_the_relay_did_not_take_is_removed(ws, rig, monkeypatch):
+    relay, pub, _ = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    who = helper(monkeypatch)
+    out = mac._dir(ws) / "out"
+    big = b"%PDF-1.7 " + b"x" * (70 * 1024)
+    kept = mac.send(ws, who, "mac.files_put", {"name": "a.pdf"}, file=big)["id"]
+    real = relay.call
+    for broken in ("/v1/mac/blobs", "/v1/mac/requests"):
+
+        def refuse(root, method, path, body=None, timeout=60, limit=None, broken=broken):
+            if path == broken:
+                e = mac.Refused("no")
+                e.status = 403
+                raise e
+            return real(root, method, path, body, timeout)
+
+        monkeypatch.setattr(mac, "_call", refuse)
+        with pytest.raises(mac.Refused):
+            mac.send(ws, who, "mac.files_put", {"name": "b.pdf"}, file=big)
+        assert [p.stem for p in out.glob("*.oms")] == [kept]
+    monkeypatch.setattr(mac, "_call", real)
+    (out / "mq_LEFTOVER.oms").write_bytes(b"x")  # from an older version
+    mac.collect(ws)
+    assert [p.stem for p in out.glob("*.oms")] == [kept]
+
+
 def test_an_answer_that_does_not_open_says_it_ran(ws, rig, monkeypatch):
     relay, pub, attached = rig
     mac.check_code_b(ws, _check(ws, relay, pub))
@@ -692,6 +796,32 @@ def test_mouse_and_keyboard_are_off_here_until_the_person_turns_them_on(ws, rig,
         mac.send(ws, who, "mac.session", {"minutes": 5, "apps": ["com.apple.iWork.Numbers"]})
     mac.set_feature(ws, "control", True)
     mac.send(ws, who, "mac.session", {"minutes": 5, "apps": ["com.apple.iWork.Numbers"]})
+
+
+def test_a_session_can_be_ended_after_mouse_and_keyboard_was_turned_off(ws, rig, monkeypatch):
+    relay, pub, _ = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    who = helper(monkeypatch)
+    mac.set_feature(ws, "control", False)  # by hand, not only the default
+    with pytest.raises(mac.Refused, match="turned off"):
+        mac.send(ws, who, "mac.control", {"sid": "ms_" + "A" * 26})
+    r = mac.send(ws, who, "mac.session_end", {"sid": "ms_" + "A" * 26})
+    assert relay.requests[r["id"]]["outer"]["action"] == "mac.session_end"
+
+
+def test_why_a_session_did_not_start_or_a_file_did_not_come_is_said(ws):
+    rec = {"action": "mac.session", "state": "refused", "decided": "rule", "reason": "front_never_listed"}
+    assert "in front" in mac.explain(rec) and "already running" not in mac.explain(rec)
+    rec = {"action": "mac.screenshot", "state": "failed", "reason": "upload_failed"}
+    assert (
+        mac.explain(rec) == "Screenshot: it ran on the Mac, but its file did not reach the relay. Ask again."
+    )
+
+
+def test_adding_this_mac_names_its_own_next_step(ws, rig, capsys):
+    assert cli.main(["--dir", str(ws), "add", "mac"]) == 0
+    out = capsys.readouterr().out
+    assert "orch personal mac status" in out and "way.toml" not in out
 
 
 def test_the_page_shows_a_session_as_one_row_not_each_step(ws, rig):
