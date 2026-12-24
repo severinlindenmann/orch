@@ -818,10 +818,13 @@ async fn deploy_inner(
     // files of older versions in S3 go; the new version's big files move in the background (ORCH-4026)
     let _ = db::s3_drop(&st.db.lock().unwrap(), "app", name, Some(&row.code_dir));
     crate::bigfiles::nudge(st);
-    let status = restarted.map_err(|e| ApiError {
-        message: "The new version is live, but it still runs with the variables from before your change. Restart the app in a few minutes.".into(),
-        ..e
-    })?;
+    // Never an error from here on: the switch happened, and an error makes the caller remove this version's
+    // files. A restart that could not be saved (rare: the row was written a moment ago) left the new version
+    // running as it was started; the operator's log says so.
+    let status = restarted.unwrap_or_else(|e| {
+        tracing::error!(app = %name, "variables changed during the deploy, but the restart was not saved: {}", e.message);
+        "running"
+    });
     Ok(json!({
         "name": name,
         "url": app_url(st, &m.reach, name, &w.id),
