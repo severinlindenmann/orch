@@ -151,7 +151,7 @@ def _sent_path(root: Path) -> Path | None:
 
 def _asks(text) -> bool:
     """The words hold a question mark (one inside a web address does not count)."""
-    return re.search(r"[?？؟]", re.sub(r"https?://\S+", "", str(text or ""))) is not None
+    return re.search(r"[?？؟]", re.sub(r"https?://\S*[^\s?？؟.,;:!)\]>\"']", "", str(text or ""))) is not None
 
 
 def _after_theirs(root: Path, msg: dict) -> bool:

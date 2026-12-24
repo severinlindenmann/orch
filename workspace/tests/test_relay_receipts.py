@@ -446,6 +446,16 @@ def test_a_new_question_after_their_answer_is_still_asked_about(proj, run, rel, 
     assert q["text"].startswith("No answer from Reports for 4 days.")
 
 
+def test_a_question_mark_right_after_a_web_address_counts(proj, run, rel, new_ticket):
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("Ask them")
+    _send(run, tid)
+    _answer(proj, run, rel, tid, 184, 1)
+    for text in ("Can you check https://example.com/list?", "Is it right (https://example.com/a)?"):
+        assert _watched(proj, _send(run, tid, text)), text
+
+
 def test_a_first_message_without_a_question_mark_is_still_asked_about(proj, run, rel, new_ticket):
     _listed(rel)
     connect(run, rel)
