@@ -123,6 +123,23 @@ def test_a_new_workspace_server_says_it_waits_for_a_persons_ok(ws, monkeypatch):
     assert "orch mcp ok files" in row["looks"][0]["fix"]
 
 
+def test_a_server_names_its_blocked_tools_also_while_it_waits_for_the_ok(ws, monkeypatch):
+    """ORCH-5410: orch mcp list, add and ok name them; a person who gives the OK from this page sees them too."""
+    from orch import mcplist, mcpsignin
+
+    monkeypatch.setattr(mcpsignin, "state", lambda *a: None)
+    server = {"url": "https://drive.example/mcp", "blocked_tools": ["create_file", "files.delete"]}
+    _ws_server(ws, "drive", server)
+    row = _item(model.build(ws), "drive")
+    assert row["blocked"] == "create_file, files.delete"
+    assert row["looks"][0]["fix"] == "Blocked tools: create_file, files.delete. In your terminal: orch mcp ok drive."
+    monkeypatch.setattr(mcplist, "oks", lambda root: {"drive": mcplist.version(server)})
+    row = _item(model.build(ws), "drive")
+    assert row["blocked"] == "create_file, files.delete" and row["looks"] == []
+    _ws_server(ws, "drive", {"url": "https://drive.example/mcp"})
+    assert "blocked" not in _item(model.build(ws), "drive")
+
+
 def test_reach_words_from_adapter_data():
     from orch import mcplist
 

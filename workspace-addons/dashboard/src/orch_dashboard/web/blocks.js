@@ -410,6 +410,7 @@ const OrchBlocks = (() => {
     if (row.childNodes.length) s.append(row);
     if (arr(p.facts).length) s.append(splitFacts(p.facts, it));
     if (p.note) s.append(el('p', 'muted', p.note));
+    if (arr(p.meters).length) s.append(levels(p.meters, p.look));
     if (p.log) s.append(splitLog(p.log, it));
     const dg = p.danger, da = dg && dg.action, dargs = da && da.args || {};
     if (dg && da && da.op === 'addon.act' && VERB.test(String(dargs.verb)) && dargs.target === it.id && dg.confirm && arr(dg.confirm.lines).length) {
@@ -721,10 +722,123 @@ const OrchBlocks = (() => {
   function convDraft(id, text) { if (WS_ID.test(String(id))) convDrafts.set(String(id), String(text).slice(0, 2000)); }
   function convSent(id) { convDrafts.delete(String(id)); }
 
+  // ---- The building kit (ORCH-4744, the owner picked draft D): one sentence on top, levels as bars or dials, a board
+  // of things as rows, tiles, bars or dials, and the add-on's own piece in a closed frame (pages/addon-own.js).
+  // A level always says itself in words; only warn and bad change its colour.
+  const LEVEL = {warn: ' is-near', 'needs-you': ' is-near', bad: ' is-full'};
+  function level(m, look) {
+    const max = Number(m.max) > 0 ? Number(m.max) : 100, share = Math.max(0, Math.min(100, Number(m.value) / max * 100)) || 0;
+    const words = m.text || (max === 100 ? m.value + '%' : m.value + ' of ' + max), d = el('div', look === 'dials' ? 'vb-dial' : 'vb-bar');
+    const near = LEVEL[tone(m.tone)] || '';
+    const mark = look === 'dials' ? el('div', 'vb-ring' + near) : el('div', 'progress' + near), inner = el('span', '', look === 'dials' ? Math.round(share) + '%' : '');
+    mark.setAttribute('role', 'img'); mark.setAttribute('aria-label', m.label + ': ' + words);
+    if (look === 'dials') mark.style.setProperty('--p', share.toFixed(1)); else inner.style.setProperty('--value', share.toFixed(1) + '%');
+    mark.append(inner);
+    const name = el(look === 'dials' ? 'strong' : 'span', '', m.label), said = el('span', 'vb-words', words);
+    d.append(...(look === 'dials' ? [mark, name, said] : [name, mark, said]));
+    return d;
+  }
+  function levels(items, look) {
+    const box = el('div', look === 'dials' ? 'vb-dials' : 'vb-bars');
+    box.append(...arr(items).map(m => level(m, look)));
+    return box;
+  }
+  const STATE_KIT = {good: 'ok', warn: 'warn', 'needs-you': 'warn', bad: 'bad', neutral: 'idle'};
+  const vbState = c => { const s = el('span', 'vb-st'), d = el('span', 'dot ' + STATE_KIT[tone(c.tone)]); d.setAttribute('aria-hidden', 'true'); s.append(d, el('span', '', c.label)); return s; };
+  const boardButtons = it => arr(it.actions).map(x => splitButton(x, it, 'btn outline sm')).filter(Boolean);
+  function boardItem(it, look) {
+    const tile = look === 'tiles', row = el(tile ? 'article' : 'li', tile ? 'card vb-tile' : look === 'rows' ? 'vb-row' : 'vb-thing');
+    row.dataset.tone = tone(it.state.tone);
+    const ic = iconNode(it.icon, 'vb-ic'), name = el('div', 'vb-name');
+    name.append(el('h3', '', it.title)); if (it.subtitle) name.append(el('span', 'subline', it.subtitle));
+    const acts = boardButtons(it), foot = el('div', 'vb-acts'); foot.append(...acts);
+    const text = it.text ? el('p', 'vb-text', it.text) : null, note = it.note ? el('span', 'meta', it.note) : null;
+    const many = arr(it.meters).length ? levels(it.meters, look === 'dials' ? 'dials' : 'bars') : null;
+    if (many && it.old) many.classList.add('is-old');
+    if (tile) {
+      const top = el('header', 'vb-tile-top'), body = el('div', 'vb-tile-body');
+      top.append(vbState(it.state)); if (ic) top.append(ic);
+      body.append(name); if (text) body.append(text);
+      row.append(top, body);
+      if (note || acts.length) { const f = el('footer', 'vb-tile-foot'); if (note) f.append(note); f.append(...acts); row.append(f); }
+      return row;
+    }
+    const head = look === 'rows' ? row : el('div', 'vb-head');
+    head.append(ic || el('span', 'vb-ic is-none'), name, vbState(it.state));
+    if (look === 'rows') { if (text || note) { const w = el('div', 'vb-say'); if (text) w.append(text); if (note) w.append(note); row.append(w); } if (acts.length) row.append(foot); return row; }
+    row.append(head); if (text) row.append(text); if (many) row.append(many); if (note) row.append(note); if (acts.length) row.append(foot);
+    return row;
+  }
+  function drawBoard(b) {
+    const look = ['tiles', 'bars', 'dials'].includes(b.look) ? b.look : 'rows', tiles = look === 'tiles';
+    const s = el('section', 'blk vb-board' + (tiles ? ' blk-above' : '')), head = blkHead(b), all = arr(b.items).filter(it => it && it.state && typeof it.title === 'string');
+    if (head) s.append(head);
+    if (!all.length) { const none = b.empty ? emptyState(b.empty) : el('p', 'blk-none', 'Nothing here yet.'), c = tiles ? el('div', 'card') : null; if (c) c.append(none); s.append(c || none); return s; }
+    const box = el(tiles ? 'div' : 'ul', tiles ? 'vb-tiles' : 'vb-list');
+    box.append(...all.map(it => boardItem(it, look))); s.append(box);
+    if (b.more > 0) s.append(el('p', 'blk-more', `+${b.more} more`));
+    return s;
+  }
+  function drawMeter(b) {
+    const s = el('section', 'blk'), head = blkHead(b), box = el('div', 'vb-pad');
+    if (head) s.append(head);
+    if (!arr(b.items).length) { s.append(b.empty ? emptyState(b.empty) : el('p', 'blk-none', 'Nothing here yet.')); return s; }
+    box.append(levels(b.items, b.look)); s.append(box);
+    if (b.more > 0) s.append(el('p', 'blk-more', `+${b.more} more`));
+    return s;
+  }
+  // Every button of a view as {verb, target, label, title, confirm, safe}: the only things an own page can press.
+  function viewButtons(blocks) {
+    const out = [], take = (x, it) => {
+      const a = x && x.action, args = a && a.args || {};
+      if (a && a.op === 'addon.act' && VERB.test(String(args.verb)) && it.id != null && args.target === it.id) out.push({verb: args.verb, target: it.id, label: String(x.label), title: String(it.title), confirm: x.confirm || null, safe: x.safe === true});
+    };
+    for (const b of arr(blocks)) {
+      if (b.type === 'board') arr(b.items).forEach(it => arr(it.actions).forEach(x => take(x, it)));
+      if (b.type === 'split') arr(b.groups).flatMap(g => arr(g.items)).forEach(it => [it.action, ...arr(it.question && it.question.buttons), ...arr(it.panel && it.panel.buttons)].forEach(x => take(x, it)));
+    }
+    return out;
+  }
+  // What the normal blocks call wrong, in words, worst first: orch writes it above an own page, which cannot hide it.
+  function viewWrong(blocks) {
+    const rank = {bad: 0, 'needs-you': 1, warn: 1}, seen = new Map();
+    let any = false;
+    const put = (t, words) => { any = true; if (rank[tone(t)] != null && !seen.has(words)) seen.set(words, tone(t)); };
+    for (const b of arr(blocks)) {
+      if (b.type === 'board') arr(b.items).forEach(it => { put(it.state.tone, it.title + ': ' + it.state.label); if (rank[tone(it.state.tone)] == null) arr(it.meters).forEach(m => { if (m.tone) put(m.tone, it.title + ': ' + m.label + ' ' + (m.text || m.value)); }); });
+      if (b.type === 'split') arr(b.groups).flatMap(g => arr(g.items)).forEach(it => put(it.state.tone, it.title + ': ' + it.state.label));
+      if (b.type === 'stat' && b.tone) put(b.tone, b.label + ': ' + b.value);
+      if (b.type === 'meter') arr(b.items).forEach(m => { if (m.tone) put(m.tone, m.label + ': ' + (m.text || m.value)); });
+      if (b.type === 'chips') arr(b.items).forEach(c => put(c.tone, c.label));
+      if (b.type === 'list') arr(b.items).forEach(it => { if (it.tone) put(it.tone, it.title); arr(it.chips).forEach(c => put(c.tone, it.title + ': ' + c.label)); });
+    }
+    if (!seen.size) for (const b of arr(blocks)) if (b.type === 'headline') put(b.tone, b.title);
+    const words = [...seen].sort((x, y) => rank[x[1]] - rank[y[1]]);
+    return {any, tone: words.length ? words[0][1] : 'good', words: words.map(w => w[0])};
+  }
+
   const draw = {
+    headline(b) {
+      const d = el('div', 'vb-line');
+      d.append(el('h2', '', b.title));
+      if (b.text) d.append(b.tone && b.tone !== 'neutral' ? vbState({label: b.text, tone: b.tone}) : el('p', 'muted', b.text));
+      return d;
+    },
+    meter: drawMeter,
+    board: drawBoard,
+    own(b) {   // drawn empty here; the page starts the frame in it (a redraw keeps a running one, by its key)
+      const s = el('section', 'blk'), head = blkHead(b), box = el('div', 'vb-own');
+      if (head) s.append(head);
+      box.dataset.ownFile = String(b.file); box.dataset.key = 'own-' + b.file;
+      box.setAttribute('role', 'group'); box.setAttribute('aria-label', String(b.title || 'Own piece'));
+      s.append(box);
+      return s;
+    },
     stat(b) {
       const d = el('div', 'stat t-' + tone(b.tone));
-      d.append(el('span', 'stat-value', b.value), el('span', 'stat-label', b.label));
+      const v = el('span', 'stat-value' + (String(b.value).length > 12 ? ' is-long' : ''), b.value);
+      d.append(v, el('span', 'stat-label', b.label));
+      if (b.text) d.append(el('span', 'stat-text', b.text));
       return d;
     },
     list(b) {
@@ -1113,7 +1227,7 @@ const OrchBlocks = (() => {
   }
   // a kit icon by a checked name, through icon() above (parsed as SVG); an unknown name draws nothing
   function iconNode(id, cls) {
-    if (typeof window === 'undefined' || !window.icon || !/^[a-z][a-z-]{0,23}$/.test(String(id)) || !window.icon(id, 16, '')) return null;
+    if (typeof window === 'undefined' || !window.icon || !/^[a-z][a-z-]{0,23}$/.test(String(id)) || !/<(path|rect|circle|polyline|line|ellipse)\b/.test(window.icon(id, 16, ''))) return null;   // a name the kit does not have draws nothing
     const s = el('span', cls); s.setAttribute('aria-hidden', 'true'); s.append(icon(id));
     return s;
   }
@@ -1410,9 +1524,20 @@ const OrchBlocks = (() => {
   // A pager button was pressed (the page binds the click): remember the page; the page then draws the view again.
   function listGo(title, to) { if (typeof title !== 'string' || !Number.isInteger(to) || to < 0) return false; listAt.set(title, to); return true; }
 
-  // Stats sit together in one row; everything else follows in order. Unknown types are skipped.
+  // Columns (ORCH-4744): what stands before the first block with a `column` goes over the whole width, then the columns,
+  // then the rest. A page with search or folding lists keeps one column: those redraw themselves in one place.
   function render(blocks, options) {
     opts = options || {};
+    const all = arr(blocks), first = all.findIndex(b => b && b.column), lay = opts.layout;
+    if (!['two', 'side'].includes(lay) || first < 0 || usesMenus(all, opts.find)) return renderFlow(all);
+    const root = document.createDocumentFragment(), cols = el('div', 'vb-cols is-' + lay);
+    for (const n of [1, 2]) { const c = el('div', 'vb-col'); c.append(renderFlow(all.filter(b => b && b.column === n))); if (c.childNodes.length) cols.append(c); }
+    if (cols.childNodes.length < 2) cols.className = 'vb-cols';
+    root.append(renderFlow(all.slice(0, first)), cols, renderFlow(all.slice(first).filter(b => b && !b.column)));
+    return root;
+  }
+  // Stats sit together in one row; everything else follows in order. Unknown types are skipped.
+  function renderFlow(blocks) {
     const find = opts.find && typeof opts.find === 'object' && typeof opts.find.placeholder === 'string' ? opts.find : null;
     if (usesMenus(blocks, find)) {   // ORCH-3484: search, menu lists, fold and sort (one live host, drawn again in place)
       const host = el('div', 'blk-menus'); host.dataset.menus = '';
@@ -1477,6 +1602,6 @@ const OrchBlocks = (() => {
     return root;
   }
   const appHash = to => typeof to === 'string' && APP.test(to) ? '#' + to.slice(4) : null;
-  return {render, duration, appHash, splitPick, splitLogShow, convDraft, convSent, roomNarrow, listOlder, listHasOlder, listGo};
+  return {render, duration, appHash, splitPick, splitLogShow, convDraft, convSent, roomNarrow, listOlder, listHasOlder, listGo, viewButtons, viewWrong, vbState};
 })();
 if (typeof module !== 'undefined') module.exports = OrchBlocks;
