@@ -304,9 +304,13 @@ let liveWallNeedsMemo = null;
 function liveWallSpaces() {
   try { return typeof spacesWaiting === 'function' ? array(spacesWaiting()) : []; } catch (e) { return []; }
 }
-// The wall's needs-you number: the main Review's (needsYouTotal) plus what waits in the Spaces (ORCH-5456).
+// The wall's needs-you number: the main Review's (needsYouTotal) plus what waits in the Spaces (ORCH-5456). The
+// Spaces' part is read with the list below, once per page state.
 function liveWallNeedTotal() {
-  return (typeof needsYouTotal === 'function' ? needsYouTotal() || 0 : 0) + liveWallSpaces().reduce((k, x) => k + x.n, 0);
+  liveWallNeeds();
+  const m = liveWallNeedsMemo, st = typeof state === 'object' ? state : null;
+  const inSpaces = m && st && m.state === st ? m.inSpaces : liveWallSpaces().reduce((k, x) => k + x.n, 0);
+  return (typeof needsYouTotal === 'function' ? needsYouTotal() || 0 : 0) + inSpaces;
 }
 function liveWallNeeds() {
   if (typeof needsToday !== 'function' || typeof ticketOf !== 'function') return [];
@@ -314,15 +318,16 @@ function liveWallNeeds() {
   if (st && m && m.state === st && m.tickets === st.tickets && m.needs === st.needs && m.counts === st.counts && m.runs === st.runs && m.spaces === st.spaces) return m.list;
   // ORCH-5456: the wall is the whole workspace, so also what waits in each Space's own Review (needsToday of a Space)
   let ids;
+  const spaces = liveWallSpaces();
   try {
-    ids = ['', ...liveWallSpaces().map(x => x.space.id)].flatMap(scope => {
+    ids = ['', ...spaces.map(x => x.space.id)].flatMap(scope => {
       const n = needsToday(scope);
       return [...array(n.askedItems).map(i => i.ticket), ...array(n.review).map(t => t.id), ...array(n.failed).map(([t]) => t.id)];
     });
   } catch (e) { return []; }
   const list = [...new Set(ids)].map(ticketOf).filter(Boolean).map(t => ({id:t.id, key:t.key || '', title:t.title || '',
     word:t.status === 'review' ? 'Review' : t.waiting_on?.start === true && !array(t.questions).some(q => q && q.answer == null) ? 'Could not start' : 'Needs you'}));
-  if (st) liveWallNeedsMemo = {state:st, tickets:st.tickets, needs:st.needs, counts:st.counts, runs:st.runs, spaces:st.spaces, list};
+  if (st) liveWallNeedsMemo = {state:st, tickets:st.tickets, needs:st.needs, counts:st.counts, runs:st.runs, spaces:st.spaces, list, inSpaces:spaces.reduce((k, x) => k + x.n, 0)};
   return list;
 }
 // One of the master's states (kit UI.state via stateNote) under the filter; its button is caught by the click below.

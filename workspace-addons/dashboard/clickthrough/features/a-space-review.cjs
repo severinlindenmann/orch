@@ -41,8 +41,10 @@ module.exports = {
     const tripCard = page.locator('.swipe-card:not(.under):not(.under2)', { hasText: 'Which flights do I book now?' }).first();
     await tripCard.waitFor({ timeout: 15000 });
     await page.evaluate(() => window.scrollTo(0, 120));
-    const y0 = await page.evaluate(() => window.scrollY);
-    must(y0 > 40, 'the Space Review does not scroll at 420 px height: ' + y0);
+    must(await page.evaluate(() => window.scrollY) > 40, 'the Space Review does not scroll at 420 px height');
+    // where the page stands at the click itself (the browser may scroll a little to reach the menu before it)
+    await page.evaluate(() => document.addEventListener('click', e => { if (e.target.closest?.('a[href]')) window.__clickY = window.scrollY; }, true));
+    const place = () => page.evaluate(() => ({ at: window.__clickY, now: window.scrollY }));
     if (await tripCard.locator('.swipe-more > summary').count()) {
       await tripCard.locator('.swipe-more > summary').click();
       await tripCard.getByRole('menuitem', { name: /^Open ticket/ }).click();
@@ -50,13 +52,13 @@ module.exports = {
     await page.locator('.review-ticket').waitFor({ timeout: 15000 });
     must(page.url().includes('#space/' + sid + '/review') && page.url().includes('ticket=' + trip), 'the ticket did not open in the Space Review: ' + page.url());
     await page.waitForTimeout(600);  // the shell's own scroll to the top would have landed by now
-    const y1 = await page.evaluate(() => window.scrollY);
-    must(Math.abs(y1 - y0) <= 2, 'opening the ticket moved the page: ' + y0 + ' -> ' + y1);
+    const opened = await place();
+    must(opened.at > 40 && Math.abs(opened.now - opened.at) <= 2, 'opening the ticket moved the page: ' + JSON.stringify(opened));
     await page.locator('.review-ticket').getByRole('link', { name: 'Close ticket' }).click();
     await page.locator('.review-ticket:not([data-leaving])').waitFor({ state: 'detached' });
     await page.waitForTimeout(600);
-    const y2 = await page.evaluate(() => window.scrollY);
-    must(Math.abs(y2 - y0) <= 2, 'closing the ticket moved the page: ' + y0 + ' -> ' + y2);
+    const closed = await place();
+    must(closed.at > 40 && Math.abs(closed.now - closed.at) <= 2, 'closing the ticket moved the page: ' + JSON.stringify(closed));
     await page.setViewportSize({ width: 1280, height: 900 });
 
     // the Work tab: one line in the head, "Asks you" on the ticket's row, no Needs you list
