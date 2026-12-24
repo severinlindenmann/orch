@@ -848,6 +848,23 @@ pub fn load_or_create_key(path: &std::path::Path) -> std::io::Result<[u8; 32]> {
     read_key(path)?.ok_or_else(|| std::io::Error::other("app-cap.key missing after write"))
 }
 
+/// Writes a whole 0600 file: a temp file beside it, on the disk, then its name. A failure leaves nothing.
+pub fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension(format!("tmp-{}", rand_id(8)));
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(&tmp)
+        .and_then(|mut f| f.write_all(bytes).and_then(|_| f.sync_all()))
+        .and_then(|_| std::fs::rename(&tmp, path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })?;
+    sync_dir(path)
+}
+
 /// fsync the folder that holds `path` (no-op where folders cannot be opened, e.g. Windows).
 fn sync_dir(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(unix)]

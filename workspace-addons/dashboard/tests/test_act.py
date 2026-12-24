@@ -1971,6 +1971,11 @@ def test_settings_carry_ask_when_and_budget(tmp_path):
     assert s["budget"] is None
     askwhen.save(ws, ["Money"])
     assert load_settings(ws, None)["ask_when"] == {"lines": ["Money"], "own": True, "other": True}
+    askwhen.path(ws).write_bytes(
+        "- Prüfe zuerst\n".encode("cp1252")
+    )  # ORCH-5451: named, never the default list
+    bad = load_settings(ws, None)["ask_when"]
+    assert bad["own"] is True and bad["lines"] == [] and "UTF-8" in bad["unreadable"]
 
 
 def test_check_wont_do_argv():
@@ -2099,6 +2104,15 @@ def test_triage_start_takes_only_known_lanes():
     ):
         with pytest.raises(BadRequest):
             build_argv("triage.start", bad)
+
+
+def test_triage_by_rule_and_its_undo_take_nothing():
+    from orch_dashboard.actions import BadRequest, build_argv
+
+    for op, argv in (("triage.run", ["triage", "--json"]), ("triage.undo", ["triage", "--undo", "--json"])):
+        assert build_argv(op, {})[: len(argv)] == argv
+        with pytest.raises(BadRequest):
+            build_argv(op, {"ticket": "t_x"})
 
 
 def test_copies_remove_orphaned_takes_one_folder_name_only():
@@ -2634,13 +2648,18 @@ def test_discard_is_the_persons_answer_discard():
     """ORCH-3069: Discard on a question card is `orch answer <t> <q> --discard`, by the person; nothing else."""
     from orch_dashboard.actions import BadRequest, build_argv
 
-    argv = build_argv("question.discard", {"ticket": "t_abcdef", "question": "q3"})
+    d = "a" * 64
+    argv = build_argv("question.discard", {"ticket": "t_abcdef", "question": "q3", "digest": d})
     assert argv[:6] == ["answer", "t_abcdef", "q3", "--discard", "--via", "dashboard"]
+    # ORCH-5522: the question as the card showed it goes along, so one changed meanwhile is refused
+    assert argv[6:8] == ["--question-digest", d]
     assert argv[argv.index("--by") + 1].startswith("human:") and "--" not in argv
     for bad in (
-        {"ticket": "t_abcdef", "question": "q3; ls"},
-        {"ticket": "../x", "question": "q3"},
-        {"ticket": "t_abcdef", "question": "q3", "answer": "Yes"},
+        {"ticket": "t_abcdef", "question": "q3; ls", "digest": d},
+        {"ticket": "../x", "question": "q3", "digest": d},
+        {"ticket": "t_abcdef", "question": "q3", "answer": "Yes", "digest": d},
+        {"ticket": "t_abcdef", "question": "q3"},  # no digest, no discard
+        {"ticket": "t_abcdef", "question": "q3", "digest": "--by"},
     ):
         with pytest.raises(BadRequest):
             build_argv("question.discard", bad)

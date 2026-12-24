@@ -569,11 +569,19 @@ export ORCH_TOKEN='your-access-key'</pre></div></section><section class="card">$
     skTimer = setTimeout(() => { if (current === generation) view.innerHTML = loadingMarkup(route); }, 300);
     try {
       // Validate the token even when opening a form directly after signing in.
-      const workspaceData = await api('/admin/api/workspaces?limit=100');
-      if (current !== generation) return;
+      // ORCH-5655: every page of the list, so the counts and the list are whole past 100 workspaces.
+      const list = [], seen = new Set();
+      for (let after = ''; ;) {
+        const page = await api(`/admin/api/workspaces?limit=100${after ? `&after=${encodeURIComponent(after)}` : ''}`);
+        if (current !== generation) return;
+        list.push(...(page.items || []));
+        if (!page.next) break;
+        if (seen.has(page.next)) throw new Error('The server repeated a page. Try again.');
+        seen.add(after = page.next);
+      }
       verified = true;
       setSignedIn(true);
-      workspaces = workspaceData.items || [];
+      workspaces = list;
       lastUpdated = Date.now(); tickUpdated();
       const sum = k => workspaces.reduce((n, w) => n + (Number(w[k]) || 0), 0);
       document.querySelector('#count-workspaces').textContent = workspaces.length;
@@ -649,14 +657,6 @@ export ORCH_TOKEN='your-access-key'</pre></div></section><section class="card">$
     login();
   }
   document.querySelector('#sign-out').addEventListener('click', signOut);
-  // Optional deployment metadata; never infer a sibling host or send it our key.
-  try {
-    const address = document.querySelector('meta[name="relay-admin-url"]')?.content;
-    const url = new URL(address);
-    if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) {
-      const link = document.querySelector('#other-portal'); link.href = url.href; link.hidden = false;
-    }
-  } catch (_) { /* No configured admin address. */ }
   // P-011: skip past the menu to the page title without changing the address.
   document.querySelector('[data-skip]')?.addEventListener('click', e => { e.preventDefault(); const h = view.querySelector('h1'); (h || view).focus(); });
   document.querySelector('#menu-toggle').addEventListener('click', e => {

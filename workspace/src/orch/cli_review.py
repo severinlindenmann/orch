@@ -579,12 +579,7 @@ def build_card(root: Path, args, tid: str | None = None) -> tuple[dict, list[str
         card["ok_label"] = "Merge"  # the button says what the click does (review.merge_url checks it)
         card.setdefault(
             "why",
-            (
-                "It changes a CI workflow, so GitHub waits for you to approve it: your click approves "
-                "this exact version and merges it with your own GitHub login."
-                if wf
-                else "Your click merges it on GitHub with your own GitHub login."
-            )
+            MERGE_WHY[bool(wf)]
             + (
                 " When you allowed it in Settings, it merges by itself once every check is green."
                 if getattr(args, "release", False)
@@ -640,6 +635,22 @@ def _with_workflow(pv: dict, wf: dict | None) -> dict:
     return pv
 
 
+# why a Merge card is asked, by "it changes a CI workflow" (ORCH-305)
+MERGE_WHY = {
+    False: "Your click merges it on GitHub with your own GitHub login.",
+    True: "It changes a CI workflow, so GitHub waits for you to approve it: your click approves "
+    "this exact version and merges it with your own GitHub login.",
+}
+WORKFLOW_LINK = "Workflow changes"
+
+
+def merge_links(links: list[dict] | None, url: str, wf: dict | None) -> list[dict] | None:
+    """The card's links, with the diff itself when the pull request changes a CI workflow (ORCH-305)."""
+    if not wf or len(links or []) >= LINKS_MAX:
+        return links
+    return [*(links or []), {"label": WORKFLOW_LINK, "url": url + "/files"}]
+
+
 def merge_preview(root: Path, url: str, head: str, info: dict | None, wf: dict | None = None) -> dict:
     """A merge card's box (ORCH-183, owner 17 Nov, after a design challenge): the checks as a status line,
     "What goes out · N changes" with one row per pull request (GitHub's title first, its ticket key and
@@ -691,8 +702,9 @@ def has_card_flags(args) -> bool:
     return any(getattr(args, k, None) is not None for k in CARD_KINDS)
 
 
-def ask_card(args, root: Path, tid: str, by: str) -> tuple[dict, dict]:
-    """`orch ask TICKET TEXT --draft|--link|--plan|--choose TITLE ...`: the question with a card on it."""
+def ask_card(args, root: Path, tid: str, by: str, *, from_ticket: str | None = None) -> tuple[dict, dict]:
+    """`orch ask TICKET TEXT --draft|--link|--plan|--choose TITLE ...`: the question with a card on it.
+    from_ticket (ORCH-2509, ORCH-5659): the ticket of the helper run that asks, as for a plain question."""
     if not args.then and getattr(args, "run", None) is None:
         raise Refused(
             "A card needs --then: what happens after the answer.",
@@ -710,8 +722,7 @@ def ask_card(args, root: Path, tid: str, by: str) -> tuple[dict, dict]:
             args.open = args.ci_shots
     card, options, suggest, _title = _guard(build_card, root, args, tid)
     links = _guard(links_of, getattr(args, "ref", None) or [])
-    if getattr(args, "merge_workflow", None) and len(links or []) < LINKS_MAX:  # ORCH-305: the diff itself
-        links = [*(links or []), {"label": "Workflow changes", "url": args.open + "/files"}]
+    links = merge_links(links, args.open, getattr(args, "merge_workflow", None))
     card, shown = _guard(review.prepare_card, root, tid, card)
     action = None
     if getattr(args, "merge", False):
@@ -736,6 +747,7 @@ def ask_card(args, root: Path, tid: str, by: str) -> tuple[dict, dict]:
         facts=getattr(args, "fact", None),
         due=getattr(args, "due", None),
         said=getattr(args, "said", None),
+        from_ticket=from_ticket,
     )
 
 
@@ -795,6 +807,7 @@ def _answered(root: Path, limit: int | None = None) -> list[dict]:
                     "key": q["id"],
                     "by": q.get("answered_by"),
                     "via": q.get("via"),
+                    **({"device": q["device"]} if q.get("device") else {}),
                     "at": q.get("at"),
                     "card": q.get("card") or {},
                     "shown": q.get("shown"),
@@ -1039,8 +1052,8 @@ def _run(args, root: Path) -> None:
 
         with contextlib.suppress(Refused, KeyError):
             q = next(x for x in tickets.load(root, t["id"])["questions"] if x["id"] == args.key)
-            entry = {"id": args.key, "answer": q.get("answer"), "decision": q.get("decision")}
-            runs_live.pass_answer(root, t["id"], entry, who, wait=False)
+            # ORCH-5659: the stored question itself; it names the ticket whose helper asked (from_ticket)
+            runs_live.pass_answer(root, t["id"], q, who, wait=False)
     words = res.get("error") or res["output"][-300:]
     _out(args, res, ("Ran it: " if res["ok"] else "It did not work: ") + words)
     if not res["ok"]:
