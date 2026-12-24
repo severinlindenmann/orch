@@ -371,6 +371,16 @@ def test_dry_run_opens_nothing_and_keeps_no_state(ws):
     assert res["opened"][0]["ticket"] is None and _titles(ws) == [] and doctorpass.last(ws) == {}
 
 
+def test_dry_run_says_would_open_and_never_opened(ws):
+    """ORCH-5697: the summary line of a dry run counted what it would open as "ticket(s) opened"."""
+    from orch import cli_leave
+
+    dry = cli_leave._pass_text(doctorpass.run_pass(ws, sim={**FINE, "procs": []}, apply=False, cleanup=False))
+    assert "1 ticket(s) would open" in dry and "opened" not in dry
+    real = cli_leave._pass_text(_pass(ws, procs=[]))
+    assert "1 ticket(s) opened" in real and "would open" not in real
+
+
 def test_problem_tickets_go_under_the_parent_when_set(ws):
     parent = tickets.create(ws, "Machine health", "human:owner")
     doctorpass.save_setup(ws, {**SETUP, "parent": parent["key"]})

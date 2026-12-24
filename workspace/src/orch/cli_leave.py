@@ -882,8 +882,11 @@ def _pass_text(res: dict) -> str:
         out.append(f"opened {o['ticket']}: {o['title']}" if o["ticket"] else f"would open: {o['title']}")
     if res["hold"]:
         out.append(f"automatic helper starts {res['hold']} (disk {res['disk_free_gb']} GB free)")
+    made = sum(1 for o in res["opened"] if o["ticket"])
+    planned = len(res["opened"]) - made  # a dry run opens nothing: it says what it would open
+    tickets_part = f"{planned} ticket(s) would open" if planned and not made else f"{made} ticket(s) opened"
     out.append(
-        f"{len(res['problems'])} problem(s), {len(res['opened'])} ticket(s) opened, "
+        f"{len(res['problems'])} problem(s), {tickets_part}, "
         f"{len(res['kept'])} already open; disk {res['disk_free_gb']} GB free"
     )
     return "\n".join(out)
