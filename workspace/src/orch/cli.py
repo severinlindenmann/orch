@@ -966,7 +966,7 @@ def _ticket_parsers(sub, common):
     x.add_argument(
         "--search",
         metavar="TEXT",
-        help="only tickets with these words in the title, tasks, note or description, or this number",
+        help="only tickets with these words in the title, tasks, note, description or result, or this number",
     )
     wait = x.add_mutually_exclusive_group()
     wait.add_argument("--waiting", action="store_true", help="only tickets waiting on a person: a question")
