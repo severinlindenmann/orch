@@ -143,7 +143,7 @@ def _own(lock: Path) -> bool:
     """Is this lock still this process's own? A holder never removes another holder's lock. A lock that can't
     be read right now counts as its own (it made it, and nobody else removes a live holder's lock)."""
     try:
-        return lock.read_text(encoding="utf-8") == procs.own_token()
+        return lock.read_text(encoding="utf-8", errors="replace") == procs.own_token()
     except FileNotFoundError:
         return False
     except OSError:
