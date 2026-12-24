@@ -242,7 +242,7 @@ def test_an_old_token_browser_cannot_make_the_sign_in_link_for_another_device(li
 def test_a_password_or_relay_sign_in_is_not_told_to_log_in_with_a_token(live, monkeypatch, door):
     """ORCH-5599: these people signed in without a token; the refusal says how they get in on the other
     device."""
-    root, start, _ = live
+    _, start, _ = live
     port = start()
     cookie, page = _relay_signin(monkeypatch, "member", door=door)
     st, _, body = req(port, "POST", "/session/device-link", {}, cookie=cookie, page=page)
