@@ -135,7 +135,8 @@ tokens file is removed once no such browser is left.
   decide" and is answered on Review.
 - **Start here:** while the workspace has no ticket, Home leads with a small card: 1 orch is set up, 2 Sign in your
   helper (or "Set up a helper" when no helper tool is on this computer), 3 Write your first ticket. Only the next open
-  step is a filled button. The card is gone once the first ticket exists.
+  step is a filled button. The card is gone once the first ticket exists. `orch init` in a terminal can make a starter
+  ticket ("Set up this workspace"); then there is a ticket from the start and the card does not show.
 - **Review:** below 721 px wide (a phone) the card comes first. One row stands above it ("Review, 2 of 13 need you",
   the arrows, Undo); a tap on the row opens the tabs (Waiting, the groups, Answered), Auto Review and the list.
   **Answered > Done by itself** lists what orch decided without a card, each line with one way back (Undo, or Release

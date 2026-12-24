@@ -12,12 +12,14 @@ In the dashboard, open **Spaces**.
 1. Press **New space**. Give it a name ("Trade fair"), a one-line goal and, if you like, an end date. Press **Make the space**.
 2. In **Work**, type in **Add a task and press Enter** and choose where it lands (Now, Next, Later or Ideas). This
    makes a to-do, a one-line item that is not a ticket yet. A pasted screenshot goes with it.
-3. Write **Space notes**: who it is for, what matters, what to avoid. Every helper in the space reads them first.
-4. Add rows to **Run now** and press **Start Run now**. Each to-do becomes a ticket and gets its own helper. You can
-   set one to run after another. Rows over the limit wait for a free helper.
+3. On the **Files** or **Links** tab, open **Space notes** and write who it is for, what matters, what to avoid.
+   Every helper in the space reads them first.
+4. Add rows to **Run now** and press **Start** (the button shows how many, for example **Start 3**). Each to-do
+   becomes a ticket and gets its own helper. You can set one to run after another. Rows over the limit wait for a
+   free helper.
 5. Questions from these tickets wait in the space's **Review** tab. Answer them there.
-6. When the topic is over, choose **Finish space**. Open tickets stay on the ticket list, and you can open the space
-   again later.
+6. When the topic is over, open the **⋯** menu at the top right and choose **Finish space**. Open tickets stay
+   on the ticket list, and you can open the space again later.
 
 The same in a terminal:
 
