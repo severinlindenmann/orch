@@ -404,10 +404,12 @@ def test_a_persons_start_of_a_ticket_that_waits_on_another_begins_when_a_place_i
     assert runs_live.line_status(proj)["waiting"] == [b]  # Home and Tickets > Queue
     shown = run("ticket", "show", b)[1]
     assert "waits in line for a free helper place (number 1 of 1): 2 helpers are working at once" in shown
+    assert run("run", "start", b, *who)[0] == 2  # pressed again: one place, said once
+    assert [h["text"] for h in tickets.load(proj, b)["history"]].count(runs_live.START_KEPT) == 1
     assert run("run", "stop", a, *who)[0] == 0
     rec = _until(lambda: runs.read(proj, b), what="the waiting ticket's start began")
     assert rec["mode"] == "live" and runs_live.waiting_line(proj) == []
-    assert "waits in line" not in run("ticket", "show", b)[1]
+    assert "for a free helper place (number" not in run("ticket", "show", b)[1]
 
 
 @needs_tmux

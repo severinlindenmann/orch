@@ -43,6 +43,7 @@ if(s==='waiting'&&P.get('away')){  // ORCH-5470 (?s=waiting&away=1): the other t
   ps[1].textContent='That ticket is in Marketing, not in this one. Marketing tells this workspace only when its person allowed it.';
   const act=$('.activity-list span');if(act)act.textContent='Waiting on ticket '+where+': starts when it is '+EVENTS[on].replace(/^is /,'')+'.';
 }
+if(s==='waiting'&&P.get('line'))heading(me.key,me.title,'○ Waiting','Waits in line for a free helper place.');  // ORCH-5430 (?s=waiting&line=1): started by a person, every helper place taken
 if(s==='dropped'){
   heading(me.key,me.title,'! Needs you','Waiting for your answer.');
   card=mk('section','card attention decision');card.setAttribute('aria-label','Your answer');
