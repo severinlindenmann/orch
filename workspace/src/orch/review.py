@@ -999,6 +999,32 @@ def _ideas_sorted(q: dict, note) -> tuple[dict, object]:
     return {w: [x for x, got in zip(ideas, word, strict=True) if got == w] for w in IDEAS_SORT}, rest
 
 
+def _line_picks(q: dict, note) -> tuple[dict, object]:
+    """ORCH-4983: a card whose lines have their own answers (`idea_words`): the note's
+    {"picks": {"1": "Drop"}}, line numbers from 1 with the very words the person pressed. Anything else is
+    refused, also Keep, Later and No from a page that is older than these answers: a click never does
+    something it did not say. A line not named stays unanswered; no line at all is no answer.
+    Returns ({"1": "Move it up"}, the note without "picks")."""
+    if isinstance(note, str) and note.strip():
+        try:
+            note = json.loads(note)
+        except ValueError as e:
+            raise BadVerdict("A note must be JSON.") from e
+    got = note.get("picks") if isinstance(note, dict) else None
+    if isinstance(note, dict) and "ideas" in note:
+        raise BadVerdict("This page is older than the card. Reload it, then answer again.")
+    if not isinstance(got, dict) or not got:
+        raise BadVerdict("Answer at least one line, then save.")
+    words = q["idea_words"]
+    for n, w in got.items():
+        if not (isinstance(n, str) and n.isascii() and n.isdigit() and 1 <= int(n) <= len(words)):
+            raise BadVerdict(f"Line numbers go from 1 to {len(words)}.")
+        if w not in words[int(n) - 1]:
+            raise BadVerdict(f"Line {n} has no such answer. Its answers: {', '.join(words[int(n) - 1])}.")
+    picks = {str(int(n)): w for n, w in sorted(got.items(), key=lambda x: int(x[0]))}
+    return picks, {k: v for k, v in note.items() if k != "picks"}
+
+
 def ideas_summary(sorted_: dict) -> str:
     """One plain line for the helper: "Keep: A; B. No: C. Later: D." (empty parts left out)."""
     names = {"keep": "Keep", "no": "No", "later": "Later"}
@@ -1011,6 +1037,12 @@ def _decision(q: dict, card: dict, verdict: str, picked, note) -> dict:
     if verdict == "ok" and isinstance(q.get("ideas"), list) and "card" not in q:
         if picked is not None:
             raise BadVerdict("An ideas question has no options to pick: sort the ideas.")
+        if isinstance(q.get("idea_words"), list):
+            picks, note = _line_picks(q, note)
+            d = _bare("approve", None, [], _note_bv(note))
+            d["picks"] = picks
+            d["summary"] = _clip("; ".join(f"{n} {w}" for n, w in picks.items()), 400) + "."
+            return d
         sorted_, note = _ideas_sorted(q, note)
         d = _bare("approve", None, [], _note_bv(note))
         d["ideas"], d["summary"] = sorted_, ideas_summary(sorted_)
@@ -2218,7 +2250,8 @@ def change(
     d["replaces"] = qid
     entry = {
         k: old[k]
-        for k in ("text", "options", "recommended", "kind", "action", "check", "card", "shown")
+        # from_ticket (ORCH-5659): the changed answer goes to the helper that asked, as the first one did
+        for k in ("text", "options", "recommended", "kind", "action", "check", "card", "shown", "from_ticket")
         if old.get(k) is not None or k in ("options", "recommended")
     }
     entry["answer"] = _plain_answer(old, d)
@@ -2256,6 +2289,17 @@ def _stack_tickets(root: Path) -> list[dict]:
             except Exception:  # noqa: BLE001 - a ticket that cannot be read holds no card (as list_all skips it)
                 continue
     return out
+
+
+def _waiting_rows(root: Path, stored: list[dict]) -> list[dict]:
+    """Every ticket's id, key, status and wait, to tell which tickets wait on a card's ticket (ORCH-5059):
+    the index rows; without the index the tickets that hold a card."""
+    try:
+        from orch import ticketindex
+
+        return ticketindex.rows(root)
+    except Exception:  # noqa: BLE001 - no index (or a broken one): the tickets already read
+        return [t for t in stored if isinstance(t, dict)]
 
 
 def _plan_rows(root: Path) -> list[dict]:
@@ -2318,7 +2362,8 @@ def stack(root: Path) -> list[dict]:
     when its ticket is in a Space (ORCH-4412; not part of the card or its digest) (a question
     also has `one_tap`: answered with one tap on its named answer, ORCH-1847) and, when the
     question belongs to a task, `about` (its text, one line) and `task` (its id). Neither is part of the card
-    or its digest."""
+    or its digest. `joint` marks a ticket's same-worded questions, which the page shows as one card
+    (jointcards.py)."""
     from orch import (
         needs,  # needs imports tickets; no cycle back
         reviewer,  # reviewer reads review's facts; imported here, no cycle at load
@@ -2416,6 +2461,8 @@ def stack(root: Path) -> list[dict]:
                             if isinstance(q.get("ideas"), list)
                             else {}
                         ),
+                        # ORCH-4983: each line's own answers (triage's card)
+                        **({"idea_words": q["idea_words"]} if isinstance(q.get("idea_words"), list) else {}),
                         **({"left_from": q["left_from"]} if isinstance(q.get("left_from"), str) else {}),
                         # ORCH-3205: pictures of the card the phone did not get (the phone secret check)
                         **(
@@ -2450,6 +2497,23 @@ def stack(root: Path) -> list[dict]:
                     **({"closes_in_list": listed} if listed else {}),
                 }
             )
+    # ORCH-5059: what really waits (Work waits / Look at the result / Can wait), from facts on the ticket
+    from orch import attention
+
+    by_id = {t.get("id"): t for t in shown if isinstance(t, dict)}
+    waited = attention.waited_on(_waiting_rows(root, stored)) if out else {}
+    for r in out:
+        asked = next(
+            (
+                q.get("asked_by")
+                for q in (by_id.get(r["ticket"]) or {}).get("questions") or []
+                if isinstance(q, dict) and q.get("id") == r["key"]
+            ),
+            None,
+        )
+        r["waits"] = attention.waits_of(
+            {**r, "asked_by": asked}, by_id.get(r["ticket"]), waited.get(r["ticket"])
+        )
     # grouped: the ticket (round) with the longest-waiting card first, then its tasks in checklist order,
     # cards without a task last; inside a group oldest first
     oldest: dict[str, str] = {}
@@ -2457,7 +2521,8 @@ def stack(root: Path) -> list[dict]:
         oldest[r["ticket"]] = min(oldest.get(r["ticket"], r["since"] or ""), r["since"] or "")
     out.sort(
         key=lambda r: (
-            cardkinds.lane_rank(r),  # R2 A (owner, 25 Nov): what holds up work first, then by what you do
+            attention.waits_rank(r),  # ORCH-5059: what really waits first
+            cardkinds.lane_rank(r),  # R2 A (owner, 25 Nov): then by what you do
             oldest[r["ticket"]],
             r["ticket"],
             order[r["ticket"]].get(r["task"], 1 << 20) if r.get("task") else 1 << 30,
@@ -2466,9 +2531,10 @@ def stack(root: Path) -> list[dict]:
         )
     )
     # ORCH-2184: Quick look / Short decision / Take your time (only orders the work)
-    from orch import attention
+    attention.tag(out)
+    from orch import jointcards
 
-    return attention.tag(out)
+    return jointcards.tag(out, by_id)  # ORCH-5059: one ticket's same-worded questions, one card on the page
 
 
 # ---------------------------------------------------------------- what a helper reads

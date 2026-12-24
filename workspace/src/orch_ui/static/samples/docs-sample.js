@@ -351,7 +351,8 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "orch refuses evidence that contains a password or key, and refuses a question that asks you for one.",
-    "When a check it ran fails twice on the same task, the ticket moves up to the big model by itself."
+    "When a check it ran fails twice on the same task, the ticket moves up to the big model by itself.",
+    "Every helper reads the rules of this workspace first: its services, people and style. Once a week a helper checks the lines nobody looked at for 4 weeks."
    ],
    "related": [
     "questions",
@@ -385,6 +386,10 @@ window.DOCS_SAMPLE = {
      [
       ".orch/run/logs/",
       "what each helper run printed"
+     ],
+     [
+      ".orch/workspace-rules.md",
+      "the rules of this workspace (orch rules show)"
      ]
     ],
     "live": [
@@ -545,7 +550,7 @@ window.DOCS_SAMPLE = {
        "then": "Smaller model"
       },
       {
-       "if": "A draft or design, several tickets in one, or 8 or more open tasks",
+       "if": "A draft or design, or 8 or more open tasks",
        "then": "Big model"
       }
      ]
@@ -622,7 +627,9 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
+    "You choose how many, up to 20, in Settings, Limits or on the Queue tab. Helpers can only lower the number.",
     "A brake stops runaway work: at most 20 automatic starts per ticket per day, and Pause stops all new starts.",
+    "Automatic work also waits in line while the helper tool is missing or not signed in, and goes on by itself after that. What you start yourself is not held back.",
     "The Queue tab on the Tickets page shows who works now, what starts next and about when, the tickets that start after another one, and the start settings.",
     "Helpers take turns on a shared browser, mailbox or app deploy. A turn ends by itself, and you never wait for one."
    ],
@@ -904,7 +911,7 @@ window.DOCS_SAMPLE = {
      "branch": [
       {
        "if": "After 45 seconds",
-       "then": "A nudge"
+       "then": "A reminder"
       },
       {
        "if": "Still idle later",
@@ -957,6 +964,20 @@ window.DOCS_SAMPLE = {
      ]
     },
     {
+     "who": "orch",
+     "text": "Triage looks at the ticket list every night",
+     "branch": [
+      {
+       "if": "Only the merge is left, all steps are done, or its wait is over",
+       "then": "It moves the ticket, with a line and Undo"
+      },
+      {
+       "if": "A wait on Backlog, a closed parent, 14 quiet days, or two that look alike",
+       "then": "One card asks you"
+      }
+     ]
+    },
+    {
      "who": "helper",
      "text": "One manager helper per workspace is always there",
      "detail": "It keeps its conversation across stops and never waits its turn.",
@@ -983,6 +1004,10 @@ window.DOCS_SAMPLE = {
      [
       "orch wait <id> --until <time>",
       "wake a ticket later"
+     ],
+     [
+      "orch triage",
+      "tidy the ticket list now (--undo puts it back)"
      ],
      [
       "orch manager status",
@@ -1247,7 +1272,7 @@ window.DOCS_SAMPLE = {
     {
      "who": "you",
      "text": "You sign in once, if the server needs it",
-     "detail": "orch keeps the sign-in outside the folder, bound to that server's address. No sign-in per tool."
+     "detail": "orch keeps the sign-in outside the folder, bound to that server's address. No sign-in per tool. From another device it finishes by itself when orch has an https address or a relay."
     },
     {
      "who": "orch",
@@ -2427,8 +2452,8 @@ window.DOCS_SAMPLE = {
       "the live page of one ticket"
      ],
      [
-      "orch focus status",
-      "is it running, and where?"
+      "orch focus setup",
+      "is everything Focus needs here?"
      ]
     ],
     "live": [
@@ -2778,7 +2803,8 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "Changes to the checks themselves, and merges you press on a card, run alone.",
-    "A pull request that fell behind is checked once on top of develop; nobody updates it by hand."
+    "A pull request that fell behind is checked once on top of develop; nobody updates it by hand.",
+    "One built on another that has an open security finding waits until that one is fixed."
    ],
    "related": [
     "review"

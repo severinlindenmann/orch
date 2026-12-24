@@ -39,13 +39,15 @@ def _ints(d) -> dict[str, int]:
 
 
 def taken(root: Path) -> dict[str, int]:
-    """{name: version} of the shared skills the last relay update put into this workspace."""
+    """{name: version} of the shared skills the last relay update put into this workspace, without the ones the
+    person removed here since: a remove writes only the removed list, the names stay until the next update."""
     doc = shared._shared_doc(root)
     names = doc.get("skills")
     offered = shared.offered(root)
     if not isinstance(names, list):
         return {}
-    return {n: offered[n] for n in names if isinstance(n, str) and n in offered}
+    gone = shared.removed(root)
+    return {n: offered[n] for n in names if isinstance(n, str) and n in offered and n not in gone}
 
 
 def _damaged() -> dict:
@@ -77,8 +79,14 @@ def _write(root: Path, state: dict) -> None:
     if state.get("since"):
         doc["since"] = state["since"]
     tmp = path.with_name(f".seen.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(doc, ensure_ascii=False, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(json.dumps(doc, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+        from orch import procs  # Windows: waits out a reader holding the file (ORCH-3845)
+
+        procs.replace(tmp, path)
+    finally:  # a replace that gave up must not leave the temp file behind
+        with contextlib.suppress(OSError):
+            tmp.unlink()
 
 
 def _diff(seen: dict[str, int], now: dict[str, int]) -> list[dict]:

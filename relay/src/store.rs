@@ -91,32 +91,21 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         // or one phone) instead of the one feed; any item to `person` or a chat clears it
         "phone_old_path_at INTEGER",
     ] {
-        let _ = c.execute(&format!("ALTER TABLE workspaces ADD COLUMN {col}"), []);
+        add_column(c, "workspaces", col)?;
     }
     // When the phone paired (L3): broadcasts to `phones` from before are not shown to it.
-    let _ = c.execute("ALTER TABLE phones ADD COLUMN paired_at INTEGER", []);
+    add_column(c, "phones", "paired_at INTEGER")?;
     // ORCH-2798: when the relay warned a silent phone (crate::idle); any contact clears it.
-    let _ = c.execute("ALTER TABLE phones ADD COLUMN idle_warned_at INTEGER", []);
+    add_column(c, "phones", "idle_warned_at INTEGER")?;
     // The orch version the device last said it runs (auth::client_version), for the admin page.
-    let _ = c.execute("ALTER TABLE phones ADD COLUMN orch_version TEXT", []);
+    add_column(c, "phones", "orch_version TEXT")?;
     // Browser sign-in (ORCH-1197): a device is a phone (the app) or a browser (the relay's own page).
-    // Fails loudly on anything but "already there": every device query reads `kind`.
-    let has_kind: bool = c.query_row(
-        "SELECT COUNT(*) FROM pragma_table_info('phones') WHERE name='kind'",
-        [],
-        |r| r.get::<_, i64>(0).map(|n| n > 0),
-    )?;
-    if !has_kind {
-        c.execute(
-            "ALTER TABLE phones ADD COLUMN kind TEXT NOT NULL DEFAULT 'phone'",
-            [],
-        )?;
-    }
+    add_column(c, "phones", "kind TEXT NOT NULL DEFAULT 'phone'")?;
     // the sealed skill header (shared::skill_header); NULL for skills saved before it, read from the files then
-    let _ = c.execute("ALTER TABLE skills ADD COLUMN head BLOB", []);
-    crate::phonekeys::init(c);
-    crate::pins::init(c);
-    crate::phonegate::init(c);
+    add_column(c, "skills", "head BLOB")?;
+    crate::phonekeys::init(c)?;
+    crate::pins::init(c)?;
+    crate::phonegate::init(c)?;
     crate::groups::init(c)?;
     crate::subs::init(c)?;
     crate::subs_seen::init(c)?;
@@ -132,6 +121,71 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::connect::init(c)?;
     crate::gateways::init(c)?;
     Ok(())
+}
+
+/// The version of the database layout this program knows (`PRAGMA user_version`, ORCH-5032). Raise it by one in
+/// every release that adds a table, column or index, and add the new lines to `schema.txt`.
+pub const SCHEMA: i64 = 1;
+
+/// Stops before anything is changed when a newer program wrote the file (AGENTS R8.2): this one does not know
+/// what the newer layout means. A file from before the number existed reads 0.
+pub fn check_schema(c: &Connection) -> Result<(), String> {
+    let found: i64 = c
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(start_error)?;
+    if found > SCHEMA {
+        return Err(format!(
+            "This database was written by a newer orch-relay (schema {found}, this program knows {SCHEMA}): \
+             install the newer version or restore the backup from before the update."
+        ));
+    }
+    Ok(())
+}
+
+/// Writes the number, as the last step of a start that worked: the server updater puts the old program back when
+/// the new one does not come up, and that one must still open the file.
+pub fn write_schema(c: &Connection) -> rusqlite::Result<()> {
+    c.pragma_update(None, "user_version", SCHEMA)
+}
+
+/// Adds a column an older database does not have yet (`col` = its name and type, as in `ALTER TABLE`). `true` when
+/// it was added, `false` when it was already there. Every other outcome is an error that names the column
+/// (ORCH-5032): a start that swallowed it left the server running without the column, and queries failed later
+/// with "no such column".
+pub fn add_column(c: &Connection, table: &str, col: &str) -> rusqlite::Result<bool> {
+    let name = col.split_whitespace().next().unwrap_or(col);
+    let named = |e: rusqlite::Error| match e {
+        rusqlite::Error::SqliteFailure(code, why) => rusqlite::Error::SqliteFailure(
+            code,
+            Some(format!(
+                "adding the column {table}.{name}: {}",
+                why.unwrap_or_else(|| code.to_string())
+            )),
+        ),
+        e => e,
+    };
+    let has: bool = c
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name=?2",
+            [table, name],
+            |r| r.get::<_, i64>(0).map(|n| n > 0),
+        )
+        .map_err(named)?;
+    if has {
+        return Ok(false);
+    }
+    c.execute(&format!("ALTER TABLE {table} ADD COLUMN {col}"), [])
+        .map_err(named)?;
+    Ok(true)
+}
+
+/// What the start prints when the database could not be opened or brought to this version: one sentence with
+/// what to do (AGENTS R8.4).
+pub fn start_error(e: impl std::fmt::Display) -> String {
+    format!(
+        "The database could not be prepared for this version ({e}): check that the data folder can be written \
+         and has free space, then start again."
+    )
 }
 
 pub fn version(c: &Connection) -> i64 {
@@ -970,81 +1024,121 @@ pub fn purge_batch(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<usize
     Ok(n)
 }
 
-/// Delete messages and blobs older than 90 days.
+/// Delete messages and blobs older than 90 days, in one go on one connection (tests, tools).
 pub fn purge(
     c: &Connection,
     key: &Key,
     data_dir: &Path,
     at: i64,
 ) -> rusqlite::Result<(usize, usize)> {
+    purge_each(|piece| piece(c), key, data_dir, at)
+}
+
+/// The purge as a row of small pieces (ORCH-5031). `hold` runs one piece on the connection and returns its
+/// count; the running relay takes the database lock for each piece on its own and gives it back in between, so
+/// no request waits for the whole purge. Old messages and old files go `PURGE_BATCH` at a time, and a file is
+/// deleted from the disk after its piece, outside the lock. Returns (messages, files) deleted.
+pub fn purge_each(
+    mut hold: impl FnMut(&dyn Fn(&Connection) -> rusqlite::Result<usize>) -> rusqlite::Result<usize>,
+    key: &Key,
+    data_dir: &Path,
+    at: i64,
+) -> rusqlite::Result<(usize, usize)> {
     let cutoff = at - RETENTION_SECS;
-    let tx = c.unchecked_transaction()?;
-    let lost = not_picked_up(&tx, cutoff, -1)?;
-    let m = tx.execute("DELETE FROM messages WHERE stored_at<?1", [cutoff])?;
-    tell_not_picked_up(&tx, key, lost)?;
-    tx.commit()?;
-    c.execute(
-        "DELETE FROM view_blobs WHERE msg_id NOT IN (SELECT id FROM messages)",
-        [],
-    )?;
-    c.execute(
-        "DELETE FROM phone_blobs WHERE msg_id NOT IN (SELECT id FROM messages)",
-        [],
-    )?;
-    c.execute(
-        "DELETE FROM webhook_blobs WHERE msg_id NOT IN (SELECT id FROM messages)",
-        [],
-    )?;
-    c.execute(
-        "DELETE FROM phone_client_ids WHERE msg_id NOT IN (SELECT id FROM messages)",
-        [],
-    )?;
+    let mut m = 0;
+    loop {
+        let n = hold(&|c| purge_batch(c, key, at))?;
+        m += n;
+        if n < PURGE_BATCH {
+            break;
+        }
+    }
+    for t in [
+        "view_blobs",
+        "phone_blobs",
+        "webhook_blobs",
+        "phone_client_ids",
+    ] {
+        hold(&|c| {
+            c.execute(
+                &format!("DELETE FROM {t} WHERE msg_id NOT IN (SELECT id FROM messages)"),
+                [],
+            )
+        })?;
+    }
     // ORCH-4940: no message to or from a device that ended this long ago is left
-    c.execute("DELETE FROM person_devices WHERE ended_at<?1", [cutoff])?;
-    // replay marks of verified webhooks: as long as messages, and none for a removed webhook
-    c.execute(
-        "DELETE FROM webhook_seen WHERE at<?1 OR webhook NOT IN (SELECT id FROM webhooks)",
-        [at - RETENTION_SECS],
-    )?;
-    c.execute("DELETE FROM phone_mutes WHERE until>=0 AND until<?1", [at])?;
-    c.execute(
-        "DELETE FROM phone_mute_all WHERE until>=0 AND until<?1",
-        [at],
-    )?;
-    c.execute(
-        "DELETE FROM phone_group_mutes WHERE until>=0 AND until<?1",
-        [at],
-    )?;
-    for t in ["phone_mute_all", "phone_group_mutes"] {
+    hold(&|c| c.execute("DELETE FROM person_devices WHERE ended_at<?1", [cutoff]))?;
+    hold(&|c| {
+        // replay marks of verified webhooks: as long as messages, and none for a removed webhook
         c.execute(
-            &format!("DELETE FROM {t} WHERE phone NOT IN (SELECT id FROM phones)"),
-            [],
+            "DELETE FROM webhook_seen WHERE at<?1 OR webhook NOT IN (SELECT id FROM webhooks)",
+            [cutoff],
         )?;
-    }
-    // Phone uploads never named in a sent text or v2 message go after 24 hours.
+        c.execute("DELETE FROM phone_mutes WHERE until>=0 AND until<?1", [at])?;
+        c.execute(
+            "DELETE FROM phone_mute_all WHERE until>=0 AND until<?1",
+            [at],
+        )?;
+        c.execute(
+            "DELETE FROM phone_group_mutes WHERE until>=0 AND until<?1",
+            [at],
+        )?;
+        for t in ["phone_mute_all", "phone_group_mutes"] {
+            c.execute(
+                &format!("DELETE FROM {t} WHERE phone NOT IN (SELECT id FROM phones)"),
+                [],
+            )?;
+        }
+        Ok(0)
+    })?;
     // A blob a stored problem names goes with that problem (crate::problems::purge), not by its own age.
-    // ORCH-3731: an old upload that a newer stored message still names stays until that message goes.
-    crate::problems::purge(c, data_dir, cutoff)?;
-    let mut st = c.prepare(
-        "SELECT id FROM blobs WHERE (created_at<?1 OR (uploader LIKE 'ph\\_%' ESCAPE '\\' AND created_at<?2
-           AND id NOT IN (SELECT blob_id FROM phone_blobs) AND id NOT IN (SELECT blob_id FROM view_blobs)))
-           AND id NOT IN (SELECT blob_id FROM problems)
-           AND id NOT IN (SELECT blob_id FROM messages WHERE blob_id IS NOT NULL)
-           AND id NOT IN (SELECT blob_id FROM view_blobs) AND id NOT IN (SELECT blob_id FROM phone_blobs)
-           AND id NOT IN (SELECT blob_id FROM webhook_blobs)",
-    )?;
-    let ids: Vec<String> = st
-        .query_map([cutoff, at - 86400], |r| r.get(0))?
-        .collect::<Result<_, _>>()?;
-    // ORCH-3729: the row goes first, the file after; an error never leaves a row whose file is gone
-    for id in &ids {
-        c.execute("DELETE FROM blobs WHERE id=?1", [id])?;
-        let _ = std::fs::remove_file(data_dir.join("blobs").join(id));
+    hold(&|c| crate::problems::purge(c, data_dir, cutoff))?;
+    let mut b = 0;
+    loop {
+        let ids = std::cell::RefCell::new(Vec::new());
+        let n = hold(&|c| {
+            *ids.borrow_mut() = purge_blob_batch(c, at)?;
+            Ok(ids.borrow().len())
+        })?;
+        // ORCH-3729: the row went first, the file goes after; an error never leaves a row whose file is gone
+        for id in ids.borrow().iter() {
+            let _ = std::fs::remove_file(data_dir.join("blobs").join(id));
+        }
+        b += n;
+        if n < PURGE_BATCH {
+            break;
+        }
     }
-    c.execute("DELETE FROM gone_events WHERE at<?1", [cutoff])?;
-    c.execute("DELETE FROM pair_codes WHERE expires_at<?1", [at - 86400])?;
-    c.execute("DELETE FROM connect_codes WHERE expires_at<?1", [at])?;
-    Ok((m, ids.len()))
+    hold(&|c| {
+        c.execute("DELETE FROM gone_events WHERE at<?1", [cutoff])?;
+        c.execute("DELETE FROM pair_codes WHERE expires_at<?1", [at - 86400])?;
+        c.execute("DELETE FROM connect_codes WHERE expires_at<?1", [at])
+    })?;
+    Ok((m, b))
+}
+
+/// Delete the rows of at most `PURGE_BATCH` files that ran out and return their ids (the caller deletes the
+/// files): older than 90 days, or a phone upload never named in a sent text or v2 message after 24 hours.
+/// ORCH-3731: an old upload that a newer stored message still names stays until that message goes.
+fn purge_blob_batch(c: &Connection, at: i64) -> rusqlite::Result<Vec<String>> {
+    let mut st = c.prepare(
+        "DELETE FROM blobs WHERE id IN (
+           SELECT id FROM blobs WHERE (created_at<?1 OR (uploader LIKE 'ph\\_%' ESCAPE '\\' AND created_at<?2
+             AND id NOT IN (SELECT blob_id FROM phone_blobs) AND id NOT IN (SELECT blob_id FROM view_blobs)))
+             AND id NOT IN (SELECT blob_id FROM problems)
+             AND id NOT IN (SELECT blob_id FROM messages WHERE blob_id IS NOT NULL)
+             AND id NOT IN (SELECT blob_id FROM view_blobs) AND id NOT IN (SELECT blob_id FROM phone_blobs)
+             AND id NOT IN (SELECT blob_id FROM webhook_blobs)
+           LIMIT ?3)
+         RETURNING id",
+    )?;
+    let ids = st
+        .query_map(
+            params![at - RETENTION_SECS, at - 86400, PURGE_BATCH as i64],
+            |r| r.get(0),
+        )?
+        .collect();
+    ids
 }
 
 // ---------- phone v3: mute, settings ----------
@@ -1236,4 +1330,62 @@ pub fn phone_settings(c: &Connection, pid: &str) -> Value {
     let used = tts_used_counted(c, pid, &month_key(now()));
     json!({"speak": speak, "swiss_german": swiss, "tts_cap_usd": num(cap), "tts_used_usd_month": num(used),
         "mute_all_until": mute_all_until(c, pid), "group_mutes": group_mutes(c, pid)})
+}
+
+#[cfg(test)]
+mod add_column_tests {
+    use super::*;
+    use rusqlite::OpenFlags;
+
+    #[test]
+    fn adds_a_missing_column_once() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE t(a TEXT)").unwrap();
+        assert!(add_column(&c, "t", "b INTEGER NOT NULL DEFAULT 7").unwrap());
+        assert!(!add_column(&c, "t", "b INTEGER NOT NULL DEFAULT 7").unwrap());
+        c.execute("INSERT INTO t(a) VALUES('x')", []).unwrap();
+        let b: i64 = c.query_row("SELECT b FROM t", [], |r| r.get(0)).unwrap();
+        assert_eq!(b, 7);
+    }
+
+    /// A database from an older version that cannot be written: the start fails and says so in one sentence,
+    /// it never comes up without the column.
+    #[test]
+    fn a_database_that_cannot_be_written_fails_the_start_with_one_sentence() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("relay.db");
+        {
+            let c = Connection::open(&path).unwrap();
+            crate::signin::register_fold(&c).unwrap();
+            init(&c).unwrap();
+            // as an older version left it; back to a rollback journal so the read-only open needs no side files
+            c.execute_batch(
+                "ALTER TABLE phones DROP COLUMN orch_version; PRAGMA journal_mode=DELETE;",
+            )
+            .unwrap();
+        }
+        let ro = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let e = add_column(&ro, "phones", "orch_version TEXT").unwrap_err();
+        assert!(
+            e.to_string()
+                .contains("adding the column phones.orch_version"),
+            "{e}"
+        );
+        crate::signin::register_fold(&ro).unwrap();
+        let said = start_error(init(&ro).unwrap_err());
+        assert!(
+            said.starts_with("The database could not be prepared for this version ("),
+            "{said}"
+        );
+        assert!(said.ends_with("then start again."), "{said}");
+        assert_eq!(said.matches(". ").count(), 0, "one sentence: {said}");
+    }
+
+    /// Any other failure than "already there" is an error too (here: the table is not there).
+    #[test]
+    fn another_failure_is_not_swallowed() {
+        let c = Connection::open_in_memory().unwrap();
+        let e = add_column(&c, "nope", "b TEXT").unwrap_err();
+        assert!(e.to_string().contains("adding the column nope.b"), "{e}");
+    }
 }

@@ -165,6 +165,20 @@ def test_a_permission_is_asked_each_time(tk, run, said):
         answer(root, tid, f"q{n}", said)
 
 
+@pytest.mark.parametrize("said, asked", [("yes", 2), ("no", 1)])
+def test_a_yes_that_changed_the_kind_counts_once(tk, run, said, asked):  # ORCH-4726, ORCH-4792
+    root, tid = tk
+    tickets.set_kind(root, tid, "draft", "human:sam")
+    text = "Change the kind to Small bug?"
+    ask(run, tid, text, ("yes", "no"))
+    answer(root, tid, "q1", said)
+    if said == "yes":
+        assert tickets.kind(tickets.load(root, tid)) == "small_bug"
+        tickets.set_kind(root, tid, "draft", "human:sam")  # the person changed it back
+    ask(run, tid, text, ("yes", "no"))
+    assert len(questions(root, tid)) == asked
+
+
 @pytest.fixture
 def phone(monkeypatch):
     """The phone question as `orch ask --phone` sends it, without a relay: (question id, previews, scope)."""

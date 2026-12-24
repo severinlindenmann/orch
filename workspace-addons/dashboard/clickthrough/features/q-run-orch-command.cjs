@@ -14,7 +14,7 @@ const CMD = 'orch ' + WORDS.join(' ');
 module.exports = {
   name: 'A person-only orch command on a run card, run in the terminal on Review',
   covers: ['terminal-typing.set', 'card.term'],
-  async run({ page, open, act, must, orch, orchAsPerson, shot }) {
+  async run({ page, open, reload, act, must, orch, orchAsPerson, shot }) {
     await page.route(/\/api\/state(\?.*)?$/, async route => {
       const res = await route.fetch();
       if (res.status() !== 200) return route.fulfill({ response: res });
@@ -56,7 +56,24 @@ module.exports = {
       must(screen.includes('$ ' + CMD), 'the command is not waiting in the card\'s window: ' + screen.trim().slice(-300));
       must(value() !== 'ci', 'the command ran without the person pressing Enter');
       await shot('waiting', page.locator('.run-card[data-state="live"]').first());
-      tmux(term, 'send-keys', '-t', target, 'Enter');  // the person's Enter
+      // The person's one click into the terminal on the card, then their Enter (ORCH-5316: the click turned typing
+      // on, the card redrew and the keyboard left the terminal, so Enter went to the page). After a reload the
+      // terminal only watches, so this click is the one that turns typing on.
+      await reload();
+      const live = '.swipe-card:not([aria-hidden="true"]) .run-card[data-state="live"] .run-term-live';
+      await page.locator(live + ' .xterm-screen').first().waitFor({ timeout: 30000 });
+      await page.locator(live + ' .term-screen').first().click();
+      const keys = () => page.evaluate(s => {
+        const host = document.querySelector(s), a = document.activeElement;
+        return { typing: host?.querySelector('[data-typing]')?.dataset.typing || '', inTerminal: !!(host && a && host.contains(a)), at: a ? a.tagName + '.' + String(a.className).slice(0, 40) : '' };
+      }, live);
+      await page.waitForFunction(s => document.querySelector(s)?.querySelector('[data-typing]')?.dataset.typing === 'on', live, { timeout: 10000 }).catch(async () => {
+        throw new Error('a click into the card\'s terminal did not turn typing on: ' + JSON.stringify(await keys()));
+      });
+      await page.waitForTimeout(500);  // the card's redraw after typing turned on
+      const k = await keys();
+      must(k.inTerminal, 'typing is on but the keyboard is not in the card\'s terminal after the first click: ' + JSON.stringify(k));
+      await page.keyboard.press('Enter');
       let q = null;
       for (let i = 0; i < 40 && !(q && q.answer); i++) {
         await page.waitForTimeout(500);

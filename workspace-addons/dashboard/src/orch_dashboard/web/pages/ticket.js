@@ -2353,7 +2353,7 @@ function ticketStripModel(t, run, fresh) {
   if (q) return m('Waiting for your answer' + (at ? ' since ' + at : '') + '.');
   // ORCH-235: a dated or outside wait says what it waits for and until when, never "Needs you"
   // (a helper that waits has the same word, ORCH-4858: its own line further down says for what)
-  if (s.word === 'Waiting' && !s.helper) return m((clean(window.DashHelpers.waitWords(t, tickets(), v => localStamp(v))) || 'Waiting, with no date or reason given') + '.');
+  if (s.word === 'Waiting' && !s.helper) return {...m((clean(window.DashHelpers.waitWords(t, tickets(), v => localStamp(v))) || 'Waiting, with no date or reason given') + '.'), signin:t.waiting_on?.signin === true};
   if (t.status === 'review') {
     // a person moved it to Check by hand: say who, never that a helper finished
     const moved = ticketMovedBy(t, 'review');
@@ -2370,7 +2370,7 @@ function ticketStripModel(t, run, fresh) {
     const said = {waiting:'In line to be prepared. Start still works.', preparing:'Preparing: reading the links and filling in the ticket.',
       prepared:'Prepared' + (prep.at ? ' ' + time(prep.at) : '') + '.' + (noTool ? '' : ' Press ' + ticketStartWord(t) + ' to begin.'), not_prepared:'Not prepared yet. Start still works.'}[prep.state];
     // ORCH-3774: Save while the helper is signed out starts nothing; the one line says what it waits for
-    if (prep.state === 'waiting' && prep.signin === true && typeof prep.why === 'string' && prep.why) return {...m(clean(prep.why).replace(/[.]?$/, '.')), prepare:prep.state};
+    if (prep.state === 'waiting' && prep.signin === true && typeof prep.why === 'string' && prep.why) return {...m(clean(prep.why).replace(/[.]?$/, '.')), prepare:prep.state, signin:true};
     return {...m(said), prepare:prep.state};
   }
   if (run?.running || run?.state === 'maybe-stale') {
@@ -2884,11 +2884,12 @@ function ticketFocusTalk(tid, i) {
 // menu that holds every other ticket action (Move to, Copy link, Make a copy, Add a sub-ticket, Repeat…). No "⋯".
 function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
   const m = ticketStripModel(t, run, fresh), main = [], kidsDone = !questions(t).length && !run?.running ? ticketKidsAllDone(t) : null;
-  if (kidsDone) { m.sentence = (kidsDone.length === 1 ? 'Its sub-ticket is done.' : 'All ' + kidsDone.length + ' sub-tickets are done.') + ' Mark it Done when nothing else is left.'; delete m.prepare; }
+  if (kidsDone) { m.sentence = (kidsDone.length === 1 ? 'Its sub-ticket is done.' : 'All ' + kidsDone.length + ' sub-tickets are done.') + ' Mark it Done when nothing else is left.'; delete m.prepare; delete m.signin; }
   const quiet = t.quiet_since ? window.DashHelpers.quietWords(t.quiet_since, now()) : '';  // G2
   if (quiet) m.sentence = (/^(Updated |No helper is working on it)/.test(m.sentence || '') || !m.sentence ? '' : m.sentence + ' ') + quiet + '.';  // one line: Quiet since replaces Updated (and the no-helper line, ORCH-415)
   if (ticketHelperLive(t, run)) return ticketWorkingStrip(t, run, m, quiet, menu, tabs);
-  let filled = false, cost = null;
+  // ORCH-4886: a start greyed by the sign-in says so with its Sign in; the line under the title does not say it again
+  let filled = false, cost = null, signInSaid = false;
   if (!snapshot) {
     // Reopen puts it back in To do (ORCH-235): Working is only shown while a helper runs
     // ORCH-2140: Looks good / Send back sit under the Result card (W4) and a question is answered in its card (W3),
@@ -2915,7 +2916,7 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
         // Open in Live (which then is outlined)
         const plain = main.length > 0, next = !plain && !questions(t).length && !window.DashHelpers.helperStartReason?.(state?.logins);
         const start = ticketStartPick(t, next);
-        if (start) { main.push(start); if (!plain) cost = ticketStartCost(t); if (next) filled = true; }
+        if (start) { main.push(start); signInSaid = m.signin === true && !quiet && !!window.DashHelpers.helperStartReason?.(state?.logins); if (!plain) cost = ticketStartCost(t); if (next) filled = true; }
       }
     }
   }
@@ -2928,7 +2929,7 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
       h('div', {className:'grow ticket-strip-text'}, ticketBack(),
         h('div', {className:'t-meta strip-kicker', 'data-key':'ticket-state-line'}, head),
         h('h1', {className:'t-title title-clamp'}, inlineField(t, 'title')),
-        h('p', {className:'t-meta', 'data-key':'ticket-sentence'}, ticketTurnSentence(t, m)), ticketSpaceLine(t), cost, railFacts(t),
+        signInSaid ? null : h('p', {className:'t-meta', 'data-key':'ticket-sentence'}, ticketTurnSentence(t, m)), ticketSpaceLine(t), cost, railFacts(t),
         ticketBar(t, run, main, menu, filled), ticketDropPlace(t))),
     tabs);
 }
@@ -3233,13 +3234,39 @@ function ticketStartWhenCard(t) {
         ticketButton('Remove the wait', 'sm ghost', () => clear(false), {'data-action':'start-when-remove'})));
   }
   if (['done', 'dropped'].includes(t.status)) return waits;
-  const next = tickets().filter(o => o && o.status === 'waiting' && o.waiting_on?.kind === 'ticket' && (startWhenSame(t, o.waiting_on.ref)));
+  // ORCH-5470: a wait on another workspace's ticket with the same key is not a wait on this one
+  const next = tickets().filter(o => o && o.status === 'waiting' && o.waiting_on?.kind === 'ticket' && !o.waiting_on.workspace && (startWhenSame(t, o.waiting_on.ref)));
   if (!next.length) return waits;
   const words = [...new Set(next.map(o => startWhenEvent(o.waiting_on).replace(/^is /, '')))].join(' or ');
   const links = next.flatMap((o, i) => [i ? ', ' : null, startWhenLink(o)]);
   const nextCard = h('section', {className:'wait-card next', 'aria-label':'Next', 'data-key':'start-when-next-' + t.id},
     h('p', {}, 'Next: ', ...links, (next.length > 1 ? ' start' : ' starts') + ' when this is ' + words + '.'));
   return waits ? [waits, nextCard] : nextCard;
+}
+// ORCH-5470: the wait is on a ticket of another workspace (waiting_on.workspace, ORCH-4062). That ticket is not here:
+// a ticket here with the same key is a different one, so nothing is looked up, linked or said about its status, and
+// "not found here" would be wrong too. Only its title and status ever come over (contracts/relay-api.md, Watching a
+// ticket of another workspace), so no summary is promised. Same card, same two buttons as ticketStartWhenCard.
+function ticketStartWhenAwayCard(t) {
+  const w = t.waiting_on || {}, next = ticketStartWhenCard({...t, waiting_on:null});  // what waits on this one, as ever
+  if (t.status !== 'waiting' || w.kind !== 'ticket' || !w.ref || questions(t).length) return next;
+  const settings = typeof state !== 'undefined' ? state?.settings : null, owner = /^agent:(.+)$/.exec(t.owner || '');
+  const who = window.DashHelpers.agentLabel(settings, owner ? {agent:owner[1]} : {});
+  const away = clean(t.wait_workspace || '');
+  const clear = async (start) => {
+    const r = await act('ticket.patch', {ticket:t.id, data:{status:'ready'}, if_revision:t.revision});
+    if (!r?.ok) return;
+    if (!start) { window.orch.toast('The wait is removed. The ticket is in To do.', 'ok'); return; }
+    const run = await act('run.start', {ticket:t.id}, {quiet:true});
+    if (!run?.ok) window.orch.toast('The wait is removed, but the helper did not start: ' + (run?.text || 'try Start helper') + '.', 'error');
+  };
+  const waits = h('section', {className:'wait-card', 'aria-label':'Starts by itself', 'data-key':'start-when-' + t.id},
+    h('p', {}, (who === 'Helper' ? 'The helper' : who) + ' starts by itself when ' + clean(window.DashHelpers.waitOf(t)) + ' ' + startWhenEvent(w) + '. It gets that ticket’s title and status.'),
+    h('p', {className:'meta'}, 'That ticket is in ' + (away || 'another workspace') + ', not in this one. ' + (away || 'The other workspace') + ' tells this workspace only when its person allowed it.'),
+    h('div', {className:'actions'},
+      ticketButton('Start now', 'sm outline', () => clear(true), {'data-action':'start-when-now'}),
+      ticketButton('Remove the wait', 'sm ghost', () => clear(false), {'data-action':'start-when-remove'})));
+  return next ? [waits, ...[next].flat()] : waits;
 }
 function ticketPlanFirstLine(t, planShown) {
   if (!t.plan_first || planShown || ['done', 'dropped'].includes(t.status)) return null;
@@ -3368,12 +3395,13 @@ function detail(t) {
   // Send back under the result. The full history is on Activity, the chat on Ticket chat; the conversation (O-07
   // improved) on its own tab beside Overview.
   const overview = [
+    typeof serverSigninNotices === 'function' ? serverSigninNotices(t) : null,
     ticketBringBackRow(t),
     ticketPreviewServices(t),
     fresh && !openQuestions.length && ticketNoHelperTool() ? ticketTwoWays(t) : null,
     t.status !== 'done' && openQuestions.length ? (planQ ? ticketPlan(t, planQ, children) : ticketQuestion(t, openQuestions[0], true)) : null,
     t.status !== 'done' ? openQuestions.slice(1).map(q => ticketQuestion(t, q)) : null,
-    ticketStartWhenCard(t),
+    t.waiting_on?.workspace ? ticketStartWhenAwayCard(t) : ticketStartWhenCard(t),
     ticketPlanFirstLine(t, !!planQ),
     ticketReleaseLine(t),
     review ? ticketReviewCard(t) : null,
@@ -3726,7 +3754,27 @@ function flushPending() {
 }
 addEventListener('pagehide', flushPending);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushPending(); });
+// The same when the person goes on to another page inside the dashboard: the card leaves, its answer still goes out.
+// It is sent after the paint; nobody sees the card any more, so an answer that did not get through is said in a toast.
+function leaveMount(host, mounted) {
+  const send = sends.get(mounted);
+  window.DashHelpers.flushPending([{state:mounted.state, send:send && (answer => setTimeout(async () => {
+    const out = await send(answer);
+    if (out.status === 409) window.orch.toast('Already answered: ' + window.QuestionCardState.otherLine(out.other), 'ok');
+    else if (out.status !== 200 && !out.said) window.orch.toast(out.message || 'Your answer was not sent. Try again.', 'error');
+  }, 0))}]);
+  mounted.destroy();
+  mounts.delete(host);
+}
 function mountQuestion(host, q, context = {}) {
+  // ORCH-5315: a merge card takes no typed answer; wherever its question would get a box, it gets the way to its card
+  const raw = array(ticketOf(q.ticket)?.questions).find(x => x && x.id === q.id);
+  if (typeof mergeAsk === 'function' && mergeAsk(raw)) {
+    const link = ticketCardLink({id:q.ticket}, raw);
+    link.addEventListener('click', () => { if (context.dialog) window.orch.close(context.dialog); });
+    host.replaceChildren(link);
+    return;
+  }
   let sendAnswer;
   // ORCH-4616: the question as the page holds it now; a taken-back one is closed, its card has nothing left to do
   const takenBack = () => !!array(ticketOf(q.ticket)?.questions).find(x => x && x.id === q.id)?.taken_back;
@@ -3760,7 +3808,7 @@ function mountQuestion(host, q, context = {}) {
     discard: async () => {
       const lock = context.lock || host.dataset.key;
       if (lock) locks.add(lock);
-      const result = await act('question.discard', {ticket:q.ticket, question:q.id});
+      const result = await act('question.discard', {ticket:q.ticket, question:q.id, digest:q.digest});  // ORCH-5522: the question as shown
       if (!result.ok) {
         await readAgain(result);
         if (takenBack()) { window.orch.toast(result.text || 'This question was taken back.', 'ok'); await release(lock); refresh(); return {ok:true}; }
@@ -3780,7 +3828,7 @@ function mountQuestion(host, q, context = {}) {
         // Keep the mounted card and any open dialog intact while accepting the refresh.
         const fresh = await readAgain(result);
         // ORCH-4616: taken back meanwhile: no answer is wanted any more, the card goes and the reason is said once
-        if (takenBack()) { setTimeout(async () => { window.orch.toast(result.text || 'This question was taken back.', 'ok'); await release(lock); refresh(); }, 0); return {status:0, message:result.text}; }
+        if (takenBack()) { setTimeout(async () => { window.orch.toast(result.text || 'This question was taken back.', 'ok'); await release(lock); refresh(); }, 0); return {status:0, message:result.text, said:true}; }
         const win = window.DashHelpers.winningAnswer(fresh?.tickets, q.ticket, q.id);
         if (lock && !context.dialog) locks.delete(lock);
         if (win !== null) return {status:409, other:{text:win.text, who:name(win.who), via:win.via}};
@@ -4019,6 +4067,27 @@ async function runEmbedAct(req) {
   } finally { embedActBusy = false; }
 }
 addEventListener('message', e => { const req = embedActRequest(e); if (req) runEmbedAct(req); });
+
+// Sign in on a shipped add-on page's row (Skills, ORCH-4619): the page names one of the workspace's servers and what to
+// call it; the dashboard opens its own Sign in window (pages/serversignin.js), only right after the person's click, and
+// tells the page when the person is signed in. Nothing of the sign-in itself ever goes to the page.
+const EMBED_SERVER = /^[a-z0-9_][a-z0-9_-]{0,63}$/;
+function embedSigninRequest(e) {
+  const data = e && e.data;
+  if (!data || typeof data !== 'object' || data.type !== 'orch.signin') return null;
+  const shown = shippedFrame(e);
+  if (!shown || typeof data.id !== 'string' || !EMBED_IDEA_ID.test(data.id)) return null;
+  if (typeof data.server !== 'string' || !EMBED_SERVER.test(data.server)) return null;
+  const label = typeof data.label === 'string' && data.label.trim() && data.label.length <= 80 && !EMBED_ACT_HIDDEN.test(data.label) ? data.label.trim() : data.server;
+  return {...shown, id:data.id, server:data.server, label, clicked:personClicked()};
+}
+function runEmbedSignin(req) {
+  const reply = msg => { try { req.frame.contentWindow?.postMessage({...msg, id:req.id}, '*'); } catch (_) { /* The page was left. */ } };
+  if (!req.clicked) return reply({type:'orch.act.failed', error:NO_CLICK});
+  if (document.querySelector('dialog[open]')) return;
+  serverSignin({name:req.server, label:req.label}, {done:() => reply({type:'orch.act.done', answer:{changed:true}})});
+}
+addEventListener('message', e => { const req = embedSigninRequest(e); if (req) runEmbedSignin(req); });
 
 // Save in a shipped add-on page's editor (Skills, ORCH-840): the shown page names an opaque item id of ITS add-on,
 // the revision it loaded and the text. Only right after the person's own click (Save), one at a time. The dashboard

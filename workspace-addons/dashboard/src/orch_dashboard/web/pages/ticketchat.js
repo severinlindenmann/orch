@@ -263,6 +263,7 @@ function tcComposer(t) {
   // the one message box (option A); into a group no files (they go through the ticket page)
   const names = shared ? tcOthers(tcGroupOf(t)).map(m => '@' + clean(m.name)).filter(n => n.length > 1) : [];
   return h('div', {className:'chat-composer-area', 'data-key':'composer-' + t.id},
+    typeof serverSigninNotices === 'function' ? serverSigninNotices(t, {chat:true}) : null,
     // draft A: one row (Attach, the words, Send), not a tall box
     chatBox(t.id, {label:shared ? 'Message everyone in this chat' : 'Message your helper about this ticket', attach:!shared, max:2000, layout:'row'}),
     names.length ? chatText('p', 'meta', 'Type ' + names.join(' or ') + ' to ask that workspace\'s helper.') : null);

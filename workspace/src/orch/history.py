@@ -50,9 +50,11 @@ SYNC_REPO = (".orch", ".git")  # the sync add-on's state repository
 SYNC_RUN = (".orch", "run", "sync")  # the sync add-on's local records
 # written while sync is left off, never shows use: the person's choice, the background process and the
 # encrypted copy (ORCH-4876), which only sends out. A step that can fetch first writes the enabled record.
+# A file missing here makes the workspace read as synced for every program that looks while it is there
+# (ORCH-5394: the "Copy now" flag); the sync add-on's tests check the encrypted copy's names against it.
 SYNC_CHOICE_ONLY = frozenset(
     {"idle", "settings.json", "process.json", "stop", "wake", "wakes", "loop.json", "loop.lock", "loop.log"}
-    | {"copy.json", "copy-state.json", "copy-index.json", "copy.lock"}
+    | {"copy.json", "copy-state.json", "copy-index.json", "copy.lock", "copy-asked"}
 )
 ENABLED_DIR = "sync-enabled"  # guarded orch home: <sha256("path:"+realpath)>.json and <sha256("ws:"+id)>.json
 OWN_MAX = 20_000  # digests kept per kind and ticket (the oldest go first)

@@ -542,7 +542,7 @@ async function hcClick(event) {
     const i = hcQueue.findIndex(q => q.id === id);
     if (i < 0) return;
     const [q] = hcQueue.splice(i, 1); hcSaveQueue();
-    if (a === 'wait-edit') { const f = hcUi.box?.composer?.field; if (f) { hcPutPicks(array(q.mentions)); f.value = q.text; f.dispatchEvent(new Event('input', {bubbles:true})); f.focus(); } }
+    if (a === 'wait-edit') { const f = hcUi.box?.composer?.field; if (f) { hcPutPicks(array(q.mentions)); f.value = f.value.trim() ? q.text + '\n\n' + f.value : q.text; f.dispatchEvent(new Event('input', {bubbles:true})); f.focus(); } }
     render();
   }
 }

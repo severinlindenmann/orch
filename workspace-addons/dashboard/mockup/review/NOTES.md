@@ -302,3 +302,15 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
   by itself. Look"). A release that still waits stays listed on later days; a way back that no longer works says why.
 - 22 Dec (ORCH-4892, owner picked B): an option may be any length and its row shows it whole; the answer button and the
   Picked line name it only up to 24 characters, else they say "Use this answer" / "Picked this answer". Demo card: o4.
+
+- 23 Dec (ORCH-5059, owner picked A): Review in one look. The line under each number names what waits (`UI.review.waitsLine`). The list and the
+  deck go by what really waits: Work waits, Look at the result, Can wait (`orch/attention.py` `waits_of`, facts only:
+  the asking ticket has an open step, another ticket waits on it, or orch holds a release). The sentence under Review
+  reads "N answers get work moving again. The other M can wait.", and a wide page shows three numbers over the cards
+  (kit `.stat-row`, `UI.stat`); a phone keeps the sentence alone. A row under Work waits says what it holds. In the
+  product's list the cards of one ticket are one row with Open (each card keeps its own answer).
+- 23 Dec (ORCH-5197, owner picked A on ORCH-5059): the questions of one ticket with the same words and the same answers
+  are **one card**: a row each under What matters, one answer for all, or "Answer alone" on a row ("Answer all 4
+  together" goes back). It is a row of its own in the list; the ticket's other cards stay one row with Open. Every number
+  counts questions, so the menu badge, the sentence, the three numbers and the headings agree. Which questions join is
+  a program's rule (`orch/jointcards.py`). Demo cards: j1 to j4 join, j5 and j6 are the ticket's other cards.

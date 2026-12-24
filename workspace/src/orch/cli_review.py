@@ -702,8 +702,9 @@ def has_card_flags(args) -> bool:
     return any(getattr(args, k, None) is not None for k in CARD_KINDS)
 
 
-def ask_card(args, root: Path, tid: str, by: str) -> tuple[dict, dict]:
-    """`orch ask TICKET TEXT --draft|--link|--plan|--choose TITLE ...`: the question with a card on it."""
+def ask_card(args, root: Path, tid: str, by: str, *, from_ticket: str | None = None) -> tuple[dict, dict]:
+    """`orch ask TICKET TEXT --draft|--link|--plan|--choose TITLE ...`: the question with a card on it.
+    from_ticket (ORCH-2509, ORCH-5659): the ticket of the helper run that asks, as for a plain question."""
     if not args.then and getattr(args, "run", None) is None:
         raise Refused(
             "A card needs --then: what happens after the answer.",
@@ -746,6 +747,7 @@ def ask_card(args, root: Path, tid: str, by: str) -> tuple[dict, dict]:
         facts=getattr(args, "fact", None),
         due=getattr(args, "due", None),
         said=getattr(args, "said", None),
+        from_ticket=from_ticket,
     )
 
 
@@ -855,14 +857,20 @@ def _list(args, root: Path) -> None:
             in_spaces = _space_numbers(root)
     n = len(cards)
     lines, lane = [], None
-    for c in cards:  # grouped as on the Review page (R2 A): what holds up work first, then by what you do
-        ck = c.get("card_kind") or {}
-        if ck.get("lane") != lane:
-            lane = ck.get("lane")
-            lines.append(cardkinds.LANES.get(lane, ""))
+    for c in cards:  # grouped as on the Review page (ORCH-5059): Work waits, Look at the result, Can wait
+        ck, waits = c.get("card_kind") or {}, c.get("waits") or {}
+        if waits.get("group") != lane:
+            lane = waits.get("group")
+            lines.append(waits.get("name") or cardkinds.LANES.get(ck.get("lane"), ""))
         name = ck.get("name") or c["kind"]
+        holds = f"  ({waits['holds']})" if waits.get("holds") else ""
+        same = (
+            sum((x.get("joint") or {}).get("key") == c["joint"]["key"] for x in cards) if "joint" in c else 0
+        )
+        joint = f"  (1 of {same} with the same words)" if same > 1 else ""  # ORCH-5197: one card on the page
         lines.append(
             f"  {c['ticket_key'] or c['ticket']}  {c['key']}  [{name}]  {c['card'].get('title', '')}"
+            f"{holds}{joint}"
         )
     where = f" in {attention.GROUPS[group]}" if group else ""
     # ORCH-3569: the Review page lists everything the one needs-you number counts; what has no card (a
@@ -1044,8 +1052,8 @@ def _run(args, root: Path) -> None:
 
         with contextlib.suppress(Refused, KeyError):
             q = next(x for x in tickets.load(root, t["id"])["questions"] if x["id"] == args.key)
-            entry = {"id": args.key, "answer": q.get("answer"), "decision": q.get("decision")}
-            runs_live.pass_answer(root, t["id"], entry, who, wait=False)
+            # ORCH-5659: the stored question itself; it names the ticket whose helper asked (from_ticket)
+            runs_live.pass_answer(root, t["id"], q, who, wait=False)
     words = res.get("error") or res["output"][-300:]
     _out(args, res, ("Ran it: " if res["ok"] else "It did not work: ") + words)
     if not res["ok"]:
