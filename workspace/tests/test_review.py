@@ -607,20 +607,29 @@ def test_yes_no_yes_ends_as_wont_do_and_the_next_no_opens_it(tk, monkeypatch):
     assert not tickets.load(proj, tid)["checklist"][0].get("wont_do")
 
 
-@pytest.mark.parametrize("own_mark", ["before the yes", "after the yes"])
-def test_a_step_the_person_marked_with_their_own_reason_stays_wont_do(tk, monkeypatch, own_mark):
+def test_a_step_the_person_marked_with_their_own_reason_stays_wont_do(tk, monkeypatch):
     proj, tid = tk
     qid = _wont_step(proj, tid, monkeypatch)
-    if own_mark == "before the yes":
-        tickets.check_wont_do(proj, tid, "c1", ME, "No iPhone here")
     review.decide(proj, tid, qid, "ok", "yes", None, by=ME, via="dashboard")
-    if own_mark == "after the yes":
-        tickets.check_wont_do(proj, tid, "c1", ME, "No iPhone here")
+    tickets.check_wont_do(proj, tid, "c1", ME, "No iPhone here")
     review.change(proj, tid, qid, "ok", NO, None, by=ME, via="dashboard")
     t = tickets.load(proj, tid)
     step = t["checklist"][0]
     assert step["wont_do"] is True and step["reason"] == "No iPhone here"
     assert not any("Reopened" in h["text"] or "Could not" in h["text"] for h in t["history"])
+
+
+def test_a_step_the_person_marked_before_answering_closes_its_question(tk, monkeypatch):
+    """The step is finished, so its question is taken back (ORCH-4722): no yes or No can move the step."""
+    proj, tid = tk
+    qid = _wont_step(proj, tid, monkeypatch)
+    tickets.check_wont_do(proj, tid, "c1", ME, "No iPhone here")
+    with pytest.raises(Refused, match="taken back"):
+        review.decide(proj, tid, qid, "ok", "yes", None, by=ME, via="dashboard")
+    with pytest.raises(Refused, match="taken back"):
+        review.change(proj, tid, qid, "ok", NO, None, by=ME, via="dashboard")
+    step = tickets.load(proj, tid)["checklist"][0]
+    assert step["wont_do"] is True and step["reason"] == "No iPhone here"
 
 
 def test_a_changed_yes_a_helper_wrote_in_the_terminal_says_why_the_step_stays(tk, monkeypatch):
