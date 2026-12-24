@@ -593,7 +593,7 @@ ACT_ARGS = {
     "app.domain.check": {"name": "rust-test"},
     "app.domain.remove": {"name": "rust-test"},
     "answer": {"ticket": TID, "question": "q1", "digest": "a" * 64, "answer": "x"},
-    "question.discard": {"ticket": TID, "question": "q1"},
+    "question.discard": {"ticket": TID, "question": "q1", "digest": "a" * 64},
     "review.answer": {"ticket": TID, "key": "q1", "verdict": "ok", "digest": "a" * 64},
     "ticket.changes": {"ticket": TID, "text": "more"},
     "chat.say": {"text": "hi"},

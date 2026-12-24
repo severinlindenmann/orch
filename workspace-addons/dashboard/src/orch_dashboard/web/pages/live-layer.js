@@ -1056,7 +1056,7 @@ function liveAskItem(box, id, q, i, started = false) {
   discard?.addEventListener('click', async () => {
     if (discard.disabled || box.dataset.busy) return;
     discard.disabled = true;
-    const r = await act('question.discard', {ticket:id, question:q.id});
+    const r = await act('question.discard', {ticket:id, question:q.id, digest:q.digest});  // ORCH-5522: the question as shown
     if (r.ok) { liveAskDrafts.delete(id + '/' + q.id); window.orch?.toast?.('Discarded · the helper is told', 'ok'); liveLayerFill(); return; }
     discard.disabled = false;
     (window.liveFail || ((t, f) => window.orch?.toast?.(t || f, 'error')))(r.text, 'Could not discard this question.');

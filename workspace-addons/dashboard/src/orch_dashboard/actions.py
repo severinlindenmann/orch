@@ -201,9 +201,14 @@ def _answer(a):
 
 
 def _discard(a):
-    """ORCH-3069: Discard on an open question card: `orch answer <ticket> <q> --discard` (the person only)."""
-    _only(a, ("ticket", "question"))
-    return ["answer", _tid(a.get("ticket")), _qid(a.get("question"))], ["--discard", "--via", "dashboard"], []
+    """ORCH-3069: Discard on an open question card: `orch answer <ticket> <q> --discard` (the person only).
+    ORCH-5522: with the digest of the question as the card showed it, as an answer has: one changed since is refused."""
+    _only(a, ("ticket", "question", "digest"))
+    return (
+        ["answer", _tid(a.get("ticket")), _qid(a.get("question"))],
+        ["--discard", "--via", "dashboard", "--question-digest", _question_digest(a)],
+        [],
+    )
 
 
 REVIEW_KEY = re.compile(r"review|q[0-9]{1,4}")
