@@ -986,7 +986,7 @@ def flow_chat_ui(e):
     over the local relay. Personal's person types a line, Fernscout's person reads it and types back, Personal
     answers. With `workflow.chat_lines` on, both conversations show the three lines and nothing else: no ticket,
     no New request card on Home, no helper run; then Fernscout's person presses Move > New ticket under the first
-    line and it becomes a ticket with no card. Pictures at 1280 and 390 go to $E2E_SHOTS (after-*.png). Needs node
+    line and it becomes a ticket with no card. Pictures at 1280, 1920 and 390 go to $E2E_SHOTS (after-*.png). Needs node
     and Playwright."""
     return _chat_ui(e, now=False)
 

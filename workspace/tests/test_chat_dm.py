@@ -446,7 +446,7 @@ def test_contacts_and_thread_are_person_only(dm, monkeypatch):
 def test_client_id_is_idempotent(dm, monkeypatch):
     root, _ = dm
     calls = []
-    monkeypatch.setattr(relay, "send_text", lambda *args, **k: calls.append(args) or {"id": MID, "sent": True})
+    monkeypatch.setattr(relay, "send_text", lambda *a, **k: calls.append(a) or {"id": MID, "sent": True})
     first = chat.dm_send(root, WS, "hello", client_id=MID)
     assert chat.dm_send(root, WS, "hello", client_id=MID) == first
     with pytest.raises(Refused):

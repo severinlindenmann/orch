@@ -6,7 +6,7 @@
 //   send  type <text> in the message box and press Send; wait until it is in the conversation and has left
 //   look  wait until <text> is in the conversation
 //   move  press Move under the line with <text>, pick New ticket, wait until the line says where it went
-// Pictures of the conversation and of Home at 1280 and 390 wide when a shots folder and a name are given.
+// Pictures of the conversation and of Home at 1280, 1920 and 390 wide when a shots folder and a name are given.
 // Prints one JSON line: {errors, noOverflow, lines: [{text, mine, sorted, state}], home: <Home's text>, shots}.
 const path = require('path');
 const { chromium } = require(path.join(process.env.PW_DIR, 'playwright'));
@@ -14,7 +14,7 @@ const headless = require('./headless.cjs'); // the keychain options (ORCH-615)
 const { signIn } = require('./signin.cjs');
 const [base, launch, peer, action, text, shots, name] = process.argv.slice(2);
 const T = 30000;
-const WIDTHS = [[1280, 800], [390, 844]];
+const WIDTHS = [[1280, 800], [1920, 1080], [390, 844]];
 
 function check(cond, msg) { if (!cond) throw new Error(msg); }
 
