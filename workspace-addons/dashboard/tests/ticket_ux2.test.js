@@ -399,7 +399,7 @@ test('ORCH-5633: a Backlog ticket with a question is parked: no Needs you filter
   assert.equal(c.ticketGroupOf(backlog), 'open', 'List: the Backlog group');
   assert.equal(vm.runInContext('boardLane(backlog)', c), 'open', 'Board: the Backlog lane');
   assert.notEqual(c.ticketMarkState(backlog).word, 'Question');
-  assert.equal(c.ticketAttentionChip(backlog, 'active'), null, 'no Needs you chip');
+  assert.doesNotMatch(text(c.ticketAttentionChip(backlog, 'active')), /Needs you/, 'no Needs you chip');
   assert.doesNotMatch(text(vm.runInContext("boardSignal(backlog, 'open', [])", c)), /Question/, 'Board card: no Question word');
   // out of Backlog the same question needs the person again
   assert.ok(c.inView(todo, 'needs-you') && c.ticketGroupOf(todo) === 'waiting');

@@ -145,7 +145,6 @@ def test_the_digest_says_nothing_needs_you_and_stays_short_with_many_tickets():
 
 def test_the_morning_list_for_the_phone_is_the_digest(proj, run, new_ticket):
     tid = new_ticket("Server order")
-    assert run("ticket", "status", tid, "ready", "--by", "human:tester")[0] == 0  # out of Backlog: it asks now
     assert run("ask", tid, "Order the second server?", "--option", "Yes", "--option", "No",
                "--recommend", "Yes", "--by", "agent:x")[0] == 0  # fmt: skip
     code, out, _ = run("review", "accepted", "--phone", "--json")
@@ -168,6 +167,7 @@ def test_the_digest_counts_what_the_needs_you_number_counts_for_parked_tickets(p
     backlog, later = new_ticket("Some day"), new_ticket("Next year")
     for tid in (backlog, later):
         assert run("ask", tid, "Which one?", "--option", "A", "--option", "B", "--by", "agent:x")[0] == 0
+    assert run("ticket", "status", backlog, "open", "--by", "human:tester")[0] == 0  # back to Backlog
     assert run("ticket", "wait", later, "--until", "2999-01-01T09:00", "--by", "human:tester")[0] == 0
     count, waiting = numbers()
     assert count == 0 and waiting == []
