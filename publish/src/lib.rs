@@ -360,6 +360,14 @@ pub fn start_background(st: State) {
     });
 }
 
+/// Call once before any request is served: removes what a restart mid-work left on disk, and says so.
+pub async fn sweep_leftovers_at_start(st: &State) {
+    let (count, bytes) = sweep::leftovers_at_start(st, std::time::SystemTime::now()).await;
+    if count > 0 {
+        tracing::info!("removed {count} leftover folders and files ({bytes} bytes)");
+    }
+}
+
 /// Call before the listeners bind (container mode: removes leftover containers of this instance).
 pub async fn sweep_containers_at_start(st: &State) {
     apps::startup_sweep(st).await;
