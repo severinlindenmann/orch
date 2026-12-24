@@ -71,6 +71,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
         'orch report feature "Dark mode" --why "I work at night"',
     ),
     "doctor": ("orch doctor", "orch doctor pass --dry-run"),
+    "doctor workspace": ("orch doctor workspace", "orch doctor workspace --json"),
     "doctor pass": ("orch doctor pass --dry-run", "orch doctor pass"),
     "doctor soon": ("orch doctor soon",),
     "doctor setup": ("orch doctor setup", "orch doctor setup checks.json"),

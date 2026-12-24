@@ -140,5 +140,5 @@ The owner approves it before it takes effect; `orch publish profile` shows what 
 
 ## Rules
 - Publish only what the user asked for. Never anything from `.orch/secrets/` or a file with keys or passwords.
-- Maximum file size: 100 MB{{#raw}} (plain links: 200 MB){{/raw}}.
+- Maximum file size: what your publish server takes (`orch publish whoami` shows it; 100 MB unless it was raised){{#raw}}. Plain links: 200 MB{{/raw}}.
 - `orch publish whoami` shows what this workspace may share. If something is refused, tell the user the plain reason.
