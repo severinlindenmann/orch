@@ -153,7 +153,9 @@ def parse_time(text: str) -> str:
         t = t[:-1] + "+00:00"
     try:
         # a naive time is read as local by astimezone; a year no calendar holds once it is UTC (ORCH-5011)
-        return datetime.fromisoformat(t).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        # isoformat, not %Y: Linux does not pad a year below 1000
+        utc = datetime.fromisoformat(t).astimezone(UTC).replace(tzinfo=None)
+        return utc.isoformat(timespec="seconds") + "Z"
     except (ValueError, OverflowError, OSError):
         raise Refused(f"'{text}' is not a time. Use e.g. 2026-11-05T08:00:00+01:00") from None
 

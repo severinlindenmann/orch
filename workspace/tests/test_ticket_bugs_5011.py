@@ -18,6 +18,10 @@ def _ask(run, tid, *args):
 # 1 -------------------------------------------------------------------------------------------------------
 
 
+def test_an_early_year_keeps_four_digits():
+    assert tickets.parse_time("0500-01-01T00:00:00Z") == "0500-01-01T00:00:00Z"
+
+
 @pytest.mark.parametrize("when", [FAR, "0001-01-01T00:00:00+05:00"])
 def test_a_time_no_calendar_holds_is_refused_in_plain_words(proj, run, new_ticket, when):
     tid = new_ticket()
