@@ -13,7 +13,7 @@ import json
 
 from test_relay_client import PEER, connect, msg
 
-from orch import chat, inbox_drop, relay, runs, tickets
+from orch import chat, inbox_drop, inbox_place, relay, runs, tickets
 from orch.errors import Refused
 
 ME = "human:tester"
@@ -232,6 +232,51 @@ def test_an_item_of_another_workspace_put_on_later_stops_the_result(proj, run, r
     _finish(proj, run, tid)
     run("relay", "inbox")
     assert not [m for m in rel.sent if m["type"] == "file" or "Finished" in m["body"]["text"]]
+
+
+def _nothing_went_back(proj, run, rel, tid) -> None:
+    assert inbox_drop.SEVERAL in _history(proj, tid)
+    assert "asks" not in tickets.load(proj, tid)["ext"]["relay"]
+    _finish(proj, run, tid)
+    run("relay", "inbox")
+    assert not [m for m in rel.sent if m["type"] == "file" or "Finished" in m["body"]["text"]]
+
+
+def test_a_message_of_another_workspace_moved_on_later_stops_the_result(proj, run, rel):
+    """ORCH-5543: `orch relay move <message> --ticket` is a way onto the ticket like the Inbox put."""
+    _listed(rel)
+    connect(run, rel)
+    tid = _request(proj, run, rel)
+    _text(rel, "m_asks000000000002", "Our numbers, for you only", ticket="t_other0001")
+    rel.inbox[-1]["from"] = OTHER
+    run("relay", "inbox")
+    assert relay.move_peer(proj, "m_asks000000000002", tid, ME)["moved"] is True
+    _nothing_went_back(proj, run, rel, tid)
+
+
+def test_an_item_of_another_workspace_put_on_from_chat_stops_the_result(proj, run, rel):
+    """ORCH-5543: `orch chat put`, Move in Chat and the guess (inbox_place.put) count the same."""
+    _listed(rel)
+    connect(run, rel)
+    tid = _request(proj, run, rel)
+    _file(rel, "m_asks000000000002", b"# Theirs\n")
+    rel.inbox[-1]["from"] = OTHER
+    run("relay", "inbox")
+    assert inbox_place.put(proj, "m_asks000000000002", tid, how="person", by=ME)["put"] is True
+    _nothing_went_back(proj, run, rel, tid)
+
+
+def test_a_second_message_of_the_asking_workspace_moved_on_keeps_the_result(proj, run, rel):
+    _listed(rel)
+    connect(run, rel)
+    tid = _request(proj, run, rel)
+    _text(rel, "m_asks000000000002", "One more thing", ticket="t_theirs02")
+    run("relay", "inbox")
+    relay.move_peer(proj, "m_asks000000000002", tid, ME)
+    assert inbox_drop.SEVERAL not in _history(proj, tid)
+    _finish(proj, run, tid)
+    run("relay", "inbox")
+    assert [m["type"] for m in _results(rel)] == ["file", "text"]
 
 
 def test_a_file_put_on_our_ticket_does_not_open_it_to_the_sender(proj, run, rel):

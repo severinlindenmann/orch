@@ -535,6 +535,18 @@ def _note(
 SEVERAL = "Holds messages of several workspaces: no result goes back by itself. Answer each: orch relay send"
 
 
+def several(tk: dict, r: dict, senders: set) -> None:
+    """ORCH-4711, ORCH-5543: inside a ticket write, after a message of the workspaces `senders` went on ticket
+    `tk` (r: its ext.relay). When the ticket answers a workspace by itself at Review and one of the senders is
+    not among those it answers, it answers nobody any more and says so once: what one workspace sent is never
+    told to another. Every way a message reaches a ticket calls this (put here, inbox_place.put,
+    relay._route_peer_text)."""
+    asks = [a for a in r.get("asks") or [] if isinstance(a, dict)]
+    if asks and senders - {a.get("from") for a in asks}:
+        r.pop("asks")
+        tickets.add_history(tk, BY, SEVERAL, VIA)
+
+
 def put(
     root: Path,
     refs: list[str],
@@ -640,11 +652,7 @@ def put(
         if any(not is_own(e) for e in todo):
             r["outside"] = True  # never started by itself from Backlog (dispatcher.refill)
         tickets.add_history(tk, BY, note, VIA, chat=True)
-        senders = {e.get("from") for e in todo if e.get("source") == "workspace"}
-        asks = [a for a in r.get("asks") or [] if isinstance(a, dict)]
-        if asks and senders - {a.get("from") for a in asks}:  # ORCH-4711: now another workspace's too
-            r.pop("asks")
-            tickets.add_history(tk, BY, SEVERAL, VIA)
+        several(tk, r, {e.get("from") for e in todo if e.get("source") == "workspace"})
         wrote.extend(new)
 
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
