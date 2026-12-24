@@ -3888,6 +3888,28 @@ def draft_without_card(ticket: dict) -> bool:
     )
 
 
+_PICKED_ACTIONS = ("use", "use_with_changes", "approve")
+
+
+def picked_card(ticket: dict) -> dict | None:
+    """ORCH-5511: the ticket's newest draft or choice card (not taken back, not replaced by a newer answer)
+    when the person picked on it: an option, with or without changes, or yes to the one draft. None while
+    that card is open or was answered with no (none of these, send back): a new card is right then."""
+    for q in reversed(ticket.get("questions") or []):
+        if (
+            not isinstance(q, dict)
+            or not isinstance(q.get("card"), dict)
+            or q["card"].get("kind") not in ("draft", "choice")
+            or q.get("taken_back") is not None
+        ):
+            continue
+        decision = q.get("decision") if isinstance(q.get("decision"), dict) else {}
+        if decision.get("replaced_by"):
+            continue
+        return q if q.get("answer") is not None and decision.get("action") in _PICKED_ACTIONS else None
+    return None
+
+
 def kind_by_person(ticket: dict) -> bool:
     k = ticket.get("kind")
     return kind(ticket) is not None and str(k.get("by") or "").startswith("human:")

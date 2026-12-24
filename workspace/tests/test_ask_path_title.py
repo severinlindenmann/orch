@@ -84,3 +84,50 @@ def test_a_card_file_path_on_a_waiting_card_is_not_read(proj, run, new_ticket):
     f.write_text(json.dumps(t), encoding="utf-8")
     card = _card(proj, tid)["card"]
     assert card["title"] == path and "preview" not in card
+
+
+def test_a_path_with_a_space_or_an_umlaut_shows_the_file(proj, run, new_ticket):
+    """ORCH-5511: 'artifacts/Offer Q4.md' was not read as a path, so the card held only the path."""
+    for name, kind in (("Offer Q4.md", "doc"), ("Offerte März.png", "img"), ("Offer Q4 final.html", "page")):
+        tid = new_ticket("Offer")
+        folder = tickets.artifacts_path(proj, tid)
+        folder.mkdir(parents=True, exist_ok=True)
+        if kind == "img":
+            (folder / name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 32)
+        else:
+            (folder / name).write_text("Dear Ms Keller,\n\nhere is our offer.\n", encoding="utf-8")
+        q = "Send Ms Keller this offer?"
+        code, out, err = run("ask", tid, q, "--draft", f"artifacts/{name}", "--then", "I send it", "--json")
+        assert code == 0, err
+        card = json.loads(out)["card"]
+        assert card["title"] == q, name  # a plain title, never the path
+        assert card["preview"]["type"] == kind, name
+        if kind == "doc":
+            assert card["preview"]["heading"] == name
+            assert "here is our offer." in card["preview"]["paras"]
+        else:
+            assert card["preview"]["src"].endswith(name)
+        shown = _card(proj, tid)["card"]  # the finished card, as the person gets it
+        assert shown["title"] == q and shown["preview"]["type"] == kind, name
+
+
+def test_a_title_of_several_words_that_names_no_file_stays_as_given(proj, run, new_ticket):
+    tid = new_ticket("Words")
+    title = "The new intro for README.md"
+    code, out, err = run("ask", tid, "Go with it?", "--draft", title, "--then", "I go on", "--json")
+    assert code == 0, err
+    card = json.loads(out)["card"]
+    assert card["title"] == title and "preview" not in card
+
+
+def test_a_card_already_waiting_with_a_path_with_a_space_shows_the_file(proj, run, new_ticket):
+    tid = new_ticket("Offer")
+    path = _artifact(proj, tid, "Offerte März.md", "Guten Tag,\n\nhier ist die Offerte.\n")
+    code, out, err = run("ask", tid, "Send it?", "--draft", "x", "--then", "I send it")
+    assert code == 0, err
+    f = proj / ".orch" / "tickets" / f"{tid}.json"
+    t = json.loads(f.read_text(encoding="utf-8"))
+    t["questions"][-1]["card"] = {"kind": "draft", "title": path, "then": "I send it"}
+    f.write_text(json.dumps(t), encoding="utf-8")
+    card = _card(proj, tid)["card"]
+    assert card["title"] == "Send it?" and "hier ist die Offerte." in card["preview"]["paras"]

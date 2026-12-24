@@ -394,7 +394,9 @@ def _file_preview(root: Path, src: str, where: str, tid: str | None = None) -> d
     raise Refused(f"{where}: show an image, a page (.html), a text file (.md, .txt) or a card (.json).")
 
 
-_PATH_TITLE = re.compile(r"[^\s]+\.(?:png|jpe?g|webp|gif|svg|html?|md|txt|json)", re.I)
+# one line that ends in a file type a card shows; a name may hold spaces ("Offer Q4.md", ORCH-5511), and it
+# only counts when that file is there (path_title_preview)
+_PATH_TITLE = re.compile(r"[^\r\n]+\.(?:png|jpe?g|webp|gif|svg|html?|md|txt|json)", re.I)
 
 
 def path_title_preview(root: Path, tid: str | None, title, text_only: bool = False) -> dict | None:

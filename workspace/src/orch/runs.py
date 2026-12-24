@@ -1875,18 +1875,32 @@ def _drafts_plan(ticket: dict, root: Path) -> list[str]:
     """A ticket on Fable works the drafts way (owner 17 Nov, ORCH-257): at least three clearly different,
     clickable drafts with realistic data from the person's own words, each challenged by an Opus helper,
     then ONE card with the drafts side by side for the person to pick. A ticket of kind draft on another
-    model gets the short way (pick_card_text, ORCH-3548). Fixed words: no ticket text in them."""
+    model gets the short way (pick_card_text, ORCH-3548). Once the person picked on that card the text says
+    to build the pick (picked_text, ORCH-5511). Fixed words: no ticket text in them."""
     from orch import modelpick
 
     try:
         cur = modelpick.chosen(tickets.load(root, ticket["id"])) or modelpick.chosen(ticket)
     except Exception:  # the start goes on without the drafts block rather than failing
         cur = modelpick.chosen(ticket)
-    if (cur or {}).get("name") == "fable":
+    fable = (cur or {}).get("name") == "fable"
+    if not fable and tickets.kind(ticket) != "draft":
+        return []
+    picked = tickets.picked_card(ticket)
+    if picked is not None:  # ORCH-5511: the person picked already: build it, never ask a second time
+        return [picked_text(str(picked.get("id") or ""))]
+    if fable:
         return [drafts_text(ticket["id"])]
-    if tickets.kind(ticket) == "draft":  # ORCH-3548: orch picks only Sonnet or Opus for a draft ticket
-        return [pick_card_text(ticket["id"])]
-    return []
+    return [pick_card_text(ticket["id"])]  # ORCH-3548: orch picks only Sonnet or Opus for a draft ticket
+
+
+def picked_text(qid: str) -> str:
+    """After the person's pick on the drafts card (ORCH-5511): build it, no second card. Fixed words."""
+    return (
+        f"This ticket's drafts are decided: the person picked on the card ({qid}); their answer is in "
+        "What changed lately and on the ticket. Build what they picked, with the changes they asked for. "
+        "Put no new card for that pick and make no new drafts."
+    )
 
 
 def pick_card_text(tid: str) -> str:
