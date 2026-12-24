@@ -565,16 +565,19 @@ function needQuestionRow(item, fill) {
 }
 // A result to check: the card's own OK word (Close it) answers it through the Review page's path (review.answer, after the
 // same 5 s Undo); Comment opens its card on Review. A card that cannot be closed yet (a question still open) opens there.
+// So does one the card itself would keep working on (ORCH-5634: its suggest is 'no', a step left, a part without proof,
+// no picture of the result): the row says what is left and never offers a one-tap Close it.
 function needResultRow(item, fill) {
   const t = ticketOf(item.ticket);
   if (!t) return null;
   // the card's short need ("A part you asked for may be missing") when it has one; its long ask names Review's buttons
   const id = 'core:review:' + t.id, card = reviewCardOf(id), need = clean(card?.card?.need || '').replace(/\.?$/, '.');
-  const here = !snapshot && card && !card.card?.blocked && typeof card.digest === 'string';
+  const open = card?.card?.suggest === 'no', left = open ? clean(card.card.left?.title || '').replace(/\.?$/, '.') : '';
+  const here = !snapshot && card && !card.card?.blocked && !open && typeof card.digest === 'string';
   const side = here ? [h('div', {'data-result':id, 'data-fill':fill ? '1' : null, 'data-key':'need-close-' + id}),
     h('a', {className:'btn outline sm', href:needAddress(id), 'data-key':'need-comment-' + id}, 'Comment')]
     : h('a', {className:'btn outline sm', href:snapshot ? href(t.id) : needAddress(id), 'data-key':'need-open-' + id}, snapshot ? 'Open' : 'Open to decide');
-  return needItemRow(id, 'ok', 'check', need.length > 1 ? need : 'The result is ready to check.', t, side);
+  return needItemRow(id, open ? 'attn' : 'ok', 'check', need.length > 1 ? need : left.length > 1 ? left : 'The result is ready to check.', t, side);
 }
 // ORCH-4412: one row per Space that waits ("World Trip 2027 · 3 waiting"), so a Space not opened for days is never
 // forgotten; it opens that Space's Review.

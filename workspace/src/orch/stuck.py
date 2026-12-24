@@ -26,7 +26,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from orch import addons, ghmerge, mergecards, mergequeue, procs, runs, runwatch
+from orch import addons, ghmerge, mergecards, mergequeue, procs, runs, runwatch, ticketindex
 
 IDLE_MINUTES = 10
 PERMISSION_MINUTES = 2  # a permission prompt this long with nobody answering it: stuck
@@ -532,6 +532,7 @@ def stuck_rows(root: Path, tickets_: list[dict], now: float | None = None) -> li
     return _one_per_ticket(out, tickets_)
 
 
+@ticketindex.reuse()  # one look at the ticket files, not one per live helper
 def rows(root: Path, tickets_: list[dict], now: float | None = None) -> list[dict]:
     """The rows for `orch needs`. A broken run record or cache never breaks the list."""
     now = time.time() if now is None else now

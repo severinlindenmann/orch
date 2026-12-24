@@ -401,6 +401,41 @@ def test_needs_and_the_lists_look_at_the_ticket_files_once(proj, run, monkeypatc
         assert len(looks) == 1, argv
 
 
+def test_live_helpers_share_one_look_at_the_ticket_files(proj, run, monkeypatch):
+    """Every live helper asks for its sub-tickets, and each question looked at every ticket file again:
+    `orch counts` took 3 s with 15 helpers and 5,400 tickets."""
+    from orch import counts, runs, runs_live, runwatch, stuck
+
+    run("init")
+    ids = [_new(run, f"Invoice export {n}") for n in range(3)]
+    for tid in ids:
+        run("ticket", "status", tid, "active", "--by", "agent:test")
+    recs = {
+        tid: {"ticket": tid, "run": f"r_{tid}", "agent": "claude", "mode": "live", "live": {"state": "idle"}}
+        for tid in ids
+    }
+    monkeypatch.setattr(runs_live, "records", lambda root: list(recs.values()))
+    monkeypatch.setattr(runs, "read", lambda root, tid: recs.get(tid))
+    monkeypatch.setattr(runs, "state", lambda rec: "alive")
+    monkeypatch.setattr(runwatch, "tool_commands", lambda pid, table=None: [])
+    asked, looks = [], []
+    kids, look = ticketindex.children, ticketindex._look
+    monkeypatch.setattr(ticketindex, "children", lambda root, tid: asked.append(tid) or kids(root, tid))
+    monkeypatch.setattr(ticketindex, "_look", lambda root: looks.append(1) or look(root))
+    all_ = tickets.list_all(proj)
+    for name, read in (
+        ("run list", lambda: runwatch.list_runs(proj)),
+        ("stuck", lambda: stuck.rows(proj, all_)),
+        ("counts", lambda: counts.now(proj)),
+        ("run list again", lambda: runwatch.list_runs(proj)),  # the next read looks again: a change is seen
+    ):
+        asked.clear()
+        looks.clear()
+        read()
+        assert set(asked) == set(ids), name  # every helper did ask
+        assert len(looks) == 1, name
+
+
 def test_hidden_ids_chats_picks_and_accepted_never_read_every_ticket(proj, run, monkeypatch):
     from orch import ownerpick, reviewer, ticketchats
 
