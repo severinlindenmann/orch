@@ -485,6 +485,27 @@ def _pr_words(text: str, say: str) -> tuple[str, dict] | None:
     return None
 
 
+# what a helper's Done writes when it goes to Review (tickets._finish_target); a draft's reason may follow
+_SENT_TO_REVIEW = re.compile(r"agent:.+? finished the work and sent it to Review(?:: .+)?")
+_PATCHED_TO_REVIEW = re.compile(r"Patched [a-z_, ]+? \(status \w+ -> review\)")
+
+
+def _told_by_patch(lines: list, n: int) -> bool:
+    """Line n says a helper sent its ticket to Review, and the same write (a patch of the status) also wrote
+    "Patched ... (status a -> review)": that line is the event, so the move shows once."""
+    line = lines[n]
+    at = _when(line.get("at"))
+    if at is None or not _SENT_TO_REVIEW.fullmatch(str(line.get("text") or "").strip()):
+        return False
+    for x in lines[n + 1 :]:
+        then = _when(x.get("at")) if isinstance(x, dict) else None
+        if then is None or abs(then - at) > timedelta(seconds=2):
+            return False
+        if x.get("by") == line.get("by") and _PATCHED_TO_REVIEW.fullmatch(str(x.get("text") or "")):
+            return True
+    return False
+
+
 def _history_event(t: dict, line: dict, n: int, names: _Names) -> dict | None:
     """One history line as an event, or None when this reader has no words for it (left out)."""
     text = str(line.get("text") or "").strip()
@@ -509,7 +530,14 @@ def _history_event(t: dict, line: dict, n: int, names: _Names) -> dict | None:
         a, b = status.group(1), status.group(2)
         word = _STATE_WORDS.get(b, b)
         return _event(eid, at, ref, who, "state", f"{say} moved it to {word}", {"from": a, "to": b})
-    if m := re.fullmatch(r"Asked (q\d+), waiting", text):
+    if _SENT_TO_REVIEW.fullmatch(text):
+        moved = line.get("moved") if isinstance(line.get("moved"), dict) else {}
+        a = moved.get("from")  # None: a line from before ORCH-5448
+        if a == "review":  # Done said again on a ticket already in Review: nothing moved
+            return None
+        words = f"{say} moved it to {_STATE_WORDS['review']}"
+        return _event(eid, at, ref, who, "state", words, {"from": a, "to": "review"})
+    if m := re.fullmatch(r"Asked (q\d+)(?:, waiting)?", text):  # without: asked in Prepare, still in Backlog
         q = _question(t, m.group(1)) or {}
         open_now = q.get("answer") is None and bool(q)
         words = _clean(q.get("text"), 110) if q.get("text") else ""
@@ -563,8 +591,9 @@ def _history_event(t: dict, line: dict, n: int, names: _Names) -> dict | None:
         return _event(
             eid, at, ref, who, "task", f"{say} added a task: {_task_name(t, m.group(1))}", {"how": "added"}
         )
-    if text.startswith("Added file "):
-        name = _base(text[len("Added file ") :].strip())
+    # "Attached ..." is also how people log by hand: only a file name with its type counts
+    if text.startswith("Added file ") or re.fullmatch(r"Attached [^/\\\n]+\.[A-Za-z0-9_-]{1,16}", text):
+        name = _base(text.removeprefix("Added file ").removeprefix("Attached ").strip())
         if name and not _ID_LIKE.fullmatch(name):
             return _event(
                 eid,
@@ -597,11 +626,12 @@ def _history_events(root: Path, since: datetime, loaded: dict[str, dict], names:
 
     out = []
     for t in loaded.values():
-        for n, line in enumerate(history.lines(root, t)):
+        lines = history.lines(root, t)
+        for n, line in enumerate(lines):
             if not isinstance(line, dict):
                 continue
             at = _when(line.get("at"))
-            if at is None or at < since:
+            if at is None or at < since or _told_by_patch(lines, n):
                 continue
             ev = _history_event(t, line, n, names)
             if ev is not None:
