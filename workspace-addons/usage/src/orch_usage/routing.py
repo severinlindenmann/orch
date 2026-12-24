@@ -895,6 +895,17 @@ def _shown(routes: dict, since: str) -> dict:
     }
 
 
+def _starts_anyway(req: dict) -> bool:
+    """A person's own start: the core goes on with the note "Started anyway" and holds nothing (the core's one
+    person check, runs._ask_addons), so the ticket is not one that waits. An automatic start is held."""
+    by = req.get("by")
+    if not isinstance(by, str) or not by.startswith("human:"):
+        return False
+    from orch import brake  # the core, imported when used (Usage starts fast)
+
+    return brake.is_person(by)
+
+
 def _hold(
     root: Path, kind: str, req: dict, why: str, until: str | None, at: datetime, route: str = "start"
 ) -> None:
@@ -906,7 +917,9 @@ def _hold(
         mine = routes.get(route) or {}
         tickets = list(mine.get("tickets", []))
         tid = req.get("ticket")
-        if isinstance(tid, str) and tid not in tickets:
+        if isinstance(tid, str) and _starts_anyway(req):
+            tickets = [t for t in tickets if t != tid]  # ORCH-5370: its helper works, so it does not wait
+        elif isinstance(tid, str) and tid not in tickets:
             tickets.append(tid)
         routes[route] = {"why": why[:200], "until": until, "tickets": tickets[-50:]}
         data[kind] = _shown(routes, cur.get("since") if cur else switching._iso(at))
