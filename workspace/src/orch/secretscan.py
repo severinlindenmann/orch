@@ -1594,23 +1594,30 @@ def find(
     # each line of the block, up to its closing quotes, is read as one closed text on the name's line and
     # reported on its own line. Blank lines and a placeholder line before the value do not end the block,
     # and there is no cap on its length: a block is read once, the scan goes on after it.
-    n = 0
-    while (code or shape) and n < len(lines) - 1:
-        n += 1
-        raw = lines[n - 1]
+    # A block is judged against its name, separator and quotes only (the last 80 characters of a name), and
+    # what follows its closing quotes on their line can open the next one.
+    n, tail = 0, None
+    while (code or shape) and (tail is not None or n < len(lines) - 1):
+        if tail is None:
+            n += 1
+            raw = lines[n - 1]
+        else:
+            raw, tail = tail, None
         if '"""' not in raw and "'''" not in raw:
             continue
         o = _TRIPLE_OPEN.search(raw)
         if o is None or n in flagged or not phone_view.secret_name(o.group(1)):
             continue
+        head = raw[max(o.start(1), o.end(1) - 80) : o.end(2)]
         while n < len(lines):
             n += 1
             end = _triple_end(lines[n - 1], o.group(2))
             held = (lines[n - 1] if end < 0 else lines[n - 1][:end]).strip().rstrip("\\").strip()
             if held and n not in flagged and (n, "secret-value") not in found:
-                if line_hit(raw[: o.end(2)] + held + o.group(2), FENCED if n in fenced else code):
+                if line_hit(head + held + o.group(2), FENCED if n in fenced else code):
                     found[(n, "secret-value")] = None
             if end >= 0:
+                tail = lines[n - 1][end + 3 :]
                 break
     # the value on the next line (ORCH-2499), read as one line, reported on the value's line; in a web page
     # the script code at the end of one line and at the start of the next (a tag may stand before or after it)

@@ -40,6 +40,9 @@ ON_THE_NEXT_LINE = [
     f"password = {D3}\n" + "\n" * 60 + f"{PASSWORD}\n{D3}",  # far down: a block has no cap
     f"password = {D3}\n<your password>\\{D3}\n{PASSWORD}\n{D3}",  # an escaped quote closes nothing
     f"password = {D3}<your password>\\{D3}{PASSWORD}{D3}",
+    f"note = {D3}\nhello\n{D3}; password = {D3}\n{PASSWORD}\n{D3}",  # opens where another block closes
+    f"token = {D3}\n$API_TOKEN\n{D3}; password = {D3}\n{PASSWORD}\n{D3}",
+    f"some text, then on the same line password = {D3}\n{PASSWORD}\n{D3}",
 ]
 FILE_NAMES = ["config.toml", "notes.md", "notes.txt", ".env", ".env.example"]
 
