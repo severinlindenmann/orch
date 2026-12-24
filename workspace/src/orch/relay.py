@@ -653,10 +653,33 @@ def _why_not_used(e: BaseException) -> str:
     return " ".join(clean_untrusted(str(said or e), 300).split())
 
 
+def _still_needed(root: Path) -> set[str]:
+    """ORCH-5497: the handled messages something here still reads from .orch/inbox, however old. A ticket
+    that is not closed names its hand-over and the messages it was made from in ext.relay: without the file
+    its result never goes back (_handed_over_here, _asked_here). An Inbox item on no ticket yet (not refused,
+    not in the bin) has its full words only there; the list keeps one line of them (inbox_place._words)."""
+    from orch import inbox_sorted
+
+    out: set[str] = set()
+    for t in tickets.list_all(root, include_general=True, ext="relay"):
+        r = (t.get("ext") or {}).get("relay")
+        if not isinstance(r, dict) or t.get("status") in tickets.CLOSED:
+            continue
+        asks = r.get("asks") if isinstance(r.get("asks"), list) else []
+        out.update(
+            x["message"] for x in (r, *asks) if isinstance(x, dict) and isinstance(x.get("message"), str)
+        )
+    for e in inbox_sorted.items(root):
+        if not (e.get("ticket") or {}).get("id") and e.get("reason") not in ("refused", "deleted", "expired"):
+            out.add(e["id"])
+    return out
+
+
 def prune_inbox(root: Path) -> int:
     """Drop handled messages older than INBOX_KEEP from inbox-seen.json and .orch/inbox, together. Their file
     goes first: an id whose file cannot be removed (a program holds it) stays seen, so it never looks new.
-    An entry without a time orch can read stays. Returns how many entries left. Takes the relay lock."""
+    An entry without a time orch can read stays, and so does a message something still needs
+    (_still_needed), seen entry and file. Returns how many entries left. Takes the relay lock."""
     from datetime import UTC, datetime, timedelta
 
     cutoff = (datetime.now(UTC) - timedelta(seconds=INBOX_KEEP)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -665,6 +688,10 @@ def prune_inbox(root: Path) -> int:
     with locked(root):
         s = seen(root)
         old = [k for k, v in s.items() if isinstance(v, str) and stamp.fullmatch(v) and v < cutoff]
+        if not old:
+            return 0
+        needed = _still_needed(root)
+        old = [k for k in old if k.rsplit("/", 1)[-1] not in needed]
         if not old:
             return 0
         drop = set(old)
