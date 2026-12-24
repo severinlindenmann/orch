@@ -431,6 +431,16 @@ def plain_title(text, title: str) -> str:
     return first[:200] or re.split(r"[\\/]", title.strip())[-1][:200]
 
 
+def _spaced_path(root: Path, tail: str, tid: str | None) -> bool:
+    """Is this text with a space in it a file's path, not words of a title that end in a file name? Yes for a
+    full path (a workspace in "OneDrive - Firma" has a space in every one) and for a file that is there."""
+    if os.path.isabs(tail) or re.match(r"[A-Za-z]:[\\/]", tail):
+        return True
+    if tid and tail.startswith("artifacts/") and (tickets.artifacts_path(root, tid) / tail[10:]).is_file():
+        return True
+    return (Path(root) / tail).is_file()
+
+
 def _option(root: Path, spec: str, tid: str | None = None) -> dict:
     ident, eq, rest = spec.partition("=")
     if not eq or not ident.strip() or not rest.strip():
@@ -439,7 +449,8 @@ def _option(root: Path, spec: str, tid: str | None = None) -> dict:
     drive = re.fullmatch(r"(.*):([A-Za-z])", title)
     if drive and tail[:1] in ("\\", "/"):  # a Windows full path, C:\x\a.png: the colon after C is the path's
         title, tail = drive.group(1), f"{drive.group(2)}:{tail}"
-    if title and Path(tail).suffix.lower() in review.FILE_TYPES and " " not in tail.strip():
+    is_file = Path(tail).suffix.lower() in review.FILE_TYPES
+    if title and is_file and (" " not in tail.strip() or _spaced_path(root, tail.strip(), tid)):
         out = {
             "id": ident.strip(),
             "title": title.strip(),
