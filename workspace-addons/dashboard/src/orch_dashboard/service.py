@@ -496,7 +496,8 @@ def workspace_dashboards(root: Path) -> list[int] | None:
     return sorted(set(out))
 
 
-START_WAIT = 60.0  # s: a start is over by then (15 s for the ready file, then its answer); an older file is a leftover
+# s: a start is over by then (15 s for the ready file, then its answer); an older file is a leftover
+START_WAIT = 60.0
 
 
 def _starting(cmd: str, root: Path) -> bool:
