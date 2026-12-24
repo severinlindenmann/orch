@@ -472,7 +472,8 @@ UI.table=(cols,rows,o)=>{o=o||{};const wrap=el('div','table-wrap'),table=el('tab
        when every card is answered, in place of the summary (a round's "What you decided")
        With it (ORCH-2186, Focused review E), item.ideas (2 to 12 lines) draws one row per idea with Keep / Later / No in
        place of the preview; the ok answer is "Save" ("Save, N left for later" when some stay) and answers ok with
-       note.ideas = {keep:[n], no:[n], later:[n]} (numbers from 1). Nothing sorted: Save asks to sort one first
+       note.ideas = {keep:[n], no:[n], later:[n]} (numbers from 1); with item.ideaWords, each line's own answers and
+       note.picks = {n: words} (ORCH-4983). Nothing sorted: Save asks to sort one first
        With it (ORCH-2185, Focused review D), o.moreItems(item) gives the page's own rows for the More menu
        ([{label, icon, href, onClick(item, event), key}]; the Review page: Ask about this, Watch the helper)
    Answers are buttons and keys only, no swipe (owner 16 Nov: "we already have the arrows or buttons to click"):
@@ -518,6 +519,8 @@ UI.docBox=(p,hTag)=>{p=p||{};const d=el('div','doc');const st=p.status;
 /* ORCH-2186: an ideas card's answer in a few words ("2 kept, 1 no, 5 for later"); the deck, the round end and the
    dashboard's answered list say the same */
 UI.ideasWord=(sorted,total)=>{const k=(sorted&&sorted.keep||[]).length,no=(sorted&&sorted.no||[]).length,l=Math.max(0,(total||0)-k-no);return k+' kept, '+no+' no'+(l?', '+l+' for later':'')};
+/* ORCH-4983: the same for a card whose lines have their own answers ("3 answered, 1 left as it is") */
+UI.picksWord=(picks,total)=>{const n=Object.keys(picks||{}).length,l=Math.max(0,(total||0)-n);return n+' answered'+(l?', '+l+' left as '+(l===1?'it is':'they are'):'')};
 UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const t=document.createElement('template');t.innerHTML=window.icon?window.icon(n,z||20):'';return t.content};
  let idx=o.start||0,overlay=null,overlayBack=null,cur=null,busy=false,pairSide=0,showing=false;const canCompare=o.compare!==false;/* O-06 (owner, 28 Nov): o.compare:false is a deck with no Compare: no button, no ticks, no pair */
  let ticked=canCompare?(o.ticked||[]).slice(0,2):[],picking=canCompare&&!!o.picking;const done=[],ans={},pins={},drafts={},later=new Set(o.later||[]),picked=Object.assign({},o.picked);
@@ -588,8 +591,8 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  /* ORCH-4892 (owner picked B): an option may be any length; a button or the Picked line names it only while it fits on
     one line of a phone, else it says "this answer" (the option itself stands whole on the card, marked as picked) */
  const pickName=s=>String(s).length>24?'this answer':String(s);
- const okWord=it=>{if(isIdeas(it)){const s=ideaSort(it);return s.keep.length+s.no.length+s.later.length===0||!s.left?'Save':'Save, '+s.left+' left for later'}if(isLive(it))return 'Put it live';if(!isOpt(it))return it.okLabel||'Looks good';const p=picked[it.id];return p?'Use '+pickName(p):'Pick one'};
- const ansWord=a=>!a?'':isList(a.item)&&a.verdict==='ok'?'Closed '+a.item.rows.length+' tickets':a.verdict==='ok'&&a.note&&a.note.ideas?UI.ideasWord(a.note.ideas,(a.item.ideas||[]).length):a.verdict==='ok'&&ownAnswers(a.item)&&a.note?((ownAnswers(a.item).find(x=>x.picked===a.note.picked)||{}).label||a.note.picked):a.verdict==='ok'?(a.note&&a.note.picked?(a.item.oneTap===true&&!a.note.changes?a.note.picked:'Use '+a.note.picked)+(a.note.changes?' with changes':''):(isLive(a.item)?'Put it live':a.item.okLabel||'Looks good')):a.verdict==='discard'?'Discarded':a.verdict==='no'?noWord(a.item):a.verdict==='talk'?(a.item.kind==='choice'?'Answered in your words':a.item.kind==='check'?'Keep working':'Sent back for changes'):'Later';
+ const okWord=it=>{if(isIdeas(it)){const s=ideaSort(it);return !s.any||!s.left?'Save':'Save, '+s.left+(it.ideaWords?' not answered':' left for later')}if(isLive(it))return 'Put it live';if(!isOpt(it))return it.okLabel||'Looks good';const p=picked[it.id];return p?'Use '+pickName(p):'Pick one'};
+ const ansWord=a=>!a?'':isList(a.item)&&a.verdict==='ok'?'Closed '+a.item.rows.length+' tickets':a.verdict==='ok'&&a.note&&a.note.picks?UI.picksWord(a.note.picks,(a.item.ideas||[]).length):a.verdict==='ok'&&a.note&&a.note.ideas?UI.ideasWord(a.note.ideas,(a.item.ideas||[]).length):a.verdict==='ok'&&ownAnswers(a.item)&&a.note?((ownAnswers(a.item).find(x=>x.picked===a.note.picked)||{}).label||a.note.picked):a.verdict==='ok'?(a.note&&a.note.picked?(a.item.oneTap===true&&!a.note.changes?a.note.picked:'Use '+a.note.picked)+(a.note.changes?' with changes':''):(isLive(a.item)?'Put it live':a.item.okLabel||'Looks good')):a.verdict==='discard'?'Discarded':a.verdict==='no'?noWord(a.item):a.verdict==='talk'?(a.item.kind==='choice'?'Answered in your words':a.item.kind==='check'?'Keep working':'Sent back for changes'):'Later';
  /* previews */
  const hasPreview=it=>{const p=it&&it.preview;if(!p||typeof p!=='object'||!p.type)return false;if(p.type==='doc')return !!(p.heading||p.headline||p.chart||p.flow||p.diff||(p.chips||[]).length||p.progress||(p.paras||[]).length||(p.steps||[]).length);return true};
  const frame=(src,title)=>{const fr=el('iframe');fr.src=src;fr.title=title;fr.setAttribute('sandbox','');fr.tabIndex=-1;fr.loading='lazy';fr.classList.add('loading');let timer;
@@ -819,16 +822,19 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  /* ORCH-2186 (Focused review E): ideas, one row each with Keep / Later / No (a segmented control; a second tap on the
     same word takes it back). Saving part of them is fine: what is not sorted stays for later. */
  const sorts={};/* item id -> {n (from 1): 'keep'|'later'|'no'} */
- const isIdeas=it=>!!(it&&decisionFirst()&&Array.isArray(it.ideas)&&it.ideas.length>1&&!it.blocked);
+ /* ORCH-4983: item.ideaWords (one list of 2 or 3 answers per line) puts each line's own answers in place of Keep / Later /
+    No; the ok answer is then note.picks = {'1': 'Move it up'}: the very words pressed, never a place in a row. */
+ const isIdeas=it=>!!(it&&(decisionFirst()||it.ideaWords)&&Array.isArray(it.ideas)&&it.ideas.length>(it.ideaWords?0:1)&&!it.blocked);
+ const ideaPicks=it=>{const m=sorts[it.id]||{},o={};it.ideas.forEach((_,i)=>{if(m[i+1])o[i+1]=m[i+1]});return o};
  const IDEA_WORDS=[['keep','Keep'],['later','Later'],['no','No']];
- const ideaSort=it=>{const m=sorts[it.id]||{},o={keep:[],no:[],later:[]};(it.ideas||[]).forEach((_,i)=>{const w=m[i+1];if(w)o[w].push(i+1)});o.any=o.keep.length+o.no.length+o.later.length>0;o.left=(it.ideas||[]).length-o.keep.length-o.no.length;return o};
- const ideaNote=it=>{const s=ideaSort(it);return {keep:s.keep,no:s.no,later:s.later}};
+ const ideaSort=it=>{if(it.ideaWords){const n=Object.keys(ideaPicks(it)).length;return {any:n>0,left:it.ideas.length-n}}const m=sorts[it.id]||{},o={keep:[],no:[],later:[]};(it.ideas||[]).forEach((_,i)=>{const w=m[i+1];if(w)o[w].push(i+1)});o.any=o.keep.length+o.no.length+o.later.length>0;o.left=(it.ideas||[]).length-o.keep.length-o.no.length;return o};
+ const ideaNote=it=>{if(it.ideaWords)return {picks:ideaPicks(it)};const s=ideaSort(it);return {ideas:{keep:s.keep,no:s.no,later:s.later}}};
  const ideasBox=it=>{const b=el('section','swipe-ideas');b.setAttribute('aria-label','Ideas');b.addEventListener('pointerdown',e=>e.stopPropagation());const m=sorts[it.id]=sorts[it.id]||{};
   it.ideas.forEach((idea,i)=>{const n=i+1,row=el('div','swipe-idea'),seg=el('div','segmented swipe-idea-sort');seg.setAttribute('role','group');seg.setAttribute('aria-label',idea);
    const sync=()=>seg.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(m[n]===x.dataset.v)));
-   IDEA_WORDS.forEach(([v,w])=>{const x=btn('btn sm',[w]);x.dataset.v=v;x.setAttribute('aria-label',w+': '+idea);x.onclick=e=>{e.stopPropagation();if(m[n]===v)delete m[n];else m[n]=v;sync();syncWords()};seg.append(x)});sync();
+   (it.ideaWords?it.ideaWords[i].map(w=>[w,w]):IDEA_WORDS).forEach(([v,w])=>{const x=btn('btn sm',[w]);x.dataset.v=v;x.setAttribute('aria-label',w+': '+idea);x.onclick=e=>{e.stopPropagation();if(m[n]===v)delete m[n];else m[n]=v;sync();syncWords()};seg.append(x)});sync();
    row.append(el('p','swipe-idea-t',idea),seg);b.append(row)});
-  b.append(el('p','meta swipe-idea-left','Ideas you do not sort stay here for later.'));return b};
+  b.append(el('p','meta swipe-idea-left',it.ideaWords?'Lines you do not answer stay as they are.':'Ideas you do not sort stay here for later.'));return b};
  const moreMenu=row=>{const items=[...row.children].filter(x=>x.matches('a'));if(!items.length)return;
   const d=el('details','dropdown swipe-more'),s=el('summary','btn ghost sm','More'),mn=el('div','menu');s.setAttribute('aria-haspopup','menu');mn.setAttribute('role','menu');
   items.forEach(a=>{a.className='menu-item';a.setAttribute('role','menuitem');a.addEventListener('click',()=>{d.open=false});mn.append(a)});
@@ -975,9 +981,9 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(verdict==='no'&&sendsBack(it))return openComment();/* a Check sent back always says what should change */
   if(verdict==='ok'&&isOpt(it)&&!picked[it.id])return nudge(c,oneTap(it)?'Tap the answer you want.':'Tap the option you want first.');
   if(verdict==='ok'&&it.blocked)return nudge(c,it.blocked);/* ORCH-548: Looks good is off; the card says why and what to press */
-  if(verdict==='ok'&&isIdeas(it)&&!ideaSort(it).any)return nudge(c,'Sort at least one idea, then save.');/* ORCH-2186 */
+  if(verdict==='ok'&&isIdeas(it)&&!ideaSort(it).any)return nudge(c,it.ideaWords?'Answer at least one line, then save.':'Sort at least one idea, then save.');/* ORCH-2186 */
   busy=true;c.classList.add('leaving');/* a short fade, no swipe */
-  setTimeout(()=>{busy=false;verdict==='later'?defer(it):commit(verdict,isOpt(it)&&verdict==='ok'?{picked:picked[it.id]}:isIdeas(it)&&verdict==='ok'?{ideas:ideaNote(it)}:null)},120)};
+  setTimeout(()=>{busy=false;verdict==='later'?defer(it):commit(verdict,isOpt(it)&&verdict==='ok'?{picked:picked[it.id]}:isIdeas(it)&&verdict==='ok'?ideaNote(it):null)},120)};
  /* an answer on one side of Compare: the same words and the same rules as the shared bar (ORCH-477) */
  const answerIn=(it,verdict,pick)=>{if(!it||overlay||busy)return;
   if(verdict==='later')return defer(it);

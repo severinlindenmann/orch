@@ -256,6 +256,9 @@ A file that waits in their Inbox says "In their Inbox", then the ticket it is pu
 lists every message sent for a ticket with where it is now ("Sent to other workspaces").
 Results go back by themselves (ORCH-4711): a ticket made from another workspace's message sends its summary and files
 back to that workspace when it reaches Review, as a handed-over task does; the person here still gets the review card.
+Once a message of another workspace is on that ticket too, however it got there (Inbox put, `orch chat put`, Move in
+Chat, `orch relay move`, or landing there by itself), nothing goes back by itself any more and the ticket says so
+(ORCH-5543): what one workspace sent is never told to another.
 Read and Answered (ORCH-3017): when the person there opens the conversation in Chat (or writes in it), their orch
 sends one more fixed line, "Read", about the newest message of ours they have now read; our messages up to that one
 show "Read". A reply that names one of our messages (`reply_to`) makes it "Answered", with "See the answer" linking

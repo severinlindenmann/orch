@@ -830,7 +830,18 @@ def _leading_parsers(sub, common):
         "changes", parents=[common], help="release notes: done tickets by kind, with their links (read-only)"
     )
     x.add_argument("--since", required=True, metavar="DATE|TAG", help="a date like 2026-11-01 or a git tag")
-    x = sub.add_parser("triage", parents=[common], help="list the tickets that need a look (read-only)")
+    x = sub.add_parser(
+        "triage", parents=[common], help="tidy the ticket list by fixed rules, with one card for the rest"
+    )
+    x.add_argument("--list", action="store_true", help="only list the tickets that need a look (read-only)")
+    x.add_argument(
+        "--undo",
+        nargs="?",
+        const="",
+        metavar="TICKET",
+        help="take back the last triage, or its last change of one ticket",
+    )
+    x.add_argument("--nightly", action="store_true", help=argparse.SUPPRESS)  # the automation, once an hour
     x.add_argument(
         "--start", action="store_true", help="open a Triage ticket with the list and start one helper on it"
     )
@@ -1794,9 +1805,25 @@ def run(args: argparse.Namespace) -> None:
         data = changes.collect(root, changes.since_time(root, args.since))
         _out(args, data, changes.text(data, args.since))
     elif cmd == "triage":
-        from orch import triage
+        from orch import triage, triagerules
 
-        if args.start:
+        picked = [n for n in ("start", "list", "nightly") if getattr(args, n)]
+        picked += ["undo"] if args.undo is not None else []
+        if len(picked) > 1:
+            raise Refused("Use one of --start, --list and --undo.")
+        if args.nightly:
+            r = triagerules.nightly(root)
+            _out(args, r, triagerules.text(r, root) if r["due"] else "Triage is not due now.")
+        elif args.undo is not None:
+            tid = tickets.resolve(root, args.undo) if args.undo else None
+            r = triagerules.undo(root, tickets.acting_by(args), tid)
+            said = [f"Put back: {', '.join(r['undone'])}."] if r["undone"] else []
+            said += [f"Left alone: {k['key']}, {k['why']}" for k in r["kept"]]
+            _out(args, r, "\n".join(said))
+        elif not args.start and not args.list and args.lanes is None:
+            r = triagerules.run(root, tickets.acting_by(args))
+            _out(args, r, triagerules.text(r, root))
+        elif args.start:
             r = triage.start(
                 root, tickets.acting_by(args), lanes=triage.parse_lanes(args.lanes), run=not args.no_run
             )
