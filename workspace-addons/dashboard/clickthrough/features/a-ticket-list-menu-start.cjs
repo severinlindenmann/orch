@@ -8,7 +8,9 @@ const idOf = out => (/\[(t_[A-Za-z0-9]+)\]/.exec(out) || [])[1];
 
 /** the open row menu and the Start choice in it, as a person sees them (run in the page) */
 const LOOK = () => {
-  const shown = n => !!n && n.getClientRects().length > 0;
+  // checkVisibility, not getClientRects: the empty choice in another row's menu that was never opened is not painted (a
+  // closed <details>), but now and then it still reports a box and counted as an open choice
+  const shown = n => !!n && n.checkVisibility();
   const menu = [...document.querySelectorAll('details.status-menu[open]')].find(d => shown(d.querySelector(':scope > .menu-pop')));
   const pop = [...document.querySelectorAll('details.status-menu .start-pop')].find(shown);
   const out = { menu: !!menu, choice: !!pop, w: innerWidth, h: innerHeight };
