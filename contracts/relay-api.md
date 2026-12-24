@@ -455,12 +455,26 @@ rule at runtime (no one deletes anything by hand):
   and a refresh-hint to the workspaces that list it (phone) or are connected to it (workspace), so their dashboards and
   `orch relay status` show the warning. Nothing is ever removed less than the full warning time after the warning, so a
   relay that turns this on (or was down) never removes a long-silent phone or workspace at once.
+- **Contact clears the warning and tells the workspaces** (ORCH-5605): the same workspaces get a refresh-hint within
+  half a minute, so they stop showing it.
+- **After a downtime** (ORCH-5605): the relay keeps the time of its last look. When it starts and that is more than
+  30 minutes ago (or unknown), every open warning counts from the start: the full warning time again, and a
+  refresh-hint with the new day.
+- **Browsers and Macs** (ORCH-5605): a browser of the web app that turned notifications on gets the warning as a web
+  push `{"type": "idle_warning", "phone", "idle_until"}`; its worker shows fixed words with that day. A browser the
+  relay cannot warn (no notification address) is not marked and not removed by this rule; its web session (14 idle
+  days, **Web app**) or the end of the old links ends it. A Mac has no notification address either and no other end:
+  its workspaces show the warning, then the Mac is signed out (its token gets `401`, open requests `not_delivered`).
+  Its entry stays, and a new sign-in on the Mac brings the same device id back.
 - **Phone or browser removed**: its row, pair codes and mutes go (as the admin's Remove does). Its token gets `401`; it
   must be paired again with a new code (relay admin > Phones). A send to it is refused `403 not_allowed`, naming it:
   `The phone "<name>" (ph_…) was removed after <n> days without contact, so nothing is kept for it. Pair it again …`
   (the relay remembers a removed phone's name for 90 days, `removed_devices`; the admin's Remove says "was removed in
   the relay admin").
-- **Workspace unlinked**: its token stops working (`401`), `unlinked_at` is set; name, rules and history stay. It is not
+- **Workspace unlinked**: its token stops working (`401`), `unlinked_at` is set; name, rules and history stay. A call
+  that still carries the access key it had gets `401` with `{"error": "unlinked", "message": "The relay unlinked this
+  workspace after a long time without contact. Ask your relay admin for a new access key, then connect again."}`
+  (ORCH-5605; any other key gets the plain `401 unauthorized`; an older workspace reads it as any 401). It is not
   listed in any directory, and every message to it (workspace v1/v2, phone send) is refused `403 not_allowed`
   (`<name> was unlinked from the relay …`). The admin's **Replace access key** (`POST /admin/api/workspaces/<id>/token`)
   links it again; the limit then counts from that moment.
