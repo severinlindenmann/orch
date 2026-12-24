@@ -1591,7 +1591,7 @@ function triageButton() {
   });
   // Owner pick 17 Nov (draft B): count and Start triage on one line, lanes in two columns, one short line under.
   // Starting a helper is never a one-click accident (UX D2/M1): the menu says what happens, then Start triage.
-  return h('details', {className:'menu', 'data-key':'triage'}, h('summary', {className:'btn outline sm'}, iconEl('spark'), 'Triage'),
+  return h('details', {className:'menu menu-layer', 'data-key':'triage'}, h('summary', {className:'btn outline sm'}, iconEl('spark'), 'Triage'),
     h('div', {className:'menu-pop menu-pop-wide', role:'dialog', 'aria-label':'Triage'},
       h('div', {className:'row between'}, title, start),
       h('div', {className:'grid-2', role:'group', 'aria-label':'Lanes to go through'}, boxes),

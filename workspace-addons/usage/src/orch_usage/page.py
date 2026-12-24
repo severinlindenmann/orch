@@ -67,7 +67,7 @@ def history_rows(root: Path, at: datetime | None = None) -> list[dict]:
             # ORCH-3740: a lease line from before the fix (no 'switching' field) must not say switching happens while
             # Switch by itself is off; newer lines carry the state they were written in and are shown as they are
             what = computer.lease_words(lease.group(1), False) + (lease.group(2) or "")
-        text = what[:1].upper() + what[1:] if label == "Usage" else f"{label}: {what}"
+        text = store.history_words({**r, "what": what})
         ws = r.get("workspace")
         if isinstance(ws, str) and ws and ws != here and what.startswith("switched to"):
             text = f"{computer.words(ws)['switched']}: {r.get('before') or '?'} → {r.get('after') or label}"
@@ -316,6 +316,20 @@ def _full_until(row: dict) -> str | None:
     return max(full) if full else None
 
 
+def _stop_until(acc: dict) -> str | None:
+    """When a subscription at a stop of its own takes helpers again: the last reset of the windows at their stop, since
+    all must be open. None when none is at its stop, or a reset is not known."""
+    at_stop = [
+        str(b.get("resets_at") or "")
+        for b in acc["bars"]
+        if b.get("limit_unit") == "%"
+        and isinstance(b.get("used"), (int, float))
+        and isinstance(b.get("limit"), (int, float))
+        and b["used"] >= b["limit"]
+    ]
+    return max(at_stop) if at_stop and all(at_stop) else None
+
+
 def _state(row: dict) -> str:
     """The pill: in use now, full (its 5 hours or week are used up), ready, off, or not found by the switcher.
 
@@ -533,6 +547,7 @@ def build(data: dict, root: Path) -> dict:
         # ORCH-1837: also the account in use (Today skipped ALTYCA for its limit while Subscriptions said In use now)
         if acc["state"] in ("ready", "in-use") and spread.skipped(acc):
             acc["state"] = "limit" if acc["full_until"] is None else "full"
+        acc["stop_until"] = _stop_until(acc) if acc["state"] == "limit" else None  # the pill says until when
     fc = _forecast(root, data)  # ORCH-3065: how long each kind of work lasts at today's pace
     subs = [a for a in accounts if a["type"] == "subscription"]
     tool = signedin.row(root, data["accounts"])
