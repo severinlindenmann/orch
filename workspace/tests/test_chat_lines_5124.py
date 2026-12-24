@@ -31,7 +31,9 @@ def _requests(proj) -> list[dict]:
 
 
 def _cards(proj) -> list[dict]:
-    return [q for t in tickets.list_all(proj) for q in t.get("questions") or [] if q["kind"] == "relay:request"]
+    return [
+        q for t in tickets.list_all(proj) for q in t.get("questions") or [] if q["kind"] == "relay:request"
+    ]
 
 
 def _typed(rel, mid, text="Is the car ready on Friday?", **kw):
@@ -51,7 +53,9 @@ def test_the_answer_to_what_a_person_wrote_stays_in_the_conversation(proj, run, 
     asked = _sent(rel, "When is the car ready?")
     assert "ticket" not in asked and asked["body"]["via"] == "dashboard"
 
-    rel.inbox.append(msg("m_answ512400000001", "text", {"text": "On Friday", "via": "helper"}, reply_to=asked["id"]))
+    rel.inbox.append(
+        msg("m_answ512400000001", "text", {"text": "On Friday", "via": "helper"}, reply_to=asked["id"])
+    )
     out = run("relay", "inbox")[1]
     assert "stays in Chat: it answers what your person wrote in Chat" in out
     assert _requests(proj) == [] and _cards(proj) == [], "no new request ticket, no Work on it card"
@@ -101,7 +105,9 @@ def test_an_answer_to_a_message_sent_for_a_ticket_still_lands_on_it(proj, run, r
 
 def test_a_reply_link_to_nothing_we_sent_is_a_new_request_as_before(proj, run, rel):
     connect(run, rel)
-    rel.inbox.append(msg("m_answ512400000004", "text", {"text": "About last week"}, reply_to="m_never00000000001"))
+    rel.inbox.append(
+        msg("m_answ512400000004", "text", {"text": "About last week"}, reply_to="m_never00000000001")
+    )
     assert "waiting for your OK" in run("relay", "inbox")[1]
     assert len(_requests(proj)) == 1 and len(_cards(proj)) == 1
 
@@ -192,7 +198,9 @@ def test_on_two_waiting_tickets_are_a_guess_so_it_stays_a_chat_line(proj, run, r
     _on(run)
     for title in ("Offer for the Golf", "Offer for the Polo"):
         tid = new_ticket(title)
-        assert run("relay", "send", PEER, f"A question on {title}?", "--ticket", tid, "--by", "agent:x")[0] == 0
+        assert (
+            run("relay", "send", PEER, f"A question on {title}?", "--ticket", tid, "--by", "agent:x")[0] == 0
+        )
     _typed(rel, "m_line512400000007", "Yes please")
     assert "stays in Chat: a line a person typed" in run("relay", "inbox")[1]
     assert relay.pickups(proj) == [] and _requests(proj) == []
@@ -241,7 +249,10 @@ def test_on_a_ticket_that_only_answered_them_does_not_take_the_typed_line(proj, 
     connect(run, rel)
     _on(run)
     old, tid = new_ticket("From them: an earlier request"), new_ticket("Offer for the Golf")
-    assert run("relay", "send", PEER, "The scan is fixed since Monday.", "--ticket", old, "--by", "agent:x")[0] == 0
+    assert (
+        run("relay", "send", PEER, "The scan is fixed since Monday.", "--ticket", old, "--by", "agent:x")[0]
+        == 0
+    )
     assert run("relay", "send", PEER, "Do you want winter tyres?", "--ticket", tid, "--by", "agent:x")[0] == 0
     _typed(rel, "m_line512400000009", "Yes, winter tyres please")
     run("relay", "inbox")
@@ -275,3 +286,12 @@ def test_what_the_person_types_in_dashboard_chat_says_a_person_wrote_it(proj, ru
     assert _sent(rel, "Is the car ready on Friday?")["body"]["via"] == "dashboard"
     (line,) = [e for e in relay_view._sent(proj) if e["id"] == sent["relay_id"]]
     assert line["by"] == "person"
+
+
+def test_a_thank_you_for_no_ticket_is_not_said_to_be_in_the_inbox(proj, run, rel):
+    """It was noted nowhere and its sender was told "In the Inbox": a chat line is not in the Inbox."""
+    connect(run, rel)
+    _typed(rel, "m_thnk512400000001", "Thanks!")
+    assert "a thank-you, for no ticket here" in run("relay", "inbox")[1]
+    assert _requests(proj) == [] and relay.pickups(proj) == []
+    assert not [m for m in rel.sent if m["body"].get("text") == relay.IN_INBOX]

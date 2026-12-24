@@ -980,6 +980,104 @@ def flow_chat(e):
             "typed answer reaches the one ticket that waits")
 
 
+@scenario("MSG-CHAT-UI", local_only=True)
+def flow_chat_ui(e):
+    """ORCH-5124, the click-through: two people talk in the Chat of two real dashboards (Personal and Fernscout)
+    over the local relay. Personal's person types a line, Fernscout's person reads it and types back, Personal
+    answers. With `workflow.chat_lines` on, both conversations show the three lines and nothing else: no ticket,
+    no New request card on Home, no helper run; then Fernscout's person presses Move > New ticket under the first
+    line and it becomes a ticket with no card. Pictures at 1280 and 390 go to $E2E_SHOTS (after-*.png). Needs node
+    and Playwright."""
+    return _chat_ui(e, now=False)
+
+
+@scenario("MSG-CHAT-NOW", local_only=True)
+def flow_chat_now(e):
+    """ORCH-5124: the same conversation in the same two dashboards with the switch off, as it comes: every typed
+    line is a ticket with a Work on it card on the other side (two at Fernscout, one at Personal). It guards the
+    default until the owner decides, and takes the Now pictures (now-*.png in $E2E_SHOTS)."""
+    return _chat_ui(e, now=True)
+
+
+def _chat_ui(e, now: bool) -> str:
+    import os
+
+    from scenarios_look import browser_half, find_node, find_pw_dir
+
+    if not find_pw_dir() or not find_node(e.path):
+        raise lib.Skip("node + playwright not available (set PW_DIR to a node_modules folder)")
+    n = net(e)
+    i = n.ids
+    shots, mode = os.environ.get("E2E_SHOTS", ""), "now" if now else "after"
+    if shots:
+        Path(shots).mkdir(parents=True, exist_ok=True)
+    lines = ["UI1 Is the plant scan ready by Friday?", "UI2 Yes, Friday at noon.", "UI3 Good, I will tell the garden team."]
+    urls: dict[str, str] = {}
+
+    def visit(ws: str, peer: str, action: str, text: str, name: str = "") -> dict:
+        launch = next((x["url"] for x in e.orchj(ws, "start", "--print-launch-url").get("launch") or []
+                       if x.get("addon") == "dashboard"), "")
+        check("#launch=" in launch, f"{ws}: no sign-in link for the dashboard")
+        got = browser_half(e, "dash_chat_lines.cjs", urls[ws], launch, i[peer], action, text, shots,
+                           f"{mode}-{name}" if name else "")
+        check(not got["errors"] and got["noOverflow"], f"{ws} dashboard: errors or a cut-off layout: {got['errors']}")
+        return got
+
+    try:
+        for ws in (P, F):
+            rc, out, err = e.addon_add(ws, "dashboard")
+            check(rc == 0, f"{ws}: addon add dashboard: {(err or out)[-300:]}")
+            if not now:  # Now leaves the switch alone: off is how it comes
+                e.orch(ws, "config", "set", "workflow.chat_lines", "on", by="human:e2e")
+            e.orch(ws, "start", "--no-open")
+            e.sh(["orch", "automation", "stop"], cwd=e.ws(ws))  # every pass stays a step of the scenario
+            urls[ws] = next((a["url"] for r in e.orchj(ws, "status") for a in r["addons"] if a["addon"] == "dashboard"), "")
+            check(urls[ws], f"{ws}: the dashboard did not start")
+        at = {ws: _real(n, ws) for ws in (P, F)}
+        runs = {ws: len(n.log(ws, "prompt")) for ws in (P, F)}
+        visit(P, F, "send", lines[0])
+        n.tick(F)
+        got = visit(F, P, "look", lines[0])
+        visit(F, P, "send", lines[1])
+        n.tick(P)
+        visit(P, F, "look", lines[1])
+        visit(P, F, "send", lines[2])
+        n.tick(F)
+        a, b = visit(P, F, "look", lines[2], "a"), visit(F, P, "look", lines[2], "b")
+        for who, seen in (("Personal", a), ("Fernscout", b)):
+            said = [ln["text"] for ln in seen["lines"] if ln["text"] in lines]
+            check(said == lines, f"{who}'s conversation is not the three lines in order: {[ln['text'] for ln in seen['lines']]}")
+        made = {ws: sorted(t["title"] for t in n.tickets(ws) if t["id"] in _real(n, ws) - at[ws]) for ws in (P, F)}
+        if now:
+            check(len(_request_cards(n, F)) == 2 and len(_request_cards(n, P)) == 1,
+                  f"off: each typed line is a request with a card: {_request_cards(n, F)} {_request_cards(n, P)}")
+            return f"Now (switch off): the three typed lines made {len(made[F])} tickets at Fernscout and {len(made[P])} at Personal, each with a Work on it card"
+        check(not made[P] and not made[F], f"typed lines made tickets: {made}")
+        check(not _request_cards(n, P) and not _request_cards(n, F), "typed lines made a New request card")
+        check(all(len(n.log(ws, "prompt")) == runs[ws] for ws in (P, F)), "a typed line started a helper")
+        check("New request" not in a["home"] and "New request" not in b["home"], "Home shows a New request card")
+        theirs = [ln for ln in b["lines"] if ln["text"] in (lines[0], lines[2])]
+        check(all("Chat" in ln["sorted"] and "Move" in ln["sorted"] for ln in theirs),
+              f"Fernscout's conversation does not offer Move under Personal's lines: {theirs}")
+        check(not any("Not picked up" in ln["state"] for ln in a["lines"] + b["lines"]), "a chat line says Not picked up yet")
+        moved = visit(F, P, "move", lines[0], "b-moved")
+        new = [t for t in n.tickets(F) if t["id"] in _real(n, F) - at[F]]
+        check(len(new) == 1 and "UI1" in new[0]["title"] and not _request_cards(n, F),
+              f"Move > New ticket did not make one ticket with no card: {[t['title'] for t in new]}")
+        check(any(ln["text"] == lines[0] and "Added to" in ln["sorted"] for ln in moved["lines"]),
+              "the moved line does not say where it went")
+        return (f"two dashboards: three typed lines both ways, no ticket, no card, no helper; Move made {new[0].get('key') or 'a ticket'} "
+                f"({len(a['shots']) + len(b['shots']) + len(moved['shots'])} pictures)")
+    finally:
+        for ws in (P, F):
+            e.sh(["orch", "stop", "--all"], cwd=e.ws(ws))
+            e.orch(ws, "config", "set", "workflow.chat_lines", "off", by="human:e2e", ok=False)
+            for t in n.tickets(ws):  # no card waits for a later flow
+                for q in t.get("questions") or []:
+                    if q.get("kind") == "relay:request" and q.get("answer") is None:
+                        e.person(ws, "answer", t["id"], q["id"], "No, just answer them", ok=False)
+
+
 @scenario("MSG-SIM", local_only=True)
 def sim(e):
     """The harness of the phone run in the iOS Simulator (W2WPhoneE2ETests, the w2w-phone workflow; never a

@@ -208,3 +208,11 @@ sample data, no scripts; the looks are in the master, `components.css` "ORCH-458
   the cost so far, Details; near full the warning with Start a fresh chat.
 
 The numbers come from the helper tool's own conversation file (no meter without one); costs are list prices.
+
+## ORCH-5124: a chat between two workspaces stays a chat
+
+- `chat-workspace-lines.html` (new): the conversation with `workflow.chat_lines` on. What the other person typed is a
+  line with "→ Chat · no ticket" and Move under it (no ticket, no card on Home, no helper); the line they typed while
+  one ticket here waited for their answer says "Added to <ticket> · it was waiting on them", with Move to undo it.
+- `chat-workspace.html`: the answer to a text you typed in Chat stays in the conversation ("→ Chat · no ticket", Move,
+  "Answers your message") for everyone; it no longer says "Not picked up yet" and makes no ticket.

@@ -7009,7 +7009,7 @@ def _may_be_their_answer(root: Path, msg: dict, tid: str | None) -> bool:
     return asked and not _answered(root, e, pickups(root))
 
 
-def _note_thanks(root: Path, msg: dict, who: str, words: str) -> tuple[str, str] | None:
+def _note_thanks(root: Path, msg: dict, who: str, words: str) -> tuple[str, str | None] | None:
     """ORCH-4720: a message that only says thank you: one line on the ticket it answers, no new ticket, no
     question, no helper. None when it may be more than that; then it goes the normal way."""
     from orch import thanks
@@ -7021,7 +7021,9 @@ def _note_thanks(root: Path, msg: dict, who: str, words: str) -> tuple[str, str]
     if _may_be_their_answer(root, msg, tid):
         return None
     if hit is None:
-        return "a thank-you, for no ticket here", ""
+        # ORCH-5124: None, not "": it stays a line of the conversation, so its sender is not told "In the
+        # Inbox" (it is not there); they see Delivered, then Read
+        return "a thank-you, for no ticket here", None
     mid, frm, (_, general, rule) = msg["id"], msg["from"], hit
     if not general and _open_no_answer(root, tid, frm):
         return None  # the person was asked about the missing answer: the helper settles that
