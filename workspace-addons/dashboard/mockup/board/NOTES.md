@@ -200,6 +200,7 @@ open the Prepare states of the ticket page (`../ticket/ticket-prepared.html`, `.
 
 - Each row has a checkbox in a first column; the box in the header picks every shown row (mixed when only some are).
 - While rows are picked, the bar from the master (`UI.bulkBar`) stays at the foot of the screen: "3 selected", Status, Priority, Epic (menus that open upwards), Clear. One click sets it for all of them; one notice with Undo.
+- By keyboard (ORCH-5117): the next Tab stop after a ticked box is "Change 2 tickets" (seen only while it has the focus); Enter goes to the bar. Escape unticks all and the focus is back on the row.
 - Status offers Backlog, To do, Working, Review, Done and Won't do. Waiting and Superseded ask something per ticket and stay on each ticket's Move to.
 - Wide screens only: the phone list has no checkboxes. Open `list.html?pick=2` to see two rows picked.
 

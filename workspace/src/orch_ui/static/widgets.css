@@ -3771,6 +3771,11 @@ dialog .actions .actions-note{flex:1;min-width:0}
 .row-pick{display:inline-grid;place-items:center;min-width:32px;min-height:32px;border-radius:8px;cursor:pointer}
 .row-pick:hover{background:var(--surface-3)}
 .row-pick input{margin:0;cursor:pointer}
+/* A ticked row's short way to the bar (ORCH-5117): the next Tab stop after the checkbox, seen only while it holds the keyboard. */
+td.pick-cell{position:relative}
+.row-go{position:absolute;z-index:3;left:100%;top:50%;transform:translateY(-50%);width:max-content;max-width:none;white-space:nowrap}
+.btn.row-go,.btn.row-go:hover{background:var(--surface-2)}
+.btn.row-go:not(:focus){width:1px;height:1px;min-width:0;min-height:0;padding:0;border:0;overflow:hidden;clip-path:inset(50%)}
 tr.is-picked>td,tr.is-picked:hover>td{background:var(--brand-soft)}
 .bulk-bar{position:sticky;bottom:16px;z-index:30;display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin-top:12px;padding:8px 12px;border:1px solid var(--border-strong);border-radius:12px;background:var(--surface-2);box-shadow:var(--lift-shadow);animation:orch-page var(--dur-base) var(--ease-enter)}
 .bulk-bar .bulk-count{display:inline-flex;align-items:center;gap:8px;font-weight:600;white-space:nowrap}
@@ -4278,6 +4283,7 @@ a.addon-tile:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
   .settings .settings-nav.set-rail{position:static;flex-direction:row;gap:16px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--border)}
   .settings .set-rail a{flex:none;min-height:44px;padding:8px 4px;white-space:nowrap;border-left:0;border-bottom:2px solid transparent;border-radius:0}
   .settings .set-rail a:hover{background:none}
+  .settings .set-rail a:focus-visible{outline-offset:-2px} /* the row scrolls sideways and cuts what is outside the link (ORCH-5118) */
   .settings .set-rail a[aria-current=page]{background:none;border-bottom-color:var(--brand)}
 }
 @container (max-width:480px){.may-row{grid-template-columns:minmax(0,1fr)}}
@@ -4291,6 +4297,7 @@ a.addon-tile:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .mkt-tools{display:flex;align-items:center;gap:var(--s3);flex-wrap:wrap}
 .mkt-find{flex:1 1 240px;max-width:480px}
 .mkt-find .input{width:100%}
+.mkt-find .input:placeholder-shown{text-overflow:ellipsis} /* the hint on a phone ends in … , not mid-word */
 .mkt-group-h{gap:var(--s1) var(--s3);flex-wrap:wrap}
 .mkt-group-h h3{font-size:var(--fs-body);line-height:20px;margin:0}
 .mkt-row+.mkt-row{border-top:1px solid var(--border)}
@@ -4553,6 +4560,10 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .swipe .swipe-opts.rows .swipe-opt,.swipe-card .swipe-opts.rows .swipe-opt{display:flex;flex-direction:row;align-items:center;gap:var(--s3);width:100%;padding:var(--s3);background:none;border:0;border-radius:var(--radius-card);box-shadow:none;cursor:pointer}
 .swipe-opts.rows .swipe-opt:hover{background:var(--surface-2)}
 .swipe-opts.rows .swipe-opt[aria-pressed=true]{box-shadow:none}
+/* ORCH-5119: the focus ring wins over the row's plain look and over the picked mark */
+.swipe .swipe-opts.rows .swipe-opt:focus-visible,.swipe-card .swipe-opts.rows .swipe-opt:focus-visible,.swipe-opt[aria-pressed=true]:focus-visible{box-shadow:var(--focus-ring)}
+/* a control reached with Tab scrolls clear of the pinned answer bar; UI.swipeDeck measures the bar's room */
+.swipe>:is(.swipe-top,.swipe-stage) :is(a,button,summary,input,textarea,select,[tabindex]){scroll-margin-bottom:calc(var(--swipe-bar-room,0px) + var(--s2))}
 .swipe-opts.rows .opt-letter{align-self:flex-start;width:24px;height:24px}
 .opt-body{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
 .swipe-opts.rows .opt-h{flex-direction:row;flex-wrap:wrap;width:auto;font-size:14px;line-height:20px}
