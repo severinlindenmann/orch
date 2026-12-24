@@ -422,7 +422,7 @@ final class W2WPhoneE2ETests: XCTestCase {
         assert r.status == 200, r
         out = 'ok'
         """)
-        must(app, app.buttons["room-\(other)"], "Fernscout in Chats by itself", timeout: 60)
+        must(app, app.buttons["room-\(other)"], "Fernscout in Chats by itself", timeout: 90)   // the lists are read once a minute while the live stream is up
         shot("20-two-workspaces")
 
         // write each one, starting with the new one
