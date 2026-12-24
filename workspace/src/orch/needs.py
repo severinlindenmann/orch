@@ -98,10 +98,22 @@ def _in_work(root: Path, tid: str) -> bool:
         return False
 
 
+def _stopped(r: dict) -> bool:
+    """A started ticket in To do with a task open: its helper may be gone with work left (ORCH-5709). One
+    still Working has its helper's record and is read for that."""
+    steps = r.get("steps") or {}
+    return bool(
+        r.get("started")
+        and r.get("status") == "ready"
+        and steps.get("total", 0) > steps.get("done", 0) + steps.get("wont", 0)
+    )
+
+
 def _may_need(r: dict, live: set[str]) -> bool:
     """True when the ticket of index row r could give a row below: a bring-back that waits, or an open ticket
     with an open question, a wait with an end time, a step that keeps failing (stuck.py), a ticket in Review
-    (stuck.py) or a helper record (an idle helper, stuck.py). Every other ticket gives none, so its file is
+    (stuck.py), a started ticket back in To do with a task open (stuck.py) or a helper record (an idle
+    helper, stuck.py). Every other ticket gives none, so its file is
     not read."""
     if r.get("bring_back"):
         return True
@@ -111,6 +123,7 @@ def _may_need(r: dict, live: set[str]) -> bool:
     return bool(
         r.get("questions_open")
         or r.get("failing")  # a step that keeps failing (stuck.py)
+        or _stopped(r)  # its helper may be gone with tasks open (stuck.gone)
         or isinstance(w.get("until"), str)
         or isinstance(w.get("hold"), str)  # a start hold an add-on set (ORCH-4047)
         or w.get("kind") in ("ticket", "pr")  # it may be over with nothing to start the ticket (ORCH-4802)

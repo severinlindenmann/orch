@@ -392,6 +392,11 @@ it.": no link, no status of a ticket here with the same key, no "not found", no 
   [key shop-admin] and the Keys row shows the key. Product: `pages/ticket.js` (`keepInline`), core `orch ticket edit
   --keep-key`.
 
+## One chat (ORCH-4701, owner picked draft C)
+
+- `ticket-chat.html`: the ticket with its chat beside it; the line under the panel's head says it follows the page.
+- `ticket-chat-others.html`: Other chats with the filter. `ticket-chat-held.html`: words not sent yet hold the chat. `ticket-chat-question.html`: the card asks, the chat only says so.
+
 ## A hand-over and its result on the asking ticket (ORCH-5126, 24 Dec 2026)
 
 - ticket-review.html (Conversation tab): a task handed to another workspace is one event line ("Claude handed a task
