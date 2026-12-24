@@ -36,7 +36,10 @@ TOK = "fa4e0000" * 6
         ("Dein Einmal-Passwort: K7P-2QX9", "Dein Einmal-Passwort: ••••••"),
         # ORCH-5538: a number right after the colon of compact JSON, and eight digits written 4 and 4
         ('{"code":' + FAKE + "}", '{"code":••••••}'),
-        ('{"to":"a@x.test","otp_code":' + FAKE + ',"ttl":15}', '{"to":"a@x.test","otp_code":••••••,"ttl":15}'),
+        (
+            '{"to":"a@x.test","otp_code":' + FAKE + ',"ttl":15}',
+            '{"to":"a@x.test","otp_code":••••••,"ttl":15}',
+        ),
         ("{'code':" + FAKE + "}", "{'code':••••••}"),
         ("Code: 4242-4242", "Code: ••••••"),
         ("Code: 4242 4242", "Code: ••••••"),
