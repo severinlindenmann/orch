@@ -416,6 +416,7 @@ def test_the_setup_says_when_the_workspace_is_not_on_a_mac(cli, ws, monkeypatch,
             assert setup()["mac"] is mac, platform
 
 
+@real_clock
 def test_a_way_in_stopped_by_a_change_asks_to_be_turned_on_again(cli, ws, companion_home):  # noqa: F811
     """ORCH-5635: a way in whose file changed runs nothing; the page said "not open on this Mac" with only the
     download. The setup now names it, so the page offers Turn on again."""
