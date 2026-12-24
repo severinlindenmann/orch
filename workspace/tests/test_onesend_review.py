@@ -1,20 +1,19 @@
 """ORCH-5607: a device's answer to a review round and to a ticket proposal once the relay fans out.
 
-Both leave as orch.msg/2 requests to `person` (onesend.to_person); the device answers with a signed v2 answer.
+Both leave as orch.msg/2 requests to `person` (onesend.to_person); the device answers with a v2 answer in its envelope.
 onesend._as_v1_answer only knew real ticket questions: a review round (question id review-N, in no ticket's
 question list) and a proposal (no ticket) came back as "The workspace did not accept it" and nothing happened.
 Here: the same answers move the ticket on, send it back with the person's words, or make the ticket, and the
-owner's state says answered. The device's message is built as MessageV2.swift V2Build.answer signs it and as
+owner's state says answered. The device's message is built as MessageV2.swift V2Build.answer makes it and as
 the relay hands it on (relay/src/feed.rs settle: `by`, `via`, the envelope)."""
 
 import json
 
 import pytest
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-from test_onesend import _phone_key, _relay_state, _serve
+from test_onesend import _phone_key, _relay_state, _serve, _sign
 from test_phone_proposal import PHONE, conn, propose  # noqa: F401
 
-from orch import msgsig, onesend, phone_view, relay, tickets
+from orch import onesend, phone_view, relay, tickets
 
 CID = "8f14e45f-ceea-4e7a-9c3b-1f6c2b3a4d5e"
 
@@ -39,16 +38,8 @@ def device_answer(key, req, option_id, text=None):
     }
     if "ticket" in req:
         m["ticket"] = req["ticket"]
-    data = json.dumps(m, ensure_ascii=False, separators=(",", ":")).encode()
-    pub = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
-    env = {
-        "sig_v": 1,
-        "key_id": msgsig.key_id(pub),
-        "signed": msgsig.b64url(data),
-        "sig": msgsig.b64url(key.sign(msgsig.signature_input("msg", data))),
-    }
-    m["answer"] = {**ans, "by": f"human:{PHONE}"}
-    return {**m, "via": {"by": "phone", "person": f"human:{PHONE}", "verified": True}, "envelope": env}
+    out = _sign(key, m)  # the device's envelope over exactly these bytes, and the relay's `via`
+    return {**out, "answer": {**ans, "by": f"human:{PHONE}"}}
 
 
 def deliver(run, conn, *msgs):  # noqa: F811
