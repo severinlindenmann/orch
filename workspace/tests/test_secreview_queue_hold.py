@@ -70,6 +70,40 @@ def test_an_unknown_or_cut_file_list_counts_as_a_security_change(keeper):
     assert held(keeper, files=many).startswith(secreview.QUEUE_WAIT)
 
 
+MOVED_OUT = [{"path": "attic/auth.rs", "changeType": "RENAMED", "previousPath": "relay/src/auth.rs"}]
+MOVED_BLIND = [{"path": "attic/auth.rs", "changeType": "RENAMED"}]
+MOVED_PLAIN = [{"path": "docs/b.md", "changeType": "RENAMED", "previousPath": "docs/a.md"}]
+
+
+def test_a_file_moved_out_of_a_security_path_is_held(keeper):
+    """ORCH-5490: gh lists only the new path of a renamed file; the path it came from counts too."""
+    pats = secreview.patterns(None)
+    assert secreview.open_hits({"files": MOVED_OUT}, pats) == ["relay/src/auth.rs"]
+    assert "none has started for this commit yet" in held(keeper, files=MOVED_OUT)
+    _verdict(keeper, 7, sha=HEAD, verdict="ok")
+    assert held(keeper, files=MOVED_OUT) is None  # like any security change: an OK for the head lets it in
+
+
+def test_a_renamed_file_with_no_known_old_path_is_held(keeper):
+    """It could have come from a security path: counted as matched, also when its new name is a test's."""
+    pats = secreview.patterns(None)
+    assert secreview.open_hits({"files": MOVED_BLIND}, pats) == [
+        "attic/auth.rs (moved from a path GitHub did not say)"
+    ]
+    assert "none has started for this commit yet" in held(keeper, files=MOVED_BLIND)
+    assert held(keeper, files=[{"path": "relay/tests/test_auth.rs", "changeType": "RENAMED"}])
+    assert held(keeper, files=[{"path": "a.rs", "changeType": "RENAMED", "previousPath": ""}])
+
+
+def test_a_rename_between_two_plain_folders_is_not_held(keeper):
+    assert secreview.open_hits({"files": MOVED_PLAIN}, secreview.patterns(None)) == []
+    assert held(keeper, files=MOVED_PLAIN) is None
+    assert held(keeper, files=[{"path": "docs/b.md", "changeType": "COPIED"}]) is None  # a copy moves nothing
+    # a test file moved between test folders stays a test
+    moved_test = {"path": "relay/tests/b.rs", "changeType": "RENAMED", "previousPath": "relay/tests/a.rs"}
+    assert held(keeper, files=[moved_test]) is None
+
+
 def test_an_ok_for_the_head_lets_it_in(keeper):
     _entry(keeper, 7, sha=HEAD, tid=None)
     _verdict(keeper, 7, sha=HEAD, verdict="ok", line="nothing found")

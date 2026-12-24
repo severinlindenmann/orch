@@ -157,16 +157,40 @@ def matched(files: list[str], pats: tuple[str, ...]) -> list[str]:
     return out
 
 
+# gh's changeType of a file moved from another path (a copy leaves the old file as it was)
+MOVED = ("RENAMED",)
+
+
+def _moved_blind(f: dict) -> bool:
+    """A renamed file whose old path is not known."""
+    old = f.get("previousPath")
+    return f.get("changeType") in MOVED and not (isinstance(old, str) and old)
+
+
 def file_paths(pr: dict) -> list[str]:
-    return [str(f.get("path") or "") for f in pr.get("files") or [] if isinstance(f, dict)]
+    """Every path the pull request changes: each file's path and, for a renamed one, the path it came from
+    (previousPath, which gh's own list leaves out): moving a file away changes what was there (ORCH-5490)."""
+    out = []
+    for f in pr.get("files") or []:
+        if not isinstance(f, dict):
+            continue
+        out.append(str(f.get("path") or ""))
+        if f.get("changeType") in MOVED and not _moved_blind(f):
+            out.append(str(f["previousPath"]))
+    return out
 
 
 def open_hits(pr: dict, pats: tuple[str, ...]) -> list[str]:
-    """An open pull request's matched files; a list GitHub may have cut short counts as matched."""
+    """An open pull request's matched files; a list GitHub may have cut short counts as matched, and so does
+    a renamed file whose old path is not known (it could have come from a security path, ORCH-5490)."""
     files = file_paths(pr)
-    if len(files) >= TRUNCATED:
-        return matched(files, pats) or [f"(more than {TRUNCATED - 1} files)"]
-    return matched(files, pats)
+    hits = matched(files, pats)
+    for f in pr.get("files") or []:
+        if isinstance(f, dict) and _moved_blind(f):
+            hits.append(f"{str(f.get('path') or '(a file)')} (moved from a path GitHub did not say)")
+    if len(pr.get("files") or []) >= TRUNCATED:
+        return hits or [f"(more than {TRUNCATED - 1} files)"]
+    return hits
 
 
 # ---------------------------------------------------------------- verdicts (written by the CLI only)
