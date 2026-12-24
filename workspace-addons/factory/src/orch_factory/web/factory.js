@@ -992,7 +992,7 @@
   }
   async function read(path, signal) {
     const response = await fetch(prefix + path, {signal});
-    if (!response.ok) throw Object.assign(new Error('Read failed'), {status: response.status, gone: response.status === 404});
+    if (!response.ok) throw Object.assign(new Error('Read failed'), {status: response.status});
     const data = await response.json();
     if (!data || typeof data !== 'object' || data.error) throw new Error('Read failed');
     return data;
@@ -1073,7 +1073,7 @@
   function failed(error) {
     const back = primary => link('Back to Factory', '#/', primary), atHome = ['', '#/', '#content'].includes(location.hash);
     // on the Factory home itself the way back leads nowhere, so there it is always Try again
-    if (error?.gone && !atHome) return error.order
+    if ((error?.gone || error?.status === 404) && !atHome) return error.order
       ? card('This order no longer exists', p('It was deleted, or the link is wrong. Factory shows every order there is.'), group('actions', back(true)))
       : card('This page does not exist', p('The link is old or wrong. Factory shows every order there is.'), group('actions', back(true)));
     const retry = node('button', 'Try again', 'btn primary'); retry.type = 'button'; retry.addEventListener('click', render);
