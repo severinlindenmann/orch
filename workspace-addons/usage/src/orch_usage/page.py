@@ -579,10 +579,10 @@ def build(data: dict, root: Path) -> dict:
         "switcher_owner": owner,
         "one_account": len(subs) <= 1,
         "flapping": None if per_start else switch_flapping(root),
-        "near": data.get("near"),  # the same line `orch usage list` prints (near.warning)
+        "near": data.get("near"),  # the same line `orch usage list` prints (near.look)
         "near_fix": data.get(
             "near_fix"
-        ),  # the click that raises that limit (near.button): the page shows a button
+        ),  # the click that raises that limit (near.look): the page shows a button
         "warnings": list(data["warnings"]),
         # kinds of work whose starts wait now (routing): one line each, in the kinds' order
         "waiting": [
@@ -621,7 +621,7 @@ def build(data: dict, root: Path) -> dict:
         "prepare": data.get("prepare"),  # preparing tickets on Save: used today of the daily limit (ORCH-741)
     }
     # ORCH-4912: at most one box above the accounts; a full account whose work moved on is said in the top line only
-    moves = per_start or model["switching"] or bool(owner and not owner.get("mine") and owner.get("running"))
+    moves = per_start or computer.work_moves(root, owner)
     model["box"] = box = onebox.pick(model, now, moves, starts)
     if box and (
         box["kind"] == "all-full"
