@@ -80,7 +80,7 @@ The phone shows one line per ticket (the newest update) and the whole list when 
 On the relay admin page, **Message feeds** lets another system follow your workspaces: a team chat bot, a script, a monitoring
 tool or a helper. You pick what it can see (groups and/or single workspaces), what it receives (Updates, Questions,
 Results, Files) and whether it may answer questions (off by default: read-only). It sees what your phones would see from
-those workspaces, nothing else. You get a link with a secret token once; **Rotate link** replaces it, **Remove** stops it.
+those workspaces, nothing else. You get a link with a secret token once; **Replace link** gives you a new one and stops the old one, **Remove** stops it.
 - **Pull:** `curl -s "<link>/events"` gives what it missed (oldest first, `next` for the next page); `curl -N "<link>/stream"`
   stays open and gets each new event live. After a break it sends `Last-Event-ID` and gets what it missed.
 - **Push (optional):** give it a public `https://` address and the relay sends each event there, signed with a secret
@@ -256,6 +256,9 @@ A file that waits in their Inbox says "In their Inbox", then the ticket it is pu
 lists every message sent for a ticket with where it is now ("Sent to other workspaces").
 Results go back by themselves (ORCH-4711): a ticket made from another workspace's message sends its summary and files
 back to that workspace when it reaches Review, as a handed-over task does; the person here still gets the review card.
+Once a message of another workspace is on that ticket too, however it got there (Inbox put, `orch chat put`, Move in
+Chat, `orch relay move`, or landing there by itself), nothing goes back by itself any more and the ticket says so
+(ORCH-5543): what one workspace sent is never told to another.
 Read and Answered (ORCH-3017): when the person there opens the conversation in Chat (or writes in it), their orch
 sends one more fixed line, "Read", about the newest message of ours they have now read; our messages up to that one
 show "Read". A reply that names one of our messages (`reply_to`) makes it "Answered", with "See the answer" linking
@@ -277,11 +280,12 @@ Rust: `axum`, `tokio`, `rusqlite` (bundled), `serde`/`serde_json`, `aes-gcm` (at
 ## Folder layout
 ```
 relay/
-  Cargo.toml  src/{main.rs, api.rs, phone.rs, admin.rs, rules.rs, store.rs, crypto.rs, webhooks.rs, shared.rs, push.rs}
-  web/{portal.html, style.css}
-  onboarding/{onboarding.sh, onboarding.ps1}   (the orch-relay skill lives in workspace/skills/;
+  Cargo.toml  src/   one file per job, e.g. api.rs (workspaces), phone.rs and feed.rs (devices), admin.rs, webapp.rs (`/app`),
+              rules.rs, store.rs, crypto.rs, webhooks.rs, shared.rs, push.rs, partners.rs
+  web/   portal.html (admin), app.html + app/ (web app), signin.html, sw.js, style.css, look files, icons
+  onboarding/{onboarding.sh, onboarding.ps1}   (the orch-relay skill lives in workspace/src/orch/builtin/relay/skills/;
   its SKILL.md says: read inbox at session start; before handing work over, read workspaces.json next to it)
-  deploy/{relay.caddy, orch-relay.service, install.sh, MOVE.md}
+  deploy/{relay.caddy, orch-relay.service, install.sh, orch-server-update, INSTALL.md, MOVE.md, ...}
   tests/
 ```
 
@@ -477,8 +481,7 @@ like the local e2e suite, may also push to `http://127.0.0.1:<port>`). Limits: 6
 T0: `cargo test --test subs`.
 
 ## Not included
-End-to-end encryption between workspaces, key rotation, teams with their own admins, several admins, message edit/delete by users,
-read receipts, a web client for messages.
+End-to-end encryption between workspaces, changing the master key, teams with their own admins, several admins, message edit/delete by users.
 
 ## Workspace profile and the portal (UX round 1)
 
