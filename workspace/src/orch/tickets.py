@@ -5991,17 +5991,23 @@ def _plain_question(q: dict) -> bool:
 
 
 _HOW_OFTEN = {"hourly", "daily", "weekly", "monthly", "yearly"}
-_YES_NO = {"allow", "yes", "no", "always", "never"}
+_HOW_OFTEN |= {"stündlich", "täglich", "wöchentlich", "monatlich", "jährlich"}
+_YES_NO = {"allow", "yes", "no", "always", "never", "erlauben", "ja", "nein", "immer", "nie"}
+# "Only this time", "Einmal", "Nur diesmal" (ORCH-5070); "Not this time" is a plain no
+_ONE_TIME = re.compile(
+    r"\b(?:once|one time|einmal\w*|(?<!not )this time|(?<!nicht )(?:diesmal|dieses mal))\b"
+)
 
 
 def _permission_question(options) -> bool:
     """A question with a one-time answer (relay.allow_choice: Once, Allow once, Allow this task; or a helper's
-    own "Yes, just once"), whatever the other answers are: each time is its own. Only a plain how-often
-    question (Once, Daily, Weekly) is none."""
+    own "Yes, just once", "Only this time", "Einmal"), whatever the other answers are: each time is its own.
+    Only a plain how-often question (Once, Daily, Weekly) is none."""
     from orch import relay
 
-    words = [set(re.findall(r"\w+", str(o).casefold())) for o in options or []]
-    once = any("once" in w for w in words) or any(relay.allow_choice(o) == "once" for o in options or [])
+    words = [re.findall(r"\w+", str(o).casefold()) for o in options or []]
+    once = any(_ONE_TIME.search(" ".join(w)) for w in words)
+    once = once or any(relay.allow_choice(o) == "once" for o in options or [])
     said = set().union(*words)
     return once and not (said & _HOW_OFTEN and not said & _YES_NO)
 
@@ -6045,7 +6051,7 @@ def standing_answer(root: Path, ticket: dict, asked: dict) -> dict | None:
         age = (_parse_utc(now()) - _parse_utc(q.get("answered_at"))).total_seconds()
     except (TypeError, ValueError):
         return None
-    return q if age < ANSWER_STANDS else None
+    return q if 0 <= age < ANSWER_STANDS else None  # a date in the future proves nothing (ORCH-5070)
 
 
 def _parse_utc(at: str) -> datetime:
