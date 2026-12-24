@@ -224,8 +224,12 @@ def flow_a(e):
     check(row and (row[0].get("file") or {}).get("name") == "a-plan.md", f"the file is not in Fernscout's Chat: {row}")
     saved = Path(e.orchj(F, "relay", "download", fid)["path"])
     check(saved.read_text() == f.read_text(), "the file Fernscout saved is not the file Management sent")
-    check(any(fid in ln and "orch relay download" in ln for ln in n.log(F, "prompt")),
-          "Fernscout's helper was not told about the file and how to save it")
+    # ORCH-5126: a file that lands on a ticket is put on it, and the helper is told its name there
+    check(any(fid in ln and "It is on this ticket as 'a-plan.md'" in ln for ln in n.log(F, "prompt")),
+          "Fernscout's helper was not told about the file and where it is")
+    on = [x["id"] for x in n.tickets(F) if (e.ws(F) / ".orch/tickets" / x["id"] / "artifacts/a-plan.md").is_file()]
+    check(len(on) == 1 and (e.ws(F) / ".orch/tickets" / on[0] / "artifacts/a-plan.md").read_text() == f.read_text(),
+          f"the file is not on the one Fernscout ticket it landed on: {on}")
 
     # an update note: one line on the ticket it belongs to, no helper run for it
     n.tick(M)  # what is still on its way (the answer to the file) arrives first
@@ -322,8 +326,12 @@ def flow_o(e):
     check(files == ["result.md"], f"the result file is not on Management's ticket: {files}; {hist[-4:]}")
     kept = (e.ws(M) / ".orch/tickets" / t / "artifacts/result.md").read_text()
     check("Result from Fernscout" in kept, f"the file on the ticket is not Fernscout's: {kept[:80]!r}")
-    started = [h for h in hist if h.startswith("Automation started an agent run")]
-    check(started and all(", )" not in h and "m_" not in h for h in started), f"the helper-start line: {started}")
+    # the line of the helper start names no message id (a page takes ids out: it read "(..., )"). Management's
+    # helper starts in this pass; when its automation holds the start back (another scenario's leftovers), the
+    # line is checked where it stands on any of Management's tickets
+    lines = [h for x in n.tickets(M) for h in _hist(x) if h.startswith("Automation started an agent run (a message from")]
+    check(all(h == "Automation started an agent run (a message from another workspace)." for h in lines),
+          f"the helper-start line: {lines}")
     if not find_pw_dir() or not find_node(e.path):
         return "result file on the asking ticket, hand-over names its helper; dashboard not checked (no browser here)"
     rc, out, err = e.addon_add(M, "dashboard")
