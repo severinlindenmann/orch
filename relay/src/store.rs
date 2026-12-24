@@ -91,32 +91,21 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         // or one phone) instead of the one feed; any item to `person` or a chat clears it
         "phone_old_path_at INTEGER",
     ] {
-        let _ = c.execute(&format!("ALTER TABLE workspaces ADD COLUMN {col}"), []);
+        add_column(c, "workspaces", col)?;
     }
     // When the phone paired (L3): broadcasts to `phones` from before are not shown to it.
-    let _ = c.execute("ALTER TABLE phones ADD COLUMN paired_at INTEGER", []);
+    add_column(c, "phones", "paired_at INTEGER")?;
     // ORCH-2798: when the relay warned a silent phone (crate::idle); any contact clears it.
-    let _ = c.execute("ALTER TABLE phones ADD COLUMN idle_warned_at INTEGER", []);
+    add_column(c, "phones", "idle_warned_at INTEGER")?;
     // The orch version the device last said it runs (auth::client_version), for the admin page.
-    let _ = c.execute("ALTER TABLE phones ADD COLUMN orch_version TEXT", []);
+    add_column(c, "phones", "orch_version TEXT")?;
     // Browser sign-in (ORCH-1197): a device is a phone (the app) or a browser (the relay's own page).
-    // Fails loudly on anything but "already there": every device query reads `kind`.
-    let has_kind: bool = c.query_row(
-        "SELECT COUNT(*) FROM pragma_table_info('phones') WHERE name='kind'",
-        [],
-        |r| r.get::<_, i64>(0).map(|n| n > 0),
-    )?;
-    if !has_kind {
-        c.execute(
-            "ALTER TABLE phones ADD COLUMN kind TEXT NOT NULL DEFAULT 'phone'",
-            [],
-        )?;
-    }
+    add_column(c, "phones", "kind TEXT NOT NULL DEFAULT 'phone'")?;
     // the sealed skill header (shared::skill_header); NULL for skills saved before it, read from the files then
-    let _ = c.execute("ALTER TABLE skills ADD COLUMN head BLOB", []);
-    crate::phonekeys::init(c);
-    crate::pins::init(c);
-    crate::phonegate::init(c);
+    add_column(c, "skills", "head BLOB")?;
+    crate::phonekeys::init(c)?;
+    crate::pins::init(c)?;
+    crate::phonegate::init(c)?;
     crate::groups::init(c)?;
     crate::subs::init(c)?;
     crate::subs_seen::init(c)?;
@@ -132,6 +121,71 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::connect::init(c)?;
     crate::gateways::init(c)?;
     Ok(())
+}
+
+/// The version of the database layout this program knows (`PRAGMA user_version`, ORCH-5032). Raise it by one in
+/// every release that adds a table, column or index, and add the new lines to `schema.txt`.
+pub const SCHEMA: i64 = 1;
+
+/// Stops before anything is changed when a newer program wrote the file (AGENTS R8.2): this one does not know
+/// what the newer layout means. A file from before the number existed reads 0.
+pub fn check_schema(c: &Connection) -> Result<(), String> {
+    let found: i64 = c
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(start_error)?;
+    if found > SCHEMA {
+        return Err(format!(
+            "This database was written by a newer orch-relay (schema {found}, this program knows {SCHEMA}): \
+             install the newer version or restore the backup from before the update."
+        ));
+    }
+    Ok(())
+}
+
+/// Writes the number, as the last step of a start that worked: the server updater puts the old program back when
+/// the new one does not come up, and that one must still open the file.
+pub fn write_schema(c: &Connection) -> rusqlite::Result<()> {
+    c.pragma_update(None, "user_version", SCHEMA)
+}
+
+/// Adds a column an older database does not have yet (`col` = its name and type, as in `ALTER TABLE`). `true` when
+/// it was added, `false` when it was already there. Every other outcome is an error that names the column
+/// (ORCH-5032): a start that swallowed it left the server running without the column, and queries failed later
+/// with "no such column".
+pub fn add_column(c: &Connection, table: &str, col: &str) -> rusqlite::Result<bool> {
+    let name = col.split_whitespace().next().unwrap_or(col);
+    let named = |e: rusqlite::Error| match e {
+        rusqlite::Error::SqliteFailure(code, why) => rusqlite::Error::SqliteFailure(
+            code,
+            Some(format!(
+                "adding the column {table}.{name}: {}",
+                why.unwrap_or_else(|| code.to_string())
+            )),
+        ),
+        e => e,
+    };
+    let has: bool = c
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name=?2",
+            [table, name],
+            |r| r.get::<_, i64>(0).map(|n| n > 0),
+        )
+        .map_err(named)?;
+    if has {
+        return Ok(false);
+    }
+    c.execute(&format!("ALTER TABLE {table} ADD COLUMN {col}"), [])
+        .map_err(named)?;
+    Ok(true)
+}
+
+/// What the start prints when the database could not be opened or brought to this version: one sentence with
+/// what to do (AGENTS R8.4).
+pub fn start_error(e: impl std::fmt::Display) -> String {
+    format!(
+        "The database could not be prepared for this version ({e}): check that the data folder can be written \
+         and has free space, then start again."
+    )
 }
 
 pub fn version(c: &Connection) -> i64 {
@@ -1276,4 +1330,62 @@ pub fn phone_settings(c: &Connection, pid: &str) -> Value {
     let used = tts_used_counted(c, pid, &month_key(now()));
     json!({"speak": speak, "swiss_german": swiss, "tts_cap_usd": num(cap), "tts_used_usd_month": num(used),
         "mute_all_until": mute_all_until(c, pid), "group_mutes": group_mutes(c, pid)})
+}
+
+#[cfg(test)]
+mod add_column_tests {
+    use super::*;
+    use rusqlite::OpenFlags;
+
+    #[test]
+    fn adds_a_missing_column_once() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE t(a TEXT)").unwrap();
+        assert!(add_column(&c, "t", "b INTEGER NOT NULL DEFAULT 7").unwrap());
+        assert!(!add_column(&c, "t", "b INTEGER NOT NULL DEFAULT 7").unwrap());
+        c.execute("INSERT INTO t(a) VALUES('x')", []).unwrap();
+        let b: i64 = c.query_row("SELECT b FROM t", [], |r| r.get(0)).unwrap();
+        assert_eq!(b, 7);
+    }
+
+    /// A database from an older version that cannot be written: the start fails and says so in one sentence,
+    /// it never comes up without the column.
+    #[test]
+    fn a_database_that_cannot_be_written_fails_the_start_with_one_sentence() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("relay.db");
+        {
+            let c = Connection::open(&path).unwrap();
+            crate::signin::register_fold(&c).unwrap();
+            init(&c).unwrap();
+            // as an older version left it; back to a rollback journal so the read-only open needs no side files
+            c.execute_batch(
+                "ALTER TABLE phones DROP COLUMN orch_version; PRAGMA journal_mode=DELETE;",
+            )
+            .unwrap();
+        }
+        let ro = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let e = add_column(&ro, "phones", "orch_version TEXT").unwrap_err();
+        assert!(
+            e.to_string()
+                .contains("adding the column phones.orch_version"),
+            "{e}"
+        );
+        crate::signin::register_fold(&ro).unwrap();
+        let said = start_error(init(&ro).unwrap_err());
+        assert!(
+            said.starts_with("The database could not be prepared for this version ("),
+            "{said}"
+        );
+        assert!(said.ends_with("then start again."), "{said}");
+        assert_eq!(said.matches(". ").count(), 0, "one sentence: {said}");
+    }
+
+    /// Any other failure than "already there" is an error too (here: the table is not there).
+    #[test]
+    fn another_failure_is_not_swallowed() {
+        let c = Connection::open_in_memory().unwrap();
+        let e = add_column(&c, "nope", "b TEXT").unwrap_err();
+        assert!(e.to_string().contains("adding the column nope.b"), "{e}");
+    }
 }
