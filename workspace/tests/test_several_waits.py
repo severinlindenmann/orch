@@ -2,6 +2,8 @@
 request and an outside wait together; any one wakes the ticket and the others stay."""
 
 import json
+import subprocess
+import sys
 
 import pytest
 
@@ -133,6 +135,19 @@ def test_a_finished_ticket_wakes_it_too(proj, run, new_ticket, prs_on, starts):
     tickets.apply_op(proj, other, lambda x: x.update(status="review"), by="agent:x")
     assert [a["action"] for a in tend.run(proj)["actions"]] == ["wake"]
     assert _kinds(tickets.load(proj, tid)) == ["external", "pr", "time"]
+
+
+def test_a_finished_ticket_wakes_it_after_its_helper_was_killed(proj, run, new_ticket, starts):
+    """ORCH-5501: the record a killed helper left (a computer restart) is no run."""
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    runs.claim(proj, tid, "human:tester", "generic", pid=gone.pid)
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    assert runs.read(proj, tid) and not runs.held(proj, tid)
+    tickets.apply_op(proj, other, lambda x: x.update(status="review"), by="agent:x")
+    assert [a["action"] for a in tend.run(proj)["actions"]] == ["wake"]
+    assert starts == [tid]
 
 
 def test_two_wakers_on_one_ticket_start_one_run(proj, run, new_ticket):
