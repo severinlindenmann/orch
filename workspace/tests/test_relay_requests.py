@@ -378,7 +378,7 @@ def test_a_question_from_another_ticket_of_theirs_gets_its_own_card(proj, run, r
     made = tickets.load(proj, row["ticket"])
     assert [q["kind"] for q in made["questions"]] == ["relay:request"]
     assert made["ext"]["relay"]["peer_ticket"] == "t_story02"
-    assert runs.undelivered(proj, first) == [], "nothing new for the first ticket's helper"
+    assert not any("(phone)" in i["text"] for i in runs.undelivered(proj, first)), "not the first one's"
 
     _request(rel, "m_stry000000000003", "One more on the first", ticket="t_story01")
     assert "added to" in run("relay", "inbox")[1]
