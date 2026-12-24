@@ -1002,31 +1002,15 @@ async fn setup_start(
         Ok(x) => x,
         Err(e) => return api_err(e),
     };
-    // The key this link already showed is shown again: the page loaded again (a reload, a phone that dropped the
-    // tab while the person was in the authenticator app) must not make the entry they scanned useless. A new link
-    // (a Reset) starts with no pending key, so it gets a new one.
-    let shown: Option<Vec<u8>> = c
-        .query_row("SELECT totp_pending FROM people WHERE id=?1", [&id], |r| {
-            r.get::<_, Option<Vec<u8>>>(0)
-        })
-        .ok()
-        .flatten()
-        .and_then(|blob| si::open_totp(&app.key, &id, &blob));
-    let secret = match shown {
-        Some(s) => s,
-        None => {
-            let s = si::new_totp_secret();
-            if c.execute(
-                "UPDATE people SET totp_pending=?2 WHERE id=?1",
-                params![id, si::seal_totp(&app.key, &id, &s)],
-            )
-            .is_err()
-            {
-                return api_err(internal("setup start"));
-            }
-            s
-        }
-    };
+    let secret = si::new_totp_secret();
+    if c.execute(
+        "UPDATE people SET totp_pending=?2 WHERE id=?1",
+        params![id, si::seal_totp(&app.key, &id, &secret)],
+    )
+    .is_err()
+    {
+        return api_err(internal("setup start"));
+    }
     let relay = relay_name(&app);
     let key = si::base32(&secret);
     // RFC 3986 unreserved characters stay as they are (authenticator apps show the label)

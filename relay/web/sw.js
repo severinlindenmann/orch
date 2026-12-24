@@ -28,7 +28,7 @@ self.addEventListener('fetch', (e) => {
   if (!path) return; // the relay's API, sign-in and files: never touched
   e.respondWith(fetch(r).then((res) => {
     if (res.ok && res.type === 'basic') { const copy = res.clone(); caches.open(SHELL).then((c) => c.put(path, copy)).catch(() => {}); }
-    // the relay is down behind its proxy (502, 503, 504): the kept frame, as with no network at all; the page then
+    // a server error (the relay down behind its proxy: 502, 503, 504): the kept frame, as with no network at all; the page then
     // shows what this device kept (its own /app/me check reads such an answer as "no connection" too)
     if (res.status >= 500) return caches.match(path).then((m) => m || res, () => res);
     return res;
