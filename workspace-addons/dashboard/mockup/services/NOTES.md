@@ -93,7 +93,8 @@ fills it with `orch services view --json`. Where the product differs from this p
   "Runs fine again" line above the list and a "Last problem" line in its panel, for an hour. The product draws the
   line from the view's good notice.
 - `?case=stale`: when the regular check has stopped, the question says "It was failing at the last check and orch has
-  not checked it since." and the page never says it runs fine again.
+  not checked it since." and the page never says it runs fine again. Above it stands the one notice Home shows too:
+  "Services has stopped. …" with Start Services (ORCH-5049).
 
 ## Polish (ORCH-2105, 25 Nov)
 

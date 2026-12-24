@@ -11,7 +11,7 @@ import pytest
 from conftest import turn_on
 from fakes import WS
 
-from orch import harness, publish
+from orch import harness, net, publish
 from orch.errors import Refused
 
 VEC_DIR = Path(__file__).resolve().parents[2] / "contracts/vectors"
@@ -43,6 +43,124 @@ def test_encrypt_matches_the_vector_byte_for_byte():
     header, content = publish.decrypt(blob, key)
     again, _ = publish.encrypt(content, header["name"], header["type"], key=key, iv=blob[4:16])
     assert again == blob
+
+
+def test_a_big_file_is_encrypted_piece_by_piece_and_can_be_sent_again():
+    """ORCH-5204: the same blob as in one go, over the piece edges, and the same again for a retry."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    for size in (0, 1, publish.Sealed.PIECE, 2 * publish.Sealed.PIECE + 5):
+        content = os.urandom(size)
+        sealed = publish.Sealed(content, "Büro.bin", "application/octet-stream", note="hi")
+        blob = b"".join(sealed)
+        assert len(blob) == sealed.size and b"".join(sealed) == blob
+        plain = sealed.head + content
+        assert blob == b"OPF1" + sealed.iv + AESGCM(sealed.key).encrypt(sealed.iv, plain, b"OPF1")
+        header, back = publish.decrypt(blob, sealed.key)
+        assert back == content and header["note"] == "hi"
+
+
+def test_the_time_limit_of_an_upload_counts_per_piece_not_for_the_whole_file():
+    """ORCH-5204: a slow line that keeps moving gets a big file through; one that stands still does not."""
+    import socket
+    import threading
+    import time
+
+    import pytest
+
+    srv = socket.create_server(("127.0.0.1", 0))
+    got = []
+
+    def slow(stall):
+        c, _ = srv.accept()
+        with c:
+            n = head = 0
+            data = b""
+            while b"\r\n\r\n" not in data:
+                data += c.recv(4096)
+            head = data.index(b"\r\n\r\n") + 4
+            n = len(data) - head
+            size = int(data.lower().split(b"content-length: ")[1].split(b"\r\n")[0])
+            while n < size and not stall.is_set():
+                # an even 1 MB a step: how much one recv gives differs between Linux and macOS
+                step = min(size, n + (1 << 20))
+                while n < step:
+                    n += len(c.recv(step - n))
+                time.sleep(0.05)
+            if stall.is_set():
+                stall.wait_done.wait(10)
+                return
+            got.append(n == size)
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+
+    body = publish.Sealed(bytes(24 * 1024 * 1024), "a.bin", "application/octet-stream")
+    url = f"http://127.0.0.1:{srv.getsockname()[1]}/v1/files"
+    ok = threading.Event()
+    t = threading.Thread(target=slow, args=(ok,), daemon=True)
+    t.start()
+    begin = time.monotonic()
+    assert net.call("POST", url, body=body, timeout=0.6, retry=False)[0] == 200
+    assert time.monotonic() - begin > 0.7 and got == [True]  # longer than the limit in all
+    stuck = threading.Event()
+    stuck.wait_done = threading.Event()
+    stuck.set()
+    threading.Thread(target=slow, args=(stuck,), daemon=True).start()
+    with pytest.raises(Refused):
+        net.call("POST", url, body=body, timeout=0.6, retry=False)
+    stuck.wait_done.set()
+    srv.close()
+
+
+def test_a_refusal_in_the_middle_of_a_big_upload_is_read():
+    """ORCH-5204: "no room left" reaches the person, not "can't reach the server"."""
+    import socket
+    import threading
+
+    srv = socket.create_server(("127.0.0.1", 0))
+    msg = b'{"error":"quota_exceeded","message":"No room left. Delete some first."}'
+
+    def refuse():
+        c, _ = srv.accept()
+        with c:
+            c.recv(65536)
+            c.sendall(b"HTTP/1.1 507 X\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % len(msg) + msg)
+            c.shutdown(socket.SHUT_WR)
+            c.settimeout(1)
+            try:  # as Caddy does: a moment for the answer to arrive, then the line is cut
+                for _ in range(20):
+                    c.recv(65536)
+            except OSError:
+                pass
+
+    threading.Thread(target=refuse, daemon=True).start()
+    body = publish.Sealed(bytes(40 * 1024 * 1024), "a.bin", "application/octet-stream")
+    with pytest.raises(Refused, match="No room left") as e:
+        net.call("POST", f"http://127.0.0.1:{srv.getsockname()[1]}/v1/files", body=body, timeout=10)
+    assert e.value.status == 507
+    srv.close()
+
+
+def test_an_answer_in_the_middle_of_a_piece_stops_the_upload_at_once():
+    """Windows drops an unread answer when the server hangs up: once per 1 MB piece was too seldom to look."""
+    import socket
+
+    ours, server = socket.socketpair()
+    sent = []
+
+    class Line:
+        fileno = staticmethod(ours.fileno)
+
+        def sendall(self, data):
+            sent.append(len(data))
+            if len(sent) == 3:
+                server.sendall(b"HTTP/1.1 507 X\r\n")
+
+    with ours, server:
+        c = net._EarlyHTTP("127.0.0.1")
+        c.sock, c._sent = Line(), True
+        c.send(bytes(1024 * 1024))
+        c.send(bytes(1024 * 1024))
+    assert sent == [64 * 1024] * 3
 
 
 def test_connect_saves_token_and_installs_skill(proj, run, pub):
@@ -1332,6 +1450,25 @@ def test_env_set_from_a_pipe_list_and_unset_never_show_the_value(proj, run, pub,
     code, out, _ = run("publish", "env", "unset", "weekly-report", "API_TOKEN")
     assert code == 0 and "no variables" in out
     assert pub.env["weekly-report"] == {}
+
+
+def test_env_change_says_what_to_do_when_the_app_did_not_start(proj, run, pub, monkeypatch):
+    """ORCH-5610: the server answers status "failed" when the app does not pass its health check with the new
+    variables. The line says so with the next step (R8.4), never 'It is failed'."""
+    _deployed(proj, run, pub)
+    pub.apps["weekly-report"]["status"] = "failed"
+    monkeypatch.setattr(sys, "stdin", _Pipe("tok-s3cr3t-value\n"))
+    for words in (("set", "API_TOKEN"), ("unset", "API_TOKEN")):
+        code, out, err = run("publish", "env", words[0], "weekly-report", words[1])
+        assert code == 0, err
+        assert "did not start after the change and is down now" in out
+        assert (
+            "orch publish env set weekly-report NAME" in out and "orch publish restart weekly-report" in out
+        )
+        assert "Its log shows when you deploy it again" in out
+        assert "It is failed" not in out and "restarted" not in out and "s3cr3t" not in out
+    code, out, _ = run("publish", "env", "list", "weekly-report")
+    assert code == 0 and "did not start" not in out  # the list only reads: no restart happened
 
 
 def test_env_value_on_the_command_line_is_refused(proj, run, pub):

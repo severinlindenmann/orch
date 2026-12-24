@@ -18,10 +18,11 @@ BY_ORCH = "orch"
 
 # Which model (owner 22 Dec, ORCH-4716; before: ORCH-82, ORCH-252): every ticket starts on Sonnet. No word in
 # its text decides: "security" in a rule of the note or "part of a bigger plan" put 9 of 10 tickets on Opus.
-# Opus needs a fact of the plan: its kind of work is a draft or design, it holds several tickets, or many
-# tasks are open. What a program cannot see (security, a hard design, parts that hang together) the helper
-# judges once its plan is written (start_line) and moves the ticket up; so does orch after two
-# failures (tickets.move_up).
+# Opus needs a fact of the plan: its kind of work is a draft or design, or many tasks are open. An epic is no
+# such fact (ORCH-5545): its helper only sets its tickets going, each of them gets its own helper and its own
+# pick (runs._epic_plan, ORCH-4721). What a program cannot see (security, a hard design, parts that hang
+# together) the helper judges once its plan is written (start_line) and moves the ticket up; so does orch
+# after two failures (tickets.move_up).
 # PARTS open tasks are several parts: 7 of 10 tickets have 4 or fewer tasks, 1 in 12 has 8 or more.
 PARTS = 8
 SMALL_FIRST = "every ticket starts small; it moves up when the work turns hard"
@@ -58,8 +59,6 @@ def pick(ticket: dict, rules: dict | None = None) -> tuple[str, str]:
         return rule, f"your rule for {KINDS.get(kind, kind).lower()} tickets"
     if kind == "draft":
         return "opus", "its kind of work is a draft or design"
-    if ticket.get("epic") is True:
-        return "opus", "it holds several tickets and one helper works through them"
     todo = open_tasks(ticket)
     if todo >= PARTS:
         return "opus", f"its plan has {todo} open tasks"
@@ -74,10 +73,10 @@ def open_tasks(ticket: dict) -> int:
 
 def start_line(ticket: dict, rules: dict | None = None) -> str | None:
     """What a helper that starts on orch's small pick is told: judge your own plan, then move up or go on.
-    None on Opus or Fable, for a person's choice or their rule for this kind of work (theirs stays), and for
-    orch's own routine tickets."""
+    None on Opus or Fable, for a person's choice or their rule for this kind of work (theirs stays), for
+    orch's own routine tickets, and for an epic (its helper writes no plan: it only sets tickets going)."""
     m = chosen(ticket)
-    if ticket.get(HINT) == "small" or kind_of(ticket) in (rules or {}):
+    if ticket.get(HINT) == "small" or ticket.get("epic") is True or kind_of(ticket) in (rules or {}):
         return None
     if not m or by_person(ticket) or not {m["name"], started_on(ticket) or m["name"]} <= set(SMALL):
         return None

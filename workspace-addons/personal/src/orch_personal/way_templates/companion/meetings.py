@@ -35,6 +35,7 @@ MAX_INFO = 16 * 1024
 MAX_TRANSCRIPT = 16 * 1024 * 1024
 MAX_LIST = 50
 PAGE = 500
+PAGE_BYTES = 48 * 1024  # Personal takes at most 64 KB of text per answer: a page ends before that
 WHO = {"me": "Me", "others": "Others"}
 PENDING_WORDS = {
     "recording": "Being recorded.",
@@ -204,15 +205,27 @@ def meeting(values: dict) -> dict:
         start = max(0, int(values.get("cursor") or 0))
     except (TypeError, ValueError):
         start = 0
+    # A page ends at PAGE lines or, sooner, at PAGE_BYTES of text as it is printed: 500 lines of real talk are
+    # more than Personal takes in one answer, and such a call would never arrive. One line (Personal keeps 4000
+    # characters of it) always fits.
+    page, size = [], 0
+    for x in lines[start : start + PAGE]:
+        row = {
+            "who": WHO.get(x.get("who"), "Others"),
+            "at": _at(x.get("start")),
+            "text": x["text"].strip()[:4000],
+        }
+        size += len(json.dumps(row)) + 2
+        if page and size > PAGE_BYTES:
+            break
+        page.append(row)
+    end = start + len(page)
     return {
         "rev": _rev(t),
         "summary": "",
         "steps": [],
-        "transcript": [
-            {"who": WHO.get(x.get("who"), "Others"), "at": _at(x.get("start")), "text": x["text"].strip()}
-            for x in lines[start : start + PAGE]
-        ],
-        "next": str(start + PAGE) if start + PAGE < len(lines) else None,
+        "transcript": page,
+        "next": str(end) if end < len(lines) else None,
     }
 
 

@@ -132,6 +132,34 @@ final class PhonePicksTests: XCTestCase {
         XCTAssertEqual(model.tapProblem?.text, TapRules.settingNotSaved)
     }
 
+    /// ORCH-5517: the switches are not locked while a change is on its way. Tap A (slow), tap B (saved), A refused:
+    /// only A goes back; B stays as the relay stored it.
+    func testARefusedSwitchTakesBackOnlyItself() async throws {
+        let model = await ready()
+        let mock = try XCTUnwrap(model.mock)
+        let was = model.settings.swissGerman
+        let slow = SettingsPatch(swissGerman: !was)
+        await mock.refuseSettingsSlowly(slow)
+        let first = Task { await model.updateSettings(slow) }
+        await until(1) { model.settings.swissGerman != was }
+        await model.updateSettings(SettingsPatch(speak: .never))
+        XCTAssertEqual(model.settings.speak, .never, "the second change is saved while the first is on its way")
+        await first.value
+        XCTAssertEqual(model.settings.swissGerman, was, "the refused switch goes back")
+        XCTAssertEqual(model.settings.speak, .never, "the saved one stays")
+        XCTAssertEqual(model.tapProblem?.text, TapRules.settingNotSaved)
+    }
+
+    func testTapRulesTakeBackOnlyTheRefusedFields() {
+        var before = PhoneSettings(); before.speak = .auto; before.swissGerman = false
+        var now = before; now.swissGerman = true; now.speak = .never
+        let out = TapRules.takenBack(SettingsPatch(swissGerman: true), from: now, to: before)
+        XCTAssertEqual(out.swissGerman, false); XCTAssertEqual(out.speak, .never, "another change stays")
+        var later = now; later.ttsCapUsd = 30
+        XCTAssertEqual(TapRules.takenBack(SettingsPatch(ttsCapUsd: 20), from: later, to: before).ttsCapUsd, 30,
+                       "a newer value of the same setting is not undone")
+    }
+
     func testTapRulesApplyAPatchAndAGroupMute() {
         var s = PhoneSettings(); s.speak = .auto
         let out = TapRules.applied(SettingsPatch(speak: .never, ttsCapUsd: 20), to: s)

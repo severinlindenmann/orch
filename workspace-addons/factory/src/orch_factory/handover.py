@@ -415,12 +415,22 @@ def settle(root, store, d):
             reported = (
                 f"{who} reports it done: {clean(crew['title'], 120)}. Check the result before you rely on it."
             )
-            orchcli.call(root, "log", crew["id"], reported, write=True)
+            # said once each (kept in the bookkeeping): while core refuses Done (an open step or question on the
+            # crew ticket) every pass comes here again, and wrote the same two lines every 20 seconds
+            if not mine.get("reported"):
+                orchcli.call(root, "log", crew["id"], reported, write=True)
+                mine["reported"] = True
+                _save(store, book)
             try:
                 if not str(crew.get("summary") or "").strip():  # core refuses done without a summary
                     orchcli.call(root, "ticket", "summary", crew["id"], clean(reported, 200), write=True)
                 orchcli.call(root, "ticket", "status", crew["id"], "done", write=True)
             except Refused:
-                orchcli.call(root, "log", crew["id"], "Factory could not mark this task done.", write=True)
+                if not mine.get("not_marked"):
+                    orchcli.call(
+                        root, "log", crew["id"], "Factory could not mark this task done.", write=True
+                    )
+                    mine["not_marked"] = True
+                    _save(store, book)
             changed = True
     return states, changed

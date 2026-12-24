@@ -282,17 +282,18 @@ def test_a_sign_out_ends_the_wait(ws, door, web):  # noqa: F811
     assert out and mcpwaits.rows(ws) == [] and not list(mcpwaits.folder(ws).glob("*"))
 
 
-def test_after_a_stream_the_same_connection_answers_the_next_request(ws, door, web, monkeypatch):  # noqa: F811
+def test_after_a_stream_the_same_connection_answers_the_next_request(ws, door, web):  # noqa: F811
     import http.client
 
-    monkeypatch.setattr(mcpwaits, "WAIT", 0.3)
     _signed_out(ws)
     web(lambda m, u, h, b: Reply(401) if m == "POST" else Reply(405))
     c = http.client.HTTPConnection("127.0.0.1", door.http.server_address[1], timeout=10)
     h = {"Authorization": f"Bearer {door.key}", "Accept": "application/json, text/event-stream"}
     c.request("POST", "/docs", json.dumps(tool("read")).encode(), h)
     r = c.getresponse()
-    assert r.getheader("Content-Type").startswith("text/event-stream") and b"data: " in r.read()
+    assert r.getheader("Content-Type").startswith("text/event-stream")
+    mcpsignin.forget(ws, "docs")  # ends the wait once the stream is open, however slow the computer is
+    assert b"data: " in r.read()
     for method in ("DELETE", "GET"):
         c.request(method, "/docs", headers=h)
         r = c.getresponse()

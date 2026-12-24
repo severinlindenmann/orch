@@ -161,7 +161,9 @@ def dispatch(args, root: Path) -> bool:
     elif args.sub == "back":
         r = inbox_drop.back_to_inbox(root, args.items, by=who)
         n = len(r["back"])
-        _out(args, r, f"{n} item{'s' if n != 1 else ''} back in the Inbox, waiting.")
+        kept = r["files_kept"]
+        still = f" Still on the ticket (used there or changed since): {', '.join(kept)}." if kept else ""
+        _out(args, r, f"{n} item{'s' if n != 1 else ''} back in the Inbox, waiting.{still}")
     elif args.sub == "sort":
         *sources, word = args.words
         if word not in ("on", "off") or not sources:

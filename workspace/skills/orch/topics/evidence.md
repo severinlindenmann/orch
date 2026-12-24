@@ -36,6 +36,7 @@ Limits of `orch check done`:
 Only the person marks a step "Won't do"; you cannot. Ask instead, with the step on the question:
 
     orch ask <id> "Mark step c2 as won't do?" --option yes --option "No, run it in CI" --check c2
+    orch ask <id> "Mark steps c2, c3 and c5 as won't do?" --option yes --option "No, run them in CI" --check c2 --check c3 --check c5   # several: ONE card
 
 Ask in exactly these words (other words are refused: their yes would not mark the step); give the reason in a step
 note first. Say in the no option where the step would run; a bare yes and no is refused. Never offer a protected

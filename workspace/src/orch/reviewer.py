@@ -1420,15 +1420,18 @@ def picks_text(picks: list[dict]) -> list[str]:
 
 def waiting_questions(root: Path) -> list[dict]:
     """Open questions that wait for the person on tickets that are not finished, one row per ticket (draft
-    cards are left out: they are in "Waiting for your pick")."""
-    from orch import ticketindex
+    cards are left out: they are in "Waiting for your pick"). A parked ticket (parked.py: in Backlog, or it
+    waits on a time, a ticket or the outside) asks nothing now and gives no row, as the Needs you number
+    (counts.needs_you) leaves it out (ORCH-5633)."""
+    from orch import parked, ticketindex
 
     out = []
+    asleep = parked.ids(root)
     with_open = ticketindex.load_where(
         root, lambda r: bool(r.get("questions_open")) and r.get("status") not in ("done", "dropped")
     )
     for t in with_open:
-        if t.get("status") in ("done", "dropped") or t.get("general") is True:
+        if t.get("status") in ("done", "dropped") or t.get("general") is True or t["id"] in asleep:
             continue
         drafts = {q.get("id") for q in ownerpick.waiting_pick(t)}
         qs = [

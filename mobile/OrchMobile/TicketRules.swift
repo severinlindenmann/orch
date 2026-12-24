@@ -96,7 +96,7 @@ enum NotSentNote {
     static func text(status: Int?) -> String {
         switch status {
         case 403: "This workspace no longer takes messages from this phone. Ask its owner to add your phone again."
-        case 404: "A file in it is no longer on the server. Retry uploads it again."
+        case 404: "A file in it is no longer on the server. Try again uploads it once more."
         default: generic
         }
     }
@@ -106,7 +106,7 @@ enum NotSentNote {
     /// The short banner line outside the chat: names the affected message's workspace and points to the bubble.
     static func banner(workspace: String?) -> String {
         let to = workspace.map { " to \($0)" } ?? ""
-        return "A message\(to) was not sent. Open the chat to retry it."
+        return "A message\(to) was not sent. Open the chat to try again."
     }
     static let answer = "Your answer was not sent. Try answering again."
 }

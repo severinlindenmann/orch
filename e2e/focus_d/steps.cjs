@@ -257,6 +257,8 @@ let barEnded = new Set();
 // Step 5 (ORCH-701): the tickets that wait carry their open question while barAsk is on, so the layer can answer it;
 // a ticket in barAnswered has its question answered.
 let barAsk = false;
+// ORCH-5492: 'Let me type into the plain terminal' is on in the state the page reads (off is the default)
+let barTyping = false;
 let barAnswered = new Set();
 // ORCH-1643: ORCH-238 and ORCH-214 suggest an answer with a reason (highlighted, the reason under the question);
 // ORCH-201 suggests nothing (no answer highlighted)
@@ -275,6 +277,7 @@ async function liveBarState(page, tweak = null) {
   barPrefs = { pins: { t_bar228: true }, names: {} };
   barEnded = new Set();
   barAsk = false;
+  barTyping = false;
   barAnswered = new Set();
   const live = { name: 'focus', label: 'Focus', icon: 'target', active: true, removable: true, shipped: false,
     description: 'A live page for one ticket.', page: { path: '/', label: 'Open Focus', live_session: true },
@@ -312,6 +315,7 @@ async function liveBarState(page, tweak = null) {
     st.addons = [...(st.addons || []).filter(a => a.name !== live.name), live];
     st.settings = { ...(st.settings || {}), 
       addons: [...((st.settings || {}).addons || []).filter(a => a.name !== live.name), live] };
+    if (barTyping) st.settings.terminal_typing_on = true;
     if (tweak) tweak(st);
     if (Array.isArray(st.tickets) && st.workspace) barState = st;  // a full state, not the poll's "unchanged"
     route.fulfill({ response: res, json: st });
@@ -1159,7 +1163,10 @@ async function staysOpen(page, dash, width) {
   const nums = await page.evaluate(() => {
     const badge = document.querySelector('.sidebar a[href="#review"] .count, #tabbar [data-tab="review"] .count, .tabbar a[href="#review"] .count');
     const head = document.querySelector('main [data-key="heading"]');
-    const line = head ? /(\d+) things? (?:needs?|waits?)/.exec(head.innerText || '')  // ORCH-2316 (R2 A): "N things need you."
+    // ORCH-5059: "3 answers get work moving again. The other 2 can wait." (or "One other can wait."): the two add up
+    const moving = head ? /(\d+) answers? gets? work moving again\.(?: (One) other can wait\.| The other (\d+) can wait\.)?/.exec(head.innerText || '') : null;
+    const line = moving ? [null, Number(moving[1]) + (moving[2] ? 1 : Number(moving[3] || 0))]
+      : head ? /(\d+) things? (?:needs?|waits?)/.exec(head.innerText || '')  // ORCH-2316 (R2 A): "N things need you."
       // ORCH-4905: on a phone the number stands in the row above the card ("2 of 4 need you", "1 needs you", "2 of 4" beside Undo)
       : /(\d+)(?: needs? you)?$/.exec((document.querySelector('.review-bar-list .meta')?.textContent || '').trim());
     const extra = document.querySelectorAll('[data-key="review-extra"] .card-row').length;
@@ -1750,6 +1757,22 @@ async function split(page, dash, width) {
   } else {
     // Split right three times: two, three, then four panes next to each other; the fourth is the most
     const last = () => panes().then(l => l[l.length - 1].key);
+    // ORCH-5492: Split offers a new Plain terminal only where the bar's New does: with 'Let me type into the plain
+    // terminal' off (the default) it has Chat with... and Terminal only; turned on, Plain terminal is there too
+    const plainRow = async () => {
+      await openSplit(page, inPane(await last(), 'live-split-right'));
+      await page.waitForSelector('[data-key="live-split-menu"] [data-key="live-split-term"]', { timeout: 5000 });
+      const has = !!(await page.$('[data-key="live-split-menu"] [data-key="live-split-plain"]'));
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('[data-key="live-split-menu"]', { state: 'detached', timeout: 5000 });
+      return has;
+    };
+    if (await plainRow()) throw new Error('Split offers a Plain terminal while typing into it is turned off');
+    barTyping = true;
+    await page.reload();  // the page reads the setting from the start
+    await mainHasText(page);
+    await page.waitForSelector('#live-dock .live-pane', { timeout: 10000 });
+    if (!(await plainRow())) throw new Error('Split offers no Plain terminal while typing into it is turned on');
     await addBeside(inPane(await last(), 'live-split-right'));
     list = await count(2);
     if (!sideBySide(list)) throw new Error('two panes do not sit next to each other');
@@ -3120,6 +3143,7 @@ const STEPS = [
     do: ['In the layer press Split right, pick Chat with... and a session; do it three times.', 'Change to Tickets, Review and Home.', 'On one pane use pin, Where Focus sits (More), Bar only and close.'],
     see: ['Two, three, then four panes sit next to each other with a thin divider between them; panes keep the order they were opened in.', 'Every pane has Full screen, Split right, Split down, Pin, Close and More; under 720 px Split and Pin are in More.',
       'With four panes Split is not greyed: its menu says four is the most and to close one first.',
+      "Split offers a new Plain terminal only where 'Let me type into the plain terminal' is turned on in Settings.",
       'The split stays while the page changes.', 'Closing a pane gives its room to the others.',
       'On a phone one session shows at a time and there is no split and no pin in the header.',
       'A waiting question shows its orange card with answer buttons in every pane; the header is one row of icon buttons beside the title.'],
