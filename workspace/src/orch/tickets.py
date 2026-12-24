@@ -5497,6 +5497,22 @@ def off_values(schema: dict | None) -> dict:
     }
 
 
+# an add-on marks a field of its ticket_ext schema it writes by itself at every run (ORCH-5040)
+BOOKKEEPING_MARK = "x-orch-bookkeeping"
+
+
+def bookkeeping_only(cur: object, new: dict, schema: dict | None) -> bool:
+    """The change from cur to new touches only fields the add-on's ticket_ext schema marks with
+    x-orch-bookkeeping (ORCH-5040: a repeat's last and next run wrote 8,400 history lines on one ticket).
+    Declared by the add-on; core names no field."""
+    props = (schema or {}).get("properties") if isinstance(schema, dict) else None
+    if not isinstance(props, dict):
+        return False
+    marked = {k for k, v in props.items() if isinstance(v, dict) and v.get(BOOKKEEPING_MARK) is True}
+    old = cur if isinstance(cur, dict) else {}
+    return bool(marked) and {k for k in set(old) | set(new) if old.get(k) != new.get(k)} <= marked
+
+
 def _repeat_block(ticket: dict, addon: str, schema: dict | None) -> tuple[dict, dict] | None:
     """(ext block, off values) of an ACTIVE add-on whose own ticket_ext schema marks fields that switch a
     repeat off, else None (R1.2: core names no add-on)."""
@@ -5567,7 +5583,9 @@ def ext_set(
         if schema is not None:
             validate_ext(schema, merged, addon)  # small schema check; no subprocess
         ext[addon] = merged
-        add_history(ticket, by, f"Set ext.{addon}")
+        # the add-on's own notes of a run are no change of the plan; anyone else's write always leaves a line
+        if not (by == f"agent:{addon}" and bookkeeping_only(cur, merged, schema)):
+            add_history(ticket, by, f"Set ext.{addon}")
 
     def only_off(ticket) -> bool:
         block = _repeat_block(ticket, addon, schema)
