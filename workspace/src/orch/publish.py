@@ -1796,7 +1796,7 @@ def env_values(names: list[str], from_file: str | None, stdin, ask, root: Path |
             raise Refused(f"{from_file} is not a file.")
         raw = p.read_bytes()
         macheld.refuse_if_held(root, raw, p.name)  # mac.md §2.1: checked before its values are taken out
-        vals = parse_dotenv(raw.decode("utf-8"))
+        vals = parse_dotenv(raw.decode("utf-8-sig"))  # Windows PowerShell 5 writes a byte order mark first
         if names:
             missing = [n for n in names if n not in vals]
             if missing:

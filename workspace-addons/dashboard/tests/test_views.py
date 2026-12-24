@@ -532,6 +532,20 @@ def test_a_switch_may_say_what_it_turns_on():
     assert check_view(v) is not None
 
 
+def test_a_copy_value_too_long_to_show_is_not_offered_as_copy():
+    """ORCH-5665: a detail value over 200 characters is cut for display; Copy would copy the cut text."""
+    v = _acc_view()
+    v["blocks"][0]["items"][0]["detail"][0].update(value="k" * 300)
+    row = check_view(v)["blocks"][0]["items"][0]["detail"][0]
+    assert row["value"] == "k" * 199 + "…" and "copy" not in row
+    v["blocks"][0]["items"][0]["detail"][0].update(value="k" * 200)
+    assert check_view(v)["blocks"][0]["items"][0]["detail"][0] == {
+        "label": "Repeats",
+        "value": "k" * 200,
+        "copy": True,
+    }
+
+
 @pytest.mark.parametrize(
     "mutate",
     [

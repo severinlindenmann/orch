@@ -685,10 +685,13 @@ async fn deploy_inner(
     drop(test_res);
     let mut port = 0;
     let mut _port_res = None;
+    // the variables the new version is started with (ORCH-5665): looked at again at the switch
+    let mut env_seen = None;
     if m.stack != "static" {
         let r = reserve_port(st).await?;
         port = r.port.unwrap_or_default();
         _port_res = Some(r);
+        env_seen = env_mark(st, name);
         if let Err(f) = start_and_check(st, &format!("{name}~new"), name, &dir, &m, port, 150).await
         {
             let why = if f.ended && m.stack == "docker" {
@@ -783,6 +786,14 @@ async fn deploy_inner(
     st.sleep.sleeping.lock().unwrap().remove(name);
     st.sleep.cooldown.lock().unwrap().remove(name);
     touch(st, name);
+    // ORCH-5665: the variables were changed while the new version started and passed its health check (that
+    // change restarted the old one). The new version restarts once, still under the app lock, so it never
+    // goes on with values that were replaced or removed.
+    let restarted = if m.stack != "static" && env_mark(st, name) != env_seen {
+        start_existing(st, &row).await
+    } else {
+        Ok("running")
+    };
     // the new version is live: stopping and removing the old one needs only the name lock
     drop(_g);
     if let Some(o) = old_proc {
@@ -807,11 +818,15 @@ async fn deploy_inner(
     // files of older versions in S3 go; the new version's big files move in the background (ORCH-4026)
     let _ = db::s3_drop(&st.db.lock().unwrap(), "app", name, Some(&row.code_dir));
     crate::bigfiles::nudge(st);
+    let status = restarted.map_err(|e| ApiError {
+        message: "The new version is live, but it still runs with the variables from before your change. Restart the app in a few minutes.".into(),
+        ..e
+    })?;
     Ok(json!({
         "name": name,
         "url": app_url(st, &m.reach, name, &w.id),
         "stable_url": stable_url(st, &row),
-        "status": "running",
+        "status": status,
         "expires_at": expires_at,
         "view_token": view_token,
     }))
@@ -952,6 +967,13 @@ pub fn app_json(st: &State, a: &AppRow) -> Value {
 pub fn env_names(st: &State, name: &str) -> ApiResult<Value> {
     let v = crate::appenv::load(&st.cfg, name).map_err(env_unreadable)?;
     Ok(json!({"name": name, "vars": crate::appenv::names(&v)}))
+}
+
+/// A mark of the values an app's process gets, to see whether they changed; it holds no value. `None`: the
+/// variables cannot be opened.
+fn env_mark(st: &State, name: &str) -> Option<String> {
+    let vars = crate::appenv::for_process(&st.cfg, name).ok()?;
+    Some(util::sha256_hex(&crate::appenv::env_file_text(&vars)))
 }
 
 /// The variables of an app cannot be opened (no key, another key, a broken file): the plain sentence, no value.

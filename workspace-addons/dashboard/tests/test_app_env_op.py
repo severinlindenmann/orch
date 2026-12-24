@@ -47,6 +47,24 @@ def test_the_value_goes_on_stdin_only(ws, fake, capsys):
     assert SECRET not in cap.out + cap.err
 
 
+def test_a_start_that_failed_is_an_error_line(ws, fake):
+    """ORCH-5665: Start / Restart answered with status "failed" (the app did not pass its health check) is an
+    error line with the next step; the page toasted '<app> started.' for it. A start that worked stays ok."""
+    fake["answer"] = subprocess.CompletedProcess([], 0, json.dumps({"name": "shop", "status": "failed"}), "")
+    code, text, out = actions.run_op(ws, "orch", "app.restart", {"name": "shop"}, session=True)
+    assert (code, out) == (422, None)
+    assert text.startswith("shop did not start and is not running now.")
+    assert "start shop again" in text and "Its log shows when" in text
+    assert '"op": "app.restart"' in (ws / ".orch/run/dashboard/actions.log").read_text()
+    for status in ("running", "stopped"):
+        fake["answer"] = subprocess.CompletedProcess(
+            [], 0, json.dumps({"name": "shop", "status": status}), ""
+        )
+        assert actions.run_op(ws, "orch", "app.restart", {"name": "shop"}, session=True)[0] == 200
+    fake["answer"] = subprocess.CompletedProcess([], 0, json.dumps({"name": "shop", "status": "failed"}), "")
+    assert actions.run_op(ws, "orch", "app.stop", {"name": "shop"}, session=True)[0] == 200
+
+
 def test_watch_only_runs_nothing(tmp_path, fake):
     with pytest.raises(actions.NeedsPerson):
         actions.run_op(tmp_path, "orch", "app.env.set", {"name": "shop", "var": "TOKEN", "value": SECRET})

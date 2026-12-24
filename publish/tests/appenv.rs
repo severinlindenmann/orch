@@ -135,6 +135,61 @@ async fn set_list_unset_and_the_app_sees_them() {
     assert!(page(&t, "envapp").await.ends_with("|-"));
 }
 
+/// ORCH-5665: a variable changed while a deploy waits for the new version's health check. The new version was
+/// started with the old values; after the switch it must run with the new ones (a removed key is gone).
+#[tokio::test]
+async fn a_change_during_a_deploy_is_in_use_after_the_switch() {
+    let t = setup();
+    let ws = t.workspace("A", all_rights()).await;
+    assert_eq!(deploy(&t, &ws, "envapp").await.status, 200);
+    let r = env(
+        &t,
+        &ws,
+        "envapp",
+        json!({"set": {"GREETING": "old", "TOKEN": "old-key"}}),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+
+    // the second version says when it is started, then takes 3 s until it answers its health check
+    let started = t.dir.path().join("v2-started");
+    let slow = format!(
+        "import time\nopen({:?}, 'a').close()\ntime.sleep(3)\n{}",
+        started.to_str().unwrap(),
+        ENV_APP.replace("os.environ.get(\"GREETING\", \"-\")", "\"v2:\" + os.environ.get(\"GREETING\", \"-\")")
+    );
+    let toml = py_toml("envapp", "public = true");
+    let second = t.api(
+        &ws,
+        "PUT",
+        "/v1/apps/envapp?days=7",
+        bundle(&[("app.toml", &toml), ("main.py", &slow)]),
+    );
+    let change = async {
+        for _ in 0..600 {
+            if started.exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(started.exists(), "the new version never started");
+        env(
+            &t,
+            &ws,
+            "envapp",
+            json!({"set": {"GREETING": "new"}, "unset": ["TOKEN"]}),
+        )
+        .await
+    };
+    let (second, change) = tokio::join!(second, change);
+    assert_eq!(change.status, 200, "{}", change.text());
+    assert_eq!(second.status, 200, "{}", second.text());
+    assert_eq!(second.json()["status"], "running");
+    let p = page(&t, "envapp").await;
+    assert!(p.starts_with("v2:new|"), "the new version, the new value: {p}");
+    assert!(p.ends_with("|-"), "the removed key is gone: {p}");
+}
+
 #[tokio::test]
 async fn another_workspace_cannot_see_or_change_them() {
     let t = setup();

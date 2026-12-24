@@ -701,6 +701,23 @@ def test_app_restart_stop_delete(proj, run, pub):
     assert "weekly-report" not in pub.apps
 
 
+def test_a_restart_that_did_not_start_the_app_says_so_with_the_next_step(proj, run, pub, monkeypatch):
+    """ORCH-5665: the server answers a restart with status "failed" when the app does not pass its health check.
+    The line says it did not start and what to do (R8.4), never only 'is now failed'."""
+    connect(run, pub)
+    make_app(proj)
+    run("publish", "app", "myapp")
+    monkeypatch.setattr(
+        publish, "app_action", lambda root, name, verb: {"name": "weekly-report", "status": "failed"}
+    )
+    code, out, _ = run("publish", "restart", "weekly-report")
+    assert code == 0
+    assert "weekly-report did not start and is down now" in out and "is now failed" not in out
+    assert "orch publish env list weekly-report" in out and "orch publish restart weekly-report" in out
+    assert "Its log shows when you deploy it again" in out
+    assert "did not start" not in run("publish", "stop", "weekly-report")[1]
+
+
 def test_file_too_big_is_refused_locally(proj, run, pub, monkeypatch):
     pub.me = {k: v for k, v in pub.me.items() if k != "max_file_mb"}  # a server that names no limit
     connect(run, pub)
@@ -1488,6 +1505,15 @@ def test_env_from_a_dotenv_file(proj, run, pub):
     pub.env.clear()
     assert run("publish", "env", "set", "weekly-report", "RAW", "--from", "app.env")[0] == 0
     assert pub.env["weekly-report"] == {"RAW": "x$Y #z"}
+
+
+def test_env_from_a_dotenv_file_with_a_byte_order_mark(proj, run, pub):
+    """ORCH-5665: Windows PowerShell 5 writes UTF-8 with a byte order mark; line 1 was refused as not NAME=value."""
+    _deployed(proj, run, pub)
+    (proj / "app.env").write_bytes(b"\xef\xbb\xbfAPI_KEY=abc\r\nSECOND=x\r\n")
+    code, _, err = run("publish", "env", "set", "weekly-report", "--from", "app.env")
+    assert code == 0, err
+    assert pub.env["weekly-report"] == {"API_KEY": "abc", "SECOND": "x"}
 
 
 def test_dotenv_quoted_values_with_comments_and_broken_quotes():
