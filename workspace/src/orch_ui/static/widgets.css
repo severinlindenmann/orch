@@ -2767,7 +2767,8 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-msgpage p{color:var(--text-muted);max-width:52ch}
 @keyframes device-app-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.device-app .x-spin{animation:none}}
-@media(max-width:720px){.device-app .x-send-word{display:none}}
+/* ORCH-4939: the narrower gap leaves room for the box's whole hint, also in a wide system font (DejaVu) */
+@media(max-width:720px){.device-app .x-send-word{display:none}.device-app .x-composer-line{gap:var(--s1)}}
 .device-app .b-signin{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);min-height:100dvh}
 .device-app .b-signin-side{display:flex;flex-direction:column;justify-content:space-between;gap:var(--s5);padding:var(--s6);background:var(--sidebar);border-right:1px solid var(--border)}
 .device-app .b-signin-side .brand{padding:0}
@@ -2883,6 +2884,7 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app dialog.x-picture{width:min(960px,calc(100% - 32px))}
 .device-app .x-picture img{display:block;max-width:100%;max-height:70dvh;margin:var(--s3) auto 0}
 .device-app .x-wait{color:var(--text);display:inline-flex;align-items:center;gap:var(--s1)}
+.device-app .x-wait::before{display:none} /* the clock is its mark */
 .device-app .msg-bubble.is-card .qcard{margin:0}
 .device-app .x-own{border-style:dashed;justify-content:flex-start;gap:var(--s2)}
 .device-app .x-own .ic{flex:none}
