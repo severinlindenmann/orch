@@ -733,6 +733,8 @@ function boardSignal(t, lane, parts) {
     return h('button', {type:'button', className:'tile-sig tile-link', 'data-action':'board-pair', 'data-ticket':t.id, 'data-other':other?.id || '', title:'Replaced by ' + clean(other?.key || '') + ' ' + clean(other?.title || '')}, 'Replaced by: ' + clean(other?.title || 'another ticket'));
   }
   if (status === 'done') { const at = window.DashHelpers.doneAt(t); return at ? h('span', {className:'tile-sig'}, 'Finished ' + localDay(at)) : null; }
+  // ORCH-5470: a ticket of another workspace is not on this board: named with its workspace, no pair to show
+  if (t.waiting_on?.kind === 'ticket' && t.waiting_on.workspace) { const text = 'Waits for: ' + clean(window.DashHelpers.waitOf(t)); return h('span', {className:'tile-sig', title:text}, text); }
   if (t.waiting_on?.kind === 'ticket') {
     const other = ticketOf(t.waiting_on.ref);
     return h('button', {type:'button', className:'tile-sig tile-link', 'data-action':'board-pair', 'data-ticket':t.id, 'data-other':other?.id || '', title:'Waits for ' + clean(other?.key || t.waiting_on.ref || '') + ' ' + clean(other?.title || '')}, 'Waits for: ' + clean(other?.title || t.waiting_on.ref || 'another ticket'));
