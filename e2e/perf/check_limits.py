@@ -53,8 +53,8 @@ FLOOR_BYTES = 20 * 1024
 DASH_SAMPLES = 3
 
 
-def turn_on(ws: Path, orch: str) -> None:
-    for name in PAGES_ADDONS:
+def turn_on(ws: Path, orch: str, names: tuple[str, ...] = PAGES_ADDONS) -> None:
+    for name in names:
         for _ in range(3):  # an add-on install right after another can meet "orch is still updating"
             baseline.sh([orch, "addon", "add", name, "--yes"], ws, timeout=900, check=False)
             listed = baseline.sh([orch, "addon", "list"], ws).stdout
