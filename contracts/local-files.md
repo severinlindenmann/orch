@@ -131,8 +131,8 @@ People read a short key, e.g. `DM1-12`; the id (`t_…`) stays the identity ever
 agent = "my-agent"          # who does the work here: a built-in adapter (agents.json) or an [agents.<name>] entry
 code = "MEC"                # ticket keys MEC-1, MEC-2, … (Ticket keys, above)
 live_idle_minutes = 60      # default 60: a live session idle this long, or on a ticket Done this long, is closed (Continue resumes)
-live_max = 4                # default: no line = no limit; 2 to 10 = that many helpers at once, the next waits in line (Settings > Helper)
-auto_max = 2                # default 2 (1 to 10): helpers orch starts by itself at once; the next waits in line (below)
+live_max = 4                # default: no line = no limit; 2 to 20 = that many helpers at once, the next waits in line (Settings > Limits)
+auto_max = 3                # default 3 (1 to 20): helpers orch starts by itself at once; the next waits in line (below)
 background_max = 4          # default 4 (1 to 64): background tasks orch itself runs at once in this workspace (below)
 background_load = 1.5       # default 1.5: orch starts no background task while the 1-minute load per processor core is over this
 
@@ -159,7 +159,7 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   `orch config set workspace.background_load 1.5`.
 - **Helpers orch starts by itself** (ORCH-2502): a start no person made (a repeat, a wait that is over, a role of
   orch's own, a problem report, the dispatcher: every `orch run start` whose `--by` is not a person) passes one check
-  in core. At most `auto_max` such helpers work at once (default 2); none starts while the computer's 5-minute load per
+  in core. At most `auto_max` such helpers work at once (default 3); none starts while the computer's 5-minute load per
   processor core is over `background_load` (over at once when the 1-minute load is back under it, ORCH-4787); and one starts at a time, 30 seconds apart, so the work that became due
   during a pause or a night starts one after the other. A start that is held, also by an add-on that is asked before a
   start (addon-manifest.md, Before a helper starts), keeps one place in the line
@@ -411,7 +411,7 @@ automatic sort, ORCH-3063) puts an item from the list on an open ticket (not Cha
   or `tickets.mark_outside()` (before the words go on a ticket). A Chat line of orch with such words (a call's card)
   has `outside: true`; a ticket made from a chat that holds one, or another workspace's words, is marked too.
   The first line of a chat that goes on from another (Start a fresh chat, or the next message after a ticket was made) has `continues: <chat id>`; the older chat counts as well.
-- **List line:** `{"decision": "place", "ticket": {…}, "reason": "guess|put|named", "by": …}` plus the item's own
+- **List line:** `{"decision": "place", "ticket": {…}, "reason": "guess|put|named|together", "by": …}` plus the item's own
   fields (source, from, summary, files), so the newest line still says where the item is now; the arrival stays in
   `earlier`. Reasons: `guess` "guessed from the content", `put` "put here by hand", `named` "names the ticket". A
   person's put also counts a guess right or wrong, as a move does.

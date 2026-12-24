@@ -1808,14 +1808,15 @@ if let i = args.firstIndex(of: "--render-thismac"), i + 1 < args.count {
     let tab: ThisMacWindow.Tab = page == "rules" || page == "off" ? .rules : page == "activity" ? .activity : .workspaces
     exit(w.render(args[i + 1], tab: tab, select: page.hasPrefix("code") ? "w2" : "w1", dark: args.contains("--dark")) ? 0 : 1)
 }
-// The ask card with sample data: --render-mac-card out.png --kind screenshot|preview|file|link|clipboard|put [--first-second]
+// The ask card with sample data: --render-mac-card out.png --kind screenshot|preview|file|link|clipboard|put|openapp|openfile [--first-second]
 if let i = args.firstIndex(of: "--render-mac-card"), i + 1 < args.count {
     _ = NSApplication.shared
     let kind = args.firstIndex(of: "--kind").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "screenshot"
     let action = ["screenshot": "mac.screenshot", "preview": "mac.screenshot", "file": "mac.files_read", "link": "mac.open_url",
-                  "clipboard": "mac.clipboard_set", "put": "mac.files_put"][kind] ?? "mac.screenshot"
+                  "clipboard": "mac.clipboard_set", "put": "mac.files_put", "openapp": "mac.open_file", "openfile": "mac.open_file"][kind] ?? "mac.screenshot"
     let what = ["screenshot": "the Safari window", "preview": "the Safari window", "file": "~/Clients/Helvetia › Offer 2027.pdf",
-                "link": "github.com", "clipboard": "1 line, 53 characters", "put": "Downloads › From orch › Export Q4.csv"][kind] ?? ""
+                "link": "github.com", "clipboard": "1 line, 53 characters", "put": "Downloads › From orch › Export Q4.csv",
+                "openapp": "Numbers (/Applications)", "openfile": "Downloads › From orch › Offer 2027.pdf"][kind] ?? ""
     var preview: [UInt8]? = nil
     if kind == "preview" {
         let img = NSImage(size: NSSize(width: 640, height: 400), flipped: false) { r in
@@ -1829,7 +1830,8 @@ if let i = args.firstIndex(of: "--render-mac-card"), i + 1 < args.count {
     }
     let a = MacAsk(request: "mq_1", ws: "w1", wsName: "Pilatus", wsShort: "7KQ2", nameChanged: false, ticket: "t_812", ticketTitle: "Offer Helvetia",
                    action: action, what: what, canAlways: action != "mac.clipboard_set", preview: preview,
-                   text: kind == "clipboard" ? "Offer 2027 for Helvetia: 214 rows, 3 without a price" : "")
+                   text: kind == "clipboard" ? "Offer 2027 for Helvetia: 214 rows, 3 without a price" : "",
+                   opens: ["openapp": "app", "openfile": "file"][kind] ?? "")
     exit(MacCards().render(a, armed: !args.contains("--first-second"), to: args[i + 1]) ? 0 : 1)
 }
 if let i = args.firstIndex(of: "--read-recording"), i + 1 < args.count {

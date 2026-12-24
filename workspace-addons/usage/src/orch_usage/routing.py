@@ -336,6 +336,7 @@ class _Subs:
         self.cfg = switching.config(root)
         memory = switching._read(switching.memory_path(root))
         self.pace = switching.remembered_pace(memory, at)
+        self.left = switching.live_left(memory, at)
 
     def _read(self) -> list:
         found = switching.last_found(self.root, self.at)
@@ -390,7 +391,7 @@ class _Subs:
             return False, "", None, None
         if self.starts:
             f = route.inflight(f, self.starts)  # starts sent here since the switcher read it count as use
-        c = switching.judge(a, f, self.pace, float(self.cfg["ahead_minutes"]), model=model)
+        c = switching.judge(a, f, self.pace, float(self.cfg["ahead_minutes"]), model=model, left=self.left)
         if c.good or (c.under and f.active):
             return True, "", None, c
         return False, (f"{a['label']}: {c.why}" if c.why else a["label"]), _sub_resets(c, model), c
@@ -428,8 +429,8 @@ def _full_subscriptions(
         return None
     reasons, wakes = [], []
     for a in mine:
-        ok, why, wake, _ = subs.check(a)
-        if ok:
+        ok, why, wake, c = subs.check(a)
+        if ok or (c is not None and c.left):  # left near its stop, but it has room
             return None
         reasons.append(why)
         if wake:
@@ -623,6 +624,9 @@ def decide(
     per = any(a["type"] == "subscription" for a in usable) and route.per_start(root, at)
     reasons: list[str] = []
     wakes: list[str] = []
+    spare: tuple[dict, switching.Candidate] | None = (
+        None  # left near its stop: only when nothing else has room
+    )
     passed: list[str] = []  # the gateways that did not answer, said on the start that went elsewhere
     with _choosing(root, per) as locked:
         if locked:
@@ -661,6 +665,8 @@ def decide(
                         per=per, more=more, counted=locked, skipped=reasons,
                     )  # fmt: skip
                     return _passed_say(out, passed)
+                if c is not None and c.left and spare is None:
+                    spare = (a, c)
             else:
                 ok, why, wake = _credit_room(a, at, accounts, doc["together"], root)
                 if ok:  # its helper tool runs on this credit, not a subscription
@@ -669,6 +675,12 @@ def decide(
                 reasons.append(why)
             if wake:
                 wakes.append(wake)
+    if spare:
+        a, c = spare
+        out = _go(
+            root, kind, a, req, at, sub=c, found=subs.found, switch=switch, clock=clock, skipped=reasons
+        )
+        return _passed_say(out, passed)
     reasons += passed
     if policy == "gateway":  # only gateways: never a subscription start as usual, whatever else is open
         if not usable:
@@ -793,7 +805,7 @@ def _in_use(root: Path, found) -> dict | None:
 
 
 _STOP = re.compile(
-    r"(?P<acc>.+?): (?P<what>.+?) (?P<pct>[\d.]+)%(?:,)? (?:of|stops at|switches early at) (?P<stop>[\d.]+)%(?P<soon>, reached in under .*)?"
+    r"(?P<acc>.+?): (?P<what>.+?) (?P<pct>[\d.]+)%(?:,)? (?:of|stops at|switches early at) (?P<stop>[\d.]+)%(?P<soon>, (?:reached in under|left near its stop) .*)?"
 )
 _WIN = {"5 hours": "5-hour", "week": "week"}
 

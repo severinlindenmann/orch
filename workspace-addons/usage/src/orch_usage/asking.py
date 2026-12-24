@@ -119,6 +119,7 @@ def ask(
     wakes: list[str] = []
     stop_first = False  # the first reason is a whole sentence about a stopped credit
     found = None
+    spare = None  # a subscription left near its stop: only when nothing else has room (ORCH-4830)
     subs = routing._Subs(root, at)
     if name is None:  # a credit the caller was told to use is only checked for room
         subs.empty, subs.providers = routing.empty_now(root, at)
@@ -152,11 +153,14 @@ def ask(
                 )  # unread: never block
             memory = switching._read(switching.memory_path(root))
             pace = switching.remembered_pace(memory, at)
-            c = switching.judge(a, f, pace, float(switching.config(root)["ahead_minutes"]))
+            near = switching.live_left(memory, at)
+            c = switching.judge(a, f, pace, float(switching.config(root)["ahead_minutes"]), left=near)
             if c.good or (c.under and f.active):
                 if probe:
                     return {"go": True}
                 return _go(root, kind, a, provider, at, accounts, doc["together"], spends, name)
+            if c.left:
+                spare = spare or a
             reasons.append(f"{a['label']}: {c.why}" if c.why else a["label"])
             r = routing._sub_resets(c)
             if r:
@@ -176,6 +180,8 @@ def ask(
             if nxt:
                 wakes.append(nxt)
         # a helper tool runs helpers, not skills or subagents: it is not an answer here
+    if spare:
+        return _go(root, kind, spare, provider, at, accounts, doc["together"], spends, name)
     if not reasons:
         if not spends and not probe:
             routing._room_again(root, kind, at, "ask")
