@@ -699,7 +699,9 @@ def test_the_kept_port_and_the_port_for_other_computers_must_differ_in_both_orde
 
     from orch_dashboard import service
 
-    keep = lambda: service.keep_port(ws, 28513)  # noqa: E731 - what `orch dashboard start --port 28513` saves
+    def keep():  # what `orch dashboard start --port 28513` saves
+        return service.keep_port(ws, 28513)
+
     on = ["--dir", str(ws), "remote", "on", "--url", "https://gw.example.com", "--port", "28513"]
     if order == "keep then remote on":
         assert keep() == 28513
@@ -717,4 +719,5 @@ def test_the_kept_port_and_the_port_for_other_computers_must_differ_in_both_orde
         with pytest.raises(remote.Invalid, match="other computers use"):
             keep()
         assert service.kept_port(ws) is None and config.read(ws)["dashboard"] == before
-    assert remote.saved_ports(ws) == (None, 28513)
+    table = config.read(ws)["dashboard"]
+    assert table.get("port") is None and table["listen_port"] == 28513

@@ -179,8 +179,6 @@ def _preferred_port() -> int | None:
     return int(v) if v.isascii() and v.isdigit() and 1024 <= int(v) < SYSTEM_PORTS else None
 
 
-
-
 def kept_port(root: Path) -> int | None:
     """The port set with `orch dashboard start --port <n>` (kept across restarts), or None. A broken value
     raises remote.Invalid with the reason."""
