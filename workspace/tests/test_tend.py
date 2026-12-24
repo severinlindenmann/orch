@@ -82,14 +82,14 @@ def _actions(result):
 
 
 @pytest.mark.parametrize("status", ["done", "dropped"])
-def test_a_closed_ticket_session_stays_until_its_cache_runs_out(proj, new_ticket, child, status):
-    """ORCH-3974: never ended only because its ticket closed; with room it keeps the idle limit (cache)."""
+def test_a_closed_ticket_session_ends_after_ten_quiet_minutes(proj, new_ticket, child, status):
+    """ORCH-4721: a session ends with its ticket, with room for more or not."""
     tid = new_ticket()
     _status(proj, tid, status)
-    _live(proj, tid, child(), idle_for=30 * 60)
+    _live(proj, tid, child(), idle_for=9 * 60)
     assert tend.run(proj)["actions"] == []
     assert runs.read(proj, tid) is not None
-    _live(proj, tid, child(), idle_for=61 * 60)
+    _live(proj, tid, child(), idle_for=11 * 60)
     assert [a["action"] for a in tend.run(proj)["actions"]] == ["end"]
 
 
@@ -114,13 +114,11 @@ def test_a_finished_ticket_session_quiet_for_a_short_time_stays(proj, new_ticket
     assert runs.read(proj, tid) is not None
 
 
-def test_a_review_ticket_session_stays_warm_for_the_hour(proj, new_ticket, child):
-    """ORCH-149: Continue on a Review ticket keeps its session and its cache."""
+def test_a_review_ticket_session_ends_with_room_for_more(proj, new_ticket, child):
+    """ORCH-4721 (owner, 22 Dec): a session ends at Review."""
     tid = new_ticket()
     _status(proj, tid, "review")
     _live(proj, tid, child(), idle_for=11 * 60)
-    assert tend.run(proj)["actions"] == []
-    _live(proj, tid, child(), idle_for=61 * 60)
     assert [a["action"] for a in tend.run(proj)["actions"]] == ["end"]
 
 

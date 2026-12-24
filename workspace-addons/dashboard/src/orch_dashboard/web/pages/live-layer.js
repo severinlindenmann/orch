@@ -340,7 +340,8 @@ function liveAskModel(t) {
   // ORCH-1643 (draft D): a suggested answer is highlighted only with the helper's reason; without one, nothing is
   const because = typeof q.because === 'string' ? q.because.trim() : '';
   const suggest = because && options.includes(q.recommended) ? q.recommended : '';
-  return {id:q.id, digest:q.digest, text:String(q.text || ''), options, plain:q.kind == null, suggest, because:suggest ? because : ''};
+  const merge = typeof mergeAsk === 'function' && mergeAsk(q);
+  return {id:q.id, digest:q.digest, text:String(q.text || ''), options, plain:q.kind == null && !merge, suggest, because:suggest ? because : '', ...(merge ? {merge} : {})};
 }
 // The line under a question with a suggested answer: "The helper suggests “Keep the old name”: links keep working."
 function liveAskWhy(q) {
@@ -350,13 +351,13 @@ function liveAskWhy(q) {
 // disagree (the page's own state is polled at another time): a session that ended has no helper (never Working), one
 // that needs you says Needs you. Without an answer of the API yet, the page's own helper state (`own`) stays.
 const LIVE_LAYER_HELPER = {'needs-you':'you', working:'working', idle:'idle'};
-const LIVE_LAYER_FINE = {Starting:'starting', 'On hold':'waiting', Blocked:'stuck', 'Stopped: usage limit':'limit'};
+const LIVE_LAYER_FINE = {Starting:'starting', Waiting:'waiting', Blocked:'stuck', 'Stopped: usage limit':'limit'};
 function liveLayerHelper(live, own) {
   if (!live || typeof live.status !== 'string') return own || null;
   const st = LIVE_LAYER_HELPER[live.status];
   if (!st) return null;  // in line or closed: no helper runs
   if (own && (own.state === st || (st === 'working' && ['working', 'starting', 'waiting', 'stuck', 'limit'].includes(own.state)))) return own;
-  // a working session keeps the API's finer word (Starting, On hold, Blocked, Stopped: usage limit)
+  // a working session keeps the API's finer word (Starting, Waiting, Blocked, Stopped: usage limit)
   const fine = st === 'working' ? LIVE_LAYER_FINE[live.word] : null;
   // ORCH-2201: a helper at its prompt reads "Quiet 2 d", the time it has been quiet, instead of Idle or Blocked
   const quiet = st === 'idle' || LIVE_LAYER_FINE[live.word] === 'stuck';
@@ -948,6 +949,7 @@ function liveOkFill(box, id, live) {
     yes.addEventListener('click', () => liveOkAnswer(id, p, 'yes'));
     no.addEventListener('click', () => liveOkAnswer(id, p, 'no'));
     btns.push(yes, no);
+    if (window.orchLogin?.may && !window.orchLogin.may('term.confirm')) box.append(h('p', {className:'meta', 'data-key':'live-ok-owner'}, 'Only the owner can allow this. Ask the owner to answer it.'));  // ORCH-4980
   } else if (term) {
     box.append(h('p', {className:'meta', 'data-key':'live-ok-here'}, 'Answer it in the terminal.'));
   }
@@ -1057,7 +1059,8 @@ function liveAskItem(box, id, q, i, started = false) {
     discard.disabled = false;
     (window.liveFail || ((t, f) => window.orch?.toast?.(t || f, 'error')))(r.text, 'Could not discard this question.');
   });
-  if (!q.plain) { wrap.append(h('div', {className:'live-ask-opts'}, h('a', {className:'btn outline sm', href:'#ticket/' + encodeURIComponent(id), 'data-key':key('open')}, 'Answer on the ticket'), discard)); return wrap; }
+  // ORCH-5315: a merge card goes straight to its card, where Merge and Not now are
+  if (!q.plain) { wrap.append(h('div', {className:'live-ask-opts'}, h('a', {className:'btn outline sm', href:q.merge ? '#review?card=' + encodeURIComponent('core:q:' + id + ':' + q.id) : '#ticket/' + encodeURIComponent(id), 'data-key':key('open')}, q.merge ? 'Look and answer' : 'Answer on the ticket'), discard)); return wrap; }
   const row = h('div', {className:'live-ask-opts'});
   // at most one filled button per pane, as in draft D (ORCH-1357): the suggested choice when it has a reason (ORCH-1643);
   // the own answer's Send stays outlined (the message box's Send is always outlined)

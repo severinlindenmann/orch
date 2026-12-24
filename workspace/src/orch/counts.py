@@ -281,9 +281,18 @@ def _login_name(item: dict) -> str:
 
 def _login_words(item: dict) -> str:
     """The Blocked now row of a stopped login: "The Team portal login stopped working."
-    (DashHelpers.needStoppedWord)."""
+    (DashHelpers.needStoppedWord). The helper tool's own sign-in says "Your helper", never the tool's name,
+    as Home does (home.js loginStoppedRow, R7.5): Insights and the phone show these words too (ORCH-4755)."""
+    if item.get("helper") and item.get("helper") == item.get("name") and not item.get("approve"):
+        from orch.health import never_signed_in
+
+        if item.get("state") == "unreachable":
+            return "Your helper cannot be reached."
+        if never_signed_in(item):
+            return "Your helper is not signed in yet."
+        return "Your helper's sign-in stopped working."
     if item.get("approve") in ("new", "changed"):
-        tail = " waits for you to approve it"
+        tail = " waits for you to allow it"
     elif item.get("approve") == "broken":
         tail = " cannot be read"
     elif item.get("state") == "unreachable":
@@ -350,6 +359,7 @@ def blocked(
     services=None,
     rows=None,
     why: dict | None = None,
+    signins=None,
     line: dict | None = None,
 ) -> dict:
     """ORCH-3401, the ONE Blocked count: Home's Blocked now card and its "N blocked", Insights' "Blocked
@@ -362,6 +372,9 @@ def blocked(
     items: list[dict] = []
     for i in stopped_logins(logins):
         items.append({"kind": "login", "name": str(i.get("name") or ""), "text": _login_words(i)})
+    for r in signins or []:  # a service helpers use whose sign-in ran out (mcpwaits.rows, ORCH-4619)
+        text = f"{r['label']} needs you to sign in again."
+        items.append({"kind": "signin", "name": r["name"], "text": text})
     names = stopped_services(services)
     if names:
         items.append({"kind": "service", "names": names})
@@ -415,12 +428,16 @@ def now(root) -> dict:
 
 
 def blocked_inputs(root) -> dict:
-    """{logins, services, line}: the last login check, the background add-ons and the standing helper line
-    of this workspace, the parts of the Blocked count no ticket holds (ORCH-3401). What cannot be read
-    counts nothing."""
-    from orch import health, services, standstill
+    """{logins, services, signins, line}: the last login check, the background add-ons, the services helpers
+    use whose sign-in ran out and the standing helper line of this workspace, the parts of the Blocked count
+    no ticket holds (ORCH-3401). What cannot be read counts nothing."""
+    from orch import health, mcpwaits, services, standstill
 
-    logins = running = line = None
+    logins = running = signins = line = None
+    try:
+        signins = mcpwaits.rows(root)
+    except Exception:  # noqa: BLE001 - as below
+        pass
     try:
         logins = health.last(root)
     except Exception:  # noqa: BLE001 - never checked or a broken file: no login counts
@@ -433,7 +450,7 @@ def blocked_inputs(root) -> dict:
         line = standstill.now_standing(root)
     except Exception:  # noqa: BLE001 - as above
         pass
-    return dict(logins=logins, services=running, line=line)  # keywords of summary()
+    return dict(logins=logins, services=running, signins=signins, line=line)  # keywords of summary()
 
 
 def summary(
@@ -445,6 +462,7 @@ def summary(
     logins=None,
     services: list | None = None,
     line: dict | None = None,
+    signins: list | None = None,
 ) -> dict:
     """Everything a page counts, from one pass: {needs_you, helpers: {state: n}, working, running, stuck,
     blocked, in_progress: [ids], not_started: [ids], tickets: {id: {step, progress, helper, stuck}}}.
@@ -490,7 +508,14 @@ def summary(
         "stuck": len(stuck_ids),
         "stuck_tickets": stuck_ids,
         "blocked": blocked(
-            need, stuck_ids, logins, services, stopped, {tid: per[tid]["stuck"] for tid in stuck_ids}, line
+            need,
+            stuck_ids,
+            logins,
+            services,
+            stopped,
+            {tid: per[tid]["stuck"] for tid in stuck_ids},
+            signins=signins,
+            line=line,
         ),
         "tickets": per,
     }

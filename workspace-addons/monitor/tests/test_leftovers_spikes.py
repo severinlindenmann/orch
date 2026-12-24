@@ -123,7 +123,7 @@ def test_the_load_hold_clears_at_normal_work_and_does_not_flap(env):
     ep, events = None, []
     loads = [1.4] * 11 + [0.6] + [1.1] * 5 + [0.6] * 5  # one look every 30 seconds
     for i, load in enumerate(loads):
-        ev, ep = judge.step(rule, load, ep, T0 + 30 * i)
+        ev, ep = judge.step(rule, load, ep, T0 + 30 * i, 95.0)  # the processor stays busy (ORCH-4861)
         if ev in ("fire", "clear"):
             events.append((ev, i))
     assert events == [("fire", 10), ("clear", 11)]  # it ends with the first calm look; 2 busy minutes hold nothing

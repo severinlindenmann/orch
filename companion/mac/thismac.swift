@@ -92,7 +92,7 @@ func macWorkspaceLabel(_ name: String, _ short: String) -> String { short.isEmpt
 
 /// The state line under a workspace row.
 func macPlaceWords(_ p: ThisMacState.Place, round: MacRound?) -> String {
-    let net = p.online ? "Online" : "Offline"
+    let net = p.online ? "Online" : "Cannot be reached"
     if let c = p.checked, c.keyChanged { return "\(net) · changed since its check: check it again" }
     if round != nil { return "\(net) · ticked · waiting for its check" }
     if p.ticked, let c = p.checked { return "\(net) · checked · \(c.short)" }
@@ -965,6 +965,15 @@ func grantTargetWords(_ g: MacGrant, folders: [MacFolder]) -> String {
         let parts = g.target.split(separator: "/", maxSplits: 1).map(String.init)
         let folder = folders.first { $0.id == parts.first }.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? "a folder"
         return "in " + folder + (parts.count > 1 && !parts[1].isEmpty ? " › " + parts[1] : "")
+    case "mac.open_file":
+        let parts = g.target.split(separator: "/", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { return "" }
+        if parts[0] == "app" { return "· " + macAppName(parts[1]) }
+        if parts[0] == "put" { return "· one file in From orch" }
+        var inside = g
+        inside.action = "mac.files_read"
+        inside.target = parts[1]
+        return grantTargetWords(inside, folders: folders)
     case "mac.screenshot":
         let app = g.target.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).last.map(String.init) ?? ""
         return app.isEmpty ? "" : "of " + app
@@ -1023,7 +1032,7 @@ func thisMacSelftest() -> Int {
     let r = MacRound(id: "kr_1", ws: "w1", name: "Pilatus", wsKey: [], nm: [], started: now)
     check(macPlaceWords(p, round: r) == "Online · ticked · waiting for its check", "a workspace in its check")
     p.online = false
-    check(macPlaceWords(p, round: nil).hasPrefix("Offline"), "an offline workspace")
+    check(macPlaceWords(p, round: nil).hasPrefix("Cannot be reached"), "an offline workspace")
 
     func ask(_ action: String, _ what: String, ticket: String = "t_1", preview: [UInt8]? = nil) -> MacAsk {
         MacAsk(request: "mq", ws: "w1", wsName: "Pilatus", wsShort: "7KQ2", nameChanged: false, ticket: ticket, ticketTitle: "Offer Helvetia",

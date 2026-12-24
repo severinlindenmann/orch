@@ -14,9 +14,10 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
-from orch import addons, tickets
+from orch import addons, history, tickets
 
 TIMEOUT = 15.0  # seconds; an add-on may switch an account before it answers
 MAX_OUT = 64 * 1024
@@ -52,11 +53,16 @@ def request(
 ) -> dict:
     """What the add-on gets on stdin: the ticket's plain facts (no history, no note), the start and the
     choices. A start on an API key also names its credit (the label only, never the key's name)."""
-    from orch import adapters, modelpick
+    from orch import adapters, limitstop, modelpick
 
     t = tickets.load(root, tid)
     cur = modelpick.chosen(t)
     active = set(addons.active_manifests(root))
+    empty = [
+        {**e, "until": time.strftime(_ISO, time.gmtime(e["until"]))}
+        for e in limitstop.empties(root)
+        if e["agent"]
+    ]
     return {
         "schema": "orch.before-start/1",
         "ticket": t["id"],
@@ -74,6 +80,7 @@ def request(
         "model_up": modelpick.moved_up(t),
         "providers": adapters.providers(agents, root),
         "chosen": {"agent": agent_given, "model": bool(cur) and modelpick.by_person(t)},
+        **({"empty": empty[:20]} if empty else {}),
         **({"credit": {"account": str(credit.get("account") or "")[:64]}} if credit else {}),
     }
 
@@ -198,6 +205,7 @@ def hold(root: Path, tid: str, w: Wait) -> None:
         def op(ticket):
             ticket["status"] = "waiting"
             ticket["waiting_on"] = {"kind": "time", "until": until, "ref": w.why}
+            history.created("waits", ticket["waiting_on"])  # ORCH-5175: set on this computer
             tickets.add_history(ticket, f"agent:{w.name}", f"Waiting: {w.why}")
     else:
 
@@ -252,8 +260,6 @@ def held_by(
         return name, _ts(w.get("at"))
     if not names or root is None or not isinstance(w.get("ref"), str):
         return None
-    from orch import history
-
     want = f"Waiting: {w['ref']}"
     for h in reversed(history.lines(root, ticket)):
         by = str(h.get("by") or "")
