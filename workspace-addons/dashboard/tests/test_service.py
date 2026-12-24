@@ -785,7 +785,8 @@ def test_a_second_start_leaves_a_dashboard_that_is_still_booting_alone(ws, monke
 
     def spawn(*args, **kwargs):
         proc = real(*args, **kwargs)
-        monkeypatch.setattr(service.subprocess, "Popen", real)  # ps below is no server start
+        if "orch_dashboard" not in args[0]:  # the ps of a look goes through Popen too
+            return proc
         end = time.monotonic() + 10
         while not asked and time.monotonic() < end:  # until ps shows the new process
             seen[:] = [service.workspace_dashboards(ws)]  # what another start would end right now
