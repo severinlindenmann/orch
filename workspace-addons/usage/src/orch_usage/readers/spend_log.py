@@ -141,7 +141,9 @@ def _rows(path: Path, start: datetime | None) -> list[dict]:
                 if want is None and size > WHOLE_MAX:
                     raise _TooBig
                 f.seek(max(0, base - 64))
-                seam = f.read(base - max(0, base - 64))  # the bytes before the start, to see a rewrite next time
+                seam = f.read(
+                    base - max(0, base - 64)
+                )  # the bytes before the start, to see a rewrite next time
                 c = {"key": key, "from": want if base else None, "end": base, "rows": [], "seam": seam}
             f.seek(c["end"])
             chunk = f.read(size - c["end"])

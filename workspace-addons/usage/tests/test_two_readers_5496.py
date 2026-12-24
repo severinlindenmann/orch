@@ -38,7 +38,9 @@ def test_two_readers_at_once_count_new_lines_once(tmp_path, monkeypatch):
 
     monkeypatch.setattr(spend_log, "_parse", parse)
     got = []
-    threads = [threading.Thread(target=lambda: got.append(spend_log.read(source, None).spent)) for _ in range(2)]
+    threads = [
+        threading.Thread(target=lambda: got.append(spend_log.read(source, None).spent)) for _ in range(2)
+    ]
     threads[0].start()
     assert first.wait(5)
     threads[1].start()
