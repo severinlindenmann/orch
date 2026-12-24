@@ -126,7 +126,7 @@ jobs:
             addons: ['workspace-addons/**', 'workspace/**', 'contracts/**', 'e2e/focus_insights*', 'e2e/scenarios_services.py', 'e2e/dash_services_tab.cjs', '.github/workflows/addons.yml']
             # what the browser add-on's network wall reads (ORCH-4971): the add-on, the four orch modules it imports itself, the
             # job and the actions it sets itself up with
-            wall: ['workspace-addons/browse/**', 'workspace/src/orch/procs.py', 'workspace/src/orch/tickets.py', 'workspace/src/orch/term.py', 'workspace/src/orch/rulelog.py', '.github/workflows/browse-wall.yml', '.github/actions/setup-uv/**', '.github/actions/playwright-chromium/**', '.github/actions/apt-install/**']
+            wall: ['workspace-addons/browse/**', 'workspace/src/orch/procs.py', 'workspace/src/orch/tickets.py', 'workspace/src/orch/term.py', 'workspace/src/orch/rulelog.py', 'workspace/src/orch/addons.py', '.github/workflows/browse-wall.yml', '.github/actions/setup-uv/**', '.github/actions/playwright-chromium/**', '.github/actions/apt-install/**']
             publish: ['publish/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', 'workspace/src/orch/templates/**', '.github/workflows/publish.yml']
             relay: ['relay/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', '.github/workflows/relay.yml']
             transcription: ['transcription/**', 'contracts/transcription*', 'contracts/vectors/transcription*', 'contracts/vectors/publish-blob*', '.github/workflows/transcription.yml']
