@@ -232,7 +232,7 @@ def test_moving_the_request_leaves_its_follow_up_waiting_and_yes_starts_only_tha
 
     code, out, _ = run("chat", "move", first, where)
     assert code == 0 and "is closed and it is dropped" not in out
-    assert f"{made['key']} stays open: 1 more message of theirs waits there for your answer." in out
+    assert f"{made['key']} stays open: 1 more message waits there for your answer." in out
     t = tickets.load(proj, made["id"])
     assert t["status"] == "waiting" and t["waiting_on"] == {"kind": "question", "ref": q["id"]}
     assert t["questions"][0]["answer"] is None
@@ -244,6 +244,25 @@ def test_moving_the_request_leaves_its_follow_up_waiting_and_yes_starts_only_tha
     tickets.answer(proj, made["id"], q["id"], relay.REQUEST_YES, "human:me", "dashboard")
     relay.apply_request_answers(proj)
     assert [r["id"] for r in relay.pickups(proj, waiting=True)] == [second], "Yes starts the follow-up only"
+
+
+def test_orch_relay_move_of_the_request_keeps_the_card_for_its_follow_up_too(proj, run, rel):
+    """ORCH-5523: the other way a person moves it (`orch relay move`) keeps the card for the follow-up too."""
+    first, second = "m_reqs000000000025", "m_reqs000000000026"
+    made, q = _two_on_one_card(proj, run, rel, first, second)
+    other = tickets.create(proj, "Elsewhere", "human:me")
+    code, _, err = run("relay", "move", first, "--ticket", other["id"], "--by", "human:tester")
+    assert code == 0, err
+    t = tickets.load(proj, made["id"])
+    assert t["status"] == "waiting" and t["questions"][0]["answer"] is None
+    relay.apply_request_answers(proj)
+    rows = {r["id"]: r for r in relay.pickups(proj)}
+    assert rows[second]["hold"] == q["id"] and "not_started" not in rows[second]
+    assert rows[first]["ticket"] == other["id"], "the request is the new ticket's now"
+    tickets.answer(proj, made["id"], q["id"], relay.REQUEST_YES, "human:me", "dashboard")
+    relay.apply_request_answers(proj)
+    on_old = [r["id"] for r in relay.pickups(proj, waiting=True) if r["ticket"] == made["id"]]
+    assert on_old == [second], "Yes on the old ticket starts the follow-up only"
 
 
 def test_undo_of_that_move_holds_the_request_on_the_card_again(proj, run, rel):

@@ -264,7 +264,7 @@ def _others_wait(root: Path, t: dict, qid: str, mid: str, to_words: str, held: b
     try:
         with contextlib.nullcontext() if held else relay.locked(root):  # not reentrant
             relay._pickups_edit(root, fn)
-    except OSError:  # the list cannot be read just now: as before, the card closes (no Yes starts the item)
+    except (OSError, Refused):  # the list is busy or unreadable: as before, the card closes
         return 0
     return len(others)
 
@@ -425,7 +425,7 @@ def text(res: dict) -> str:
         out += f" {key} was made only for it: its Work on it question is closed and it is dropped."
     elif res.get("request") == "kept":
         n = res["request_waiting"]
-        more = "1 more message of theirs waits" if n == 1 else f"{n} more messages of theirs wait"
+        more = "1 more message waits" if n == 1 else f"{n} more messages wait"
         out += f" {res['request_ticket']} stays open: {more} there for your answer."
     elif res.get("request") == "open again":
         out += " Its Work on it question is open again."
