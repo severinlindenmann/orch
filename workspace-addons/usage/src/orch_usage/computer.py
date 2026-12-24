@@ -300,7 +300,8 @@ def import_local(root: Path, shared: Path) -> bool:
             _write(dst, merged)
         elif n == "starts.json":
             a, b = _read(src), _read(dst)
-            starts = {**(a.get("starts") or {}), **(b.get("starts") or {})}
+            a, b = ({**x, "starts": x["starts"] if isinstance(x.get("starts"), dict) else {}} for x in (a, b))
+            starts = {**a["starts"], **b["starts"]}
             if starts:
                 _write(dst, {**b, "starts": starts})
         elif n == "settings.json":
