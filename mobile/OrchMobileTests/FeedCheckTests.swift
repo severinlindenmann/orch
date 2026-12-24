@@ -126,7 +126,9 @@ final class FeedCheckTests: XCTestCase {
         XCTAssertEqual(m.refusedCount(ws), 1, "the card says: 1 message was not shown, it was changed on the way")
         XCTAssertTrue(m.acceptWorkspace(ws, shownFingerprint: MessageSignature.fingerprint(raw)))
         await m.refresh()
-        XCTAssertTrue(m.v2.notes.isEmpty); XCTAssertEqual(m.refusedCount(ws), 1, "Accept does not make it good")
+        XCTAssertTrue(m.v2.notes.isEmpty)
+        // the feed's own list: the card's count now also has the demo's older texts, which carry no signature
+        XCTAssertEqual(m.v2.refused?[ws], ["m_note000000000001"], "Accept does not make it good")
     }
 
     func testAcceptTakesWhatWasShownUnsignedAway() async throws {
