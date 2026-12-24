@@ -390,3 +390,32 @@ def test_a_load_the_listener_could_not_take_waits_for_the_pass(proj, run, new_ti
     monkeypatch.setattr(relay, "_phone_text", real)
     assert run("relay", "inbox")[0] == 0
     assert [v for v in views_for(conn, tid) if not v.get("light")], "nothing is lost"
+
+
+def test_several_tickets_opened_in_a_row_are_answered_by_one_wait(proj, run, new_ticket, conn, monkeypatch):
+    """The work before each wait takes seconds with 10,000 tickets: a wait that only brought a load goes on
+    listening. Any other message still ends it at once."""
+    from orch import relay
+
+    a, b = new_ticket("Plan the spring fair"), new_ticket("Order the flowers")
+    phone_view.sync_open(proj)
+    text = load_msg(a, mid="m_t3xtt1cket00a001")
+    text["body"] = {"text": "How far is it?", "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0e"}
+    coming = [load_msg(a), load_msg(b, mid="m_l0adt1cket000b02"), text, load_msg(a, mid="m_l0adt1cket000a03")]
+    waits, before = [], []
+    real_pull, real_sync = relay._pull, relay.sync_phone_views
+
+    def pull(root, wait):
+        waits.append(wait)
+        conn.inbox.append(coming.pop(0))
+        return real_pull(root, 0)
+
+    monkeypatch.setattr(relay, "_pull", pull)
+    monkeypatch.setattr(relay, "sync_phone_views", lambda root: before.append(1) or real_sync(root))
+    got = relay.since(proj, 0, 30)
+    assert len(waits) == 3 and len(coming) == 1, "two opens, then the text ends the wait"
+    assert before == [1], "the work before the wait ran once"
+    assert 0 < waits[2] <= waits[1] <= waits[0] == 30, "never longer than it was asked to wait"
+    assert [i["seen"] for i in got["items"]] == [True, True, False]
+    for tid in (a, b):
+        assert [v for v in views_for(conn, tid) if not v.get("light")]
