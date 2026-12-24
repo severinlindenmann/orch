@@ -2053,7 +2053,7 @@ button.gtree-row:hover{background:var(--surface-2)}
  .list-tools>.row{flex:1 1 100%}
  .switch-table,.switch-table tbody,.table-wrap .switch-table{display:block;min-width:0}
  .switch-table thead,.switch-table td:nth-child(3){display:none}
- .switch-table tr{display:grid;grid-template-columns:var(--s9) minmax(0,1fr);align-items:center;border-top:1px solid var(--border)}
+ .switch-table tr{display:grid;grid-template-columns:minmax(var(--s9),max-content) minmax(0,1fr);align-items:center;border-top:1px solid var(--border)}
  .switch-table td{border:0;min-width:0;overflow:hidden;height:auto}
  .switch-table td:nth-child(4){grid-column:2;padding-top:0}
  .switch-table tr:has(>td:first-child:empty){grid-template-columns:minmax(0,1fr)}
@@ -4253,6 +4253,7 @@ body[data-live-narrow] .settings .set-rail a[aria-current=page]{background:none;
 .settings-content:has(.may-row){container-type:inline-size}
 @container (max-width:560px){.may-row{grid-template-columns:minmax(0,1fr)}}
 .settings .card-row>.row:has(.copies-max){flex:none}
+.settings .set-item>:is(.on-dot,.off-dot){flex:none}
 @media(max-width:720px){.may-row{grid-template-columns:minmax(0,1fr)}.settings .card-row.name-row:has(>.switch) .set-ctl,.settings .card-row.name-row:has(>.switch)>.grow{flex:1 1 0}}
 
 /* Add-on list (ORCH-4319, the Marketplace: owner's pick B on ORCH-3575): Settings' Add-ons tab is one list of every
