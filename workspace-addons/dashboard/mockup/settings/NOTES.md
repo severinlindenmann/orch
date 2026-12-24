@@ -500,3 +500,9 @@ the page is new work, not a move, and was not built here.
   (files and the diff) and Turn on again. The "Make your own" box of draft B is Later (concept section 9).
 - Turn on for such an add-on anywhere else (All add-ons, its settings page, its page while it is off) opens this card;
   the click there turns it on (ORCH-4743).
+
+## ORCH-5508: a damaged key of the encrypted copy
+
+- addon-detail-backup.html `?copy=damaged`: the warning names the way on and has one button, "Choose the folder"
+  (no Try again, no "Write down your recovery code", no Recovery code row). `?copy=renew` is the folder choice it
+  opens: "You see your new recovery code next".
