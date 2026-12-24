@@ -374,7 +374,9 @@ def build(f: dict) -> dict:
         tid, w = t["id"], t.get("waiting_on") or {}
         if tid in running_ids or tid in in_line:
             continue
-        if t.get("question") is not None and (t.get("status") != "review" or t.get("built")):
+        # a question in Backlog asks nothing now (ORCH-5633): the ticket counts under Backlog, as the list says
+        asks = t.get("status") not in ("open", "review") or (t.get("status") == "review" and t.get("built"))
+        if t.get("question") is not None and asks:
             need_rows.append({**ref(t), "why": "question", "question": t.get("question")})
             continue
         if t.get("built"):
