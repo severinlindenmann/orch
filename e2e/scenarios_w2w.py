@@ -202,6 +202,24 @@ def flow_a(e):
     check(any(ln.startswith("continue: ") and "Answer from Fernscout" in ln for ln in n.log(M)),
           "Management's helper did not get the answer in its session")
 
+    # ORCH-5735: a new question from ANOTHER ticket of Management's. Fernscout's first request ticket wrote to
+    # Management (its answer), so it "waits on them"; the new question is still a new request with its own
+    # card, and no helper takes it before the person's OK (the person said Work on it, not Always)
+    t2 = e.orchj(M, "ticket", "new", "A: plan the Fernscout tests")["id"]
+    mid2 = e.orchj(M, "relay", "send", i[F], "A1b Another one: which tests cover scan()?", "--ticket", t2,
+                   by="agent:e2e")["id"]
+    n.tick(F)
+    check(not [ln for ln in n.log(F, "prompt") if mid2 in ln],
+          "a helper took a question from Management's second ticket with no card (ORCH-5735)")
+    asked2 = _work_on_it(n, F)
+    check(asked2["id"] != asked["id"] and asked2["title"].startswith("From Management: A1b Another one"),
+          f"the second ticket's question did not get a ticket of its own: {asked2['title']}")
+    n.tick(F)
+    check([ln for ln in n.log(F, "answer") if mid2 in ln], f"Fernscout's helper did not answer {mid2} after the OK")
+    n.tick(M)
+    check(any("Answer from Fernscout" in h and "A1b Another" in h for h in _hist(n.ticket(M, t2))),
+          f"the answer did not reach Management's second ticket {t2}: {_hist(n.ticket(M, t2))}")
+
     # a named ticket: Fernscout's own ticket asks Management; the answer reaches that ticket's helper
     f2 = e.orchj(F, "ticket", "new", "A: scan fix")["id"]
     q = e.orchj(F, "relay", "send", i[M], "A2 Which scan mode do you want?\nFast or exact?", "--ticket", f2,
@@ -239,8 +257,8 @@ def flow_a(e):
     # ORCH-2519 (fixed on develop, 29 Nov): the note shows in both conversations
     check(any(m["id"] == note for m in n.thread(F, M)), "the update note is not in the sender's conversation")
     check(any(m["id"] == note for m in n.thread(M, F)), "the update note is not in the receiver's conversation")
-    return ("text (3 lines, quoted code, with its summary) waited for Work on it, then answer, named ticket, file and "
-            "update note all arrived by themselves") + notes
+    return ("text (3 lines, quoted code, with its summary) waited for Work on it, a question from a second ticket got "
+            "its own card, then answer, named ticket, file and update note all arrived by themselves") + notes
 
 
 @scenario("MSG-B", local_only=True)
