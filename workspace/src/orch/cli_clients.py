@@ -820,8 +820,7 @@ def _run_publish(args, root: Path, out) -> None:
             f"{_exp(r['expires_at'])}. Open this link:\n{r['link']}"
             + (f"\nFiles: {', '.join(r['files'])}" if r.get("files") else "")
             + (f"\nLeft out (look like secrets): {', '.join(r['skipped'])}" if r.get("skipped") else "")
-            + _preview_line(r["preview"], r["id"])
-            + _warning_line(r),
+            + _preview_line(r["preview"], r["id"]),
         )
     elif sub == "preview":
         r = publish.preview_off(root, args.id)
@@ -861,8 +860,7 @@ def _run_publish(args, root: Path, out) -> None:
             args,
             r,
             f"Deployed {r['name']} ({word}, {publish.describe(r)}), {_exp(r['expires_at'])}. "
-            f"Open this link:\n{r['link']}{note}{_warning_line(r)}"
-            + publish.app_left_out(r.get("skipped") or [], r["name"]),
+            f"Open this link:\n{r['link']}{note}{publish.app_left_out(r.get('skipped') or [], r['name'])}",
         )
     elif sub == "new":
         r = templates.create(args.stack, args.store, Path(args.folder), lang=args.lang)
@@ -912,8 +910,7 @@ def _run_publish(args, root: Path, out) -> None:
         out(
             args,
             r,
-            f"{r['name']}: {publish.describe(r)}, {_exp(r.get('expires_at'))}. Open this link:\n{r['link']}"
-            + _warning_line(r),
+            f"{r['name']}: {publish.describe(r)}, {_exp(r.get('expires_at'))}. Open this link:\n{r['link']}",
         )
     elif sub == "domain":
         if args.domain and (args.check or args.remove):
@@ -985,13 +982,8 @@ def _run_raw(args, root: Path, out) -> None:
         r,
         f"Shared {r['name']} ({_size(r['size'])}), {_exp(r['expires_at'])}. "
         f"Plain download link:\n{r['link']}\n"
-        f"{publish.RAW_WORDS} Stop it: orch publish delete {r['id']}{_warning_line(r)}",
+        f"{publish.RAW_WORDS} Stop it: orch publish delete {r['id']}",
     )
-
-
-def _warning_line(r: dict) -> str:
-    """What could not be saved on this computer after the share went through (ORCH-5478)."""
-    return f"\n{r['warning']}" if r.get("warning") else ""
 
 
 def _preview_line(p: dict, ident: str) -> str:
