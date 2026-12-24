@@ -271,6 +271,7 @@ svg.ic:not([width]){width:18px;height:18px;fill:none;stroke:currentColor;stroke-
 /* an amount next to its button (Left now in $ + Set): stays short, the button on the same line at phone width */
 .input.amount{width:8em;flex:0 0 auto}
 .input::placeholder{color:var(--text-faint)}
+input.input:placeholder-shown{text-overflow:ellipsis}
 textarea.input{resize:vertical;min-height:96px}
 .input[aria-invalid=true]{border-color:var(--danger)}
 input[type=checkbox],input[type=radio]{width:16px;height:16px;accent-color:var(--brand)}
