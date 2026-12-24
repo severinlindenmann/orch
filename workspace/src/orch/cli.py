@@ -2617,9 +2617,15 @@ def run(args: argparse.Namespace) -> None:
     elif cmd == "answer" and args.discard:
         if args.answer is not None:
             raise Refused("--discard goes without an answer: orch answer <ticket> q3 --discard.")
+        # ORCH-5522: a page's Discard names the question as it showed it; one changed since is not discarded unseen
+        given = getattr(args, "question_digest", None)
+        if given is not None and not re.fullmatch(r"[0-9a-f]{64}", given):
+            raise Refused("This question changed or can't be checked. Ask again.")
         who = tickets.acting_by(args)
         # the one Discard path (the phone's too): the phones drop the card, the helper is told
-        t, q, changed = relay.discard_question(root, args.id, args.question, who)
+        t, q, changed = relay.discard_question(
+            root, args.id, args.question, who, expected_question_digest=given
+        )
         _out(
             args,
             history.shown_item(root, t, "questions", q),

@@ -73,6 +73,29 @@ def test_refusals(tk, run):
     assert code != 0 and "already answered" in out + err
 
 
+def test_a_discard_from_a_page_refuses_a_question_that_changed_after_it_was_shown(tk, run):
+    """ORCH-5522: a page's Discard names the question as it was shown (its digest), as an answer does; a
+    question its helper changed meanwhile is not discarded unseen."""
+    root, tid, qid = tk
+    shown = tickets.question_digest(tickets.load(root, tid)["questions"][0])
+
+    def edit(ticket):
+        ticket["questions"][0]["text"] = "Spesen and the car?"
+        return ticket["questions"][0]
+
+    tickets.apply_op(root, tid, edit, by="agent:x")
+    code, out, err = run("answer", tid, qid, "--discard", "--question-digest", shown, "--by", "human:pat")
+    assert code != 0 and f"{qid} changed after it was shown" in out + err
+    assert tickets.load(root, tid)["questions"][0]["answer"] is None, "still open"
+    code, out, err = run("answer", tid, qid, "--discard", "--question-digest", "nonsense", "--by", "human:pat")
+    assert code != 0 and "changed or can't be checked" in out + err
+    assert tickets.load(root, tid)["questions"][0]["answer"] is None
+    # the question as it is now: discarded; and a discard with no page behind it (the CLI) needs no digest
+    now = tickets.question_digest(tickets.load(root, tid)["questions"][0])
+    code, out, err = run("answer", tid, qid, "--discard", "--question-digest", now, "--by", "human:pat")
+    assert code == 0 and out.startswith(f"Discarded {qid}."), out + err
+
+
 def test_a_discard_starts_no_helper_and_leaves_one_line_for_its_next_run(tk, run, monkeypatch):
     """ORCH-3443 (owner, 8 Dec): a discarded question starts no helper; the helper finds one line in
     its input."""
