@@ -8,7 +8,9 @@ The wait is the existing one, `waiting_on {kind: ticket, ref}`, with two more fi
 Dropped is never a hit for a wait with `on`: the waiting ticket stays Waiting and gets one question with
 "Start anyway" and "Drop it too" (kind QUESTION_KIND). An unknown ref gives the same question after a day,
 with "Start anyway" and "Remove the wait". Once asked, the ticket waits on that question, so the watcher
-never asks twice. The answer is acted on here (after_answer), never by a helper.
+never asks twice. The answer is acted on here (after_answer), never by a helper. An answer in the person's own
+words (none of the answers) does nothing: the ticket keeps waiting and the same question is asked again, with
+one line that says so (ORCH-5397).
 
 Setting a wait refuses: waiting on itself, on a Dropped ticket, a loop (the other ticket already waits on
 this one, directly or through others), and a wait whose event already happened (nothing to wait for).
@@ -252,6 +254,19 @@ def question(t: dict, why: str, other: str) -> tuple[str, list[str]]:
     if why == "dropped":
         return f"{other} was dropped. Start {key} anyway, or drop it too?", [START, DROP]
     return f"{other} is not found. Start {key} anyway, or remove the wait?", [START, REMOVE]
+
+
+NOTHING_STARTED = "Nothing was started"
+
+
+def nothing_started(t: dict, q: dict) -> str:
+    """ORCH-5397: the line for an answer that is none of the question's answers (tickets.answer asks the
+    same question again as `q`): what happened, and which answers do something."""
+    a, b = q["options"]
+    return (
+        f"{NOTHING_STARTED}: {_key(t)} still waits. "
+        f'Only "{a}" or "{b}" do something; asked again as {q["id"]}.'
+    )
 
 
 def ask(root: Path, t: dict, w: dict, why: str, other: str, by: str) -> bool:

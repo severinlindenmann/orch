@@ -15,7 +15,11 @@ function livePinCut(s, n = LIVE_PIN_TEXT) {
   const t = String(s ?? '').replace(/\s+/g, ' ').trim();
   return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t;
 }
-// The open asks of a ticket, newest first: {id, digest, text, options, plain, suggest, because, run, at, q}.
+// ORCH-5315: a merge card (`orch ask --merge`) is answered by its own Merge click only; a typed yes is refused.
+function mergeAsk(q) {
+  return !!(q && q.card && q.card.kind === 'link' && q.card.ok_label === 'Merge' && q.action && typeof q.action.merge === 'string');
+}
+// The open asks of a ticket, newest first: {id, digest, text, options, plain, suggest, because, run, merge, at, q}.
 function livePinItems(t) {
   const qs = (Array.isArray(t?.questions) ? t.questions : []).filter(q => q && typeof q === 'object' && q.answer == null && typeof q.id === 'string');
   return qs.map((q, n) => {
@@ -23,7 +27,8 @@ function livePinItems(t) {
     const because = typeof q.because === 'string' ? q.because.trim() : '';
     const suggest = because && options.includes(q.recommended) ? q.recommended : '';
     const run = !!(q.card && q.card.kind === 'run' && q.card.run);
-    return {id:q.id, digest:q.digest, text:String(q.text || ''), options, plain:q.kind == null && !run, suggest, because:suggest ? because : '', run, at:String(q.asked_at || ''), n, q};
+    const merge = mergeAsk(q);
+    return {id:q.id, digest:q.digest, text:String(q.text || ''), options, plain:q.kind == null && !run && !merge, suggest, because:suggest ? because : '', run, merge, at:String(q.asked_at || ''), n, q};
   }).sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0) || b.n - a.n);
 }
 // What the stack shows: the first LIVE_PIN_MAX, or all when opened; `more` is how many wait behind "and N more".
@@ -64,7 +69,7 @@ function liveJobAllow(job) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = {LIVE_PIN_MAX, LIVE_ALLOW_WORDS, livePinItems, livePinShown, livePinDone, liveJobLead, liveJobAllow, livePinCut};
+  module.exports = {mergeAsk, LIVE_PIN_MAX, LIVE_ALLOW_WORDS, livePinItems, livePinShown, livePinDone, liveJobLead, liveJobAllow, livePinCut};
 } else {
   // --- the page ---
   window.livePinItems = livePinItems;

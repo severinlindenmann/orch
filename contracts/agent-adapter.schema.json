@@ -93,6 +93,14 @@
             "binary": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$", "description": "The account switcher's program, found on the PATH." },
             "probe": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Arguments after the program that prove the account can run one helper alone (exit 0 within a few seconds)." },
             "run": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Arguments after the program put before the tool's own arguments." },
+            "profile": {
+              "type": "object", "additionalProperties": false, "required": ["homes", "name"],
+              "description": "Optional (ORCH-5417). Where the switcher keeps the tool folder it gives each account alone: `homes` are places under the person's home folder, `name` the folder's name there ({slot} first, * for the rest). The core reads it only to see whether an earlier conversation is saved for the account a run is on (session.transcript, looked for in that folder) before it continues it; a conversation that is not there starts fresh from the ticket.",
+              "properties": {
+                "homes": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "string", "pattern": "^(?!.*\\.\\.)[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+){0,5}$" } },
+                "name": { "type": "string", "pattern": "^\\{slot\\}[A-Za-z0-9._*-]{0,31}$" }
+              }
+            },
             "os": { "type": "array", "items": { "enum": ["posix", "nt"] }, "description": "Systems where it works (default every one)." }
           }
         },
@@ -152,7 +160,8 @@
               "properties": {
                 "binary": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$", "description": "Found on PATH = installed." },
                 "env_any": { "type": "array", "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "description": "Any set = orch runs inside this tool (labels agent:<name>)." },
-                "env_prefix": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }
+                "env_prefix": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$", "description": "Any variable that starts with it = orch runs inside this tool, except the names in env_settings." },
+                "env_settings": { "type": "array", "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "description": "Optional (ORCH-5286). Names under env_prefix that the tool documents as settings a person puts in their own shell: they never say that the tool is running." }
               }
             }
           ]

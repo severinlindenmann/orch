@@ -2,11 +2,12 @@
 
 import json
 import os
+import subprocess
 from datetime import UTC, datetime, timedelta
 
 from conftest import add_ticket, calls
 
-from orch_automation import cli, roles, view
+from orch_automation import actions, cli, roles, view
 from orch_automation.runner import history, load_state
 
 REPEAT = {"automation": {"recurring": True, "cron": "0 */6 * * *", "tz": "UTC"}}
@@ -29,6 +30,50 @@ def test_a_run_gets_its_number_at_start_and_keeps_it(ws):
     history(ws, t["id"], "2026-11-02T00:00:00Z", 120, 0)
     assert _lines(ws, "runs.jsonl")[-1]["run"] == 2
     assert [r["run"] for r in roles.runs(ws, t)] == [2, 1]
+
+
+def _in_line(monkeypatch):
+    """Core's answer when a place is taken: no helper works on the ticket, it starts from the line later."""
+    from orch_automation import orchcli
+
+    out = json.dumps({"error": "waits in line", "pending": True, "held": "2 helpers are working at once"})
+    real = orchcli._run
+
+    def run(cmd, **kw):
+        if "start" in cmd:
+            return subprocess.CompletedProcess(cmd, 2, out, "")
+        return real(cmd, **kw)
+
+    monkeypatch.setattr(orchcli, "_run", run)
+
+
+def test_a_run_that_waited_in_line_keeps_its_own_result(ws, monkeypatch):
+    """Its result was booked on the run before it, or on no run at all ("It has not run yet")."""
+    t = _role(ws)
+    roles.begin(ws, t["id"], "2026-11-02T00:00:00Z")
+    roles.result(ws, t["id"], "all fine", "ok", run=1)
+    _in_line(monkeypatch)
+    assert actions.act(ws, "run", t["id"], by="human:anna")["result"] == "pending"
+    assert [r["run"] for r in roles.runs(ws, t)] == [1]  # it only waits: no run yet
+    roles.result(ws, t["id"], "one page is slow", "problems", run=2)
+    assert [(r["run"], r["text"]) for r in roles.runs(ws, t)] == [(2, "one page is slow"), (1, "all fine")]
+
+
+def test_a_planned_run_from_the_line_is_listed_once_its_helper_works(ws, monkeypatch):
+    from orch_automation import loop, orchcli
+
+    t = _role(ws)
+    s = loop.Scheduler(ws)
+    _in_line(monkeypatch)
+    assert s.start_run(t["id"], "planned", datetime(2026, 11, 2, tzinfo=UTC)) == "pending"
+    status = {"running": False}
+    monkeypatch.setattr(orchcli, "run_status", lambda root, tid: status)
+    s.begin_lined()
+    assert roles.runs(ws, t) == []
+    status = {"running": True, "claim": {"started_at": "2026-11-02T00:04:00Z"}}
+    s.begin_lined()
+    s.begin_lined()
+    assert [(r["run"], r["at"]) for r in roles.runs(ws, t)] == [(1, "2026-11-02T00:04:00Z")]
 
 
 def test_result_names_the_current_run_and_the_newest_wins(ws):

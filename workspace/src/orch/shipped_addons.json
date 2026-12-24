@@ -63,7 +63,11 @@
      {
       "branch": [
        {
-        "if": "Yes",
+        "if": "The helper did not start",
+        "then": "Tries again by itself, later each time; asks you only when that did not help"
+       },
+       {
+        "if": "A script failed",
         "then": "Asks you: Try again or Leave it"
        },
        {
@@ -72,7 +76,7 @@
        }
       ],
       "end": true,
-      "text": "Stopped within 10 seconds, or a script failed?",
+      "text": "Did not start, or a script failed?",
       "who": "orch"
      }
     ],
@@ -111,10 +115,29 @@
   "recommended": true,
   "requires": [],
   "run": "orch_automation",
-  "run_card": [],
+  "run_card": [
+   {
+    "args": [
+     "script",
+     "allow",
+     "{name}",
+     "--expect",
+     "{hash}",
+     "--runs",
+     "{command}"
+    ],
+    "changes": "Lets the script {name} run by itself on this computer. It runs: {command}",
+    "undo": [
+     "script",
+     "remove",
+     "{name}"
+    ]
+   }
+  ],
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [],
   "skill": "skills/orch-automation",
   "starts_waiting": true,
   "ticket_ext": "ext.schema.json",
@@ -316,6 +339,14 @@
   "setup": [
    "setup"
   ],
+  "setup_check": [
+   {
+    "args": [
+     "setup-check"
+    ],
+    "label": "Browser"
+   }
+  ],
   "skill": "skills/orch-browse",
   "starts_waiting": false,
   "ticket_ext_inert": false,
@@ -417,6 +448,7 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [],
   "skill": "skills/orch-context",
   "starts_waiting": false,
   "ticket_ext_inert": false,
@@ -508,6 +540,14 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [
+   {
+    "args": [
+     "setup-check"
+    ],
+    "label": "Other devices"
+   }
+  ],
   "skill": "skills/orch-dashboard",
   "starts_waiting": false,
   "ticket_ext_inert": false,
@@ -651,6 +691,7 @@
     "label": "Factory list"
    }
   ],
+  "setup_check": [],
   "skill": "skills/orch-factory",
   "starts_waiting": false,
   "ticket_ext": "ext.schema.json",
@@ -783,6 +824,7 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [],
   "skill": "skills/orch-files",
   "starts_waiting": false,
   "ticket_ext_inert": false,
@@ -863,8 +905,8 @@
        "the live page of one ticket"
       ],
       [
-       "orch focus status",
-       "is it running, and where?"
+       "orch focus setup",
+       "is everything Focus needs here?"
       ]
      ],
      "live": [
@@ -895,6 +937,7 @@
   "setup": [
    "setup"
   ],
+  "setup_check": [],
   "skill": "skills/orch-focus",
   "starts_waiting": false,
   "ticket_ext_inert": false,
@@ -1006,6 +1049,7 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [],
   "skill": "skills/orch-insights",
   "starts_waiting": false,
   "ticket_ext_inert": false,
@@ -1120,6 +1164,7 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [],
   "skill": "skills/orch-lessons",
   "starts_waiting": false,
   "ticket_ext_inert": false,
@@ -1287,6 +1332,7 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [],
   "skill": "skills/orch-monitor",
   "starts_waiting": false,
   "ticket_ext_inert": false,
@@ -1438,6 +1484,7 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [],
   "skill": "skills/orch-personal",
   "starts_waiting": false,
   "ticket_ext_inert": false,
@@ -1497,7 +1544,8 @@
    {
     "good": [
      "Changes to the checks themselves, and merges you press on a card, run alone.",
-     "A pull request that fell behind is checked once on top of develop; nobody updates it by hand."
+     "A pull request that fell behind is checked once on top of develop; nobody updates it by hand.",
+     "One built on another that has an open security finding waits until that one is fixed."
     ],
     "icon": "merge",
     "id": "pull-requests",
@@ -1606,6 +1654,7 @@
     "label": "Merge queue runner"
    }
   ],
+  "setup_check": [],
   "skill": "skills/orch-pull-requests",
   "starts_waiting": false,
   "ticket_ext": "ext.schema.json",
@@ -1836,6 +1885,7 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [],
   "skill": "skills/orch-services",
   "starts_waiting": false,
   "ticket_ext_inert": false,
@@ -2055,6 +2105,7 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [],
   "skill": "skills/orch-skills",
   "starts_waiting": false,
   "ticket_ext_inert": false,
@@ -2070,7 +2121,28 @@
    "group": "safe",
    "until": "No copy of your tickets is kept"
   },
-  "acts": {},
+  "acts": {
+   "copy-code": {
+    "summary": "Show your recovery code",
+    "who": "people",
+    "writes": []
+   },
+   "copy-off": {
+    "summary": "Stop the encrypted copy; what was copied stays",
+    "who": "people",
+    "writes": []
+   },
+   "copy-on": {
+    "summary": "Keep an encrypted copy once a day in the folder you chose",
+    "who": "people",
+    "writes": []
+   },
+   "copy-written": {
+    "summary": "You wrote the recovery code down",
+    "who": "people",
+    "writes": []
+   }
+  },
   "agents_block": "skills/orch-sync/AGENTS-block.md",
   "background": true,
   "before_start": false,
@@ -2087,7 +2159,8 @@
   "docs_pages": [
    {
     "good": [
-     "A copy on another computer is a preview; sharing with a team is not there yet."
+     "A copy on another computer is a preview; sharing with a team is not there yet.",
+     "Encrypted copy: once a day into a folder you choose, with evidence and chats; only your recovery code opens it."
     ],
     "icon": "cloud",
     "id": "sync",
@@ -2127,6 +2200,10 @@
       [
        "orch sync now --json",
        "sync once now"
+      ],
+      [
+       "orch sync copy status",
+       "when was the last encrypted copy?"
       ]
      ],
      "files": [
@@ -2155,6 +2232,7 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [],
   "skill": "skills/orch-sync",
   "starts_waiting": false,
   "ticket_ext": "ext.schema.json",
@@ -2267,6 +2345,7 @@
   "agents_block": "skills/orch-usage/AGENTS-block.md",
   "background": true,
   "before_start": true,
+  "before_start_required": "only_keys",
   "chat_notes": [
    {
     "args": [
@@ -2395,6 +2474,15 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [
+   {
+    "args": [
+     "setup-check",
+     "--json"
+    ],
+    "label": "Usage"
+   }
+  ],
   "skill": "skills/orch-usage",
   "starts_waiting": false,
   "ticket_ext_inert": false,

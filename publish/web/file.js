@@ -22,17 +22,18 @@ async function decryptBlob(blob, keyB64, subtle) {
     if (key.length !== 32) throw new Error("key length");
     if (blob.length < 32) throw new Error("short");
     if (String.fromCharCode(blob[0], blob[1], blob[2], blob[3]) !== "OPF1") throw new Error("magic");
-    const iv = blob.slice(4, 16);
-    const aad = blob.slice(0, 4);
+    // views, not copies: a big file must fit a phone's memory (ORCH-5204)
+    const iv = blob.subarray(4, 16);
+    const aad = blob.subarray(0, 4);
     const k = await subtle.importKey("raw", key, { name: "AES-GCM" }, false, ["decrypt"]);
     const plain = new Uint8Array(
-      await subtle.decrypt({ name: "AES-GCM", iv, additionalData: aad, tagLength: 128 }, k, blob.slice(16))
+      await subtle.decrypt({ name: "AES-GCM", iv, additionalData: aad, tagLength: 128 }, k, blob.subarray(16))
     );
     if (plain.length < 4) throw new Error("short plaintext");
     const n = new DataView(plain.buffer, plain.byteOffset, 4).getUint32(0, false);
     if (n < 1 || n > 65536 || 4 + n > plain.length) throw new Error("header length");
     const header = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(plain.slice(4, 4 + n)));
-    const content = plain.slice(4 + n);
+    const content = plain.subarray(4 + n);
     if (header === null || typeof header !== "object" || header.size !== content.length) throw new Error("size");
     return { header, content };
   } catch (e) {
@@ -71,6 +72,30 @@ function unbundle(bytes) {
   } catch (e) {
     throw new Error(BROKEN);
   }
+}
+
+// The blob in pieces of 8 MB, each put in its place: Safari takes minutes for one answer of 450 MB (ORCH-5204).
+// ask(from, to) fetches one byte range; the first answer is given back too, for its status and headers.
+// {res, blob}: blob is null when the first answer is no file. A later piece that fails throws.
+const PIECE = 8 * 1024 * 1024;
+async function loadBlob(ask) {
+  const res = await ask(0, PIECE - 1);
+  if (!res.ok) return { res, blob: null };
+  const whole = (r) => +((/^bytes \d+-\d+\/(\d+)$/.exec(r.headers.get("content-range") || "") || [])[1] || 0);
+  const size = res.status === 206 ? whole(res) : 0;
+  const first = new Uint8Array(await res.arrayBuffer());
+  if (!size || first.length === size) return { res, blob: first };
+  const blob = new Uint8Array(size);
+  blob.set(first);
+  for (let at = first.length; at < size; ) {
+    const r = await ask(at, Math.min(at + PIECE, size) - 1);
+    if (r.status !== 206 || whole(r) !== size) throw new Error("the file changed or ended");
+    const part = new Uint8Array(await r.arrayBuffer());
+    if (!part.length || at + part.length > size) throw new Error("a wrong piece");
+    blob.set(part, at);
+    at += part.length;
+  }
+  return { res, blob };
 }
 
 // ---- what to show ---------------------------------------------------------------------------------
@@ -328,7 +353,7 @@ function expiryLabel(iso, locale, tz) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { decryptBlob, b64urlToBytes, FAIL, unbundle, BROKEN, BUNDLE_TYPE, previewKind, highlight, renderMarkdown, parseCsv, esc, crc32, cleanNote, expiryLabel, NOTE_MAX };
+  module.exports = { decryptBlob, loadBlob, PIECE, b64urlToBytes, FAIL, unbundle, BROKEN, BUNDLE_TYPE, previewKind, highlight, renderMarkdown, parseCsv, esc, crc32, cleanNote, expiryLabel, NOTE_MAX };
 }
 
 if (typeof document !== "undefined") {
@@ -345,6 +370,7 @@ if (typeof document !== "undefined") {
       chain: I('<path d="m10 14 4-4m-6 6-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 2 1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0"/>'),
       full: I('<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/>'),
       close: I('<path d="M6 6l12 12M18 6 6 18"/>'),
+      info: I('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>'),
       copy: I('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>'),
     };
     const TEXT_CAP = 1048576;
@@ -675,9 +701,24 @@ if (typeof document !== "undefined") {
       const title = el("div", "pf-title");
       title.append(el("h1", "", name), el("span", "pf-meta", [size(r.content.length), expiryLabel(expires)].filter(Boolean).join(" · ")));
       const actions = el("div", "pf-actions");
-      actions.append(dl, copy);
+      // Phones show only the header line (ORCH-4248); this button brings back the note, the viewer bar and the footer.
+      const info = button("info", "File info", "pf-btn icon pf-info-btn");
+      info.id = "file-info";
+      info.setAttribute("aria-label", "File info");
+      info.setAttribute("aria-expanded", "false");
+      info.setAttribute("aria-controls", "pf-detail");
+      info.addEventListener("click", function () {
+        const on = page.classList.toggle("info-open");
+        info.setAttribute("aria-expanded", String(on));
+      });
+      actions.append(info, dl, copy);
       head.append(logo, title, actions);
       page.appendChild(head);
+      // phones, with File info open: the whole name, size and expiry (the header line cuts them short)
+      const detail = el("div", "pf-detail");
+      detail.id = "pf-detail";
+      detail.append(el("strong", "", name), el("span", "", [size(r.content.length), expiryLabel(expires)].filter(Boolean).join(" · ")));
+      page.appendChild(detail);
 
       const note = cleanNote(r.header);
       if (note) {
@@ -744,9 +785,10 @@ if (typeof document !== "undefined") {
       }
       const id = location.pathname.split("/").filter(Boolean)[1];
       if (globalThis.OrchLook) globalThis.OrchLook.fileHeader(id);
-      let res;
+      let res, blob;
       try {
-        res = await fetch("/f/" + encodeURIComponent(id) + "/blob", { cache: "no-store" });
+        ({ res, blob } = await loadBlob((from, to) =>
+          fetch("/f/" + encodeURIComponent(id) + "/blob", { cache: "no-store", headers: { Range: "bytes=" + from + "-" + to } })));
       } catch (e) {
         show("link", "Couldn’t load the file", "You may be offline. Check your connection and try again.");
         return retryButton();
@@ -757,7 +799,6 @@ if (typeof document !== "undefined") {
         return retryButton();
       }
       if (!res.ok) return show("link", "This file isn’t available", "Check the link or ask the sender for a new one.");
-      const blob = new Uint8Array(await res.arrayBuffer());
       let r;
       try {
         r = await decryptBlob(blob, m[1]);

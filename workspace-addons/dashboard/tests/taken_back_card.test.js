@@ -83,6 +83,8 @@ test('Discard that works still closes the card once', async () => {
   assert.equal(r.ok, true);
   assert.equal(c.mounts.has(host), false);
   assert.deepEqual(calls.toasts.map(t => t[0]), ['Discarded · the helper is told']);
+  // ORCH-5522: the question as the card showed it goes along, so one changed meanwhile is refused
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.acts)), [['question.discard', {ticket:'t_n6m837', question:'q6', digest:'d'}]]);
   assert.equal(calls.refreshes, 1);
 });
 

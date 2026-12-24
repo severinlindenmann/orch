@@ -39,10 +39,14 @@ module.exports = {
     must(await rows.count() + await side.locator('[data-review-group]').count() === 5, 'five rows at first, not ' + (await rows.count()));
     must((await side.locator('.review-list-head').innerText()).includes(total + ' waiting'), 'the list head says how many wait');
     must(await page.getByRole('button', {name:/^Compare$/}).count() === 0 && await page.locator('.review-tick-box').count() === 0, 'no Compare button and no ticks');
-    // W-003: one number in the menu badge and the heading
-    const nums = await page.evaluate(() => ({
-      badge: Number(document.querySelector('.sidebar a[href="#review"] .count')?.textContent || 0),
-      line: Number((/(\d+) things? needs? you/.exec(document.querySelector('main [data-key="heading"]')?.innerText || '') || [])[1] || 0)}));
+    // W-003: one number in the menu badge and the heading (ORCH-5059: "N answers get work moving again. The other M can
+    // wait." adds up to it)
+    const nums = await page.evaluate(() => {
+      const s = document.querySelector('main [data-key="heading"]')?.innerText || '';
+      const of = re => Number((re.exec(s) || [])[1] || 0);
+      return {badge: Number(document.querySelector('.sidebar a[href="#review"] .count')?.textContent || 0),
+        line: of(/(\d+) things? needs? you/) || of(/(\d+) answers? gets? work/) + (/One other can wait/.test(s) ? 1 : of(/The other (\d+) can wait/))};
+    });
     must(nums.badge > 0 && nums.badge === nums.line, 'the heading says ' + nums.line + ', the menu badge ' + nums.badge);
     // W-036: the card and its buttons are on screen without scrolling, and the Reviewer's history is not on Waiting
     must(await page.locator('[data-key="review-accepted"]').count() === 0, "the Reviewer's history is on Waiting");
@@ -76,11 +80,14 @@ module.exports = {
     must(JSON.stringify(await shownRows()) === JSON.stringify(page1), 'First five does not show the first rows again');
     // W-003: answer one card: the menu badge, the heading, the Waiting tab and the list drop together at once (the
     // answer itself is saved after the Undo time); Undo brings all four back
-    const numbers = () => page.evaluate(() => ({
-      badge: Number(document.querySelector('.sidebar a[href="#review"] .count')?.textContent || 0),
-      line: Number((/(\d+) things? needs? you/.exec(document.querySelector('main [data-key="heading"]')?.innerText || '') || [])[1] || 0),
-      tab: Number(document.querySelector('[data-review-nav] button[data-show="deck"] .meta')?.textContent || 0),
-      list: Number(document.querySelector('[data-review-queue]')?.dataset.reviewTotal || 0)}));
+    const numbers = () => page.evaluate(() => {
+      const s = document.querySelector('main [data-key="heading"]')?.innerText || '';
+      const of = re => Number((re.exec(s) || [])[1] || 0);
+      return {badge: Number(document.querySelector('.sidebar a[href="#review"] .count')?.textContent || 0),
+        line: of(/(\d+) things? needs? you/) || of(/(\d+) answers? gets? work/) + (/One other can wait/.test(s) ? 1 : of(/The other (\d+) can wait/)),
+        tab: Number(document.querySelector('[data-review-nav] button[data-show="deck"] .meta')?.textContent || 0),
+        list: Number(document.querySelector('[data-review-queue]')?.dataset.reviewTotal || 0)};
+    });
     const n0 = await numbers();
     await side.getByRole('button', {name:/^All /}).click();
     await side.locator('[data-review-row]', {hasText:'Week 2'}).first().click();
