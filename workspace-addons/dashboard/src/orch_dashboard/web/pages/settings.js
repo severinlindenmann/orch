@@ -1701,6 +1701,14 @@ const addonViews = Object.create(null), addonBusy = new Set();
 // ORCH-3614: the page of a long list the add-on keeps (list `page`), per add-on; the view of page k is asked for alone
 const addonPageAt = Object.create(null);
 const addonPageOf = view => { const b = (view?.blocks || []).find(x => x && x.type === 'list' && x.page && Number.isInteger(x.page.at)); return b ? b.page.at : 1; };
+// ORCH-5505: how many pages of an add-on's long list a shared copy holds (1 to n, no hole); null on the live dashboard
+function copyPagesHeld(id) {
+  if (!snapshot) return null;
+  const later = state.view_pages?.[id] || {};
+  let n = 1;
+  while (later[n + 1]) n++;
+  return n;
+}
 let addonTimer, activeAddon = null;
 // The label comes from the add-on's own manifest; `panel` is a capability the manifest declares (repeats | links | phone).
 const panelOf = id => addons().find(a => a.name === id)?.dashboard?.panel || null;
@@ -2060,7 +2068,7 @@ function paintAddon(id) {
   if (blocks) {
     if (linkNeedsConnect(id)) blocks.append(linkPaste(id));   // not connected yet: the paste box is the page (RP2)
     else if (ownPageOf(id)) blocks.append(...ownPageNodes(id));   // its own design, in a closed frame (pages/addon-own.js)
-    else blocks.append(...ownFailedNodes(id), OrchBlocks.render(addonViews[id].view.blocks, {layout:addonViews[id].view.layout, addonUrl, self:id, links:isPublish(id), find:addonViews[id].view.find, bind:bindAddonControls, inApp:name => addons().some(a => a.name === name && a.page) ? path => pageHash(name, path) : null}));
+    else blocks.append(...ownFailedNodes(id), OrchBlocks.render(addonViews[id].view.blocks, {layout:addonViews[id].view.layout, addonUrl, self:id, links:isPublish(id), pagesHeld:copyPagesHeld(id), find:addonViews[id].view.find, bind:bindAddonControls, inApp:name => addons().some(a => a.name === name && a.page) ? path => pageHash(name, path) : null}));
     if (addonViews[id].view.accent || addonViews[id].view.layout) blocks.dataset.accent = addonViews[id].view.accent || 'mint';
     if (!blocks.childNodes.length) blocks.append(window.UI?.pageEmpty ? window.UI.pageEmpty({title:'Nothing here yet', text:'It fills in as work happens. Nothing to do for you.'}) : stateNote('Nothing here yet', 'It fills in as work happens.'));
     blocks.querySelectorAll('.blk:not(.blk-above)').forEach(n => n.classList.add('card'));
@@ -2122,7 +2130,10 @@ async function loadAddon(id, manual = false) {
   const retry = main.querySelector('[data-action="retry-addon"]');
   if (manual && retry) { retry.disabled = true; retry.textContent = 'Trying…'; }
   try {
-    if (snapshot) addonViews[id] = state.views?.[id] || {state:'error', message:'This shared copy has no view.'};
+    if (snapshot) {  // ORCH-5505: a copy asks nobody: the clicked page of a long list comes from the copy, page 1 otherwise
+      addonViews[id] = (addonPageAt[id] > 1 && state.view_pages?.[id]?.[addonPageAt[id]]) || state.views?.[id] || {state:'error', message:'This shared copy has no view.'};
+      addonPageAt[id] = addonPageOf(addonViews[id].view);
+    }
     else {
       const page = addonPageAt[id] > 1 ? addonPageAt[id] : 1;
       const res = await fetch('/api/addon/' + encodeURIComponent(id) + (page > 1 ? '?page=' + page : ''), {cache:'no-store'});
@@ -2777,7 +2788,8 @@ function appVariables(app, d, down) {
     const label = add.textContent; add.textContent = 'Saving…';
     const result = await act('app.env.set', {name:app.name, var:name, value});
     busy = false; add.textContent = label;
-    if (!result.ok) { fail(result.text || 'That did not work. Try again.'); check(); return; }
+    // a refusal changed nothing; a saved value the app did not start with (ORCH-5610) is in the list: read it again
+    if (!result.ok) { fail(result.text || 'That did not work. Try again.'); await load(); return; }
     nameIn.value = ''; valueIn.value = '';
     const running = app.status === 'running';
     window.orch.toast('Saved ' + name + '. ' + (running ? app.name + ' restarted and uses it now.' : 'It applies when ' + app.name + ' starts.'), 'ok');

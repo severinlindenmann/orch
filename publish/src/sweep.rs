@@ -10,7 +10,7 @@ pub async fn purge_workspace(st: &State, id: &str, wait: bool) -> ApiResult<()> 
     }
     let fids = db::file_ids_of(&st.db.lock().unwrap(), id)?;
     for f in fids {
-        files::remove(st, &f);
+        files::remove(st, &f)?;
     }
     let names: Vec<String> = db::all_apps(&st.db.lock().unwrap())?
         .into_iter()
@@ -33,7 +33,7 @@ pub async fn purge_workspace(st: &State, id: &str, wait: bool) -> ApiResult<()> 
                 && db::get_app(&c, &n)?.is_some_and(|a| a.workspace == id)
         };
         if ours {
-            apps::remove(st, &n).await;
+            apps::remove(st, &n).await?;
         }
     }
     Ok(())
@@ -54,14 +54,14 @@ pub async fn purge_orphans(st: &State) {
 }
 
 /// Removes expired files and apps, and what is left of deleted workspaces, then looks the proof of own domains
-/// up again where it is due. Runs hourly; tests call it directly.
+/// up again where it is due. What cannot be read or deleted is logged and tried again on the next run. Runs hourly; tests call it directly.
 pub async fn sweep(st: &State) {
     purge_orphans(st).await;
     let now = util::now();
     let (ids, names) = {
         let c = st.db.lock().unwrap();
-        let ids = db::expired_files(&c, &now).unwrap_or_default();
-        let names: Vec<String> = db::all_apps(&c)
+        let ids = db::read_or_log("expired files", db::expired_files(&c, &now)).unwrap_or_default();
+        let names: Vec<String> = db::read_or_log("expired apps", db::all_apps(&c))
             .unwrap_or_default()
             .into_iter()
             .filter(|a| a.expires_at.as_deref().is_some_and(|e| e <= now.as_str()))
@@ -70,8 +70,12 @@ pub async fn sweep(st: &State) {
         (ids, names)
     };
     for id in ids {
-        files::remove(st, &id);
+        if let Err(e) = files::remove(st, &id) {
+            tracing::warn!(file = %id, "expired file not removed: {}", e.message);
+        }
     }
+    files::remove_leftovers(st);
+    apps::finish_deletes(st).await;
     for n in names {
         // an app being deployed is left for the next sweep (the deploy may give it a new expiry)
         let nl = apps::name_lock(st, &n);
@@ -79,12 +83,13 @@ pub async fn sweep(st: &State) {
         let _g = st.app_lock.lock().await;
         // read again under the lock (ORCH-3786): its owner may have extended or redeployed it meanwhile
         let now = util::now();
-        let still = db::get_app(&st.db.lock().unwrap(), &n)
-            .ok()
+        let still = db::read_or_log("an expired app", db::get_app(&st.db.lock().unwrap(), &n))
             .flatten()
             .is_some_and(|a| a.expires_at.as_deref().is_some_and(|e| e <= now.as_str()));
         if still {
-            apps::remove(st, &n).await;
+            if let Err(e) = apps::remove(st, &n).await {
+                tracing::warn!(app = %n, "expired app not removed: {}", e.message);
+            }
         }
     }
     // last: its DNS lookups never hold up the removals above (ORCH-3687)
