@@ -149,10 +149,10 @@ pub fn key_file(p: &Path, what: &str) -> Result<Key, String> {
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    match o
-        .open(p)
-        .and_then(|mut f| f.write_all(crate::s3::hex(&k).as_bytes()).and_then(|_| f.sync_all()))
-    {
+    match o.open(p).and_then(|mut f| {
+        f.write_all(crate::s3::hex(&k).as_bytes())
+            .and_then(|_| f.sync_all())
+    }) {
         Ok(()) => Ok(k),
         // another start made it meanwhile: use that one
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
