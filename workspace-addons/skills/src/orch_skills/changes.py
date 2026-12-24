@@ -39,13 +39,15 @@ def _ints(d) -> dict[str, int]:
 
 
 def taken(root: Path) -> dict[str, int]:
-    """{name: version} of the shared skills the last relay update put into this workspace."""
+    """{name: version} of the shared skills the last relay update put into this workspace, without the ones the
+    person removed here since: a remove writes only the removed list, the names stay until the next update."""
     doc = shared._shared_doc(root)
     names = doc.get("skills")
     offered = shared.offered(root)
     if not isinstance(names, list):
         return {}
-    return {n: offered[n] for n in names if isinstance(n, str) and n in offered}
+    gone = shared.removed(root)
+    return {n: offered[n] for n in names if isinstance(n, str) and n in offered and n not in gone}
 
 
 def _damaged() -> dict:

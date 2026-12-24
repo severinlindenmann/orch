@@ -44,6 +44,8 @@
   Claude account) carries the workspace switch, off by default: while it is off the account's own services found by
   Check sign-in show as off ("Off for helpers here, like all account connectors"). The tab's intro line says add once (orch mcp add)
   and sign in once (orch mcp signin). Demo: playwright (no sign-in needed), CRM (sign in again), the switch off, Gmail off.
+  ORCH-5410: a server that blocks tools names them in a third quiet line "Blocked tools: …" (panel: Blocked tools),
+  also while it waits for a person's OK. Demo: CRM.
 
 - ORCH-4622 (orch mcp import): a program that opens its own browser to sign in shows "Signs in on this computer" as its
   line and under Sign-in in the panel; nothing to press. Demo: Groceries.
