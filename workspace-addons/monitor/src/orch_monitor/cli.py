@@ -554,7 +554,11 @@ def cmd_dry_run(args, root: Path) -> int:
         if x["hit"]:
             w = x["would"]
             what = (
-                (f"stop {len(w['stop'])}: " + ", ".join(m["name"] for m in w["stop"][:5]) if w["stop"] else "stop nothing")
+                (
+                    f"stop {len(w['stop'])}: " + ", ".join(m["name"] for m in w["stop"][:5])
+                    if w["stop"]
+                    else "stop nothing"
+                )
                 if "stop" in w
                 else f"clean {len(w['clean'])} ({w['gb']} GB)"
                 if "clean" in w

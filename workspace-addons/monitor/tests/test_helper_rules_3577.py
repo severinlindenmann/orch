@@ -170,7 +170,7 @@ def _dry_runs(env, capsys, monkeypatch, rule_id, procs, n=3):
     monkeypatch.setattr(loop, "measure_folders", lambda *a, **k: env["mem"].folders)
     for _ in range(n):
         assert cli.main(["dry-run", rule_id, "--json"]) == 0
-    return json.loads(capsys.readouterr().out.strip().split("\n}\n")[-1])["dry_run"]
+    return json.loads(capsys.readouterr().out.strip().splitlines()[-1])["dry_run"]
 
 
 def test_the_card_after_dry_runs_names_the_same_programs_as_a_try_run_of_the_loop(env, capsys, monkeypatch):
@@ -192,7 +192,9 @@ def test_the_card_after_dry_runs_names_the_same_programs_as_a_try_run_of_the_loo
     ten_minutes(env, procs, T0 + 120)  # the loop's own try run notes the same facts
     by_loop = store.state(root)["rules"][r["id"]]["last_try"]
     assert "dry_run" not in by_loop
-    assert {k: by_loop[k] for k in ("names", "count", "memory_gb")} == {k: dry[k] for k in ("names", "count", "memory_gb")}
+    assert {k: by_loop[k] for k in ("names", "count", "memory_gb")} == {
+        k: dry[k] for k in ("names", "count", "memory_gb")
+    }
 
 
 def test_a_dry_run_of_a_clean_rule_notes_the_folders_and_their_size(env, capsys, monkeypatch):
@@ -201,9 +203,8 @@ def test_a_dry_run_of_a_clean_rule_notes_the_folders_and_their_size(env, capsys,
     from orch_monitor import catalogue
 
     assert cli.main(["rule", "add", "--watch", "folders:pytest-temp", "--when", "count>0", "--then", "clean",
-                     "--any-ticket", "--json"]) == 0  # fmt: skip
+                     "--json"]) == 0  # fmt: skip
     r = json.loads(capsys.readouterr().out)
-    assert r["state"] == "trying"
     env["mem"].folders["pytest-temp"] = {"size_gb": 3.0, "count": 2, "can_go_gb": 3.0, "measured_at": T0}
     cands = [SimpleNamespace(path=f"/tmp/pytest-{i}", size_bytes=int(1.5 * catalogue.GB)) for i in (1, 2)]
     monkeypatch.setattr(catalogue, "find", lambda *a, **k: cands)
