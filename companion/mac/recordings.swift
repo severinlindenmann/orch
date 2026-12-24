@@ -28,6 +28,10 @@ func recordingStateLines(_ m: Meeting, names: [String: String], problem: String?
     }
     var sharing: String
     if let remote = m.sentTo { sharing = "Sent to \(remote)" }
+    else if let to = m.remote, m.transcript == "done", let p = m.sendProblem, !p.isEmpty {
+        // a transcript that could not be sent to another computer says why until a later try goes through (ORCH-5635)
+        sharing = "Not sent to \(to) yet: " + String(p.prefix(70)) + (p.count > 70 ? "…" : "")
+    }
     else if let ticket = m.delivered { sharing = "On \(ticket)" }
     else if let id = m.workspaces.first, m.transcript == "done", let p = m.problem, !p.isEmpty {
         // a failed delivery says why until a later try goes through (ORCH-3432)

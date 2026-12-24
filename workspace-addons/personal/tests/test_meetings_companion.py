@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 
@@ -372,12 +373,16 @@ SVC_KEY = "ort_" + "A1b2C3d4E5" * 4 + "xyz"
     "faketime" in os.environ.get("LD_PRELOAD", ""), reason="the way in sees the real clock, not libfaketime's"
 )
 def test_the_page_sets_up_companion_in_one_click_and_says_where_it_is(cli, ws, monkeypatch, companion_home):  # noqa: F811
+    from orch_personal import meetings_live
+
+    monkeypatch.setattr(meetings_live, "on_mac", lambda: True)
     assert jrun(cli, "add", "meetings")[0] == 0
     setup = lambda: api.meetings_list(ws, api.Who(helper=False, by="person"))["setup"]
     write_now(companion_home, "idle")  # the Mac app is open
     assert setup() == {
         "companion": "missing",
         "companion_seen": False,
+        "mac": True,
         "service": {"set": False, "url": None, "from": None, "off": False, "relay": False},
     }
     from orch_personal import server
@@ -392,6 +397,71 @@ def test_the_page_sets_up_companion_in_one_click_and_says_where_it_is(cli, ws, m
     assert jrun(cli, "ways", "off", "companion")[0] == 0
     assert setup()["companion"] == "off" and setup()["companion_seen"] is False
     assert server._act(ws, "meet_companion", {})["on"] is True and setup()["companion"] == "on"
+
+
+def test_the_setup_says_when_the_workspace_is_not_on_a_mac(cli, ws, monkeypatch, companion_home):  # noqa: F811
+    """ORCH-5635: orch Companion is a Mac app; on Windows and Linux the page must not offer to turn it on."""
+    import sys
+
+    from orch_personal import meetings_live
+
+    assert meetings_live.on_mac() is (sys.platform == "darwin")
+    assert jrun(cli, "add", "meetings")[0] == 0
+    setup = lambda: api.meetings_list(ws, api.Who(helper=False, by="person"))["setup"]
+    for platform, mac in (("win32", False), ("linux", False), ("darwin", True)):
+        with monkeypatch.context() as m:
+            m.setattr(meetings_live, "on_mac", lambda platform=platform: platform == "darwin")
+            assert setup()["mac"] is mac, platform
+
+
+def test_a_companion_way_in_stopped_by_a_change_asks_to_be_turned_on_again(cli, ws, monkeypatch, companion_home):  # noqa: F811
+    """ORCH-5635: a way in whose file changed runs nothing; the page said "not open on this Mac" with only the
+    download. The setup now names it, so the page offers Turn on again."""
+    from orch_personal import meetings_live, server
+
+    setup = lambda: api.meetings_list(ws, api.Who(helper=False, by="person"))["setup"]
+    write_now(companion_home, "idle")
+    on(cli, ws)
+    meetings_live.look(ws)
+    assert setup()["companion"] == "on" and setup()["companion_seen"] is True
+    way = ws / ".orch" / "addons" / "personal" / "ways" / "companion"
+    (way / "now.py").write_text((way / "now.py").read_text() + "\n# changed by hand\n")
+    assert setup()["companion"] == "changed" and setup()["companion_seen"] is False
+    assert server._act(ws, "meet_companion", {})["on"] is True
+    assert setup()["companion"] == "on"
+
+
+def swift_wanted_name(name: str) -> str:
+    """wantedName in companion/mac/workspaces.swift: only what can be printed, single spaces, then the first 40
+    characters. orch Companion finds a workspace by comparing this with the name in its wanted file."""
+    kept = "".join(c for c in name if c == " " or not (c.isspace() or unicodedata.category(c) == "Cc"))
+    return " ".join(w for w in kept.split(" ") if w)[:40]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Marketing und Verkauf der Region Zürich Nord",  # 44 characters, the 40th is a space
+        "Kundenprojekte Zentralschweiz und Tessin 2027",  # 45 characters, cut inside a word
+        "Kunden  projekte Zentralschweiz und Tessin 2027",  # two spaces before the cut
+        "Müller  +  Söhne",
+    ],
+)
+def test_the_name_handed_to_companion_is_the_one_companion_looks_for(cli, ws, monkeypatch, companion_home, name):  # noqa: F811
+    """ORCH-5635: the name was cut to 40 before the way in joined its words, so a name whose 40th character is a
+    space arrived with 39 and orch Companion (which joins first and keeps the space) never found the workspace."""
+    from orch import config
+
+    from orch_personal import meetings_live
+
+    monkeypatch.setattr(config, "workspace_name", lambda root: name)
+    write_now(companion_home, "idle")
+    on(cli, ws)
+    meetings_live.look(ws)
+    handed = json.loads((companion_home / "wanted" / f"{wid(ws)}.json").read_text())["name"]
+    assert handed == swift_wanted_name(name)
+    if name.startswith("Marketing"):
+        assert name[39] == " " and len(handed) == 40 and handed.endswith(" ")
 
 
 def test_a_helper_never_sets_up_companion_or_sees_the_setup(cli, ws, monkeypatch, companion_home):  # noqa: F811
