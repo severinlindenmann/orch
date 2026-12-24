@@ -101,15 +101,23 @@ class _EarlyAnswer:
     _sent = False  # the head went out: only then can there be an answer
 
 
+STEP = 64 * 1024
+
+
 class _EarlyHTTP(_EarlyAnswer, http.client.HTTPConnection):
     def send(self, data):
-        # Windows drops an answer nobody read yet when the server hangs up: look for it before each piece.
-        # Not over TLS, where bytes also arrive without an answer.
-        if self._sent and not self._cut:
-            with selectors.DefaultSelector() as s:
-                s.register(self.sock, selectors.EVENT_READ)
-                self._cut = bool(s.select(0))
-        super().send(data)
+        # Windows drops an answer nobody read yet when the server hangs up: look for it every 64 KB
+        # (a whole piece, 1 MB, is long enough to miss it). Not over TLS: bytes arrive there anyway.
+        if not self._sent:
+            return super().send(data)
+        view = memoryview(data)
+        with selectors.DefaultSelector() as s:
+            s.register(self.sock, selectors.EVENT_READ)
+            for at in range(0, len(view), STEP):
+                self._cut = self._cut or bool(s.select(0))
+                if self._cut:
+                    return
+                super().send(view[at : at + STEP])
 
 
 class _EarlyHTTPS(_EarlyAnswer, http.client.HTTPSConnection):
