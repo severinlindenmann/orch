@@ -11,7 +11,7 @@
 const INBOX_VIEWS = [['waiting', 'Waiting'], ['mine', 'Put on tickets'], ['bin', 'Bin']];
 const INBOX_START = 'Make ticket and start';
 const INBOX_DROP_MAX = 20 * 1024 * 1024;  // one dropped file; the server allows 25 MB (sent as base64)
-const inboxUi = {view:'waiting', data:new Map(), loading:new Set(), failed:new Set(), q:'', picked:new Set(), busy:new Set(), seen:-1, dragging:false, again:new Set()};
+const inboxUi = {view:'waiting', data:new Map(), loading:new Set(), failed:new Set(), q:'', picked:new Set(), busy:new Set(), seen:-1, dragging:false, again:new Set(), note:''};
 const INBOX_ITEM = /^m_[a-z0-9]{16}$/, INBOX_GROUP = /^b_[a-z0-9]{6,32}$/;
 
 const inboxArr = v => Array.isArray(v) ? v : [];
@@ -105,9 +105,17 @@ function inboxItemMeta(it) {
 const inboxFileUrl = (it, f, download) => '/api/inbox/file/' + encodeURIComponent(it.id) + '/' + encodeURIComponent(f.name) + (download ? '?download=1' : '');
 
 // ---- what is shown
+// one drop can sit on several tickets: a card per ticket, so its line and Take back are about that ticket only.
+// `drop` is the drop's own id (what inboxDo marks busy); `batch` names the card
+function inboxByTicket(g) {
+  const by = new Map();
+  for (const it of g.items) { const id = it.ticket?.id || ''; by.set(id, [...(by.get(id) || []), it]); }
+  return by.size < 2 ? [g] : [...by].map(([id, items]) => ({...g, drop:g.batch, batch:g.batch + '-' + id, items}));
+}
 function inboxGroups(view) {
   const d = inboxUi.data.get(inboxServerView(view));
   let groups = inboxArr(d?.groups).map(g => ({...g, items:inboxArr(g.items)}));
+  if (view === 'mine') groups = groups.flatMap(inboxByTicket);
   const q = inboxUi.q.trim().toLowerCase();
   if (q) groups = groups.filter(g => [inboxGroupTitle(g), inboxFrom(g)[0], ...g.items.flatMap(it => [it.summary, it.text, ...inboxArr(it.files).map(f => f.name)])].join(' ').toLowerCase().includes(q));
   return groups;
@@ -188,7 +196,7 @@ function inboxPutToday() {
 }
 
 function inboxCard(g, view) {
-  const wide = g.items.length > 1, picked = inboxPickedOf(g), [from, fromIcon] = inboxFrom(g), busy = inboxUi.busy.has(g.batch);
+  const wide = g.items.length > 1, picked = inboxPickedOf(g), [from, fromIcon] = inboxFrom(g), busy = inboxUi.busy.has(g.drop || g.batch);
   const head = h('div', {className:'drop-head'},
     h('div', {className:'drop-title'}, h('h2', {}, inboxGroupTitle(g)),
       h('span', {className:'drop-from'}, clean(time(g.came_at)), ' · ', fromIcon ? iconEl(fromIcon) : null, from)),
@@ -438,44 +446,49 @@ async function inboxDropFiles(files, text) {
   window.orch.toast(files.length ? (files.length === 1 ? clean(files[0].name) : files.length + ' files') + ' in the Inbox' : 'In the Inbox', 'ok');
 }
 
-// ---- Settings › Inbox: one row per source, its switch and level, locked until 30 decisions
+// ---- Settings › Inbox: one row per source, its switch and level (ORCH-4547: open from the start). codeOnly: only a
+// clear booking code goes by itself (the owner's pick A on ORCH-4499), so there is no level to choose.
 const INBOX_SOURCES = [
   {key:'phone', sources:['phone'], name:'Your phone', icon:'phone'},
   {key:'computer', sources:['computer'], name:'This computer', icon:'monitor'},
-  {key:'mail', sources:['mail'], name:'Mail', icon:'mail', outside:true},
-  {key:'webhook', sources:['webhook'], name:'Website forms', icon:'note', outside:true},
+  {key:'mail', sources:['mail'], name:'Mail', icon:'mail', outside:true, codeOnly:true},
+  {key:'webhook', sources:['webhook'], name:'Website forms', icon:'note', outside:true, codeOnly:true},
   {key:'apps', sources:['tool', 'workspace'], name:'Other apps', icon:'cards', outside:true}];
 const INBOX_LEVELS = [60, 70, 80, 90];
+const INBOX_LOWER_AFTER = 30;  // decisions before orch suggests a lower level
+// shown once, in its row, right after a source from outside is turned on (the same words: inbox_drop.OUTSIDE_NOTE)
+const INBOX_OUTSIDE_NOTE = 'A sender can be faked. What orch puts on a ticket stays marked as from outside, and a helper on that ticket may read it.';
 function inboxSettingsPanel() {
   const d = inboxUi.data.get('waiting');
   inboxLoad('waiting');
   if (!d) return h('div', {'data-key':'inbox-settings-loading', 'aria-busy':'true'}, skeletonFor('section'));
-  const dec = d.decisions || {}, need = Number(d.unlock_after) || 30, on = new Set(inboxArr(d.sort_on)), sure = d.sure || {};
+  const dec = d.decisions || {}, on = new Set(inboxArr(d.sort_on)), sure = d.sure || {};
   const rows = INBOX_SOURCES.map(s => {
     const done = s.sources.reduce((a, x) => a + (dec[x]?.decided || 0), 0), ok = s.sources.reduce((a, x) => a + (dec[x]?.accepted || 0), 0);
-    const locked = done < need, isOn = s.sources.every(x => on.has(x)), level = Number(sure.by_source?.[s.sources[0]] ?? sure.default ?? 80);
+    const isOn = s.sources.every(x => on.has(x)), level = Number(sure.by_source?.[s.sources[0]] ?? sure.default ?? 80);
     const busy = inboxUi.busy.has('sort-' + s.key);
     const count = done ? 'You accepted ' + ok + ' of ' + done + ' proposal' + (done === 1 ? '' : 's') : 'No decisions yet';
     const levels = h('span', {className:'segmented', role:'radiogroup', 'aria-label':'How sure for ' + s.name},
-      INBOX_LEVELS.map(v => h('button', {type:'button', className:'btn', role:'radio', 'aria-checked':String(v === level), disabled:locked || busy,
+      INBOX_LEVELS.map(v => h('button', {type:'button', className:'btn', role:'radio', 'aria-checked':String(v === level), disabled:busy,
         'data-inbox-act':'sort', 'data-source':s.key, 'data-on':String(isOn), 'data-sure':String(v), 'data-key':'sure-' + s.key + '-' + v}, v + '%')));
-    const sw = h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':String(isOn), disabled:(locked && !isOn) || busy, 'aria-label':'Put on the proposed ticket by itself: ' + s.name,
+    const sw = h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':String(isOn), disabled:busy, 'aria-label':'Put on the proposed ticket by itself: ' + s.name,
       'data-inbox-act':'sort', 'data-source':s.key, 'data-on':String(!isOn), 'data-key':'switch-' + s.key});
-    const lower = !locked && done && ok / done >= 0.9 && level > INBOX_LEVELS[0] ? level - 10 : 0;
-    const more = locked
-      ? h('span', {className:'source-more'}, iconEl('lock'), 'Decide ' + (need - done) + ' more to unlock', inboxMeter(done / need * 100, done + ' of ' + need + ' decided'))
+    const lower = !s.codeOnly && done >= INBOX_LOWER_AFTER && ok / done >= 0.9 && level > INBOX_LEVELS[0] ? level - 10 : 0;
+    const more = isOn && inboxUi.note === s.key
+      ? h('span', {className:'source-more', role:'status'}, INBOX_OUTSIDE_NOTE)
       : lower ? h('span', {className:'source-more'}, 'You accepted most proposals from ' + (s.key === 'phone' ? 'your phone' : s.name.toLowerCase()) + '. You could lower the level.',
         h('button', {type:'button', className:'btn outline sm', 'data-inbox-act':'sort', 'data-source':s.key, 'data-on':String(isOn), 'data-sure':String(lower), disabled:busy, 'data-key':'lower-' + s.key}, 'Set ' + lower + '%')) : null;
     return h('div', {className:'source-row', 'data-key':'source-' + s.key}, iconEl(s.icon),
       h('span', {className:'source-name'}, h('strong', {}, s.name), h('small', {}, (s.outside ? 'From outside · ' : '') + count)),
-      h('span', {className:'source-level'}, 'When at least', levels, 'sure'),
+      s.codeOnly ? h('span', {className:'source-level'}, 'Only a clear booking code') : h('span', {className:'source-level'}, 'When at least', levels, 'sure'),
       h('span', {className:'source-switch'}, h('span', {'aria-hidden':'true'}, isOn ? 'On' : 'Off'), sw), more);
   });
   return h('div', {className:'stack', 'data-key':'inbox-settings'},
-    h('div', {className:'stack-sm'}, h('h2', {}, 'Inbox'), h('p', {className:'muted'}, 'A drop that names its ticket goes there at once. For the rest orch proposes a ticket and you decide.')),
+    h('div', {className:'stack-sm'}, h('p', {className:'muted'}, 'A drop that names its ticket goes there at once. For the rest orch proposes a ticket and you decide.')),
     h('div', {className:'stack-sm'}, h('h3', {}, 'Put on the proposed ticket by itself'), h('p', {className:'meta'}, 'Per source: turn it on and say how sure orch has to be. Below that level the drop waits in the Inbox.')),
     h('div', {className:'source-rows'}, rows),
     h('ul', {className:'meta stack-sm'}, h('li', {}, 'It only adds a note to a ticket that exists. It never makes a ticket and never starts a helper.'),
+      h('li', {}, 'From mail, website forms and tools only a clear booking code goes by itself. For the rest you decide.'),
       h('li', {}, 'Everything put by itself shows at the top of the Inbox, with Undo. Today: ' + (d.counts?.put_by_itself_today || 0) + '. ', h('a', {href:'#inbox'}, 'Back to the Inbox'))));
 }
 async function inboxSortSet(c) {
@@ -486,6 +499,7 @@ async function inboxSortSet(c) {
   const r = await act('inbox.sort', args);
   inboxUi.busy.delete('sort-' + s.key);
   if (!r.ok) { window.orch.toast(r.text || 'That did not work. Try again.', 'error'); render(); return; }
+  if (c.getAttribute('role') === 'switch') inboxUi.note = args.on && s.outside ? s.key : '';
   await inboxLoad('waiting', true);
   window.orch.toast(s.name + ': ' + (args.on ? 'put by itself' + (args.sure ? ' when at least ' + args.sure + '% sure' : '') : 'proposals only'), 'ok');
 }

@@ -25,11 +25,32 @@ proof. Every other value is shown as written only when this core proves it **her
    (sha256 of canonical JSON of `[kind, object]`; a ref without `title`, `status`, `thumb`; a step only as
    `{id, state, by, at}`) of every marked object that is in the ticket it writes, in
    `.orch/run/own-lines/<ticket id>.json`
-   (`{"schema": "orch.own-lines/2", "ticket", "lines", "evidence", "refs", "steps", "mac"}`, `steps` only once it
-   holds a digest, `mac` = the core's local1 MAC over the file but `schema` and `mac`, human-proof.md "Local
-   records"). The old file is NEVER diffed against the new one: an object core did not create
-   in this process is never recorded, whatever the file's encoding or form. A store that cannot be written, read or
-   verified proves nothing (fail closed).
+   (`{"schema": "orch.own-lines/2", "ticket", "lines", "evidence", "refs", "steps", "answers", "waits", "asked",
+   "status"}`, `steps`, `answers`, `waits`, `asked` and `status` only once they hold a digest). The file holds plain digests, no key of one computer, so
+   lines restored from the encrypted copy (crypto.md §5) are still proven on a new computer. The old file is NEVER
+   diffed against the new one: an object core did not create in this process is never recorded, whatever the file's
+   encoding or form. A store that cannot be written, read or parsed proves nothing (fail closed).
+   **Waits (ORCH-5175).** A wait set on this computer (`orch wait`, a new ticket's start-after, a patch of
+   `waiting_on`, a start an add-on holds until a time, a wait put back after a start that failed) is marked and recorded the same way (`waits`: the wait object as it is). Unlike the other kinds
+   the record follows the ticket: on every core write a recorded wait the ticket no longer holds is forgotten, so
+   a wait that fired or was cleared here and comes back through sync is not this computer's. `history.wait_here`
+   is the one question: once sync is enabled, only such a wait starts a helper by itself (core's wake pass for a
+   wait on a ticket or a pull request, the automation add-on for a time wait); a wait that arrived or changed
+   through sync starts nothing, the ticket says so once, and a person goes on (`orch run start`, or sets the wait
+   here again). The same holds for an automation question's answer: it starts a run only when
+   `history.answer_proven` says it was given here. Waits a workspace holds when sync is first enabled are
+   adopted with the other objects.
+   **Questions and the status (ORCH-5298).** Two more kinds follow the ticket the same way. `asked`: a question
+   core's ask point made here, as asked (`{id, text, options, kind, action}`), while it is open
+   (`history.asked_here`). `status`: where this computer put the ticket (`{status}`): the ticket was made here,
+   its status was set here by hand (`orch ticket status`, a patch), or core moved it from a status that was this
+   computer's (`history.status_here`); a move core makes from a status that came through sync is not recorded.
+   Once sync is enabled, orch starts a helper by itself only on these: the dispatcher's one rule
+   (`dispatcher.why_not`, also for an inbox item and for the crew work of a Factory order) asks `status_here`, and so does the refill from Backlog to Ready;
+   the automation add-on acts on an open `automation:failure` question (the pause is over, a held start) only
+   when `asked_here`; a wait for the helper's sign-in (`waiting_on` or `prepare` with `signin`, a start that
+   failed for no login) goes on only when `wait_here`. Anything else waits for a person: `orch run start`, or
+   the status set here again. The words of a ticket are not bound by any of these records.
 2. **Decisions.** A current verdict (`verdicts[].person`, its line) and a Won't do this core's ledger vouches for
    (`wont_by`, the step's `by` only when it is that same value, its line) prove their own person fields. The history line a decision was signed with
    (`person`, `line` = digest of `{text, via}`, `at`) is matched ONCE: the one line by that person with exactly that
@@ -44,8 +65,9 @@ The verdict checker and the Won't do ledger are read once per call (`shown_json`
 
 ## When it applies
 
-Only once sync is enabled for the workspace (`history.sync_enabled`): `.orch/.git` exists, or `.orch/run/sync/` (one holding only `idle` and `settings.json`, the
-person's "left off" choice, does not count: `history.sync_run_used`), or
+Only once sync is enabled for the workspace (`history.sync_enabled`): `.orch/.git` exists, or `.orch/run/sync/` (one holding only what is there while
+sync is left off, `history.SYNC_CHOICE_ONLY`: the person's choice, the background process's files and the encrypted copy's
+files, does not count: `history.sync_run_used`), or
 the enabled record in the guarded orch home (`sync-enabled/<sha256("path:" + real path)[:32]>.json` and
 `sync-enabled/<sha256("ws:" + workspace id)[:32]>.json`, local1 MAC; either one counts), or a ticket shows sync's
 traces (`ext.sync`, or a line by the reserved label `agent:sync`). The sync add-on calls `history.enable_sync` first

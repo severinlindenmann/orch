@@ -4,11 +4,12 @@
 module.exports = {
   name: 'Ticket page: change properties and references',
   covers: ['page:ticket', 'ticket.edit', 'ticket.model', 'ticket.kind', 'ticket.patch', 'ref.add', 'ref.rm'],
-  async run({ page, ids, open, reload, act, must, text, until, caughtUp }) {
+  async run({ page, ids, open, reload, act, must, text, until, caughtUp, mayRefuse }) {
     await open('#home');
     await page.getByRole('button', { name: 'New ticket' }).first().click();
     const dlg = page.locator('.new-ticket-page');  // the New ticket page (ORCH-1037)
     await dlg.getByPlaceholder(/What should the helper do/).fill('Print the lunch posters');
+    mayRefuse('run.start', /is prepared when a helper is free/);  // the prepare run below: a busy computer or a nearly full disk refuses it (ORCH-4802)
     await act('ticket.new', () => dlg.getByRole('button', { name: 'Save ticket' }).click());
     await page.waitForFunction(() => location.hash.startsWith('#ticket/'), null, { timeout: 15000 });  // the saving moment, then the new ticket
     await open('#tickets');

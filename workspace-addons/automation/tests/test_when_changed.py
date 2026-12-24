@@ -2,12 +2,14 @@
 
 import json
 import os
+import re
+import shlex
 import subprocess
 
 import pytest
 from conftest import T, add_ticket, runs_started
 
-from orch_automation import cli
+from orch_automation import actions, cli
 from orch_automation.loop import Scheduler, change_mark
 
 GIT_ENV = {
@@ -176,3 +178,16 @@ def test_a_failed_start_is_tried_again_at_the_next_planned_time(ws, repo, monkey
     assert calls == ["t_chg00006", "t_chg00006"]
     assert s.tick(T(18, 1)) == []  # handled now: waits for the next change
     assert calls == ["t_chg00006", "t_chg00006"]
+
+
+def test_the_refusal_of_quick_check_names_a_command_that_runs(ws, repo):
+    """ORCH-4855: it left out the ticket, the time and what the flag takes."""
+    add_ticket(ws, "t_rec00002", ext={"automation": {"recurring": True, "cron": "0 8 * * *"}})
+    with pytest.raises(actions.Bad, match="nothing to check yet") as e:
+        actions.act(ws, "quick", "t_rec00002", value="on")
+    said = re.search(r"orch automation (.+)", str(e.value)).group(1)
+    for hole, value in (("<when>", "daily 08:00"), ("<folder>", "proj"), ("<branch>", "develop")):
+        assert hole in said
+        said = said.replace(hole, value)
+    assert cli.main(["--dir", str(ws), *shlex.split(said)]) == 0
+    assert tk(ws, "t_rec00002")["ext"]["automation"]["when_changed"] == "proj@develop"

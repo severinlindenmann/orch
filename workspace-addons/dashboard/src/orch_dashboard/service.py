@@ -19,6 +19,7 @@ import urllib.request
 from pathlib import Path
 
 from . import runfiles
+from .remote import PORT_KEY  # [dashboard] port of .orch/config.toml: the dashboard always uses it
 from .runfiles import alive, valid_pid
 from .server import DEFAULT_PORT
 
@@ -178,9 +179,6 @@ def _preferred_port() -> int | None:
     return int(v) if v.isascii() and v.isdigit() and 1024 <= int(v) < SYSTEM_PORTS else None
 
 
-PORT_KEY = "port"  # [dashboard] port of .orch/config.toml: this workspace's dashboard always uses it
-
-
 def kept_port(root: Path) -> int | None:
     """The port set with `orch dashboard start --port <n>` (kept across restarts), or None. A broken value
     raises remote.Invalid with the reason."""
@@ -209,10 +207,7 @@ def keep_port(root: Path, port: object) -> int | None:
         config.set_key(root, remote.TABLE, PORT_KEY, None)
         return None
     n = remote._port(port)
-    table = config.read(root).get(remote.TABLE)
-    # the saved port, also when the rest of the setting cannot be used now (no private network address here)
-    saved = table.get("listen_port") if isinstance(table, dict) and table.get("listen") else None
-    if saved == n:
+    if remote.saved_ports(root)[1] == n:
         raise remote.Invalid(
             f"Port {n} is the one other computers use; choose another port for this computer."
         )

@@ -143,6 +143,7 @@ def _spec(root: Path, rec: dict, wid: str | None = None, strict: bool = True) ->
         log=log,
         auto=bool(rec.get("auto")),
         env=env,
+        closes_itself=rec.get("closes_itself") is True,
         external=ext["entry"] if ext else None,
         external_path=Path(ext["path"]) if ext and ext.get("path") else None,
     )
@@ -577,6 +578,28 @@ def _external_note(drv, spec) -> str | None:
     return note
 
 
+def _share_port_note(root: Path, rec: dict) -> str | None:
+    """services add: the command names a port of the range folders are shared on, but the service was given no
+    --port, so orch does not know the port is in use (ORCH-5305: a share then lost its port to such a service)."""
+    if rec.get("port") is not None:
+        return None
+    from . import share
+
+    try:
+        ports = set(share.settings(root)["ports"])
+    except Refused:  # sharing is not set up here: no range to compare with
+        return None
+    named = {int(n) for a in rec["command"] for n in re.findall(r"(?<![\w.])\d{4,5}(?![\w.])", a)}
+    hit = sorted(named & ports)
+    if not hit:
+        return None
+    return (
+        f"Its command names port {hit[0]}, one of the ports orch shares folders on (share_ports), but it was added "
+        f"without --port, so orch cannot see that it uses the port. Add it again with --port {hit[0]}: "
+        f"orch services remove {rec['id']}, then the same orch services add with --port {hit[0]}."
+    )
+
+
 def cmd_add(args, root: Path) -> int:
     sid = store.check_id(args.id)
     if store.exists(root, sid):
@@ -590,6 +613,8 @@ def cmd_add(args, root: Path) -> int:
         "auto": bool(args.auto),
         "created_at": store.now(),
     }
+    if args.closes_itself:
+        rec["closes_itself"] = True
     port = store.check_port(args.port)
     if port is not None:
         rec["port"] = port
@@ -605,11 +630,11 @@ def cmd_add(args, root: Path) -> int:
     spec = _spec(root, rec, wid)
     _refuse_protected(drv, spec)
     store.create(root, rec)  # refused when a second add of the same id got there first
-    old_log = store.set_aside_old_log(root, sid, wid)  # a re-used id starts with an empty log (ORCH-1131)
-    spec.log.parent.mkdir(parents=True, exist_ok=True)
     try:
+        old_log = store.set_aside_old_log(root, sid, wid)  # a re-used id starts with an empty log (ORCH-1131)
+        spec.log.parent.mkdir(parents=True, exist_ok=True)
         drv.install(spec)
-    except Refused:
+    except (Refused, OSError):  # nothing half-added stays: the id is free for the next try
         store.delete(root, sid)
         raise
     store.mark(root, sid, False)
@@ -636,7 +661,8 @@ def cmd_add(args, root: Path) -> int:
         nxt = f"Added {rec['name']}. Start it: orch services start {sid}"
     if old_log is not None:
         nxt += f"\nIt starts with an empty log; the log of the earlier service {sid} was moved to {_shown_log(root, old_log)}."
-    return _emit_kept(args, drv, {"service": row, "next": nxt}, nxt, _external_note(drv, spec))
+    note = " ".join(x for x in (_external_note(drv, spec), _share_port_note(root, rec)) if x) or None
+    return _emit_kept(args, drv, {"service": row, "next": nxt}, nxt, note)
 
 
 def _emit_kept(args, drv, data: dict, text: str, note: str | None = None) -> int:
@@ -670,6 +696,7 @@ def cmd_simple(args, root: Path, verb: str, sid: str) -> int:
             row = _row(root, rec, None)
         return _emit(args, {"service": row, "next": nxt}, nxt)
     if verb == "remove" and rec.get("adopted") is not None:  # orch did not make its entry: only forget it
+        watch.drop_question(root, rec)
         store.delete(root, rec["id"])
         nxt = f"{rec['name']} is no longer managed by orch; the job itself is left as it is on this computer."
         return _emit(args, {"removed": rec["id"], "forgotten": True, "next": nxt}, nxt)
@@ -693,6 +720,7 @@ def cmd_simple(args, root: Path, verb: str, sid: str) -> int:
     if verb == "remove":
         spec = _spec(root, rec, wid, strict=False)
         drv.uninstall(spec)
+        watch.drop_question(root, rec)
         try:
             store.delete(root, sid)
         except OSError as e:  # the job is gone, its record is not: say so instead of a silent half-remove
@@ -1147,6 +1175,7 @@ def main(argv=None) -> int:
     s.add_argument("--cwd")
     s.add_argument("--auto", action="store_true")
     s.add_argument("--start", action="store_true")
+    s.add_argument("--closes-itself", action="store_true")
     s = p("share")
     s.add_argument("folder")
     s.add_argument("--ticket", required=True)

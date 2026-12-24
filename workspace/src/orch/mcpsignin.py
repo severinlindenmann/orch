@@ -13,12 +13,11 @@ Two kinds:
   server gets it as a header (default `Authorization: Bearer <token>`, or one named header with the raw
   value);
   a program server gets it as one named environment variable.
-- oauth: orch's own MCP sign-in flow (mcpoauth.py). Access and refresh token; refreshed before a helper start
-  under a per-server lock; a refused refresh marks the sign-in "sign in again" and the start says so.
+- oauth: orch's own MCP sign-in flow (mcpoauth.py). Access and refresh token; renewed during a run under a
+  per-server lock; a refused renewal marks the sign-in "sign in again" and the ticket says so.
 
-How a helper gets it: `refs()` tells the handover (mcplist.hand_over) which servers carry a sign-in and under
-which environment name; the per-run file and the config table hold only that name. `helper_env()` puts the
-values into the helper process's environment at start.
+A helper never gets it: orch's MCP door (mcpdoor.py) asks `usable()` for each request and adds it itself, or
+puts a program's key in that program's environment.
 """
 
 from __future__ import annotations
@@ -58,7 +57,6 @@ ENV_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}\Z")
 REFRESH_BEFORE = 300  # seconds: an access token that ends sooner is refreshed before a helper starts
 AGAIN = "again"
 OK = "ok"
-PREFIX = "ORCH_MCP_"
 
 
 # ------------------------------------------------------------------------------------------ the store
@@ -129,13 +127,19 @@ def forget(root: Path, name: str) -> bool:
     d = _dir(root, create=False)
     if d is None:
         return False
+    from orch import mcpwaits, mcpweb
+
     gone = False
-    with lock(root, name):  # never while a refresh writes: a signed-out server does not come back
-        for suffix in (".json", ".pending.json"):
-            p = _path(d, name, suffix)
-            with contextlib.suppress(FileNotFoundError):
-                p.unlink()
-                gone = gone or suffix == ".json"
+    try:
+        mcpweb.forget(root, name)  # first: a sign-in that waits for a yes cannot be kept after this
+    finally:  # the kept sign-in goes whatever happens to the rest
+        with lock(root, name):  # never while a refresh writes: a signed-out server does not come back
+            for suffix in (".json", ".pending.json"):
+                p = _path(d, name, suffix)
+                with contextlib.suppress(FileNotFoundError):
+                    p.unlink()
+                    gone = gone or suffix == ".json"
+    mcpwaits.clear(root, name)
     return gone
 
 
@@ -159,9 +163,12 @@ def pending_write(root: Path, name: str, doc: dict) -> None:
     _write_file(_path(_dir(root, create=True), name, ".pending.json"), doc)
 
 
-def pending_drop(root: Path, name: str) -> None:
+def pending_drop(root: Path, name: str, state: str | None = None) -> None:
+    """state: only the sign-in with this state; a newer one that took its place stays."""
     d = _dir(root, create=False)
     if d is not None:
+        if state is not None and (pending_read(root, name) or {}).get("state") != state:
+            return
         with contextlib.suppress(FileNotFoundError):
             _path(d, name, ".pending.json").unlink()
 
@@ -189,6 +196,8 @@ def target(root: Path, name: str) -> dict:
         e = found[0]
         if e["state"] == "waits":
             raise Refused(f"{name} cannot get a sign-in: {e['why']}.")
+        if e["state"] == "off":
+            raise Refused(f"{name} is off here: turn it on first (Skills page, Connected services).")
         raise Refused(
             f"{name} is not on the list helpers get yet ({e.get('why') or 'not used'}). "
             f"Give it its OK first: orch mcp ok {name}"
@@ -203,16 +212,6 @@ def where(server: dict) -> str:
     if server.get("url"):
         return server["url"].strip()
     return "program:" + mcplist.version({"command": server["command"], "args": server["args"]})
-
-
-def env_name(name: str) -> str:
-    """The environment name an address server's token travels under: ORCH_MCP_<NAME>_<4 hex>, dash as
-    underscore; the hash of the exact name keeps `a-b` and `a_b` apart (refs() also refuses any duplicate)."""
-    import hashlib
-
-    return (
-        PREFIX + name.upper().replace("-", "_") + "_" + hashlib.sha256(name.encode()).hexdigest()[:10].upper()
-    )
 
 
 # a program server's key variable: an ordinary secret name, never one that steers a helper tool or the system
@@ -322,13 +321,21 @@ def save_token(
     }
 
 
-def save_oauth(root: Path, t: dict, tokens: dict, oauth: dict) -> None:
+def save_oauth(root: Path, t: dict, tokens: dict, oauth: dict, account: str | None = None) -> None:
     """Keep the outcome of orch's sign-in flow (mcpoauth.finish) for target t."""
     with lock(root, t["name"]):
-        _save_oauth(root, t, tokens, oauth)
+        _save_oauth(root, t, tokens, oauth, account)
+    from orch import mcpwaits
+
+    mcpwaits.clear(root, t["name"])  # every helper that waits for it goes on, and the notices go
 
 
-def _save_oauth(root: Path, t: dict, tokens: dict, oauth: dict) -> None:
+def _lasts(expires_at) -> int | None:
+    """How many seconds a new token lasts (None: not said)."""
+    return max(0, int(expires_at - time.time())) if isinstance(expires_at, (int, float)) else None
+
+
+def _save_oauth(root: Path, t: dict, tokens: dict, oauth: dict, account: str | None) -> None:
     _save(
         root,
         {
@@ -342,7 +349,9 @@ def _save_oauth(root: Path, t: dict, tokens: dict, oauth: dict) -> None:
             "access_token": tokens["access_token"],
             "refresh_token": tokens.get("refresh_token"),
             "expires_at": tokens.get("expires_at"),
+            "lasts": _lasts(tokens.get("expires_at")),
             "oauth": oauth,
+            "account": account,
         },
     )
 
@@ -365,6 +374,12 @@ def _all(root: Path) -> list[dict]:
     return out
 
 
+def account(root: Path, name: str) -> str | None:
+    """Whose account the kept sign-in is, as its service names it (None: it did not say)."""
+    who = (read(root, name) or {}).get("account")
+    return who if isinstance(who, str) and who else None
+
+
 def state(root: Path, name: str, source: str, server: dict | None) -> str | None:
     """The sign-in state a person sees: signed-in, again (sign in again), other-address (the server moved
     since the sign-in), or None (no sign-in)."""
@@ -384,43 +399,17 @@ def state(root: Path, name: str, source: str, server: dict | None) -> str | None
     return "signed-in"
 
 
-def refs(root: Path, servers: dict[str, dict], sources: dict[str, str] | None = None) -> dict[str, dict]:
-    """{name: {"var", "header", "prefix"} or {"var", "env"}} for every handed server with a usable sign-in:
-    what the handover writes in place of a value. Never a value. sources: {name: admin|workspace} of the
-    handed servers (worked out when left out)."""
-    if sources is None:
-        sources = _sources(root)
-    out: dict[str, dict] = {}
-    for name, server in servers.items():
-        if state(root, name, sources.get(name, ""), server) != "signed-in":
-            continue
-        rec = read(root, name) or {}
-        if server.get("url"):
-            out[name] = {
-                "var": env_name(name),
-                "header": rec.get("header") or "Authorization",
-                "prefix": rec.get("prefix") if isinstance(rec.get("prefix"), str) else "Bearer ",
-            }
-        elif rec.get("env"):
-            out[name] = {"var": rec["env"], "env": rec["env"]}
-    seen: dict[str, int] = {}
-    for r in out.values():
-        seen[r["var"]] = seen.get(r["var"], 0) + 1
-    # two servers on one variable would get each other's key: neither gets one (fail closed)
-    return {n: r for n, r in out.items() if seen[r["var"]] == 1}
-
-
-def _sources(root: Path) -> dict[str, str]:
-    from orch import mcplist
-
-    return {e["name"]: e["source"] for e in mcplist.entries(root) if e["state"] == "on"}
-
-
 def needles(root: Path) -> dict[str, str]:
     """Every sign-in value, for output hiding (keystore.all_needles)."""
     out: dict[str, str] = {}
     with contextlib.suppress(Refused, OSError):
-        for rec in _all(root):
+        from orch import mcpweb
+
+        waiting = [  # signed in on the page, not confirmed by the person yet
+            {"name": f"held-{i}", "oauth": h.get("oauth"), **(h.get("tokens") or {})}
+            for i, h in enumerate(mcpweb.held(root))
+        ]
+        for rec in [*_all(root), *waiting]:
             for k in ("access_token", "refresh_token"):
                 if isinstance(rec.get(k), str) and len(rec[k]) >= 8:
                     out[f"mcp-{rec['name']}-{k}"] = rec[k]
@@ -430,80 +419,82 @@ def needles(root: Path) -> dict[str, str]:
     return out
 
 
-# ----------------------------------------------------------------------------- refresh and helper env
+# ------------------------------------------------------------------------------------ for orch's MCP door
 
 
-def fresh(root: Path, name: str, *, now: float | None = None) -> tuple[str | None, str | None]:
-    """(the access token to hand, None) or (None, why not). An OAuth token that ends within REFRESH_BEFORE
-    seconds is refreshed first under the server's lock; the record is read again inside the lock, so a second
-    start that waited uses the first one's new token. A refused refresh marks the sign-in "sign in again"."""
+def usable(root: Path, name: str, t: dict, *, refused: str | None = None) -> tuple[dict | None, str | None]:
+    """(the sign-in record to use now for the server t {source, where}, None) or (None, why not; None when
+    there is no sign-in at all). Bound: a record for another address or source is never given. An OAuth token
+    that ends within REFRESH_BEFORE seconds is renewed first, under the server's lock across processes; the
+    record is read again inside the lock, so a second run that waited uses the first one's new token (a
+    renewal right is often good for one use only). refused: a token the server said no to although it has not
+    run out; a newer one is given back, else it is renewed now. A refused renewal marks "sign in again"."""
+    rec = read(root, name)
+    if not rec:
+        return None, None
+    if not bound(rec, t):
+        return None, f"{name}'s sign-in is for another address: a person runs orch mcp signin {name}"
+    got, why = _good(rec, name, refused)
+    if got is not None or why:
+        return got, why
+    with lock(root, name):
+        rec = read(root, name)
+        if not bound(rec, t):
+            return None, f"{name} is not signed in: orch mcp signin {name}"
+        got, why = _good(rec, name, refused)
+        if got is not None or why:
+            return got, why
+        return _renew(root, rec, refused)
+
+
+def _good(rec: dict, name: str, refused: str | None) -> tuple[dict | None, str | None]:
+    """(rec, None): use it as it is. (None, why): a person signs in again. (None, None): renew it first."""
+    if rec.get("state") == AGAIN or not rec.get("access_token"):
+        return None, f"{name} needs a new sign-in: orch mcp signin {name}"
+    if refused is not None and rec["access_token"] == refused:
+        if rec.get("kind") != "oauth":
+            return None, f"{name} refused its sign-in: orch mcp signin {name}"
+        return None, None
+    exp = rec.get("expires_at")
+    if rec.get("kind") != "oauth" or not isinstance(exp, (int, float)):
+        return rec, None
+    # a token that lasts only minutes: renewed in its second half, not at every call
+    lasts = rec.get("lasts")
+    before = min(REFRESH_BEFORE, lasts / 2) if isinstance(lasts, (int, float)) else REFRESH_BEFORE
+    if exp - time.time() > before:
+        return rec, None
+    if exp > time.time() and (rec.get("retry_at") or 0) > time.time():
+        return rec, None  # the sign-in server did not answer just now: the old one while it lasts
+    return None, None
+
+
+def _renew(root: Path, rec: dict, refused: str | None) -> tuple[dict | None, str | None]:
+    """Inside the server's lock: a new access token from the renewal right."""
     from orch import mcpoauth
 
-    rec = read(root, name)
-    if not rec or not rec.get("access_token"):
-        return None, f"{name} is not signed in: orch mcp signin {name}"
-    if rec.get("state") == AGAIN:
-        return None, f"{name} needs a new sign-in: orch mcp signin {name}"
-    t = time.time() if now is None else now
-    exp = rec.get("expires_at")
-    if rec.get("kind") != "oauth" or not isinstance(exp, (int, float)) or exp - t > REFRESH_BEFORE:
-        return rec["access_token"], None
-    with lock(root, name):
-        rec = read(root, name) or {}
-        exp = rec.get("expires_at")
-        if rec.get("state") == AGAIN or not rec.get("access_token"):
-            return None, f"{name} needs a new sign-in: orch mcp signin {name}"
-        if isinstance(exp, (int, float)) and exp - t > REFRESH_BEFORE:
-            return rec["access_token"], None  # another start refreshed it while this one waited
-        if not rec.get("refresh_token"):
-            if isinstance(exp, (int, float)) and exp > t:
-                return rec["access_token"], None
-            _save(root, {**rec, "state": AGAIN})
-            return None, f"{name}'s sign-in ran out: orch mcp signin {name}"
-        try:
-            got = mcpoauth.refresh(rec)
-        except mcpoauth.Denied as e:
-            if isinstance(e, mcpoauth.UnknownClient):
-                mcpoauth.forget_client(root, rec["oauth"].get("issuer"), rec["oauth"].get("client_id"))
-            _save(root, {**rec, "state": AGAIN})
-            return None, f"{name} refused to renew its sign-in: sign in again with orch mcp signin {name}"
-        except Refused as e:  # no answer: use the old token while it lasts
-            if isinstance(exp, (int, float)) and exp > t:
-                return rec["access_token"], None
-            return None, f"{name}'s sign-in could not be renewed now ({str(e)[:120]})"
-        rec.update(access_token=got["access_token"], expires_at=got.get("expires_at"), state=OK)
-        if got.get("refresh_token"):
-            rec["refresh_token"] = got["refresh_token"]
-        _save(root, rec)
-        return rec["access_token"], None
-
-
-def helper_env(root: Path, tid: str | None = None) -> dict[str, str]:
-    """The environment values one helper start gets: for every handed server with a sign-in, its token under
-    the name the handover wrote. Never raises; a server whose sign-in cannot be used is said once on the
-    ticket's history (when tid is given) and left without a token."""
-    out: dict[str, str] = {}
-    notes: list[str] = []
+    name, exp = rec["name"], rec.get("expires_at")
+    lasts = refused is None and isinstance(exp, (int, float)) and exp > time.time()  # the old one still works
+    if not rec.get("refresh_token"):
+        if lasts:
+            return rec, None
+        _save(root, {**rec, "state": AGAIN})
+        return None, f"{name}'s sign-in ran out: orch mcp signin {name}"
     try:
-        from orch import mcplist
-
-        servers = mcplist.handed(root)
-        sources = _sources(root)
-        got = refs(root, servers, sources)
-        for name, ref in got.items():
-            token, why = fresh(root, name)
-            if token is not None:
-                out[ref["var"]] = token
-            elif why:
-                notes.append(why)
-        for name, server in servers.items():
-            if name not in got and state(root, name, sources.get(name, ""), server) == AGAIN:
-                notes.append(f"{name} needs a new sign-in: orch mcp signin {name}")
-    except Exception as e:  # noqa: BLE001 - a start is never blocked by a sign-in
-        notes.append(f"MCP sign-in tokens were not handed over: {str(e)[:160]}")
-    if notes and tid:
-        with contextlib.suppress(Exception):
-            from orch import tickets
-
-            tickets.log(root, tid, "MCP: " + "; ".join(dict.fromkeys(notes)), "orch")
-    return out
+        got = mcpoauth.refresh(rec)
+    except mcpoauth.Denied as e:
+        if isinstance(e, mcpoauth.UnknownClient):
+            mcpoauth.forget_client(root, rec["oauth"].get("issuer"), rec["oauth"].get("client_id"))
+        _save(root, {**rec, "state": AGAIN})
+        return None, f"{name} refused to renew its sign-in: sign in again with orch mcp signin {name}"
+    except Refused as e:  # no answer: use the old token while it lasts
+        if not lasts:
+            return None, f"{name}'s sign-in could not be renewed now ({str(e)[:120]})"
+        _save(root, {**rec, "retry_at": int(time.time()) + 60})
+        return rec, None
+    rec = {**rec, "access_token": got["access_token"], "expires_at": got.get("expires_at"), "state": OK}
+    rec["lasts"] = _lasts(rec["expires_at"])
+    rec.pop("retry_at", None)
+    if got.get("refresh_token"):
+        rec["refresh_token"] = got["refresh_token"]
+    _save(root, rec)
+    return rec, None
