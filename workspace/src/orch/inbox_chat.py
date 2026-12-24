@@ -245,6 +245,7 @@ def _others_wait(root: Path, t: dict, qid: str, mid: str, to_words: str, held: b
     other messages still wait, whether the moved item was waiting), or None when the list cannot be read."""
     from orch import relay  # relay imports inbox_sorted
 
+    left = ((t.get("ext") or {}).get("relay") or {}).get("left") or []
     others: list[str] = []
     mine: list[str] = []
 
@@ -253,7 +254,7 @@ def _others_wait(root: Path, t: dict, qid: str, mid: str, to_words: str, held: b
             v = data.get(k)
             return isinstance(v, dict) and v.get("ticket") == t["id"] and v.get("hold") == qid
 
-        others.extend(k for k in data if k != mid and on_card(k))
+        others.extend(k for k in data if k != mid and k not in left and on_card(k))
         if on_card(mid):
             mine.append(mid)
             del data[mid]["hold"]
@@ -281,7 +282,16 @@ def _close_request(root: Path, old: dict, mid: str, to_words: str, by: str, held
     found = _others_wait(root, old, q["id"], mid, to_words, held)
     if found is None:  # the request's own card closes, as before; never a Yes that starts the moved item
         found = (0, False) if own else None
-    if found is None:
+    if found is None:  # not let go now: the ticket remembers it left, and the next pass drops its hold
+        from orch import relay
+
+        if any(r["id"] == mid and r.get("hold") == q["id"] for r in relay.pickups(root)):
+
+            def note(tk):
+                r = tk.setdefault("ext", {}).setdefault("relay", {})
+                r["left"] = sorted({*(r.get("left") or []), mid})
+
+            tickets.apply_op(root, old["id"], note, by=by)
         return {}
     wait, waited = found
     if not (own or waited or (gone and not wait)):
@@ -321,8 +331,8 @@ def _reopen_request(root: Path, t: dict, mid: str, by: str, held: bool = False) 
     follow_up = mid in (r.get("left") or [])  # ORCH-5523
     if not own and not follow_up:
         return ""
-    if follow_up and q.get("answer") is not None and q.get("taken_back") is None:
-        return ""  # the person answered the card meanwhile: that answer was not about this item
+    if q.get("answer") is not None and q.get("taken_back") is None:
+        return ""  # the person answered the card while the item was away: that answer does not start it
 
     def hold(data):  # first: a held pickup on a question still settled is dropped again, never started
         rec = data.get(mid)

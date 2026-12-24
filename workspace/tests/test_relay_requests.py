@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 from test_relay_client import PEER, connect, msg
 
-from orch import relay, runs, tickets
+from orch import inbox_chat, relay, runs, tickets
 from orch.errors import Refused
 
 
@@ -301,6 +301,35 @@ def test_moving_both_leaves_nothing_a_yes_could_start_and_undo_brings_each_back(
     tickets.answer(proj, made["id"], q["id"], relay.REQUEST_YES, "human:me", "dashboard")
     relay.apply_request_answers(proj)
     assert {r["id"] for r in relay.pickups(proj, waiting=True)} == {first, second}
+
+
+def test_a_yes_given_while_the_request_was_away_does_not_start_it_after_moving_back(proj, run, rel):
+    """ORCH-5582: the kept card was answered for the follow-up; moving it back holds nothing on it."""
+    first, second = "m_reqs000000000029", "m_reqs000000000030"
+    made, q = _two_on_one_card(proj, run, rel, first, second)
+    run("chat", "move", first, "chat")
+    tickets.answer(proj, made["id"], q["id"], relay.REQUEST_YES, "human:me", "dashboard")
+    run("chat", "move", first, made["key"])
+    relay.apply_request_answers(proj)
+    assert [r["id"] for r in relay.pickups(proj, waiting=True)] == [second]
+
+
+@pytest.mark.parametrize("then_the_request", [False, True])
+def test_a_follow_up_moved_while_the_list_is_busy_never_starts(proj, run, rel, monkeypatch, then_the_request):
+    """ORCH-5582: its hold cannot be let go at once; the ticket remembers it and the next pass drops it."""
+    first, second = "m_reqs000000000033", "m_reqs000000000034"
+    made, q = _two_on_one_card(proj, run, rel, first, second)
+    with monkeypatch.context() as m:
+        m.setattr(inbox_chat, "_others_wait", lambda *a: None)
+        run("chat", "move", second, "chat")
+    if then_the_request:
+        run("chat", "move", first, "chat")
+        assert tickets.load(proj, made["id"])["status"] == "dropped"
+    else:
+        tickets.answer(proj, made["id"], q["id"], relay.REQUEST_YES, "human:me", "dashboard")
+    relay.apply_request_answers(proj)
+    started = [r["id"] for r in relay.pickups(proj, waiting=True)]
+    assert started == ([] if then_the_request else [first])
 
 
 def test_moving_an_item_off_an_ordinary_ticket_touches_no_question(proj, run, rel):

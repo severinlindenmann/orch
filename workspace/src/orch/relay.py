@@ -7522,6 +7522,8 @@ def apply_request_answers(root: Path) -> list[str]:
         q = next((x for x in t.get("questions") or [] if x.get("id") == r["hold"]), None)
         if t.get("status") in ("done", "dropped"):
             decided[r["id"]] = ("drop", "the ticket was closed")
+        elif r["id"] in (((t.get("ext") or {}).get("relay") or {}).get("left") or []):
+            decided[r["id"]] = ("drop", "the person moved it")  # ORCH-5582
         elif q is None or q.get("taken_back"):
             decided[r["id"]] = ("drop", "its question is gone")
         elif q.get("answer") is None:
