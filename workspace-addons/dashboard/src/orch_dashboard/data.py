@@ -928,21 +928,15 @@ def _shape_ticket(
 
 def _mark_wait_workspace(root: Path, t: dict) -> None:
     """ORCH-5470: `wait_workspace` on a ticket that waits on a ticket of another workspace: that workspace's name
-    as this workspace knows it (the saved list of connected workspaces, no network), so the page and the lists can
-    say "MKT-7 of Marketing". A name from the relay is data: one cleaned line. Left out when the name is not known."""
+    as this workspace knows it (no network), so the page and the lists can say "MKT-7 of Marketing". Left out when
+    the name is not known: the page says "another workspace"."""
     t.pop("wait_workspace", None)
     w = t.get("waiting_on") if isinstance(t.get("waiting_on"), dict) else {}
     ws = w.get("workspace")
     if w.get("kind") != "ticket" or not isinstance(ws, str) or not ws:
         return
-    try:
-        from orch import relay
-        from orch.text import clean_untrusted
-
-        name = " ".join(clean_untrusted(relay.name_of(root, ws), 60).split())
-    except Exception:  # noqa: BLE001 - an older core or an unreadable list: the page says "another workspace"
-        return
-    if name and name != ws:
+    name = mobile.workspace_name(root, ws)
+    if name:
         t["wait_workspace"] = name
 
 
