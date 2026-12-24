@@ -693,6 +693,16 @@ def _try_hint(root: Path, st: dict, m: dict, env, peer: str, now_ms: int, me: st
     return "changed" if c.get("keys") else "not_accepted"
 
 
+def _read_fine(st: dict, peer: str, *hints: str) -> None:
+    """ORCH-5613: the "needs an orch update" and "from a newer orch" hints end once they are no longer true:
+    a message of `peer` verified and was read (both sides are up to date), or a person accepted its key (it
+    has one, so it signs). The refusals themselves stay on the refused list."""
+    c = st["contacts"].get(peer)
+    for h in hints if c else ():
+        c.pop(h, None)
+        c.pop(f"last_{h}", None)
+
+
 def _refuse(st: dict, m: dict, code: str, peer: str | None = None, newer: bool = False) -> Verdict:
     frm = str(m.get("from", ""))
     who = peer or frm
@@ -789,6 +799,7 @@ def _group_author(root: Path, st: dict, m: dict, now_ms: int, hold_unlisted: boo
     if st["seen"].get(akey, [0, m.get("id")])[1] != m.get("id"):
         return _refuse(st, m, "replayed", author)
     st["seen"][akey] = [s["created_ms"], m.get("id"), now_ms]
+    _read_fine(st, author, "unsigned", "newer")
     return None
 
 
@@ -1016,6 +1027,7 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlis
         st["seen"][key] = [s["created_ms"], digest, now_ms]  # marked before anything acts
         cut = now_ms - SEEN_KEEP_MS
         st["seen"] = {k: v for k, v in st["seen"].items() if max(v[0], v[2]) >= cut}
+        _read_fine(st, frm, "unsigned", "newer")
         return Verdict("ok", "", out, frm)
 
 
@@ -1207,6 +1219,7 @@ def accept(
         c["keys"] = [{"pub": raw.hex(), "accepted_at": _iso(_now_ms()), "by": by, "via": via}]
         c.pop("withdrawn", None)
         c["accepted_after_bad"] = int(c.get("not_valid", 0))
+        _read_fine(st, peer, "unsigned")
         if own is not None:
             if own:
                 c["name"] = own
