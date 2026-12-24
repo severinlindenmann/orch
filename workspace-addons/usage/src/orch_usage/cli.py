@@ -817,6 +817,15 @@ def run(args) -> int:
             raise Refused("The start question was not a JSON object.")
         print(json.dumps(routing.decide(root, req), ensure_ascii=False))
         return 0
+    if cmd == "start-began":  # the core: a start it asked about has begun (before-start.schema.json)
+        try:
+            msg = json.loads(sys.stdin.read() or "{}")
+        except ValueError:
+            raise Refused("The message was not JSON.") from None
+        if not isinstance(msg, dict):
+            raise Refused("The message was not a JSON object.")
+        print(json.dumps({"noted": routing.began(root, msg)}))
+        return 0
     if cmd == "ask":  # a credit skill or a helper's own subagent, before it spends (asking.py)
         from . import asking
 
@@ -1581,6 +1590,7 @@ def main(argv=None) -> int:
     p("list", "The accounts, how far each is used, and where each one stops")
     p("needs", "What needs a person now: a warning, an account at its stop, a kind of work with no room")
     p("before-start", "The core's question before a helper starts (JSON on stdin): tool, model or wait")
+    p("start-began", "The core says a start it asked about has begun (JSON on stdin)")
     s = p("ask", "A credit skill or a helper's subagent asks before it spends: go or wait")
     s.add_argument("kind", help="the kind of work: lead, code, reviews, builds, scripts or helpers")
     s.add_argument("--provider", help="anthropic or openai")

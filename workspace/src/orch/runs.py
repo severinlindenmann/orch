@@ -2628,7 +2628,7 @@ def _ask_addons(
     shows why) and `queue()` puts it in line like a start that finds no free place (ORCH-4807: it was
     forgotten); it is only a note for a person's own start and for an over_limit start (a red develop never
     waits, ORCH-699). No such add-on: (name, None, None), nothing called. `picked` gets the credit an answer
-    named (its account label and key-store name), for a start on that credit."""
+    named (its account label and key-store name), for a start on that credit, and `tells` (startask.began)."""
     from orch import runs_live, startask
 
     picked = picked if picked is not None else {}
@@ -2652,6 +2652,8 @@ def _ask_addons(
             {"pending": True, "held": w.why, "hold": w.name},
         ) from None
     notes += said
+    if out.get("tells"):
+        picked["tells"] = out["tells"]
     if out.get("agent"):
         adapters.load(out["agent"], root)
         name = out["agent"]
@@ -2801,7 +2803,7 @@ def start(
     addons_win: an add-on's wait (Usage, Monitor) refuses also a person's start (`orch space send`,
     ORCH-4226).
     signin_first: refuse the start while the helper tool is signed out (`orch run start`, ORCH-4887)."""
-    from orch import runs_live, service_guard, worktrees
+    from orch import runs_live, service_guard, startask, worktrees
 
     service_guard.work(root)  # ORCH-5296: before anything is planned, queued or spawned
     if prepare and not _prepare:
@@ -2841,6 +2843,7 @@ def start(
         name, model_hint, hint_by = _ask_addons(
             root, tid, by, mode, name, agent is not None, notes, over_limit, picked, addons_win, held_in_line
         )
+    tells = picked.pop("tells", {})  # ORCH-5433: add-ons that hear when this start has really begun
     from orch import modelpick
 
     if model in modelpick.MODELS and not modelpick.by_person(tickets.load(root, tid)):
@@ -2857,20 +2860,27 @@ def start(
 
     adapters.check_start_folder(name, root)  # live or oneshot, any agent: before anything is claimed
     subscription = None
+    other_why = None  # ORCH-5433: why the run is on another account than the answer's first
     if picked.get("subscriptions") and not _prepare:
         from orch import acctrun
 
         # the ticket's last run on a subscription: tried first, so a resumed conversation stays on its account
         before = (read(root, tid) or {}).get("subscription")
-        subscription, said_sub = acctrun.pick(name, picked.pop("subscriptions"), root, previous=before)
+        wanted = picked.pop("subscriptions")
+        subscription, said_sub = acctrun.pick(name, wanted, root, previous=before)
         notes += said_sub
+        if said_sub:
+            other_why = " ".join(said_sub)
+        elif subscription and subscription["key"] != wanted[0]["key"]:
+            other_why = f"This ticket's last helper ran on {subscription['account']}, so it stays there."
     if picked and not _prepare:
         from orch import keystart
 
         try:  # the credit Usage picked (ORCH-2795: a model gateway); one it cannot use here starts as usual
             credit = keystart.check(root, name, picked, picked=True)
         except Refused as e:
-            notes.append(f"Not started on {picked['account']}: {e} The helper starts as usual.")
+            other_why = f"Not started on {picked['account']}: {e} The helper starts as usual."
+            notes.append(other_why)
     elif credit is not None:
         from orch import keystart
 
@@ -2946,6 +2956,14 @@ def start(
                 {"pending": True, "held": why},
             )
 
+    def tell_began(run: str) -> None:
+        """ORCH-5433: only now, never at the question: a start that waits in line is asked about again."""
+        used = credit or subscription or {}
+        startask.began(
+            root, tid, run, name, tells, account=used.get("account"),
+            key=subscription["key"] if subscription else None, why=other_why, retry_of=_retry_of,
+        )  # fmt: skip
+
     def start_opts(how: str) -> dict:
         """The start's own choices (runs_live.again plus model and priority), names and words only."""
         o = runs_live.again(how, agent, fresh, allow, credit)
@@ -2970,7 +2988,7 @@ def start(
             priority=priority,
             model_hint=model_hint,
             over_limit=over_limit,
-            start=runs_live.again("live", agent, fresh, allow, credit, model),
+            start=runs_live.again("live", agent, fresh, allow, asked_credit, model),
             start_opts=start_opts("live"),
             retry_of=_retry_of,
             credit=credit,
@@ -2981,6 +2999,7 @@ def start(
             r["holder_ended"] = gone  # ORCH-3412: the page says it next to "The helper starts"
         if not r.get("pending"):
             note_model()
+            tell_began(r["run"])
         brake.count_start(root, tid, by)
         return r
     # a one-step helper holds a place too (ORCH-1677): at the limit it waits in line like a live start
@@ -2993,7 +3012,7 @@ def start(
     def in_line(why: str | None = None) -> None:
         runs_live._queue_for_slot(
             root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
-            start=runs_live.again("oneshot", agent, fresh, allow, credit, model),
+            start=runs_live.again("oneshot", agent, fresh, allow, asked_credit, model),
         )  # fmt: skip
 
     if hit:
@@ -3104,6 +3123,7 @@ def start(
         raise
     note_model()
     brake.count_start(root, tid, by)
+    tell_began(rec["run"])
     return {
         **{k: p[k] for k in ("agent", "adapter", "mode", "resumed", "session", "tmux")},
         "run": rec["run"],

@@ -318,6 +318,11 @@ Any add-on can say which helper tool, model and account a start uses, or that th
   start run on that credit like a start on an API key (keystart.py: one step at a time, spend counted); a json key
   shaped like a model gateway (workspace/src/orch/gateway.py) runs the tool through that gateway. A key the core
   cannot use here leaves the start as usual, with a note (ORCH-2795).
+- **When the start has begun** (ORCH-5433): the question is no start. One that finds every helper place taken waits in
+  line and is asked about again. An answer that wants to know carries `tell`, the add-on's own id for this start (only
+  when the request has `tells: true`); once the helper has begun the core runs `<orch's python> -m <run> start-began
+  --json` once, stdin = `began` (ticket, run, tool, `tell`, the `account` the run really uses, null = the tool's own
+  login). 5 seconds at most; its output and a failure change nothing.
 - Answer `{"go": false, "why", "until"?}`: an automatic start waits in line with its priority, like one that finds
   no free helper place ("<ticket> waits in line: <why>.", `pending: true`, `held`, `hold` = the add-on; ORCH-4807), and
   starts from there once the add-on says go; the ticket shows Waiting with `why` (`waiting_on` kind `time` with `until`, so the usual time wake starts it again;
