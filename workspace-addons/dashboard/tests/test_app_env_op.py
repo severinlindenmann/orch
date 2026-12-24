@@ -103,6 +103,35 @@ def test_a_refusal_never_echoes_the_value(ws, fake):
     assert not (tmp_path / ".orch/run/dashboard/actions.log").exists()
 
 
+@pytest.mark.parametrize(
+    ("op", "args", "starts"),
+    [
+        ("app.env.set", {"name": "shop", "var": "TOKEN", "value": SECRET}, "TOKEN is saved, but shop did not"),
+        ("app.env.unset", {"name": "shop", "var": "TOKEN"}, "TOKEN is removed, but shop did not"),
+    ],
+)
+def test_an_app_that_did_not_start_is_an_error_line(ws, fake, op, args, starts):
+    """ORCH-5610: the sharing server answers status "failed" when the app does not pass its health check with
+    the new variables. The page gets an error line (what happened, what to do, where its log shows), never an
+    ok answer it would toast as 'restarted and uses it now'. The change itself happened, so it is in the log."""
+    fake["answer"] = subprocess.CompletedProcess([], 0, json.dumps({"name": "shop", "vars": [], "status": "failed"}), "")
+    code, text, out = actions.run_op(ws, "orch", op, args, session=True)
+    assert (code, out) == (422, None)
+    assert text.startswith(starts) and "is not running now" in text
+    assert "start shop again" in text and "Its log shows when" in text
+    assert "restarted" not in text and SECRET not in text
+    assert f'"op": "{op}"' in (ws / ".orch/run/dashboard/actions.log").read_text()
+
+
+def test_a_stopped_app_stays_an_ok_answer(ws, fake):
+    for op, args in (
+        ("app.env.set", {"name": "shop", "var": "TOKEN", "value": SECRET}),
+        ("app.env.unset", {"name": "shop", "var": "TOKEN"}),
+    ):
+        fake["answer"] = subprocess.CompletedProcess([], 0, json.dumps({"name": "shop", "vars": [], "status": "stopped"}), "")
+        assert actions.run_op(ws, "orch", op, args, session=True)[0] == 200
+
+
 def test_unset_command_and_validation():
     common = ["--by", actions.actor(), "--json"]
     assert actions.build_argv("app.env.unset", {"name": "shop", "var": "TOKEN"}) == [
@@ -161,6 +190,7 @@ def test_the_settings_window_has_the_variables():
         "act('app.env.set', {name:app.name, var:name, value})",
         "act('app.env.unset', {name:app.name, var:name})",
         "nameIn.value = ''; valueIn.value = '';",
+        "if (!result.ok) { fail(result.text || 'That did not work. Try again.'); await load(); return; }",
         "settingsConfirm('Remove ' + name",
         "'No variables yet.'",
     ):

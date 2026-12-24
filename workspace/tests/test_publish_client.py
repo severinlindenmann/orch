@@ -1452,6 +1452,23 @@ def test_env_set_from_a_pipe_list_and_unset_never_show_the_value(proj, run, pub,
     assert pub.env["weekly-report"] == {}
 
 
+def test_env_change_says_what_to_do_when_the_app_did_not_start(proj, run, pub, monkeypatch):
+    """ORCH-5610: the server answers status "failed" when the app does not pass its health check with the new
+    variables. The line says so with the next step (R8.4), never 'It is failed'."""
+    _deployed(proj, run, pub)
+    pub.apps["weekly-report"]["status"] = "failed"
+    monkeypatch.setattr(sys, "stdin", _Pipe("tok-s3cr3t-value\n"))
+    for words in (("set", "API_TOKEN"), ("unset", "API_TOKEN")):
+        code, out, err = run("publish", "env", words[0], "weekly-report", words[1])
+        assert code == 0, err
+        assert "did not start after the change and is down now" in out
+        assert "orch publish env set weekly-report NAME" in out and "orch publish restart weekly-report" in out
+        assert "Its log shows when you deploy it again" in out
+        assert "It is failed" not in out and "restarted" not in out and "s3cr3t" not in out
+    code, out, _ = run("publish", "env", "list", "weekly-report")
+    assert code == 0 and "did not start" not in out  # the list only reads: no restart happened
+
+
 def test_env_value_on_the_command_line_is_refused(proj, run, pub):
     _deployed(proj, run, pub)
     code, out, err = run("publish", "env", "set", "weekly-report", "API_TOKEN=s3cr3t")
