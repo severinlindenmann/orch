@@ -2250,7 +2250,8 @@ def change(
     d["replaces"] = qid
     entry = {
         k: old[k]
-        for k in ("text", "options", "recommended", "kind", "action", "check", "card", "shown")
+        # from_ticket (ORCH-5659): the changed answer goes to the helper that asked, as the first one did
+        for k in ("text", "options", "recommended", "kind", "action", "check", "card", "shown", "from_ticket")
         if old.get(k) is not None or k in ("options", "recommended")
     }
     entry["answer"] = _plain_answer(old, d)

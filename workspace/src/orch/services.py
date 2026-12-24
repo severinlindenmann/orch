@@ -188,7 +188,8 @@ def running(strict: bool = False) -> list[dict]:
         return []
     alive = [e for e in entries if pid_alive(e["pid"])]
     if len(alive) != len(entries):
-        _save(alive)
+        with contextlib.suppress(OSError):  # only tidying (a full disk): they drop on a later look
+            _save(alive)
     return alive
 
 
@@ -622,15 +623,16 @@ def _stop(root: Path, only: set[str] | None = None, restart: bool = False) -> li
         listed = running(strict=True)
     except Refused:  # unreadable right now: never saved over; the stopped ones' dead pids drop later
         return rows
-    _save(
-        [
-            e
-            for e in listed
-            if e["workspace"] != str(root)
-            or (only is not None and e["addon"] not in only)
-            or e["addon"] in failed
-        ]
-    )
+    with contextlib.suppress(OSError):  # a full disk: they are stopped, their dead pids drop later
+        _save(
+            [
+                e
+                for e in listed
+                if e["workspace"] != str(root)
+                or (only is not None and e["addon"] not in only)
+                or e["addon"] in failed
+            ]
+        )
     return rows
 
 
