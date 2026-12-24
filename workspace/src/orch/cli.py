@@ -2684,8 +2684,14 @@ def run(args: argparse.Namespace) -> None:
         if q.get("kind") == "wait:start-when" and q.get("answer") not in (q.get("options") or []):
             from orch import startwhen  # ORCH-5397: own words start nothing; say so and what does
 
-            said = [str(h.get("text") or "") for h in history.lines(root, t)[-3:] if isinstance(h, dict)]
-            line = next((x for x in said if x.startswith(startwhen.NOTHING_STARTED)), None)
+            said = [str(h.get("text") or "") for h in history.lines(root, t) if isinstance(h, dict)]
+            # only the line written right after this answer, never an earlier answer's
+            at = max((i for i, x in enumerate(said) if x.startswith(f"Answered {q['id']}: ")), default=None)
+            line = (
+                next((x for x in said[at + 1 : at + 2] if x.startswith(startwhen.NOTHING_STARTED)), None)
+                if at is not None
+                else None
+            )
             if line:
                 note = f"{line}\n{note}" if note else line
         if q.get("kind") == "relay:allow" and args.via in (None, "cli") and _person_at_terminal():

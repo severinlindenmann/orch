@@ -105,6 +105,15 @@ def test_own_words_on_the_question_about_a_ticket_not_found_keep_it_waiting(proj
     assert (t["status"], t["waiting_on"]) == ("ready", None) and starts == []
 
 
+def test_the_line_of_an_earlier_answer_is_not_printed_again(proj, run, new_ticket, starts):
+    second = _asked(proj, run, new_ticket)
+    assert run("answer", second, "q1", OWN, "--by", ME)[0] == 0
+    assert run("ticket", "status", second, "ready", "--by", ME)[0] == 0  # moved out of waiting by hand
+    code, out, err = run("answer", second, "q2", "still not now", "--by", ME)
+    assert code == 0, out + err
+    assert "Nothing was started" not in out
+
+
 def test_own_words_on_any_other_question_free_the_ticket_as_before(proj, run, new_ticket):
     tid = new_ticket()
     assert run("ask", tid, "Which?", "--option", "a", "--option", "b", "--by", HELPER)[0] == 0
