@@ -93,7 +93,9 @@ def _clean(text: object, n: int) -> str:
 
 
 def _ask(root: Path, name: str, m: dict, req: dict) -> dict | None:
-    env = {**os.environ, "ORCH_ADDON": name, "ORCH_ROOT": str(root), "ORCH_BIN": addons.orch_bin()}
+    # UTF-8 both ways whatever the Windows code page: the request and the answer carry names a person typed
+    # (an account); in cp1252 a name outside it lost the answer, and with it a wait (ORCH-5619)
+    env = addons._child_env(root, name)
     try:
         r = subprocess.run(
             [sys.executable, "-P", "-m", m["run"], "before-start", "--json"],
@@ -102,6 +104,7 @@ def _ask(root: Path, name: str, m: dict, req: dict) -> dict | None:
             input=json.dumps(req),
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=TIMEOUT,
         )
         if r.returncode != 0 or len(r.stdout) > MAX_OUT:

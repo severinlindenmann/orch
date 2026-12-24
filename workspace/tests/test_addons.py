@@ -40,6 +40,9 @@ if sys.argv[1:2] == ["stop"]:
     sys.exit(0)
 if sys.argv[1:2] == ["fail"]:
     sys.exit(3)
+if sys.argv[1:2] == ["leave"]:
+    print(json.dumps({"next": "Removed the service Büro-Sync."}, ensure_ascii=False))
+    sys.exit(0)
 if sys.argv[1:2] == ["say"]:
     print(json.dumps({"text": "Use \u2190 to go back"}, ensure_ascii=False))
     sys.exit(0)
@@ -377,6 +380,16 @@ def test_dispatch_output_is_utf8_whatever_the_code_page(proj, run, hello, monkey
     code, out, err = run("hello", "say", "--json")
     assert code == 0, err
     assert json.loads(out) == {"text": "Use \u2190 to go back"}
+
+
+def test_leave_line_is_utf8_whatever_the_code_page(proj, run, hello, monkeypatch):
+    """ORCH-5619: the leave step at `orch uninstall` was started without PYTHONIOENCODING, so on Windows its
+    line came in the code page and was read as UTF-8: 'Büro-Sync' became 'B\ufffdro-Sync'."""
+    toml = hello / "src/orch_hello/orch-addon.toml"
+    toml.write_text(toml.read_text(encoding="utf-8").replace("[dashboard]", "leave = true\n[dashboard]", 1), "utf-8")
+    install(run, hello)
+    monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
+    assert addons.leave(proj, "hello") == "Removed the service Büro-Sync."
 
 
 def test_dispatch_does_not_import_from_workspace(proj, run, hello):
