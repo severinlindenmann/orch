@@ -268,7 +268,7 @@ async fn failed_tries_are_counted_and_a_stopped_push_says_so_only_to_its_own_wor
         (
             it["state"].as_str().unwrap().to_string(),
             it["fails_in_a_row"].as_i64().unwrap(),
-            it["stopped"].as_bool().unwrap(),
+            it["stopped"].as_bool().unwrap_or(false),
         )
     };
     let is = |s: &str, n: i64, stopped: bool| (s.to_string(), n, stopped);

@@ -95,8 +95,9 @@ pub fn class(status: Option<u16>, detail: &str) -> &'static str {
 
 /// Note that the event stored at `seq` went to subscriber `sub` by `via` (`push`, or `pull` for `/events` and
 /// streams; `ok` false: a push that failed). One row per event and way: a re-read or a retry updates it (and
-/// counts the failed tries), so a reader can never push other rows out. The row belongs to the workspace that sent the event (relay-made `ws_`
-/// ids only); an event that is gone or not from a workspace, or a subscriber removed meanwhile, leaves no row.
+/// counts the failed tries), so a reader can never push other rows out. The row belongs to the workspace that sent
+/// the event (relay-made `ws_` ids only); an event that is gone or not from a workspace, or a subscriber removed
+/// meanwhile, leaves no row.
 pub fn record(c: &Connection, sub: &str, seq: i64, via: &str, what: &str, ok: bool, status: &str) {
     let ws: Option<String> = c
         .query_row("SELECT from_addr FROM messages WHERE seq=?1", [seq], |r| {
