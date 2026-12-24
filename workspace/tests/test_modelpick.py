@@ -441,7 +441,9 @@ def test_a_model_given_for_the_start_wins_over_an_addons_answer_not_over_a_perso
     monkeypatch.setattr(runs, "_ask_addons", lambda *a, **k: ("claude", "sonnet", "usage"))
     # a live start needs tmux; a runner without it (Windows CI) would fall back to a real one-step run
     monkeypatch.setattr(runs_live, "available", lambda adapter: True)
-    monkeypatch.setattr(runs_live, "start_live", lambda *a, **kw: seen.append(kw["model_hint"]) or {})
+    # a started run has a name: the add-ons that asked hear that it began (ORCH-5433)
+    live = lambda *a, **kw: seen.append(kw["model_hint"]) or {"run": "r1"}  # noqa: E731
+    monkeypatch.setattr(runs_live, "start_live", live)
     # one ticket per start, so no start can find its ticket busy
     a, b, c = (tickets.create(proj, f"Fix a typo on the Home page {n}", "human:t") for n in (1, 2, 3))
     runs.start(proj, a["id"], "human:t", mode="live", agent="claude", model="opus")
@@ -458,7 +460,7 @@ def test_a_model_an_addon_narrowed_shows_on_the_ticket_and_goes_when_it_does_not
     answer = {"model": "sonnet"}
     monkeypatch.setattr(runs, "_ask_addons", lambda *a, **k: ("claude", answer["model"], "usage"))
     monkeypatch.setattr(runs_live, "available", lambda adapter: True)
-    monkeypatch.setattr(runs_live, "start_live", lambda *a, **kw: {})
+    monkeypatch.setattr(runs_live, "start_live", lambda *a, **kw: {"run": "r1"})
     t = _draft(proj, "Design the new export flow with several parts and security")
     runs.start(proj, t["id"], "human:t", mode="live", agent="claude")
     got = tickets.load(proj, t["id"])
