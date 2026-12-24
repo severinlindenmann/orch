@@ -224,7 +224,7 @@ def set_off(root: Path, name: str, off: bool) -> bool:
 
 
 def denied_here(root: Path, name: str) -> bool:
-    """True when a tool's own switch file in this folder turns the whole server off (Claude's deny rule,
+    """True when a tool's own switch file in this folder turns the whole server off (a tool's deny rule,
     also one written before orch kept its own mark, or by hand). Which file and entry: adapter data only."""
     for adapter in agentsdata.load()["adapters"].values():
         switches = adapter.get("folder_switches") or {}
