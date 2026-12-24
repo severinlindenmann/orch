@@ -103,19 +103,23 @@ and your browser opens it. Sessions without a ticket from the command line: `orc
 ## Lessons
 
 Helpers write down what they learned in this workspace, one plain line each (for example "Run the web tests with
-npm run test:web"). Every later helper reads the newest lessons at its start (at most 3 KB). You see, edit or delete
-them in one list (Settings, Add-ons, Lessons). Lessons stay on this computer: they are not synced or sent anywhere.
+npm run test:web"). A later helper gets the lessons that fit its ticket (at most 5). You see, edit or delete them
+in one list (Settings, Add-ons, Lessons). A lesson can say where it belongs: a rule or a readme shows as a suggested
+change with one button, Use it, and nothing waits for it. Lessons about orch itself go to the people who build orch,
+only from a workspace that already shares its problem reports; all other lessons stay on this computer.
 
 ```sh
 $ orch addon add lessons --yes
 $ orch lessons add "Run the web tests with npm run test:web" --ticket <id>
+$ orch lessons add "Offers go out with the customer's logo" --target rules
+$ orch lessons for <ticket>
 $ orch lessons list
 $ orch lessons edit <id> "<new text>"
 $ orch lessons rm <id>
 ```
 
-A secret in the text is refused. When the lessons are over 3 KB, helpers see only the newest; the helper merges or
-removes old ones itself. Files: `.orch/addons/lessons/` (gitignored).
+A secret in the text is refused. Nearly the same lesson is saved once and counted. A lesson that fitted none
+of the last 300 tickets goes to the archive. Files: `.orch/addons/lessons/` (gitignored).
 
 ## Monitor
 

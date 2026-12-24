@@ -1134,8 +1134,8 @@ final class AppModel {
     /// `files`: voice recordings, pictures and files the person added to a talk (ORCH-444); the Outbox copies them.
     func submitVerdict(_ item: ReviewItem, _ verdict: ReviewVerdict, files: [DraftFile] = []) async throws {
         let summary = ReviewStackRules.summary(item, verdict: verdict, files: files.count)
-        if verdictItem(for: item.id) != nil { try outbox.changeVerdict(question: item.question, answer: summary, verdict: verdict, files: files) }
-        else { try outbox.enqueueAnswer(question: item.question, answer: summary, verdict: verdict, files: files) }
+        if verdictItem(for: item.id) != nil { try outbox.changeVerdict(question: item.question, answer: summary, verdict: verdict, files: files, known: messages) }
+        else { try outbox.enqueueAnswer(question: item.question, answer: summary, verdict: verdict, files: files, known: messages) }
         markAnswered(item.question)
         await flushAnswers()
     }
