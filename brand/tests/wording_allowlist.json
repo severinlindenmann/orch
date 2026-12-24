@@ -165,9 +165,6 @@
  "workspace/src/orch/sharedfolder.py": {
   "agent": 1
  },
- "workspace/src/orch/skillrender.py": {
-  "agent": 1
- },
  "workspace/src/orch/webhookcheck.py": {
   "agent": 5
  },
