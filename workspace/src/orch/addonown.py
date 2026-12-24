@@ -46,6 +46,7 @@ NOT_LIGHT_TRUE = {
     "leave": "a leave command",
     "before_start": "a check before helper starts",
     "starts_waiting": "starting waiting tickets",
+    "ticket_text": "text for a run's start",
 }
 TRY_TIMEOUT = 30
 DIFF_MAX_LINES = 120

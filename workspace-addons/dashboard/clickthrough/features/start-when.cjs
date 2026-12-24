@@ -97,7 +97,7 @@ module.exports = {
     orch('run', 'tend');
     await open('#ticket/' + waits.id);
     await page.getByRole('button', { name: 'Start anyway' }).waitFor({ timeout: 15000 });
-    must((await text()).includes('was dropped'), 'the waiting ticket does not say the other ticket was dropped');
+    await page.locator('main').getByText('was dropped').first().waitFor({ timeout: 15000 });   // the waiting ticket says why it asks
     must(await page.getByRole('button', { name: 'Drop it too' }).isVisible(), 'Drop it too is not offered');
     must(!(await page.locator('.wait-card').count()), 'the waiting card shows beside the question');
     await shoot('ticket-dropped');
