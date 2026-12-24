@@ -130,7 +130,9 @@ def add_parsers(sub, common) -> None:
     ch.add_argument("--who", choices=("people", "helpers"), help="only changes by people, or by helpers")
     ch.add_argument("--did", action="store_true", help="also what the rules did by themselves")
     ch.add_argument("--before", metavar="TIME", help="only changes older than this time (the next page)")
-    ch.add_argument("--limit", type=int, default=200)
+    ch.add_argument(
+        "--limit", type=int, default=200, help="how many changes, and with --did as many rows of those"
+    )
     c.add_parser("propose", parents=[common], help="a proposal for the workspace name, description and tags")
     aw = c.add_parser("ask-when", parents=[common], help="the list helpers read before they ask you")
     aw.add_argument("action", nargs="?", choices=("show", "set", "reset"), default="show")
