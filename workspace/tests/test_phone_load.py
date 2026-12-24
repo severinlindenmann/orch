@@ -340,3 +340,53 @@ def test_light_updates_read_only_open_and_recent_tickets(proj, new_ticket, conn,
     phone_view.sync_light(proj, now=time.time() + 3 * 86400)  # done 3 days ago
     assert live in read and old not in read
     assert phone_view._loadable(proj, phone_view.load_state(proj), old, PHONE), "an old one still loads"
+
+
+def test_the_listener_answers_a_load_itself_and_wakes_no_pass(proj, run, new_ticket, conn):
+    """`orch relay inbox --since` is what waits for the relay. A ticket opened on the phone is answered there,
+    not by the next automation pass (often half a minute later; the phone gives up after 30 seconds)."""
+    tid = new_ticket("Plan the spring fair")
+    phone_view.sync_open(proj)
+    conn.inbox.append(load_msg(tid))
+    code, out, err = run("relay", "inbox", "--since", "0", "--wait", "0", "--json")
+    assert code == 0, err
+    assert [v for v in views_for(conn, tid) if not v.get("light")], "the full page went out in the same call"
+    data = json.loads(out)
+    data = data.get("data", data)
+    assert [(i["id"], i["seen"]) for i in data["items"]] == [(M_LOAD, True)], "nothing left for a pass to do"
+    before = len(views_for(conn, tid))
+    assert run("relay", "inbox")[0] == 0
+    assert len(views_for(conn, tid)) == before, "answered once"
+
+
+def test_the_listener_leaves_every_other_message_to_the_pass(proj, run, new_ticket, conn):
+    tid = new_ticket("Plan the spring fair")
+    phone_view.sync_open(proj)
+    text = load_msg(tid, mid="m_t3xtt1cket00a001")
+    text["body"] = {"text": "How far is it?", "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0e"}
+    conn.inbox += [text, load_msg(tid)]
+    code, out, err = run("relay", "inbox", "--since", "0", "--wait", "0", "--json")
+    assert code == 0, err
+    data = json.loads(out)
+    data = data.get("data", data)
+    assert {i["id"]: i["seen"] for i in data["items"]} == {text["id"]: False, M_LOAD: True}
+
+
+def test_a_load_the_listener_could_not_take_waits_for_the_pass(proj, run, new_ticket, conn, monkeypatch):
+    from orch import relay
+    from orch.errors import Refused
+
+    tid = new_ticket("Plan the spring fair")
+    phone_view.sync_open(proj)
+    conn.inbox.append(load_msg(tid))
+    real = relay._phone_text
+
+    def busy(*a, **kw):
+        raise Refused("busy right now")
+
+    monkeypatch.setattr(relay, "_phone_text", busy)
+    assert run("relay", "inbox", "--since", "0", "--wait", "0")[0] == 0
+    assert not [v for v in views_for(conn, tid) if not v.get("light")]
+    monkeypatch.setattr(relay, "_phone_text", real)
+    assert run("relay", "inbox")[0] == 0
+    assert [v for v in views_for(conn, tid) if not v.get("light")], "nothing is lost"

@@ -777,7 +777,8 @@ why}`; `why` = `local` not meant for the phone (never read or uploaded), `kind` 
 check cannot read it, `secret` (the name is kept so the person knows which file to open on the computer; no content goes),
 `size` over the budget, `count` over 50), with `files_total`. The phone shows an `away` row as On the computer only and never
 downloads it; attachments download only when tapped (`GET /v1/phone/blobs/<id>`). Any other ticket (or a phone it does not
-list) gets no answer; the phone shows "Loading…" without a page and "Computer not reachable" after 30
+list) gets no answer. The workspace answers in the call that waits for the relay (`orch relay inbox --since`), not in its next
+automation pass; the phone shows "Loading…" without a page and "Computer not reachable" after 30
 seconds, and asks again at most once a minute per ticket.
 
 *Share into the Inbox (ORCH-4004; message.schema.json body `drop`, local-files.md The Inbox).* The phone's "Send to orch"
