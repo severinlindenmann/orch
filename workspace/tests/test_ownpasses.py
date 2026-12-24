@@ -4,7 +4,7 @@ once."""
 
 import pytest
 
-from orch import addons, brake, config, dispatcher, ownpasses, procs, resident, reviewer, tend
+from orch import addons, brake, config, dispatcher, ownpasses, procs, resident, reviewer, tend, tickets
 
 NOW = 1_800_000_000.0
 
@@ -42,6 +42,36 @@ def test_the_watcher_runs_at_once_then_every_five_minutes_and_sooner_for_a_new_t
     assert _ask(proj, 120) == ["watcher"]
     assert _ask(proj, 180) == []  # tried and refused: not once a minute
     assert _ask(proj, 419) == [] and _ask(proj, 420) == ["watcher"]
+
+
+def test_one_pass_starts_one_helper_so_the_next_ticket_comes_a_minute_later(proj, began, monkeypatch):
+    """Starts are paced: a pass started for two tickets tries one; the other is due at the next minute."""
+    config.set_dispatcher(proj, True)
+    began["would"] = ["t_one00001", "t_two00001"]
+    assert _ask(proj) == ["watcher"]
+    monkeypatch.setattr(ownpasses.time, "time", lambda: NOW + 5)
+    ownpasses._note_tried(proj, ["t_one00001"])  # the pass is over
+    assert _ask(proj, 60) == ["watcher"]
+    monkeypatch.setattr(ownpasses.time, "time", lambda: NOW + 65)
+    ownpasses._note_tried(proj, ["t_two00001"])
+    assert _ask(proj, 120) == []  # both tried
+    assert _ask(proj, 304) == [] and _ask(proj, 306) == ["watcher"]  # the first may be tried again
+
+
+def test_a_ticket_tried_lately_goes_behind_the_others(proj, began, monkeypatch):
+    config.set_dispatcher(proj, True)
+    ids = []
+    for title in ("One", "Two"):
+        ids.append(tickets.create(proj, title, "human:t")["id"])
+        tickets.set_status(proj, ids[-1], "ready", "human:t")
+    load = {"load": lambda: (0.0, 8)}
+    first, second = [c["ticket"] for c in dispatcher.run(proj, dry_run=True, now=NOW, **load)["would"]]
+    began["would"] = [first]
+    _ask(proj)
+    monkeypatch.setattr(ownpasses.time, "time", lambda: NOW + 1)
+    ownpasses._note_tried(proj, [first])
+    would = [c["ticket"] for c in dispatcher.run(proj, dry_run=True, now=NOW + 60, **load)["would"]]
+    assert would == [second, first]
 
 
 def test_turned_off_it_stops_and_turned_on_again_it_runs_at_once(proj, began):

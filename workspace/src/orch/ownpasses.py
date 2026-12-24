@@ -7,7 +7,9 @@ Now the background service that keeps time in a workspace asks once a minute (`o
 <its name>`), and this file decides, without an AI call:
 
 - The watcher runs while `workflow.dispatcher` is on: every WATCHER_EVERY, and at the next minute when a
-  ticket can start that the last pass did not try (a new To do ticket, a place that got free).
+  ticket can start that no pass tried in that time (a new To do ticket, a place that got free, the next
+  one in line: starts are paced, so one pass starts one helper). A ticket tried lately goes behind the
+  others, so one whose helper stops early never keeps the rest waiting.
 - The Reviewer runs while one of its switches is on (reviewer, auto_reviewer, away, reviewer_answers):
   every REVIEWER_EVERY.
 - Nothing runs while automation is paused or the switch is off. The limits (helpers at once, budget,
@@ -80,6 +82,30 @@ def _startable(root: Path, now: float) -> list[str]:
     return [c["ticket"] for c in dispatcher.run(root, dry_run=True, now=now).get("would") or []]
 
 
+def _times(row: object) -> dict[str, float]:
+    tried = row.get("tried") if isinstance(row, dict) else None
+    tried = tried if isinstance(tried, dict) else {}
+    return {k: float(v) for k, v in tried.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+
+
+def tried_lately(root: Path, now: float | None = None) -> dict[str, float]:
+    """{ticket: when} the own watcher pass asked to start in the last WATCHER_EVERY seconds."""
+    now = time.time() if now is None else now
+    return {k: v for k, v in _times(_read(Path(root)).get("watcher")).items() if 0 <= now - v < WATCHER_EVERY}
+
+
+def _note_tried(root: Path, tids: list[str]) -> None:
+    """The pass is over: what it really tried, instead of what it was started for."""
+    with one(root, "passes", 5.0) as got:
+        state = _read(root)
+        row = state.get("watcher")
+        if not got or not isinstance(row, dict):  # turned off meanwhile
+            return
+        row.pop("would", None)
+        row["tried"] = {**tried_lately(root), **dict.fromkeys(tids, time.time())}
+        runs._atomic(_path(root), json.dumps(state, indent=1) + "\n")
+
+
 def ask(root: Path, source: str, repeats: tuple[str, ...] = (), now: float | None = None) -> dict:
     """The service asks, once a minute: {"paused": bool, "started": [pass names]}. Starts each pass
     that is due in the background and never waits for it. A start that is not possible now (the computer is
@@ -105,9 +131,12 @@ def ask(root: Path, source: str, repeats: tuple[str, ...] = (), now: float | Non
             due = age is None or age >= (WATCHER_EVERY if name == "watcher" else REVIEWER_EVERY)
             row: dict = {"at": now}
             if name == "watcher":
-                row["tried"] = _startable(root, now)
-                tried = (state.get(name) or {}).get("tried")
-                due = due or bool(set(row["tried"]) - set(tried if isinstance(tried, list) else []))
+                # "would" stays only when the last pass ended before it could say what it tried: not again
+                # every minute then, but at the next full look
+                before = state.get(name) if isinstance(state.get(name), dict) else {}
+                left = before.get("would") if isinstance(before.get("would"), list) else []
+                row["tried"], row["would"] = tried_lately(root, now), _startable(root, now)
+                due = due or any(t not in row["tried"] and t not in left for t in row["would"])
             if not due:
                 continue
             with contextlib.suppress(OSError):  # a full disk, a link in place of the log: again in a minute
@@ -161,6 +190,8 @@ def run(root: Path, name: str) -> dict:
             res = tend.run(root, alone=True)
             if res.get("busy"):
                 return {"pass": name, "ran": False}
+            with contextlib.suppress(OSError):
+                _note_tried(root, list((res.get("dispatcher") or {}).get("tried") or []))
             with contextlib.suppress(Exception):  # as `orch run tend` does
                 runs_live.cleanup(root)
             return {"pass": name, "ran": True, "result": res}

@@ -63,11 +63,11 @@ const queueFind = (d, id) => [...qArr(d.running), ...qArr(d.line), ...qArr(d.aft
 // ---- ORCH-5761: a switch that is on, but nothing here runs what it promises (Automation is off or stopped): said in one
 // line with the button that ends it. Settings and Review use it too. `say`: what does not happen, in plain words.
 const autoAddon = () => (Array.isArray(state?.settings?.addons) ? state.settings.addons : []).find(a => a && a.panel === 'repeats');
-function autoIdle(say, key) {
+function autoIdle(say, key, look = 'primary') {  // look 'outline': the page has its own filled button
   if (snapshot) return null;
   const on = addons().some(a => a?.dashboard?.panel === 'repeats'), a = autoAddon();
-  const step = on ? h('button', {type:'button', className:'btn primary sm', 'data-action':'start', 'data-key':key + '-start'}, 'Start Automation')
-    : a ? h('a', {className:'btn primary sm', href:addonSettingsPlace(a.name), 'data-key':key + '-on'}, 'Turn on Automation') : null;
+  const step = on ? h('button', {type:'button', className:'btn ' + look + ' sm', 'data-action':'start', 'data-key':key + '-start'}, 'Start Automation')
+    : a ? h('a', {className:'btn ' + look + ' sm', href:addonSettingsPlace(a.name), 'data-key':key + '-on'}, 'Turn on Automation') : null;
   return pageNotice({what:say + ' until Automation runs.', still:on ? 'It is stopped here.' : 'It is off here.', dataKey:key, action:step});
 }
 
