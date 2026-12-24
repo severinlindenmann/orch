@@ -319,9 +319,8 @@ final class RealRelayE2ETests: XCTestCase {
         let tid = host(deckPython)
         let app = launch(extra: ["-open", "workspace:\(ws)"])
         let row = app.buttons["ticket-\(ws)|\(tid)"]
-        // a ticket that got its result is Done: it is listed under the Done segment
-        if !row.waitForExistence(timeout: 25), app.buttons["segment-done"].exists { app.buttons["segment-done"].tap() }
-        _ = row.waitForExistence(timeout: 15); scrollTo(app, row)
+        // a ticket that got its result is Done: finished chats are in the same list (draft A), there is no Done segment
+        _ = row.waitForExistence(timeout: 40); scrollTo(app, row)
         must(app, row, "deck ticket row", timeout: 10); row.tap()
         let card = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'artifact-'")).firstMatch
         must(app, card, "artifact card in the result bubble", timeout: 40); sleep(1); shot("70-result-card")
