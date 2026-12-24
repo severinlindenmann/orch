@@ -164,9 +164,17 @@ async function axeProblems(page, src) {
       const el = document.querySelector(sel), r = el?.getBoundingClientRect();
       return !!r && pops.some(([p, q]) => !p.contains(el) && r.left < q.right && r.right > q.left && r.top < q.bottom && r.bottom > q.top);
     };
+    // The same for a button of a message scrolled half under the line that stays at the top of its chat (ORCH-4701):
+    // scrolling on shows it whole. Only when the whole button is large enough.
+    const underLine = sel => {
+      const el = document.querySelector(sel), line = el?.closest('.live-chat')?.querySelector(':scope > .live-chat-src');
+      if (!line || line.contains(el)) return false;
+      const r = el.getBoundingClientRect(), q = line.getBoundingClientRect();
+      return r.width >= 24 && r.height >= 24 && r.top < q.bottom && r.bottom > q.top;
+    };
     return (await window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa', 'best-practice'] }))
       .violations.filter(v => v.impact === 'serious' || v.impact === 'critical')
-      .map(v => v.id === 'target-size' ? { ...v, nodes: v.nodes.filter(n => !(n.target.length === 1 && underPop(n.target[0]))) } : v)
+      .map(v => v.id === 'target-size' ? { ...v, nodes: v.nodes.filter(n => !(n.target.length === 1 && (underPop(n.target[0]) || underLine(n.target[0])))) } : v)
       .filter(v => v.nodes.length)
       .map(v => `axe ${v.id} (${v.impact}): ${v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(', ')}`);
   });

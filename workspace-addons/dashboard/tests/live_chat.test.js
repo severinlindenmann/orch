@@ -479,6 +479,15 @@ test('ORCH-4701: a chat reads slowly while nothing moves, and fast for a minute 
   assert.equal(every(200000), 4000, 'it stopped: its last words come at once');
   assert.equal(every(300000), 60000);
 });
+test('ORCH-4701: the sessions list that arrives after the page is no move', () => {
+  const live = {ready: false, get: () => null};
+  const page = pageOf({state: {runs: {t_abc123: {running: true}}}, window: {LiveSessions: live}});
+  assert.equal(page.liveReadEvery('t_abc123'), 60000);
+  live.ready = true; live.get = () => ({id: 't_abc123', lines: ['one']});
+  assert.equal(page.liveReadEvery('t_abc123'), 60000, 'the list came');
+  live.get = () => ({id: 't_abc123', lines: ['two']});
+  assert.equal(page.liveReadEvery('t_abc123'), 4000, 'now it moved');
+});
 test('ORCH-4701: a new answer and a message sent from here make the chat read fast; the same answer does not', () => {
   const page = pageOf({state: {}}), every = () => page.liveReadEvery('t_abc123');
   page.liveReadNews('t_abc123', null, {turns: [1]});

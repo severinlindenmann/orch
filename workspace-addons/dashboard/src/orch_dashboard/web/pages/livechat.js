@@ -406,8 +406,9 @@ function liveMoveLook(id) {
 }
 function liveReadEvery(id, now = Date.now()) {
   const sig = liveMoveLook(id), was = liveMoveSig.get(id);
-  liveMoveSig.set(id, sig);
-  if (was !== undefined && was !== sig) liveMoved.set(id, now);  // the first look is no change
+  // the sessions list comes a moment after the page: until then there is nothing to compare with (its arrival is no move)
+  if (typeof window !== 'object' || window.LiveSessions?.ready !== false) liveMoveSig.set(id, sig);
+  if (was !== undefined && was !== sig && liveMoveSig.get(id) === sig) liveMoved.set(id, now);  // the first look is no change
   return liveMoved.has(id) && now - liveMoved.get(id) < LIVE_QUIET_AFTER ? LIVE_TALK_EVERY : LIVE_READ_QUIET;
 }
 // was and now: the answer before and this one; the first answer is not news.
