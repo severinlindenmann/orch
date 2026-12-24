@@ -90,8 +90,8 @@ def slim(t: dict) -> dict:
 
 class TicketRows:
     """Every ticket as a short row and its search text, kept per file; `rows()` reads only the files that changed
-    since the last call. The slim rows a page shows come from `one()`: 10,000 of them held in memory were most of
-    what the dashboard needed (ORCH-5741), so only the last KEEP_SHOWN stay."""
+    since the last call. The slim rows a page shows come from `one()`: holding all 10,000 of them took about
+    150 MB (ORCH-5741), so only the last KEEP_SHOWN stay."""
 
     def __init__(self, root: Path):
         self.root = root

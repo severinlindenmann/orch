@@ -305,7 +305,7 @@ def test_first_tickets_page_reads_only_its_own_ticket_files(ws):
 
 
 def test_only_the_rows_on_screen_stay_in_memory(ws, monkeypatch):
-    """ORCH-5741: the slim row of every ticket was kept after the start's warm-up (most of 886 MB at 10,000
+    """ORCH-5741: the slim row of every ticket was kept after the start's warm-up (about 150 MB at 10,000
     tickets). Now a ticket no page shows keeps its search text and the few fields a filter needs."""
     _many(ws, 120, note="the invoice run")
     ticketpages._POOL.clear()
