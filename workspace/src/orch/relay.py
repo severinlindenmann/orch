@@ -7173,6 +7173,7 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
         line = f"Message from {who}: {said}"
     if why := landed_why(rule):
         line += f" (landed {'in Chat' if general else 'here'}: {why})"  # ORCH-3932
+    from orch import inbox_drop
 
     def op(t):
         r = t.setdefault("ext", {}).setdefault("relay", {})
@@ -7184,6 +7185,7 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
             _next_ask(r, msg)
         _keep_line(r, got)
         tickets.add_history(t, by, line, "relay")
+        inbox_drop.several(t, r, {frm})  # ORCH-5543: moved or landed here from a workspace it does not answer
         if t.get("status") == "done":  # Review/Done: the other workspace has more on it
             t["status"] = "open"
             tickets.add_history(t, by, f"Opened again by a message from {who}", "relay")
