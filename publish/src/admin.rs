@@ -476,7 +476,7 @@ async fn file_delete(
     check(&st, &h)?;
     db::get_file(&st.db.lock().unwrap(), &id)?
         .ok_or_else(|| ApiError::not_found("No such file."))?;
-    files::remove(&st, &id);
+    files::remove(&st, &id)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -544,7 +544,7 @@ async fn app_delete(
     let nl = apps::name_lock(&st, &n);
     let _n = nl.lock().await;
     let _g = st.app_lock.lock().await;
-    apps::remove(&st, &n).await;
+    apps::remove(&st, &n).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

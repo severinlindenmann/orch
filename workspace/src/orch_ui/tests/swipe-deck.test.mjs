@@ -779,6 +779,18 @@ test('ideas: everything sorted is a plain Save; the answer reads as counts', asy
   assert.equal(vm2.window.UI.ideasWord({keep: [1, 3], no: [2]}, 3), '2 kept, 1 no');
   assert.equal(vm2.window.UI.ideasWord({keep: [1], no: [], later: [2]}, 5), '1 kept, 0 no, 4 for later');
 });
+// ORCH-4983: triage's card: each line has its own answers, sent as the very words; no switch needed, one line is enough
+const linesCard = extra => ideasCard({title: 'Triage', ideas: ['A waits for B', 'C looks like D', 'E had no change'], ideaWords: [['Move B to To do', 'Stop waiting', 'Leave'], ['Same ticket', 'Different'], ['Park until 21 Jan', 'Drop', 'Keep']], ...extra});
+test('lines with their own answers: those words are on the buttons and in the answer', async () => {
+  const {host, okBtn, decided} = deck([linesCard(), linesCard({id: 'q8'})]);
+  const rows = host.querySelectorAll('.swipe-idea');
+  const words = [...rows].map(r => [...r.querySelectorAll('button')].map(b => b.textContent));
+  assert.deepEqual(words, [['Move B to To do', 'Stop waiting', 'Leave'], ['Same ticket', 'Different'], ['Park until 21 Jan', 'Drop', 'Keep']]);
+  rows[0].querySelectorAll('button')[1].click(); rows[1].querySelectorAll('button')[1].click();
+  assert.match(okBtn.textContent, /Save, 1 not answered/);
+  okBtn.click(); await new Promise(r => setTimeout(r, 200));
+  assert.deepEqual(JSON.parse(JSON.stringify(decided)), [{id: 'q7', v: 'ok', note: {picks: {1: 'Stop waiting', 2: 'Different'}}}]);
+});
 test('ideas: switch off draws the plain list and Looks good, as before', () => {
   const {host, okBtn} = deck([ideasCard()]);
   assert.equal(host.querySelector('.swipe-idea'), null);
