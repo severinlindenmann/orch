@@ -76,6 +76,13 @@ def today(root: Path, who: Who) -> dict:
             tile.update(_calendar_tile(root, p, needs, who))
         elif name == "meetings":
             tile.update(_meetings_tile(root, p, needs, who))
+        elif name == "mac":
+            try:
+                tile.update(_mac_tile(root, needs))
+            except Exception:  # noqa: BLE001 - odd saved state never breaks Home; the This Mac page says more
+                tile.update(
+                    {"state": "attn", "status": "Open to see", "line": "Open This Mac to see your Macs."}
+                )
         elif name in store.INBOX_PARTS:
             tile.update(_inbox_tile(root, name, p, needs, who))
             if name == "messages":
@@ -162,7 +169,13 @@ def helper_uses(name: str, p: dict) -> str:
             return "nothing, never the sound"
         return f"{read} · never the sound"
     if name == "mac":
-        off = [k for k, v in (p.get("features") or {}).items() if v is False]
+        from . import mac as mac_mod
+
+        off = [
+            mac_mod.ACTIONS[acts[0]][0]
+            for k, acts in mac_mod.FEATURES.items()
+            if not mac_mod.feature_on(p, k)
+        ]
         return "what your Mac allows" + (f" · off here: {', '.join(off)}" if off else "")
     if name in store.INBOX_PARTS:
         what = "mail" if name == "mail" else "chats"
@@ -177,6 +190,56 @@ def helper_uses(name: str, p: dict) -> str:
         }[p["read"]]
         return f"{read} · {'drafts only, never send' if p['write'] == 'add' else 'no drafts'}"
     return "nothing"
+
+
+def _mac_tile(root: Path, needs: list) -> dict:
+    """This Mac on Home: the Macs as last seen (no relay call here), a check that waits, a Mac that changed."""
+    from . import mac as mac_mod
+
+    st = mac_mod.load(root)
+    macs = [m for m in st["macs"].values() if m.get("listed")]
+    for m in macs:
+        if m.get("changed_ms") and not m.get("checked"):
+            needs.append(
+                {
+                    "part": "mac",
+                    "title": f"{m.get('name') or 'Your Mac'} needs a new check",
+                    "text": "This Mac · it is not the Mac you checked. Helpers cannot use it until you check the codes again",
+                    "action": "See what to do",
+                    "tone": "bad",
+                }
+            )
+    code = mac_mod.pending_code(st)
+    if code:
+        needs.append(
+            {
+                "part": "mac",
+                "title": f"Check the codes for {code.get('name') or 'your Mac'}",
+                "text": "This Mac · type this workspace's code on your Mac, then your Mac's code here",
+                "action": "Check the codes",
+                "tone": "needs",
+            }
+        )
+    if not macs:
+        return {"state": "attn", "status": "Not ready yet", "line": "Sign in on your Mac in orch Companion."}
+    if any(m.get("changed_ms") and not m.get("checked") for m in macs):
+        n = sum(1 for m in macs if m.get("changed_ms") and not m.get("checked"))
+        return {"state": "stopped", "status": f"{n} of {len(macs)} stopped", "macs": _mac_rows(macs)}
+    if not any(m.get("checked") for m in macs):
+        return {"state": "attn", "status": "Waiting for its check", "macs": _mac_rows(macs)}
+    online = any(m.get("online") and m.get("checked") for m in macs)
+    return {
+        "state": "online" if online else "ok",
+        "status": "Online" if online else "Away",
+        "macs": _mac_rows(macs),
+    }
+
+
+def _mac_rows(macs: list[dict]) -> list[dict]:
+    return [
+        {"name": m.get("name") or "Mac", "online": bool(m.get("online")), "last_seen": m.get("last_seen")}
+        for m in macs[:3]
+    ]
 
 
 def _calendar_tile(root: Path, p: dict, needs: list, who: Who) -> dict:
@@ -604,11 +667,12 @@ def meetings_tickets(root: Path, who: Who, mid: str, numbers: list[int] | None) 
                 note = f"From the meeting “{m['title']}” ({m.get('started', '')[:10]})."
                 if s.get("who"):
                     note += f" Said by {s['who']}."
-                tid = _new_ticket(root, s["text"], note, s.get("due") or "", who.by)
+                tid = _new_ticket(root, s["text"], note, s.get("due") or "", who.by, True)
                 save_step(
                     s["n"], ticket=tid, attached=False
                 )  # saved at once: a failure later never makes it twice
                 ticketed.add(s["n"])
+            _mark_outside(root, tid)  # also a ticket made on an earlier try
             attached = _attach(root, tid, f"{m['title']}.md", body, who.by)
             store.mark_used(root, tid, SUMMARY_ONLY, mid, who.by, attached)
             save_step(s["n"], attached=True)
@@ -625,8 +689,23 @@ def meetings_tickets(root: Path, who: Who, mid: str, numbers: list[int] | None) 
 CLAIM_SECONDS = 300
 
 
-def _new_ticket(root: Path, title: str, note: str, due: str, by: str) -> str:
+def _mark_outside(root: Path, ticket: str) -> None:
+    """Before other people's words (a mail, a chat, a call) go on a ticket: no helper starts it by itself."""
+    from orch import errors, tickets
+
+    try:
+        tickets.mark_outside(root, ticket)
+    except (errors.Refused, OSError, ValueError) as e:  # not marked: the words do not go on it
+        raise Refused(str(e) or "The ticket could not be changed. Try again.") from None
+
+
+def _new_ticket(root: Path, title: str, note: str, due: str, by: str, outside: bool = False) -> str:
+    """outside: the title is someone else's words, marked in the ticket's first write."""
     opts = ["--texts-stdin", "--json"]
+    if outside:
+        from orch import tickets
+
+        opts += [x for k, v in tickets.outside_ext().items() for x in ("--ext", f"{k}={json.dumps(v)}")]
     if by:
         opts += ["--by", by]
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", due):
@@ -1054,6 +1133,7 @@ def _use_inbox(root: Path, who: Who, ticket: str, part: str, iid: str) -> dict:
     m = inbox_mod.show(root, part, src, ref)
     body = inbox_mod.as_markdown(part, m, INBOX_NOTE[part])
     _no_secret(root, body)
+    _mark_outside(root, ticket)
     attached = _attach(root, ticket, f"{m['title'][:80]}.md", body, who.by)
     store.mark_used(root, ticket, part, m["id"], who.by, attached)
     return {
@@ -1073,8 +1153,8 @@ def to_orch_inbox(root: Path, who: Who, iid: str) -> dict:
     """ORCH-4006: Send to Inbox. The person copies one mail into the workspace's Inbox (from outside, source
     mail): the mail as a file (from, to, cc, date, subject, text) and its subject as the words. Read only: the
     mail source is only read (`show`), nothing is sent or changed there. A mail waits in the Inbox until a
-    person puts it on a ticket (it is never matched by itself: a From line can be forged) and never starts a
-    helper. The same mail again stays one item."""
+    person puts it on a ticket, or by itself when mail sorting is on and it names a clear booking code
+    (ORCH-4499: a From line can be forged, so nothing else counts), and never starts a helper. The same mail again stays one item."""
     need_person(who, "send a mail to the Inbox")
     try:
         from orch import inbox_drop
@@ -1394,6 +1474,7 @@ def wa_use(
     body = _wa_markdown(c, part, left_out)
     _no_secret(root, body)  # the whole file once more, as it goes out
     name = f"WhatsApp {_wa_label(c['name'])} {out['first']} to {out['last']}.md"
+    _mark_outside(root, ticket)
     attached = _attach(root, ticket, name, body, who.by)
     store.mark_used(root, ticket, "messages", c["id"], who.by, attached)
     # what was done, never the chat's name or words
@@ -1806,16 +1887,22 @@ def meetings_service(
 ) -> dict:
     """Where orch Companion sends recordings: our transcription service (address and key), or the one the relay
     admin gives this workspace (relay). Only the person sets it."""
+    if url is None and not relay and not off:
+        return meetings_live.service_status(root)
     if relay:
         need_person(who, "use the transcription service from the relay")
-        return meetings_live.use_relay(root)
-    if off:
+        ans = meetings_live.use_relay(root)
+    elif off:
         need_person(who, "turn the transcription service off")
-        return meetings_live.remove_service(root)
-    if url is None:
-        return meetings_live.service_status(root)
-    need_person(who, "set where call recordings are sent")
-    return meetings_live.set_service(root, url, token or "")
+        ans = meetings_live.remove_service(root)
+    else:
+        need_person(who, "set where call recordings are sent")
+        ans = meetings_live.set_service(root, url, token or "")
+    # Companion hears of the change at once (the wanted file is renewed), not at the next look: a service that
+    # was turned off must not stay in that file, where the self-check would keep it.
+    with contextlib.suppress(Refused, OSError):
+        meetings_live.look(root)
+    return ans
 
 
 def meetings_now(root: Path, who: Who) -> dict:
@@ -1917,6 +2004,7 @@ def _use_meeting(root: Path, who: Who, ticket: str, mid: str) -> dict:
     m = meetings_mod.load(root, mid)
     body = meetings_mod.as_markdown(m, True, MEETING_NOTE)
     _no_secret(root, body)
+    _mark_outside(root, ticket)
     attached = _attach(root, ticket, f"{m['title']}.md", body, who.by)
     store.mark_used(root, ticket, "meetings", mid, who.by, attached)
     return {

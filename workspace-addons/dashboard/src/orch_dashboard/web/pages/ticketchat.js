@@ -263,6 +263,7 @@ function tcComposer(t) {
   // the one message box (option A); into a group no files (they go through the ticket page)
   const names = shared ? tcOthers(tcGroupOf(t)).map(m => '@' + clean(m.name)).filter(n => n.length > 1) : [];
   return h('div', {className:'chat-composer-area', 'data-key':'composer-' + t.id},
+    typeof serverSigninNotices === 'function' ? serverSigninNotices(t, {chat:true}) : null,
     // draft A: one row (Attach, the words, Send), not a tall box
     chatBox(t.id, {label:shared ? 'Message everyone in this chat' : 'Message your helper about this ticket', attach:!shared, max:2000, layout:'row'}),
     names.length ? chatText('p', 'meta', 'Type ' + names.join(' or ') + ' to ask that workspace\'s helper.') : null);
@@ -298,8 +299,8 @@ function tcSharedBlock(t) {
   return h('section', {'data-key':'ticket-chat-shared'}, h('h3', {className:'info-label'}, 'Media, links and files · ' + total),
     h('div', {className:'segmented info-tabs', role:'group', 'aria-label':'Media, links and files'}, ['media', 'files', 'links'].map(k =>
       h('button', {type:'button', className:'btn sm', 'aria-pressed':String(k === tab), 'data-chat-action':'info-tab', 'data-tab':k, 'data-key':'info-tab-' + k}, words[k][0]))),
-    list.length ? h('div', {className:'info-card'}, list.slice(0, 12).map(it => h('a', {className:'info-row', href:it.href || it.download || href(t.id),
-      target:it.href && /^https:/.test(it.href) ? '_blank' : null, rel:it.href && /^https:/.test(it.href) ? 'noopener noreferrer' : null, 'data-key':'shared-' + it.key},
+    list.length ? h('div', {className:'info-card'}, list.slice(0, 12).map(it => h(it.plain ? 'div' : 'a', {className:'info-row', href:it.plain ? null : it.href || it.download || href(t.id),
+      target:/^https?:/i.test(it.href || '') ? '_blank' : null, rel:/^https?:/i.test(it.href || '') ? 'noopener noreferrer' : null, 'data-key':'shared-' + it.key},
       h('span', {className:'info-tile', 'aria-hidden':'true'}, iconEl(it.type === 'link' || it.type === 'pr' ? 'link' : it.type === 'picture' ? 'image' : 'file')),
       h('span', {className:'grow'}, clean(it.title || it.name), it.meta ? chatText('span', 'meta', it.meta) : null))))
       : fromChat ? null : chatText('p', 'meta', words[tab][1]), fromChat);

@@ -289,6 +289,24 @@ test('ORCH-250 / ORCH-2593: an open step no longer turns Close it off, the page 
   assert.ok(!ok.some(n => n.attrs['data-key'] === 'ticket-review-open-steps'));
 });
 
+test('ORCH-4615: with open sub-tickets the page says how many and the closing button says they stay open; one click, no second ask', () => {
+  const hh = (...a) => Object.assign(h(...a), {append(...k) { this.children.push(...k); }});
+  const moves = [], list = [{id:'a', status:'review'}, {id:'k1', parent:'a', status:'ready'}, {id:'k2', parent:'a', status:'active'}, {id:'k3', parent:'a', status:'done'}];
+  const c = {h:hh, document:{addEventListener(){}}, addEventListener(){}, array:v => Array.isArray(v) ? v : [], locks:new Set(), snapshot:false, render(){}, iconEl:n => n, tickets:() => list,
+    window:{DashHelpers:helpers, orch:{toast(){}}}, moveTicket:(...x) => moves.push(x)};
+  vm.createContext(c); vm.runInContext(ticketSrc, c); vm.runInContext(startSrc, c);
+  const view = nodes(c.ticketChangesEditor(list[0])), buttons = view.filter(n => n.tag === 'button');
+  assert.ok(!buttons.some(b => text(b) === 'Close it'));
+  const close = buttons.find(b => text(b) === 'Close, leave 2 open');
+  assert.ok(close);
+  assert.match(text(view.find(n => n.attrs?.['data-key'] === 'ticket-review-open-kids')), /2 of 3 sub-tickets still open/);
+  assert.deepEqual(buttons.filter(b => /primary/.test(b.attrs.className)).map(text), ['Keep working'], 'one filled button');
+  close.onclick();
+  assert.equal(moves[0][1], 'done'); assert.equal(moves[0][3].kids_ok, true);
+  list[1].status = 'done'; list[2].status = 'dropped';
+  assert.ok(nodes(c.ticketChangesEditor(list[0])).some(n => n.tag === 'button' && text(n) === 'Close it'));
+});
+
 // ---- ORCH-236 (bug hunt round 2 on the Tickets page and the ticket page)
 test('ORCH-236: the Needs you view lists exactly what the Needs you number counts', () => {
   const items = [{id:'q', status:'waiting', questions:[{id:'q1', text:'Which?'}]}, {id:'r', status:'review'},

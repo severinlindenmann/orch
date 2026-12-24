@@ -19,14 +19,14 @@ const cwSaveAsked = () => { try { cwStore?.setItem('orch.chat.asked', JSON.strin
 // ---------------------------------------------------------------- plain data (tested in tests/chatwork.test.js)
 // What a pick does, before sending.
 function cwDoes(it) {
-  if (it.kind === 'person') return it.can_tell ? it.label + ' gets told' : it.label + ' has no phone to tell';
+  if (it.kind === 'person') return it.label + (it.can_tell ? ' gets told' : it.relay ? ' has no phone to tell' : ' is not told');  // no relay here: no word about phones
   if (it.kind === 'helper') return it.label + ' is asked too';
   return 'The helper gets the context of ' + it.label;
 }
 // What a mention did, after sending (the result core kept on the message).
 function cwDid(m) {
   const n = m.label || '';
-  return {told:n + ' was told', no_phone:n + ' has no phone to tell', not_told:n + ' could not be told', asked:n + ' was asked too',
+  return {told:n + ' was told', no_phone:n + ' has no phone to tell', no_relay:n + ' was not told', not_told:n + ' could not be told', asked:n + ' was asked too',
     not_asked:n + ' could not be asked'}[m.result] || 'The helper got the context of ' + n;
 }
 // The words before the caret: an open "@" or "#" pick ({kind:'at'|'work', q, at}) or null.
@@ -345,13 +345,14 @@ function cwMeter(meter) {
 }
 
 // ---------------------------------------------------------------- what goes out with the message
+hcPicks = text => cwUi.mentions.filter(m => String(text || '').includes('@' + m.label)).slice(0, 8);
+hcPutPicks = picks => picks.forEach(p => { if (!cwUi.mentions.some(m => m.kind === p.kind && m.id === p.id)) cwUi.mentions.push(p); });
 const cwSayWithoutWork = chatSayArgs;
 chatSayArgs = args => {
   const out = cwSayWithoutWork(args);
   if (!cwLive()) return out;
-  const field = cwField(), text = String(out.text || '');
-  const picked = cwUi.mentions.filter(m => text.includes('@' + m.label));
-  if (picked.length) out.mentions = picked.slice(0, 8).map(m => ({kind:m.kind, id:m.id}));
+  const picked = hcPicks(out.text);
+  if (picked.length) out.mentions = picked.map(m => ({kind:m.kind, id:m.id}));
   if (out.new) {
     const p = cwUi.pending;
     if (p.on) out.on = {kind:p.on.kind, id:p.on.id, anyway:!!p.on.anyway};

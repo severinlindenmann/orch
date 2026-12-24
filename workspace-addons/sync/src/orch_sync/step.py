@@ -14,7 +14,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from orch import macheld, procs, syncgate, tickets
 from orch.errors import Refused as CoreRefused
 
-from . import cli, history, incoming, merge, paths, pause, records, repo, scan, stagecache
+from . import cli, hiding, history, incoming, merge, paths, pause, records, repo, scan, stagecache
 from . import problems as storage
 
 MB = 1_000_000
@@ -354,7 +354,7 @@ def stage(root, head, index, state, now):
     old = entries(root, head)
     repo.git(root, "read-tree", head or "--empty")
     _read_tree_cached(root, head, index)
-    to_add = []
+    to_add, shown = [], {}
     names = set(old)
     work = repo.safe(root, "")
     for parent, dirs, files in os.walk(repo.safe(root, "tickets"), followlinks=False):
@@ -420,6 +420,11 @@ def stage(root, head, index, state, now):
                     elif mac_held and path not in old:
                         state["skipped"].append(f"{path}: {MAC_HELD}")
                     continue
+                if paths.TICKET.fullmatch(path):  # ORCH-4774: a password in its chat or questions stays here
+                    copy = hiding.view(root, path, data, blob(root, old.get(path)))
+                    if copy != data:
+                        shown[path] = copy
+                        continue
                 to_add.append(path)
             except FileNotFoundError:
                 if paths.TICKET.fullmatch(path):
@@ -453,6 +458,8 @@ def stage(root, head, index, state, now):
                 else:
                     state["skipped"].append(f"{path}: {e}")
     _add_all(root, index, to_add)
+    for path, copy in shown.items():
+        put(root, index, path, copy)
     # Purge only excluded folders whose ticket JSON was never tracked in HEAD.
     excluded = {
         p
@@ -516,6 +523,37 @@ def commit(root, tree, parents, now):
         .stdout.decode()
         .strip()
     )
+
+
+def sendable(root, head, remote, now):
+    """The commit to push (ORCH-4774): `head`, or, when an unpushed commit still shows a password from a chat or
+    a question (its key was saved later, or an older orch committed it), one new commit on the remote's with the
+    same files and that password hidden. The older commits then stay on this computer."""
+    known = {(p, e[1]) for p, e in entries(root, remote).items()}
+    todo, unsent = {}, [head] + (["--not", remote] if remote else [])
+    for rev in repo.git(root, "rev-list", *unsent).stdout.decode().split():
+        todo.update({(p, e[1]): None for p, e in entries(root, rev).items() if paths.TICKET.fullmatch(p)})
+    by_oid = {}
+    for p, o in todo.keys() - known:
+        by_oid.setdefault(o, []).append(p)
+    if all(
+        hiding.view(root, p, data) == data
+        for o, data in blobs(root, by_oid, sizes(root, by_oid))
+        for p in by_oid[o]
+    ):
+        return head
+    with syncgate.hold(root), tempfile.TemporaryDirectory(dir=repo.local_dir(root)) as folder:
+        index = Path(folder) / "index"
+        repo.git(root, "read-tree", head, index=index)
+        for p, e in entries(root, head).items():
+            if (p, e[1]) in todo and (p, e[1]) not in known:
+                put(root, index, p, hiding.view(root, p, blob(root, e)))
+        tree = repo.git(root, "write-tree", index=index).stdout.decode().strip()
+        validate_tree(root, tree)
+        new = commit(root, tree, [remote], now)
+        repo.git(root, "update-ref", "refs/heads/orch-state", new, head)
+        repo.git(root, "read-tree", new)
+    return new
 
 
 def held_ticket(root, path, doc, local, remote):
@@ -798,9 +836,10 @@ def renumber(root, index, now, merges=None, *, held, live=False):
         path = f"tickets/{tid}.json"
         if live:
             with tickets.sync_apply(root, tid):
-                if repo.safe(root, path).read_bytes() != blob(root, rows[path]):
+                live, committed = repo.safe(root, path).read_bytes(), blob(root, rows[path])
+                if hiding.view(root, path, live, committed) != committed:
                     raise Busy(f"{path}: busy")
-                write(root, path, encoded(doc))
+                write(root, path, hiding.restore(root, path, encoded(doc), live))
         else:
             merges[path] = {"selected": doc, "now": now}
         put(root, index, path, encoded(doc))
@@ -830,7 +869,12 @@ def apply(root, old, new, state, merges=None):
             previous, data = blob(root, before.get(path)), blob(root, after.get(path))
             current = p.read_bytes() if p.is_file() and not repo.is_link(p) else None
             regular = not p.exists() or (stat.S_ISREG(p.lstat().st_mode) and p.stat().st_nlink == 1)
-            if not regular or current not in (previous, data):
+            seen = current  # what sync may show of it: its own words are compared as they were committed
+            if regular and current not in (None, previous, data) and paths.TICKET.fullmatch(path):
+                seen = next(
+                    (v for v in (previous, data) if v and hiding.view(root, path, current, v) == v), current
+                )
+            if not regular or seen not in (previous, data):
                 if unstageable(root, path):
                     # A local file stage keeps out (General, broken, too big, a link): it stays as it is and
                     # the merged version stays committed, so nothing is lost and nothing else waits for it.
@@ -845,7 +889,7 @@ def apply(root, old, new, state, merges=None):
                 inputs = merges[path]
                 # On recovery an already-applied file uses the original local input.
                 local = (
-                    incoming.strict_load(current or b"{}") if current == previous else inputs.get("local", {})
+                    incoming.strict_load(previous or b"{}") if seen == previous else inputs.get("local", {})
                 )
                 if "selected" in inputs:
                     checked = merge_document(
@@ -857,10 +901,12 @@ def apply(root, old, new, state, merges=None):
                     )
                 if checked != incoming.strict_load(data):
                     raise Busy(f"{path}: busy")
+            if seen == data:
+                continue  # an interrupted apply already replaced this path
+            if data is not None and current not in (None, previous) and paths.TICKET.fullmatch(path):
+                data = hiding.restore(root, path, data, current)
             plan.append((path, p, current, data))
         for path, p, current, data in plan:
-            if current == data:
-                continue  # an interrupted apply already replaced this path
             if (p.read_bytes() if p.is_file() else None) != current:
                 raise Busy(f"{path}: busy")  # a plain file writer slipped in since the check
             try:
@@ -875,6 +921,9 @@ def apply(root, old, new, state, merges=None):
     repo.git(root, "update-index", "--refresh", allowed_codes=(0, 1))
 
 
+BUSY = "Sync is already running"  # another pass holds the step lock: not a problem of this one
+
+
 @contextlib.contextmanager
 def step_lock(root):
     p = repo.safe(root, "run/sync/step.lock")
@@ -883,18 +932,19 @@ def step_lock(root):
             fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
             if not _lock_stale(p):
-                raise repo.Refused("Sync is already running") from None
+                raise repo.Refused(BUSY) from None
             p.unlink(missing_ok=True)
             fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(procs.own_token())
     from .approval import manifest_cache
 
-    token = manifest_cache.set({})
+    token, hider = manifest_cache.set({}), hiding.hider_cache.set({})
     try:
         yield
     finally:
         manifest_cache.reset(token)
+        hiding.hider_cache.reset(hider)
         p.unlink(missing_ok=True)
 
 
@@ -1142,6 +1192,7 @@ def _run(root, reason, now, remote_allowed):
                     break
                 # A push transfers history, not just the current tree. Validate every
                 # outgoing tree, scanning full blob bytes (including unchanged blobs).
+                head = sendable(root, head, remote, now)
                 revisions = [head] + (["--not", remote] if remote else [])
                 for outgoing in repo.git(root, "rev-list", *revisions).stdout.decode().splitlines():
                     validate_tree(root, outgoing)
@@ -1258,7 +1309,7 @@ def _settle_unapplied(root, state, head):
             p = repo.safe(root, path)
             live = p.read_bytes() if p.is_file() and not repo.is_link(p) else None
             data = blob(root, rows.get(path))
-            if live == data:
+            if live == data or (live and data and hiding.view(root, path, live, data) == data):
                 pending.pop(path)
         except (ValueError, OSError):
             continue

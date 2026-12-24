@@ -2983,7 +2983,7 @@ def rp_card(body, expect):
 
 
 def rp_statement(c):
-    """relay-partners.md section 6: read a hello, accept or state statement; 'ok' or the refusal code."""
+    """relay-partners.md section 6: read a hello, accept, state or link statement; 'ok' or the refusal code."""
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -2998,7 +2998,9 @@ def rp_statement(c):
         return "bad_field"
     if type(m["created_ms"]) is not int or not 0 <= m["created_ms"] <= 2**53 - 1:
         return "bad_field"
-    if any(not isinstance(v, str) for k, v in m.items() if k not in ("v", "created_ms")):
+    if "ver" in m and (type(m["ver"]) is not int or m["ver"] < 1):
+        return "bad_field"
+    if any(not isinstance(v, str) for k, v in m.items() if k not in ("v", "created_ms", "ver")):
         return "bad_field"
     try:
         Ed25519PublicKey.from_public_bytes(key).verify(sig, b"orch-sig-v1\x00" + c["purpose"].encode() + b"\x00" + b)
@@ -4243,6 +4245,16 @@ for f in cg_files:
 for prefix in ("valid-", "invalid-"):
     if not any(f.name.startswith(prefix) for f in cg_files):
         fails.append(f"vectors/chat-groups: needs at least one {prefix}* vector")
+
+# The phone tests read copies of some vector files (the test bundle cannot reach this folder). A copy
+# that is not the same file tests an older contract and stays green (ORCH-3693 added speech cases the
+# copy never got), so every copy with a file of the same name here must be that file.
+_phone_copies = HERE.parent / "mobile" / "OrchMobileTests" / "Fixtures"
+for _copy in sorted(_phone_copies.glob("*.json")):
+    _src = HERE / "vectors" / _copy.name
+    if _src.exists() and _copy.read_bytes() != _src.read_bytes():
+        fails.append(f"vectors/{_copy.name}: the phone copy in mobile/OrchMobileTests/Fixtures differs "
+                     f"(copy the file there and run the phone tests)")
 
 # Message envelope v1 (msgsig.md): the phone tests read a copy that must be the same file,
 # and every case family the contract names is there. The behaviour itself runs in the three languages' tests.

@@ -397,6 +397,110 @@ def test_a_failed_ack_brings_the_answer_again_but_the_file_lands_once(ws, rig, m
     assert again["settled"] == [] and len(attached) == 1 and not relay.results
 
 
+def _two_answers(ws, relay, pub, monkeypatch):
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    who = helper(monkeypatch)
+    relay.mac.folders["f_clients"]["files"]["big.pdf"] = b"%PDF-1.7 " + b"x" * (70 * 1024)
+    first = mac.send(ws, who, "mac.screenshot", {})["id"]
+    second = mac.send(ws, who, "mac.files_get", {"folder": "f_clients", "path": "big.pdf"})["id"]
+    relay.mac_answers(pub)
+    return first, second
+
+
+def _http(monkeypatch, answer):
+    """The real `_fetch_blob` over a relay whose file route answers `answer()` (bytes, or a core refusal)."""
+    from orch import net
+
+    monkeypatch.setattr(mac._relay(), "_cfg", lambda root: {"url": "https://relay.invalid"})
+    monkeypatch.setattr(net, "auth_headers", lambda cfg: {})
+    monkeypatch.setattr(net, "call", lambda *a, **kw: (200, answer()))
+
+
+def _core_refused(status):
+    from orch.errors import Refused as CoreRefused
+
+    e = CoreRefused("The relay can't be reached right now.")
+    e.status = status
+    return e
+
+
+REAL_FETCH = mac._fetch_blob
+
+
+def test_a_failed_file_download_keeps_the_other_answers_and_is_tried_again(ws, rig, monkeypatch):
+    relay, pub, attached = rig
+    first, second = _two_answers(ws, relay, pub, monkeypatch)
+    monkeypatch.setattr(mac, "_fetch_blob", REAL_FETCH)
+    up = {"now": False}
+
+    def answer():
+        if not up["now"]:
+            raise _core_refused(None)
+        return next(b for b in relay.blobs.values())
+
+    _http(monkeypatch, answer)
+    for _ in range(2):
+        got = mac.collect(ws)
+        assert got["later"] == 1 and len(attached) == 1  # the first file is on its ticket once
+    assert mac.request(ws, first)["state"] == "done"
+    assert mac.request(ws, second)["state"] == "open"
+    assert [r["reply_to"] for r in relay.results] == [second]  # only the open one waits at the relay
+    up["now"] = True
+    assert mac.collect(ws)["settled"] == [second]
+    assert len(attached) == 2 and not relay.results
+
+
+def test_a_file_the_relay_no_longer_has_does_not_block_later_answers(ws, rig, monkeypatch):
+    relay, pub, attached = rig
+    first, second = _two_answers(ws, relay, pub, monkeypatch)
+    relay.results.reverse()
+    monkeypatch.setattr(mac, "_fetch_blob", REAL_FETCH)
+
+    def gone():
+        raise _core_refused(404)
+
+    _http(monkeypatch, gone)
+    assert mac.collect(ws) == {"settled": [second, first], "ignored": 0, "later": 0}
+    assert mac.request(ws, second)["state"] == "unreadable" and len(attached) == 1 and not relay.results
+
+
+def test_waiting_for_an_answer_does_not_hammer_a_relay_that_keeps_the_file_back(ws, rig, monkeypatch):
+    monkeypatch.setattr(mac, "request", lambda root, rid: {"state": "open"})
+    calls, clock = [], {"t": 0.0}
+    monkeypatch.setattr(mac, "collect", lambda root, wait=0: calls.append(wait) or {"later": 1})
+    monkeypatch.setattr(mac.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(mac.time, "sleep", lambda s: clock.update(t=clock["t"] + s))
+    mac.wait_for(ws, "mq_x", 20)
+    assert len(calls) == 4
+
+
+def test_a_request_file_the_relay_did_not_take_is_removed(ws, rig, monkeypatch):
+    relay, pub, _ = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    who = helper(monkeypatch)
+    out = mac._dir(ws) / "out"
+    big = b"%PDF-1.7 " + b"x" * (70 * 1024)
+    kept = mac.send(ws, who, "mac.files_put", {"name": "a.pdf"}, file=big)["id"]
+    real = relay.call
+    for broken in ("/v1/mac/blobs", "/v1/mac/requests"):
+
+        def refuse(root, method, path, body=None, timeout=60, limit=None, broken=broken):
+            if path == broken:
+                e = mac.Refused("no")
+                e.status = 403
+                raise e
+            return real(root, method, path, body, timeout)
+
+        monkeypatch.setattr(mac, "_call", refuse)
+        with pytest.raises(mac.Refused):
+            mac.send(ws, who, "mac.files_put", {"name": "b.pdf"}, file=big)
+        assert [p.stem for p in out.glob("*.oms")] == [kept]
+    monkeypatch.setattr(mac, "_call", real)
+    (out / "mq_LEFTOVER.oms").write_bytes(b"x")  # from an older version
+    mac.collect(ws)
+    assert [p.stem for p in out.glob("*.oms")] == [kept]
+
+
 def test_an_answer_that_does_not_open_says_it_ran(ws, rig, monkeypatch):
     relay, pub, attached = rig
     mac.check_code_b(ws, _check(ws, relay, pub))
@@ -564,6 +668,123 @@ def test_files_put_takes_only_the_own_tickets_files_or_plain_workspace_files(ws,
         cli_mac._put_bytes(ws, who, ".ORCH/tickets/t_other1/artifacts/secret-plan.md")
 
 
+def test_the_page_shows_the_mac_code_a_and_the_switches_and_takes_code_b(ws, rig):
+    """ORCH-4453: the This Mac part of the Personal page reads and writes through the page server."""
+    from orch_personal import server
+
+    relay, pub, _ = rig
+    page = server._mac_page(ws)
+    assert page["on"] is True and [f["id"] for f in page["features"]] == list(mac.FEATURES)
+    assert [f["id"] for f in page["features"] if not f["on"]] == ["control"]  # wave 2 is off until turned on
+    assert page["features"][1]["label"] == "Screenshot"
+    b = _check(ws, relay, pub)
+    page = server._mac_page(ws)
+    assert page["code"]["code_a"] and page["macs"][0]["checked"] is False
+    with pytest.raises(mac.Refused, match="six digits"):
+        server._act(ws, "mac_code_b", {"code": "12ab"})
+    assert server._act(ws, "mac_code_b", {"code": b})["checked"] is True
+    assert server._mac_page(ws)["macs"][0]["checked"] is True
+    page = server._act(ws, "mac_feature", {"feature": "clipboard", "on": False})
+    assert {f["id"]: f["on"] for f in page["features"]}["clipboard"] is False
+    with pytest.raises(mac.Refused):
+        server._act(ws, "mac_feature", {"feature": "clipboard", "on": "no"})
+    with pytest.raises(mac.Refused):
+        server._act(ws, "mac_feature", {"feature": "mouse", "on": True})
+
+
+def test_the_page_shows_this_mac_off_without_asking_the_relay(ws):
+    from orch_personal import server
+
+    page = server._mac_page(ws)
+    assert page["on"] is False and page["macs"] == [] and len(page["features"]) == len(mac.FEATURES)
+
+
+def test_a_helper_cannot_change_the_second_lock_through_the_page(ws, rig, monkeypatch):
+    from orch_personal import server
+
+    helper(monkeypatch)
+    monkeypatch.setattr(server, "_person", api.who_from_env)
+    with pytest.raises(mac.Refused, match="Only the person"):
+        server._act(ws, "mac_feature", {"feature": "clipboard", "on": False})
+    with pytest.raises(mac.Refused, match="Only the person"):
+        server._act(ws, "mac_code_b", {"code": "123456"})
+
+
+def test_a_checked_mac_with_another_key_needs_a_new_check_on_the_page_and_home(ws, rig):
+    """ORCH-4453: the page and Home say which Mac changed, and a new check clears it."""
+    from orch_personal import server
+
+    relay, pub, _ = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    mid = relay.mac.id
+    was = mac.load(ws)["macs"][mid]["fingerprint"]
+    with mac.locked(ws) as st:  # the Mac shows another key than the one the person checked
+        st["macs"][mid]["sign_key"] = "AAAA"
+    m = server._mac_page(ws)["macs"][0]
+    assert m["checked"] is False and m["changed_ms"] and m["was"] == was and m["was_checked_at"]
+    home = api.today(ws, api.Who(helper=False, by="human:anna"))
+    tile = next(t for t in home["parts"] if t["part"] == "mac")
+    assert tile["state"] == "stopped" and tile["status"] == "1 of 1 stopped"
+    assert any(
+        n["part"] == "mac" and n["tone"] == "bad" and "needs a new check" in n["title"]
+        for n in home["needs_you"]
+    )
+    import hashlib
+
+    with mac.locked(ws) as st:  # a new round for the Mac as it is now (the Mac side is covered by _check)
+        now = mac._now_ms()
+        st["rounds"]["mr_again"] = {
+            "state": "codes",
+            "mac": mid,
+            "at_ms": now,
+            "codes_ms": now,
+            "code_a": "111111",
+            "code_b": hashlib.sha256(b"orch-mac-b222222").hexdigest(),
+            "sign_key": st["macs"][mid]["sign_key"],
+        }
+    assert server._mac_page(ws)["code"]["until_ms"] == now + mac.ROUND_MS
+    server._act(ws, "mac_code_b", {"code": "222 222"})
+    m = server._mac_page(ws)["macs"][0]
+    assert m["checked"] is True and not m.get("changed_ms") and not m.get("was")
+
+
+def test_the_page_lists_what_helpers_asked_the_mac_and_home_shows_the_macs(ws, rig, monkeypatch):
+    from orch_personal import server
+
+    relay, pub, _ = rig
+    home = api.today(ws, api.Who(helper=False, by="human:anna"))
+    tile = next(t for t in home["parts"] if t["part"] == "mac")
+    assert tile["state"] == "attn"  # no Mac checked yet
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    who = helper(monkeypatch)
+    r = mac.send(ws, who, "mac.screenshot", {"target": "window"})
+    relay.mac_answers(pub)
+    mac.wait_for(ws, r["id"], 5)
+    monkeypatch.delenv("ORCH_RUN")
+    page = server._mac_page(ws)
+    assert page["workspace"] == "Pilatus" and page["code"] is None
+    row = page["lately"][0]
+    assert row["what"] == "Screenshot" and row["ended"] == "done" and row["ticket"] == "t_abc123"
+    assert not any(x.get("action") for x in page["lately"])  # never the raw request
+    store.update_settings(ws, lambda d: d["parts"]["mac"].setdefault("features", {}).update(files_put=False))
+    home = api.today(ws, api.Who(helper=False, by="human:anna"))
+    tile = next(t for t in home["parts"] if t["part"] == "mac")
+    assert tile["macs"][0]["name"] and tile["uses"].endswith("off here: Put a file, Mouse and keyboard")
+
+
+def test_odd_saved_rounds_and_requests_never_break_home_or_the_page(ws, rig):
+    from orch_personal import server
+
+    with mac.locked(ws) as st:
+        st["rounds"]["mr_bad"] = {"state": "codes", "codes_ms": mac._now_ms()}  # no Mac, no code A
+        st["rounds"]["mr_none"] = {"state": "codes", "at_ms": None, "mac": "ph_x", "code_a": "111111"}
+        st["requests"]["mq_odd"] = {"action": "mac.nothing", "at_ms": mac._now_ms()}
+    home = api.today(ws, api.Who(helper=False, by="human:anna"))
+    assert any(t["part"] == "mac" for t in home["parts"])
+    page = server._mac_page(ws)
+    assert page["code"] is None and page["lately"] == []
+
+
 # ---------------------------------------------------------------- wave 2: a watched session (ORCH-4580)
 
 
@@ -575,6 +796,43 @@ def test_mouse_and_keyboard_are_off_here_until_the_person_turns_them_on(ws, rig,
         mac.send(ws, who, "mac.session", {"minutes": 5, "apps": ["com.apple.iWork.Numbers"]})
     mac.set_feature(ws, "control", True)
     mac.send(ws, who, "mac.session", {"minutes": 5, "apps": ["com.apple.iWork.Numbers"]})
+
+
+def test_a_session_can_be_ended_after_mouse_and_keyboard_was_turned_off(ws, rig, monkeypatch):
+    relay, pub, _ = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    who = helper(monkeypatch)
+    mac.set_feature(ws, "control", False)  # by hand, not only the default
+    with pytest.raises(mac.Refused, match="turned off"):
+        mac.send(ws, who, "mac.control", {"sid": "ms_" + "A" * 26})
+    r = mac.send(ws, who, "mac.session_end", {"sid": "ms_" + "A" * 26})
+    assert relay.requests[r["id"]]["outer"]["action"] == "mac.session_end"
+
+
+def test_why_a_session_did_not_start_or_a_file_did_not_come_is_said(ws):
+    rec = {"action": "mac.session", "state": "refused", "decided": "rule", "reason": "front_never_listed"}
+    assert "in front" in mac.explain(rec) and "already running" not in mac.explain(rec)
+    rec = {"action": "mac.screenshot", "state": "failed", "reason": "upload_failed"}
+    assert (
+        mac.explain(rec) == "Screenshot: it ran on the Mac, but its file did not reach the relay. Ask again."
+    )
+
+
+def test_adding_this_mac_names_its_own_next_step(ws, rig, capsys):
+    assert cli.main(["--dir", str(ws), "add", "mac"]) == 0
+    out = capsys.readouterr().out
+    assert "orch personal mac status" in out and "way.toml" not in out
+
+
+def test_the_page_shows_a_session_as_one_row_not_each_step(ws, rig):
+    from orch_personal import server
+
+    with mac.locked(ws) as st:
+        for i, action in enumerate(
+            ["mac.session", *["mac.control"] * 25, "mac.screen_read", "mac.session_end"]
+        ):
+            st["requests"][f"mq_{i}"] = {"action": action, "at_ms": mac._now_ms(), "state": "done"}
+    assert [r["what"] for r in server.mac_lately(ws)] == ["Mouse and keyboard"]
 
 
 def test_a_helper_runs_a_session_steps_and_screen_land_on_its_ticket(ws, rig, monkeypatch, capsys):

@@ -67,6 +67,10 @@ color}}` and the file page shows the badge and name above the file; `false` → 
 The person switches it in the dashboard (Settings → Add-ons → Publish: "Show workspace name and icon on shared pages");
 the core records it per machine (orch home `shared-pages.json`) and sends `PATCH /v1/me {show_on_shared_pages}` to publish. Only a person may change it: the core refuses `agent:*`
   callers (vectors `shared_pages_set`); publish cannot tell them apart, so the core is where this is enforced.
+
+`link_previews` (publish workspace record, default `true`, ORCH-4629): whether chats show a preview of the workspace's file
+links (publish-api.md "Chat preview cards"). Same rules as `show_on_shared_pages`: "Show a preview in chats" on the same
+Settings page, `orch look link-previews on|off`, kept per machine in the orch home `link-previews.json`, only a person.
 App pages (`/a/<name>`) are the workspace's own and are not changed.
 
 ## Workspace profile card (dashboard)
@@ -75,7 +79,7 @@ Settings → General → *Workspace profile* holds the name, ONE description, ta
 saved locally (`config set workspace.description`, a plain action, no proof) and, when a relay (or publish) is turned on, the same
 text and the tags are sent to the first one that is connected, through the **same proposal path** as `orch relay|publish profile`: `PATCH /v1/me
 {description, tags}` → pending → the owner approves it in the admin portal → `description_by = workspace`. The card
-shows "Waiting for relay approval" while `whoami.pending` is set and "Live on relay" after; the name on the relay is
+shows "Waiting for the Relay owner’s OK" while `whoami.pending` is set and "Live on Relay" after; the name on the relay is
 shown read only. Only the first connected service gets the proposal (relay before publish): the profile is one text with
 one owner answer, and a workspace rarely runs both; the card shows that service's state. Icon and colour apply at once (`look set`). Relay rows appear only when the relay is on (AGENTS.md R1.1).
 

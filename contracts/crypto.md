@@ -61,8 +61,12 @@ header JSON  = {"name": "report.pdf", "type": "application/pdf", "size": 12345}
   scan lets exactly that token through, only in a link to that app on this workspace's publish server (the
   same `mask_own_links`); the ticket file keeps the link as `?token=…`. Any other secret is still refused.
 - The browser page fetches `/f/<id>/blob`, decrypts with WebCrypto (`importKey("raw")` + `decrypt({name: "AES-GCM", iv, additionalData, tagLength: 128})`), then offers the download.
-- Cap: 100 MB = 100 × 1024 × 1024 bytes of **file content** (env `PUBLISH_MAX_FILE_MB`, default 100). The server accepts blobs up to cap + 64 KiB + 36 bytes (header + overhead). One-shot GCM in memory is fine at this size.
+- Cap: 100 MB = 100 × 1024 × 1024 bytes of **file content** (env `PUBLISH_MAX_FILE_MB`, default 100). The server accepts blobs up to cap + 64 KiB + 36 bytes (header + overhead). The sender may encrypt piece by piece (the blob is the same); the browser decrypts in one go, tried up to 500 MB.
 - Test vectors: `vectors/publish-blob-v1.json` (one good blob, one good blob with a `note`, plus `wrong key` and `truncated` cases that must fail). Python, Rust (tests only) and the browser JS must all pass them.
+- The **chat preview** of a file is **not** encrypted (ORCH-4629): chat apps read it without the key. It holds the kind of
+  file, the workspace name (while shown on shared pages), for a picture a small cropped copy without metadata, and a text
+  line only when the sender wrote one. Never the file name, the note, the size or the key. On by default; the person turns
+  it off per workspace, `--no-preview` per file. publish-api.md "Chat preview cards".
 - Apps are **not** encrypted.
 - Folder bundle (`orch publish file <folder>`, a small site of html + css + js + json): the OPF1 header has
   `"type": "application/vnd.orch.bundle"` and `"name": "<folder name>"`; the file bytes are a bundle:
@@ -124,3 +128,27 @@ Not end to end, on purpose: the admin must be able to read agent communication.
 ## 4. A person's Mac (ORCH-4450)
 
 Sealing and the key check between a workspace and a person's Mac: mac.md §1.
+
+## 5. The encrypted copy of a workspace (ORCH-4876)
+
+The sync add-on's daily copy into a folder the person picked. The folder's owner (a cloud drive) sees only sizes, times
+and the workspace's folder name. Code: `workspace-addons/sync/src/orch_sync/safecopy.py`.
+
+- Recovery code: 20 random bytes as base32, 8 groups of 4. The workspace keeps it in `.orch/secrets/sync-copy.json`; the
+  person writes it down. Lost code and lost workspace = the copy can't be read. No rotation in the prototype.
+- The dashboard shows the code only to the owner's own session (`POST /api/copy-code`, never stored, cached or logged;
+  ORCH-5201). `orch sync act copy-code`, `copy-on`, `copy-off` and `copy-written` refuse a helper.
+- Keys: HKDF-SHA256(code bytes, no salt, info `orch-sync-copy-v1`, 64 bytes). First 32: AES-256-GCM. Last 32: names.
+- Every file in the folder: `"OSC1" | nonce, 12 random bytes | ciphertext+tag`. AAD = `"OSC1"` + the file's own name, so
+  files can't be swapped or renamed.
+- `parts/<first 2>/<name>`: at most 8 MiB of one file. `name` = HMAC-SHA256(names key, plain bytes), hex: the same
+  content is stored once.
+- `days/<YYYY-MM-DDTHHMMSSZ>.orchcopy`: zlib of the JSON `{"schema": "orch.sync-copy/1", "made_at", "workspace",
+  "synced", "files": [[path in .orch, size, [part names]], ...]}`, written last. The newest 14 stay; parts no day needs are removed.
+- `synced`: sync was on once in this workspace, so it may hold another computer's history lines; a restore then shows them
+  as unverified, as before (history.md). Missing counts as true.
+- A restore needs a workspace with no tickets; the unused starter task of `orch init` does not count and makes way. It then
+  says what is not in the copy and must be set again (settings, logins and keys, a new encrypted copy) and, for a
+  `synced` copy, that unproven history lines stay "not verified here".
+- In the copy: `ticket-counter.json`, `tickets/` (with files and evidence), `evidence/`, `chat/`, `run/own-lines/`. Never: `secrets/`,
+  settings, links, files and folders named like a key (`.env`, `*.pem`, ...).

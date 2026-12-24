@@ -171,12 +171,12 @@
   function relayRow() {
     const svc = look.service;
     if (!svc) return null;
-    const where = svc === 'publish' ? 'publish' : 'relay';
+    const where = svc === 'publish' ? 'Publish' : 'Relay';  // the add-on's name (docs/wording.md)
     const pend = look.waiting;
-    return n('div', {className: 'card-row', 'data-key': 'pf-relay-row'}, n('span', {className: 'set-label'}, 'On the ' + (where === 'relay' ? 'phone link' : where)),
+    return n('div', {className: 'card-row', 'data-key': 'pf-relay-row'}, n('span', {className: 'set-label'}, 'On ' + where),
       n('div', {className: 'grow'},
-        look.relay_name ? n('p', {className: 'set-ctl', 'data-testid': 'profile-relay-name'}, 'Name on ' + (where === 'relay' ? 'phone link' : where) + ': ' + look.relay_name + ' — set by the ' + (where === 'relay' ? 'phone link' : where) + ' owner') : null,
-        n('p', {className: 'meta lk-pending', 'data-testid': 'profile-relay-state'}, pend ? 'Waiting for ' + (where === 'relay' ? 'phone link' : where) + ' approval' : 'Live on ' + (where === 'relay' ? 'phone link' : where)),
+        look.relay_name ? n('p', {className: 'set-ctl', 'data-testid': 'profile-relay-name'}, 'Name on ' + where + ': ' + look.relay_name + ' — set by the ' + where + ' owner') : null,
+        n('p', {className: 'meta lk-pending', 'data-testid': 'profile-relay-state'}, pend ? 'Waiting for the ' + where + ' owner’s OK' : 'Live on ' + where),
         pend && look.pending != null ? n('p', {className: 'meta'}, look.pending ? 'Proposed: “' + look.pending + '”' : 'Proposed: remove the description') : null,
         pend && look.pending_tags ? n('p', {className: 'meta'}, look.pending_tags.length ? 'Proposed tags: ' + look.pending_tags.join(', ') : 'Proposed: remove all tags') : null));
   }
@@ -199,7 +199,7 @@
           n('p', {className: 'meta'}, 'The name shown for this workspace, up to 60 characters. Your folder keeps its own name.')], 'name'),
         profileRow('Description', n('p', {className: shownDescription() ? '' : 'meta', 'data-key': 'pf-description-value'}, shownDescription() || 'Not set'),
           [n('input', {className: 'input', type: 'text', maxlength: 280, 'data-key': 'pf-description', 'data-lk-input': 'description', 'aria-label': 'Description', value: pd.description, placeholder: 'For example: our website and newsletter'}),
-            n('p', {className: 'meta'}, 'One short line about what this workspace is for. Up to 280 characters.' + (svc ? ' It is sent to the ' + (svc === 'publish' ? 'publish' : 'phone link') + ' too, for your phone and shared pages.' : ''))], 'description'),
+            n('p', {className: 'meta'}, 'One short line about what this workspace is for. Up to 280 characters.' + (svc ? ' It is sent to ' + (svc === 'publish' ? 'Publish' : 'Relay') + ' too, for your phone and shared pages.' : ''))], 'description'),
         profileRow('Tags', tagsNow.length ? chips(tagsNow, false) : n('p', {className: 'meta'}, 'None'),
           [chips(pd.tags, true), pd.tags.length < TAGMAX ? n('div', {className: 'row'}, n('input', {className: 'input', type: 'text', maxlength: 24, 'data-key': 'pf-tag', 'data-lk-input': 'tag', 'aria-label': 'New tag', value: pd.tag, placeholder: 'tag'}),
             n('button', {type: 'button', className: 'btn sm', 'data-lk': 'tag-add', 'data-key': 'pf-tag-add'}, 'Add')) : null,
@@ -267,7 +267,7 @@
         if (body.description != null) look.pending = desc2;
         if (body.tags) look.pending_tags = body.tags;
         look.waiting = true;
-        sent.push(svc === 'publish' ? 'publish' : 'relay');
+        sent.push(svc === 'publish' ? 'Publish' : 'Relay');
       }
     }
     if (pd.icon && pd.icon !== look.icon) {  // the suggested icon, kept by the person: saved like a Change > Save
@@ -278,7 +278,7 @@
     }
     editing = false;
     pending.drop();
-    status = sent.length ? 'Saved. Sent to the ' + sent[0] + ' for approval; it goes live when the owner approves.' : 'Saved.';
+    status = sent.length ? 'Saved. Sent to ' + sent[0] + '. It goes live when the owner gives their OK.' : 'Saved.';
     statusTone = 'ok';
     repaint();
   }
@@ -307,7 +307,12 @@
           n('div', {className: 'grow'}, n('h3', {}, 'Shared pages: show workspace name and icon'),
             n('p', {className: 'meta'}, 'On files you share with a link. Turn off to show nothing.')),
           n('span', {className: 'switch-text', 'aria-hidden': 'true'}, on ? 'On' : 'Off'),
-          n('button', {type: 'button', className: 'switch', role: 'switch', 'aria-checked': String(on), 'aria-label': 'Show workspace name and icon on shared pages', 'data-lk': 'shared', 'data-key': 'lk-shared', 'data-testid': 'look-shared-pages', disabled: busy}))),
+          n('button', {type: 'button', className: 'switch', role: 'switch', 'aria-checked': String(on), 'aria-label': 'Show workspace name and icon on shared pages', 'data-lk': 'shared', 'data-key': 'lk-shared', 'data-testid': 'look-shared-pages', disabled: busy})),
+        typeof look.link_previews === 'boolean' ? n('div', {className: 'card-row lk-shared-row', 'data-key': 'lk-previews-row'},
+          n('div', {className: 'grow'}, n('h3', {}, 'Show a preview in chats'),
+            n('p', {className: 'meta'}, 'Anyone with the link, and some chat apps, can see the preview picture and title. The file itself stays encrypted.')),
+          n('span', {className: 'switch-text', 'aria-hidden': 'true'}, look.link_previews ? 'On' : 'Off'),
+          n('button', {type: 'button', className: 'switch', role: 'switch', 'aria-checked': String(look.link_previews), 'aria-label': 'Show a preview in chats', 'data-lk': 'previews', 'data-key': 'lk-previews', 'data-testid': 'look-link-previews', disabled: busy})) : null),
       null);
   }
 
@@ -386,6 +391,12 @@
         const want = look.shared_pages === false;
         const r = await run('look.shared', {on: want});
         if (r && r.ok) { look.shared_pages = want; status = want ? 'Shared pages show the workspace name and icon.' : 'Shared pages no longer show the workspace name and icon.'; statusTone = 'ok'; repaint(); }
+        break;
+      }
+      case 'previews': {
+        const want = look.link_previews === false;
+        const r = await run('look.previews', {on: want});
+        if (r && r.ok) { look.link_previews = want; repaint(); }
         break;
       }
     }

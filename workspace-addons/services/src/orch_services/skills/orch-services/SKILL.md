@@ -26,6 +26,8 @@ after they log out (their own account only, no admin rights) and says so in one 
     orch services add "Web preview" --id web-preview --port 5173 --ticket <id> -- npm run dev -- --port 5173
 
 The id is a short name in lowercase letters, digits and dashes. Everything after `--` is the command, word by word.
+A service that listens on a port always gets `--port <n>` too (not only inside its command), so orch knows the port
+is in use.
 `--cwd <folder>` runs it in a folder of this workspace (default: the workspace folder). `--auto` makes it start by
 itself.
 
@@ -35,7 +37,9 @@ itself.
 
 One command: it picks a free port of the shared range (one nothing else uses, also not a server on every address),
 serves the folder read-only as a service on the ticket, checks the link and prints it. Give the person exactly the
-printed link, never 127.0.0.1 or localhost. The same folder again prints the same link. When it is no longer needed:
+printed link, never 127.0.0.1 or localhost. The same folder again prints the same link; when another program took
+the share's port meanwhile, the same command moves the share to a free port and prints the new link (give that one,
+the old link is dead). When it is no longer needed:
 `orch services remove <id>` (the id is in the output). Never start a web server for this by hand.
 Not set up yet (it says so): the person sets `share_ports`, `share_name` (and `share_skip`, `share_check` where
 needed) in the `[services]` table of `.orch/config.toml` once.
@@ -60,7 +64,8 @@ Each service is checked: its process is alive and, when it has a port, it answer
 3 times in 10 minutes (a failed check, or the computer started it again by itself) it is Failing, and orch asks ONE
 question on the ticket that made it (a service without a ticket gets its own ticket "Services: <name> keeps
 stopping"): Restart, Stop or Look into it, Restart recommended. Never a second question while that one is open; when
-the service runs fine again for 10 minutes, orch takes the question back.
+the service runs fine again for 10 minutes, orch takes the question back. When that ticket is closed meanwhile, orch
+takes the question back there and asks it on the "Services: <name> keeps stopping" ticket.
 The person answers the question on the ticket. The next `check` reads the answer and acts on it once: Restart restarts
 the service, Stop stops it, Look into it changes nothing and only notes it on the ticket (no new question until the
 service runs fine again for 10 minutes and then fails again). `list --json` shows `health`, `failing` and the open
@@ -75,6 +80,9 @@ Services is turned on); nobody sets up a repeat. See or start it:
 
     orch services status
     orch services start             # without a service id: the regular check
+
+**After an orch update** nothing is needed: a service that ran before runs again, and one that is orch's own program
+(a shared folder, an `orch ...` command) is restarted so it uses the new code. Others keep running untouched.
 
 **Read the log** (the last 20 lines; secrets are shown as ••••••)
 

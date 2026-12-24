@@ -15,7 +15,7 @@
   const rows = NAMES.map((name, i) => ({
     kind: 'file', id: 'f_demo' + String(i).padStart(4, '0'), name, note: NOTES[i % 5], ticket: TICKETS[i % 5],
     shared: -[0.2, 1, 2, 3, 5, 6, 9, 12, 15, 20, 24, 30, 33, 40, 44, 50][i],
-    ends: [6, 0.6, null, 1.5, 20, null, 2.5, 13, null, 30, 7, null, 5, 60, null, 90][i], pinned: i === 5 ? 1 : i === 9 ? 2 : 0,
+    ends: [6, 0.6, null, 1.5, 20, null, 2.5, 13, null, 30, 7, null, 5, 60, null, 90][i], pinned: i === 5 ? 1 : i === 9 ? 2 : 0, preview: i % 3 !== 1,
   })).concat([
     {kind: 'app', id: 'rust-test', name: 'rust-test', what: 'Sleeping · Docker app', shared: -0.3, ends: null, open: 'Anyone with the link', pinned: 3},
     {kind: 'app', id: 'lunch-poll', name: 'lunch-poll', what: 'Running · Static app', shared: -4, ends: null, who: 'People on your private network'},
@@ -33,10 +33,10 @@
       title: r.name, subtitle: sub, meta: soon ? [] : [endWord(r.ends)], tag: r.kind, icon: r.kind === 'file' ? 'file' : 'globe',
       when: {at: at(r.shared), ends: r.ends == null ? null : at(r.ends)}, ...(chips.length ? {chips} : {}),
       detail: r.kind === 'file'
-        ? [{label: 'Note', value: r.note}, ...(r.ticket ? [{label: 'Ticket', value: r.ticket}] : []), {label: 'Shared', value: day(r.shared)}, {label: 'End', value: r.ends == null ? 'Kept until you delete it' : endWord(r.ends)}]
+        ? [{label: 'Note', value: r.note}, ...(r.ticket ? [{label: 'Ticket', value: r.ticket}] : []), {label: 'Shared', value: day(r.shared)}, {label: 'End', value: r.ends == null ? 'Kept until you delete it' : endWord(r.ends)}, ...(r.preview ? [{label: 'Preview in chats', value: 'On'}] : [])]
         : [{label: 'Kind', value: r.what.split(' · ')[1]}, {label: 'Published', value: day(r.shared)}, {label: 'State', value: r.what.split(' · ')[0]}, {label: 'Who can open it', value: r.open || r.who}, {label: 'End', value: r.ends == null ? 'Kept until you delete it' : endWord(r.ends)}],
       actions: r.kind === 'file'
-        ? [{label: 'Copy link', action: {op: 'link.copy', args: key}}, {label: 'Extend', action: {op: 'link.extend', args: key}}, pin, {label: 'Stop sharing', tone: 'bad', action: {op: 'link.stop', args: key}}]
+        ? [{label: 'Copy link', action: {op: 'link.copy', args: key}}, {label: 'Extend', action: {op: 'link.extend', args: key}}, pin, ...(r.preview ? [{label: 'Remove preview', action: {op: 'link.unpreview', args: key}}] : []), {label: 'Stop sharing', tone: 'bad', action: {op: 'link.stop', args: key}}]
         : [{label: 'Copy link', action: {op: 'app.copy', args: key}}, ...(/^Running/.test(r.what) ? [{label: 'Open', action: {op: 'app.open', args: key}}] : []), {label: 'Settings', action: {op: 'app.settings', args: key}}, pin],
     };
   }
@@ -62,9 +62,11 @@
       b.onclick = () => {
         if (/-(pin|unpin)$/.test(n)) { const r = rows.find(x => x.id === id); if (r) r.pinned = /-pin$/.test(n) ? ++order : 0; draw(); return; }
         if (n === 'link-stop') { stopping = id; document.getElementById('dialog-stop').showModal(); return; }
+        if (n === 'link-extend') { document.getElementById('title-extend').textContent = 'Extend ' + (rows.find(x => x.id === id)?.name || 'link'); document.getElementById('dialog-extend').showModal(); return; }
         if (n === 'app-settings') { document.getElementById('dialog-app').showModal(); return; }
+        if (n === 'link-unpreview') { const r = rows.find(x => x.id === id); if (r) r.preview = false; draw(); return; }
         info({'link-copy': 'The share address is not available in this demo, so no link was copied.', 'app-copy': "The app's private link is not available in this demo, so no link was copied.",
-          'link-extend': 'Changing the end date is not available in this demo.', 'link-open': 'The shared page is not available in this demo.', 'app-open': 'Opening the app is not available in this demo.'}[n] || 'Not available in this demo.');
+          'link-open': 'The shared page is not available in this demo.', 'app-open': 'Opening the app is not available in this demo.'}[n] || 'Not available in this demo.');
       };
     });
   }

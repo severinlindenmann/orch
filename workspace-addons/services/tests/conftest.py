@@ -87,6 +87,7 @@ def no_port_owner(monkeypatch):
     from orch_services import watch
 
     monkeypatch.setattr(watch, "listeners", lambda port: None)
+    monkeypatch.setattr(watch, "program_name", lambda pid: None)  # ps: a made-up pid has no program
 
 
 class FakeDriver:
@@ -114,6 +115,9 @@ class FakeDriver:
 
     def entry_path(self, spec):
         return Path.home() / "fake-services" / f"{spec.workspace_id}.{spec.sid}"
+
+    def installed(self, spec):
+        return self.entry_path(spec).exists()
 
     def install(self, spec):
         self.calls.append(("install", spec.sid))

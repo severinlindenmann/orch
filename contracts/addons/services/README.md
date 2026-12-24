@@ -28,7 +28,8 @@ Schema: `service.schema.json` (one record). Example: `files/web-preview.json`.
   last pass) and `recovered` (`{at, since}`: the pass that cleared failing and the start of the healthy run; cleared
   when it fails again or is stopped), `owner` (`{pid, port, own}`: whether that process listens on its port, true,
   false or null when the computer cannot tell; list and the page reuse it while the last pass is recent and the pid
-  and port still match). Fields are merged on every write
+  and port still match). `code` = the installed orch code at the last start or look, `again` = tries left to start it
+  after an update and `renew` = it still runs the old code (ORCH-4727). Fields are merged on every write
   (new file + rename). Never log text: names and counts only.
 
 ## Platform entries (never sudo, never `User=`, never a system-wide folder; home = `Path.home()`)
@@ -39,7 +40,8 @@ Schema: `service.schema.json` (one record). Example: `files/web-preview.json`.
   start = `enable` + `bootstrap` (+ `disable` again when off), stop = `bootout`, restart = `kickstart -k`, state from
   `launchctl print`.
 - Linux: `~/.config/systemd/user/orch-svc-<workspace id>-<id>.service`, `Restart=on-failure`, output
-  `append:` to the log, `WantedBy=default.target`; starts by itself = `systemctl --user enable|disable`; state from
+  `append:` to the log, `WantedBy=default.target`; with `closes_itself` in the record also `KillMode=mixed` and
+  `TimeoutStopSec=45` (a stop tells the main program only, which ends its own programs politely, ORCH-4534); starts by itself = `systemctl --user enable|disable`; state from
   `systemctl --user show` (`ActiveState`, `MainPID`, `ActiveEnterTimestamp` / `InactiveEnterTimestamp`).
   `ExecStart` words are double-quoted (`\` and `"` escaped, `$` → `$$`, `%` → `%%`). `WorkingDirectory=` and
   `append:` take the rest of the line as the path, so those are written unquoted with `%` escaped.
@@ -60,7 +62,7 @@ Schema: `service.schema.json` (one record). Example: `files/web-preview.json`.
 |---|---|
 | `list` | `{"services": [row], "unreadable": n, "note"?}`; row = `id, name, state ("running" \| "stopped" \| "failing"), since (RFC 3339 UTC), auto, important, made_by, port, url? (configured shared preview address), command, cwd, pid?, health, failing, question, depends, checked_at, stale, recovered`; `health` = `{"ok", "how": "process alive" \| "answers on its address", "text"}`, `question` = `{ticket, id, title, text, suggested}` while one is open, else `null` (`text` = what it affects, the count, `Suggested: <answer>.`); `depends` = the record's lines (cleaned, `[]` when none); `stale` = the last pass is older than 5 minutes; `recovered` = `{since}` for an hour after a fresh pass cleared failing, else `null` (never while stale). Reads only |
 | `check` | `{"checked": [{id, name, health, failing, unhealthy, did?, error?}], "unreadable": n}`: one pass, no loop (see Health check); a service whose health is not ok is named in the text even before it is failing |
-| `add <name> --id <slug> [--port N] [--ticket ID \| --addon NAME] [--cwd DIR] [--auto] [--start] -- <command...>` | `{"service": row, "next"}`; installed stopped unless `--start`. macOS: refused when the working folder or the program lies in Documents, Desktop, Downloads, iCloud Drive or `~/Library/CloudStorage` (launchd jobs may not use them); `start`/`restart` refuse the same. A start that does not stay running within 10 s names the last log line (with a local network hint for "No route to host", and a blocked-log hint for launchd exit 78 with no log) |
+| `add <name> --id <slug> [--port N] [--ticket ID \| --addon NAME] [--cwd DIR] [--auto] [--start] [--closes-itself] -- <command...>` | `{"service": row, "next"}`; installed stopped unless `--start`. macOS: refused when the working folder or the program lies in Documents, Desktop, Downloads, iCloud Drive or `~/Library/CloudStorage` (launchd jobs may not use them); `start`/`restart` refuse the same. A start that does not stay running within 10 s names the last log line (with a local network hint for "No route to host", and a blocked-log hint for launchd exit 78 with no log) |
 | `share <folder> --ticket ID [--port N] [--id SLUG]` | `{"url", "port", "folder", "checked", "checked_outside", "again", "service": row, "next"}`: shares a folder by link (see Share a folder) |
 | `start \| stop \| restart <id>` | `{"service": row, "next"}` |
 | `start \| stop \| status` (no id) | the regular check (see Health check): `{"running": true, "pid"}` \| `{"stopped": bool}` \| `{"running": bool, "pid"?}` (status exits 1 when it does not run); `orch start` / `orch stop` call these |
@@ -95,8 +97,13 @@ without proxies or redirects for up to 10 s and passes only on 200 with that mar
 server that stopped fails it. A failed check removes only the service this call made and tries the next port (3
 ports at most; one with `--port`), then refuses with what answered ("Nothing was left running"). When the service tool refuses to stop or remove it, the
 record stays and the refusal gives the `remove` line. Printed:
-`http://<share_name>:N/`. The same folder again: the existing share's link when it still answers, else refused
+`http://<share_name>:N/`. The same folder again: the existing share's link when it still answers; when another
+program answers on its port (the share is stopped or cannot start, ORCH-5305) the same service moves to a free
+port of the range and the new link is printed with `Another program holds the old port N (<program>, process
+<pid>), so the share moved to port M.` (`--json`: `moved_from` = the old port, else `null`); else refused
 with the start / remove lines. `remove <id>` ends a share.
+`add` without `--port` whose command names a port of `share_ports` says so in its `note` (the port would not be
+known to orch, and a share could lose it to that service).
 
 ## Found on this computer and Manage with orch
 `found` lists background jobs of the person's own account that orch did not make; it only reads, nothing about a
@@ -130,8 +137,11 @@ log: `.orch/addons/services/checker.log` (service names and counts only).
   the listener on that port (`lsof -iTCP:<port> -sTCP:LISTEN`) is the driver's pid or one of its child processes;
   only the listener a `127.0.0.1` connect reaches counts (exact `127.0.0.1` first, then an IPv4 wildcard, then an
   IPv6 one);
-  otherwise `"Alive, but another program answers on its address"`. Where the listener cannot be read (Windows, no
-  `lsof`) the connect alone counts.
+  otherwise `"Another program holds its port N (<program>, process <pid>)"`, or `"The service <name> (<id>) holds
+  its port N"` when the listener belongs to another service of this workspace; the same text when the service is
+  not alive and another program answers on its port (it can never start then, ORCH-5305). The row's `health` then
+  carries `taken` = `{port, pid, name, service}` (kept in the state file as `watch.holder` until the next pass).
+  Where the listener cannot be read (Windows, no `lsof`) the connect alone counts and no program is named.
   A service the person stopped is not checked (`"Stopped, so not checked"`) and never failing.
 - A failure = a failed health check, or a start the platform did by itself since the last pass (driver `runs()`:
   launchd `runs` from `launchctl print`, systemd `NRestarts`; starts through orch move the baseline and do not
@@ -140,7 +150,10 @@ log: `.orch/addons/services/checker.log` (service names and counts only).
   ticket titled `Services: <name> keeps stopping` (found by title, else `orch ticket new`): text `<name> keeps
   stopping: it failed N times in the last 10 minutes. Affected: <depends>. Restart, Stop or Look into it?` (`What it
   affects is not known.` without `depends`; never guessed from names), options Restart / Stop / Look into it,
-  recommended Restart, or Look into it from 5 failures on (kept as `suggested`, the page's filled button). No second question while it is open (its id is in the state file).
+  recommended Restart, or Look into it from 5 failures on (kept as `suggested`, the page's filled button).
+  While another program holds its port, the text adds `<who> holds its port N, so Restart cannot help.` (for a
+  share also `Sharing the folder again moves it to a free port (orch services share).`) and Look into it is
+  recommended, never Restart; the row's question says the same. No second question while it is open (its id is in the state file).
   When another service has the same name, `<name>` in the question is `<name> (<id>)`, so each service gets its own
   question (ORCH-1683). Before asking, the pass looks on the ticket for an open, unanswered `services:health`
   question that starts with `<name> keeps stopping: ` and takes it over (a pass that ended between asking and saving, #1401).
