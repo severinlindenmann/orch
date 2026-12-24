@@ -128,7 +128,7 @@ def _start(root: Path, name: str) -> bool:
     with resident._open_log(resident._made_dir(root) / "own-passes.log") as out:
         return procs.background_start(
             root,
-            procs.orch_python_argv("run", "own-passes", "--run", name),
+            procs.orch_python_argv("run", "own-passes", "--run", name, "--json"),
             cwd=root,
             env={**os.environ, "ORCH_ROOT": str(root)},
             stdout=out,

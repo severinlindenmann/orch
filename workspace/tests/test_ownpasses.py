@@ -36,7 +36,7 @@ def test_with_every_switch_off_nothing_runs(proj, began):
 def test_the_watcher_runs_at_once_then_every_five_minutes_and_sooner_for_a_new_ticket(proj, began):
     config.set_dispatcher(proj, True)
     assert _ask(proj) == ["watcher"]
-    assert began["argv"] == [["run", "own-passes", "--run", "watcher"]]
+    assert began["argv"] == [["run", "own-passes", "--run", "watcher", "--json"]]
     assert _ask(proj, 60) == []
     began["would"] = ["t_new00001"]  # a To do ticket is there: it starts within the next minute
     assert _ask(proj, 120) == ["watcher"]

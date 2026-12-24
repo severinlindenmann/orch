@@ -6,6 +6,7 @@ fake agent, so no model is called."""
 from __future__ import annotations
 
 import json
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -24,7 +25,8 @@ def auto1(e):
     ws = e.ws("Auto")
     rc, out, err = e.addon_add(ws, "automation")
     check(rc == 0, f"addon add automation: {(err or out)[-300:]}")
-    e.sched_config(ws, f"agent = {json.dumps([sys.executable, str(AGENT)])}", interval=60)
+    helper = f"{shlex.quote(sys.executable)} {shlex.quote(str(AGENT))} {{prompt}}"  # one text, as a person sets it
+    e.sched_config(ws, f"agent = {json.dumps(helper)}", interval=60)
 
     def todo(title: str) -> str:
         tid = e.orchj(ws, "ticket", "new", title)["id"]
@@ -42,9 +44,17 @@ def auto1(e):
         except (OSError, ValueError):
             return {}
 
+    def told(tid: str) -> str:
+        """What the pass and the ticket say, for a failure."""
+        log = ws / ".orch/run/resident/own-passes.log"
+        said = log.read_text(encoding="utf-8", errors="replace")[-1500:] if log.is_file() else "no log"
+        lines = [h.get("text") for h in e.orchj(ws, "ticket", "show", tid).get("history") or []]
+        return f"{passes()}; the pass: {said}; the ticket: {lines[-6:]}"
+
     def soon(tid: str, what: str) -> None:
         t0 = time.time()
-        check(wait_for(lambda: started(tid), SOON, 1), f"{what}: not started in {SOON} s: {passes()}")
+        ok = wait_for(lambda: started(tid), SOON, 1)
+        check(ok, "" if ok else f"{what}: not started in {SOON} s: {told(tid)}")
         print(f"AUTO-1 {what}: started after {time.time() - t0:.0f} s", flush=True)
 
     e.orch(ws, "start", "--no-open")

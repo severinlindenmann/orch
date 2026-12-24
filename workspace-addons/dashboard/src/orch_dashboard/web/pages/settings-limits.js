@@ -80,12 +80,12 @@ function slHelpersCard(settings) {
   const line = now && typeof now.line === 'string' ? settingsText('p', {'data-key':'set-helpers-now'}, now.line) : null;
   const busy = !/computer is busy|Monitor:/.test(now?.line || '') && typeof state === 'object' && window.DashHelpers.computerBusy(state?.needs);  // the line may say it already
   const hint = busy ? settingsText('p', {className:'meta', 'data-key':'set-helpers-busy'}, busy) : null;
-  return slCard('helpers', [slRow(settings, 'workspace.auto_max', [line, hint]), slRow(settings, 'workflow.dispatcher', slIdle(settings, 'workflow.dispatcher', 'Nothing starts by itself'))]);
+  return slCard('helpers', [slRow(settings, 'workspace.auto_max', [line, hint]), slRow(settings, 'workflow.dispatcher'), slIdle(settings, 'workflow.dispatcher', 'Nothing starts by itself')]);
 }
-// ORCH-5761: the switch is on and nothing here does what it says: one line under it, with the way out
+// ORCH-5761: the switch is on and nothing here does what it says: one row under it, with the way out
 function slIdle(settings, key, say) {
   const on = slNow(settings, key) === true || slNow(settings, key) === 'on';
-  return on && settings?.passes_run === false && typeof autoIdle === 'function' ? autoIdle(say, 'set-idle-' + key) : null;
+  return on && settings?.passes_run === false && typeof autoIdle === 'function' ? h('div', {className:'card-row'}, h('div', {className:'grow'}, autoIdle(say, 'set-idle-' + key))) : null;
 }
 function slGithubCard(settings) {
   const keys = ['github.merge_per_hour', 'github.pr_per_hour', 'github.comment_per_hour', 'github.other_per_hour'].filter(k => slRule(settings, k));
