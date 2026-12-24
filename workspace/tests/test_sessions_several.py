@@ -331,7 +331,7 @@ def test_a_restart_that_finds_the_ticket_taken_starts_without_it(proj, fake_star
     assert "bound_to" not in tickets.load(proj, s["id"]) and d["bound"] is None
 
 
-# ---------------------------------------------------------------- ORCH-5536: number 2 is named, never number 1
+# ------------------------------------------------- ORCH-5536: number 2 is named, never number 1
 
 
 def test_a_new_mode_by_its_id_restarts_only_that_empty_helper(proj, fake_start):
