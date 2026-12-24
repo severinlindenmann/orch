@@ -873,17 +873,43 @@ def _drop_json_key(f: Path, parents: list[str], key: str) -> bool:
     return False
 
 
+_SCREEN_BORDER = re.compile(r"\s*[─━═]{20,}\s*")
+
+
+def _whole_screen(text: str) -> str | None:
+    """The question a pane shows, from its title down: what stands below its border line (all of it when the
+    tool draws none), without blank lines, each line trimmed. None with more than one border line: then it is not
+    clear where the question starts, and it is the person's to answer."""
+    lines = text.splitlines()
+    borders = [i for i, ln in enumerate(lines) if _SCREEN_BORDER.fullmatch(ln)]
+    if len(borders) > 1:
+        return None
+    rows = [ln.strip() for ln in lines[borders[0] + 1 if borders else 0 :]]
+    return "\n".join(r for r in rows if r)
+
+
 def screen(name: str, root: Path | None, text: str, tid: str) -> dict | None:
-    """The first live.screens entry whose match is in the pane text, with its say filled in, or None.
-    An entry with answer is a harmless first-run screen the run's wrapper may pass (see runs_live)."""
+    """The first live.screens entry that fits the pane text, with its say filled in, or None. An entry with
+    answer is a harmless first-run screen the run's wrapper may pass (see runs_live). ORCH-5762: such an entry
+    counts only when it matches the whole screen, title and options in their place; a phrase somewhere on it
+    may be a repository's own text (the name of a server in its .mcp.json). "named" is then the folder the
+    screen asks about, its wrapped lines joined."""
     a = load(name, root)
+    whole = _whole_screen(text)
     for s in (a.get("live") or {}).get("screens") or []:
         try:
-            hit = re.search(s["match"], text, re.IGNORECASE)
+            if not s.get("answer"):
+                hit = re.search(s["match"], text, re.IGNORECASE | re.MULTILINE)
+            else:
+                hit = re.fullmatch(s["match"], whole, re.IGNORECASE) if whole else None
         except re.error:
             continue
         if hit:
-            return {**s, "say": s["say"].replace("{label}", a["label"]).replace("{ticket}", tid)}
+            out = {**s, "say": s["say"].replace("{label}", a["label"]).replace("{ticket}", tid)}
+            named = [v for k, v in hit.groupdict().items() if k.startswith("folder") and v]
+            if s.get("answer") and named:
+                out["named"] = named[0].replace("\n", "")
+            return out
     return None
 
 

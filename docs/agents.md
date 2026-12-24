@@ -161,7 +161,8 @@ folder it is given). orch answers the trust question in the tool's own settings 
 it set up for the run: the workspace, the run's copy of it, and the ticket's own copy folder. A helper that runs on a
 stored subscription gets the same in that account's own tool folder. If the tool still shows one of these two screens
 for such a folder, orch answers it there and says so in the ticket history. A folder orch did not set up is never
-answered. If the tool shows a screen that waits for a person, the run and Review show that question, not "working":
+answered. orch only answers when the whole screen is the one it knows, its title and its options in their place: a
+phrase somewhere on it can be a repository's own text, such as the name of a server in its `.mcp.json`. If the tool shows a screen that waits for a person, the run and Review show that question, not "working":
 open the live session with `orch run attach <id>` and answer it.
 
 Claude's question "This session belongs to another account" is answered by orch in a live helper: it continues on

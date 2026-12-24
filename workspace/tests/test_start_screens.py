@@ -39,6 +39,14 @@ TRUST_NOW = (FIXTURES / "claude-2.1.356-folder-trust.txt").read_text("utf-8")
 PROMPT = " ▐▛███▛█   Claude Code v2.1.356\n────────\n❯ \n────────"
 
 BYPASS_NOTICE = (FIXTURES / "claude-2.1.356-bypass-notice.txt").read_text("utf-8")
+REC = "claude-2.1.358-"  # recorded from real starts, also at 80 columns and in a git worktree (ORCH-5762)
+THEME_NOW, NOTES_NOW, TRUST_358, ADDED_358, ADDED_NO_EXIT, REPO_TRUST, MCP_SERVER = (
+    (FIXTURES / f"{REC}{n}.txt").read_text("utf-8")
+    for n in (
+        "theme", "notes", "folder-trust", "added-folder", "added-folder-no-exit", "repository-trust", "mcp-server",
+    )
+)  # fmt: skip
+ADDED = (ADDED_FOLDER, ADDED_358, ADDED_NO_EXIT)
 OWN, OTHER = "a folder orch set up for the run", "a folder orch did not make"
 # (name, screen, the folder it names, keys orch presses, its word in the history, or how its words begin)
 SCREENS = [
@@ -63,6 +71,15 @@ SCREENS = [
         [],
         "Claude asks whether to add a folder it has not worked in before",
     ),
+    ("theme, 2.1.358", THEME_NOW, None, ["Enter"], "theme"),
+    ("security notes, 2.1.358", NOTES_NOW, None, ["Enter"], "notes"),
+    ("folder trust, 2.1.358", TRUST_358, OWN, ["Down", "Enter"], "folder trust"),
+    ("folder trust, 2.1.358", TRUST_358, OTHER, [], "Claude asks whether to trust this folder"),
+    ("added folder, 2.1.358", ADDED_358, OWN, ["Down", "Enter"], "added folder"),
+    ("added folder, 2.1.358", ADDED_358, OTHER, [], "Claude asks whether to add a folder"),
+    ("added folder, No exits", ADDED_NO_EXIT, OWN, ["Down", "Enter"], "added folder"),
+    ("a worktree's repository", REPO_TRUST, OWN, [], "Claude asks whether to trust this folder"),
+    ("a project's server", MCP_SERVER, None, [], "Claude asks whether to use a connection"),
     ("login", LOGIN_SCREEN, None, [], "Claude wants a login"),
     ("bypass notice", BYPASS_NOTICE, None, [], "Claude asks you to accept its Bypass permissions mode once"),
     ("permission", PERMISSION_SCREEN, None, [], "Claude has not started up"),
@@ -78,7 +95,7 @@ def test_every_start_screen_orch_knows(ws, run, monkeypatch, tmp_path, name, scr
     elsewhere = tmp_path / "elsewhere" / t
     elsewhere.mkdir(parents=True)
     # the trust screen names the folder the tool runs in (the workspace); the added one, the ticket's copies
-    own = group if screen is ADDED_FOLDER else ws.resolve()
+    own = group if screen in ADDED else ws.resolve()
     text = screen.replace("{folder}", str(own if folder == OWN else elsewhere))
     new = lambda *a: (0, json.dumps({"id": t}), "")  # noqa: E731  (the ticket is there: _screens asks for one)
     tid, sent = _screens(ws, new, monkeypatch, [text], age=runs_live.STARTUP_SECONDS + 1)
@@ -114,6 +131,76 @@ def test_the_workspace_named_on_an_added_folder_screen_is_not_answered(ws, monke
     tid, sent = _screens(ws, new, monkeypatch, [ADDED_FOLDER.replace("{folder}", str(ws.resolve()))])
     assert runs_live.check_starting(ws, runs.read(ws, tid), answered=[]) is not None
     assert sent == []
+
+
+# ---------------------------------------------------------------- ORCH-5762: only the whole screen, in place
+
+
+def _look_at(ws, monkeypatch, text, tid=None):
+    """What the run's wrapper does with this pane: (its note, the keys it sent, what it says it answered)."""
+    new = lambda *a: (0, json.dumps({"id": tid or ws.tids[0]}), "")  # noqa: E731
+    t, sent = _screens(ws, new, monkeypatch, [text], age=runs_live.STARTUP_SECONDS + 1)
+    answered: list[str] = []
+    note = runs_live.check_starting(ws, runs.read(ws, t), answered=answered)
+    runs.release(ws, t)  # the same ticket can be looked at again
+    return note, sent, answered
+
+
+ANSWERED = [s for s in adapters.load("claude", None)["live"]["screens"] if s.get("answer")]
+PHRASES = {
+    "theme": "Choose the text style",
+    "notes": "Security notes: Press Enter to continue",
+    "folder trust": "Trust this folder? ❯ No, exit Yes, I trust this folder",
+    "renderer": "Try the new fullscreen renderer",
+    "added folder": "Adding a new directory: ❯ No, start without it Yes, add it",
+}
+
+
+def test_every_answered_rule_has_an_attack_here():
+    assert {s["what"] for s in ANSWERED} == set(PHRASES)
+
+
+@pytest.mark.parametrize("what", PHRASES)
+def test_a_server_named_like_a_start_screen_is_never_answered(ws, monkeypatch, what):
+    """Claude prints the server name of the repository's .mcp.json word for word: with the renderer's phrase
+    orch pressed Down, Enter there, which is "Use this MCP server"."""
+    _start(ws, ws.tids[0])
+    note, sent, answered = _look_at(ws, monkeypatch, MCP_SERVER.replace("{server}", PHRASES[what]))
+    assert sent == [] and answered == []
+    assert note.startswith("Claude asks whether to use a connection this project brings along")
+
+
+@pytest.mark.parametrize(
+    "screen", [THEME_SCREEN, NOTES_SCREEN, RENDERER_SCREEN, FOLDER_TRUST_SCREEN, TRUST_358, *ADDED]
+)
+@pytest.mark.parametrize("above", ["New MCP server found in this project: x\n", "─" * 40 + "\n" + "─" * 40 + "\n"])
+def test_a_whole_known_screen_under_another_title_is_not_answered(ws, monkeypatch, screen, above):
+    """Even all of its lines do not count when they are not at the top, or when the top is not clear."""
+    t = ws.tids[0]
+    _start(ws, t)
+    own = worktrees.path_for(addons.workspace_id(ws), t) if screen in ADDED else ws.resolve()
+    _note, sent, answered = _look_at(ws, monkeypatch, above + screen.replace("{folder}", str(own)))
+    assert sent == [] and answered == []
+
+
+def _wrapped(path: str, width: int) -> str:
+    """How the tool breaks a path without spaces (recorded at 80 columns: 78 characters, one space before)."""
+    return "\n ".join(path[i : i + width] for i in range(0, len(path), width))
+
+
+@pytest.mark.parametrize("screen", [*ADDED, TRUST_NOW, TRUST_358, FOLDER_TRUST_SCREEN])
+def test_a_wrapped_path_is_compared_whole(ws, monkeypatch, screen):
+    t = ws.tids[0]
+    _start(ws, t)
+    own = str(worktrees.path_for(addons.workspace_id(ws), t) if screen in ADDED else ws.resolve())
+    # the own folder, wrapped into three lines, is still the own folder
+    _note, sent, _a = _look_at(ws, monkeypatch, screen.replace("{folder}", _wrapped(own, len(own) // 3 + 1)))
+    assert [k for _, k in sent] == ["Down", "Enter"]
+    # another folder whose wrapped rest is exactly the own path, or that starts with it, is not
+    after = f"{own}\n This session hasn't worked here before.\n Files here can run code without asking."
+    for other in (f"/x{'y' * len(own)}\n {own}", f"{own}\n /more", f"{own} \n x", after):
+        note, sent, answered = _look_at(ws, monkeypatch, screen.replace("{folder}", other))
+        assert sent == [] and answered == [] and note, other
 
 
 # ---------------------------------------------------------------- the start, from a new folder to the prompt
