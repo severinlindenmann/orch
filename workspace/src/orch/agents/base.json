@@ -47,7 +47,7 @@
           { "match": "Security notes:[\\s\\S]*Press Enter to continue", "answer": ["Enter"], "what": "notes", "say": "{label} shows its security notes. Open the live session to go on: orch run attach {ticket}" },
           { "match": "(Is this a project you created or one you trust|Trust this folder\\?)[\\s\\S]*❯\\s*No, exit[\\s\\S]*Yes, I trust this folder", "answer": ["Down", "Enter"], "what": "folder trust", "folder": true, "say": "{label} asks whether to trust this folder. Open the live session and answer: orch run attach {ticket}" },
           { "match": "Try the new fullscreen renderer", "answer": ["Down", "Enter"], "what": "renderer", "say": "{label} asks whether to try its new fullscreen renderer. Open the live session and answer: orch run attach {ticket}" },
-          { "match": "Adding a new directory:[\\s\\S]*❯\\s*No, start without it[\\s\\S]*Yes, add it", "answer": ["Down", "Enter"], "what": "added folder", "folder": true, "say": "{label} asks whether to add a folder it has not worked in before. Open the live session and answer: orch run attach {ticket}" },
+          { "match": "Adding a new directory:[\\s\\S]*❯\\s*No, start without it[\\s\\S]*Yes, add it", "answer": ["Down", "Enter"], "what": "added folder", "folder": "added", "say": "{label} asks whether to add a folder it has not worked in before. Open the live session and answer: orch run attach {ticket}" },
           { "match": "Adding a new directory:", "say": "{label} asks whether to add a folder it has not worked in before. Open the live session and answer: orch run attach {ticket}" },
           { "match": "trust this folder|Do you trust the files", "say": "{label} asks whether to trust this folder. Open the live session and answer: orch run attach {ticket}" }
         ]

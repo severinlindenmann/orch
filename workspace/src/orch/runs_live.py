@@ -3109,7 +3109,10 @@ def check_starting(
         if answered is None or scr["what"] in answered:
             scr = None  # the wrapper answers it (or already did: the tool is still redrawing)
         elif not scr.get("folder") or _names_own_folder(
-            root, pane.stdout, runs.workdir_for(root, rec, rec.get("ticket")), rec.get("ticket")
+            root,
+            pane.stdout,
+            runs.workdir_for(root, rec, rec.get("ticket")),
+            rec.get("ticket") if scr["folder"] == "added" else None,
         ):
             for i, k in enumerate(scr["answer"]):
                 if i:
@@ -3154,21 +3157,23 @@ def _note_screen(root: Path, tid: str, run: str) -> None:
             runs._write(root, cur)
 
 
-def _names_own_folder(root: Path, text: str, work: Path | None = None, tid: str | None = None) -> bool:
-    """The screen names a folder orch itself set up for this run: the folder it works in, or (ORCH-5695) the
-    ticket's own copy folder, which orch made and hands to the tool as an added folder. Any other folder on
-    the screen is the person's to answer."""
+def _names_own_folder(root: Path, text: str, work: Path | None = None, added_for: str | None = None) -> bool:
+    """The screen names a folder orch itself set up for this run: the folder it works in, or with `added_for`
+    (a ticket; the screen asks about an added folder, ORCH-5695) only that ticket's own copy folder, which
+    orch made and hands to the tool as an added folder. Any other folder on the screen is the person's to
+    answer."""
     if not adapters.orch_folder(root):
         return False
-    own = [work or root]
-    if tid:
+    own = work or root
+    if added_for is not None:
         from orch import worktrees
 
-        own += [g for g in [worktrees.group_for(root, tid)] if g is not None]
+        own = worktrees.group_for(root, added_for)
+        if own is None:
+            return False
     lines = [ln.strip() for ln in text.splitlines()]
     joined = lines + [a + b for a, b in zip(lines, lines[1:], strict=False)]  # a long path may wrap
-    names = {n for f in own for n in (str(f), str(f.resolve()))}
-    return bool(names & set(joined))  # the whole line, not a part of a path
+    return bool({str(own), str(own.resolve())} & set(joined))  # the whole line, not a part of a path
 
 
 def trust_start_folders(root: Path, tid: str, name: str, work: Path, sub: dict | None = None) -> list[str]:

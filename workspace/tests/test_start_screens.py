@@ -103,6 +103,17 @@ def test_the_added_folder_of_another_ticket_is_not_answered(ws, run, monkeypatch
     assert sent == []
 
 
+def test_the_workspace_named_on_an_added_folder_screen_is_not_answered(ws, monkeypatch):
+    """The question is about the folder that is added: only the ticket's copy folder counts there, never the
+    folder the run works in (the tool names a repository beside a folder that is one of its worktrees)."""
+    t = ws.tids[0]
+    _start(ws, t)
+    new = lambda *a: (0, json.dumps({"id": t}), "")  # noqa: E731
+    tid, sent = _screens(ws, new, monkeypatch, [ADDED_FOLDER.replace("{folder}", str(ws.resolve()))])
+    assert runs_live.check_starting(ws, runs.read(ws, tid), answered=[]) is not None
+    assert sent == []
+
+
 # ---------------------------------------------------------------- the start, from a new folder to the prompt
 
 
