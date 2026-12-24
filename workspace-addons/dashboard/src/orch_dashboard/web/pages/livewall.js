@@ -265,9 +265,13 @@ const LIVE_WALL_BANDS = [
 // helper" while none worked, "No helper is working" under "2 need you"): it names what is pinned instead.
 function liveWallEmpty(id, empty, b) {
   const pinned = Array.isArray(b?.pin) ? b.pin : [];
-  const idle = pinned.filter(s => (s.status === 'idle' || s.status === 'closed') && !liveWallAsks(s)).length;
+  const resting = pinned.filter(s => (s.status === 'idle' || s.status === 'closed') && !liveWallAsks(s)), idle = resting.length;
+  const terms = resting.filter(s => s.kind === 'terminal').length;  // a plain terminal is no helper (ORCH-4885)
   const busy = pinned.length - idle - pinned.filter(s => s.status === 'in-line').length;
-  if (id === 'idle') return idle ? (idle === 1 ? 'The idle helper is pinned above.' : 'The idle helpers are pinned above.') : 'Nothing is idle right now.';
+  if (id === 'idle') {
+    const what = !terms ? 'helper' : terms === idle ? 'terminal' : 'session';
+    return idle ? (idle === 1 ? 'The idle ' + what + ' is pinned above.' : 'The idle ' + what + 's are pinned above.') : 'Nothing is idle right now.';
+  }
   if (id === 'need' && busy) return 'Nothing needs you outside Pinned.';
   return empty;
 }
