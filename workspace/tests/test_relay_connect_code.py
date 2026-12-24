@@ -2,6 +2,7 @@
 
 import io
 import json
+import urllib.error
 
 import pytest
 from fakes import ADMIN_TOKEN, WS, make_admin, make_relay
@@ -141,7 +142,10 @@ def test_orch_5547_a_replaced_computer_is_told_the_relay_refuses_it(proj, run, r
     assert "check again later" not in out and "orch relay connect <address> --code" in out
     st = json.loads(run("relay", "status", "--json")[1])
     assert st["reachable"] is False and st["refused"] is True
-    monkeypatch.setattr(net, "RETRY_DELAYS", ())
-    rel.stop()  # no answer at all: waiting does help
+
+    def no_answer(*args, **kwargs):
+        raise urllib.error.URLError(ConnectionRefusedError())
+
+    monkeypatch.setattr(net, "_send", no_answer)  # no answer at all: waiting does help
     out = run("relay", "status")[1]
     assert "Can't reach" in out and "sign-in" not in out
