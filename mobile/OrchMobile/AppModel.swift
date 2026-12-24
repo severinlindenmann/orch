@@ -162,6 +162,13 @@ final class AppModel {
         if let accepted { v2Accepted[id] = accepted }
         if let failed { v2Failed[id] = failed }
     }
+    /// ORCH-5780: a request's answer in its undo window (card id -> choice), and the own words last sent per card, so the
+    /// card can show them (memory only; the relay and the ticket keep them).
+    struct ChosenRequest { let card: RequestCard; let option: RequestCard.Option; var at = Date() }
+    private(set) var v2Chosen: [String: ChosenRequest] = [:]
+    func setV2Chosen(_ id: String, _ c: ChosenRequest?) { v2Chosen[id] = c }
+    @ObservationIgnored var v2ChosenTimers: [String: Task<Void, Never>] = [:]
+    var v2OwnWords: [String: String] = [:]
     func setReadState(_ r: ReadState) {
         guard r != readState else { return }
         readState = r; UserDefaults.standard.set(r.seen, forKey: "chatRead")
@@ -180,6 +187,7 @@ final class AppModel {
         let v = UserDefaults.standard.double(forKey: "undoSeconds")
         return .milliseconds(Int((v > 0 ? v : AppModel.defaultUndoSeconds) * 1000))
     }()
+    var undoSeconds: Double { Double(undoDelay.components.seconds) + Double(undoDelay.components.attoseconds) / 1e18 }
     var notificationsEnabled = true
 
 
@@ -334,6 +342,7 @@ final class AppModel {
             // accepted, but the app ended before the feed was read again
             let accepted = trust.accepted()
             if fold.waiting?.contains(where: { !$0.value.isEmpty && accepted[$0.key] != nil }) == true { feedReread = true }
+            if fold.oldPages == true { feedReread = true }
             v2 = fold; feedCursor = kept.cursor
         }
         merge(s.messages)
@@ -573,6 +582,7 @@ final class AppModel {
     /// no Face ID for any answer (owner pick ORCH-3696: one rule for every approve action).
     func sendChosenAnswersNow() {
         sendChosenInboxNow()
+        sendChosenRequestsNow()
         let moving = moves.filter { $0.value.phase == .chosen }.map(\.key)
         for id in moving { moveTimers[id]?.cancel(); moveTimers[id] = nil }
         if !moving.isEmpty {
@@ -1005,8 +1015,9 @@ final class AppModel {
             messages = messages.filter { $0.fromPhone || $0.message.envelope != nil }
             questions = questions.filter { $0.message.envelope != nil }
             questionLog = questionLog.filter { $0.value.message.envelope != nil }
-            var fold = v2; fold.dropUnsigned(); setV2(fold)
-        } else { feedReread = true }   // unsigned items of workspaces not accepted yet come back
+            var fold = v2; fold.dropUnsigned(feedKeys); setV2(fold)
+        }
+        feedReread = true   // on: signed ticket pages only; off: unsigned items of workspaces not accepted yet come back
         revision &+= 1
         Task { await refresh() }
     }
@@ -1031,6 +1042,7 @@ final class AppModel {
               MessageSignature.fingerprint(raw) == shownFingerprint,
               trust.accept(workspaceId, key: k.publicKey, name: w.displayName) else { return false }
         let waiting = held.removeValue(forKey: workspaceId) ?? []
+        var fold = v2; fold.dropUnsigned(of: workspaceId); setV2(fold)
         feedReread = true   // what waited in the feed is read again and shown (ORCH-5779)
         revision &+= 1
         merge(waiting)
@@ -1825,7 +1837,7 @@ final class AppModel {
         outbox.wipe(); speech.reset(); settings = PhoneSettings(); messagesNext = nil; olderFailed = false
         SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil)   // shared drops of this pairing never go up under the next one (ORCH-4003)
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
-        v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; feedReread = false; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
+        v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; feedReread = false; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ChosenTimers.values.forEach { $0.cancel() }; v2ChosenTimers = [:]; v2Chosen = [:]; v2OwnWords = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
         UserDefaults.standard.removeObject(forKey: "v2KeptCommands")
         UserDefaults.standard.removeObject(forKey: "chatOutbox"); UserDefaults.standard.removeObject(forKey: "chatRead")

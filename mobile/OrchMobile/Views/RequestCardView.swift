@@ -6,6 +6,10 @@ import SwiftUI
 /// "Answered in the workspace", "No longer needed".
 struct RequestCardView: View {
     let card: RequestCard
+    var onWriteOwn: (RequestCard) -> Void = { _ in }
+    var onOpenArtifact: (String) -> Void = { _ in }
+    /// "Needs your OK · 1 of 2" among the chat's open questions; nil = not one of them (a review round, answered).
+    var position: (n: Int, of: Int)? = nil
     @Environment(AppModel.self) private var model
 
     private var pending: String? { model.v2Pending[card.id] }
@@ -15,7 +19,7 @@ struct RequestCardView: View {
     private var chosen: RequestCard.Option? {
         guard let id = RequestAnswerRules.chosen(pending: pending, accepted: model.v2Accepted[card.id],
                                                  failed: model.v2Failed[card.id], isOpen: card.isOpen) else { return nil }
-        return card.options.first { $0.id == id }
+        return model.requestOption(card, id: id)
     }
     private var receipt: Receipt? {
         RequestAnswerRules.receipt(pending: pending != nil, accepted: model.v2Accepted[card.id] != nil,
@@ -24,6 +28,10 @@ struct RequestCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if let position, model.v2Chosen[card.id] == nil, chosen == nil {
+                Text(ConversationRules.needsYouText(position: position.n, of: position.of)).themeFont(13, .semibold)
+                    .foregroundStyle(Theme.warn).accessibilityIdentifier("request-needs-ok")
+            }
             Text(verbatim: card.title).themeFont(17, .semibold).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("request-title")
             if !card.details.isEmpty {
@@ -39,8 +47,11 @@ struct RequestCardView: View {
                         Text(verbatim: reason).themeFont(13).foregroundStyle(Theme.muted)
                     }
                 }
+            } else if let waiting = model.v2Chosen[card.id], card.isOpen {
+                undoWindow(waiting)
             } else if card.isOpen && chosen == nil {
                 buttons
+                ownWaysOut
             }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
@@ -62,12 +73,61 @@ struct RequestCardView: View {
             .accessibilityElement(children: .contain).accessibilityIdentifier("request-sent")
     }
 
-    private var buttons: some View {
-        let row = ForEach(card.options, id: \.id) { option in
-            Button(option.text) { Task { await model.answerRequest(card, option: option) } }
-                .buttonStyle(ChoiceButtonStyle(primary: option.recommended)).accessibilityIdentifier("request-option-\(option.id)")
+    /// The tapped answer for 2 s with Undo, as on the older card (ORCH-5780).
+    private func undoWindow(_ waiting: AppModel.ChosenRequest) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) { Image(systemName: "checkmark"); Text(verbatim: waiting.option.text) }
+                .themeFont(15).padding(.horizontal, 12).padding(.vertical, 10).frame(minHeight: 44)
+                .background(Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous))
+                .accessibilityElement(children: .ignore).accessibilityLabel(waiting.option.text).accessibilityValue("Selected")
+                .accessibilityIdentifier("request-chosen")
+            UndoCountdown(answer: waiting.option.text, seconds: model.undoSeconds, start: waiting.at,
+                          undoId: "undo-\(card.id)") { model.undoRequest(card.id) }
         }
-        return ChoiceRow { row }
+    }
+
+    private func optionButton(_ option: RequestCard.Option, title: String? = nil) -> some View {
+        Button(title ?? option.text) { model.chooseRequest(card, option: option) }
+            .buttonStyle(ChoiceButtonStyle(primary: option.recommended)).accessibilityIdentifier("request-option-\(option.id)")
+    }
+
+    @ViewBuilder private var buttons: some View {
+        if card.options.contains(where: { card.previewId(for: $0) != nil }) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], alignment: .leading, spacing: 12) {
+                ForEach(card.options, id: \.id) { option in
+                    VStack(alignment: .leading, spacing: 8) {
+                        let name = QuestionCardRules.previewHeading(option.text)
+                        Text(verbatim: name).themeFont(17, .semibold)
+                        if let id = card.previewId(for: option) {
+                            OptionPreview(artifact: attachment(id), id: id, suggested: option.recommended, onOpen: onOpenArtifact)
+                        }
+                        optionButton(option, title: "Choose " + name)
+                    }
+                }
+            }
+        } else {
+            ChoiceRow { ForEach(card.options, id: \.id) { option in optionButton(option) } }
+        }
+    }
+
+    /// "Write your own" and "Discard", with the older card's words, only where the workspace takes them.
+    @ViewBuilder private var ownWaysOut: some View {
+        if card.showsWriteOwn {
+            Button { onWriteOwn(card) } label: {
+                Text("Write your own").themeFont(15).foregroundStyle(Theme.brand).frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("request-write-own")
+        }
+        if card.showsDiscard {
+            Button { model.chooseRequest(card, option: .discard) } label: {
+                Text("Discard").themeFont(15).foregroundStyle(Theme.muted).frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("request-discard")
+                .accessibilityHint("Closes this question without an answer. The helper is told.")
+        }
+    }
+
+    private func attachment(_ id: String) -> TicketSnapshot.Attachment? {
+        guard let ticket = card.message.ticketId else { return nil }
+        return model.ticket(card.owner, ticket)?.view?.attachments.first { $0.id == id }
     }
 }
 

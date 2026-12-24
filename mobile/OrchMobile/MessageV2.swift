@@ -350,10 +350,18 @@ struct RequestCard: Codable, Equatable, Sendable, Identifiable {
     var state: V2ItemState? = nil
 
     struct Option: Equatable, Sendable {
+        /// `own` = the person's own words, `discard` = the question no longer matters (message-standard.md §6.2).
+        enum Kind: Sendable { case listed, own, discard }
         let id: String; let label: String; let recommended: Bool
         /// What the button says; `label` stays the wire word the answer carries.
         var shown: String = ""
+        var kind: Kind = .listed
         var text: String { shown.isEmpty ? label : shown }
+
+        /// Ids of this phone only (never an option id on the wire, those are [a-z0-9_-]): an option may be called "Other".
+        static let ownId = "=own", discardId = "=discard"
+        static func own(_ words: String) -> Option { Option(id: ownId, label: words, recommended: false, kind: .own) }
+        static let discard = Option(id: discardId, label: QuestionCardRules.discarded, recommended: false, kind: .discard)
     }
     /// ORCH-4159 (e2e r12 #10): a review round's wire words as the Review bar says them, Accept the main one.
     static let reviewWords: [String: String] = ["accept": "Accept", "changes": "Ask for changes"]
@@ -373,12 +381,24 @@ struct RequestCard: Codable, Equatable, Sendable, Identifiable {
             return Option(id: id, label: label, recommended: o["recommended"] == .bool(true))
         }
     }
+    /// The workspace takes own words here (ORCH-5780); an older one never says so, then only its options answer.
+    var showsWriteOwn: Bool { message.request?["free_text"] == .bool(true) && !isReview }
+    /// Discard: only on a plain question of a ticket (`q<n>`), whose workspace takes it (the same mark as own words).
+    var showsDiscard: Bool {
+        showsWriteOwn && message.ticketId != nil
+            && QuestionCardRules.isTicketQuestion(message.raw["body"]?["question_id"]?.string ?? "")
+    }
+    /// The ticket file that shows an option (`body.previews`, as on the older card).
+    func previewId(for option: Option) -> String? { message.raw["body"]?["previews"]?[option.label]?.string }
+    /// Counts as a question that needs the person's OK (ORCH-5781): open, and no review round (the Review bar has those)
+    /// or offer to make a ticket.
+    var needsOK: Bool { !isReview && message.raw["body"]?["proposal"] == nil && isOpen }
     var expiresAt: String? { message.request?["expires_at"]?.string }
     /// A person answers it (a workspace respondent answers from its own side, never from this phone).
     var forPerson: Bool { (message.request?["respondents"]?.array ?? []).contains { $0.string?.hasPrefix("human:") == true } }
     var isOpen: Bool {
-        guard forPerson, !isExpired() else { return false }
-        return state == nil || ["open", "read"].contains(state!.value)
+        guard state == nil || ["open", "read"].contains(state!.value) else { return false }   // first: no date to read
+        return forPerson && !isExpired()
     }
     func isExpired(now: Date = Date()) -> Bool {
         guard let e = expiresAt, let d = ISO8601DateFormatter().date(from: e) else { return false }
@@ -444,6 +464,8 @@ struct V2Fold: Codable, Equatable, Sendable {
     var waiting: [String: Set<String>]? = nil
     var refused: [String: Set<String>]? = nil
     var checked: Bool? = nil
+    /// Some ticket pages here were never checked: the next whole reading of the feed replaces them.
+    var oldPages: Bool? = nil
 
     struct ReadMark: Codable, Equatable, Sendable { var upTo: Int; var at: String; var ticket: String?; var workspace: String }
     struct ItemState: Codable, Equatable, Sendable { var value: String; var where_: String?; var rev: Int; var reason: String? }
@@ -760,18 +782,37 @@ enum V2Build {
         return .object(m)
     }
 
-    /// An answer to a request (§12.3): the option the person tapped, with its label so every view has the words. The
-    /// relay sets `by` from the sign-in and settles it at once; the request's workspace checks it again.
+    /// An answer to a request (§12.3): the option the person tapped, with its label so every view has the words, or
+    /// their own words, or Discard (§6.2, both `option: other` with `text`). The relay sets `by` from the sign-in and
+    /// settles it at once; the request's workspace checks it again.
     static func answer(_ r: RequestCard, option: RequestCard.Option, phone: String, clientId: String, now: Date = Date()) -> JSONValue {
+        var a: [String: JSONValue] = ["client_id": .string(clientId)]
+        if option.kind == .listed {
+            a["option"] = .string(option.id); a["label"] = .string(option.label)
+            if option.id == "other" { a["text"] = .string(option.label) }   // an option called "Other": read as own words
+        } else {
+            a["option"] = .string("other"); a["text"] = .string(option.label)
+        }
         var m: [String: JSONValue] = [
             "schema": .string(V2.schema), "id": .string(V2.newId()), "from": .string(phone), "to": .string(r.owner),
             "chat": .string(r.message.chat ?? V2.generalChat(r.owner)), "created_at": .string(V2.now(now)),
             "kind": .string("message"), "subtype": .string("answer"), "reply_to": .string(r.id),
-            "summary": .string(String(option.label.prefix(200))),
-            "answer": .object(["option": .string(option.id), "label": .string(option.label), "client_id": .string(clientId)]),
+            "summary": .string(option.kind == .own ? ownSummary(option.label) : String(option.label.prefix(200))),
+            "answer": .object(a),
         ]
+        if option.kind == .discard { m["body"] = .object(["discard": .bool(true)]) }
         if let t = r.message.raw["ticket"] { m["ticket"] = t }
         return .object(m)
+    }
+
+    /// Own words as the one-line summary every message needs (§4.1): no line breaks, at most 200 characters, never a
+    /// code block or a table row. The whole text is in `answer.text`.
+    static func ownSummary(_ words: String) -> String {
+        let clean = String(String.UnicodeScalarView(words.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) ? " " : $0 }))
+        let line = clean.split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
+        if line.isEmpty || line.contains("```") || line.contains("~~~") || line.hasPrefix("|") { return "Answered in own words" }
+        let u = line.unicodeScalars
+        return u.count > 200 ? String(String.UnicodeScalarView(u.prefix(199))) + "…" : line
     }
 
     /// A read mark (§6.3, §12.11) using the host's chat position.

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 // The new message format in the app (ORCH-2600; contracts/message-standard.md §5.4, §5.5, §5.7, §5.9, §6, §12).
 // The phone tells the relay it reads v2, reads its items (command cards, requests, notes, their state, the Always
@@ -66,11 +69,11 @@ extension AppModel {
             pages += 1
             if page.more != true { break }
         }
-        let verdicts = await FeedCheck.verdicts(pulled, feedKeys)
+        let verdicts = await feedVerdicts(pulled)
         guard generation == dataGeneration else { return }   // signed out or paired again meanwhile
         v2Cursor = cursor
         var fold = v2   // what changed during the pull stays: the pages go on top of the fold as it is now
-        if reread { fold.waiting = nil; fold.refused = nil }
+        if reread { fold.startReread() }
         for (m, v) in zip(pulled, verdicts) { fold.take(m, v) }
         settle(fold)
     }
@@ -115,14 +118,23 @@ extension AppModel {
             if page.more != true { break }
         }
         guard generation == dataGeneration else { return true }
-        let verdicts = await FeedCheck.verdicts(items, feedKeys)
+        let verdicts = await feedVerdicts(items)
         guard generation == dataGeneration else { return true }
         feedCursor = cursor
         var fold = restart ? V2Fold() : v2
-        if reread { fold.waiting = nil; fold.refused = nil }
+        if reread { fold.startReread() }
         for (m, v) in zip(items, verdicts) { fold.take(m, v) }
         settle(fold)
         return true
+    }
+
+    /// The check of a pull (FeedCheck, ORCH-5779). A key accepted or a switch turned while it ran: checked again.
+    private func feedVerdicts(_ items: [V2Message]) async -> [FeedCheck.Verdict?] {
+        while true {
+            let keys = feedKeys
+            let verdicts = await FeedCheck.verdicts(items, keys)
+            if keys == feedKeys { return verdicts }
+        }
     }
 
     /// Show a new fold; a choice on its way is done once its owner (or the relay) said something other than "open".
@@ -322,20 +334,72 @@ extension AppModel {
         }
     }
 
+    // MARK: a request's answer with undo (ORCH-5780, the same 2 s as the older card)
+
+    /// Tap on an option or Discard: the card shows it at once, it is sent when the undo window ends or when the app
+    /// leaves the screen (`sendChosenAnswersNow`).
+    func chooseRequest(_ card: RequestCard, option: RequestCard.Option) {
+        guard v2Chosen[card.id] == nil, v2Pending[card.id] == nil, card.isOpen else { return }
+        guard phoneId != nil, signsWrites else { showProblem("Pair this phone again to answer here."); return }
+        setV2Answer(card.id, accepted: .some(nil), failed: .some(nil))
+        setV2Chosen(card.id, ChosenRequest(card: card, option: option)); haptic(.light)
+        v2ChosenTimers[card.id] = Task { [weak self, undoDelay] in
+            try? await Task.sleep(for: undoDelay)
+            guard !Task.isCancelled else { return }
+            await self?.sendChosenRequest(card.id)
+        }
+    }
+    func undoRequest(_ id: String) {
+        guard v2Chosen[id] != nil else { return }
+        v2ChosenTimers[id]?.cancel(); v2ChosenTimers[id] = nil; setV2Chosen(id, nil)
+        haptic(.light)
+    }
+    /// Ends the undo window and sends the answer (a second call does nothing).
+    func sendChosenRequest(_ id: String) async {
+        guard let chosen = v2Chosen[id] else { return }
+        v2ChosenTimers[id] = nil; setV2Chosen(id, nil)
+        await answerRequest(v2.requests[id] ?? chosen.card, option: chosen.option)
+    }
+    func sendChosenRequestsNow() {
+        let ids = Array(v2Chosen.keys)
+        guard !ids.isEmpty else { return }
+        for id in ids { v2ChosenTimers[id]?.cancel() }
+        #if canImport(UIKit)
+        let holder = BackgroundTaskHolder()
+        holder.id = UIApplication.shared.beginBackgroundTask(withName: "orch-request") { MainActor.assumeIsolated { holder.end() } }
+        #endif
+        Task { [weak self] in
+            for id in ids { await self?.sendChosenRequest(id) }
+            #if canImport(UIKit)
+            holder.end()
+            #endif
+        }
+    }
+    /// The option this phone chose, by the id it is kept under (own words and Discard are no options of the request).
+    func requestOption(_ card: RequestCard, id: String) -> RequestCard.Option? {
+        switch id {
+        case RequestCard.Option.ownId: return RequestCard.Option.own(v2OwnWords[card.id] ?? "")
+        case RequestCard.Option.discardId: return RequestCard.Option.discard
+        default: return card.options.first { $0.id == id }
+        }
+    }
+
     /// Answer a request from the feed (§12.3): signed with this phone's key, settled by the relay at once ("Answered on
     /// the phone · from the relay" until the workspace checks it), first answer wins.
     func answerRequest(_ card: RequestCard, option: RequestCard.Option) async {
         guard v2Pending[card.id] == nil, card.isOpen else { return }
         guard let phone = phoneId, signsWrites else { showProblem("Pair this phone again to answer here."); return }
         setV2Answer(card.id, accepted: .some(nil), failed: .some(nil))
+        if option.kind == .own { v2OwnWords[card.id] = option.label }
         setV2Pending(card.id, option.id); haptic(.light)
-        let key = "answer|" + card.id + "|" + option.id
+        // other words are another answer; the same words again are the same message
+        let key = "answer|" + card.id + "|" + option.id + (option.kind == .own ? "|" + V2.sha256(option.label).prefix(16) : "")
         let msg = choiceMessage(key) { V2Build.answer(card, option: option, phone: phone, clientId: $0) }
         do {
             try await sendDevice(msg)
             forgetChoice(key)
             setV2Answer(card.id, accepted: .some(option.id))
-            announceV2("Answered. \(senderName(card.owner)) is told.")
+            announceV2((option.kind == .discard ? "Discarded. " : "Answered. ") + "\(senderName(card.owner)) is told.")
             await loadItems()
         } catch {
             // ORCH-3999: the chosen answer stays in sight as "Not sent" with Try again (it used to vanish without a word)

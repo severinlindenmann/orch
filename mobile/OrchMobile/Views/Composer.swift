@@ -6,10 +6,14 @@ struct ReplyPreview: Equatable {
     let title: String
     let quote: String
     var answering: Question? = nil
+    /// A question from the feed answered in the person's own words (ORCH-5780).
+    var request: RequestCard? = nil
+    /// The question this text answers, on either card; nil = a plain message or reply.
+    var answersId: String? { answering?.id ?? request?.id }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.messageId == rhs.messageId && lhs.title == rhs.title && lhs.quote == rhs.quote
-            && lhs.answering?.id == rhs.answering?.id
+            && lhs.answersId == rhs.answersId
     }
 }
 
@@ -75,7 +79,8 @@ struct Composer: View {
         self.target = target; self.placeholder = placeholder; self.note = note; self.autoFocus = autoFocus
         _reply = reply; self.currentReviewId = currentReviewId; self.onSent = onSent
     }
-    private var showMic: Bool { reply?.answering == nil && !locked && segments.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var isAnswering: Bool { reply?.answersId != nil }
+    private var showMic: Bool { !isAnswering && !locked && segments.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var recording: Bool { recorder?.isRecording == true }
     private var hasAudio: Bool { recording || starting || !segments.isEmpty }
     private var duration: Double { segments.reduce(0) { $0 + $1.duration } + (recorder?.finished.reduce(0) { $0 + $1.duration } ?? 0) + (recorder?.elapsed ?? 0) }
@@ -85,7 +90,7 @@ struct Composer: View {
             if let error {
                 HStack {
                     Text(error).themeFont(13).foregroundStyle(Theme.danger).accessibilityIdentifier("composer-error")
-                    if micError && reply?.answering == nil { Button("Try again") { Task { await startRecording(lock: true) } }.themeFont(13, .semibold).frame(minHeight: 44).accessibilityIdentifier("composer-retry") }
+                    if micError && !isAnswering { Button("Try again") { Task { await startRecording(lock: true) } }.themeFont(13, .semibold).frame(minHeight: 44).accessibilityIdentifier("composer-retry") }
                 }
             }
             if let reply {
@@ -99,13 +104,13 @@ struct Composer: View {
                     control("xmark", "Cancel reply", "reply-close") { self.reply = nil }
                 }.fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12)
             }
-            if reply?.answering == nil, let query = MentionRules.query(text) {
+            if !isAnswering, let query = MentionRules.query(text) {
                 let shown = MentionRules.matches(mentionables, query: query)
                 if !shown.isEmpty { mentionPicker(shown) }
             }
             if hint { Text("Hold to record").themeFont(13).foregroundStyle(Theme.muted) }
             ZStack(alignment: .bottomTrailing) {
-                if reply?.answering == nil && (hasAudio || busy && !segments.isEmpty) { recordingRow } else { composeRow }
+                if !isAnswering && (hasAudio || busy && !segments.isEmpty) { recordingRow } else { composeRow }
                 // Keep the gesture's view alive when the bar switches to recording.
                 mic.opacity(showMic ? 1 : 0).allowsHitTesting(showMic)
                     .accessibilityHidden(!showMic)
@@ -117,11 +122,11 @@ struct Composer: View {
                         }
                     }
             }
-            if reply?.answering != nil, text.unicodeScalars.count > 1800 {
+            if isAnswering, text.unicodeScalars.count > 1800 {
                 Text("\(text.unicodeScalars.count)/2000").themeFont(13).foregroundStyle(Theme.muted)
             }
             if target == nil { Text(unavailableText).themeFont(13).foregroundStyle(Theme.muted) }
-            else if let note, !hasAudio, reply?.answering == nil { Text(note).themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("composer-note") }
+            else if let note, !hasAudio, !isAnswering { Text(note).themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("composer-note") }
         }.padding(.horizontal, 8).padding(.vertical, 8)
             .frame(maxWidth: .infinity)
             .background(Theme.surface)
@@ -131,7 +136,7 @@ struct Composer: View {
             .onChange(of: cancellation) { _, _ in model.haptic(.warning) }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: hasAudio)
             .task { text = target.flatMap { Self.drafts[draftKey($0)] } ?? ""; if autoFocus && target != nil { focused = true } }
-            .onChange(of: reply?.answering?.id) { _, id in
+            .onChange(of: reply?.answersId) { _, id in
                 if id != nil {
                     if savedDraft == nil { savedDraft = text }
                     text = ""
@@ -143,11 +148,11 @@ struct Composer: View {
                 }
             }
             .onChange(of: text) { _, value in
-                if reply?.answering == nil, savedDraft == nil, let target { Self.drafts[draftKey(target)] = value }
+                if !isAnswering, savedDraft == nil, let target { Self.drafts[draftKey(target)] = value }
             }
             .onChange(of: target) { _, new in
                 let draft = new.flatMap { Self.drafts[draftKey($0)] } ?? ""
-                if reply?.answering != nil {
+                if isAnswering {
                     savedDraft = draft; reply = nil; restoreDraft()
                 }
                 text = draft; discard()
@@ -189,7 +194,7 @@ struct Composer: View {
     }
     private var composeRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            control("plus", "Attach", "composer-attach") { focused = false; attaching = true }.disabled(target == nil || busy || reply?.answering != nil)
+            control("plus", "Attach", "composer-attach") { focused = false; attaching = true }.disabled(target == nil || busy || isAnswering)
             TextField(target == nil ? unavailableText : (reply?.answering?.isReview == true ? "What should change?" : placeholder), text: $text, axis: .vertical)
                 .themeFont(17).lineLimit(1...5).padding(.horizontal, 12).padding(.vertical, 10)
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.xl - 8, style: .continuous))
@@ -199,6 +204,10 @@ struct Composer: View {
                 .focused($focused).disabled(target == nil).accessibilityIdentifier(fieldId)
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { Color.clear.frame(width: 44, height: 44) }
             else { control("arrow.up", "Send message", sendId, filled: true) { Task { await sendText() } }.disabled(busy || target == nil) }
+        }
+        // a feed question answered in the browser, expired or taken back meanwhile: answering mode ends (as for the older card)
+        .onChange(of: reply?.request.map { Self.isOpen($0, in: model) }) { _, open in
+            if !busy, open == false { endAnsweringClosed() }
         }
     }
     private var mic: some View {
@@ -308,14 +317,15 @@ struct Composer: View {
         guard let target, !busy else { return }
         let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedText.isEmpty else { return }
-        if let ask = ComposerRules.keyAsk(text, target: target, answering: reply?.answering != nil,
+        if let ask = ComposerRules.keyAsk(text, target: target, answering: isAnswering,
                                           workspaceKeepsKeys: groupKey == nil && model.v2.keepsKeys?.contains(target.workspace) == true) {
             focused = false; keyAsk = ask; return
         }
-        if ComposerRules.freesFieldOnSend(target: target, answering: reply?.answering != nil) { await sendFreely(target); return }
-        model.haptic(reply?.answering != nil ? .light : .firm)
+        if ComposerRules.freesFieldOnSend(target: target, answering: isAnswering) { await sendFreely(target); return }
+        model.haptic(isAnswering ? .light : .firm)
         busy = true; error = nil; micError = false
         defer { busy = false }
+        if let card = reply?.request { await sendOwnWords(trimmedText, to: card, target: target); return }
         do {
             if let q = reply?.answering {
                 if q.isReview && q.id != currentReviewId {
@@ -361,6 +371,27 @@ struct Composer: View {
             success += 1; onSent?()
         } catch { self.error = error.localizedDescription }
     }
+    /// Own words to a feed question: signed and settled by the relay at once. Not taken: the words stay in the field.
+    private func sendOwnWords(_ words: String, to card: RequestCard, target: SendTarget) async {
+        let sending = model.v2Chosen[card.id] != nil || model.v2Pending[card.id] != nil
+        guard Self.isOpen(card, in: model), !sending else { endAnsweringClosed(sending: sending); return }
+        let typed = text
+        await model.answerRequest(card, option: .own(String(String.UnicodeScalarView(words.unicodeScalars.prefix(2000)))))
+        guard model.v2Accepted[card.id] != nil else {
+            guard Self.isOpen(card, in: model) else { endAnsweringClosed(); return }
+            model.setV2Answer(card.id, failed: .some(nil))   // the words are here in the field, not on the card
+            error = "Your answer was not sent. Try again."
+            return
+        }
+        if reply?.request?.id == card.id {
+            if !ComposerRules.keepsTypedAfterAnswer(sent: typed, now: text) { text = "" }
+            else { savedDraft = nil; Self.drafts[draftKey(target)] = text }
+            reply = nil; restoreDraft()
+        }
+        success += 1; onSent?()
+    }
+    static func isOpen(_ card: RequestCard, in model: AppModel) -> Bool { model.v2.requests[card.id]?.isOpen == true }
+
     /// Type the next message right after Send (ORCH-3434): the field is empty and free on the tap, the bubble shows at
     /// once with its marks (Sending, Sent, Delivered; a refused one says "Not sent · Try again" on the bubble). Only a
     /// draft the phone could not even keep comes back into the field (when nothing new was typed meanwhile).
@@ -413,7 +444,7 @@ struct Composer: View {
     /// A photo, file or place from the "+" sheet: goes through the outbox like any message; the picker's temp files are removed after.
     private func sendMedia(_ selection: MediaSelection) async {
         defer { selection.cleanUp() }
-        guard let target, reply?.answering == nil else { return }
+        guard let target, !isAnswering else { return }
         let draft: MessageDraft
         switch selection {
         case .files(let files, let caption): draft = MessageDraft(text: caption, files: files, replyTo: reply?.messageId)
@@ -424,7 +455,7 @@ struct Composer: View {
         catch { self.error = error.localizedDescription; micError = false }
     }
     private func startRecording(lock: Bool) async {
-        guard reply?.answering == nil, target != nil, !recording, !starting, !busy else { return }
+        guard !isAnswering, target != nil, !recording, !starting, !busy else { return }
         // `|| locked`: a tap may end before this runs and has already asked to keep recording.
         stopPlayback(); error = nil; micError = false; starting = true; locked = lock || locked
         model.haptic(.firm)
@@ -445,7 +476,7 @@ struct Composer: View {
         locked = true
     }
     private func sendRecording() async {
-        guard reply?.answering == nil, let target, !busy else { return }
+        guard !isAnswering, let target, !busy else { return }
         collect()
         guard segments.reduce(0, { $0 + $1.duration }) >= 1 else {
             discard()   // too short to be a memo: say so instead of dropping it silently (the same hint as a plain tap)
@@ -479,7 +510,7 @@ struct Composer: View {
         segments = []; locked = false
     }
     private func toggleAccessibleRecording() {
-        guard reply?.answering == nil, target != nil, !busy else { return }
+        guard !isAnswering, target != nil, !busy else { return }
         Task { if recording { await sendRecording() } else { await startRecording(lock: true) } }
     }
     private func stopPlayback() { playbackTask?.cancel(); player?.stop(); player = nil; playing = false; playhead = 0 }

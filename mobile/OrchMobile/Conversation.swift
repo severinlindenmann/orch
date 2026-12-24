@@ -627,7 +627,8 @@ enum ConversationBuilder {
     static func summary(of w: Workspace, _ d: ConversationInputs, read: ReadState, _ p: Prepared) -> WorkspaceSummary {
         WorkspaceSummary(workspace: w, presence: w.presence(now: d.now), general: general(workspace: w.id, d, read: read, p),
                          topics: topics(workspace: w.id, d, read: read, p),
-                         openQuestions: ChatsRowRules.openQuestions(d.questions, answers: d.answers, workspace: w.id).count)
+                         openQuestions: ChatsRowRules.openQuestions(d.questions, answers: d.answers, workspace: w.id).count
+                             + p.requests.reduce(0) { n, place in place.key.workspace == w.id ? n + place.value.filter(\.needsOK).count : n })
     }
     static func order(_ summaries: [WorkspaceSummary]) -> [WorkspaceSummary] { summaries.sorted { ($0.lastAt ?? "") > ($1.lastAt ?? "") } }
 }
@@ -646,6 +647,8 @@ struct WorkspaceSummaryKey: Equatable {
     var erased: [String: String] = [:]
     var commands: [CommandCard] = []
     var requests: [RequestCard] = []
+    /// How many of `requests` still need the person's OK: one that expires changes the key by the clock alone.
+    var needsOK = 0
     var notes: [V2Message] = []
     /// Shared by all: which workspaces are known (V2 placement) and the read-aloud setting.
     var known: [String] = []
@@ -664,6 +667,7 @@ struct WorkspaceSummaryKey: Equatable {
         for o in d.outbox where keys[o.workspace] != nil { keys[o.workspace]!.outbox.append(o) }
         for c in d.commands { let ws = V2Place.conversation(c, workspaces: knownSet).workspace; keys[ws]?.commands.append(c) }
         for r in d.requests { let ws = V2Place.conversation(r.message, workspaces: knownSet).workspace; keys[ws]?.requests.append(r) }
+        for (w, k) in keys { keys[w]!.needsOK = k.requests.filter(\.needsOK).count }
         for n in d.notes { let ws = V2Place.conversation(n, workspaces: knownSet).workspace; keys[ws]?.notes.append(n) }   // receipts too: they move the ticks
         for (k, v) in read.seen { if let w = workspace(ofChatKey: k) { keys[w]?.read[k] = v } }
         for (k, v) in d.erased { if let w = workspace(ofChatKey: k) { keys[w]?.erased[k] = v } }
@@ -699,7 +703,7 @@ struct WorkspaceSummaryKey: Equatable {
             }) { keys[w]?.commands = s }
             for (w, s) in requests.slices(of: Placed(items: d.requests, known: known), split: { p in
                 let set = Set(p.known); return Self.group(p.items) { V2Place.conversation($0.message, workspaces: set).workspace }
-            }) { keys[w]?.requests = s }
+            }) { keys[w]?.requests = s; keys[w]?.needsOK = s.filter(\.needsOK).count }
             for (w, s) in notes.slices(of: Placed(items: d.notes, known: known), split: { p in
                 let set = Set(p.known); return Self.group(p.items) { V2Place.conversation($0, workspaces: set).workspace }
             }) { keys[w]?.notes = s }

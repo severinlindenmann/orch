@@ -4,7 +4,7 @@ import Foundation
 /// rule as `IncomingCheck` for the older lists. What a workspace sent its person is shown only as the accepted key signed
 /// it; from a workspace not accepted yet it waits for Accept; a changed one is refused and counted. Pure.
 enum FeedCheck {
-    struct Keys: Sendable {
+    struct Keys: Equatable, Sendable {
         /// The keys the person accepted per workspace, and each workspace's listed key (a hint for holding only).
         var accepted: [String: [[UInt8]]]
         var hints: [String: [UInt8]]
@@ -123,8 +123,8 @@ extension V2Fold {
     }
 
     /// A fold kept by an app from before this check: every message and request on it is checked once now, without the
-    /// network. Its ticket pages carry no signature here, so those of a workspace not accepted yet go too; Accept reads
-    /// the feed again and brings them back.
+    /// network. Its ticket pages carry no signature here: those of a workspace not accepted yet go now, the others when the
+    /// next pull has read the whole feed again (`oldPages`), so a start without a connection still shows them.
     mutating func recheck(_ keys: FeedCheck.Keys) {
         let messages = Array(notes.values), cards = Array(requests.values)
         notes = [:]; requests = [:]
@@ -136,12 +136,29 @@ extension V2Fold {
             else { take(c.message, FeedCheck.verdict(c.message, keys)) }
         }
         dropTickets { keys.accepted[$0] == nil && (keys.signedOnly || keys.hints[$0] != nil) }
+        oldPages = true
         checked = true
     }
 
     /// "Accepted workspaces only" was turned on: what came without a signature goes away at once.
-    mutating func dropUnsigned() {
+    mutating func dropUnsigned(_ keys: FeedCheck.Keys) {
         notes = notes.filter { $0.value.signed == true }
         requests = requests.filter { $0.value.message.signed == true }
+        dropTickets { keys.accepted[$0] == nil }
+        oldPages = true
+    }
+
+    /// A workspace was accepted: from now on only what its key signed counts, so what it showed unsigned goes. The feed
+    /// is read again right after and brings back every signed one.
+    mutating func dropUnsigned(of ws: String) {
+        notes = notes.filter { $0.value.from != ws || $0.value.signed == true }
+        requests = requests.filter { $0.value.owner != ws || $0.value.message.signed == true }
+        dropTickets { $0 == ws }
+    }
+
+    /// Before the items of a whole new reading of the feed: the counts start again, pages never checked go.
+    mutating func startReread() {
+        waiting = nil; refused = nil
+        if oldPages == true { dropTickets { _ in true }; oldPages = nil }
     }
 }
