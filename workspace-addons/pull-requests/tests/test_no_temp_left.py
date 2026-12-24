@@ -1,7 +1,6 @@
 """ORCH-5596: a replace that fails (Windows: another program holds the file) leaves no temp file in the folder."""
 
 import pytest
-
 from orch import procs
 
 from orch_pull_requests import broken, checks, store, switch

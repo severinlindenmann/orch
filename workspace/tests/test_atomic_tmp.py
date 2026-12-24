@@ -64,8 +64,8 @@ def test_services_save_raises_but_leaves_no_temp(tmp_path, monkeypatch):
 
 
 def _unguarded_temp_writers():
-    """Functions that make a temp file to swap in (mkstemp, NamedTemporaryFile(delete=False)) with no try whose
-    except or finally removes it: a failed replace would leave the temp file behind."""
+    """Functions that make a temp file to swap in (mkstemp, NamedTemporaryFile(delete=False)) with no try
+    whose except or finally removes it: a failed replace would leave the temp file behind."""
     import ast
     from pathlib import Path
 
@@ -87,7 +87,9 @@ def _unguarded_temp_writers():
                 and (
                     n.func.attr == "mkstemp"
                     or n.func.attr == "NamedTemporaryFile"
-                    and any(k.arg == "delete" and getattr(k.value, "value", None) is False for k in n.keywords)
+                    and any(
+                        k.arg == "delete" and getattr(k.value, "value", None) is False for k in n.keywords
+                    )
                 )
             ]
             if not calls:
@@ -95,7 +97,8 @@ def _unguarded_temp_writers():
             cleans = any(
                 isinstance(t, ast.Try)
                 and any(
-                    isinstance(c, ast.Call) and getattr(c.func, "attr", getattr(c.func, "id", "")) in ("unlink", "remove")
+                    isinstance(c, ast.Call)
+                    and getattr(c.func, "attr", getattr(c.func, "id", "")) in ("unlink", "remove")
                     for part in (*t.handlers, *t.finalbody)
                     for c in ast.walk(part)
                 )

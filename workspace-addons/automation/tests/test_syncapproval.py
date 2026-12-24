@@ -248,4 +248,6 @@ def test_write_blocks_leaves_no_temp_file_when_the_replace_fails(tmp_path, monke
     assert [p.name for p in folder.iterdir() if p.is_file() and not p.name.endswith(".lock")] == []
     monkeypatch.undo()
     syncapproval._write_blocks(tmp_path, "t_abcdef", {"every": "day"})
-    assert [p.name for p in folder.iterdir() if p.is_file() and not p.name.endswith(".lock")] == ["local-blocks.json"]
+    assert [p.name for p in folder.iterdir() if p.is_file() and not p.name.endswith(".lock")] == [
+        "local-blocks.json"
+    ]
