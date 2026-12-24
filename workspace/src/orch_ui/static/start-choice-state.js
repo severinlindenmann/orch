@@ -139,7 +139,7 @@
     const ms = opts.startingMs || STARTING_MS;
     const on = new Map(); /* ticket -> {timer, sent} */
     const subs = [];
-    const tell = (ticket, state, text, rest, more) => subs.forEach(f => f(Object.assign({ticket, state, text: text || ''}, rest ? {rest} : {}, more || {})));
+    const tell = (ticket, state, text, rest, more) => [...subs].forEach(f => f(Object.assign({ticket, state, text: text || ''}, rest ? {rest} : {}, more || {}))); /* a copy: a subscriber may take itself out while it is told */
     function end(ticket) {
       const s = on.get(ticket);
       if (!s) return false;
@@ -184,6 +184,7 @@
     return {
       start, seen,
       starting: ticket => on.has(ticket),
+      listeners: () => subs.length, /* how many are told: a page that leaves must give its buttons back (ORCH-5752) */
       subscribe(f) { subs.push(f); return () => { const i = subs.indexOf(f); if (i >= 0) subs.splice(i, 1); }; },
     };
   }

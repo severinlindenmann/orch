@@ -17,7 +17,8 @@
        the earlier sessions load), why (ORCH-2201, inline only: {question:{id,text,options}|null, review:{text}|null, href, answer(text)->Promise<{ok,text}>}: a ticket that
        waits for the person; the choice starts with a "Why it waits" box, then Continue and a small Fresh start link), inline (true: the Start choice itself, drawn in place with no
        button or caret: the live page's pane of a ticket with no helper)}
-   Returns {el, update(changes), open(), close(), start(how), starting()}: start() is the main button's click from
+   Returns {el, update(changes), open(), close(), start(how), starting(), destroy()}: destroy() when the page takes the
+   button away (the page's one starter keeps every button it tells, and with it the page around it, ORCH-5752); start() is the main button's click from
    elsewhere on the page (a keyboard key, a second Start in the feed); start('fresh') a fresh start on the usual tool
    and model. Pages call update({running, sessions, runs, ...}) on every refresh;
    update({running:true}) also ends Starting. */
@@ -404,12 +405,23 @@
       fixSlot.hidden = !fix;
       if (focus) wrap.querySelector(focus)?.focus({preventScroll: true});
     }
-    const off = starter.subscribe(e => {
+    /* ORCH-5752: the starter lives as long as the page, so a button it still tells keeps its whole old table in memory.
+       destroy() takes it out; one that was taken away without it goes at the next start of ANY ticket. A button built
+       before its notice is on the page was never shown: it stays. */
+    let off = null, shown = false;
+    const look = () => { if (wrap.isConnected) shown = true; return wrap.isConnected !== false; };
+    const stop = () => { if (off) off(); off = null; };
+    const listen = () => { if (!off) off = starter.subscribe(told); };
+    function told(e) {
+      const here = look();
+      if (!here && (shown || e.ticket === o.ticket)) { stop(); return; } /* the page painted a new button */
       if (e.ticket !== o.ticket) return;
-      if (wrap.isConnected === false) { off(); return; } /* the page painted a new button */
       const hadFocus = !!document.activeElement && wrap.contains(document.activeElement);
       render(hadFocus ? '[data-start="main"]' : null);
-    });
+    }
+    listen();
+    look();
+    queueMicrotask(look); /* a notice puts its button on the page right after building it */
     let lastSig = '';
     render();
     return {
@@ -417,6 +429,7 @@
       starting: () => starter.starting(o.ticket),
       update(changes) {
         Object.assign(o, changes || {});
+        if (look()) listen(); /* put back on the page after it was taken out */
         if (changes && changes.send) sendNow = changes.send;
         if (o.running) starter.seen(o.ticket, true);
         /* polling calls this often: draw again only when what the button shows changed, so an open picker stays open */
@@ -434,6 +447,7 @@
         return go([['run.start', {ticket: o.ticket}]], S.main(view(), o).what);
       },
       close() { isOpen = false; render(); },
+      destroy: stop,
     };
   };
 })();
