@@ -217,7 +217,7 @@ def gather(root: Path, now: float | None = None) -> dict | None:
                 "paused": _paused(t),
             }
         )
-    runs_here = None  # ORCH-5761: does something here start tickets while the switch is on? None: an older core
+    runs_here = None  # ORCH-5761: something here starts tickets by itself; None: an older core
     with contextlib.suppress(Exception):
         from orch import ownpasses
 

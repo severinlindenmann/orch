@@ -15,13 +15,13 @@ from .plain import daily_or_slower
 # the command of the script, also inside a `sh -c "..."`; a look only (--dry-run, --wakes) is not the pass
 _REST = r"(?![\w-])(?!.*--(?:dry-run|wakes|help))"
 COMMANDS = {
-    "watcher": re.compile(r"(?:^|[\s/'\"])orch(?:\.exe)?['\"]?\s(?:.*\s)?run\s+tend" + _REST, re.S),
-    "reviewer": re.compile(r"(?:^|[\s/'\"])orch(?:\.exe)?['\"]?\s(?:.*\s)?review\s+tend" + _REST, re.S),
+    "watcher": re.compile(r"(?:^|[\s/'\"])orch(?:\.exe)?['\"]?\s(?:.*\s)?run\s+tend" + _REST, re.DOTALL),
+    "reviewer": re.compile(r"(?:^|[\s/'\"])orch(?:\.exe)?['\"]?\s(?:.*\s)?review\s+tend" + _REST, re.DOTALL),
 }
 
 
 def pass_of(argv: list[str] | None) -> str | None:
-    """"watcher" or "reviewer" when this command is that pass of orch, else None."""
+    """Which pass of orch this command is: "watcher", "reviewer" or None."""
     text = " ".join(argv or []).replace("\\", "/")
     return next((name for name, r in COMMANDS.items() if r.search(text)), None)
 

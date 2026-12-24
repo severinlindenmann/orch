@@ -25,7 +25,8 @@ person turns on: `workflow.reviewer_answers`.
 
 Off until the owner turns it on (`orch config set workflow.reviewer on`). Nothing happens while automation is
 paused. Each ticket is decided once per change: the state file remembers the ticket's revision after the
-decision, so a quiet ticket gets no second line. No AI call: orch runs the pass by itself (ownpasses), or a repeating script does.
+decision, so a quiet ticket gets no second line. No AI call: orch runs the pass by
+itself (ownpasses), or a repeating script does.
 """
 
 from __future__ import annotations

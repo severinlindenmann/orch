@@ -41,7 +41,8 @@
   also while automation is paused.
 
 Every action is a line in the ticket's history. Nothing else happens while automation is paused
-(`orch pause`). The pass runs by itself while the dispatcher is on (ownpasses), or from a repeating script. A session with input still waiting to go in, a
+(`orch pause`). The pass runs by itself while the dispatcher is on (ownpasses), or from a repeating script.
+A session with input still waiting to go in, a
 running command (a CI watcher, a test run), helpers of its own still running in the background, a question on
 its screen, or a person who typed to it in its window in the last bgwork.TALK_MINUTES is never touched
 (ORCH-267).

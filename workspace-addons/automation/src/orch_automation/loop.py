@@ -129,7 +129,7 @@ def held_again(root: Path, tid: str, res: str, w: dict) -> bool:
 
 GENERAL_NOTE = "General conversation"  # `orch relay inbox` note of a phone text in General
 DOCTOR_EVERY = 60  # seconds between two asks for the scheduled health checks (core runs them every 15 min)
-OWN_EVERY = 50  # seconds between two asks for orch's own passes (the loop goes faster while it watches a start)
+OWN_EVERY = 50  # seconds between two asks for orch's own passes (ORCH-5761)
 SKILL_REVIEW_EVERY = 3600  # seconds between two looks at the skills' review-by dates (core, no AI)
 TRIAGE_EVERY = 3600  # core decides whether the night's pass is due
 # ORCH-4720: more calls of a webhook this soon after it started a helper wait and go together

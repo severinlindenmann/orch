@@ -1,22 +1,23 @@
-"""ORCH-5761: a switch that is on works by itself. orch's two passes, the helper watcher (`orch run tend`, which
-runs the dispatcher) and the Reviewer (`orch review tend`), ran only where a person had set up a script repeat
-for each by hand; everywhere else "Start tickets by themselves" and the Reviewer were on and did nothing.
+"""ORCH-5761: a switch that is on works by itself. orch's two passes, the helper watcher (`orch run
+tend`, which runs the dispatcher) and the Reviewer (`orch review tend`), ran only where a person had set
+up a script repeat for each by hand; everywhere else "Start tickets by themselves" and the Reviewer were
+on and did nothing.
 
-Now the background service that keeps time in a workspace asks once a minute (`orch run own-passes --from <its
-name>`), and this file decides, without an AI call:
+Now the background service that keeps time in a workspace asks once a minute (`orch run own-passes --from
+<its name>`), and this file decides, without an AI call:
 
-- The watcher runs while `workflow.dispatcher` is on: every WATCHER_EVERY, and at the next minute when a ticket
-  can start that the last pass did not try (a new To do ticket, a place that got free).
-- The Reviewer runs while one of its switches is on (reviewer, auto_reviewer, away, reviewer_answers): every
-  REVIEWER_EVERY.
-- Nothing runs while automation is paused or the switch is off. The limits (helpers at once, budget, load) stay
-  where they are, in the pass itself (dispatcher.target, runs_live).
+- The watcher runs while `workflow.dispatcher` is on: every WATCHER_EVERY, and at the next minute when a
+  ticket can start that the last pass did not try (a new To do ticket, a place that got free).
+- The Reviewer runs while one of its switches is on (reviewer, auto_reviewer, away, reviewer_answers):
+  every REVIEWER_EVERY.
+- Nothing runs while automation is paused or the switch is off. The limits (helpers at once, budget,
+  load) stay where they are, in the pass itself (dispatcher.target, runs_live).
 - A pass a repeat of this workspace already runs (`--repeat watcher`) is left to that repeat.
-- Never two at once: a pass holds its lock while it works and one that cannot have it does nothing. A pass ends
-  after PASS_LIMIT, so one that hangs never keeps the next ones away.
+- Never two at once: a pass holds its lock while it works and one that cannot have it does nothing. A
+  pass ends after PASS_LIMIT, so one that hangs never keeps the next ones away.
 
-The state is `.orch/run/own-passes.json`: when the service last asked and who it is (runs() reads that, for the
-words next to the switches), and per pass when it last started."""
+The state is `.orch/run/own-passes.json`: when the service last asked and who it is (runs() reads that,
+for the words next to the switches), and per pass when it last started."""
 
 from __future__ import annotations
 
@@ -80,8 +81,8 @@ def _startable(root: Path, now: float) -> list[str]:
 
 
 def ask(root: Path, source: str, repeats: tuple[str, ...] = (), now: float | None = None) -> dict:
-    """The service's question, once a minute: {"paused": bool, "started": [pass names]}. Starts each pass that is
-    due in the background and never waits for it. A start that is not possible now (the computer is busy) is
+    """The service's question, once a minute: {"paused": bool, "started": [pass names]}. Starts each pass
+    that is due in the background and never waits for it. A start that is not possible now (the computer is busy) is
     asked for again a minute later."""
     root = Path(root)
     now = time.time() if now is None else now
@@ -189,5 +190,3 @@ def missing(root: Path) -> str | None:
         return None
     source = (_read(Path(root)).get("asked") or {}).get("from")
     return STOPPED_WORDS if source and source in addons.active(Path(root)) else OFF_WORDS
-
-

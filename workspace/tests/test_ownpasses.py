@@ -1,5 +1,6 @@
-"""ORCH-5761: 'Start tickets by themselves' and the Reviewer work by themselves while they are on: the background
-service asks once a minute, core starts the pass that is due; never while paused, never two at once."""
+"""ORCH-5761: 'Start tickets by themselves' and the Reviewer work by themselves while they are on: the
+background service asks once a minute, core starts the pass that is due; never while paused, never two at
+once."""
 
 import pytest
 
