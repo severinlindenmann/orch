@@ -729,6 +729,8 @@ function render(arrived = new Set()) {
   const pageName = r.kind === 'settings' ? 'Settings' : (r.kind === 'addon' || r.kind === 'page' || r.kind === 'live') ? addonLabel(addons().find(a => a.name === r.id)) : r.kind === 'ticket' ? 'Ticket' : r.kind === 'browser' ? 'Browser' : r.kind === 'chat' ? 'Chat' : r.kind === 'tickets' ? 'Tickets' : r.kind === 'review' ? 'Review' : r.kind === 'inbox' ? 'Inbox' : r.kind === 'webhooks' ? 'Webhooks' : r.kind === 'pulse' ? PULSE_NAME : r.kind === 'spaces' || r.kind === 'space' ? 'Spaces' : r.kind === 'rules' ? RULES_PAGE_NAME : r.kind === 'new' ? 'New ticket' : r.kind === 'docs' ? 'Documentation' : r.kind === 'addons' ? 'Add-ons' : r.kind === 'notfound' ? (offAddonName(r.hash) ? offAddonLabel(r.hash) : 'Page not found') : 'Home';
   // ORCH-2176 (messenger draft, option A): the top bar's Chat button is not on the Chat page, which is the chat already
   document.getElementById('open-agent').hidden = snapshot || r.kind === 'chat';
+  // on a phone the button stands in the slim top bar only where the page has a chat of its own (ORCH-4701, draft C)
+  document.getElementById('open-agent').classList?.toggle?.('menu-open-only', !(typeof chatFollowPage === 'function' && liveLayerPage() && chatFollowPage()));
   document.getElementById('workspace-name').textContent = clean(state.settings?.ws_name || state.workspace || 'Workspace');
   document.getElementById('workspace-mode').textContent = window.DashHelpers.footerState(state, snapshot);
   const crumb = document.getElementById('crumb');
@@ -829,6 +831,7 @@ function render(arrived = new Set()) {
   if (r.kind === 'chat' && typeof mountChatBoxes === 'function') mountChatBoxes(main);
   if (r.kind === 'space' && typeof mountSpaceChat === 'function') mountSpaceChat(main);  // the Chat tab's panes (pages/spacechat.js, ORCH-4227)
   if (r.kind === 'ticket' && typeof mountTicketDrops === 'function') mountTicketDrops(main);  // the drop place (pages/ticket.js, ORCH-4281)  // the Chat message box (pages/chat.js)
+  if (typeof mountOneChat === 'function') mountOneChat(main);  // the one chat of the Chat page and Review (pages/onechat.js, ORCH-4701)
   if (typeof mountLiveBrowse === 'function') mountLiveBrowse(main);
   if (r.kind === 'new') mountNewTicket(main);
   if (typeof startMount === 'function') startMount(main);  // every Start button (pages/start.js)
@@ -1281,7 +1284,8 @@ try {
   html.style.setProperty('--scrollbar-w', room + 'px');
 } catch (_) { /* no layout (a test page): the top bar keeps its own padding */ }
 document.getElementById('open-agent').hidden = snapshot;
-document.getElementById('open-agent').addEventListener('click', () => chatOpenAgent());
+// on a phone: the chat of what the page shows, over the whole screen (ORCH-4701, chatfollow.js); else the Chat page
+document.getElementById('open-agent').addEventListener('click', () => { if (!liveLayerPhone() || !chatFollowPhone()) chatOpenAgent(); });
 document.getElementById('report-problem').hidden = snapshot;
 document.getElementById('report-problem').addEventListener('click', () => reportOpen());
 const toggle = document.getElementById('menu-toggle');

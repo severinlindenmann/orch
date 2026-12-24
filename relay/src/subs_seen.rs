@@ -65,6 +65,7 @@ pub fn purge(c: &Connection, at: i64) -> rusqlite::Result<usize> {
             AND sub IN (SELECT id FROM subscribers WHERE push_state='failing'))",
         [at - KEEP_SECS],
     )
+    .inspect_err(|e| tracing::warn!("purge of subscriber deliveries failed: {e}"))
 }
 
 /// Forget every delivery row of a removed subscriber.
