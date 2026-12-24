@@ -2788,7 +2788,7 @@ window.DOCS_SAMPLE = {
     "Changes to the checks themselves, and merges you press on a card, run alone.",
     "A pull request that fell behind is checked once on top of develop; nobody updates it by hand.",
     "One built on another that has an open security finding waits until that one is fixed.",
-    "Home's Health card shows the checks, the helpers, the merge queue and connected servers; Blocked now says when nothing was merged for 90 minutes.",
+    "Home shows a Health card: the checks of the branch, the helpers, the merge queue and each connected server; when pull requests wait and nothing was merged for 90 minutes, Blocked now says so.",
     "The daily summary, when you turn it on, puts one card a day on Review after 07:00: merges, open tickets and health."
    ],
    "related": [
