@@ -1462,7 +1462,9 @@ def test_env_change_says_what_to_do_when_the_app_did_not_start(proj, run, pub, m
         code, out, err = run("publish", "env", words[0], "weekly-report", words[1])
         assert code == 0, err
         assert "did not start after the change and is down now" in out
-        assert "orch publish env set weekly-report NAME" in out and "orch publish restart weekly-report" in out
+        assert (
+            "orch publish env set weekly-report NAME" in out and "orch publish restart weekly-report" in out
+        )
         assert "Its log shows when you deploy it again" in out
         assert "It is failed" not in out and "restarted" not in out and "s3cr3t" not in out
     code, out, _ = run("publish", "env", "list", "weekly-report")

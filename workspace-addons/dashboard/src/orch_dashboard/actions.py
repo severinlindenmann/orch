@@ -3893,7 +3893,9 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             "update.auto",
         ):
             _audit(root, op, args)
-        if op == "app.env.unset" and (down := app_env_not_started(out, args["name"], args["var"], removed=True)):
+        if op == "app.env.unset" and (
+            down := app_env_not_started(out, args["name"], args["var"], removed=True)
+        ):
             return 422, down, None
         if op in ("copies.clean", "copies.remove_orphaned", "copies.retry"):
             from . import data as _data

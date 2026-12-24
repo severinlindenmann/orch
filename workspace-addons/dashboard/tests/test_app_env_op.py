@@ -106,7 +106,11 @@ def test_a_refusal_never_echoes_the_value(ws, fake):
 @pytest.mark.parametrize(
     ("op", "args", "starts"),
     [
-        ("app.env.set", {"name": "shop", "var": "TOKEN", "value": SECRET}, "TOKEN is saved, but shop did not"),
+        (
+            "app.env.set",
+            {"name": "shop", "var": "TOKEN", "value": SECRET},
+            "TOKEN is saved, but shop did not",
+        ),
         ("app.env.unset", {"name": "shop", "var": "TOKEN"}, "TOKEN is removed, but shop did not"),
     ],
 )
@@ -114,7 +118,9 @@ def test_an_app_that_did_not_start_is_an_error_line(ws, fake, op, args, starts):
     """ORCH-5610: the sharing server answers status "failed" when the app does not pass its health check with
     the new variables. The page gets an error line (what happened, what to do, where its log shows), never an
     ok answer it would toast as 'restarted and uses it now'. The change itself happened, so it is in the log."""
-    fake["answer"] = subprocess.CompletedProcess([], 0, json.dumps({"name": "shop", "vars": [], "status": "failed"}), "")
+    fake["answer"] = subprocess.CompletedProcess(
+        [], 0, json.dumps({"name": "shop", "vars": [], "status": "failed"}), ""
+    )
     code, text, out = actions.run_op(ws, "orch", op, args, session=True)
     assert (code, out) == (422, None)
     assert text.startswith(starts) and "is not running now" in text
@@ -128,7 +134,9 @@ def test_a_stopped_app_stays_an_ok_answer(ws, fake):
         ("app.env.set", {"name": "shop", "var": "TOKEN", "value": SECRET}),
         ("app.env.unset", {"name": "shop", "var": "TOKEN"}),
     ):
-        fake["answer"] = subprocess.CompletedProcess([], 0, json.dumps({"name": "shop", "vars": [], "status": "stopped"}), "")
+        fake["answer"] = subprocess.CompletedProcess(
+            [], 0, json.dumps({"name": "shop", "vars": [], "status": "stopped"}), ""
+        )
         assert actions.run_op(ws, "orch", op, args, session=True)[0] == 200
 
 
