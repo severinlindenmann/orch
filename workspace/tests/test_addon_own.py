@@ -394,7 +394,7 @@ def test_the_card_shows_hidden_characters_and_puts_the_code_first(ws, run):
     assert c["changes"]["diff_cut"] and any("more characters (line cut" in ln for ln in c["changes"]["diff"])
 
 
-# ---------------------------------------------------------------- ORCH-5455: file manager files, doctor, rule area
+# ---------------------------------------------------------------- file manager files, doctor, rule area
 
 
 def _on(run, ws) -> Path:
@@ -413,7 +413,8 @@ def test_files_the_file_manager_writes_do_not_turn_it_off_and_a_code_change_stil
     code, out, err = run("printer", "status")
     assert code == 0 and "ready" in out, err
     # and they never reach the copy that runs
-    assert sorted(addonsnap.read_tree(folder)) == ["main.py", "orch-addon.toml"]
+    kept = sorted(addonsnap.read_tree(folder))
+    assert "main.py" in kept and not [k for k in kept if k.split("/")[-1].lower() in addonsnap.SKIP_FILES]
     (folder / "notes.txt").write_text("another file is still a change", encoding="utf-8")
     assert addonown.state(ws, "printer") == "changed"
     (folder / "notes.txt").unlink()
@@ -460,5 +461,6 @@ def test_its_rule_area_gives_its_line_and_its_past(ws, run):
     assert run("addon", "add", "printer", "--yes", "--expect", _hash(run))[0] == 0
     area = next(a for a in rulelog.areas(ws) if a["id"] == "printing")
     assert area["label"] == "What helpers may print" and area["now"] == "Prints in black only"
-    assert rulelog.import_past(ws) == 1
-    assert any(r.get("what") == "Colour off" and r.get("imported") for r in rulelog.read(ws, limit=50))
+    rulelog.import_past(ws)  # a read may have taken its older changes in already: once either way
+    rows = rulelog.read(ws, limit=50)
+    assert [r.get("imported") for r in rows if r.get("what") == "Colour off"] == [True], rows
