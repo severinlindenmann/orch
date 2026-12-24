@@ -391,6 +391,33 @@ def test_a_message_to_a_helper_answers_from_the_cached_state(act_server, act_orc
     assert {"urgent": True} in kicks  # the ticket and its run follow at once in the background
 
 
+def test_an_inbox_download_keeps_its_real_name(ws, orch):
+    """ORCH-5609 (R1.6): the browser saves under the Content-Disposition name; 'Frühling.pdf' from the Inbox must
+    not arrive as 'Fr_hling.pdf' (filename* as RFC 6266 says, the same line a ticket's file gets)."""
+    from urllib.parse import quote, unquote
+
+    from orch import inbox_drop
+
+    pic = b"\xff\xd8\xff\xe1Exif\xff\xd9"
+    r = inbox_drop.drop(ws, [("Frühling.pdf", b"%PDF-1.4 plan"), ("Zürich See.jpg", pic)], by="human:t")
+    pdf_id, pic_id = (x["id"] for x in r["items"])
+    srv = make_server(ws, 0, orch_bin=orch)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        r = urllib.request.urlopen(base + f"/api/inbox/file/{pdf_id}/{quote('Frühling.pdf')}")
+        cd = r.headers["Content-Disposition"]
+        assert r.read() == b"%PDF-1.4 plan"
+        assert cd.startswith('attachment; filename="Fr_hling.pdf"; ')
+        assert unquote(cd.split("filename*=UTF-8''", 1)[1]) == "Frühling.pdf"
+        r = urllib.request.urlopen(base + f"/api/inbox/file/{pic_id}/{quote('Zürich See.jpg')}")
+        cd = r.headers["Content-Disposition"]
+        assert cd.startswith("inline; ") and unquote(cd.split("filename*=UTF-8''", 1)[1]) == "Zürich See.jpg"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 def test_inbox_list_and_files_are_read_only_and_previews_are_safe(ws, orch, monkeypatch):
     """ORCH-4001: GET /api/inbox (one view, through orch); GET /api/inbox/file/<item>/<name>: a picture orch
     recognised inline, any other file only as a sandboxed download; nothing outside the item's folder."""

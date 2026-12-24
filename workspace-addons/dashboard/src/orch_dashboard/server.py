@@ -3130,9 +3130,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(404, b"not found", "text/plain")
         mime = inbox_drop._mime(raw[:200000], name)
         inline = inline and mime in inbox_drop.INLINE
-        safe = re.sub(r"[^A-Za-z0-9._ -]", "_", name)[:120] or "file"
         hdr = {
-            "Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{safe}"',
+            "Content-Disposition": ticketfiles.download_disposition(name, inline=inline),
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "sandbox; default-src 'none'",
             "Cache-Control": "private, no-store",
@@ -3169,9 +3168,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             "image/webp": raw[:4] == b"RIFF" and raw[8:12] == b"WEBP",
         }
         inline = bool(mime) and magic.get(mime, False) and not download
-        safe = re.sub(r"[^A-Za-z0-9._ -]", "_", name)[:120] or "file"
         hdr = {
-            "Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{safe}"',
+            "Content-Disposition": ticketfiles.download_disposition(name, inline=inline),
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "sandbox; default-src 'none'",
             "Cache-Control": "private, no-store",
