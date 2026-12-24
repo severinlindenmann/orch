@@ -121,6 +121,14 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::places::init(c)?;
     crate::connect::init(c)?;
     crate::gateways::init(c)?;
+    // ORCH-4143: read-aloud use is the person's: it is kept with the person, so it still counts when the device
+    // that used it is removed. Rows from before get their person while the device is still there.
+    let _ = c.execute("ALTER TABLE phone_settings ADD COLUMN person TEXT", []);
+    c.execute(
+        "UPDATE phone_settings SET person=(SELECT p.person_id FROM phones p WHERE p.id=phone_settings.phone)
+         WHERE person IS NULL AND tts_used_usd>0",
+        [],
+    )?;
     Ok(())
 }
 
@@ -1067,6 +1075,13 @@ pub fn purge_each(
             )
         })?;
     }
+    // the mark "taken back" goes with its question
+    hold(&|c| {
+        c.execute(
+            "DELETE FROM question_taken_back WHERE question_id NOT IN (SELECT id FROM messages)",
+            [],
+        )
+    })?;
     // ORCH-4940: no message to or from a device that ended this long ago is left
     hold(&|c| c.execute("DELETE FROM person_devices WHERE ended_at<?1", [cutoff]))?;
     hold(&|c| {
@@ -1084,13 +1099,17 @@ pub fn purge_each(
             "DELETE FROM phone_group_mutes WHERE until>=0 AND until<?1",
             [at],
         )?;
-        for t in ["phone_mute_all", "phone_group_mutes"] {
+        for t in ["phone_mutes", "phone_mute_all", "phone_group_mutes"] {
             c.execute(
                 &format!("DELETE FROM {t} WHERE phone NOT IN (SELECT id FROM phones)"),
                 [],
             )?;
         }
-        Ok(0)
+        // the settings of a removed device stay only while its read-aloud use counts for its person: this month
+        c.execute(
+            "DELETE FROM phone_settings WHERE tts_month<>?1 AND phone NOT IN (SELECT id FROM phones)",
+            [month_key(at)],
+        )
     })?;
     // A blob a stored problem names goes with that problem (crate::problems::purge), not by its own age.
     hold(&|c| crate::problems::purge(c, data_dir, cutoff))?;
@@ -1302,13 +1321,15 @@ fn num(x: f64) -> Value {
 }
 
 /// Read-aloud use in `month` that counts against `pid`'s limit (ORCH-4143): the sum over every device of the same
-/// person when `pid` belongs to one, else `pid`'s own.
+/// person when `pid` belongs to one, else `pid`'s own. A device that was removed since (signed out of the web app,
+/// removed by the admin or for silence) still counts: its use is kept with the person (`phone_settings.person`).
 pub fn tts_used_counted(c: &Connection, pid: &str, month: &str) -> f64 {
     c.query_row(
         "SELECT COALESCE(SUM(s.tts_used_usd), 0) FROM phone_settings s
-         WHERE s.tts_month=?2 AND (s.phone=?1 OR s.phone IN (
-           SELECT o.id FROM phones o JOIN phones me ON me.id=?1
-           WHERE me.person_id IS NOT NULL AND o.person_id=me.person_id))",
+         WHERE s.tts_month=?2 AND (s.phone=?1 OR EXISTS (
+           SELECT 1 FROM phones me WHERE me.id=?1 AND me.person_id IS NOT NULL AND (
+             s.person=me.person_id
+             OR s.phone IN (SELECT o.id FROM phones o WHERE o.person_id=me.person_id))))",
         params![pid, month],
         |r| r.get(0),
     )

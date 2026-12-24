@@ -475,8 +475,9 @@ rule at runtime (no one deletes anything by hand):
   that still carries the access key it had gets `401` with `{"error": "unlinked", "message": "The relay unlinked this
   workspace after a long time without contact. Ask your relay admin for a new access key, then connect again."}`
   (ORCH-5605; any other key gets the plain `401 unauthorized`; an older workspace reads it as any 401). It is not
-  listed in any directory, and every message to it (workspace v1/v2, phone send) is refused `403 not_allowed`
-  (`<name> was unlinked from the relay …`). The admin's **Replace access key** (`POST /admin/api/workspaces/<id>/token`)
+  listed in any directory, and every message to it (workspace v1/v2, phone send, an answer to its question from a
+  workspace, a phone or a device) is refused `403 not_allowed` (`<name> was unlinked from the relay …`). A call to one
+  of its webhook or Inbox addresses is refused `403 not_allowed` too, without its name; nothing is stored. The admin's **Replace access key** (`POST /admin/api/workspaces/<id>/token`)
   links it again; the limit then counts from that moment.
 - **Fields** (admin `GET /admin/api/phones` and `/admin/api/workspaces` items, and the directory cards in
   `/v1/refresh` → `workspaces.workspaces[]` and `workspaces.phones[]`; workspaces.schema.json): `last_contact` (time or
