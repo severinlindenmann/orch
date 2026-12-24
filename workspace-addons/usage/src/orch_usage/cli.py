@@ -14,7 +14,21 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import apikey, batch, gateway, left, near, others, page, picker, routing, store, switching, when
+from . import (
+    apikey,
+    batch,
+    gateway,
+    left,
+    near,
+    others,
+    page,
+    picker,
+    routing,
+    signedin,
+    store,
+    switching,
+    when,
+)
 from . import share as share_mod
 from .readers import cswap
 from .store import PERIOD_WORDS, Refused
@@ -654,6 +668,7 @@ def run(args) -> int:
     if cmd == "list":
         data = gather(root)
         data["others"] = others.read_all(root)  # shown only, never a start's account (ORCH-4398)
+        data["signed_in"] = signedin.row(root, data["accounts"])  # ORCH-4729: shown only too
         if args.json:
             print(json.dumps(data, ensure_ascii=False))
             return 0
@@ -682,6 +697,9 @@ def run(args) -> int:
             key = apikey.status(root, r)
             if key:
                 lines.append(f"   {key}")
+        mine = data["signed_in"]
+        if mine:  # ORCH-4729: no switcher, but the helper tool is signed in to an account
+            lines.append(signedin.text(mine))
         if not lines:
             lines = ["No accounts yet."]
         elif store.computer_wide(root):  # ORCH-2746: say which accounts are whose
@@ -714,6 +732,9 @@ def run(args) -> int:
         return _show_cmd(args, root)
     if cmd in ("follow", "take-over"):
         return _switcher_cmd(args, root)
+    if cmd == "setup-check":  # ORCH-4729: this add-on's row in `orch doctor workspace`
+        r = signedin.setup_row(root)
+        return _emit(args, r, r["fact"])
     if cmd == "stops":  # ORCH-4397: Settings > Your helper, Subscriptions
         view = page.stops(gather(root, recent=True), root)
         if args.json:
@@ -1554,6 +1575,7 @@ def main(argv=None) -> int:
     s.add_argument("--message", help=argparse.SUPPRESS)  # quoted on the card before ORCH-4904; not used
     s.add_argument("--dry-run", action="store_true", help="only show the rule now and after; change nothing")
     s.add_argument("--by", help=BY)
+    p("setup-check", "Does the account helpers run on show here? (for orch doctor workspace)")
     p("stops", "Where each subscription stops taking new helpers: per window and per model, with its use now")
     s = p("history", "Every rule change and switch, newest first")
     s.add_argument("--account", help="only this account (name or number)")
