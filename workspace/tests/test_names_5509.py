@@ -1,5 +1,5 @@
-"""ORCH-5509: the one name rule (personid, ORCH-3473) in the places that still had the A-Z only rule: the resume
-line, an own quote on a card, the review page's actor and a phone's name."""
+"""ORCH-5509: the one name rule (personid, ORCH-3473) in the places that still had the A-Z only rule: the
+resume line, an own quote on a card, the review page's actor and a phone's name."""
 
 import json
 
@@ -41,7 +41,7 @@ def test_the_own_name_on_a_card_is_written_as_chosen(proj, monkeypatch, name):
     assert cardcontext._me(proj) == "human:" + name  # what the person's lines carry: the quote reads "you"
 
 
-def test_with_no_name_chosen_the_card_and_the_review_page_spell_the_login_as_the_terminal_does(proj, monkeypatch):
+def test_with_no_name_chosen_card_and_review_page_spell_the_login_as_the_terminal(proj, monkeypatch):
     import getpass
 
     from orch import tickets

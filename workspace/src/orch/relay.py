@@ -2822,8 +2822,8 @@ def _send_closed(root: Path, qmid: str, tid: str, reason: str | None, at: float 
 
 
 def _phone_name(phone: dict) -> str:
-    """A phone's name as it may follow `human:` (the one name rule, ORCH-3473): Jürg's iPhone keeps its letters
-    and its apostrophe; "" for a name with nothing left or with the shape of an id."""
+    """A phone's name as it may follow `human:` (the one name rule, ORCH-3473): Jürg's iPhone keeps its
+    letters and its apostrophe; "" for a name with nothing left or with the shape of an id."""
     with contextlib.suppress(personid.BadName):
         return personid.clean_name(str(phone.get("name") or ""))
     return ""

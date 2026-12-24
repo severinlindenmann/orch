@@ -200,14 +200,14 @@ def _me(root: Path) -> str:
         name = None
     from orch import personid
 
-    if name:  # the name picked in "You: ...": written as it is (the one name rule, ORCH-3473), as the dashboard does
+    if name:  # the name picked in "You: ...": written as it is (ORCH-3473), as the dashboard does
         name = personid.not_an_id(name)
         return "human:" + name[: personid.LABEL_MAX] if name else ""
     try:
         login = personid.not_an_id(getpass.getuser())
     except Exception:
         login = ""
-    return personid.login_actor(login) if login else ""  # the computer's login, spelled as the terminal writes it
+    return personid.login_actor(login) if login else ""  # the login, spelled as the terminal writes it
 
 
 def shown(root: Path, ticket: dict, q) -> dict | None:

@@ -17,7 +17,7 @@ CAP_PER_DAY = 20  # automatic starts per ticket in a rolling 24 hours (a default
 WINDOW = 24 * 3600
 
 PAUSED_REFUSAL = "Automation is paused in this workspace. Turn it back on with: orch resume."
-# who: `kind:name` under the one name rule (personid, ORCH-3473): letters of any language, digits, space . _ @ ' -
+# who: `kind:name` under the one name rule (personid, ORCH-3473): any letters, digits, space . _ @ ' -
 _ACTOR = re.compile(r"[a-z]{1,8}:(?! )[\w .@'-]{1,64}(?<! )|unknown")
 REASON_MAX = 200  # one short line: why it was paused (e.g. "Disk almost full: 8 GB free")
 

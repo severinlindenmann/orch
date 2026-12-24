@@ -713,7 +713,9 @@ def test_page_answers_reuse_the_checks_and_still_refuse_a_bad_journal(ws):
         assert render.clean(text, None) == " ".join(slow.split())
 
 
-@pytest.mark.parametrize("by", ["human:Jürg Müller", "human:jürg", "human:O'Brien", "human:pw.p_1a2b3c4d5e6f"])
+@pytest.mark.parametrize(
+    "by", ["human:Jürg Müller", "human:jürg", "human:O'Brien", "human:pw.p_1a2b3c4d5e6f"]
+)
 def test_a_click_by_a_person_with_an_umlaut_or_apostrophe_is_a_persons_click(tmp_path, by):
     """ORCH-5509: the one name rule (ORCH-3473), not A-Z only. The click is taken: only the empty idea is refused."""
     from orch_factory import ask, commands
@@ -726,6 +728,7 @@ def test_a_click_by_a_person_with_an_umlaut_or_apostrophe_is_a_persons_click(tmp
 
 def test_a_person_here_is_a_person_under_the_cores_name_rule():
     from orch import personid
+
     from orch_factory import commands
 
     names = ["lume", "Jürg Müller", "jürg", "O'Brien", "pw.p_1a2b3c4d5e6f", "a@b.ch", "x" * 64, "Ju\u0308rg"]
