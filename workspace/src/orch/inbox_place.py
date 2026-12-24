@@ -157,7 +157,7 @@ def may_start(root: Path, item: dict, msg: dict, ticket: dict, how: str, by: str
         return False, "you may not start work here"
     if not config.dispatcher_on(root):
         return False, "orch starts no helper by itself (turn it on: orch config set workflow.dispatcher on)"
-    if runs.read(root, ticket["id"]):
+    if runs.held(root, ticket["id"]):
         return True, ""  # a helper is on it: it gets the item as input (a wake, no new start)
     if why := dispatcher.why_not(root, ticket):
         return False, why
@@ -177,7 +177,7 @@ def _wake(root: Path, item: dict, ticket: dict, note: str) -> str:
     tid = ticket["id"]
     pid = "p_" + hashlib.sha256(f"{item['id']}:{tid}".encode()).hexdigest()[:16]
     runs.pending_add(root, tid, BY, "message", note, VIA, pid)
-    if runs.read(root, tid):
+    if runs.held(root, tid):  # the record of a killed helper wakes nobody (ORCH-5501)
         return "woke"
     try:
         runs.start(root, tid, dispatcher.BY)
