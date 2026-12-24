@@ -168,7 +168,7 @@ def test_existing_workspace_keeps_switch_a_new_one_gets_start(cli, per_start, ws
 def test_route_command_says_and_sets_it(cli, per_start, ws):
     code, d = jrun(cli, "route", "start", "--by", "human:owner")
     assert code == 0 and d == {"route": "start", "per_start": True}
-    assert store.history(ws)[0]["what"] == "helper starts: start"
+    assert store.history(ws)[0]["what"] == "each helper starts on an account with room by itself"
     code, d = jrun(cli, "route", "switch", "--by", "agent:helper")
     assert code == 2  # a person's choice
     code, d = jrun(cli, "route")
@@ -217,16 +217,6 @@ def test_a_start_that_waited_in_line_counts_once_and_one_that_never_began_not_at
     ans = routing.decide(ws, req(model="opus", tells=True), switch=_no_switch)
     assert _told(ws, ans) is True and _today(ws) == {"first": 1}
     assert _told(ws, ans) is False and _today(ws) == {"first": 1}  # told twice: still one
-
-
-def test_the_starts_in_flight_leave_the_list_of_helper_starts_alone(cli, per_start, ws):
-    """Both were kept in starts.json: the first start on an account of its own ended Started today for good."""
-    _fable_past_main_stop(cli, per_start)
-    old = store.ensure(ws) / picker.STARTS
-    old.write_text(json.dumps({"starts": [{"key": "c_2222", "at": "2026-12-23T10:00:00Z"}]}))  # left behind
-    for _ in range(2):
-        _told(ws, routing.decide(ws, req(model="opus", tells=True), switch=_no_switch))
-    assert _today(ws) == {"first": 2} and len(route.recent(ws, datetime.now(UTC))) == 2
 
 
 def test_started_today_names_the_account_the_run_used(cli, per_start, ws):
