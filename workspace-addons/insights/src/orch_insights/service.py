@@ -35,9 +35,11 @@ def mac(nonce: str, challenge: str) -> str:
 
 
 def ident(port: int, challenge: str) -> dict | None:
-    """The server's answer to a challenge: {"pid", "mac"} from GET /ready?c=<challenge>, or None."""
+    """The server's answer to a challenge: {"pid", "mac"} from GET /ready?c=<challenge>, or None. Straight to
+    127.0.0.1, never through HTTP_PROXY (ORCH-5499)."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/ready?c={challenge}", timeout=2) as r:
+        with opener.open(f"http://127.0.0.1:{port}/ready?c={challenge}", timeout=2) as r:
             data = json.loads(r.read(1024))
     except (OSError, ValueError):
         return None
