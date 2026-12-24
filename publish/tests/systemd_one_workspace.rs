@@ -161,6 +161,10 @@ async fn systemd_mode_allows_apps_for_one_workspace_only() {
     // its last one: afterwards only the new workspace has apps
     let r = t.api(&a, "DELETE", "/v1/apps/extra", vec![]).await;
     assert_eq!(r.status, 204, "{}", r.text());
+    // not while a deploy of the old one still runs: its app would land beside the moved one
+    t.st.deploys.lock().unwrap().insert(a.0.clone());
+    assert_eq!(t.adm("GET", &to, Value::Null).await.status, 409);
+    t.st.deploys.lock().unwrap().remove(&a.0);
     let r = t.adm("GET", &to, Value::Null).await;
     assert_eq!(r.status, 200, "{}", r.text());
     // the dry run moved nothing: the old workspace is still the one with apps
@@ -172,5 +176,20 @@ async fn systemd_mode_allows_apps_for_one_workspace_only() {
     assert_eq!(r.json()["to"], b.0);
     // now the new workspace is the one: the old one gets no new app
     assert_eq!(deploy(&t, &a, "four").await.status, 403);
+
+    // --- an older workspace without apps gets none of several either (it would sort first afterwards)
+    mode(None);
+    let t = setup();
+    let b = t.workspace("Older", all_rights()).await;
+    let a = t.workspace("Newer", all_rights()).await;
+    for app in ["one", "extra"] {
+        let r = deploy(&t, &a, app).await;
+        assert_eq!(r.status, 200, "{}", r.text());
+    }
+    mode(Some("systemd"));
+    let r = t
+        .adm("POST", "/admin/api/apps/one/move", json!({"to": b.0}))
+        .await;
+    assert_eq!(r.status, 403, "{}", r.text());
     mode(None);
 }

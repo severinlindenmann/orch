@@ -279,19 +279,27 @@ fn one_workspace(c: &rusqlite::Connection, workspace: &str) -> ApiResult<()> {
     Ok(())
 }
 
-/// The same rule for an app that the admin hands to `dest` (ORCH-5603), judged by who has apps once the move
-/// is done: the last app of the workspace that runs them can go over, one of several can not. The move is
-/// tried in a transaction that is always rolled back.
-fn one_workspace_after_move(c: &rusqlite::Connection, app: &str, dest: &str) -> ApiResult<()> {
-    if !crate::runner::sandboxed() {
+/// The same rule for an app that the admin hands to `dest` (ORCH-5603). A workspace that may start apps may
+/// also get one. Any other workspace may get the last app there is: afterwards it is the only one with apps.
+/// One of several stays refused, and so does a move while another workspace's deploy is still running (its
+/// app would land beside the moved one).
+fn one_workspace_after_move(st: &State, app: &str, dest: &str) -> ApiResult<()> {
+    let c = st.db.lock().unwrap();
+    if one_workspace(&c, dest).is_ok() {
         return Ok(());
     }
-    let tx = c.unchecked_transaction()?;
-    tx.execute("UPDATE apps SET workspace=?2 WHERE name=?1", [app, dest])?;
-    let first = db::app_workspaces(&tx)?.into_iter().next();
-    tx.rollback()?;
-    if first.is_some_and(|id| id != dest) {
+    let others: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM apps WHERE stack!='static' AND workspace!=?1 AND name!=?2)",
+        [dest, app],
+        |r| r.get(0),
+    )?;
+    if others {
         return Err(ApiError::forbidden(ONE_WORKSPACE));
+    }
+    if st.deploys.lock().unwrap().iter().any(|id| id != dest) {
+        return Err(ApiError::conflict(
+            "Another workspace's deploy is still running. Try again when it is done.",
+        ));
     }
     Ok(())
 }
@@ -1165,7 +1173,7 @@ pub async fn move_to(st: &State, name: &str, to: &str, apply: bool) -> ApiResult
     app_quota(st, &dest, &a.name)?;
     // a moved app is not restarted: refuse here what a start would refuse once it is there
     if a.stack != "static" {
-        one_workspace_after_move(&st.db.lock().unwrap(), &a.name, &dest.id)?;
+        one_workspace_after_move(st, &a.name, &dest.id)?;
     }
     // the same rule as a deploy: an app open to everyone on the internet needs the public right
     if a.reach != "private" && a.public && !dest.rights.public {
