@@ -1050,8 +1050,8 @@ def _run(args, root: Path) -> None:
 
         with contextlib.suppress(Refused, KeyError):
             q = next(x for x in tickets.load(root, t["id"])["questions"] if x["id"] == args.key)
-            entry = {"id": args.key, "answer": q.get("answer"), "decision": q.get("decision")}
-            runs_live.pass_answer(root, t["id"], entry, who, wait=False)
+            # ORCH-5659: the stored question itself; it names the ticket whose helper asked (from_ticket)
+            runs_live.pass_answer(root, t["id"], q, who, wait=False)
     words = res.get("error") or res["output"][-300:]
     _out(args, res, ("Ran it: " if res["ok"] else "It did not work: ") + words)
     if not res["ok"]:
