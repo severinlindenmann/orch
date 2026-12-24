@@ -3689,17 +3689,36 @@ for case in prvec["phone"]:
     if _proposal_card(case["events"]) != case["card"]:
         fails.append(f"proposal-result vector phone {case['name']}: card should be {case['card']}")
 
+def _holds_secret_mark(s):
+    """Reference twin of the relay's phone.rs holds_secret_mark (the push, vectors/push-text-v1.json): an app
+    view token (apv_) or a file key (#k=) in any spelling: any ASCII case, any %XX escape decoded again and
+    again; still changing after 8 rounds of decoding counts as a mark."""
+    t = s.encode("utf-8", "surrogatepass")
+    for _ in range(9):
+        low = t.lower()
+        if b"#k=" in low or b"apv_" in low:
+            return True
+        u = re.sub(rb"%([0-9A-Fa-f]{2})", lambda m: bytes([int(m.group(1), 16)]), t)
+        if u == t:
+            return False
+        t = u
+    return True
+
+
 def speech_text(body, limit):
-    """Reference (relay-api.md, Speech): summary else text; a word holding ://, token= or #k= (after
-    dropping * and `) -> 'link'; drop * ` #; one space per whitespace run;
+    """Reference (relay-api.md, Speech): summary else text; a word holding ://, token= or a view token or file
+    key in any spelling (after dropping * and `) -> 'link'; drop * ` #; one space per whitespace run;
     longer than limit: cut after the last . ! ? that is followed by a space within the limit, else before the last
     space within the limit, else hard at the limit."""
     src = (body.get("speak") or {}).get("summary") or body["text"]
-    # a word with a link anywhere ("(https://…)"), a view token or a file key is "link" (ORCH-3693)
+    # a word with a link anywhere ("(https://…)"), a view token or a file key is "link" (ORCH-3693); a token or
+    # key with no link around it, in any spelling, is the push's check on the word as written and as spoken (ORCH-5472)
     words = []
     for w in src.split():
-        probe = re.sub(r"[*`]", "", w).lower()
-        if "://" in probe.replace("#", "") or "token=" in probe or "#k=" in probe:
+        written = re.sub(r"[*`]", "", w)
+        probe = written.lower()
+        if ("://" in probe.replace("#", "") or "token=" in probe
+                or _holds_secret_mark(written) or _holds_secret_mark(written.replace("#", ""))):
             words.append("link")
         elif re.sub(r"[*`#]", "", w):
             words.append(re.sub(r"[*`#]", "", w))
