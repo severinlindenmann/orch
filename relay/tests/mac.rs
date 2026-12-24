@@ -534,6 +534,41 @@ async fn sign_in_starts_are_limited_per_address() {
     assert_eq!(s, 429, "{v}");
 }
 
+/// ORCH-4844: Mac sign-ins have a cap in all; a full list drops its oldest, it never refuses the next Mac.
+#[tokio::test]
+async fn open_mac_sign_ins_are_capped_in_all() {
+    let t = start().await;
+    let max = orch_relay::mac::FLOWS_OPEN;
+    {
+        let c = t.app.db.lock().unwrap();
+        let tx = c.unchecked_transaction().unwrap();
+        for i in 0..max {
+            let (id, at) = (orch_relay::util::rand_id("sf_", 24), now() - 60);
+            c.execute(
+                "INSERT INTO signin_flows(id,workspace,state,nonce,challenge,return_to,created_at,expires_at)
+                 VALUES(?1,'relay:mac','s','n','c','r',?2,?3)",
+                rusqlite::params![id, at - i, at + 600],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO computer_flows(flow,name,sign_key,created_at) VALUES(?1,'M','k',?2)",
+                rusqlite::params![id, at - i],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+    }
+    let (s, v, _, _) = mac_start(&t, &new_mac("fresh"), "M").await;
+    assert_eq!(s, 201, "{v}");
+    let c = t.app.db.lock().unwrap();
+    for table in ["signin_flows", "computer_flows"] {
+        let n: i64 = c
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, max, "{table}");
+    }
+}
+
 #[tokio::test]
 async fn every_mac_call_is_signed_fresh_and_once() {
     let (t, _w, _k, _p, mac) = setup().await;
@@ -1382,6 +1417,119 @@ async fn review_fixes_hold() {
     let (s, v3) = token(&t, &query(&to, "code").unwrap(), &verifier).await;
     assert_eq!((s, v3["error"].as_str()), (403, Some("blocked")), "{v3}");
     let _ = p;
+}
+
+/// Sign in up to the token call: `(status, error)`.
+async fn try_sign_in(t: &T, mac: &Mac, p: &Person) -> (u16, String) {
+    let (s, v, _, verifier) = mac_start(t, mac, "again").await;
+    assert_eq!(s, 201, "{v}");
+    let r = pages(t, v["url"].as_str().unwrap(), p).await;
+    let to = r.headers()["location"].to_str().unwrap().to_string();
+    let (s, v) = token(t, &query(&to, "code").unwrap(), &verifier).await;
+    (s, v["error"].as_str().unwrap_or_default().to_string())
+}
+
+#[tokio::test]
+async fn another_person_signs_in_on_a_mac_only_after_it_was_signed_out() {
+    let (t, w, _k, anna, mut mac) = setup().await;
+    open_reach(&t, &w, &mac).await;
+    let emil = person(&t, "Emil", json!({ w.id.clone(): "owner" })).await;
+    // Anna is signed in: refused, and she stays signed in
+    assert_eq!(
+        try_sign_in(&t, &mac, &emil).await,
+        (409, "other_person".into())
+    );
+    assert_eq!(
+        mac.call(&t, "GET", "/v1/computer/places", None).await.0,
+        200
+    );
+    // she signs out on the Mac: Emil gets in, as a new device with nothing ticked
+    let old = mac.id.clone();
+    assert_eq!(
+        mac.call(&t, "POST", "/v1/computer/signout", None).await.0,
+        204
+    );
+    sign_in(&t, &mut mac, &emil).await;
+    assert_ne!(mac.id, old, "a new device: her key checks do not count");
+    let (s, v) = mac.call(&t, "GET", "/v1/computer/places", None).await;
+    assert_eq!((s, &v["items"][0]["ticked"]), (200, &json!(false)), "{v}");
+    let (_, a) = t
+        .admin_json("GET", &format!("/admin/api/people/{}", anna.id), None)
+        .await;
+    assert!(a["macs"].as_array().unwrap().is_empty(), "{a}");
+    // and now he is the one signed in
+    assert_eq!(
+        try_sign_in(&t, &mac, &anna).await,
+        (409, "other_person".into())
+    );
+}
+
+#[tokio::test]
+async fn an_answer_without_an_ack_removes_the_requests_file_and_strays_go() {
+    let (t, w, k, _p, mac) = setup().await;
+    open_reach(&t, &w, &mac).await;
+    let dir = t.dir.path().join("mac-blobs");
+    let data = sealed_bytes(5000);
+    let (_, b) = upload(&t, &w, data.clone()).await;
+    let blob = b["blob_id"].as_str().unwrap().to_string();
+    let part = json!({"blob_id": blob, "size": data.len(), "sha256": b["sha256"]});
+    let (id, env) = request(&k, &w, &mac.id, "mac.files_put", part, 60_000);
+    assert_eq!(send(&t, &w, &env).await.0, 201);
+    assert!(dir.join(&blob).exists());
+    let (_, renv) = result_env(&mac, &w, &id, "refused", None);
+    let (s, v) = mac
+        .call(
+            &t,
+            "POST",
+            "/v1/computer/results",
+            Some(json!({"envelope": renv})),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    assert!(!dir.join(&blob).exists());
+    // a file no row names goes once it is an hour old; a named one stays
+    let (_, b) = upload(&t, &w, sealed_bytes(10)).await;
+    std::fs::write(dir.join("b_stray"), b"x").unwrap();
+    let c = t.app.db.lock().unwrap();
+    assert!(orch_relay::mac::stray_files(&c, &dir, now()).is_empty());
+    assert_eq!(
+        orch_relay::mac::stray_files(&c, &dir, now() + 4000),
+        vec!["b_stray".to_string()]
+    );
+    assert!(dir.join(b["blob_id"].as_str().unwrap()).exists());
+}
+
+#[tokio::test]
+async fn the_admin_can_unblock_a_mac_whose_person_was_removed() {
+    let (t, _w, _k, p, mac) = setup().await;
+    let block = format!("/admin/api/computers/{}/block", mac.id);
+    assert_eq!(t.admin_json("POST", &block, None).await.0, 204);
+    let (s, v) = t.admin_json("GET", "/admin/api/mac-blocks", None).await;
+    assert_eq!((s, &v["items"]), (200, &json!([])), "shown on its person");
+    let gone = format!("/admin/api/people/{}", p.id);
+    assert_eq!(t.admin_json("DELETE", &gone, None).await.0, 204);
+    let (_, v) = t.admin_json("GET", "/admin/api/mac-blocks", None).await;
+    let b = &v["items"][0];
+    assert_eq!(b["person"], p.id.as_str(), "{v}");
+    let path = format!("{gone}/mac-blocks/{}", b["key"].as_str().unwrap());
+    assert_eq!(t.admin_json("DELETE", &path, None).await.0, 204);
+    let (_, v) = t.admin_json("GET", "/admin/api/mac-blocks", None).await;
+    assert_eq!(v["items"], json!([]));
+}
+
+#[tokio::test]
+async fn a_signed_out_mac_counts_as_offline_in_the_phone_list() {
+    let (t, _w, _k, _p, mac) = setup().await;
+    let out = format!("/admin/api/computers/{}/signout", mac.id);
+    assert_eq!(t.admin_json("POST", &out, None).await.0, 204);
+    let (_, v) = t
+        .admin_json("GET", "/admin/api/phones?limit=10", None)
+        .await;
+    assert_eq!(
+        (&v["counts"]["waiting"], &v["counts"]["offline"]),
+        (&json!(0), &json!(1)),
+        "{v}"
+    );
 }
 
 #[tokio::test]

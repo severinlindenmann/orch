@@ -201,3 +201,92 @@ def test_week_counts_undos_send_backs_and_missed_deadlines(proj, run, new_ticket
     code, out, err = run("review", "list", "--week")
     assert code == 0, out + err
     assert "Last 7 days:" in out and "Next:" in out
+
+
+# ---------------------------------------------------------------- ORCH-5059: what really waits
+
+
+def test_what_waits_is_read_from_facts_not_from_the_card_kind():
+    ask = {"card_kind": {"kind": "question", "lane": "holds_up"}}
+    open_step = {"checklist": [{"id": "c1", "text": "Build it", "done": False}]}
+    all_done = {"checklist": [{"id": "c1", "text": "Build it", "done": True}]}
+    assert attention.waits_of(ask, {"checklist": []})["group"] == "can_wait"  # a proposal nothing waits on
+    assert attention.waits_of(ask, all_done) == {"group": "can_wait", "name": "Can wait", "holds": ""}
+    assert attention.waits_of(ask, open_step) == {
+        "group": "work",
+        "name": "Work waits",
+        "holds": "holds a task",
+    }
+    pr = {"kind": "github-pr", "url": "https://github.com/a/b/pull/59", "status": "open"}
+    assert attention.waits_of(ask, {**open_step, "refs": [pr]})["holds"] == "holds #59"
+    merged = {**pr, "status": "merged"}
+    assert attention.waits_of(ask, {**open_step, "refs": [merged]})["holds"] == "holds a task"
+    assert attention.waits_of(ask, all_done, ["DEM-4"])["holds"] == "holds DEM-4"
+    assert attention.waits_of(ask, all_done, ["DEM-4", "DEM-5"])["holds"] == "holds 2 tickets"
+    # orch's own hold, work that stopped and a release are work; a new request starts nothing yet
+    keeper = {**ask, "asked_by": "agent:release-keeper"}
+    assert attention.waits_of(keeper, all_done)["holds"] == "holds a release"
+    assert attention.waits_of({"card_kind": {"kind": "put_live", "lane": "click"}})["group"] == "work"
+    assert attention.waits_of({"card_kind": {"kind": "stuck", "lane": "holds_up"}})["holds"] == "work stopped"
+    assert attention.waits_of({**ask, "new_request": True}, open_step)["group"] == "can_wait"
+    # a result to look at is its own group, also with an open step
+    for lane in ("look", "proposed"):
+        assert attention.waits_of({"card_kind": {"kind": "document", "lane": lane}}, open_step) == {
+            "group": "result",
+            "name": "Look at the result",
+            "holds": "",
+        }
+    assert attention.waits_of(None)["group"] == "can_wait"  # nothing known: never claims that work waits
+
+
+def test_waited_on_names_the_open_tickets_that_wait_by_id_or_key():
+    rows = [
+        {"id": "t_a", "key": "DEM-1", "status": "waiting"},
+        {"id": "t_b", "key": "DEM-2", "status": "waiting", "waiting_on": {"kind": "ticket", "ref": "dem-1"}},
+        {"id": "t_c", "key": "DEM-3", "status": "waiting", "waiting_on": {"kind": "ticket", "ref": "t_a"}},
+        {"id": "t_d", "key": "DEM-4", "status": "done", "waiting_on": {"kind": "ticket", "ref": "t_a"}},
+        {"id": "t_e", "key": "DEM-5", "status": "waiting", "waiting_on": {"kind": "question", "ref": "q1"}},
+        {"id": "t_f", "key": "DEM-6", "status": "waiting", "waiting_on": {"kind": "ticket", "ref": "t_f"}},
+    ]
+    assert attention.waited_on(rows) == {"t_a": ["DEM-2", "DEM-3"]}
+
+
+def test_review_list_orders_by_what_waits(proj, run, new_ticket):
+    """Work waits first, then results, then what can wait; the list says what a card holds."""
+
+    def ask(tid, text):
+        answers = ["--option", "Yes", "--option", "No", "--recommend", "Yes"]
+        assert run("ask", tid, text, *answers, "--by", "agent:x")[0] == 0
+
+    idle = new_ticket("Rename the settings groups")  # no step: nothing waits on its question
+    ask(idle, "Use four groups?")
+    busy = new_ticket("Move the files")
+    assert run("check", "add", busy, "Move them", "--by", "agent:x")[0] == 0
+    ask(busy, "Also move the old ones?")
+    cards = review.stack(proj)
+    assert [(c["ticket"], c["waits"]["group"]) for c in cards] == [(busy, "work"), (idle, "can_wait")]
+    code, out, _ = run("review", "list")
+    lines = out.splitlines()
+    assert code == 0 and lines[1] == "Work waits" and lines[2].endswith("(holds a task)")
+    assert lines[3] == "Can wait" and "Use four groups?" in lines[4]
+    # a ticket that waits on the idle one makes its question hold work
+    assert run("wait", busy, "--on", f"ticket:{idle}", "--by", "agent:x")[0] == 0
+    waits = {c["ticket"]: c["waits"] for c in review.stack(proj)}
+    assert waits[idle]["group"] == "work" and waits[idle]["holds"].startswith("holds ")
+
+
+def test_every_wait_of_a_ticket_counts_and_a_wont_do_task_is_not_open():
+    rows = [
+        {
+            "id": "t_a",
+            "key": "DEM-1",
+            "status": "waiting",
+            "waiting_on": {"kind": "time", "ref": "2027-01-01"},
+            "waits": [{"kind": "ticket", "ref": "DEM-2"}, {"kind": "time", "ref": "2027-01-01"}],
+        },
+        {"id": "t_b", "key": "DEM-2", "status": "active"},
+    ]
+    assert attention.waited_on(rows) == {"t_b": ["DEM-1"]}
+    ask = {"card_kind": {"kind": "question", "lane": "holds_up"}}
+    wont = {"checklist": [{"id": "c1", "done": True}, {"id": "c2", "done": False, "wont_do": True}]}
+    assert attention.waits_of(ask, wont)["group"] == "can_wait"

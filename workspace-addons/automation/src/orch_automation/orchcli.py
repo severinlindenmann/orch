@@ -261,6 +261,14 @@ def not_allowed_text(t: dict) -> str:
     )
 
 
+def synced_wait_text(t: dict) -> str:
+    """Plain words for a time wait that came by sync and so starts nothing here, with the one command to go on."""
+    return (
+        "The time this ticket waited for is over, but the wait was not set on this computer, so no helper starts "
+        f"by itself here. To go on here: orch run start {t.get('key') or t['id']}"
+    )
+
+
 def sync_refusal(root: Path, tid: str) -> str | None:
     """Plain words when sync is on and this ticket's automation block is not approved on this computer, else None."""
     from .syncapproval import allowed, sync_on
@@ -290,7 +298,8 @@ def run_start(
 ) -> dict:
     """`orch run start <tid> --by agent:automation`: all of resume / fresh / busy is decided inside core.
     mode None lets core choose (a live session the person can open when the machine can).
-    Returns {"result": "started", "run", "log"} | {"result": "pending"} (ticket busy, text queued)
+    Returns {"result": "started", "run", "log"} | {"result": "pending"} (ticket busy, text queued;
+    "line": True when it waits in line for a free place)
     | {"result": "failed", "reason": plain words}."""
     refused = sync_refusal(root, tid)
     if refused:
@@ -313,7 +322,8 @@ def run_start(
     if p.returncode == 0 and isinstance(data, dict):
         return {"result": "started", "run": data.get("run"), "log": data.get("log")}
     if isinstance(data, dict) and data.get("pending") is True:
-        return {"result": "pending"}
+        # held or limit: no helper works on it, core starts it from the line by itself later
+        return {"result": "pending", **({"line": True} if data.get("held") or data.get("limit") else {})}
     reason = (
         str(data.get("error"))
         if isinstance(data, dict) and data.get("error")

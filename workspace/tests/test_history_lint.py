@@ -72,6 +72,10 @@ ALLOW = {
 PERSON_OK = {
     ("workspace/src/orch/tickets.py", "itself_open"): "only asks if the answer is still orch's own (agent:)",
     (
+        "workspace/src/orch/tickets.py",
+        "standing_answer",
+    ): "reads history.shown_ticket (its first line): an unproven name is no person (ORCH-4722)",
+    (
         "workspace/src/orch/chatpick.py",
         "_phones_of",
     ): "a paired phone's person in the relay devices file (ORCH-4588 @ mention), not a ticket",
@@ -127,6 +131,10 @@ PERSON_OK = {
         "workspace-addons/dashboard/src/orch_dashboard/server.py",
         "_activity_viewer",
     ): "a sign-in session record's person (ORCH-4231, orch.signin), not a ticket",
+    (
+        "workspace-addons/dashboard/src/orch_dashboard/server.py",
+        "_act_caller",
+    ): "a sign-in session record's person (ORCH-4981: two people are two callers), not a ticket",
     (
         "workspace/src/orch/signin_relay.py",
         "_recheck",

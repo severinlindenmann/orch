@@ -476,10 +476,6 @@ def _got_event(root: Path, frm: str, part: dict, m: dict) -> tuple[str, str | No
         # no ack for every made-up event); the other side gives up after its retries
         return f"{who}: {ref} is {WORDS[ev]}; nothing here waits on it", None, []
 
-    def mark(d):
-        d["seen"] = [*d["seen"], seen_key][-SEEN_KEEP:]
-
-    _edit(root, mark)
     status = part.get("status") if isinstance(part.get("status"), str) else ev
     rec = {
         "workspace": frm,
@@ -494,10 +490,18 @@ def _got_event(root: Path, frm: str, part: dict, m: dict) -> tuple[str, str | No
     }
 
     def op(tk):
-        tk.setdefault("ext", {}).setdefault("relay", {})["watch_event"] = rec
+        # its title is the other workspace's words: never started from Backlog by itself (dispatcher.refill)
+        tk.setdefault("ext", {}).setdefault("relay", {}).update(watch_event=rec, outside=True)
         tickets.add_history(tk, BY, f"{who}: {ref} is {WORDS[ev]}", "relay")
 
     tickets.apply_op(root, t["id"], op, by=tickets.SYSTEM)
+
+    def mark(d):
+        d["seen"] = [*d["seen"], seen_key][-SEEN_KEEP:]
+
+    # ORCH-5470: "told" only once the ticket has it. A ticket that is busy for a moment (LockBusy) leaves the
+    # message for the next pull; marked before, that pull would confirm an event the ticket never got
+    _edit(root, mark)
     return f"{who}: {ref} is {WORDS[ev]}", t["id"], [ack, ("wake", t["id"])]
 
 

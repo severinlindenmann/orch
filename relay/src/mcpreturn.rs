@@ -187,6 +187,7 @@ pub async fn fetch(
         tokio::select! {
             _ = &mut notified => {}
             _ = tokio::time::sleep_until(deadline.into()) => {}
+            _ = app.stopping() => return Ok(StatusCode::NO_CONTENT.into_response()),
         }
     }
 }

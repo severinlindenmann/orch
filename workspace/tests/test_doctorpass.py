@@ -143,6 +143,7 @@ def test_a_process_can_be_an_add_ons_background_part(ws, monkeypatch):
         {"name": "guard", "label": "Subscription guard", "addon": "demo-guard"}
     ]
     assert _pass(ws, procs=[], addons={"demo-guard": True})["problems"] == []
+    assert _pass(ws, procs=["/bin/sh /x/guard.sh"], addons={})["problems"] == []  # once (ORCH-5617)
     res = _pass(ws, procs=["/bin/sh /x/guard.sh"], addons={})
     assert res["problems"] == ["proc-guard"]
     assert _titles(ws) == ["Subscription guard is not running"]
@@ -156,6 +157,78 @@ def test_a_process_can_be_an_add_ons_background_part(ws, monkeypatch):
     assert probe.addon_runs("demo-guard") is False
     rows.append({"workspace": str(ws), "addon": "demo-guard", "pid": os.getpid()})
     assert probe.addon_runs("demo-guard") is True and probe.addon_runs("other") is False
+
+
+NAMED = {**SETUP, "processes": [{"name": "guard", "label": "Subscription guard", "addon": "demo-guard"}]}
+
+
+def _real_pass(ws):
+    """A pass with the real list of running add-ons and the real rows (the test patches services)."""
+    sim = {k: v for k, v in FINE.items() if k != "background"}
+    return doctorpass.run_pass(ws, sim=sim, cleanup=False)
+
+
+def test_a_named_add_on_started_by_hand_counts_as_running_by_its_heartbeat(ws, monkeypatch):
+    """ORCH-5617: a loop started another way than `orch start` is not in orch's list; it touches
+    .orch/run/<add-on>/alive and the pages call it running (ORCH-3906). The pass asked only the list for an
+    add-on named in the setup and opened "<label> is not running" while the add-on worked."""
+    from orch import services
+
+    doctorpass.save_setup(ws, NAMED)
+    monkeypatch.setattr(services, "_services", lambda root: {"demo-guard": {"background": True}})
+    monkeypatch.setattr(services, "running", lambda **_: [])
+    alive = ws / ".orch" / "run" / "demo-guard" / "alive"
+    alive.parent.mkdir(parents=True, exist_ok=True)
+    alive.touch()
+    assert _real_pass(ws)["problems"] == [] and _real_pass(ws)["problems"] == []
+    assert _titles(ws) == []
+
+
+def test_one_busy_read_of_the_running_list_is_no_problem_for_a_named_add_on(ws, monkeypatch):
+    """ORCH-5617: services.running() answers [] while running.json cannot be read for a moment (a Windows
+    lock, ORCH-3981); that single pass opened the ticket for a named add-on."""
+    from orch import services
+
+    doctorpass.save_setup(ws, NAMED)
+    monkeypatch.setattr(services, "_services", lambda root: {"demo-guard": {"background": True}})
+    entry = [{"workspace": str(ws.resolve()), "addon": "demo-guard", "pid": os.getpid()}]
+    busy = [False]
+
+    def load(strict=False):
+        if busy[0]:
+            raise PermissionError(13, "busy")
+        return list(entry)
+
+    monkeypatch.setattr(services, "_load", load)
+    assert _real_pass(ws)["problems"] == []
+    busy[0] = True
+    assert _real_pass(ws)["problems"] == []  # the one busy read
+    busy[0] = False
+    assert _real_pass(ws)["problems"] == []
+    assert _titles(ws) == []
+
+
+def test_a_named_add_on_that_is_really_down_is_said_with_the_setups_label(ws, monkeypatch):
+    """ORCH-5617: down on two passes in a row (no line in the list, no fresh heartbeat) is the problem, once,
+    under the label of the setup; off on purpose (idle) is none."""
+    from orch import services
+
+    doctorpass.save_setup(ws, NAMED)
+    monkeypatch.setattr(services, "_services", lambda root: {"demo-guard": {"background": True}})
+    monkeypatch.setattr(services, "running", lambda **_: [])
+    alive = ws / ".orch" / "run" / "demo-guard" / "alive"
+    alive.parent.mkdir(parents=True, exist_ok=True)
+    alive.touch()
+    old = time.time() - services.HEARTBEAT_MAX_S - 60
+    os.utime(alive, (old, old))  # a heartbeat that stopped
+    assert _real_pass(ws)["problems"] == []
+    res = _real_pass(ws)
+    assert res["problems"] == ["proc-guard"]
+    assert _titles(ws) == ["Subscription guard is not running"]
+    note = tickets.load(ws, res["opened"][0]["ticket"])["note"]
+    assert "demo-guard" in note and "orch start" in note
+    (alive.parent / "idle").write_text("", encoding="utf-8")
+    assert _real_pass(ws)["problems"] == []
 
 
 def test_a_background_part_that_is_down_is_found_without_a_setup_line(ws):
@@ -314,6 +387,16 @@ def test_full_disk_holds_helpers_and_lets_go_only_when_it_held_them(ws):
     assert "Disk almost full: 8 GB free" in _titles(ws)
     assert _pass(ws, disk_free_gb=11)["hold"] is None and brake.paused(ws)  # between hold and resume: stays
     assert _pass(ws, disk_free_gb=13)["hold"] == "resumed" and brake.paused(ws) is None
+
+
+def test_the_pause_it_lifts_itself_names_the_health_check(ws, run):
+    """ORCH-5636: `orch status` said 'turned back on by unknown' after the health check lifted its pause."""
+    _pass(ws, disk_free_gb=8)
+    assert _pass(ws, disk_free_gb=13)["hold"] == "resumed"
+    rec = brake.resumed(ws)
+    assert rec["by"] == doctorpass.BY and rec["paused_by"] == doctorpass.BY
+    out = run("status")[1]
+    assert f"Automation was turned back on by {doctorpass.BY} on " in out and "by unknown" not in out
 
 
 def test_a_person_s_pause_is_never_lifted(ws):

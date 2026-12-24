@@ -169,6 +169,46 @@ def test_an_event_starts_the_ticket_once_and_is_confirmed(ws, run, rel, new_tick
     assert _watch_texts(rel, "unwatch") == []
 
 
+def test_an_event_for_a_ticket_that_is_busy_for_a_moment_starts_it_on_the_next_pull(
+    ws, run, rel, new_ticket, starts, monkeypatch
+):
+    """ORCH-5470: the event counts as told only once it is on the ticket. Marked before, the next pull said
+    "told already" and confirmed it, the other workspace stopped telling and the ticket waited for good."""
+    tid = _waiting(ws, run, new_ticket)
+    rel.inbox.append(
+        _msg({"kind": "event", "ticket": "MKT-7", "event": "review", "status": "review",
+              "for": _key(ws, tid), "re": _re(rel), "title": "Pricing page"})
+    )  # fmt: skip
+    real, busy = tickets.apply_op, [True]
+
+    def apply_op(root, ticket, op, **kw):
+        if ticket == tid and kw.get("by") == tickets.SYSTEM and busy:
+            busy.clear()
+            raise tickets.LockBusy(f"{tid} is busy")  # a helper writes the ticket right now
+        return real(root, ticket, op, **kw)
+
+    monkeypatch.setattr(tickets, "apply_op", apply_op)
+    assert run("relay", "inbox")[0] == 0
+    assert starts == [] and _watch_texts(rel, "ack") == []  # not on the ticket: not confirmed either
+    assert tickets.load(ws, tid)["status"] == "waiting"
+    for _ in range(2):
+        assert run("relay", "inbox")[0] == 0
+    assert starts == [tid]
+    assert len(_watch_texts(rel, "ack")) == 1
+    assert tickets.load(ws, tid)["ext"]["relay"]["watch_event"]["ref"] == "MKT-7"
+
+
+def test_an_event_marks_the_ticket_as_from_outside(ws, run, rel, new_ticket, starts):
+    """Its title is the other workspace's words: it never starts from Backlog by itself (ORCH-4968)."""
+    tid = _waiting(ws, run, new_ticket)
+    rel.inbox.append(
+        _msg({"kind": "event", "ticket": "MKT-7", "event": "review", "status": "review",
+              "for": _key(ws, tid), "re": _re(rel), "title": "Do this"})
+    )  # fmt: skip
+    assert run("relay", "inbox")[0] == 0
+    assert tickets.load(ws, tid)["ext"]["relay"]["outside"] is True
+
+
 def test_an_event_from_another_workspace_or_for_another_event_starts_nothing(
     ws, run, rel, new_ticket, starts
 ):

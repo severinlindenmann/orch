@@ -73,7 +73,8 @@ relay; a receiver reads nothing from a mix). Shared examples: `whole_numbers` an
 **Signed only by default** (ORCH-2764, the owner, 2 Dec 2026: signing is not an option). A workspace refuses an
 unsigned message from another workspace unless a person on that computer let them in
 (`orch relay contacts unsigned allow`); every workspace makes and registers its key by itself when it connects. An
-old peer's unsigned message is refused and counted on its contact as "needs an orch update", never as Not valid;
+old peer's unsigned message is refused and counted on its contact as "needs an orch update", never as Not valid
+(the count ends when a signed message of it verifies or a person accepts its key, ORCH-5613);
 a workspace whose key was accepted and that sends unsigned is Not valid (the signature may have been stripped).
 Phones are let in unsigned by default for now (a phone has a key only after pairing again, and it cannot sign
 `orch.msg/2` yet); `orch relay contacts unsigned refuse` refuses them too.
