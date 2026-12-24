@@ -170,6 +170,18 @@ test('a delivery row says what happened in words and that orch tries again', () 
   }
 });
 
+test('a receiver the relay gave up on says the admin must start it again, also when the delivery is older than 3 days', () => {
+  const vec = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../contracts/vectors/workspace-subscribers-v1.json'), 'utf8')).items.find(o => o.stopped);
+  const c = ctx(), o = {...vec, last_at:ago(20), deliveries:vec.deliveries.map((d, i) => ({...d, at:ago(20 + i)}))};
+  const drawer = x => { c.whUi.data = {...sample(), outgoing:[x]}; c.whUi.opened = new Set([x.id]); return byClass(page(c), 'wh-item').find(s => s.attrs['data-wh'] === x.id); };
+  const t = text(drawer(o));
+  assert.match(t, /Failing · 6 in a row/);
+  assert.match(t, /The relay stopped trying\. Your admin must start it again\./);
+  assert.doesNotMatch(t, /tries again by itself/);
+  const old = text(drawer({...o, deliveries:[{...o.deliveries[0], at:ago(60 * 24 * 5)}]}));
+  assert.match(old, /No deliveries in the last 3 days\. The relay stopped trying\. Your admin must start it again\./);
+});
+
 test('the filter and the search narrow the list; the counts stay whole', () => {
   const c = ctx(); c.whUi.data = sample();
   c.whUi.filter = 'out';
