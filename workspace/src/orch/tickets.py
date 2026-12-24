@@ -153,10 +153,12 @@ def parse_time(text: str) -> str:
     if t.endswith(("Z", "z")):
         t = t[:-1] + "+00:00"
     try:
-        dt = datetime.fromisoformat(t)
-    except ValueError:
+        # a naive time is read as local by astimezone; a year no calendar holds once it is UTC (ORCH-5011)
+        # isoformat, not %Y: Linux does not pad a year below 1000
+        utc = datetime.fromisoformat(t).astimezone(UTC).replace(tzinfo=None)
+        return utc.isoformat(timespec="seconds") + "Z"
+    except (ValueError, OverflowError, OSError):
         raise Refused(f"'{text}' is not a time. Use e.g. 2026-11-05T08:00:00+01:00") from None
-    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")  # a naive time is read as local by astimezone
 
 
 def agent_tool() -> str | None:
@@ -3378,6 +3380,8 @@ def _set_parent(root: Path, tid: str, parent: str | None, by: str, if_revision: 
             apply_op(root, other["id"], lambda p, w=words: add_history(p, by, w), by=by)
         except (Refused, OSError, ValueError):
             pass
+    if old is not None:  # ORCH-5011: its last open sub-ticket left: an epic that waited for them goes on
+        kids_finished(root, old["id"])
     return t
 
 
@@ -5845,6 +5849,8 @@ def ask(
                 and old["options"] == list(options)
                 and old.get("ideas") == ideas
             ):
+                if card is not None and (old.get("card"), old.get("shown")) != (card, shown):
+                    continue  # ORCH-5011: the same words on a changed draft: a new card, never the old one
                 same.append(old)
                 return NO_WRITE  # no new revision: no Conflict for a person's open editor (ORCH-3725)
         for cid in cids:
@@ -6155,6 +6161,39 @@ def _release_wait(root: Path, tid: str, ticket: dict, qid: str) -> None:
                 ticket["status"] = "ready" if chat or not runs.running(root, tid) else "active"
 
 
+def _start_when_again(ticket: dict, q: dict) -> str | None:
+    """ORCH-5397: the question about a dropped or unknown ticket (orch/startwhen.py) answered with words that
+    are none of its answers. Nothing may happen then: the ticket was freed for any answer, went to To do and
+    orch started it by itself, against words like "No, leave it for now". The same question is asked again
+    in the same write, so the ticket never stops waiting and keeps its other waits. Returns the line for the
+    ticket, or None when this is not that case (the answer then frees the ticket as before)."""
+    from orch import startwhen
+
+    act, w = q.get("action"), ticket.get("waiting_on")
+    if (
+        q.get("kind") != startwhen.QUESTION_KIND
+        or not isinstance(act, dict)
+        or "start_when" not in act
+        or q["answer"] in q["options"]
+        or ticket.get("status") != "waiting"
+        or not isinstance(w, dict)
+        or (w.get("kind"), w.get("ref")) != ("question", q["id"])
+    ):
+        return None
+    n = {
+        "id": _next_id(ticket["questions"], "q"),
+        **{k: q[k] for k in ("text", "options", "recommended", "kind", "action", "asked_by") if k in q},
+        "answer": None,
+        "answered_by": None,
+        "via": None,
+        "asked_at": now(),
+    }
+    ticket["questions"].append(n)
+    history.created("asked", n)  # asked on this computer, as the first one (ORCH-5298)
+    ticket["waiting_on"] = {"kind": "question", "ref": n["id"]}
+    return startwhen.nothing_started(ticket, n)
+
+
 PICKED_UP = "Picked up the answer to "
 
 
@@ -6376,6 +6415,11 @@ def answered_in_conversation(root: Path, tid: str, qid: str, words: str, by: str
             raise Refused(f"{qid} is already answered. See the ticket for the answer: orch ticket show {tid}")
         if q.get("action") or q.get("kind") not in (None, "plain"):
             raise Refused(f"{qid} does something when it is answered: the person answers it on the card.")
+        ownerpick.refuse_card(q, False)  # ORCH-5011: a draft is the person's own pick, as in `answer`
+        if isinstance(q.get("card"), dict) and q["card"].get("kind") == "run":
+            from orch import runcard
+
+            raise Refused(runcard.OK_REFUSAL)  # only the run itself answers a run card (ORCH-848)
         at = now()
         q["in_conversation"] = {"at": at, "by": by}
         q["answer"], q["answered_by"], q["via"], q["answered_at"] = (
@@ -6500,8 +6544,12 @@ def answer(
             q.pop("person", None)
         if decision is not None:
             q["decision"], q["at"] = dict(decision), now()
-        _release_wait(root, tid, ticket, qid)
+        again = _start_when_again(ticket, q)
+        if again is None:
+            _release_wait(root, tid, ticket, qid)
         add_history(ticket, by, f"Answered {qid}: {ans}", via)
+        if again is not None:
+            add_history(ticket, "orch", again)
         if kept:
             add_history(
                 ticket,
@@ -6690,8 +6738,8 @@ def waiting_value(kind: str, ref: str | None = None, until: str | None = None) -
     if kind not in WAIT_KINDS:
         raise Refused(f"A wait kind is one of: {', '.join(WAIT_KINDS)}.")
     if kind == "time":
-        if not until:
-            raise Refused("Waiting for a time needs until.")
+        if not isinstance(until, str) or not until.strip():  # a patch can carry any JSON value (ORCH-5011)
+            raise Refused("Waiting for a time needs until, e.g. 2026-11-05T08:00:00+01:00.")
         w = {"kind": "time", "until": parse_time(until)}
         if ref is not None:  # ORCH-235: what it waits for, as a person wrote it (optional)
             if not isinstance(ref, str) or len(ref.strip()) > 200:
