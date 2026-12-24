@@ -740,6 +740,8 @@ function reviewListModel(deck, follow = false) {
   const at = rows.findIndex(r => r.now), id = at >= 0 ? String((rows[at].group ? rows[at].rows.find(x => x.now) : rows[at]).it.id) : '';
   if (follow) {  // a new card on screen: the five rows that hold it
     if (id && id !== reviewListCur && !reviewListAll) reviewListFrom = Math.floor(at / REVIEW_PAGE) * REVIEW_PAGE;
+    // the chat beside the page comes along with the card (chatfollow.js, ORCH-4701): the deck draws it after the page
+    if (id !== reviewListCur && typeof liveDockSync === 'function' && typeof requestAnimationFrame === 'function') requestAnimationFrame(liveDockSync);
     reviewListCur = id;
   }
   if (reviewListFrom >= rows.length) reviewListFrom = Math.max(0, Math.floor((rows.length - 1) / REVIEW_PAGE) * REVIEW_PAGE);
@@ -1189,28 +1191,15 @@ const reviewPanelTerm = () => { const id = reviewQueryPart('term'); return REVIE
 const reviewHelperWord = () => state?.settings?.terminal_typing_on === true ? 'Terminal' : 'What the helper does';
 // a helper with a live screen works on this ticket now (a one-step helper has none)
 const reviewHelperLive = t => { const run = t ? state?.runs?.[t.id] : null; return !!(run?.running && run.claim?.mode !== 'oneshot'); };
-const reviewChatDrafts = new Map();  // ticket id -> the words in the panel's message box
-let reviewChatFocus = '';            // the panel's box gets the cursor once it shows (Ask about this)
 let reviewCurrentTicket = '';        // the ticket of the card on screen (Run it opens its panel)
 function reviewTabsNav(id, tab) {
   return h('nav', {className:'segmented review-ticket-tabs', 'aria-label':'Show', 'data-key':'review-ticket-tabs'},
     [['ticket', 'Ticket'], ['chat', 'Chat'], ['helper', reviewHelperWord()]].map(([k, word]) =>
       h('a', {className:'btn sm', href:reviewTicketHref(id, k, k === 'helper' && tab === 'helper' ? reviewPanelTerm() : ''), 'aria-current':k === tab ? 'true' : null, 'data-key':'review-tab-' + k}, word)));
 }
-// Chat: the ticket's chat lines (pages/ticketchat.js draws each), its questions as plain lines (the card beside
-// answers them), and the one message box; sending is the Chats page's own send (tcSay).
+// Chat: the ticket's one conversation (pages/onechat.js); a question is answered on the card, the chat says so.
 function reviewPanelChat(t) {
-  if (typeof tcItems !== 'function') return h('p', {className:'meta'}, 'The chat is not here.');
-  const items = tcItems(t), g = typeof tcGroupOf === 'function' ? tcGroupOf(t) : null;
-  const row = (item, prev) => item.kind === 'line' ? tcLine(item, prev, g, t) : item.kind === 'answer' ? tcAnswer(item, prev, g)
-    : item.kind === 'event' ? h('div', {className:'chat-system', 'data-key':'review-chat-' + item.key}, item.text)
-    : tcLineShell(item, prev, g, h('div', {className:'thread-line-text'}, clean(item.q.text)));
-  const closed = ['done', 'dropped'].includes(t.status);
-  return h('div', {className:'review-panel-chat', 'data-key':'review-chat-' + t.id},
-    h('div', {className:'review-panel-log', role:'log', 'aria-live':'polite', 'aria-label':'Ticket chat', 'data-key':'review-chat-log-' + t.id},
-      items.length ? items.map((item, i) => row(item, items[i - 1])) : h('p', {className:'meta', 'data-key':'review-chat-empty'}, 'No messages yet. Write to your helper below.')),
-    closed ? h('p', {className:'meta', 'data-key':'review-chat-closed'}, 'This ticket is closed · you can read, not reply')
-      : h('div', {className:'review-panel-box', 'data-review-chat-box':t.id, 'data-key':'review-chat-box-' + t.id}));
+  return typeof oneChat === 'function' ? oneChat(t, 'review') : h('p', {className:'meta'}, 'The chat is not here.');
 }
 // What the helper does: the helper's live screen (or the plain terminal Run it started), mounted after the paint.
 function reviewPanelHelper(t) {
@@ -1234,10 +1223,7 @@ function reviewMoreItems(it) {
 function reviewAsk(it) {
   const id = it.ticketId, q = clean(it.text || it.title || '').replace(/\s+/g, ' ').trim();
   const words = 'About: ' + (q.length > 160 ? q.slice(0, 159) + '…' : q) + '\n';
-  if (!String(reviewChatDrafts.get(id) || '').trim()) reviewChatDrafts.set(id, words);
-  reviewChatFocus = id;
-  const field = typeof document === 'object' && document.querySelector ? document.querySelector('[data-review-chat-box="' + id + '"] textarea') : null;
-  if (field) { if (!field.value.trim()) { field.value = reviewChatDrafts.get(id); field.dispatchEvent(new Event('input', {bubbles:true})); } field.focus(); reviewChatFocus = ''; }
+  if (typeof oneChatAsk === 'function') oneChatAsk(id, words);
 }
 // Run it on Review with the panel: the terminal shows in the panel's helper tab beside the card (true), not on a phone
 function reviewPanelRun(term, ticket) {
@@ -1247,26 +1233,8 @@ function reviewPanelRun(term, ticket) {
   location.hash = reviewTicketHref(id, 'helper', term);
   return true;
 }
-// After the paint: the panel's message box and terminal (each once per host; the paint leaves a mounted host alone)
+// After the paint: the panel's terminal (once per host; the paint leaves a mounted host alone)
 function mountReviewPanel(main) {
-  main.querySelectorAll('[data-review-chat-box]').forEach(host => {
-    if (mounts.has(host) || !window.UI?.composer) return;
-    const id = host.dataset.reviewChatBox, t = ticketOf(id), shared = typeof tcShared === 'function' && typeof tcGroupOf === 'function' && tcShared(tcGroupOf(t));
-    const label = shared ? 'Message everyone in this chat' : 'Message your helper about this ticket';
-    host.id = 'review-chat-box-' + id;
-    const composer = window.UI.composer(host, {voice:false, layout:'box', attach:false, interrupt:false, enterSends:true, sendLabel:'Send', hint:'Enter to send',
-      label, placeholder:label, maxLength:2000, emptyError:'Write something first.', sendingText:'', sendAttrs:{'data-key':'review-chat-send'},
-      draft:reviewChatDrafts.get(id) || '', onDraft:v => { reviewChatDrafts.set(id, v); },
-      onSend:async m => {
-        const now = ticketOf(id), text = String(m?.text || '').trim();
-        if (!now || typeof tcSay !== 'function') return {ok:false, text:'Not sent. Open the ticket and try again.'};
-        const r = await tcSay(now, text, []);
-        if (r.ok) reviewChatDrafts.delete(id);
-        return r;
-      }});
-    mounts.set(host, {destroy() { composer?.destroy?.(); }});
-    if (reviewChatFocus === id) { reviewChatFocus = ''; const f = host.querySelector('textarea'); if (f) { f.focus(); f.setSelectionRange?.(f.value.length, f.value.length); } }
-  });
   main.querySelectorAll('[data-review-term]').forEach(host => {
     if (mounts.has(host)) return;
     const id = host.dataset.reviewTerm, plain = host.dataset.reviewPlain === 'yes';
