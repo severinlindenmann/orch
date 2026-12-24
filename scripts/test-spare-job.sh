@@ -63,7 +63,7 @@ git -c init.defaultBranch=develop init -q "$S/repo"; cd "$S/repo" || exit 1
 git config user.name "Test Person"; git config user.email person@example.invalid
 echo one > file.txt; git add file.txt; git commit -qm first
 echo "say hello" > "$S/brief.md"
-run() { EXTRA_POWER_CMD="$S/extra-power" HOME="$S/home" PATH="$S/bin:/usr/bin:/bin" bash "$C" run "$@"; }
+run() { EXTRA_POWER_CMD="$S/extra-power" HOME="$S/home" PATH="$S/bin:${SYS:-/usr/bin:/bin}" bash "$C" run "$@"; }
 unset ANTHROPIC_API_KEY
 
 # 1. the key comes from orch's key store, the session runs on the spare Mac, the log stays here
@@ -129,8 +129,10 @@ out=$(CLAUDE_LEAK=1 ANTHROPIC_API_KEY="$KEY" run --name job5 --brief "$S/brief3.
 grep -q "$KEY" "$S/err" && fail "the warning printed the key"
 
 # 6. a spare Mac without bubblewrap: the session still runs and says that its commands can read the key
-rm "$S/bin/bwrap"; git reset -q --hard "$before"; echo "say six" > "$S/brief6.md"
-out=$(ANTHROPIC_API_KEY="$KEY" run --name job6 --brief "$S/brief6.md" 2>"$S/err"); rc=$?
+# (this computer may have a real one, as GitHub's machines do: the system's programs are linked without it)
+mkdir "$S/sys"; ln -s /usr/bin/* /bin/* "$S/sys/" 2>/dev/null; rm -f "$S/sys/bwrap" "$S/bin/bwrap"
+git reset -q --hard "$before"; echo "say six" > "$S/brief6.md"
+out=$(SYS="$S/sys" ANTHROPIC_API_KEY="$KEY" run --name job6 --brief "$S/brief6.md" 2>"$S/err"); rc=$?
 [ $rc = 0 ] && echo "$out" | grep -q "scrub=0" && echo "$out" | grep -q "bubblewrap is not installed" || fail "no bubblewrap: $rc $out"
 
 # 7. a subscription token reaches Claude Code under its own name only, and is hidden like any key
