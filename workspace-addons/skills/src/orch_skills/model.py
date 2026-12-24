@@ -671,7 +671,7 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
 # ---- orch's own server list (ORCH-4405/4406/4407): one sign-in per server, handed to every tool -------------
 
 ACCOUNT_OFF = "Off for helpers here, like all account connectors"
-TOOL_OFF = "Off for helpers here: they get only the workspace's own services. Move it over with orch mcp import"
+TOOL_OFF = "Off for helpers here: not a workspace service. orch mcp import"
 
 
 def _own_left_out(root: Path) -> bool:
