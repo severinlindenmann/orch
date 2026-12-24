@@ -279,7 +279,10 @@ The signed bytes of a **result** (exactly these fields; the last three optional)
 
 - `status`: `done` (it ran), `refused` (the rule or the person said no), `failed` (it was allowed and went wrong),
   `expired` (an ask card ran out), `cancelled` (a `mac.cancel` came first). `decided` says how it was allowed or refused
-  (`off` = the rule is Off). `reason` is a short word the workspace may show ("busy", "locked").
+  (`off` = the rule is Off). `reason` is a short word the workspace may show ("busy", "locked"). ORCH-4851:
+  `upload_failed` (with `failed`: it ran, but its file did not reach the relay after several tries),
+  `front_never_listed` (`mac.session` not started: an app of the never-list is in front) and `no_listener` (Companion
+  could not watch the input).
 - `sealed` (same two shapes as §2.2, sealed to the workspace's current seal key) only with `done` or `failed`
   (a result file goes as a blob). For `refused`, `expired` and `cancelled` it is left out, else `422 bad_field`.
 - **One answer per request.** The relay accepts a result only for an open request **from that workspace to that Mac**

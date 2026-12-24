@@ -18,6 +18,7 @@ import urllib.parse
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from orch import locks, macheld, net, secretscan, term
@@ -51,6 +52,40 @@ def b64u_decode(text: str) -> bytes:
 NOTE_MAX = 280
 
 
+class Sealed:
+    """The OPF1 blob of `content`, encrypted piece by piece while it is sent, so a big file is in memory once,
+    not four times (ORCH-5204). It can be read again from the start (a retry): one key and IV over the same
+    bytes give the same blob. `net.call` sends it like any body that has `size`."""
+
+    PIECE = 1024 * 1024
+
+    def __init__(
+        self,
+        content: bytes,
+        name: str,
+        mime: str,
+        key: bytes | None = None,
+        iv: bytes | None = None,
+        note: str | None = None,
+    ):
+        self.content, self.key, self.iv = content, key or os.urandom(32), iv or os.urandom(12)
+        head = {"name": name, "type": mime, "size": len(content)}
+        if note:
+            head["note"] = note
+        header = json.dumps(head, ensure_ascii=False, separators=(",", ":")).encode()
+        self.head = struct.pack(">I", len(header)) + header
+        self.size = len(MAGIC) + len(self.iv) + len(self.head) + len(content) + 16
+
+    def __iter__(self):
+        enc = Cipher(algorithms.AES(self.key), modes.GCM(self.iv)).encryptor()
+        enc.authenticate_additional_data(MAGIC)
+        yield MAGIC + self.iv + enc.update(self.head)
+        view = memoryview(self.content)
+        for at in range(0, len(view), self.PIECE):
+            yield enc.update(view[at : at + self.PIECE])
+        yield enc.finalize() + enc.tag
+
+
 def encrypt(
     content: bytes,
     name: str,
@@ -61,14 +96,8 @@ def encrypt(
 ):
     """Returns (blob, key). plaintext = u32 BE header length | header JSON | file bytes.
     `note` (optional, crypto.md) travels inside the ciphertext; the server never sees it."""
-    key = key or os.urandom(32)
-    iv = iv or os.urandom(12)
-    head = {"name": name, "type": mime, "size": len(content)}
-    if note:
-        head["note"] = note
-    header = json.dumps(head, ensure_ascii=False, separators=(",", ":")).encode()
-    plain = struct.pack(">I", len(header)) + header + content
-    return MAGIC + iv + AESGCM(key).encrypt(iv, plain, MAGIC), key
+    sealed = Sealed(content, name, mime, key, iv, note)
+    return b"".join(sealed), sealed.key
 
 
 def decrypt(blob: bytes, key: bytes) -> tuple[dict, bytes]:
@@ -783,13 +812,13 @@ def share_file(
         preview = "on"
     if replace:
         # same key, so the link keeps working; a fresh random IV for the new content
-        blob, key = encrypt(content, name, mime, key=key, note=note)
+        blob = Sealed(content, name, mime, key=key, note=note)
         res = _api(root, "PUT", f"/v1/files/{replace}?size={len(content)}", blob)
     else:
         q = _life(days, permanent)
-        blob, key = encrypt(content, name, mime, note=note)
+        blob = Sealed(content, name, mime, note=note)
         res = _api(root, "POST", "/v1/files" + (f"?{q}&" if q else "?") + f"size={len(content)}", blob)
-    k = b64u(key)
+    k = b64u(blob.key)
     keys = net.read_json(_keys_path(root), {})
     keys[res["id"]] = k
     net.write_json(_keys_path(root), keys, True)

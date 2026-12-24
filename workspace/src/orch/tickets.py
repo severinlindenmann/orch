@@ -1256,9 +1256,11 @@ def session_title(kind: str, number: int = 1) -> str:
 
 def sessions_of(root: Path, kind: str) -> list[dict]:
     """Every hidden ticket of a session without a ticket of this kind, by number (one per number: the
-    oldest wins when a number was made twice)."""
+    oldest wins when a number was made twice). Only the hidden tickets are read (ORCH-5299: every ticket
+    was read, for each kind and each id of `orch session list`: 3 s at 5,000 tickets, and a terminal's
+    screen in the dashboard waits for that list)."""
     out: dict[int, dict] = {}
-    for t in list_all(root, include_general=True):
+    for t in _hidden_tickets(root):
         if isinstance(t, dict) and t.get("session") == kind and hidden_kind(t) == kind:
             out.setdefault(session_number(t), t)
     return [out[n] for n in sorted(out)]
@@ -2069,7 +2071,8 @@ def _clean_no_picture(reason: str) -> str:
 def _check_result_pictures(root: Path, ticket: dict, by: str, no_picture: str | None) -> None:
     """ORCH-4328 (owner picked plan A on ORCH-3588): refused (exit 2) when the work is visual and no task or
     card shows the result; `--no-picture ci-only|not-visible-yet` lets it through with that reason in red on
-    Review. Pictures in the files folder that are on no task get one history line."""
+    Review. Pictures on no task are named only in that refusal (ORCH-4726): once a task shows the result, the
+    others are on the Files tab and need no warning."""
     from orch import pictures
 
     if no_picture is not None:
@@ -2091,10 +2094,6 @@ def _check_result_pictures(root: Path, ticket: dict, by: str, no_picture: str | 
         return
     if res["results"]:
         ticket.pop("no_picture", None)
-    if res["left_over"]:
-        add_history(
-            ticket, by, pictures.left_over_line(res) + ". Put the ones that show the result on a task."
-        )
 
 
 def _check_proof(root: Path, ticket: dict, by: str) -> None:
@@ -2861,6 +2860,9 @@ def set_status(
     if superseded_by is not None and status != "dropped":
         raise Refused("--superseded-by goes with the status dropped (Won't do).")
     other = superseded_value(root, tid, superseded_by) if superseded_by is not None else None
+    from orch import copyfiles
+
+    copyfiles.gather(root, tid)  # ORCH-4726: files made in a working copy show on the ticket
 
     def op(ticket):
         target, actor = _finish_status(root, ticket, status, by, person, no_picture)
@@ -3891,13 +3893,45 @@ def kind_by_person(ticket: dict) -> bool:
     return kind(ticket) is not None and str(k.get("by") or "").startswith("human:")
 
 
-def _put_kind(ticket: dict, name: str, by: str) -> bool:
+def _set_wrong_by_helper(ticket: dict) -> bool:
+    """ORCH-4726: "draft" that a helper set itself and nothing was built on yet: no draft, choice or plan card
+    ever went to the person (one taken back counts too). A draft the person was shown stays theirs."""
+    return str((ticket.get("kind") or {}).get("by") or "").startswith("agent:") and not any(
+        isinstance(q.get("card"), dict) and q["card"].get("kind") in PICK_CARD_KINDS
+        for q in ticket.get("questions") or []
+    )
+
+
+def _kind_yes(root: Path, ticket: dict, q: dict, ans: str) -> str | None:
+    """The kind a person's yes sets: only the exact question _put_kind tells helpers to ask, with a yes
+    option, and only while the kind is still the one it was when the question was asked (ORCH-4726)."""
+    m = re.fullmatch(r"Change the kind to (.+?)\??", str(q.get("text") or "").strip(), re.IGNORECASE)
+    name = next((k for k, label in KINDS.items() if m and label.casefold() == m[1].casefold()), None)
+    yeses = [
+        o.strip().casefold()
+        for o in q.get("options") or []
+        if isinstance(o, str) and _YES.fullmatch(o.strip())
+    ]
+    if name is None or not yeses or ans.strip().casefold() not in {*yeses, "yes"}:
+        return None
+    lines = [
+        str(h.get("text", "")).removeprefix(history.SYNCED_UNVERIFIED) for h in history.lines(root, ticket)
+    ]
+    asked = next(
+        (i for i, x in enumerate(lines) if re.match(rf"Asked {re.escape(str(q.get('id')))}\b", x)), None
+    )
+    if asked is None or any(x.startswith("Kind: ") for x in lines[asked:]):
+        return None
+    return name
+
+
+def _put_kind(ticket: dict, name: str, by: str, *, said_yes: bool = False) -> bool:
     """Set the kind (a history line); False when it already is that. A person's kind stays: only a person
-    changes it."""
+    changes it. said_yes: the person just answered yes to the question for it."""
     if kind(ticket) == name:
         return False
     old = kind(ticket)
-    person = _is_person(by)
+    person = said_yes or _is_person(by)
     ask = (
         f'Ask instead: orch ask {ticket.get("id", "<id>")} "Change the kind to {KINDS[name]}?" '
         "--option yes --option no --recommend yes"
@@ -3905,7 +3939,8 @@ def _put_kind(ticket: dict, name: str, by: str) -> bool:
     if not person:
         if kind_by_person(ticket):
             raise Refused(f"A person set this ticket's kind ({KINDS[old]}); only a person changes it. {ask}")
-        if old == "draft":  # a helper never turns a draft into work the Reviewer may accept
+        # a helper never turns a draft the person was shown into work the Reviewer may accept
+        if old == "draft" and not _set_wrong_by_helper(ticket):
             raise Refused(f"Only a person moves a ticket out of Draft or design. {ask}")
         if ticket.get("status") in ("review", "done", "dropped"):
             raise Refused(f"The work is finished: only a person changes its kind now. {ask}")
@@ -4424,6 +4459,9 @@ def set_summary(root: Path, tid: str, text: str, by: str) -> dict:
         )
     clean_field("summary", text)
     no_secret(root, {"summary": text}, "summary")
+    from orch import copyfiles
+
+    copyfiles.gather(root, tid)  # ORCH-4726: files made in a working copy show on the ticket
 
     def op(t):
         _set_field(t, "summary", text)
@@ -4706,6 +4744,9 @@ def check_done(
         no_secret(root, {"proves": "\n".join(proved)}, "task")  # R5.2: kept on the step like its text
     evs = [parse_evidence(e) for e in evidence]
     _item(ticket, cid)
+    from orch import copyfiles
+
+    copyfiles.gather(root, ticket["id"])  # ORCH-4726: files made in a working copy show on the ticket
 
     def op(t):
         item = _item(t, cid)
@@ -6207,7 +6248,7 @@ def answer(
             raise Refused(f"{qid} is already answered.")
         if isinstance(q.get("card"), dict) and not str(by).startswith("human:"):
             raise Refused(
-                "This card waits for the owner. Ask with orch review add and wait with orch review wait."
+                "This card waits for the owner; only they answer it. Wait for it with: orch review wait <id>"
             )
         ownerpick.refuse_card(q, person and str(by).startswith("human:"))
         if not ran and _claims_ran(q, text, decision):
@@ -6255,6 +6296,8 @@ def answer(
                 item = None  # ORCH-5120: the step was removed meanwhile: the answer is kept, nothing to mark
             if item is not None and not item.get("done") and not item.get("wont_do"):
                 _mark_wont_do(ticket, item["id"], by, f"Answered yes to {qid}")
+        if person_click and (to := _kind_yes(root, ticket, q, ans)):
+            _put_kind(ticket, to, by, said_yes=True)
         return q
 
     adding = person_click and _asks_to_add(root, tid, qid)
@@ -6382,7 +6425,7 @@ def record_answered(
         raise Refused("An answer needs text. Write it: orch answer <ticket> <question> '<answer>'")
     if isinstance(entry.get("card"), dict) and not str(by).startswith("human:"):
         raise Refused(
-            "This card waits for the owner. Ask with orch review add and wait with orch review wait."
+            "This card waits for the owner; only they answer it. Wait for it with: orch review wait <id>"
         )
     ownerpick.refuse_card(entry, person and str(by).startswith("human:"))
 
@@ -7683,6 +7726,13 @@ def _check_attach(name: str, data) -> str:
     return ext
 
 
+def attach_check(hint, data, originals: bool = False, any_type: bool = False) -> str:
+    """Would `attach` keep this file? The name it gets, or Refused with the reason. Nothing is written."""
+    name = attach_name(hint, originals, any_type)
+    _check_attach(name, data)
+    return name
+
+
 def _open_artifacts_fd(root: Path, tid: str, sub: tuple = ()) -> int:
     """A handle on .orch/tickets/<id>/artifacts (created), every folder opened from the workspace root with
     O_NOFOLLOW|O_DIRECTORY: a folder swapped for a link meanwhile is refused, never followed."""
@@ -7992,6 +8042,22 @@ def artifacts_list(root: Path, tid: str) -> list[dict]:
                     "path": f.relative_to(root).as_posix(),
                 }
             )
+    return out
+
+
+def other_files(root: Path, tid: str) -> list[dict]:
+    """The ticket's files outside its files folder: proof of its tasks (evidence/) and what a phone sent
+    (files/). name, size, path, from ("proof" or "phone")."""
+    out = []
+    for folder, frm in (("evidence", "proof"), ("files", "phone")):
+        d = tickets_dir(root) / tid / folder
+        if d.is_symlink() or not d.is_dir():
+            continue
+        for f in sorted(d.iterdir()):
+            if f.name.startswith(".") or f.is_symlink() or not f.is_file():
+                continue
+            path = f.relative_to(root).as_posix()
+            out.append({"name": f.name, "size": f.stat().st_size, "path": path, "from": frm})
     return out
 
 
