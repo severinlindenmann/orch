@@ -3002,25 +3002,27 @@ def sync_reviews(root: Path) -> list[str]:
     """fb8: a ticket that enters Review sends the phones ONE review question ("Is this done?", options
     accept / changes, relay.send_review_question); the round (review-<n>) is open while the ticket stays in
     Review. A ticket that leaves Review (dashboard, CLI, an answer) closes its round: the question is stale
-    and the next time it enters Review is a new round. Nothing goes out without a paired phone.
-    Returns the ticket ids sent."""
-    from orch import relay
+    and the next time it enters Review is a new round. Nothing goes out without a paired phone, nor while the
+    questions switch is off or in quiet hours (ORCH-5451): no round opens then, so the first pull once it is
+    allowed again sends those still in Review. Rounds are closed at any time. Returns the ticket ids sent."""
+    from orch import notify, relay
 
     phones = _paired(root)
+    ask = bool(phones) and notify.questions_allowed(root)
     due: list[tuple[str, dict, int, str]] = []
 
     def claim(state):
         # under the lock, as the round state: every ticket's status from the index, only the tickets in
         # Review read in full (ORCH-1622)
         rows = ticketindex.rows(root)
-        review_ids = [r["id"] for r in rows if r.get("status") == "review"] if phones else []
+        review_ids = [r["id"] for r in rows if r.get("status") == "review"] if ask else []
         in_review = ticketindex.load(root, review_ids)
         rv = state.setdefault("reviews", {})
         for r in rows:
             tid, rec = r["id"], rv.get(r["id"])
             t = in_review.get(tid)
             if r.get("status") == "review" and (t is None or t.get("general") is not True):
-                if t is not None and phones and not (rec and rec.get("open")):
+                if t is not None and ask and not (rec and rec.get("open")):
                     n = int((rec or {}).get("round", 0)) + 1
                     mid = relay.new_id()  # the round is bound to this message: only an answer to it counts
                     rv[tid] = {"round": n, "open": True, "msg": mid}

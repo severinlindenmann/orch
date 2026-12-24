@@ -1460,7 +1460,8 @@ function reviewCloseTicket() {
 if (typeof document !== 'undefined' && document.addEventListener) {
   // a click that opens, closes or changes the ticket beside the card: remember where the page stands
   document.addEventListener('click', e => {
-    const a = e.target.closest?.('a[href^="#review"]');
+    // ORCH-5456: in a Space's Review the same links start with #space/<id>/review (reviewTicketHref)
+    const a = e.target.closest?.('a[href^="#review"],a[href^="#space/"][href*="/review"]');
     if (a && typeof route === 'function' && reviewOnPage() && (/[?&]ticket=/.test(a.getAttribute('href')) || reviewTicketId())) { reviewKeepY = {y:window.scrollY || 0, at:Date.now()}; reviewMainTake(); }
     if (a && a.closest('[data-key="review-ticket-close"]')) reviewPanelTake();  // W-039: it leaves the way it came
     // ORCH-4905: the phone's sheet stands outside the page area whose clicks the shell reads, so its switches save here
