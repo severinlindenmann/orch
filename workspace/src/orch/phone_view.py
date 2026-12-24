@@ -2972,7 +2972,7 @@ def _review_waits(root: Path, now: float | None = None) -> set[str]:
     its pull request is in the merge queue, or its own question comes first), or the person said "I review the
     result: no" and the Reviewer, which is on, has not looked at it in this round (at most REVIEWER_FIRST).
     What cannot be read keeps nothing back."""
-    from orch import brake, config, counts, history, reviewer
+    from orch import brake, config, counts, reviewer
 
     now = time.time() if now is None else now
     ids = [r["id"] for r in ticketindex.rows(root) if r.get("status") == "review"]
