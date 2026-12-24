@@ -38,6 +38,7 @@ pub fn workspace(c: &Connection, h: &HeaderMap) -> Res<String> {
         .optional()?;
     match hash {
         Some(hh) if ct_eq(&hh, &token_hash(tok)) => {
+            crate::idle::note_contact(c, "workspaces", id);
             c.execute(
                 "UPDATE workspaces SET last_seen=?2, idle_warned_at=NULL, orch_version=COALESCE(?3, orch_version),
                  local_port=COALESCE(?4, local_port) WHERE id=?1",
@@ -45,6 +46,7 @@ pub fn workspace(c: &Connection, h: &HeaderMap) -> Res<String> {
             )?;
             Ok(id.to_string())
         }
+        _ if crate::idle::unlinked_caller(c, id, tok) => Err(unlinked()),
         _ => Err(unauthorized()),
     }
 }
@@ -63,6 +65,7 @@ pub fn phone(c: &Connection, h: &HeaderMap) -> Res<(String, String, Vec<String>)
         let Some(name) = name else {
             return Err(unauthorized());
         };
+        crate::idle::note_contact(c, "phones", &id);
         c.execute(
             "UPDATE phones SET last_seen=?2, idle_warned_at=NULL WHERE id=?1",
             rusqlite::params![id, now()],
@@ -92,6 +95,7 @@ pub fn phone(c: &Connection, h: &HeaderMap) -> Res<(String, String, Vec<String>)
                     "This browser link has stopped. Sign in with your relay account on this relay's /app page instead.",
                 ));
             }
+            crate::idle::note_contact(c, "phones", id);
             c.execute(
                 "UPDATE phones SET last_seen=?2, idle_warned_at=NULL, orch_version=COALESCE(?3, orch_version) WHERE id=?1",
                 rusqlite::params![id, now(), client_version(h)],
