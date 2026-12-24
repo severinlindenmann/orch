@@ -638,6 +638,7 @@ function liveBesideMenu(key, label, others, note) {
 }
 // ORCH-2200 (owner pick F a): Split right / Split down asks what goes there: Chat with… or Terminal (a live session not
 // shown yet, in that view) or a new Plain terminal. menu: 'split:<right|down>:<pane>' and ':chat' / ':term' for the list.
+const liveSplitPlain = () => liveBarNewKinds(typeof state === 'object' ? state?.settings : null).some(n => n.kind === 'terminal');
 function liveSplitMenu(menu, key, label, others, note) {
   const m = /^split:(right|down):([A-Za-z0-9_.-]+)(?::(chat|term))?$/.exec(menu || '');
   if (!m || m[2] !== key) return null;
@@ -650,7 +651,8 @@ function liveSplitMenu(menu, key, label, others, note) {
     : !step ? fragment(
       h('button', {type:'button', className:'live-opt', 'data-live':'menu', 'data-menu':base + ':chat', 'data-key':'live-split-chat', 'aria-haspopup':'true'}, liveIc('comment'), h('span', {}, 'Chat with\u2026')),
       h('button', {type:'button', className:'live-opt', 'data-live':'menu', 'data-menu':base + ':term', 'data-key':'live-split-term', 'aria-haspopup':'true'}, liveIc('code'), h('span', {}, 'Terminal')),
-      h('button', {type:'button', className:'live-opt', 'data-live':'split-new', 'data-at':key, 'data-dir':dir, 'data-key':'live-split-plain'}, liveIc('terminal'), h('span', {}, 'Plain terminal')))
+      // ORCH-5492: a new plain terminal only where the bar's New offers one (liveBarNewKinds: the owner let people type into it)
+      liveSplitPlain() ? h('button', {type:'button', className:'live-opt', 'data-live':'split-new', 'data-at':key, 'data-dir':dir, 'data-key':'live-split-plain'}, liveIc('terminal'), h('span', {}, 'Plain terminal')) : null)
     : note ? h('p', {className:'meta', role:'status', 'data-key':'live-split-none'}, note)
     : others.map(id => {
       const o = liveLayerSession(id), name = o ? (o.key ? o.key + ' ' : '') + o.title : id;
@@ -1529,7 +1531,7 @@ document.addEventListener('click', e => {
     const menu = liveLayerModel().menu;
     if (menu) liveLayerDo({type:'menu', menu});
     liveSplitWant = {at:b.dataset.at, dir:b.dataset.dir, until:Date.now() + 60000};
-    if (window.LiveNew?.start) window.LiveNew.start('terminal'); else liveSplitWant = null;
+    if (liveSplitPlain() && window.LiveNew?.start) window.LiveNew.start('terminal'); else liveSplitWant = null;
   }
   else if (act === 'select') liveLayerDo({type:'select', key:b.dataset.session}, liveSel(b.dataset.session, 'live-close'));
   else if (act === 'swap') {  // a row of the group switcher: History closes, the keyboard stays on the row
