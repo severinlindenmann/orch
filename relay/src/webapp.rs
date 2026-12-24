@@ -1321,7 +1321,10 @@ async fn finish(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<R
         tx.commit()?;
         (person, pid, name, pname, sv, cont)
     };
-    new_browser_note(&app, &person, &pid, &name).await;
+    // ORCH-5033: on its own task; the code is used up, so a slow Apple must not hold the answer back
+    let (a, device) = (app.clone(), name.clone());
+    let new_dev = pid.clone();
+    tokio::spawn(async move { new_browser_note(&a, &person, &new_dev, &device).await });
     let mut cookies = vec![session_cookie(&sv, shared), clear_cookie(FLOW_COOKIE)];
     cookies.push(cont.as_deref().map_or_else(clear_continue, continue_cookie));
     Ok(json_with_cookies(
@@ -1342,13 +1345,14 @@ async fn new_browser_note(app: &AppState, person: &str, new_dev: &str, name: &st
             st.query_map(params![person, new_dev], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<Result<Vec<_>, _>>()
         })
-        .unwrap_or_default()
+        .unwrap_or_else(|e| {
+            tracing::warn!("new browser note: cannot read the phones of {person}: {e}");
+            vec![]
+        })
     };
     let payload = json!({"aps": {"alert": {"title": "orch", "body": format!("A new browser signed in: {name}")},
         "sound": "default"}});
-    for (sandbox, tok) in targets {
-        let _ = app.pusher.send(sandbox, &tok, &payload).await;
-    }
+    crate::phone::send_pushes(app, targets, &payload).await;
 }
 
 fn device_of(c: &Connection, h: &HeaderMap) -> Res<(String, String)> {
@@ -1642,6 +1646,8 @@ async fn signout(State(app): State<AppState>, h: HeaderMap) -> Res<Response> {
             &pname,
             &format!("{pname} signed out: {dname}"),
         );
+        // a waiting inbox hears of it at once
+        app.notify.notify_waiters();
     }
     Ok(json_with_cookies(
         StatusCode::OK,
@@ -1674,6 +1680,7 @@ async fn signout_all(State(app): State<AppState>, h: HeaderMap) -> Res<Response>
         [&person],
     )?;
     tx.commit()?;
+    app.notify.notify_waiters();
     let pname: String = c
         .query_row("SELECT name FROM people WHERE id=?1", [&person], |r| {
             r.get(0)
