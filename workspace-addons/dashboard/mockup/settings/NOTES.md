@@ -84,7 +84,9 @@
   its own model." (ORCH-4891).
 - What helpers may do: **When helpers ask you**, the list helpers read before they ask (`.orch/ask-when.md`);
   orch's default list until you edit it; Edit (one rule per line), Save / Cancel, Back to orch's default list
-  (asks once, keeps a copy). Only you; a helper may only propose a line.
+  (asks once, keeps a copy). Only you; a helper may only propose a line. A file orch cannot read (not UTF-8, over
+  64 KB, a link) is named in place of the list, with what to do; only Back to orch's default list is offered then,
+  and no button at all for a link, a folder or a file that cannot be opened (ORCH-5451).
 
 ## settings-general.html — General (before layout M; kept for the history)
 

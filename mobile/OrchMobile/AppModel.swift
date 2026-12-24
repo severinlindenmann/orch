@@ -1406,7 +1406,7 @@ final class AppModel {
         settings = TapRules.applied(patch, to: settings)
         do { settings = try await client.updateSettings(patch); message = nil; tapProblem = nil }
         catch {
-            settings = before
+            settings = TapRules.takenBack(patch, from: settings, to: before)
             tapFailed(error, TapRules.settingNotSaved) { [weak self] in await self?.updateSettings(patch) }
         }
     }

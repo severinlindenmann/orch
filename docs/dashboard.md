@@ -158,7 +158,7 @@ The board has six columns: Backlog, Ready, Working, Waiting, Review, and Done. D
 
 Settings ends with **Let helpers finish tickets**, off by default. Browser actions are recorded as a person, including when an agent started the dashboard.
 
-**References** holds tickets, web addresses, project files, and artifacts. Project text and image previews use stored references and the core's safe file reader. Files outside the project say **On this computer only** and remain text. Shared snapshots keep references but do not open files or artifacts.
+**Links** holds tickets, web addresses, project files, and artifacts. Project text and image previews use stored links and the core's safe file reader. Files outside the project say **On this computer only** and remain text. Shared snapshots keep links but do not open files or artifacts.
 
 The live dashboard listens on `/api/events` for changes, with a 20-second fallback refresh while connected and a 3-second refresh while disconnected. Shared snapshots make no requests.
 
