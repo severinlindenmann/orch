@@ -687,7 +687,7 @@ def _unanswered_elsewhere(root: Path, chat: str | None, new: bool) -> dict | Non
     from orch import chatlist
 
     try:
-        msgs = chatlist.group(chatlist._all(root, 7))
+        msgs = chatlist.group(chatlist._all(root))
     except (OSError, ValueError, Refused):
         return None
     i = next((n for n in range(len(msgs) - 1, -1, -1) if chatlist.is_person(msgs[n])), None)
@@ -1232,7 +1232,7 @@ def _with_chats(root: Path, msgs: list[dict]) -> list[dict]:
         rated = {}
     if not all(m.get("chat") for m in msgs):
         try:
-            of = {m["id"]: m["chat"] for m in chatlist.group(chatlist._all(root, 7))}
+            of = {m["id"]: m["chat"] for m in chatlist.group(chatlist._all(root))}
         except (OSError, ValueError, Refused):
             of = {}
         msgs = [m if m.get("chat") or m.get("id") not in of else {**m, "chat": of[m["id"]]} for m in msgs]

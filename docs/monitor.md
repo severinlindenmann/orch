@@ -42,7 +42,7 @@ One plain JSON file per rule in `.orch/addons/monitor/rules/<id>.json` (schema
 ```
 
 - `when`: a threshold (`over` or `under`) that must hold `for` a while, a `clear` level on the safe side
-  (hysteresis: it never flaps) and an optional `trend` (`rising` / `falling`, last 30 minutes).
+  (hysteresis: it never flaps) and an optional `trend` (`rising` / `falling`, last 30 minutes). `and` names a second number that must be past its threshold too.
 - `then.do`: `tell` (Home, the ticket), `suggest` (a card with one button), `hold_starts` (new helpers wait; built-in
   rules only), `stop` (programs), `clean` (a catalogue entry, never a path).
 - `tell`: `starter` (the ticket whose helper started the programs), `home`, or a ticket id.
@@ -53,7 +53,7 @@ One plain JSON file per rule in `.orch/addons/monitor/rules/<id>.json` (schema
 | id | Watches | Does | State |
 |---|---|---|---|
 | b-memory-busy | memory pressure > 90 % for 5 min (clear 80) | new helpers wait | on |
-| b-load-busy | load per core > 1.0 for 5 min (clear 0.5, as devmon.sh; Windows has no load) | new helpers wait | on |
+| b-load-busy | load per core > 1.0 (clear 0.8) and processor busy > 70 % (clear 50), both for 5 min; ends when either is back under its clear level (Windows has no load) | new helpers wait | on |
 | b-disk-reserve | orch disk < 10 GB free for 1 min (clear 12) | new helpers wait (also while `orch pause`) | on |
 | b-disk-low | orch disk < 20 GB free for 5 min | suggest | on |
 | b-disk-full-soon | orch disk full within 2 days for 30 min (never while more than 25% of it is free) | suggest | on |

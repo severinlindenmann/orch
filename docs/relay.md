@@ -80,7 +80,7 @@ The phone shows one line per ticket (the newest update) and the whole list when 
 In the relay admin, **Subscribers** lets another system follow your workspaces: a team chat bot, a script, a monitoring
 tool or a helper. You pick what it can see (groups and/or single workspaces), what it receives (Updates, Questions,
 Results, Files) and whether it may answer questions (off by default: read-only). It sees what your phones would see from
-those workspaces, nothing else. You get a link with a secret token once; **Rotate link** replaces it, **Remove** stops it.
+those workspaces, nothing else. You get a link with a secret token once; **Replace link** gives you a new one and stops the old one, **Remove** stops it.
 - **Pull:** `curl -s "<link>/events"` gives what it missed (oldest first, `next` for the next page); `curl -N "<link>/stream"`
   stays open and gets each new event live. After a break it sends `Last-Event-ID` and gets what it missed.
 - **Push (optional):** give it a public `https://` address and the relay sends each event there, signed with a secret

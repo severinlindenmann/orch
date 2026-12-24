@@ -133,14 +133,14 @@ def test_cron_busy_sets_last_run_no_pile_up(ws):
     assert tk(ws, "t_rec00002")["ext"]["automation"]["last_run"] == "2026-11-04T08:00:00Z"
 
 
-def test_fast_fail_asks_and_is_not_retried(ws):
+def test_fast_fail_asks_nothing_and_is_not_retried_at_once(ws):
     add_ticket(ws, "t_fail0001", waiting_on={"kind": "time", "until": "2026-11-04T08:00:00Z"})
     s = Scheduler(ws)
     assert s.tick(T(8)) == ["t_fail0001"]
     end_run(ws, "t_fail0001", age=2)  # ended after 2 s, wrote nothing on the ticket
     s.tick(T(8, 1))
-    (q,) = tk(ws, "t_fail0001")["questions"]
-    assert q["kind"] == "automation:failure" and "10 seconds" in q["text"]
+    t = tk(ws, "t_fail0001")
+    assert not t["questions"] and "10 seconds" in t["history"][-1]["text"]  # ORCH-4722: tried again by itself
     s.tick(T(8, 2))
     assert runs_started(ws) == ["t_fail0001"]  # not retried
     row = json.loads((ws / ".orch/addons/automation/runs.jsonl").read_text().splitlines()[0])
@@ -440,7 +440,7 @@ def test_own_history_entries_do_not_hide_a_fast_fail(ws):
     s.tick(T(8))
     end_run(ws, "t_fail0003", age=2)
     s.tick(T(8, 1))
-    assert len(tk(ws, "t_fail0003")["questions"]) == 1
+    assert load_state(ws)["t_fail0003"]["retry_start"]["n"] == 1
 
 
 def test_agent_note_makes_a_quick_run_fine(ws):
