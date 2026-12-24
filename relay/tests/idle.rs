@@ -539,7 +539,7 @@ async fn a_silent_mac_is_signed_out_not_removed() {
     let s = idle::sweep(&t.app, t0 + 3 * DAY + 1).await;
     assert!(s.removed_phones.is_empty(), "{s:?}");
     assert_eq!(s.ended_macs, vec!["ph_macsilent1".to_string()]);
-    // its entry stays (signing in again brings the same device back); its access key is gone
+    // its entry stays (a new sign-in brings the same device back); its access key is gone
     assert_eq!(device(&t, "ph_macsilent1"), Some((false, false)));
     let s = idle::sweep(&t.app, t0 + 60 * DAY).await;
     assert!(

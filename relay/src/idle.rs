@@ -455,7 +455,7 @@ pub fn sweep_db(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<Swept> {
         // - A browser is not marked warned either (a mark from before, when nothing was sent, goes): its web
         //   session (or the end of the old links) still ends it.
         // - A Mac has no other end, so its access key does not outlive the limit: its workspaces show the
-        //   warning, then the Mac is signed out (`mac::end_mac`). Its entry stays, and signing in again on
+        //   warning, then the Mac is signed out (`mac::end_mac`). Its entry stays, and a new sign-in on
         //   the Mac brings the same device back; nothing has to be set up again.
         let quiet = kind != "phone" && apns.is_none() && web_push.is_none();
         if quiet && (kind != "computer" || !paired) {

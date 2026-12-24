@@ -465,7 +465,7 @@ rule at runtime (no one deletes anything by hand):
   relay cannot warn (no notification address) is not marked and not removed by this rule; its web session (14 idle
   days, **Web app**) or the end of the old links ends it. A Mac has no notification address either and no other end:
   its workspaces show the warning, then the Mac is signed out (its token gets `401`, open requests `not_delivered`).
-  Its entry stays, and signing in on the Mac again brings the same device id back.
+  Its entry stays, and a new sign-in on the Mac brings the same device id back.
 - **Phone or browser removed**: its row, pair codes and mutes go (as the admin's Remove does). Its token gets `401`; it
   must be paired again with a new code (relay admin > Phones). A send to it is refused `403 not_allowed`, naming it:
   `The phone "<name>" (ph_…) was removed after <n> days without contact, so nothing is kept for it. Pair it again …`
