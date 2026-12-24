@@ -44,15 +44,18 @@ CACHED_ENV = (
 ID_RE = re.compile(r"^t_[a-z0-9]{6,16}$")
 REPO_IN_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/|$)")
 # GitHub's own pages, never an owner: a link to them (account settings, an organization, a user) is no repository
-# (ORCH-3387: github.com/settings/security was read as repository "settings/security")
+# (ORCH-3387: github.com/settings/security was read as repository "settings/security"; ORCH-5527: pasted pictures
+# under user-attachments, advisories and Copilot)
 NOT_OWNERS = frozenset(
     [
         "about",
         "account",
+        "advisories",
         "apps",
         "codespaces",
         "collections",
         "contact",
+        "copilot",
         "customer-stories",
         "dashboard",
         "enterprise",
@@ -60,6 +63,7 @@ NOT_OWNERS = frozenset(
         "explore",
         "features",
         "gist",
+        "github-copilot",
         "issues",
         "join",
         "login",
@@ -82,6 +86,7 @@ NOT_OWNERS = frozenset(
         "team",
         "topics",
         "trending",
+        "user-attachments",
         "users",
     ]
 )
