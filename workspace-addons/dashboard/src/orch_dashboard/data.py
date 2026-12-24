@@ -1779,6 +1779,20 @@ def load_chat_days(root: Path, orch_bin: str | None) -> list | None:
     return d if isinstance(d, list) else None
 
 
+def _dm_mark(root: Path) -> str:
+    """ORCH-5724: changes whenever a conversation with another workspace does (a line came, was sent or was read).
+    A line there makes no ticket and no card (ORCH-5124), so without it the state stays the same and no open page
+    looks at the contacts for its Chat number. Names, times and sizes only, no file is read; "" = no conversation."""
+    rows = []
+    with contextlib.suppress(OSError), os.scandir(root / ".orch" / "chat" / "dm") as it:
+        for e in it:
+            if e.name.endswith(".json"):
+                with contextlib.suppress(OSError):
+                    st = e.stat(follow_symlinks=False)
+                    rows.append((e.name, st.st_mtime_ns, st.st_size))
+    return hashlib.sha256(repr(sorted(rows)).encode()).hexdigest()[:16] if rows else ""
+
+
 def _inbox_waiting(root: Path) -> int:
     try:
         from orch import inbox_drop
@@ -3261,6 +3275,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "ticket_chats": ticket_chats,
         # ORCH-4002: the number beside Inbox in the menu (live page only; a shared copy has no Inbox)
         "inbox": {"waiting": _inbox_waiting(root)} if with_settings else None,
+        # the page looks at the contacts for its Chat number when this changes; live page only
+        "dm_mark": _dm_mark(root) if with_settings else None,
         "needs": needs if isinstance(needs, list) else [],
         "parked": f_parked.result() if f_parked else [],  # ORCH-2431: live page only
         "paused": load_paused(root) if with_settings else None,  # W-043: live page only
