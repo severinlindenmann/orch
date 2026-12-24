@@ -609,7 +609,7 @@ def rows(root):
                 "orch sync copy now",
                 None,
                 title="Encrypted copy",
-                tone="warn",
+                tone="needs-you",
             )
         )
     if copy["on"] and not copy["code_seen"] and not copy["no_key"]:

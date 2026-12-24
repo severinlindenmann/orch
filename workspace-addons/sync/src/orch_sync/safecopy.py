@@ -619,16 +619,21 @@ def run(root, now=None, stop=lambda: False):
                 repo.safe(root, ASKED).touch()  # the next start makes it
             raise
         except Exception as e:
-            why = {"last_error": _why(e), "problem": getattr(e, "plain", None)}
+            why = {"last_error": _why(e, root), "problem": getattr(e, "plain", None)}
             _save(root, STATE, {**before, "last_try": _iso(now), **why})
+            if isinstance(e, OSError):  # said in the same plain words in a terminal
+                raise repo.Refused(why["last_error"]) from e
             raise
         _save(root, STATE, {**result, "last_ok": _iso(now), "last_try": _iso(now), "last_error": None})
     return status(root)
 
 
-def _why(e):
+def _why(e, root):
     if isinstance(e, repo.Refused):
         return str(e)
+    if isinstance(e, PermissionError) and e.filename and repo.safe(root, "") in Path(e.filename).parents:
+        name = Path(e.filename).name
+        return f"orch is not allowed to read a file of this workspace: {name}. Allow it, then try again."
     if isinstance(e, PermissionError):
         return "orch is not allowed to use the copy's folder. Allow it in the computer's privacy settings, or pick another folder."
     if isinstance(e, OSError):

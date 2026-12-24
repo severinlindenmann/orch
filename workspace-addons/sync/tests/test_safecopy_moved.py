@@ -1,6 +1,7 @@
-"""The encrypted copy after the workspace folder was duplicated, or moved without its keys (.orch/secrets)."""
+"""The encrypted copy when it cannot go on: after the workspace folder was duplicated, or moved without its keys (.orch/secrets)."""
 
 import shutil
+import time
 
 import pytest
 from orch import home as orch_home
@@ -70,3 +71,24 @@ def test_the_printed_command_keeps_a_folder_with_a_space_together(work):  # noqa
     command = str(e.value).rsplit("orch sync copy on ", 1)[1]
     assert command in (f"'{work[2]}'", f'"{work[2]}"')
     assert safecopy.turn_on(work[0], work[2], NOW + DAY)["last_ok"] is None  # a new copy: nothing in it yet
+
+
+def test_a_late_copy_is_something_to_do_not_a_quiet_note(work):  # noqa: F811
+    made(work, time.time() - 5 * DAY)  # Home folds rows of tone "warn" into "nothing to do"
+    assert {r["id"]: r["tone"] for r in needs.rows(work[0])}["sync:copy:late"] == "needs-you"
+
+
+@pytest.mark.parametrize(
+    ("inside", "says"), [(True, "read a file of this workspace"), (False, "the copy's folder")]
+)
+def test_a_refused_file_is_said_in_plain_words(work, monkeypatch, inside, says):  # noqa: F811
+    target, _ = made(work)
+    path = work[0] / ".orch/tickets/t_abc123.json" if inside else target / "parts"
+
+    def refused(*args):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(safecopy, "_files", refused)
+    with pytest.raises(repo.Refused, match=says):
+        safecopy.run(work[0], NOW + DAY)
+    assert says in safecopy.status(work[0])["problem"]
