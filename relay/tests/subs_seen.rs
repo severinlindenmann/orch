@@ -235,6 +235,129 @@ async fn push_state_is_this_workspaces_and_raw_answers_never_leak() {
     assert_eq!(n, 0);
 }
 
+fn no_wait(t: &T) {
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE subscribers SET push_next_at=0", [])
+        .unwrap();
+}
+
+fn answers(recv: &Receiver, status: u16) {
+    *recv.outcome.lock().unwrap() = Some(Outcome {
+        status: Some(status),
+        detail: String::new(),
+    });
+}
+
+#[tokio::test]
+async fn failed_tries_are_counted_and_a_stopped_push_says_so_only_to_its_own_workspace() {
+    let t = start().await;
+    let recv = Arc::new(Receiver::default());
+    t.app.subs.set_deliver(recv.clone());
+    let (a, b) = (t.add_ws("A").await, t.add_ws("B").await);
+    let (sid, _) = add_sub(
+        &t,
+        json!({"name": "Reporting script", "workspaces": [a.id, b.id],
+            "push_url": "https://hooks.example.com/orch"}),
+    )
+    .await;
+    let item = |v: Value| {
+        let it = &v["items"][0];
+        (
+            it["state"].as_str().unwrap().to_string(),
+            it["fails_in_a_row"].as_i64().unwrap(),
+            it["stopped"].as_bool().unwrap(),
+        )
+    };
+    let is = |s: &str, n: i64, stopped: bool| (s.to_string(), n, stopped);
+
+    // three failed tries of one event, then it goes through
+    answers(&recv, 502);
+    update(&t, &a, "AA-1", "one").await;
+    for n in 1..=3 {
+        subs_push::tick(&t.app).await;
+        assert_eq!(item(seen(&t, &a).await), is("failing", n, false));
+        no_wait(&t);
+    }
+    answers(&recv, 200);
+    subs_push::tick(&t.app).await;
+    assert_eq!(item(seen(&t, &a).await), is("ok", 0, false));
+
+    // B's event fails until the relay gives up; B is told, A is not (also with an event of its own waiting)
+    answers(&recv, 502);
+    update(&t, &b, "BB-2", "two").await;
+    update(&t, &a, "AA-3", "three").await;
+    for _ in 0..=subs_push::BACKOFF.len() {
+        assert!(!item(seen(&t, &b).await).2, "still trying");
+        no_wait(&t);
+        subs_push::tick(&t.app).await;
+    }
+    assert_eq!(item(seen(&t, &b).await), is("failing", 6, true));
+    assert_eq!(item(seen(&t, &a).await), is("ok", 0, false));
+
+    // nothing tries it again, so three days later it still says so
+    {
+        let c = t.app.db.lock().unwrap();
+        let old = 4 * 24 * 3600;
+        c.execute("UPDATE sub_deliveries SET at=at-?1", [old])
+            .unwrap();
+        orch_relay::subs_seen::purge(&c, orch_relay::util::now()).unwrap();
+    }
+    assert_eq!(item(seen(&t, &b).await), is("failing", 6, true));
+
+    // the admin starts it again: no longer stopped, and 0 once it is delivered
+    let (s, _) = t
+        .admin_json(
+            "POST",
+            &format!("/admin/api/subscribers/{sid}/push/retry"),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200);
+    assert!(!item(seen(&t, &b).await).2);
+    answers(&recv, 200);
+    subs_push::tick(&t.app).await;
+    assert_eq!(item(seen(&t, &b).await), is("ok", 0, false));
+}
+
+#[tokio::test]
+async fn an_older_database_gets_the_count_and_the_stop_of_a_failing_receiver() {
+    let t = start().await;
+    let recv = Arc::new(Receiver::default());
+    t.app.subs.set_deliver(recv.clone());
+    let a = t.add_ws("A").await;
+    add_sub(
+        &t,
+        json!({"name": "Hook", "workspaces": [a.id], "push_url": "https://hooks.example.com/orch"}),
+    )
+    .await;
+    answers(&recv, 200);
+    update(&t, &a, "AA-1", "one").await;
+    subs_push::tick(&t.app).await;
+    answers(&recv, 502);
+    update(&t, &a, "AA-2", "two").await;
+    for _ in 0..=subs_push::BACKOFF.len() {
+        no_wait(&t);
+        subs_push::tick(&t.app).await;
+    }
+    {
+        let c = t.app.db.lock().unwrap();
+        c.execute_batch(
+            "ALTER TABLE sub_deliveries DROP COLUMN fails;
+             ALTER TABLE sub_deliveries DROP COLUMN stopped;",
+        )
+        .unwrap();
+        orch_relay::subs_seen::init(&c).unwrap();
+        orch_relay::subs_seen::init(&c).unwrap(); // a second start changes nothing
+    }
+    let v = seen(&t, &a).await;
+    let it = &v["items"][0];
+    assert_eq!(it["fails_in_a_row"], 6, "{it}");
+    assert_eq!(it["stopped"], true);
+}
+
 #[test]
 fn status_classes() {
     use orch_relay::subs_seen::class;
