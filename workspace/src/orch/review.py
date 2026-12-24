@@ -2255,8 +2255,6 @@ def _waiting_rows(root: Path, stored: list[dict]) -> list[dict]:
     """Every ticket's id, key, status and wait, to tell which tickets wait on a card's ticket (ORCH-5059):
     the index rows; without the index the tickets that hold a card."""
     try:
-        from orch import ticketindex
-
         return ticketindex.rows(root)
     except Exception:  # noqa: BLE001 - no index (or a broken one): the tickets already read
         return [t for t in stored if isinstance(t, dict)]
