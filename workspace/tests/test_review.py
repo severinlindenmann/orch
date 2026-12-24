@@ -105,6 +105,23 @@ def test_change_appends_entry_and_marks_old(tk):
         review.change(root, tid, q["id"], "no", by=ME, via="cli")
 
 
+def test_a_changed_answer_still_goes_to_the_sub_tickets_helper_that_asked(tk):
+    """ORCH-5659: the new entry keeps from_ticket, so the changed answer reaches the helper that asked."""
+    from orch import runs_live
+
+    root, tid = tk
+    sub = tickets.create(root, "Upload the build", ME, parent=tid)["id"]
+    card, shown = review.prepare_card(root, tid, CHOICE)
+    _, q = tickets.ask(
+        root, tid, "Which one?", ["A", "B", "C"], None, "agent:claude", card=card, shown=shown, from_ticket=sub
+    )
+    assert q["from_ticket"] == sub
+    review.decide(root, tid, q["id"], "ok", "B", by=ME, via="phone")
+    new = review.change(root, tid, q["id"], "ok", "C", by=ME, via="dashboard")
+    assert new["from_ticket"] == sub and tickets.load(root, tid)["questions"][1]["from_ticket"] == sub
+    assert runs_live.answer_target(root, tid, new) == sub
+
+
 def test_answered_twice_and_agents_are_refused(tk):
     root, tid = tk
     q = _ask(root, tid, DRAFT)
