@@ -1263,14 +1263,15 @@ function taskRows(t) {
     let title;
     if (editing) title = taskEditBox(t, task);
     else if (own) {
-      title = h('button', {type:'button', className:'task-title task-title-btn' + (task.wont_do ? ' task-wont' : ''), title:words, 'aria-label':words + '. Change the text; Alt+arrow keys move it', 'data-key':'task-title-' + cid},
-        doing && live ? h('span', {className:'ticket-spinner', 'aria-hidden':'true'}) : null, words);
+      // ORCH-5663: a task with a web address shows its words as a line with the link and a small "Edit task" button;
+      // the strike-through of a won't-do task and the helper's spinner then belong to the words, not to the button
+      const linked = /https?:\/\//i.test(words) && !!window.FileViewer?.linkText;
+      const spin = doing && live ? h('span', {className:'ticket-spinner', 'aria-hidden':'true'}) : null;
+      title = h('button', {type:'button', className:'task-title task-title-btn' + (task.wont_do && !linked ? ' task-wont' : ''), title:words, 'aria-label':words + '. Change the text; Alt+arrow keys move it', 'data-key':'task-title-' + cid},
+        linked ? 'Edit task' : [spin, words]);
       title.onclick = () => taskEditStart(tid, cid, 'text');
       title.onkeydown = e => { if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); taskMove(tid, cid, e.key === 'ArrowUp' ? -1 : 1); } };
-      if (/https?:\/\//i.test(words) && window.FileViewer?.linkText) {
-        title.textContent = 'Edit task';
-        title = h('div', {className:'stack-sm'}, h('p', {className:'task-title'}, window.FileViewer.linkText(words)), title);
-      }
+      if (linked) title = h('div', {className:'stack-sm'}, h('p', {className:'task-title' + (task.wont_do ? ' task-wont' : '')}, spin, window.FileViewer.linkText(words)), title);
     } else title = h('p', {className:'task-title' + (task.wont_do ? ' task-wont' : '')}, doing && live ? h('span', {className:'ticket-spinner', title:'Helper is working', 'aria-label':'Helper is working'}) : null, words);
     const snippet = editing ? {text:''} : taskSnippet(t, task, doing, change);
     const state = failed ? 'Check failed' : doing ? taskWord(task, live) : '';

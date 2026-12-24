@@ -1181,6 +1181,8 @@
     const at = new Date(w.until);
     return Number.isFinite(at.getTime()) ? dueKey(at) + 'T' + String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0') : '';
   };
+  // ORCH-5663: the wake time of a ticket on the calendar has passed (the wait line then reads "Due now", ORCH-2523)
+  const calWakeDue = (t, status, now = Date.now()) => !!calWake(t, status) && Date.parse(t.waiting_on.until) <= now;
   const calAt = (t, status) => calDayOf(t && t.due) ? t.due : calWake(t, status);
   const calNum = s => calDate(s).getDate();
   const calDayShort = s => CAL_DOW[calDow(s)] + ' ' + calNum(s) + ' ' + DUE_MONTHS[calDate(s).getMonth()];
@@ -1222,7 +1224,7 @@
     const lateList = dated.filter(late).sort((a, b) => String(a.due).localeCompare(String(b.due)) || order(a, b));
     return {mode, day, today, title:calTitle(mode, day), weeks, late:lateList, noDue:arr(items).length - dated.length};
   }
-  const calendar = {plan:calendarPlan, at:calAt, wake:calWake, cut:calCut, step:calStep, title:calTitle, dayOf:calDayOf, time:calTime, okDay:calOkDay, monday:calMonday, add:calAdd,
+  const calendar = {plan:calendarPlan, at:calAt, wake:calWake, wakeDue:calWakeDue, cut:calCut, step:calStep, title:calTitle, dayOf:calDayOf, time:calTime, okDay:calOkDay, monday:calMonday, add:calAdd,
     dow:calDow, num:calNum, dayShort:calDayShort, dayLong:calDayLong, range:calRange, DOW:CAL_DOW};
   // ORCH-517: a poll that held a recent revision gets only what changed (state_delta.py). Returns the new state,
   // or null when the delta does not fit the state held (the caller then fetches the whole state). Unchanged
