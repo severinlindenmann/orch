@@ -229,7 +229,7 @@ def test_stale_copies_are_swept_but_fresh_ones_stay(tmp_path, shared):
     for d in (old, fresh):
         d.mkdir()
         (d / "x").write_text("x")
-    past = __import__("time").time() - 3600
+    past = __import__("time").time() - actions.SHARE_SECONDS - 120
     os.utime(old, (past, past))
     send(tmp_path)
     assert not old.exists() and fresh.exists()

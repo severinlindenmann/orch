@@ -845,14 +845,20 @@ def _list(args, root: Path) -> None:
             in_spaces = dict(needs_you.get("spaces") or {})
     n = len(cards)
     lines, lane = [], None
-    for c in cards:  # grouped as on the Review page (R2 A): what holds up work first, then by what you do
-        ck = c.get("card_kind") or {}
-        if ck.get("lane") != lane:
-            lane = ck.get("lane")
-            lines.append(cardkinds.LANES.get(lane, ""))
+    for c in cards:  # grouped as on the Review page (ORCH-5059): Work waits, Look at the result, Can wait
+        ck, waits = c.get("card_kind") or {}, c.get("waits") or {}
+        if waits.get("group") != lane:
+            lane = waits.get("group")
+            lines.append(waits.get("name") or cardkinds.LANES.get(ck.get("lane"), ""))
         name = ck.get("name") or c["kind"]
+        holds = f"  ({waits['holds']})" if waits.get("holds") else ""
+        same = (
+            sum((x.get("joint") or {}).get("key") == c["joint"]["key"] for x in cards) if "joint" in c else 0
+        )
+        joint = f"  (1 of {same} with the same words)" if same > 1 else ""  # ORCH-5197: one card on the page
         lines.append(
             f"  {c['ticket_key'] or c['ticket']}  {c['key']}  [{name}]  {c['card'].get('title', '')}"
+            f"{holds}{joint}"
         )
     where = f" in {attention.GROUPS[group]}" if group else ""
     # ORCH-3569: the Review page lists everything the one needs-you number counts; what has no card (a
