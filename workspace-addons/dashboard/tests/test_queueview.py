@@ -252,8 +252,14 @@ def test_queue_ops_build_the_core_commands():
     assert "--workspace=ws_abcdef0123" in argv and "--also" in argv
     # ORCH-5474: one wait goes, the others stay
     one = {"ticket": "t_abc123", "clear": True, "on": "MKT-7", "workspace": "ws_abcdef0123"}
-    assert build_argv("ticket.wait", one)[2:5] == ["--clear", "--on=ticket:MKT-7", "--workspace=ws_abcdef0123"]
-    assert "--event=review" not in build_argv("ticket.wait", {"ticket": "t_abc123", "clear": True, "on": "ORCH-1"})
+    assert build_argv("ticket.wait", one)[2:5] == [
+        "--clear",
+        "--on=ticket:MKT-7",
+        "--workspace=ws_abcdef0123",
+    ]
+    assert "--event=review" not in build_argv(
+        "ticket.wait", {"ticket": "t_abc123", "clear": True, "on": "ORCH-1"}
+    )
     for bad in (
         {"ticket": "t_abc123"},
         {"ticket": "t_abc123", "on": "x y"},

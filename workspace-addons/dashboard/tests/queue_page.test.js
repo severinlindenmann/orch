@@ -102,15 +102,14 @@ test('a pull request that needs work says so in line, and a ticket nobody works 
 async function change(row, click, more = {}) {
   const sent = [], kid = (tag, attrs = {}, ...kids) => Object.assign(h(tag, attrs, ...kids), {append() {}, addEventListener(_, fn) { this.click = fn; }});
   let sheet;
-  const c = {h:kid, snapshot:false, fragment:(...k) => h('fragment', {}, k), iconEl:() => null, href:id => '#ticket/' + id,
+  const c = {h:kid, snapshot:false, route:() => ({kind:''}), fetch:async () => ({ok:false}), fragment:(...k) => h('fragment', {}, k), iconEl:() => null, href:id => '#ticket/' + id,
     act:async (op, args) => { sent.push([op, args]); return {ok:true}; }, dialog:() => ({d:{append(n) { sheet = n; }}}),
     window:{DashHelpers:helpers, orch:{open() {}, close() {}, toast() {}}}};
   vm.createContext(c); vm.runInContext(fs.readFileSync(path.join(WEB, 'pages/queue.js'), 'utf8'), c);
-  c.fetch = async () => ({ok:false});
   vm.runInContext('qUi.data = ' + JSON.stringify({running:[t('run')], line:[t('new', {key:'K-new'})], after:[row], ...more}), c);
   c.queueWait(row.id);
   await sheet.click({target:{closest:() => ({dataset:click, disabled:false})}});
-  return sent.map(([op, args]) => { assert.equal(op, 'ticket.wait'); return args; });
+  return sent.map(([op, args]) => { assert.equal(op, 'ticket.wait'); return JSON.parse(JSON.stringify(args)); });  // plain objects of this realm
 }
 test('the Review/Done switch keeps the workspace of the wait and the other waits of the ticket', async () => {
   const far = after('b', 'x', {on:null, on_key:'WEB-9', workspace:'ws_other', more:2});
