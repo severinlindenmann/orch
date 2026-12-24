@@ -3,8 +3,9 @@ import XCTest
 /// ORCH-2530 flow D: the phone app in the Simulator against a REAL local relay and THREE real test workspaces
 /// (Management, Fernscout, Personal: the `MSG-SIM` harness of e2e/scenarios_w2w.py). Runs in CI only
 /// (.github/workflows/w2w-phone.yml); skipped unless `TEST_RUNNER_ORCH_E2E_CTL` points at the harness folder.
+/// Two more tests walk what a person does every day: a question from its notification and from the list, and a second workspace.
 /// Nobody passes a message by hand: a host step is only what a workspace does by itself (an automation pass,
-/// `tick`) or what its helper does (hand a task to Fernscout, ask a question). One test, in order:
+/// `tick`) or what its helper does (hand a task to Fernscout, ask a question). The first test, in order:
 ///   1. pair the phone with Management (the invitation link),
 ///   2. the person writes Management; each side accepts the other's key once; the helper's answer shows on the phone,
 ///   3. a new topic from the phone becomes a ticket; Management's helper hands its task to Fernscout and asks the
@@ -261,5 +262,198 @@ final class W2WPhoneE2ETests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == 'Ask for changes'")).firstMatch.exists, "the review round's Ask for changes")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == 'accept'")).firstMatch.exists, "no lowercase wire word")
         shot("06-result")
+    }
+
+    // MARK: the daily paths (job m1, 24 Dec): a question as a notification, a question in the list, a second workspace
+
+    /// A phone of its own person that may reach `spaces` (host names M, F, P); returns the person's id. `notify`: the
+    /// person allows notifications, so a banner can show.
+    private func pair(_ spaces: String, notify: Bool) -> (app: XCUIApplication, person: String) {
+        let got = host("""
+        p = e.rel.admin.call('POST', '/admin/api/people', {'name': 'Daily phone ' + __import__('uuid').uuid4().hex[:6], 'workspaces': {ids[w]: 'member' for w in [\(spaces)]}}).json()
+        a = e.rel.admin.call('POST', '/admin/api/phones', {'name': 'Daily phone', 'person': p['id']})
+        assert a.status == 201, a
+        S['before'] = [x['id'] for x in e.rel.admin.call('GET', '/admin/api/phones').json()['items'] if x['paired']]
+        out = p['id'] + ' ' + a.json()['link']
+        """).split(separator: " ", maxSplits: 1).map(String.init)
+        guard got.count == 2 else { XCTFail("an invitation for the phone: \(got)"); return (XCUIApplication(), "") }
+        let app = launch(reset: true)
+        must(app, app.buttons["invite-paste"], "paste button"); app.buttons["invite-paste"].tap()
+        let f = app.textFields["invite-field"]
+        must(app, f, "invite field"); focus(app, f); f.typeText(got[1])
+        app.buttons["invite-continue"].tap()
+        must(app, app.buttons["Connect this phone"], "Connect this phone"); app.buttons["Connect this phone"].tap()
+        let step = app.buttons[notify ? "Allow notifications" : "Not now"]
+        must(app, step, "notification step"); step.tap()
+        if notify {   // the system asks once per install; a second try of the test finds it answered
+            let ok = springboard.buttons["Allow"]
+            if ok.waitForExistence(timeout: 10) { ok.tap() }
+        }
+        must(app, app.buttons["room-\(ws)"], "Management in Chats")
+        host("""
+        S['ph'] = [x['id'] for x in e.rel.admin.call('GET', '/admin/api/phones').json()['items'] if x['paired'] and x['id'] not in S['before']][-1]
+        out = S['ph']
+        """)
+        return (app, got[0])
+    }
+    private var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
+
+    /// The person of workspace `name` (host name) lets this phone in once, by the fingerprint its contact list shows.
+    private func letPhoneIn(_ name: String) {
+        host("""
+        e.orch(\(name), 'relay', 'inbox')
+        e.orch(\(name), 'relay', 'refresh')
+        c = [x for x in json.loads(e.orch(\(name), 'relay', 'contacts', 'list', '--json')[1]).get('items', []) if x.get('id') == S['ph']]
+        assert c and c[0].get('fingerprint'), 'the phone is not in the contact list with its fingerprint: ' + str(c)
+        if c[0].get('state') != 'accepted':
+            rc, o, err = e.at_terminal(['orch', 'relay', 'contacts', 'accept', S['ph'], '--fingerprint', c[0]['fingerprint']], cwd=str(e.ws(\(name))), env=e.env)
+            assert rc == 0, (o + err)[-300:]
+        out = 'ok'
+        """)
+    }
+
+    /// Management's helper asks on a ticket with one open task. Returns the ticket and the question's message id at the relay.
+    private func ask(_ title: String, _ question: String) -> (ticket: String, message: String) {
+        let got = host("""
+        import time
+        t = json.loads(e.orch(M, 'ticket', 'new', '\(title)', '--json', by='agent:e2e')[1])['id']
+        e.orch(M, 'check', 'add', t, 'Finish it with the answer', by='agent:e2e')
+        rc, o, err = e.orch(M, 'ask', t, '\(question)', '--option', 'Yes', '--option', 'No', '--recommend', 'Yes', '--phone', by='agent:e2e')
+        assert rc == 0, (o + err)[-300:]
+        hit = []
+        for k in range(20):
+            items = e.rel.admin.call('GET', '/admin/api/messages').json()['items']
+            hit = [m for m in items if m.get('kind') == 'request' and m.get('from') == ids[M] and '\(question)' in str(m.get('summary'))]
+            if hit:
+                break
+            time.sleep(1)
+        assert hit, 'the question is not at the relay: ' + diag()
+        out = t + ' ' + hit[0]['id']
+        """).split(separator: " ").map(String.init)
+        guard got.count == 2, got[0].hasPrefix("t_"), got[1].hasPrefix("m_") else { XCTFail("question: \(got)"); return ("", "") }
+        return (got[0], got[1])
+    }
+
+    /// The answer reached the ticket, and Management's helper went on with it by itself: its task is done, the ticket is in Review.
+    private func helperGoesOn(_ ticket: String, answer: String) {
+        let state = host("""
+        import time
+        for k in range(6):
+            tick(M)
+            t = n.ticket(M, '\(ticket)')
+            if t['status'] == 'review':
+                break
+            time.sleep(2)
+        q = t['questions'][0]
+        out = json.dumps({'status': t['status'], 'answer': q.get('answer'), 'via': q.get('via'), 'done': all(c.get('done') for c in t['checklist'])})
+        if t['status'] != 'review':
+            out += ' ' + json.dumps({'history': [h['text'][:140] for h in t['history']][-10:], 'log': [l[:260] for l in n.log(M)][-6:]})
+        """)
+        XCTAssertTrue(state.contains("\"answer\": \"\(answer)\"") && state.contains("\"via\": \"phone\""), "the phone's answer is on the ticket: \(state)")
+        XCTAssertTrue(state.contains("\"status\": \"review\"") && state.contains("\"done\": true"), "the helper went on after the answer: \(state)")
+    }
+
+    /// A question comes while the app is in the background: the banner, one tap to the question, one tap to answer, and the
+    /// helper goes on. Then a second question, found the other way: Workspaces, Management, the ticket's row.
+    /// The local relay has no way to Apple, so the harness hands the Simulator the push (simctl) in the relay's form
+    /// (phone.rs push_message) with the real message's id. simctl never starts OrchNotify: its check is not covered here.
+    func testAQuestionComesAsANotificationAndInTheListAndTheHelperGoesOn() {
+        var app = pair("M", notify: true).app
+        letPhoneIn("M")
+        let run = Int(Date().timeIntervalSince1970) % 100000
+
+        // 1. from the notification
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 15) || app.state == .runningBackgroundSuspended, "the app is in the background")
+        let words = "Order the pots \(run) now?"
+        let first = ask("Order pots \(run)", words)
+        host("""
+        import subprocess
+        f = str(e.tmp / 'push.json')
+        key = n.ticket(M, '\(first.ticket)').get('key')
+        text = (key + ' \u{00B7} ' if key else '') + '\(words)'
+        open(f, 'w', encoding='utf-8').write(json.dumps({'aps': {'alert': {'title': M, 'body': text}, 'sound': 'default'},
+            'workspace': ids[M], 'ticket': '\(first.ticket)', 'key': key, 'message_id': '\(first.message)'}))
+        r = subprocess.run(['xcrun', 'simctl', 'push', 'booted', 'io.severin.orch', f], capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0, r.stderr[-300:]
+        out = 'ok'
+        """)
+        let banner = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+        if !banner.waitForExistence(timeout: 30) { shot("fail-banner"); XCTFail("no banner. Screen: " + String(springboard.debugDescription.prefix(3000))) }
+        shot("10-banner")
+        banner.tap()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20), "the tap opens the app")
+        must(app, text(app, words), "the question itself, after the tap on its notification")
+        let yes = el(app, "request-option-yes")
+        must(app, yes, "its Yes"); shot("11-question-from-banner")
+        yes.tap()
+        must(app, el(app, "request-sent"), "my answer under the question"); shot("12-answered")
+        XCTAssertFalse(yes.exists, "one answer: the buttons are gone")
+        helperGoesOn(first.ticket, answer: "Yes")
+        must(app, text(app, "Management finished 1 task"), "the helper's result, in the same open chat", timeout: 60)
+        shot("13-helper-went-on")
+
+        // 2. from the list, the app opened by its icon
+        let second = ask("Water the ferns \(run)", "Water the ferns \(run) today?")
+        app.terminate()
+        app = launch()
+        let room = app.buttons["room-\(ws)"]
+        must(app, room, "Management in Chats"); shot("14-list"); room.tap()
+        let row = app.buttons["ticket-\(ws)|\(second.ticket)"]
+        _ = row.waitForExistence(timeout: 30); scrollTo(app, row)
+        must(app, row, "the ticket's row", timeout: 10); shot("15-ticket-row"); row.tap()
+        let no = el(app, "request-option-no")
+        must(app, no, "the second question's No"); no.tap()
+        must(app, el(app, "request-sent"), "my second answer"); shot("16-answered-from-list")
+        helperGoesOn(second.ticket, answer: "No")
+    }
+
+    /// The person gets a second workspace: the relay admin gives them the right, it shows on the phone without a new
+    /// invitation, they write it, its helper answers, and each of the two chats holds its own words only.
+    func testThePersonTalksToASecondWorkspace() {
+        let paired = pair("M", notify: false), person = paired.person
+        var app = paired.app
+        letPhoneIn("M")
+        let run = Int(Date().timeIntervalSince1970) % 100000
+        let other = host("out = ids[F]")
+        XCTAssertFalse(app.buttons["room-\(other)"].exists, "Fernscout is not on the phone yet")
+        host("""
+        r = e.rel.admin.call('PATCH', '/admin/api/people/\(person)', {'workspaces': {ids[M]: 'member', ids[F]: 'member'}})
+        assert r.status == 200, r
+        out = 'ok'
+        """)
+        must(app, app.buttons["room-\(other)"], "Fernscout in Chats by itself", timeout: 60)
+        shot("20-two-workspaces")
+
+        // write each one, starting with the new one
+        func write(_ id: String, _ words: String) {
+            app.terminate()
+            app = launch()
+            must(app, app.buttons["room-\(id)"], "workspace in Chats"); app.buttons["room-\(id)"].tap()
+            let accept = el(app, "accept-workspace")   // once per workspace, on the phone
+            if accept.waitForExistence(timeout: 10) { accept.tap(); _ = accept.waitForNonExistence(timeout: 10) }
+            must(app, app.buttons["general-\(id)"], "Your helper"); app.buttons["general-\(id)"].tap()
+            type(app, "composer-field", words)
+            must(app, text(app, words), "my bubble")
+            XCTAssertTrue(el(app, "receipt-sent").waitForExistence(timeout: 20) || el(app, "receipt-delivered").exists, "the relay has it")
+        }
+        let toF = "Ferns question \(run)", toM = "Plan question \(run)"
+        write(other, toF)
+        letPhoneIn("F")
+        host("tick(F)\nout = 'ok'")
+        must(app, text(app, "Answer from Fernscout"), "Fernscout's answer in its open chat", timeout: 60); shot("21-fernscout")
+        write(ws, toM)
+        host("tick(M)\nout = 'ok'")
+        must(app, text(app, "Answer from Management"), "Management's answer in its open chat", timeout: 60); shot("22-management")
+        XCTAssertFalse(text(app, toF).exists || text(app, "Answer from Fernscout").exists, "nothing of Fernscout in Management's chat")
+
+        // each workspace got its own words once and not the other's
+        let where_ = host("""
+        import glob
+        def got(w, words):
+            return sum(words in json.dumps(json.load(open(f)).get('body', {})) for f in glob.glob(str(e.ws(w)) + '/.orch/inbox/m_*.json'))
+        out = json.dumps([got(F, '\(toF)'), got(F, '\(toM)'), got(M, '\(toM)'), got(M, '\(toF)')])
+        """)
+        XCTAssertEqual(where_, "[1, 0, 1, 0]", "Fernscout's words, Management's at Fernscout, Management's words, Fernscout's at Management")
     }
 }
