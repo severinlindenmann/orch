@@ -43,6 +43,12 @@ the workspace “Demo”." and "Whoever runs orch for that workspace can start i
 Factory then starts helpers again on its started runs." There is no button: the dashboard's Start starts every add-on
 of the workspace, not only Factory, and starting Factory can start helpers, so it stays a deliberate step.
 
+## Automation paused (23 Dec, ORCH-5113)
+`factory.html?state=paused` and `order.html?state=paused`: automation is paused in the workspace. A notice above the page
+says "Automation is paused." (with the reason when there is one) and "Turn it on from Home" leads to the dashboard's own
+Turn on. Each started run says at once that it goes on by itself when automation is turned on again, never that Factory
+starts the helper again in a few minutes.
+
 ## Keeps your place on update (25 Nov, ORCH-2046)
 `factory.html?state=updated` ("After an update"): the page after a background update while the keyboard was on
 "Open order" of Online booking page. A new order (Gift card checkout) came in above it and Usage report changed; focus,
