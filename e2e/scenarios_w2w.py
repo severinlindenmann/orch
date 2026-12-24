@@ -225,6 +225,14 @@ def flow_a(e):
     q = e.orchj(F, "relay", "send", i[M], "A2 Which scan mode do you want?\nFast or exact?", "--ticket", f2,
                 by="agent:e2e")["id"]
     n.tick(M)
+    # Management has not heard of f2, and two of its own tickets wait on Fernscout now: the question is a new
+    # request with its own card there, not an answer to either of them (R3.2)
+    check(not [ln for ln in n.log(M, "prompt") if q in ln],
+          "a helper took a question from a new ticket of Fernscout's with no card")
+    asked_m = _work_on_it(n, M)
+    check(asked_m["id"] not in (t, t2) and asked_m["title"].startswith("From Fernscout: A2 Which scan mode"),
+          f"the question from Fernscout's ticket did not get a ticket of its own: {asked_m['title']}")
+    n.tick(M)
     n.tick(F)
     check(any("Answer from Management" in h and "A2 Which scan mode" in h for h in _hist(n.ticket(F, f2))),
           f"Management's answer did not reach Fernscout's ticket {f2}: {_hist(n.ticket(F, f2))}")
