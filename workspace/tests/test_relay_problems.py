@@ -705,7 +705,8 @@ def test_a_later_report_names_the_report_that_sent_each_line(proj, run, srv):
     assert run("relay", "problem", "share", b["ref"])[0] == 0
     # the same report again: its archive on the relay is still the first one, so the note stays
     assert run("relay", "problem", "share", b["ref"])[0] == 0 and len(srv.problems) == 2
-    assert json.loads((Path(b["path"]) / relay_problems.SHARED).read_text())["left"]["logs/cli.jsonl"] == [[1, 2]]
+    kept = json.loads((Path(b["path"]) / relay_problems.SHARED).read_text())
+    assert kept["left"]["logs/cli.jsonl"] == [[1, 2]]
     c = make(proj)
     _same_logs(c, new=b'{"ev":"c"}\n{"ev":"d"}\n')
     files, note = relay_problems.payload(Path(c["path"]))

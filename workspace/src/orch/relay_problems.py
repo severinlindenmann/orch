@@ -342,7 +342,8 @@ def payload(folder: Path, without_content: bool = False) -> tuple[list[tuple[str
         rel = p.relative_to(folder).as_posix()
         data, mtime = p.read_bytes(), int(p.stat().st_mtime)
         if earlier and rel.startswith(SENT_AGAIN) and rel.endswith(".jsonl"):
-            sent = [(d, pid, _sent_lines(d.joinpath(*rel.split("/")), left.get(rel))) for d, pid, left in earlier]
+            at = rel.split("/")
+            sent = [(d, pid, _sent_lines(d.joinpath(*at), left.get(rel))) for d, pid, left in earlier]
             keep = []
             for line in data.splitlines(keepends=True):
                 hit = next((x for x in sent if line.rstrip(b"\r\n") in x[2]), None)
