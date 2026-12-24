@@ -19,7 +19,7 @@ from orch.errors import Refused
 
 @pytest.fixture(autouse=True)
 def _workspace_folder(proj):
-    (proj / ".orch").mkdir(exist_ok=True)  # the gate never makes it: a moved workspace must not come back
+    (proj / ".orch").mkdir(exist_ok=True)  # orch never makes it here: a moved workspace must not come back
 
 
 def _start_other():
