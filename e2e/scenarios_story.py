@@ -5,9 +5,13 @@ workspaces, every person step a click in the real dashboard page, once on a comp
     sh e2e/run.sh MSG-STORY          pictures and report.md in e2e/out/story (or $E2E_SHOTS/story)
 
 It needs Playwright with Chromium (PW_DIR=<folder with node_modules/playwright>; skipped without it) and builds
-the relay and publish servers first. About 5 minutes once they are built. On a spare computer (skill extra-power):
-`extra-power run --name story -- env PW_DIR=<...>/node_modules sh e2e/run.sh MSG-STORY`, then
-`extra-power fetch story e2e/out/story`.
+the relay and publish servers first. About 5 minutes once they are built. On a spare computer (skill extra-power;
+clickthrough/spare.cjs puts the pinned Playwright there and says its folder):
+`extra-power run --name story -- sh -c 'PW_DIR=$(node workspace-addons/dashboard/clickthrough/spare.cjs) sh e2e/run.sh MSG-STORY'`,
+then `extra-power fetch story e2e/out/story`.
+
+Where it runs by itself (docs/ci-checks.md): on every pull request that touches the relay path or the dashboard
+(e2e-story.yml, shown) and in the nightly full e2e (part `rest`).
 
 Management (A) and Fernscout (B) are the workspaces of scenarios_w2w.net: real orch, the real local relay, the
 automation add-on, one pass = `orch automation run --once`. Both serve their dashboard. A's helper is the scripted
@@ -86,7 +90,7 @@ def head_of(number: int) -> str:
 @scenario("MSG-STORY", slow=True, local_only=True)
 def story(e):
     """One ticket from New ticket to Done across two workspaces, by clicks in both dashboards, at 1280 and at 390."""
-    from scenarios_look import find_node, find_pw_dir
+    from scenarios_look import _real_home, find_node, find_pw_dir
 
     pw, node = find_pw_dir(), find_node(e.path)
     if not pw or not node:
@@ -149,8 +153,13 @@ def story(e):
     token = ("import sys; from pathlib import Path; from orch import pagelaunch; "
              "print(pagelaunch.write_launch_token(Path(sys.argv[1]), 'dashboard') or '')")  # fmt: skip
     env = {**e.env, "PW_DIR": pw}
-    if Path("/opt/ms-playwright").is_dir():
-        env["PLAYWRIGHT_BROWSERS_PATH"] = "/opt/ms-playwright"
+    # The run's HOME is a temp folder: name the browsers' real folder. A spare computer keeps them in its admin's
+    # /opt/ms-playwright, GitHub's machines and this one in the account's cache (as scenarios_look does).
+    real = _real_home()
+    caches = (Path("/opt/ms-playwright"), real / "Library/Caches/ms-playwright", real / ".cache/ms-playwright")
+    cache = next((str(c) for c in caches if c.is_dir()), "")
+    if cache:
+        env["PLAYWRIGHT_BROWSERS_PATH"] = cache
 
     def stage(tag: str, name: str, **more) -> dict:
         """One person's sitting at one page: story_walk.cjs does the clicks and answers one JSON line."""
