@@ -1,0 +1,127 @@
+"""ORCH-5741: what a scheduler pass reads. Every step read every ticket, finished ones with their whole history too,
+and one ticket was found by reading them all: at 10,000 tickets the loop alone kept a processor core busy."""
+
+import json
+from datetime import timedelta
+
+from conftest import T, add_ticket, calls, runs_started
+
+from orch_automation import needs, orchcli, startwaits
+from orch_automation.cron import fmt
+from orch_automation.loop import WATCH_FULL, Scheduler
+from orch_automation.runner import update_state
+
+
+def lists(root):
+    return [c["args"][2:] for c in calls(root) if c["args"][:2] == ["ticket", "list"]]
+
+
+def test_a_pass_reads_the_open_tickets_and_its_own_once_and_never_every_ticket(ws):
+    for n in range(6):
+        add_ticket(ws, f"t_done000{n}", status="done")
+        add_ticket(ws, f"t_open000{n}", status="ready")
+    Scheduler(ws).tick(T(9))
+    # nothing changed by the steps before the inbox: one read for all of them; the inbox and the asks after it may
+    # have made a ticket, so the steps after them look once more
+    assert lists(ws).count([]) <= 2, lists(ws)
+    assert ["--all"] not in lists(ws)
+    assert [] in lists(ws) and ["--all", "--ext", "automation"] in lists(ws)
+
+
+def test_a_pass_sees_what_it_changed_itself(ws):
+    s = Scheduler(ws)
+    t = add_ticket(ws, "t_mine0001", status="ready")
+    s._pass = True
+    assert s.rows()[0]["revision"] == 1
+    assert s.rows() is s.rows()  # kept
+    assert orchcli.set_ext(ws, t, acted=["q1"])
+    assert s.rows()[0]["ext"]["automation"]["acted"] == ["q1"]
+
+
+def test_outside_a_pass_nothing_is_kept(ws):
+    s = Scheduler(ws)
+    add_ticket(ws, "t_mine0001", status="ready")
+    s.tick(T(9))
+    assert s._rows == []
+    add_ticket(ws, "t_mine0002", status="ready")
+    assert {t["id"] for t in s.rows()} == {"t_mine0001", "t_mine0002"}
+
+
+def test_a_finished_repeat_still_runs_again(ws):
+    add_ticket(ws, "t_rep00001", status="done", ext={"automation": {"recurring": True, "cron": "0 9 * * *"}})
+    assert Scheduler(ws).tick(T(9, 1)) == ["t_rep00001"]
+
+
+def test_one_ticket_is_read_alone(ws):
+    add_ticket(ws, "t_one00001", status="done")
+    add_ticket(ws, "t_chat0001", general=True)
+    assert orchcli.ticket(ws, "t_one00001")["status"] == "done"
+    assert orchcli.ticket(ws, "t_none0001") is None
+    assert orchcli.ticket(ws, "t_chat0001") is None  # hidden: in no list, as before
+    assert orchcli.ticket(ws, "--all") is None
+    assert lists(ws) == []
+
+
+def test_a_wait_on_a_finished_ticket_is_over_though_the_pass_did_not_read_it(ws):
+    add_ticket(ws, "t_dep00001", key="WS-7", status="done")
+    w = {"kind": "ticket", "ref": "ws-7", "on": "done", "at": fmt(T(8))}
+    add_ticket(ws, "t_wait0001", status="waiting", waiting_on=w)
+    rows = orchcli.loop_tickets(ws)
+    assert [t["id"] for t in rows] == ["t_wait0001"]
+    assert startwaits.due(rows, T(9), lambda: orchcli.ticket_states(ws)) == ["t_wait0001"]
+    Scheduler(ws).tick(T(9))
+    assert ["run", "tend", "--wakes"] in [c["args"] for c in calls(ws)]
+
+
+def test_how_every_ticket_stands_is_asked_only_for_a_wait_on_one_that_is_not_open():
+    def never():
+        raise AssertionError("asked for every ticket")
+
+    dep = {"id": "t_dep00001", "key": "WS-7", "status": "active"}
+    w = {"kind": "ticket", "ref": "WS-7", "on": "done"}
+    waiting = {"id": "t_wait0001", "status": "waiting", "waiting_on": w}
+    assert startwaits.due([dep, waiting], T(9), never) == []
+
+
+def test_needs_reads_only_the_tickets_a_row_can_be_about(ws):
+    add_ticket(ws, "t_loop0001", status="active")
+    add_ticket(ws, "t_quiet001", status="active")
+    now = T(12)
+    starts = [fmt(now - timedelta(minutes=n)) for n in range(12)]
+    update_state(ws, "t_loop0001", starts=starts)
+    update_state(ws, "t_quiet001", starts=starts[:2])
+    failed = {"ticket": "t_quiet001", "at": fmt(now - timedelta(hours=1)), "took": 1, "exit": 1}
+    (ws / ".orch" / "addons" / "automation" / "runs.jsonl").write_text(json.dumps(failed) + "\n")
+    assert sorted(r["kind"] for r in needs.rows(ws, now)) == ["automation:failed-run", "automation:loop"]
+    assert lists(ws) == []
+
+
+def _watched(ws):
+    s = Scheduler(ws)
+    add_ticket(ws, "t_run00001", status="ready")
+    assert s.start_run("t_run00001", "a test", T(9)) == "started"
+    (ws / "calls.jsonl").unlink()
+    return s
+
+
+def test_between_two_passes_only_the_run_going_on_is_looked_at(ws):
+    s = _watched(ws)
+    assert s.watch and not s._whole_pass_due(WATCH_FULL - 1)
+    assert s.watch_pass(T(9, 1)) is False
+    assert [c["args"][:2] for c in calls(ws)] == [["run", "status"]]
+    assert s._whole_pass_due(WATCH_FULL)
+    s.wake.set()  # something arrived: at once
+    assert s._whole_pass_due(1)
+
+
+def test_a_run_that_ended_or_new_input_brings_the_whole_pass_at_once(ws):
+    s = _watched(ws)
+    pending = ws / ".orch" / "run" / "pending"
+    pending.mkdir(parents=True)
+    (pending / "t_run00001.jsonl").write_text("{}\n")
+    assert s.watch_pass(T(9, 1)) is True
+    assert s.watch_pass(T(9, 1)) is False
+    (ws / "ended-t_run00001").touch()
+    s.watch["t_run00001"]["t0"] -= 3600
+    assert s.watch_pass(T(9, 1)) is True
+    assert runs_started(ws) == []

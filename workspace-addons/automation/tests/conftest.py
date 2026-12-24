@@ -36,7 +36,13 @@ def save(t):  # like core: every write moves the revision on (the --if-revision 
     tmp.write_text(json.dumps(t)); os.replace(tmp, p)
 def note(t, text): t.setdefault("history", []).append({{"by": by, "text": text}})
 if args[:2] == ["ticket", "list"]:
-    print(json.dumps([json.loads(p.read_text()) for p in sorted(tdir.glob("t_*.json"))]))
+    ts = [json.loads(p.read_text()) for p in sorted(tdir.glob("t_*.json"))]
+    if "--all" not in args: ts = [t for t in ts if t.get("status") not in ("done", "dropped")]
+    if "--ext" in args: ts = [t for t in ts if args[args.index("--ext") + 1] in (t.get("ext") or {{}})]
+    print(json.dumps(ts))
+elif args[:2] == ["ticket", "show"]:
+    if not (tdir / (args[2] + ".json")).exists(): sys.exit(2)
+    print(json.dumps(load(args[2])))
 elif args[:2] == ["addon", "list"]:
     print(json.dumps([{{"name": "automation", "active": not (root / "inactive").exists()}},
                       {{"name": "relay", "active": not (root / "relay-off").exists()}}]))
