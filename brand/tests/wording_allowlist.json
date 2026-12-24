@@ -1,7 +1,4 @@
 {
- "mobile/OrchMobile/Views/ArtifactViewer.swift": {
-  "approval": 1
- },
  "publish/web/portal.js": {
   "Node": 1
  },
@@ -129,7 +126,7 @@
   "agents": 3
  },
  "workspace/src/orch/init.py": {
-   "agent": 1,
+  "agent": 1,
   "agents": 1
  },
  "workspace/src/orch/jobs.py": {
