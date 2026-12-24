@@ -631,6 +631,11 @@ def _run_proposal(args, root: Path, verb: str, target: str, who: str) -> int:
     from . import owned, sample
 
     smp = sample.take()
+    if verb == "stop" and not smp.procs_ok:  # unknown is not "they ended": the suggestion stays open
+        raise Refused(
+            "The list of running programs could not be read just now, so nothing was stopped. "
+            f"Try again in a moment: orch monitor stop {target}"
+        )
     runs_now = owned.live_runs(root)
     helper_pids = {p for r in runs_now for p in r["roots"]} | owned.ancestors(os.getpid(), smp.procs)
     try:

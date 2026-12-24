@@ -295,15 +295,23 @@ def build(rule: dict, ctx: Ctx) -> list[dict]:
     ]
 
 
-def service_up(svc: dict, procs) -> bool:
+def needs_programs(rule: dict) -> bool:
+    """A rule on this computer's programs: without the program list it can not be judged."""
+    return rule.get("computer", "this") == "this" and kind_of(rule["watch"]) == "programs"
+
+
+def service_up(svc: dict, procs) -> bool | None:
+    """Does this service answer? procs None: the program list could not be read, so a service known by its
+    program is unknown (None) unless its port answers."""
+    unread = "process" in svc and procs is None
     if "process" in svc:
         pat = re.compile(svc["process"])
-        if any(pat.search(p.name) or pat.search(p.args) for p in procs):
+        if any(pat.search(p.name) or pat.search(p.args) for p in procs or ()):
             return True
         if "port" not in svc:
-            return False
+            return None if unread else False
     try:
         with socket.create_connection(("127.0.0.1", svc["port"]), timeout=1):
             return True
     except OSError:
-        return False
+        return None if unread else False

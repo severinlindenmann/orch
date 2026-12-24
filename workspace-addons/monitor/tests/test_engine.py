@@ -203,6 +203,61 @@ def test_an_unread_program_list_keeps_launch_records_episodes_and_alerts(env):
     assert gone["owned"] == {} and not any(k.startswith("r_sim00001|") for k in gone["episodes"])
 
 
+def test_an_unread_program_list_clears_no_alert_of_a_rule_on_anyones_programs(env):
+    """A rule on programs anyone started always has one target, so an unread list looked like "none run": clear."""
+    root = env["root"]
+    rule = {
+        "schema": "orch.monitor.rule/1",
+        "id": "r_any00001",
+        "title": "A program uses much memory",
+        "watch": {"programs": "Simulator", "started_by": "anyone"},
+        "when": {"metric": "memory_gb", "over": 0.5, "for": 0},
+        "then": {"do": "tell"},
+        "tell": "home",
+        "state": "on",
+        "by": "human:test",
+        "made": "2026-11-28T10:00:00Z",
+    }
+    store.save_rule(root, rules.clean(rule))
+    has = lambda doc: any(a["rule"] == "r_any00001" for a in doc["alerts"])  # noqa: E731
+    assert has(tick(env, T0, procs=[P(12, 1, "Simulator")]))
+    assert has(tick(env, T0 + 10, procs=(), procs_ok=False))
+    assert not has(tick(env, T0 + 20, procs=()))  # read, and it is gone
+
+
+def test_an_unread_program_list_never_says_a_service_is_down(env, monkeypatch):
+    svc = {"name": "guard", "process": "guard-program"}
+    monkeypatch.setattr(loop.config, "read", lambda root: ({"every_s": 10, "services": [svc]}, []))
+    rule = {
+        "schema": "orch.monitor.rule/1",
+        "id": "r_svc00001",
+        "title": "The guard is down",
+        "watch": {"service": "guard"},
+        "when": {"metric": "down", "over": 0, "for": 0},
+        "then": {"do": "tell"},
+        "tell": "home",
+        "state": "on",
+        "by": "human:test",
+        "made": "2026-11-28T10:00:00Z",
+    }
+    store.save_rule(env["root"], rules.clean(rule))
+    has = lambda doc: any(a["rule"] == "r_svc00001" for a in doc["alerts"])  # noqa: E731
+    assert not has(tick(env, T0, procs=[P(12, 1, "guard-program")]))
+    assert not has(tick(env, T0 + 10, procs=(), procs_ok=False))
+    assert has(tick(env, T0 + 20, procs=()))  # read, and it does not run
+
+
+def test_a_pressed_stop_with_an_unread_program_list_keeps_the_suggestion(env, monkeypatch, capsys):
+    pid = _open_suggestion(env)
+    monkeypatch.setattr(cli, "is_person", lambda who: True)
+    monkeypatch.setattr("time.time", lambda: T0 + 602)
+    monkeypatch.setattr("orch_monitor.sample.take", lambda *a, **k: smp(T0 + 602, procs_ok=False))
+    rc = cli.main(["act", "stop", "--by", "human:test", "--json", "--", pid])
+    got = capsys.readouterr()
+    assert rc == 2 and "could not be read" in got.out + got.err
+    assert pid in store.state(env["root"])["proposals"] and env["signals"] == []
+
+
 def test_try_run_records_and_stops_nothing(env):
     procs = _sims(env)
     _sim_rule(env["root"], env["tid"])
