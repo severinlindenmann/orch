@@ -156,9 +156,13 @@ opens it in your own terminal. Only a Windows older than that still works one st
 
 ## A live agent that waits before it starts
 
-Some tools ask a question the first time they open a folder (Claude asks whether to trust it). orch answers the trust
-question in the tool's own settings before a live start. If the tool still shows a screen that waits for a person, the run
-shows that question, not "working": open the live session with `orch run attach <id>` and answer it.
+Some tools ask a question the first time they open a folder (Claude asks whether to trust it, and whether to add a
+folder it is given). orch answers the trust question in the tool's own settings before a live start, for the folders
+it set up for the run: the workspace, the run's copy of it, and the ticket's own copy folder. A helper that runs on a
+stored subscription gets the same in that account's own tool folder. If the tool still shows one of these two screens
+for such a folder, orch answers it there and says so in the ticket history. A folder orch did not set up is never
+answered. If the tool shows a screen that waits for a person, the run and Review show that question, not "working":
+open the live session with `orch run attach <id>` and answer it.
 
 Claude's question "This session belongs to another account" is answered by orch in a live helper: it continues on
 the account in use now and then sends the message the question held back. One line lands in the ticket's history.
