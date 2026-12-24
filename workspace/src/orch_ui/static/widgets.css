@@ -2017,6 +2017,7 @@ button.gtree-row:hover{background:var(--surface-2)}
 .live-why-h{margin:0;color:var(--warning);font-size:var(--fs-meta);font-weight:600;letter-spacing:.04em;text-transform:uppercase}
 .live-why-q{margin:0}
 .live-why-opts,.live-why-act{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
+.live-why-act>.start-fix{margin-top:0}
 .live-why-line{display:flex;gap:var(--s2);align-items:center}
 .live-why-line .input{flex:1;min-width:0}
 .live-why-line>.live-why-q{flex:1}
@@ -3908,8 +3909,8 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .start-row{align-items:flex-start;padding-block:var(--s2)}
 .start-row .usage-when{min-width:3.25em}
 .start-row-t{display:grid;gap:2px;min-width:0;flex:1}
-.start-why{color:var(--text-faint)}
-.start-why::after{content:":"}
+.start-row .start-why{color:var(--text-faint)}
+.start-row .start-why::after{content:":"}
 .start-row-c{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--s1);flex:none;max-width:50%}
 @media (max-width:720px){
  .start-row{flex-wrap:wrap}
