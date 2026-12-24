@@ -439,12 +439,12 @@ test('ORCH-5723: a Chat number that shows is looked at again every 5 s, so a rea
   assert.equal(looks.length, 2, 'the watch looks although the last look was under a minute ago');
   assert.equal(renders, 1, 'the menu is drawn again');
   assert.equal(c.chatBadge(), null, 'and the number is gone');
-  assert.equal(timers.length, 2, 'the timer set before the answer came runs once more');
+  assert.equal(timers.length, 2, 'the timer set before the answer came is still to run');
   now += 5000; timers[1].fn(); await settle();
-  assert.equal(looks.length, 3);
-  assert.equal(timers.length, 2, 'no number: the watch has ended');
+  assert.equal(looks.length, 2, 'no number: it looks no more');
+  assert.equal(timers.length, 2, 'and the watch has ended');
   c.chatBadge(); await settle();
-  assert.equal(looks.length, 3, 'and the look is the one a minute again');
+  assert.equal(looks.length, 2, 'the look is the one a minute again');
 });
 test('ORCH-5723: no number, no watch', async () => {
   const c = context(), timers = [];

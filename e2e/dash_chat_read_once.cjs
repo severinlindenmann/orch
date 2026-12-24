@@ -129,12 +129,10 @@ test('two pages: the conversation read on the first takes the Chat number off th
     await assertSoon(async () => await number(first) === '1' && await number(second) === '1', 'both pages show Chat 1');
     await first.evaluate(ws => { location.hash = '#chat/' + ws; }, WS);  // the first page opens the conversation
     await assertSoon(() => reads(server).some(x => x.args.workspace === WS), 'the first page marked it read');
-    const from = Date.now();
     await assertSoon(async () => await number(second) === '', 'the number on the second page is gone, with no click', WATCH);
     await second.screenshot({path: path.join(OUT, 'second-page-number-gone-1280.png')});
     assert.equal(reads(server).filter(x => x.args.workspace === WS).length, 1, 'read once');
-    // nothing unread any more: the second page does not go on looking (one look may still be on its way)
-    await second.waitForTimeout(Math.max(0, 6000 - (Date.now() - from)));
+    // nothing unread any more: the second page does not go on looking
     looks = 0;
     await second.waitForTimeout(8000);
     assert.equal(looks, 0, 'no number, no looks');

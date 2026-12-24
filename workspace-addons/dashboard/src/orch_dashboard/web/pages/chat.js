@@ -1113,7 +1113,7 @@ const chatDmUnreadAll = () => { chatDmPeek(); const n = chatDmCount(); chatDmWat
 const CHAT_DM_WATCH = 5000;
 function chatDmWatch(n) {
   if (!n || chatDm.watch || snapshot || typeof setTimeout !== 'function') return;
-  chatDm.watch = setTimeout(() => { chatDm.watch = null; chatDmPeek(true); chatDmWatch(chatDmCount()); }, CHAT_DM_WATCH);
+  chatDm.watch = setTimeout(() => { chatDm.watch = null; if (chatDmCount()) { chatDmPeek(true); chatDmWatch(1); } }, CHAT_DM_WATCH);
 }
 async function chatDmMarkRead(ws) {
   const c = chatDmContact(ws);
