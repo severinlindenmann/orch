@@ -240,6 +240,50 @@ test('other errors show the message and bring the card back', async () => {
   assert.equal(toasts[0].m, 'Not allowed.'); assert.equal(decks.length, 2);
 });
 
+// ORCH-5463: a save that fails or is refused must not cost the person the words they typed
+test('ORCH-5463: a refused answer brings the card back with the typed words and files, and says so', async () => {
+  const api = {...fakeApi([[card('a')]], async () => ({ok: false, error: {code: 'error', message: 'A note is at most 8 KB.'}})), box: {voice: true},
+    attach: async () => ({ok: true, names: ['shot.png']})};
+  const {decks, toasts} = await mount(api);
+  const files = [{name: 'shot.png', url: 'data:image/png;base64,iVBO'}], typed = {text: 'Bigger', clips: [], files};
+  decks[0].o.onDecide(decks[0].items[0], 'talk', {changes: {text: 'Bigger', clips: [], pins: [], files}, draft: typed});
+  await flush(); await flush();
+  assert.equal(toasts[0].m, 'A note is at most 8 KB. Your words are kept.'); assert.equal(toasts[0].k, 'error');
+  assert.equal(decks.length, 2); assert.equal(decks[1].items.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(decks[1].o.drafts)), {a: {text: 'Bigger', clips: [], files}}, 'the new deck gets the words and files as typed');
+});
+
+test('ORCH-5463: no connection, a changed card or a missing sign-in keep the words too; an answer with no words says nothing about them', async () => {
+  for (const [answer, said] of [
+    [async () => { throw new Error('offline'); }, 'Could not reach orch. Your words are kept.'],
+    [async () => ({ok: false, error: {code: 'changed', message: 'x'}}), 'This card changed. Showing the new version. Your words are kept.'],
+    [async () => ({ok: false, error: {code: 'needs_person', message: 'Sign in to do this: open the dashboard.'}}), 'Sign in to do this: open the dashboard. Your words are kept.'],
+  ]) {
+    const {decks, toasts} = await mount(fakeApi([[card('a')]], answer));
+    decks[0].o.onDecide(decks[0].items[0], 'talk', {changes: {text: 'Bigger', clips: [], pins: []}, draft: {text: 'Bigger', clips: []}});
+    await flush(); await flush();
+    assert.equal(toasts[0].m, said);
+    assert.equal(decks[1].o.drafts.a.text, 'Bigger');
+  }
+  const {decks, toasts} = await mount(fakeApi([[card('a')]], async () => ({ok: false, error: {code: 'refused', message: 'Not allowed.'}})));
+  decks[0].o.onDecide(decks[0].items[0], 'no', null);
+  await flush(); await flush();
+  assert.equal(toasts[0].m, 'Not allowed.'); assert.deepEqual(Object.keys(decks[1].o.drafts), []);
+});
+
+test('ORCH-5463: words kept in a closed comment box live on when a new card redraws the stack; a card decided elsewhere keeps none', async () => {
+  const api = fakeApi([[card('a')], [card('a'), card('b')]]);
+  const {decks, page} = await mount(api);
+  decks[0].drafts = {a: {text: 'Half a thought', clips: []}, gone: {text: 'x', clips: []}};
+  page.reload(); await flush();
+  assert.equal(decks.length, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(decks[1].o.drafts)), {a: {text: 'Half a thought', clips: []}});
+  const two = await mount(fakeApi([[card('a')], []], async () => ({ok: false, error: {code: 'decided', message: 'Answered on the phone.'}})));
+  two.decks[0].o.onDecide(two.decks[0].items[0], 'talk', {changes: {text: 'Bigger', clips: [], pins: []}, draft: {text: 'Bigger', clips: []}});
+  await flush(); await flush();
+  assert.equal(two.toasts[0].m, 'Answered on the phone.');
+});
+
 test('ORCH-2182: the deck is drawn again when the decision-first switch changes (settings that came late too)', async () => {
   let on = false;
   const api = fakeApi([[card('a')]]);
