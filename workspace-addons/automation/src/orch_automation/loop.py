@@ -5,6 +5,7 @@ that names a script (scripts.py) runs that command from the local config of the 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -128,6 +129,7 @@ def held_again(root: Path, tid: str, res: str, w: dict) -> bool:
 GENERAL_NOTE = "General conversation"  # `orch relay inbox` note of a phone text in General
 DOCTOR_EVERY = 60  # seconds between two asks for the scheduled health checks (core runs them every 15 min)
 SKILL_REVIEW_EVERY = 3600  # seconds between two looks at the skills' review-by dates (core, no AI)
+TRIAGE_EVERY = 3600  # core decides whether the night's pass is due
 # ORCH-4720: more calls of a webhook this soon after it started a helper wait and go together
 PING_GAP = timedelta(minutes=10)
 BUSY_TEXT = "More work arrived for this ticket: read the newest note on it."
@@ -377,6 +379,8 @@ class Scheduler:
         self.last_reports: datetime | None = None
         self.last_doctor: datetime | None = None
         self.last_skill_review: datetime | None = None
+        self.last_trim: datetime | None = None
+        self.last_triage: datetime | None = None
         self.wake = threading.Event()  # the listener sets it when something arrived
         self.watch: dict[str, dict] = {}  # tid -> {t0, at, log, hist} for runs started in the last moments
         self.now: datetime | None = None  # the pass going on (tick)
@@ -414,6 +418,8 @@ class Scheduler:
             self.watch[tid] = {"t0": time.time(), "at": fmt(now), "log": res.get("log"), "hist": others(t)}
         elif res["result"] == "failed":
             self.fail(tid, res["reason"])
+        elif n and res.get("line"):
+            roles.wait_in_line(self.root, tid, n, time_limit(t))
         return res["result"]
 
     def agent_of(self, t: dict | None) -> str | None:
@@ -950,6 +956,17 @@ class Scheduler:
         return ((t.get("ext") or {}).get("automation") or {}).get("paused") is not True
 
     # -- pass ---------------------------------------------------------------
+    def begin_lined(self) -> None:
+        """A run that waited in line was started by core, not here: once its helper works, the run begins with the
+        number its text names, so it is in the list of runs and its time limit holds."""
+        for tid, st in load_state(self.root).items():
+            if not isinstance(st, dict) or not st.get("lined_run"):
+                continue
+            now = orchcli.run_status(self.root, tid) or {}
+            claim = now.get("claim") if isinstance(now.get("claim"), dict) else {}
+            if now.get("running") and claim.get("started_at"):
+                roles.begin_lined(self.root, tid, claim["started_at"])
+
     def enforce_limits(self, now: datetime) -> None:
         """ORCH-827: a repeat's helper run that started with a time limit (planned or Run now) and goes on longer is
         stopped once. Only helper runs: a repeat that runs a script has no time limit."""
@@ -983,7 +1000,9 @@ class Scheduler:
         self.now = now
         self.settle_keys(now)
         self.check_watch()
+        self.begin_lined()
         self.enforce_limits(now)
+        self.trim_runs(now)
         if workspace_paused(self.root):
             self.doctor_soon(now)
             self.wake.clear()
@@ -1000,6 +1019,8 @@ class Scheduler:
         started += self.queued_input(now, skip=started)
         state = load_state(self.root)
         rows = read_tickets(self.root)
+        if fixcheck.settle_allowed(self.root, rows=rows):  # ORCH-5424: a card that only waited for the allow
+            rows = read_tickets(self.root)
         for t in rows:
             try:
                 self.tick_ticket(t, now, state, started)
@@ -1011,6 +1032,7 @@ class Scheduler:
         started += [t for t in self.start_waits(now, rows) if t not in started]
         self.doctor_soon(now)
         self.skill_reviews(now)
+        self.triage(now)
         force = self.wake.is_set()
         self.wake.clear()
         if self._inbox_due(now, force):
@@ -1225,6 +1247,16 @@ class Scheduler:
         self.last_doctor = now
         orchcli.call(self.root, "doctor", "soon", by=False)
 
+    def trim_runs(self, now: datetime) -> None:
+        """Once a day: old lines leave the run history (ORCH-5040). A failure never stops the pass."""
+        if self.last_trim and now - self.last_trim < timedelta(days=1):
+            return
+        self.last_trim = now
+        try:
+            roles.trim_runs(self.root, now)
+        except Exception as error:  # noqa: BLE001 - housekeeping, tried again tomorrow
+            print(f"run history: not shortened: {type(error).__name__}: {error}", flush=True)
+
     def skill_reviews(self, now: datetime) -> None:
         """A skill whose review-by date has passed gets a ticket for its owner (core `orch skill review-due`, no AI).
         Once an hour; core opens one ticket per skill and date and starts no helper: it waits for a person."""
@@ -1232,6 +1264,14 @@ class Scheduler:
             return
         self.last_skill_review = now
         orchcli.call(self.root, "skill", "review-due", by=False)
+
+    def triage(self, now: datetime) -> None:
+        """The ticket list is tidied by rule every night (core `orch triage`, no AI, ORCH-4983). Asked once an
+        hour; core decides whether this night's pass is due and starts no helper."""
+        if self.last_triage and now - self.last_triage < timedelta(seconds=TRIAGE_EVERY):
+            return
+        self.last_triage = now
+        orchcli.call(self.root, "triage", "--nightly", by=False)
 
     # -- relay inbox --------------------------------------------------------
     def _inbox_due(self, now: datetime, force: bool = False) -> bool:
@@ -1529,10 +1569,11 @@ class Scheduler:
                         try:
                             self.tick(datetime.now(UTC))
                         except Exception as error:  # noqa: BLE001 - ORCH-3795: nothing a pass meets ends the loop
-                            print(
-                                f"pass failed: {type(error).__name__}: {' '.join(str(error).split())}",
-                                flush=True,
-                            )
+                            with contextlib.suppress(OSError):  # a full disk refuses the log line as well
+                                print(
+                                    f"pass failed: {type(error).__name__}: {' '.join(str(error).split())}",
+                                    flush=True,
+                                )
                     elif once:  # the loop just takes its next turn
                         print(service.BUSY, flush=True)
                 if once:

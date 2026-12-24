@@ -221,6 +221,7 @@ Must be seen:
 - Two, three, then four panes sit next to each other with a thin divider between them; panes keep the order they were opened in.
 - Every pane has Full screen, Split right, Split down, Pin, Close and More; under 720 px Split and Pin are in More.
 - With four panes Split is not greyed: its menu says four is the most and to close one first.
+- Split offers a new Plain terminal only where 'Let me type into the plain terminal' is turned on in Settings.
 - The split stays while the page changes.
 - Closing a pane gives its room to the others.
 - On a phone one session shows at a time and there is no split and no pin in the header.
