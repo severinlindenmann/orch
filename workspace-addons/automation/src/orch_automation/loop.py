@@ -5,6 +5,7 @@ that names a script (scripts.py) runs that command from the local config of the 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -416,6 +417,8 @@ class Scheduler:
             self.watch[tid] = {"t0": time.time(), "at": fmt(now), "log": res.get("log"), "hist": others(t)}
         elif res["result"] == "failed":
             self.fail(tid, res["reason"])
+        elif n and res.get("line"):
+            roles.wait_in_line(self.root, tid, n, time_limit(t))
         return res["result"]
 
     def agent_of(self, t: dict | None) -> str | None:
@@ -952,6 +955,17 @@ class Scheduler:
         return ((t.get("ext") or {}).get("automation") or {}).get("paused") is not True
 
     # -- pass ---------------------------------------------------------------
+    def begin_lined(self) -> None:
+        """A run that waited in line was started by core, not here: once its helper works, the run begins with the
+        number its text names, so it is in the list of runs and its time limit holds."""
+        for tid, st in load_state(self.root).items():
+            if not isinstance(st, dict) or not st.get("lined_run"):
+                continue
+            now = orchcli.run_status(self.root, tid) or {}
+            claim = now.get("claim") if isinstance(now.get("claim"), dict) else {}
+            if now.get("running") and claim.get("started_at"):
+                roles.begin_lined(self.root, tid, claim["started_at"])
+
     def enforce_limits(self, now: datetime) -> None:
         """ORCH-827: a repeat's helper run that started with a time limit (planned or Run now) and goes on longer is
         stopped once. Only helper runs: a repeat that runs a script has no time limit."""
@@ -985,6 +999,7 @@ class Scheduler:
         self.now = now
         self.settle_keys(now)
         self.check_watch()
+        self.begin_lined()
         self.enforce_limits(now)
         if workspace_paused(self.root):
             self.doctor_soon(now)
@@ -1542,10 +1557,11 @@ class Scheduler:
                         try:
                             self.tick(datetime.now(UTC))
                         except Exception as error:  # noqa: BLE001 - ORCH-3795: nothing a pass meets ends the loop
-                            print(
-                                f"pass failed: {type(error).__name__}: {' '.join(str(error).split())}",
-                                flush=True,
-                            )
+                            with contextlib.suppress(OSError):  # a full disk refuses the log line as well
+                                print(
+                                    f"pass failed: {type(error).__name__}: {' '.join(str(error).split())}",
+                                    flush=True,
+                                )
                     elif once:  # the loop just takes its next turn
                         print(service.BUSY, flush=True)
                 if once:
