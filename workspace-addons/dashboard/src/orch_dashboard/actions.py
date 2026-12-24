@@ -201,9 +201,14 @@ def _answer(a):
 
 
 def _discard(a):
-    """ORCH-3069: Discard on an open question card: `orch answer <ticket> <q> --discard` (the person only)."""
-    _only(a, ("ticket", "question"))
-    return ["answer", _tid(a.get("ticket")), _qid(a.get("question"))], ["--discard", "--via", "dashboard"], []
+    """ORCH-3069: Discard on an open question card: `orch answer <ticket> <q> --discard` (the person only).
+    ORCH-5522: with the digest of the question as the card showed it, as an answer has: one changed since is refused."""
+    _only(a, ("ticket", "question", "digest"))
+    return (
+        ["answer", _tid(a.get("ticket")), _qid(a.get("question"))],
+        ["--discard", "--via", "dashboard", "--question-digest", _question_digest(a)],
+        [],
+    )
 
 
 REVIEW_KEY = re.compile(r"review|q[0-9]{1,4}")
@@ -1641,20 +1646,25 @@ def _ticket_wait(a):
     """ORCH-4520, the Queue tab: start this ticket after another one (`orch wait <id> --on ticket:<ref> --event
     review|done`), or no longer wait (`--clear`: it is back in To do). The core refuses a loop, itself, a Dropped
     ticket and an event that already happened. workspace (its id) and also (keep the waits it has): Undo sets
-    every wait again as it was (ORCH-4846)."""
+    every wait again as it was (ORCH-4846). clear with on (and workspace) takes only that wait away; the ticket
+    keeps the others (ORCH-5474: Change what it waits for)."""
     _only(a, ("ticket", "on", "event", "clear", "workspace", "also"))
     tid = _tid(a.get("ticket"))
-    if _flag(a.get("clear")):
-        if any(a.get(k) is not None for k in ("on", "event", "workspace", "also")):
-            raise BadRequest("Clear goes alone.")
+    on, ws = a.get("on"), a.get("workspace")
+    clear = _flag(a.get("clear"))
+    if clear and (a.get("event") is not None or a.get("also") is not None or (on is None and ws is not None)):
+        raise BadRequest("Clear goes alone, or with the one ticket it no longer waits for.")
+    if clear and on is None:
         return ["wait", tid], ["--clear"], []
-    on, event = a.get("on"), a.get("event", "review")
     if not (isinstance(on, str) and TICKET_REF.fullmatch(on)):
         raise BadRequest("Pick the ticket it starts after.")
-    if event not in START_WHEN_EVENTS:
-        raise BadRequest("It starts when the other ticket is in Review or Done.")
-    flags = [f"--on=ticket:{on}", f"--event={event}"]
-    ws = a.get("workspace")
+    if clear:
+        flags = ["--clear", f"--on=ticket:{on}"]
+    else:
+        event = a.get("event", "review")
+        if event not in START_WHEN_EVENTS:
+            raise BadRequest("It starts when the other ticket is in Review or Done.")
+        flags = [f"--on=ticket:{on}", f"--event={event}"]
     if ws is not None:
         if not (isinstance(ws, str) and WORKSPACE_ID.fullmatch(ws)):
             raise BadRequest("That is not a workspace.")
