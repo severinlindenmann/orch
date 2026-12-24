@@ -630,11 +630,11 @@ def cmd_add(args, root: Path) -> int:
     spec = _spec(root, rec, wid)
     _refuse_protected(drv, spec)
     store.create(root, rec)  # refused when a second add of the same id got there first
-    old_log = store.set_aside_old_log(root, sid, wid)  # a re-used id starts with an empty log (ORCH-1131)
-    spec.log.parent.mkdir(parents=True, exist_ok=True)
     try:
+        old_log = store.set_aside_old_log(root, sid, wid)  # a re-used id starts with an empty log (ORCH-1131)
+        spec.log.parent.mkdir(parents=True, exist_ok=True)
         drv.install(spec)
-    except Refused:
+    except (Refused, OSError):  # nothing half-added stays: the id is free for the next try
         store.delete(root, sid)
         raise
     store.mark(root, sid, False)
