@@ -259,6 +259,7 @@ impl App {
         let mut conn =
             Connection::open(cfg.data_dir.join("relay.db")).map_err(|e| e.to_string())?;
         crate::signin::register_fold(&conn).map_err(|e| e.to_string())?;
+        crate::store::check_schema(&conn)?;
         crate::store::init(&conn).map_err(crate::store::start_error)?;
         // ORCH-3383: the relay's own keys, made once; lost keys are reported, never silently replaced
         crate::relaycard::ensure(&mut conn, &key, &cfg.public_url).map_err(|e| e.to_string())?;
@@ -284,6 +285,7 @@ impl App {
                 "could not bring the web devices' workspace lists in line at start: {e}"
             );
         }
+        crate::store::write_schema(&conn).map_err(crate::store::start_error)?;
         let limits = upload_limits_from_env();
         Ok(Arc::new(App {
             cfg,

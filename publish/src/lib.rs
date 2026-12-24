@@ -108,8 +108,14 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
     }
     std::fs::create_dir_all(&cfg.apps_dir)?;
     runner::set_roots(&[&cfg.data_dir, &cfg.apps_dir]);
-    let conn = db::open(&cfg.data_dir.join("publish.db"))
-        .map_err(|e| std::io::Error::other(db::start_error(e)))?;
+    let db_file = cfg.data_dir.join("publish.db");
+    // before open() adds anything: a newer program's file stays as it is
+    if db_file.exists() {
+        let seen = rusqlite::Connection::open(&db_file)
+            .map_err(|e| std::io::Error::other(db::start_error(e)))?;
+        db::check_schema(&seen).map_err(std::io::Error::other)?;
+    }
+    let conn = db::open(&db_file).map_err(|e| std::io::Error::other(db::start_error(e)))?;
     let http = hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
         .build_http();
     let app_key = util::load_or_create_key(&cfg.data_dir.join("app-cap.key"))?;
@@ -138,6 +144,7 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
         Some(c) => Some(s3::Store::new(c.clone()).map_err(std::io::Error::other)?),
         None => None,
     };
+    db::write_schema(&conn).map_err(|e| std::io::Error::other(db::start_error(e)))?;
     let turns = cfg.uploads_at_once.max(1);
     Ok(Arc::new(Inner {
         cfg,

@@ -122,6 +122,31 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// The version of the database layout this program knows (`PRAGMA user_version`, ORCH-5032). Raise it by one in
+/// every release that adds a table, column or index, and add the new lines to `schema.txt`.
+pub const SCHEMA: i64 = 1;
+
+/// Stops before anything is changed when a newer program wrote the file (AGENTS R8.2): this one does not know
+/// what the newer layout means. A file from before the number existed reads 0.
+pub fn check_schema(c: &Connection) -> Result<(), String> {
+    let found: i64 = c
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(start_error)?;
+    if found > SCHEMA {
+        return Err(format!(
+            "This database was written by a newer orch-relay (schema {found}, this program knows {SCHEMA}): \
+             install the newer version or restore the backup from before the update."
+        ));
+    }
+    Ok(())
+}
+
+/// Writes the number, as the last step of a start that worked: the server updater puts the old program back when
+/// the new one does not come up, and that one must still open the file.
+pub fn write_schema(c: &Connection) -> rusqlite::Result<()> {
+    c.pragma_update(None, "user_version", SCHEMA)
+}
+
 /// Adds a column an older database does not have yet (`col` = its name and type, as in `ALTER TABLE`). `true` when
 /// it was added, `false` when it was already there. Every other outcome is an error that names the column
 /// (ORCH-5032): a start that swallowed it left the server running without the column, and queries failed later
