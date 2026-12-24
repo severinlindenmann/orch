@@ -2,7 +2,7 @@
 // usage: PW_DIR=<node_modules dir> node mkt_dash.cjs dash <dashboard url> <sign-in link> <shots dir> <plan json>
 //        PW_DIR=<node_modules dir> node mkt_dash.cjs text <shots dir> <name> <text file>
 // dash: the plan is [{name, label, tier}] in order. For each: Add on its row (the add list opens with it ticked, Add,
-// Yes), its switch is on, its page opens (#addon/<name>, when it has one), then it goes again: Remove (From orch) or
+// Yes; a built-in one that is here but off: its switch), its switch is on, its page opens (#addon/<name>, when it has one), then it goes again: Remove (From orch) or
 // its switch off (Built in: no Remove). Pictures of the list and of each step at 1280 and 390. Prints one JSON line.
 // text: a CLI transcript drawn as a page, pictures at 1280 and 390 (the CLI half of the journeys).
 const path = require('path');
@@ -77,16 +77,21 @@ async function dash(base, launch, dir, plan) {
     const step = { name: a.name, added: false, on: false, page: null, gone: false };
     out.steps.push(step);
     await home();
-    const add = key('settings-add-' + a.name);
-    await add.waitFor({ timeout: WAIT });
-    await add.click();
-    const dlg = page.locator('dialog[open]');
-    await dlg.getByRole('button', { name: /^Add \d+ add-ons?$/ }).click();
-    await dlg.getByRole('button', { name: 'Yes, add it' }).click();
-    await dlg.locator('h2', { hasText: /add-ons? (is|are) on/ }).waitFor({ timeout: RUN })
-      .catch(async () => { throw new Error(`${a.name}: the add did not finish:\n` + (await dlg.innerText()).slice(0, 400)); });
+    // a built-in one that an earlier run left here (off, it cannot be removed) has its switch instead of Add
+    const add = key('settings-add-' + a.name), off = key('settings-switch-' + a.name);
+    await add.or(off).first().waitFor({ timeout: WAIT });
+    if (a.tier === 'built-in' && await off.count()) {
+      await off.click();
+    } else {
+      await add.click();
+      const dlg = page.locator('dialog[open]');
+      await dlg.getByRole('button', { name: /^Add \d+ add-ons?$/ }).click();
+      await dlg.getByRole('button', { name: 'Yes, add it' }).click();
+      await dlg.locator('h2', { hasText: /add-ons? (is|are) on/ }).waitFor({ timeout: RUN })
+        .catch(async () => { throw new Error(`${a.name}: the add did not finish:\n` + (await dlg.innerText()).slice(0, 400)); });
+      await dlg.getByRole('button', { name: 'Close' }).click();
+    }
     step.added = true;
-    await dlg.getByRole('button', { name: 'Close' }).click();
     await home();
     const sw = key('settings-switch-' + a.name);
     await sw.waitFor({ timeout: WAIT });
