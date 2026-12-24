@@ -472,7 +472,7 @@ def _needs_helper(root, ticket, phase, store=None):
 def _written(store, order_id, v):
     """Whether draft v of an order has any text (an unreadable file counts as not written)."""
     try:
-        return bool(_read_regular(store.path(f"drafts/{order_id}/v{v}.md"), 4096).strip())
+        return bool(_read_regular(store.path(f"drafts/{order_id}/v{v}.md"), 4096, store.root).strip())
     except (OSError, Refused):
         return False
 
@@ -933,9 +933,10 @@ def order(root, order_id):
     }
 
 
-def _read_regular(path: Path, cap: int):
-    """The bytes of a regular file (no link anywhere on the way, never follows one), at most cap+1 bytes."""
-    no_links(path)
+def _read_regular(path: Path, cap: int, below: Path | None = None):
+    """The bytes of a regular file (no link anywhere on the way, never follows one), at most cap+1 bytes. `below`:
+    the workspace folder; the folders above it are not looked at (store.no_links)."""
+    no_links(path, below)
     # O_NONBLOCK: a FIFO planted in the folder must fail the regular-file check, never block the open
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     with os.fdopen(fd, "rb") as stream:
@@ -949,7 +950,8 @@ def draft(root, order_id, v):
     if not ORDER_ID.fullmatch(order_id) or not re.fullmatch(r"[1-9][0-9]{0,5}", v):
         return None
     try:
-        data = _read_regular(Store(root).path(f"drafts/{order_id}/v{v}.md"), MAX_DRAFT)
+        store = Store(root)
+        data = _read_regular(store.path(f"drafts/{order_id}/v{v}.md"), MAX_DRAFT, store.root)
     except (OSError, Refused):
         return None
     out = {"v": int(v), "text": data[:MAX_DRAFT].decode("utf-8", "replace")}
@@ -963,7 +965,8 @@ def image(root, order_id, name):
     if not ORDER_ID.fullmatch(order_id) or not IMAGE_NAME.fullmatch(name):
         return None
     try:
-        data = _read_regular(Store(root).path(f"stops/{order_id}/{name}"), MAX_IMAGE)
+        store = Store(root)
+        data = _read_regular(store.path(f"stops/{order_id}/{name}"), MAX_IMAGE, store.root)
     except (OSError, Refused):
         return None
     if len(data) > MAX_IMAGE:
@@ -1003,7 +1006,8 @@ def result_file(root, order_id, ticket_id, name):
     ext = name.rsplit(".", 1)[1].lower()
     cap = MAX_DEMO if ext in ("gif", "mp4", "webm") else MAX_IMAGE
     try:
-        data = _read_regular(Path(root) / ".orch" / "tickets" / ticket_id / "evidence" / name, cap)
+        top = Path(root).absolute()
+        data = _read_regular(top / ".orch" / "tickets" / ticket_id / "evidence" / name, cap, top)
     except (OSError, Refused):
         return None
     if len(data) > cap:

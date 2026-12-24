@@ -37,6 +37,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from orch import ticketindex
+
 OPEN_DONE = ("done", "dropped")
 WONT_DO = "won't do"  # the one word for a task that will not be done (never "skipped")
 HELPER_STATES = ("working", "starting", "you", "waiting", "idle", "stuck", "limit")
@@ -408,6 +410,7 @@ def working_now(root) -> int:
     return sum(1 for r in live_runs(root).values() if helper(r) in WORKING)
 
 
+@ticketindex.reuse()  # one look at the ticket files for the whole count
 def now(root) -> dict:
     """summary over every ticket (as shown) and every live run of this workspace: `orch counts`."""
     from orch import history, needs, stuck, tickets
