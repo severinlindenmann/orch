@@ -75,3 +75,28 @@ def test_without_such_an_addon_nothing_runs(proj, monkeypatch):
     t = tickets.create(proj, "Make the report", "human:t")
     monkeypatch.setattr(tickettext.subprocess, "run", lambda *a, **k: pytest.fail("ran a program"))
     assert tickettext.lines(proj, t["id"]) == []
+
+
+def test_a_long_input_never_cuts_the_text_off(proj, teller):
+    t = tickets.create(proj, "Make the report", "human:t")
+    teller({"text": "Write one lesson."})
+    items = [{"text": f"{i} " + "x" * 3000, "by": "human:t", "at": "2026-12-24T00:00:00Z"} for i in range(9)]
+    got = runs.resume_prompt(t, items, None, "claude", proj)
+    assert got.endswith("\n\nWrite one lesson.") and len(got) == 12000
+
+
+def test_an_addon_from_a_link_runs_with_its_own_python_and_a_clean_env(proj, monkeypatch):
+    t = tickets.create(proj, "Make the report", "human:t")
+    m = {"name": "far", "run": "orch_far", "ticket_text": True, "python": "/far/bin/python", "outside": True}
+    monkeypatch.setattr(addons, "active_manifests", lambda root: {"far": m})
+    monkeypatch.setenv("MY_API_KEY", "x")
+    seen = {}
+
+    def ran(argv, **k):
+        seen.update(argv=argv, env=k["env"])
+        return tickettext.subprocess.CompletedProcess(argv, 0, b'{"text": "hi"}', b"")
+
+    monkeypatch.setattr(tickettext.subprocess, "run", ran)
+    assert tickettext.lines(proj, t["id"]) == ["hi"]
+    assert seen["argv"][:4] == ["/far/bin/python", "-P", "-m", "orch_far"]
+    assert "MY_API_KEY" not in seen["env"] and seen["env"]["ORCH_ROOT"] == str(proj)

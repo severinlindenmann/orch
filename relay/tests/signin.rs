@@ -692,6 +692,58 @@ async fn exchange_burns_the_code_on_any_problem() {
     assert_eq!(tv["aud"], w.id.as_str());
 }
 
+/// A code the way authenticator apps show it: "123 456".
+fn spaced(code: &str) -> String {
+    format!("{} {}", &code[..3], &code[3..])
+}
+
+#[tokio::test]
+async fn a_code_typed_with_a_space_is_taken_at_setup_and_sign_in() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    // setup
+    let (id, token) = add_person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let r = post_json(
+        &t,
+        "/signin/setup/start",
+        json!({"token": token}),
+        Some(ORIGIN),
+    )
+    .await;
+    let v: Value = r.json().await.unwrap();
+    let secret = b32dec(v["key"].as_str().unwrap());
+    let r = post_json(
+        &t,
+        "/signin/setup/finish",
+        json!({"token": token, "password": PW, "code": spaced(&setup_code(&secret).await)}),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 200, "{}", r.text().await.unwrap());
+    let anna = Person {
+        id,
+        name: "Anna".into(),
+        secret,
+        recovery: vec![],
+        link_cookie: String::new(),
+    };
+    // sign-in: with the space and without it
+    for with_space in [true, false] {
+        let f = start_flow(&t, &w).await;
+        let ck = password(&t, &f, &anna.name, PW).await;
+        let c = fresh_code(&t, &anna);
+        let typed = if with_space { spaced(&c) } else { c };
+        code(&t, &f, &ck, &typed).await;
+    }
+    // the setup page lets the space be typed or pasted
+    let page = page_get(&t, "/signin/setup", None)
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(page.contains("id=\"su-code\"") && !page.contains("maxlength=\"6\""));
+}
+
 #[tokio::test]
 async fn a_used_authenticator_code_never_works_again_and_recovery_codes_work_once() {
     let t = start().await;

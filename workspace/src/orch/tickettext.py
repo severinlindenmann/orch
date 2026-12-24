@@ -1,8 +1,8 @@
 """What an add-on adds to the text a run of a ticket starts with (manifest `ticket_text = true`, ORCH-4728).
 
-`<orch's python> -m <run> ticket-text --json <ticket> [--again]` prints {"text": "<lines>"}. `--again`: the
-same conversation goes on. The core names no add-on; one that fails, is slow or answers something else adds
-nothing and never holds up a start. The text is data for the helper, never the person's words.
+`<the add-on's python> -m <run> ticket-text --json <ticket> [--again]` prints {"text": "<lines>"}. `--again`:
+the same conversation goes on. The core names no add-on; one that fails, is slow or answers something else
+adds nothing and never holds up a start. The text is data for the helper, never the person's words.
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 from orch import addons
@@ -37,12 +36,12 @@ def lines(root: Path, tid: str, *, again: bool = False) -> list[str]:
         if not m.get("ticket_text"):
             continue
         env = {**os.environ, "ORCH_ADDON": name, "ORCH_ROOT": str(root), "ORCH_BIN": addons.orch_bin()}
-        argv = [sys.executable, "-P", "-m", m["run"], "ticket-text", "--json", tid]
+        argv = addons.command(m, "ticket-text", "--json", tid)  # an add-on from a link: its own Python
         try:
             r = subprocess.run(
                 argv + (["--again"] if again else []),
                 cwd=root,
-                env=env,
+                env=addons.addon_env(m, env),
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=TIMEOUT,
