@@ -123,8 +123,10 @@ def must_answer(root: Path, name: str, m: dict) -> bool:
         return False
     try:
         raw = config.path(root).read_bytes()
-    except OSError:
+    except FileNotFoundError:
         return False
+    except OSError:  # there, but not readable right now: the switch may be on, so the start waits
+        return True
     try:
         table = tomllib.loads(raw.decode("utf-8-sig")).get(name)
     except ValueError:  # not TOML, or not UTF-8

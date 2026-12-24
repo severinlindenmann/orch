@@ -250,6 +250,15 @@ def test_must_answer_reads_the_switch_as_the_file_says_it(proj, raw, waits):
     assert startask.must_answer(proj, "hello", {}) is False
 
 
+def test_a_config_that_is_there_but_cannot_be_read_counts_as_on(proj):
+    f = proj / ".orch" / "config.toml"
+    f.unlink(missing_ok=True)
+    m = {"before_start_required": "only_mine"}
+    assert startask.must_answer(proj, "hello", m) is False  # no file: off
+    f.mkdir(parents=True)  # reading it fails with an OSError that is not "no such file"
+    assert startask.must_answer(proj, "hello", m) is True
+
+
 def test_wait_answer_raises_with_plain_words(proj, asker):
     ans = {"go": False, "why": "No room for Reviews until Mon 08:00.", "until": "2999-01-01T08:00:00Z"}
     assert _valid("answer", ans) == []
