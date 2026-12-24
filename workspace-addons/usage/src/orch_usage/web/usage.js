@@ -1279,11 +1279,8 @@
     const parts = [];
     // ORCH-943: another workspace on this computer switches the accounts; this one follows it, or a person takes over
     const own = m.switcher_owner, elsewhere = !!(!m.per_start && own && !own.mine && own.running && own.words);
-    // ORCH-5019: the choice How helpers get an account, with two or more subscriptions; not while the rules are changed
-    const choosing = !editing && !!m.route && !m.one_account;
-    // ORCH-4911: with one account per helper nothing is switched: the way's name stands where the switch was, unless
-    // the choice below already says it
-    const tag = elsewhere ? own.words.tag : m.starts && !choosing ? m.way : '';
+    // ORCH-4911: with one account per helper nothing is switched: the way's name stands where the switch was
+    const tag = elsewhere ? own.words.tag : m.starts ? m.way : '';
     $('auto-row').hidden = elsewhere || !!m.per_start;
     $('owner-tag').hidden = !tag;
     $('owner-tag').textContent = tag || '';
@@ -1298,7 +1295,7 @@
     }
     // ORCH-5019: how a helper start gets a subscription with room, the same choice as `orch usage route`. With one
     // subscription there is nothing to choose; while the rules are being changed the page shows only the form.
-    if (choosing) parts.push(routeCard(m));
+    if (!editing && m.route && !m.one_account) parts.push(routeCard(m));
     parts.push(...(editing ? editView(m) : overview(ask ? {...m, box: null} : m)));
     // ORCH-2746: whose accounts these are
     parts.push(h('p', {className: 'meta'}, m.computer_wide ? 'Subscriptions are shared by every workspace on this computer; API credits and helper tools added here belong to this workspace. ' : '',
