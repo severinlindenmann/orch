@@ -1619,15 +1619,16 @@ body[data-live-bar] iframe.embed.embed-shell{height:calc(100vh - var(--topbar-he
   body[data-live-bar]:not([data-live-layer]):has(>.tabbar) .page{padding-bottom:calc(var(--touch) + var(--s8) + var(--s7) + env(safe-area-inset-bottom))}
   /* ORCH-1698: a full-height add-on page ends above the phone tabs and the live bar, not under them; the empty Chat grows with its suggestions */
   /* ORCH-3904: the phone's slim top bar stays above it too */
-  body:has(>.tabbar) iframe.embed.embed-shell{height:calc(100dvh - var(--topbar-height) - var(--touch) - var(--s3) - var(--s2) - 1px - env(safe-area-inset-bottom))}
-  body[data-live-bar]:has(>.tabbar) iframe.embed.embed-shell{height:calc(100dvh - var(--topbar-height) - var(--touch) - var(--s3) - var(--s2) - var(--s8) - 2px - env(safe-area-inset-bottom))}
+  /* ORCH-4919: every add-on page, not only a full-height one: a bar stuck to its bottom (Save) lay half under the tabs */
+  body:has(>.tabbar) iframe.embed{height:calc(100dvh - var(--topbar-height) - var(--touch) - var(--s3) - var(--s2) - 1px - env(safe-area-inset-bottom))}
+  body[data-live-bar]:has(>.tabbar) iframe.embed{height:calc(100dvh - var(--topbar-height) - var(--touch) - var(--s3) - var(--s2) - var(--s8) - 2px - env(safe-area-inset-bottom))}
   .chat-page:has(.chat-welcome){height:auto}
   /* ORCH-3733 (UX audit 10 Dec, finding 2): ONE bottom bar on a phone. The live bar stands above the tabs only while its
      tab is open or a pane of the layer is (pages/livebar.js sets data-live-tab); shut, the page keeps no room for it */
   body[data-live-tab=shut] #live-bar,body[data-live-tab=shut] .live-dock[data-mode=bar]{display:none}
   html:has(>body[data-live-tab=shut][data-live-bar]:not([data-live-layer])){scroll-padding-bottom:calc(var(--touch) + var(--s7))}
   body[data-live-tab=shut][data-live-bar]:not([data-live-layer]):has(>.tabbar) .page{padding-bottom:calc(var(--touch) + var(--s7) + env(safe-area-inset-bottom))}
-  body[data-live-tab=shut][data-live-bar]:has(>.tabbar) iframe.embed.embed-shell{height:calc(100dvh - var(--topbar-height) - var(--touch) - var(--s3) - var(--s2) - 1px - env(safe-area-inset-bottom))}
+  body[data-live-tab=shut][data-live-bar]:has(>.tabbar) iframe.embed{height:calc(100dvh - var(--topbar-height) - var(--touch) - var(--s3) - var(--s2) - 1px - env(safe-area-inset-bottom))}
 }
 @media(prefers-reduced-motion:reduce){.lbar-cnt{transition:none}}
 .lbar-pop.lbar-sample{position:relative;left:auto;bottom:auto;z-index:auto;box-shadow:none}
@@ -3832,7 +3833,8 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .usage-erow+.usage-erow{border-top:1px solid var(--border)}
 .usage-erow.is-dim .usage-e-id h3{opacity:.6}
 .usage-e-id{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);min-width:0}
-.usage-e-id h3{margin:0;font-size:14px;font-weight:600;overflow-wrap:anywhere}
+/* the name has its own line above the order and the switch, so every row is laid out the same whatever its length */
+.usage-e-id h3{order:-1;flex:1 0 100%;margin:0;font-size:14px;font-weight:600;overflow-wrap:anywhere}
 .usage-e-lims{display:grid;gap:var(--s1);justify-items:start;min-width:0}
 .usage-e-k{display:grid;gap:var(--s2);min-width:0}
 .usage-e-x{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
