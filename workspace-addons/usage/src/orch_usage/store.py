@@ -393,9 +393,10 @@ def load(root: Path) -> dict:
     """{"accounts": [...] (in order), "together": [...], "unreadable": n, "kept": [...], "others": [...]}. A bad
     file or row is counted, never rewritten: "kept" holds the rows that could not be read, as they were, so a
     change writes them back untouched. "others": the accounts of other workspaces on this computer (ORCH-2746),
-    never shown, offered or changed here; written back untouched too."""
+    never shown, offered or changed here; written back untouched too. "kept_together": the limits over all
+    accounts of a provider that could not be read, written back untouched as well."""
     p = ensure(root) / "accounts.json"
-    out = {"accounts": [], "together": [], "unreadable": 0, "kept": [], "others": []}
+    out = {"accounts": [], "together": [], "unreadable": 0, "kept": [], "others": [], "kept_together": []}
     box = _DRY.get()
     if box is not None and box["data"] is not None:
         data = copy.deepcopy(box["data"])  # a dry run reads what it changed so far
@@ -438,6 +439,8 @@ def load(root: Path) -> dict:
             out["together"].append({"provider": t["provider"], "limit": t["limit"]})
         else:
             out["unreadable"] += 1
+            if not _check_together(t):  # kept as it was found (a second limit of one provider is dropped)
+                out["kept_together"].append(t)
     _renumber(out["accounts"])  # in memory only; written with the next change
     return out
 
@@ -485,15 +488,20 @@ def _lock(root: Path):
 
 
 def _write_accounts(
-    root: Path, accounts: list[dict], together: list[dict] | None = None, kept: list | None = None
+    root: Path,
+    accounts: list[dict],
+    together: list[dict] | None = None,
+    kept: list | None = None,
+    kept_together: list | None = None,
 ) -> None:
-    """`kept`: rows that could not be read, written back after the accounts exactly as they were found."""
+    """`kept`: rows that could not be read, written back after the accounts exactly as they were found;
+    `kept_together`: the same for the limits over all accounts of a provider."""
     from orch import statefile  # the core, imported when used (Usage starts fast)
 
     d = usage_dir(root)
     doc: dict = {"schema": SCHEMA, "accounts": accounts + list(kept or [])}
-    if together:
-        doc["together"] = together
+    if together or kept_together:
+        doc["together"] = list(together or []) + list(kept_together or [])
     box = _DRY.get()
     if box is not None:
         box["data"] = copy.deepcopy(doc)
@@ -571,7 +579,9 @@ def change_all(root: Path):
         yield doc, rows
         _renumber(doc["accounts"])
         if json.dumps(doc, sort_keys=True) != before or rows:
-            _write_accounts(root, doc["accounts"], doc["together"], d["others"] + d["kept"])
+            _write_accounts(
+                root, doc["accounts"], doc["together"], d["others"] + d["kept"], d["kept_together"]
+            )
             _append_history(root, rows)
 
 
@@ -969,13 +979,15 @@ def set_limit(
             + " or ".join(PERIOD_WORDS[p] for p in allowed_periods(a))
             + "."
         )
+    same = [x for x in limits if x["period"] == period]
     if period == "until" and value is not None and not until:
-        raise Refused("Say until when it counts: --until YYYY-MM-DD.")
+        if not same:
+            raise Refused("Say until when it counts: --until YYYY-MM-DD.")
+        until = same[0]["until"]  # a new number for the limit it has: the date stays
     if until and period != "until":
         raise Refused(
             "--until only goes with a limit that counts until a date. To make this limit temporary use --end <date>."
         )
-    same = [x for x in limits if x["period"] == period]
     if value is None:
         if not same:
             raise Refused(f"{a['label']} has no {PERIOD_WORDS[period]} {noun}. Nothing changed.")
@@ -986,8 +998,10 @@ def set_limit(
         if period == "until":
             lim["until"] = until
         if same:
-            if period == "month" and same[0].get("since"):
-                lim["since"] = same[0]["since"]  # a new number keeps the credit's reset day
+            if period in ("month", "until") and same[0].get("since"):
+                # a new number keeps the credit's reset day (month), or what the limit counted so far (until a
+                # date: `since` is when its count began)
+                lim["since"] = same[0]["since"]
             limits[limits.index(same[0])] = lim
         elif len(limits) >= MAX_LIMITS:
             raise Refused(
@@ -1049,6 +1063,10 @@ def set_period(
     if new == "until" and not until:
         raise Refused("Say until when it counts: --until YYYY-MM-DD.")
     lim = hit[0]
+    if new != of:
+        # `since` belongs to the period: a month's reset day, or when a limit until a date began to count. Kept
+        # across, a month's day (any day, also long ago) became the start of the new limit's count.
+        lim.pop("since", None)
     lim["period"] = new
     if new == "until":
         lim["until"] = until
