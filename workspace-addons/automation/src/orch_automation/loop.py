@@ -382,6 +382,7 @@ class Scheduler:
         self.last_doctor: datetime | None = None
         self.last_skill_review: datetime | None = None
         self.last_own: datetime | None = None
+        self.last_trim: datetime | None = None
         self.last_triage: datetime | None = None
         self.wake = threading.Event()  # the listener sets it when something arrived
         self.watch: dict[str, dict] = {}  # tid -> {t0, at, log, hist} for runs started in the last moments
@@ -1004,6 +1005,7 @@ class Scheduler:
         self.check_watch()
         self.begin_lined()
         self.enforce_limits(now)
+        self.trim_runs(now)
         if workspace_paused(self.root):
             self.doctor_soon(now)
             self.own_passes(now)  # core starts nothing while paused; it only sees that this service runs
@@ -1264,6 +1266,16 @@ class Scheduler:
             return
         repeats = [x for name in mine for x in ("--repeat", name)]
         orchcli.call(self.root, "run", "own-passes", "--from", "automation", *repeats, by=False)
+
+    def trim_runs(self, now: datetime) -> None:
+        """Once a day: old lines leave the run history (ORCH-5040). A failure never stops the pass."""
+        if self.last_trim and now - self.last_trim < timedelta(days=1):
+            return
+        self.last_trim = now
+        try:
+            roles.trim_runs(self.root, now)
+        except Exception as error:  # noqa: BLE001 - housekeeping, tried again tomorrow
+            print(f"run history: not shortened: {type(error).__name__}: {error}", flush=True)
 
     def skill_reviews(self, now: datetime) -> None:
         """A skill whose review-by date has passed gets a ticket for its owner (core `orch skill review-due`, no AI).
