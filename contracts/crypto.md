@@ -51,7 +51,11 @@ header JSON  = {"name": "report.pdf", "type": "application/pdf", "size": 12345}
   its token: the outgoing scan lets exactly that token through, only in a link to that app on this
   workspace's publish server; any other secret in the same message is still refused. Other workspaces,
   groups, subscribers (`phones` without fan-out), the ticket file, the sent log and the Chat history never
-  hold a key or token. Off switches: sign out a lost phone (no new messages); Stop sharing the file or renew
+  hold a key or token. The summary (ORCH-5632): with fan-out the first line of such a text is the item's
+  `summary`, whole for the own devices, and a subscriber event keeps the summary. The relay cuts it there
+  (`ms_sub_text`, message-standard.md §12.7): a word with a file key (`#k=`) or a view token (`apv_`), in any
+  spelling, ends before its first `?`, `#` or `%` (the link keeps its address) or reads "link"; the same for
+  the ticket title of a `state` `ticket` event. Off switches: sign out a lost phone (no new messages); Stop sharing the file or renew
   the app's token in Publish (links already on the phone stop working).
 - This workspace's own signed-in dashboard (the live page and its ticket page, never a snapshot or a send) puts
   the key back on every link to a file this workspace shared, also inside text (a history line, a question, a

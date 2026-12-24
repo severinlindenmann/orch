@@ -185,6 +185,38 @@ def test_gather_names_a_ticket_in_review_that_another_one_waits_for(ws):
     assert [(a["on"], a["on_title"]) for a in out["after"]] == [(first["id"], "Write the text")]
 
 
+def test_changing_one_wait_the_way_the_page_does_keeps_the_other_waits(ws):
+    """ORCH-5474: the two steps the page sends for a ticket with several waits (add the new one with also, then
+    clear only the old one), and the Review/Done switch with also, leave every other wait in place."""
+    from orch import tickets as core
+
+    a, b, c, d = (core.create(ws, name, by="human:Test") for name in ("Write", "Check", "Print", "Send"))
+    core.wait(ws, d["id"], None, f"ticket:{a['id']}", "human:Test", event="review")
+    core.wait(ws, d["id"], None, f"ticket:{b['id']}", "human:Test", event="review", also=True)
+    (row,) = queueview.load_queue(ws)["after"]
+    assert (row["on"], row["more"]) == (b["id"], 1)
+
+    def run(args):
+        argv = build_argv("ticket.wait", {"ticket": d["id"], **args})
+        flags = dict(f.removeprefix("--").partition("=")[::2] for f in argv[2:] if f.startswith("--"))
+        core.wait(
+            ws,
+            d["id"],
+            None,
+            flags.get("on"),
+            "human:Test",
+            clear="clear" in flags,
+            event=flags.get("event"),
+            also="also" in flags,
+        )
+
+    run({"on": c["id"], "event": "review", "also": True})
+    run({"clear": True, "on": row["on_key"]})
+    run({"on": c["id"], "event": "done", "also": True})
+    waits = core.load(ws, d["id"])["waits"]
+    assert sorted((w["ref"], w["on"]) for w in waits) == sorted([(a["id"], "review"), (c["id"], "done")])
+
+
 def test_picks_wait_while_start_by_themselves_is_off_or_held_and_quiet_helpers_need_you():
     tickets = [tk("t_pick1"), tk("t_run1", status="active")]
     running = [{"id": "t_run1", "state": "quiet", "since": iso(25), "started_at": iso(60)}]
@@ -203,6 +235,22 @@ def test_picks_wait_while_start_by_themselves_is_off_or_held_and_quiet_helpers_n
     assert queueview.build(held)["line"][0]["off"] == "held"
 
 
+def test_picks_wait_while_nothing_here_starts_them():
+    """ORCH-5761: the switch is on, but Automation does not run: no time is promised."""
+    on = {"dispatcher": True, "auto_max": 3, "live_max": None}
+    f = {"picks": [{"id": "t_pick1"}], "tickets": [tk("t_pick1")]}
+    row = queueview.build(facts(settings={**on, "runs": False}, **f))["line"][0]
+    assert row["off"] == "idle" and row.get("at") is None
+    for runs in (True, None):  # it runs; an older core that cannot say
+        assert "off" not in queueview.build(facts(settings={**on, "runs": runs}, **f))["line"][0]
+
+
+def test_gather_says_whether_something_here_starts_tickets(ws):
+    from orch import ownpasses
+
+    assert queueview.gather(ws)["settings"]["runs"] is ownpasses.runs_here(ws) is False
+
+
 def test_a_full_helper_limit_is_said():
     tickets = [tk("t_a", status="active"), tk("t_b", status="active")]
     running = [{"id": "t_a", "state": "working"}, {"id": "t_b", "state": "working"}]
@@ -218,11 +266,23 @@ def test_queue_ops_build_the_core_commands():
     other = {"ticket": "t_abc123", "on": "MKT-7", "workspace": "ws_abcdef0123", "also": True}
     argv = build_argv("ticket.wait", other)
     assert "--workspace=ws_abcdef0123" in argv and "--also" in argv
+    # ORCH-5474: one wait goes, the others stay
+    one = {"ticket": "t_abc123", "clear": True, "on": "MKT-7", "workspace": "ws_abcdef0123"}
+    assert build_argv("ticket.wait", one)[2:5] == [
+        "--clear",
+        "--on=ticket:MKT-7",
+        "--workspace=ws_abcdef0123",
+    ]
+    assert "--event=review" not in build_argv(
+        "ticket.wait", {"ticket": "t_abc123", "clear": True, "on": "ORCH-1"}
+    )
     for bad in (
         {"ticket": "t_abc123"},
         {"ticket": "t_abc123", "on": "x y"},
         {"ticket": "t_abc123", "on": "ORCH-1", "event": "now"},
-        {"ticket": "t_abc123", "clear": True, "on": "ORCH-1"},
+        {"ticket": "t_abc123", "clear": True, "on": "x y"},
+        {"ticket": "t_abc123", "clear": True, "on": "ORCH-1", "event": "done"},
+        {"ticket": "t_abc123", "clear": True, "workspace": "ws_abcdef0123"},
         {"ticket": "t_abc123", "clear": True, "also": True},
         {"ticket": "t_abc123", "on": "MKT-7", "workspace": "--also"},
         {"ticket": "t_abc123", "on": "ORCH-1", "also": "yes"},
@@ -267,6 +327,24 @@ def test_a_quiet_helper_on_a_ticket_the_list_cannot_read_needs_you():
     out = queueview.build(facts(running=[{"id": "t_gone01", "state": "quiet", "since": iso(25)}]))
     assert [(n["id"], n["title"], n["why"], n["quiet_min"]) for n in out["needs"]] == [
         ("t_gone01", "t_gone01", "quiet", 25)
+    ]
+
+
+def test_a_wait_row_carries_its_workspace_and_how_many_other_waits_the_ticket_has():
+    """ORCH-5474: the page sends both back when the wait is changed, so nothing is dropped. And a wait for
+    WEB-9 of another workspace never hangs under the WEB-9 of this one."""
+    here = {"kind": "ticket", "ref": "ORCH-9", "on": "done"}
+    there = {"kind": "ticket", "ref": "ORCH-9", "on": "review", "workspace": "ws_abcdef0123"}
+    pull = {"kind": "pr", "ref": "https://github.com/o/r/pull/7"}
+    tickets = [
+        tk("t_9", status="active"),
+        tk("t_a1", status="waiting", waiting_on=here),
+        tk("t_a2", status="waiting", waiting_on=there, waits=[pull, here, there]),
+    ]
+    rows = queueview.build(facts(tickets=tickets, running=[{"id": "t_9", "state": "working"}]))["after"]
+    assert [(a["on"], a["on_key"], a["workspace"], a["more"]) for a in rows] == [
+        ("t_9", "ORCH-9", None, 0),
+        (None, "ORCH-9", "ws_abcdef0123", 2),
     ]
 
 

@@ -53,11 +53,13 @@ ICONS = frozenset(
 )
 FORMATS = frozenset({"text", "time", "cron-human", "chips", "yes-no", "open-page"})
 GITIGNORE_RE = re.compile(r"(?!/)(?![A-Za-z]:)(?!.*\.\.)(?!.*\\)[A-Za-z0-9_./* -]{1,200}")
+SWITCH_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")  # before_start_required: a key of its config table
 PAGE_PATH_RE = re.compile(r"/[A-Za-z0-9_./-]{0,200}")
 TOP_KEYS = frozenset(
     "schema orch_api name version description run skill agents_block ticket_ext background dashboard "
     "ticket_view recommended gitignore runs_agents requires needs leave page ticket_links "
     "ticket_fields acts ticket_ext_inert selfcheck setup_check checks_own_stop before_start docs "
+    "before_start_required ticket_text "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
     "ticket_panel rule_area".split()
 )
@@ -915,6 +917,9 @@ def _which_uv() -> str | None:
             install_dirs.append(Path(value))
     install_dirs = [p.resolve() for p in install_dirs]
     cwd = Path.cwd().resolve()
+    # The home folder, or a folder above it, is no project: the person's own tools (winget, scoop, mise, nix,
+    # ~/bin) all live below it, so the planted-uv check is for a project folder only (ORCH-5637).
+    in_project = not home.resolve().is_relative_to(cwd)
     for entry in os.get_exec_path():
         folder = Path(entry)
         # Relative PATH entries must never choose a program from the project.
@@ -925,7 +930,7 @@ def _which_uv() -> str | None:
         if not found:
             continue
         resolved = Path(found).resolve()
-        if resolved.is_relative_to(cwd) and resolved.parent not in install_dirs:
+        if in_project and resolved.is_relative_to(cwd) and resolved.parent not in install_dirs:
             continue
         return found
     return None
@@ -1831,9 +1836,14 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         "ticket_ext_inert",
         "checks_own_stop",
         "before_start",
+        "ticket_text",
     ):
         if not isinstance(m.setdefault(key, False), bool):
             raise _bad(f"{key} is true or false")
+    if "before_start_required" in m:
+        key = m["before_start_required"]
+        if not m["before_start"] or not isinstance(key, str) or not SWITCH_RE.fullmatch(key):
+            raise _bad("before_start_required names one of its own settings and needs before_start = true")
     gi = m.setdefault("gitignore", [])
     ok_gi = (
         isinstance(gi, list)
@@ -1997,6 +2007,16 @@ def command(m: dict, *args: str) -> list[str]:
     if m.get("script"):
         return [sys.executable, "-I", m["script"], *args]
     return [python_of(m), "-P", "-m", m["run"], *args]
+
+
+def load_check(m: dict) -> list[str]:
+    """The command that only loads an add-on's code, the same way `command` starts it (for orch doctor): the
+    package is imported; the one file of an add-on made in a workspace is read and run up to its commands
+    (it has no package to import; ORCH-5455)."""
+    if m.get("script"):
+        code = "import runpy, sys; runpy.run_path(sys.argv[1], run_name='orch_load_check')"
+        return [sys.executable, "-I", "-c", code, m["script"]]
+    return [python_of(m), "-P", "-c", f"import {m['run']}"]
 
 
 def python_of(m: dict | None) -> str:
@@ -3553,10 +3573,28 @@ def drop_config_table(root: Path, name: str) -> None:
     _write_atomic(p, "".join(out))
 
 
+def _builtin_tier_here(name: str) -> bool:
+    """The add-on on this computer's list is one of orch's own Built in ones, which can be turned off but not
+    removed (ORCH-5452). Not one from a folder, a link or a workspace that has the same name, and not one orch
+    no longer ships (ORCH-1369): those can be removed."""
+    if tier_of(name).get("tier") != "built-in":
+        return False
+    e = next((e for e in registry(ships_check=False) if e["name"] == name), None)
+    return e is not None and e["source"] == "built-in" and not _no_longer_ships(e)
+
+
 def uninstall(root: Path, name: str) -> None:
     """Remove the package from this machine. Refused while it is on in this workspace."""
-    if name in CORE_ADDONS:
-        raise Refused(f"{name} is part of orch. Turn it off here with: orch addon remove {name}")
+    if name in CORE_ADDONS or _builtin_tier_here(name):
+        off = f"orch addon remove {name}"
+        raise Refused(
+            f"{name} is part of orch: you can turn it off, but not remove it. "
+            + (
+                f"Turn it off here with: {off}"
+                if name in listed(root)
+                else f"It is off here already; to turn it off in another workspace, run there: {off}"
+            )
+        )
     if name in active(root):
         raise Refused(f"The {name} add-on is turned on here. Turn it off first: orch addon remove {name}")
     if not installed_here(name):
