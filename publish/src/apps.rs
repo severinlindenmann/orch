@@ -143,6 +143,60 @@ pub(crate) async fn rm_tree(p: &FsPath) {
     let _ = std::fs::remove_dir_all(p);
 }
 
+/// Version folders (`v<8>`, `.step-v<8>`) under the apps folder that no app row names (ORCH-5032). An app's data
+/// folder and anything else is never listed. A database that cannot be read lists nothing; an app whose row names a
+/// folder that is not there is left alone, and so is one with data but no row (it was live once: an older database).
+pub(crate) fn leftover_folders(st: &State) -> Vec<PathBuf> {
+    let Ok(rows) = db::all_apps(&st.db.lock().unwrap()) else {
+        return Vec::new();
+    };
+    let version = |n: &str| {
+        n.strip_prefix('v').is_some_and(|id| {
+            id.len() == 8
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+    };
+    let mut out = Vec::new();
+    let Ok(apps) = std::fs::read_dir(&st.cfg.apps_dir) else {
+        return out;
+    };
+    for app in apps.flatten() {
+        // of the entry itself: a link is never followed
+        if !app.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let root = app.path();
+        let live = match rows.iter().find(|r| app.file_name() == r.name.as_str()) {
+            Some(r) => match version_root(&root, FsPath::new(&r.code_dir)) {
+                Some(v) if v.is_dir() => Some(v),
+                _ => {
+                    tracing::warn!(app = %r.name, "its code folder is not where the database says; left as it is");
+                    continue;
+                }
+            },
+            // the data folder is made when a deploy goes live: with no row, this database is older than the app
+            None if root.join("data").exists() => {
+                tracing::warn!(app = ?app.file_name(), "an app with data that the database does not know; left as it is");
+                continue;
+            }
+            None => None,
+        };
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let left = version(name.strip_prefix(".step-").unwrap_or(&name));
+            if left && e.file_type().is_ok_and(|t| t.is_dir()) && live.as_ref() != Some(&e.path()) {
+                out.push(e.path());
+            }
+        }
+    }
+    out
+}
+
 /// Version folder name of the code in `code_dir` (images are tagged `orch-app-<name>:<vdir>-<random>`).
 fn vdir_of(st: &State, name: &str, code_dir: &FsPath) -> Option<String> {
     let v = version_root(&st.cfg.app_root(name), code_dir)?;
@@ -275,6 +329,31 @@ fn one_workspace(c: &rusqlite::Connection, workspace: &str) -> ApiResult<()> {
             .is_some_and(|id| id != workspace)
     {
         return Err(ApiError::forbidden(ONE_WORKSPACE));
+    }
+    Ok(())
+}
+
+/// The same rule for an app that the admin hands to `dest` (ORCH-5603). A workspace that may start apps may
+/// also get one. Any other workspace may get the last app there is: afterwards it is the only one with apps.
+/// One of several stays refused, and so does a move while another workspace's deploy is still running (its
+/// app would land beside the moved one).
+fn one_workspace_after_move(st: &State, app: &str, dest: &str) -> ApiResult<()> {
+    let c = st.db.lock().unwrap();
+    if one_workspace(&c, dest).is_ok() {
+        return Ok(());
+    }
+    let others: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM apps WHERE stack!='static' AND workspace!=?1 AND name!=?2)",
+        [dest, app],
+        |r| r.get(0),
+    )?;
+    if others {
+        return Err(ApiError::forbidden(ONE_WORKSPACE));
+    }
+    if st.deploys.lock().unwrap().iter().any(|id| id != dest) {
+        return Err(ApiError::conflict(
+            "Another workspace's deploy is still running. Try again when it is done.",
+        ));
     }
     Ok(())
 }
@@ -1230,9 +1309,11 @@ pub async fn move_to(st: &State, name: &str, to: &str, apply: bool) -> ApiResult
             "That workspace may not have apps. Give it the apps right first.",
         ));
     }
-    // a moved app is not restarted: refuse here what a start would refuse
+    // one more app for the new workspace: the same limit as a deploy (ORCH-5603)
+    app_quota(st, &dest, &a.name)?;
+    // a moved app is not restarted: refuse here what a start would refuse once it is there
     if a.stack != "static" {
-        one_workspace(&st.db.lock().unwrap(), &dest.id)?;
+        one_workspace_after_move(st, &a.name, &dest.id)?;
     }
     // the same rule as a deploy: an app open to everyone on the internet needs the public right
     if a.reach != "private" && a.public && !dest.rights.public {
