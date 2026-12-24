@@ -344,6 +344,7 @@ final class W2WPhoneE2ETests: XCTestCase {
             if t['status'] == 'review':
                 break
             time.sleep(2)
+        tick(M)  # the pass after tells the phone
         q = t['questions'][0]
         out = json.dumps({'status': t['status'], 'answer': q.get('answer'), 'via': q.get('via'), 'done': all(c.get('done') for c in t['checklist'])})
         if t['status'] != 'review':
