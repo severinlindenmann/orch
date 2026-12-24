@@ -3754,6 +3754,18 @@ function flushPending() {
 }
 addEventListener('pagehide', flushPending);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushPending(); });
+// The same when the person goes on to another page inside the dashboard: the card leaves, its answer still goes out.
+// It is sent after the paint; nobody sees the card any more, so an answer that did not get through is said in a toast.
+function leaveMount(host, mounted) {
+  const send = sends.get(mounted);
+  window.DashHelpers.flushPending([{state:mounted.state, send:send && (answer => setTimeout(async () => {
+    const out = await send(answer);
+    if (out.status === 409) window.orch.toast('Already answered: ' + window.QuestionCardState.otherLine(out.other), 'ok');
+    else if (out.status !== 200 && !out.said) window.orch.toast(out.message || 'Your answer was not sent. Try again.', 'error');
+  }, 0))}]);
+  mounted.destroy();
+  mounts.delete(host);
+}
 function mountQuestion(host, q, context = {}) {
   // ORCH-5315: a merge card takes no typed answer; wherever its question would get a box, it gets the way to its card
   const raw = array(ticketOf(q.ticket)?.questions).find(x => x && x.id === q.id);
@@ -3816,7 +3828,7 @@ function mountQuestion(host, q, context = {}) {
         // Keep the mounted card and any open dialog intact while accepting the refresh.
         const fresh = await readAgain(result);
         // ORCH-4616: taken back meanwhile: no answer is wanted any more, the card goes and the reason is said once
-        if (takenBack()) { setTimeout(async () => { window.orch.toast(result.text || 'This question was taken back.', 'ok'); await release(lock); refresh(); }, 0); return {status:0, message:result.text}; }
+        if (takenBack()) { setTimeout(async () => { window.orch.toast(result.text || 'This question was taken back.', 'ok'); await release(lock); refresh(); }, 0); return {status:0, message:result.text, said:true}; }
         const win = window.DashHelpers.winningAnswer(fresh?.tickets, q.ticket, q.id);
         if (lock && !context.dialog) locks.delete(lock);
         if (win !== null) return {status:409, other:{text:win.text, who:name(win.who), via:win.via}};
