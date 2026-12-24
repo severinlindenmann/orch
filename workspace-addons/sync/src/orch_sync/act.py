@@ -335,7 +335,8 @@ def look_again(root, settings):
     error = result.get("last_error")
     if paused or problems.shown(error) == "problem":
         text = "Still needs you."
-    elif error:  # offline, slow, another pass running, a git failure: nothing for the person, but not clear either
+    elif error:
+        # offline, slow, another pass running, a git failure: nothing for the person, but not clear either
         problem = problems.of(error)
         text = f"Looked again, not synced: {problem.status if problem else error}"
     else:
