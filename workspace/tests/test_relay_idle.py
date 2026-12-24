@@ -223,12 +223,13 @@ def test_a_401_keeps_the_waiting_messages_and_they_go_out_after_linking_again(pr
     # a replaced key is the same: kept
     link_again(rel, hooks)
     good, rel.token = rel.token, "orn_" + "Z" * 43
-    run("relay", "view", "--json")
+    run("relay", "inbox")
     assert outbox(proj) == ["m_aaaaaaaaaaaaaaa1", "m_aaaaaaaaaaaaaaa2"]
-    # linked again: they go out, in order, and nothing is left to fix
+    # linked again: they go out with the next relay command, in order, and nothing is left to fix
     rel.token = good
-    view = json.loads(run("relay", "view", "--json")[1])
+    assert run("relay", "inbox")[0] == 0
     assert outbox(proj) == []
+    view = json.loads(run("relay", "view", "--json")[1])
     assert [m["id"] for m in rel.sent if m["id"].startswith("m_aaaaaaaaaaaaaaa")] == [
         "m_aaaaaaaaaaaaaaa1",
         "m_aaaaaaaaaaaaaaa2",
