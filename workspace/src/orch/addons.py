@@ -59,7 +59,7 @@ TOP_KEYS = frozenset(
     "ticket_view recommended gitignore runs_agents requires needs leave page ticket_links "
     "ticket_fields acts ticket_ext_inert selfcheck setup_check checks_own_stop before_start docs "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
-    "ticket_panel rule_area".split()
+    "ticket_panel rule_area read_commands".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
 # marked when an update adds one. Declared, not enforced: an add-on runs as the person.
@@ -1809,6 +1809,13 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
     _check_setup(m)
     _check_run_card(m)
     _check_chat_notes(m)
+    rc = m.get("read_commands")
+    if rc is not None and not (
+        isinstance(rc, list)
+        and len(rc) <= 32
+        and all(isinstance(r, str) and _args_ok(r.split()) and " ".join(r.split()) == r for r in rc)
+    ):
+        raise _bad('read_commands lists at most 32 commands after orch <name>, such as "list" or "script list"')
     tv = m.get("ticket_view", [])
     if not isinstance(tv, list) or len(tv) > 8:
         raise _bad("ticket_view has at most 8 rows")
@@ -2777,7 +2784,8 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
     """`orch <name> <args>`: refused unless active here, then `python -m <run> <args>` in a subprocess."""
     from orch import service_guard
 
-    service_guard.command(root, name, argv[0] if argv else None)
+    # every word that can be the subcommand: an option in front never hides it from a check (ORCH-5414)
+    lines = service_guard.addon(root, name, argv)
     if name not in active(root):
         raise Refused(not_on_message(root, name))
     m = discover().get(name)
@@ -2786,12 +2794,13 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
     env = _child_env(root, name)
     # -P: the folder we run in is never put on the import path (a planted module there cannot take over)
     cmd = command(m, *argv)
-    if argv[:1] in (["start"], ["restart"]):
+    if any(line[0] in ("start", "restart") for line in lines):
         return _start_detached(root, name, cmd, env)
-    verb = argv[1] if argv[:1] == ["act"] and len(argv) > 1 else None
-    if verb in m.get("acts", {}):
-        _people_only(name, m["acts"][verb], verb, argv)
-    if argv[:2] == ["act", "refresh"] and "refresh" in m.get("acts", {}):
+    verbs = [line[1] for line in lines if line[0] == "act" and len(line) > 1]
+    for verb in verbs:
+        if verb in m.get("acts", {}):
+            _people_only(name, m["acts"][verb], verb, argv)
+    if "refresh" in verbs and "refresh" in m.get("acts", {}):
         return _refresh(root, name, cmd, env, argv)
     return subprocess.run(cmd, cwd=root, env=env).returncode
 

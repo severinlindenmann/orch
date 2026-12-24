@@ -164,6 +164,11 @@
     },
     "runs_agents": { "type": "boolean", "default": false, "description": "true = the add-on starts agent runs (always through `orch run start`)." },
     "checks_own_stop": { "type": "boolean", "default": false, "description": "true = `orch <name> stop` is not always a service stop; the add-on calls orch's service guard itself (service_guard.require_change) before it stops a service." },
+    "read_commands": {
+      "type": "array", "maxItems": 32,
+      "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}( ([A-Za-z0-9][A-Za-z0-9_.-]{0,31}|--[a-z][a-z0-9-]{0,30})){0,5}$" },
+      "description": "The commands after `orch <name>` that only show (\"list\", \"script list\"). With the key, a helper run of another workspace on this computer may run only these here; every other command of the add-on is refused to it."
+    },
     "requires": {
       "type": "array", "maxItems": 8, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,31}$" },
       "description": "Add-on names that must be active first. `orch addon add` refuses with the missing names; nothing is turned on by itself."

@@ -1838,3 +1838,28 @@ def test_a_people_act_reads_both_forms_of_by(proj, monkeypatch):
         with pytest.raises(Refused, match="Only a person"):
             addons._people_only("x", act, "on", argv)
     addons._people_only("x", act, "on", ["act", "on", "--by=human:anna"])
+
+
+def test_an_option_in_front_does_not_skip_the_start_and_people_checks(proj, monkeypatch):
+    """ORCH-5414: dispatch read only the first word, so `orch x --dir . start` ran in the terminal's
+    environment and `orch x --dir . act on` skipped the check that only a person runs it."""
+    m = {"run": "orch_x", "acts": {"on": {"who": "people"}}}
+    monkeypatch.setattr(addons, "active", lambda root: ["x"])
+    monkeypatch.setattr(addons, "discover", lambda: {"x": m})
+    monkeypatch.setattr(addons, "_outside", lambda name: False)
+    ran = []
+    monkeypatch.setattr(addons, "_start_detached", lambda root, name, cmd, env: ran.append(cmd[-3:]) or 0)
+    monkeypatch.setattr(addons.subprocess, "run", lambda cmd, **k: pytest.fail(f"ran in the terminal: {cmd}"))
+    for front in (["--dir", "."], ["--dir=."]):
+        assert addons.dispatch(proj, "x", [*front, "start"]) == 0
+        with pytest.raises(Refused, match="Only a person"):
+            addons.dispatch(proj, "x", [*front, "act", "on", "--by", "agent:a"])
+    assert ran == [["--dir", ".", "start"], ["orch_x", "--dir=.", "start"]]
+
+
+def test_read_commands_of_a_manifest_are_checked(tmp_path):
+    folder = make_addon(tmp_path / "a", extra='read_commands = ["list", "script list"]\n')
+    assert addons.folder_manifest(folder)["read_commands"] == ["list", "script list"]
+    for i, bad in enumerate(('"list"', '["list  twice"]', '["a b c d e f g"]', '[""]', "[1]")):
+        with pytest.raises(Refused, match="read_commands"):
+            addons.folder_manifest(make_addon(tmp_path / f"b{i}", extra=f"read_commands = {bad}\n"))

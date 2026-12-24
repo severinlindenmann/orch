@@ -172,6 +172,47 @@ def own_workspace(root: Path, cmd: str, sub: str | None = None) -> None:
         raise Refused(OTHER_WORKSPACE)
 
 
+def addon_lines(argv: list[str]) -> list[list[str]]:
+    """What `orch <add-on> <argv>` can mean: the line from each word on that can be the add-on's subcommand.
+    The core does not know an add-on's parser, so a word behind an option it does not know may be that
+    option's value or the subcommand: both are returned and every check reads both. `--dir <folder>` is the
+    one option every add-on takes in front (cli._addon_dir_root reads it too). Before, the checks saw only the
+    first word: `orch automation --dir . stop` passed as "--dir" (ORCH-5414). No word at all (`--help`): []."""
+    out, i = [], 0
+    while i < len(argv):
+        a = argv[i]
+        i += 1
+        if a == "--" or not a.startswith("-") or a == "-":
+            line = argv[i:] if a == "--" else argv[i - 1 :]
+            return [*out, line] if line else out
+        if a == "--dir":
+            i += 1
+        elif "=" not in a and i < len(argv) and not argv[i].startswith("-"):
+            out.append(argv[i:])
+            i += 1
+    return out
+
+
+def _reads(cmd: str) -> list[list[str]] | None:
+    """Manifest `read_commands`: the add-on's commands that only show. None: the add-on names none."""
+    rows = addons.discover().get(cmd, {}).get("read_commands")
+    return None if rows is None else [r.split() for r in rows]
+
+
+def addon(root: Path, cmd: str, argv: list[str]) -> list[list[str]]:
+    """The checks of `orch <add-on> <argv>`, on every reading of the line (addon_lines, returned). An add-on
+    that names its read commands is open to a helper run of another workspace for those only: its settings
+    (`orch automation repeat`) are in no list of the core, which never names an add-on (ORCH-5414)."""
+    lines = addon_lines(argv)
+    for line in lines or [[]]:
+        command(root, cmd, line[0] if line else None)
+    reads = _reads(cmd) if os.environ.get("ORCH_RUN") else None
+    if reads is not None and not all(any(line[: len(r)] == r for r in reads) for line in lines):
+        if run_from_elsewhere(root):
+            raise Refused(OTHER_WORKSPACE)
+    return lines
+
+
 def command(root: Path, cmd: str, sub: str | None = None, by: str | None = None) -> None:
     own_workspace(root, cmd, sub)
     computer = cmd == "update" or (cmd == "addon" and sub in ("add", "remove"))
