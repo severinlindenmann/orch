@@ -974,7 +974,8 @@ def test_limit_stop_waits_until_reset_then_starts_once(ws):
     assert s.tick(T(9)) == []
     t = tk(ws, "t_lim001")
     assert t["status"] == "waiting" and t["waiting_on"] == {"kind": "time", "until": "2026-11-04T10:02:00Z"}
-    assert any("usage limit" in h["text"] for h in t["history"])
+    # ORCH-5711: core said it as it noted the stop; the same news a second time, in UTC, is not written
+    assert not any("usage limit" in h["text"] for h in t["history"])
     assert s.tick(T(9, 30)) == [] and runs_started(ws) == []  # not before the reset
     assert s.tick(T(10, 3)) == ["t_lim001"]
     assert tk(ws, "t_lim001")["waiting_on"] is None

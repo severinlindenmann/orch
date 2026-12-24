@@ -945,7 +945,7 @@ def _also_waiting(root: Path, cards: list[dict], space: str | None = None) -> li
             "start"
             if i.get("start")
             else "stopped"
-            if i.get("stopped")
+            if counts.work_stopped(i)
             else "question"
             if i.get("question")
             else "result"

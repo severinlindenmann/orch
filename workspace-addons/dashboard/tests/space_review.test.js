@@ -165,6 +165,8 @@ test('ORCH-5456 search: a result to check in a Space opens that Space\'s Review,
   const rep = TICKETS.find(t => t.id === 't_rep001'), fly = TICKETS.find(t => t.id === 't_fly001');
   assert.equal(searchNeedRow({ticket:rep.id, question:null}, 0, rep, 'PER-190', TRIP.id).href, '#space/' + TRIP.id + '/review');
   assert.equal(searchNeedRow({ticket:rep.id, question:null}, 0, rep, 'PER-190', '').href, '#review');
+  const left = searchNeedRow({ticket:rep.id, question:null, stopped:'reviewer:unsure'}, 0, rep, 'PER-190', '');
+  assert.equal(left.label, 'Sort the trip tickets is ready to check', 'ORCH-5711: a result the Reviewer left, not stopped work'); assert.equal(left.href, '#review');
   const q = searchNeedRow({ticket:fly.id, question:'q1'}, 1, fly, 'PER-166', TRIP.id);
   assert.deepEqual([q.kind, q.href, q.label, q.id], ['question', '#ticket/t_fly001', 'Flights to book now', 'need-1']);
   // the palette asks the page which Space an item is in (pages/home.js itemSpace)
