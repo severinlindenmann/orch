@@ -74,11 +74,14 @@ pub fn purge(c: &Connection) -> rusqlite::Result<usize> {
     c.execute(
         "DELETE FROM ticket_snaps WHERE seq NOT IN (SELECT seq FROM messages)",
         [],
-    )?;
-    c.execute(
-        "DELETE FROM fan_rows WHERE seq NOT IN (SELECT seq FROM messages)",
-        [],
     )
+    .and_then(|_| {
+        c.execute(
+            "DELETE FROM fan_rows WHERE seq NOT IN (SELECT seq FROM messages)",
+            [],
+        )
+    })
+    .inspect_err(|e| tracing::warn!("purge of the feed failed: {e}"))
 }
 
 /// Routes with workspace auth (public listener).
@@ -780,6 +783,10 @@ async fn device_send(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> 
         }
         if !list.contains(&to) {
             return Err(not_allowed("That workspace is not on this device's list."));
+        }
+        // ORCH-2798: nothing is stored (or settled) for an unlinked workspace
+        if crate::idle::unlinked(&c, &to) {
+            return Err(not_allowed(crate::idle::unlinked_refusal(&c, &to)));
         }
         let signed_digest = check_device_sig(&c, &pid, &msg, env.as_ref())?;
         let mid = s(&msg, "id").to_string();

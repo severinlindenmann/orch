@@ -347,7 +347,8 @@ def _person_owner(t: dict) -> bool:
 
 def _held_by_person(root: Path, tid: str) -> bool:
     with contextlib.suppress(Exception):
-        return runs_live._held_path(root, tid).exists()
+        mark = runs_live._held_mark(root, tid)  # a stop no run followed, or one that still holds input
+        return mark is not None and (mark.get("ran") is not True or bool(mark.get("ids")))
     return False
 
 
@@ -574,7 +575,8 @@ def _said(root: Path, tid: str, line: str) -> bool:
 
 def run(root: Path, dry_run: bool = False, now: float | None = None, load=None) -> dict:
     """One pass: {"on", "running", "target", ..., "started": [{"ticket", "key", "rank"}], "would": [...],
-    "promoted": [{"ticket", "key"}]} (promoted: moved from Backlog to Ready, refill)."""
+    "promoted": [{"ticket", "key"}], "tried": [ticket ids]} (promoted: moved from Backlog to Ready, refill;
+    tried: every start asked for, also a refused one)."""
     if not config.dispatcher_on(root):
         return {"on": False}
     promoted: list[dict] = []
@@ -582,12 +584,23 @@ def run(root: Path, dry_run: bool = False, now: float | None = None, load=None) 
         promoted = refill(root, dry_run)
     running = working(root)
     tg = target(root, now, load)
-    res = {"on": True, "running": running, **tg, "started": [], "would": [], "promoted": promoted}
+    res = {
+        "on": True,
+        "running": running,
+        **tg,
+        "started": [],
+        "would": [],
+        "tried": [],
+        "promoted": promoted,
+    }
     free = tg["target"] - running
     if free <= 0 or tg["held"]:
         return res
     want = min(free, MAX_STARTS)
-    found = candidates(root)
+    from orch import ownpasses
+
+    lately = ownpasses.tried_lately(root, now)  # ORCH-5761: tried in the last minutes: the others go first
+    found = sorted(candidates(root), key=lambda c: c["ticket"] in lately)
     if dry_run:
         res["would"] = found[:want]
         return res
@@ -598,6 +611,7 @@ def run(root: Path, dry_run: bool = False, now: float | None = None, load=None) 
             break
         if runs_live._full(root) or runs_live._held(root, BY):
             break  # a start now would only wait in line
+        res["tried"].append(c["ticket"])
         try:
             runs.start(root, c["ticket"], BY)
         except runs.Busy as e:
