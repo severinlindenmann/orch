@@ -319,6 +319,10 @@ def test_a_follow_up_moved_while_the_list_is_busy_never_starts(proj, run, rel, m
     """ORCH-5582: its hold cannot be let go at once; the ticket remembers it and the next pass drops it."""
     first, second = "m_reqs000000000033", "m_reqs000000000034"
     made, q = _two_on_one_card(proj, run, rel, first, second)
+    # ORCH-5584: many newer messages pushed the follow-up out of the ticket's own list
+    tickets.apply_op(
+        proj, made["id"], lambda tk: tk["ext"]["relay"].update(messages=[first]), by="agent:test"
+    )
     with monkeypatch.context() as m:
         m.setattr(inbox_chat, "_others_wait", lambda *a: None)
         m.setattr(relay, "pickups", lambda *a, **k: [])  # ORCH-5583: the list cannot be read either

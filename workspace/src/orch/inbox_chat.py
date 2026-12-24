@@ -283,14 +283,13 @@ def _close_request(root: Path, old: dict, mid: str, to_words: str, by: str, held
     if found is None:  # the request's own card closes, as before; never a Yes that starts the moved item
         found = (0, False) if own else None
     if found is None:  # not let go now: the ticket remembers it left, and the next pass drops its hold
-        # ORCH-5583: asked of the ticket, not of the list that may be unreadable; an extra mark only drops
-        if mid in (((old.get("ext") or {}).get("relay") or {}).get("messages") or []):
+        # ORCH-5584: always, asking no list first (one may be unreadable, the ticket's keeps only the newest);
+        # an extra mark can only hold something back for the person's OK
+        def note(tk):
+            r = tk.setdefault("ext", {}).setdefault("relay", {})
+            r["left"] = sorted({*(r.get("left") or []), mid})
 
-            def note(tk):
-                r = tk.setdefault("ext", {}).setdefault("relay", {})
-                r["left"] = sorted({*(r.get("left") or []), mid})
-
-            tickets.apply_op(root, old["id"], note, by=by)
+        tickets.apply_op(root, old["id"], note, by=by)
         return {}
     wait, waited = found
     if not (own or waited or (gone and not wait)):
