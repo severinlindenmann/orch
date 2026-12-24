@@ -137,6 +137,37 @@ test('O-05: cards that wait for one cause are one row with Open (their cards und
   assert.equal(text(group('cause:helper:unmerged')), '2 · Pull request not mergedClose'); assert.equal(group('cause:helper:unmerged').attrs['aria-expanded'], 'true');
   assert.deepEqual(buttons(queue).map(text).filter(t => /merge all|answer all/i.test(t)), [], 'every decision stays its own');
 });
+test('ORCH-5058: waiting cards asked with one --group name are one row under that name; a card alone in its set is listed as before', () => {
+  const c = ctx({}), queue = h('div');
+  const items = [{id:'a', kind:'choice', title:'Settings: four groups', group:'Settings', raw:{}}, {id:'x', kind:'choice', title:'Which colour?', group:'', raw:{}},
+    {id:'b', kind:'choice', title:'Terminal-only settings', group:' settings ', raw:{}}, {id:'lone', kind:'choice', title:'Which colour?', group:'Home look', raw:{}},
+    {id:'d', kind:'choice', title:'Limits: one name', group:'Settings', raw:{}}];
+  const deck = listDeck(0, {items, index:4}), rows = () => nodes(queue).filter(n => n.attrs?.['data-review-row']).map(n => n.attrs['data-review-row']);
+  c.document.querySelector = () => queue;
+  c.reviewDrawSide(queue, deck);
+  const group = key => buttons(queue).find(b => b.attrs['data-review-group'] === key);
+  assert.equal(text(group('set:settings')), '3 · SettingsOpen');
+  assert.match(group('set:settings').attrs.className, /is-now/, 'the card on screen is in the set');
+  assert.equal(group('set:home look'), undefined, 'one card is no set');
+  assert.equal(text(group('title:choice:which colour?')), '2 · Which colour?Open', 'it still folds by its own words');
+  assert.match(text(queue), /5 waiting/, 'every card counts');
+  group('set:settings').onclick();
+  assert.deepEqual(rows(), ['a', 'b', 'd'], 'the cards of the set stand together');
+  nodes(queue).find(n => n.attrs?.['data-review-row'] === 'b').onclick(); assert.deepEqual(deck.jumps, [2], 'each card is opened and answered by itself');
+  deck.answers = {a:{verdict:'ok'}, b:{verdict:'ok'}}; c.reviewDrawSide(queue, deck);
+  assert.equal(group('set:settings'), undefined); assert.ok(rows().includes('d'), 'the last card of a set is a row of its own');
+});
+test('ORCH-5058: a set comes before the fold of one ticket, and never crosses the headings', () => {
+  const c = ctx({}), queue = h('div');
+  const card = (id, ticketId, group, waits) => ({id, ticketId, group, kind:'choice', title:'Question ' + id, ticketTitle:'Ticket ' + ticketId, raw:{waits:{group:waits}}});
+  const items = [card('a', 't1', 'Settings', 'work'), card('b', 't2', 'Settings', 'work'), card('c', 't1', '', 'work'), card('d', 't1', '', 'work'), card('e', 't3', 'Settings', 'can_wait')];
+  c.document.querySelector = () => queue;
+  c.reviewDrawSide(queue, listDeck(0, {items, index:0}));
+  const groups = buttons(queue).filter(b => b.attrs['data-review-group']);
+  assert.deepEqual(groups.map(b => b.attrs['data-review-group']), ['work|set:settings', 'work|ticket:t1'], 'the set and the rest of the ticket are two rows');
+  assert.equal(text(groups[0]), '2 · SettingsOpen');
+  assert.ok(nodes(queue).some(n => n.attrs?.['data-review-row'] === 'e'), 'the one card of the set under another heading is a plain row');
+});
 test('ORCH-3597: two result cards the Reviewer marked ready are two rows named by their tickets, never one folded group', () => {
   const c = ctx({}), queue = h('div');
   const ready = 'Ready for you to accept: Close it if it looks right, or press Keep working.';
@@ -232,7 +263,7 @@ test('ORCH-2182: the page passes the decision-first switch to the deck, read fro
 // ---- Home and ticket ----
 function home(state, tickets = [], rows = []) {
   const c = ctx(state, {tickets:() => tickets, ticketOf:id => tickets.find(t => t.id === id), href:id => '#ticket/' + id, needsList:() => rows});
-  vm.runInContext(read('pages/ticket.js'), c); vm.runInContext(read('pages/home.js'), c);
+  vm.runInContext(read('pages/ticket.js'), c); vm.runInContext(read('pages/start.js'), c); vm.runInContext(read('pages/home.js'), c);
   vm.runInContext(read('pages/tickets.js').match(/function isStuck\(t\) \{[\s\S]*?\n\}/)[0], c); // Home's "stuck" number (O-16) asks the list's own rule
   return c;
 }
@@ -290,6 +321,8 @@ test('Review answers on a ticket: only those with a card answer, newest first', 
   const list = vm.runInContext('ticketReviewAnswers', c)(t);
   assert.deepEqual(list.map(e => e.id), ['core:q:t_abcdef:q3', 'core:q:t_abcdef:q1'], 'an answer without a decision is not one');
   assert.equal(vm.runInContext('ticketReviewAnswers', c)({id:'t_abcdef', questions:[{id:'q4', answer:'x'}]}).length, 0);
+  // ORCH-5102: an ideas list says so, so the record can tell words on it (changes) from an answer in own words
+  assert.deepEqual([...vm.runInContext('ticketReviewAnswers', c)({id:'t_abcdef', questions:[answered('q5', '2026-11-15T11:00:00Z', {card:undefined, ideas:['A', 'B']})]})[0].ideas], ['A', 'B']);
 });
 
 test('ORCH-420: the subtitle never says nothing waits above cards (a card put off on Home is still a card here)', () => {

@@ -3,7 +3,8 @@
 Python files (the CLI and the add-ons print what they hold) count every string literal except docstrings and
 lowercase keys, flags and patterns kept for data compatibility (`"proof"`, `"--proof-target"`, `"a|b|proof"`).
 "proof", "agent", "approval" and "stuck" are also caught in lowercase ("No proof yet"), and "phone link" (Relay) in any
-case, also as a whole string of its own (ORCH-4857).
+case, also as a whole string of its own (ORCH-4857). "nudge" (the word is Remind) is caught in any case and form
+("A nudge", "nudging"), also in the Documentation page's files (ORCH-5620).
 
 Today's hits are listed in wording_allowlist.json (file -> word -> count), so the test is green now and every new hit fails.
 `python brand/tests/test_wording.py` prints the todo list (all current hits) for the lanes that own those files.
@@ -22,7 +23,7 @@ ALLOWLIST = Path(__file__).with_name("wording_allowlist.json")
 NEVER = [
     "Request", "Requests", "Job", "Issue", "Todo", "Subtask", "Over to you", "Approval",
     "Sign-off", "Recommended", "Proof", "Artifact", "Scheduler", "Cron", "Schedule", "Bot", "NetBird",
-    "Peer", "Node", "Sign", "Signed", "Signature", "signed", "signature", "Agent", "Agents", "Projects", "Nudge",
+    "Peer", "Node", "Sign", "Signed", "Signature", "signed", "signature", "Agent", "Agents", "Projects",
     "Stuck", "On hold",
 ]  # fmt: skip
 # "Inbox" is the drop place's word since the owner approved draft M (ORCH-3997 q7, ORCH-4001); "Needs you" stays
@@ -43,6 +44,9 @@ WORD = re.compile(
 LOWER = re.compile(r"(?<![A-Za-z_.=-])(proofs?|agents?|approvals?|stuck)(?![A-Za-z_:-]|\.\w)")
 # the relay add-on is Relay on screen (ORCH-2166); two words, so any case is text and never a key
 PHONE_LINK = re.compile(r"(?<![A-Za-z-])phone links?(?![A-Za-z])", re.IGNORECASE)
+# asking a helper to go on is Remind (ORCH-2521): "nudge" in any case and form is text ("A nudge"), unless a
+# key-like neighbour makes it code (nudge-btn, nudged_at, swipe-nudge)
+NUDGE = re.compile(r"(?<![A-Za-z_.=-])nudg(?:e[sd]?|ing)(?![A-Za-z_:-]|\.\w)", re.IGNORECASE)
 # a string with no space made of lowercase key characters is a data key, flag, class or pattern, not text
 KEYLIKE = re.compile(r"[a-z0-9_.:/|\\-]*")
 
@@ -66,6 +70,10 @@ UI_GLOBS = [
     "workspace/src/orch_ui/static/*.js",
     "workspace/src/orch_ui/static/*.html",
     "workspace/src/orch_ui/static/*.css",
+    # the Documentation page's text (ORCH-5620): orch's own pages, each add-on's pages, the gallery's copy
+    "workspace/src/orch/docs.json",
+    "workspace-addons/*/src/**/docs.json",
+    "workspace/src/orch_ui/static/samples/*.js",
     "mobile/OrchMobile/Views/*.swift",
     "relay/web/*.html",
     "publish/web/*.html",
@@ -124,7 +132,8 @@ def never_words(text: str) -> list[str]:
     """The never-words in one piece of shown text (a string's content, quotes allowed around it)."""
     if KEYLIKE.fullmatch(text.strip("\"'`")):
         return []
-    return WORD.findall(text) + LOWER.findall(text) + [w.lower() for w in PHONE_LINK.findall(text)]
+    found = WORD.findall(text) + LOWER.findall(text) + [w.lower() for w in PHONE_LINK.findall(text)]
+    return found + ["nudge"] * len(NUDGE.findall(text))
 
 
 def py_strings(source: str) -> list[str]:
@@ -274,6 +283,26 @@ def test_phone_link_approval_and_stuck_are_caught_in_sentences():
     assert never_words("Live on Relay, waiting for your OK, ORCH-12 is blocked. your own-phone links") == []
     # keys, addresses and states kept for the files are code, not text
     assert never_words("waiting_approval") == never_words("stuck") == never_words("#tickets?view=stuck") == []
+
+
+def test_nudge_is_caught_in_any_case_and_in_the_documentation_pages():
+    """ORCH-5620: the Documentation page still said "A nudge" after the action became Remind."""
+    assert never_words("A nudge") == never_words("Nudge") == never_words("NUDGE the helper") == ["nudge"]
+    assert never_words("starting, nudging or stopping helpers") == ["nudge"] == never_words("Nudged 2 helpers")
+    # keys, classes and state names are code, not text
+    assert never_words("nudge") == never_words("swipe-card nudge-on") == never_words("sets nudged_at") == []
+    assert never_words("A reminder") == [] and "nudge" in docs_table_never("ask a stopped or idle helper to go on")
+    checked = {rel for rel, _ in ui_files()}
+    assert {"workspace/src/orch/docs.json", "workspace/src/orch_ui/static/samples/docs-sample.js"} <= checked
+    assert any(rel.startswith("workspace-addons/") and rel.endswith("/docs.json") for rel in checked)
+
+
+def docs_table_never(what: str) -> str:
+    """The lowercase "never" cell of the docs/wording.md row that starts with these words."""
+    for line in (ROOT / "docs" / "wording.md").read_text(encoding="utf-8").splitlines():
+        if line.startswith(f"| {what}"):
+            return line.rstrip(" |").rsplit("|", 1)[-1].lower()
+    return ""
 
 
 def test_addon_texts_are_word_checked():

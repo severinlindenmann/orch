@@ -1850,7 +1850,9 @@ def dm_send(
         tell = _dm_tell_read(data)
         _dm_write(root, ws, data)
     try:
-        sent = relay.send_text(root, ws, text)
+        # ORCH-5124: a person wrote it (checked above), also when the dashboard runs this command for them
+        # with no terminal: the text says so (body.via), and the other side keeps it a chat line
+        sent = relay.send_text(root, ws, text, via=tickets.PERSON_VIA)
         entry["relay_id"] = sent["id"]
         if sent.get("sent") is True:
             entry["state"] = "delivered"

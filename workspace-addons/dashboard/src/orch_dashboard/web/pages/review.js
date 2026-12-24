@@ -154,13 +154,16 @@ async function reviewStuckAnswer(id, digest, picked) {
 }
 async function reviewStuckRun(id, row, picked) {
   const pull = row.pull || {}, running = state.runs?.[row.ticket]?.running === true;
+  const done = () => reviewStuckDone.set(id, {word:STUCK_WORDS[picked === 'nudge' && !running ? 'start' : picked], at:Date.now(), stop:reviewStuckStop(row)});
+  // the start Take over sent (another session held the ticket, ORCH-5518): the card says it like any other start
+  const took = res => { if (res.ok) { done(); render(); } else window.orch.toast(changeError(res), 'error'); };
   const r = picked === 'merge' && row.kind === 'helper:unmerged' ? await act('pull.merge', {ticket:row.ticket, url:pull.url, head:pull.head})
-    : picked === 'nudge' && reviewStuckAnswers(row).length ? await nudgeHelper(row.ticket, row.kind === 'helper:unmerged' ? MERGE_ASK : NUDGE)
-    : picked === 'fresh' && row.kind !== 'helper:unmerged' && reviewStuckAnswers(row).length ? await restartFresh(row.ticket)
+    : picked === 'nudge' && reviewStuckAnswers(row).length ? await nudgeHelper(row.ticket, row.kind === 'helper:unmerged' ? MERGE_ASK : NUDGE, took)
+    : picked === 'fresh' && row.kind !== 'helper:unmerged' && reviewStuckAnswers(row).length ? await restartFresh(row.ticket, took)
     : null;
   if (!r) return {ok:false, error:{code:'refused', message:'That button is not on this card.'}};
   if (!r.ok) return {ok:false, error:{code:'error', message:String(r.text || 'It did not work. Try again.').slice(0, 300)}};
-  reviewStuckDone.set(id, {word:STUCK_WORDS[picked === 'nudge' && !running ? 'start' : picked], at:Date.now(), stop:reviewStuckStop(row)});
+  done();
   return {ok:true};
 }
 const REVIEW_DRAFT_ID = /^factory:draft:(t_[a-z0-9]{6,16}):v[0-9]{1,6}$/;
@@ -263,6 +266,7 @@ function reviewWord(answer) {
   const it = answer.item || {}, note = answer.note || {};
   const own = Array.isArray(it.answers) && it.answers.find(x => x.picked === note.picked);
   if (answer.verdict === 'ok' && own) return own.label;
+  if (answer.verdict === 'ok' && note.picks && window.UI?.picksWord) return window.UI.picksWord(note.picks, (it.ideas || []).length);  // ORCH-4983
   if (answer.verdict === 'ok' && note.ideas && window.UI?.ideasWord) return window.UI.ideasWord(note.ideas, (it.ideas || []).length);  // ORCH-2186
   if (answer.verdict === 'ok') {
     if (note.picked) return 'Use ' + note.picked;
@@ -643,10 +647,10 @@ function reviewApi() {
     // ORCH-3443 (owner, 8 Dec): Discard on a question card closes a question that no longer matters (superseded, old)
     // through the one Discard of ORCH-3069; no helper starts for it. Not on a ticket's Review card or a page's own card.
     canDiscard: it => !snapshot && !!REVIEW_ID.exec(String(it?.id || ''))?.[2],
-    discard: async ({id}) => {
+    discard: async ({id, digest}) => {
       const m = REVIEW_ID.exec(String(id || ''));
       if (!m || !m[2]) return {ok:false, error:{code:'not_found', message:'That card is not here any more.'}};
-      const r = await act('question.discard', {ticket:m[1], question:m[2]});
+      const r = await act('question.discard', {ticket:m[1], question:m[2], digest});  // ORCH-5522: the question as the card showed it
       if (r.ok) { reviewUnhold({id}, false); acceptRelease({id}, true); return {ok:true}; }
       if (r.status === 403) return {ok:false, error:{code:'needs_person', message:r.text}};
       return {ok:false, error:{code:r.status === 400 ? 'refused' : 'error', message:String(r.text || 'Could not discard this question.').slice(0, 300)}};
@@ -691,15 +695,26 @@ function reviewCauseOf(it) {
   const title = reviewRowTitle(it).replace(/\s+/g, ' ').trim();
   return title && title !== 'Review' ? {key:'title:' + String(it.kind || '') + ':' + title.toLowerCase(), label:title} : null;
 }
+// ORCH-5058: the set a helper named (orch ask --group NAME); two or more waiting cards of it are one row under that name
+function reviewSetOf(it) {
+  const name = clean(it?.group || '').replace(/\s+/g, ' ').trim();
+  return name ? {key:'set:' + name.toLowerCase(), label:name} : null;
+}
 // {total, rows, all, from, more, back}: the waiting cards in the deck's order, five rows at a time; two or more cards
 // with one cause are one group row. The five shown are the ones that hold the card on screen when it changes.
 function reviewListModel(deck, follow = false) {
   const items = array(deck?.items), answers = deck?.answers || {}, cur = deck?.index;
   const waiting = items.map((it, i) => ({it, i, now:i === cur, cause:it?.joint ? null : reviewCauseOf(it), waits:reviewWaitsOf(it?.raw)})).filter(x => x.it && !answers[x.it.id]);
+  // ORCH-5058: a named set comes first; its cards under one heading are counted alone, so a card with no second one
+  // of its set there is listed as if it had none. A joint card stays a row of its own.
+  const heading = reviewWaitsKnown(waiting.map(x => x.it.raw)) ? x => x.waits.group + '|' : () => '';
+  const sets = new Map();
+  waiting.forEach(x => { const s = x.it.joint ? null : reviewSetOf(x.it); if (s) sets.set(heading(x) + s.key, (sets.get(heading(x) + s.key) || []).concat({x, s})); });
+  sets.forEach(list => { if (list.length > 1) list.forEach(({x, s}) => { x.cause = s; x.inSet = true; }); });
   // ORCH-5059: the cards of one ticket are one row with Open, named by the ticket (by their words when all say the
   // same); every card keeps its own answer. Its joint card is a row of its own. Cards of different tickets still fold by their cause.
   const byTicket = new Map();
-  waiting.forEach(x => { const t = x.it.ticketId; if (t && !x.it.joint) byTicket.set(t, [...(byTicket.get(t) || []), x]); });
+  waiting.forEach(x => { const t = x.it.ticketId; if (t && !x.it.joint && !x.inSet) byTicket.set(t, [...(byTicket.get(t) || []), x]); });
   byTicket.forEach((xs, t) => {
     if (xs.length < 2) return;
     const same = xs.every(x => x.cause && x.cause.key === xs[0].cause?.key);
@@ -1460,7 +1475,8 @@ function reviewCloseTicket() {
 if (typeof document !== 'undefined' && document.addEventListener) {
   // a click that opens, closes or changes the ticket beside the card: remember where the page stands
   document.addEventListener('click', e => {
-    const a = e.target.closest?.('a[href^="#review"]');
+    // ORCH-5456: in a Space's Review the same links start with #space/<id>/review (reviewTicketHref)
+    const a = e.target.closest?.('a[href^="#review"],a[href^="#space/"][href*="/review"]');
     if (a && typeof route === 'function' && reviewOnPage() && (/[?&]ticket=/.test(a.getAttribute('href')) || reviewTicketId())) { reviewKeepY = {y:window.scrollY || 0, at:Date.now()}; reviewMainTake(); }
     if (a && a.closest('[data-key="review-ticket-close"]')) reviewPanelTake();  // W-039: it leaves the way it came
     // ORCH-4905: the phone's sheet stands outside the page area whose clicks the shell reads, so its switches save here

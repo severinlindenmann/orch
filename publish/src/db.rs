@@ -92,6 +92,78 @@ pub struct AppRow {
     pub cap_nonce: String,
 }
 
+/// The version of the database layout this program knows (`PRAGMA user_version`, ORCH-5032). Raise it by one in
+/// every release that adds a table, column or index, and add the new lines to `schema.txt`.
+pub const SCHEMA: i64 = 1;
+
+/// Stops before anything is changed when a newer program wrote the file (AGENTS R8.2): this one does not know
+/// what the newer layout means. A file from before the number existed reads 0.
+pub fn check_schema(c: &Connection) -> Result<(), String> {
+    let found: i64 = c
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(start_error)?;
+    if found > SCHEMA {
+        return Err(format!(
+            "This database was written by a newer orch-publish (schema {found}, this program knows {SCHEMA}): \
+             install the newer version or restore the backup from before the update."
+        ));
+    }
+    Ok(())
+}
+
+/// Writes the number, as the last step of a start that worked: the server updater puts the old program back when
+/// the new one does not come up, and that one must still open the file.
+pub fn write_schema(c: &Connection) -> rusqlite::Result<()> {
+    c.pragma_update(None, "user_version", SCHEMA)
+}
+
+/// Adds a column an older database does not have yet (`col` = its name and type, as in `ALTER TABLE`). `true` when
+/// it was added, `false` when it was already there. Every other outcome is an error that names the column
+/// (ORCH-5032): a start that swallowed it left the server running without the column, and queries failed later
+/// with "no such column".
+pub fn add_column(c: &Connection, table: &str, col: &str) -> rusqlite::Result<bool> {
+    let name = col.split_whitespace().next().unwrap_or(col);
+    let named = |e: rusqlite::Error| match e {
+        rusqlite::Error::SqliteFailure(code, why) => rusqlite::Error::SqliteFailure(
+            code,
+            Some(format!(
+                "adding the column {table}.{name}: {}",
+                why.unwrap_or_else(|| code.to_string())
+            )),
+        ),
+        e => e,
+    };
+    let has: bool = c
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name=?2",
+            [table, name],
+            |r| r.get::<_, i64>(0).map(|n| n > 0),
+        )
+        .map_err(named)?;
+    if has {
+        return Ok(false);
+    }
+    c.execute(&format!("ALTER TABLE {table} ADD COLUMN {col}"), [])
+        .map_err(named)?;
+    Ok(true)
+}
+
+/// What the start prints when the database could not be opened or brought to this version: one sentence with
+/// what to do (AGENTS R8.4).
+pub fn start_error(e: impl std::fmt::Display) -> String {
+    format!(
+        "The database could not be prepared for this version ({e}): check that the data folder can be written \
+         and has free space, then start again."
+    )
+}
+
+/// A read in a background job: an error is logged and gives None, so the job skips this round instead of taking
+/// the error for "nothing there" (ORCH-5028).
+pub fn read_or_log<T>(what: &str, r: rusqlite::Result<T>) -> Option<T> {
+    r.map_err(|e| tracing::error!("{what} cannot be read, tried again on the next run: {e}"))
+        .ok()
+}
+
 pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
     let c = Connection::open(path)?;
     c.execute_batch(
@@ -133,7 +205,7 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
             size INTEGER NOT NULL, local INTEGER NOT NULL, s3 INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '');
          CREATE TABLE IF NOT EXISTS s3_meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);",
     )?;
-    // Older databases: add the profile columns (ignore "duplicate column"). Existing rows count as written by the workspace.
+    // Older databases: add the profile columns. Existing rows count as written by the workspace.
     for col in [
         "description_by TEXT NOT NULL DEFAULT 'workspace'",
         "tags_by TEXT NOT NULL DEFAULT 'workspace'",
@@ -147,43 +219,31 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
         "show_on_shared_pages INTEGER NOT NULL DEFAULT 1",
         "link_previews INTEGER NOT NULL DEFAULT 1",
     ] {
-        let _ = c.execute(&format!("ALTER TABLE workspaces ADD COLUMN {col}"), []);
+        add_column(&c, "workspaces", col)?;
     }
     // Older databases: files get their stored blob bytes (ORCH-4008; the claimed size is the best guess for
     // old rows). One transaction: the column never exists without its values.
     {
         let tx = c.unchecked_transaction()?;
-        if tx
-            .execute(
-                "ALTER TABLE files ADD COLUMN stored INTEGER NOT NULL DEFAULT 0",
-                [],
-            )
-            .is_ok()
-        {
+        if add_column(&tx, "files", "stored INTEGER NOT NULL DEFAULT 0")? {
             tx.execute("UPDATE files SET stored=size", [])?;
         }
         tx.commit()?;
     }
     // Older databases: every file so far is an encrypted one (no plain name; ORCH-5069).
-    let _ = c.execute("ALTER TABLE files ADD COLUMN raw_name TEXT", []);
+    add_column(&c, "files", "raw_name TEXT")?;
     // Older databases: own domains get the proof re-check (ORCH-3687). Old verified rows have no proof_checked_at,
     // so the next sweep looks their proof up.
     for col in [
         "proof_checked_at TEXT",
         "proof_misses INTEGER NOT NULL DEFAULT 0",
     ] {
-        let _ = c.execute(&format!("ALTER TABLE app_domains ADD COLUMN {col}"), []);
+        add_column(&c, "app_domains", col)?;
     }
     // Older databases: apps get a reach (existing rows stay public).
-    let _ = c.execute(
-        "ALTER TABLE apps ADD COLUMN reach TEXT NOT NULL DEFAULT 'public'",
-        [],
-    );
+    add_column(&c, "apps", "reach TEXT NOT NULL DEFAULT 'public'")?;
     // Open-cap nonce: older rows get their own random value (never empty, never shared).
-    let _ = c.execute(
-        "ALTER TABLE apps ADD COLUMN cap_nonce TEXT NOT NULL DEFAULT ''",
-        [],
-    );
+    add_column(&c, "apps", "cap_nonce TEXT NOT NULL DEFAULT ''")?;
     c.execute(
         "UPDATE apps SET cap_nonce=lower(hex(randomblob(16))) WHERE cap_nonce=''",
         [],
@@ -1169,4 +1229,77 @@ pub fn s3_is_pointer(c: &Connection, key: &str) -> rusqlite::Result<bool> {
         [key],
         |r| r.get(0),
     )
+}
+
+#[cfg(test)]
+mod add_column_tests {
+    use super::*;
+
+    #[test]
+    fn adds_a_missing_column_once() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE t(a TEXT)").unwrap();
+        assert!(add_column(&c, "t", "b INTEGER NOT NULL DEFAULT 7").unwrap());
+        assert!(!add_column(&c, "t", "b INTEGER NOT NULL DEFAULT 7").unwrap());
+        c.execute("INSERT INTO t(a) VALUES('x')", []).unwrap();
+        let b: i64 = c.query_row("SELECT b FROM t", [], |r| r.get(0)).unwrap();
+        assert_eq!(b, 7);
+    }
+
+    /// An older database gets its columns and its rows keep working (the stored bytes take the claimed size).
+    #[test]
+    fn an_older_database_is_brought_up_and_keeps_its_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("publish.db");
+        {
+            let c = open(&path).unwrap();
+            c.execute_batch(
+                "ALTER TABLE files DROP COLUMN stored; ALTER TABLE apps DROP COLUMN reach;
+                 INSERT INTO files(id, workspace, size, created_at) VALUES('f1', 'w', 42, 'now');",
+            )
+            .unwrap();
+        }
+        let c = open(&path).unwrap();
+        let stored: i64 = c
+            .query_row("SELECT stored FROM files WHERE id='f1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored, 42);
+        assert!(!add_column(&c, "apps", "reach TEXT NOT NULL DEFAULT 'public'").unwrap());
+    }
+
+    /// A database from an older version that cannot be written: the start fails and says so in one sentence,
+    /// it never comes up without the column.
+    #[test]
+    fn a_database_that_cannot_be_written_fails_the_start_with_one_sentence() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("publish.db");
+        {
+            let c = open(&path).unwrap();
+            // as an older version left it; back to a rollback journal so the read-only open needs no side files
+            c.execute_batch("ALTER TABLE apps DROP COLUMN reach; PRAGMA journal_mode=DELETE;")
+                .unwrap();
+        }
+        let ro =
+            Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let e = add_column(&ro, "apps", "reach TEXT NOT NULL DEFAULT 'public'").unwrap_err();
+        assert!(
+            e.to_string().contains("adding the column apps.reach"),
+            "{e}"
+        );
+        let said = start_error(e);
+        assert!(
+            said.starts_with("The database could not be prepared for this version ("),
+            "{said}"
+        );
+        assert!(said.ends_with("then start again."), "{said}");
+        assert_eq!(said.matches(". ").count(), 0, "one sentence: {said}");
+    }
+
+    /// Any other failure than "already there" is an error too (here: the table is not there).
+    #[test]
+    fn another_failure_is_not_swallowed() {
+        let c = Connection::open_in_memory().unwrap();
+        let e = add_column(&c, "nope", "b TEXT").unwrap_err();
+        assert!(e.to_string().contains("adding the column nope.b"), "{e}");
+    }
 }

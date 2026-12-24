@@ -159,7 +159,9 @@ relay is a separate, explicit step of the relay client (relay-api.md, Problems),
   added up over every workspace of this computer. Every refused command adds one line to `refusals.jsonl` in the orch
   home: `{at, ws, cmd, text}`, `ws` a short hash of the workspace folder (never its name), `text` only the words of orch's own program, every value
   (a title, a name, a path, a number) as `…`; `null` when an add-on's own program refused (`cmd` is then the add-on alone). About 1 MB, then one older
-  file. Off with `diag.enabled off`. It never leaves the computer.
+  file. Off with `diag.enabled off`. `ticket`, when a helper's run was refused: a short hash of workspace and ticket. The file never leaves the computer.
+  A refusal seen 5 times on 3 tickets is reported once per computer (again when its number doubled) by the Lessons add-on as
+  a normal problem report, with `text` and the two numbers only; `refusals-told.json` in the orch home remembers it.
 - Checks (`orch/diag_checks/<name>.py`, `{name, verdict: problem|ok|cannot_check, fact, evidence[]}`):
   `run_gone_ticket_working`, `dead_lock_holder` (pid AND process start time), `no_heartbeat` ("progress unknown", never
   "hung"; a working run quiet over 30 min, a live session at its prompt or on a dialog is left out),

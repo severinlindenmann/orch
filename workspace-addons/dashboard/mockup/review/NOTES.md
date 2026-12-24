@@ -224,7 +224,8 @@ master rule as the product. This preserves the 24 px clearance from the pinned a
   "Closed without you" (W-043), then your own answers.
 - **List (O-05 D, O-06 D):** "Needs you · N waiting", five compact rows, **Next five** / **All N** / **First five**. Cards
   that wait for one cause are one row ("3 · Pull request not merged") with **Open**, which lists them; no button answers
-  several at once. No Compare button and no ticks; a card with a before and an after still shows both.
+  several at once. Two or more waiting cards a helper asked with the same `--group` name are one such row under that name
+  ("3 · Home look", ORCH-5058); a card alone in its set is a plain row. No Compare button and no ticks; a card with a before and an after still shows both.
 - **Evidence and cost (W-040, CX-02):** a pull request card has one evidence line ("Pull request #31 · checks passed,
   not merged · passed … · looked at …") and **Open pull request**; a button that starts paid helper work says the
   ticket's estimate or "cost not known" (never a made-up number). A result's Send back says "sends your changes for a

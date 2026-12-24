@@ -91,6 +91,14 @@ nothing. It is a display hint and never a right: the receiver's Chat folds a lon
 first, then Details) and shows a person's as written. A text without it, or with any other value, is treated as
 before (folded when long); an older receiver ignores the field. Example body: `{"text": "…", "via": "helper"}`.
 
+ORCH-5124 (additive, no new field): a receiver also reads `via: "dashboard"` on a
+text with no `ticket` and no `reply_to` as "a person typed this in Chat" and keeps it a line of the conversation
+(no ticket, no card, no helper, no `Passed on` receipt; `Read` follows as usual), or passes it to the one ticket
+of its own that waits for an answer from the sender (as a reply link to that ticket's question would). It never
+makes a new ticket, a card or a right: the only work it can continue is a ticket that itself asked the sender. A sender sets `dashboard` only for words a person wrote (the dashboard's Chat,
+`orch chat send`, a person's own `orch relay send`); a text without the field, or with `helper`, is handled as
+before on every receiver.
+
 ### Receipts between workspaces (ORCH-2348)
 
 No new route, no new field: a receipt is an ordinary `text` message the receiving workspace's orch sends by itself,
@@ -129,6 +137,8 @@ with `body.update.kind = "ack"` and `reply_to` = the id of the message it is abo
   any other update; a sender that hears nothing shows `Sent` as before.
 - A receipt is not an answer. The sender's orch asks its own person once (a ticket question, three options) when a
   text or file about an open ticket has had no answer from that workspace for 3 days.
+  Once that workspace has written on the ticket (or the message replies to one of its messages), only a message with
+  a question mark in its words is waited on: a closing thank-you never becomes a question (ORCH-5079).
 
 ### Result of a handed-over task (ORCH-2530)
 
@@ -461,8 +471,9 @@ rule at runtime (no one deletes anything by hand):
   (the relay remembers a removed phone's name for 90 days, `removed_devices`; the admin's Remove says "was removed in
   the relay admin").
 - **Workspace unlinked**: its token stops working (`401`), `unlinked_at` is set; name, rules and history stay. It is not
-  listed in any directory, and every message to it (workspace v1/v2, phone send) is refused `403 not_allowed`
-  (`<name> was unlinked from the relay …`). The admin's **Replace access key** (`POST /admin/api/workspaces/<id>/token`)
+  listed in any directory, and every message to it (workspace v1/v2, phone send, an answer to its question from a
+  workspace, a phone or a device) is refused `403 not_allowed` (`<name> was unlinked from the relay …`). A call to one
+  of its webhook or Inbox addresses is refused `403 not_allowed` too, without its name; nothing is stored. The admin's **Replace access key** (`POST /admin/api/workspaces/<id>/token`)
   links it again; the limit then counts from that moment.
 - **Fields** (admin `GET /admin/api/phones` and `/admin/api/workspaces` items, and the directory cards in
   `/v1/refresh` → `workspaces.workspaces[]` and `workspaces.phones[]`; workspaces.schema.json): `last_contact` (time or
@@ -622,7 +633,7 @@ that note (a bare `changes` is nothing to send: history line only). Attributed `
 
 **Relay rules** (`422` unless noted; every entry of vectors/proposal-result-v1.json `relay` is replayed against the relay itself): the schema shape and canonical `text` hold, and `type` is `text`; `to` is `phones` for made and a `ph_…` for refused/decided (a `to` workspace is refused); `reply_to` is a question this sender sent whose `body.proposal` is `make_ticket` (`404` for any message not sent by this sender, including unknown ids, so no id is confirmed; `403 not_allowed` for the sender's own message that is no proposal question); a `ph_…` target must be paired with the sender (else `403 not_allowed`) and, for refused and decided, must be the phone whose answer to that proposal the relay stored (the relay keeps only the first answer per question; a later one is `409 already_answered`; else `403 not_allowed`); at most one made-or-refused per `reply_to` (a second one with another id is `409 conflict`; the same message id again is the normal `200 duplicate`); `decided` is allowed after a made. A phone cannot send the field: `POST /v1/phone/send` has no such field, it is ignored, and the stored text never carries it. It is stored and listed like any text, but the relay never pushes it, it never uses the text push budget, and (phone rule, below) it is not an unread message.
 
-**Phone card.** `make` shows "Making ticket..." until the result arrives. After 2 minutes, or when the workspace is not live (mobile-mode heartbeat), it shows "Waiting for <workspace>..." and still accepts a late result. Results apply only to the proposal in `reply_to` (an unknown `reply_to` is ignored); for one `reply_to` a `made` is final: a later `refused` or `decided` never replaces it. `decided` with a key shows the ticket, without a key it closes the card. Results never count as unread or badge. An old phone keeps the old card and the plain line in the chat.
+**Phone card.** `make` shows "Making ticket..." until the result arrives. After 2 minutes, or when the workspace is not live, it shows "Waiting for <workspace>..." and still accepts a late result. Results apply only to the proposal in `reply_to` (an unknown `reply_to` is ignored); for one `reply_to` a `made` is final: a later `refused` or `decided` never replaces it. `decided` with a key shows the ticket, without a key it closes the card. Results never count as unread or badge. An old phone keeps the old card and the plain line in the chat.
 
 **Review cards on the phone** (Review stack; message.schema.json `$defs/question` `digest`/`card`/`card_files`, `$defs/review_card`,
 `$defs/verdict`, `$defs/review_result`; phone-api.schema.json `answer_request.verdict`; vectors/review-card-v1.json and the
@@ -888,7 +899,7 @@ like any top-level field (so `/v1/phone/questions` and `/v1/phone/messages` show
 puts it first in the push body: `"DM1-12 · <body as above>"` (still max 120 chars). Pushes with a ticket also carry `"ticket"`
 and `"key"`. The phone only displays the key; `ticket` stays the reference.
 Pushes go to the phones the message is for: `phones` = every paired phone with the sender on its list, `ph_…` = that phone.
-**Muted:** no push to a phone while ANY of these is active (`"forever"` or a time in the future; a past time is off): its **mute all** (`mute_all_until`, every push of any kind, Mobile-mode pushes included), its mute of the **sending workspace** (`muted_until`), or its mute of the **group** named in the message's `body.group` or `body.group_ref` (`PATCH /v1/phone/groups/…`, matched on host AND id). The message is stored and listed as usual; only the push is skipped. The phone computes durations in local time and sends UTC ("1 hour", "Until tomorrow 8:00", "Until I turn it back on" = `"forever"`). A group mute also silences that group's approval questions (`group_ref`; the owner's mute choice, no exemption). Mute all covers every APNs push the relay sends (texts, questions, Mobile-mode pushes); refresh hints are not APNs pushes and are unaffected. When a workspace leaves a phone's list (phone `DELETE`, admin untick or delete) that phone's group mutes of that host are deleted (they free the cap and do not come back on a re-invitation); `muted_until: null` for such a host still answers `200`. Signout and phone removal delete mute all and all group mutes. vectors/mute-v1.json.
+**Muted:** no push to a phone while ANY of these is active (`"forever"` or a time in the future; a past time is off): its **mute all** (`mute_all_until`, every push of any kind), its mute of the **sending workspace** (`muted_until`), or its mute of the **group** named in the message's `body.group` or `body.group_ref` (`PATCH /v1/phone/groups/…`, matched on host AND id). The message is stored and listed as usual; only the push is skipped. The phone computes durations in local time and sends UTC ("1 hour", "Until tomorrow 8:00", "Until I turn it back on" = `"forever"`). A group mute also silences that group's approval questions (`group_ref`; the owner's mute choice, no exemption). Mute all covers every APNs push the relay sends (texts, questions); refresh hints are not APNs pushes and are unaffected. When a workspace leaves a phone's list (phone `DELETE`, admin untick or delete) that phone's group mutes of that host are deleted (they free the cap and do not come back on a re-invitation); `muted_until: null` for such a host still answers `200`. Signout and phone removal delete mute all and all group mutes. vectors/mute-v1.json.
 
 Admin prompt for a workspace (shown once): `orch addon add relay --yes` then `orch relay connect https://relay.severin.io --workspace ws_…`,
 which asks for the token `orn_…` (hidden typing) or reads it from standard input; the text gives the token on its own
