@@ -274,7 +274,8 @@ def test_a_run_on_another_account_starts_fresh_when_the_conversation_is_not_ther
     assert p["fresh_why"] == "Started fresh from the ticket: the earlier conversation is not kept on second."
     own()  # held on that account: continued there
     p = runs.plan(proj, tid, agent="claude")
-    assert p["resumed"] is True and p["session"] == SID and p["argv"][:5] == ["/bin/switcher", "run", "2", "--alone", "--"]
+    assert p["resumed"] is True and p["session"] == SID
+    assert p["argv"][:5] == ["/bin/switcher", "run", "2", "--alone", "--"]
     runs.release(proj, tid, rec["run"])
 
 
