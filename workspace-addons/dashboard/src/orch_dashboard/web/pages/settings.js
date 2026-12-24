@@ -2788,7 +2788,8 @@ function appVariables(app, d, down) {
     const label = add.textContent; add.textContent = 'Saving…';
     const result = await act('app.env.set', {name:app.name, var:name, value});
     busy = false; add.textContent = label;
-    if (!result.ok) { fail(result.text || 'That did not work. Try again.'); check(); return; }
+    // a refusal changed nothing; a saved value the app did not start with (ORCH-5610) is in the list: read it again
+    if (!result.ok) { fail(result.text || 'That did not work. Try again.'); await load(); return; }
     nameIn.value = ''; valueIn.value = '';
     const running = app.status === 'running';
     window.orch.toast('Saved ' + name + '. ' + (running ? app.name + ' restarted and uses it now.' : 'It applies when ' + app.name + ' starts.'), 'ok');
