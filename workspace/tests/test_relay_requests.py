@@ -440,3 +440,17 @@ def test_a_message_moved_onto_a_ticket_that_does_not_wait_is_as_before(proj, run
     assert relay.pickups(proj, waiting=True) == []
     (row,) = relay.pickups(proj)
     assert row["not_started"].startswith("the person moved")
+
+
+def test_a_move_promises_no_start_when_the_pickup_list_is_busy(proj, run, rel, monkeypatch):
+    mid = "m_reqs000000000055"
+    waits, _ = _answer_as_a_request(proj, run, rel, mid)
+
+    def busy(*a, **k):
+        raise OSError("busy")
+
+    with monkeypatch.context() as m:
+        m.setattr(relay, "_pickups_edit", busy)
+        code, out, _ = run("chat", "move", mid, waits["key"])
+    assert code == 0, out
+    assert "its helper gets this next" not in out

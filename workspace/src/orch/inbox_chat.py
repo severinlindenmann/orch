@@ -384,10 +384,11 @@ def _answer_for_a_wait(root: Path, item: dict, t: dict, by: str) -> bool:
 
 def _pickup_moved(
     root: Path, item: dict, left: str | None, to: dict | None, to_words: str, held: bool
-) -> None:
+) -> bool:
     """ORCH-5722: the pickup list follows a person's move of a workspace's message. `to`: the waiting ticket
     whose helper the next pass starts with it (a fresh pickup, as `orch relay move` makes one). Else the
-    pickup such a move made for the ticket it now leaves (`left`) starts nothing any more."""
+    pickup such a move made for the ticket it now leaves (`left`) starts nothing any more.
+    False: the list could not be written, so no start may be promised."""
     from orch import relay  # relay imports inbox_sorted
 
     mid = item["id"]
@@ -413,6 +414,8 @@ def _pickup_moved(
     with contextlib.suppress(OSError, Refused):  # the list is busy: the note is on the ticket either way
         with contextlib.nullcontext() if held else relay.locked(root):  # not reentrant
             relay._pickups_edit(root, fn)
+        return True
+    return False
 
 
 def move(root: Path, mid: str, to: str, *, by: str, title: str = "", held: bool = False) -> dict:
@@ -509,8 +512,10 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "", held: bool 
                     res["request_waiting"] = done["kept"]
     if item.get("source") == "workspace" and (wake is not None or not same):
         # last: after the request ticket it left let go of its own pickup
-        _pickup_moved(root, item, old["id"] if old is not None else gid, wake, _words_for(target), held)
-        if wake is not None:
+        listed = _pickup_moved(
+            root, item, old["id"] if old is not None else gid, wake, _words_for(target), held
+        )
+        if wake is not None and listed:
             res["started"], _ = "next", res.pop("why_not", None)
     return res
 
