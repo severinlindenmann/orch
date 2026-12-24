@@ -393,7 +393,8 @@ extension AppModel {
         if option.kind == .own { v2OwnWords[card.id] = option.label }
         setV2Pending(card.id, option.id); haptic(.light)
         // other words are another answer; the same words again are the same message
-        let key = "answer|" + card.id + "|" + option.id + (option.kind == .own ? "|" + V2.sha256(option.label).prefix(16) : "")
+        let words = option.kind == .own ? "|\(V2.sha256(option.label).prefix(16))" : ""
+        let key = "answer|\(card.id)|\(option.id)\(words)"
         let msg = choiceMessage(key) { V2Build.answer(card, option: option, phone: phone, clientId: $0) }
         do {
             try await sendDevice(msg)

@@ -1237,7 +1237,7 @@ enum MockV2 {
         let from = MockRelay.pilatus
         var request: [String: JSONValue] = [
             "question_id": .string("q7"), "respondents": .array([.string("human:owner")]),
-            "options": .array(options.enumerated().map { i, label in
+            "options": .array(options.enumerated().map { (i, label) -> JSONValue in
                 var o: [String: JSONValue] = ["id": .string(label.lowercased().replacingOccurrences(of: " ", with: "_")), "label": .string(label)]
                 if i == 0 { o["recommended"] = .bool(true) }
                 return .object(o)

@@ -476,7 +476,7 @@ struct V2Fold: Codable, Equatable, Sendable {
     /// The newest full page's revision of "<workspace>|<ticket>" (ORCH-3541: Load on open ends when a newer one came).
     func fullRev(_ key: String) -> Int? { fullRevs[key] }
     /// Forget the ticket pages of some workspaces, with their revisions, so a later read of the feed brings them back.
-    mutating func dropTickets(of gone: (String) -> Bool) {
+    mutating func dropTickets(of gone: @escaping (String) -> Bool) {
         let keep = { (key: String) in !gone(String(key.prefix { $0 != "|" })) }
         tickets = tickets.filter { keep($0.key) }
         fullRevs = fullRevs.filter { keep($0.key) }
@@ -808,8 +808,10 @@ enum V2Build {
     /// Own words as the one-line summary every message needs (§4.1): no line breaks, at most 200 characters, never a
     /// code block or a table row. The whole text is in `answer.text`.
     static func ownSummary(_ words: String) -> String {
-        let clean = String(String.UnicodeScalarView(words.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) ? " " : $0 }))
-        let line = clean.split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
+        let breaks = CharacterSet.controlCharacters.union(.newlines), space: Unicode.Scalar = " "
+        var clean = String.UnicodeScalarView()
+        for u in words.unicodeScalars { clean.append(breaks.contains(u) ? space : u) }
+        let line = String(clean).split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
         if line.isEmpty || line.contains("```") || line.contains("~~~") || line.hasPrefix("|") { return "Answered in own words" }
         let u = line.unicodeScalars
         return u.count > 200 ? String(String.UnicodeScalarView(u.prefix(199))) + "…" : line
