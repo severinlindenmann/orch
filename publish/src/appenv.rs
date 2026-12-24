@@ -5,8 +5,9 @@
 //! shown.
 //!
 //! At rest (ORCH-2590) the values are encrypted: AES-256-GCM with the server's own app-variable key
-//! (`ORCH_PUBLISH_ENV_KEY_FILE`, default `<data>/app-env.key`, 32 random bytes made on first use, 0600, refused
-//! when others may read it), a random 12-byte nonce per write and the app's name as AAD, so a file copied to
+//! (`ORCH_PUBLISH_ENV_KEY_FILE`, default `<data>/app-env.key`, 32 random bytes as 64 hex characters, made on
+//! first use, 0600, refused when others may read it), a random 12-byte nonce per write and the app's name as
+//! AAD, so a file copied to
 //! another app's name does not open. The file keeps the names and set times in plain text (they may be shown)
 //! and the values only inside `sealed`. A file of the older plain form is read once and written sealed
 //! (`seal_old`, at server start). The env file a starting app reads is removed once the start is over
@@ -127,7 +128,8 @@ pub fn key(cfg: &Config) -> Result<Key, String> {
     key_file(&cfg.env_key_file, "app variable key")
 }
 
-/// A 32-byte key in its own file, made when there is none (`what` names it in an error).
+/// A 32-byte key in its own file, made when there is none (`what` names it in an error). A new file holds the
+/// key as 64 hex characters, so it can be copied into a password manager; an older raw file is read as it is.
 pub fn key_file(p: &Path, what: &str) -> Result<Key, String> {
     let bad = |why: &str| format!("{what} {}: {why}", p.display());
     match read_key(p) {
@@ -149,7 +151,7 @@ pub fn key_file(p: &Path, what: &str) -> Result<Key, String> {
     }
     match o
         .open(p)
-        .and_then(|mut f| f.write_all(&k).and_then(|_| f.sync_all()))
+        .and_then(|mut f| f.write_all(crate::s3::hex(&k).as_bytes()).and_then(|_| f.sync_all()))
     {
         Ok(()) => Ok(k),
         // another start made it meanwhile: use that one
@@ -184,8 +186,28 @@ fn read_key(p: &Path) -> std::io::Result<Key> {
     }
     let mut raw = Vec::new();
     std::io::Read::read_to_end(&mut f, &mut raw)?;
-    raw.try_into()
-        .map_err(|_| std::io::Error::other("it must hold exactly 32 random bytes"))
+    parse_key(&raw).ok_or_else(|| {
+        std::io::Error::other(
+            "it must hold 32 random bytes, as 64 hex characters or as the bytes themselves",
+        )
+    })
+}
+
+/// What a key file holds: 64 hex characters, text an admin can copy and put back (a line end and capitals are
+/// fine), or the 32 bytes themselves, as servers installed before ORCH-5639 have them.
+fn parse_key(raw: &[u8]) -> Option<Key> {
+    if let Ok(k) = Key::try_from(raw) {
+        return Some(k);
+    }
+    let t = std::str::from_utf8(raw).ok()?.trim();
+    if t.len() != 64 || !t.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut k = [0u8; 32];
+    for (i, b) in k.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&t[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(k)
 }
 
 fn seal(key: &Key, app: &str, plain: &[u8]) -> Vec<u8> {
