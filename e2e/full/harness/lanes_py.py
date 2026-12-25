@@ -713,9 +713,8 @@ def lane_u(env, out: Path, rcv: Receiver) -> Lane:
 TEST_LINE = None
 
 # phone tests with an expected failure the owner already knows about (reported as known, not as new)
-KNOWN_PHONE_FAILURES = {
-    "test16": "bug 4 (harness Done topics) is being fixed by orch-dev-60; test16 records an expected failure until then",
-}
+# (none now: the harness makes Done topics, mk_done_topic in e2e/scenarios_sim.py, and test16 follows draft A, ORCH-5622)
+KNOWN_PHONE_FAILURES: dict[str, str] = {}
 
 
 def parse_xcode_tests(text: str) -> list[dict]:

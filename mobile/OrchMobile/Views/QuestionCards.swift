@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct QuestionCard: View {
+struct QuestionCard: View, Equatable {
     let item: ConvItem
     let conversationId: ConversationID
     var onReply: (Question) -> Void
@@ -11,6 +11,12 @@ struct QuestionCard: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showOther = false
+    /// The closures do the same for the same question, so they are left out (ORCH-4238). What the card reads from the
+    /// model (pending answer, ticks, undo) redraws it by itself.
+    nonisolated static func == (a: QuestionCard, b: QuestionCard) -> Bool {
+        a.item == b.item && a.conversationId == b.conversationId && a.isStale == b.isStale
+            && a.position?.n == b.position?.n && a.position?.of == b.position?.of
+    }
 
     var body: some View {
         if let q = item.question {
@@ -341,6 +347,7 @@ enum QuestionCardRules {
     /// What a button reads for an option: the allow wording for permissions, otherwise `optionText` among the card's options.
     static func label(_ q: Question, _ option: String) -> String {
         if q.isAllow { return option == "No" ? "Don't allow" : q.label(option) }
+        if let card = q.message.body.card, q.message.body.options.isEmpty { return ReviewCard.liveWord(option, link: card.kind == .link) }
         return optionText(option, among: q.message.body.options)
     }
 

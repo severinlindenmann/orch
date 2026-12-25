@@ -115,3 +115,12 @@ def test_any_other_command_is_for_the_helper_or_a_card_with_the_terminal(proj, r
 )
 def test_the_command_a_card_takes_is_found_in_a_sentence(proj, text, command):
     assert runcard.command_in(proj, text) == command
+
+
+def test_an_option_has_one_limit_and_the_refusal_says_what_to_do(proj, run, new_ticket):
+    """ORCH-4882: `orch ask` holds the one limit of an option; every page then takes what was asked."""
+    tid = new_ticket("Deposit")
+    code, out, err = run("ask", tid, "How?", "--option", "x" * 2001, "--option", "No", "--by", "agent:helper")
+    assert code == 2 and "at most 2000 characters. Shorten it" in out + err
+    assert tickets.load(proj, tid)["questions"] == []
+    assert run("ask", tid, "How?", "--option", "x" * 2000, "--option", "No", "--by", "agent:helper")[0] == 0
