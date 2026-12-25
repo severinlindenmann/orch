@@ -25,6 +25,11 @@ merges, so sync holds a changed block until a person allows it.
 - `orch pull-requests needs [--json]` (manifest `needs = true`): rows of `contracts/needs.schema.json` for
   `orch needs`, one per check that blocks the queue now: id `pull-requests:blocked:<repo>:<base>` (characters
   outside the id pattern become `.`), kind `pull-requests:blocked`, ticket null, tone `bad`, `cli` how to add the fix.
+- `orch pull-requests health [--json]` (manifest `[[home_card]]` Health, ORCH-4649): an `orch.addon-view/1` answer with
+  one `chips` row: relay and publish (only the ones turned on and connected here), the last finished checks of the
+  branch the queue last worked on, and the merge queue. The background service asks every 5 minutes (`GET /health`
+  without a token, one `gh run list`) and keeps the answers in `.orch/addons/pull-requests/health.json`; this command
+  asks no server and reads the queue as it is now.
 - `orch pull-requests queue local-checks [--last N] [--json]`: the local check (`group_check`): groups checked side by side
   and how many gave the same verdict as GitHub, and for `local` the minutes from built to merged at the middle over
   the last N groups (default 20) and how many went to GitHub because the check broke.
