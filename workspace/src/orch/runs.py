@@ -55,7 +55,7 @@ FINISHED = ("review", "done", "dropped")  # as runs_live.FINISHED
 LOCK_STALE_SECONDS = 30
 MAX_DRAIN_TURNS = 10
 HANG_AGAIN = (
-    "The agent hung before it could read the latest input; it is delivered again after a hang with the next "
+    "The helper hung before it could read the latest input; it is delivered again after a hang with the next "
     "start. Check if it already acted on it."
 )
 NOT_STARTED = "orch could not start the agent: "  # how a turn whose program never started begins (rc 127)
@@ -815,7 +815,7 @@ def _busy(rec: dict, why: str, queued: bool) -> Busy:
 
     when = net.when(rec.get("started_at"))  # local time, like orch run status
     return Busy(
-        f"An agent is already working on this ticket (started by {rec.get('by', 'someone')} {when}). "
+        f"A helper is already working on this ticket (started by {rec.get('by', 'someone')} {when}). "
         f"{why}".strip(),
         {
             "holder": {"by": rec.get("by"), "run": rec.get("run")},
@@ -889,7 +889,7 @@ def claim(
                     why = f'To give it more work: orch run send {_ref(ticket, tid)} "<what to do>"'
                 elif isinstance(cur.get("pid"), int):
                     why = (
-                        "Your request is saved; it goes in when the agent is done. "
+                        "Your request is saved; it goes in when the helper is done. "
                         f'To give it new information now: orch run send {_ref(ticket, tid)} "<text>"'
                     )
                 else:  # a claim made by hand (orch run claim): no process of orch's to look at (#2055)
@@ -1067,8 +1067,11 @@ def one_ticket(root: Path, tid: str) -> None:
         )
 
 
-def release(root: Path, tid: str, run: str | None = None, keep_if_pending: bool = False) -> dict:
-    """End a claim. With keep_if_pending the claim stays while input waits (the wrapper runs once more)."""
+def release(
+    root: Path, tid: str, run: str | None = None, keep_if_pending: bool = False, failed: bool = False
+) -> dict:
+    """End a claim. With keep_if_pending the claim stays while input waits (the wrapper runs once more).
+    `failed`: the run ended with an error; its record on the ticket says so (tickets.run_ended)."""
     with locked(root, tid):
         rec = read(root, tid)
         if not rec or (run and rec["run"] != run):
@@ -1080,7 +1083,7 @@ def release(root: Path, tid: str, run: str | None = None, keep_if_pending: bool 
         # the claim gone reads a finished record (ORCH-2215). The ticket write waits 5 s at most for its own
         # lock and nothing that holds that lock waits for this one.
         with contextlib.suppress(Exception):
-            tickets.run_ended(root, tid, rec["run"])
+            tickets.run_ended(root, tid, rec["run"], failed)
         with contextlib.suppress(Exception):  # ORCH-4721: finished, so this conversation is over
             if tickets.load(root, tid).get("status") in FINISHED:
                 tickets.end_sessions(root, tid)
@@ -1449,7 +1452,7 @@ def start_failure_reason(root: Path, rec: dict) -> str:
     with contextlib.suppress(Exception):
         binary = (adapters.load(name, root).get("detect") or {}).get("binary")
         if binary and not adapters.find_binary(binary):
-            return "agent command not found"
+            return "helper command not found"
     tail = ""
     log = rec.get("log")
     if log:
@@ -1560,7 +1563,7 @@ def check_start_timeout(root: Path, tid: str, at: float | None = None) -> str | 
         if rec.get("mode") == "live" and _live_pane_has_output(root, tid, rec, at):
             return None
         reason = start_failure_reason(root, rec)
-        text = f"Couldn't start the agent: {reason}"
+        text = f"Couldn't start the helper: {reason}"
         with locked(root, tid):  # decide and release in one step: a run that got its agent meanwhile stays
             cur = read(root, tid)
             if not cur or cur["run"] != rec["run"] or not _stuck(cur, at):
@@ -1658,7 +1661,7 @@ def _say_start_failed(root: Path, tid: str, rec: dict, text: str) -> None:
         with contextlib.suppress(OSError), open_log(root / rec["log"]) as f:
             f.write((text + "\n").encode("utf-8"))
             if detail:  # the agent's own last line, for the person who opens this log: redacted
-                f.write(("orch: the agent's last line was: " + detail + "\n").encode("utf-8"))
+                f.write(("orch: the helper's last line was: " + detail + "\n").encode("utf-8"))
     with contextlib.suppress(Exception):
         tickets.log(root, tid, text, "orch")
     if rec.get("prepare"):  # Prepare fails quietly: the ticket stays in Backlog as saved (ORCH-738)
@@ -2941,12 +2944,12 @@ def start(
         mode = "live" if live_ok else "oneshot"
         if not live_ok and a["capabilities"].get("interactive_tmux") and os.name != "nt":
             notes.append(
-                "tmux is not installed, so the agent works one step at a time: watch it in Focus. "
+                "tmux is not installed, so the helper works one step at a time: watch it in Focus. "
                 "For a live session you can open, install tmux (on a Mac: brew install tmux)."
             )
     elif mode == "live" and not live_ok:
         notes.append(
-            "A live session needs tmux and an agent that can run interactively; working one turn at a time."
+            "A live session needs tmux and a helper that can run interactively; working one turn at a time."
         )
         mode = "oneshot"
     # why a one-step run has no terminal to watch, on its record for every start (dashboard, CLI, Focus,
@@ -3688,7 +3691,7 @@ def wrap(root: Path, run: str, tid: str, name: str, argv: list[str], **kw) -> in
             if rec and rec["run"] == run and _running(rec.get("agent_pid"), rec.get("agent_pid_started")):
                 kill_tree(rec["agent_pid"])
         with contextlib.suppress(Exception):
-            release(root, tid, run)
+            release(root, tid, run, failed=True)
         with contextlib.suppress(Exception):
             settle(root, tid, f"agent:{name}", ignore_input=True)
         raise
@@ -3756,6 +3759,7 @@ def _wrap(
 
     turns = 0
     sent_on = False
+    limit_said = False  # ORCH-5711: the usage limit is said once per run, however many turns stop on it
     base_env = env
     env = _permission_env(root, tid, name, base_env)  # the first turn: planned by the caller just now
     while True:
@@ -3778,7 +3782,7 @@ def _wrap(
         )
         if flags.get("hung"):  # no sign of life: stop it and start fresh once (its session was never saved)
             with contextlib.suppress(Exception):
-                said = f"The agent showed no sign of life for {round(watch)} seconds. orch stopped it and "
+                said = f"The helper showed no sign of life for {round(watch)} seconds. orch stopped it and "
                 tickets.log(root, tid, said + "started it again fresh.", "orch")
             p = plan(
                 root, tid, fresh=True, mode=mode, allow=allow, agent=name, items=turn_items,
@@ -3819,7 +3823,7 @@ def _wrap(
                 tickets.record_session(root, tid, name, sid, host())
             else:
                 with contextlib.suppress(Exception):
-                    tickets.log(root, tid, "Skipped recording an invalid agent session id.", "orch")
+                    tickets.log(root, tid, "Skipped recording an invalid session id.", "orch")
         turns += 1
         if rc == 0 and mode == "oneshot":
             _switch_turn(root, tid, run)  # ORCH-5710: moved up in this turn: the next one, on the new model
@@ -3828,30 +3832,43 @@ def _wrap(
             if not sent_on and adapters.load(name, root)["capabilities"]["resume"]:
                 sent_on = _send_on(root, tid)  # ORCH-4721: once a run, one more turn for its open tasks
         why = failure_text(rc, out)
+        hit = None  # the usage limit it stopped on
         crashed = False  # ORCH-4721: the second crash in a row: no further turn
         now = read(root, tid)
         if why is not None and now and now["run"] == run and now.get("stop_requested"):
             why = None  # we stopped it ourselves (Windows has no SIGTERM handler): a normal end
         if why is not None:  # a person sees why nothing happened (in the ticket's history, Home and Focus)
+            from orch import limitstop
+
+            # ORCH-5711: a stop on the usage limit is said once, in orch's own sentence, never also in the
+            # tool's raw words
+            with contextlib.suppress(Exception):
+                hit = limitstop.from_output(out, why)
+            limit_line = limitstop.stopped_text(hit) if hit is not None else None
             if turns == 1 and not resumed and not adapters.parse_session(name, out, root):  # never got going
                 with contextlib.suppress(Exception):
                     tickets.wait_for_start(
-                        root, tid, f"The agent stopped before it got going: {why}", f"agent:{name}"
+                        root,
+                        tid,
+                        limit_line or f"The helper stopped before it got going: {why}",
+                        f"agent:{name}",
                     )
             with contextlib.suppress(Exception):
-                tickets.log(root, tid, f"The helper stopped with an error: {why}", f"agent:{name}")
+                if limit_line is None:
+                    tickets.log(root, tid, f"The helper stopped with an error: {why}", f"agent:{name}")
+                elif not limit_said:
+                    limit_said = True
+                    tickets.log(root, tid, limit_line, "agent:helper-watcher")
             with contextlib.suppress(Exception):  # ORCH-179: the watcher starts it again after the reset
-                from orch import limitstop
-
-                hit = limitstop.from_output(out, why)
-                if hit is not None and limitstop.note(root, tid, hit):
-                    tickets.log(root, tid, limitstop.stopped_text(hit), "agent:helper-watcher")
+                if hit is not None:
+                    limitstop.note(root, tid, hit)
                 if hit is None and rc not in crashstop.SIGNAL_CODES and rc >= 0:
                     crashed = crashstop.note(root, tid, rec.get("started_at"), f"agent:{name}")
         elif rc == 0:  # a stop is neither a crash nor a good run: the count stays
             with contextlib.suppress(Exception):
                 crashstop.clear(root, tid)
-        if rec.get("prepare"):  # marked before the claim goes, so a Start right after sees how it ended
+        prepared = bool(rec.get("prepare"))  # this turn was Prepare, not work on the ticket
+        if prepared:  # marked before the claim goes, so a Start right after sees how it ended
             _prepare_end(root, tid, run, rc, f"agent:{name}", spent)
             starter = _start_pressed(root, tid) if rc == 0 else None
             # a person pressed Start meanwhile and Prepare ended well: the same conversation goes on into the
@@ -3872,12 +3889,16 @@ def _wrap(
             and not rec.get("prepare") and not crashed
             and not (rc == 127 and out.startswith(NOT_STARTED))
         )  # fmt: skip
-        if release(root, tid, run, keep_if_pending=drain)["released"]:
+        if release(root, tid, run, keep_if_pending=drain, failed=why is not None)["released"]:
             if key is not None and key["turns"]:  # what the run cost on its credit, or that it is unknown
                 with contextlib.suppress(Exception):
                     tickets.log(root, tid, keystart.end_line(credit, key["turns"]), f"agent:{name}")
             # ended without finishing or asking: not Working any more (anything still waiting stays queued)
-            settle(root, tid, f"agent:{name}", ignore_input=True)
+            # ORCH-5711: the usage limit's line already says it stopped. The end of Prepare is no stop: the
+            # work has not begun, and a Start pressed meanwhile waits in line and begins by itself
+            quiet = hit is not None or (prepared and bool(undelivered(root, tid)))
+            text = tickets.NOT_STARTED_TEXT if prepared else None
+            settle(root, tid, f"agent:{name}", say=not quiet, ignore_input=True, text=text)
             # ORCH-2541: a place is free (and orch's own pace for the starts no person made has passed):
             # start the line, as a live session's end does. Without it a start held only by that pace (a
             # wake-up due with a repeat) waited for good where no helper watcher runs (Windows VM smoke)
@@ -4025,7 +4046,7 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
         said = (
             f"orch could not hand the API key to the helper: {e}"
             if isinstance(e, Refused)
-            else f"The agent could not be started: {e}"
+            else f"The helper could not be started: {e}"
         )
         print(said if isinstance(e, Refused) else f"orch could not start the agent: {e}", file=sys.stderr)
         if meter is not None:  # the session never ran: it cost nothing (not unknown)
@@ -4036,7 +4057,7 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
         with contextlib.suppress(Exception):
             tickets.wait_for_start(root, tid, said, f"agent:{name}")
         _close_door()
-        release(root, tid, run)
+        release(root, tid, run, failed=True)
         return 127 if isinstance(e, OSError) else 1
     finally:
         env = {}  # nothing below needs it; a key in it does not stay around in this frame
@@ -4077,10 +4098,11 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
     if new_session and rc == 0:
         tickets.record_session(root, tid, name, new_session, host())
     now = read(root, tid)
-    said = None
+    said, failed = None, False
     if now and now["run"] == run and not now.get("stop_requested"):  # a person sees it ended (not our Stop)
         said = "The live session ended."
-        if rc > 0:  # a signal (negative rc) is a plain end, not an error
+        failed = rc > 0  # a signal (negative rc) is a plain end, not an error
+        if failed:
             said = f"The live session ended with an error (exit code {rc})."
         with contextlib.suppress(Exception):
             tickets.log(root, tid, said, f"agent:{name}")
@@ -4092,7 +4114,7 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
             elif rc > 0 and rc not in crashstop.SIGNAL_CODES and tend.limit_of(root, now) is None:
                 crashstop.note(root, tid, now.get("started_at"), f"agent:{name}")
     again = bool(now and now["run"] == run and now.get("restart") and now.get("live_retry"))
-    release(root, tid, run)  # input still waiting stays in the pending file for the next start
+    release(root, tid, run, failed=failed)  # input still waiting stays in the pending file for the next start
     # no agent reads what waits now: Ready, the input stays queued (the automation host may start the next)
     settle(root, tid, f"agent:{name}", say=said is None, ignore_input=True)
     if again:  # orch ended the session itself (input not taken): start once more, one step at a time

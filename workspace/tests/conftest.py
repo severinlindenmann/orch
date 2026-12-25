@@ -564,7 +564,10 @@ def child_trust(proj, tmp_path_factory, monkeypatch):  # after proj, which clear
 
 @pytest.fixture
 def run(capsys):
+    from orch import ticketindex
+
     def _run(*argv):
+        ticketindex._KEPT.clear()  # a command is its own process: it knows only what the files say
         code = cli.main(list(argv))
         cap = capsys.readouterr()
         return code, cap.out, cap.err

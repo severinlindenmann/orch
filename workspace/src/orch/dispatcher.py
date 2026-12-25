@@ -352,7 +352,7 @@ def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
     if not isinstance(tid, str):
         return "it is not a ticket"
     if t.get("status") not in PICKABLE:
-        return "it is not in Ready"
+        return "it is not in To do"
     if tid in (queued if queued is not None else {x for x, _ in runs_live.waiting_line(root)}):
         return "it already waits in line for a helper"
     if t.get("waiting_on") or _open_question(t):
@@ -399,7 +399,8 @@ def candidates(root: Path, every: list[dict] | None = None) -> list[dict]:
 # ---------------------------------------------------------------- Backlog to Ready (ORCH-4652)
 
 _KEPT = re.compile(r"\W*(later|draft|plan|experiment|feature wish)\b", re.I)  # a title that says: not now
-_MOVED = "Moved to Ready by the dispatcher:"
+_MOVED = "Moved to To do by the dispatcher:"
+_MOVED_ALL = (_MOVED, "Moved to Ready by the dispatcher:")  # the second: lines written before 24 Dec 2026
 
 
 def _from_outside(t: dict, own: set[str]) -> bool:
@@ -458,7 +459,7 @@ def _held_above(t: dict, by_id: dict[str, dict], own: set[str]) -> bool:
 def _moved_before(root: Path, t: dict) -> bool:
     """The dispatcher moved it once already, so a person put it back: it stays in Backlog."""
     return any(
-        h.get("by") == BY and str(h.get("text") or "").startswith(_MOVED) for h in history.lines(root, t)
+        h.get("by") == BY and str(h.get("text") or "").startswith(_MOVED_ALL) for h in history.lines(root, t)
     )
 
 
@@ -631,7 +632,7 @@ def text(res: dict, dry_run: bool = False) -> str:
         return ""
     head = f"Dispatcher: {res['running']} of {res['target']} helpers working ({res['why']})"
     if res.get("promoted"):
-        verb = "would move to Ready: " if dry_run else "moved to Ready: "
+        verb = "would move to To do: " if dry_run else "moved to To do: "
         head += f"; {verb}" + ", ".join(c["key"] for c in res["promoted"])
     if res["held"]:
         return f"{head}; no new helper: {res['held']}."
@@ -641,7 +642,7 @@ def text(res: dict, dry_run: bool = False) -> str:
         return f"{head}; {verb} " + ", ".join(c["key"] for c in picked) + "."
     if res["running"] >= res["target"]:
         return f"{head}."
-    return f"{head}; nothing to start in Ready or Backlog."
+    return f"{head}; nothing to start in To do or Backlog."
 
 
 def helpers_now(root: Path, now: float | None = None, load=None) -> dict:

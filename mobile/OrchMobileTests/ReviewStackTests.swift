@@ -199,6 +199,15 @@ final class ReviewStackRulesTests: XCTestCase {
         let words = ReviewVerdict.Note(words: .init(text: "Use the new address"))
         XCTAssertEqual(ReviewStackRules.summary(item, verdict: ReviewVerdict(verdict: .talk, digest: d, note: words)), "Send back for changes: Use the new address")
     }
+    /// ORCH-5400: the answer line of a card that puts something live says so; the answer that is sent stays the card's own word.
+    func testPutItLiveIsTheShownWordAndMergeTheSentOne() {
+        let merge = cardQ("m_l", ReviewCard(kind: .link, title: "L", then: "t", okLabel: "Merge"))
+        let sent = ReviewStackRules.summary(ReviewStackRules.item(for: merge)!, verdict: ReviewVerdict(verdict: .ok, digest: String(repeating: "a", count: 64)))
+        XCTAssertEqual(sent, "Merge")
+        XCTAssertEqual(QuestionCardRules.label(merge, sent), "Put it live")
+        XCTAssertEqual(QuestionCardRules.label(cardQ("m_s", draft), "Send it"), "Send it")
+        XCTAssertEqual(QuestionCardRules.label(plain("m_p", options: ["Merge", "Wait"]), "Merge"), "Merge")
+    }
 }
 
 final class SwipeThresholdTests: XCTestCase {

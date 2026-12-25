@@ -231,7 +231,7 @@ def test_a_helper_at_rest_that_runs_tests_keeps_its_place(proj, new_ticket, monk
 # ---------------------------------------------------------------- 4: a closed ticket
 
 
-@pytest.mark.parametrize("status,word", [("done", "Done"), ("dropped", "Dropped")])
+@pytest.mark.parametrize("status,word", [("done", "Done"), ("dropped", "Won't do")])
 def test_a_start_that_would_wait_says_the_ticket_is_closed(proj, run, new_ticket, monkeypatch, status, word):
     tid = new_ticket()
     _set(proj, tid, status=status)

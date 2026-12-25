@@ -215,7 +215,7 @@
   function overview(m) {
     const cards = m.overview.map(c => {
       const head = h('div', {className: 'mon-host-h'}, h('strong', {text: c.name}),
-        h('span', {className: 'pill ' + (!c.up ? '' : c.tone === 'calm' ? 'done' : 'needs'), text: c.pill}));
+        h('span', {className: 'pill ' + (!c.up ? '' : c.tone === 'calm' ? 'done' : c.tone === 'unknown' ? '' : 'needs'), text: c.pill}));
       const body = [head, h('p', {className: 'meta', text: c.line})];
       if (!c.up) body.push(h('p', {className: 'meta', text: c.note + (c.last_seen ? ' Last seen ' + stamp(c.last_seen) + '.' : '')}));
       else body.push(...c.bars.map(meter));

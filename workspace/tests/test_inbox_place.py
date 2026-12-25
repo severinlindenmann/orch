@@ -326,7 +326,7 @@ def test_a_helper_on_the_ticket_gets_it_as_input(proj, starts, calm, monkeypatch
 
 
 @pytest.mark.parametrize(
-    ("status", "started", "why"), [("ready", "started", ""), ("active", "", "it is not in Ready")]
+    ("status", "started", "why"), [("ready", "started", ""), ("active", "", "it is not in To do")]
 )
 def test_the_record_of_a_killed_helper_does_not_count_as_a_helper(proj, starts, calm, status, started, why):
     """ORCH-5501: a computer restart leaves the record. The item never says "woke": it starts a helper when

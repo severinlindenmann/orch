@@ -8,7 +8,17 @@ use axum::response::{IntoResponse, Response};
 pub const FILE_HTML: &str = include_str!("../web/file.html");
 pub const PORTAL_HTML: &str = include_str!("../web/portal.html");
 pub const PORTAL_JS: &str = include_str!("../web/portal.js");
-const FILE_JS: &str = include_str!("../web/file.js");
+/// The piece reader (crypto.md, OPF2) comes first in the file page's script and in its service worker (ORCH-5321).
+const FILE_JS: &str = concat!(
+    include_str!("../web/pieces.js"),
+    "\n",
+    include_str!("../web/file.js")
+);
+const WORKER_JS: &str = concat!(
+    include_str!("../web/pieces.js"),
+    "\n",
+    include_str!("../web/worker.js")
+);
 const LOOK_JS: &str = include_str!("../web/look.js");
 const LOOK_DATA_JS: &str = include_str!("../web/look-data.js");
 const FRAME_HTML: &str = include_str!("../web/frame.html");
@@ -40,6 +50,23 @@ pub async fn file_js() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         FILE_JS,
+    )
+}
+
+/// GET /f/worker.js: the service worker of the file pages. Its place gives it `/f/` and nothing else on this origin;
+/// a browser asks for it again on every visit, so a new version is never held back.
+pub async fn worker_js() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; connect-src 'self'",
+            ),
+        ],
+        WORKER_JS,
     )
 }
 
