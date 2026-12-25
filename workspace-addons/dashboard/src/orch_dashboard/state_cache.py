@@ -660,7 +660,7 @@ class StateCache:
                     self.tried_began = began  # a request waiting after a rest goes on, also when this failed
                     self.stored.notify_all()
 
-    def _store_build(self, gen, state, sig, began):
+    def _store_build(self, gen, state, sig, began, addons=None):
         """Store a full build. Clicks answered while it ran are put into it (ORCH-5740: it was thrown away, and while
         somebody clicked on, no build ever landed); any other newer copy still wins."""
         with self.patching:
@@ -673,7 +673,7 @@ class StateCache:
                     if state is None:  # cannot be read just now: the next build (it is due) has it
                         return
                 gen += moved
-            self._store(state, sig, began, gen=gen)
+            self._store(state, sig, began, addons, gen=gen)
 
     @contextlib.contextmanager
     def clicking(self):
