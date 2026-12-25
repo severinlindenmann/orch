@@ -786,13 +786,17 @@ def again(
     credit: dict | None = None,
     model: str | None = None,
     take_over: bool = False,
+    retry_of: str | None = None,
 ) -> dict:
     """How a start that waits in line starts once a place is free (ORCH-1677): its mode, and the tool, fresh,
     --allow, API key choice and model only when the start named them. Names and words only, never a key's
-    value. take_over (ORCH-5661): the start may go next to a live session outside orch, as it was asked."""
+    value. take_over (ORCH-5661): the start may go next to a live session outside orch, as it was asked.
+    retry_of: it is the one retry of that run (ORCH-5512), so the start from the line is not retried again."""
     out: dict = {"mode": mode}
     if take_over:
         out["take_over"] = True
+    if retry_of:
+        out["retry_of"] = retry_of
     if model:
         out["model"] = model
     if agent:
@@ -3089,12 +3093,27 @@ def stop_not_allowed(root: Path, people_ids=(), phones=()) -> list[str]:
     return done
 
 
+ENV_FILE_SECONDS = (
+    600  # the wrapper reads and removes its environment file first thing; past this nobody will
+)
+
+
+def drop_unread_env_files(root: Path) -> None:
+    """Remove the environment file of a live start whose session never came up (ORCH-5173): it holds the
+    starter's whole environment, keys included, and only the wrapper or the release removed it."""
+    for f in runs.run_dir(root).glob("env-*.json"):
+        with contextlib.suppress(OSError):
+            if time.time() - f.lstat().st_mtime > ENV_FILE_SECONDS:
+                f.unlink()
+
+
 def cleanup(root: Path) -> list[str]:
     """Close live sessions that have waited (idle, or for a person) for more than the limit, and remove tmux
     sessions whose claim is gone (no daemon: this runs on every `orch run` call). The limit is [workspace]
     live_idle_minutes, an hour by default (the tool's prompt cache is gone by then), and FINISHED_IDLE_SECONDS
     once the ticket is in Review, Done or Dropped (ORCH-4721). The session id stays on the ticket: Continue
     resumes it, unless the ticket was finished or it was idle for a day (runs._session_over)."""
+    drop_unread_env_files(root)
     limit = idle_seconds(root)
     closed = []
     for rec in records(root):
@@ -3524,6 +3543,8 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
                     kw["model"] = s["model"]
                 if _takes_over(items):
                     kw["take_over"] = True  # ORCH-5661: the take-over it was asked with
+                if isinstance(s.get("retry_of"), str):
+                    kw["_retry_of"] = s["retry_of"]  # ORCH-5512: the one retry stays the only one
                 runs.start(root, tid, items[0]["by"], **kw)
             started.append(tid)
         if quick and tid not in started and (name := _start_held_by(root, tid)):

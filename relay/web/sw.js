@@ -28,6 +28,9 @@ self.addEventListener('fetch', (e) => {
   if (!path) return; // the relay's API, sign-in and files: never touched
   e.respondWith(fetch(r).then((res) => {
     if (res.ok && res.type === 'basic') { const copy = res.clone(); caches.open(SHELL).then((c) => c.put(path, copy)).catch(() => {}); }
+    // a server error (the relay down behind its proxy: 502, 503, 504): the kept frame, as with no network at all; the page then
+    // shows what this device kept (its own /app/me check reads such an answer as "no connection" too)
+    if (res.status >= 500) return caches.match(path).then((m) => m || res, () => res);
     return res;
   }).catch(() => caches.match(path).then((m) => m || Response.error())));
 });
@@ -46,7 +49,9 @@ async function kv(mode, fn) {
   try {
     return await new Promise((ok, no) => {
       const tx = d.transaction('k', mode), q = fn(tx.objectStore('k'));
-      tx.oncomplete = () => ok(q ? q.result : undefined); tx.onerror = () => no(tx.error);
+      // a write the browser gives up at the end (a full disk) only says "abort": without it this never ended, and a
+      // push waited for the badge count for good and showed nothing
+      tx.oncomplete = () => ok(q ? q.result : undefined); tx.onerror = () => no(tx.error); tx.onabort = () => no(tx.error);
     });
   } finally { d.close(); }
 }
@@ -182,4 +187,4 @@ self.addEventListener('notificationclick', (e) => {
 });
 
 // The tests run the check without a browser (node --test relay/web/sw.test.js).
-if (typeof module === 'object' && module.exports) module.exports = { decide, line, newsLine, target, opened };
+if (typeof module === 'object' && module.exports) module.exports = { decide, line, newsLine, target, opened, onPush };

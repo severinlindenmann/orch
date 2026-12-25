@@ -2872,6 +2872,7 @@ let ticketLookupWait = 1000, ticketLookupLimit = 5000;
 async function lookupTicket(id, entry) {
   // a finished ticket is not in the live state (ORCH-522): read it alone first
   if (!fullMissing.has(String(id)) && await loadFullTicket(id) && ticketOf(id)) { ticketLookups.delete(id); return; }
+  if (brokenTickets.get(String(id))?.sure) { entry.gone = true; render(); return; }  // ORCH-5108: known at once, no waiting
   const stop = Date.now() + ticketLookupLimit;
   for (;;) {
     try {
@@ -2891,7 +2892,7 @@ function missingTicket(id) {
   if (snapshot || !id) return ticketNotFound();
   let entry = ticketLookups.get(id);
   if (!entry) { entry = {gone:false}; ticketLookups.set(id, entry); lookupTicket(id, entry); }
-  return entry.gone ? ticketNotFound() : skeletonFor('ticket');
+  return entry.gone ? ticketNotFound(brokenTickets.get(String(id))) : skeletonFor('ticket');
 }
 // ORCH-742 (look B): What I found, folded into one line under What was asked (what Prepare read, ORCH-740). The sources
 // it could not open stay in sight below the fold (same box), each with one action: attach it in Add to this ticket.
