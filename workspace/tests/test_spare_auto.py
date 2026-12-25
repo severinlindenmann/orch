@@ -10,7 +10,19 @@ import time
 import pytest
 from test_spare_ticket import git, world  # noqa: F401 - the fixture: a spare computer, origin and gh
 
-from orch import brake, config, dispatcher, keystore, runs, runs_live, spare, spare_auto, tickets
+from orch import (
+    brake,
+    config,
+    dispatcher,
+    keystore,
+    runs,
+    runs_live,
+    spare,
+    spare_auto,
+    spare_ticket,
+    tickets,
+)
+from orch.errors import Refused
 
 KEY = "made-up-sign-in-0123456789"
 HELPER = """cat > "$FAKE_SSH/brief"; echo "$1 ${SPARE_SIGN_IN:-none}" > "$FAKE_SSH/seen"
@@ -36,7 +48,9 @@ def setup(world, monkeypatch):  # noqa: F811
     with config.path(proj).open("a") as f:
         f.write('\n[spare]\nkey = "spare-key"\naccount = "second"\nbase = "main"\n')
     budget(proj)
-    monkeypatch.setattr(keystore, "get_value", lambda root, name: {"spare-key": KEY}[name])
+    keystore.add(proj, "spare-key", "token", KEY)
+    keystore.add(proj, "a-password", "password", "pw-0123456789abcdef")
+    monkeypatch.setattr(tickets, "agent_tool", lambda *a, **kw: None)  # as in orch's own service
     from orch import adapters
 
     real = adapters.load
@@ -195,3 +209,46 @@ def test_filled_up_at_the_last_moment_is_ready_again(setup, monkeypatch):
     assert spare_auto.main([str(proj), tid]) == spare.RC_HOLD
 
     assert tickets.load(proj, tid)["status"] == "ready" and tid not in spare_auto._state(proj)["sent"]
+    soon = time.time() + spare_auto.NO_ROOM_S + 1
+    assert spare_auto.next_ticket(proj, now=soon) is None  # the other tickets go first
+
+
+def test_a_helper_cannot_ask_for_it_and_only_a_token_is_a_sign_in(setup, monkeypatch, capsys):
+    fake, proj, _, tid = setup
+    with monkeypatch.context() as m:
+        m.setattr(tickets, "agent_tool", lambda *a, **kw: "some tool")
+        assert spare_auto.main([str(proj), tid]) == spare.RC_HOLD
+        with pytest.raises(Refused):
+            spare_auto.offer(proj)
+
+    p = config.path(proj)
+    p.write_text(p.read_text().replace('"spare-key"', '"a-password"'))
+    assert spare_auto.main([str(proj), tid]) == spare.RC_HOLD
+    assert "no token named" in capsys.readouterr().err
+    assert not (fake / "brief").exists()
+
+
+@pytest.mark.parametrize(
+    "path", [".claude/settings.json", "docs/AGENTS.md", ".github/workflows/x.yml", "a.mcp.json"]
+)
+def test_files_that_steer_a_helper_are_held(tmp_path, path):
+    git(tmp_path, "init", "-q")
+    me = (
+        "-c",
+        "user.name=T",
+        "-c",
+        "user.email=t@example.invalid",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "x",
+    )
+    git(tmp_path, *me)
+    f = tmp_path / path
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("x")
+    git(tmp_path, "add", "-f", ".")
+    git(tmp_path, *me)
+
+    assert spare_ticket.runs_itself(tmp_path, "HEAD~1") == ([] if path == "a.mcp.json" else [path])

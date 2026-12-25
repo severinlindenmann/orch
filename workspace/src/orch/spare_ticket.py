@@ -8,7 +8,8 @@ What happens, by program (no AI call of orch's own):
 2. The helper's brief is fixed rules for a computer without orch, the ticket's text and your words from input.
 3. `orch.spare` runs the command there and brings the commits and `.spare-out/` files back.
 4. With `--push`: push the copy's branch and open a draft pull request. Not when the commits touch files that
-   run by themselves (CI, git hooks) or add links: those stay here for a person to read.
+   run by themselves (CI, git hooks), that steer a helper tool (its settings and guide files) or add links:
+   those stay here, and a question on the ticket holds every helper off until a person answered.
 5. What the session says it did goes on the ticket, marked as its own word: checks always, a task is done only
    with a pull request, Review only when every task is; otherwise the ticket is Ready again and the rest is
    done here. Then the claim ends.
@@ -36,13 +37,30 @@ SAID = "Reported by the helper on a spare computer, not checked here"
 PUSH_S = 300
 LINES_MOST = 10
 # folders and files that run by themselves once pushed or checked out
-RUNS_ITSELF = (".github/", ".githooks/", ".husky/", ".circleci/", ".buildkite/")
+RUNS_ITSELF = (
+    ".github/",
+    ".githooks/",
+    ".husky/",
+    ".circleci/",
+    ".buildkite/",
+    ".gitlab/",
+    ".vscode/",
+    ".devcontainer/",
+)
 RUNS_ITSELF_FILES = (
     ".gitlab-ci.yml",
     "azure-pipelines.yml",
     "Jenkinsfile",
+    ".travis.yml",
+    ".envrc",
     ".gitmodules",
     ".pre-commit-config.yaml",
+)
+
+STEERS = adapters.AGENT_CONTROL_NAMES | adapters.GUIDE_NAMES | {".mcp.json"}
+ASK_HELD = (
+    "The helper on a spare computer changed files that can run or steer things by themselves: {names}. "
+    "Nothing was pushed. May a helper here check them and go on?"
 )
 
 BRIEF = """You work alone on one orch ticket; nobody answers questions in this session.
@@ -84,16 +102,19 @@ def _root() -> Path:
 
 
 def _orch(root: Path, *words: str) -> tuple[int, str]:
-    r = subprocess.run(
-        procs.orch_python_argv(*words),
-        cwd=root,
-        env={**os.environ, "ORCH_ROOT": str(root)},
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=PUSH_S,
-    )
+    try:
+        r = subprocess.run(
+            procs.orch_python_argv(*words),
+            cwd=root,
+            env={**os.environ, "ORCH_ROOT": str(root)},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=PUSH_S,
+        )
+    except subprocess.TimeoutExpired:
+        return 124, f"orch {words[0]} gave no answer in {PUSH_S} seconds"
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
@@ -143,6 +164,9 @@ def from_base(folder: Path, base: str) -> None:
 
 def sign_in(root: Path, run: str, tid: str, name: str) -> str:
     """The key's value from the key store, its use written on this run first (as for every key start)."""
+    rows = [r for r in keystore.list_keys(root) if r["name"] == name and r.get("state") != "shadowed"]
+    if not rows or rows[0].get("type") != "token":
+        raise Refused(f"This workspace's key store has no token named {name}.")
     keystart._record_use(root, run, tid, name, "orch.spare", "env")
     value = keystore.get_value(root, name)
     value = value.strip() if isinstance(value, str) else ""
@@ -164,7 +188,8 @@ def brief(root: Path, tid: str, words: str, values: list[str]) -> str:
 
 
 def runs_itself(folder: Path, before: str) -> list[str]:
-    """The changed paths that keep a push here: files that run by themselves, links and nested projects."""
+    """The changed paths that keep a push here: files that run by themselves or steer a helper tool that opens
+    the folder, links and nested projects."""
     # every commit that would be pushed, not only the end result
     out = _git(folder, "log", "--raw", "-z", "--no-renames", "--format=", f"{before}..HEAD")
     parts = [p.lstrip("\n") for p in out.split("\0") if p.strip()]
@@ -175,6 +200,7 @@ def runs_itself(folder: Path, before: str) -> list[str]:
             mode in ("120000", "160000")
             or path.startswith(RUNS_ITSELF)
             or path.rsplit("/", 1)[-1] in RUNS_ITSELF_FILES
+            or STEERS & set(path.casefold().split("/"))
         ):
             held.append(path)
     return held
@@ -304,19 +330,22 @@ def start(root: Path, job: Job, began: Callable[[], None] | None = None) -> int:
             secrets_in[job.key[0]] = sign_in(root, rec["run"], tid, job.key[1])
         prompt = brief(root, tid, job.words, [*values, *secrets_in.values()])
         before = _git(folder, "rev-parse", "HEAD").strip()
+        # what a push would show others, also commits an earlier run left in this copy
+        since = _git(folder, "merge-base", f"origin/{job.base}", "HEAD").strip() if job.base else before
         key = str(tickets.load(root, tid).get("key") or tid)
-        rc = spare.run(folder, job.command, prompt.encode(), job.env, key, got=got, secrets_in=secrets_in)
+        rc = spare.run(
+            folder, job.command, prompt.encode(), job.env, key, got=got, secrets_in=secrets_in, began=began
+        )
         made = _git(folder, "rev-parse", "HEAD").strip() != before
         url = None
-        if made and job.push and "out" in got:  # only when all of its work arrived
-            held = runs_itself(folder, before)
-            if held:
-                say(
-                    f"not pushed: the commits change files that run by themselves ({', '.join(held[:5])}). "
-                    f"Read them in {folder}, then push yourself."
-                )
-            else:
-                url = pull_request(folder, got.get("out"), job.base)
+        held = runs_itself(folder, since) if made else []
+        if held:
+            say(f"not pushed: the commits change {', '.join(held[:5])}. Read them in {folder} first.")
+            names = ", ".join(held[:3]) + (f" and {len(held) - 3} more" if len(held) > 3 else "")
+            yes = "Yes, check them and go on"
+            tickets.ask(root, tid, ASK_HELD.format(names=names[:150]), [yes, "No, leave it to me"], yes, BY)
+        elif made and job.push and "out" in got:  # only when all of its work arrived
+            url = pull_request(folder, got.get("out"), job.base)
         record(root, tid, got.get("out"), url, rc)
         ended = f"Helper on a spare computer ended with code {rc}; " + (
             url or (f"its commits are in {folder}" if made else "it made no commits")
@@ -324,13 +353,10 @@ def start(root: Path, job: Job, began: Callable[[], None] | None = None) -> int:
         tickets.log(root, tid, ended, BY)
         return rc
     finally:
-        if began and got.get("began"):
-            began()  # also when it broke off: the ticket had its turn
         with contextlib.suppress(Refused, OSError):
             runs.release(root, tid, rec["run"])
-        if got.get("began") or was in ("ready", "open"):
-            with contextlib.suppress(Refused, OSError, ValueError):
-                _back_in_line(root, tid, "ready" if got.get("began") else was)
+        with contextlib.suppress(Refused, OSError, ValueError):
+            _back_in_line(root, tid, "ready" if got.get("began") else was)
 
 
 def main(argv: list[str] | None = None) -> int:

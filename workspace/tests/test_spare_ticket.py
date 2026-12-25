@@ -105,6 +105,8 @@ def test_files_that_run_by_themselves_are_not_pushed(world, monkeypatch, capsys)
     assert start(world, monkeypatch, "--push", how="ci") == 0
 
     assert ".github/workflows/x.yml" in capsys.readouterr().err
+    (q,) = tickets.load(proj, tid)["questions"]  # no helper goes on in that folder before a person said so
+    assert ".github/workflows/x.yml" in q["text"] and q.get("answer") is None
     assert git(origin, "for-each-ref", "refs/heads/orch") == "" and not (fake / "gh.log").exists()
     t = tickets.load(proj, tid)
     assert not t["checklist"][0].get("done") and t["status"] != "review"

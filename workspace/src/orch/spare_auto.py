@@ -12,11 +12,11 @@ Off until `.orch/config.toml` names the sign-in the helper gets there (and a spa
                                                     request goes into it
 
 After each dispatcher pass `offer` picks at most ONE ticket and starts this module for it in the background,
-so the pass never waits for a network. The ticket is one the dispatcher itself may start
-(dispatcher.candidates), its kind is a bug or a feature, and it waits because every place here is taken or this computer is busy; never
-while automation is paused or the weekly budget asks for fewer helpers. The background process checks the
-account and the room before it claims anything; without room nothing is written on the ticket and the next try
-is NO_ROOM_S later. A ticket goes to a spare computer once: what is left after that is done here.
+so the pass never waits for a network. The ticket is one the dispatcher itself may start, its kind is a bug or
+a feature, and it waits because every place here is taken or this computer is busy; never while automation is
+paused or the weekly budget asks for fewer helpers. The background process checks the account and the room
+before it claims anything; without room nothing is written on the ticket and the next try is NO_ROOM_S later.
+A ticket goes to a spare computer once: what is left after that is done here.
 """
 
 from __future__ import annotations
@@ -30,12 +30,13 @@ import sys
 import time
 from pathlib import Path
 
-from orch import brake, config, dispatcher, procs, runs, spare, statefile, tickets
+from orch import brake, config, dispatcher, keystart, procs, runs, spare, statefile, tickets
 from orch.errors import Refused
 
 SCHEMA = "orch.spare-auto/1"
 KINDS = ("bug", "small_bug", "feature", "small_feature")  # work that ends in commits; a draft needs answers
 NO_ROOM_S = 600
+LATER_S = 3600  # a ticket whose start failed lets the others go first
 STARTING_S = 180  # the longest a start may take before the next ticket is offered
 WEEK_MOST = 99.0  # percent of the account's week and 5 hours: a little is left for the helpers here
 SHORT_MOST = 90.0
@@ -81,22 +82,33 @@ def _path(root: Path) -> Path:
 
 def _state(root: Path) -> dict:
     data = statefile.read_json(_path(root), {})
-    sent = data.get("sent")
+    sent, later = data.get("sent"), data.get("later")
+    now = time.time()
     return {
         "schema": SCHEMA,
         "sent": [t for t in sent if isinstance(t, str)] if isinstance(sent, list) else [],
+        "later": {
+            t: u
+            for t, u in (later.items() if isinstance(later, dict) else ())
+            if (dispatcher._num(u) or 0) > now
+        },
         "next": dispatcher._num(data.get("next")) or 0.0,
     }
 
 
-def _note(root: Path, *, wait: float | None = None, sent: str | None = None) -> None:
-    """`wait`: seconds until the next offer. `sent`: this ticket had its turn on a spare computer."""
+def _note(
+    root: Path, *, wait: float | None = None, sent: str | None = None, later: str | None = None
+) -> None:
+    """`wait`: seconds until the next offer. `sent`: this ticket had its turn on a spare computer.
+    `later`: its start failed, so it is left out for LATER_S."""
     with procs.file_lock(runs.run_dir(root) / "spare-auto.lock"):
         s = _state(root)
         if wait is not None:
             s["next"] = time.time() + wait
         if sent and sent not in s["sent"]:
             s["sent"] = [*s["sent"], sent][-SENT_MOST:]
+        if later:
+            s["later"][later] = time.time() + LATER_S
         statefile.write_json(_path(root), s)
 
 
@@ -113,7 +125,7 @@ def next_ticket(root: Path, skip=(), now: float | None = None) -> dict | None:
     if 0 < s["next"] - now <= NO_ROOM_S or account_hold(root, cfg["account"], now):
         return None
     for c in dispatcher.candidates(root):
-        if c["ticket"] in skip or c["ticket"] in s["sent"]:
+        if c["ticket"] in skip or c["ticket"] in s["sent"] or c["ticket"] in s["later"]:
             continue
         kind = tickets.load(root, c["ticket"]).get("kind")
         if isinstance(kind, dict) and kind.get("name") in KINDS:
@@ -126,6 +138,7 @@ def offer(root: Path, skip=()) -> dict | None:
     c = next_ticket(root, skip)
     if c is None:
         return None
+    keystart.check_starter()  # as for every start on a key: never from inside a helper
     _note(root, wait=STARTING_S)
     log = runs.run_dir(root) / "spare" / f"{c['ticket']}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -179,10 +192,14 @@ def send(root: Path, tid: str) -> int:
         push=True,
         key=(spec["env"], cfg["key"]),
     )
-    rc = spare_ticket.start(root, job, began=lambda: _note(root, wait=0, sent=tid))
-    if rc == spare.RC_HOLD:
-        _note(root, wait=NO_ROOM_S)
-    return rc
+    try:
+        return spare_ticket.start(root, job, began=lambda: _note(root, wait=0, sent=tid))
+    except runs.Busy:
+        raise  # a helper here was quicker
+    except Exception:
+        if tid not in _state(root)["sent"]:  # no session began: no room after all, or this ticket cannot go
+            _note(root, wait=NO_ROOM_S, later=tid)
+        raise
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -190,6 +207,7 @@ def main(argv: list[str] | None = None) -> int:
     spare.stop_on_term()
     print(f"== {time.strftime('%Y-%m-%d %H:%M:%S')}", file=sys.stderr, flush=True)
     try:
+        keystart.check_starter()
         return send(Path(root), tid)
     except (Refused, ValueError, OSError, json.JSONDecodeError) as e:
         with contextlib.suppress(OSError):

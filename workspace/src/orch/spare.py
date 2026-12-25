@@ -57,6 +57,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from orch import safegit, statefile, term
@@ -614,10 +615,12 @@ def run(
     name: str | None,
     got: dict | None = None,
     secrets_in: dict[str, str] | None = None,
+    began: Callable[[], None] | None = None,
 ) -> int:
     """The session's exit code. `got["out"]` gets the folder with its `.spare-out` files, when it left any,
-    and `got["began"]` is True once a computer took it. secrets_in: variables handed over by value (a sign-in
-    from the key store, on an account the caller checked), so this program's own environment never holds them."""
+    and `got["began"]` is True once a computer took it (`began` is called then). secrets_in: variables handed
+    over by value (a sign-in from the key store, on an account the caller checked); this program's own
+    environment never holds them."""
     top = _top(cwd)
     own = name or (re.sub(r"[^A-Za-z0-9._-]+", "-", top.name).strip("-.")[:39] or "job")
     job = f"{own}-{secrets.token_hex(4)}"
@@ -672,6 +675,9 @@ def run(
             say(f"{count} files are on {c['name']}; the session starts there now")
             if got is not None:
                 got["began"] = True
+            if began:
+                with contextlib.suppress(OSError):
+                    began()
             rc = _session(
                 c,
                 job,
