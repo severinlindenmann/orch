@@ -44,6 +44,14 @@ final class NeedsYouUITests: XCTestCase {
         XCTAssertTrue(app.buttons["needs-open-m_q1date0ts0000001"].waitForExistence(timeout: 10), "Back returns to Needs you")
     }
 
+    /// The dashboard and pinned pages of the old Start tab are a row on their workspace's screen.
+    func testPinnedPagesAreOnTheirWorkspace() {
+        let app = launch(["-open", "workspace:ws_pilatus001"])
+        XCTAssertTrue(app.buttons["start-dashboard-ws_pilatus001"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["general-ws_pilatus001"].exists, "the chats sit under it")
+        snap(app, "needs-4-pinned-row")
+    }
+
     func testNothingNeedsYou() {
         let app = launch(["-mockEmpty", "YES"])
         XCTAssertTrue(app.staticTexts["needs-empty"].waitForExistence(timeout: 15))
