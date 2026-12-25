@@ -28,6 +28,10 @@ pub fn router() -> Router<AppState> {
             patch(patch_workspace).delete(delete_workspace),
         )
         .route("/v1/phone/groups/:host/:id", patch(patch_group))
+        .route(
+            "/v1/phone/tickets/:ws/:ticket",
+            patch(crate::news::patch_ticket),
+        )
         .route("/v1/phone/questions", get(questions))
         .route("/v1/phone/answer", post(answer))
         .route("/v1/phone/send", post(send))
@@ -700,13 +704,14 @@ async fn blob(
 
 const MSG_SCHEMA_ID: &str = "https://orch.severin.io/contracts/message.schema.json";
 const PHONE_SCHEMA_ID: &str = "https://orch.severin.io/contracts/phone-api.schema.json";
-const DEFS: [&str; 7] = [
+const DEFS: [&str; 8] = [
     "heartbeat_request",
     "control_request",
     "send_request",
     "answer_request",
     "settings_patch_request",
     "group_mute_request",
+    "ticket_news_request",
     "workspace_patch_request",
 ];
 
@@ -1018,6 +1023,14 @@ async fn answer(
         if let Some(cid) = &cid {
             remember_client_id(&c, &pid, cid, &id)?;
         }
+        let accepts = qb["review"] == true && text == "accept";
+        crate::news::kept(crate::news::own_answer(
+            &c,
+            &pid,
+            &q.from,
+            q.ticket.as_deref(),
+            accepts,
+        ));
         // The workspace this answer goes to may read its voice and added files (GET /v1/blobs/<id>); they are used, not purged.
         for b in &named {
             c.execute(
@@ -1245,9 +1258,10 @@ async fn send(
             crate::phonegate::mark(&c, &id, &digest)?;
             id
         } else {
-            let m = store::system_message(&c, &app.key, &pid, to, "text", ticket, reply_to, body)?;
-            m["id"].as_str().unwrap().to_string()
+            cand = store::system_message(&c, &app.key, &pid, to, "text", ticket, reply_to, body)?;
+            cand["id"].as_str().unwrap().to_string()
         };
+        crate::news::kept(crate::news::own_line(&c, &pid, &cand));
         if let Some(cid) = cid {
             remember_client_id(&c, &pid, cid, &id)?;
         }
@@ -1445,6 +1459,7 @@ async fn upload_blob(
 fn settings_json(c: &rusqlite::Connection, pid: &str) -> Value {
     let mut v = store::phone_settings(c, pid);
     v["msg"] = crate::msgv2::caps_or_v1(c, pid);
+    v["ticket_news"] = crate::news::list(c, pid).unwrap_or_default().into();
     v
 }
 
@@ -1829,6 +1844,7 @@ async fn signout(State(app): State<AppState>, h: HeaderMap) -> Res<StatusCode> {
         [&pid],
     )?;
     store::forget_phone_mutes(&c, &pid);
+    crate::news::forget(&c, &pid)?;
     // Its workspaces no longer list this phone.
     store::bump_and_hint(&c, &app.key, &ws)?;
     // the hint reaches a waiting inbox at once, and this device's live stream ends now
@@ -1857,6 +1873,8 @@ pub async fn push_message(app: &AppState, q: &Value) {
     // Work updates: only result / question / failure / stopped are pushed. ack, working and note stay quiet
     // and do not use up the text budget.
     let update = &q["body"]["update"];
+    // ORCH-5921: the helper's new lines in a ticket whose news are on (news.rs), one push per person
+    let news = &q["news"];
     if is_text
         && update.is_object()
         && !matches!(
@@ -1893,11 +1911,13 @@ pub async fn push_message(app: &AppState, q: &Value) {
             })
             // Muted: no push for anything from that workspace (stored and listed as usual).
             .filter(|(.., id)| !store::push_muted(&c, id, &from, &q["body"]))
+            // ORCH-5921: only what needs the person rings, and the tickets they wrote in or started on a phone
+            .filter(|(.., id)| crate::news::rings(&c, id, q))
             // L2: texts are always stored; only the push is skipped when the budget is used up.
             .filter(|(.., id)| {
                 !is_text
                     || budget
-                        .entry(format!("{from}|{id}"))
+                        .entry(budget_key(&from, id, q))
                         .or_default()
                         .allow(crate::util::now())
             })
@@ -1905,7 +1925,7 @@ pub async fn push_message(app: &AppState, q: &Value) {
             .map(|(s, t, ..)| (s, t))
             .collect()
     };
-    let mut web = web_targets(app, &to, &from, &q["body"], is_text);
+    let mut web = web_targets(app, &to, &from, q, is_text);
     web.retain(|(id, _)| once.push(id));
     if targets.is_empty() && web.is_empty() {
         return;
@@ -1946,6 +1966,15 @@ pub async fn push_message(app: &AppState, q: &Value) {
     } else {
         payload["type"] = "text".into();
         payload["text_id"] = q["id"].clone();
+    }
+    // ORCH-5921: all news of one ticket are one notification (its collapse id is made from the ticket); it sounds
+    // for the first one, and the ones that come before the person has looked only replace it
+    if news.is_object() || crate::news::is_done(q) {
+        payload["news"] = news["new"].as_i64().unwrap_or(1).into();
+        if news["rings"] == false {
+            payload["aps"].as_object_mut().map(|a| a.remove("sound"));
+            payload["aps"]["interruption-level"] = "passive".into();
+        }
     }
     add_signed(&mut payload, q);
     let plain = crate::webpush::payload_from_apns(&payload);
@@ -2005,13 +2034,26 @@ impl<'a> OncePerReview<'a> {
     }
 }
 
+/// Which text budget a text counts on: a finished ticket (`update.kind` = `result`) has one of its own per
+/// workspace and device, so a run of "Done" texts never silences a text that waits for the person (ORCH-5808).
+/// The helper's lines count per ticket, so one busy ticket never silences another (ORCH-5921).
+fn budget_key(from: &str, device: &str, q: &Value) -> String {
+    if q["news"].is_object() {
+        return format!("{from}|{device}|{}", q["ticket"].as_str().unwrap_or(""));
+    }
+    if q["body"]["update"]["kind"] == "result" {
+        return format!("{from}|{device}|result");
+    }
+    format!("{from}|{device}")
+}
+
 /// The web app's browsers a push goes to (ORCH-4142): the same rules as for phones (reach, `to`, mute, the text
 /// budget), for every browser that turned notifications on.
 fn web_targets(
     app: &AppState,
     to: &str,
     from: &str,
-    body: &Value,
+    q: &Value,
     is_text: bool,
 ) -> Vec<(String, crate::webpush::Sub)> {
     let c = app.db.lock().unwrap();
@@ -2041,11 +2083,12 @@ fn web_targets(
         .filter(|(id, w, _)| {
             store::parse_ws_list(w).iter().any(|x| x == from) && (to == "phones" || to == id)
         })
-        .filter(|(id, ..)| !store::push_muted(&c, id, from, body))
+        .filter(|(id, ..)| !store::push_muted(&c, id, from, &q["body"]))
+        .filter(|(id, ..)| crate::news::rings(&c, id, q))
         .filter(|(id, ..)| {
             !is_text
                 || budget
-                    .entry(format!("{from}|{id}"))
+                    .entry(budget_key(from, id, q))
                     .or_default()
                     .allow(crate::util::now())
         })

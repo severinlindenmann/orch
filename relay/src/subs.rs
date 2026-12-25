@@ -504,6 +504,7 @@ fn event_of(
                 .into();
             e["answerable"] = (s.can_answer
                 && answered.is_none()
+                && !crate::idle::unlinked(c, &m.from)
                 && store::taken_back_reason(c, key, &m.id)?.is_none())
             .into();
             e["answered"] = answered.unwrap_or(Value::Null);
@@ -891,6 +892,10 @@ async fn answer(
             })?;
         if stored_at < s.created_at {
             return Err(not_found("No such question."));
+        }
+        // ORCH-2798: nothing is stored for an unlinked workspace, also not a feed's answer to its question
+        if crate::idle::unlinked(&c, &q.from) {
+            return Err(not_allowed(crate::idle::unlinked_refusal(&c, &q.from)));
         }
         // The database lock makes check + insert one step: the first answer wins (phones use the same rule).
         if let Some(p) = first_answer(&c, qid)? {

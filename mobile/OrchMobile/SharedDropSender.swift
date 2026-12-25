@@ -72,6 +72,7 @@ enum SharedDropSender {
             } catch {
                 let gone: Bool = { if case RelayError.api(404, _, _) = error { return true } else { return false } }()
                 let counted = refused(error)
+                if gone { store.forgetExtensionUploads(drop: drop.id) }   // else the same gone id is read again
                 store.update(drop.id) { s in
                     if gone { s.blobIds = [:] }   // the uploads are gone at the relay: again
                     if counted { s.badTries += 1 }

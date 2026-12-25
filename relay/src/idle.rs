@@ -260,7 +260,11 @@ pub fn remember_removed(c: &Connection, pid: &str, why: &str, days: Option<i64>)
 /// one step that fixes it (ORCH-2797: the old text named no phone).
 pub fn phone_refusal(c: &Connection, pid: &str, sender: &str) -> String {
     let from = store::ws_name(c, sender).unwrap_or_default();
-    let word = |k: &str| if k == "browser" { "browser" } else { "phone" };
+    // a browser of the web app (kind "web") is a browser here too, as workspaces see it
+    let word = |k: &str| match crate::webapp::outward_kind(k) {
+        "browser" => "browser",
+        _ => "phone",
+    };
     let row: Option<(String, String, bool)> = c
         .query_row(
             "SELECT name,kind,token_hash IS NOT NULL FROM phones WHERE id=?1",
@@ -272,9 +276,31 @@ pub fn phone_refusal(c: &Connection, pid: &str, sender: &str) -> String {
         .flatten();
     if let Some((name, kind, paired)) = row {
         let w = word(&kind);
-        return if paired {
+        // ORCH-4504: the workspace was taken off this device's list (by the device or by the workspace). That stays
+        // whatever its person may, until the device is removed and comes back.
+        let dropped = c
+            .query_row(
+                "SELECT 1 FROM phone_drops WHERE phone=?1 AND ws=?2",
+                [pid, sender],
+                |_| Ok(()),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .is_some();
+        return if paired && dropped {
+            let again = if w == "browser" {
+                "let its person sign in again"
+            } else {
+                "pair it again with a new code"
+            };
             format!(
-                "The {w} \"{name}\" ({pid}) is not paired with {from}. In the relay admin, open Phones and tick {from} for this {w}, then run `orch relay refresh`."
+                "The {w} \"{name}\" ({pid}) is not paired with {from}: {from} was taken off its list. In the relay admin, open Phones and browsers, remove this {w} and {again}, then run `orch relay refresh`."
+            )
+        } else if paired {
+            // a device reaches what its person may: the admin gives access on People, there is no list to tick
+            format!(
+                "The {w} \"{name}\" ({pid}) is not paired with {from}. In the relay admin, open People and give its person a right on {from}, then run `orch relay refresh`."
             )
         } else {
             format!(
@@ -315,9 +341,17 @@ pub fn remove_phone(c: &Connection, pid: &str) -> rusqlite::Result<Vec<String>> 
     let old = store::phone_workspaces(c, pid);
     c.execute("DELETE FROM phones WHERE id=?1", [pid])?;
     store::forget_phone_mutes(c, pid);
+    crate::news::forget(c, pid)?;
     c.execute("DELETE FROM phone_mutes WHERE phone=?1", [pid])?;
     c.execute("DELETE FROM pair_codes WHERE phone_id=?1", [pid])?;
     c.execute("DELETE FROM phone_drops WHERE phone=?1", [pid])?;
+    // its id is never used again: what it said it reads, its retry ids and its read marks would stay for good
+    crate::msgv2::clear_caps(c, pid)?;
+    c.execute("DELETE FROM phone_client_ids WHERE phone=?1", [pid])?;
+    c.execute(
+        "DELETE FROM read_marks WHERE reader=?1",
+        [format!("human:{pid}")],
+    )?;
     // ORCH-4940: the person's next browser still reads what this device could read
     c.execute(
         "UPDATE person_devices SET ended_at=?2 WHERE device=?1",

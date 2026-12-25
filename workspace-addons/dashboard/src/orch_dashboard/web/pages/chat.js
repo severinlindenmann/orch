@@ -288,7 +288,7 @@ function chatPresence() {
   if (blocked && chatHelperNever()) return {state:'stopped', text:'Not signed in yet'};
   if (blocked) return {state:'stopped', text:'Stopped · ' + blocked.replace(/\.$/, '')};
   // ORCH-2149 (2): no helper tool set up is not "Ready to answer"; the way on is the button in the conversation
-  if (typeof ticketNoHelperTool === 'function' && ticketNoHelperTool()) return {state:'off', text:'Not set up yet'};
+  if (typeof ticketNoHelperTool === 'function' && ticketNoHelperTool()) return {state:'off', text:typeof settingsFileProblem === 'function' && settingsFileProblem() ? 'Settings file cannot be read' : 'Not set up yet'};
   if (array(state?.services).some(x => x && x.running === false)) return {state:'off', text:'Not running', action:'start'};
   let rows = [];
   try { rows = array(window.DashHelpers?.helperRows?.(tickets(), state?.runs)).filter(r => r.state === 'working' && !r.finished); } catch { rows = []; }
@@ -697,6 +697,9 @@ const CHAT_PROMPTS = [['Plan something', 'Help me plan my week'], ['Compare opti
 function chatWelcome(earlier = null) {
   // ORCH-2149 (2): with no helper tool set up nobody answers here; the way on is to set one up (the words of the
   // ticket page's Two ways card), never three starters for a helper that is not there
+  const bad = typeof settingsFileProblem === 'function' && settingsFileProblem();  // ORCH-5110
+  if (bad) return h('article', {className:'thread-line chat-welcome', 'data-key':'welcome-settings-file'}, chatAvatar('Helper', true),
+    h('div', {className:'thread-line-body'}, h('div', {className:'thread-line-head'}, 'orch cannot read its settings file'), chatText('p', 'chat-muted', bad.text + ' ' + bad.fix)));
   if (typeof ticketNoHelperTool === 'function' && ticketNoHelperTool()) return h('article', {className:'thread-line chat-welcome', 'data-key':'welcome-no-helper'}, chatAvatar('Helper', true),
     h('div', {className:'thread-line-body'}, h('div', {className:'thread-line-head'}, 'No helper is set up yet'),
       chatText('p', 'chat-muted', 'Set it up once. After that you can talk things through here.'),
@@ -1332,7 +1335,7 @@ function chatDmContacts() {
       rows.push(group('A ticket', 'tickets', picks));
       if (found.more) rows.push(chatText('p', 'chat-muted', found.more + (found.more === 1 ? ' more ticket' : ' more tickets') + '. Search to find one.'));
     }
-    const contacts = (chatDm.loaded ? chatDm.contacts : []).filter(c => match(c.name)), places = [];
+    const contacts = (chatDm.loaded ? chatDm.contacts : []).filter(c => !c.gone && match(c.name)), places = [];
     for (const c of contacts) {
       const can = c.can || {}, allowed = can.chat || can.tasks || can.files;
       const row = h('button', {type:'button', className:'chat-contact', 'data-key':'pick-' + c.ws, disabled:!allowed}, chatText('strong', '', c.name),
@@ -1391,13 +1394,22 @@ function chatDmAnswers(ws, m, byId) {
   return h('p', {className:'msg-state chat-answers', 'data-key':'message-' + m.id + '-answers'},
     h('a', {href:'#chat/' + ws + '/' + (ours.relay_id || ours.id)}, 'Answers your message' + (words ? ': ' + clean(words.length > 60 ? words.slice(0, 59) + '…' : words) : '')));
 }
+// ORCH-5126: a file the other workspace sent is a link that saves it with one click. It was a plain span that looked
+// like a link and did nothing, and the page named no other way to the file. Always a download (data from outside).
+// A file sent from here stays a label: it is the person's own file, in their own folder.
+function chatDmFile(m, mine) {
+  const label = clean(m.file.name) + (m.file.size ? ' · ' + clean(m.file.size) : '');
+  if (mine || snapshot || !/^m_[a-z0-9]{10,64}$/.test(String(m.id || ''))) return chatText('span', 'chat-file-chip', label);
+  return h('a', {className:'chat-file-chip', href:'/api/chat/file/' + m.id, download:String(m.file.name || 'file'), 'data-key':'message-' + m.id + '-file',
+    'aria-label':'Save the file ' + clean(m.file.name)}, label);
+}
 function chatDmLine(m, prev, c, title, last, byId) {
   const who = chatDmWho(m, title), before = prev ? chatDmWho(prev, title) : null, at = m.shown_at || m.at, key = 'message-' + m.id;
   const grouped = before && before.name === who.name && Math.abs((Date.parse(at) || 0) - (Date.parse(prev.shown_at || prev.at) || 0)) < CHAT_GROUP_MS;
   const typed = m.by === 'you', status = m.status && typeof m.status.label === 'string' ? m.status : null, warn = status?.tone === 'warn';
   // ORCH-5122: a warning under a message can be a sentence ("Not sent: <why>"): it wraps beside its dot, not under it.
-  const state = typed && m.state === 'failed' ? h('p', {className:'msg-state failed chat-delivery'}, 'Not sent. Check the connection.', chatButton('Try again', 'retry-send', {className:'btn outline sm', 'data-id':m.id}))
-    : typed && m.state !== 'delivered' ? h('p', {className:'msg-state chat-delivery'}, 'Sending…')
+  const state = typed && m.state === 'failed' ? h('p', {className:'msg-state failed chat-delivery'}, c?.gone ? 'Not sent.' : 'Not sent. Check the connection.', c?.gone ? null : chatButton('Try again', 'retry-send', {className:'btn outline sm', 'data-id':m.id}))
+    : typed && m.state !== 'delivered' && !(warn && status.label === 'Not sent yet') ? h('p', {className:'msg-state chat-delivery'}, 'Sending…')
     : who.mine && status && !m.task && (warn || last || !['Sent', 'Delivered'].includes(status.label)) ? h('p', {className:'msg-state chat-delivery' + (warn ? ' saved' : '')}, warn ? h('span', {className:'grow'}, clean(status.label)) : clean(status.label),
       status.label === 'Answered' ? fragment(' · ', chatDmAnswerLink(chatUi.open, m)) : null)
     : typed && last ? h('p', {className:'msg-state chat-delivery'}, 'Delivered') : null;
@@ -1412,7 +1424,7 @@ function chatDmLine(m, prev, c, title, last, byId) {
     who.mine ? chatAvatar(who.helper ? 'Helper' : 'You', who.helper) : chatAvatar(c || title),
     h('div', {className:'thread-line-body'}, grouped ? null : h('div', {className:'thread-line-head'}, who.name, chatText('span', 'meta', at ? time(at) : '')),
       typeof m.text === 'string' && m.text ? chatBody(m.text, {helper:who.helper, who:who.name, when:at ? time(at) : '', key, cut:m.cut, status:who.mine ? status : null, note:m.note, detail:m.detail}) : null,
-      m.file ? chatText('span', 'chat-file-chip', clean(m.file.name) + (m.file.size ? ' · ' + clean(m.file.size) : '')) : null,
+      m.file ? chatDmFile(m, who.mine) : null,
       task, state, note, sorted, who.mine ? null : chatDmAnswers(chatUi.open, m, byId)));
 }
 // One id map per render (a line looks up the message a reply answers); both our own id and the relay's id find it.
@@ -1437,7 +1449,9 @@ function chatDmThread() {
       (chatDm.loaded ? chatEmpty('This workspace is not in your contacts', 'Go back to your chats and pick one from the list.') : chatSkeleton()) : null,
       c && !messages.length && !chatDm.error && chatDm.threads.has(ws) ? chatText('p', 'chat-empty', c.can?.chat ? 'No messages yet. Write the first one below.' : 'No messages yet.') : null,
       messages.map((m, i, all) => chatDmLine(m, messages[i - 1], c, title, i === messages.length - 1, chatDmById(all)))),
-    !snapshot && c?.can?.chat ? h('div', {className:'chat-composer-area', 'data-key':'composer-' + ws}, chatBox(ws, {label:'Message ' + title, attach:false, max:2000})) : null);
+    !snapshot && c?.can?.chat ? h('div', {className:'chat-composer-area', 'data-key':'composer-' + ws}, chatBox(ws, {label:'Message ' + title, attach:false, max:2000})) : null,
+    // ORCH-5123: the pair was taken away: the conversation stays, one sentence says why nobody writes here
+    c?.gone ? h('div', {className:'chat-composer-area', 'data-key':'gone-' + ws}, chatText('p', 'chat-muted', 'Nobody can write here now, because this workspace is no longer in your list: your admin chooses who you can write to.')) : null);
 }
 const chatPageWithoutDm = chatPage;
 chatPage = function () {

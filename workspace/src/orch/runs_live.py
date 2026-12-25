@@ -786,13 +786,17 @@ def again(
     credit: dict | None = None,
     model: str | None = None,
     take_over: bool = False,
+    retry_of: str | None = None,
 ) -> dict:
     """How a start that waits in line starts once a place is free (ORCH-1677): its mode, and the tool, fresh,
     --allow, API key choice and model only when the start named them. Names and words only, never a key's
-    value. take_over (ORCH-5661): the start may go next to a live session outside orch, as it was asked."""
+    value. take_over (ORCH-5661): the start may go next to a live session outside orch, as it was asked.
+    retry_of: it is the one retry of that run (ORCH-5512), so the start from the line is not retried again."""
     out: dict = {"mode": mode}
     if take_over:
         out["take_over"] = True
+    if retry_of:
+        out["retry_of"] = retry_of
     if model:
         out["model"] = model
     if agent:
@@ -824,8 +828,8 @@ def _queue_for_slot(
     if status in tickets.CLOSED:
         n = ref(root, tid)
         raise Refused(
-            f"No helper started: {n} is closed ({status.capitalize()}). To work on it again, open it first: "
-            f"orch ticket status {n} ready"
+            f"No helper started: {n} is closed ({tickets.STATUS_WORDS[status]}). "
+            f"To work on it again, open it first: orch ticket status {n} ready"
         )
     with runs.locked(root, tid):
         items = runs._pending_read(root, tid)
@@ -1036,12 +1040,12 @@ def input_text(items: list[dict]) -> str:
 
 COPY_MODE_CANCEL_SECONDS = 30.0  # a pane scrolled up (copy mode) this long: orch leaves copy mode itself
 HOLD_WORDS = {
-    "scrolled": "Waiting: the agent's window is scrolled up.",
-    "dialog": "Waiting: the agent's window shows a question for a person.",
-    "text": "Waiting: clear the text in the agent's window.",
-    "unreadable": "Waiting: the agent's window cannot be read right now.",
-    "nobox": "Waiting: the agent's input box isn't visible.",
-    "unsure": "Waiting: the agent's window is in a state orch cannot judge.",
+    "scrolled": "Waiting: the helper's window is scrolled up.",
+    "dialog": "Waiting: the helper's window shows a question for a person.",
+    "text": "Waiting: clear the text in the helper's window.",
+    "unreadable": "Waiting: the helper's window cannot be read right now.",
+    "nobox": "Waiting: the helper's input box isn't visible.",
+    "unsure": "Waiting: the helper's window is in a state orch cannot judge.",
 }
 _PROMPT_GLYPH = re.compile(r"^\s*[>\u276f\u203a]\s?")
 _ANSI = re.compile(r"\x1b\[([0-9;:?]*)([A-Za-z])")
@@ -1660,10 +1664,12 @@ def _check_submit(root: Path, tid: str, run: str, t: float, end, stop) -> str | 
             root,
             tid,
             f"{label} did not take the new input in its live session, so the session was closed. "
-            "The input is kept; orch starts the agent again now, one step at a time.",
+            "The input is kept; orch starts the helper again now, one step at a time.",
             f"agent:{rec['agent']}",
         )
-    _log_submit(root, tid, run, "gave up: the agent did not take the notice; input queued for a one-step run")
+    _log_submit(
+        root, tid, run, "gave up: the helper did not take the notice; input queued for a one-step run"
+    )
     if end is not None:
         end()
     return "gave_up"
@@ -1768,7 +1774,7 @@ def retry_deliver(root: Path, tid: str, run: str, memo: dict, now: float | None 
             root,
             tid,
             f"{label}'s live session could not take the new input for 3 minutes, so it was closed. "
-            "The input is kept; orch starts the agent again now, one step at a time.",
+            "The input is kept; orch starts the helper again now, one step at a time.",
             f"agent:{rec['agent']}",
         )
     _log_submit(root, tid, run, "gave up: the notice was kept back (dialog or no start) for 3 minutes")
@@ -2701,7 +2707,7 @@ def send_text(result: dict, tid: str) -> str:
         return "Sent."
     if result["state"] == "none":
         return f"Queued. Nothing is working on {tid} now; it goes in when you start it: orch run start {tid}"
-    return "Queued. It goes in when the agent is ready for it (after this step)."
+    return "Queued. It goes in when the helper is ready for it (after this step)."
 
 
 # ---------------------------------------------------------------- attach, stop, cleanup
@@ -2718,7 +2724,7 @@ def attach(root: Path, tid: str, watch: bool) -> None:
             else f"See what it does: orch run status {tid}."
         )
         raise Refused(
-            f"The agent on {tid} works one step at a time, so there is no live session to open. "
+            f"The helper on {tid} works one step at a time, so there is no live session to open. "
             f"{watch_it}{log}"
         )
     if not rec or rec.get("mode") != "live" or not session_exists(root, tid):
@@ -3087,12 +3093,27 @@ def stop_not_allowed(root: Path, people_ids=(), phones=()) -> list[str]:
     return done
 
 
+ENV_FILE_SECONDS = (
+    600  # the wrapper reads and removes its environment file first thing; past this nobody will
+)
+
+
+def drop_unread_env_files(root: Path) -> None:
+    """Remove the environment file of a live start whose session never came up (ORCH-5173): it holds the
+    starter's whole environment, keys included, and only the wrapper or the release removed it."""
+    for f in runs.run_dir(root).glob("env-*.json"):
+        with contextlib.suppress(OSError):
+            if time.time() - f.lstat().st_mtime > ENV_FILE_SECONDS:
+                f.unlink()
+
+
 def cleanup(root: Path) -> list[str]:
     """Close live sessions that have waited (idle, or for a person) for more than the limit, and remove tmux
     sessions whose claim is gone (no daemon: this runs on every `orch run` call). The limit is [workspace]
     live_idle_minutes, an hour by default (the tool's prompt cache is gone by then), and FINISHED_IDLE_SECONDS
     once the ticket is in Review, Done or Dropped (ORCH-4721). The session id stays on the ticket: Continue
     resumes it, unless the ticket was finished or it was idle for a day (runs._session_over)."""
+    drop_unread_env_files(root)
     limit = idle_seconds(root)
     closed = []
     for rec in records(root):
@@ -3194,7 +3215,7 @@ def check_starting(
             scr = None  # the wrapper answers it (or already did: the tool is still redrawing)
         elif not scr.get("folder") or _names_own_folder(
             root,
-            pane.stdout,
+            scr.get("named"),
             runs.workdir_for(root, rec, rec.get("ticket")),
             rec.get("ticket") if scr["folder"] == "added" else None,
         ):
@@ -3241,12 +3262,14 @@ def _note_screen(root: Path, tid: str, run: str) -> None:
             runs._write(root, cur)
 
 
-def _names_own_folder(root: Path, text: str, work: Path | None = None, added_for: str | None = None) -> bool:
-    """The screen names a folder orch itself set up for this run: the folder it works in, or with `added_for`
-    (a ticket; the screen asks about an added folder, ORCH-5695) only that ticket's own copy folder, which
-    orch made and hands to the tool as an added folder. Any other folder on the screen is the person's to
-    answer."""
-    if not adapters.orch_folder(root):
+def _names_own_folder(
+    root: Path, named: str | None, work: Path | None = None, added_for: str | None = None
+) -> bool:
+    """The folder the screen asks about (`named`, from adapters.screen: the whole path, unwrapped) is one orch
+    itself set up for this run: the folder it works in, or with `added_for` (a ticket; the screen asks about
+    an added folder, ORCH-5695) only that ticket's own copy folder, which orch made and hands to the tool as
+    an added folder. Any other folder is the person's to answer."""
+    if not named or not adapters.orch_folder(root):
         return False
     own = work or root
     if added_for is not None:
@@ -3255,9 +3278,8 @@ def _names_own_folder(root: Path, text: str, work: Path | None = None, added_for
         own = worktrees.group_for(root, added_for)
         if own is None:
             return False
-    lines = [ln.strip() for ln in text.splitlines()]
-    joined = lines + [a + b for a, b in zip(lines, lines[1:], strict=False)]  # a long path may wrap
-    return bool({str(own), str(own.resolve())} & set(joined))  # the whole line, not a part of a path
+    # the whole path or nothing: a path that wrapped at one of its own spaces does not match, a person answers
+    return named in {str(own), str(own.resolve())}
 
 
 def trust_start_folders(root: Path, tid: str, name: str, work: Path, sub: dict | None = None) -> list[str]:
@@ -3330,7 +3352,7 @@ def restart_after_give_up(root: Path, tid: str, name: str) -> dict | None:
             return None  # it waits in line (ORCH-2502) and starts by itself: nothing for a person to press
         with contextlib.suppress(Exception):
             tickets.log(
-                root, tid, f"The agent could not be started again by itself: {e}. Press Continue.",
+                root, tid, f"The helper could not be started again by itself: {e}. Press Continue.",
                 f"agent:{name}",
             )  # fmt: skip
         return None
@@ -3361,22 +3383,34 @@ _SLOT_ITEMS: dict[str, tuple[tuple, list[dict]]] = {}  # pending file -> (its st
 SETTLED_SECONDS = 2.0  # a pending file written longer ago than this is trusted by its stat alone
 
 
-def _slot_items(root: Path, tid: str, f: Path, now: float) -> list[dict]:
+def _slot_items(root: Path, tid: str, f: os.DirEntry, now: float) -> list[dict]:
     """The ticket's undelivered starts that wait for a slot. ORCH-3584: the line is asked on every dashboard
     state request, and a busy workspace keeps thousands of pending files (2,700 here: 0.5 s a request),
     nearly all with nothing waiting. A file is read again only when its stat changed, or when it was written
     in the last SETTLED_SECONDS (a file system with coarse times could show two writes with the same stat)."""
     try:
-        st = f.stat()
+        st = f.stat() if os.name != "nt" else os.stat(f.path)  # Windows: a listing has no inode
     except OSError:
         return []
     sig = (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-    hit = _SLOT_ITEMS.get(str(f))
+    hit = _SLOT_ITEMS.get(f.path)
     if hit is not None and hit[0] == sig and now - st.st_mtime_ns / 1e9 > SETTLED_SECONDS:
         return hit[1]
     items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
-    _SLOT_ITEMS[str(f)] = (sig, items)
+    _SLOT_ITEMS[f.path] = (sig, items)
     return items
+
+
+def _pending_files(root: Path) -> list[os.DirEntry]:
+    """The workspace's input files by name, from one listing (ORCH-5741: a path object and a pattern match per
+    file were most of this look, asked on every dashboard state request while a ticket waits in line)."""
+    try:
+        with os.scandir(runs.run_dir(root) / "pending") as it:
+            return sorted(
+                (e for e in it if e.name.startswith("t_") and e.name.endswith(".jsonl")), key=lambda e: e.name
+            )
+    except OSError:
+        return []
 
 
 def waiting_line(root: Path, closed: list[str] | None = None) -> list[tuple[str, str]]:
@@ -3384,14 +3418,13 @@ def waiting_line(root: Path, closed: list[str] | None = None) -> list[tuple[str,
     low; _line_rank), then the ticket's own priority (two repairs at high: the more important ticket first),
     then the oldest first. [(ticket id, priority)]. A Done or Dropped ticket is never in it; `closed`
     collects those."""
-    d = runs.run_dir(root) / "pending"
     waiting = []
-    files = sorted(d.glob("t_*.jsonl")) if d.is_dir() else []
+    files = _pending_files(root)
     now = time.time()
     if len(_SLOT_ITEMS) > 4 * len(files) + 1000:  # files that went away (another workspace, pruned runs)
         _SLOT_ITEMS.clear()
     for f in files:
-        tid = f.stem
+        tid = f.name[: -len(".jsonl")]
         items = _slot_items(root, tid, f, now)
         if not items or runs.held(root, tid):
             continue
@@ -3410,7 +3443,7 @@ def waiting_line(root: Path, closed: list[str] | None = None) -> list[tuple[str,
                     _own_rank(root, tid),
                     items[0]["at"],
                     items[0].get("seq", 0),
-                    f.stat().st_mtime_ns,
+                    os.stat(f.path).st_mtime_ns,
                     tid,
                 )
             )
@@ -3510,6 +3543,8 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
                     kw["model"] = s["model"]
                 if _takes_over(items):
                     kw["take_over"] = True  # ORCH-5661: the take-over it was asked with
+                if isinstance(s.get("retry_of"), str):
+                    kw["_retry_of"] = s["retry_of"]  # ORCH-5512: the one retry stays the only one
                 runs.start(root, tid, items[0]["by"], **kw)
             started.append(tid)
         if quick and tid not in started and (name := _start_held_by(root, tid)):

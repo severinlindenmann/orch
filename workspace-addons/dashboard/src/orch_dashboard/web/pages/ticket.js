@@ -1274,14 +1274,15 @@ function taskRows(t) {
     let title;
     if (editing) title = taskEditBox(t, task);
     else if (own) {
-      title = h('button', {type:'button', className:'task-title task-title-btn' + (task.wont_do ? ' task-wont' : ''), title:words, 'aria-label':words + '. Change the text; Alt+arrow keys move it', 'data-key':'task-title-' + cid},
-        doing && live ? h('span', {className:'ticket-spinner', 'aria-hidden':'true'}) : null, words);
+      // ORCH-5663: a task with a web address shows its words as a line with the link and a small "Edit task" button;
+      // the strike-through of a won't-do task and the helper's spinner then belong to the words, not to the button
+      const linked = /https?:\/\//i.test(words) && !!window.FileViewer?.linkText;
+      const spin = doing && live ? h('span', {className:'ticket-spinner', 'aria-hidden':'true'}) : null;
+      title = h('button', {type:'button', className:'task-title task-title-btn' + (task.wont_do && !linked ? ' task-wont' : ''), title:words, 'aria-label':words + '. Change the text; Alt+arrow keys move it', 'data-key':'task-title-' + cid},
+        linked ? 'Edit task' : [spin, words]);
       title.onclick = () => taskEditStart(tid, cid, 'text');
       title.onkeydown = e => { if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); taskMove(tid, cid, e.key === 'ArrowUp' ? -1 : 1); } };
-      if (/https?:\/\//i.test(words) && window.FileViewer?.linkText) {
-        title.textContent = 'Edit task';
-        title = h('div', {className:'stack-sm'}, h('p', {className:'task-title'}, window.FileViewer.linkText(words)), title);
-      }
+      if (linked) title = h('div', {className:'stack-sm'}, h('p', {className:'task-title' + (task.wont_do ? ' task-wont' : '')}, spin, window.FileViewer.linkText(words)), title);
     } else title = h('p', {className:'task-title' + (task.wont_do ? ' task-wont' : '')}, doing && live ? h('span', {className:'ticket-spinner', title:'Helper is working', 'aria-label':'Helper is working'}) : null, words);
     const snippet = editing ? {text:''} : taskSnippet(t, task, doing, change);
     const state = failed ? 'Check failed' : doing ? taskWord(task, live) : '';
@@ -1517,7 +1518,7 @@ function ticketHistoryIsTechnical(entry) {
   const kind = String(entry.kind || entry.type || '').toLowerCase(), text = String(entry.text || '');
   if (/answer|verdict|review|created|done/.test(kind) || /^(Marked c\d+ as won't do|Marked as won't do|Created|Answered|Done|Check c\d+ done|Finished a task)|(?:->|to) done\b/i.test(text)) return false;
   if (ticketHistoryWho(entry) === 'People' && (/edit|status/.test(kind) || /^(Edited|Status|Patched status)/i.test(text))) return false;
-  return /claim|release|run|session|evidence/.test(kind) || /^(Claimed|Released|Run\b|Session\b|Added evidence|Evidence added|The agent is up|Waiting: the agent is not up)|^\S+ started$/i.test(text) ||
+  return /claim|release|run|session|evidence/.test(kind) || /^(Claimed|Released|Run\b|Session\b|Added evidence|Evidence added|The (?:agent|helper) is up|Waiting: the (?:agent|helper) is not up)|^\S+ started$/i.test(text) ||
     (ticketHistoryWho(entry) === 'System' && (/status/.test(kind) || /^(Status|Patched status)/i.test(text)));
 }
 function ticketHistoryEntries(t, actor = ticketHistoryActor, technical = ticketHistoryTechnical) {
@@ -1588,6 +1589,7 @@ function convLine(t, x) {
   if (x.kind === 'attached') return (ticketActor(x.by) || 'Someone') + ' added ' + (x.files.length === 1 ? shortName(x.files[0]) : x.files.length + ' files');
   if (x.kind === 'files') return 'Helper added ' + (x.files.length === 1 ? shortName(x.files[0].file) : x.files.length + ' files') + (x.label ? ' · ' + x.label : '');
   if (x.kind === 'run') return runLine(x.run);
+  if (x.kind === 'peer') return clean(x.peer.who) + (x.peer.name ? ' sent ' + (x.peer.file ? shortName(x.peer.file) : clean(x.peer.name)) + (x.peer.words ? ': ' : '') : ': ') + cutLine(x.peer.words, 140);
   const e = x.entry;
   return e.chat_message === true ? (isPerson(e) ? (ticketActor(e.by, e.person) || 'Someone') : 'Helper') + ': ' + cutLine(e.text, 140) : overviewSentence(e, x.view, t);
 }
@@ -1611,8 +1613,28 @@ function overviewLatest(t) {
 // own tab "Conversation" right beside Overview (owner picked this, 28 Nov); the Overview stays compact and ends with the
 // last three events and "Open the conversation".
 const QUESTION_LINE = /^(?:Asked|Answered) (q\d+)\b/, RESULT_LINE = /^Added file (.+)$/, TASK_DONE_LINE = /^Check (c\d+) done\b/, FILE_GROUP_MS = 10 * 60000;
+// ORCH-5126: what another workspace sent to this ticket is part of its conversation: their words as their message,
+// their file as a file to open. Before, only Activity had it, in the log's words. The line is core's
+// ("Message|File from <name>: ..."); what it says about where it landed is for Activity, not for a person reading along.
+const PEER_LINE = /^(Message|File) from ([^:]{1,100}): ([\s\S]*)$/, PEER_LANDED = /\s*\(landed (?:here|in Chat): [^()]*\)$/;
+const PEER_KEPT = /\s*\(on this ticket as (.+?)\)$/, PEER_OFF = /\s*\(the file is not on this ticket: [^()]*\)$/;
+// a task handed to another workspace: core's line for it, written by the sending side itself (never a helper's own note)
+const HANDED_LINE = /^Handed to (.+)$/, HANDED_VIA = /^relay$/, handedLine = e => HANDED_VIA.test(String(e?.via || '')) && HANDED_LINE.exec(String(e.text || '').trim());
+function convPeer(e, present) {
+  const m = /^agent:relay from ws_/.test(String(e?.by || '')) && PEER_LINE.exec(String(e.text || '').trim());
+  if (!m) return null;
+  let words = m[3].replace(PEER_LANDED, '');
+  if (m[1] === 'Message') return {who:m[2], words, name:'', file:null};
+  const kept = PEER_KEPT.exec(words), off = PEER_OFF.test(words);
+  words = words.replace(PEER_KEPT, '').replace(PEER_OFF, '');
+  // "<name>" or "<name> - <their words>" (core keeps " - " out of the name). Which file of this ticket it is comes
+  // from core's own ending alone: the name they sent never picks one.
+  const sent = words.split(' - ')[0];
+  return {who:m[2], words:words.slice(sent.length).replace(/^ - /, ''), name:kept ? kept[1] : sent, file:kept ? present.get(kept[1]) || null : null};
+}
 function convStoryLine(e) {
   const text = String(e?.text || '').trim();
+  if (handedLine(e)) return true;  // ORCH-5126: a task handed to another workspace
   if (e?.chat_message === true && text) return true;  // #1782: what the helper (or a person) said on the ticket
   if (/^(Created\b|Check c\d+ done\b|Marked c\d+ as won't do|Reopened c\d+|Sent back\b|Summary\b)/.test(text)) return true;
   const status = /^(?:Patched status \(status|Status) \w+ -> (\w+)/.exec(text);
@@ -1655,7 +1677,14 @@ function conversationEntries(t, files = []) {
   const events = [];
   for (const view of views) {
     const e = view.entry;
-    if (!e || drop.has(e) || !convStoryLine(e)) continue;
+    if (!e || drop.has(e)) continue;
+    const peer = convPeer(e, present);
+    if (peer) {  // their file belongs to their message: it is not also a file "the helper added" (5.)
+      if (peer.file) { if (owned.has('artifacts/' + peer.file.name)) peer.file = null; else owned.add('artifacts/' + peer.file.name); }
+      events.push({kind:'peer', at:timeOf(e.at), rank:2, idx:history.indexOf(e), entry:e, view, peer, files:[]});
+      continue;
+    }
+    if (!convStoryLine(e)) continue;
     const task = TASK_DONE_LINE.exec(String(e.text || '').trim())?.[1] || null;
     events.push({kind:'event', at:timeOf(e.at), rank:2, idx:history.indexOf(e), entry:e, view, task, files:[]});
   }
@@ -1736,6 +1765,14 @@ function convEntry(t, x) {
   if (x.kind === 'run') {
     return h('div', {className:'history-event', 'data-key':'history-run-' + x.run.id},
       h('div', {className:'history-event-line'}, h('span', {className:'history-dot', 'aria-hidden':'true'}), h('p', {className:'grow'}, runLine(x.run)), convTime(x)));
+  }
+  if (x.kind === 'peer') {
+    const p = x.peer;
+    return h('article', {className:'history-msg', 'data-key':'history-peer-' + x.idx},
+      h('div', {className:'history-msg-h'}, h('b', {}, clean(p.who)), h('span', {className:'tag'}, 'Workspace'), h('span', {className:'grow'}), convTime(x)),
+      p.name && !p.file ? h('p', {}, 'Sent a file: ' + clean(p.name)) : null,
+      p.words ? h('p', {className:'preserve-lines'}, clean(p.words)) : null,
+      p.file ? convFiles(t, [{kind:'artifacts', file:p.file}]) : null);
   }
   const e = x.entry, change = window.DashHelpers.historyChange(e);
   if (e.chat_message === true) {
@@ -1851,6 +1888,7 @@ function requestFiles(t, files = []) {
 }
 // "lume · <tool> started" reads as a sentence: "lume started the helper (<tool>)"
 const overviewSentence = (e, view, t) => view.sentence ? clean(view.sentence)
+  : handedLine(e) ? (ticketActor(e.by, e.person, t) || 'Someone') + ' handed a task to ' + clean(handedLine(e)[1])
   : (m => m && isPerson(e) ? (ticketActor(e.by, e.person) || 'Someone') + ' started the helper (' + clean(m[1]) + ')' : null)(/^(\S+) started$/.exec(String(e.text || '').trim()))
   || [ticketActor(e.by, e.person, t), clean(view.line)].filter(Boolean).join(' · ');
 const overviewPhone = via => via === 'phone' ? h('span', {className:'tag'}, 'Phone') : null;
@@ -1978,7 +2016,9 @@ function ticketChangesEditor(t) {
   const closing = t.status !== 'review';  // W-029: Done was chosen by hand on a ticket that is not in Review
   const kids = ticketKids(t);
   const closeWord = kids.open ? 'Close, leave ' + kids.open + ' open' : 'Close it';
-  const done = ticketButton(closeWord, (kids.open ? 'outline' : 'primary') + ' sm', () => { doneAsked.delete(t.id); return moveTicket(t.id, 'done', false, {...(tip ? {review_tip:tip} : {}), ...(kids.open ? {kids_ok:true} : {})}); }, {'data-key':'ticket-button-Accept-' + (tip ? tip.slice(0, 20) : 'none') + (kids.open ? '-kids' + kids.open : '')}); // keyed by the tip: a refresh never keeps a handler with a stale one
+  // ORCH-5893: a pull request not merged yet is said here, so the click asks no second time (kids_ok); the button is not the suggested one
+  const unmerged = t.unmerged?.count > 0 ? String(t.unmerged.text || '') : '';
+  const done = ticketButton(closeWord, (kids.open || unmerged ? 'outline' : 'primary') + ' sm', () => { doneAsked.delete(t.id); return moveTicket(t.id, 'done', false, {...(tip ? {review_tip:tip} : {}), ...(kids.open || unmerged ? {kids_ok:true} : {})}); }, {'data-key':'ticket-button-Accept-' + (tip ? tip.slice(0, 20) : 'none') + (kids.open ? '-kids' + kids.open : '') + (unmerged ? '-unmerged' : '')}); // keyed by the tip: a refresh never keeps a handler with a stale one
   // ORCH-250, changed by ORCH-2593: a step still open no longer turns Close it off (only an open question does); the note says what is left.
   const unfinished = array(t.checklist).filter(c => !c.done && !c.wont_do).length;
   // ORCH-548 (owner 18 Nov): an open question stops it too, with the same words as the Review card
@@ -1988,6 +2028,7 @@ function ticketChangesEditor(t) {
   const askNote = asks ? h('span', {className:'meta warn', 'data-key':'ticket-review-open-question'}, '! ' + (asks === 1 ? 'A question on this ticket still waits for your answer. Answer it first, then press Close it.' : asks + ' questions on this ticket still wait for your answer. Answer them first, then press Close it.')) : null;
   const unfinishedNote = unfinished ? h('span', {className:'meta warn', 'data-key':'ticket-review-open-steps'}, '! ' + (unfinished === 1 ? '1 step is' : unfinished + ' steps are') + ' not finished.' + (closing ? '' : ' Press Keep working to get ' + (unfinished === 1 ? 'it' : 'them') + ' done.')) : null;
   const kidsNote = kids.open ? h('span', {className:'meta warn', 'data-key':'ticket-review-open-kids'}, '! ' + kids.open + ' of ' + kids.total + (kids.total === 1 ? ' sub-ticket' : ' sub-tickets') + ' still open') : null;
+  const pullsNote = unmerged ? h('span', {className:'meta warn', 'data-key':'ticket-review-unmerged'}, '! ' + unmerged[0].toUpperCase() + unmerged.slice(1) + '. Nobody looks after the merge once the ticket is Done.') : null;
   const row = h('div', {className:'row ticket-review-actions'});
   const open_parts = array(t.proof?.uncovered).length;
   const uncovered = open_parts ? h('span', {className:'meta warn', 'data-key':'ticket-review-uncovered'}, '! ' + (open_parts === 1 ? '1 part' : open_parts + ' parts') + ' of “Done when” ' + (open_parts === 1 ? 'has' : 'have') + ' no task') : null;
@@ -2018,7 +2059,7 @@ function ticketChangesEditor(t) {
   });
   // W-029: not in Review there is nothing to send back; the other way out keeps the ticket where it is
   const stay = closing ? ticketButton('Not yet', (kids.open ? 'primary' : 'outline') + ' sm', () => { doneAsked.delete(t.id); render(); }, {'data-key':'ticket-done-not-yet'}) : null;
-  row.append(...[done, closing ? stay : open, kidsNote, unfinishedNote, askNote, uncovered, shown].filter(Boolean)); host.append(row); return host;
+  row.append(...[done, closing ? stay : open, kidsNote, pullsNote, unfinishedNote, askNote, uncovered, shown].filter(Boolean)); host.append(row); return host;
 }
 // ORCH-3863: the eyeline names the card; a title that is the question itself (or a cut copy of it) is not said twice.
 function ticketEyeline(title, words, next) {
@@ -2361,7 +2402,7 @@ function ticketStripModel(t, run, fresh) {
   if (q) return m('Waiting for your answer' + (at ? ' since ' + at : '') + '.');
   // ORCH-235: a dated or outside wait says what it waits for and until when, never "Needs you"
   // (a helper that waits has the same word, ORCH-4858: its own line further down says for what)
-  if (s.word === 'Waiting' && !s.helper) return {...m((clean(window.DashHelpers.waitWords(t, tickets(), v => localStamp(v))) || 'Waiting, with no date or reason given') + '.'), signin:t.waiting_on?.signin === true};
+  if (s.word === 'Waiting' && !s.helper) return {...m((clean(window.DashHelpers.waitWords(t, tickets(), v => localStamp(v), state?.starts_waits)) || 'Waiting, with no date or reason given') + '.'), signin:t.waiting_on?.signin === true};
   if (t.status === 'review') {
     // a person moved it to Check by hand: say who, never that a helper finished
     const moved = ticketMovedBy(t, 'review');
@@ -2390,7 +2431,7 @@ function ticketStripModel(t, run, fresh) {
   // ORCH-2149 (4): a just-saved ticket says 'Not started' (Home's word for it, docs/wording.md), not the lane's
   // name 'Backlog', which read as jargon; the line under the title then does not say it a second time
   // ORCH-2388: with no helper tool there is no Start to press; the line says what is true
-  const begins = noTool ? 'No helper is set up yet.' : 'Your helper begins when you press ' + ticketStartWord(t) + '.';
+  const begins = typeof settingsFileProblem === 'function' && settingsFileProblem() ? 'No helper can start: orch cannot read its settings file.' : noTool ? 'No helper is set up yet.' : 'Your helper begins when you press ' + ticketStartWord(t) + '.';
   // ORCH-3735 (UX audit 10 Dec, finding 4): a ticket with a task done or in progress was started, whatever its lane
   // says: the line never says Not started next to "2 of 3 tasks done"
   const begun = array(t.checklist).some(c => c && !c.wont_do && (c.done || c.state === 'doing'));
@@ -2831,6 +2872,7 @@ let ticketLookupWait = 1000, ticketLookupLimit = 5000;
 async function lookupTicket(id, entry) {
   // a finished ticket is not in the live state (ORCH-522): read it alone first
   if (!fullMissing.has(String(id)) && await loadFullTicket(id) && ticketOf(id)) { ticketLookups.delete(id); return; }
+  if (brokenTickets.get(String(id))?.sure) { entry.gone = true; render(); return; }  // ORCH-5108: known at once, no waiting
   const stop = Date.now() + ticketLookupLimit;
   for (;;) {
     try {
@@ -2850,7 +2892,7 @@ function missingTicket(id) {
   if (snapshot || !id) return ticketNotFound();
   let entry = ticketLookups.get(id);
   if (!entry) { entry = {gone:false}; ticketLookups.set(id, entry); lookupTicket(id, entry); }
-  return entry.gone ? ticketNotFound() : skeletonFor('ticket');
+  return entry.gone ? ticketNotFound(brokenTickets.get(String(id))) : skeletonFor('ticket');
 }
 // ORCH-742 (look B): What I found, folded into one line under What was asked (what Prepare read, ORCH-740). The sources
 // it could not open stay in sight below the fold (same box), each with one action: attach it in Add to this ticket.
@@ -2917,7 +2959,7 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
     // the way out instead: Set up a helper
     // ORCH-3735: a closed ticket (Done, Won't do) offers Reopen only; a start there would only reopen it with a cost
     if ((!run?.running || ticketPreparing(t)) && run?.state !== 'maybe-stale' && t.status !== 'review' && !closed) {
-      if (ticketNoHelperTool()) { if (!ticketTwoWaysShown(t, fresh)) main.push(h('a', {className:'btn outline sm', href:'#settings/helper', 'data-key':'ticket-setup-helper'}, 'Set up a helper')); }
+      if (ticketNoHelperTool()) { if (!settingsFileProblem() && !ticketTwoWaysShown(t, fresh)) main.push(h('a', {className:'btn outline sm', href:'#settings/helper', 'data-key':'ticket-setup-helper'}, 'Set up a helper')); }
       else {
         // ORCH-3735 (UX audit 10 Dec): the one filled button is the next step. With no helper on the ticket, no open
         // question and a helper that can start, that is the start (its cost line stays right under the title), not
@@ -2993,7 +3035,16 @@ const ticketBack = () => !snapshot && window.UI?.pageBack ? window.UI.pageBack({
 // ORCH-2140 W2: no helper tool is set up (the dashboard knows the list of tools). Unknown while settings load: false.
 // The Two ways card shows on a ticket nobody started that has no open question (the question card comes first).
 const ticketTwoWaysShown = (t, fresh) => !snapshot && !!fresh && !questions(t).length && ticketNoHelperTool();
-const ticketNoHelperTool = () => Array.isArray(state?.settings?.agents) && !!window.StartChoiceState?.tools && !window.StartChoiceState.tools(state.settings.agents).tools.length;
+const ticketNoHelperTool = () => !!settingsFileProblem() || Array.isArray(state?.settings?.agents) && !!window.StartChoiceState?.tools && !window.StartChoiceState.tools(state.settings.agents).tools.length;
+// ORCH-5110: .orch/config.toml cannot be read. The list of helpers is then empty too, but "No helper is set up yet" would be
+// false: the page names the file and the fix. It goes by itself when the file is right again (the watcher reads it).
+const settingsFileProblem = () => (!snapshot && state?.settings?.file_problem) || null;
+function settingsFileCard() {
+  const bad = settingsFileProblem();
+  return bad ? h('section', {className:'card next-step', 'data-key':'settings-file-problem'},
+    h('h2', {}, 'orch cannot read its settings file'), h('p', {}, clean(bad.text)),
+    h('p', {className:'muted'}, clean(bad.fix) + ' Until then no helper can start.')) : null;
+}
 // ORCH-2140 W2 (owner accepted B): a saved ticket no helper can start yet is no dead end. Two ways: set a helper up
 // here once, or paste one line into the AI tool the person already uses.
 function ticketTwoWays(t) {
@@ -3219,14 +3270,19 @@ function startWhenLink(o, ref) {
 }
 function ticketStartWhenCard(t) {
   const w = t.waiting_on || {};
+  // ORCH-5105: nothing here starts a waiting ticket by itself: say that it waits, then that it can start now
+  const byHand = typeof state !== 'undefined' && state?.starts_waits === false, manual = byHand && !w.workspace;  // another workspace's ticket starts it on arrival
   let waits = null;  // a ticket in a chain both waits and has one waiting on it: both cards
-  if (t.status === 'waiting' && w.kind === 'ticket' && w.ref && !questions(t).length) {
+  if (t.status === 'waiting' && (w.kind === 'ticket' || (manual && w.kind === 'pr')) && w.ref && !questions(t).length) {
     // the helper that will start: the one the ticket was made for (owner agent:x), else the workspace's default
     const settings = typeof state !== 'undefined' ? state?.settings : null, owner = /^agent:(.+)$/.exec(t.owner || '');
     const who = window.DashHelpers.agentLabel(settings, owner ? {agent:owner[1]} : {});
     const other = tickets().find(o => startWhenSame(o, w.ref)), word = startWhenEvent(w);
+    const pr = w.kind === 'pr' ? window.DashHelpers.prOf(t, w.ref) : null;
+    const over = w.kind === 'pr' ? ['merged', 'closed'].includes(pr?.status)
+      : !!other && (w.on === 'done' ? other.status === 'done' : ['review', 'done', ...(w.on ? [] : ['dropped'])].includes(other.status));
     // ORCH-5104: the word of that ticket's own chip: one that only waits is Waiting, never Needs you
-    const now = other ? (other.key || other.id) + ' is ' + statusWord(other) + ' now.' : 'That ticket is not found here.';
+    const now = w.kind === 'pr' ? 'The pull request is ' + (pr?.status || 'open') + ' now.' : other ? (other.key || other.id) + ' is ' + statusWord(other) + ' now.' : 'That ticket is not found here.';
     const clear = async (start) => {
       const r = await act('ticket.patch', {ticket:t.id, data:{status:'ready'}, if_revision:t.revision});
       if (!r?.ok) return;
@@ -3234,8 +3290,10 @@ function ticketStartWhenCard(t) {
       const run = await act('run.start', {ticket:t.id}, {quiet:true});
       if (!run?.ok) window.orch.toast('The wait is removed, but the helper did not start: ' + (run?.text || 'try Start helper') + '.', 'error');
     };
-    waits = h('section', {className:'wait-card', 'aria-label':'Starts by itself', 'data-key':'start-when-' + t.id},
-      h('p', {}, (who === 'Helper' ? 'The helper' : who) + ' starts by itself when ', startWhenLink(other, w.ref), ' ' + word + '. It gets that ticket’s summary and results.'),
+    const thing = w.kind === 'pr' ? /^https:\/\//.test(w.ref) ? h('a', {href:w.ref, target:'_blank', rel:'noopener'}, 'the pull request') : 'the pull request' : startWhenLink(other, w.ref);
+    waits = h('section', {className:'wait-card', 'aria-label':manual ? 'Waiting' : 'Starts by itself', 'data-key':'start-when-' + t.id},
+      manual ? h('p', {}, ...(over ? ['This ticket can start now.'] : w.kind === 'ticket' && other?.status === 'dropped' ? [startWhenLink(other), ' was dropped. Start this ticket anyway, or remove the wait.'] : ['This ticket waits until ', thing, ' ' + (w.kind === 'pr' ? 'is merged' : word) + '. Then press Start now.']))
+      : h('p', {}, (who === 'Helper' ? 'The helper' : who) + ' starts by itself when ', startWhenLink(other, w.ref), ' ' + word + '. It gets that ticket’s summary and results.'),
       h('p', {className:'meta'}, now),
       h('div', {className:'actions'},
         ticketButton('Start now', 'sm outline', () => clear(true), {'data-action':'start-when-now'}),
@@ -3250,7 +3308,7 @@ function ticketStartWhenCard(t) {
   const words = [...new Set(next.map(o => startWhenEvent(onThis(o)).replace(/^is /, '')))].join(' or ');
   const links = next.flatMap((o, i) => [i ? ', ' : null, startWhenLink(o)]);
   const nextCard = h('section', {className:'wait-card next', 'aria-label':'Next', 'data-key':'start-when-next-' + t.id},
-    h('p', {}, 'Next: ', ...links, (next.length > 1 ? ' start' : ' starts') + ' when this is ' + words + '.'));
+    h('p', {}, 'Next: ', ...links, (byHand ? (next.length > 1 ? ' wait' : ' waits') + ' until this is ' : (next.length > 1 ? ' start' : ' starts') + ' when this is ') + words + '.'));
   return waits ? [waits, nextCard] : nextCard;
 }
 // ORCH-5470: the wait is on a ticket of another workspace (waiting_on.workspace, ORCH-4062). That ticket is not here:
@@ -3314,7 +3372,14 @@ function ticketMoveItems(t, prefix = 'ticket-move-') {
         h('span', {className:'dot ' + tone, 'aria-hidden':'true'}),
         h('span', {className:'grow'}, h('span', {}, label), hint ? h('span', {className:'meta'}, ' · ' + hint) : null),
         h('span', {className:'menu-tick', 'aria-hidden':'true'}, on ? iconEl('check') : null));
-      node.onclick = e => { if (on) return; e?.currentTarget?.closest?.('details')?.removeAttribute('open'); return lane === 'done' ? ticketDoneClick(ticketOf(t.id) || t) : moveToLane(t.id, lane); };
+      // ORCH-5708: the redraw keeps this node and its first handler, so where the ticket is now is read at the click
+      // (the lane it had when the page drew it could never be picked again)
+      node.onclick = e => {
+        const now = ticketOf(t.id) || t;
+        if (lane === window.DashHelpers.laneOf(now, now.status, questions(now).length > 0)) return;
+        e?.currentTarget?.closest?.('details')?.removeAttribute('open');
+        return lane === 'done' ? ticketDoneClick(now) : moveToLane(t.id, lane);
+      };
       return node;
     })));
 }
@@ -3408,7 +3473,8 @@ function detail(t) {
     typeof serverSigninNotices === 'function' ? serverSigninNotices(t) : null,
     ticketBringBackRow(t),
     ticketPreviewServices(t),
-    fresh && !openQuestions.length && ticketNoHelperTool() ? ticketTwoWays(t) : null,
+    t.status === 'done' ? null : settingsFileCard(),
+    fresh && !openQuestions.length && ticketNoHelperTool() && !settingsFileProblem() ? ticketTwoWays(t) : null,
     t.status !== 'done' && openQuestions.length ? (planQ ? ticketPlan(t, planQ, children) : ticketQuestion(t, openQuestions[0], true)) : null,
     t.status !== 'done' ? openQuestions.slice(1).map(q => ticketQuestion(t, q)) : null,
     t.waiting_on?.workspace ? ticketStartWhenAwayCard(t) : ticketStartWhenCard(t),
@@ -4116,12 +4182,14 @@ function embedSaveRequest(e) {
   return {...shown, id:data.id, target:data.target, revision:data.revision, text:data.text, clicked:personClicked()};
 }
 // A Save of several changes at once (Usage, ORCH-83): how many were saved, and why the next one was not. Plain
-// numbers and one capped line only; nothing else of the add-on's answer reaches the page.
+// numbers and capped lines only (hints, ORCH-5411: at most three, what a saved change tells the person on top); nothing
+// else of the add-on's answer reaches the page.
 function embedSaveCount(a) {
   const n = x => Number.isInteger(x) && x >= 0 && x <= 1000;
   if (!n(a.saved) || !n(a.of)) return {};
   const r = a.refused && typeof a.refused === 'object' && n(a.refused.index) ? {index:a.refused.index, error:String(a.refused.error || '').slice(0, 300)} : null;
-  return {saved:a.saved, of:a.of, refused:r};
+  const hints = (Array.isArray(a.hints) ? a.hints : []).filter(x => typeof x === 'string' && x).slice(0, 3).map(x => x.slice(0, 300));
+  return {saved:a.saved, of:a.of, refused:r, ...(hints.length ? {hints} : {})};
 }
 let embedSaveBusy = false;
 async function runEmbedSave(req) {

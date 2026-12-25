@@ -33,6 +33,7 @@ Lives inside the add-on's top-level Python package, next to `__init__.py`
 | `[[setup_check]]` | At most 2 (ORCH-4729). The add-on's own row in the setup check (`orch doctor workspace`): `label` and `args` (the command after `orch <name>`). It prints `{"ok": true or false, "fact": "<one sentence>", "next": "<one step>" or null}`, or `{}` for no row. Read only, within 8 seconds; no answer = no row. It only informs and never holds work |
 | `setup` | The command after `orch <name>` (e.g. `["setup"]`) that orch runs once the add-on is turned on in a workspace and after every update, so what it needs (a download) is there before its first use. stdin is empty; its last output line is shown (`<name>: …`); a failure never fails the add or the update. A command only a person may run refuses in a helper's shell and says how a person does it |
 | `[[run_card]]` | At most 8. The add-on's own commands a run card (`orch ask <ticket> "..." --run "orch <name> ..."`) may run for the signed-in person with one click (ORCH-1749): `args` (the command after `orch <name>`, word for word; a word is literal or a slot: `{folder}` = one value, at most 200 characters, not starting with `-` (a slot named `folder` is shown on the card as its full path, and a card refuses a hidden folder in the home folder or the workspace's `.orch/`: ORCH-1911); `{part:notes\|meetings}` = one of these), `changes` (the add-on's words for what it changes, ≤ 120, may name its slots: `Turns on {part}`), optional `undo` (words after `orch <name>`, may use the slots). The card runs `orch <name> <args> --by human:<who>` (so the add-on takes `--by`); the add-on still checks the person itself. Any other `orch <name> ...` stays refused on a card |
+| `starts_waiting` | `true` = while it is on, the add-on starts a ticket once the ticket or pull request it waits on is finished (it calls `orch run tend --wakes`). With no such add-on on, the CLI and the pages say that the ticket waits and how to start it, never that it starts by itself (ORCH-5105) |
 | `recommended` | `true` = `orch init --recommended` turns it on (the core names no add-on; it reads this key) |
 | `docs` | JSON file inside the add-on folder with the add-on's pages on the dashboard's Documentation page (`docs-pages.md`): flows, states and the commands behind them. Checked when the manifest is read; a bad file refuses the add-on |
 | `gitignore` | Lines kept out of git (own block of `.git/info/exclude`, never the team `.gitignore`), added by `orch addon add`, removed by `orch addon remove`: relative paths inside the workspace, no leading `/`, no `..`, no `\`, no drive letter |
@@ -155,7 +156,7 @@ Labelled "Made here, not checked by orch" (CLI `orch addon list`, Settings › A
   design as `.html` files (Views, Own design). No `pyproject.toml`, no
   packages, nothing is installed. The folder name is the `name`; `run = "main"`.
 - **What it may have:** every key above except `event_formats`, `before_start`, `ticket_text`, `merge_queue`, `[page]`, `setup`,
-  `api-credits`, and `background`, `runs_agents`, `needs`, `leave` set to true (`orch addon check` refuses them).
+  `api-credits`, and `background`, `runs_agents`, `needs`, `leave`, `starts_waiting` set to true (`orch addon check` refuses them).
 - **Make and try:** `orch addon new <name> [--from-skill <skill>] [--title <words>] [--template <look>]` writes one
   of the templates (`status-board`, `device-list`, `meter-page`, `table`, `pick-and-look`, `own-page`, `plain`);
   `orch addon try <name> <args...>` runs the folder's `main.py` once (cleaned environment, 30 s, turns nothing on) and
@@ -463,7 +464,7 @@ values are `"relay"` and `"publish"`; each checks the saved connection locally, 
 Keep `SKILL.md` short: rare parts go in `topics/<page>.md` next to it, and `SKILL.md` says when to read which page. Pages
 may hold the same tags; a page that renders empty (its feature is off) is not installed.
 Core renders it (`skillrender`) when an add-on is added or removed and when the relay or publish connection changes;
-it writes only on change and prints "Skills updated; they apply from the next agent session." A skill with no
+it writes only on change and prints "Skills updated; helpers use them from their next session." A skill with no
 `{{` is copied as is. Every skill has the parts "When to use", "Recipes", "Rules"; the AGENTS block is a heading plus at
 most 3 lines. `workspace/tests/test_skills_lint.py` checks all of this for every shipped skill and every fact combination.
 
@@ -496,7 +497,7 @@ Web references keep `{kind, url, title?, status?, seen_at?, thumb?, at, by}`. Th
 address pattern, or is `url`. `workspace/src/orch/refs.py` chooses the display:
 1. An active add-on kind supplies its label and icon.
 2. Otherwise the known-sites table supplies the site's name and icon.
-3. Otherwise it shows "Reference" and the short address.
+3. Otherwise it shows "Link" and the short address.
 
 A stored `status` is shown for every web reference (first letter upper case), after the site's name (`GitHub · Open`),
 not only for an add-on kind.

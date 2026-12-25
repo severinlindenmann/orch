@@ -15,6 +15,9 @@ enum PerfCount {
         case markdownParse = "markdown_parses"
         /// One body run of a chat bubble.
         case bubbleBody = "bubble_bodies"
+        /// One body run of a whole chat screen, and one row of the Chats list built again (ORCH-4238).
+        case chatBody = "chat_bodies"
+        case listRow = "list_rows"
         /// A read (hit or miss) or write of the picture and file cache.
         case diskRead = "disk_reads"
         case diskWrite = "disk_writes"
