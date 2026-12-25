@@ -324,8 +324,8 @@ def _wrapping(tid):
 
 
 def _wait(root, tid, timeout=30):
-    """The history once the run is over: its last line is written and its wrapper has ended (it still writes after
-    that line, the ticket index for one: a look at every file found one that was gone again)."""
+    """The history once the run is over: its last line is written and its wrapper has ended. The wrapper writes the
+    ticket index once more after that line, so a look at every file could meet a temporary one that was gone."""
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         if runs.read(root, tid) is None:
