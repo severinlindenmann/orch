@@ -34,6 +34,47 @@ def test_watcher_in_a_folder_with_spaces_and_umlauts_is_found_again(odd_ws):
     assert service.running_pid(odd_ws, clean=False) is None
 
 
+def test_a_watcher_that_is_still_alive_after_the_stop_is_not_called_stopped(ws, monkeypatch, capsys):
+    """ORCH-5542: the stop signal was refused, the watcher lives: stop says so, exits 1 and keeps the record,
+    so status still shows it and the next stop ends it."""
+    from orch_factory import cli
+
+    pid = service.start(ws)
+    record = ws / ".orch" / "run" / "factory" / service.RECORD
+    try:
+        with monkeypatch.context() as m:
+            m.setattr(service, "STOP_WAIT", 0.3)
+            m.setattr(service, "_end", lambda root, rec, pid: None)  # what a refused os.kill leaves behind
+            with pytest.raises(service.StillRunning, match=f"pid {pid}.*still running"):
+                service.stop(ws)
+            assert service.alive(pid) and record.exists()
+            assert service.running_pid(ws) == pid
+            assert cli.main(["--dir", str(ws), "stop", "--json"]) == 1
+            out = json.loads(capsys.readouterr().out.splitlines()[-1])
+            assert out["stopped"] is False and "still running" in out["error"]
+            assert record.exists()
+    finally:
+        assert service.stop(ws) == "stopped"
+    assert not service.alive(pid) and not record.exists()
+
+
+def test_a_stop_the_core_could_not_carry_out_keeps_the_record(ws, monkeypatch):
+    """ORCH-5542: Windows refused to end the process (the core's stop raises): never 'stopped', record kept."""
+
+    def refused(root, rec, pid):
+        raise RuntimeError("The service could not be stopped. Try again in a moment.")
+
+    pid = service.start(ws)
+    try:
+        with monkeypatch.context() as m:
+            m.setattr(service, "_end", refused)
+            with pytest.raises(service.StillRunning, match="could not be stopped. Try again in a moment."):
+                service.stop(ws)
+            assert service.running_pid(ws) == pid
+    finally:
+        assert service.stop(ws) == "stopped"
+
+
 @pytest.mark.skipif(os.name == "nt", reason="ps and the command line check are POSIX only")
 def test_command_line_keeps_umlauts_without_a_locale(odd_ws):
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--dir", str(odd_ws)])
@@ -201,33 +242,3 @@ def test_a_watcher_that_dies_at_once_is_reported_with_the_log(ws, tmp_path, monk
         service.start(ws, wait=0.3)
     assert "boom" in (ws / ".orch" / "run" / "factory" / "factory.log").read_text()
     assert service.running_pid(ws, clean=False) is None
-
-
-def test_a_refused_stop_does_not_say_stopped_and_keeps_the_record(ws, monkeypatch, capsys):
-    """Windows refuses to end a process now and then (PermissionError). The watcher then still runs: stop must not
-    answer "stopped" and must not drop the record, or status says "not running" beside a live watcher and a
-    second one is started next to it."""
-    from orch_factory import cli
-
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-    try:
-        d = service._dir(ws)
-        runfiles.write_json(d / service.RECORD, {"pid": child.pid})
-        monkeypatch.setattr(service, "_verified", lambda root, rec: rec["pid"])
-
-        def refuse(pid, sig):
-            raise PermissionError(5, "Access is denied")
-
-        with monkeypatch.context() as m:
-            m.setattr(service.os, "kill", refuse)
-            assert service.stop(ws) == "refused"
-            assert runfiles.read_json(d / service.RECORD) == {"pid": child.pid}
-            assert cli.main(["stop"]) == 0
-            out = json.loads(capsys.readouterr().out)
-            assert out["stopped"] is False and "still runs" in out["note"]
-    finally:
-        child.kill()
-        child.wait()
-    # the process is gone: the record goes
-    assert service.stop(ws) == "stopped"
-    assert runfiles.read_json(d / service.RECORD) is None

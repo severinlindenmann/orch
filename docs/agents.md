@@ -45,6 +45,8 @@ no other folders), never wider; if your own Codex config says read-only, that st
 Copilot runs on its own (autopilot, no questions) and passes the ticket's model as Copilot's own (Opus, Sonnet or
 Haiku 5.5; Fable keeps Copilot's default). At `ask` it may run only orch's own commands, at `auto` every tool inside
 this folder (no other folders, no websites), at `full` everything. Pick it here: `orch config set workspace.agent copilot`.
+`orch run start` on a helper tool that is signed out starts nothing: it is refused with the waiting line and the
+next step ("No helper started. Next: run <the tool's sign-in command>, then <the start command>").
 orch refuses to start an agent when its home folder (`ORCH_HOME`, `~/.orch-tool`) is inside the start folder or under
 the temp folder: the agent could then change orch's own settings.
 
@@ -56,14 +58,41 @@ tests of the iOS app run in CI only (only in a workspace that holds an iPhone ap
 `.xcworkspace` folder, or a CI workflow that runs `xcodebuild`, up to three folders deep), and orch refuses a helper's command that starts an iOS Simulator or an Xcode
 build (`xcodebuild`, `xcrun simctl boot`, the Simulator app) with the name of the CI workflow to use instead. Only
 a person changes the setting. It reads the command as text: a script that runs `xcodebuild` is not seen.
-Any number of helpers may work at once. To allow fewer, pick a number in Settings > Helper > Helpers at
-once (or `orch config set workspace.live_max 3`; `none` is no limit again): the next start waits in line
+Any number of helpers may work at once. To allow fewer, run `orch config set workspace.live_max 3`
+(2 to 20; `none` is no limit again; while a number is set, Settings > Limits shows it too): the next start waits in line
 until one is finished.
-Of the helpers orch starts by itself (a repeat, a wait that is over, a problem report) at most 2 work at once, and
-none starts while the computer is busy (or Monitor or Usage says new helpers wait); the next waits in line. A free place is filled within a minute while
+orch starts a helper by itself (a repeat, a wait that is over, a problem report) only while fewer than 3 helpers work
+here, the ones you started counted too, and never while the computer is busy (or Monitor or Usage says new helpers
+wait); the next waits in line. A free place is filled within a minute while
 automation is on. A helper whose ticket is finished, or that only waits for GitHub, the merge queue or a review,
 takes none of these places. Your own starts never wait for this. Change the
-number: `orch config set workspace.auto_max 4` (1 to 10). `orch doctor` shows it and how many work now.
+number: `orch config set workspace.auto_max 4` (1 to 20). `orch doctor` shows it and how many work now.
+
+## Which model a ticket starts on
+
+While you chose no model, orch picks one before every start: Sonnet first. It picks Opus itself only for a fact of
+the plan, and the reason on the ticket names it: the kind of work is a draft or design, the ticket holds several
+tickets, or 8 or more tasks are open. No word in the title or note decides. What a program cannot see (security, a
+hard design) the helper judges from its own plan and moves the ticket up; orch also moves it up after two failed
+checks in a row on one step or two early stops. A ticket never moves down once a helper ran on Opus. Your own choice,
+or your rule for a kind of work (Settings, Model for each kind of work), always wins. Haiku and Fable are a person's
+choice only.
+
+## Taking turns on a shared thing
+
+Helpers of different tickets that share one signed-in browser, one mailbox or one app deploy take turns:
+
+```sh
+$ orch lock take mailbox:support --wait 90s   # skip
+$ orch lock free mailbox:support              # skip
+$ orch lock list                              # skip
+```
+
+Names are `browser:<name>`, `mailbox:<name>` or `deploy:<app>`. A turn lasts 15 minutes (`--for`, at most 2 hours)
+and never stays stuck: it ends when it is freed, its time is up, the helper session that took it ended, or its
+ticket is in Review, Done or dropped. `orch publish app` run by a helper takes `deploy:<app>` by itself and gives it
+back. A person is never held up and may free any turn. It works between the helpers of one workspace, and by
+agreement: a helper that does not take its turn is not stopped.
 
 ## Start, watch and stop work
 
@@ -84,6 +113,9 @@ $ orch run stop <id>
 - `run stop` ends the session. The work done so far stays on the ticket, and the conversation stays in the ticket's History.
 - Sessions without a ticket (empty helper, chat helper, plain terminal, Manager) have the same two: `orch session stop <kind>` and `orch session end <kind>`.
 - Add-ons (automation, Focus, the phone) start work through the same `orch run start`, so there is never a second agent on a ticket.
+- An agent you started yourself in a terminal takes a ticket with `orch run claim <id>`; the command prints its next
+  step. The claim ends by itself when the ticket goes to Review, is closed or is reopened, and `orch run done <id>`
+  ends it sooner (before Review the ticket goes back to To do). After your answer, `orch run input <id>` reads it.
 - `run continue <id> "<text>" --id <message id>` sends a stopped helper a message and starts it on its saved
   conversation in one step (the dashboard's Send in a stopped helper's chat). The same message id never sends twice. With
   no saved conversation on this computer it refuses and starts nothing; start fresh instead.
@@ -124,8 +156,21 @@ opens it in your own terminal. Only a Windows older than that still works one st
 
 ## A live agent that waits before it starts
 
-Some tools ask a question the first time they open a folder (Claude asks whether to trust it). orch answers the trust
-question in the tool's own settings before a live start. If the tool still shows a screen that waits for a person, the run
-shows that question, not "working": open the live session with `orch run attach <id>` and answer it.
+Some tools ask a question the first time they open a folder (Claude asks whether to trust it, and whether to add a
+folder it is given). orch answers the trust question in the tool's own settings before a live start, for the folders
+it set up for the run: the workspace, the run's copy of it, and the ticket's own copy folder. A helper that runs on a
+stored subscription gets the same in that account's own tool folder. If the tool still shows one of these two screens
+for such a folder, orch answers it there and says so in the ticket history. A folder orch did not set up is never
+answered. If the tool shows a screen that waits for a person, the run and Review show that question, not "working":
+open the live session with `orch run attach <id>` and answer it.
+
+Claude's question "This session belongs to another account" is answered by orch in a live helper: it continues on
+the account in use now and then sends the message the question held back. One line lands in the ticket's history.
+orch leaves it alone when a person pressed a key in that window in the last 10 seconds or automation is paused.
+
+A helper that Usage starts on another account continues the earlier conversation only when that account holds it.
+The account switcher keeps one tool folder per account and shares the conversations between them only while no other
+session uses the account; when the conversation is not there, the helper starts fresh from the ticket, and the
+ticket says so ("Started fresh from the ticket: the earlier conversation is not kept on <account>.").
 
 Every agent run may use the `orch` command itself, so it can add tasks, tick them and write the summary.

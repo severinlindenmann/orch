@@ -486,6 +486,68 @@ def test_answer_choose_in_own_words_is_the_answer_not_a_send_back(tk, run):
     assert "Send back" not in str(q["answer"]) and "drop-down" in str(q["answer"])
 
 
+def _own_words(run, person_grant, root, tid, path, text):
+    """Ask a plain question and answer it in own words the way `path` does; the question's id."""
+    code, out, err = run("ask", tid, "Which size?", "--option", "Small", "--option", "Large",
+                         "--recommend", "Small", "--json", "--by", "agent:x")  # fmt: skip
+    assert code == 0, out + err
+    qid = json.loads(out)["id"]
+    person_grant(root)
+    if path == "review":  # Review > Comment > Send my answer (the dashboard's review.answer)
+        note = json.dumps({"words": {"text": text}, "pins": []})
+        args = ("review", "answer", tid, qid, "--verdict", "talk", "--note", note)
+    elif path == "review page":  # the same from the page `orch review` serves: {text, pins}
+        note = json.dumps({"text": text, "pins": []})
+        args = ("review", "answer", tid, qid, "--verdict", "talk", "--note", note)
+    else:  # orch answer, and the ticket page's "Write your own"
+        args = ("answer", tid, qid, text)
+    via = () if path == "cli" else ("--via", "dashboard")
+    code, out, err = run(*args, "--by", ME, *via)
+    assert code == 0, out + err
+    return qid
+
+
+LONG_WORDS = ("Neither of them, please. " + "Take the round one with a line of its own; " * 40)[:1499] + "."
+
+
+@pytest.mark.parametrize("path", ["review", "review page", "ticket page", "cli"])
+def test_own_words_reach_the_helper_whole_on_every_path(tk, run, person_grant, monkeypatch, path):
+    """ORCH-5102: Review kept 400 characters of an answer the ticket page and `orch answer` keep whole."""
+    from orch import runs
+
+    root, tid = tk
+    assert len(LONG_WORDS) == 1500
+    monkeypatch.setattr(runs, "state", lambda rec: "alive")
+    monkeypatch.setattr(runs, "read", lambda root, tid: {"run": "r_1"})
+    sent = []
+    monkeypatch.setattr(runs_live, "send", lambda root, tid, by, text, *a, **k: sent.append(text))
+    qid = _own_words(run, person_grant, root, tid, path, LONG_WORDS)
+    q = next(x for x in tickets.load(root, tid)["questions"] if x["id"] == qid)
+    assert q["answer"] == LONG_WORDS
+    assert sent == [f"Answer to your question {qid} (Which size?): {LONG_WORDS}"]
+
+
+def test_ticket_show_has_both_own_words_answers_whole_and_no_send_back(tk, run, person_grant):
+    root, tid = tk
+    first, second = "First: " + LONG_WORDS[7:], "Second: " + LONG_WORDS[8:]
+    _own_words(run, person_grant, root, tid, "review", first)
+    qid = _own_words(run, person_grant, root, tid, "review", second)
+    code, out, _ = run("ticket", "show", tid)
+    assert code == 0 and first in out and second in out
+    assert f"Answered in their own words ({qid}: Which size?)." in out
+    assert "Sent back" not in out and "Not allowed by this answer" not in out
+
+
+def test_own_words_on_a_question_without_options_are_the_answer(tk, run):
+    root, tid = tk
+    tickets.ask(root, tid, "What is the shop called?", [], None, "agent:x")  # `orch ask` wants options
+    qid = tickets.load(root, tid)["questions"][0]["id"]
+    review.decide(root, tid, qid, "talk", None, {"words": {"text": "Snow & Sun"}}, by=ME, via="dashboard")
+    q = next(x for x in tickets.load(root, tid)["questions"] if x["id"] == qid)
+    assert q["answer"] == "Snow & Sun"
+    assert "Sent back" not in run("ticket", "show", tid)[1]
+
+
 def test_answer_digest_changed(tk, run):
     root, tid = tk
     q = _draft(run, tid)
@@ -1008,6 +1070,38 @@ def test_the_review_list_names_what_the_number_counts_without_a_card(tk, run):
     assert "Helper could not start." in text and "Home layout" in text
     items = json.loads(run("counts", "--json")[1])["needs_you"]["items"]
     assert [(i["ticket"], i.get("start")) for i in items] == [(tid, True)]
+
+
+def test_the_review_list_counts_once(tk, run, monkeypatch):
+    """The Spaces line and "Also waiting for you" each worked out the whole count: orch review list took 2 s
+    with 200 cards."""
+    from orch import counts
+
+    _, tid = tk
+    _draft(run, tid)
+    calls = []
+    now = counts.now
+    monkeypatch.setattr(counts, "now", lambda root: calls.append(1) or now(root))
+    assert run("review", "list")[1].startswith("1 thing waits on you.")
+    assert len(calls) == 1
+    run("review", "list", "--json")
+    assert len(calls) == 1  # the dashboard's read never counts
+
+
+def test_the_result_cards_share_one_look_at_the_ticket_files(tk, run, monkeypatch):
+    """Every result card asked for its sub-tickets twice and each question looked at every ticket file: half
+    the time of orch review list with 23 results and 2,000 tickets."""
+    from orch import review, ticketindex
+
+    root, tid = tk
+    run("ticket", "status", tid, "review", "--by", "agent:x")
+    looks = []
+    look = ticketindex._look
+    monkeypatch.setattr(ticketindex, "_look", lambda root: looks.append(1) or look(root))
+    assert [c["kind"] for c in review.stack(root)] == ["check"]
+    assert len(looks) == 1
+    looks.clear()
+    assert len(review.stack.__wrapped__(root)) == 1 and len(looks) > 1  # without it: one look per question
 
 
 def test_a_carded_ticket_is_not_also_waiting(tk, run):

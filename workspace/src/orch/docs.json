@@ -334,7 +334,8 @@
    ],
    "good": [
     "orch refuses evidence that contains a password or key, and refuses a question that asks you for one.",
-    "When a check it ran fails twice on the same task, the ticket moves up to the big model by itself."
+    "When a check it ran fails twice on the same task, the ticket moves up to the big model by itself.",
+    "Every helper reads the rules of this workspace first: its services, people and style. Once a week a helper checks the lines nobody looked at for 4 weeks."
    ],
    "related": [
     "questions",
@@ -368,6 +369,10 @@
      [
       ".orch/run/logs/",
       "what each helper run printed"
+     ],
+     [
+      ".orch/workspace-rules.md",
+      "the rules of this workspace (orch rules show)"
      ]
     ],
     "live": [
@@ -525,7 +530,7 @@
        "then": "Smaller model"
       },
       {
-       "if": "A draft or design, several tickets in one, or 8 or more open tasks",
+       "if": "A draft or design, or 8 or more open tasks",
        "then": "Big model"
       }
      ]
@@ -601,7 +606,9 @@
     }
    ],
    "good": [
+    "You choose how many, up to 20, in Settings, Limits or on the Queue tab. Helpers can only lower the number.",
     "A brake stops runaway work: at most 20 automatic starts per ticket per day, and Pause stops all new starts.",
+    "Automatic work also waits in line while the helper tool is missing or not signed in, and goes on by itself after that. What you start yourself is not held back.",
     "The Queue tab on the Tickets page shows who works now, what starts next and about when, the tickets that start after another one, and the start settings.",
     "Helpers take turns on a shared browser, mailbox or app deploy. A turn ends by itself, and you never wait for one."
    ],
@@ -844,7 +851,8 @@
     }
    ],
    "good": [
-    "Chat is one conversation per workspace; a new day starts at 04:00."
+    "Chat is one conversation per workspace; a new day starts at 04:00.",
+    "A ticket has one chat: Live, its space, the Chat page and Review show the same conversation."
    ],
    "related": [
     "new-ticket"
@@ -880,7 +888,7 @@
      "branch": [
       {
        "if": "After 45 seconds",
-       "then": "A nudge"
+       "then": "A reminder"
       },
       {
        "if": "Still idle later",
@@ -933,6 +941,20 @@
      ]
     },
     {
+     "who": "orch",
+     "text": "Triage looks at the ticket list every night",
+     "branch": [
+      {
+       "if": "Only the merge is left, all steps are done, or its wait is over",
+       "then": "It moves the ticket, with a line and Undo"
+      },
+      {
+       "if": "A wait on Backlog, a closed parent, 14 quiet days, or two that look alike",
+       "then": "One card asks you"
+      }
+     ]
+    },
+    {
      "who": "helper",
      "text": "One manager helper per workspace is always there",
      "detail": "It keeps its conversation across stops and never waits its turn.",
@@ -959,6 +981,10 @@
      [
       "orch wait <id> --until <time>",
       "wake a ticket later"
+     ],
+     [
+      "orch triage",
+      "tidy the ticket list now (--undo puts it back)"
      ],
      [
       "orch manager status",
@@ -1219,17 +1245,17 @@
     {
      "who": "you",
      "text": "You sign in once, if the server needs it",
-     "detail": "orch keeps the sign-in outside the folder, bound to that server's address. No sign-in per tool."
+     "detail": "orch keeps the sign-in outside the folder, bound to that server's address. No sign-in per tool. From another device it finishes by itself when orch has an https address or a relay."
     },
     {
      "who": "orch",
-     "text": "At every helper start, hands the list and a fresh sign-in to the tool",
-     "detail": "Each tool that can take them gets both; the Skills page names a tool that cannot.",
+     "text": "Opens its own local address for each helper run and stands between the helper and the servers",
+     "detail": "It adds the sign-in to each call, renews it during the run and refuses blocked tools. The helper never gets the sign-in.",
      "decision": true,
      "branch": [
       {
        "if": "The sign-in ran out and cannot be renewed",
-       "then": "The start writes on the ticket to sign in again"
+       "then": "The ticket and the helper are told that a person signs in again"
       },
       {
        "if": "The tool has servers of its own or of your account",
@@ -1239,7 +1265,7 @@
     },
     {
      "who": "helper",
-     "text": "Uses the servers it got, with the one sign-in",
+     "text": "Uses the servers; orch notes each call without its contents",
      "end": true
     }
    ],
@@ -1258,13 +1284,9 @@
     "cmds": [
      [
       "orch mcp add <name> --url <address>",
-      "add a server once; a program goes after two dashes"
+      "add a server once (a program goes after two dashes); --block leaves out single tools"
      ],
      [
-      "orch mcp add <name> --url <address> --block <tool>",
-      "leave single tools out, for example to keep a drive read-only"
-      ],
-      [
       "orch mcp import <name>",
       "move a server set up inside a helper tool into this workspace"
      ],
@@ -1279,6 +1301,10 @@
      [
       "orch mcp list",
       "what helpers get, with each sign-in state"
+     ],
+     [
+      "orch mcp log --ticket <id>",
+      "which helper used which tool, and what was refused"
      ]
     ],
     "files": [
@@ -1289,6 +1315,10 @@
      [
       "<orch home>/keys/<workspace>/",
       "each sign-in and the admin's servers, outside the folder"
+     ],
+     [
+      ".orch/run/mcp-calls/",
+      "one line per tool call, kept 30 days; never contents"
      ]
     ]
    }

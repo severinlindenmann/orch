@@ -293,3 +293,66 @@ def test_plain_refusal_texts(tmp_path, monkeypatch):
     monkeypatch.setattr(hp, "install_kind", lambda: "test")
     with pytest.raises(hp.HomeRefused, match="only works in test folders"):
         hp.guarded_home(real)
+
+
+# ---------------------------------------- the home of the agent tools' own files (ORCH-5290)
+
+
+@pytest.fixture
+def test_instance(tmp_path, monkeypatch):
+    """(account home, test home): a test install started with HOME and ORCH_HOME under ~/.orch-test."""
+    acct = tmp_path / "acct"
+    own = acct / ".orch-test" / "job"
+    (own / "orch").mkdir(parents=True)
+    monkeypatch.setattr(addons, "real_home", lambda: acct)
+    monkeypatch.setattr(hp, "install_kind", lambda: "test")
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(own))
+    monkeypatch.setenv("ORCH_HOME", str(own / "orch"))
+    monkeypatch.setenv("ORCH_HOME_STRICT", "1")
+    return acct, own
+
+
+def test_a_test_instance_has_its_own_personal_home(test_instance, monkeypatch):
+    _acct, own = test_instance
+    assert hp.personal_home() == own
+    monkeypatch.setattr(hp, "install_kind", lambda: "dev")
+    assert hp.personal_home() == own
+
+
+@pytest.mark.parametrize("change", ["normal install", "not strict", "no orch home", "orch home elsewhere"])
+def test_less_than_a_test_instance_keeps_the_accounts_home(test_instance, monkeypatch, tmp_path, change):
+    acct, _own = test_instance
+    if change == "normal install":  # never follows a project's environment
+        monkeypatch.setattr(hp, "install_kind", lambda: "normal")
+    elif change == "not strict":
+        monkeypatch.setenv("ORCH_HOME_STRICT", "0")
+    elif change == "no orch home":
+        monkeypatch.delenv("ORCH_HOME")
+    else:
+        monkeypatch.setenv("ORCH_HOME", str(tmp_path / "elsewhere"))
+    assert hp.personal_home() == acct
+
+
+def test_a_test_instance_with_the_real_home_variable_gets_no_personal_files(test_instance, monkeypatch):
+    acct, own = test_instance
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(acct))
+    assert hp.personal_home() == own / "orch"
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.delenv(name)
+    assert hp.personal_home() == own / "orch"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links need rights on Windows")
+def test_a_linked_test_folder_is_no_test_instance(test_instance, monkeypatch, tmp_path):
+    acct, _own = test_instance
+    (acct / ".orch-test").rename(tmp_path / "moved")
+    (acct / ".orch-test").symlink_to(tmp_path / "moved")
+    assert hp.personal_home() == acct
+    (acct / ".orch-test").unlink()
+    (tmp_path / "moved").rename(acct / ".orch-test")
+    (acct / ".orch-test" / "job" / "out").symlink_to(acct)  # a HOME that leads back to the account
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(acct / ".orch-test" / "job" / "out"))
+    assert hp.personal_home() == acct / ".orch-test" / "job" / "orch"

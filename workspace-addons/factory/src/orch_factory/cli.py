@@ -77,17 +77,17 @@ def background(args, root):
             pid = service.start(root)
             print(json.dumps({"running": True, "pid": pid, **_url(root)}))
         elif args.cmd == "stop":
-            res = service.stop(root)
+            try:
+                res = service.stop(root)
+            except service.StillRunning as error:  # ours and alive: orch stop keeps its record (ORCH-5542)
+                print(json.dumps({"stopped": False, "error": str(error)}))
+                print(str(error), file=sys.stderr)
+                return 1
             out = {"stopped": res == "stopped"}
             if res == "not verified":
                 out["note"] = (
                     "A file in .orch/run/factory/ names a process that is not the Factory watcher; "
                     "nothing was stopped."
-                )
-            elif res == "refused":
-                out["note"] = (
-                    "This computer refused to stop the Factory watcher, so it still runs. "
-                    "Try again, or end it in the Task Manager."
                 )
             print(json.dumps(out))
         else:

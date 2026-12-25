@@ -66,7 +66,7 @@ def test_review_list_carries_them_in_take_your_time(proj, run, new_ticket):
     assert _ask(run, tid)[0] == 0
     item = next(c for c in review.stack(proj) if c["ticket"] == tid)
     assert item["ideas"] == IDEAS
-    assert item["card_kind"]["kind"] == "document"  # a page that cannot sort them shows the list
+    assert (item["card_kind"]["kind"], item["card_kind"]["name"]) == ("ideas", "Ideas")  # ORCH-4896
     assert item["card"]["preview"] == {"type": "doc", "steps": IDEAS}
     assert attention.group_of(item)["group"] == "time"
 
@@ -94,7 +94,7 @@ def test_save_part_keeps_some_and_leaves_the_rest_as_a_smaller_card(proj, run, n
     # the helper works on what was kept: the ticket no longer waits, and the leftover never holds it up
     assert t["status"] != "waiting" and t["waiting_on"] is None
     assert tickets._open_questions(t) == []
-    assert any("1 idea left for later: q2" in h.get("text", "") for h in t["history"])
+    assert any(h.get("text") == "1 idea left for later" for h in t["history"])
     assert [c["key"] for c in review.stack(proj) if c["ticket"] == tid] == ["q2"]
 
 

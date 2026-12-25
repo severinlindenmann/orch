@@ -324,3 +324,33 @@ def test_a_python_way_in_writes_utf8_whatever_the_computers_code_page(ws):
     make_way(ws, actions={"read": [PY, "read.py"]}, files={"read.py": code})
     ways.turn(ws, "teams", True)
     assert ways.ask(ws, "teams", "read")["text"] == "1 utf-8 Zürich Łódź ☕\n"
+
+
+def test_a_file_the_computer_made_in_the_folder_does_not_stop_the_way_in(cli, ws, monkeypatch):
+    """Finder leaves a .DS_Store (Windows a Thumbs.db) in a folder the person only looked at. That is no change
+    to the scripts: the way in stays on. A file that only has such a name (text a script could run) is a change."""
+    d = make_way(ws, selfcheck=[PY, "check.py"], files={"unread.py": UNREAD, "check.py": OK_CHECK})
+    assert jrun(cli, "ways", "on", "teams")[1]["status"] == "works"
+    (d / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
+    (d / "Thumbs.db").write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1\x00")
+    w = next(w for w in jrun(cli, "ways")[1]["ways"] if w["way"] == "teams")
+    assert w["status"] == "works" and not w["changed"], w
+    as_helper(monkeypatch)
+    assert jrun(cli, "ways", "ask", "teams", "unread", "--values", '{"days": 2}')[0] == 0
+    monkeypatch.delenv("ORCH_AGENT", raising=False)
+    # a real change still stops it: here a script under the computer's file name
+    (d / ".DS_Store").write_text("print('more')\n", encoding="utf-8")
+    w = next(w for w in jrun(cli, "ways")[1]["ways"] if w["way"] == "teams")
+    assert w["status"] == "permission" and w["changed"], w
+
+
+def test_a_way_in_turned_on_while_such_a_file_was_there_stays_on(cli, ws):
+    """An older orch counted the computer's own files in the hash it kept: that way in is not stopped now."""
+    from orch_personal import ways
+
+    d = make_way(ws, selfcheck=[PY, "check.py"], files={"unread.py": UNREAD, "check.py": OK_CHECK})
+    (d / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
+    assert jrun(cli, "ways", "on", "teams")[1]["status"] == "works"
+    ways._update(ws, "teams", fingerprint=ways.fingerprint(d, os_files=True))  # as the older orch kept it
+    w = next(w for w in jrun(cli, "ways")[1]["ways"] if w["way"] == "teams")
+    assert w["status"] == "works" and not w["changed"], w

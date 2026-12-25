@@ -78,10 +78,11 @@ Reviewer points not taken:
 
 The repo check found places where the code already breaks the rules. Each one is a GitHub issue labelled `rules` (#794–#799):
 
-- **R4.1, banned concepts.** Still in the code:
-  - `workspace/src/orch/humanproof.py`, `pageproof.py`, `filesig.py`, `keystore.py`, `denyrules.py`;
-  - `contracts/human-proof.md` and its schema;
-  - `syncgate.py`.
+- **R4.1, banned concepts** (#799, closed). `humanproof.py`, `pageproof.py` and `denyrules.py` are gone from `workspace/src/orch/`.
+  Still in the repo:
+  - `workspace/src/orch/filesig.py` (did files change since a check), `keystore.py` (the keys a person saved) and `syncgate.py`
+    (holds writes while sync merges);
+  - `contracts/human-proof.md` and its schema.
 - **R1.1, relay/publish visible before opt-in?** Check help text, the skill, the AGENTS block and hints (#794).
 - **R1.2, the core names add-on packages.** `workspace/src/orch/addons.py` (`SHIPPED_ADDONS`), and "dashboard" is
   hard-coded in `chat.py` and `chat_groups.py`.

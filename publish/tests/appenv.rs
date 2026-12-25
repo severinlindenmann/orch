@@ -233,7 +233,7 @@ async fn values_are_sealed_at_rest_and_the_app_still_sees_them() {
             0o600,
             "the key is the server's own"
         );
-        assert_eq!(k.len(), 32);
+        assert_eq!(k.len(), 64, "text that can be copied (ORCH-5639)");
     }
 
     // the admin's list of apps shows no value either

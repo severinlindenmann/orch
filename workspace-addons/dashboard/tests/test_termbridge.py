@@ -373,6 +373,24 @@ def test_typing_needs_the_person_the_setting_and_a_page_that_watches(helper, ser
     assert post(port, "/api/term/input", {"ticket": TID, "data": "x"})[0] == 409  # the page left
 
 
+def test_giving_the_typing_back_releases_a_live_screen(helper, server, tmp_path):
+    typing_on(tmp_path)
+    port = server().server_address[1]
+    s = Stream(port)
+    page = json.loads(s.next("hello")[1])["page"]
+    s.next("screen")
+    assert termbridge.claim(TID, page, True) == (200, "{}") and termbridge.watching(TID).typer == page
+    assert termbridge.claim(TID, page, False) == (200, "{}") and termbridge.watching(TID).typer is None
+    s.close()
+
+
+def test_giving_the_typing_back_after_the_screen_closed_is_no_error():
+    """ORCH-4802: the page gives the typing back as its stream closes; the 409 it got there showed up as a
+    console error. Turning typing on into a screen nobody watches is still refused."""
+    assert termbridge.claim("t_gone0001", "p" * 16, False) == (200, "{}")
+    assert termbridge.claim("t_gone0001", "p" * 16, True)[0] == 409
+
+
 def test_watch_only_still_sizes_the_helpers_screen_but_never_types(helper, server, tmp_path):
     """ORCH-2461: with typing off in Settings a watching page sized nothing (403), so a wider helper screen wrapped at
     its pane. A size is no key: the signed-in page sizes the screen; keys and taking the typing stay refused."""
@@ -676,6 +694,61 @@ def test_a_page_that_leaves_before_the_headers_gives_its_place_back(helper, serv
         pass
     conn.close()
     assert wait(lambda: termbridge._PAGES[0] == 0)
+
+
+def test_an_opened_screen_leaves_one_line_in_the_debug_log(helper, server, tmp_path, monkeypatch):
+    """ORCH-5299: a report of a terminal that stayed empty showed nothing about its stream. Each open now
+    leaves one `term.open` line: what the page got first and how long finding the session and the first
+    screen took, never the screen itself."""
+    from orch_dashboard import server as srvmod
+
+    seen = []
+    monkeypatch.setattr(srvmod.diag, "log", lambda ev, lvl="debug", **kv: seen.append((ev, lvl, kv)))
+    opens = lambda: [(lvl, kv) for ev, lvl, kv in seen if ev == "term.open"]
+    port = server().server_address[1]
+    s = Stream(port)
+    s.next("screen")
+    assert wait(lambda: len(opens()) == 1)
+    lvl, kv = opens()[0]
+    assert (lvl, kv["state"], kv["ticket"]) == ("debug", "screen", TID)
+    assert 0 <= kv["find_ms"] <= kv["ms"] and set(kv) == {"root", "ticket", "state", "find_ms", "ms"}
+    s.close()
+    # no session: the reason is the state, and it is worth a look (info)
+    (tmp_path / "status.json").write_text(json.dumps({"running": False}))
+    s = Stream(port)
+    assert json.loads(s.next("end")[1]) == {"state": "none"}
+    assert wait(lambda: len(opens()) == 2)
+    assert (opens()[1][0], opens()[1][1]["state"]) == ("info", "none")
+    s.close()
+    # a slow first screen is info too
+    (tmp_path / "status.json").write_text(
+        json.dumps({"running": True, "claim": {"tmux": {"socket": SOCK[0], "session": TID}}})
+    )
+    monkeypatch.setattr(srvmod, "TERM_OPEN_SLOW_MS", 0)
+    s = Stream(port)
+    s.next("screen")
+    assert wait(lambda: len(opens()) == 3)
+    assert (opens()[2][0], opens()[2][1]["state"]) == ("info", "screen")
+    s.close()
+    time.sleep(0.2)
+    assert len(opens()) == 3  # one line per open: the page leaving later adds none
+
+
+def test_a_session_that_ends_before_its_first_screen_is_not_logged_as_none(helper, server, monkeypatch):
+    """ORCH-5299: `none` means there was no session; one that ended under the page says `ended`."""
+    from orch_dashboard import server as srvmod
+    from orch_dashboard import termbridge
+
+    seen = []
+    monkeypatch.setattr(srvmod.diag, "log", lambda ev, lvl="debug", **kv: seen.append((ev, kv)))
+    monkeypatch.setattr(
+        termbridge, "stream", lambda w, write, gone, **kv: write(b'event: end\ndata: {"state": "none"}\n\n')
+    )
+    s = Stream(server().server_address[1])
+    s.next("end")
+    assert wait(lambda: any(ev == "term.open" for ev, kv in seen))
+    assert [kv["state"] for ev, kv in seen if ev == "term.open"] == ["ended"]
+    s.close()
 
 
 def test_no_add_on_frame_may_watch_or_type_into_the_terminal():
