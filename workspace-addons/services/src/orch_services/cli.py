@@ -786,6 +786,14 @@ def cmd_leave(args, root: Path) -> int:
     orch tool folder can be removed (ORCH-3664: a running keeper held it on Windows). The logs stay. Adopted jobs were
     not made by orch: they are left as they are. Any service that cannot be removed: exit 2 with the one next step."""
     recs, bad = store.load_all(root)
+    if getattr(args, "look", False):  # `orch addon remove services` asks what stays; nothing is changed
+        left = [r["name"] for r in recs if r.get("adopted") is None]
+        nxt = (
+            f"Still on this computer: {', '.join(left)}."
+            if left
+            else "No services are left on this computer."
+        )
+        return _emit(args, {"left": left, "next": nxt}, nxt)
     if bad:
         raise Refused(
             f"{bad} service file(s) in {store.records_dir(root)} cannot be read, so orch cannot remove their"
@@ -1214,7 +1222,7 @@ def main(argv=None) -> int:
     s.add_argument("--by")
     p("view")
     p("needs")
-    p("leave")
+    p("leave").add_argument("--look", action="store_true")
     want_json = "--json" in argv
     try:
         args = ap.parse_args(argv)
