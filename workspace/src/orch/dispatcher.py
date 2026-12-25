@@ -10,7 +10,7 @@ Off until the owner turns it on (`orch config set workflow.dispatcher on`). Each
    at each reset (ORCH-4211): ahead of pace the target falls below N; the active account's week used up to
    the cap makes it 0, and so do every account's 5-hour window full or every account at a limit (helpers
    may switch to any account, so these look at all rows at their own caps). Unknown budget: N. Never more
-   than N, the helper limit (`workspace.live_max`) or 10.
+   than N, the helper limit (`workspace.live_max`) or 20 (config.HELPERS_MOST).
 2. Holds every new start while automation is paused, a usage-limit stop is noted, the computer is busy
    (load above LOAD_PER_CORE per core, or runs_live's own load and disk check) or the disk is almost full.
 3. Starts tickets while fewer helpers work than the target: the ticket's priority first (high, normal,
@@ -58,7 +58,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from orch import brake, config, holders, runs, runs_live, tickets
+from orch import brake, config, history, holders, runs, runs_live, tickets
 from orch.errors import Refused
 
 BY = "agent:dispatcher"
@@ -67,7 +67,7 @@ BUDGET_FRESH_SECONDS = 15 * 60
 BUDGET_MAX_BYTES = 64 * 1024
 LOAD_PER_CORE = 1.25  # no new helper above this 1-minute load per core (runs_live holds every start at 2.5)
 MAX_STARTS = 2  # at most this many new helpers per pass: the load of a new helper shows a little later
-HARD_MAX = 10
+HARD_MAX = config.HELPERS_MOST
 PICKABLE = ("ready", "open")  # Ready; Backlog only for the work of a started Factory run (candidates)
 
 
@@ -320,6 +320,7 @@ def _factory_work(t: dict, root: Path) -> bool:
                 and isinstance(state, dict)
                 and state.get("role") == "order"
                 and state.get("stage") == "running"
+                and history.status_here(root, order)  # ORCH-5298: an order sync moved starts no crew here
             ):
                 return True
     return False
@@ -346,10 +347,12 @@ def _person_owner(t: dict) -> bool:
 
 def _held_by_person(root: Path, tid: str) -> bool:
     with contextlib.suppress(Exception):
-        return runs_live._held_path(root, tid).exists()
+        mark = runs_live._held_mark(root, tid)  # a stop no run followed, or one that still holds input
+        return mark is not None and (mark.get("ran") is not True or bool(mark.get("ids")))
     return False
 
 
+NOT_HERE = "it was not put there on this computer (start it here, or set its status here again)"
 IN_BACKLOG = "it is in Backlog"
 
 
@@ -360,7 +363,7 @@ def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
     if not isinstance(tid, str):
         return "it is not a ticket"
     if t.get("status") not in PICKABLE:
-        return "it is not in Ready"
+        return "it is not in To do"
     if tid in (queued if queued is not None else {x for x, _ in runs_live.waiting_line(root)}):
         return "it already waits in line for a helper"
     if t.get("waiting_on") or _open_question(t):
@@ -380,6 +383,10 @@ def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
             return "its run is not active"
     if t["status"] == "open" and not _factory_work(t, root):
         return IN_BACKLOG  # ORCH-2502: Backlog is kept for later on purpose; nothing starts by itself
+    if not history.status_here(root, t):
+        # ORCH-5298: with sync on, only a ticket this computer put where it is starts by itself; one that
+        # arrived or was moved through sync waits for a person (asked last: it reads the local record)
+        return NOT_HERE
     return None
 
 
@@ -403,7 +410,8 @@ def candidates(root: Path, every: list[dict] | None = None) -> list[dict]:
 # ---------------------------------------------------------------- Backlog to Ready (ORCH-4652)
 
 _KEPT = re.compile(r"\W*(later|draft|plan|experiment|feature wish)\b", re.I)  # a title that says: not now
-_MOVED = "Moved to Ready by the dispatcher:"
+_MOVED = "Moved to To do by the dispatcher:"
+_MOVED_ALL = (_MOVED, "Moved to Ready by the dispatcher:")  # the second: lines written before 24 Dec 2026
 
 
 def _from_outside(t: dict, own: set[str]) -> bool:
@@ -461,10 +469,8 @@ def _held_above(t: dict, by_id: dict[str, dict], own: set[str]) -> bool:
 
 def _moved_before(root: Path, t: dict) -> bool:
     """The dispatcher moved it once already, so a person put it back: it stays in Backlog."""
-    from orch import history
-
     return any(
-        h.get("by") == BY and str(h.get("text") or "").startswith(_MOVED) for h in history.lines(root, t)
+        h.get("by") == BY and str(h.get("text") or "").startswith(_MOVED_ALL) for h in history.lines(root, t)
     )
 
 
@@ -479,6 +485,7 @@ def _may_move(root: Path, t: dict, by_id: dict[str, dict], queued: set[str], own
         and not _from_outside(t, own)
         and not _held_above(t, by_id, own)
         and why_not(root, t, queued) == IN_BACKLOG  # nothing else holds it
+        and history.status_here(root, t)  # ORCH-5298: sync put it in Backlog: it is not moved here
         and not _moved_before(root, t)
     )
 
@@ -495,8 +502,8 @@ def refill(root: Path, dry_run: bool = False) -> list[dict]:
     """With fewer than `workflow.ready_low` tickets ready to start, move up to `workflow.ready_fill` from
     Backlog to Ready (priority, then due date, then the oldest). Left alone: a person's ticket, a title that
     starts with later, draft, plan, experiment or feature wish, anything under a plan that waits for a yes,
-    work from outside (another workspace, a mail, a webhook, a tool), a Factory run, whatever why_not holds,
-    and a ticket it moved before."""
+    work from outside (another workspace, a mail, a webhook, a tool), a ticket sync put there, a Factory run,
+    whatever why_not holds, and a ticket it moved before."""
     low = config.ready_low(root)
     if not low or brake.paused(root) is not None:
         return []
@@ -561,8 +568,6 @@ def _same(a: str, b: str) -> bool:
 def _said(root: Path, tid: str, line: str) -> bool:
     """ORCH-3558: the dispatcher's last line on the ticket already says this, so a ticket refused on every
     pass gets the line once (on 13 Dec one ticket got the same line every five minutes)."""
-    from orch import history
-
     for h in reversed(history.lines(root, tickets.load(root, tid))):
         if h.get("by") == BY:
             return _same(str(h.get("text") or ""), line)
@@ -571,7 +576,8 @@ def _said(root: Path, tid: str, line: str) -> bool:
 
 def run(root: Path, dry_run: bool = False, now: float | None = None, load=None) -> dict:
     """One pass: {"on", "running", "target", ..., "started": [{"ticket", "key", "rank"}], "would": [...],
-    "promoted": [{"ticket", "key"}]} (promoted: moved from Backlog to Ready, refill)."""
+    "promoted": [{"ticket", "key"}], "tried": [ticket ids]} (promoted: moved from Backlog to Ready, refill;
+    tried: every start asked for, also a refused one)."""
     if not config.dispatcher_on(root):
         return {"on": False}
     promoted: list[dict] = []
@@ -579,12 +585,23 @@ def run(root: Path, dry_run: bool = False, now: float | None = None, load=None) 
         promoted = refill(root, dry_run)
     running = working(root)
     tg = target(root, now, load)
-    res = {"on": True, "running": running, **tg, "started": [], "would": [], "promoted": promoted}
+    res = {
+        "on": True,
+        "running": running,
+        **tg,
+        "started": [],
+        "would": [],
+        "tried": [],
+        "promoted": promoted,
+    }
     free = tg["target"] - running
     if free <= 0 or tg["held"]:
         return res
     want = min(free, MAX_STARTS)
-    found = candidates(root)
+    from orch import ownpasses
+
+    lately = ownpasses.tried_lately(root, now)  # ORCH-5761: tried in the last minutes: the others go first
+    found = sorted(candidates(root), key=lambda c: c["ticket"] in lately)
     if dry_run:
         res["would"] = found[:want]
         return res
@@ -595,6 +612,7 @@ def run(root: Path, dry_run: bool = False, now: float | None = None, load=None) 
             break
         if runs_live._full(root) or runs_live._held(root, BY):
             break  # a start now would only wait in line
+        res["tried"].append(c["ticket"])
         try:
             runs.start(root, c["ticket"], BY)
         except runs.Busy as e:
@@ -625,7 +643,7 @@ def text(res: dict, dry_run: bool = False) -> str:
         return ""
     head = f"Dispatcher: {res['running']} of {res['target']} helpers working ({res['why']})"
     if res.get("promoted"):
-        verb = "would move to Ready: " if dry_run else "moved to Ready: "
+        verb = "would move to To do: " if dry_run else "moved to To do: "
         head += f"; {verb}" + ", ".join(c["key"] for c in res["promoted"])
     if res["held"]:
         return f"{head}; no new helper: {res['held']}."
@@ -635,7 +653,7 @@ def text(res: dict, dry_run: bool = False) -> str:
         return f"{head}; {verb} " + ", ".join(c["key"] for c in picked) + "."
     if res["running"] >= res["target"]:
         return f"{head}."
-    return f"{head}; nothing to start in Ready or Backlog."
+    return f"{head}; nothing to start in To do or Backlog."
 
 
 def helpers_now(root: Path, now: float | None = None, load=None) -> dict:

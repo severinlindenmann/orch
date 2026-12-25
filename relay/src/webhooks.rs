@@ -19,12 +19,9 @@ const MAX_PAYLOAD: usize = 1024 * 1024;
 
 /// Columns and the replay table for verified webhooks (message-standard.md §5.8). Older databases get them too.
 pub fn init(c: &rusqlite::Connection) -> rusqlite::Result<()> {
-    let _ = c.execute("ALTER TABLE webhooks ADD COLUMN verify TEXT", []);
-    let _ = c.execute("ALTER TABLE webhooks ADD COLUMN secret BLOB", []);
-    let _ = c.execute(
-        "ALTER TABLE webhooks ADD COLUMN inbox INTEGER NOT NULL DEFAULT 0",
-        [],
-    );
+    crate::store::add_column(c, "webhooks", "verify TEXT")?;
+    crate::store::add_column(c, "webhooks", "secret BLOB")?;
+    crate::store::add_column(c, "webhooks", "inbox INTEGER NOT NULL DEFAULT 0")?;
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS webhook_seen(webhook TEXT NOT NULL, mark TEXT NOT NULL, at INTEGER NOT NULL,
             PRIMARY KEY(webhook, mark));
@@ -210,6 +207,14 @@ pub async fn call(
     }
 }
 
+/// ORCH-2798: nothing is stored for an unlinked workspace, also not what the outside sends to its addresses. Said
+/// only to a caller that has the address's token; the workspace is not named to the outside.
+fn unlinked_address() -> ApiError {
+    not_allowed(
+        "The workspace of this address was unlinked from the relay after a long time without contact, so nothing is kept for it. Ask the relay admin to link it again.",
+    )
+}
+
 /// 429 with `Retry-After` for a refused call.
 fn limited(limit: WebhookLimit) -> Response {
     let (err, secs) = match limit {
@@ -288,6 +293,9 @@ fn deliver(
     };
     if !ct_eq(&hash, &token_hash(&token)) {
         return Err(unauthorized());
+    }
+    if crate::idle::unlinked(&c, &ws) {
+        return Err(unlinked_address());
     }
     // a verified webhook takes only calls the service proved, each once (message-standard.md §5.8)
     let mut mark = None;
@@ -450,6 +458,9 @@ async fn inbox_deliver(
         };
         if !ct_eq(&hash, &token_hash(&token)) {
             return Err(unauthorized());
+        }
+        if crate::idle::unlinked(&c, &ws) {
+            return Err(unlinked_address());
         }
         if mode != "permanent" && used {
             return Err(gone("This webhook was already used."));

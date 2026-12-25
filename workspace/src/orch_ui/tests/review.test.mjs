@@ -95,6 +95,17 @@ test('ORCH-2186: mapCard carries the ideas (text only, at most 12); Save sends h
   await flush();
   assert.deepEqual(JSON.parse(JSON.stringify(sent[0])), {id: 'a', digest: 'd-a', verdict: 'ok', picked: null, note: {ideas: {keep: [1], no: [3], later: []}}});
 });
+test('ORCH-4983: mapCard carries the answers of each line only when they fit; Save sends the words', async () => {
+  const {UI} = load(), ideas = ['A', 'B'], idea_words = [['Drop', 'Keep'], ['Same ticket', 'Different']];
+  const map = x => JSON.parse(JSON.stringify(UI.review.mapCard(card('w', x), fakeApi([[]]), NOW).ideaWords ?? null));
+  assert.deepEqual(map({ideas, idea_words}), idea_words);
+  assert.equal(map({ideas}), null); assert.equal(map({ideas: ['A', ''], idea_words}), null); assert.equal(map({ideas, idea_words: [['Drop']]}), null);
+  const sent = [];
+  const {decks} = await mount(fakeApi([[card('a', {ideas, idea_words})]], async b => { sent.push(b); return {ok: true}; }));
+  decks[0].o.onDecide(decks[0].items[0], 'ok', {picks: {1: 'Keep'}});
+  await flush();
+  assert.deepEqual(JSON.parse(JSON.stringify(sent[0].note)), {picks: {1: 'Keep'}});
+});
 test('ORCH-2183: mapCard carries the quote with its day; words taken away or changed are dropped', () => {
   const {UI} = load();
   const at = new Date(NOW.getTime() - 5 * 864e5);
@@ -229,6 +240,16 @@ test('other errors show the message and bring the card back', async () => {
   assert.equal(toasts[0].m, 'Not allowed.'); assert.equal(decks.length, 2);
 });
 
+test('ORCH-4882: a refused answer opens its own card again, not the next one', async () => {
+  const api = fakeApi([[card('a'), card('b'), card('c')]], async () => ({ok: false, error: {code: 'refused', message: 'Pick an option again.'}}));
+  const {decks} = await mount(api);
+  decks[0].o.onDecide(decks[0].items[0], 'ok', null);
+  decks[0].answers.a = {}; decks[0].index = 1;  // the deck moved on to b while the answer was saved
+  await flush(); await flush();
+  const last = decks[decks.length - 1];
+  assert.equal(last.items[last.o.start].id, 'a');
+});
+
 test('ORCH-2182: the deck is drawn again when the decision-first switch changes (settings that came late too)', async () => {
   let on = false;
   const api = fakeApi([[card('a')]]);
@@ -325,6 +346,13 @@ test('ORCH-4884: an ideas answer under Answered says how it was sorted, not "Loo
   assert.equal(rec({ideas: {keep: ['A', 'B'], no: [], later: []}}), '2 kept, 0 no');
   assert.equal(rec({}), 'Looks good');
 });
+
+test('ORCH-4983: a card whose lines have their own answers says under Answered how many were answered', () => {
+  const {UI} = load();
+  vm.runInNewContext(read('widgets.js').match(/^UI\.picksWord=.*$/m)[0], {UI});
+  const rec = UI.answerRecord(entry({action: 'approve', picks: {1: 'Drop', 3: 'Keep'}}, {card: {kind: 'draft', title: 'Triage'}}), {now: NOW});
+  assert.equal(rec.byClass('decision-verdict')[0].textContent, '2 answered');
+});
 test('answerRecord: words per action, text via textContent, relation lines', () => {
   const {UI} = load();
   const w = (a, k) => UI.review.verdictWord({card: k || {kind: 'draft', ok_label: 'Build it'}, decision: a});
@@ -337,6 +365,20 @@ test('answerRecord: words per action, text via textContent, relation lines', () 
   assert.match(rec.textContent, /Replaced by a later answer\./); assert.ok(rec.classList.contains('replaced'));
   assert.ok(rec.byClass('decision-verdict')[0].className.includes('talk'));
   assert.match(UI.answerRecord(entry({action: 'approve', replaces: 'q3'}), {now: NOW}).textContent, /Replaces your earlier answer\./);
+});
+
+test('own words on a question are an answer, never "Sent back for changes" (ORCH-5102)', () => {
+  const {UI} = load(), words = 'Neither. ' + 'x'.repeat(1491);
+  const d = {action: 'send_back', summary: words, changes: [words], words: {text: words}};
+  for (const card of [{}, null, {kind: 'choice', title: 'Which size?'}]) {
+    const rec = UI.answerRecord(entry(d, {card}), {now: NOW});
+    assert.equal(rec.byClass('decision-verdict')[0].textContent, 'Answered in your words');
+    assert.equal(rec.byClass('decision-words')[0].children[0].textContent, words);
+    const now = UI.appliesNow([entry(d, {card})], {});
+    assert.match(now.textContent, /Answered in your words/); assert.equal(now.textContent.split(words).length, 2, 'the words once');
+  }
+  assert.equal(UI.review.verdictWord(entry(d, {card: {kind: 'draft'}})), 'Sent back for changes');
+  assert.equal(UI.review.verdictWord(entry(d, {card: {}, ideas: ['A', 'B']})), 'Sent back for changes');
 });
 
 test('appliesNow: the newest answer nobody replaced, with its changes', () => {
@@ -826,6 +868,140 @@ test('ORCH-3597: mapCard marks a result card that leads with the Reviewer\'s wor
   assert.equal(UI.review.mapCard(plain, fakeApi([[]]), NOW).reviewerAsk, false);
 });
 
+test('ORCH-5059: with what really waits from the core the list groups by it, and a row says what it holds', () => {
+  const {UI} = load();
+  const ck = {family: 'answer', kind: 'question', name: 'Question', lane: 'holds_up'};
+  const work = UI.review.mapCard(card('w', {card_kind: ck, waits: {group: 'work', name: 'Work waits', holds: 'holds a release'}}), fakeApi([[]]), NOW);
+  assert.equal(work.laneName, 'Work waits'); assert.equal(work.waits, 'work'); assert.equal(work.holds, 'holds a release'); assert.equal(work.lane, 'holds_up', 'the lane itself stays');
+  const idle = UI.review.mapCard(card('i', {card_kind: ck, waits: {group: 'can_wait', name: 'Can wait', holds: ''}}), fakeApi([[]]), NOW);
+  assert.equal(idle.laneName, 'Can wait');
+  const bad = UI.review.mapCard(card('b', {card_kind: ck, waits: {group: 'soon'}}), fakeApi([[]]), NOW);
+  assert.equal(bad.laneName, 'Holds up work now', 'an unknown group is never trusted: the lane as before'); assert.equal(bad.waits, '');
+  assert.equal(Object.values(UI.review.WAITS).join('|'), 'Work waits|Look at the result|Can wait');
+});
+
+test('ORCH-5059: the line under each number names what waits', () => {
+  const { UI } = load(), { waitsLine } = UI.review, c = (holds, key) => ({ holds, key });
+  assert.equal(waitsLine('work', [c('holds a release', 'A-1'), c('holds a release', 'A-1'), c('holds #59', 'A-2'), c('holds 3 tickets', 'A-3'), c('holds a task', 'A-4')]),
+    'Releases, pull request #59, 3 waiting tickets and open tasks on 1 ticket.');
+  assert.equal(waitsLine('work', [c('holds A-9', 'A-1'), c('work stopped', 'A-2')]), 'A-9 and stopped work.');
+  assert.equal(waitsLine('work', [c('holds 2 tickets', 'A-1'), c('holds 2 tickets', 'A-1')]), '2 waiting tickets.', 'two cards of one ticket count its waiting tickets once');
+  assert.equal(waitsLine('work', []), 'Nothing holds up work.');
+  assert.equal(waitsLine('result', ['A-1', 'A-2', 'A-3', 'A-4', 'A-5'].map(k => c('', k))), 'A-1, A-2, A-3 and 2 more.');
+  assert.equal(waitsLine('result', []), 'No result waits.');
+  assert.equal(waitsLine('can_wait', [c('', 'A-1')]), 'Nothing else waits on these.');
+});
+
+// ---- ORCH-5197 (owner picked A on ORCH-5059): one ticket's same-worded questions are one card with one answer for all ----
+const same = (n, pr, extra = {}) => ({id: 'core:q:t_1:q' + n, ticket: 't_1', ticket_key: 'PIL-7', key: 'q' + n, digest: 'd' + n, since: NOW.toISOString(), text: 'Pull request #' + pr + ' has a problem. Release anyway?', facts: ['Medium: finding ' + n, 'Pull request: https://github.com/a/b/pull/' + pr], one_tap: true, recommended: 'Wait',
+  card: {kind: 'choice', title: 'Pull request #' + pr + ' has a problem. Release anyway?', preview: {type: 'options', options: [{id: 'Wait', title: 'Wait'}, {id: 'Release anyway', title: 'Release anyway'}]}},
+  joint: {key: 't_1:abc', name: 'Pull request #' + pr, noun: 'pull request', words: {text: ['', ' has a problem. Release anyway?'], because: [''], if_wait: ['']}}, ...extra});
+const four = () => [same(1, 5903), same(2, 5899), same(3, 5730), same(4, 5522)];
+const plain = x => JSON.parse(JSON.stringify(x));
+
+test('ORCH-5197: four same-worded questions are one card with a row each; a question without a partner stays as it is', async () => {
+  const {decks, page} = await mount(fakeApi([[...four(), plainQ()]]));
+  const items = decks[0].items, j = items.find(i => i.joint);
+  assert.equal(items.length, 2);
+  assert.equal(j.title, 'Each of 4 pull requests has a problem. Release anyway?'); assert.equal(j.id, 'joint:t_1:abc');
+  assert.deepEqual(plain(j.jointRows[0]), {name: 'Pull request #5903', text: 'Medium: finding 1'}, 'the address alone is no fact');
+  assert.equal(j.oneTap, false, 'one tap never answers several');
+  page.destroy();
+  const lone = await mount(fakeApi([[same(1, 5903)]]));
+  assert.equal(lone.decks[0].items[0].joint, undefined); lone.page.destroy();
+});
+
+test('ORCH-5197: one answer for all sends one answer per question, each with its own digest; holds and Undo cover all', async () => {
+  const sent = [], held = [], back = [];
+  const api = Object.assign(fakeApi([four()], async b => { sent.push(b); return {ok: true}; }), {hold: it => held.push(it.id), release: it => back.push(it.id)});
+  const {decks, page} = await mount(api, {hold: 30}), d = decks[0], j = d.items[0];
+  d.o.onDecide(j, 'ok', {picked: 'Wait'});
+  assert.equal(held.length, 4); assert.equal(d.o.canUndo(j), true);
+  d.o.onUndo(j); await new Promise(r => setTimeout(r, 50));
+  assert.equal(sent.length, 0, 'Undo takes all four back, nothing was saved'); assert.equal(back.length, 4);
+  d.o.onDecide(j, 'ok', {picked: 'Wait'}); await new Promise(r => setTimeout(r, 60));
+  assert.deepEqual(plain(sent).map(b => [b.id, b.digest, b.verdict, b.picked]), [1, 2, 3, 4].map(n => ['core:q:t_1:q' + n, 'd' + n, 'ok', 'Wait']));
+  page.destroy();
+});
+
+test('ORCH-5197: a question that arrived after the card was drawn is not answered with it', async () => {
+  const sent = [], api = fakeApi([four(), [...four(), same(5, 6001)]], async b => { sent.push(b.id); return {ok: true}; });
+  const {decks, page} = await mount(api), d = decks[0], j = d.items[0];
+  d.busy = true; page.tick(); await flush();  // the fifth is read while the person answers: the card on screen stays
+  d.o.onDecide(j, 'ok', {picked: 'Wait'}); await flush();
+  assert.equal(sent.length, 4); assert.ok(!sent.includes('core:q:t_1:q5'));
+  page.destroy();
+});
+
+test('ORCH-5197: what was refused or answered meanwhile is named, the rest stays saved', async () => {
+  const answer = async b => b.id.endsWith('q2') ? {ok: false, error: {code: 'decided', message: 'Lea answered it at 09:10.'}} : b.id.endsWith('q3') ? {ok: false, error: {code: 'changed', message: 'x'}} : {ok: true};
+  const {decks, page, toasts} = await mount(fakeApi([four(), [same(3, 5730, {digest: 'new'})]], answer));
+  decks[0].o.onDecide(decks[0].items[0], 'ok', {picked: 'Wait'}); await flush(); await flush();
+  assert.deepEqual(plain(toasts), [{m: 'Pull request #5899: Lea answered it at 09:10. Pull request #5730: the question changed, look at it again. The other 2 answers are saved.', k: 'error'}]);
+  assert.deepEqual([...decks.at(-1).items].map(i => i.id), ['core:q:t_1:q3'], 'the changed one waits again');
+  page.destroy();
+});
+
+test('ORCH-4882: a refused joint card is the one on screen again, not the next one', async () => {
+  const answer = async () => ({ok: false, error: {code: 'refused', message: 'Pick an option again.'}});
+  const {decks, page} = await mount(fakeApi([[...four(), plainQ()]], answer));
+  decks[0].o.onDecide(decks[0].items[0], 'ok', {picked: 'Wait'});
+  decks[0].answers[decks[0].items[0].id] = {}; decks[0].index = 1;  // the deck moved on while the answers were saved
+  await flush(); await flush();
+  const last = decks.at(-1);
+  assert.equal(last.items[last.o.start].id, 'joint:t_1:abc');
+  page.destroy();
+});
+
+test('ORCH-5197: files and words of one comment are uploaded once and go with every answer', async () => {
+  const sent = [], ups = [], api = Object.assign(fakeApi([four()], async b => { sent.push(b); return {ok: true}; }), {attach: async x => { ups.push(x); return {ok: true, names: ['a.png']}; }});
+  const {decks, page} = await mount(api);
+  decks[0].o.onDecide(decks[0].items[0], 'talk', {changes: {text: 'Wait for Lea', pins: [], files: [{name: 'a.png'}]}}); await flush();
+  assert.equal(ups.length, 1); assert.equal(sent.length, 4);
+  assert.ok(sent.every(b => b.note.text.startsWith('Wait for Lea') && b.note.text.includes('a.png')));
+  page.destroy();
+});
+
+test('ORCH-5197: one opened out of the joint card is answered alone; the others stay together, and there is a way back', async () => {
+  const sent = [], {decks, page} = await mount(fakeApi([four()], async b => { sent.push(b.id); return {ok: true}; }));
+  decks[0].o.onAlone(decks[0].items[0].joint[1]);
+  let d = decks.at(-1);
+  assert.deepEqual(d.items.map(i => i.joint ? i.joint.length : i.id), [3, 'core:q:t_1:q2']); assert.equal(d.o.start, 1); assert.equal(d.items[1].jointAll, 4);
+  d.o.onTogether(d.items[1]); d = decks.at(-1);
+  assert.deepEqual(d.items.map(i => i.joint?.length), [4]);
+  d.o.onAlone(d.items[0].joint[1]); d = decks.at(-1);
+  d.o.onDecide(d.items[1], 'ok', {picked: 'Wait'}); await flush();
+  assert.deepEqual(sent, ['core:q:t_1:q2']);
+  page.destroy();
+});
+
+test('ORCH-5197: every number counts questions; a link to one question opens the card that holds it', async () => {
+  const {host, decks, page} = await mount(fakeApi([[plainQ(), ...four()]]), {startId: 'core:q:t_1:q3'});
+  assert.equal(host.all(n => n.dataset.show === 'deck')[0].lastChild.textContent, '5');
+  assert.ok(decks[0].items[decks[0].o.start].joint);
+  assert.equal(host.all(n => n.dataset.group === 'short')[0].lastChild.textContent, '5');
+  page.destroy();
+});
+
+test('ORCH-5197: a row shows every fact; only the address of the pull request it names is left out, and only in one repository', () => {
+  const {UI} = load(), rows = (...f) => plain(UI.review.joinItems([same(1, 5, {facts: f[0]}), same(2, 6, {facts: f[1]})].map(c => UI.review.mapCard(c, fakeApi([[]]), NOW)))[0].jointRows.map(r => r.text));
+  const at = (repo, n) => 'Pull request: https://github.com/' + repo + '/pull/' + n;
+  assert.deepEqual(rows([at('a/b', 5), 'Low'], [at('a/b', 6), 'High']), ['Low', 'High']);
+  assert.deepEqual(rows(['Preview: https://example.com/a'], ['Preview: https://example.com/b']), ['Preview: https://example.com/a', 'Preview: https://example.com/b'], 'another address stays');
+  assert.deepEqual(rows([at('a/b', 9)], [at('a/b', 6)]), [at('a/b', 9), ''], 'the address of another pull request stays');
+  assert.deepEqual(rows([at('a/b', 5)], [at('c/d', 6)]), [at('a/b', 5), at('c/d', 6)], 'two repositories: both stay');
+});
+
+test('ORCH-5197: with one question opened alone, answering the others keeps their Undo while the page polls', async () => {
+  const sent = [], {decks, page} = await mount(fakeApi([four()], async b => { sent.push(b.id); return {ok: true}; }), {hold: 60});
+  decks[0].o.onAlone(decks[0].items[0].joint[1]);
+  const d = decks.at(-1), j = d.items.find(i => i.joint);
+  d.answers[j.id] = {verdict: 'ok', item: j}; d.o.onDecide(j, 'ok', {picked: 'Wait'});
+  page.tick(); await flush();
+  assert.equal(decks.at(-1), d, 'the same deck'); assert.equal(sent.length, 0); assert.equal(d.o.canUndo(j), true);
+  page.destroy();
+});
+
 // ORCH-4902 (owner picked A, 22 Dec): finished results in one list, closed with one click
 const done = (n, extra = {}) => card('core:review:t_' + n, {ticket: 't_' + n, ticket_key: 'PIL-' + n, ticket_title: 'Ticket ' + n, closes_in_list: {got: n + ' passed', tested: true}, attention: {group: 'time'},
   card: {kind: 'check', title: 'Ticket ' + n, suggest: 'ok', ok_label: 'Close it', left: {tone: 'ok', title: 'All steps are done'}, then: 'The ticket is done.'}, ...extra});
@@ -896,5 +1072,14 @@ test('ORCH-4902: a result that got a picture while Undo was open is not closed; 
   assert.deepEqual(sent, ['core:review:t_1', 'core:review:t_3']);
   assert.match(toasts[0].m, /^PIL-2 is not closed and waits again/);
   assert.ok(ids(last(decks)).includes('core:review:t_2'));
+  page.destroy();
+});
+test('ORCH-5197, ORCH-4902: the list of results stands with the results, after work that waits, and beside a joint card every number adds up', async () => {
+  const w = group => ({waits: {group, name: UIW[group], holds: ''}}), UIW = {work: 'Work waits', result: 'Look at the result', can_wait: 'Can wait'};
+  const stack = [done('1', w('result')), {...plainQ(), ...w('can_wait')}, done('2', w('result')), ...four().map(c => ({...c, ...w('work')}))];
+  const {host, decks, page} = await mount(fakeApi([stack])), items = decks[0].items;
+  assert.deepEqual([...items].map(i => i.joint ? 'joint' : i.rows ? 'results' : 'one'), ['joint', 'results', 'one']);
+  assert.equal(items[1].waits, 'result'); assert.equal(items[1].raw.waits.group, 'result', 'the page\'s own list reads it there');
+  assert.equal(host.all(n => n.dataset.show === 'deck')[0].lastChild.textContent, '7');
   page.destroy();
 });

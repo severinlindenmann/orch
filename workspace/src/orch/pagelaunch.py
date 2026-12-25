@@ -221,6 +221,33 @@ def open_browser(url: str) -> bool:
         return False
 
 
+def dashboard_url(root: Path, page: str) -> tuple[str | None, str | None]:
+    """(the address of this workspace's dashboard, None) for an add-on that opens its page `page` in it; the
+    dashboard is started when it is on but not running. Else (None, why there is none)."""
+    from orch import addons, services
+
+    if "dashboard" not in addons.active_manifests(root):
+        return None, f"{page} shows in the dashboard, which is off here. Turn it on: orch addon add dashboard"
+    key = str(root.resolve())
+
+    def find():
+        return next(
+            (services.local_url(e.get("url")) for e in services.running()
+             if e["workspace"] == key and e["addon"] == "dashboard" and services.local_url(e.get("url"))),
+            None,
+        )  # fmt: skip
+
+    url = find()
+    if url is None:
+        row = next(iter(services.start(root, only={"dashboard"})), {})
+        url = services.local_url(row.get("url")) or find()
+        if url is None:
+            return None, "The dashboard did not start" + (
+                f": {row['error']}" if row.get("error") else ". Run orch start."
+            )
+    return url.rstrip("/"), None
+
+
 def launch_url(root: Path, server: str, url: str) -> str:
     """`url` with a fresh launch token in the fragment, for the code that opens the browser for a person."""
     try:

@@ -8,7 +8,7 @@ const read = f => fs.readFileSync(require('node:path').join(WEB, f), 'utf8');
 const source = [read('app.js'), ...['home', 'tickets', 'ticket', 'newticket', 'settings'].map(p => read('pages/' + p + '.js'))].join('\n');
 const action = source.slice(source.indexOf('async function act('), source.indexOf('async function refresh('));
 function context(fetch, snapshot = false) {
-  const ctx = {snapshot, state:{tickets:[{id:'t_abcdef', status:'ready'}]}, starting:new Set(), startedAt:new Map(), writing:0, mutation:0, refreshAgain:false, fetch, renders:[], toasts:[]};
+  const ctx = {snapshot, state:{tickets:[{id:'t_abcdef', status:'ready'}]}, starting:new Set(), startedAt:new Map(), writing:0, mutation:0, refreshAgain:false, served:null, saving:new Map(), savedOver:false, savingEnd:id => ctx.saving.delete(id), fetch, renders:[], toasts:[]};
   ctx.ticketOf = id => ctx.state.tickets.find(t => t.id === id);
   ctx.render = () => ctx.renders.push({status:ctx.state.tickets[0].status, starting:ctx.starting.has('t_abcdef')});
   ctx.accept = next => { ctx.state = next; };
@@ -133,6 +133,18 @@ test('ticket search matches title, key, owner and note; Mine excludes agents', (
   ctx.window = {DashHelpers:{}};
   const linked = ctx.ticketParents([{id:'p', children:['a','b']}, {id:'a'}, {id:'b', parent:'other'}]);
   assert.equal(linked[1].parent, undefined); assert.equal(linked[2].parent, 'other');
+});
+
+// ORCH-5782: people remember what came out, not the title. The same words as search_text in orch/ticketsearch.py.
+test('ticket search finds the words of a result, an outcome, a task and its proof', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(ticketsSource.slice(ticketsSource.indexOf('function filterTickets'), ticketsSource.indexOf('function filteredTickets')), ctx);
+  const items = [{id:'a', title:'October sales', summary:'Sales up 8%, two new customers.', outcome:{changed:'The chart shows margins'}},
+    {id:'b', title:'Trip', description:'By train', checklist:[null, {text:'Call them', evidence:[null, {type:'note', ref:'Linde agreed'}, {type:'command', ref:'pytest -q', text:'42 passed'}, {type:'file', ref:'x', title:'Offer', summary:'Moved to Friday'}]}]},
+    {id:'c', title:'Bare', checklist:null, outcome:null}];
+  for (const [query, ids] of [['Two New customers', ['a']], ['margins', ['a']], ['linde', ['b']], ['42 passed', ['b']], ['offer', ['b']], ['friday', ['b']], ['call them', ['b']], ['train', ['b']], ['pytest -q', []], ['42', ['b']], ['4', []], ['8', ['a']]]) {
+    assert.deepEqual(Array.from(ctx.filterTickets(items, query, false), t => t.id), ids, query);
+  }
 });
 
 // ORCH-58: typing the number (58, ORCH-58, #58) finds that ticket and only that one; 58 is not ORCH-158.
@@ -280,6 +292,30 @@ test('a failed status save restores the card and says so', async () => {
   assert.equal(ctx.state.tickets[0].status, 'review');
   assert.equal(ctx.toasts.at(-1).kind, 'error');
   assert.equal(ctx.toasts[0].removed, true);
+});
+// ORCH-5893: Done by hand before the merge asks once, for one ticket and for many
+test('Done before the pull request is merged asks once: Mark Done anyway or nothing changes', async () => {
+  const ctx = moveContext(async () => ({ok:true})), asked = [];
+  ctx.clean = x => String(x);
+  let click = false;
+  ctx.button = (label, cls, fn) => ({label, fn});
+  ctx.dialog = title => { let closed; const d = {addEventListener:(_, f) => { closed = f; }, append:(...k) => { asked.push([title, JSON.stringify(k)]); }, showModal:() => { if (click) go.fn(); closed(); }};
+    let go; return {d, actions:{append:b => { go = b; }}}; };
+  ctx.window.orch.close = () => {};
+  ctx.h = (tag, attrs, ...kids) => ({tag, attrs, kids, addEventListener() {}, remove() {}});
+  ctx.ticketsWord = n => n + ' tickets';
+  Object.assign(ctx.state.tickets[0], {key:'PIL-1', unmerged:{count:1, text:'pull request #12 is not merged yet'}});
+  await ctx.moveTicket('t1', 'done');
+  assert.equal(ctx.state.tickets[0].status, 'review', 'Cancel leaves it');
+  assert.equal(asked[0][0], 'Mark Done before the merge?');
+  assert.match(asked[0][1], /Pull request #12 is not merged yet\. Nobody looks after the merge once the ticket is Done\./);
+  click = true;
+  await ctx.moveTicket('t1', 'done');
+  assert.equal(ctx.state.tickets[0].status, 'done'); assert.equal(asked.length, 2);
+  const u = {count:1, text:'pull request #12 is not merged yet'};
+  assert.match(ctx.unmergedWords([{id:'a', key:'A-1', status:'review', unmerged:u}, {id:'b', key:'A-2', status:'review'}]), /^1 ticket has a pull request that is not merged yet: A-1\. /);
+  assert.match(ctx.unmergedWords([1, 2, 3, 4].map(n => ({id:'t' + n, key:'A-' + n, status:'review', unmerged:u}))), /^4 tickets have a pull request that is not merged yet: A-1, A-2, A-3 and 1 more\. /);
+  assert.equal(ctx.unmergedWords([{id:'b', status:'review'}]), '');
 });
 test('Undo moves the ticket back', async () => {
   const ctx = moveContext(async () => ({ok:true}));

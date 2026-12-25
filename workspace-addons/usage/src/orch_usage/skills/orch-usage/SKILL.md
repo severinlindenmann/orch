@@ -95,7 +95,7 @@ the order, and helpers start on it. It cannot be changed here; the person can st
 remove it. When the admin takes it back, helpers stop starting on it. Names with "admin" in them are never used.
 
 When the key's credit is used up, helpers fall back to a subscription. A person can stop that for this workspace;
-then starts wait until an API key has room again:
+then starts wait until an API key has room again (also when Usage itself does not answer):
 
     orch usage only-keys on                        # never start helpers here on a subscription (off: as before)
     orch usage only-keys                           # how it is set now
@@ -201,7 +201,9 @@ A share that contradicts itself is refused with the reason; every change is one 
     orch usage switching off                       # show and warn only
 
 Usage looks every 30 seconds while it runs (`orch start`). It keeps the first account in order that is under its
-stops and would not reach one within 10 minutes at the current pace, and moves on before the stop. Every switch, a
+stops and would not reach one within 10 minutes at the current pace, and moves on before the stop. An
+account left near its stop is taken back when that window starts again or its use drops; before that only when no other
+account has room. Every switch, a
 switch it would make while switching is off, and a warning when every account is full or near its stop land in the
 history. Switching is off until the person turns it on. Without the account switcher Usage shows and warns only.
 

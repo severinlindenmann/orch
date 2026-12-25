@@ -78,6 +78,11 @@ function makeState() {
   // the Tickets page put it under Needs you while Home and Review (the core) left it out
   const later = s.tickets.find(t => ['ready', 'open'].includes(t.status) && !['PIL-2', 'PIL-80', 'PIL-81', 'PIL-55'].includes(t.key) && !(t.questions || []).some(q => q.answer == null));
   Object.assign(later, {status: 'waiting', waiting_on: {kind: 'time', until: '2999-01-01T09:00:00Z'}, questions: [{id: 'q1', text: 'Which menu later?', options: ['A', 'B']}]});
+  // ORCH-5633: a ticket in Backlog is parked too: its open question is in no Needs you number, filter, lane or word
+  const used = ['PIL-2', 'PIL-80', 'PIL-81', 'PIL-55', later.key];
+  const backlog = s.tickets.find(t => ['ready', 'open'].includes(t.status) && !used.includes(t.key) && !(t.questions || []).some(q => q.answer == null));
+  Object.assign(backlog, {status: 'open', waiting_on: null, questions: [{id: 'q1', text: 'Which menu some day?', options: ['A', 'B']}]});
+  s.backlogAsk = backlog.key;
   s.counts = coreCounts(s.tickets, s.runs, s.needs);
   return s;
 }
@@ -327,7 +332,8 @@ test('same numbers: every page shows the same count, date and state for the same
     const stopped = state.needs.filter(n => n.source === 'core' && /^(helper|reviewer):/.test(n.kind || '')).length;  // #2385
     const open = state.review.cards.length + stopped + state.tickets.filter(t => t.status === 'waiting' && t.waiting_on?.start === true && !(t.questions || []).some(q => q.answer == null)).length;
     if (needs.value !== open) problems.push(`needs you: the pages show ${needs.value}, the workspace has ${open} open questions, results and stopped work`);
-    if (state.counts.needs_you.stopped !== stopped) problems.push(`needs you: the core counts ${state.counts.needs_you.stopped} stopped, Home lists ${stopped}`);
+    const halted = state.needs.filter(n => n.source === 'core' && /^helper:/.test(n.kind || '')).length;  // ORCH-5711: a result the Reviewer left is a result
+    if (state.counts.needs_you.stopped !== halted) problems.push(`needs you: the core counts ${state.counts.needs_you.stopped} stopped, Home lists ${halted}`);
 
     // the same ticket: Tickets lane = ticket page state word; Tickets Due = ticket page Due
     // Working lane: the ticket page says 'Working' while a helper runs, 'In progress' when none does (ORCH-415, owner approved)
@@ -340,6 +346,8 @@ test('same numbers: every page shows the same count, date and state for the same
       if (!(NONE.test(row.due) && NONE.test(tp.due)) && row.due !== tp.due) problems.push(`${key}: Tickets shows due "${row.due}", the ticket page shows "${tp.due}"`);
     }
     for (const key of Object.keys(SAMPLE)) if (!tickets.rows[key]) problems.push(`${key}: not in the Tickets list`);
+    // ORCH-5633: the Backlog ticket with an open question sits in Backlog, as the core leaves it out of the number
+    if (tickets.rows[state.backlogAsk]?.lane !== 'Backlog') problems.push(`${state.backlogAsk}: in Backlog with an open question, Tickets puts it under "${tickets.rows[state.backlogAsk]?.lane}"`);
     // ORCH-476: the number against the rows it stands for
     if (home.unweighed) problems.push(`Home: ${home.unweighed} blocked rows (or the Review line) say nothing about the number`);
     if (home.asked) problems.push(`Home: ${home.asked} answer tiles or Needs you rows past three; Home shows three rows and one link to Review (ORCH-3902)`);

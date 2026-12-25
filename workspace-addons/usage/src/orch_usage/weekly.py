@@ -239,7 +239,7 @@ def text(v):
         lines.append(f"  and {v['stuck_more']} more")
     first = next((r["key"] for r in v["stuck_rows"] if r["key"]), None)
     lines.append(
-        f"Next: look at a stuck ticket with `orch ticket show {first}`."
+        f"Next: look at a blocked ticket with `orch ticket show {first}`."
         if first
         else "Next: see the accounts with `orch usage list`."
     )

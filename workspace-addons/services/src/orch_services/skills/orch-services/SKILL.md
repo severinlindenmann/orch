@@ -26,6 +26,8 @@ after they log out (their own account only, no admin rights) and says so in one 
     orch services add "Web preview" --id web-preview --port 5173 --ticket <id> -- npm run dev -- --port 5173
 
 The id is a short name in lowercase letters, digits and dashes. Everything after `--` is the command, word by word.
+A service that listens on a port always gets `--port <n>` too (not only inside its command), so orch knows the port
+is in use.
 `--cwd <folder>` runs it in a folder of this workspace (default: the workspace folder). `--auto` makes it start by
 itself.
 
@@ -35,7 +37,9 @@ itself.
 
 One command: it picks a free port of the shared range (one nothing else uses, also not a server on every address),
 serves the folder read-only as a service on the ticket, checks the link and prints it. Give the person exactly the
-printed link, never 127.0.0.1 or localhost. The same folder again prints the same link. When it is no longer needed:
+printed link, never 127.0.0.1 or localhost. The same folder again prints the same link; when another program took
+the share's port meanwhile, the same command moves the share to a free port and prints the new link (give that one,
+the old link is dead). When it is no longer needed:
 `orch services remove <id>` (the id is in the output). Never start a web server for this by hand.
 Not set up yet (it says so): the person sets `share_ports`, `share_name` (and `share_skip`, `share_check` where
 needed) in the `[services]` table of `.orch/config.toml` once.

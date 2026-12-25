@@ -125,6 +125,38 @@ def test_a_running_update_refuses_before_the_download(tmp_path, monkeypatch):
     assert warmed == []
 
 
+def test_an_addon_added_during_the_download_is_not_taken_away(tmp_path, monkeypatch):
+    """ORCH-5526: the download runs without the update marker, so a second `orch addon add` is not refused
+    and finishes first. The update must not then install with the arguments it built before: that would
+    remove the new add-on's package while the list still names it."""
+    env = _prefix(tmp_path, monkeypatch, kind="normal")
+    (env / "bin").mkdir()
+    focus = {"name": "focus", "source": "built-in", "version": "1"}
+    files = {"name": "files", "source": "built-in", "version": "1"}
+    addons._save_registry([focus])
+    uv = []
+    monkeypatch.setattr(addons, "_tool_args", lambda entries: sorted(e["name"] for e in entries))
+    monkeypatch.setattr(addons, "run_uv", uv.append)
+
+    def warm(args, plan):
+        if warm.second:
+            return
+        warm.second = True  # the other terminal: its whole add fits into this download
+        addons._save_registry(addons._install_tool([focus, files]))
+
+    warm.second = False
+    monkeypatch.setattr(addons, "_warm_uv_cache", warm)
+    with pytest.raises(Refused, match="again"):
+        addons._install_tool([focus])
+    assert uv == [["files", "focus"]]  # no second install without files
+    assert [e["name"] for e in json.loads(addons.registry_path().read_text())] == ["files", "focus"]
+    import orch_entry
+
+    assert not orch_entry.updating(addons.home())  # the refusal leaves no marker behind
+    addons._install_tool([focus, files])  # run again: fine
+    assert uv == [["files", "focus"]] * 2
+
+
 def test_warm_cache_installs_into_a_throwaway_folder(tmp_path, monkeypatch):
     calls = []
 

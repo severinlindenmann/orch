@@ -19,7 +19,11 @@ WEEK = {
 
 
 @pytest.fixture
-def served(ws):
+def served(ws, monkeypatch):
+    from orch import pagesession
+
+    monkeypatch.setattr(pagesession, "vouch_key", lambda root, create=False: PERSON)
+    monkeypatch.setattr(pagesession, "read_vouch_key", lambda root: READER)
     asked = []
 
     def read(root, argv):
@@ -27,9 +31,7 @@ def served(ws):
         return WEEK if argv == work.WEEK else None
 
     model = {"accounts": [], "switcher": False, "warnings": []}
-    srv = server.make_server(
-        ws, 0, gather=lambda root: model, nonce="", read=read, vouch=lambda: (PERSON, READER)
-    )
+    srv = server.make_server(ws, 0, gather=lambda root: model, nonce="", read=read)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield srv.server_address[1], asked
     srv.shutdown()
@@ -50,7 +52,7 @@ def get(port, path, **headers):
 def test_accounts_never_reads_the_work_numbers(served):
     port, asked = served
     for path in ("/", "/web/work.js", "/api/page"):
-        assert get(port, path)[0] == 200
+        assert get(port, path, X_Orch_Reader=READER)[0] == 200
     assert asked == [], "Accounts stays quick: nothing of Work is read before it is opened (ORCH-4438)"
     assert get(port, "/api/work/week", X_Orch_Person=PERSON)[0] == 200
     assert asked == [work.WEEK], "one card asks for its own answer only"

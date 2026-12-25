@@ -8,7 +8,7 @@ import json
 import sys
 from pathlib import Path
 
-from orch import addongit, addonjob, addonown, addons, history, nextstep
+from orch import addongit, addonjob, addonown, addons, addontemplates, history, nextstep
 from orch.errors import Refused
 
 
@@ -61,6 +61,13 @@ def add_parsers(sub, common) -> None:
     x.add_argument("name")
     x.add_argument("--from-skill", metavar="SKILL", help="the skill in .agents/skills it is made from")
     x.add_argument("--title", help="its name on screen (at most 24 characters)")
+    x.add_argument(
+        "--template",
+        metavar="LOOK",
+        help="what its page starts as: "
+        + ", ".join(addontemplates.NAMES)
+        + f" (default {addontemplates.DEFAULT})",
+    )
     x = a.add_parser(
         "try", parents=[common], help="run a command of an add-on made here once, before it is turned on"
     )
@@ -94,7 +101,7 @@ def _add_many(args, root: Path, names: list[str]) -> None:
         raise Refused("Add an add-on from a folder on its own.")
     with addons.batch_install(root, names):
         for n in names:
-            addons.add(root, n, args.yes)
+            addons.add(root, n, args.yes, asked=names)
 
 
 def _card_lines(c: dict) -> str:
@@ -286,12 +293,14 @@ def dispatch(args, root: Path) -> bool:
     elif sub == "add":
         _add(args, root)
     elif sub == "new":
-        base = addonown.scaffold(root, args.name, args.from_skill, args.title)
+        base = addonown.scaffold(root, args.name, args.from_skill, args.title, args.template)
         rel = base.relative_to(root).as_posix()
         _out(
             args,
             {"ok": True, "name": args.name, "folder": rel},
             f"{args.name} is ready to fill in: {rel} (orch-addon.toml, main.py, skill/).\n"
+            f"Its page is the {args.template or addontemplates.DEFAULT} template with sample data. "
+            f"Others: --template {'|'.join(addontemplates.NAMES)}\n"
             f"Try a command: orch addon try {args.name} status --json",
         )
     elif sub == "try":

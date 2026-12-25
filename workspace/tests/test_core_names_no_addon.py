@@ -102,6 +102,7 @@ ALLOW = {
         "(before, the hint named it in every workspace, where the command is refused); follow-up like #837",
     },
     "orch/winfinish.py": {"services": _KEY},
+    "orch/workrules.py": {"services": "ORCH-4724: a heading of the workspace rules file; not the add-on"},
     "orch/skills.py": {"skills": _SKILLS},
     "orch/skillrender.py": {"skills": _SKILLS},
     "orch/relay.py": {"skills": _SKILLS},

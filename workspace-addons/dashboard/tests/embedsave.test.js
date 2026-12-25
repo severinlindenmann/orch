@@ -80,6 +80,18 @@ test('a Save of several changes tells the page how many were saved and why the n
   }
 });
 
+test('ORCH-5411: what a saved change tells the person on top reaches the page, as a few short lines only', async () => {
+  const hint = 'Usage orders subscriptions by itself. To keep your order: orch usage pace off';
+  const send = async hints => {
+    const s = setup({result:{ok:true, status:200, state:{act_answer:{addon:'skills', answer:{revision:NEW, saved:1, of:1, hints}}}}});
+    await s.ctx.runEmbedSave(s.ctx.embedSaveRequest(msg(s.frameWindow)));
+    return plain(s.calls.posts)[0][0];
+  };
+  assert.deepEqual((await send([hint])).hints, [hint]);
+  assert.deepEqual((await send([{a:1}, '', 7, 'x'.repeat(900), 'b', 'c', 'd'])).hints, ['x'.repeat(300), 'b', 'c']);
+  for (const none of [[], undefined, 'text', {0:'a'}]) assert.equal('hints' in await send(none), false);
+});
+
 test('an answer without a new revision is not taken as saved', async () => {
   const {ctx, calls, frameWindow} = setup({result:{ok:true, status:200, state:{act_answer:{addon:'other', answer:{revision:NEW}}}}});
   await ctx.runEmbedSave(ctx.embedSaveRequest(msg(frameWindow)));

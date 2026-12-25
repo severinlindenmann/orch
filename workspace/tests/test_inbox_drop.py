@@ -249,6 +249,22 @@ def test_new_ticket_from_items_is_a_persons_and_holds_one_note(proj, starts):
     assert tickets.load(proj, n2["ticket"])["title"] == "Mine"
 
 
+def test_a_refused_file_leaves_no_empty_ticket(proj):  # ORCH-4726 (WHA-5)
+    r = inbox_drop.drop(proj, [("setup.exe", b"MZ program")], by=ME)
+    before = {t["id"] for t in tickets.list_all(proj)}
+    with pytest.raises(Refused, match="No ticket was made.*setup.exe"):
+        inbox_drop.new(proj, [r["batch"]], by=ME)
+    assert {t["id"] for t in tickets.list_all(proj)} == before
+    assert inbox_drop.listing(proj)["counts"]["waiting"] == 1  # still there to put elsewhere or delete
+
+
+def test_one_good_file_is_enough_for_a_new_ticket(proj, starts):
+    bad = inbox_drop.drop(proj, [("setup.exe", b"MZ program")], by=ME)
+    page = inbox_drop.drop(proj, [("offer.html", b"<h1>Offer</h1>")], by=ME)
+    n = inbox_drop.new(proj, [bad["batch"], page["batch"]], by=ME)
+    assert n["files"] == ["offer.html"] and "setup.exe" in n["failed"][0]
+
+
 # ------------------------------------------------------------------ bin and clean-up
 
 
@@ -509,3 +525,14 @@ def test_today_is_the_day_on_this_computer_not_the_utc_day(monkeypatch):
     finally:
         monkeypatch.undo()
         time.tzset()
+
+
+def test_put_on_tickets_shows_the_last_seven_days(proj, starts, monkeypatch):
+    """The page says 7 days and Take back is refused after that; the list kept every item for good."""
+    r = _drop3(proj)
+    inbox_drop.put(proj, [r["batch"]], _ticket(proj, "Kitchen renovation"), by=ME, how="person")
+    now = datetime.now(UTC)
+    monkeypatch.setattr(inbox_drop, "_now", lambda: now + timedelta(days=6))
+    assert len(inbox_drop.listing(proj, "put")["groups"]) == 1
+    monkeypatch.setattr(inbox_drop, "_now", lambda: now + timedelta(days=8))
+    assert inbox_drop.listing(proj, "put")["groups"] == []

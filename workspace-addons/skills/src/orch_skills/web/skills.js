@@ -68,6 +68,15 @@
       window.parent.postMessage({type: 'orch.act', id, verb, target, chan: (window.OrchFrame || {}).chan}, location.origin);
     });
   }
+  // ORCH-4619: the dashboard opens its Sign in window over this page and answers once the person is signed in. The row
+  // is read again then; a closed window answers nothing, so nothing waits for it.
+  function signIn(it) {
+    if (!embedded) return say('Open Skills from the dashboard to sign in.', 'error');
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => (b % 36).toString(36)).join('');
+    asked.clear();  // one Sign in window at a time: an earlier one is closed
+    asked.set(id, r => { asked.delete(id); if (r.ok) load(true); else say(r.error, 'error'); });
+    window.parent.postMessage({type: 'orch.signin', id, server: it.server, label: plain(it.name), chan: (window.OrchFrame || {}).chan}, location.origin);
+  }
   function say(text, kind, undo) {
     $('local-feedback').textContent = text;
     if (window.UI?.toast) window.UI.toast(text, undo || null, kind);
@@ -163,7 +172,10 @@
   // the row's one action: the panel opens on how to fix it (Turn off is there too)
   const fixButton = it => h('button', {className: 'btn outline sm', type: 'button', text: 'Show how to fix', 'aria-label': 'Show how to fix ' + plain(it.name),
     onclick: e => { e.stopPropagation(); open(it, true); }});
-  const stateCell = it => (needs(it) ? h('div', {className: 'row'}, badge(it), fixButton(it)) : null);
+  const signInButton = (it, before) => h('button', {className: 'btn outline sm', type: 'button', text: it.sign_in === 'again' ? 'Sign in again' : 'Sign in',
+    'aria-label': (it.sign_in === 'again' ? 'Sign in again to ' : 'Sign in to ') + plain(it.name), onclick: e => { e.stopPropagation(); before?.(); signIn(it); }});
+  const stateCell = it => (it.sign_in ? h('div', {className: 'row'}, badge(it), signInButton(it))
+    : needs(it) ? h('div', {className: 'row'}, badge(it), fixButton(it)) : null);
   const from = it => it.from || WHERE[it.where] || '';
   // ORCH-4114: a shared skill that arrived or got a newer version since the person's last OK on the Home note
   const freshTag = it => (it.fresh ? [' ', h('span', {className: 'badge info', title: it.fresh === 'new' ? 'Your admin added it since you last looked' : 'Your admin changed it since you last looked',
@@ -260,7 +272,7 @@
     const narrow = roomNarrow(), cards = narrow && roomCards(), cols = !narrow || cards;
     // State shows only "Needs a look" (W-058a): with no such row the column would be empty in every row, so it goes
     // (report r-1130-1253-ws-6).
-    const state = list.some(needs);
+    const state = list.some(it => needs(it) || it.sign_in);
     // ORCH-3011: a row with no switch or chip (it needs a look, or it cannot be turned off) leaves no empty room on its
     // left: its name takes the switch's room too. With no switch in the whole list (Instructions, Logins) the
     // column's head goes as well, so "Name" stands over the names.
@@ -284,7 +296,9 @@
         state ? h('td', {className: narrow ? 'nowrap' : null}, stateCell(it)) : null)))));
   }
   // ORCH-4407: a server of the workspace's or the admin's list names the helper tools that get it, in the row too
-  const reachLine = it => (it.reach ? h('div', {className: 'meta', text: 'Helpers get it in ' + it.reach + (it.reach_not ? '. ' + it.reach_not : '')}) : null);
+  // ORCH-5410: and the tools of it helpers do not get, also while it waits for a person's OK
+  const reachLine = it => [it.reach ? h('div', {className: 'meta', text: 'Helpers get it in ' + it.reach + (it.reach_not ? '. ' + it.reach_not : '')}) : null,
+    it.blocked ? h('div', {className: 'meta', text: 'Blocked tools: ' + it.blocked}) : null];
   // A second copy of the same name: say what it means in the row, not only in its panel (report r-1130-1253-ws-6).
   const copyLine = it => it.copy + (it.copy_row ? '. ' + it.copy_row : '');
   let drawnForm = 'wide';
@@ -317,11 +331,12 @@
         h('p', {className: 'meta', text: it.scope + '.'})) : null)
         : it.removed ? null : [h('p', {className: 'eyebrow', text: 'What helpers see'}), sees],
       facts([['File', it.file], ['Words', it.words ? String(it.words) : ''], ['Sign-in', it.signin],
-        ['Helpers get it in', it.reach], ['Not in', it.reach_not], ['Counts for', it.kind === 'service' ? it.scope : ''],
+        ['Helpers get it in', it.reach], ['Not in', it.reach_not], ['Blocked tools', it.blocked], ['Counts for', it.kind === 'service' ? it.scope : ''],
         ...tools.map(([t, s]) => [t, s === 'on' ? 'Sees it' : 'Off here']),
         ...FIELDS.map(([k, label]) => [label, k === 'status' ? (STATUS[f[k]] || f[k]) : k === 'platforms' && f[k] ? f[k].split(',').map(x => PLATFORM[x.trim()] || x.trim()).join(', ') : f[k]]),
         ...Object.entries(f).filter(([k]) => !FIELDS.some(x => x[0] === k))]),
       h('div', {className: 'row'},
+        it.sign_in ? signInButton(it, () => d.close()) : null,
         it.edit ? h('button', {className: 'btn primary', type: 'button', text: 'Edit', onclick: () => edit(it, d)}) : null,
         it.can_off ? h('button', {className: 'btn outline', type: 'button', text: it.on ? 'Turn off' : 'Turn on',
           onclick: e => { d.close(); turn(it, !it.on, e.currentTarget); }}) : null,
@@ -507,7 +522,7 @@
     } catch (_) { /* the view still draws; only the address does not follow */ }
     // an empty tab says this in its empty state instead, so the sentence and the button are never there twice
     const intro = tab === 'services' && items(tab).length ? h('div', {className: 'row'},
-      h('p', {className: 'meta', text: 'Connected services (MCP servers) your helpers can use. Ask the helper to add one, or add it once for every helper tool with orch mcp add and sign in once with orch mcp signin.' + checked()}),
+      h('p', {className: 'meta', text: 'Connected services (MCP servers) your helpers can use. Sign in once here and every helper uses it. Ask the helper to add one, or run orch mcp add in your terminal.' + checked()}),
       h('a', {className: 'btn outline sm', href: ASK.href, target: ASK.target, text: ASK.label})) : null;
     $('loaded').replaceChildren(...[drawTabs(), tab === 'skills' ? health.node : null, intro, drawTools(), drawList()].filter(Boolean));
   }

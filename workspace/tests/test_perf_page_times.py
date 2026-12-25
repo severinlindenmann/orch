@@ -99,6 +99,15 @@ def _develop_files(tmp_path):
     return paths
 
 
+def test_a_page_that_is_not_there_is_no_fast_page():
+    """The Live row opened '#live', no page of the dashboard: it timed "Page not found" every night."""
+    root = Path(__file__).resolve().parents[2]
+    script = (root / "e2e" / "perf" / "measure_dash.cjs").read_text(encoding="utf-8")
+    app = (root / "workspace-addons/dashboard/src/orch_dashboard/web/app.js").read_text(encoding="utf-8")
+    assert "'#live'" not in script
+    assert "'data-key':'not-found'" in app and '[data-key="not-found"]' in script  # the page's own mark
+
+
 def test_the_blocked_queue_groups_pass_against_develops_three_newest_runs(tmp_path):
     pt = _page_times()
     first, *also = _develop_files(tmp_path)
@@ -205,3 +214,42 @@ def test_the_reads_share_one_running_dashboard():
     assert 'measure(ws, orch, out / f"pages-{n}.json", stop=False)' in src
     # once after the last read, and in measure() when asked
     assert src.count('baseline.sh([orch, "stop"]') == 2
+
+
+# ORCH-4786: the single reads of queue group #5739 (run 51050391308), red on Factory and, run again, on
+# Personal; develop's slowest middle of its three newest runs was 1.07 s and 1.01 s.
+_DEV_5739 = {"dash": {"rows": [_row("Factory", 1069), _row("Personal", 1012)]}}
+_FIRST = {"Factory": (833, 2139, 1740, 1108, 2143), "Personal": (898, 1161, 1407, 769, 1506)}
+_SECOND = {"Factory": (912, 2574, 911, 2333, 1120), "Personal": (771, 1817, 2159, 1860, 2262)}
+
+
+def _both(pt, first, second):
+    runs = [{k: v[i] for k, v in part.items()} for part in (first, second) for i in range(5)]
+    take, taken = _reads(*runs)
+    dash = pt.sampled(take, lambda d: pt._against(d, _DEV_5739))
+    return pt.confirmed(dash, take, _DEV_5739), taken
+
+
+def test_a_page_slow_in_one_measurement_only_does_not_turn_the_group_red():
+    pt = _page_times()
+    dash, taken = _both(pt, _FIRST, _SECOND)
+    assert taken == list(range(1, 11))
+    assert pt._against(dash, _DEV_5739) == []  # Factory first, Personal second: neither was slow twice
+    assert {r["page"]: r["ms"] for r in dash["rows"]}["Factory"] == 1120
+
+
+def test_a_page_slow_in_both_measurements_still_fails():
+    pt = _page_times()
+    slow = {**_SECOND, "Factory": (1700, 2574, 911, 2333, 1690)}
+    dash, _ = _both(pt, _FIRST, slow)
+    bad = pt._against(dash, _DEV_5739)
+    assert len(bad) == 1 and bad[0].startswith("Factory: 1.74 s")
+
+
+def test_the_second_measurement_runs_only_after_a_miss_and_keeps_failed_reads():
+    pt = _page_times()
+    fine = {"rows": [_row("Factory", 900)]}
+    assert pt.confirmed(fine, lambda n: 1 / 0, _DEV_5739) is fine
+    broken = {"rows": [_row("Factory", 900, failed=[("/addon/factory/api", 502)])]}
+    dash = pt.confirmed({"rows": [_row("Factory", 1740)]}, lambda n: broken, _DEV_5739)
+    assert pt._against(dash, _DEV_5739)[0] == "Factory: /addon/factory/api answered 502"

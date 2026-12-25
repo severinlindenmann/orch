@@ -14,7 +14,21 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import apikey, batch, gateway, left, near, others, page, picker, routing, store, switching, when
+from . import (
+    apikey,
+    batch,
+    gateway,
+    left,
+    near,
+    others,
+    page,
+    picker,
+    routing,
+    signedin,
+    store,
+    switching,
+    when,
+)
 from . import share as share_mod
 from .readers import cswap
 from .store import PERIOD_WORDS, Refused
@@ -410,6 +424,8 @@ def _ender(root: Path):
 def gather(root: Path, recent: bool = False) -> dict:
     """Sync what the readers see, let ended rules fall back, and return accounts with their use. recent: take the
     Usage loop's last look when it is fresh (Settings, ORCH-4397), so no switcher runs while a page loads."""
+    from . import computer
+
     warnings: list[str] = []
     found = switching.last_found(root, _now()) if recent else None
     try:
@@ -441,6 +457,8 @@ def gather(root: Path, recent: bool = False) -> dict:
             f = by_key.get(src.get("key"))
             if f:
                 row["active"] = f.active
+                if f.disabled:
+                    row["held_out"] = True  # turned off in the account switcher: it takes no work (ORCH-4918)
                 use = {name: asdict(w) for name, w in f.windows.items()}
                 row["model_use"] = {m: asdict(w) for m, w in f.models.items()}  # ORCH-4397: per model week
                 row["fetched_at"] = f.fetched_at
@@ -475,7 +493,7 @@ def gather(root: Path, recent: bool = False) -> dict:
     starts = routing.next_start(
         root, found, at
     )  # ORCH-4911: one account per helper: where the next one starts
-    warn = near.taking_work(out, starts)
+    warn = near.look(out, root, starts, computer.work_moves(root), at)
     mem = switching._read(switching.memory_path(root))  # what the loop's last look found (ORCH-620)
     kept = [w for w in mem.get("alerts") or [] if isinstance(w, str)]
     if found is None:  # ORCH-4917: without the numbers nobody knows that every account is at its limit
@@ -485,10 +503,13 @@ def gather(root: Path, recent: bool = False) -> dict:
         "accounts": out,
         "together": together,
         "switcher": cswap.command() is not None,
-        "warnings": warnings,
+        # the line below says the same with the time: never two warnings for one thing (ORCH-4918)
+        "warnings": [
+            w for w in warnings if not (warn and warn.all_full and w == switching.ALL_AT_LIMIT_ALERT)
+        ],
         # one line when an account is past 80% of a limit, with the fix; the Usage page shows the same words
-        "near": near.warning(warn, root),
-        "near_fix": near.button(warn, root),
+        "near": near.line(warn),
+        "near_fix": warn.button if warn else None,
         "starts": starts,
         "prepare": prepare_use(root),
     }
@@ -513,7 +534,8 @@ def _rule_text(rule: dict, tz=None, subscription: bool = False) -> str:
 
 
 def _used_words(used) -> str:
-    return "not read yet" if used is None else f"{used:g}% used"
+    # whole percents, and 99.6 is not yet "100% used"
+    return "not read yet" if used is None else f"{int(used)}% used"
 
 
 def _stop_words(r: dict) -> str:
@@ -654,6 +676,7 @@ def run(args) -> int:
     if cmd == "list":
         data = gather(root)
         data["others"] = others.read_all(root)  # shown only, never a start's account (ORCH-4398)
+        data["signed_in"] = signedin.row(root, data["accounts"])  # ORCH-4729: shown only too
         if args.json:
             print(json.dumps(data, ensure_ascii=False))
             return 0
@@ -682,6 +705,9 @@ def run(args) -> int:
             key = apikey.status(root, r)
             if key:
                 lines.append(f"   {key}")
+        mine = data["signed_in"]
+        if mine:  # ORCH-4729: no switcher, but the helper tool is signed in to an account
+            lines.append(signedin.text(mine))
         if not lines:
             lines = ["No accounts yet."]
         elif store.computer_wide(root):  # ORCH-2746: say which accounts are whose
@@ -714,6 +740,9 @@ def run(args) -> int:
         return _show_cmd(args, root)
     if cmd in ("follow", "take-over"):
         return _switcher_cmd(args, root)
+    if cmd == "setup-check":  # ORCH-4729: this add-on's row in `orch doctor workspace`
+        r = signedin.setup_row(root)
+        return _emit(args, r, r["fact"])
     if cmd == "stops":  # ORCH-4397: Settings > Your helper, Subscriptions
         view = page.stops(gather(root, recent=True), root)
         if args.json:
@@ -728,14 +757,15 @@ def run(args) -> int:
                 if a.get("rows")
                 else f"{a['label']}: {a['type']}"
             )
+        print("Next: orch usage limit <account> 90% --period week  (none takes a stop away)")
         return 0
     if cmd == "history":
-        rows = store.history(root)
+        only = None  # one account: its own newest lines, not its share of the newest lines of all
         if args.account and args.account.strip().lower() in (share_mod.ACCOUNT, share_mod.LABEL.lower()):
-            rows = [r for r in rows if r.get("account") == share_mod.ACCOUNT]
+            only = share_mod.ACCOUNT
         elif args.account:
-            acc = store.find(store.load(root)["accounts"], args.account)
-            rows = [r for r in rows if r.get("account") == acc["id"]]
+            only = store.find(store.load(root)["accounts"], args.account)["id"]
+        rows = store.history(root, only)
         if args.json:
             print(json.dumps({"history": rows}, ensure_ascii=False))
             return 0
@@ -743,14 +773,14 @@ def run(args) -> int:
 
         here = computer.label(root)
         out = [
-            f"{_local(r.get('at', ''), root)}  {r.get('label', r.get('account'))}: {r.get('what')}"
+            f"{_local(r.get('at', ''), root)}  {store.history_words(r)}"
             + (f" ({r['why']})" if r.get("why") else "")
             + f"  (by {str(r.get('who', '')).split(':', 1)[-1]}"
             + (f" in {r['workspace']}" if r.get("workspace") and r["workspace"] != here else "")
             + ")"
             for r in rows
         ] or ["No changes yet."]
-        print("\n".join(out))
+        print("\n".join([*out, "Next: orch usage list"]))
         return 0
 
     if cmd in ("run", "start", "stop", "status", "switching"):
@@ -759,9 +789,11 @@ def run(args) -> int:
         return _week(args, root)
     if cmd == "needs":
         rows = switching.needs_rows(root) + routing.needs_rows(root)
-        return _emit(
-            args, rows, "\n".join(f"{r['title']}: {r['text']}" for r in rows) or "Nothing needs you here."
+        said = [f"{r['title']}: {r['text']}" for r in rows] or ["Nothing needs you here."]
+        nxt = "Next: orch usage list" + (
+            "  (the accounts, and how to change where each stops)" if rows else ""
         )
+        return _emit(args, rows, "\n".join([*said, nxt]))
     if cmd == "propose":
         return _propose_cmd(args, root)
     if cmd == "seen":
@@ -787,6 +819,15 @@ def run(args) -> int:
             raise Refused("The start question was not a JSON object.")
         print(json.dumps(routing.decide(root, req), ensure_ascii=False))
         return 0
+    if cmd == "start-began":  # the core: a start it asked about has begun (before-start.schema.json)
+        try:
+            msg = json.loads(sys.stdin.read() or "{}")
+        except ValueError:
+            raise Refused("The message was not JSON.") from None
+        if not isinstance(msg, dict):
+            raise Refused("The message was not a JSON object.")
+        print(json.dumps({"noted": routing.began(root, msg)}))
+        return 0
     if cmd == "ask":  # a credit skill or a helper's own subagent, before it spends (asking.py)
         from . import asking
 
@@ -811,11 +852,11 @@ def run(args) -> int:
             print(json.dumps(ans, ensure_ascii=False))
         elif ans["go"] and ans.get("account"):
             room = f" (${ans['left']:g} left)" if ans.get("left") is not None else ""
-            print(f"Use {ans['account']}{room}.")
+            print(f"Use {ans['account']}{room}.\nNext: start the work on {ans['account']}")
         elif ans["go"]:
-            print("Nothing is set for this kind of work in Usage: go ahead as usual.")
+            print("Nothing is set for this kind of work in Usage.\nNext: go ahead as usual")
         else:
-            print(ans["why"])
+            print(f"{ans['why']}\nNext: ask again later, or see who has room: orch usage list")
         return 0 if ans["go"] else 3
     if cmd == "check":
         return _check_cmd(args, root)
@@ -889,7 +930,7 @@ def run(args) -> int:
         elif cmd == "order":
             if not re.fullmatch(r"\d+", args.place.strip()):
                 raise Refused(f"'{args.place}' is not a place. Write a number such as 1 or 2.")
-            store.set_order(accounts, a, rows, who, int(args.place), end)
+            store.set_order(accounts, a, rows, who, int(args.place), end, tz)
         elif cmd == "model":
             word = args.model.strip().lower()
             store.set_model(a, rows, who, None if word in store.ANY else word, end)
@@ -910,7 +951,7 @@ def run(args) -> int:
             ):  # an API credit or helper tool itself ends (asking refuses it then)
                 store.set_credit_end(a, rows, who, ends)
             else:
-                store.set_end(a, rows, who, ends, when.words(ends, tz) if ends else "")
+                store.set_end(a, rows, who, ends, when.words(ends, tz) if ends else "", tz)
         elif cmd == "restore":
             store.restore_account(a, rows, who)
         else:
@@ -935,18 +976,20 @@ def run(args) -> int:
     credit_end = cmd == "end" and result["type"] in store.MONEY_TYPES
     rule_cmd = cmd in ("limit", "period", "end", "for", "model", "order")
     if changed and rule_cmd and not credit_end and result["rule"].get("ends"):
-        nxt = SAVED + f" When it ends it falls back to the rule before it, {store.after_end(result)}."
+        nxt = SAVED + f" When it ends it falls back to the rule before it, {store.after_end(result, tz)}."
+    hint = None  # for the Usage page, which shows no "next" line (ORCH-5411)
     if cmd == "order" and changed and result["type"] == "subscription" and not result["rule"].get("ends"):
         from . import evenpace
 
         if evenpace.is_on(root):  # else the next look moves it back and nobody knows why
-            nxt += " Usage orders subscriptions by itself. To keep your order: orch usage pace off"
+            hint = evenpace.KEEP_ORDER
+            nxt += " " + hint
     ends = f", ends {_local(result['credit_ends'], root)}" if result.get("credit_ends") else ""
     if credit_end and changed:
         nxt = SAVED + (" From then on it is not used." if ends else "")
     return _emit(
         args,
-        {"account": result, "changed": changed, "next": nxt},
+        {"account": result, "changed": changed, "next": nxt, **({"hint": hint} if hint else {})},
         f"{result['label']}: {_rule_text(result['rule'], tz, result['type'] == 'subscription')}, {'on' if result['on'] else 'off'}{ends}, "
         f"place {result['order']}.\n{nxt}",
     )
@@ -1083,6 +1126,12 @@ def _key_cmd(args, root: Path, who: str) -> int:
     return _key_done(args, root, a, first, "API key saved" if first else "API key replaced")
 
 
+ROUTE_DID = {  # the history's words
+    "start": "each helper starts on an account with room by itself",
+    "switch": "the computer's login is switched for helpers",
+}
+
+
 def _route_cmd(args, root: Path, who: str) -> int:
     """`orch usage route [start|switch]` (ORCH-4396): start = each helper starts on a subscription with room by
     itself and the computer's login stays; switch = the computer's login is switched (every running session
@@ -1098,7 +1147,7 @@ def _route_cmd(args, root: Path, who: str) -> int:
                 {
                     "at": store.now(),
                     "who": who,
-                    "what": f"helper starts: {args.value}",
+                    "what": ROUTE_DID[args.value],
                     "account": None,
                     "label": "Usage",
                     "before": None,
@@ -1117,7 +1166,9 @@ def _route_cmd(args, root: Path, who: str) -> int:
         )
     else:
         text = "The computer's login is switched to a subscription with room; running sessions move with it."
-    return _emit(args, {"route": value, "per_start": value == "start" and works}, text)
+    other = "switch" if value == "start" else "start"
+    nxt = f"Next: orch usage list  (change it: orch usage route {other}, a person only)"
+    return _emit(args, {"route": value, "per_start": value == "start" and works}, f"{text}\n{nxt}")
 
 
 def _only_keys_cmd(args, root: Path, who: str) -> int:
@@ -1136,7 +1187,8 @@ def _only_keys_cmd(args, root: Path, who: str) -> int:
             text += ' No API key is set up here yet, so helpers wait: orch usage key "<account>"'
     else:
         text = "Helpers here start on an API key while it has room, else on a subscription."
-    return _emit(args, {"only_keys": on, "keys": len(keyed)}, text)
+    nxt = f"Next: orch usage list  (change it: orch usage only-keys {'off' if on else 'on'}, a person only)"
+    return _emit(args, {"only_keys": on, "keys": len(keyed)}, f"{text}\n{nxt}")
 
 
 POLICY_WORDS = {
@@ -1391,7 +1443,17 @@ def _loop_cmd(args, root: Path) -> int:
             line += f"\nLast look {_local(last.get('at', ''), root)}: {last.get('did')} ({last.get('why')})."
         print(json.dumps(data, ensure_ascii=False) if args.json else line)
         return 0 if pid else 1
-    # switching on|off
+    # switching [on|off]
+    if args.state is None:  # only says how it is set, like route and pace
+        on = switching.switching_on(root)
+        text = "Switching is " + (
+            "on: Usage switches by itself when an account reaches its stop."
+            if on
+            else "off: Usage only shows and warns."
+        )
+        text += " This setting counts for every workspace on this computer."
+        nxt = f"Next: orch usage list  (change it: orch usage switching {'off' if on else 'on'})"
+        return _emit(args, {"switching": on, "changed": False, "next": nxt}, f"{text}\n{nxt}")
     who = _actor(args.by)
     if args.state not in ("on", "off"):
         raise Refused(f"'{args.state}' is not on or off. Write: orch usage switching on, or off.")
@@ -1463,7 +1525,7 @@ def _look_text(r: dict) -> str:
     # the account a failed switch went to: after the last one failed there is no target left to name
     missed = switching._names(r["failed"]) if r.get("failed") else r.get("target")
     text = {
-        "stay": f"Staying on {r.get('active')}.",
+        "stay": f"Staying on {r['active']}." if r.get("active") else "No account is in use.",
         "switched": f"Switched from {r.get('active')} to {r.get('target')}.",
         "would switch": f"Would switch from {r.get('active')} to {r.get('target')} (switching is off).",
         "per start": (
@@ -1545,6 +1607,7 @@ def main(argv=None) -> int:
     p("week", "The last 7 days: tickets done, how long they took, and what is blocked now")
     p("needs", "What needs a person now: a warning, an account at its stop, a kind of work with no room")
     p("before-start", "The core's question before a helper starts (JSON on stdin): tool, model or wait")
+    p("start-began", "The core says a start it asked about has begun (JSON on stdin)")
     s = p("ask", "A credit skill or a helper's subagent asks before it spends: go or wait")
     s.add_argument("kind", help="the kind of work: lead, code, reviews, builds, scripts or helpers")
     s.add_argument("--provider", help="anthropic or openai")
@@ -1569,6 +1632,7 @@ def main(argv=None) -> int:
     s.add_argument("--message", help=argparse.SUPPRESS)  # quoted on the card before ORCH-4904; not used
     s.add_argument("--dry-run", action="store_true", help="only show the rule now and after; change nothing")
     s.add_argument("--by", help=BY)
+    p("setup-check", "Does the account helpers run on show here? (for orch doctor workspace)")
     p("stops", "Where each subscription stops taking new helpers: per window and per model, with its use now")
     s = p("history", "Every rule change and switch, newest first")
     s.add_argument("--account", help="only this account (name or number)")
@@ -1781,7 +1845,7 @@ def main(argv=None) -> int:
     s.add_argument("state", nargs="?", choices=("on", "off"), help="leave out to see how it is set")
     s.add_argument("--by", help=BY)
     s = p("switching", "Turn switching accounts by itself on or off")
-    s.add_argument("state", help="on or off")
+    s.add_argument("state", nargs="?", help="on or off (leave it out to see how it is set)")
     s.add_argument("--by", help=BY)
     for name in ("follow", "take-over"):
         s = p(name, "another workspace switches the accounts: follow it, or switch from here (a person only)")

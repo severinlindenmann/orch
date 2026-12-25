@@ -188,7 +188,8 @@ async function oneFilledPerPage(browser, stage) {
   await openW(page, ws.id);
   await page.getByRole('button', { name: 'Old ticket question?' }).count(); // render
   must((await page.locator('[data-composer] [name=text]').inputValue()) === '', 'draft did not follow into another conversation');
-  await page.getByText('Old ticket question?').waitFor();
+  // the card's heading: the chat list's preview can hold the same words by now
+  await page.getByRole('heading', { name: 'Old ticket question?' }).waitFor();
   must(true, 'question without a listed ticket shown in the workspace conversation');
   // Opening a long chat from another chat starts at its newest message; a redraw of the same chat keeps the scroll (ORCH-3424).
   for (let i = 1; i <= 30; i++) await wsSend(ws, { to: 'phones', type: 'text', ticket: 't_dddddd', key: 'ORCH-60', body: { text: 'Long chat line ' + i + ': ' + 'a note with enough words to take up a line or two in the thread. '.repeat(3), update: { kind: 'note', title: 'Long chat' }, ticket_view: view('Long chat', 'active', 1, 2) } });
@@ -317,6 +318,10 @@ async function oneFilledPerPage(browser, stage) {
   must(true, 'request card and ticket title arrived over the live stream');
   await card1.getByText('Details').click();
   must(await card1.getByText('Roll back if a check fails.').isVisible(), 'Details fold opens');
+  await pv.evaluate(() => { document.querySelector('.qcard details[data-fold]').dataset.before = '1'; });
+  await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, kind: 'state', subtype: 'ticket', state: { ticket_view: view('Second server test', 'active', 1, 3), rev: 2, at: nowZ() } });
+  await pv.waitForFunction(() => { const d = document.querySelector('.qcard details[data-fold]'); return d && !d.dataset.before; }); // drawn again
+  must(await card1.getByText('Roll back if a check fails.').isVisible(), 'and stays open when the page is drawn again');
   await pv.screenshot({ path: OUT + '/feed-request-1280.png' });
   await card1.getByRole('button', { name: /Start work/ }).click();
   await card1.locator('[data-settled=answered]').waitFor();
@@ -340,6 +345,32 @@ async function oneFilledPerPage(browser, stage) {
   await card2.locator('[data-settled]', { hasText: 'Answered on the phone · from the relay' }).waitFor();
   await card2.locator('[data-chosen]', { hasText: 'Yes' }).waitFor();
   must((await card2.getByRole('button', { name: 'Yes' }).count()) === 0, 'answered on the phone: shown in the browser with the phone\'s answer, buttons gone');
+  // ORCH-5816: a finished ticket's question names its ticket and result, says Accept / Ask for changes, opens the ticket
+  const rv = await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, seq: ++seqB, kind: 'request', subtype: 'review', summary: 'Is this done? Second server test', summary_source: 'orch', details: 'The second server took over in 40 seconds.', request: { options: [{ id: 'accept', label: 'accept' }, { id: 'changes', label: 'changes' }], respondents: ['human:owner'] }, body: { question_id: 'review-1', review: true } });
+  const card3 = pv.locator(`#b-thread .qcard[data-item="${rv.id}"]`);
+  await card3.getByRole('button', { name: 'Accept', exact: true }).waitFor();
+  must((await card3.getByRole('button', { name: 'Open ticket' }).count()) === 0, 'in the ticket itself the card has no Open ticket');
+  await TAB(pv, 'needs');
+  await openW(pv, ws3.id);
+  await TAB(pv, 'needs');
+  const inNeeds = pv.locator(`.x-needs .qcard[data-item="${rv.id}"]`);
+  await inNeeds.waitFor();
+  must((await inNeeds.locator('.qoption').allInnerTexts()).join('|') === 'Accept|Ask for changes', 'the buttons say Accept and Ask for changes');
+  must(await inNeeds.getByText('Is this done? Second server test').isVisible() && await inNeeds.getByText('The second server took over in 40 seconds.').isVisible(), 'the card names the ticket and its result, without a fold');
+  for (const w of [1920, 1280, 390]) {
+    await pv.setViewportSize({ width: w, height: w === 390 ? 844 : 900 });
+    if (w === 390 && await pv.locator('#b-thread [data-back]').isVisible()) { await pv.locator('#b-thread [data-back]').click(); await TAB(pv, 'needs'); }
+    await inNeeds.waitFor();
+    await pv.screenshot({ path: OUT + `/review-question-${w}.png` });
+  }
+  must(await pv.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll at 390');
+  await inNeeds.getByRole('button', { name: 'Open ticket' }).click();
+  await pv.locator('.b-thread-h h1', { hasText: 'Second server test' }).waitFor();
+  must(true, 'Open ticket opens the ticket');
+  await pv.setViewportSize({ width: 1280, height: 800 });
+  await card3.getByRole('button', { name: 'Accept', exact: true }).click();
+  await card3.locator('[data-chosen]', { hasText: 'Accept' }).waitFor();
+  must((await inboxOf(ws3)).some((m) => m.subtype === 'answer' && m.reply_to === rv.id && m.answer.option === 'accept'), 'the workspace still gets the wire word accept');
   // read marks: the browser sent its own (seen in the phone's feed); the dashboard's mark shows here
   let bm = [];
   for (let i = 0; i < 25 && !bm.some((m) => m.state.read_up_to === seqB); i++) {

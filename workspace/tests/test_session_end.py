@@ -337,6 +337,20 @@ def test_a_turn_that_ends_with_open_tasks_is_sent_on_once(proj, new_ticket, monk
     assert _stop(proj, monkeypatch, capsys) is not None
 
 
+def test_a_one_step_turn_that_moved_its_ticket_up_ends_there(proj, new_ticket, monkeypatch, capsys):
+    """ORCH-5710: sent back, it would work on in the same process on the old model; the wrapper's next turn
+    is on the new one."""
+    tid = _working(proj, new_ticket, monkeypatch)
+    rec = runs.read(proj, tid)
+    rec.update(mode="oneshot", model_switch={"to": "opus", "at": tickets.now()})
+    rec.pop("live", None)
+    runs._write(proj, rec)
+    assert _stop(proj, monkeypatch, capsys) is None
+    rec.pop("model_switch")
+    runs._write(proj, rec)
+    assert _stop(proj, monkeypatch, capsys)["decision"] == "block"  # the net of ORCH-4721 stays
+
+
 @pytest.mark.parametrize("why", ["asked", "waits", "done", "command", "paused", "review"])
 def test_a_turn_that_may_end_is_left(proj, new_ticket, monkeypatch, capsys, why):
     from orch import runwatch

@@ -531,6 +531,12 @@ class _Person:
     def cookie_ok(self, headers, port):
         return "orch_page" in (headers.get("Cookie") or "")
 
+    def record(self, headers, port, need_page=True):
+        return None  # no session record of its own
+
+    def cookie_name(self, port):
+        return f"orch_page_dashboard_{port}"
+
 
 def test_the_dashboard_vouches_for_a_signed_in_person_to_the_addon_page_from_any_computer(stack, monkeypatch):
     """Owner rule (16 Nov): an add-on page behind the dashboard (Focus, Insights) works for the signed-in person
@@ -1067,6 +1073,29 @@ def test_a_relay_sign_in_vouches_to_an_addon_page_only_for_the_owner(stack, monk
     assert not SEEN[-1][2].get(pagesession.VOUCH_HEADER)
 
 
+def test_a_click_of_anyone_who_may_act_is_vouched_for_to_files_only(stack, monkeypatch):
+    """ORCH-4975: Files takes a star or its switch only with the act vouch. Someone signed in with a password or
+    through the relay who may act here (do_POST checked it) keeps those clicks; their reads stay read vouches."""
+    from orch import pagesession
+
+    base, _ = stack
+    key = "workspace-vouch-key-" + "k" * 30
+    monkeypatch.setattr(pagesession, "vouch_key", lambda root, create=False: key)
+    who = _relay_session(monkeypatch, "member")
+    j = {**who, "Content-Type": "application/json", "Origin": base}
+    act = (base + "/addon/focus/api/act", "POST", j, b"{}")
+    assert call(*act)[0] == 200 and not SEEN[-1][2].get(pagesession.VOUCH_HEADER)
+    # the stack's shipped add-on stands in for Files; "viewer" is not shipped with orch and never gets the word
+    monkeypatch.setattr(server_mod, "ACT_VOUCH", ("focus", "viewer"))
+    assert call(*act)[0] == 200 and SEEN[-1][2].get(pagesession.VOUCH_HEADER) == key
+    assert call(base + "/addon/focus/api/x", headers=who)[0] == 200
+    assert not SEEN[-1][2].get(pagesession.VOUCH_HEADER) and SEEN[-1][2].get(pagesession.READ_VOUCH_HEADER)
+    assert call(base + "/addon/viewer/api/act", "POST", j, b"{}")[0] == 200
+    assert not SEEN[-1][2].get(pagesession.VOUCH_HEADER)
+    n = len(SEEN)
+    assert call(act[0], "POST", {**j, "X-Orch-Page": ""}, b"{}")[0] == 403 and len(SEEN) == n
+
+
 @pytest.mark.parametrize(
     ("tok", "owner_flag", "label", "want"),
     [
@@ -1107,6 +1136,20 @@ def test_is_owner_fails_closed_when_the_sign_in_file_cannot_be_read(monkeypatch)
     monkeypatch.setattr(signin, "person", broken)
     h = type("H", (), {"root": None})()
     assert tokenlogin.is_owner(h, {"door": "password", "person": "p_sev01"}) is False
+
+
+def test_one_browser_pushes_out_only_its_own_frame_passes():
+    """ORCH-4981: a sign-in that asks again and again does not end the passes of the others."""
+    from orch_dashboard.framepass import FramePasses
+
+    passes = FramePasses(life=60, limit=8)
+    a, fa = passes.issue("focus", True, "tag", who="anna")
+    first, _ = passes.issue("focus", False, "tag", who="loop")
+    for _ in range(20):
+        last, _ = passes.issue("focus", False, "tag", who="loop")
+    assert passes.check(a, "tag", "header") and passes.check(fa, "tag", "file")
+    assert passes.check(first, "tag", "header") is None and passes.check(last, "tag", "header")
+    assert len(passes._passes) <= 8
 
 
 BIG = b"/* a shared stylesheet */\n" + b".card { display: block; }\n" * 400

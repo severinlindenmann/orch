@@ -174,7 +174,7 @@ published files are end-to-end encrypted.
 ```sh
 curl -fsSL https://raw.githubusercontent.com/severinlindenmann/orch/main/install.sh | sh   # macOS and Linux
 cd my-project
-orch init --recommended      # tickets, plus the dashboard, Live and automation (shows what it adds, asks first)
+orch init --recommended      # tickets, plus five add-ons such as the dashboard (shows what it adds, asks first)
 orch start                   # opens the dashboard in your browser
 ```
 
@@ -212,33 +212,19 @@ The **orch Companion** Mac menu bar app (it records calls for Meetings) is an op
 `orch update` keeps orch and its add-ons up to date; `orch doctor` says what is wrong here.
 
 **Keep it running on a Linux server.** On a laptop, `orch start` runs the add-ons as background programs. On a
-server nobody signs in after a restart, so give them to your account's own service manager:
+server nobody signs in after a restart, so let orch install itself as a service of your account (systemd). In your
+workspace folder:
 
 ```sh
-mkdir -p ~/.config/systemd/user
-cat > ~/.config/systemd/user/orch.service <<'UNIT'
-[Unit]
-Description=orch add-ons of my workspace
-Wants=network-online.target
-After=network-online.target
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-WorkingDirectory=%h/my-workspace
-ExecStart=%h/.local/bin/orch start --no-open
-ExecStop=%h/.local/bin/orch stop
-
-[Install]
-WantedBy=default.target
-UNIT
-systemctl --user daemon-reload
-systemctl --user enable --now orch.service
-loginctl enable-linger "$USER"     # your services start at boot, not at your first sign-in
+orch start --install-service
 ```
 
-Change `my-workspace` to your workspace folder and the `orch` path to what `command -v orch` prints. One unit per
-workspace. If `loginctl enable-linger` is refused, ask the server's admin to run it once for your user.
+It starts the add-ons now and again after every restart, with the PATH your helpers need (also for tools installed
+with npm into your home folder). Run it once per workspace, and again after you move the folder or install a helper
+tool somewhere new. If your account may not start services at boot, orch prints the one line an admin runs once
+(`sudo loginctl enable-linger <you>`). Take it out again with `orch stop --remove-service`.
+
+The whole way for a new workspace on a remote Linux machine, with the relay and sign-in: [docs/remote-linux.md](docs/remote-linux.md).
 
 </details>
 
@@ -335,6 +321,8 @@ Turn one on with `orch addon add <name>`, off with `orch addon remove <name>`. `
 | 🔀 | **pull-requests** | Pull requests with their checks on each ticket; merge when green and the merge queue |
 | 📁 | **files** | Browse and search every file in the workspace |
 | 🧠 | **lessons** | Helpers remember what they learned here |
+| 📥 | **context** | Mails, notes and pasted text kept here, linked to tickets; you decide where each one goes (preview) |
+| 📈 | **monitor** | Watches this computer's processor, memory and disks and the programs helpers start ([guide](docs/monitor.md)) |
 | 💳 | **usage** | The accounts your helpers spend on, their limits and order, and what the helpers did |
 | 🛠️ | **skills** | Everything your helpers get here, what is turned off, and a health check |
 | ⚙️ | **services** | Keep background jobs running (a web preview, a watcher) |
@@ -344,7 +332,7 @@ Turn one on with `orch addon add <name>`, off with `orch addon remove <name>`. `
 | 🔒 | **publish** (built in) | Share a file or a small app by private link |
 | 🔗 | **relay** (built in) | Messages and work between workspaces, phones and webhooks |
 
-`orch init --recommended` turns on the dashboard, Live and automation. Details: [docs/addons.md](docs/addons.md).
+`orch init --recommended` turns on five: dashboard, focus (Live), automation, lessons and monitor. Details: [docs/addons.md](docs/addons.md).
 
 ## 📚 Guides
 
@@ -360,7 +348,8 @@ Turn one on with `orch addon add <name>`, off with `orch addon remove <name>`. `
    orch needs                   # what waits for you
    ```
 4. **Optional, relay and phone**: your admin clicks **Add workspace** on the relay admin page and gives you a short
-   text: paste it to your agent. For your iPhone, the admin clicks **Add phone**; open the invitation on the phone.
+   text: paste it to your agent. For your iPhone, the admin adds you under **People**, then clicks **New phone code**
+   (**Phones and browsers**) and picks you; scan the code with the orch app.
    Are you your own admin? Set up your relay server first: [docs/relay.md, Deploy](docs/relay.md#deploy).
 
 <details>
@@ -368,7 +357,7 @@ Turn one on with `orch addon add <name>`, off with `orch addon remove <name>`. `
 
 <br>
 
-Every command takes `--json` for agents, and prints the next step.
+Almost every command takes `--json` for agents (a few, such as `orch dashboard serve`, do not), and prints the next step.
 
 | Command | What it does |
 |---|---|
@@ -476,8 +465,8 @@ Every pull request runs only the checks of the folders it touches.
 |---|---|---|---|
 | [`workspace/`](workspace) | The `orch` command and its skills | Python, uv | `cd workspace && uv run pytest -q -n 2 tests/<file>` |
 | [`workspace-addons/`](workspace-addons) | The add-ons (dashboard, Live, automation, ...) | Python, plain HTML/CSS/JS | `uv run pytest` in the add-on's folder; dashboard click-throughs: `node workspace-addons/dashboard/clickthrough/run.cjs --only <name>` |
-| [`relay/`](relay) | Messages, rules, webhooks, phone API | Rust | `cargo test` |
-| [`publish/`](publish) | Encrypted files and small apps | Rust | `cargo test` |
+| [`relay/`](relay) | Messages, rules, webhooks, phone API | Rust | `cargo test` (on a shared computer: [docs/relay.md](docs/relay.md#tests)) |
+| [`publish/`](publish) | Encrypted files and small apps | Rust | `cargo test` (on a shared computer: [docs/publish.md](docs/publish.md#tests)) |
 | [`mobile/`](mobile) | iPhone app | Swift | in CI |
 | [`contracts/`](contracts) | Shared formats with test vectors | JSON Schema | `uv run --with jsonschema --with rfc3339-validator --with cryptography python contracts/validate.py` |
 | [`e2e/`](e2e) | End-to-end scenarios | Playwright, scripts | `e2e/run.sh A` |

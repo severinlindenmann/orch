@@ -98,8 +98,8 @@
     const d = e.data;
     if ((e.origin !== location.origin && !(window.OrchFrame || {}).on) || e.source !== window.parent || !d || typeof d !== 'object' || !asked.has(d.id)) return;
     if (d.type === 'orch.act.done') asked.get(d.id)({ok: true, answer: d.answer});
-    // the dashboard passes on only plain numbers of a Save: how many of how many, and why the next one was not
-    else if (d.type === 'orch.save.done') asked.get(d.id)({ok: true, answer: {revision: d.revision, changed: d.changed, saved: d.saved, of: d.of, refused: d.refused}});
+    // the dashboard passes on only plain numbers of a Save: how many of how many, why the next one was not, and its hints
+    else if (d.type === 'orch.save.done') asked.get(d.id)({ok: true, answer: {revision: d.revision, changed: d.changed, saved: d.saved, of: d.of, refused: d.refused, hints: d.hints}});
     else if (d.type === 'orch.act.failed' || d.type === 'orch.save.failed') asked.get(d.id)({ok: false, stale: d.stale === true, error: typeof d.error === 'string' ? d.error.slice(0, 300) : ''});
   });
   function ask(msg, ms) {
@@ -163,7 +163,7 @@
   }
   const accById = id => model.accounts.find(a => a.id === id);
   function baseOf(a) {
-    return {on: !!a.on, limits: a.limits.map(l => ({period: l.period, value: num(l.value), until: l.until ? day(l.until) : ''})),
+    return {on: !!a.on, limits: a.limits.map(l => ({period: l.period, value: num(l.value), until: l.until_local || (l.until ? day(l.until) : '')})),
       for: kindSort(a.for || []), model: a.model || 'any', end: a.ends_local || '', left: '',
       stops: Object.fromEntries(Object.entries(a.model_stops || {}).map(([m, v]) => [m, num(v)]))};
   }
@@ -469,6 +469,12 @@
       if (!Object.keys(o).length) delete edits.acc[id];
     });
   }
+  // ORCH-5411: what the dashboard's answer adds to "Saved", the same sentence the command line gives: with order by
+  // pace on, a moved subscription moves back at the next look, and the person must read why and how to keep the order
+  function withHints(text, a) {
+    const hints = Array.isArray(a && a.hints) ? a.hints.filter(x => typeof x === 'string' && x) : [];
+    return hints.length ? text.replace(/\.?$/, '. ') + hints.join(' ') : text;
+  }
   async function reloadKeep() {
     note = null;
     await load(true);
@@ -506,11 +512,11 @@
       const missed = refused ? list[refused.index] : left.find(c => !c.quiet) || left[0];
       const saved = Number.isInteger(a.saved) ? a.saved : list.length - left.length;
       const of = Number.isInteger(a.of) ? a.of : list.length;
-      note = {text: 'Saved ' + saved + ' of ' + of + '. Not saved: ' + (missed ? missed.words : 'a change') + (refused && refused.error ? ': ' + refused.error.replace(/\.$/, '') : '') + '.'};
+      note = {text: withHints('Saved ' + saved + ' of ' + of + '. Not saved: ' + (missed ? missed.words : 'a change') + (refused && refused.error ? ': ' + refused.error.replace(/\.$/, '') : '') + '.', a)};
       draw(model);
       return;
     }
-    say(a.changed === false ? 'Saved. It was already like that.' : 'Saved');
+    say(a.changed === false ? 'Saved. It was already like that.' : withHints('Saved', a));
     stopEditing();
   }
 
@@ -518,7 +524,7 @@
   function stateOf(a) {
     let [text, cls] = STATE[a.state] || STATE.ready;
     if (a.state === 'full') text = a.full_until ? 'Full until ' + stamp(a.full_until) : 'Full';
-    if (a.state === 'limit' && a.type === 'subscription' && !a.gateway) text = 'Stop reached';  // docs/wording.md: Stop
+    if (a.state === 'limit' && a.type === 'subscription' && !a.gateway) text = a.stop_until ? 'Stop reached until ' + stamp(a.stop_until) : 'Stop reached';  // docs/wording.md: Stop
     if (a.active && a.full_until) text = 'In use · full until ' + stamp(a.full_until);
     if (a.gateway) {
       const g = a.gateway, c = g.check;
@@ -569,7 +575,7 @@
   function barLines(b) {
     const used = typeof b.used === 'number' ? b.used : null;
     const head = used == null ? 'not read yet' : amount(used, b.unit) + (b.estimated ? ' (estimated)' : '');
-    const right = b.unit === '%' ? resetWords(b.resets_at, used) : (b.until ? 'ends ' + dateWords(b.until) : b.resets_at ? resetWords(b.resets_at, true) : '');
+    const right = b.unit === '%' ? resetWords(b.resets_at, used) : (b.until ? 'ends ' + endWords(b.until_local || b.until) : b.resets_at ? resetWords(b.resets_at, true) : '');
     if (b.unit === '%' && !b.until) {  // ORCH-4397 (draft D): one line per window or model: used, its stop, its reset
       const stop = b.limit != null ? 'stops at ' + amount(b.limit, b.limit_unit || '%') : b.early != null ? 'stops at ' + num(b.early) + '% (default)' : 'no stop';
       return [h('span', {}, (b.model ? b.model.charAt(0).toUpperCase() + b.model.slice(1) : SHORT[b.period] || b.label) + ' ' + head + ' ',
@@ -850,7 +856,8 @@
   function historyRow(r) {
     const n = r.count || 1;
     return h('div', {className: 'list-row', tabindex: '-1'}, h('span', {className: 'meta usage-when', text: whenWords(r.at)}),
-      h('span', {className: 'grow'}, (r.who === 'Usage' ? '' : r.who + ': ') + r.text,
+      h('span', {className: 'grow'}, r.text,
+        r.who === 'Usage' ? null : h('span', {className: 'meta', text: ' · by ' + r.who[0].toLowerCase() + r.who.slice(1)}),
         n > 1 ? h('span', {className: 'meta', text: ' · ' + n + ' times since ' + whenWords(r.since)}) : null));
   }
   function history(rows) {
@@ -954,6 +961,9 @@
     // ORCH-3740: a kind of account with nothing in it is only an Add button at the end of the page
     const later = (b) => { if (b) adds.push(b); return b; };
     // W-053 (owner 28 Nov): the accounts with their use come first (what is used, when it starts again)
+    if (m.signed_in && m.signed_in.label) left.push(group('Subscriptions', '', [h('article', {className: 'card usage-tile', 'data-key': 'usage-signed-in'},
+      h('div', {className: 'usage-tile-h'}, h('strong', {text: m.signed_in.label}), h('span', {className: 'pill done', text: 'Signed in'})),
+      h('p', {className: 'meta', text: m.signed_in.note}))]));
     if (G.sub.length) left.push(group('Subscriptions', subsNote, G.sub.map((a, i) => tile(a, G.sub.length > 1 ? i + 1 : 0))));
     const tool = addButton('Add a helper tool', 'data-add', close => addForm(m.providers || [], close));
     const toolGone = gone.filter(r => r.type === 'helper-tool');
@@ -1048,11 +1058,17 @@
     return h('div', {className: 'usage-erow' + (c.on ? '' : ' is-dim'), 'data-acc': a.id},
       h('div', {className: 'usage-e-id'},
         h('span', {className: 'usage-order', 'data-k': 'order:' + a.id}, h('span', {className: 'badge', text: String(i + 1)}), move('up', -1), move('down', 1)),
-        on, h('h3', {text: a.label}), statePill(a)),
+        on, h('h3', {text: a.label}), shortPill(a)),
       a.type === 'subscription' ? stopsCell(a, b, c, k) : limitsCell(a, b, c, k),
       h('div', {className: 'usage-e-k'}, kindChips(a, c, k),
         h('div', {className: 'usage-e-x'}, modelSel ? h('label', {className: 'row'}, h('span', {className: 'meta', text: 'Model'}), modelSel) : null, endCtl(a, c, k), own)),
       forms);
+  }
+  // The pill in Change rules, without its time (that is on the account's card): the column is narrow.
+  function shortPill(a) {
+    const pills = [statePill(a)].flat().filter(Boolean);
+    pills.forEach(p => { p.textContent = p.textContent.replace(/ until .*$/, ''); });
+    return pills;
   }
   // One row per window and per model week, always there: a number, or empty (the default stop, or no stop).
   function stopsCell(a, b, c, k) {
