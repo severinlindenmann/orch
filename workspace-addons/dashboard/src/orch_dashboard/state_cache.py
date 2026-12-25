@@ -156,6 +156,25 @@ def _listed_ticket(root: Path, tid: str) -> bool:
         return False
 
 
+def _newly_waits(root: Path, held: dict, tid: str) -> bool:
+    """The ticket now asks the person something the copy does not hold: a new open question, or it moved to Review."""
+    try:
+        from orch import tickets as core
+
+        t = json.loads((root / ".orch" / "tickets" / f"{tid}.json").read_bytes())
+        if core.is_hidden(t) or t.get("status") in ("done", "dropped"):
+            return False
+        old = next((x for x in held.get("tickets") or [] if x.get("id") == tid), {})
+        if t.get("status") == "review" and old.get("status") != "review":
+            return True
+        asked, known = (
+            {q.get("id") for q in x.get("questions") or [] if q.get("answer") is None} for x in (t, old)
+        )
+        return bool(asked - known)
+    except Exception:  # noqa: BLE001 - no orch or a file that cannot be read: the full build says
+        return False
+
+
 class _Click:
     """One click that waits for its quick copy (StateCache.patch_click)."""
 
@@ -231,6 +250,8 @@ class StateCache:
                 patched = patch_ticket(self.root, self.orch_bin, state, tid)
                 if patched is not None:
                     self._store(patched, None, gen=gen)
+            elif self.idle():
+                self._show_waiting(tid)
             self._catch_up()
         finally:
             self.kick()  # refresh the rest too, including simultaneous changes outside this ticket
@@ -242,9 +263,23 @@ class StateCache:
             if self.state is None or self._click_rest(time.monotonic()) <= 0:
                 return
 
-        def change(held: dict) -> dict:
-            return catch_up(self.root, self.orch_bin, held) or held
+        self._read_in(lambda held: catch_up(self.root, self.orch_bin, held) or held)
 
+    def _show_waiting(self, tid):
+        """ORCH-5935: somebody can watch Review for hours without a click. What newly waits for them does not wait
+        for the idle budget's build: those tickets are read into the copy at once. It happens once per question or
+        result, so helpers that only write to their tickets still cost nothing here."""
+        named = [tid] if tid else getattr(self.revisions, "changed_tickets", ())
+        with self.lock:
+            state = self.state
+        if state is None:
+            return
+        tids = [i for i in named if _newly_waits(self.root, state, i)]
+        if tids:
+            self._read_in(lambda held: patch_tickets(self.root, self.orch_bin, held, tids)[0])
+
+    def _read_in(self, change):
+        """Put `change(copy)` into the copy, and into a full build that runs now (_store_build)."""
         with self.patching:
             with self.lock:
                 held = self.state
