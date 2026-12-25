@@ -117,7 +117,9 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
   await chat.waitFor();
   await within2s('an old-format text shows in the open chat', () => wsSend(sales, { to: 'phones', type: 'text', body: { text: 'Toner is here too.' } }), chat.getByText('Toner is here too.'));
   await within2s('an old-format question shows in the open chat and in the Chats list', () => wsSend(sales, { to: 'phones', type: 'question', ticket: 't_dddddd', key: 'S-2', body: { question_id: 'q0', text: 'Order more paper?', options: ['Order', 'Wait'], recommended: 'Order' } }), chat.getByText('Order more paper?'), page.locator('#b-list').getByText('Order more paper?'));
-  // the lines above were read by nobody yet: her own text waits, with the clock and no dot
+  // her own text waits with the clock and no dot until the relay has it, then it is Sent, never "Waiting" (ORCH-5784)
+  let let_go; const held = new Promise((ok) => { let_go = ok; });
+  await page.route('**/v1/phone/send', async (r) => { await held; await r.continue().catch(() => {}); });
   await page.getByLabel('Write a message').fill('Thank you.');
   await page.getByRole('button', { name: 'Send' }).click();
   const waits = chat.locator('.msg-state.x-wait').first();
@@ -127,6 +129,11 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
   must(await hintFits(), 'the hint of the chat box is readable in full at 390');
   await page.waitForTimeout(150);
   await page.screenshot({ path: `${OUT}/webapp-waiting-390.png` });
+  let_go();
+  await chat.locator('.msg-state.saved', { hasText: 'Sent' }).first().waitFor();
+  must((await chat.locator('.msg-state.x-wait').count()) === 0, 'a text the relay has says Sent, not Waiting to send');
+  await page.screenshot({ path: `${OUT}/webapp-sent-390.png` });
+  await page.unroute('**/v1/phone/send');
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.evaluate(() => { window.__noPoll = false; });
   await tickets(page);

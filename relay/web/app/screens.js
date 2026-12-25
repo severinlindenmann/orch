@@ -2,7 +2,7 @@
    open chat, ticket, new topic or settings at the right; on a phone one pane at a time with the bottom bar Chats /
    Tickets / Needs you / Settings, and an open chat, ticket or new topic takes the whole screen. */
   const wsb = (w) => `<span class="presence"><span class="wsb s32" data-c="${esc(w.c)}" aria-hidden="true"><b>${esc(R.initials(w.name))}</b></span><span class="presence-dot${reachable(w) ? ' ready' : ''}"></span></span>`;
-  const presenceWord = (w) => { const p = P.offline && w.last_seen ? { word: 'Last seen', at: w.last_seen } : R.presence(w.last_seen, Date.now()); return p.at ? p.word + ' ' + when(p.at) : p.word; };
+  const presenceWord = (w) => { const p = P.offline && w.last_seen ? { word: 'Last seen', at: w.last_seen } : R.presence(w.last_seen, relayNow()); return p.at ? p.word + ' ' + when(p.at) : p.word; };
   const badge = (st) => `<span class="badge ${st === 'review' ? 'review' : st}">${esc(STATUS[st])}</span>`;
   const fileChip = (f) => `<span class="file-chip"><span class="file-type">${esc(((f.name || '').split('.').pop() || 'file').slice(0, 4).toUpperCase())}</span><span><strong>${esc(f.name)}</strong><br><span class="meta">${esc(size(f.size))}</span></span></span>`;
   const size = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round((n || 0) / 1024)) + ' KB');
@@ -121,7 +121,7 @@
   function bubble(it) {
     const mine = it.k === 'me';
     const files = (mine ? sentFiles(it.files || []) : (it.files || []).map((f) => fileChip(f)).join('')) + (it.location ? locationChip(it.location) : '');
-    const state = !mine ? '' : it.queued ? `<span class="msg-state x-wait" data-queued>${ic('clock', 12)} Waits for the connection</span>` : it.delivered ? '<span class="msg-state sent">Sent</span>' : `<span class="msg-state x-wait">${ic('clock', 12)} Waiting to send</span>`;
+    const state = !mine ? '' : it.queued ? `<span class="msg-state x-wait" data-queued>${ic('clock', 12)} ${it.waits ? 'Waits for the connection' : 'Waiting to send'}</span>` : it.delivered ? '<span class="msg-state sent">Delivered</span>' : '<span class="msg-state saved">Sent</span>'; // the iPhone's words (Receipts.swift)
     return `<div class="thread-line msg-row${mine ? ' mine' : ''}">${mine ? '' : `<span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span>`}<div class="msg-bubble">${mine ? '' : `<span class="msg-from">${it.result ? 'Result' : 'Helper'}</span>`}
       ${it.text ? `<span class="thread-line-text">${rich(it.text)}</span>` : ''}${files ? `<div class="msg-files">${files}</div>` : ''}<div class="x-foot">${!mine && it.id && it.speak && DEV.web ? speakBtn(it.id, it.text, it.who) : ''}${state}<span class="msg-time">${esc(when(it.at))}</span></div></div></div>`;
   }
@@ -152,8 +152,7 @@
         else if (m.from === ws) out.push({ k: 'helper', at: m.created_at, text: (m.body && m.body.text) || '', id: m.id, speak: R.canSpeak(m.body, speakSetting()), who: (wsById(ws) || {}).name });
       }
     }
-    // texts written offline (ORCH-4142): shown until they went out
-    for (const o of P.out) if (o.to === (t ? t.ws : ws) && (o.ticket || null) === (t ? t.ticket : null)) out.push({ k: 'me', at: new Date(o.at).toISOString(), text: o.text, id: 'out:' + o.cid, queued: true });
+    out.push(...outLines(t ? t.ws : ws, t ? t.ticket : null));
     for (const m of v2Of(ws, t ? t.ticket : null)) {
       if (m.kind === 'message' && ['answer', 'decision', 'receipt'].includes(m.subtype)) continue; // shown as the card's label
       out.push({ k: 'v2', at: m.created_at, id: m.id, m });
@@ -207,16 +206,16 @@
   }
 
   function composerHtml(w, t, o) {
-    const g = o && o.group;
-    const note = !reachable(w) ? 'Not reachable. Your message waits until it is back.' : g ? 'Everyone in this group reads it.' : !t ? 'A new message starts a new ticket.' : status(t) === 'done' ? 'Saved for the next run.' : mentionables().length ? 'Your helper reads it after the current step. Type @ to ask another workspace in this chat.' : 'Your helper reads it after the current step.';
+    const g = o && o.group, up = V.up[V.kind + ':' + V.id]; // up: its files go up right now; other chats stay free
+    const note = up ? upWords(up) : !reachable(w) ? 'Not reachable. Your message waits until it is back.' : g ? 'Everyone in this group reads it.' : !t ? 'A new message starts a new ticket.' : status(t) === 'done' ? 'Saved for the next run.' : mentionables().length ? 'Your helper reads it after the current step. Type @ to ask another workspace in this chat.' : 'Your helper reads it after the current step.';
     const label = g ? 'Write to the group' : t ? 'Write about this ticket' : 'Write a message';
     const hint = 'Write a message'; // a longer one is cut at phone width (ORCH-4939); the title says where it goes
     return `<form class="x-composer" data-composer${g ? ` data-group="${esc(g.key)}"` : ''}><div class="menu-pop x-mentions" role="listbox" aria-label="Workspaces in this chat" data-mention-list hidden></div><div class="x-staged" data-staged>${V.staged.map((f, i) => `<span class="x-chip">${fileChip(f)}<button type="button" class="btn ghost icon xs" data-unstage="${i}" aria-label="Remove ${esc(f.name)}">${ic('x', 14)}</button></span>`).join('')}</div>
       <div class="x-composer-line"><label class="btn icon ghost" aria-label="Add files or photos">${ic('clip', 18)}<input type="file" class="sr-only" data-attach multiple></label>
-      <textarea class="input" name="text" rows="1" autocomplete="off" maxlength="20000" aria-label="${esc(label)}" placeholder="${esc(hint)}"${V.sending ? ' readonly' : ''}${t && mentionables().length ? ' role="combobox" aria-autocomplete="list" aria-expanded="false"' : ''}></textarea>
+      <textarea class="input" name="text" rows="1" autocomplete="off" maxlength="20000" aria-label="${esc(label)}" placeholder="${esc(hint)}"${up ? ' readonly' : ''}${t && mentionables().length ? ' role="combobox" aria-autocomplete="list" aria-expanded="false"' : ''}></textarea>
       ${geoButton()}${micButton('composer')}
-      <button class="btn primary" type="submit" aria-label="Send"${V.sending ? ' disabled aria-busy="true"' : ''}>${ic('send', 16)}<span class="x-send-word">Send</span></button></div>
-      ${V.rec === 'composer' ? recBar() : ''}<p class="meta" data-note>${esc(note)}</p></form>`;
+      <button class="btn primary" type="submit" aria-label="Send"${up ? ' disabled aria-busy="true"' : ''}>${ic('send', 16)}<span class="x-send-word">Send</span></button></div>
+      ${V.rec === 'composer' ? recBar() : ''}<p class="meta" data-note${up ? ' role="status"' : ''}>${up ? '<span class="spinner x-spin" aria-hidden="true"></span> ' : ''}${esc(note)}</p></form>`;
   }
   // Voice: recorded in this tab, written out by the relay (POST /v1/phone/transcribe), put in the box to check first.
   const micOk = () => !!(window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
@@ -274,7 +273,7 @@
         <div class="row"><label class="btn outline">${ic('image', 16)}Add photos or files<input type="file" class="sr-only" data-attach multiple></label></div>
         <div class="x-staged" data-staged>${V.staged.map((f, i) => `<span class="x-chip">${fileChip(f)}<button type="button" class="btn ghost icon xs" data-unstage="${i}" aria-label="Remove ${esc(f.name)}">${ic('x', 14)}</button></span>`).join('')}</div>
         <fieldset class="x-fs"><legend>Who looks at the result?</legend><div class="segmented x-seg"><label><input type="radio" name="review" value="1" class="sr-only" checked>I look at it first</label><label><input type="radio" name="review" value="0" class="sr-only">The helper finishes by itself</label></div></fieldset>
-        <div class="actions"><button type="submit" class="btn primary lg"${V.sending ? ' disabled aria-busy="true"' : ''}>Start topic</button></div>
+        <div class="actions"><button type="submit" class="btn primary lg"${V.up['new:null'] ? ' disabled aria-busy="true"' : ''}>Start topic</button><span class="meta" role="status" data-up>${V.up['new:null'] ? esc(upWords(V.up['new:null'])) : ''}</span></div>
       </form></div>`;
   }
 
@@ -369,6 +368,7 @@
     if (ns && (V.kind === 'chat' || V.kind === 'group')) ns.scrollTop = keep == null ? ns.scrollHeight : keep;
     else if (ns && keep != null) ns.scrollTop = keep;
     if (typed) typed();
+    if (firstDraw) draftShow();
     growBox();
     if (ns && keep == null && (V.kind === 'chat' || V.kind === 'group')) ns.scrollTop = ns.scrollHeight;
     // one filled button per screen: Send steps back while a card in the pane has its own main button
@@ -387,7 +387,7 @@
     if (box) box.innerHTML = V.staged.map((f, i) => `<span class="x-chip">${fileChip(f)}<button type="button" class="btn ghost icon xs" data-unstage="${i}" aria-label="Remove ${esc(f.name)}">${ic('x', 14)}</button></span>`).join('');
     const talk = $('#b-thread [data-new] .x-talk');
     if (talk) { const b = talk.querySelector('[data-mic]'); b.setAttribute('aria-pressed', String(V.rec === 'new')); talk.querySelector('p strong').textContent = V.rec === 'new' ? (V.recBusy ? 'Writing it down…' : 'Listening… tap again when you are done') : 'Say what you need'; }
-    const go = $('#b-thread [data-new] [type=submit]'); if (go) { go.disabled = !!V.sending; go.setAttribute('aria-busy', String(!!V.sending)); }
+    const go = $('#b-thread [data-new] [type=submit]'); if (go) { const up = V.up['new:null']; go.disabled = !!up; go.setAttribute('aria-busy', String(!!up)); $('#b-thread [data-new] [data-up]').textContent = up ? upWords(up) : ''; }
   }
   // The message box is as high as its words (up to the style's about five lines); empty, as high as its hint needs.
   function growBox() {

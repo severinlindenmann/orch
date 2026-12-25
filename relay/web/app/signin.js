@@ -20,7 +20,7 @@
     get.dataset.download = ''; delete get.dataset.name;
   }
   function endSession(state) {
-    webMark(false); feedReset(); feedForget(); dropDev(); keysDrop(); blobsDrop(); offlineForget();
+    webMark(false); draftsForget(); feedReset(); feedForget(); dropDev(); keysDrop(); blobsDrop(); offlineForget();
     DEV = null; DKEY = null; MEMKEY = null; clearInterval(timer);
     Object.assign(D, { ws: [], tickets: [], questions: [], messages: [], thread: [], loaded: false });
     for (const id of ['b-list', 'b-thread']) { const el = document.getElementById(id); if (el) el.innerHTML = ''; }
@@ -91,6 +91,7 @@
   async function meWeb() {
     try {
       const r = await fetch('/app/me', { headers: webHeaders(), credentials: 'same-origin', cache: 'no-store' });
+      clockFrom(r);
       if (r.status >= 500) return OFFLINE; // the relay is down or restarting: not signed out
       return r.ok ? await r.json() : null;
     } catch (_) { return OFFLINE; } // no connection
@@ -136,6 +137,7 @@
     SHARED = !!me.shared;
     webMark(!SHARED);
     if (SHARED) { await feedForget(); await keysDrop(); await offlineForget(); }
+    draftsLoad();
     try { DKEY = await ensureKey(me); } catch (x) { if (x instanceof Cut) return cut(); DKEY = null; }
     P.offline = false;
     if (!SHARED) await swStart();
