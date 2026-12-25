@@ -57,7 +57,7 @@ const fnOf = (file, ...names) => {
 };
 test('a ticket chat line with a typed name stands on the other side with that name, one without stays mine', () => {
   const deps = { V: { answeredQ: {}, answered: {} }, D: { questions: [] }, R, DEV: { web: false }, status: () => 'working', isReviewQ: () => false, isCard: () => false, cardOpen: () => false, v2Of: () => [], lines: () => [],
-    esc: (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), rich: String, when: () => '08:00', ic: () => '', badge: () => '', teamStrip: () => '', composerHtml: () => '', personAvatar: () => '', sentFiles: () => '', fileChip: () => '' };
+    esc: (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), rich: String, when: () => '08:00', ic: () => '', badge: () => '', teamStrip: () => '', composerHtml: () => '', olderRow: () => '', personAvatar: () => '', sentFiles: () => '', fileChip: () => '' };
   const ticketPane = new Function(...Object.keys(deps), fnOf('screens.js', 'bubble', 'ticketPane') + '\n  const linesHtml = (l) => l.map((x) => "@@" + bubble(x)).join("");\n  return ticketPane;')(...Object.values(deps));
   const say = (line) => { const h = ticketPane({ ws: WS, ticket: 't_1', title: 'Quote', view: { history_tail: [{ chat: true, at: '2026-12-24T08:00:00Z', who: 'Severin', ...line }] } }, { name: 'Print desk' }).split('@@')[1]; return { mine: / mine"/.test(h), from: (/msg-from">([^]*?)<\/span>/.exec(h) || [])[1] }; };
   assert.deepStrictEqual(say({ role: 'person', name: 'Anna', text: 'hi' }), { mine: false, from: 'Anna · not signed in' });
