@@ -540,6 +540,29 @@ class Door:
             for c in self._discovering(ticket):
                 self._spawn(c.event(method, params))
 
+    async def pages_blocked(self) -> bool:
+        """Files and settings pages really do not open in this browser (realbrowser.BLOCKED; another Chromium may read
+        its settings differently). Tried in a tab of its own; False also when it cannot tell."""
+        tid = ""
+        try:
+            tid = (await self.link.call("Target.createTarget", {"url": "about:blank", "background": True}))[
+                "targetId"
+            ]
+            sid = (await self.link.call("Target.attachToTarget", {"targetId": tid, "flatten": True}))[
+                "sessionId"
+            ]
+            for url in ("file:///", "chrome://version/"):
+                went = await self.link.call("Page.navigate", {"url": url}, sid)
+                if went.get("errorText") != "net::ERR_BLOCKED_BY_ADMINISTRATOR":
+                    return False
+            return True
+        except (Refuse, TimeoutError, ConnectionClosed, KeyError):
+            return False
+        finally:
+            if tid:
+                with contextlib.suppress(Refuse, TimeoutError, ConnectionClosed):
+                    await self.link.call("Target.closeTarget", {"targetId": tid})
+
     def _discovering(self, ticket: str) -> list[Client]:
         return [c for c in self.clients if c.ticket == ticket and c.discover]
 

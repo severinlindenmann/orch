@@ -154,7 +154,9 @@ def test_a_view_passes_pictures_down_and_no_key_up_and_ends_with_the_browser(vie
     assert got["ok"] is True and s.recv(5) == b"hello"
     s.sendall(HELLO + KEY + MOUSE + ASK)
     deadline = time.monotonic() + 10
-    while not (views.heard.exists() and views.heard.read_bytes().endswith(ASK)) and time.monotonic() < deadline:
+    while (
+        not (views.heard.exists() and views.heard.read_bytes().endswith(ASK)) and time.monotonic() < deadline
+    ):
         time.sleep(0.05)
     assert views.heard.read_bytes() == b"RFB 003.008\n\x01\x01" + ASK
     views.call(views.end_all())
@@ -197,7 +199,11 @@ def test_the_browsers_own_settings_block_files_and_settings_pages(tmp_path):
     state.write_text("{broken")
     b.block_pages()
     p = json.loads(prefs.read_text())
-    assert p["profile"] == {"name": "x"} and p["policy"]["other"] == 1 and "file://*" in p["policy"]["url_blocklist"]
+    assert (
+        p["profile"] == {"name": "x"}
+        and p["policy"]["other"] == 1
+        and "file://*" in p["policy"]["url_blocklist"]
+    )
     assert json.loads(state.read_text()) == {"select_file_dialogs": {"allowed": False}}
     if os.name == "posix":
         assert stat.S_IMODE(prefs.stat().st_mode) == 0o600
