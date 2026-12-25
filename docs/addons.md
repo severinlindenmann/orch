@@ -282,7 +282,7 @@ computer. A service that keeps stopping gets one question on its ticket.
 
 ```sh
 $ orch addon add services --yes
-$ orch services add "Web preview" --id web-preview --ticket <id> -- npm run dev
+$ orch services add "Web preview" --id web-preview --ticket <id> -- npm run dev  # skip
 $ orch services list
 $ orch services start|stop|restart <id>  # skip
 $ orch services log <id>  # skip
@@ -311,7 +311,7 @@ may see. A helper gets nothing until you allow it. Replies to mail and chats are
 $ orch addon add personal --yes
 $ orch personal today
 $ orch personal notes find "<words>"  # skip
-$ orch personal calendar week
+$ orch personal calendar week  # skip
 ```
 
 **This Mac** is one part of Personal: helpers in a workspace ask your own Mac through the orch Companion app. The

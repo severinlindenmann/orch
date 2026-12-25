@@ -102,7 +102,7 @@ $ orch check add <id> "Export the file"
 $ orch run start <id>
 $ orch run status <id>
 $ orch run attach <id>  # skip
-$ orch run interrupt <id>
+$ orch run interrupt <id>  # skip
 $ orch run stop <id>
 ```
 
