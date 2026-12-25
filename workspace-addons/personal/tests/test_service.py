@@ -254,6 +254,21 @@ def test_identity_check_against_a_real_server(odd, live):
     assert service.running(odd) == {"pid": live.pid, "port": live.port}
 
 
+def test_one_missed_answer_does_not_forget_the_running_server(odd, live, monkeypatch):
+    """A busy moment: the page server answers /ready a little late. Personal asks again; a dropped record would
+    leave that server running for good (stop says "not running") and the next start would add a second one."""
+    real, asked = service.ident, []
+
+    def late(port, c):
+        asked.append(c)
+        return None if len(asked) == 1 else real(port, c)
+
+    monkeypatch.setattr(service, "ident", late)
+    _rec(odd, port=live.port, started=live.started)
+    assert service.running(odd) == {"pid": live.pid, "port": live.port}
+    assert (service._dir(odd) / "server.json").exists() and len(asked) == 2
+
+
 def test_identity_check_refuses_a_wrong_answer(odd, monkeypatch):
     me = os.getpid()
     started = runfiles.proc_start(me)
@@ -572,3 +587,17 @@ def test_ident_never_goes_through_an_http_proxy(monkeypatch):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_stop_works_on_a_full_disk(tmp_path, monkeypatch):
+    """ORCH-5551: its lock file could not be written, so `orch stop` left this page running."""
+    import errno
+
+    from orch_personal import service
+
+    def full(root):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(service, "_one_at_a_time", full)
+    monkeypatch.setattr(service, "_stop", lambda root: "stopped")
+    assert service.stop(tmp_path) == "stopped"

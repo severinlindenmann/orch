@@ -99,10 +99,9 @@ Apps: systemd `orch-app@<name>.service` units (from orch core). Caddy in front.
 ## Folder layout
 ```
 publish/
-  Cargo.toml  src/{main.rs, api.rs, admin.rs, files.rs, apps.rs, sweep.rs, db.rs}
-  web/{portal.html, file.html, file.js, frame.html, frame.js, private.html, style.css, favicon.svg, apple-touch-icon.png}
-  onboarding/{onboarding.sh, onboarding.ps1}   (the orch-publish skill lives in workspace/skills/)
-  templates/{static, python, node}   (from orch core publish templates)
+  Cargo.toml  src/{main.rs, api.rs, admin.rs, files.rs, apps.rs, domains.rs, bigfiles.rs, sweep.rs, db.rs, ...}
+  web/{portal.html, file.html, file.js, frame.html, frame.js, style.css, favicon.svg, apple-touch-icon.png, ...}
+  onboarding/{onboarding.sh, onboarding.ps1}   (the orch-publish skill lives in workspace/src/orch/builtin/publish/skills/, the app templates in workspace/src/orch/templates/)
   deploy/{orch-publish.service, install.sh, publish.caddy}
   tests/
 ```
@@ -168,9 +167,20 @@ A delete runs to its end even when the admin client gives up waiting (a running 
 for). One that was cut off anyway (a restart) can be run again: both routes still answer while files or apps of the
 deleted workspace are left, its files are no longer served, and the hourly sweep removes what is left (ORCH-4010).
 
+A delete, restart, stop or replace that cannot be saved (full disk, database error) answers `500` with one sentence and
+leaves the file or app as it was. The hourly sweep also removes what a crash left: files in `<data dir>/files` that belong
+to no upload and are older than a day, and folders of deleted apps (`.gone-...` in the apps folder). So after putting back
+an older `publish.db`, files uploaded since then are removed a day later: copy them first if you need them (ORCH-5028).
+
+An admin token file that is empty or cannot be read stops the start with a sentence that names the file; the server never
+goes on with another token. A number setting that is not a number (`PUBLISH_WORKSPACE_MAX_MB=10GB`) is named in the log
+and its default is used.
+
 `apps move` gives an app to another workspace (ORCH-2844). Its name, code, data folder and variables stay where they
 are (all are keyed by the app's name) and it is not restarted. The receiving workspace needs the apps right, and the
-public right when the app opens without a link on the internet. The old workspace no longer lists, changes or redeploys
+public right when the app opens without a link on the internet, and room under its app limit (as for a deploy). On a
+server that runs apps for one workspace only, the last app of the workspace that has them can go to another one, which
+then is the one with apps; one of several can not (ORCH-5603). The old workspace no longer lists, changes or redeploys
 it; its private view link stops (the new workspace makes a new one: `orch publish settings <name> --new-token`) and an
 open private-network app gets a new `~<key>` address. The server logs one line `app moved to another workspace`.
 An app with its own host name answers nothing there until `ORCH_PUBLISH_APP_HOSTS` names the new workspace and the
@@ -362,7 +372,10 @@ use the machine's resolvers (`/etc/resolv.conf` for the TXT entry). As for opera
 below a shared domain can set a cookie for that domain with JavaScript.
 
 ## Sandbox (`ORCH_PUBLISH_SANDBOX`)
-- unset: plain child process (development and tests). `systemd`: one transient unit per app (static, python, node).
+- unset or empty: plain child process with the server's own rights (development and tests); the server warns at start.
+  `systemd`: one transient unit per app (static, python, node). Any other value than `systemd` and `container` (also
+  `Container`) stops the start. The start line in the log names the mode (`app sandbox container`). The old name
+  `PUBLISH_SANDBOX` counts too when the new one is not set.
 - `systemd` mode is only for a server with one workspace that has apps (ORCH-4841). Its apps, and their build and test
   steps, use the server's own network: an app can open the port of every other app without that app's link, and reach
   the admin port and the private network. So the server refuses the apps right for a second workspace (`409`; a new
@@ -380,7 +393,7 @@ below a shared domain can set a cookie for that domain with JavaScript.
   and exits, within about 20 s; the unit's `TimeoutStopSec=30` is only the backstop (ORCH-3189).
 - `container`: one container per app on the Kiri engine, driven with the `docker` CLI against
   `ORCH_PUBLISH_ENGINE_SOCKET` (default `/run/kiri/docker.sock`; CLI path `ORCH_PUBLISH_DOCKER`, default `docker`).
-  Per app: its own network (`orch-net-…`, one /28 from 10.213.0.0/16, never removed), port published on 127.0.0.1 only, 128 MB, 0.5 CPU, 64 processes, read-only root,
+  Per app: its own network (`orch-net-…`, one /28 from 10.213.0.0/16, never removed), port published on 127.0.0.1 only, 128 MB, 0.5 CPU (more for one app: "One app that needs more" below), 64 processes, read-only root,
   `/tmp` tmpfs, no capabilities, `no-new-privileges`, uid 61000 with the server's group (data and code folders are group-writable, mode 2770), code at `/app` (read-only), data at `/data`.
   Images `python:3.12-slim` / `node:22-slim`; build steps (venv + pip, `npm ci --omit=dev`) and test steps run in the
   same image (512 MB). Stack `docker` (needs `ORCH_PUBLISH_SANDBOX=container` AND `ORCH_PUBLISH_DOCKER_APPS=1`, off by default because image builds run in a privileged builder; otherwise "This server doesn't run apps with their own Dockerfile."): the bundle has
@@ -396,6 +409,50 @@ below a shared domain can set a cookie for that domain with JavaScript.
   (the admin portal says "Sleeping"). Requests still open (SSE, long polls) keep an app awake. After a server restart, apps are not started:
   they wake on their first request. Apps must keep state in `DATA_DIR`; timers and background work stop while the app sleeps.
   After a wake the first requests arrive together: use a normal listen backlog (Python's `http.server` default of 5 is small; the templates' `ThreadingHTTPServer` is fine, or set `request_queue_size`). Requests are proxied as plain HTTP: WebSocket upgrades are not forwarded, so they do not work through `/a/<name>/` and do not keep an app awake (SSE and long polls do). At most 4 apps start at the same time. A failed wake is not retried for 30 s (visitors get the 503 page at once); a restart clears that.
+
+## One app that needs more (ORCH-5269)
+Only the operator sets these, on the server (or through the admin port); the workspace sees them in its app list.
+They stay through a deploy and a move to another workspace, and go when the app is deleted.
+```
+orch-publish admin apps set shop --memory 512MB --cpus 1 --awake on --backup on
+orch-publish admin apps set shop                      # what is set, the last backup, how it last ended
+```
+- Memory 128 MB to 2 GB, processors 0.5 to 2. A running app restarts when they change. All apps with more memory
+  together stay under `ORCH_PUBLISH_APPS_MEMORY_MB` (4096), so they cannot take the memory of the server itself.
+- Stay awake: the app never sleeps, starts with the server, and starts again when it ends by itself (after 30 s, 60 s,
+  up to 10 minutes while it keeps ending). A restart, a deploy and a crash still interrupt its background work, and
+  during a deploy the old and the new version run side by side for some seconds: work that must happen once (sending a
+  paid order) needs its own guard in the app, for example an order number the receiver refuses twice.
+- An app with stay awake or backup on does not expire. Turned off again, it has no end date until its workspace sets one.
+
+**Backups.** With `--backup on` the app's data folder is backed up once a day; `apps backup <name>` does it now.
+- The folder is copied while the app runs, then the app is held still for the seconds it takes to copy what changed, so
+  a backup is one moment of the folder. SQLite opens it like after a power cut. The app must not write files only it can
+  read (mode 0600): then the backup fails and says which file. Links are left out.
+- Each backup is one file, sealed (AES-256-GCM) with `ORCH_PUBLISH_BACKUP_KEY_FILE` (default `app-backup.key` next to the
+  app variable key). **Keep a copy of that key off the server: without it no backup opens.** On a server
+  installed before this, make the key once as root:
+  `install -o orch-publish -g orch-publish -m 0600 <(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n') /etc/orch-publish/app-backup.key`
+- **Save both keys** in your password manager: `/etc/orch-publish/app-backup.key` (backups) and
+  `/etc/orch-publish/app-env.key` (the apps' own variables; without it they are lost and must be set again). A new
+  install writes each as 64 hex characters: `cat <file>` shows the text to save. A key from an older install is 32
+  raw bytes, which the server keeps reading; print it as text with `od -An -tx1 <file> | tr -d ' \n'`. To restore,
+  put the saved text back into the same file (mode 0600, owner `orch-publish`).
+- The last 7 are kept. With the S3 store on, all of them are in it (`backups/<app>/`) and the newest 2 also in
+  `<data folder>/backups/`. Without S3 they are only on the server's own disk and are lost with it.
+- A backup never leaves less than `ORCH_PUBLISH_BACKUP_MIN_FREE_MB` (5120) free. A failed one is tried again after an
+  hour; `ops.backup` in `GET /admin/api/apps` has `error`, and `late: true` after 36 hours without a good one.
+- After an app is deleted its backups stay 30 days: deploy the app again under the same name, then restore. Backups
+  belong to the workspace too (a move takes them along): one that another workspace made under the same name is
+  refused without `--other-workspace`.
+```
+orch-publish admin apps backups shop
+orch-publish admin apps restore shop <backup id>      # stops the app; --start starts it again
+orch-publish admin apps restore shop --file <path>    # on a new server: the file from S3, and the key file in place
+```
+A restore keeps the data it replaces for a week, as `data.before-restore-<day>-…` beside it. The app stays stopped without `--start`:
+it may not know any more what it did after the backup (orders sent), so look first. A backup holds the data folder only,
+not the app's code or its variables. Running apps can be backed up in container mode, not in `systemd` mode.
 
 ## Container mode: host setup
 
@@ -531,7 +588,7 @@ you turn one on, add `log_skip /d/*`). Caddy's own error log names it when publi
 `publish.caddy` has the global `log` filter that drops the address.
 
 ## Not included
-Several admins, custom domains per app, app logs view, own databases beyond SQLite.
+Several admins, app logs view, own databases beyond SQLite.
 
 ## Workspace profile
 

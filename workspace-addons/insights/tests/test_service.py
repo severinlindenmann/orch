@@ -257,3 +257,17 @@ def test_ident_never_goes_through_an_http_proxy(monkeypatch):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_stop_works_on_a_full_disk(tmp_path, monkeypatch):
+    """ORCH-5551: its lock file could not be written, so `orch stop` left this page running."""
+    import errno
+
+    from orch_insights import service
+
+    def full(root):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(service, "_one_at_a_time", full)
+    monkeypatch.setattr(service, "_stop", lambda root: "stopped")
+    assert service.stop(tmp_path) == "stopped"
