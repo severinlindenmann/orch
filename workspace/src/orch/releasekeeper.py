@@ -59,6 +59,9 @@ happens while automation is paused. The keeper's own GitHub and git writes (push
 dispatch, close) run with the login of github.release_env (a shell file sourced first) and are checked to be
 github.release_bot before the first write; the merge into main is never the keeper's: it is the owner's
 click or `orch review tend-releases` with the owner's own gh login.
+
+A read from GitHub that got no answer (a network error, never a refusal) is tried again in the same pass,
+up to 3 times; one that still fails counts as not read, as before, and the pass says so in one line (ORCH-6088).
 """
 
 from __future__ import annotations
@@ -73,6 +76,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from time import monotonic, sleep
 
 from orch import brake, cihang, config, ghmerge, mergequeue, modelpick, runs, secdelta, secreview, tickets
 from orch.errors import Refused
@@ -375,6 +379,37 @@ class Cfg:
 # ---------------------------------------------------------------- time and checks (pure)
 
 
+# ORCH-6088: what gh prints when GitHub gave no answer. A number GitHub answered with (401, 403, 404, 422 ...)
+# is a refusal, whatever else the line says. Narrower than ghmerge.NET_ERROR: of the 5xx only the gateway errors.
+NO_ANSWER = re.compile(
+    r"dial tcp|timed out|i/o timeout|tls handshake|connection re(?:set|fused)|broken pipe|no such host"
+    r"|network is unreachable|no route to host|error connecting to|context deadline exceeded|unexpected eof"
+    r"|\bEOF\s*$|(?:HTTP|status code:) 50[234]\b",
+    re.I | re.M,
+)
+REFUSAL = re.compile(r"(?:HTTP|status code:) 4\d\d\b", re.I)
+RETRY_PAUSES = (2, 5, 10)  # seconds before each next try of one read
+# seconds all next tries of one pass may take together, pauses included: a script may run an hour and the next
+# pass comes after 30 minutes, so a GitHub that is away for long never makes a pass run into its time limit
+RETRY_PASS_S = 180
+RETRY_MIN_S = 5  # no new try with less than this left
+
+
+def is_read(args: list[str]) -> bool:
+    """These gh words only read. Everything not known as a read counts as a write: it is made once."""
+    if args[:1] == ["api"]:
+        if args[1:2] == ["graphql"]:
+            fields = [a for a in args[2:] if a not in ("-f", "-F")]
+            asks = [a for a in fields if a.startswith("query=")]
+            return (
+                len(asks) == 1
+                and asks[0].startswith("query=query")
+                and not any(a.startswith("-") for a in fields)
+            )
+        return all(a == "--jq" for a in args[1:] if a.startswith("-"))
+    return args[:2] in (["pr", "list"], ["pr", "view"], ["run", "list"], ["run", "view"])
+
+
 def now() -> datetime:
     return datetime.now(UTC)
 
@@ -615,6 +650,8 @@ class World:
         self._bot_checked = False
         self.gh = shutil.which("gh") or "gh"
         self.secret_hit: dict | None = None  # the line the release text's secret check stopped at
+        self._retry_left = float(RETRY_PASS_S)  # for the next tries of every read of this pass (ORCH-6088)
+        self.unanswered: list[str] = []  # reads GitHub gave no answer to, after the last try
         self.asked: list[list[str]] = []  # the Merge cards of this pass, as their orch ask words
 
     # ---- processes (gh and git with the bot's login when github.release_env is set)
@@ -649,13 +686,54 @@ class World:
         """Before the first write: gh must act as the bot (github.release_bot), never as the owner."""
         if self._bot_checked or not self.cfg.bot:
             return
-        who = self._run([self.gh, "api", "user", "--jq", ".login"]).stdout.strip()
+        who = self._gh_read(["api", "user", "--jq", ".login"]).stdout.strip()
         if who != self.cfg.bot:
             raise Refused(f"gh does not act as the bot {self.cfg.bot} (it is {who or 'nobody'}): no write")
         self._bot_checked = True
 
+    def _gh_read(self, args: list[str], timeout: float = 120) -> subprocess.CompletedProcess:
+        """One gh call; a read that got no answer is made again after a pause (RETRY_PAUSES), while the pass
+        has time left for it (RETRY_PASS_S). The last failure comes back as it is, so the caller judges it as
+        it always did: not read, never "fine"."""
+        tries, limit = 0, timeout
+        while True:
+            began, late, r = monotonic(), None, None
+            try:
+                r = self._run([self.gh, *args], timeout=limit)
+            except subprocess.TimeoutExpired as e:
+                late = e
+            if tries:
+                self._retry_left -= monotonic() - began
+            if r is not None:
+                err = r.stderr or ""
+                if r.returncode == 0 or REFUSAL.search(err) or not NO_ANSWER.search(err):
+                    return r
+            read = is_read(args)
+            pause = RETRY_PAUSES[tries] if read and tries < len(RETRY_PAUSES) else None
+            if pause is None or self._retry_left - pause < RETRY_MIN_S:
+                if read:
+                    self.unanswered.append(" ".join(args[:2]))
+                if late is not None:
+                    raise late
+                return r
+            sleep(pause)
+            self._retry_left -= pause
+            limit = min(timeout, self._retry_left)
+            tries += 1
+
+    def no_answer_line(self) -> str | None:
+        """One line on the reads of this pass that got no answer, also when tried again; None without any."""
+        n = len(self.unanswered)
+        if not n:
+            return None
+        what = ", ".join(sorted(set(self.unanswered)))
+        return (
+            f"GitHub gave no answer to {n} read{'s' if n > 1 else ''} (gh {what}), also when tried again; "
+            "what depends on them waits for the next pass"
+        )
+
     def _gh_json(self, args):
-        r = self._run([self.gh, *args])
+        r = self._gh_read(args)
         if r.returncode != 0:
             raise Refused(f"gh {' '.join(args[:3])}: {(r.stderr or r.stdout).strip()[:200]}")
         try:
@@ -1275,7 +1353,7 @@ class World:
         once the whole run finished."""
         if self.sim is not None:
             return str(job_id) in {str(x) for x in self.sim.get("passed_log", [])}
-        r = self._run([self.gh, "run", "view", "--repo", self.cfg.repo, "--job", str(int(job_id)), "--log"])
+        r = self._gh_read(["run", "view", "--repo", self.cfg.repo, "--job", str(int(job_id)), "--log"])
         log = r.stdout or ""
         return r.returncode == 0 and bool(PASSED_RE.search(log)) and not FAILED_TEST_RE.search(log)
 
@@ -2096,9 +2174,7 @@ class World:
         """The test file names the failed jobs' log names on its failure lines (reads only)."""
         if self.sim is not None:
             return list(self.sim.get("failed_tests", {}).get(str(run_id), []))
-        r = self._run(
-            [self.gh, "run", "view", str(run_id), "--repo", self.cfg.repo, "--log-failed"], timeout=120
-        )
+        r = self._gh_read(["run", "view", str(run_id), "--repo", self.cfg.repo, "--log-failed"])
         return failed_test_files(r.stdout[-400_000:] if r.returncode == 0 else "")
 
     def merged_between(self, good: str, bad: str) -> list[dict] | None:
@@ -4286,6 +4362,8 @@ def run(
         lines = pass_once(w, st, role, hold_text(cfg))
     except (Refused, subprocess.TimeoutExpired, OSError, KeyError, ValueError) as e:
         lines = [f"pass stopped: {e}"]
+    if quiet := w.no_answer_line():
+        lines.append(quiet)
     if reopened:
         lines.insert(0, reopened)
     if not dry_run:
