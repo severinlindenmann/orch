@@ -293,6 +293,30 @@ test('a failed status save restores the card and says so', async () => {
   assert.equal(ctx.toasts.at(-1).kind, 'error');
   assert.equal(ctx.toasts[0].removed, true);
 });
+// ORCH-5893: Done by hand before the merge asks once, for one ticket and for many
+test('Done before the pull request is merged asks once: Mark Done anyway or nothing changes', async () => {
+  const ctx = moveContext(async () => ({ok:true})), asked = [];
+  ctx.clean = x => String(x);
+  let click = false;
+  ctx.button = (label, cls, fn) => ({label, fn});
+  ctx.dialog = title => { let closed; const d = {addEventListener:(_, f) => { closed = f; }, append:(...k) => { asked.push([title, JSON.stringify(k)]); }, showModal:() => { if (click) go.fn(); closed(); }};
+    let go; return {d, actions:{append:b => { go = b; }}}; };
+  ctx.window.orch.close = () => {};
+  ctx.h = (tag, attrs, ...kids) => ({tag, attrs, kids, addEventListener() {}, remove() {}});
+  ctx.ticketsWord = n => n + ' tickets';
+  Object.assign(ctx.state.tickets[0], {key:'PIL-1', unmerged:{count:1, text:'pull request #12 is not merged yet'}});
+  await ctx.moveTicket('t1', 'done');
+  assert.equal(ctx.state.tickets[0].status, 'review', 'Cancel leaves it');
+  assert.equal(asked[0][0], 'Mark Done before the merge?');
+  assert.match(asked[0][1], /Pull request #12 is not merged yet\. Nobody looks after the merge once the ticket is Done\./);
+  click = true;
+  await ctx.moveTicket('t1', 'done');
+  assert.equal(ctx.state.tickets[0].status, 'done'); assert.equal(asked.length, 2);
+  const u = {count:1, text:'pull request #12 is not merged yet'};
+  assert.match(ctx.unmergedWords([{id:'a', key:'A-1', status:'review', unmerged:u}, {id:'b', key:'A-2', status:'review'}]), /^1 ticket has a pull request that is not merged yet: A-1\. /);
+  assert.match(ctx.unmergedWords([1, 2, 3, 4].map(n => ({id:'t' + n, key:'A-' + n, status:'review', unmerged:u}))), /^4 tickets have a pull request that is not merged yet: A-1, A-2, A-3 and 1 more\. /);
+  assert.equal(ctx.unmergedWords([{id:'b', status:'review'}]), '');
+});
 test('Undo moves the ticket back', async () => {
   const ctx = moveContext(async () => ({ok:true}));
   await ctx.moveTicket('t1', 'done');

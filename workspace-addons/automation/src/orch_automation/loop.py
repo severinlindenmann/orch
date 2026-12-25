@@ -1385,7 +1385,8 @@ class Scheduler:
                 continue
             if tid in (skip or []):
                 continue  # started a moment ago in this pass: its claim shows next pass
-            res = self.start_run(tid, f"a message from another workspace, {mid}", now)
+            # ORCH-5126: no message id in the reason: a page takes ids out of a line, which left "(…, )"
+            res = self.start_run(tid, "a message from another workspace", now)
             if res in ("started", "pending"):
                 run = str(self.last_start.get("run") or "already running")
                 runs_by_ticket[tid] = run

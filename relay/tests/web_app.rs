@@ -2859,6 +2859,21 @@ async fn a_new_browser_reads_what_the_persons_phone_could_and_the_phone_stays_as
         ["For the phone", "For everyone"],
         "a phone reads its own texts only, as before"
     );
+    // ORCH-5459: the page learns which devices are this person's; another person's is not among them
+    let ben = person(&t, "Ben", rights(&[(&a, "member")])).await;
+    sign_in(&t, &ben).await;
+    let me = get_json(&t, &ck, "/app/me").await;
+    let mut own: Vec<&str> = me["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    own.sort();
+    let web = device_of(&t, &ida.id);
+    let mut want = [phone.0.as_str(), web.as_str()];
+    want.sort();
+    assert_eq!(own, want);
 }
 
 #[tokio::test]

@@ -132,7 +132,9 @@ def add_parsers(sub, common) -> None:
     ch.add_argument("--who", choices=("people", "helpers"), help="only changes by people, or by helpers")
     ch.add_argument("--did", action="store_true", help="also what the rules did by themselves")
     ch.add_argument("--before", metavar="TIME", help="only changes older than this time (the next page)")
-    ch.add_argument("--limit", type=int, default=200)
+    ch.add_argument(
+        "--limit", type=int, default=200, help="how many changes, and with --did as many rows of those"
+    )
     c.add_parser("propose", parents=[common], help="a proposal for the workspace name, description and tags")
     aw = c.add_parser("ask-when", parents=[common], help="the list helpers read before they ask you")
     aw.add_argument("action", nargs="?", choices=("show", "set", "reset"), default="show")
@@ -660,7 +662,7 @@ def _config_rest(args, root: Path) -> None:
         if args.value not in ("on", "off"):
             raise Refused("Choose on or off.")
         value = config.set_agents_may_finish(root, args.value == "on", _actor(args))
-        _out(args, {"workflow.agents_may_finish": value}, f"Agents may mark tickets Done: {args.value}.")
+        _out(args, {"workflow.agents_may_finish": value}, f"Helpers may mark tickets Done: {args.value}.")
     elif args.sub == "set" and args.key == "workflow.reviewer":
         if args.value not in ("on", "off"):
             raise Refused("Choose on or off.")
@@ -963,11 +965,11 @@ def _config_rest(args, root: Path) -> None:
             {args.key: n},
             (
                 f"Saved: with fewer than {low} tickets ready to start, the dispatcher moves up to {fill} "
-                "from Backlog to Ready in each pass."
+                "from Backlog to To do in each pass."
                 + ("" if config.dispatcher_on(root) else " It does nothing while the dispatcher is off.")
             )
             if low
-            else "Saved: filling Ready from Backlog is off (workflow.ready_low is 0).",
+            else "Saved: filling To do from Backlog is off (workflow.ready_low is 0).",
         )
     elif args.sub == "set" and args.key == "workflow.away":
         if args.value not in ("on", "off"):

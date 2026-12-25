@@ -41,7 +41,7 @@
       const was = ifNew ? D.sig + JSON.stringify(D.thread) : '';
       await loadAll(); if (withThread !== false) await loadThread();
       if (!ifNew || was !== D.sig + JSON.stringify(D.thread)) render();
-      snapSave(); pushStateSave(); if (P.out.length) outboxFlush();
+      badgeAgain(); snapSave(); pushStateSave(); if (P.out.length) outboxFlush();
     } catch (e) { if (e instanceof Cut) cut(); } finally { busy = false; }
   }
   // The live stream says something came in the old format (ORCH-4939): read it now, at most once a second; a read
@@ -132,7 +132,7 @@
     } catch (_) { return signinError('Sign-in did not work. Check the connection and press Sign in again.'); }
   }
   async function startWeb(me, welcome) {
-    DEV = { id: me.device, name: me.person ? me.person + ' · ' + me.name : me.name, web: true };
+    DEV = { id: me.device, name: me.person ? me.person + ' · ' + me.name : me.name, web: true, own: me.devices || [] };
     SHARED = !!me.shared;
     webMark(!SHARED);
     if (SHARED) { await feedForget(); await keysDrop(); await offlineForget(); }
@@ -144,7 +144,7 @@
     await startApp(false);
     if (welcome) toast('You are signed in' + (SHARED ? '. Nothing is kept on this computer.' : '.'));
   }
-  // A fresh authenticator code for Always, a command approval, Merge, or a new key (resolves true when accepted).
+  // A fresh authenticator code for Always, a command approval, Put it live, or a new key (resolves true when accepted).
   function stepUp() {
     return new Promise((ok) => {
       const d = $('#stepup'), f = d.querySelector('form'), err = d.querySelector('[data-stepup-error]');
