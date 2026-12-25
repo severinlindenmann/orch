@@ -1293,6 +1293,40 @@ async fn a_ticket_in_review_is_pushed_once_never_twice_and_never_not_at_all() {
     assert_eq!(sent[1].2["message_id"], q["id"]);
 }
 
+/// ORCH-5808: "Done" texts have a text budget of their own, so a run of them never silences a text that waits for
+/// the person. Over that budget a "Done" text stays silent, and it never takes the place of another one.
+#[tokio::test]
+async fn done_texts_never_use_up_the_budget_of_a_text_that_needs_the_person() {
+    let t = start().await;
+    let a = t.add_ws("Finishes").await;
+    let mine = device(&t, &[&a], "phone", Some(35)).await;
+    let body = json!({"apns_token": "ab".repeat(32), "sandbox": true});
+    let (s, _) = t
+        .phone(&mine.auth(), "POST", "/v1/phone/push", Some(body))
+        .await;
+    assert_eq!(s, 204);
+    let done = |n: i64| {
+        let mut m = note(&a, n);
+        m["subtype"] = "update".into();
+        m["body"] = json!({"update": {"kind": "result"}});
+        m["summary"] = "Done: Order the pots".into();
+        m
+    };
+    let (first, second) = (done(1), done(2));
+    assert_eq!(post(&t, &a, &first).await.0, 201);
+    assert_eq!(post(&t, &a, &second).await.0, 201);
+    let mut waits = note(&a, 3);
+    waits["summary"] = "PIL-7 waits for your check.".into();
+    assert_eq!(post(&t, &a, &waits).await.0, 201);
+    let sent = t.push.sent.lock().unwrap();
+    let ids: Vec<&Value> = sent.iter().map(|p| &p.2["text_id"]).collect();
+    assert_eq!(
+        ids,
+        [&first["id"], &waits["id"]],
+        "the second Done text is over its budget, the one that waits is not"
+    );
+}
+
 /// What orch says back about an answer the person just gave ("Got it") is never pushed, on the one feed too.
 #[tokio::test]
 async fn the_reply_to_the_persons_own_answer_is_not_pushed() {
