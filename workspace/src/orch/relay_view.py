@@ -12,12 +12,16 @@ import json
 import re
 from pathlib import Path
 
-from orch import net, relay, tickets
+from orch import net, relay, thanks, tickets
 from orch.errors import Refused
 from orch.text import at_word, clean_untrusted
 
 SENT_LOG = ("run", "relay", "sent.jsonl")  # under .orch/, which is not tracked by git
 SENT_MAX = 400  # lines kept in the sent log
+# ORCH-5122: a message that never went out (the relay refused it, a secret was found) leaves the sent log,
+# where everything read it as sent, and is kept here with the reason: Chat shows it as "Not sent".
+NOT_SENT_LOG = ("run", "relay", "not-sent.jsonl")
+NOT_SENT_MAX = 100  # lines kept there
 # ORCH-2157: phone notes filled the 400 lines within a day, so a late reply from a workspace no longer found
 # the ticket that asked. Lines to a workspace are kept 30 days on top (at most SENT_PEER_MAX of them).
 SENT_PEER_DAYS = 30
@@ -100,7 +104,8 @@ def is_update(type_: str, line: str, kind) -> bool:
     if kind or any(line == t or (t.endswith(":") and line.startswith(t)) for t in AUTO_TEXTS):
         return True
     # the stuck alert and the "Taken back" note are the workspace's own, whatever an old log line says
-    return line.startswith("Taken back:") or re.match(r"\S+ is stuck\. ", line) is not None
+    # (sent as "is stuck." before ORCH-4857: those stay recognised)
+    return line.startswith("Taken back:") or re.match(r"\S+ is (?:blocked|stuck)\. ", line) is not None
 
 
 SHOWN_UPDATES = ("note", "result", "failure")
@@ -131,21 +136,39 @@ def note_text(body: dict, limit: int) -> str:
 def wrote(body) -> str | None:
     """ORCH-2458: who wrote a text another workspace sent, as it says itself (body.via, relay-api.md "Who
     wrote a text"): "person" or "helper"; None when it does not say (an older sender). A display hint only:
-    it decides whether Chat folds a long text, nothing else."""
+    it decides whether Chat folds a long text, and whether a text for no ticket stays a chat line (ORCH-5124).
+    Never a right."""
     via = body.get("via") if isinstance(body, dict) else None
     if via == "helper":
         return "helper"
     return "person" if via == tickets.PERSON_VIA else None
 
 
-def _sent_path(root: Path) -> Path | None:
+def _sent_path(root: Path, log: tuple = SENT_LOG) -> Path | None:
     """.orch/run/relay/sent.jsonl, or None when .orch, run or relay (or the file) is a link."""
     p = root / ".orch"
-    for part in SENT_LOG:
+    for part in log:
         p = p / part
         if p.is_symlink():
             return None
     return p
+
+
+def _logs_lock(root: Path):
+    """One writer at a time for the sent and not-sent logs: each is rewritten whole (ORCH-5122)."""
+    return tickets._locked(root, "relay-sent")
+
+
+def _asks(text) -> bool:
+    """The words hold a question mark (one inside a web address does not count)."""
+    return re.search(r"[?？؟]", re.sub(r"https?://\S*[^\s?？؟.,;:!)\]>\"']", "", str(text or ""))) is not None
+
+
+def _after_theirs(root: Path, msg: dict) -> bool:
+    """That workspace wrote to us on this ticket already, or `msg` replies to a message of theirs."""
+    return bool(msg.get("reply_to")) or any(
+        p.get("from") == msg["to"] and p["ticket"] == msg["ticket"] for p in relay.pickups(root)
+    )
 
 
 def record_sent(root: Path, msg: dict) -> None:
@@ -170,9 +193,12 @@ def record_sent(root: Path, msg: dict) -> None:
         and str(msg["to"]).startswith("ws_")
         and "ticket" in entry
         and not {"update", "group"} & set(body)
+        and not thanks.only_thanks(body.get("text"))  # ORCH-4720: nobody answers a thank-you
+        and (_asks(body.get("text")) or not _after_theirs(root, msg))
     ):
         # ORCH-2348: a text or file of ours to one workspace about a ticket: an answer is looked for (and the
         # person asked when none comes). Never a group copy or a status note, and no line from before this.
+        # ORCH-5079: nor a thank-you: after a message of theirs only one that asks something is watched.
         entry["watch"] = True
     if msg["type"] == "text" and str(msg["to"]).startswith("ws_") and not {"update", "group"} & set(body):
         # O-19 step 1 (owner, 28 Nov): the words as they were written. Chat shows a short line of a long
@@ -183,7 +209,9 @@ def record_sent(root: Path, msg: dict) -> None:
         with contextlib.suppress(
             Exception
         ):  # who wrote it: a helper's long text is shown short, a person's as written
-            entry["by"] = "helper" if tickets.current_actor().startswith("agent:") else "person"
+            # ORCH-5124: as the text itself says (body.via); the caller's own label only when it says nothing
+            said = wrote(body) or ("helper" if tickets.current_actor().startswith("agent:") else "person")
+            entry["by"] = said
     if (
         msg["type"] == "text"
         and str(msg["to"]).startswith("ws_")
@@ -210,11 +238,75 @@ def record_sent(root: Path, msg: dict) -> None:
     if path is None:
         return
     try:
-        have = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
-        have.append(json.dumps(entry))
-        net.write_atomic(path, ("\n".join(_kept(have)) + "\n").encode("utf-8"), True)
-    except OSError:
+        with _logs_lock(root):
+            have = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+            have.append(json.dumps(entry))
+            net.write_atomic(path, ("\n".join(_kept(have)) + "\n").encode("utf-8"), True)
+    except (OSError, Refused):
         pass
+    forget_not_sent(root, entry["id"])  # the same id is tried again (a text without its view): not "Not sent"
+
+
+def _lines(path: Path | None) -> list[tuple[str, dict]]:
+    """A log's lines with what each says ({} for a line that does not read)."""
+    try:
+        raw = path.read_text(encoding="utf-8").splitlines() if path and path.is_file() else []
+    except OSError:
+        return []
+    out = []
+    for ln in raw:
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            e = None
+        out.append((ln, e if isinstance(e, dict) else {}))
+    return out
+
+
+def not_sent(root: Path, mid: str, reason: str) -> None:
+    """ORCH-5122: message `mid` never went out (the relay refused it, a secret was found in it, its phone is
+    gone). Its line leaves the sent log, so nothing reads it as sent (Chat, `orch ticket show`, the wait for
+    an answer, the ticket a reply goes to), and is kept in the not-sent log with the reason, for the
+    conversation to show as "Not sent". Bookkeeping: never fails the caller."""
+    with contextlib.suppress(OSError, ValueError, TypeError, Refused), _logs_lock(root):
+        path = _sent_path(root)
+        rows = _lines(path)
+        mine = [e for _, e in rows if e.get("id") == mid]
+        if not mine:
+            return
+        net.write_atomic(
+            path, "".join(ln + "\n" for ln, e in rows if e.get("id") != mid).encode("utf-8"), True
+        )
+        log = _sent_path(root, NOT_SENT_LOG)
+        if log is None:
+            return
+        keep = [ln for ln, e in _lines(log) if e.get("id") != mid]
+        keep.append(json.dumps({**mine[-1], "not_sent": clean_untrusted(str(reason), 300)}))
+        net.write_atomic(log, ("\n".join(keep[-NOT_SENT_MAX:]) + "\n").encode("utf-8"), True)
+
+
+def forget_not_sent(root: Path, mid) -> None:
+    """Take message `mid` out of the not-sent log: it is sent again under the same id, or the person's own
+    Chat line already says it failed and is tried again. Never fails the caller."""
+    with contextlib.suppress(OSError, ValueError, TypeError, Refused), _logs_lock(root):
+        log = _sent_path(root, NOT_SENT_LOG)
+        rows = _lines(log)
+        if any(e.get("id") == mid for _, e in rows):
+            net.write_atomic(
+                log, "".join(ln + "\n" for ln, e in rows if e.get("id") != mid).encode("utf-8"), True
+            )
+
+
+def _not_sent(root: Path) -> list[dict]:
+    """The messages that never went out, each a sent-log entry with `not_sent`: the reason."""
+    return [
+        e
+        for _, e in _lines(_sent_path(root, NOT_SENT_LOG))
+        if isinstance(e.get("id"), str)
+        and isinstance(e.get("to"), str)
+        and e.get("type") in KINDS
+        and isinstance(e.get("not_sent"), str)
+    ]
 
 
 def _kept(lines: list[str]) -> list[str]:
@@ -298,6 +390,18 @@ def _yes(given: list[dict], peer: str, kind: str) -> str | None:
     return "always" if any(g.get("mode", "permanent") == "permanent" for g in hits) else "once"
 
 
+def _here(root: Path, live: list[dict], peer: str, kind: str) -> str | None:
+    """What this workspace gave `peer`, as `_yes` says it. A one-time allow that was used up counts no more
+    (ORCH-5125): the next task is asked again. An Always from the Always list (grants.py) counts."""
+    from orch import grants
+
+    open_ = [g for g in live if not (g.get("mode") == "once" and g.get("used"))]
+    grant = _yes(open_, peer, kind)
+    if grant != "always" and grants.fits(root, peer, grants.V1_ACTION[kind]) is not None:
+        return "always"
+    return grant
+
+
 def _state(allowed, grant: str | None) -> str:
     """One right on a workspace card (ORCH-4229): `no` the relay does not allow it (the admin decides),
     `always` an Always is in place, `yes` allowed once, `ask` allowed but asked each time."""
@@ -321,6 +425,10 @@ def _tags(v) -> list[str]:
         if isinstance(v, list)
         else []
     )
+
+
+def _ways(out, inbound) -> str:
+    return "both" if out and inbound else "out" if out else "in" if inbound else "none"
 
 
 def _cards(root: Path, got: list[dict], gave: list[dict]) -> dict:
@@ -358,25 +466,26 @@ def _cards(root: Path, got: list[dict], gave: list[dict]) -> dict:
             continue
         pid = w["id"]
         cs, af = w.get("can_send") or {}, w.get("accepts_from") or {}
-        out_ok = bool(cs.get("text")) and bool(cs.get("files"))
-        in_ok = bool(af.get("text")) and bool(af.get("files"))
+        texts, files = (_ways(cs.get(k), af.get(k)) for k in ("text", "files"))
         card: dict = {
             "id": pid,
             "name": plain(w.get("name") or pid, 60),
             **_look(w.get("icon"), w.get("color")),
             "online": w.get("online") is True,
             "tags": _tags(w.get("tags")),
-            "messages": "both" if out_ok and in_ok else "out" if out_ok else "in" if in_ok else "none",
+            "messages": texts,
             "you": {
                 "tasks": _state(cs.get("delegate"), _yes(a["received"], pid, "delegate")),
                 "work": _state(cs.get("start"), _yes(a["received"], pid, "start")),
             },
             "they": {
-                "tasks": _state(af.get("delegate"), _yes(live, pid, "delegate")),
-                "work": _state(af.get("start"), _yes(live, pid, "start")),
+                "tasks": _state(af.get("delegate"), _here(root, live, pid, "delegate")),
+                "work": _state(af.get("start"), _here(root, live, pid, "start")),
             },
             "link": f"app:chat/{pid}",
         }
+        if files != texts:  # ORCH-5368: texts may be allowed where files are not
+            card["files"] = files
         if w.get("description"):  # UNTRUSTED when the workspace wrote it: shown as plain text only
             card["description"] = plain(w["description"], 200)
         if not card["online"] and (seen := _stamp(w.get("last_seen"))):
@@ -520,6 +629,7 @@ def _pickup_state(root: Path, item: dict, m: dict, rec: dict | None, handled: bo
     ]
 
 
+NOT_SENT = "Not sent"  # ORCH-5122: the relay refused it (or a secret was found): it never went out
 ANSWERED = "Answered"  # ORCH-3017: a reply of theirs names our message (reply_to)
 TASK_ASKS = "Asks your helper to work on it. You decide here whether it may."
 
@@ -571,7 +681,8 @@ def _peer_items(
 ) -> dict[str, list[tuple[str, dict]]]:
     """Everything said with each workspace, as (time, item) pairs: a text, a file or a handed-over task, from
     `you` or `them`. What a message says about itself comes from what this workspace already records: still in
-    the outbox is "Not sent yet"; sent is "Sent"; a task they must allow first is "Waiting for <Name>".
+    the outbox is "Not sent yet"; one that never went out is "Not sent" with the reason (ORCH-5122); sent is
+    "Sent"; a task they must allow first is "Waiting for <Name>".
     ORCH-2348: once the other workspace's orch said so, "Delivered" or "Passed on to <ticket>"; "No answer for
     N days" when nothing came back; "Declined" when their person declined a task (ORCH-2189). `full` is the
     text as it was written (O-19); `text` its one line."""
@@ -646,7 +757,7 @@ def _peer_items(
         if e.get("update") in ("result", "failure"):
             item["auto"] = True
         pid = e["to"]
-        name = relay.name_of(root, pid)
+        name = relay._shown_name(root, pid, "them")
         if e["type"] == "file":
             item["file"] = {"name": line, **({"size": str(e["extra"])} if e.get("extra") else {})}
         elif e["type"] in ("delegate", "start"):
@@ -672,7 +783,13 @@ def _peer_items(
             if words and (answer or (read_at[pid] and at <= read_at[pid])):
                 # where it went stays, under Read or Answered
                 item["detail"] = [{"label": "Delivered", "value": label}]
-        if unsent:
+        if isinstance(why := e.get("not_sent"), str):  # ORCH-5122: it never went out, and why
+            if "task" in item:
+                item["task"]["note"] = plain(why, 300)
+                item["state"] = {"label": NOT_SENT, "tone": "warn"}
+            else:
+                item["state"] = {"label": plain(f"{NOT_SENT}: {why}", 320), "tone": "warn"}
+        elif unsent:
             item["state"] = {"label": "Not sent yet", "tone": "warn"}
         elif (got.get(e["id"]) or {}).get("state") == "declined":  # ORCH-2189: their person said no
             item["state"] = {"label": relay.DECLINED, "tone": "warn"}
@@ -710,7 +827,11 @@ def sent_lines(root: Path, tid: str) -> list[str]:
     """ORCH-4711: where each message sent to another workspace for ticket `tid` is now (`orch ticket show`):
     "Reports: On their ticket RPT-12 - Can you check the numbers?". The state is the conversation's own
     (_peer_items), so both say the same. Empty, and no other file read, when none was sent."""
-    mine = [e for e in _sent(root) if e.get("ticket") == tid and str(e.get("to", "")).startswith("ws_")]
+    mine = [
+        e
+        for e in sorted(_sent(root) + _not_sent(root), key=lambda e: str(e.get("at") or ""))
+        if e.get("ticket") == tid and str(e.get("to", "")).startswith("ws_")
+    ]
     mine = [e for e in mine if not e.get("update")][-SENT_LINES_MAX:]
     if not mine:
         return []
@@ -731,6 +852,8 @@ def sent_lines(root: Path, tid: str) -> list[str]:
         where = next((d["value"] for d in it.get("detail") or [] if d.get("label") == "Delivered"), "")
         if where and where != "Delivered":
             label += f", {where[0].lower()}{where[1:]}"
+        if label == NOT_SENT and (why := (it.get("task") or {}).get("note")):
+            label += f": {why}"  # a task that never went out says why here too
         out.append(
             f"{plain(relay.name_of(root, e['to']), 60)}: {label} - {plain(e.get('preview') or '-', 80)}"
         )
@@ -746,7 +869,7 @@ def thread(root: Path, ws: str) -> list[dict]:
     its start was kept. Local files only, nothing is written."""
     picked = {r["id"]: r for r in relay.pickups(root)}
     handled = relay.seen(root, strict=False)
-    pairs = _peer_items(root, _received(root), _sent(root), picked, handled).get(ws, [])
+    pairs = _peer_items(root, _received(root), _sent(root) + _not_sent(root), picked, handled).get(ws, [])
     out = []
     for at, it in sorted(pairs, key=lambda x: x[0])[-THREAD_MAX:]:
         row: dict = {
@@ -793,16 +916,18 @@ def view(root: Path) -> dict:
             }
         )
         return out
-    with contextlib.suppress(Exception):  # the admin's settings changed: pick them up now
-        relay.auto_refresh(root)
-    relay.send_waiting(root)  # ORCH-2312: the open page sends what waits; no `orch relay` command needed
+    down = relay.away(root)  # ORCH-5125: never "Connected" while the relay gives no answer
+    if not down:
+        with contextlib.suppress(Exception):  # the admin's settings changed: pick them up now
+            relay.auto_refresh(root)
+        relay.send_waiting(root)  # ORCH-2312: the open page sends what waits; no `orch relay` command needed
     got, gave = _received(root), _sent(root)
     cards = _cards(root, got, gave)
     peers = cards["items"] or cards["phones"]
     waiting = len(relay.outbox_list(root))
     if waiting:
         s = "s" if waiting != 1 else ""
-        problem = relay.outbox_problem(root)
+        problem = relay.outbox_problem(root) or relay.key_refused(root)
         out["notice"] = (
             f"{waiting} message{s} {'waits' if waiting == 1 else 'wait'} to be sent: {problem}"
             if problem
@@ -817,6 +942,20 @@ def view(root: Path) -> dict:
         out["notice_tone"] = "warn"
         out["header"] = {"status": {"label": "Waiting to send", "tone": "warn"}}
         out["button"] = {"label": "Try now", "action": {"op": "addon.refresh"}}
+    elif why := relay.key_refused(root):  # ORCH-5605: unlinked for silence, or the access key was replaced
+        out["notice"] = why
+        out["notice_tone"] = "warn"
+        out["header"] = {
+            "status": {"label": "Not connected", "tone": "warn"},
+            "link": {"label": "Connect Relay", "to": "app:settings/phone"},
+        }
+    elif down:
+        out["notice"] = (
+            "The relay can't be reached. You can keep writing. Messages wait here and go out by themselves."
+            " Nothing is lost."
+        )
+        out["notice_tone"] = "warn"
+        out["header"] = {"status": {"label": "Not reachable", "tone": "warn"}}
     elif idle := relay.idle_notices(root):  # ORCH-2798: a phone or workspace is removed soon for silence
         out["notice"] = _idle_notice(idle)
         out["notice_tone"] = "warn"
@@ -828,8 +967,10 @@ def view(root: Path) -> dict:
     trust = _trust_block(root)
     if trust:
         out["blocks"].append(trust)
-    if peers:
+    if peers and "link" not in out["header"]:
         out["header"]["link"] = {"label": "Open Chat", "to": "app:chat"}  # where the conversations are
+    if down or relay.key_refused(root):
+        cards["unreachable"] = True  # nobody is shown as online: it cannot be known
     out["blocks"].append(cards)
     return out
 
@@ -891,8 +1032,8 @@ def needs(root: Path, now: dt.datetime | None = None) -> list[dict]:
                     "source": "relay",
                     "kind": "relay:device-key",
                     "ticket": None,
-                    "title": f"Check {name} in Contacts",
-                    "text": f"{name} paired again and cannot answer yet. Open Relay, Contacts to accept it.",
+                    "title": f"Check {name} on the Relay page",
+                    "text": f"{name} paired again and cannot answer yet. Open Relay to accept it.",
                     "tone": "warn",
                     "since": c.get("accepted_at") or now.strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "actions": [{"label": "Later", "later": True}],

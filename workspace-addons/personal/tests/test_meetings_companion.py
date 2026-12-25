@@ -3,10 +3,14 @@ is done; before that Meetings says it is being transcribed (or the plain problem
 recorded, so Meetings does not ask again. With two workspaces (personal and work) on one Mac, Companion asks after
 the call which gets it; only the workspaces the person picked see it (owner, 22 Nov)."""
 
+import contextlib
 import hashlib
 import json
 import os
+import subprocess
+import sys
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 
@@ -91,6 +95,59 @@ def test_a_transcribed_call_arrives_with_its_transcript_without_a_second_ask(cli
     assert saved["consent"]["words"] == meetings.CONSENT_WORDS
     tile = api._meetings_tile(ws, {}, [], api.Who(helper=False, by="human"))
     assert tile["status"] == "1 meeting" and tile["line"] == "Teams call"
+
+
+def test_a_recording_that_broke_off_says_where_in_meetings_and_on_the_ticket(cli, ws, companion_home):  # noqa: F811
+    """ORCH-5498: Companion writes cut_at into transcript.json (ORCH-3800); Meetings dropped it, so a part of a
+    meeting read as the whole one. A whole recording looks as before."""
+    write_now(companion_home, "idle")
+    cut_off = {"state": "done", "minutes": 62, "lines": LINES[:2], "cut_at": 602.4}
+    recording(companion_home, transcript=cut_off)
+    recording(companion_home, minutes=20, transcript={"state": "done", "minutes": 20, "lines": LINES[:2]})
+    on(cli, ws)
+    assert jrun(cli, "meetings", "pickup")[1]["taken"] == 2
+    rows = {m["minutes"]: m["id"] for m in jrun(cli, "meetings", "list")[1]["meetings"]}
+    words = (
+        "The recording breaks off at 10:02. "
+        "What comes after it could not be read, so it is not in this transcript."
+    )
+    cut = meetings.load(ws, rows[62])
+    assert cut["cut_at"] == "10:02" and meetings.cut_words(cut) == words
+    assert jrun(cli, "meetings", "show", rows[62])[1]["cut_words"] == words  # what the Meetings page shows
+    code, out, _ = cli("meetings", "show", rows[62])
+    assert code == 0 and words in out
+    for with_transcript in (True, False):  # the whole meeting on a ticket, and summary and steps only
+        assert f"\n_{words}_\n" in meetings.as_markdown(cut, with_transcript, "note")
+    whole = meetings.load(ws, rows[20])
+    assert "cut_at" not in whole and meetings.cut_words(whole) == ""
+    assert jrun(cli, "meetings", "show", rows[20])[1]["cut_words"] == ""
+    assert "breaks off" not in meetings.as_markdown(whole, True, "note")
+    code, out, _ = cli("meetings", "show", rows[20])
+    assert code == 0 and "Transcript (2 lines)" in out and "breaks off" not in out
+
+
+def test_only_a_real_break_off_time_changes_what_the_way_in_gives(tmp_path, monkeypatch):
+    """The rev of a whole recording stays what it was; a cut_at alone changes it, so a read that spans the
+    change starts over. A cut_at that is no time (true, text, negative, not finite) counts as none."""
+    import importlib.util
+    import io
+    import sys
+
+    template = Path(meetings.__file__).parent / "way_templates" / "companion"
+    monkeypatch.syspath_prepend(str(template))
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"action": "none"}'))
+    monkeypatch.setenv("HOME", str(tmp_path))  # the way in lists the recordings when it is loaded: none here
+    spec = importlib.util.spec_from_file_location("companion_meetings_way", template / "meetings.py")
+    way = importlib.util.module_from_spec(spec)
+    with contextlib.redirect_stdout(io.StringIO()):
+        spec.loader.exec_module(way)
+    whole = {"lines": LINES}
+    old_rev = hashlib.sha256(json.dumps(LINES, sort_keys=True).encode()).hexdigest()[:16]
+    assert way._rev(whole) == old_rev
+    assert way._rev({**whole, "cut_at": 602.4}) not in (old_rev, way._rev({**whole, "cut_at": 30}))
+    for bad in (True, "602", -1, float("nan"), float("inf"), None):
+        assert way._cut({"cut_at": bad}) is None and way._rev({**whole, "cut_at": bad}) == old_rev
+    assert way._cut({"cut_at": 0}) == 0.0
 
 
 def test_waiting_and_failed_calls_say_so_and_arrive_later(cli, ws, companion_home):  # noqa: F811
@@ -372,12 +429,16 @@ SVC_KEY = "ort_" + "A1b2C3d4E5" * 4 + "xyz"
     "faketime" in os.environ.get("LD_PRELOAD", ""), reason="the way in sees the real clock, not libfaketime's"
 )
 def test_the_page_sets_up_companion_in_one_click_and_says_where_it_is(cli, ws, monkeypatch, companion_home):  # noqa: F811
+    from orch_personal import meetings_live
+
+    monkeypatch.setattr(meetings_live, "on_mac", lambda: True)
     assert jrun(cli, "add", "meetings")[0] == 0
     setup = lambda: api.meetings_list(ws, api.Who(helper=False, by="person"))["setup"]
     write_now(companion_home, "idle")  # the Mac app is open
     assert setup() == {
         "companion": "missing",
         "companion_seen": False,
+        "mac": True,
         "service": {"set": False, "url": None, "from": None, "off": False, "relay": False},
     }
     from orch_personal import server
@@ -392,6 +453,78 @@ def test_the_page_sets_up_companion_in_one_click_and_says_where_it_is(cli, ws, m
     assert jrun(cli, "ways", "off", "companion")[0] == 0
     assert setup()["companion"] == "off" and setup()["companion_seen"] is False
     assert server._act(ws, "meet_companion", {})["on"] is True and setup()["companion"] == "on"
+
+
+def test_the_setup_says_when_the_workspace_is_not_on_a_mac(cli, ws, monkeypatch, companion_home):  # noqa: F811
+    """ORCH-5635: orch Companion is a Mac app; on Windows and Linux the page must not offer to turn it on."""
+    import sys
+
+    from orch_personal import meetings_live
+
+    assert meetings_live.on_mac() is (sys.platform == "darwin")
+    assert jrun(cli, "add", "meetings")[0] == 0
+    setup = lambda: api.meetings_list(ws, api.Who(helper=False, by="person"))["setup"]
+    for platform, mac in (("win32", False), ("linux", False), ("darwin", True)):
+        with monkeypatch.context() as m:
+            m.setattr(meetings_live, "on_mac", lambda platform=platform: platform == "darwin")
+            assert setup()["mac"] is mac, platform
+
+
+@real_clock
+def test_a_way_in_stopped_by_a_change_asks_to_be_turned_on_again(cli, ws, companion_home):  # noqa: F811
+    """ORCH-5635: a way in whose file changed runs nothing; the page said "not open on this Mac" with only the
+    download. The setup now names it, so the page offers Turn on again."""
+    from orch_personal import meetings_live, server
+
+    setup = lambda: api.meetings_list(ws, api.Who(helper=False, by="person"))["setup"]
+    write_now(companion_home, "idle")
+    on(cli, ws)
+    meetings_live.look(ws)
+    assert setup()["companion"] == "on" and setup()["companion_seen"] is True
+    way = ws / ".orch" / "addons" / "personal" / "ways" / "companion"
+    (way / "now.py").write_text((way / "now.py").read_text() + "\n# changed by hand\n")
+    assert setup()["companion"] == "changed" and setup()["companion_seen"] is False
+    assert server._act(ws, "meet_companion", {})["on"] is True
+    assert setup()["companion"] == "on"
+
+
+def swift_wanted_name(name: str) -> str:
+    """wantedName in companion/mac/workspaces.swift: only what can be printed, single spaces, then the first 40
+    characters. orch Companion finds a workspace by comparing this with the name in its wanted file."""
+    kept = "".join(c for c in name if c == " " or not (c.isspace() or unicodedata.category(c) == "Cc"))
+    return " ".join(w for w in kept.split(" ") if w)[:40]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Marketing und Verkauf der Region Zürich Nord",  # 44 characters, the 40th is a space
+        "Kundenprojekte Zentralschweiz und Tessin 2027",  # 45 characters, cut inside a word
+        "Kunden  projekte Zentralschweiz und Tessin 2027",  # two spaces before the cut
+        "Müller  +  Söhne",
+    ],
+)
+def test_the_name_handed_over_is_the_one_looked_for(cli, ws, monkeypatch, companion_home, name):  # noqa: F811
+    """ORCH-5635: the name was cut to 40 before the way in joined its words, so a name whose 40th character is a
+    space arrived with 39 and orch Companion (which joins first and keeps the space) never found the workspace."""
+    from orch import config
+
+    from orch_personal import meetings_live
+
+    monkeypatch.setattr(config, "workspace_name", lambda root: name)
+    write_now(companion_home, "idle")
+    on(cli, ws)
+    meetings_live.look(ws)
+    handed = json.loads((companion_home / "wanted" / f"{wid(ws)}.json").read_text())["name"]
+    assert handed == swift_wanted_name(name)
+    if name.startswith("Marketing"):
+        assert name[39] == " " and len(handed) == 40 and handed.endswith(" ")
+        # the way in's self-check renews the file with no name: the one kept stays as it was
+        way = ws / ".orch" / "addons" / "personal" / "ways" / "companion"
+        subprocess.run(
+            [sys.executable, str(way / "check.py")], cwd=way, check=False, capture_output=True, timeout=30
+        )
+        assert json.loads((companion_home / "wanted" / f"{wid(ws)}.json").read_text())["name"] == handed
 
 
 def test_a_helper_never_sets_up_companion_or_sees_the_setup(cli, ws, monkeypatch, companion_home):  # noqa: F811
@@ -443,3 +576,58 @@ def test_a_wrong_address_or_key_is_refused_in_plain_words_without_the_key(ws):
     with pytest.raises(Refused):
         server._act(ws, "meet_service", {"url": "https://transcription.example"})  # no key
     assert not (ws / ".orch" / "secrets" / "transcription.json").exists()
+
+
+def test_an_hour_of_real_talk_arrives_whole(cli, ws, companion_home):  # noqa: F811
+    """A page is at most 64 KB of text (ways.MAX_OUT). 500 lines of real talk (a sentence each, with umlauts) are
+    more than that, so a page is cut by its size, not only by its number of lines; one long line fits a page."""
+    write_now(companion_home, "idle")
+    said = (
+        "Wir müssen die Offerte für Helvetia bis Freitag fertig haben, und Lea prüft vorher noch die Zahlen. "
+    )
+    many = [
+        {"start": i * 6.0, "end": i * 6.0 + 5, "who": "me" if i % 2 else "others", "text": f"{i}: {said}"}
+        for i in range(700)
+    ]
+    many.append({"start": 4300.0, "end": 4310.0, "who": "others", "text": "ä" * 4000})
+    recording(companion_home, transcript={"state": "done", "lines": many})
+    on(cli, ws)
+    r = jrun(cli, "meetings", "pickup")[1]
+    assert r["problems"] == [] and r["taken"] == 1, r
+    mid = jrun(cli, "meetings", "list")[1]["meetings"][0]["id"]
+    got = jrun(cli, "meetings", "show", mid)[1]["transcript"]
+    assert (
+        len(got) == 701 and got[699]["text"].startswith("699: Wir müssen") and got[700]["text"] == "ä" * 4000
+    )
+
+
+def test_an_in_person_recording_is_named_as_companion_names_it(cli, ws, companion_home):  # noqa: F811
+    """Record now (no call app): Companion calls it "In-person meeting" everywhere; Meetings said "In person call"."""
+    write_now(companion_home, "idle")
+    rid = recording(companion_home, transcript={"state": "done", "minutes": 20, "lines": LINES})
+    info = companion_home / "recordings" / rid / "info.json"
+    info.write_text(json.dumps({**json.loads(info.read_text()), "app": "In person"}))
+    on(cli, ws)
+    assert jrun(cli, "meetings", "pickup")[1]["taken"] == 1
+    (m,) = jrun(cli, "meetings", "list")[1]["meetings"]
+    assert m["title"] == "In-person meeting"
+
+
+def test_the_self_check_keeps_the_transcription_service_in_the_wanted_file(cli, ws, companion_home):  # noqa: F811
+    """The self-check renewed the wanted file without the service, so until the next look Companion sent this
+    workspace's recordings to its own service, or to none."""
+    from orch_personal import meetings_live, server, ways
+
+    write_now(companion_home, "idle")
+    on(cli, ws)
+    server._act(ws, "meet_service", {"url": "https://transcription.example/", "key": SVC_KEY})
+    meetings_live.look(ws)
+    wanted = companion_home / "wanted" / f"{wid(ws)}.json"
+    service = {"url": "https://transcription.example", "token": SVC_KEY}
+    assert json.loads(wanted.read_text())["service"] == service
+    ways.check(ws, "companion")
+    assert json.loads(wanted.read_text())["service"] == service
+    server._act(ws, "meet_service", {"off": True})  # turned off: out of the file at once, and it stays out
+    assert "service" not in json.loads(wanted.read_text())
+    ways.check(ws, "companion")
+    assert "service" not in json.loads(wanted.read_text())

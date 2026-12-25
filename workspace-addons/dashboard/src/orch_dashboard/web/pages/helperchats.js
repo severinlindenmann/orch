@@ -97,7 +97,7 @@ function hcListRow(c, open) {
     busy ? h('span', {className:'chat-hist-dot working', role:'img', 'aria-label':'Your helper is working'}) : null,
     chatText('span', 'truncate grow', c.title), draft ? chatText('span', 'meta chat-hist-draft', 'Draft') : null, hcChip(c.made));
 }
-function hcList() {
+function hcList(below = false) {
   const open = hcSelected(), q = String(chatUi.search || '').trim().toLowerCase();
   const rows = hcRows().filter(c => !q || String(c.title).toLowerCase().includes(q));
   const pinned = rows.filter(c => c.pinned), rest = rows.filter(c => !c.pinned), parts = [];
@@ -108,7 +108,7 @@ function hcList() {
     if (day !== last) { parts.push(h('h2', {className:'chat-hist-day', 'data-key':'hc-day-' + day}, day)); last = day; }
     parts.push(hcListRow(c, open));
   }
-  if (!hcRows().length) parts.push(chatText('p', 'meta chat-hist-none', 'No chats yet. Your chats show up here, the newest on top.'));
+  if (!hcRows().length) { if (!below) parts.push(chatText('p', 'meta chat-hist-none', 'No chats yet. Your chats show up here, the newest on top.')); }
   else if (!rows.length) parts.push(h('p', {className:'meta chat-hist-none', role:'status'}, 'No chats found for “' + clean(chatUi.search) + '”. ',
     h('button', {type:'button', className:'btn ghost sm', 'data-hc':'search-clear'}, 'Show all chats')));
   return h('nav', {className:'chat-hist-list', 'aria-label':'Your chats', 'data-key':'hc-list'}, parts);
@@ -118,7 +118,9 @@ chatList = function () {
   const aside = hcListWithoutChats();
   if (!state?.chat || !Array.isArray(state.chat.chats) || !aside?.querySelector) return aside;
   const helper = aside.querySelector('[data-key="row-chat"]');
-  helper?.replaceWith(hcList());
+  // "No chats yet" only when nothing is listed below either (or still loading there)
+  const below = [...aside.querySelectorAll('.chat-list-row')].some(r => r !== helper) || !!aside.querySelector('[data-key="dm-pending"]');
+  helper?.replaceWith(hcList(below));
   // New chat starts a chat with your helper; workspaces and groups keep their own way in (the list below)
   const add = aside.querySelector('[data-key="new-chat"]');
   if (add) { add.removeAttribute('data-chat-action'); add.setAttribute('data-hc', 'new'); }
@@ -389,8 +391,9 @@ chatSend = async function () {
     chatUi.drafts.chat = ''; hcDrafts[hcDraftKey()] = ''; hcSaveDrafts(); render();
     return {ok:true, text:''};
   }
+  const key = hcDraftKey();  // the chat it is sent in: the person may open another one while it goes out
   const r = await hcSendWithoutChats();
-  if (r?.ok !== false) { hcDrafts[hcDraftKey()] = ''; hcSaveDrafts(); hcAfterNew(); }
+  if (r?.ok !== false) { hcDrafts[key] = ''; hcSaveDrafts(); hcAfterNew(); }
   return r;
 };
 // A new chat gets its place in the list from its first message: open it there.
@@ -440,7 +443,6 @@ chatPage = function () {
     if (cid !== 'new') hcLoad(cid);
     hcMarkSeen(cid);
     queueMicrotask?.(() => { hcSwapDraft(); hcFlush(); });
-    hcTabTitle();
   }
   return out;
 };
@@ -450,19 +452,28 @@ function hcMarkSeen(cid) {
   hcUi.seen.set(cid, row.last_at);
   window.orchAct?.('chat.seen', {chat:cid}, {quiet:true});
 }
-// An answer while you are elsewhere: a dot in the tab's title too.
-function hcTabTitle() {
-  if (typeof document !== 'object' || !document.title) return;
-  const any = hcRows().some(c => c.unread && c.id !== hcSelected());
-  const base = document.title.replace(/^● /, '');
-  document.title = any ? '● ' + base : base;
-}
+// An answer while you are elsewhere (ORCH-5724): the dot shows on every page, at Chat in the menu, on the phone's More
+// and in the tab's title (app.js asks chatBadge and chatTitleMark on each draw), and goes when the chat is opened.
+// The chat on screen is being read; one just marked as seen is not new again while the mark is on its way.
+chatNewAnswer = function () {
+  if (!Array.isArray(state?.chat?.chats)) return false;
+  const onChat = typeof route === 'function' && route().kind === 'chat';
+  const open = onChat && (hcHashId() || hcOn()) ? hcSelected() : null;
+  return hcRows().some(c => c.unread && c.id !== open && hcUi.seen.get(c.id) !== c.last_at);
+};
+const hcBadgeWithoutAnswers = chatBadge;
+chatBadge = function () {
+  const count = hcBadgeWithoutAnswers();
+  if (!chatNewAnswer()) return count;
+  const dot = h('span', {className:'chat-hist-dot', role:'img', 'aria-label':'New answer'});
+  return count ? h('span', {className:'nav-marks', 'aria-label':count.textContent + ' unread, New answer'}, dot, count) : dot;
+};
 
 // ---------------------------------------------------------------- what the person does
 function hcSelect(cid) {
   hcUi.card = null; hcUi.renaming = false;
   chatUi.open = 'chat'; chatUi.listOpen = false;
-  if (cid === 'new') { hcUi.conv = 'new'; if (location.hash !== '#chat') location.hash = '#chat'; else render(); }
+  if (cid === 'new') { hcUi.conv = 'new'; if (location.hash !== '#chat') chatGoTop(); else render(); }
   else { hcUi.conv = cid; location.hash = '#chat/' + cid; }
   setTimeout(() => document.querySelector('.chat-page [data-thread="chat"]')?.focus?.(), 0);
 }
@@ -478,7 +489,7 @@ async function hcDelete(cid) {
   const row = hcRow(cid);
   if (!row) return;
   if (!(await chatOperation('chat.delete', {chat:cid}, 'Could not delete the chat.'))) return;
-  if (hcSelected() === cid) { hcUi.conv = 'new'; location.hash = '#chat'; }
+  if (hcSelected() === cid) { hcUi.conv = 'new'; chatGoTop(); }
   window.orch.toast('Chat deleted.', 'ok', async () => {
     if (await chatOperation('chat.delete', {chat:cid, undo:true}, 'Could not bring the chat back.')) { hcUi.conv = cid; location.hash = '#chat/' + cid; }
   });
@@ -541,7 +552,7 @@ async function hcClick(event) {
     const i = hcQueue.findIndex(q => q.id === id);
     if (i < 0) return;
     const [q] = hcQueue.splice(i, 1); hcSaveQueue();
-    if (a === 'wait-edit') { const f = hcUi.box?.composer?.field; if (f) { hcPutPicks(array(q.mentions)); f.value = q.text; f.dispatchEvent(new Event('input', {bubbles:true})); f.focus(); } }
+    if (a === 'wait-edit') { const f = hcUi.box?.composer?.field; if (f) { hcPutPicks(array(q.mentions)); f.value = f.value.trim() ? q.text + '\n\n' + f.value : q.text; f.dispatchEvent(new Event('input', {bubbles:true})); f.focus(); } }
     render();
   }
 }

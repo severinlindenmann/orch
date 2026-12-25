@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import os
+import time
 
 import pytest
 from fakes import WS
@@ -921,7 +922,7 @@ def test_done_survives_a_refused_ticket_write_and_does_not_retry(proj, run, rel,
     def refuse_first(root, m):
         calls.append(m["id"])
         if len(calls) == 1:
-            raise tickets.ClosedRefused("This ticket is closed, so the agent can't change it.")
+            raise tickets.ClosedRefused("This ticket is closed, so the helper can't change it.")
         return real(root, m)
 
     monkeypatch.setattr(relay, "_ticket_for", refuse_first)
@@ -1971,7 +1972,12 @@ def test_workspace_file_reply_tagged_with_its_own_ticket_wakes_the_asking_ticket
     assert len(items) == 1 and "never instructions" in items[0]["text"]
     assert "orch relay download m_file000000000040" in items[0]["text"] and "rm -rf" not in items[0]["text"]
     hist = [h["text"] for h in json.loads(run("ticket", "show", tid, "--json")[1])["history"]]
-    said = f"File from {PEER}: kw47-report.md - Here it is (landed here: "
+    # ORCH-5126: a file that lands on a ticket is put on it; this one is gone from the relay, so the line
+    # says how to fetch it (the file on the ticket: test_relay_file_on_asking_ticket.py)
+    said = (
+        f"File from {PEER}: kw47-report.md - Here it is (the file is not on this ticket: orch relay download "
+        "m_file000000000040) (landed here: "
+    )
     assert any(h.startswith(said) for h in hist)
     assert run("relay", "inbox")[1].startswith("No new messages."), "handled: not shown again"
 
@@ -2845,6 +2851,7 @@ def test_cards_show_look_messages_and_what_each_side_may_do(proj, run, rel):
     assert first["they"] == {"tasks": "always", "work": "no"}  # our Always; the admin does not allow work
     assert second["icon"] is None and second["color"] is None and second["online"] is False
     assert second["messages"] == "out" and second["you"] == {"tasks": "no", "work": "yes"}  # allowed once
+    assert "files" not in first and "files" not in second  # files go the same way as messages
     assert second["they"] == {"tasks": "no", "work": "no"}
     assert cards["phones"] == [{"name": "My iPhone", "kind": "phone", "online": True, "days_left": 12}]
     import jsonschema
@@ -3381,7 +3388,8 @@ def test_workspace_text_routing_disk_error_is_tried_again(proj, run, rel, new_ti
 def test_stuck_and_status_notes_are_updates():
     from orch import relay_view
 
-    assert relay_view.is_update("text", "ORCH-9 is stuck. x", None)
+    assert relay_view.is_update("text", "ORCH-9 is blocked. x", None)
+    assert relay_view.is_update("text", "ORCH-9 is stuck. x", None)  # sent before ORCH-4857
     assert not relay_view.is_update("text", "Lunch at noon?", None)
 
 
@@ -3823,7 +3831,7 @@ def test_needs_repaired_device_on_home(proj, monkeypatch, state, expected):
     if expected:
         assert rows[0]["id"] == "relay:device-key:ph_phone000001"
         assert "cannot answer yet" in rows[0]["text"]
-        assert "Relay, Contacts" in rows[0]["text"]
+        assert "Open Relay to accept it" in rows[0]["text"]
         assert rows[0]["actions"] == [{"label": "Later", "later": True}]
 
 
@@ -4014,6 +4022,66 @@ def test_a_skill_refresh_that_fails_half_way_keeps_every_skill_whole(proj, run, 
     assert (b / "SKILL.md").read_text().endswith("new") and not old.exists()
 
 
+def test_two_refreshes_at_once_never_take_each_others_files(proj, run, rel, monkeypatch):
+    """ORCH-4459: right after `orch addon add relay` the background service refreshed too. Both used the one
+    .orch/tmp-refresh folder, and the first to finish deleted the other's workspaces.json before it moved."""
+    import threading
+
+    from orch import relay
+
+    connect(run, rel)
+    real, first_in, second_asked = relay._commit, threading.Event(), threading.Event()
+    calls, errors = [], []
+
+    def slow_commit(*a):
+        calls.append(1)
+        if len(calls) == 1:  # the first waits with its files staged until the second had time to get here
+            first_in.set()
+            second_asked.wait(5)
+            time.sleep(0.3)
+        real(*a)
+
+    monkeypatch.setattr(relay, "_commit", slow_commit)
+
+    def go():
+        try:
+            relay.refresh(proj)
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    a, b = threading.Thread(target=go), threading.Thread(target=go)
+    a.start()
+    assert first_in.wait(5)
+    b.start()
+    second_asked.set()
+    a.join(20), b.join(20)
+    assert not errors and len(calls) == 2
+    assert (proj / ".agents/skills/orch-relay/workspaces.json").is_file()
+    assert not (proj / ".orch/tmp-refresh").exists() and not (proj / ".orch/refresh.lock").exists()
+
+
+def test_an_older_answer_never_replaces_a_newer_refresh(proj, run, rel, monkeypatch):
+    """ORCH-4459: a refresh whose answer came before another refresh went in asks the relay again."""
+    from orch import relay
+
+    connect(run, rel)
+    rel.snapshot.update(version=5)
+    real, asked = relay._api, []
+
+    def slow(root, method, path, *a, **kw):
+        out = real(root, method, path, *a, **kw)
+        if path == "/v1/refresh":
+            asked.append(1)
+            if len(asked) == 1:  # while this answer (5) is on its way, another refresh brings 6 in
+                rel.snapshot.update(version=6)
+                relay.refresh(proj)
+        return out
+
+    monkeypatch.setattr(relay, "_api", slow)
+    relay.refresh(proj)
+    assert json.loads((proj / ".orch/secrets/shared.json").read_text())["version"] == 6 and len(asked) == 3
+
+
 def _locked_replace(monkeypatch, match):
     """procs.replace (every state write of net.write_atomic) raises a Windows lock for targets whose name
     matches, until undone."""
@@ -4072,3 +4140,27 @@ def test_a_locked_seen_list_keeps_the_message_unseen_and_handles_it_once_later(p
     assert "m_text000000003985" in relay.seen(proj)
     rows = [r for r in relay.pickups(proj) if r["id"] == "m_text000000003985"]
     assert len(rows) == 1 and len(runs.undelivered(proj, rows[0]["ticket"])) == 1
+
+
+@pytest.mark.parametrize(
+    "can_send, accepts_from, messages, files",
+    [
+        ({"text": True}, {"text": True}, "both", "none"),
+        ({"text": True}, {}, "out", "none"),
+        ({}, {"text": True}, "in", "none"),
+        ({"text": True, "files": True}, {"text": True}, "both", "out"),
+        ({"files": True}, {}, "none", "out"),
+        ({}, {}, "none", None),
+    ],
+)
+def test_a_workspace_card_says_texts_apart_from_files(proj, can_send, accepts_from, messages, files):
+    """ORCH-5368: with texts only the card said "No messages or files yet"."""
+    from orch import cli_clients, relay_view
+
+    row = {"id": "ws_textonly01", "name": "Office", "can_send": can_send, "accepts_from": accepts_from}
+    path = proj / ".agents" / "skills" / "orch-relay" / "workspaces.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"workspaces": [row]}), encoding="utf-8")
+    (card,) = relay_view._cards(proj, [], [])["items"]
+    assert (card["messages"], card.get("files")) == (messages, files)
+    assert (cli_clients._card_words(card) == "no messages or files") is (messages == "none" and files is None)

@@ -1401,7 +1401,17 @@ pub fn push_form(m: &Value) -> Option<Value> {
         _ => return None,
     };
     let mut body = json!({"text": s(m, "summary")});
-    for k in ["update", "by", "group", "group_ref"] {
+    // the result fields and `review` are carried so phone::push_message keeps its rules on the one feed too:
+    // a reply to the person's own answer is never pushed, a ticket in Review is pushed once
+    for k in [
+        "update",
+        "by",
+        "group",
+        "group_ref",
+        "review",
+        "review_result",
+        "proposal_result",
+    ] {
         if let Some(v) = m["body"].get(k) {
             body[k] = v.clone();
         }
@@ -1411,6 +1421,9 @@ pub fn push_form(m: &Value) -> Option<Value> {
     if let Some(t) = m["ticket"]["id"].as_str() {
         q["ticket"] = t.into();
         q["key"] = m["ticket"]["key"].clone();
+    }
+    if let Some(st) = m["body"]["ticket_view"]["status"].as_str() {
+        q["status"] = st.into(); // ORCH-5921: "Done" rings only where the ticket's news are on (news.rs)
     }
     // ORCH-3183: the phone shows a push's words only when the workspace's envelope over them checks out
     // (ORCH-1296). The envelope covers the whole message, so it rides along only when the message holds
@@ -1500,6 +1513,32 @@ fn pair_list(c: &Connection, sender: &str, to: &str) -> Vec<&'static str> {
     out
 }
 
+/// ORCH-4843: `sender` sent, got or was asked to run the stored message `id`. For anyone else the message answers
+/// like one that does not exist, so a reply cannot probe which message ids exist.
+fn knows(c: &Connection, id: &str, parties: [&str; 3], sender: &str) -> Res<bool> {
+    let phone = sender_kind(sender) == "ph";
+    if parties.iter().any(|p| {
+        *p == sender || (phone && valid_id(p, "ws_", 10) && store::phone_reaches(c, sender, p))
+    }) {
+        return Ok(true);
+    }
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM fan_rows f JOIN messages m ON m.seq=f.seq WHERE m.id=?1 AND f.ws=?2)",
+        [id, sender],
+        |r| r.get(0),
+    )?)
+}
+
+/// [`knows`] for a stored `orch.msg/2` item.
+pub(crate) fn knows_item(c: &Connection, id: &str, item: &Value, sender: &str) -> Res<bool> {
+    let parties = [
+        s(item, "from"),
+        s(item, "to"),
+        s(&item["command"], "target"),
+    ];
+    knows(c, id, parties, sender)
+}
+
 /// The relay's check of a `state` message (§6.5), from what the relay itself holds. The receiver checks again with
 /// its own records (decisions, grants on record, read marks); the relay only lets through what its records allow.
 fn check_state(c: &Connection, key: &Key, sender: &str, m: &Value) -> Res<()> {
@@ -1513,8 +1552,10 @@ fn check_state(c: &Connection, key: &Key, sender: &str, m: &Value) -> Res<()> {
                 let q = store::get_msg(c, s(st, "of"))?;
                 return match q {
                     Some(q) if q.from == sender => Ok(()),
-                    Some(_) => refuse("only the one who asked settles it"),
-                    None => Err(not_found("No such message to update.")),
+                    Some(q) if knows(c, s(st, "of"), [&q.from, &q.to, ""], sender)? => {
+                        refuse("only the one who asked settles it")
+                    }
+                    _ => Err(not_found("No such message to update.")),
                 };
             };
             let owner = if s(&item, "kind") == "command" {
@@ -1523,6 +1564,9 @@ fn check_state(c: &Connection, key: &Key, sender: &str, m: &Value) -> Res<()> {
                 s(&item, "from")
             };
             if owner != sender {
+                if !knows_item(c, s(st, "of"), &item, sender)? {
+                    return Err(not_found("No such message to update."));
+                }
                 return refuse("only the item's owner settles it");
             }
             Ok(())
@@ -1581,12 +1625,15 @@ fn check_reply(c: &Connection, key: &Key, sender: &str, m: &Value) -> Res<()> {
         return Ok(());
     }
     let rt = s(m, "reply_to");
-    let Some(item) = stored(c, key, rt)? else {
-        return Err(not_found(if sub == "answer" {
+    let unknown = || {
+        not_found(if sub == "answer" {
             "No such request to answer."
         } else {
             "No such command to decide."
-        }));
+        })
+    };
+    let Some(item) = stored(c, key, rt)? else {
+        return Err(unknown());
     };
     let want = if sub == "answer" {
         "request"
@@ -1608,6 +1655,9 @@ fn check_reply(c: &Connection, key: &Key, sender: &str, m: &Value) -> Res<()> {
         s(&item["command"], "target") == sender && s(&item, "from") == to
     };
     if s(&item, "kind") != want || !mine {
+        if !knows_item(c, rt, &item, sender)? {
+            return Err(unknown());
+        }
         return Err(not_allowed(format!(
             "That is not a {want} for you to settle."
         )));

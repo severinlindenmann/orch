@@ -220,17 +220,46 @@ test('the add-on frame takes the keyboard on load, never from a field or an open
   assert.match(settings, /frame\.addEventListener\('load', \(\) => frameTakesKeys\(frame\)\)/);
 });
 // ORCH-677: an address of a ticket that does not exist says so, once; the pane keeps the keyboard through a repaint.
-test('an unknown ticket address says so once, once the tickets are loaded', () => {
-  const ctx = {state:{tickets:[{id:'t_abc12345'}]}, snapshot:false};
+// ORCH-5728: a ticket made a moment ago is not in the page's tickets yet, so the line waits a few seconds first.
+function liveAddressRig(ids) {
+  const ctx = {state:{tickets:ids.map(id => ({id}))}, snapshot:false}, said = [], opened = [], timers = [];
   vm.createContext(ctx); vm.runInContext(liveSource, ctx);
-  const said = [], say = t => said.push(t), layer = {open() {}}, known = id => id === 't_abc12345';
-  const r = hash => ({kind:'live', id:'focus', path:hash.replace('#addon/focus/', ''), hash});
-  assert.equal(ctx.liveOpenFromAddress(r('#addon/focus/t/t_zzz'), layer, known, say), false);
-  assert.equal(ctx.liveOpenFromAddress(r('#addon/focus/t/t_zzz'), layer, known, say), false);
-  assert.deepEqual(said, ['There is no ticket with this address. Find it on the Tickets page.']);
-  ctx.state = {tickets:[]};
-  assert.equal(ctx.liveOpenFromAddress(r('#addon/focus/t/t_yyy'), layer, known, say), false, 'tickets not loaded yet: no word');
-  assert.equal(said.length, 1);
+  const known = id => ctx.state.tickets.some(t => t.id === id) || null;
+  const paint = hash => ctx.liveOpenFromAddress({kind:'live', id:'focus', path:hash.replace(/^#addon\/focus\/?/, ''), hash},
+    {open:id => opened.push(id)}, known, t => said.push(t), (fn, ms) => timers.push({fn, ms}));
+  return {ctx, said, opened, timers, paint, wait:() => timers.splice(0).forEach(t => t.fn())};
+}
+const NO_TICKET = 'There is no ticket with this address. Find it on the Tickets page.';
+test('an unknown ticket address says so once, a few seconds after the tickets are loaded', () => {
+  const x = liveAddressRig([]);
+  assert.equal(x.paint('#addon/focus/t/t_zzz'), false);
+  x.wait(); assert.deepEqual(x.said, [], 'tickets not loaded yet: no word');
+  x.ctx.state = {tickets:[{id:'t_abc12345'}]};
+  x.paint('#addon/focus/t/t_zzz'); x.paint('#addon/focus/t/t_zzz');
+  assert.deepEqual(x.said, [], 'not at once: it may have been made a moment ago');
+  assert.equal(x.timers.length, 1); assert.ok(x.timers[0].ms >= 3000 && x.timers[0].ms <= 6000);
+  x.wait(); assert.deepEqual(x.said, [NO_TICKET]);
+  x.paint('#addon/focus/t/t_zzz'); x.wait(); assert.equal(x.said.length, 1, 'once per address');
+  assert.deepEqual(x.opened, []);
+});
+test('the address of a ticket made a moment ago opens it once the page knows it, with no word before', () => {
+  const x = liveAddressRig(['t_abc12345']);
+  assert.equal(x.paint('#addon/focus/t/t_new12345'), false);
+  x.ctx.state = {tickets:[{id:'t_abc12345'}, {id:'t_new12345'}]};
+  assert.equal(x.paint('#addon/focus/t/t_new12345'), true);
+  x.wait(); x.paint('#addon/focus/t/t_new12345');
+  assert.deepEqual(x.opened, ['t_new12345'], 'opened once'); assert.deepEqual(x.said, []);
+});
+test('a person who left the unknown address hears nothing about it', () => {
+  const x = liveAddressRig(['t_abc12345']);
+  x.paint('#addon/focus/t/t_zzz'); x.paint('#addon/focus'); x.wait(); assert.deepEqual(x.said, []);
+  x.paint('#addon/focus/t/t_zzz'); x.paint('#addon/focus/t/t_abc12345'); x.wait();
+  assert.deepEqual(x.said, []); assert.deepEqual(x.opened, ['t_abc12345']);
+});
+test('a person who comes back to an unknown address hears it once', () => {
+  const x = liveAddressRig(['t_abc12345']);
+  x.paint('#addon/focus/t/t_zzz'); x.paint('#addon/focus'); x.paint('#addon/focus/t/t_zzz'); x.wait();
+  assert.deepEqual(x.said, [NO_TICKET]);
 });
 test('the layer puts the keyboard back into the pane after a repaint, until the person acts', () => {
   const layerSrc = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/live-layer.js'), 'utf8');

@@ -31,6 +31,7 @@ HUMAN_ONLY = {
     "relay signin",  # a person pins the relay door (ORCH-3033; helpers are refused)
     "relay group add",  # a person adds a workspace to a chat (helpers are refused: they use ask-add)
     "ticket changes",  # a person sends a Review ticket back (agents are refused)
+    "run own-passes",  # ORCH-5761: the background service asks this once a minute, nobody types it
     "run history",  # a person reads or continues an earlier chat (Focus; agents are refused to continue)
     "run take-back",  # a person takes back a waiting message (agents are refused)
     "run continue",  # ORCH-3272: a person's Send in a stopped helper's chat (agents are refused)
@@ -125,7 +126,7 @@ def variants(name: str):
     if name == "orch-relay":
         keys = ["connected", "workspaces", "files", "delegate", "start", "phones", "webhooks"]
     elif name == "orch-publish":
-        keys = ["connected", "files", "apps", "permanent", "public"]
+        keys = ["connected", "files", "apps", "permanent", "public", "raw"]
     else:
         keys = list((skillrender.description_spec(SKILLS[name]) or {}).get("service_facts", {}))
     for vals in itertools.product([False, True], repeat=len(keys)):
@@ -356,7 +357,7 @@ def test_refresh_writes_only_on_change(proj, capsys):
         ' "rights": {"files": true, "apps": false, "permanent": true, "public": false}}'
     )
     assert skillrender.refresh_skills(proj) == ["publish"]
-    assert "they apply from the next agent session" in capsys.readouterr().err
+    assert "helpers use them from their next session" in capsys.readouterr().err
     text = skill.read_text(encoding="utf-8")
     assert "--permanent" in text and "--public" not in text and "orch publish app" not in text
 

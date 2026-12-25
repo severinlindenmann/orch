@@ -200,7 +200,7 @@ def test_the_owner_turns_the_dispatcher_on_from_a_card(tk, run, person_grant):
     q = _card(run, tid, "orch config set workflow.dispatcher on", "--option", "Leave it off for now")
     spec = q["card"]["run"]
     assert spec["op"] == {"verb": "config.set", "key": "workflow.dispatcher", "value": "on"}
-    assert spec["changes"].startswith("orch starts Ready tickets by itself")
+    assert spec["changes"].startswith("orch starts To do tickets by itself")
     assert spec["undo"] == "orch config set workflow.dispatcher off"
     person_grant(root)
     code, out, err = _run_card(run, root, tid, q["id"])
@@ -776,6 +776,50 @@ def test_the_card_answers_itself_only_after_exit_0_and_a_green_check(tk, run, si
     assert got["answer"] == "I ran it" and got["answered_by"] == ME and got["via"] == "terminal"
     assert got["decision"]["ran"]["check"] == "codex"
     assert "The card is answered" in said[-1]
+
+
+def _asked_by_a_sub_tickets_helper(run, monkeypatch, parent, command):
+    """ORCH-5659: the helper of a sub-ticket asks the run card on its parent. Returns (sub, question) and
+    the list every answer handed on lands in, as (the ticket whose helper gets it, the entry)."""
+    from orch import runs_live
+
+    code, out, err = run("ticket", "new", "Upload the build", "--parent", parent, "--json", "--by", ME)
+    assert code == 0, out + err
+    sub = json.loads(out)["id"]
+    monkeypatch.setenv("ORCH_RUN", "r_sub12345")
+    monkeypatch.setenv("ORCH_TICKET", sub)
+    q = _card(run, parent, command)
+    monkeypatch.delenv("ORCH_RUN")
+    monkeypatch.delenv("ORCH_TICKET")
+    assert q["from_ticket"] == sub
+    passed = []
+    monkeypatch.setattr(
+        runs_live,
+        "pass_answer",
+        lambda root, tid, entry, by, **k: passed.append((runs_live.answer_target(root, tid, entry), entry)),
+    )
+    return sub, q, passed
+
+
+def test_review_run_hands_the_answer_to_the_sub_tickets_helper_that_asked(tk, run, person_grant, monkeypatch):
+    root, tid = tk
+    sub, q, passed = _asked_by_a_sub_tickets_helper(
+        run, monkeypatch, tid, "orch config set workflow.reviewer_look on"
+    )
+    person_grant(root)
+    code, out, err = _run_card(run, root, tid, q["id"])
+    assert code == 0 and json.loads(out)["answered"], out + err
+    assert [(to, e["id"], e["answer"]) for to, e in passed] == [(sub, q["id"], "I ran it")]
+
+
+@POSIX
+def test_a_sign_in_from_the_card_tells_the_sub_tickets_helper_that_asked(tk, run, signin_here, monkeypatch):
+    root, tid = tk
+    sub, q, passed = _asked_by_a_sub_tickets_helper(run, monkeypatch, tid, "codex login")
+    monkeypatch.setattr(runcard, "_green", lambda root, name, exe=None: True)
+    _start(root, tid, q["id"])
+    assert runcard.signin(Path(root), tid, q["id"], _nonce(signin_here), say=lambda s: None) == 0
+    assert [(to, e["id"], e["answer"]) for to, e in passed] == [(sub, q["id"], "I ran it")]
 
 
 @POSIX

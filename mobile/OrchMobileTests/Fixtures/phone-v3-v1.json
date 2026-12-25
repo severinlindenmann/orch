@@ -387,11 +387,20 @@
   },
   {
    "name": "no-client-id",
-   "ok": false,
-   "why": "client_id is required",
+   "ok": true,
+   "why": "client_id is optional (app before v3); no dedupe",
    "request": {
     "to": "ws_pilatus001",
     "text": "Hi"
+   },
+   "built": {
+    "schema": "orch.msg/1",
+    "from": "ph_iphone0001",
+    "to": "ws_pilatus001",
+    "type": "text",
+    "body": {
+     "text": "Hi"
+    }
    }
   },
   {
@@ -1056,6 +1065,73 @@
      ]
     }
    }
+  },
+  {
+   "name": "load-on-open",
+   "ok": true,
+   "why": "ORCH-3541: the person opened a ticket; only the ticket and load",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d",
+    "ticket": "t_q3sum1",
+    "load": true
+   },
+   "built": {
+    "schema": "orch.msg/1",
+    "from": "ph_iphone0001",
+    "to": "ws_pilatus001",
+    "type": "text",
+    "ticket": "t_q3sum1",
+    "body": {
+     "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d",
+     "load": true
+    }
+   }
+  },
+  {
+   "name": "load-without-ticket",
+   "ok": false,
+   "why": "a load names the ticket",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d",
+    "load": true
+   }
+  },
+  {
+   "name": "load-with-text",
+   "ok": false,
+   "why": "a load carries nothing else",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d",
+    "ticket": "t_q3sum1",
+    "load": true,
+    "text": "hi"
+   }
+  },
+  {
+   "name": "load-false",
+   "ok": false,
+   "why": "load is only ever true",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d",
+    "ticket": "t_q3sum1",
+    "load": false
+   }
+  },
+  {
+   "name": "load-in-general",
+   "ok": false,
+   "why": "a load is never General",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d",
+    "ticket": "t_q3sum1",
+    "load": true,
+    "general": true
+   }
   }
  ],
  "answer": [
@@ -1070,11 +1146,12 @@
   },
   {
    "name": "without-client-id",
-   "ok": false,
+   "ok": true,
    "request": {
     "question_message_id": "m_q1date0ts0000001",
     "answer": "TIMESTAMP"
-   }
+   },
+   "why": "client_id is optional (app before v3); no dedupe"
   }
  ],
  "settings_patch": [
@@ -1156,6 +1233,26 @@
    "request": {
     "muted_until": null
    }
+  },
+  {
+   "name": "hide",
+   "ok": true,
+   "request": {"hidden": true}
+  },
+  {
+   "name": "show-and-unmute",
+   "ok": true,
+   "request": {"hidden": false, "muted_until": null}
+  },
+  {
+   "name": "hidden-word",
+   "ok": false,
+   "request": {"hidden": "yes"}
+  },
+  {
+   "name": "hidden-null",
+   "ok": false,
+   "request": {"hidden": null}
   },
   {
    "name": "missing",
@@ -1243,6 +1340,26 @@
     }
    },
    "spoken": ""
+  },
+  {
+   "name": "links-in-brackets-quotes-angles",
+   "body": {
+    "text": "Done (https://pub.example/a/demo/?token=apv_FAKE1) and \"https://pub.example/f/f_1#k=FAKE2\" or <HTTPS://pub.example/a/b/?token=apv_FAKE3>, [x](https://pub.example/f/f_2#k=FAKE4) 'https://pub.example/a/c/?token=apv_FAKE5'.",
+    "speak": {
+     "lang": "en"
+    }
+   },
+   "spoken": "Done link and link or link link link"
+  },
+  {
+   "name": "link-glued-to-a-word",
+   "body": {
+    "text": "See:https://pub.example/a/x/?token=apv_FAKE6 or ftp://files.example/y, https:*//pub.example/f/f_3#k=FAKE7 pub.example/a/z/?token=apv_FAKE8 now.",
+    "speak": {
+     "lang": "en"
+    }
+   },
+   "spoken": "link or link link link now."
   }
  ],
  "artifact_ids": [

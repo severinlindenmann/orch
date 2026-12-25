@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import jsonschema
 import pytest
@@ -27,9 +28,26 @@ from orch_factory.store import Store
 PNG = b"\x89PNG\r\n\x1a\nfake"
 
 
-def request(srv, path, method="GET", headers=None, host=None):
+@pytest.fixture(autouse=True)
+def _vouch_key(monkeypatch):
+    """The workspace's private vouch key, without a real key folder (its own tests: test_vouched_for in core)."""
+    from orch import pagesession
+
+    monkeypatch.setattr(
+        pagesession, "vouch_key", lambda root, create=False: "workspace-vouch-key-" + "k" * 30
+    )
+
+
+def reader():
+    """What the dashboard sends for a signed-in person who only reads."""
+    from orch import pagesession
+
+    return {pagesession.READ_VOUCH_HEADER: pagesession.read_vouch_key(Path())}
+
+
+def request(srv, path, method="GET", headers=None, host=None, signed_in=True):
     port = srv.server_address[1]
-    h = {"Host": host or f"127.0.0.1:{port}", **(headers or {})}
+    h = {"Host": host or f"127.0.0.1:{port}", **(reader() if signed_in else {}), **(headers or {})}
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     c.request(method, path, headers=h)
     r = c.getresponse()
@@ -86,8 +104,9 @@ def test_home_lists_orders_in_every_phase(ws, run, srv, proposal):
     order, _ = started(ws, run)
     code, home, r = get(srv, "/api/home")
     assert code == 200 and r.getheader("Cache-Control") == "no-store"
-    assert set(home) == {"generated_at", "orders", "autopilot", "day_limit", "watcher", "workspace"}
+    assert set(home) == {"generated_at", "orders", "autopilot", "day_limit", "watcher", "paused", "workspace"}
     assert home["autopilot"] is None and home["day_limit"] is None and home["watcher"] is False
+    assert home["paused"] is None
     by = {o["id"]: o for o in home["orders"]}
     assert all(ORDER_KEYS <= set(o) for o in by.values())
     assert by[draft]["phase"] == "draft" and by[draft]["open"] is None and by[draft]["line"] == []
@@ -400,6 +419,28 @@ def test_an_order_whose_helper_ended_without_a_draft_offers_start_helper(ws, srv
     assert _home_row(srv, order)["needs_helper"] is False  # the draft waits for the person instead
 
 
+def test_a_draft_says_when_your_helper_plans_the_run(ws, run, srv):
+    """ORCH-5116: after Plan the run the card said the helper works on the draft."""
+    order = run("idea", "Idea", "--file", "-", data=b"v1")["order"]
+    _set_status(ws, order, "active")
+    (ws / "live-runs").write_text(order)
+    plan, change = "Now plan the run: propose the whole run", "Change the draft: shorter"
+    for sent, planning in (
+        ([], False),
+        ([plan], True),
+        ([plan, "And a map please"], True),
+        ([plan, change], False),
+        ([change, plan], True),
+    ):
+        (ws / "sent-input").write_text(json.dumps(sent))
+        row = _home_row(srv, order)
+        assert row["working"] is True and row["planning"] is planning, sent
+    (ws / "live-runs").write_text("")  # its run ended: nobody plans
+    assert _home_row(srv, order)["planning"] is False
+    js = _page_js()  # the server reads the words the page sends
+    assert f"'{pageapi.PLAN_WORDS} " in js and f"'{pageapi.CHANGE_WORDS} '" in js
+
+
 def test_working_is_only_looked_up_for_drafts(ws, run, srv, proposal):
     """A proposed or started order keeps core's word (Working = an agent on it): no extra run status call."""
     order = run("idea", "Idea", "--file", "-", data=b"v1")["order"]
@@ -574,6 +615,21 @@ def test_bad_host_is_403(srv):
         assert request(srv, "/api/home", host=host)[0] == 403, host
         assert request(srv, "/", host=host)[0] in (200, 403)  # pages follow the shared rule; api never passes
     assert request(srv, "/api/home", host=f"localhost:{srv.server_address[1]}")[0] == 200
+
+
+def test_reads_need_the_dashboards_word_on_this_computer_too(srv):
+    """ORCH-4975: a program on this computer sets Host and Sec-Fetch-Site freely; only the vouch opens /api/."""
+    order = "/api/order/t_abc123"
+    paths = ("home", "autopilot", "reach")
+    for path in (*("/api/" + p for p in paths), order, order + "/draft/1", order + "/file/a.png",
+                 order + "/stop/1/scan", order + "/result/t_abc124/a.png"):  # fmt: skip
+        code, body, _ = request(srv, path, signed_in=False)
+        assert code == 403 and body.startswith(b"Sign in to "), path
+        guess = {"X-Orch-Reader": "guess", "X-Orch-Person": "guess"}
+        assert request(srv, path, headers=guess, signed_in=False)[0] == 403, path
+        assert request(srv, path)[0] != 403, path
+    for path in ("/", "/web/factory.js", "/kit/tokens.css"):
+        assert request(srv, path, signed_in=False)[0] == 200, path
 
 
 def test_cross_site_api_read_is_403(srv):
@@ -760,8 +816,8 @@ def test_status_and_start_return_the_page_url(ws, run, monkeypatch):
         status = run("status")
         assert status["url"] == out["url"] and status["pid"] == out["pid"]
         assert service.page_url(ws) == out["url"]
-        code, home, _ = http_get(out["url"], "/api/home")
-        assert code == 200 and home["watcher"] is True
+        assert http_get(out["url"], "/api/home") == 403  # its own address, no sign-in (ORCH-4975)
+        assert pageapi.home(ws)["watcher"] is True
         view = run("view")
         assert any(
             b.get("title") == "Factory page" and b["items"][0]["link"] == "addon:" for b in view["blocks"]
@@ -777,8 +833,7 @@ def http_get(url, path):
     host = url.removeprefix("http://")
     c = http.client.HTTPConnection(host, timeout=10)
     c.request("GET", path, headers={"Host": host})
-    r = c.getresponse()
-    return r.status, json.loads(r.read()), r
+    return c.getresponse().status
 
 
 def test_page_url_needs_a_verified_watcher(ws):
@@ -827,7 +882,8 @@ def test_page_script_never_writes_html():
     js = (Path(__file__).resolve().parents[1] / "src/orch_factory/web/factory.js").read_text(encoding="utf-8")
     assert not re.search(r"innerHTML|outerHTML|insertAdjacent|document\.write|srcdoc|eval\(|new Function", js)
     for target in re.findall(r"""['"](/#[a-z-]+)""", js):
-        assert target in ("/#ticket", "/#chat", "/#settings", "/#sign-in"), target
+        assert target in ("/#ticket", "/#chat", "/#settings", "/#sign-in", "/#home"), target
+    assert js.count("/#home") == 1  # the paused notice: Home has the Turn on (ORCH-5113)
     # the one Settings link goes to Factory's own part of Settings (D6, ORCH-2315)
     assert "'/#settings/addons/factory'" in js
 
@@ -909,6 +965,13 @@ def test_handover_crew_rows_use_one_plain_word_mapping(ws, run, srv):
 
 
 # ---- fix wave b5: the page frame first, the newest draft, the draft's questions as cards ----------------------
+
+
+def test_opened_without_the_sign_in_the_page_says_where_to_open_it():
+    """ORCH-4975: a 403 is not "did not answer in time" with a Try again that can never work."""
+    js = _page_js()
+    assert "{status: response.status}" in js and "error.status === 403" in js
+    assert "'Sign in to see Factory'" in js
 
 
 def _page_js():
@@ -1318,12 +1381,10 @@ def test_a_stopped_factory_names_the_workspace_and_viewing_starts_nothing(ws, ru
 
 
 def test_the_workspace_s_own_name_is_shown_when_it_has_one(ws, run, srv, monkeypatch):
-    import types
+    from orch import config
 
     order, _ = started(ws, run)
-    config = types.SimpleNamespace(workspace_name=lambda root: "Acme marketing")
-    monkeypatch.setitem(sys.modules, "orch", types.SimpleNamespace(config=config))
-    monkeypatch.setitem(sys.modules, "orch.config", config)
+    monkeypatch.setattr(config, "workspace_name", lambda root: "Acme marketing")
     assert get(srv, "/api/home")[1]["workspace"] == "Acme marketing"
     assert _home_row(srv, order)["waiting"] == {"kind": "watcher", "workspace": "Acme marketing"}
 
@@ -1342,6 +1403,67 @@ def test_other_waits_and_a_running_factory_never_name_the_workspace(ws, run, srv
         "kind": "you",
         "task": "Booking form",
     }  # your answer comes first
+
+
+def test_a_paused_workspace_says_so_at_once_on_the_list_and_the_order(ws, run, srv, monkeypatch):
+    """ORCH-5113: while automation is paused the page said Factory starts the helper again in a few minutes, and after
+    the first refused start a terminal command."""
+    from test_flow import edit
+
+    from orch_factory import watch
+
+    monkeypatch.setattr(pageapi, "_watcher_on", lambda root: True)
+    paused = {"reason": "Disk almost full"}
+    monkeypatch.setattr(pageapi, "_paused", lambda root: paused)
+    order, _ = started(ws, run)
+    both = lambda: [_home_row(srv, order)["waiting"], get(srv, f"/api/order/{order}")[1]["waiting"]]
+    assert both() == [{"kind": "paused"}] * 2  # at once, before any start was refused
+    assert get(srv, "/api/home")[1]["paused"] == paused
+    assert _home_row(srv, order)["next_stop_at"] is None
+    (ws / "fail-run").write_text("Automation is paused in this workspace. Turn it back on with: orch resume.")
+    assert watch.once(ws) == [] and watch.held(Store(ws))
+    assert both() == [{"kind": "paused"}] * 2  # never the terminal command
+    run("next", order)
+    tid = run("crew", "add", order, "booking-form")["ticket"]
+    until = "2026-11-17T20:25:00+01:00"
+    edit(ws, tid, lambda t: t.update(status="waiting", waiting_on={"kind": "time", "until": until}))
+    assert both() == [{"kind": "paused"}] * 2  # the time alone does not move it on
+    edit(ws, tid, lambda t: t.update(questions=[{"id": "q1", "text": "Which colour?", "answer": None}]))
+    assert both() == [{"kind": "you", "paused": True, "task": "Booking form"}] * 2
+    edit(ws, tid, lambda t: t.update(status="active", questions=[], waiting_on=None))
+    assert both() == [None, None]  # a helper that works already goes on
+    edit(ws, tid, lambda t: t.update(status="ready"))
+    paused = None  # turned on again: the old refusal is no reason any more
+    assert both() == [{"kind": "idle"}] * 2
+    assert get(srv, "/api/home")[1]["paused"] is None
+
+
+def test_the_pause_is_read_from_the_core(tmp_path, monkeypatch):
+    import sys
+    from types import ModuleType
+
+    brake = ModuleType("orch.brake")
+    orch = ModuleType("orch")
+    orch.brake = brake
+    monkeypatch.setitem(sys.modules, "orch", orch)
+    monkeypatch.setitem(sys.modules, "orch.brake", brake)
+    for rec, said in (
+        (None, None),
+        ({"by": "human:a"}, {"reason": ""}),
+        ({"reason": "Disk almost full."}, {"reason": "Disk almost full"}),
+    ):
+        brake.paused = lambda root, rec=rec: rec
+        assert pageapi._paused(tmp_path) == said
+    del brake.paused  # an older core
+    assert pageapi._paused(tmp_path) is None
+
+
+def test_the_pause_notice_leads_to_the_dashboards_own_turn_on():
+    js = _page_js()
+    assert "if (homeData.paused) next.push(pausedNotice(homeData.paused));" in js
+    body = js[js.index("function pausedNotice(paused)") : js.index("function showNotices(")]
+    assert "'Automation is paused'" in body and "link('Turn it on from Home', '/#home')" in body
+    assert "orch resume" not in js
 
 
 def test_a_stopped_factory_says_where_and_who_starts_it_with_no_button():
@@ -1390,6 +1512,19 @@ def test_a_parked_order_is_asked_again_and_the_persons_start_starts_it(ws, run, 
     core(ws, "answer", parked, out["question"], "Start", "--by", "human:anna")
     assert _home_row(srv, parked)["phase"] == "started"
     assert run("next", parked)["step"] == "start-crew"
+
+
+def test_an_order_says_when_it_is_ready_only_while_it_waits_for_start_or_runs(ws, run, srv, proposal):
+    order = run("idea", "Later")["order"]
+    q = run("propose", order, "--file", "-", data=proposal)["question"]
+    planned = json.loads(proposal)["time"]["eta_to"]
+    assert _home_row(srv, order)["eta"] == planned
+    core(ws, "answer", order, q, "Not now", "--by", "human:anna")
+    assert _home_row(srv, order)["phase"] == "parked" and _home_row(srv, order)["eta"] is None
+    q = run("act", "start", order, "--by", "human:anna")["question"]
+    core(ws, "answer", order, q, "Start", "--by", "human:anna")
+    row = _home_row(srv, order)
+    assert row["phase"] == "started" and row["eta"] == planned
 
 
 def test_only_a_person_starts_a_parked_order_and_only_a_parked_one(ws, run, proposal):
@@ -1646,7 +1781,7 @@ def test_next_pause_estimate_keeps_the_pace_in_bounds_and_waits_for_nothing_else
         assert pa._next_stop_at(d, None) == "2026-11-25T10:30:00Z"  # 2 tasks x 30 min x pace 0.5 (the floor)
         assert pa._next_stop_at({**d, "used": 1000}, None) == "2026-11-25T13:00:00Z"  # pace 3 at most
         assert pa._next_stop_at(d, {"kind": "starting"}) == "2026-11-25T10:30:00Z"
-        for kind in ("you", "time", "ticket", "held", "watcher", "stuck", "idle"):
+        for kind in ("you", "time", "ticket", "paused", "held", "watcher", "stuck", "idle"):
             assert pa._next_stop_at(d, {"kind": kind}) is None, kind
         assert pa._next_stop_at({**d, "open": {"n": 1}}, None) is None
         done = [{**x, "state": "done"} if x["stop"] else x for x in d["line"]]
@@ -1700,13 +1835,16 @@ def test_looks_are_refused_off_taste_items_twice_named_or_too_long(ws, run, item
     assert words in run("stop", order, "--file", "-", data=json.dumps(data).encode(), code=2)["error"]
 
 
-def test_look_cards_on_a_tiny_dom():
+@pytest.mark.parametrize(
+    "name", ["look-cards-dom.test.mjs", "draft-actions-dom.test.mjs", "order-page-dom.test.mjs"]
+)
+def test_the_page_on_a_tiny_dom(name):
     import shutil
     from pathlib import Path
 
     if not shutil.which("node"):
         pytest.skip("node is not installed")
-    test = Path(__file__).with_name("look-cards-dom.test.mjs")
+    test = Path(__file__).with_name(name)
     out = subprocess.run(["node", "--test", str(test)], check=False, capture_output=True, encoding="utf-8")
     assert out.returncode == 0, out.stdout + out.stderr
 

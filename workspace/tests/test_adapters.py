@@ -240,8 +240,9 @@ SANDBOX = ["-c", 'sandbox_mode="workspace-write"', "-c", 'approval_policy="never
 FULL = ["-c", 'sandbox_mode="danger-full-access"', *SANDBOX[2:]]  # the same "never ask" pair as below full
 CODEX = {"ask": SANDBOX, "auto": SANDBOX, "full": FULL}
 REACH_NOTE = (
-    "Codex can change files only in this folder and has no network at this permission level: "
-    "no other folders, no GitHub. A person can allow it with: orch config set workspace.permissions full"
+    "Codex can change files only in this folder and has no network at this permission level "
+    "(no GitHub, printer or online tools). "
+    "A person can allow it: orch config set workspace.permissions full"
 )
 
 
@@ -611,7 +612,7 @@ def test_user_entry_picks_a_builtin_adapter(proj):
     _agent(proj, "claude-work", command="ignored", adapter="claude")
     argv = adapters.render("claude-work", "fresh", "oneshot", {"prompt": "p", "new_session": NEW}, proj)
     assert argv[0] == "claude" and adapters.load("claude-work", proj)["name"] == "claude-work"
-    with pytest.raises(Refused, match="No agent called"):
+    with pytest.raises(Refused, match="No helper called"):
         adapters.load("nobody", proj)
 
 
@@ -770,7 +771,40 @@ def test_detect_env():
     assert d({}) is None
     assert d({"ORCH_AGENT": "mine", "CLAUDECODE": "1"}) == "mine"
     assert d({"CLAUDECODE": "1"}) == "claude" and d({"CLAUDE_CODE_ENTRYPOINT": "cli"}) == "claude"
-    assert d({"CODEX_HOME": "/x"}) == "codex"
+    assert d({"CODEX_THREAD_ID": "x"}) == "codex"
+
+
+CODEX_SETTINGS = {  # what Codex documents for a person's own shell
+    "CODEX_HOME": "/any/folder",
+    "CODEX_SQLITE_HOME": "/any/folder",
+    "CODEX_API_KEY": "x",
+    "CODEX_ACCESS_TOKEN": "x",
+    "CODEX_INSTALL_DIR": "/any/bin",
+    "CODEX_NON_INTERACTIVE": "1",
+}
+# Seen in a command Codex 0.172 itself ran with full access (its sandbox modes add CODEX_SANDBOX*).
+CODEX_MARKERS = (
+    "CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS",
+    "CODEX_CI",
+    "CODEX_SESSION_ID",
+    "CODEX_THREAD_ID",
+    "CODEX_TOOL_CALL_ID",
+    "CODEX_VERSION",
+)
+
+
+def test_a_persons_codex_settings_are_not_a_codex_session():
+    """ORCH-5286: CODEX_HOME or a key in a shell profile made orch refuse the person as a helper."""
+    assert adapters.detect_env(CODEX_SETTINGS) is None
+    assert adapters.human_environ({**CODEX_SETTINGS, "PATH": "/bin"}) == {**CODEX_SETTINGS, "PATH": "/bin"}
+
+
+@pytest.mark.parametrize("marker", [*CODEX_MARKERS, "CODEX_SANDBOX", "CODEX_A_NEWER_MARKER"])
+def test_a_command_inside_codex_is_still_codex(marker):
+    env = {**CODEX_SETTINGS, marker: "1"}
+    assert adapters.detect_env(env) == "codex" and adapters.detect_env({marker: "1"}) == "codex"
+    # inside Codex a setting may be the run's own key: nothing of Codex's is handed on
+    assert adapters.human_environ({**env, "PATH": "/bin"}) == {"PATH": "/bin"}
 
 
 def _fake_bin(dirpath: Path, name: str, version: str):

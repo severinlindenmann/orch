@@ -161,6 +161,8 @@ def run(args) -> int:
             if args.part == "mail"
             else "orch personal meetings companion  (or put your own recorder into ways/<name>/way.toml)"
             if args.part == "meetings"
+            else "orch personal mac status"
+            if args.part == "mac"
             else "put its way in into .orch/addons/personal/ways/<name>/way.toml, then orch personal ways on <name>",
         )
     if cmd == "remove":
@@ -442,6 +444,8 @@ def _meeting_text(d: dict) -> str:
     out = [d["data_note"], f"# {d['title']}", f"{_when(d['started'])} · {d['minutes']} min · {d['source']}"]
     if d["people"]:
         out.append("With: " + ", ".join(d["people"]))
+    if d.get("cut_words"):
+        out.append(d["cut_words"])
     out += ["", "Summary:", d["summary"] or "No summary yet."]
     if d["steps"]:
         out += ["", "Next steps:"]
