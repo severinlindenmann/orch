@@ -303,3 +303,51 @@ def test_second_check_finds_a_key_in_an_outside_markdown_address():
         assert phone_view._key_in_outside_address(bad, o, t), bad
     for good in (f"[x]({APP})", f"[x](<{APP}>)", f"[x](<{EVIL} y>) {APP}", "[x](https://other.example/)"):
         assert not phone_view._key_in_outside_address(good, o, t), good
+
+
+def _reference():
+    """The subscriber event functions of contracts/validate.py, taken out without running that script."""
+    import ast
+    import re
+    from pathlib import Path
+
+    wanted = {"MS_WS", "MS_CHAT", "MS_SUB_KEEP", "MS_SUB_STATE", "MS_SUB_RECEIVES"}
+    wanted |= {"ms_cutover", "ms_secret_mark", "ms_sub_text", "ms_sub_event"}
+    source = Path(__file__).resolve().parents[2] / "contracts" / "validate.py"
+    body = []
+    for node in ast.parse(source.read_text(encoding="utf-8")).body:
+        names = {t.id for t in getattr(node, "targets", []) if isinstance(t, ast.Name)}
+        if getattr(node, "name", None) in wanted or names & wanted:
+            body.append(node)
+    space = {"re": re}
+    exec(compile(ast.Module(body, []), "validate.py", "exec"), space)  # noqa: S102 - our own repo file
+    return space
+
+
+@pytest.mark.parametrize(
+    ("written", "whole", "cut", "secret"),
+    [
+        (f"{PUB}/f/AbCdEf12#k=… is ready\nMore below.", FILE, f"{PUB}/f/AbCdEf12", FILE_KEY),
+        (f"{PUB}/a/board/ is live\nMore below.", APP, f"{PUB}/a/board/", APP_TOKEN),
+    ],
+    ids=["file key", "app view token"],
+)
+def test_fanned_out_text_never_shows_a_subscriber_the_key_or_token(
+    proj, run, conn, written, whole, cut, secret
+):
+    """ORCH-5632: with fan-out the text to an own phone goes once to `person`, and its first line is the
+    summary a subscriber event keeps. The phone reads the whole link; the event (contracts/validate.py
+    ms_sub_event, the relay's fanout.rs replays the same vectors) holds neither the key nor the token."""
+    _shared(proj)
+    conn.snapshot["serves"] = ["fanout"]
+    assert run("relay", "refresh")[0] == 0
+    code, _, err = run("relay", "send", PHONE, written)
+    assert code == 0, err
+    m = conn.sent[-1]
+    assert m["schema"] == "orch.msg/2" and m["to"] == "person"
+    assert whole in m["summary"]  # the person's own devices read the whole link
+    case = {"message": m, "workspace_name": "Pilatus", "receives": ["updates", "questions", "results"]}
+    event = _reference()["ms_sub_event"](case)
+    assert event and event["message"]["summary"] == m["summary"].replace(whole, cut)
+    raw = json.dumps(event)
+    assert secret not in raw and "apv_" not in raw and "#k=" not in raw

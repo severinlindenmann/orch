@@ -39,6 +39,21 @@ final class AppModel {
     func dropSummaryMemoForTests() { summaryMemo = [:]; summaryKeys = WorkspaceSummaryKey.Memo(); ticketsMemo.drop(); revision &+= 1 }
     #endif
     private(set) var workspaces: [Workspace] = [] { didSet { revision &+= 1; rebuildGroups() } }
+    /// Workspace id -> when it was last heard from (ORCH-4238). It moves with every read of the list, so it is kept apart
+    /// from `workspaces`: there it emptied all prepared data and redrew every screen once a minute. Read `lastSeen(of:)`;
+    /// the `lastSeen` inside `workspaces` is the one from its last other change.
+    private(set) var contacts: [String: String] = [:]
+    func lastSeen(of workspaceId: String) -> String? { contacts[workspaceId] ?? workspace(workspaceId)?.lastSeen }
+    /// The workspace with its newest last contact.
+    func current(_ w: Workspace) -> Workspace { var w = w; w.lastSeen = contacts[w.id] ?? w.lastSeen; return w }
+    /// A new list: only what changed is set, and a moved last contact alone is no change of the list.
+    private func setWorkspaces(_ new: [Workspace]) {
+        let seen = Dictionary(new.compactMap { w in w.lastSeen.map { (w.id, $0) } }, uniquingKeysWith: { a, _ in a })
+        let same = workspaces.count == new.count && zip(workspaces, new).allSatisfy { $0.sameExceptContact($1) }
+        if contacts != seen { contacts = seen; contactsUnsaved = true }
+        if !same { workspaces = new }
+    }
+    @ObservationIgnored private var contactsUnsaved = false
     private(set) var questions: [Question] = [] { didSet { revision &+= 1 } }
     /// Texts between this phone and its workspaces, newest first.
     private(set) var messages: [PhoneMessage] = [] { didSet { revision &+= 1; if skipGroupRebuild { skipGroupRebuild = false } else { rebuildGroups() } } }
@@ -105,6 +120,9 @@ final class AppModel {
     var ticketLoads: [String: TicketLoad] = [:]
     /// When each ticket's full page was last asked for (not shown; one ask per ticket per `TicketLoad.again`).
     @ObservationIgnored var ticketLoadAsked: [String: Date] = [:]
+    /// An ask whose wait was cut off (the screen closed before the page came): the full page's revision it started
+    /// from and when it was sent (ORCH-5504, AppModel+Load.swift).
+    @ObservationIgnored var ticketLoadCut: [String: (base: Int?, at: Date)] = [:]
     /// Where the next `GET /v1/phone/items` goes on from (in memory: a new start reads the list again, oldest first).
     var v2Cursor: String?
     /// The relay has no item list (an older relay): asked again after a new start.
@@ -114,6 +132,8 @@ final class AppModel {
     var feedState: Bool?
     /// Where the next `GET /v1/feed` (and the live stream) goes on from: the relay's cursor, never a time.
     var feedCursor: String?
+    /// Read the whole feed again with the next pull (ORCH-5779: a workspace was accepted, or its listed key changed).
+    @ObservationIgnored var feedReread = false
     /// This start told the relay what the phone reads.
     var v2CapsTold = false
     /// Live feed items not shown yet: applied together a moment later, so a burst of items redraws once (ORCH-3276).
@@ -127,6 +147,10 @@ final class AppModel {
     private(set) var v2Pending: [String: String] = [:] { didSet { revision &+= 1 } }
     /// A decision keeps its client_id on every retry of the same choice (§3.1).
     var v2ClientIds: [String: String] = UserDefaults.standard.dictionary(forKey: "v2ClientIds") as? [String: String] ?? [:]
+    /// The message of a choice whose reply did not come, kept so a retry sends the very same one (§3.1, ORCH-5612).
+    var v2Choices: [String: JSONValue] = (UserDefaults.standard.data(forKey: "v2Choices")).flatMap { try? JSONDecoder().decode([String: JSONValue].self, from: $0) } ?? [:] {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(v2Choices), forKey: "v2Choices") }
+    }
     /// The read mark (chat lines) last sent per ticket chat key, so the same mark is not sent twice.
     var v2ReadSent: [String: Int] = UserDefaults.standard.dictionary(forKey: "v2ReadSent") as? [String: Int] ?? [:]
     /// Read marks from the workspaces already applied here, per chat id.
@@ -141,6 +165,11 @@ final class AppModel {
     @ObservationIgnored var dataGeneration = 0
     /// The live stream is connected now: it brings new items within a moment, so nothing needs to poll for them.
     @ObservationIgnored var liveUp = false
+    /// The pause before the stream is tried again, and between two looks whether the relay has one (tests shorten them).
+    @ObservationIgnored var livePause: (Int) -> Duration = { AppModel.livePause(after: $0) }
+    @ObservationIgnored var liveWait: Duration = .seconds(10)
+    /// Texts typed but not sent yet, one per chat, kept over a restart (DraftStore.swift).
+    @ObservationIgnored let drafts: DraftStore
     /// When the last refresh ended (a return to the app refreshes when this is older than a moment).
     @ObservationIgnored var lastRefreshAt: Date?
     func setV2Pending(_ id: String, _ v: String?) { v2Pending[id] = v }
@@ -153,6 +182,13 @@ final class AppModel {
         if let accepted { v2Accepted[id] = accepted }
         if let failed { v2Failed[id] = failed }
     }
+    /// ORCH-5780: a request's answer in its undo window (card id -> choice), and the own words last sent per card, so the
+    /// card can show them (memory only; the relay and the ticket keep them).
+    struct ChosenRequest { let card: RequestCard; let option: RequestCard.Option; var at = Date() }
+    private(set) var v2Chosen: [String: ChosenRequest] = [:]
+    func setV2Chosen(_ id: String, _ c: ChosenRequest?) { v2Chosen[id] = c }
+    @ObservationIgnored var v2ChosenTimers: [String: Task<Void, Never>] = [:]
+    var v2OwnWords: [String: String] = [:]
     func setReadState(_ r: ReadState) {
         guard r != readState else { return }
         readState = r; UserDefaults.standard.set(r.seen, forKey: "chatRead")
@@ -171,6 +207,7 @@ final class AppModel {
         let v = UserDefaults.standard.double(forKey: "undoSeconds")
         return .milliseconds(Int((v > 0 ? v : AppModel.defaultUndoSeconds) * 1000))
     }()
+    var undoSeconds: Double { Double(undoDelay.components.seconds) + Double(undoDelay.components.attoseconds) / 1e18 }
     var notificationsEnabled = true
 
 
@@ -183,6 +220,10 @@ final class AppModel {
     private(set) var held: [String: [PhoneMessage]] = [:]
     /// Ids of messages refused per workspace (a wrong, missing or changed signature, or the relay's copy differs).
     private(set) var notValid: [String: Set<String>] = [:]
+    /// Ids of messages per workspace that only "Accepted workspaces only" holds back (ORCH-5621): no envelope, from a
+    /// workspace the person has not accepted (an older orch). Nothing was changed, so they are counted apart from
+    /// `notValid`, and turning the switch off empties the count.
+    private(set) var needsUpdate: [String: Set<String>] = [:]
     /// "Accepted workspaces only" (Settings, ORCH-2517; contracts/msgsig.md): this phone's own switch, kept on this
     /// phone. On: a message without an envelope is not shown, from any workspace. No relay and no message can change
     /// it, only the person.
@@ -208,6 +249,10 @@ final class AppModel {
     private(set) var restoredFromSnapshot = false
     @ObservationIgnored private var snapshotTask: Task<Void, Never>?
     @ObservationIgnored private var snapshotRevision = -1
+    /// The kept lists are being read (off the main thread, ORCH-5789); nothing is fetched, sent or written before they are shown.
+    @ObservationIgnored private var restoring: Task<Void, Never>?
+    /// When old tickets were last let go, and how many were left (AppModel+V2 `tidied`).
+    @ObservationIgnored var feedTidied: (at: Date, tickets: Int) = (Date(), 0)
     /// Debounce before a changed state is written (tests shorten it).
     @ObservationIgnored var snapshotDelay: Duration = .seconds(2)
     /// The Chats list shows the loading placeholder only when there is nothing to show yet.
@@ -230,6 +275,7 @@ final class AppModel {
         self.session = session
         self.voiceMode = voiceMode
         self.outboxDirectory = outboxDirectory
+        self.drafts = DraftStore(besideOutbox: outboxDirectory)
         self.defaults = defaults
         self.signedOnly = AppModel.signedOnlyAtStart(defaults, useMock: useMock)
         self.credentialStore = credentialStore
@@ -264,7 +310,7 @@ final class AppModel {
             credentialsUnavailable = true; message = AppModel.credentialsUnavailableMessage
             if !owner.isEmpty { phase = .ready; restoreSnapshot(phoneId: owner) }
         case .missing:
-            box.wipe()
+            box.wipe(); drafts.wipe()
             if defaults.object(forKey: "pairedPhoneId") != nil {
                 message = AppModel.pairAgainMessage
                 defaults.removeObject(forKey: "pairedPhoneId")
@@ -272,7 +318,9 @@ final class AppModel {
             LocalSnapshotStore.delete(at: snapshotURL)
         }
         memoryWarning = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification,
-                                                               object: nil, queue: nil) { [bytes = blobCache] _ in bytes.empty() }
+                                                               object: nil, queue: nil) { [bytes = blobCache] _ in
+            bytes.empty(); NotificationCenter.default.post(name: .orchTextMemoEmpty, object: nil)
+        }
     }
 
     /// Reads the credentials again after an unavailable read (refresh, back in the app). Found: carry on with the same
@@ -296,7 +344,7 @@ final class AppModel {
             if !useMock { TrustStore.savePhoneId(c.phoneId) }
             defaults.set(c.phoneId, forKey: "pairedPhoneId")
             if outbox.phone != c.phoneId { outbox = Outbox(directory: outboxDirectory, phone: c.phoneId) }
-            if !hasLoaded && !restoredFromSnapshot { restoreSnapshot(phoneId: c.phoneId) }
+            if !hasLoaded && !restoredFromSnapshot && restoring == nil { restoreSnapshot(phoneId: c.phoneId) }
             if message == AppModel.credentialsUnavailableMessage { message = nil }
         case .missing:
             let paired = defaults.object(forKey: "pairedPhoneId") != nil
@@ -306,10 +354,27 @@ final class AppModel {
         }
     }
 
-    /// Cold launch: the last known rows, set through the normal setters (revision, groups) before the first frame.
+    /// Cold launch: the last known rows, read and tidied off the main thread (ORCH-5789: with 2,000 tickets the first
+    /// picture waited over a second for them), then shown. Everything that fetches, sends or writes waits for `restored()`.
     private func restoreSnapshot(phoneId: String) {
+        let url = snapshotURL, generation = dataGeneration, waiting = waitingTickets
+        restoring = Task { [weak self] in
+            let kept = await Task.detached(priority: .userInitiated) {
+                var s = LocalSnapshotStore.load(from: url, phoneId: phoneId)
+                s?.forgetOld(waiting: waiting)
+                return s
+            }.value
+            guard let self, generation == self.dataGeneration else { return }   // signed out meanwhile
+            if let kept { self.show(kept) }
+            self.restoring = nil
+        }
+    }
+
+    /// Returns once the kept lists are shown (at once when nothing is being read).
+    func restored() async { await restoring?.value }
+
+    private func show(_ s: LocalSnapshot) {
         let sp = PerfSignpost.begin("AppModel.restoreSnapshot"); defer { PerfSignpost.end(sp) }
-        guard let s = LocalSnapshotStore.load(from: snapshotURL, phoneId: phoneId) else { return }
         workspaces = s.workspaces
         // ORCH-4235: the rows were checked before they were saved; while the key that signed each one is still accepted
         // it is shown at once, without a check on the main thread
@@ -320,7 +385,14 @@ final class AppModel {
         updates = s.updates
         answers = s.answers
         messagesNext = s.messagesNext
-        if let kept = s.feed, let fold = kept.fold { v2 = fold; feedCursor = kept.cursor }   // ORCH-3535: go on from here
+        if let kept = s.feed, var fold = kept.fold, feedCursor == nil, v2 == V2Fold() {   // ORCH-3535: go on from here
+            if fold.checked != true { fold.recheck(feedKeys) }   // saved by an app that did not check the feed (ORCH-5779)
+            // accepted, but the app ended before the feed was read again
+            let accepted = trust.accepted()
+            if fold.waiting?.contains(where: { !$0.value.isEmpty && accepted[$0.key] != nil }) == true { feedReread = true }
+            if fold.oldPages == true { feedReread = true }
+            v2 = fold; feedCursor = kept.cursor; feedTidied = (Date(), fold.tickets.count)
+        }
         merge(s.messages)
         lastUpdated = s.savedAt
         restoredFromSnapshot = true
@@ -341,11 +413,12 @@ final class AppModel {
     /// Hands the current lists to the background writer now.
     func persistSnapshotNow() {
         snapshotTask?.cancel(); snapshotTask = nil
-        guard let phone = credentials?.phoneId, revision != snapshotRevision else { return }
+        // while the kept lists are still being read, writing would replace them with empty ones
+        guard restoring == nil, let phone = credentials?.phoneId, revision != snapshotRevision else { return }
         snapshotRevision = revision
         let cut = messages.count > LocalSnapshot.messageLimit
         let kept = Array(messages.prefix(LocalSnapshot.messageLimit))
-        LocalSnapshotStore.save(LocalSnapshot(phoneId: phone, savedAt: lastUpdated ?? Date(), workspaces: workspaces, questions: questions,
+        LocalSnapshotStore.save(LocalSnapshot(phoneId: phone, savedAt: lastUpdated ?? Date(), workspaces: workspaces.map(current), questions: questions,
             questionLog: questionLog, messages: kept, updates: updates, answers: answers,
             messagesNext: cut ? nil : messagesNext, feed: feedCursor.map { KeptFeed(cursor: $0, fold: v2) },
             verdicts: verdicts.saved(messages: kept, questions: questions)), to: snapshotURL)
@@ -366,6 +439,8 @@ final class AppModel {
     /// The app is leaving the foreground (inactive/background, or being swiped away): hands the lists to the writers now and waits
     /// until the snapshot and the outbox index are on disk, inside a background task so iOS does not suspend the process first.
     func persistForBackground() {
+        // ORCH-4238: a last contact that moved alone is written here, not every minute
+        if contactsUnsaved { contactsUnsaved = false; snapshotRevision = -1 }
         persistSnapshotNow()
         let url = snapshotURL
         #if canImport(UIKit)
@@ -373,10 +448,10 @@ final class AppModel {
         let holder = BackgroundTaskHolder()
         holder.id = app.beginBackgroundTask(withName: "orch-persist") { MainActor.assumeIsolated { holder.end() } }
         #endif
-        outbox.submitCurrentIndex()
+        outbox.submitCurrentIndex(); drafts.saveNow()
         DispatchQueue.global(qos: .userInitiated).async {
             LocalSnapshotStore.flush(at: url)
-            Outbox.flushAllWrites()
+            Outbox.flushAllWrites(); DraftStore.flush()
             #if canImport(UIKit)
             DispatchQueue.main.async { MainActor.assumeIsolated { holder.end() } }
             #endif
@@ -448,7 +523,9 @@ final class AppModel {
     @ObservationIgnored private var v2Requests = InputMemo<[String: RequestCard], [RequestCard]> { Array($0.values) }
     @ObservationIgnored private var v2Notes = InputMemo<[String: V2Message], [V2Message]> { Array($0.values) }
 
-    /// Cached derived data: valid while `revision`, the outbox items and the clock minute are unchanged.
+    /// The time the prepared data is built for (tests set it).
+    @ObservationIgnored var clock: () -> Date = { Date() }
+    /// Cached derived data: valid while `revision` and the outbox items are unchanged (the two parts that move with the clock: also the minute).
     private struct DerivedCache {
         var revision = -1
         var outbox: [OutboxItem] = []
@@ -485,10 +562,13 @@ final class AppModel {
         return v
     }
     private func validateCache() {
-        let rev = revision, items = outbox.items, minute = Int(Date().timeIntervalSince1970 / 60)
-        if derivedCache.revision != rev || derivedCache.minute != minute || derivedCache.outbox != items {
+        let rev = revision, items = outbox.items, minute = Int(clock().timeIntervalSince1970 / 60)
+        if derivedCache.revision != rev || derivedCache.outbox != items {
             PerfCount.add(.cacheDrop)
             derivedCache = DerivedCache(revision: rev, outbox: items, minute: minute, rebuilds: derivedCache.rebuilds)
+        } else if derivedCache.minute != minute {
+            // ORCH-4238: only these two move with the clock (who is online, what archives itself); the rest stays
+            derivedCache.minute = minute; derivedCache.summaries = nil; derivedCache.archivedCount = nil
         }
     }
 
@@ -498,7 +578,7 @@ final class AppModel {
         ChatData(workspaces: workspaces, messages: messages, tickets: tickets,
                  questions: questionLog.values.sorted { $0.message.createdAt < $1.message.createdAt }.map { $0 }, answers: answers,
                  outbox: outbox.items.filter { $0.kind == .send && $0.text != nil }.map { QueuedText(id: $0.clientId, workspace: $0.workspace, ticket: $0.ticket, text: $0.text ?? "", at: $0.createdAt, phone: $0.phone) },
-                 erased: archive.erased)
+                 erased: archive.erased, old: v2.old ?? [:])
     }
     var chatRooms: [RoomRow] { cached(\.rooms) { ChatBuilder.rooms(chatData, read: readState) } }
     var totalUnread: Int { chatRooms.reduce(0) { $0 + $1.unread } }
@@ -509,7 +589,7 @@ final class AppModel {
             var byKey: [String: Ticket] = [:]
             for x in tickets { if let id = x.ticket, byKey[x.workspace + "|" + id] == nil { byKey[x.workspace + "|" + id] = x } }
             return byKey
-        }[ws + "|" + t]
+        }[ws + "|" + t] ?? v2.old?[ws + "|" + t]?.ticket(id: ws + "|" + t)
     }
 
     func markRead(_ chat: String, items: [ChatItem], atBottom: Bool = true, lastVisibleId: String? = nil) {
@@ -558,6 +638,7 @@ final class AppModel {
     /// no Face ID for any answer (owner pick ORCH-3696: one rule for every approve action).
     func sendChosenAnswersNow() {
         sendChosenInboxNow()
+        sendChosenRequestsNow()
         let moving = moves.filter { $0.value.phase == .chosen }.map(\.key)
         for id in moving { moveTimers[id]?.cancel(); moveTimers[id] = nil }
         if !moving.isEmpty {
@@ -707,7 +788,7 @@ final class AppModel {
             credentials = c; credentialsUnavailable = false
             if !useMock { TrustStore.savePhoneId(c.phoneId) }   // the notification extension checks "for this phone"
             defaults.set(c.phoneId, forKey: "pairedPhoneId")
-            if outbox.phone != c.phoneId { LocalSnapshotStore.delete(at: snapshotURL); outbox.wipe(); SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil); outbox = Outbox(directory: outboxDirectory, phone: c.phoneId) }
+            if outbox.phone != c.phoneId { LocalSnapshotStore.delete(at: snapshotURL); outbox.wipe(); drafts.wipe(); SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil); outbox = Outbox(directory: outboxDirectory, phone: c.phoneId) }
             pairedWorkspaces = r.workspaces
             inviteState = .none
             phase = .notifyStep
@@ -772,6 +853,7 @@ final class AppModel {
         guard phase == .ready || phase == .notifyStep, credentials != nil else { return }
         if !quiet { isLoading = true }
         defer { if !quiet { isLoading = false } }
+        await restored()
         if retry { refreshRetry = true }   // a call that joins a run keeps its cold-start retry for the next pass
         await refreshFlight.run { [weak self] in await self?.refreshPass() }
     }
@@ -834,7 +916,11 @@ final class AppModel {
                     if let now = workspace(newWorkspaces[i].id) { newWorkspaces[i].hidden = now.hidden }
                 }
             }
-            if workspaces != newWorkspaces { workspaces = newWorkspaces }
+            let oldHints = keyHints
+            setWorkspaces(newWorkspaces)
+            // another listed key decides again what waits or was refused in the feed (ORCH-5779)
+            let hints = keyHints
+            for ws in Set((v2.waiting ?? [:]).keys).union((v2.refused ?? [:]).keys) where oldHints[ws] != hints[ws] { feedReread = true }
             await warmVerdicts(questions: newQuestions0)   // new ones are checked off the main thread
             let newQuestions = checkedQuestions(newQuestions0)   // after the workspaces: their listed keys are the hints
             if questions != newQuestions { questions = newQuestions }
@@ -908,6 +994,14 @@ final class AppModel {
                    uniquingKeysWith: { a, _ in a })
     }
 
+    /// What the feed's items are checked against now (FeedCheck, ORCH-5779).
+    var feedKeys: FeedCheck.Keys { FeedCheck.Keys(accepted: trust.accepted(), hints: keyHints, signedOnly: signedOnly) }
+    /// The Accept card's counts: the older list and the feed together, a message on both once.
+    func waitingCount(_ workspaceId: String) -> Int {
+        Set((held[workspaceId] ?? []).map(\.id)).union(v2.waiting?[workspaceId] ?? []).count
+    }
+    func refusedCount(_ workspaceId: String) -> Int { (notValid[workspaceId] ?? []).union(v2.refused?[workspaceId] ?? []).count }
+
     /// Runs the envelope checks of rows not seen yet off the main thread (ORCH-4235); `checked` then only looks them up.
     private func warmVerdicts(messages: [PhoneMessage] = [], questions: [Question] = []) async {
         guard let me = credentials?.phoneId ?? (useMock ? "ph_mock000000" : nil) else { return }
@@ -935,7 +1029,7 @@ final class AppModel {
                 if !(held[m.workspaceId]?.contains { $0.id == m.id } ?? false) { held[m.workspaceId, default: []].append(s) }
                 return nil
             default:
-                notValid[m.workspaceId, default: []].insert(m.id)
+                countNotShown(m.id, in: m.workspaceId, heldBackOnly: m.message.envelope == nil && accepted[m.message.from] == nil)
                 return nil
             }
         }
@@ -953,9 +1047,21 @@ final class AppModel {
             case (.ok, let s?), (.unsigned, let s?): return Question(message: s, workspaceName: q.workspaceName)
             case (.held, _): return nil
             default:
-                notValid[q.message.from, default: []].insert(q.id)
+                countNotShown(q.id, in: q.message.from, heldBackOnly: q.message.envelope == nil && accepted[q.message.from] == nil)
                 return nil
             }
+        }
+    }
+
+    /// Counts a message that is not shown (ORCH-5621). `heldBackOnly`: it has no envelope and its workspace is not
+    /// accepted, so only the switch holds it back (without the switch it would show) and it is not "changed".
+    /// Everything else (a wrong or changed envelope, or none from an accepted workspace) is not valid.
+    private func countNotShown(_ id: String, in workspaceId: String, heldBackOnly: Bool) {
+        if heldBackOnly {
+            needsUpdate[workspaceId, default: []].insert(id)
+        } else {
+            notValid[workspaceId, default: []].insert(id)
+            if needsUpdate[workspaceId]?.remove(id) != nil, needsUpdate[workspaceId]?.isEmpty == true { needsUpdate[workspaceId] = nil }
         }
     }
 
@@ -978,7 +1084,11 @@ final class AppModel {
             messages = messages.filter { $0.fromPhone || $0.message.envelope != nil }
             questions = questions.filter { $0.message.envelope != nil }
             questionLog = questionLog.filter { $0.value.message.envelope != nil }
+            var fold = v2; fold.dropUnsigned(feedKeys); setV2(fold)
+        } else {
+            needsUpdate = [:]   // the switch alone held these back: they show with the refresh below
         }
+        feedReread = true   // on: checked ticket pages only; off: unchecked items of workspaces not accepted yet come back
         revision &+= 1
         Task { await refresh() }
     }
@@ -1003,6 +1113,8 @@ final class AppModel {
               MessageSignature.fingerprint(raw) == shownFingerprint,
               trust.accept(workspaceId, key: k.publicKey, name: w.displayName) else { return false }
         let waiting = held.removeValue(forKey: workspaceId) ?? []
+        var fold = v2; fold.dropUnsigned(of: workspaceId); setV2(fold)
+        feedReread = true   // what waited in the feed is read again and shown (ORCH-5779)
         revision &+= 1
         merge(waiting)
         Task { await refresh() }   // its held questions come back with the next list
@@ -1010,7 +1122,7 @@ final class AppModel {
     }
 
     #if DEBUG
-    func testSetWorkspaces(_ w: [Workspace]) { workspaces = w }
+    func testSetWorkspaces(_ w: [Workspace]) { contacts = [:]; workspaces = w }
     func testMerge(_ items: [PhoneMessage]) { merge(items) }
     func testCheckQuestions(_ items: [Question]) -> [Question] { checkedQuestions(items) }
     #endif
@@ -1127,8 +1239,8 @@ final class AppModel {
     /// `files`: voice recordings, pictures and files the person added to a talk (ORCH-444); the Outbox copies them.
     func submitVerdict(_ item: ReviewItem, _ verdict: ReviewVerdict, files: [DraftFile] = []) async throws {
         let summary = ReviewStackRules.summary(item, verdict: verdict, files: files.count)
-        if verdictItem(for: item.id) != nil { try outbox.changeVerdict(question: item.question, answer: summary, verdict: verdict, files: files) }
-        else { try outbox.enqueueAnswer(question: item.question, answer: summary, verdict: verdict, files: files) }
+        if verdictItem(for: item.id) != nil { try outbox.changeVerdict(question: item.question, answer: summary, verdict: verdict, files: files, known: messages) }
+        else { try outbox.enqueueAnswer(question: item.question, answer: summary, verdict: verdict, files: files, known: messages) }
         markAnswered(item.question)
         await flushAnswers()
     }
@@ -1210,7 +1322,7 @@ final class AppModel {
     /// Only the "Got it" lines, for the sent screen.
     func refreshUpdates() async {
         if let u = try? await client.updates() {
-            updates = u
+            if updates != u { updates = u }   // the same list again must not empty every prepared list (ORCH-4238)
             for qid in QuestionClosing.closedByTicket(questions: questions, updates: u, answers: answers, pending: Set(pendingAnswers.keys)) {
                 answers[qid] = ""; markAnsweredElsewhere(qid)
             }
@@ -1276,6 +1388,7 @@ final class AppModel {
     func discardSend(_ clientId: String) { outbox.discard(clientId) }
 
     func flushOutbox() async {
+        await restored()
         let me = credentials?.phoneId
         guard !outbox.items.isEmpty, credentials != nil || useMock else { return }
         if outbox.items.contains(where: { $0.isWritingDown && !writingDown.contains($0.clientId) }) {
@@ -1320,13 +1433,13 @@ final class AppModel {
         var memo: [String: (key: WorkspaceSummaryKey, summary: WorkspaceSummary)] = [:]
         var built = 0
         let out = d.workspaces.map { w -> WorkspaceSummary in
-            let key = keys[w.id] ?? WorkspaceSummaryKey(workspace: w)
+            let key = keys[w.id] ?? WorkspaceSummaryKey(workspace: w), presence = Presence.of(lastSeen: contacts[w.id] ?? w.lastSeen, now: clock())
             if let old = summaryMemo[w.id], old.key == key {
-                let s = old.summary.at(w.presence(now: d.now))
+                let s = old.summary.at(presence)
                 memo[w.id] = (key, s); return s
             }
             built += 1
-            let s = ConversationBuilder.summary(of: w, d, read: read, preparedInputs)
+            let s = ConversationBuilder.summary(of: w, d, read: read, preparedInputs).at(presence)
             memo[w.id] = (key, s); return s
         }
         summaryMemo = memo
@@ -1341,9 +1454,8 @@ final class AppModel {
     }
     /// A "starting" conversation becomes its topic once the workspace acked it; others are returned unchanged.
     func resolve(_ id: ConversationID) -> ConversationID { cached(\.resolved, id) { ConversationBuilder.resolve(id, conversationInputs) } }
-    func presence(of workspaceId: String, now: Date = Date()) -> Presence { workspace(workspaceId)?.presence(now: now) ?? .unknown }
+    func presence(of workspaceId: String, now: Date = Date()) -> Presence { Presence.of(lastSeen: lastSeen(of: workspaceId), now: now) }
     func status(of workspaceId: String, now: Date = Date()) -> WorkspaceStatus { WorkspaceStatus.of(connection: connection, presence: presence(of: workspaceId, now: now)) }
-    func status(lastSeen: String?, now: Date = Date()) -> WorkspaceStatus { WorkspaceStatus.of(connection: connection, presence: Presence.of(lastSeen: lastSeen, now: now)) }
 
     func unread(_ id: ConversationID) -> Int { readState.unread(ReadState.key(id), in: conversationItems(id)) }
     // Archive, delete, auto-archive (phone-local)
@@ -1789,21 +1901,23 @@ final class AppModel {
     private func reset() {
         dataGeneration &+= 1   // ORCH-4237: a refresh, pull or stream still on its way shows nothing of the old pairing
         snapshotTask?.cancel(); snapshotTask = nil; snapshotRevision = -1; restoredFromSnapshot = false
+        restoring?.cancel(); restoring = nil; feedTidied = (Date(), 0)
         LocalSnapshotStore.delete(at: snapshotURL)
         defaults.removeObject(forKey: "pairedPhoneId")
         for t in undoTimers.values { t.cancel() }
         undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; chosenAnswers = [:]; moves = [:]; moveTimers.values.forEach { $0.cancel() }; moveTimers = [:]; sendingAnswers = []; reconcileTask?.cancel(); reconcileTask = nil; summaryMemo = [:]
-        outbox.wipe(); speech.reset(); settings = PhoneSettings(); messagesNext = nil; olderFailed = false
+        outbox.wipe(); drafts.wipe(); contacts = [:]; contactsUnsaved = false; NotificationCenter.default.post(name: .orchTextMemoEmpty, object: nil)
+        speech.reset(); settings = PhoneSettings(); messagesNext = nil; olderFailed = false
         SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil)   // shared drops of this pairing never go up under the next one (ORCH-4003)
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
-        v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ClientIds = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
+        v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; feedReread = false; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ChosenTimers.values.forEach { $0.cancel() }; v2ChosenTimers = [:]; v2Chosen = [:]; v2OwnWords = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
         UserDefaults.standard.removeObject(forKey: "v2KeptCommands")
         UserDefaults.standard.removeObject(forKey: "chatOutbox"); UserDefaults.standard.removeObject(forKey: "chatRead")
         readState = ReadState(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)
         UserDefaults.standard.removeObject(forKey: HiddenQuestions.defaultsKey); NotificationCenter.default.post(name: .orchPhoneReset, object: nil)
-        held = [:]; notValid = [:]; verdicts.clear(); credentials = nil; invite = nil; inviteState = .none; incomingInvite = nil; inviteNeedsReplacement = false; workspaces = []; questions = []; questionLog = [:]; path = []; messages = []; updates = []; answers = [:]; answerSentAt = [:]; answeredElsewhere = []; answeredElsewhereAt = [:]; takenBackRefused = []; hasLoaded = false
+        held = [:]; notValid = [:]; needsUpdate = [:]; verdicts.clear(); credentials = nil; invite = nil; inviteState = .none; incomingInvite = nil; inviteNeedsReplacement = false; workspaces = []; questions = []; questionLog = [:]; path = []; messages = []; updates = []; answers = [:]; answerSentAt = [:]; answeredElsewhere = []; answeredElsewhereAt = [:]; takenBackRefused = []; hasLoaded = false
         pairedWorkspaces = []; lastUpdated = nil; message = nil; transportDown = false; tab = .chats; phase = .onboarding
         forgetWaiting()
     }
@@ -1815,7 +1929,7 @@ final class AppModel {
     private func forgetWaiting() {
         for t in inboxTimers.values { t.cancel() }
         inboxTimers = [:]; inboxPending = []; inboxLoadAsked = [:]
-        ticketLoads = [:]; ticketLoadAsked = [:]; teamAsked = [:]; teamAddClientIds = [:]; tapProblem = nil
+        ticketLoads = [:]; ticketLoadAsked = [:]; ticketLoadCut = [:]; teamAsked = [:]; teamAddClientIds = [:]; tapProblem = nil
         UserDefaults.standard.removeObject(forKey: Self.shareLastOpenKey)
         UserDefaults.standard.removeObject(forKey: NewTopicRules.lastWorkspaceKey)
     }

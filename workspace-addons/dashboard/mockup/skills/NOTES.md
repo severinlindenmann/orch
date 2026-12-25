@@ -47,6 +47,11 @@
   ORCH-5410: a server that blocks tools names them in a third quiet line "Blocked tools: …" (panel: Blocked tools),
   also while it waits for a person's OK. Demo: CRM.
 
+- ORCH-5364 (off counts for every tool): the switch of a workspace or admin server sets orch's own "off here" mark, so
+  no helper tool gets it; while it is off the row has no "Helpers get it in …" line and no "… still sees it". A tool's
+  own server (From: Your computer) shows as off with "Off for helpers here: not a workspace service. orch mcp import" and no switch while helpers get only orch's list (the default); with
+  workspace.tool_mcp on it is on with its switch, as before.
+
 - ORCH-4622 (orch mcp import): a program that opens its own browser to sign in shows "Signs in on this computer" as its
   line and under Sign-in in the panel; nothing to press. Demo: Groceries.
 
