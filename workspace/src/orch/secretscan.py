@@ -1018,6 +1018,42 @@ def _triple_end(s: str, q: str, pos: int = 0) -> int:
 
 FENCED = "fenced"  # a line of a fenced code block in a text: read as code, a bare digit word a value
 
+# the next label of a list (`"password:" "secret:"`): a few plain words and a colon, never a value
+_LABEL_TEXT = re.compile(r"[A-Za-z]++(?:[ _-][A-Za-z]++){0,2}+:[ \t]*+")
+_APOSTROPHE = re.compile(r"(?<=\w)'(?=\w)")  # don't, it's: no quote
+
+
+def _after_quoted_label(t: str, start: int, before: str) -> str | None:
+    """ORCH-6104: the quoted value that follows a quoted label (`password:` `hunter2`), else None. The quote
+    at t[start] closes the string the name sits in; read together with the value's opening quote it made an
+    empty or blank text, and the value passed."""
+    c = t[start : start + 1]
+    if c not in ('"', "'", "`"):
+        return None
+    words = _APOSTROPHE.sub("", before)
+    if (words.count(c) - words.count("\\" + c)) % 2 == 0:
+        return None
+    rest = t[start + 1 :].lstrip(" \t")
+    if _TRIPLE.match(rest) is None and _DOUBLED.match(rest) is None:
+        q = _quoted(rest)
+        if q is None or not q[0].strip() or _LABEL_TEXT.fullmatch(q[0]) is not None:
+            return None
+    return rest
+
+
+def _judge_bare_label(tail: str, before: str, code: bool | str, test: bool) -> bool:
+    """The name, its separator and the quoted value (tail), judged as `password: "hunter2"`: the label's
+    closing quote left out and no quote left before the name, so this is never read as a quoted label again
+    (one step, also on a line full of quotes). Only this name: the line's other names get their own turn."""
+    from orch import phone_view
+
+    hit = next(phone_view._SECRET_KV._hits(tail), None)
+    if hit is None:
+        return False
+    words = re.sub(r"[\"'`]", "", before)
+    start = len(words) + hit.end() - len(hit.group(3))
+    return _judge(words + tail, hit, start, code, words + tail[: hit.start()], test)
+
 
 def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bool = False) -> bool:
     """Is one `name: value` hit of the line t (the value at t[start:]) a secret? before: the line up to the
@@ -1026,6 +1062,8 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
     words = re.split(r"[_.-]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower())
     if words[-2:] == ["launch", "token"] and _LAUNCH_TOKEN.match(t, start + (t[start : start + 1] in "\"'`")):
         return False  # a one-time sign-in token (pagelaunch): single use, gone in minutes
+    if code is not True and (rest := _after_quoted_label(t, start, before)) is not None:
+        return _judge_bare_label(t[len(before) : start] + rest, before, code, test)
     if name.casefold() == "pass" and sep == ":":
         # a test result in a log: pass: 12, PASS: test_signin, PASS: the link opens. ORCH-2559: `pass:` or
         # `Pass:` that starts its line is the short form of password, a label as `password:` is, and its

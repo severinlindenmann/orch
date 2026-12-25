@@ -316,7 +316,9 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   (`api_key: <17 random characters, a brace inside> works on staging now` is refused). ORCH-2571: a first word that reads like a generated password (10 or more
   characters, three or more kinds of symbol, letters and digits that change case or kind at random, no plain word
   or number inside) is a value after every label, so `token: <16 generated characters> from the vault` is refused;
-  a value written right after an empty pair of quotes is judged as the value it is. ORCH-5604: a text in three
+  a value written right after an empty pair of quotes is judged as the value it is. ORCH-6104: a quoted text right
+  after a quoted label (`` `password:` `<value>` ``, `"token:" "<value>"`) is judged as after the bare label: the
+  label's closing quote is no part of the value. A quoted next label (`"password:" "secret:"`) is none. ORCH-5604: a text in three
   quotes after a secret name (TOML's multi-line string, Python's: `password = """<value>"""`, also with `'''`) is
   judged as the value it holds, closed on its line or left open; when the three quotes open a block at the end of
   the name's line, each line of the block up to its closing quotes is judged that way and reported on its own
