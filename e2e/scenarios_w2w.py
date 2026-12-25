@@ -355,8 +355,8 @@ def flow_o(e):
     # the line of the helper start names no message id (a page takes ids out: it read "(..., )"). Management's
     # helper starts in this pass; when its automation holds the start back (another scenario's leftovers), the
     # line is checked where it stands on any of Management's tickets
-    lines = [h for x in n.tickets(M) for h in _hist(x) if h.startswith("Automation started an agent run (a message from")]
-    check(all(h == "Automation started an agent run (a message from another workspace)." for h in lines),
+    lines = [h for x in n.tickets(M) for h in _hist(x) if h.startswith("Automation started a helper (a message from")]
+    check(all(h == "Automation started a helper (a message from another workspace)." for h in lines),
           f"the helper-start line: {lines}")
     if not find_pw_dir() or not find_node(e.path):
         return "result file on the asking ticket, hand-over names its helper; dashboard not checked (no browser here)"

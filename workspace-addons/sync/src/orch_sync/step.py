@@ -281,7 +281,7 @@ def validate_tree(root, tree):
         if paths.ARTIFACT.fullmatch(path):
             owner = "/".join(path.split("/")[:2]) + ".json"
             if owner not in rows:
-                raise repo.Refused(f"Artifact has no ticket: {path}")
+                raise repo.Refused(f"File has no ticket: {path}")
             if docs[owner].get("general") is True:
                 raise repo.Refused("General ticket stays local")
     if total > repo.LARGEST_TREE or any(n > 200 or size > 200 * MB for n, size in folders.values()):
