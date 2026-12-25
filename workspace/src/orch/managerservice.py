@@ -317,7 +317,8 @@ def wants_pass(root: Path, now: float | None = None) -> bool:
     if due(root, now):
         return True
     held = _num(_state(root).get("held_at"))
-    return is_on(root) and not 0 <= now - held < WATCH_EVERY and managercost.at_work(root)
+    # switched off too: what it started still counts against the limit
+    return not 0 <= now - held < WATCH_EVERY and managercost.at_work(root)
 
 
 def look(root: Path, tid: str, why: str, now: float | None = None) -> dict | None:
@@ -429,6 +430,7 @@ def run(root: Path, now: float | None = None) -> dict:
     looks = []
     if is_on(root) and brake.paused(root) is None:
         managerrights.settle(root)
+    if brake.paused(root) is None and (is_on(root) or managercost.at_work(root)):
         managercost.hold(root)
         with _change(root) as state:
             state["held_at"] = time.time() if now is None else now
@@ -437,7 +439,7 @@ def run(root: Path, now: float | None = None) -> dict:
             break
         if (entry := look(root, tid, why, now)) is not None:
             looks.append(entry)
-    if looks and is_on(root):
+    if looks:
         managercost.hold(root)  # the last run may have reached it
     return {"looks": looks}
 
