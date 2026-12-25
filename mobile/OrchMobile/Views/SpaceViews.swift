@@ -33,7 +33,7 @@ struct SpacesBlock: View {
             ForEach(Array(spaces.enumerated()), id: \.element.id) { n, space in
                 row(space, holds: holds.filter { $0.space?.id == space.id }, reachable: reachable)
                     .listRowBackground(group(first: n == 0, last: n == spaces.count - 1))
-                    .listRowSeparator(n == 0 ? .hidden : .visible, edges: .top).listRowSeparator(.hidden, edges: .bottom)
+                    .listRowSeparator(.hidden, edges: .top).listRowSeparator(n == spaces.count - 1 ? .hidden : .visible, edges: .bottom)
                     .listRowSeparatorTint(Theme.border)
                     .listRowInsets(EdgeInsets(top: 12, leading: 30, bottom: 12, trailing: 30))
             }

@@ -795,7 +795,7 @@ struct ConversationView: View {
                     reply = ReplyPreview(messageId: q.id, title: "Answer:", quote: q.message.body.text, answering: q)
                 }, onWriteOwn: { q in
                     reply = ReplyPreview(messageId: q.id, title: "Answer:", quote: q.message.body.text, answering: q)
-                }, onOpenArtifact: { openArtifact($0, in: chat) }).steady()
+                }, onOpenArtifact: { openArtifact($0, in: chat) }).steady().environment(\.ticketNamedAbove, true)
             }
         }
     }

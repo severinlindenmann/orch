@@ -93,7 +93,8 @@ final class SpacesTests: XCTestCase {
     func testARequestFromTheFeedNamesItsSpace() throws {
         func request(_ body: String) throws -> RequestCard {
             let json = #"{"schema": "orch.msg/2", "id": "m_req1", "from": "ws_a", "to": "person", "kind": "request", "subtype": "question", "summary": "Rail or bus?", "created_at": "2026-12-25T10:00:00Z", "ticket": {"id": "t_3", "owner": "ws_a", "key": "TRIP-3"}, "request": {"options": [], "respondents": ["human:owner"]}, "body": "# + body + "}"
-            return RequestCard(message: try JSONCoding.decoder.decode(V2Message.self, from: Data(json.utf8)))
+            let message = try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))   // the raw item, its keys as sent
+            return RequestCard(message: try XCTUnwrap(V2Message(PhoneItem(message: message, workspaceName: "A"))))
         }
         XCTAssertEqual(try request(#"{"question_id": "q1", "space": {"id": "s_trip27", "name": "World Trip 2027"}}"#).space, trip)
         XCTAssertNil(try request(#"{"question_id": "q1", "space": {"id": "trip", "name": "x"}}"#).space)
