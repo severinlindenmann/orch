@@ -501,10 +501,12 @@ final class PerfWorkTests: XCTestCase {
         let listRead = try await work("u_read_mark_list_open") {
             m.markRead(.topic(workspace: wsId(3), ticket: "t_pwork3x3")); try await settle()
         }
+        print("ROWDEBUG summaries rebuilt \(m.lastSummaryBuilds) minute \(MinuteClock.shared.ticks) app \(UIApplication.shared.applicationState.rawValue)")
         // A chat with a ticket (its question made one): the list shows only those, the big chat above has none.
         let words = "The new line of the first workspace"
         box!.insert(try sealedMessage(10_004, workspace: 0, ticket: "t_pwork0x0", minutesAgo: 0, words: words))
         let listNew = try await work("v_new_message_list_open") { await m.refresh(retry: false, quiet: true); try await settle() }
+        print("ROWDEBUG summaries rebuilt \(m.lastSummaryBuilds) minute \(MinuteClock.shared.ticks) app \(UIApplication.shared.applicationState.rawValue)")
         let shown = try XCTUnwrap(m.workspaceSummaries.first { $0.id == wsId(0) })
         XCTAssertEqual(WorkspacesListRules.preview(shown).text, words, "the row has something new to show")
 
