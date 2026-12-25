@@ -512,11 +512,13 @@ def _unsure_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]:
     return rows
 
 
-def _not_parked(tickets_: list[dict]) -> list[dict]:
+def _not_parked(root: Path, tickets_: list[dict]) -> list[dict]:
+    """ORCH-5657: the ticket a wait is on is found in the ticket index, not only in this list (the callers
+    pass the tickets that can be stuck, never a finished one)."""
     from orch import parked
 
     try:
-        return parked.without(tickets_)
+        return parked.without(tickets_, root=root)
     except Exception:  # noqa: BLE001 - what waits for a person must always be listed
         return tickets_
 
@@ -538,7 +540,7 @@ def stuck_rows(root: Path, tickets_: list[dict], now: float | None = None) -> li
     """Only the stuck tickets (STUCK_KINDS), for the phone. Never raises. A parked ticket (parked.py) gives
     no row (ORCH-2431)."""
     now = time.time() if now is None else now
-    tickets_ = _not_parked(tickets_)
+    tickets_ = _not_parked(root, tickets_)
     out: list[dict] = []
     for make in (_permission_rows, _failing_rows, _unsure_rows):
         try:
@@ -552,7 +554,7 @@ def stuck_rows(root: Path, tickets_: list[dict], now: float | None = None) -> li
 def rows(root: Path, tickets_: list[dict], now: float | None = None) -> list[dict]:
     """The rows for `orch needs`. A broken run record or cache never breaks the list."""
     now = time.time() if now is None else now
-    tickets_ = _not_parked(tickets_)
+    tickets_ = _not_parked(root, tickets_)
     out: list[dict] = stuck_rows(root, tickets_, now)
     for make in (_unmerged_rows, _idle_rows, _gone_rows):
         try:

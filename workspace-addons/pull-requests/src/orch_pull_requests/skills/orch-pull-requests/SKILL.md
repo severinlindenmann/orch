@@ -71,11 +71,12 @@ person says to merge on green; leave it off when a person merges with a Merge ca
 
     orch pull-requests queue list
 
-**4. Take a waiting pull request out**
+**4. Take a pull request out**
 
     orch pull-requests queue remove <pull request url>
 
-Also works for a pull request of a red group that waits for its part of the split; not while it is being checked.
+Also works while it is being checked: its group ends within about a minute and the others are checked again without it.
+A new commit on a pull request being checked ends its group the same way, so do not push to one unless you must.
 
 **6. See the checks** (no waiting, no GitHub call of your own)
 
