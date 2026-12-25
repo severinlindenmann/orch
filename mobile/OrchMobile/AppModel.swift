@@ -1424,7 +1424,7 @@ final class AppModel {
             announcement = outbox.lastSaveError == nil ? "No connection. The message waits on this phone." : "No connection."
         }
         await handle(events)
-        if events.contains(where: { if case .sent = $0 { true } else { false } }) { await reloadMessages(); await refreshUpdates() }
+        if events.contains(where: { if case .sent = $0 { true } else { false } }) { await reloadMessages(); await refreshUpdates(); await refreshNews() }
     }
 
     /// What the conversation builders read.
@@ -1433,7 +1433,7 @@ final class AppModel {
             ConversationInputs(workspaces: workspaces, messages: messages, tickets: tickets, questions: chatData.questions, answers: answers,
                                outbox: outbox.items, speak: settings.speak, erased: archive.erased,
                                commands: v2Commands.value(v2.commands), requests: v2Requests.value(v2.requests),
-                               notes: v2Notes.value(v2.notes))
+                               notes: v2Notes.value(v2.notes), news: TicketNewsRules.unseen(settings.ticketNews))
         }
     }
     /// The workspace list: presence, General and topics with status, unread, "Starting topic…".
@@ -1480,7 +1480,9 @@ final class AppModel {
     func presence(of workspaceId: String, now: Date = Date()) -> Presence { Presence.of(lastSeen: lastSeen(of: workspaceId), now: now) }
     func status(of workspaceId: String, now: Date = Date()) -> WorkspaceStatus { WorkspaceStatus.of(connection: connection, presence: presence(of: workspaceId, now: now)) }
 
-    func unread(_ id: ConversationID) -> Int { readState.unread(ReadState.key(id), in: conversationItems(id)) }
+    func unread(_ id: ConversationID) -> Int {
+        max(readState.unread(ReadState.key(id), in: conversationItems(id)), conversationInputs.news[ReadState.key(id)] ?? 0)
+    }
     // Archive, delete, auto-archive (phone-local)
 
     private func lastAt(_ id: ConversationID) -> String? {
@@ -1513,6 +1515,7 @@ final class AppModel {
     }
 
     func markRead(_ id: ConversationID, atBottom: Bool = true) {
+        if atBottom, case .topic(let w, let t) = id { seenNews(w, t) }
         let items = conversationItems(id)
         guard let last = ReadRules.readUpTo(items.map { ($0.id, $0.at, $0.incoming) }, atBottom: atBottom) else { return }
         var r = readState; r.markRead(ReadState.key(id), upTo: last)
@@ -1567,6 +1570,34 @@ final class AppModel {
             settings.groupMutes = before
             tapFailed(error, TapRules.muteNotSaved) { [weak self] in await self?.setGroupMute(key, mute) }
         }
+    }
+
+    // News of a ticket (ORCH-5921)
+    func ticketNews(_ workspace: String, _ ticket: String?) -> TicketNews? { TicketNewsRules.find(settings.ticketNews, workspace: workspace, ticket: ticket) }
+    func setTicketNews(_ workspace: String, _ ticket: String, on: Bool) async {
+        haptic(.tick)
+        let before = settings.ticketNews, patch = TicketNewsPatch(news: on)
+        settings.ticketNews = TicketNewsRules.applied(patch, to: before, workspace: workspace, ticket: ticket)
+        do { settings.ticketNews = try await client.setTicketNews(workspace: workspace, ticket: ticket, patch); message = nil; tapProblem = nil }
+        catch {
+            settings.ticketNews = before
+            tapFailed(error, TapRules.newsNotSaved) { [weak self] in await self?.setTicketNews(workspace, ticket, on: on) }
+        }
+    }
+    /// The open ticket's newest was on screen: read here is read on every device of the person. Quiet: without a
+    /// connection the count comes back with the next refresh and is told again.
+    private func seenNews(_ workspace: String, _ ticket: String) {
+        guard let n = ticketNews(workspace, ticket), n.unseen > 0 else { return }
+        settings.ticketNews = TicketNewsRules.applied(.seen, to: settings.ticketNews, workspace: workspace, ticket: ticket)
+        Task { [weak self, client] in
+            guard let list = try? await client.setTicketNews(workspace: workspace, ticket: ticket, .seen), let self, self.credentials != nil || self.useMock else { return }
+            if self.settings.ticketNews != list { self.settings.ticketNews = list }
+        }
+    }
+    /// After an own line: the relay turned the news of its ticket on.
+    private func refreshNews() async {
+        guard let s = try? await client.settings(), credentials != nil || useMock, settings.ticketNews != s.ticketNews else { return }
+        settings.ticketNews = s.ticketNews
     }
 
     /// A control that changed on the tap and went back (ORCH-3434): what to say, and the same change again.

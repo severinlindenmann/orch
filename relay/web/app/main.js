@@ -4,7 +4,7 @@
 
   function go(kind, id) {
     if (V.sending) return;
-    if (kind !== V.kind || id !== V.id) { V.staged = []; V.sendId = null; V.mentions = []; stopRec(true); }
+    if (kind !== V.kind || id !== V.id) { V.staged = []; V.sendId = null; V.mentions = []; V.newsOff = null; stopRec(true); }
     V.kind = kind; V.id = id || null; V.gen += 1;
     if (kind === 'ticket') { loadPage(tById(id)); D.thread = []; render(); loadThread().then(render).catch((x) => { if (x instanceof Cut) cut(); }); return; }
     if (kind === 'settings') loadSettings();
@@ -166,6 +166,7 @@
     if (d.notifySet !== undefined) return el.getAttribute('aria-checked') === 'true' ? notifyOff(false) : notifyOn();
     if (d.set === 'mute_all') return patchSettings({ mute_all_until: el.getAttribute('aria-checked') === 'true' ? null : 'forever' });
     if (d.set === 'swiss_german') return patchSettings({ swiss_german: el.getAttribute('aria-checked') !== 'true' });
+    if (d.newsSet) return newsSet(d.newsSet === 'on');
     if (d.sharedSet !== undefined) return setShared(el.getAttribute('aria-checked') !== 'true');
     if (d.picture) {
       const u = blobUrl(d.picture); if (!u) return;

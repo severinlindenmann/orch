@@ -1135,6 +1135,8 @@ struct PhoneSettings: Codable, Sendable, Equatable {
     var ttsUsedUsdMonth: Double = 0
     var muteAllUntil: String? = nil
     var groupMutes: [GroupMute]? = nil
+    /// Tickets whose news ring for this person (ORCH-5921). nil = an older relay.
+    var ticketNews: [TicketNews]? = nil
     /// What the relay knows this phone reads (ORCH-2622). nil = an older relay that does not take it: v1 only.
     var msg: V2Caps? = nil
     /// Read-aloud budget left this month (never below 0).

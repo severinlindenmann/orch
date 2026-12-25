@@ -205,7 +205,9 @@ def test_list_shows_every_run_without_writing(proj, new_ticket, run, monkeypatch
     monkeypatch.setattr(runwatch, "_table", lambda: TABLE)
     # The ticket index is a cache `run list` may bring up to date. Whether ticket B's own command already did
     # depends on the clock: history.sync_enabled keeps its "no" while the .orch folder times stay put, and
-    # where file times move in 4 ms steps (orch edge, Linux 6.12) B can land in A's step. Refresh it first.
+    # where file times move in 4 ms steps (orch edge, Linux 6.12) B can land in A's step. Refresh it first,
+    # as a new process does (one that lives on writes it only now and then, ORCH-5741).
+    ticketindex._KEPT.clear()
     ticketindex.rows(proj, include_hidden=True)
     before = _files(proj)
     code, out, err = run("run", "list", "--json")

@@ -6,6 +6,10 @@
 - A web address in a chat, a question, a ticket or its links opens as a page over the chat: **Done** returns to the same line, Safari is one tap away in the page's own bar.
 - The relay web app shows the same names under "On the computer" on the ticket; a PDF opens in a new tab, video and sound play in the page. Seen in "Mini GPS" > Chat info > Media and Files.
 
+# 25 Dec News of a ticket (ORCH-5921)
+- A ticket you wrote in or started on the phone has one quiet line under its status: "Until it is done and you have seen it, or 7 days after your last line." and the button **News on**. One tap turns it off ("News off", a second tap takes it back while the ticket is open). Tickets you only opened have no line. It stays unread in the list until you have seen it.
+- Settings, Mute all: "You get a notification for questions, results to check, and tickets you wrote in or started here."
+
 # 24 Dec One word: Try again and Confirm (ORCH-5420)
 - A message that was not sent offers **Try again** and Discard (was Retry); the file viewer's button says **Confirm publishing** (was Approve publishing).
 

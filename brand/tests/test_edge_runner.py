@@ -623,6 +623,24 @@ def test_every_job_sets_up_uv_through_the_action_that_tries_again():
     assert "uses: astral-sh/setup-uv@" in (ROOT / ".github" / "actions" / "setup-uv" / "action.yml").read_text()
 
 
+def test_a_refused_runner_count_stops_no_runner(tmp_path):
+    """ORCH-5142: setup stopped every runner and only then found that the count leaves each runner too little
+    memory: it ended with "use a lower ORCH_RUNNER_COUNT" and all runners off until someone ran it again."""
+    setup = (RUNNER / "setup.sh").read_text()
+    part = setup[setup.index('[ -z "${1:-}" ] || { echo "usage'):setup.index('echo "== 1/6 packages"')]
+    assert "\nstop_all\n" in part and "use a lower ORCH_RUNNER_COUNT" in part
+    mem = tmp_path / "meminfo"
+    mem.write_text("MemTotal:        5000000 kB\n")  # about 5 GB: nine runners get far less than 1 GB each
+    script = ("set -euo pipefail\nN=9\nstop_all() { echo STOPPED; }\npgrep() { return 1; }\n"
+              + "no_online_discard() { :; }\njournal_warning() { :; }\n"  # ORCH-4957 disk steps
+              + part.replace("/proc/meminfo", str(mem)) + "\necho WENT-ON\n")
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30, check=False)
+    assert r.returncode == 1 and "use a lower ORCH_RUNNER_COUNT" in r.stderr
+    assert "STOPPED" not in r.stdout and "WENT-ON" not in r.stdout
+    ok = subprocess.run(["bash", "-c", script.replace("N=9", "N=1")], capture_output=True, text=True, timeout=30, check=False)
+    assert ok.returncode == 0 and ok.stdout.split() == ["STOPPED", "WENT-ON"], ok.stderr
+
+
 # --- the root disk without online discard (ORCH-4957) --------------------------------------------------------------
 
 FSTAB = ("# /etc/fstab: static file system information\n"
