@@ -477,3 +477,18 @@ test('a connection card hides its password until Show, Copy never shows it, Dele
   assert.match(ended.textContent, /Ended/); assert.match(ended.textContent, /No longer valid/);
   assert.ok(by(ended, 'new')); assert.equal(by(ended, 'show'), undefined);
 });
+
+test('ORCH-5159: a ticket that only waits says Waiting in Chat, on its card and in the New chat list', () => {
+  const c = context();
+  const fish = {id:'t_fish', key:'FS-1', status:'waiting', title:'Fish', questions:[]};
+  c.window.DashHelpers = {statusWord:s => s === 'waiting' ? 'Needs you' : s};
+  c.ticketOf = () => fish;
+  c.statusWord = t => t.status === 'waiting' && !t.questions.length ? 'Waiting' : 'Needs you';  // app.js: the ticket's own chip
+  const card = c.chatRefs([{kind:'ticket', id:'t_fish', key:'FS-1', title:'Fish'}], 'x')[0];
+  assert.match(card.textContent, /Waiting/);
+  assert.doesNotMatch(card.textContent, /Needs you/);
+  assert.equal(vm.runInContext('chatStatusWord', c)(fish), 'Waiting');
+  assert.equal(vm.runInContext('chatStatusWord', c)(null), '');
+  const src = fs.readFileSync(require('node:path').join(__dirname,'../src/orch_dashboard/web/pages/chat.js'), 'utf8');
+  assert.equal(src.split('DashHelpers.statusWord(').length - 1, 1, 'every place in Chat asks chatStatusWord');
+});

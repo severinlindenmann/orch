@@ -42,16 +42,19 @@ async function rulesLoad(force = false) {
   if (snapshot || rlUi.loading) return;
   if (!force && (rlUi.data || rlUi.failed)) return;
   rlUi.loading = true;
+  // the first look shows the answer the dashboard kept from the last one, then the fresh one (ORCH-5904)
+  const first = !rlUi.data && !rlUi.failed;
   try {
-    const res = await fetch('/api/rules', {cache:'no-store'});
+    const res = await fetch('/api/rules' + (first ? '?kept=1' : ''), {cache:'no-store'});
     if (!res.ok) throw new Error(String(res.status));
     const d = await res.json();
     if (!Array.isArray(d?.changes) || !Array.isArray(d?.areas)) throw new Error('shape');
     const all = rlJoin({changes:d.changes, more:rlFull(d.changes)}, {changes:rlArr(rlUi.data?.changes), more:rlUi.more});
     rlUi.data = {...d, changes:all.changes}; rlUi.more = all.more; rlUi.failed = false;
-  } catch (_) { rlUi.failed = true; }
+  } catch (_) { rlUi.failed = true; if (rlUi.data?.kept) rlUi.data = null; }  // a kept answer never stands as today's
   finally { rlUi.loading = false; rlUi.at = Date.now(); }  // a failed read waits as long as a good one
   if (route().kind === 'rules') render();
+  if (rlUi.data?.kept) await rulesLoad(true);
 }
 async function rulesMore() {
   const kinds = rlEarlier();
@@ -180,7 +183,7 @@ function rulesPage() {
       h('span', {className:'rlog-nohist-ic', 'aria-hidden':'true'}, rlIcon(a.id)),
       h('span', {className:'grow'}, h('strong', {}, clean(a.label)), a.now ? h('span', {className:'meta muted'}, clean(a.now)) : null, h('span', {className:'meta muted'}, since)),
       rlLink(a)))) : null;
-  return fragment(head, h('div', {className:'stack', 'data-key':'rules-body'}, strip, nothingYet ? null : filters, log, nohist));
+  return fragment(head, h('div', {className:'stack', 'data-key':'rules-body'}, strip, rows.length ? filters : null, log, nohist));
 }
 
 document.addEventListener('click', e => {

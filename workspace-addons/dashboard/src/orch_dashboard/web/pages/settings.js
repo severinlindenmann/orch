@@ -84,7 +84,7 @@ function permissionsCard(settings) {
 // ORCH-3274: Allowed without asking (the words the owner picked, 6 Dec): the scripts a helper may run here without asking
 // (orch run allowed), each with when it was last used and Remove. Only the person adds one (after Run once, its line in
 // the chat) or removes one; GET /api/allowed reads the list for the sign-in link's session only.
-const allowedUi = {rows:null, loading:false, failed:false, at:0, busy:new Set()};
+const allowedUi = {rows:null, ownerOnly:false, loading:false, failed:false, at:0, busy:new Set()};
 // A read of Settings that failed is asked again by itself at most once a minute (every answer draws the page, and every
 // drawing asks); Try again asks at once (ORCH-4856).
 const SETTINGS_ASK_MS = 60000;
@@ -101,6 +101,7 @@ function allowedLoad(force = false) {
   fetch('/api/allowed', {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(d => {
     allowedUi.failed = !Array.isArray(d?.allowed);
     allowedUi.rows = allowedUi.failed ? null : d.allowed;  // not read: the page says so, never "None yet"
+    allowedUi.ownerOnly = d?.owner_only === true;
     allowedUi.loading = false;
     if (route().kind === 'settings') render();
   });
@@ -113,6 +114,7 @@ function allowedCard() {
   const used = r => r.last_used ? 'Last used ' + (typeof age === 'function' ? age(r.last_used) : String(r.last_used).slice(0, 10)) : 'Not used yet';
   const body = allowedUi.failed ? [settingsLoadFailed('settings-allowed', 'The list of allowed commands could not be loaded.', () => { allowedUi.failed = false; allowedLoad(true); render(); })]
     : !allowedUi.rows ? [settingsText('p', {className:'card-row meta'}, 'Loading\u2026')]
+    : allowedUi.ownerOnly ? [settingsText('p', {className:'card-row meta', 'data-key':'settings-allowed-owner'}, 'Only the owner sees this list.')]
     : !rows.length ? [settingsText('p', {className:'card-row meta', 'data-key':'settings-allowed-empty'}, 'None yet. After you Run once a script from a helper\u2019s card, its line in the chat offers Allow without asking next time.')]
     : rows.map(r => h('div', {className:'card-row', 'data-key':'settings-allowed-' + r.id},
         h('div', {className:'grow'}, settingsText('code', {className:'run-code'}, String(r.command || '')), settingsText('p', {className:'meta'}, used(r) + (day(r.added) ? ' \u00b7 allowed on ' + day(r.added) : ''))),
