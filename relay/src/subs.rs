@@ -57,6 +57,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
 /// Drop log entries older than 30 days.
 pub fn purge(c: &Connection, at: i64) -> rusqlite::Result<usize> {
     c.execute("DELETE FROM sub_log WHERE at<?1", [at - LOG_SECS])
+        .inspect_err(|e| tracing::warn!("purge of the subscriber log failed: {e}"))
 }
 
 // ---------- in-memory state: open streams, rate limits, push rounds ----------

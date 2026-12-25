@@ -1862,6 +1862,7 @@ pub async fn push_message(app: &AppState, q: &Value) {
     {
         return;
     }
+    let once = OncePerReview::of(app, q, &from);
     let targets: Vec<(bool, String)> = {
         let c = app.db.lock().unwrap();
         let mut st = match c.prepare(
@@ -1896,10 +1897,12 @@ pub async fn push_message(app: &AppState, q: &Value) {
                         .or_default()
                         .allow(crate::util::now())
             })
+            .filter(|(.., id)| once.push(id))
             .map(|(s, t, ..)| (s, t))
             .collect()
     };
-    let web = web_targets(app, &to, &from, &q["body"], is_text);
+    let mut web = web_targets(app, &to, &from, &q["body"], is_text);
+    web.retain(|(id, _)| once.push(id));
     if targets.is_empty() && web.is_empty() {
         return;
     }
@@ -1946,6 +1949,56 @@ pub async fn push_message(app: &AppState, q: &Value) {
         send_pushes(app, targets, &payload),
         crate::webpush::send_all(app, web, &plain, q["type"] == "question"),
     );
+}
+
+/// How long a pushed result text stands for the review question of the same ticket (seconds). The workspace sends
+/// both in one pass; a slow pass takes a minute or two.
+const RESULT_PUSH_HOLDS: i64 = 600;
+
+/// One ticket in Review, one notification (relay-api.md "Push"): the workspace sends "Ready for your review" and
+/// then the review question. Where the text was pushed the question is silent; where it was not (text budget,
+/// mute) the question is the notification.
+struct OncePerReview<'a> {
+    app: &'a AppState,
+    /// "workspace|ticket" of a result text or a review question; `None` = any other message: always pushed
+    about: Option<String>,
+    is_text: bool,
+}
+
+impl<'a> OncePerReview<'a> {
+    fn of(app: &'a AppState, q: &Value, from: &str) -> Self {
+        let is_text = q["type"] == "text";
+        let one_of_both = if is_text {
+            q["body"]["update"]["kind"] == "result"
+        } else {
+            q["body"]["review"] == true
+        };
+        let about = q["ticket"]
+            .as_str()
+            .filter(|_| one_of_both)
+            .map(|t| format!("{from}|{t}"));
+        OncePerReview {
+            app,
+            about,
+            is_text,
+        }
+    }
+
+    /// Is this device pushed to? A result text is, and is remembered; a review question only without one before it.
+    fn push(&self, device: &str) -> bool {
+        let Some(about) = &self.about else {
+            return true;
+        };
+        let now = crate::util::now();
+        let mut m = self.app.result_pushes.lock().unwrap();
+        m.retain(|_, at| now - *at < RESULT_PUSH_HOLDS);
+        let key = format!("{about}|{device}");
+        if self.is_text {
+            m.insert(key, now);
+            return true;
+        }
+        m.remove(&key).is_none()
+    }
 }
 
 /// The web app's browsers a push goes to (ORCH-4142): the same rules as for phones (reach, `to`, mute, the text

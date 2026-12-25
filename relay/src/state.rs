@@ -191,6 +191,9 @@ pub struct App {
     pub inbox_store_max: std::sync::atomic::AtomicU64,
     /// "workspace|phone" -> text-push budget state
     pub push_budget: Mutex<HashMap<String, PushBudget>>,
+    /// "workspace|phone|ticket" -> when a result text of that ticket was last pushed to it: the review question
+    /// that follows is then silent there (phone::push_message). Dropped after `RESULT_PUSH_HOLDS`.
+    pub result_pushes: Mutex<HashMap<String, i64>>,
     /// Subscribers: open streams, rate limits, push rounds (subs.rs).
     pub subs: crate::subs::Live,
     /// device id -> open `/v1/feed/live` streams (feed.rs)
@@ -355,6 +358,7 @@ impl App {
             message_bytes: Mutex::new(HashMap::new()),
             downloads: Mutex::new(HashMap::new()),
             push_budget: Mutex::new(HashMap::new()),
+            result_pushes: Mutex::new(HashMap::new()),
             webhook_rate: Mutex::new(HashMap::new()),
             webhook_bytes: Mutex::new(HashMap::new()),
             webhook_calls_per_minute: WEBHOOK_CALLS_PER_MINUTE.into(),

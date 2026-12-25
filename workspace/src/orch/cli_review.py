@@ -813,6 +813,7 @@ def _answered(root: Path, limit: int | None = None) -> list[dict]:
                     "card": q.get("card") or {},
                     "shown": q.get("shown"),
                     "decision": q["decision"],
+                    **({"ideas": q["ideas"]} if isinstance(q.get("ideas"), list) else {}),
                 }
             )
     out.sort(key=lambda e: (e["at"] or "", e["id"]), reverse=True)
@@ -1151,9 +1152,10 @@ def _link(args, root: Path) -> None:
 
 
 def _tend(args, root: Path) -> None:
-    from orch import reviewer
+    from orch import ownpasses, reviewer
 
-    res = reviewer.run(root, dry_run=args.dry_run)
+    with ownpasses.one(root, "reviewer", 30.0):  # orch's own pass waits its turn (ORCH-5761)
+        res = reviewer.run(root, dry_run=args.dry_run)
     _out(args, res, reviewer.text(res, args.dry_run))
 
 

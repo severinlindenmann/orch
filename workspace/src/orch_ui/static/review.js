@@ -197,6 +197,8 @@ const joinItems=(items,alone)=>{const by=new Map(),all=new Map();items.forEach(i
   const ms=by.get(j.key);return ms.length<2?[it]:ms[0]===it?[jointItem(ms)]:[]})};
 
 /* ---------- Answers: words, pill, record ---------- */
+/* own words on a question (options, or a plain one without a card) are the answer, not a send-back; the same rule as review.own_words (ORCH-5102) */
+const ownWords=e=>{const k=e.card||{};return (e.decision||{}).action==='send_back'&&(k.kind?k.kind==='choice':!Array.isArray(e.ideas))};
 /* ORCH-4896 (owner, 22 Dec): one name for the click that puts something live, on the button, in the strip and in Answered;
    the stored answer keeps the card's own label. Another label of a link card ("Send it") stays. */
 const liveWord=(w,link)=>/^merge$/i.test(w)||(link&&/^(looks good|publish)$/i.test(w))?'Put it live':w;
@@ -204,7 +206,7 @@ const verdictWord=e=>{const d=e.decision||{},k=e.card||{},n=(d.changes||[]).leng
  switch(d.action){
   case 'use':return 'Use '+d.picked;
   case 'use_with_changes':return 'Use '+d.picked+' with '+n+(n===1?' change':' changes');
-  case 'send_back':return k.kind==='choice'?'Answered in your words':k.kind==='check'?(k.no_label||'Keep working'):'Sent back for changes';
+  case 'send_back':return ownWords(e)?'Answered in your words':k.kind==='check'?(k.no_label||'Keep working'):'Sent back for changes';
   case 'none_of_these':return 'None of these';
   case 'dont':return k.kind==='check'?(k.no_label||'Keep working'):"Don't do";
   /* ORCH-4884: an ideas answer says how it was sorted, in the words of the Undo strip */
@@ -305,7 +307,7 @@ UI.answerRecord=(e,o)=>{o=o||{};const d=e.decision||{},k=e.card||{},c=el('articl
 UI.appliesNow=(entries,o)=>{o=o||{};const live=(entries||[]).filter(e=>e.decision&&!e.decision.replaced_by);if(!live.length)return null;
  const e=live.slice().sort((a,b)=>(toDate(b.at)||0)-(toDate(a.at)||0))[0],d=e.decision,k=e.card||{},s=el('section','decision now');
  s.setAttribute('aria-label','What applies now');s.append(el('p','eyebrow','What applies now'));
- const h=el('h2','',d.summary?liveWord(d.summary,false):verdictWord(e));h.style.cssText='margin:0;font-size:20px;line-height:28px';s.append(h);
+ const h=el('h2','',ownWords(e)?verdictWord(e):d.summary?liveWord(d.summary,false):verdictWord(e));h.style.cssText='margin:0;font-size:20px;line-height:28px';s.append(h);
  if((d.changes||[]).length){const ol=el('ol');ol.style.cssText='margin:0;padding-left:20px;display:grid;gap:4px';d.changes.forEach(x=>ol.append(el('li','',x)));s.append(ol)}
  const next=d.next||(verdictClass(e)==='ok'?k.then:'');if(next){const p=el('p','decision-by');p.style.margin='0';p.append(el('strong','','Next: '),next);s.append(p)}
  return s};

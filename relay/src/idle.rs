@@ -55,29 +55,63 @@ impl Limits {
     }
 }
 
-pub fn limits(c: &Connection) -> Limits {
-    let v: Option<Vec<u8>> = c
-        .query_row("SELECT v FROM settings WHERE k=?1", [SETTING], |r| r.get(0))
-        .optional()
-        .ok()
-        .flatten();
-    let v: Value = v
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or(Value::Null);
-    let day = |k: &str, d: i64| {
-        v[k].as_i64()
-            .filter(|n| (1..=MAX_DAYS).contains(n))
-            .unwrap_or(d)
-    };
-    Limits {
-        phone_days: day("phone_days", PHONE_DAYS),
-        workspace_days: day("workspace_days", WORKSPACE_DAYS),
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            phone_days: PHONE_DAYS,
+            workspace_days: WORKSPACE_DAYS,
+        }
     }
 }
 
-/// Validate and save the admin's limits (each 1 to 365 days; a missing one keeps its value).
+/// The saved limits; the defaults only where the admin never saved one. An error when the setting cannot be read or
+/// is damaged: whoever removes by these limits must stop then, the admin may have set longer ones (ORCH-5033).
+pub fn read_limits(c: &Connection) -> Result<Limits, String> {
+    let v: Option<Vec<u8>> = c
+        .query_row("SELECT v FROM settings WHERE k=?1", [SETTING], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some(v) = v else {
+        return Ok(Limits::default());
+    };
+    let v: Value = serde_json::from_slice(&v).map_err(|e| e.to_string())?;
+    if !v.is_object() {
+        return Err("not an object".into());
+    }
+    let day = |k: &str, d: i64| match v.get(k) {
+        None => Ok(d),
+        Some(n) => n
+            .as_i64()
+            .filter(|n| (1..=MAX_DAYS).contains(n))
+            .ok_or_else(|| format!("`{k}` is not a number of days from 1 to {MAX_DAYS}")),
+    };
+    Ok(Limits {
+        phone_days: day("phone_days", PHONE_DAYS)?,
+        workspace_days: day("workspace_days", WORKSPACE_DAYS)?,
+    })
+}
+
+/// The limits to show (admin, cards): the defaults when the saved ones cannot be read. Nothing is removed by these
+/// then (`sweep_db` reads them with `read_limits`).
+pub fn limits(c: &Connection) -> Limits {
+    read_limits(c).unwrap_or_default()
+}
+
+/// Validate and save the admin's limits (each 1 to 365 days; a missing one keeps its value, so both are needed when
+/// the saved ones cannot be read).
 pub fn set_limits(c: &Connection, v: &Value) -> Result<Limits, String> {
-    let mut l = limits(c);
+    let mut l = match read_limits(c) {
+        Ok(l) => l,
+        Err(_) if v.get("phone_days").is_some() && v.get("workspace_days").is_some() => {
+            Limits::default()
+        }
+        Err(_) => {
+            return Err(
+                "The saved limits cannot be read. Send both `phone_days` and `workspace_days`."
+                    .into(),
+            )
+        }
+    };
     for (k, slot) in [
         ("phone_days", &mut l.phone_days),
         ("workspace_days", &mut l.workspace_days),
@@ -424,9 +458,24 @@ type PhoneRow = (
     Option<String>,
 );
 
-/// One look at `at`: warn what is close to its limit, remove what passed it after a full warning.
+/// One look at `at`: warn what is close to its limit, remove what passed it after a full warning. All of it or
+/// nothing (ORCH-5033): a warning time saved without its push would let the device go without a warning. With limits
+/// that cannot be read nothing is warned or removed.
 pub fn sweep_db(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<Swept> {
-    let l = limits(c);
+    let l = match read_limits(c) {
+        Ok(l) => l,
+        Err(e) => {
+            tracing::warn!("the idle limits cannot be read, nothing is removed: {e}. Save both limits again in the relay admin (When unused).");
+            return Ok(Swept::default());
+        }
+    };
+    let tx = c.unchecked_transaction()?;
+    let out = sweep_with(&tx, key, at, l)?;
+    tx.commit()?;
+    Ok(out)
+}
+
+fn sweep_with(c: &Connection, key: &Key, at: i64, l: Limits) -> rusqlite::Result<Swept> {
     let mut out = Swept::default();
     let mut hint: Vec<String> = vec![];
     // phones and browsers
