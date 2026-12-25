@@ -690,7 +690,7 @@ def test_only_the_person_sets_the_service_and_only_https_or_the_private_network(
 
 
 def test_an_address_typed_with_capital_letters_is_really_set(cli, ws):
-    """"HTTPS://..." was answered with set: true, but the saved address then read as not in the agreed form:
+    """ "HTTPS://..." was answered with set: true, but the saved address then read as not in the agreed form:
     Meetings showed no service and orch Companion got none."""
     from orch_personal import meetings_live
 
