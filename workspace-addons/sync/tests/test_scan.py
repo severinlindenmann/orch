@@ -17,6 +17,11 @@ def codes(path, data):
     return sorted((f.code, f.rule) for f in scan_blob(path, data))
 
 
+def test_a_relay_connect_code_is_found():  # ORCH-4461
+    data = b"code: orcc_" + b"A1b2C3d4E5f6G7h8I9j0K"
+    assert [f.rule for f in scan_blob("tickets/t_abc123/artifacts/a.txt", data)] == ["orcc-code"]
+
+
 def test_clean_ticket_and_text_artifact_pass():
     assert (
         scan_blob("tickets/t_abc123.json", json.dumps({"title": "Invoice", "token_count": 3}).encode()) == []

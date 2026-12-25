@@ -167,6 +167,11 @@ $ orch private status
 Tokens per model, helper time, cost at list price and the tickets that used the most. It only reads tickets. There are
 no subcommands. `--days` sets how far back (default 30).
 
+A conversation that worked on several tickets is split between them, step by step, so the sum stays the real one; a
+ticket no longer shows the whole conversation's cost. Helper time is working time: pauses over 5 minutes are left
+out, so a live session left open over night does not count as work. Conversations a fresh start replaced on the same
+ticket are counted too. The dashboard's Time · cost column and the ticket page read the same numbers.
+
 ```sh
 $ orch tokens --days 7
 ```

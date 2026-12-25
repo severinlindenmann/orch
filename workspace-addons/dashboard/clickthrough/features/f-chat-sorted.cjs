@@ -36,12 +36,17 @@ module.exports = {
     await page.locator('.chat-page').waitFor();
     const line = page.locator('[data-key="sorted-m_sorted00000001"]');
     await line.waitFor();
+    // The page reads its state while the items above are still being written, one after the other: its first picture can
+    // hold only the first one (group 6495). Wait until it has the second one's card and the chip too.
+    const card = page.locator('[data-unsure="m_sorted00000002"]'), chip = page.locator('[data-chat-action="jump-unsure"]');
+    await card.first().waitFor({ timeout: 20000 }).catch(() => {});
+    await chip.first().waitFor({ timeout: 20000 }).catch(() => {});
+    await line.locator('.chip', { hasText: 'best guess' }).waitFor({ timeout: 20000 }).catch(() => {});
     must(/Added to Team lunch at the Linde/.test(await line.innerText()), 'the line does not say where the item went');
     must(/best guess/.test(await line.innerText()), 'a guess by the small model has no best guess chip');
-    const card = page.locator('[data-unsure="m_sorted00000002"]');
     must(await card.count() === 1, 'the unsure item has no Where does this go card');
     must(/Budget for next year/.test(await card.innerText()), 'the card does not offer the guessed ticket');
-    must(await page.locator('[data-chat-action="jump-unsure"]').count() === 1, 'no "1 needs you" chip above the message box');
+    must(await chip.count() === 1, 'no "1 needs you" chip above the message box');
     await shot('chat-sorted');
 
     // Move: one click opens the picker, one click on a ticket moves it
