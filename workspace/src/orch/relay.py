@@ -7776,9 +7776,9 @@ def _files_room(root: Path, frm: str, size) -> bool:
     from orch import inbox_drop, inbox_sorted
 
     cap_n, cap_b = inbox_drop.LIMITS["workspace"]
-    day, n, total = tickets.now()[:10], 0, size if isinstance(size, int) else 0
+    day, n, total = tickets.local_day(), 0, size if isinstance(size, int) else 0
     for e in inbox_sorted.items(root):
-        if e.get("from") == frm and str(e.get("came_at"))[:10] == day and e.get("files"):
+        if e.get("from") == frm and e.get("files") and tickets.local_day(e.get("came_at")) == day:
             n += 1
             total += sum(f["size"] for f in e["files"] if isinstance(f.get("size"), int))
     return n < cap_n and total <= cap_b
