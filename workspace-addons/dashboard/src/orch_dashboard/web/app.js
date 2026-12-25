@@ -461,7 +461,7 @@ function sync(target, source) {
   }
   reconcile(target, source);
   if (target.matches('[data-settings-agent],[data-settings-permissions],[data-sync-where],[data-copy-place],[data-show-opt],[data-sp-tick],[data-mgr-always]')) target.checked = source.checked;
-  if (target.matches('[data-mgr-limit]') && target.value !== source.value) target.value = source.value;
+  if (target.matches('[data-mgr-limit]') && target.value !== source.value) { target.value = source.value; window.UI?.select?.sync?.(); }
   if (target.matches('[data-pick]')) { target.checked = source.checked; target.indeterminate = source.dataset.mixed === 'true'; }
   if (target.matches('[data-settings-field]')) {
     if (target.type === 'checkbox') target.checked = source.checked;
