@@ -314,7 +314,7 @@ def ticket_file_checks(root: Path, now: float | None = None) -> list[dict]:
 
 def helper_checks(root: Path) -> list[dict]:
     """The person's own helpers whose program is gone: none of them can start (ORCH-5111)."""
-    from orch import adapters, config
+    from orch import config
 
     rows = []
     try:
