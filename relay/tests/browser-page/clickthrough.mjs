@@ -346,7 +346,7 @@ async function oneFilledPerPage(browser, stage) {
   must((await card2.getByRole('button', { name: 'Yes' }).count()) === 0, 'answered on the phone: shown in the browser with the phone\'s answer, buttons gone');
   // ORCH-5816: a finished ticket's question names its ticket and result, says Accept / Ask for changes, opens the ticket
   const rv = await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, seq: ++seqB, kind: 'request', subtype: 'review', summary: 'Is this done? Second server test', summary_source: 'orch', details: 'The second server took over in 40 seconds.', request: { options: [{ id: 'accept', label: 'accept' }, { id: 'changes', label: 'changes' }], respondents: ['human:owner'] }, body: { question_id: 'review-1', review: true } });
-  const card3 = pv.locator(`.qcard[data-item="${rv.id}"]`);
+  const card3 = pv.locator(`#b-thread .qcard[data-item="${rv.id}"]`);
   await card3.getByRole('button', { name: 'Accept', exact: true }).waitFor();
   must((await card3.getByRole('button', { name: 'Open ticket' }).count()) === 0, 'in the ticket itself the card has no Open ticket');
   await TAB(pv, 'needs');
