@@ -20,10 +20,11 @@ import contextlib
 import os
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 from orch import procs, statefile
-from orch.errors import Refused
+from orch.errors import Refused, Taken
 
 HOLD = 15 * 60  # how long a lock is held unless --for says otherwise
 MAX_HOLD = 2 * 3600
@@ -187,18 +188,18 @@ def take(
     if not 0 <= wait <= MAX_WAIT:
         raise Refused("--wait is at most 1h.")
     pid = session_pid()
-    lock = _wait_turn(root, name, wait, say, lambda: _try(root, name, ticket, by, hold, pid))[0]
+    lock = _wait_turn(root, name, ticket, wait, say, lambda: _try(root, name, ticket, by, hold, pid))[0]
     return {"name": name, **lock}
 
 
-def _wait_turn(root: Path, name: str, wait: float, say, attempt) -> tuple[dict, bool]:
+def _wait_turn(root: Path, name: str, ticket: str | None, wait: float, say, attempt) -> tuple[dict, bool]:
     end, said = time.monotonic() + wait, False
     while True:
         lock, mine = attempt()
         if mine is not None:
             return lock, mine
         if time.monotonic() >= end:
-            raise Refused(busy_words(root, name, lock)) if lock else _FileBusy(FILE_BUSY)
+            raise Taken(busy_words(root, name, lock, ticket)) if lock else _FileBusy(FILE_BUSY)
         if say and lock and not said:
             say(f"orch: {held_words(root, name, lock)} Waiting for it.")
             said = True
@@ -250,7 +251,9 @@ def during(root: Path, name: str, say=None, busy: str | None = None):
         ticket = None
     by, me = tickets.current_actor(None), session_pid()
     try:
-        _, mine = _wait_turn(root, name, WAIT, say, lambda: _try(root, name, ticket, by, MAX_HOLD, me, True))
+        _, mine = _wait_turn(
+            root, name, ticket, WAIT, say, lambda: _try(root, name, ticket, by, MAX_HOLD, me, True)
+        )
         taken = not mine
     except (OSError, _FileBusy) as e:
         if say:
@@ -291,8 +294,12 @@ def clock(at: float) -> str:
     return time.strftime("%H:%M", time.localtime(at))
 
 
-def busy_words(root: Path, name: str, lock: dict) -> str:
-    return (
-        f"{held_words(root, name, lock)} Do steps that do not need it, then try again: "
-        f"orch lock take {name}. Nothing else to do: orch wait <ticket> --until <that time>"
+def busy_words(root: Path, name: str, lock: dict, ticket: str | None) -> str:
+    words = (
+        f"{held_words(root, name, lock)} Do steps that do not need it, then try again: orch lock take {name}"
     )
+    if not ticket:
+        return words
+    # ORCH-6152: a time `orch wait` takes, rounded up to the minute so the ticket wakes after the lock ended
+    end = datetime.fromtimestamp(lock["until"] + 59).astimezone().isoformat(timespec="minutes")
+    return f"{words}. Nothing else to do: orch wait {_key(root, {'ticket': ticket})} --until {end}"
