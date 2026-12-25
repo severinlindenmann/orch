@@ -135,7 +135,7 @@ function reviewStuckStep(t) {
   const tasks = array(t?.checklist).filter(task => !task.wont_do);
   if (!tasks.length) return '';
   const done = tasks.filter(task => task.done).length, open = tasks.find(task => !task.done);
-  return (open ? 'Stopped at: ' + clean(open.text || open.title || '') + ' · ' : '') + done + ' of ' + tasks.length + ' tasks done.';
+  return (open ? 'Stopped at: ' + clean(open.text || open.title || '') + ' · ' : '') + done + ' of ' + tasks.length + (tasks.length === 1 ? ' task done.' : ' tasks done.');
 }
 function reviewStuckHint(row) {
   if (row.kind === 'helper:permission') return 'Open the ticket to see what the helper asks and answer it there.';

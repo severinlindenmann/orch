@@ -60,7 +60,7 @@ test('the live page is the wall under the add-on\'s own name, with no Preview ta
   assert.equal(all(page).filter(x => x.tag === 'iframe').length, 0);
   ctx.snapshot = true;  // a shared copy: the name and one plain line, no wall
   const copy = ctx.liveNextPage({kind:'live', id:'focus', path:''});
-  assert.match(text(copy), /^Focus Live sessions show only on the computer the helpers work on\.$/);
+  assert.match(text(copy), /^Focus Live sessions are not in a shared copy\. Open the dashboard of this workspace to see them\.$/);
   assert.equal(all(copy).some(x => x.attrs?.['data-key'] === 'live-wall'), false);
 });
 test('an add-on without a page keeps its own tab; path tricks fall back', () => {

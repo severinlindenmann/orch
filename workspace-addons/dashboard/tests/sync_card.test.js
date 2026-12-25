@@ -119,13 +119,13 @@ test('turned on just now: "On this computer only" is offered in the review line,
   assert.deepEqual(calls.map(([, a]) => a.verb), ['status']);
   const card = c.syncCard(ON);
   assert.equal(byKey(card, 'sync-where-local').checked, true);
-  assert.equal(text(byKey(card, 'sync-review-text')), 'Sync will keep a copy on this computer only.');
+  assert.equal(text(byKey(card, 'sync-review-text')), 'Backup will keep a copy on this computer only.');
   assert.equal(ui.draft.where, 'local');
 });
 
 test('the status line, one state at a time; files not synced; Details with the last error and the names', () => {
   const {c, ui} = context();
-  const cases = {synced:'Last synced 10:15', never:'Not synced yet', offline:'Offline, will sync when connected', syncing:'Syncing…', paused:'Paused, review below'};
+  const cases = {synced:'Last synced 10:15', never:'Not synced yet', offline:'No connection. Backup goes on by itself.', syncing:'Syncing…', paused:'Paused, review below'};
   for (const [shown, want] of Object.entries(cases)) {
     ui.card = {...BASE, shown};
     const card = c.syncCard(ON);
@@ -176,7 +176,7 @@ test('changing the choice, address or interval shows a review line; Undo drops i
   ui.card = {...BASE, mode:'off', remote:null, shown:'off'};
   ui.draft = {where:'remote', addr:'https://box.example.net/orch', every:'60'};
   let card = c.syncCard(ON);
-  assert.equal(text(byKey(card, 'sync-review-text')), 'Sync will copy tickets to box.example.net every 1 hour.');
+  assert.equal(text(byKey(card, 'sync-review-text')), 'Backup will copy tickets to box.example.net every 1 hour.');
   assert.deepEqual(all(byKey(card, 'sync-review'), n => n.tag === 'button').map(text), ['Undo', 'Save']);
   await click(byKey(card, 'sync-review-save'));
   // choosing the address is signed: the add-on's review first (the exact address), then Sign echoes its target
@@ -197,7 +197,7 @@ test('changing the choice, address or interval shows a review line; Undo drops i
   assert.equal(byKey(c.syncCard(ON), 'sync-review'), undefined);
   ui.draft = {where:'off', addr:'', every:'15'};
   card = c.syncCard(ON);
-  assert.equal(text(byKey(card, 'sync-review-text')), 'Sync will stop. Your tickets stay on this computer as they are.');
+  assert.equal(text(byKey(card, 'sync-review-text')), 'Backup will stop. Your tickets stay on this computer as they are.');
   await click(all(byKey(card, 'sync-review'), n => n.tag === 'button')[0]);
   assert.equal(ui.draft, null);
   ui.draft = {where:'remote', addr:'  ', every:'15'};
@@ -443,7 +443,7 @@ test('fb9: a paused sync says in plain words what is wrong and has one button to
   const card = c.syncCard(ON);
   const line = text(byKey(card, 'sync-paused-help'));
   assert.match(line, /password or access key/);
-  assert.match(line, /^Sync stopped: a ticket or file may contain a password or access key\. /);
+  assert.match(line, /^Backup stopped: a ticket or file may contain a password or access key\. /);
   assert.doesNotMatch(line, /t_awwgkw|: secret/);
   const button = byKey(card, 'sync-paused-button');
   assert.equal(button.tag, 'a');
@@ -464,7 +464,7 @@ test('fb18: the Sync page shows Where, What and When, then the last syncs', () =
   const {page} = syncPage({...BASE, ...INFO});
   assert.match(text(byKey(page, 'sync-where-info')), /Your storage repository.*https:\/\/files\.example\.org\/mia\/month-end.*Local history: \/Users\/anna\/Work\/Demo\/\.orch/);
   assert.match(text(byKey(page, 'sync-what-info')), /Tickets and their attached files.*Saved locally: 24 tickets · 31 files · 18 MB.*Other workspace files, settings, passwords and keys are not included/);
-  assert.match(text(byKey(page, 'sync-when-info')), /Every 15 minutes while running.*Last successful sync: .*Next:/);
+  assert.match(text(byKey(page, 'sync-when-info')), /Every 15 minutes while running.*Last copy: .*Next:/);
   assert.match(text(byKey(page, 'sync-service')), /Next:/);
   const rows = all(byKey(page, 'sync-history'), n => n.attrs?.['data-key'] === 'sync-history-row');
   assert.equal(rows.length, 2);
@@ -480,7 +480,7 @@ test('fb18: the storage choice says "Another computer or your own storage" and g
 test('fb18: a failed sync is one plain sentence and one button, never a raw error', async () => {
   const {page, calls} = syncPage({...BASE, ...INFO, shown:'offline', last_error:'offline'});
   const banner = byKey(page, 'sync-error');
-  assert.match(text(banner), /The last sync did not finish\..*could not reach your storage/);
+  assert.match(text(banner), /The last copy was not finished\..*could not reach your storage/);
   assert.equal(all(banner, n => n.tag === 'button').length, 1);
   assert.doesNotMatch(text(banner), /offline$/);
   const ok = syncPage({...BASE, ...INFO});
@@ -586,7 +586,7 @@ test('ORCH-3834: a sign-in, address or rule problem says what failed and the nex
   assert.match(byKey(card, 'sync-status').attrs.className, /you/);
 });
 test('Backup never promises a next run while paused, offline or stopped', () => {
-  for (const [change, expected] of [[{shown:'paused'}, /Paused/], [{shown:'offline'}, /Waiting for a connection/], [{running:false}, /Sync is stopped/]]) {
+  for (const [change, expected] of [[{shown:'paused'}, /Paused/], [{shown:'offline'}, /Waiting for a connection/], [{running:false}, /Backup is stopped/]]) {
     const {page} = syncPage({...BASE, ...INFO, ...change});
     const when = text(byKey(page, 'sync-when-info'));
     assert.match(when, expected);

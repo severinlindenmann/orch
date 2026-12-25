@@ -759,7 +759,7 @@ test('the ticket keeps saying that the plan was asked for first (ORCH-248)', () 
   assert.equal(c.ticketPlanFirstLine({id:'t_1', status:'active', plan_first:true}, true), null, 'the plan card already says it');
   assert.equal(c.ticketPlanFirstLine({id:'t_1', status:'done', plan_first:true}, false), null);
   assert.match(say(c.ticketPlanFirstLine({id:'t_1', status:'active', plan_first:true, questions:[]}, false)), /asked to see the plan first.*waits for your OK/);
-  assert.match(say(c.ticketPlanFirstLine({id:'t_1', status:'active', plan_first:true, questions:[{text:'Plan ready: steps', answer:'Yes'}]}, false)), /You have approved it/);
+  assert.match(say(c.ticketPlanFirstLine({id:'t_1', status:'active', plan_first:true, questions:[{text:'Plan ready: steps', answer:'Yes'}]}, false)), /You said yes to it/);
 });
 test('a sent-back ticket says it was sent back, not "Not started" (ORCH-460)', () => {
   const start = source.indexOf('function ticketPaused'), end = source.indexOf('\nconst taskTitle', start);

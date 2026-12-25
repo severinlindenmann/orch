@@ -24,7 +24,7 @@ function liveNextPage(r) {
   const a = livePageOf(r.id), label = addonLabel(a);
   // One top (D1) with its one sentence and the add-on's Settings button (D6).
   const top = () => heading(label, a?.dashboard?.subtitle || '', {settings:typeof addonSettingsHref === 'function' ? addonSettingsHref(a?.name) : null});
-  if (!liveFocusOn()) return fragment(top(), h('p', {className:'meta', 'data-key':'live-next-copy'}, 'Live sessions show only on the computer the helpers work on.'));
+  if (!liveFocusOn()) return fragment(top(), h('p', {className:'meta', 'data-key':'live-next-copy'}, 'Live sessions are not in a shared copy. Open the dashboard of this workspace to see them.'));
   window.LiveSessions?.sync();
   return fragment(top(),
     h('section', {'data-key':'live-next', 'data-path':r.path || '', 'aria-label':'Sessions'}, liveWall()));

@@ -879,6 +879,8 @@ test('ORCH-5059: the line under each number names what waits', () => {
   assert.equal(waitsLine('work', []), 'Nothing holds up work.');
   assert.equal(waitsLine('result', ['A-1', 'A-2', 'A-3', 'A-4', 'A-5'].map(k => c('', k))), 'A-1, A-2, A-3 and 2 more.');
   assert.equal(waitsLine('result', []), 'No result waits.');
+  // docs/wording.md: a person looking at a result is Review, never "check" (ORCH-5393)
+  assert.equal(waitsLine('result', [c('', '')]), 'Finished work for you to look at.');
   assert.equal(waitsLine('can_wait', [c('', 'A-1')]), 'Nothing else waits on these.');
 });
 
