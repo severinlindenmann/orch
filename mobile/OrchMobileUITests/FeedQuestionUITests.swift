@@ -73,7 +73,7 @@ final class FeedQuestionUITests: XCTestCase {
         let app = launch(["-mockSigningKey", "YES", "-open", "workspace:\(ws)"])
         let accept = app.buttons["accept-workspace"]
         XCTAssertTrue(accept.waitForExistence(timeout: 20))
-        XCTAssertTrue(text(app, "3 messages wait until you accept.").waitForExistence(timeout: 10))
+        XCTAssertTrue(text(app, "4 messages wait until you accept.").waitForExistence(timeout: 10))
         shot(app, "feed-waits-until-accept")
         accept.tap()
         XCTAssertTrue(accept.waitForNonExistence(timeout: 10))

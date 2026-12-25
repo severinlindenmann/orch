@@ -39,7 +39,7 @@ final class PushTapUITests: XCTestCase {
         launchPaired(app)
         XCUIDevice.shared.press(.home)
         waitForPushAndTap()
-        XCTAssertTrue(app.buttons["answer-DATE"].waitForExistence(timeout: 15), "app did not come back focused on the question")
+        XCTAssertTrue(app.buttons["request-option-date"].waitForExistence(timeout: 15), "app did not come back focused on the question")
     }
 
     func testTapFromTerminated() throws {

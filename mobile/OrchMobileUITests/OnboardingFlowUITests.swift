@@ -36,23 +36,23 @@ final class OnboardingFlowUITests: XCTestCase {
         let topic = app.buttons["ticket-ws_pilatus001|t_7k3f9q"]
         XCTAssertTrue(topic.waitForExistence(timeout: 10), "the topic with the open question")
         app.reveal(topic); topic.tap()
-        let answer = app.buttons["answer-TIMESTAMP"]
+        let answer = app.buttons["request-option-timestamp"]
         XCTAssertTrue(answer.waitForExistence(timeout: 10))
         answer.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["answered-m_q1date0ts0000001"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["request-state"].waitForExistence(timeout: 15))
     }
 
     func testAnswerCanBeUndone() {
         let app = XCUIApplication()
         app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-undoSeconds", "30", "-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"]
         app.launch()
-        let answer = app.buttons["answer-TIMESTAMP"]
+        let answer = app.buttons["request-option-timestamp"]
         XCTAssertTrue(answer.waitForExistence(timeout: 15))
         answer.tap()
         let undo = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'undo-'")).firstMatch
         XCTAssertTrue(undo.waitForExistence(timeout: 10))
         undo.tap()
-        XCTAssertTrue(app.buttons["answer-TIMESTAMP"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["request-option-timestamp"].waitForExistence(timeout: 3))
     }
 
     /// `-openChat ws` lands on the workspace (topics); the General conversation is one tap further.
@@ -104,14 +104,14 @@ final class OnboardingFlowUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-openQuestion", "m_q1date0ts0000001"]
         app.launch()
-        XCTAssertTrue(app.descendants(matching: .any)["question-m_q1date0ts0000001"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.buttons["answer-DATE"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["request-m_q1date0ts0000001"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["request-option-date"].exists)
     }
 
     /// VoiceOver label audit: every visible button on the main screens has a spoken label.
     func testEveryButtonHasALabel() {
         let app = paired(["-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"])
-        XCTAssertTrue(app.buttons["answer-DATE"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["request-option-date"].waitForExistence(timeout: 15))
         for b in app.buttons.allElementsBoundByIndex where b.exists && b.isHittable {
             XCTAssertFalse(b.label.trimmingCharacters(in: .whitespaces).isEmpty, "unlabelled button in chat: \(b.identifier)")
         }

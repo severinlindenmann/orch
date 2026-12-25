@@ -24,7 +24,7 @@ final class R8V2ShotsUITests: XCTestCase {
 
     func testTicketChatAndInfo() throws {
         var app = launch(["-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"])
-        XCTAssertTrue(el(app, "answer-TIMESTAMP").waitForExistence(timeout: 15))
+        XCTAssertTrue(el(app, "request-option-timestamp").waitForExistence(timeout: 15))
         try shot(app, "ticket-questions")
         el(app, "composer-attach").tap()
         XCTAssertTrue(app.buttons["media-close"].waitForExistence(timeout: 10))
