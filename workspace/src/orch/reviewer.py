@@ -994,6 +994,8 @@ def run(root: Path, dry_run: bool = False, facts_of=None) -> dict:
             and not (ok_now and not mine.get("ok"))
         ):
             continue  # nothing changed since (ticket, kinds, switches); an ok since: look again
+        if not history.status_here(root, t):
+            continue  # ORCH-5310: sync put it in Review: it waits for the person, no line, no helper
         if autoreview.held(root, t):  # the owner undid a Reviewer verdict: theirs now, not even a line
             if not dry_run:
                 state[tid] = {**mine, "rev": t.get("revision"), "kinds": kinds, "mode": now_mode}
@@ -1169,6 +1171,7 @@ def routine(root: Path, ticket: dict, q: dict, now: float | None = None) -> tupl
 
 
 QUOTE_STALE = "the person's words it quotes changed since: they answer it themselves"
+NOT_ASKED_HERE = "it was not asked like this on this computer"  # ORCH-5310: it came through sync
 
 
 def quote_stale(root: Path, ticket: dict, q: dict) -> bool:
@@ -1192,6 +1195,8 @@ def answer_routine(root: Path, dry_run: bool = False, now: float | None = None) 
             ok, why = routine(root, t, q, now)
             if ok and quote_stale(root, t, q):
                 ok, why = False, QUOTE_STALE
+            if ok and not history.shown_here(root, t, q):
+                ok, why = False, NOT_ASKED_HERE
             row = {"ticket": t["id"], "key": t.get("key") or t["id"], "question": q["id"], "routine": ok,
                    "why": why, "answer": q.get("recommended") if ok else None, "done": False}  # fmt: skip
             if ok and not dry_run:
