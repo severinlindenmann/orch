@@ -24,7 +24,9 @@ merges, so sync holds a changed block until a person allows it.
   one line per block naming the check).
 - `orch pull-requests needs [--json]` (manifest `needs = true`): rows of `contracts/needs.schema.json` for
   `orch needs`, one per check that blocks the queue now: id `pull-requests:blocked:<repo>:<base>` (characters
-  outside the id pattern become `.`), kind `pull-requests:blocked`, ticket null, tone `bad`, `cli` how to add the fix.
+  outside the id pattern become `.`), kind `pull-requests:blocked`, ticket null, tone `bad`, `cli` how to add the fix. One more row, id
+  `pull-requests:signin:queue`, kind `pull-requests:signin`, when pull requests wait, no runner is alive and gh has
+  no sign-in for the set `login`: it names the login (`queue check` says the same).
 - `orch pull-requests queue local-checks [--last N] [--json]`: the local check (`group_check`): groups checked side by side
   and how many gave the same verdict as GitHub, and for `local` the minutes from built to merged at the middle over
   the last N groups (default 20) and how many went to GitHub because the check broke.

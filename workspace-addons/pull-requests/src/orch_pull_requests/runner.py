@@ -114,7 +114,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import blame, broken, localcheck, required_checks, settings, store
+from . import blame, broken, localcheck, required_checks, settings, signin, store
 from . import precheck as prechecks
 from .github import MARK
 from .store import FINISHED, MERGED, OUT, RUNNING, WAITING, Refused
@@ -473,12 +473,15 @@ class Runner:
         """Which login gh uses; False (and the runner does not run) when unknown or not the set one."""
         self.me = self.gh.login()
         want = settings.login(self.root)
+        if want and not settings.same_login(self.me, want) and signin.lend(want):
+            self.me = self.gh.login()
         if self.me is None:
             self.log("GitHub did not say which login gh uses; the merge queue does not run now.")
             return False
         if want and not settings.same_login(self.me, want):
             self.log(
-                f"gh uses the login {self.me}, but this merge queue merges only as {want}; it does not run."
+                f"gh uses the login {self.me}, but this merge queue merges only as {want} and gh has no "
+                f"sign-in for {want} that works here; it does not run."
             )
             self.me = None
             return False

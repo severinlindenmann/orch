@@ -51,3 +51,11 @@ def woke(monkeypatch):
     seen: list = []
     monkeypatch.setattr(runner, "_wake", lambda root, tid, text: (seen.append((tid, text)), "woken")[1])
     return seen
+
+
+@pytest.fixture(autouse=True)
+def no_gh_sign_ins(monkeypatch):
+    """No test reads the sign-ins of the computer's real gh."""
+    from orch_pull_requests import signin
+
+    monkeypatch.setattr(signin, "stored_token", lambda login: None)
