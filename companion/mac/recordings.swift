@@ -28,6 +28,10 @@ func recordingStateLines(_ m: Meeting, names: [String: String], problem: String?
     }
     var sharing: String
     if let remote = m.sentTo { sharing = "Sent to \(remote)" }
+    else if let to = m.remote, m.transcript == "done", let p = m.sendProblem, !p.isEmpty {
+        // a transcript that could not be sent to another computer says why until a later try goes through (ORCH-5635)
+        sharing = "Not sent to \(to) yet: " + String(p.prefix(70)) + (p.count > 70 ? "…" : "")
+    }
     else if let ticket = m.delivered { sharing = "On \(ticket)" }
     else if let id = m.workspaces.first, m.transcript == "done", let p = m.problem, !p.isEmpty {
         // a failed delivery says why until a later try goes through (ORCH-3432)
@@ -78,7 +82,8 @@ func recordingRowLine(_ m: Meeting, day: String) -> String {
 func searchSnippet(_ markdown: String, _ query: String, around: Int = 28) -> String? {
     let q = query.trimmingCharacters(in: .whitespaces)
     guard !q.isEmpty else { return nil }
-    for line in markdown.components(separatedBy: "\n") where !line.hasPrefix("# ") {
+    for line in markdown.components(separatedBy: "\n")
+    where !line.hasPrefix("# ") && line != recordedOnCall && line != recordedInPerson {
         guard let r = line.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) else { continue }
         var stamp = ""
         var text = line
@@ -88,7 +93,11 @@ func searchSnippet(_ markdown: String, _ query: String, around: Int = 28) -> Str
         }
         guard let m = text.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) else { _ = r; continue }
         let before = text[..<m.lowerBound], after = text[m.upperBound...]
-        let head = before.count > around ? "… " + before.suffix(around).drop(while: { $0 != " " }).trimmingCharacters(in: .whitespaces) + " " : String(before)
+        // from the first whole word in reach; what stands right before the match stays joined to it (the match can
+        // be inside a word), and a word longer than the reach is kept as far as it goes
+        let near = before.suffix(around)
+        let words = near.firstIndex(of: " ").map { near[$0...].drop(while: { $0 == " " }) } ?? near
+        let head = before.count > around ? "… " + words : String(before)
         let tail = after.count > around ? String(after.prefix(around)) + " …" : String(after)
         return (stamp.isEmpty ? "" : stamp + " ") + head + text[m] + tail
     }
@@ -727,6 +736,16 @@ func recordingsSelftest() -> Int {
     check(snip == "00:18 The longer version for Müller + Söhne follows once the nu …"
           && searchSnippet(String(repeating: "word ", count: 20) + "Müller", "müller")?.hasPrefix("… ") == true, "search in every transcript: snippet, umlauts (\(snip))")
     check(searchSnippet(md, "Teams") == nil && searchSnippet(md, "") == nil, "search skips the title line and empty words")
+    // a match inside a word keeps the word whole, also when nothing before it has a space
+    let inWord = searchSnippet("**00:01 You:** We talked for a very long time about the Quartalsplanung", "planung") ?? ""
+    check(inWord == "00:01 … time about the Quartalsplanung", "search: a match inside a word is not split (\(inWord))")
+    let noSpace = searchSnippet(String(repeating: "a", count: 40) + "planung", "planung") ?? ""
+    check(noSpace == "… " + String(repeating: "a", count: 28) + "planung", "search: a long word before the match stays (\(noSpace))")
+    // Companion's own sentence under the title is in every transcript: nobody said it, so it is no match
+    let own = [transcriptMarkdown(["state": "done", "app": "Teams", "minutes": 1, "lines": [["start": 1.0, "who": "me", "text": "Hello."]]]) ?? "",
+               transcriptMarkdown(["state": "done", "app": inPersonApp, "minutes": 1, "lines": [["start": 1.0, "who": "me", "text": "Hello."]]]) ?? ""]
+    check(own.allSatisfy { searchSnippet($0, "microphone") == nil && searchSnippet($0, "orch Companion") == nil }
+          && own.allSatisfy { searchSnippet($0, "hello") != nil }, "search: Companion's own sentence is not what was said")
     check(lineSeconds("00:18 Others") == 18 && lineSeconds("1:02:03 You") == 3723 && lineSeconds("Room") == nil, "line start for click to hear")
     let rendered = renderTranscript(md, title: false)
     let at = (rendered.string as NSString).range(of: "follows").location

@@ -167,7 +167,7 @@
     return `<div class="field"><label for="name">Workspace name</label><input id="name" name="name" value="${esc(workspace.name)}" maxlength="60" autocomplete="off" aria-describedby="name-error"><p class="field-error" id="name-error" role="alert" hidden></p></div>
       <div class="field"><label for="description">Description <span class="muted">(optional)</span></label><textarea id="description" name="description" maxlength="280" aria-describedby="description-error">${esc(workspace.description)}</textarea><p class="field-error" id="description-error" role="alert" hidden></p></div>
       <div class="field"><label for="tag-entry">Tags</label><input id="tags" name="tags" value="${esc((workspace.tags || []).join(', '))}" aria-describedby="tags-error"><p class="field-error" id="tags-error" role="alert" hidden></p></div>
-      <fieldset><legend>What it can publish</legend>${[['permanent','Permanent files','kept until you remove them'],['files','Temporary files','removed after 7 days by default'],['apps','Apps','small web pages and tools']].map(([key,label,help]) => `<label class="check"><input name="${key}" type="checkbox" ${rights[key] ? 'checked' : ''}><span>${label}<small class="muted"> · ${help}</small></span></label>`).join('')}</fieldset>
+      <fieldset><legend>What it can publish</legend>${[['permanent','Permanent files','kept until you remove them'],['files','Temporary files','removed after 7 days by default'],['apps','Apps','small web pages and tools'],['raw','Plain download links','not encrypted, for programs such as a print shop’s; this server can read them']].map(([key,label,help]) => `<label class="check"><input name="${key}" type="checkbox" ${rights[key] ? 'checked' : ''}><span>${label}<small class="muted"> · ${help}</small></span></label>`).join('')}</fieldset>
       <div class="field"><label for="sharing">Internet apps without an access link</label><select id="sharing" name="public" aria-describedby="sharing-help"><option value="false" ${!rights.public ? 'selected' : ''}>Not allowed</option><option value="true" ${rights.public ? 'selected' : ''}>Allowed</option></select><small class="muted" id="sharing-help">An app's network reach is chosen separately.</small></div><p class="field-error form-error" role="alert" hidden></p>`;
   }
 
@@ -205,7 +205,7 @@
     const data = new FormData(form);
     return { name: data.get('name').trim(), description: data.get('description').trim(),
       tags: data.get('tags').split(',').map(tag => tag.trim()).filter(Boolean),
-      rights: { permanent: data.has('permanent'), files: data.has('files'), apps: data.has('apps'), public: data.get('public') === 'true' } };
+      rights: { permanent: data.has('permanent'), files: data.has('files'), apps: data.has('apps'), raw: data.has('raw'), public: data.get('public') === 'true' } };
   }
 
   function fieldError(form, name, message) {
@@ -307,9 +307,9 @@
     const needs = !items.length ? '' : pending.length ? `<p class="meta" id="needs-line"><a href="#workspaces" class="quiet-link" data-jump-needs-ok>${pending.length === 1 ? '1 change needs' : `${pending.length} changes need`} your OK</a></p>` : '<p class="meta muted" id="needs-line">Nothing needs you</p>';
     view.innerHTML = head('Workspaces', '') + needs +
       (pending.length ? `<section class="card" id="needs-ok"><div class="card-h"><h2 tabindex="-1">Needs your OK<span class="muted"> · ${pending.length}</span></h2></div>${items.map((w,i) => w.pending ? reviewCard(w,i) : '').join('')}</section>` : '') +
-      (items.length ? `<section class="card"><div class="card-h"><h2>Workspaces<span class="muted"> · ${items.length}</span></h2><span class="meta muted">${esc(plural(files, 'encrypted file', 'encrypted files'))} · ${esc(plural(apps, 'app', 'apps'))}</span></div>${items.map((w,i) => {
+      (items.length ? `<section class="card"><div class="card-h"><h2>Workspaces<span class="muted"> · ${items.length}</span></h2><span class="meta muted">${esc(plural(files, 'file', 'files'))} · ${esc(plural(apps, 'app', 'apps'))}</span></div>${items.map((w,i) => {
         const r = w.rights || {};
-        const labels = [plural(Number(w.files)||0,'file','files'), plural(Number(w.apps)||0,'app','apps'), r.permanent && 'Permanent files', r.files && 'Temporary files', r.apps && 'Apps', r.public ? 'Internet apps may open without an access link' : 'Internet apps require an access link'].filter(Boolean);
+        const labels = [plural(Number(w.files)||0,'file','files'), plural(Number(w.apps)||0,'app','apps'), r.permanent && 'Permanent files', r.files && 'Temporary files', r.apps && 'Apps', r.raw && 'Plain download links', r.public ? 'Internet apps may open without an access link' : 'Internet apps require an access link'].filter(Boolean);
         return `<div class="workspace-entry"><div class="card-row" data-row>${icon('workspace')}<div class="grow"><h3>${esc(w.name)} ${w.pending ? '<span class="chip outline">Needs your OK</span>' : ''}</h3><p class="meta">${esc(w.description || 'No description yet.')}</p><div class="row">${labels.map((label, index) => `<span class="chip ${r.public && index === labels.length - 1 ? 'warning' : 'outline'}">${esc(label)}</span>`).join('')}</div><div class="row">${(w.tags || []).map(t => `<span class="chip outline">${esc(t)}</span>`).join('')}</div>${!w.pending && flash[w.id] ? `<p class="review-done" role="status" tabindex="-1">${esc(flash[w.id])}</p>` : ''}</div><button class="small" data-edit="${i}" data-edit-id="${esc(w.id)}" aria-expanded="false" aria-label="Edit ${esc(w.name)}">Edit</button></div></div>`;
       }).join('')}</section>` : '<section class="card empty"><h2>No workspaces yet</h2><div class="actions space-top"><a class="button primary" href="#add">Add your first workspace</a></div></section>');
     view.querySelector('[data-jump-needs-ok]')?.addEventListener('click', e => { e.preventDefault(); const h = view.querySelector('#needs-ok h2'); h?.scrollIntoView({ block: 'start' }); h?.focus(); });
@@ -429,8 +429,8 @@
     const list = [...groups].map(([id, rows]) => ({ id, rows: rows.slice().sort((a, b) => expMs(a) - expMs(b)) }));
     list.sort((a, b) => expMs(a.rows[0]) - expMs(b.rows[0]));
     const all = !next;
-    const row = f => `<article class="item card-row" data-row>${icon('lock')}<div class="grow"><h3>${esc(size(f.size))} · ${esc(expiry(f.expires_at))}</h3><p class="meta">${esc(shared(f.created_at))}</p></div>${menu(`Manage this file from ${workspaceName(f.workspace)}`, `<button class="danger" data-delete="${esc(f.id)}">Delete…</button>`)}</article>`;
-    view.innerHTML = head('Files', 'File names and contents are encrypted. Not even the admin can read them.') + (items.length ? `<p class="meta">${all ? plural(items.length, 'file', 'files') : `Showing ${items.length} of ${total}`} · soonest to expire first</p>` : '') +
+    const row = f => `<article class="item card-row" data-row>${icon(f.raw ? 'link' : 'lock')}<div class="grow"><h3>${esc(size(f.size))} · ${esc(expiry(f.expires_at))}${f.raw ? ' <span class="chip warning">Plain link, not encrypted</span>' : ''}</h3><p class="meta">${esc(shared(f.created_at))}</p></div>${menu(`Manage this file from ${workspaceName(f.workspace)}`, `${f.preview ? `<button data-unpreview="${esc(f.id)}">Remove preview</button>` : ''}<button class="danger" data-delete="${esc(f.id)}">Delete…</button>`)}</article>`;
+    view.innerHTML = head('Files', items.some(f => f.raw) ? 'File names and contents are encrypted, except files behind a plain link: this server can read those.' : 'File names and contents are encrypted. Not even the admin can read them.') + (items.length ? `<p class="meta">${all ? plural(items.length, 'file', 'files') : `Showing ${items.length} of ${total}`} · soonest to expire first</p>` : '') +
       (items.length ? `<section class="card">${list.map(g => {
         const count = all ? g.rows.length : Math.max(g.rows.length, Number(workspaces.find(w => w.id === g.id)?.files) || 0);
         const bytes = g.rows.reduce((n, f) => n + (Number(f.size) || 0), 0);
@@ -443,6 +443,17 @@
       if (current !== generation) return;
       showFiles(items.concat(page.items || []), page.next, total);
       view.querySelector('#more-files')?.focus();
+    }));
+    view.querySelectorAll('[data-unpreview]').forEach(button => button.addEventListener('click', () => {
+      const file = items.find(f => f.id === button.dataset.unpreview);
+      void run(button.closest('.item'), async () => {
+        const current = generation;
+        await api(`${path('files', file.id)}/preview`, 'DELETE');
+        if (current !== generation) return;
+        file.preview = null;
+        showFiles(items, next, total);
+        notify('Preview removed.');
+      });
     }));
     view.querySelectorAll('[data-delete]').forEach(button => button.addEventListener('click', async () => {
       const file = items.find(f => f.id === button.dataset.delete);
@@ -558,11 +569,19 @@ export ORCH_TOKEN='your-access-key'</pre></div></section><section class="card">$
     skTimer = setTimeout(() => { if (current === generation) view.innerHTML = loadingMarkup(route); }, 300);
     try {
       // Validate the token even when opening a form directly after signing in.
-      const workspaceData = await api('/admin/api/workspaces?limit=100');
-      if (current !== generation) return;
+      // ORCH-5655: every page of the list, so the counts and the list are whole past 100 workspaces.
+      const list = [], seen = new Set();
+      for (let after = ''; ;) {
+        const page = await api(`/admin/api/workspaces?limit=100${after ? `&after=${encodeURIComponent(after)}` : ''}`);
+        if (current !== generation) return;
+        list.push(...(page.items || []));
+        if (!page.next) break;
+        if (seen.has(page.next)) throw new Error('The server repeated a page. Try again.');
+        seen.add(after = page.next);
+      }
       verified = true;
       setSignedIn(true);
-      workspaces = workspaceData.items || [];
+      workspaces = list;
       lastUpdated = Date.now(); tickUpdated();
       const sum = k => workspaces.reduce((n, w) => n + (Number(w[k]) || 0), 0);
       document.querySelector('#count-workspaces').textContent = workspaces.length;
@@ -638,14 +657,6 @@ export ORCH_TOKEN='your-access-key'</pre></div></section><section class="card">$
     login();
   }
   document.querySelector('#sign-out').addEventListener('click', signOut);
-  // Optional deployment metadata; never infer a sibling host or send it our key.
-  try {
-    const address = document.querySelector('meta[name="relay-admin-url"]')?.content;
-    const url = new URL(address);
-    if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) {
-      const link = document.querySelector('#other-portal'); link.href = url.href; link.hidden = false;
-    }
-  } catch (_) { /* No configured admin address. */ }
   // P-011: skip past the menu to the page title without changing the address.
   document.querySelector('[data-skip]')?.addEventListener('click', e => { e.preventDefault(); const h = view.querySelector('h1'); (h || view).focus(); });
   document.querySelector('#menu-toggle').addEventListener('click', e => {

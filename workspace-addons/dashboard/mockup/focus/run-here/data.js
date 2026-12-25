@@ -8,15 +8,14 @@ window.RUNHERE = {
     status: {cmd: 'codex login status', lines: ['Not logged in.'], exit: 1, ms: 500},
     unblock: {cmd: 'xattr -d com.apple.quarantine /opt/homebrew/Caskroom/codex/0.178.0/bin/codex', lines: [], exit: 0, ms: 700},
     sudo: {cmd: 'sudo xattr -d com.apple.quarantine /opt/homebrew/Caskroom/codex/0.178.0/bin/codex', lines: [], exit: 0, ms: 700, password: true},
-    upgrade: {cmd: 'brew upgrade --cask codex', exit: 0, ms: 650, lines: [
+    /* several commands in a row (ORCH-5216): one Run here, stops at the first that fails */
+    row: {cmd: 'brew upgrade --cask codex && codex --version', rows: ['brew upgrade --cask codex', 'codex --version'], exit: 0, ms: 650, lines: [
       '==> Upgrading 1 outdated package:',
       'codex 0.178.0 -> 0.179.0',
-      '==> Downloading codex-aarch64-apple-darwin.tar.gz',
-      'Downloaded 38.2 MB (100%)',
-      '==> Installing codex',
-      "==> Linking 'codex' to '/opt/homebrew/bin/codex'",
-      'codex was successfully upgraded!']},
-    version: {cmd: 'codex --version', lines: ['codex-cli 0.179.0'], exit: 0, ms: 500}
+      'codex was successfully upgraded!',
+      'codex-cli 0.179.0']},
+    rowfail: {cmd: 'brew upgrade --cask codex && codex --version', rows: ['brew upgrade --cask codex', 'codex --version'], exit: 1, ms: 650, lines: [
+      'Error: No available cask with the name codex.']}
   },
   /* the chat, oldest first. w: y = you, h = helper, e = a ticket event. parts: words or a command (its key) */
   chat: [
@@ -27,7 +26,7 @@ window.RUNHERE = {
       'This turns off a macOS security check for Codex, which is why I asked rather than doing it myself.']},
     {w: 'h', t: '11:38', parts: ['If macOS answers "Permission denied", this one does the same with your Mac password:', {c: 'sudo', fallback: true}]},
     {w: 'y', t: '11:40', parts: ['Ok. What comes after that?']},
-    {w: 'h', t: '11:41', parts: ['Then bring Codex up to date and check that it starts. Run these two, one after the other:', {c: 'upgrade'}, {c: 'version'},
-      'The first one takes about a minute. When both ran, I go on with the second opinion.']}
+    {w: 'h', t: '11:41', parts: ['Then bring Codex up to date and check that it starts. It takes about a minute:', {c: 'row'},
+      'When both ran, I go on with the second opinion.']}
   ]
 };

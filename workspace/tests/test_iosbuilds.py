@@ -62,6 +62,19 @@ def test_a_hand_edited_odd_value_means_no_rule(proj):
         'bash -c "xcodebuild test -scheme App"',
         "(cd mobile; xcodebuild test)",
         "out=$(xcodebuild test 2>&1)",
+        "for s in App Widget; do xcodebuild test -scheme $s; done",
+        "if true; then xcodebuild test; fi",
+        "{ xcodebuild test; }",
+        "bash -lc 'cd mobile && xcodebuild test'",
+        "eval 'xcodebuild test'",
+        'echo "$(xcodebuild build)"',
+        'echo "log: `xcodebuild build`"',
+        "ls | xargs -n 1 xcodebuild test -scheme",
+        '"$DEVELOPER_DIR"/usr/bin/xcodebuild test',
+        "echo 'it is quoted'; xcodebuild test",
+        "bash <<EOF\nxcodebuild test\nEOF",
+        "cat <<'EOF' > notes.txt\nwe build in CI\nEOF\nxcodebuild test",
+        "true # a note\nxcodebuild test",
     ],
 )
 def test_an_xcode_build_is_found(cmd):
@@ -100,6 +113,21 @@ def test_a_simulator_start_is_found(cmd):
         "grep -rn xcodebuild .github/workflows",
         "echo 'run xcodebuild test in CI'",
         "git commit -m 'no xcodebuild on the host'",
+        # ORCH-5615: text inside quotes is no command, whatever it holds
+        'rg "xcodebuild|simctl boot" .github',
+        "grep -rnE 'xcodebuild|simctl boot' .github | head",
+        'git commit -m "phone: fix flake; xcodebuild test passes in CI now"',
+        'gh pr create --body "Evidence:\nxcodebuild test ran in CI"',
+        'gh pr create --body "Evidence:\n- xcodebuild test ran in CI\n- xcrun simctl boot is not run here"',
+        "git commit -m 'one\n\nxcodebuild test && xcrun simctl boot now run in CI (see mobile.yml)'",
+        "gh pr create --title x --body \"$(cat <<'EOF'\n## Tests\n- xcodebuild test ran in CI\n"
+        "1) it's green; open -a Simulator is not needed\nEOF\n)\"",
+        "cat > notes.md <<EOF\nxcodebuild test\nopen -a Simulator\nEOF",
+        "cat <<-'END' | tee notes.md\n\txcodebuild test\n\tEND",
+        "ssh buildbox 'xcodebuild test'",
+        "ls # xcodebuild test; it's run in CI",
+        'echo "a \\"quoted\\" word; xcodebuild test"',
+        "echo xcodebuild test",
         "gh workflow run mobile.yml --ref my-branch",
         "open -a Safari https://example.com",
         "cat docs/Simulator.md",
@@ -249,5 +277,7 @@ def test_a_look_cut_short_keeps_the_line(proj, monkeypatch):
 def test_the_skill_names_the_rule():
     from pathlib import Path
 
-    skill = (Path(__file__).parents[1] / "skills" / "orch" / "SKILL.md").read_text(encoding="utf-8")
-    assert "workspace.ios_builds" in skill and "never start an iOS Simulator or an Xcode build" in skill
+    skill = Path(__file__).parents[1] / "skills" / "orch"
+    core, page = ((skill / f).read_text(encoding="utf-8") for f in ("SKILL.md", "topics/ios.md"))
+    assert "workspace.ios_builds" in core and "iOS Simulator or Xcode build" in core
+    assert "workspace.ios_builds" in page and "never start an iOS Simulator or an Xcode build" in page

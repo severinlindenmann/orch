@@ -7,7 +7,7 @@ import json
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 WS = "ws_pilatus001"
 
@@ -33,7 +33,10 @@ class Fake:
                 u = urlparse(self.path)
                 hdrs = {k: v for k, v in self.headers.items()}
                 fake.calls.append((self.command, self.path, hdrs, body))
-                if hdrs.get("X-Orch-Workspace") != WS or hdrs.get("Authorization") != f"Bearer {fake.token}":
+                signed_in = (
+                    hdrs.get("X-Orch-Workspace") == WS and hdrs.get("Authorization") == f"Bearer {fake.token}"
+                )
+                if not signed_in and u.path != "/v1/connect":  # a one-time code is its own proof
                     return self._send(
                         401, {"error": "unauthorized", "message": "Workspace ID or token is wrong."}
                     )
@@ -81,6 +84,9 @@ def add_profile(f: Fake, extra: dict) -> None:
 
     def patch_me(m, q, body):
         req = json.loads(body)
+        if req.keys() & {"show_on_shared_pages", "link_previews"}:  # look fields apply at once
+            f.me = {**f.me, **req}
+            return 200, f.me
         d, t = req.get("description"), req.get("tags")
         if d is not None and (not isinstance(d, str) or len(d) > 280):
             return 422, {"error": "invalid", "message": "description must be at most 280 characters."}
@@ -97,12 +103,15 @@ def add_profile(f: Fake, extra: dict) -> None:
 
 def make_publish() -> Fake:
     f = Fake()
-    f.files, f.apps, f.file_sizes = {}, {}, {}
+    f.files, f.apps, f.file_sizes, f.previews = {}, {}, {}, {}
     add_profile(
         f,
         {
-            "rights": {"files": True, "apps": True, "permanent": False, "public": False},
+            "rights": {"files": True, "apps": True, "permanent": False, "public": False, "raw": False},
             "max_file_mb": 100,
+            "file_formats": ["OPF1", "OPF2"],
+            "raw_max_mb": 200,
+            "raw_max_hours": 168,
             "default_days": 7,
             "max_days": 90,
         },
@@ -123,6 +132,24 @@ def make_publish() -> Fake:
         }
 
     f.route("POST", "/v1/files", post_file)
+
+    def post_raw(m, q, body):
+        if not f.me["rights"]["raw"]:
+            return 403, {"error": "forbidden", "message": "This workspace may not make plain download links."}
+        fid = "f_" + hashlib.sha256(body).hexdigest()[:26]
+        name = q["name"][0]
+        f.files[fid], f.file_sizes[fid], f.raw[fid] = body, len(body), {k: v[0] for k, v in q.items()}
+        return 201, {
+            "id": fid,
+            "raw": True,
+            "name": name,
+            "url": f"{f.url}/d/{fid}/{quote(name, safe='')}",
+            "size": len(body),
+            "expires_at": "2099-11-11T10:05:00Z",
+        }
+
+    f.raw = {}
+    f.route("POST", "/v1/files/raw", post_raw)
     f.route(
         "GET",
         "/v1/files",
@@ -135,6 +162,8 @@ def make_publish() -> Fake:
                         "size": f.file_sizes[i],
                         "created_at": "2026-11-04T10:05:00Z",
                         "expires_at": None,
+                        "preview": f.previews.get(i),
+                        **({"raw": True, "name": f.raw[i]["name"]} if i in f.raw else {}),
                     }
                     for i, v in f.files.items()
                 ],
@@ -150,6 +179,18 @@ def make_publish() -> Fake:
         return 204, None
 
     f.route("DELETE", r"/v1/files/(f_[a-z0-9]+)", del_file)
+
+    def put_preview(m, q, b):
+        kind = json.loads(b)["kind"]
+        f.previews[m.group(1)] = kind
+        return 200, {"id": m.group(1), "kind": kind, "title": f"A {kind} from Pilatus Workspace"}
+
+    def del_preview(m, q, b):
+        f.previews.pop(m.group(1), None)
+        return 204, None
+
+    f.route("PUT", r"/v1/files/(f_[a-z0-9]+)/preview", put_preview)
+    f.route("DELETE", r"/v1/files/(f_[a-z0-9]+)/preview", del_preview)
 
     def put_app(m, q, body):
         name = m.group(1)
@@ -481,6 +522,8 @@ def make_admin(token: str, ws: str = WS, redirect: str | None = None) -> Fake:
     call answers 302 there instead."""
     f = Fake()
     f.made, f.deleted = [], []
+    f.code = None  # set: POST …/connect-code answers it (None: an older relay without the route)
+    f.code_calls, f.workspaces = [], []
     f.groups = [{"id": "grp_team0001", "name": "Team", "members": []}]
 
     class H(f.server.RequestHandlerClass):
@@ -501,6 +544,12 @@ def make_admin(token: str, ws: str = WS, redirect: str | None = None) -> Fake:
                 req = json.loads(body)
                 f.made.append(req)
                 return self._send(201, {"id": ws, "token": token, "prompt": f"orch connect ... {token}"})
+            if self.command == "GET" and self.path == "/admin/api/workspaces":
+                return self._send(200, {"items": f.workspaces})
+            if self.command == "POST" and self.path.endswith("/connect-code") and f.code:
+                f.code_calls.append((self.path, json.loads(body)))
+                got = {"id": ws, "name": "Remote", "code": f.code, "expires": "2026-12-22T13:00:00Z"}
+                return self._send(201, {**got, "url": "https://relay.example.com"})
             if self.command == "DELETE" and self.path.startswith("/admin/api/workspaces/"):
                 f.deleted.append(self.path.rsplit("/", 1)[1])
                 return self._send(204)

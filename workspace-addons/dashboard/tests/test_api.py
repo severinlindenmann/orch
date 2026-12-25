@@ -981,6 +981,13 @@ def test_a_link_never_uses_an_address_the_server_supplies(act_server, act_orch, 
     assert rows[0]["link"] is None and rows[0]["copy"] is False  # no saved address: no link
 
 
+def test_a_plain_link_has_no_key_and_ends_in_the_name(act_server, act_orch, ws):
+    """ORCH-5069: built here from the saved address, like every other link."""
+    f = {"id": "f_a", "name": "Buch 1/ü.pdf", "raw": True, "url": "https://evil.example/d/x"}
+    rows = _links_with(act_server, act_orch, ws, {"url": "https://pub.example.test"}, [f])
+    assert rows[0]["link"] == "https://pub.example.test/d/f_a/Buch%201%2F%C3%BC.pdf" and rows[0]["copy"]
+
+
 def test_a_saved_sub_path_is_kept_and_odd_addresses_are_refused(act_server, act_orch, ws):
     rows = _links_with(act_server, act_orch, ws, {"url": "https://pub.example.test/orch/"}, [FILE])
     assert rows[0]["link"] == "https://pub.example.test/orch/f/f_a#k=secretsecretsecret1"

@@ -18,10 +18,12 @@ BUILTIN = ROOT / "workspace/src/orch/builtin"
 
 # Commands a person types (or the installer runs); no skill needs to teach them to an agent.
 HUMAN_ONLY = {
+    "relay act",  # ORCH-4802: the OK button of a Home line; `relay done` is the command for helpers
     "review run",  # ORCH-848: the signed-in person's Run it now click on a run card
     "review signin",  # ORCH-865: only the terminal window a sign-in card's Run it now opened runs it
     "review termrun",  # ORCH-3600: only the terminal window a card's Run in terminal opened runs it
     "tools update",  # a person updates a tool (Settings > About & updates; agents are refused)
+    "look link-previews",  # a person's switch in the dashboard (agents are refused)
     "look shared-pages",  # a person's switch in the dashboard (agents are refused)
     "review answer",  # a person decides a card (agents are refused: needs_person)
     "review challenge",  # a person replays the evidence challenger (spends their credit; agents refused)
@@ -29,6 +31,7 @@ HUMAN_ONLY = {
     "relay signin",  # a person pins the relay door (ORCH-3033; helpers are refused)
     "relay group add",  # a person adds a workspace to a chat (helpers are refused: they use ask-add)
     "ticket changes",  # a person sends a Review ticket back (agents are refused)
+    "run own-passes",  # ORCH-5761: the background service asks this once a minute, nobody types it
     "run history",  # a person reads or continues an earlier chat (Focus; agents are refused to continue)
     "run take-back",  # a person takes back a waiting message (agents are refused)
     "run continue",  # ORCH-3272: a person's Send in a stopped helper's chat (agents are refused)
@@ -123,7 +126,7 @@ def variants(name: str):
     if name == "orch-relay":
         keys = ["connected", "workspaces", "files", "delegate", "start", "phones", "webhooks"]
     elif name == "orch-publish":
-        keys = ["connected", "files", "apps", "permanent", "public"]
+        keys = ["connected", "files", "apps", "permanent", "public", "raw"]
     else:
         keys = list((skillrender.description_spec(SKILLS[name]) or {}).get("service_facts", {}))
     for vals in itertools.product([False, True], repeat=len(keys)):
@@ -136,9 +139,13 @@ def variants(name: str):
 
 
 def rendered(name: str):
-    """[(facts, SKILL.md text, AGENTS block text)] for every possible combination."""
+    """[(facts, SKILL.md text with its topics/ pages, AGENTS block text)] for every possible combination."""
     d = SKILLS[name]
-    return [(f, *skillrender.render_skill(d, f)) for f in variants(name)]
+    out = []
+    for f in variants(name):
+        body, block = skillrender.render_skill(d, f)
+        out.append((f, "\n".join([body, *skillrender.render_topics(d, f).values()]), block))
+    return out
 
 
 def front(text: str) -> dict:
@@ -185,7 +192,7 @@ def test_skill_has_the_three_parts(name):
 
 
 def test_core_skill_names_no_addon():
-    text = (SKILLS["orch"] / "SKILL.md").read_text(encoding="utf-8")
+    text = rendered("orch")[0][1]
     block = (SKILLS["orch"] / "AGENTS-block.md").read_text(encoding="utf-8")
     for word in ("relay", "publish", "automation", "dashboard", "focus", "phone", "webhook"):
         assert not re.search(rf"\b{word}\b", text + block, re.I), f"core skill names '{word}'"
@@ -350,7 +357,7 @@ def test_refresh_writes_only_on_change(proj, capsys):
         ' "rights": {"files": true, "apps": false, "permanent": true, "public": false}}'
     )
     assert skillrender.refresh_skills(proj) == ["publish"]
-    assert "they apply from the next agent session" in capsys.readouterr().err
+    assert "helpers use them from their next session" in capsys.readouterr().err
     text = skill.read_text(encoding="utf-8")
     assert "--permanent" in text and "--public" not in text and "orch publish app" not in text
 

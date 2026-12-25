@@ -120,8 +120,9 @@ def test_run_stop_with_waiting_input_holds_it_from_the_automation(proj, run):
     for i in items:
         i["delivered_at"] = tickets.now()
     runs._pending_write(proj, tid, items)
-    _stop_a_run(proj, run, tid)  # a second stop, nothing waiting: no hold
-    assert not runs_live._held_path(proj, tid).exists()
+    _stop_a_run(proj, run, tid)  # a second stop, nothing waiting: no input is held
+    # ORCH-5709: the file stays as the mark that a person stopped this helper (nothing continues it by itself)
+    assert json.loads(runs_live._held_path(proj, tid).read_text(encoding="utf-8")) == {"ids": []}
     assert json.loads(run("run", "status", tid, "--json")[1])["stop_held_ids"] == []
 
 
@@ -488,17 +489,17 @@ def test_an_answer_while_the_agent_runs_goes_in_as_input_no_second_agent(proj, r
 # ---------------------------------------------------------------- fb4: Continue on a finished ticket
 
 
-def test_continue_on_a_review_ticket_keeps_the_live_session_for_the_hour(proj, run, monkeypatch):
+def test_continue_on_a_review_ticket_keeps_the_live_session_for_ten_minutes(proj, run, monkeypatch):
     monkeypatch.setattr(runs_live, "_close", lambda root, rec, interrupt: None)
     monkeypatch.setattr(runs_live, "start_waiting", lambda root: None)
     monkeypatch.delenv("ORCH_RUN_IDLE_SECONDS", raising=False)
     tid = _new(run)
     rec = runs.claim(proj, tid, "human:t", "claude", "live", pid=os.getpid())
-    rec["live"] = {"state": "idle", "since": runs._iso(time.time() - 30 * 60)}
+    rec["live"] = {"state": "idle", "since": runs._iso(time.time() - 8 * 60)}
     runs._write(proj, rec)
     tickets.set_status(proj, tid, "review", "human:t")
-    assert runs_live.cleanup(proj) == []  # 30 min idle on a Review ticket: still open
-    rec["live"]["since"] = runs._iso(time.time() - 61 * 60)
+    assert runs_live.cleanup(proj) == []  # 8 min idle on a Review ticket: still open
+    rec["live"]["since"] = runs._iso(time.time() - 11 * 60)  # ORCH-4721: it ends at Review
     runs._write(proj, rec)
     assert runs_live.cleanup(proj) == [tid]
 

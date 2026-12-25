@@ -11,7 +11,8 @@ $ orch status
 $ orch stop
 ```
 
-`orch status` prints the address (usually `http://127.0.0.1:8420`).
+`orch status` says whether the dashboard runs and names `orch login`, which opens it signed in. The address
+(usually `http://127.0.0.1:8420`) and the process number are in `orch status --json`.
 
 **Several workspaces on one computer:** the first one gets port 8420, every other one a port of its own that stays the
 same across restarts. To choose it yourself (for an SSH tunnel or a bookmark), run `orch dashboard start --port 8501`
@@ -40,7 +41,11 @@ https://<gateway address>`; every printed and sent link then names the gateway. 
 orch saved as its default (no `listen_all`) now listens on the private network address and on 127.0.0.1 at the same
 port, never the local network; the start and `orch dashboard remote status` say so and name the command that sets it
 yourself. Restart it
-(`orch stop`, `orch start`). `orch login --status` then names `http://<name>:8791` (or the gateway). Before the sign-in, another
+(`orch stop`, `orch start`). An address that cannot be opened (another program has the port, the private network is
+off) never stops the dashboard: the start and restart, `orch dashboard remote status` and `orch doctor` name the
+address and port, the program that holds it when this user can see it, and what to do. A change of how it listens is
+an update note (`workspace/src/orch/update_notes.json`): `orch update` shows it with the command that keeps the old
+way, before and after the update. `orch login --status` then names `http://<name>:8791` (or the gateway). Before the sign-in, another
 computer gets only the empty page: no tickets, no actions, whatever address it uses. `orch dashboard remote off` turns
 it off again.
 
@@ -77,8 +82,9 @@ comes back to the dashboard signed in as themselves.
   password door (every password sign-in and setup step is closed, and password sessions end when you turn it on),
   and when the relay cannot be reached the screen says so in one line instead of offering another door.
 - **What your relay admin sets** on the relay admin page: the **People** (name, which workspaces, owner or member)
-  and this workspace's **Dashboard address** (on the **Workspaces** tab: choose the workspace; the https address
-  people open; this computer's own address always works). Without the address the relay does not send people back.
+  and this workspace's **Dashboard addresses** (on the **Workspaces** tab: choose the workspace; each https address
+  people open, with its port, one per line; this computer's own address always works). The relay does not send people
+  back to an address that is not in the list.
 - Like the password door, it works only over https, or on this computer's own address. A sign-in lasts 30 days from
   its last use (at most 180) and shows in Settings > Sign-in as "Signed in with <relay>".
 - On use, the dashboard asks the relay about the person at most every 10 minutes: a person removed on the relay, or
@@ -93,9 +99,25 @@ comes back to the dashboard signed in as themselves.
   ends those people's sessions; you turn it on again with `orch relay signin on`. Started sign-in attempts (10 minutes, at most 100) are in
   `relay-signin-flows.json`; nothing secret of them is logged.
 
-**A browser with no other door** (no password sign-in, no relay sign-in here) shows "Sign in": open the sign-in link
-you were sent in this browser, or ask the person who runs the workspace for one (a link from Settings > Sign-in,
-once; `orch login --status` says how people sign in here).
+**A browser with no other door** (no password sign-in, no relay sign-in here) shows "Sign in" with both cases, the
+owner first: run `orch login` in the workspace folder; or, when someone sent you the address, ask that person for a
+sign-in link (from Settings > Sign-in, works once). `orch start` and `orch status` name `orch login` beside this
+workspace's dashboard address; `orch login --status` says how people sign in here.
+
+**What a person who is not the owner can do** (ORCH-4980, owner 22 Dec 2026): a person who signs in under their own
+name (password or relay) works on tickets; the owner runs the computer.
+- **They can:** make, change and finish tickets, answer questions and cards, add files, start, stop and write to a
+  ticket's helper, merge a finished pull request, use Chat (also with phones and connected workspaces), the Inbox and
+  Spaces, and see and sign out their own devices.
+- **Only the owner can:** run a command (a "!" line, a run card, the plain terminal, typing into a helper's screen or
+  allowing what it asks there, using or taking over a browser), and change helpers, add-ons, the relay, publish and shared links, logins and keys,
+  updates and every setting.
+- The page greys what they may not do, and the server refuses it with "Only the owner can …". The owner is the person
+  with the sign-in link, or the owner on their own password or relay sign-in; the people list, the Web app switch and
+  an add-on from a link need the sign-in link. An add-on made in this workspace does not: the owner turns it on with
+  any sign-in of theirs (ORCH-5304).
+- One rule, not a table of rights: `EVERYONE_OPS` in `orch_dashboard/actions.py` lists what everyone may do; an action
+  that is not on it is the owner's.
 
 Retired in Login 4 (ORCH-3034; never suggest them): the login token (`orch dashboard token`) and the "Who is using
 orch?" profile picker, the printed link of `orch start --print-launch-url` or `orch dashboard open --print`, and the
@@ -106,24 +128,42 @@ token ends (at most 30 days; Sign out in Settings > Sign-in ends it sooner), the
 tokens file is removed once no such browser is left.
 
 - **Home:** what is blocked first ("Blocked now": a sign-in or tool that stopped, a helper that could not start, a
-  merge that waits, a helper that waits for your OK; one line and one button each), then one line that says how many
-  questions and results wait and opens Review, the numbers in one row, the helpers at work and the five newest finished
-  tickets with one short result each. Questions and results are answered on Review, never on Home.
+  merge that waits, a helper that waits for your OK; one line and one button each), then **Needs you** (at most three
+  rows), the helpers at work and one row for the tickets done today. A plain question with up to three short answers
+  (60 letters together) is answered in its row with one click, with Undo for 5 seconds; the suggested answer says
+  "Suggested". Anything that costs money, cannot be undone, is sent out, or has more or longer answers shows "Open to
+  decide" and is answered on Review.
+- **Start here:** while the workspace has no ticket, Home leads with a small card: 1 orch is set up, 2 Sign in your
+  helper (or "Set up a helper" when no helper tool is on this computer), 3 Write your first ticket. Only the next open
+  step is a filled button. The card is gone once the first ticket exists. `orch init` in a terminal can make a starter
+  ticket ("Set up this workspace"); then there is a ticket from the start and the card does not show.
+- **Review:** below 721 px wide (a phone) the card comes first. One row stands above it ("Review, 2 of 13 need you",
+  the arrows, Undo); a tap on the row opens the tabs (Waiting, the groups, Answered), Auto Review and the list.
+  **Answered > Done by itself** lists what orch decided without a card, each line with one way back (Undo, or Release
+  anyway for a release that waits for a security fix).
 - **Tickets:** every row ends in one state mark (an icon and one word); a click on the row opens the ticket at its
-  question. "Top tickets only" (a switch at the end of the view row, with the number it hides; kept for the person) hides sub-tickets. Beside an open panel the list becomes compact two-line rows.
+  question. One button at the end of the view row says how many tickets the list leaves out ("13 hidden", or "All tickets")
+  and opens the **Show** menu: untick **Sub-tickets** to hide them, tick **Space tickets** to show the tickets of open
+  Spaces. A line is there only when such tickets exist; the choice is kept for the person. Beside an open panel the list becomes compact two-line rows.
 - **Ticket page:** tasks with proof, questions, history, owner and due day, and a Continue or Start button for the agent.
   Your clicks count as you; an agent's changes count as the agent.
+  A file of any type can be added (not programs, installers, scripts that run on a double-click, or Office files that
+  can carry macros; at most 25 MB). A Jupyter notebook (`.ipynb`) shows as cells: text, code and its outputs as plain
+  text and pictures, with a Source switch; HTML and script outputs are never run.
+- **Settings:** a workspace that is no software project sees less. Under Safety rules, Protected machines and iPhone
+  app builds sit in one closed line, "For software projects". Working copies shows one sentence and no controls when
+  the folder has no saved earlier versions (no git). A helper tool that is not found has a "How to install" link.
 - **Add-ons:** each add-on you turn on gets its own tab (automation, publish's Shared tab, relay messages).
 
 ![A ticket](images/dashboard-ticket.png)
 
-The board has six columns: Backlog, Ready, Working, Waiting, Review, and Done. Done initially shows three tickets. Review cards offer **Mark done** and **Send back**. An agent's activity appears separately on its ticket; Start moves the card to Working immediately.
+The board has one row per state: Needs you, Review, Working, Waiting, To do, Backlog, Done, Won't do and Superseded. The last three start folded; one click shows them. Drag a card, or use its **⋯** menu, to move it. **Start** moves the card to Working at once.
 
-Settings ends with **Let helpers finish tickets**, off by default. Browser actions are recorded as a person, including when an agent started the dashboard.
+**Settings > What helpers may do > Finish its own tickets** says who marks finished work Done: Asks first (you review it) or Alone. Asks first is the default. Browser actions are recorded as a person, including when an agent started the dashboard.
 
-**References** holds tickets, web addresses, project files, and artifacts. Project text and image previews use stored references and the core's safe file reader. Files outside the project say **On this computer only** and remain text. Shared snapshots keep references but do not open files or artifacts.
+**Links** holds tickets, web addresses, project files, and artifacts. Project text and image previews use stored links and the core's safe file reader. Files outside the project say **On this computer only** and remain text. Shared snapshots keep links but do not open files or artifacts.
 
-The live dashboard listens on `/api/events` for changes, with a 20-second fallback refresh while connected and a 3-second refresh while disconnected. Shared snapshots make no requests.
+The live dashboard listens on `/api/events` for changes, with a 20-second fallback refresh while connected and a 3-second refresh while disconnected. Shared snapshots make no requests. A long list an add-on keeps in pages (Lessons) goes along with its first 20 pages when the snapshot has add-ons; the list says so when it has more.
 
 ## The helper's terminal in the page
 
@@ -148,15 +188,22 @@ width that the pane still sizes the helper's screen and no key goes. The bridge 
 
 ## Workspace look and the switcher
 
-Settings > General > **Workspace look** holds the icon and colour of this workspace, its description, and one switch. **Change** opens
-the picker: group chips (Recent, Suggested, then the ten groups of 100 icons), 12 colours plus Automatic (the colour comes from the
+Settings > **This workspace** holds the name, description, tags, icon and colour of this workspace. **Edit** changes the first
+three, **Suggest** fills them in for you to check. **Change** opens the icon picker: group chips (Recent, Suggested, then the ten groups of 100 icons), 12 colours plus Automatic (the colour comes from the
 name), and a preview (dashboard, phone, browser tab; dark and light). Save applies it at once: the dashboard, the browser tab
 (favicon and title "<name> · orch"), the phone, the relay and publish show it. An agent may pick a look too until a person has;
-a person's pick is never replaced by an agent. **Description**: Edit sends a proposal; it shows "Waiting for approval" until the owner approves it
-in the relay (or publish) admin page. **Show workspace name and icon on shared pages** is on by default and only a person can change it.
+a person's pick is never replaced by an agent. **Description** and tags: with a relay (or publish) connected, Save and send also proposes them there; the page says
+they wait until the owner of that server accepts them on its admin page. **Shared pages: show workspace name and icon** (Settings > Add-ons > Publish) is on by default and only a person can change it.
 The workspace box in the sidebar is a switcher: it lists the workspaces `orch status` knows on this computer (the ones running), with
-their badges; another one opens its dashboard in this tab. The dashboard only calls `orch look show|set|shared-pages`,
+their badges; another one opens its dashboard in this tab. The dashboard only calls `orch look show|set|shared-pages|link-previews`,
 `orch status --json` and `orch <service> profile`; the signed-in user is the caller (`--by human:<user>`), never a request field.
+
+**Hide a workspace** (ORCH-4525): the `⋯` of a row has Hide. Hidden ones stand under Hidden (N) at the end of the list and
+come back with Show. The relay keeps this for the person, so every dashboard, Your workspaces on the relay and the phone
+show the same list; a change made elsewhere shows within a minute. Hiding changes only the list: rights, chats and
+notifications stay. A workspace only this computer knows is hidden in this browser only; a saved place has Remove instead. An older
+relay keeps nothing, so the switcher offers no Hide for its rows.
+
 Files: `web/look.js`, `look-colors.css` (the badge, picker and switcher styles live in the master kit, `widgets.css`), `look-icons.js` (generated by `tools/gen_look_icons.py` from `contracts/look`), `web/switcher.js`.
 
 ![Workspace look picker](images/dashboard-look.png)

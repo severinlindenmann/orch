@@ -1,0 +1,227 @@
+// The click-throughs and tests on a spare Mac (ORCH-4789): one option instead of a script copied by hand.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const { spawnSync } = require('node:child_process');
+const path = require('node:path');
+const spareMac = require('../../../scripts/spare_mac.cjs');
+const spare = require('../clickthrough/spare.cjs');
+const { args, runEnv } = require('../clickthrough/run.cjs');
+
+const temp = t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spare-mac-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+const posix = { skip: process.platform === 'win32' && 'the spare Macs are called from a Mac' };
+/** A stand-in for extra-power: `run -- <words>`, body decides what happens with them. */
+const tool = (dir, body) => { const f = path.join(dir, 'extra-power'); fs.writeFileSync(f, `shift 2\n${body}\n`); return f; };
+
+test('--spare-mac passes the other options on, without itself and --out', () => {
+  const o = args(['--only', 'home,checks', '--spare-mac', '--out', 'pics', '--size', '390x844', '--quarantined']);
+  assert.equal(o.spareMac, true);
+  assert.deepEqual(o.words, ['--only', 'home,checks', '--size', '390x844', '--quarantined']);
+  assert.equal(o.out, path.resolve('pics'));
+});
+
+test('the Playwright version is the one the repo pins', () => {
+  const lock = JSON.parse(fs.readFileSync(path.join(spareMac.REPO, 'e2e', 'walkthrough', 'package.json'), 'utf8'));
+  assert.equal(spare.pinned(), lock.dependencies.playwright);
+});
+
+test('pictures travel through the output and never land outside their folder', t => {
+  const from = temp(t), to = temp(t), lines = [];
+  fs.mkdirSync(path.join(from, 'more'));
+  fs.writeFileSync(path.join(from, 'a b.png'), Buffer.from([0, 255, 10, 13]));
+  fs.writeFileSync(path.join(from, 'more', 'c.png'), 'c');
+  assert.equal(spareMac.sendFiles(from, l => lines.push(l)), 2);
+  for (const l of lines) assert.equal(spareMac.takeFile(l, to), true);
+  assert.deepEqual(fs.readFileSync(path.join(to, 'a b.png')), Buffer.from([0, 255, 10, 13]));
+  assert.equal(fs.readFileSync(path.join(to, 'more', 'c.png'), 'utf8'), 'c');
+  assert.equal(spareMac.takeFile('passed  Home (home.cjs, 2s)', to), false);
+  const name = `${path.basename(to)}-out.png`;
+  assert.equal(spareMac.takeFile(lines[0].replace(/ \S+ /, ` ${encodeURIComponent(`../${name}`)} `), to), true);
+  assert.equal(fs.existsSync(path.join(to, '..', name)), false);
+});
+
+test('the run goes through extra-power, its text is shown, its files are kept and its exit code comes back', posix, async t => {
+  const dir = temp(t), out = path.join(dir, 'out'), text = [];
+  const line = `@@spare-mac-file home.png ${Buffer.from('png').toString('base64')}`;
+  const code = await spareMac.run(['sh', '-c', `echo passed; echo '${line}'; exit 3`],
+    { cwd: dir, out, print: l => text.push(l), tool: tool(dir, 'exec "$@"') });
+  assert.equal(code, 3);
+  assert.deepEqual(text, ['passed']);
+  assert.equal(fs.readFileSync(path.join(out, 'home.png'), 'utf8'), 'png');
+});
+
+test('no spare Mac set up, or one that goes away: the run happens here', posix, async t => {
+  const dir = temp(t);
+  for (const [use, says] of [[null, /no spare Mac set up/], [tool(dir, 'exit 255'), /went away/]]) {
+    const text = [];
+    assert.equal(await spareMac.run(['sh', '-c', 'echo ran; exit 1'], { cwd: dir, out: dir, print: l => text.push(l), tool: use }), 1);
+    assert.match(text[0], says);
+    assert.equal(text[1], 'ran');
+  }
+});
+
+test('a command that extra-power runs here knows it is not on the spare Mac', () => {
+  assert.equal(spareMac.onSpareMac({}, 'desk'), false);
+  assert.equal(spareMac.onSpareMac({ [spareMac.FROM]: 'desk' }, 'desk'), false);
+  assert.equal(spareMac.onSpareMac({ [spareMac.FROM]: 'desk' }, 'spare'), true);
+});
+
+test('the pictures go to the folder asked for, else to a new one that is named at the end', async t => {
+  const dir = path.join(temp(t), 'pics'), calls = [], log = [];
+  const run = async (words, o) => { calls.push({ words, out: o.out }); return 0; };
+  await spare.send(['--only', 'home'], dir, { run, log: l => log.push(l), env: { CLICKTHROUGH_LANES: '1' } });
+  assert.deepEqual(calls[0].words, ['env', 'CLICKTHROUGH_LANES=1', 'node', 'workspace-addons/dashboard/clickthrough/run.cjs', '--only', 'home', '--out', dir]);
+  assert.equal(calls[0].out, dir);
+  await spare.send([], null, { run, log: l => log.push(l), env: {} });
+  t.after(() => fs.rmdirSync(calls[1].out));
+  assert.equal(log[1], `pictures: ${calls[1].out}`);
+});
+
+test('the demo workspace starts helpers on a busy computer too', () => {
+  assert.equal(runEnv('/x').ORCH_NO_LOAD_HOLD, '1');
+});
+
+test('this computer is busy when more waits than it has processors', () => {
+  assert.equal(spareMac.busy(24, 16), true);
+  assert.equal(spareMac.busy(12, 16), false);
+});
+
+test('stopped from outside, nothing it started stays behind', posix, async t => {
+  const dir = temp(t), pid = path.join(dir, 'pid');
+  const code = `require(${JSON.stringify(path.join(spareMac.REPO, 'scripts', 'spare_mac.cjs'))})`
+    + `.run(['true'], { cwd: ${JSON.stringify(dir)}, tool: ${JSON.stringify(tool(dir, `sleep 60 & echo $! > '${pid}'; wait; sleep 60`))} })`
+    + '.then(c => process.exit(c))';
+  const child = require('node:child_process').spawn(process.execPath, ['-e', code], { stdio: 'ignore' });
+  const ended = new Promise(done => child.once('close', done));
+  while (!fs.existsSync(pid) || !fs.readFileSync(pid, 'utf8').trim()) await new Promise(r => setTimeout(r, 20));
+  child.kill('SIGTERM');
+  assert.equal(await ended, 1);
+  const sleeper = Number(fs.readFileSync(pid, 'utf8'));
+  const alive = () => { try { process.kill(sleeper, 0); return true; } catch (e) { return false; } };
+  for (let i = 0; i < 50 && alive(); i++) await new Promise(r => setTimeout(r, 20));
+  assert.equal(alive(), false);
+});
+
+// Big runs go to a spare Mac by themselves (ORCH-4863): the light check, a whole test folder, the whole suite here.
+
+/** A small checkout with the real scripts, stand-ins for uv and python that note where they ran, and a stand-in for
+ *  extra-power: `on` runs the words in a copy without git history under another computer's name, `off` runs them here. */
+function desk(t) {
+  const dir = fs.realpathSync(temp(t)), repo = path.join(dir, 'repo'), bin = path.join(dir, 'bin'), log = path.join(dir, 'log');
+  for (const d of ['scripts', 'brand/tests', 'workspace/tests', 'workspace-addons']) fs.mkdirSync(path.join(repo, d), { recursive: true });
+  fs.mkdirSync(bin);
+  for (const f of ['ci_light.py', 'spare_mac.cjs']) fs.copyFileSync(path.join(spareMac.REPO, 'scripts', f), path.join(repo, 'scripts', f));
+  const script = (name, body) => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  // uv run [options] python <words>: the light check runs for real, pytest is only noted
+  script('uv', `while [ "$1" != python ]; do shift; done; shift\ncase "$1" in *ci_light.py) exec python3 "$@" ;; esac\nexec python "$@"`);
+  script('python', `echo "$PWD $*" >> '${log}'\nexit "\${RED:-0}"`);
+  const git = (...a) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost', ...a], { cwd: repo }).status, 0);
+  git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'base');
+  fs.writeFileSync(path.join(repo, 'brand', 'new.md'), 'x'); git('add', '-A'); git('commit', '-qm', 'change');
+  const on = path.join(dir, 'on'), off = path.join(dir, 'off'), there = path.join(dir, 'there');
+  fs.writeFileSync(on, `shift 4; rm -rf '${there}'; cp -R '${repo}' '${there}'; rm -rf '${there}/.git'; cd '${there}' && exec env ${spareMac.FROM}=another-desk "$@"\n`);
+  fs.writeFileSync(off, 'shift 2; exec "$@"\n');
+  const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+  for (const k of ['GITHUB_ACTIONS', 'EXTRA_POWER', spareMac.FROM]) delete env[k];
+  const call = (mac, words, more = {}) => {
+    fs.rmSync(log, { force: true });
+    const r = spawnSync(process.execPath, ['scripts/spare_mac.cjs', ...words], { cwd: repo, encoding: 'utf8', env: { ...env, EXTRA_POWER_CMD: mac, ...more } });
+    return { code: r.status, text: r.stdout + r.stderr, ran: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [] };
+  };
+  return { repo, there, on, off, call };
+}
+
+test('the light check runs on the spare Mac, with the steps and the verdict it has here', posix, t => {
+  const d = desk(t), words = ['light', '--base', 'HEAD~1'];
+  const strip = (r, dir) => r.ran.map(l => l.replace(`${dir} `, ''));
+  const there = d.call(d.on, words), here = d.call(d.on, words, { EXTRA_POWER: 'off' });
+  assert.equal(there.code, 0, there.text);
+  assert.equal(here.code, 0, here.text);
+  assert.ok(there.ran.length >= 2 && there.ran.every(l => l.startsWith(`${d.there} `)), there.ran.join('\n'));
+  assert.ok(here.ran.every(l => l.startsWith(`${d.repo} `)), here.ran.join('\n'));
+  assert.deepEqual(strip(there, d.there), strip(here, d.repo));
+  assert.match(there.text, /light step\(s\) green/);
+  const red = d.call(d.on, words, { RED: '4' });
+  assert.equal(red.code, 4);
+  assert.equal(red.ran.length, 1);   // stopped at the first red one
+  assert.match(red.text, /Light check red/);
+});
+
+test('with no spare Mac on, the light check and a whole folder are left to GitHub; named files run here', posix, t => {
+  const d = desk(t);
+  for (const words of [['light', '--base', 'HEAD~1'], ['pytest', 'workspace', 'tests'], ['pytest', 'workspace', '--part', '1/4']]) {
+    const r = d.call(d.off, words);
+    assert.equal(r.code, spareMac.NOT_RUN, r.text);
+    assert.match(r.text, /NOT RUN: no spare Mac is on/);
+    assert.deepEqual(r.ran, []);
+  }
+  const named = d.call(d.off, ['pytest', 'workspace', 'tests/test_x.py']);
+  assert.equal(named.code, 0, named.text);
+  assert.equal(named.ran.length, 1);
+});
+
+test('a busy computer without a spare Mac runs named files here once, and never starts the command again', posix, t => {
+  const d = desk(t), dir = temp(t), count = path.join(dir, 'starts'), busy = path.join(dir, 'busy.js');
+  // every start of the command is counted; the fourth one stops (the fault was a start without end)
+  fs.writeFileSync(busy, `const fs = require('fs'); require('os').loadavg = () => [999, 999, 999];
+if (String(process.argv[1]).endsWith('spare_mac.cjs')) { fs.appendFileSync(${JSON.stringify(count)}, 'x'); if (fs.readFileSync(${JSON.stringify(count)}, 'utf8').length > 3) process.exit(99); }`);
+  for (const more of [{ EXTRA_POWER: 'off' }, { GITHUB_ACTIONS: 'true' }]) {
+    fs.rmSync(count, { force: true });
+    const r = d.call(d.on, ['pytest', 'workspace', 'tests/test_x.py'], { ...more, NODE_OPTIONS: `--require ${busy}` });
+    assert.equal(r.code, 0, r.text);
+    assert.equal(fs.readFileSync(count, 'utf8'), 'x', r.text);
+    assert.deepEqual(r.ran, [`${path.join(d.repo, 'workspace')} -m pytest -q -n 2 tests/test_x.py`]);
+  }
+});
+
+test('a whole folder goes to the spare Mac by itself', posix, t => {
+  const d = desk(t), r = d.call(d.on, ['pytest', 'workspace', 'tests']);
+  assert.equal(r.code, 0, r.text);
+  assert.deepEqual(r.ran, [`${path.join(d.there, 'workspace')} -m pytest -q -n 4 tests`]);
+});
+
+test('a click-through run without --only goes to the spare Mac by itself, and not here when none is on', posix, t => {
+  const dir = temp(t), env = { ...process.env, EXTRA_POWER_CMD: tool(dir, 'echo "sent $*"') };
+  for (const k of ['GITHUB_ACTIONS', 'EXTRA_POWER', 'CLICKTHROUGH_LANES', spareMac.FROM]) delete env[k];
+  const call = (...words) => spawnSync(process.execPath, [path.join(spareMac.REPO, 'workspace-addons/dashboard/clickthrough/run.cjs'), ...words, '--out', dir], { encoding: 'utf8', env });
+  for (const words of [[], ['--part', '1/4']]) {
+    const r = call(...words);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`sent env .*clickthrough/run.cjs ${words.map(w => `${w} `).join('')}--out`));
+  }
+  tool(dir, 'exec "$@"');
+  const r = call();
+  assert.equal(r.status, spareMac.NOT_RUN, r.stdout + r.stderr);
+  assert.match(r.stderr, /NOT RUN/);
+});
+
+test('where a run happens', () => {
+  const at = (big, o = {}) => spareMac.place({ big, env: {}, host: 'desk', tool: '/x', ...o });
+  assert.equal(at(true), 'there');
+  assert.equal(at(false), 'here');
+  assert.equal(at(false, { asked: true }), 'there');
+  assert.equal(at(true, { tool: null }), 'here');   // no spare Macs set up, a GitHub job, EXTRA_POWER=off
+  assert.equal(at(true, { env: { [spareMac.FROM]: 'desk' } }), 'left');
+  assert.equal(at(false, { env: { [spareMac.FROM]: 'desk' } }), 'here');
+  assert.equal(at(true, { env: { [spareMac.FROM]: 'other' } }), 'here');
+  for (const env of [{ EXTRA_POWER: 'off' }, { GITHUB_ACTIONS: 'true' }]) assert.equal(spareMac.extraPower({ ...env, EXTRA_POWER_CMD: __filename }), null);
+  assert.equal(spareMac.extraPower({ EXTRA_POWER_CMD: __filename }), __filename);
+});
+
+test('a big run whose spare Mac goes away does not start again here', posix, async t => {
+  const dir = temp(t), text = [];
+  assert.equal(await spareMac.run(['sh', '-c', 'echo ran'], { cwd: dir, out: dir, print: l => text.push(l), tool: tool(dir, 'exit 255'), big: true }), spareMac.NOT_RUN);
+  assert.equal(text.length, 1);
+  assert.match(text[0], /NOT FINISHED/);
+});
+
+test('a whole folder is told from named test files', () => {
+  const whole = (...w) => spareMac.wholeFolder('workspace', w);
+  for (const w of [[], ['tests'], ['tests/'], ['-q'], ['tests', '-k', 'x.py'], ['tests', '--ignore', 'tests/test_x.py'], ['--part=1/4', 'tests/test_x.py']]) assert.equal(whole(...w), true, w.join(' '));
+  for (const w of [['tests/test_x.py'], ['tests/test_x.py::test_a', '-k', 'tests'], ['-n', '2', 'tests/test_x.py']]) assert.equal(whole(...w), false, w.join(' '));
+});

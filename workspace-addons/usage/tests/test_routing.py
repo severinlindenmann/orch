@@ -85,7 +85,7 @@ def test_for_sets_kinds_with_history_and_shows_them(cli, fake_switcher, ws):
     assert h["what"] == "for Lead, Helpers" and h["who"] == "human:owner"
     assert h["before"]["for"] == [] and h["after"]["for"] == ["lead", "helpers"]
     _c, out, _ = cli("list")
-    assert "1. first (on, in use): no limit, for Lead, Helpers" in out
+    assert "1. first (on, in use): stops at 90% (5 hours, default), for Lead, Helpers" in out
     code, d = jrun(cli, "for", "first", "any")
     assert d["account"]["rule"]["for"] == [] and store.history(ws)[0]["what"] == "for every kind of work"
     code, d = jrun(cli, "for", "first", "any")
@@ -175,7 +175,7 @@ def test_switching_off_only_says_it(cli, fake_switcher, ws):
     jrun(cli, "list")
     jrun(cli, "limit", "first", "95%", "--period", "5h")
     ans = routing.decide(ws, req(), switch=lambda slot: pytest.fail("switched while switching is off"))
-    assert ans["account"] == "second" and "switching is off" in ans["say"]
+    assert ans["account"] == "first" and "second has room" in ans["say"] and "switching is off" in ans["say"]
 
 
 def test_no_room_waits_with_one_warning_and_one_needs_row(cli, fake_switcher, ws):
@@ -186,7 +186,7 @@ def test_no_room_waits_with_one_warning_and_one_needs_row(cli, fake_switcher, ws
     a1 = routing.decide(ws, req(ticket="t_aaaaaa"))
     a2 = routing.decide(ws, req(ticket="t_cccccc"))
     assert a1["go"] is False and _answer_ok(a1)
-    assert a1["why"].startswith("No room for Helpers: first: 5 hours 97% of 90%")
+    assert a1["why"].startswith("No room for Helpers: first: 5 hours 97%, stops at 90%")
     assert a1["until"] == "2026-11-16T19:29:59Z" and "Waits until" in a1["why"]
     warns = [h for h in store.history(ws) if h["what"] == "warning: work for Helpers waits"]
     assert len(warns) == 1 and a2["go"] is False
@@ -194,7 +194,8 @@ def test_no_room_waits_with_one_warning_and_one_needs_row(cli, fake_switcher, ws
     assert _needs_ok(row)
     assert row["id"] == "usage:no-room-helpers" and "2 tickets wait." in row["text"]
     jrun(cli, "limit", "TEAMCO", "100%", "--period", "5h")  # the owner raises a limit
-    assert routing.decide(ws, req())["account"] == "TEAMCO"
+    ans = routing.decide(ws, req())  # switching is off: TEAMCO has room, the start runs on the account in use
+    assert ans["go"] is True and ans["account"] == "first" and ans["say"].startswith("TEAMCO has room")
     assert routing.needs_rows(ws) == []
     assert store.history(ws)[0]["what"] == "room again for Helpers"
 
@@ -401,7 +402,22 @@ def test_a_switch_the_switcher_did_not_keep_is_a_failure(cli, fake_switcher, ws)
     jrun(cli, "switching", "on")
     ans = routing.decide(ws, req(), switch=lambda slot: True)  # exit 0, but the account in use did not change
     assert ans["go"] is True and ans["say"] == "Could not switch to second; the account in use stays."
+    assert ans["account"] == "first"  # ORCH-4917: the account the start really runs on
     assert not any(r["what"] == "switched to second" for r in store.history(ws))
+
+
+def test_a_start_that_switches_ends_the_earlier_failure(cli, fake_switcher, ws):
+    """ORCH-4917: "Could not switch to second" goes as soon as a start put second in use."""
+    jrun(cli, "list")
+    jrun(cli, "limit", "first", "95%", "--period", "5h")
+    jrun(cli, "switching", "on")
+    second = store.find(store.load(ws)["accounts"], "second")["id"]
+    now = switching._iso(datetime.now(UTC))
+    alerts = [switching._failed_alert("second"), switching._failed_alert("TEAMCO")]
+    switching._write(switching.memory_path(ws), {"failed": {second: now, "x": now}, "alerts": alerts})
+    assert routing.decide(ws, req(), switch=_switch_to(fake_switcher, []))["account"] == "second"
+    memory = switching._read(switching.memory_path(ws))
+    assert memory["failed"] == {"x": now} and memory["alerts"] == alerts[1:]
 
 
 def test_a_follower_workspace_never_switches_before_a_start(cli, fake_switcher, ws, tmp_path):
@@ -418,7 +434,7 @@ def test_a_follower_workspace_never_switches_before_a_start(cli, fake_switcher, 
         ans = routing.decide(ws, req(), switch=lambda slot: pytest.fail("a follower switched"))
     finally:
         owner.release()
-    assert ans["go"] is True and ans["account"] == "second"
+    assert ans["go"] is True and ans["account"] == "first" and ans["say"].startswith("second has room")
     assert "switches the accounts, so the account in use stays" in ans["say"]
 
 
