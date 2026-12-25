@@ -1,4 +1,4 @@
-// Stop and Continue of a working helper in the web app (ORCH-5928), clicked through at 390, 430 and 1280 on a local test
+// Stop and Continue of a working helper in the web app (ORCH-5928), clicked through at 320, 390, 430, 1280 and 1920 on a local test
 // relay with a stand-in for the workspace: the Stop names the run the page shows and carries the browser's key; a workspace whose
 // computer is off gets it later; after the stop, Continue is a text on the ticket; an older workspace shows no Stop.
 // Run it with run.sh next to it (ONLY=stop). Pictures go to OUT.
@@ -49,7 +49,7 @@ try {
   await webSignIn(pg, noa);
   const row = pg.locator('#b-thread [data-stop-row]'), shown = (s) => pg.locator(`#b-thread [data-stop-row=${s}]`).waitFor();
   const pictures = async (name) => {
-    for (const [w, h] of [[390, 844], [430, 932], [1280, 800]]) {
+    for (const [w, h] of [[320, 700], [390, 844], [430, 932], [1920, 1080], [1280, 800]]) {
       await pg.setViewportSize({ width: w, height: h }); await pg.waitForTimeout(250);
       must(!(await pg.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), `${w}: ${name}: no sideways scroll`);
       const b = await row.locator('button').count() ? await row.locator('button').boundingBox() : null;

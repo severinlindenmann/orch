@@ -140,7 +140,7 @@ enum AnswerDemo {
         await PushAnswer.register(id, shown.choices)
         let c = UNMutableNotificationContent()
         c.title = shown.title; c.body = shown.body; c.userInfo = info; c.categoryIdentifier = PushAnswer.categoryId(id)
-        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 6, repeats: false)
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 16, repeats: false)
         try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "demo-answer", content: c, trigger: trigger))
     }
 }

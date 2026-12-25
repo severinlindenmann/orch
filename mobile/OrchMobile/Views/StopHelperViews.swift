@@ -64,7 +64,12 @@ struct StopSheet: View {
                     }.fixedSize(horizontal: false, vertical: true)
                     switch show {
                     case .working, .again:
-                        Button("Stop") { Task { await model.stopHelper(workspace: ticket.workspace, ticket: ticketId) } }
+                        Button("Stop") {
+                            Task {
+                                await model.stopHelper(workspace: ticket.workspace, ticket: ticketId)
+                                await model.followStop(workspace: ticket.workspace, ticket: ticketId)
+                            }
+                        }
                             .buttonStyle(PrimaryButtonStyle()).accessibilityIdentifier("helper-stop")
                     case .stopped:
                         Button("Continue") {

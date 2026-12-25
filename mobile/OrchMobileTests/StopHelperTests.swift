@@ -90,6 +90,13 @@ final class StopHelperTests: XCTestCase {
         XCTAssertTrue(m.conversationItems(.topic(workspace: ws, ticket: tid)).contains { $0.side == .me && $0.text == "Continue" })
     }
 
+    func testWithoutALiveConnectionThePhoneLooksItself() async throws {
+        let (m, _) = try await paired()
+        await m.stopHelper(workspace: ws, ticket: tid)
+        await m.followStop(workspace: ws, ticket: tid, after: [.milliseconds(500), .milliseconds(2300), .seconds(60)])
+        XCTAssertEqual(m.lastStop(workspace: ws, ticket: tid)?.state, "finished", "and it does not wait for the third look")
+    }
+
     func testWithoutAConnectionTheSameStopGoesOutLater() async throws {
         let (m, mock) = try await paired()
         await mock.setOffline(true)
@@ -139,13 +146,25 @@ final class StopHelperTests: XCTestCase {
             }
         }
     }
+    /// How many different colours a small copy of the picture has: a black one has one.
+    private func colours(_ image: UIImage) throws -> Int {
+        let side = 64
+        let c = try XCTUnwrap(CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        c.draw(try XCTUnwrap(image.cgImage), in: CGRect(x: 0, y: 0, width: side, height: side))
+        let px = UnsafeRawBufferPointer(start: try XCTUnwrap(c.data), count: side * side * 4)
+        return Set(stride(from: 0, to: px.count, by: 4).map { [px[$0], px[$0 + 1], px[$0 + 2]] }).count
+    }
     private func picture(_ name: String, _ width: Double, _ height: Double, _ view: some View) async throws {
-        let w = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: height))
+        // a window without the app's scene is never drawn: its picture is black
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let w = UIWindow(windowScene: scene); w.frame = CGRect(x: 0, y: 0, width: width, height: height)
         w.overrideUserInterfaceStyle = .dark
         w.rootViewController = UIHostingController(rootView: view.preferredColorScheme(.dark))
         w.makeKeyAndVisible(); defer { w.isHidden = true }
         try await Task.sleep(for: .milliseconds(700))
         let image = UIGraphicsImageRenderer(bounds: w.bounds).image { _ in w.drawHierarchy(in: w.bounds, afterScreenUpdates: true) }
+        XCTAssertGreaterThan(try colours(image), 3, "\(name): the picture is empty")
         let a = XCTAttachment(image: image); a.name = "stop-" + name; a.lifetime = .keepAlways; add(a)
     }
 }

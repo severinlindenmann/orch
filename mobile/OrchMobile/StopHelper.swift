@@ -91,6 +91,15 @@ extension AppModel {
         await pullItemsNow()
     }
 
+    /// Looks how the Stop went, a few times at most: the live connection says it at once, but it can be down just now.
+    func followStop(workspace: String, ticket: String, after: [Duration] = [.seconds(3), .seconds(6), .seconds(12)]) async {
+        for wait in after {
+            guard let last = lastStop(workspace: workspace, ticket: ticket), ["open", "allowed", "started"].contains(last.state) else { return }
+            guard (try? await Task.sleep(for: wait)) != nil else { return }
+            await pullItemsNow()
+        }
+    }
+
     /// Go on after a Stop: a text on the ticket, like any other the person writes there.
     func continueHelper(workspace: String, ticket: String) async {
         do { _ = try await send(MessageDraft(text: "Continue"), to: .topic(workspace: workspace, ticket: ticket)) }
