@@ -52,6 +52,7 @@ No phone upload route (/v1/blobs is workspace-only).
 Evidence types pr, commit, file, url, command, note (role result|check|support). Ticket links {type github|jira|teams|file|ticket, url, title} shown as "<type> · <host>".
 Published HTML: publish pages /f/<id>#k=<key> (encrypted, decrypts in the browser, sandboxed iframe preview) and /a/<name>/ apps. Today only plain links opened in the browser.
 Images (thumbnail only, no zoom/share), files (no preview).
+Built since (ORCH-5924, ORCH-5925): every picture and file of a ticket opens in the app; one still on the computer is fetched when its name is tapped.
 
 ## 5. Gaps today → v3 candidates
 Mic; free-text answers; add-on question kinds; status granularity; PR/commit cards; file/image/HTML preview in app; phone uploads; delivery receipts; reactions/reply; pagination; add workspace from the phone; per-workspace mute.
