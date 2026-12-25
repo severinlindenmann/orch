@@ -24,6 +24,12 @@ esac
 if [ "$(printf '%s!' "$REF" | tr -d 'A-Za-z0-9._/-')" != "!" ]; then
   echo "'$REF' is not a branch, tag or commit name (check ORCH_REF)." >&2; exit 1
 fi
+# The same for the address (as install.ps1): a '#' or '?' in it would change what uv reads from the rest of the line.
+if [ ! -d "$REPO" ]; then
+  case "$R" in
+    *[[:space:]\"\'\#\?]*) echo "'$R' is not a repository address (check ORCH_REPO)." >&2; exit 1 ;;
+  esac
+fi
 if [ -d "$REPO" ]; then
   SPEC="$REPO/workspace"
 else
@@ -78,7 +84,7 @@ uv tool install --reinstall --refresh "$SPEC"
 # No orch command writes it: an agent cannot make its own workspace a test or dev install.
 TOOL_DIR="$(uv tool dir)/orch-workspace"
 ROOT="$(cd "$TOOL_DIR" && pwd -P)"  # the real path of the tool environment: the record is valid only here
-printf '{"kind": "%s", "root": "%s", "schema": "orch.install/1"}\n' "$KIND" "$ROOT" > "$TOOL_DIR/orch-install.json"
+printf '{"kind": "%s", "root": "%s", "schema": "orch.install/1"}\n' "$KIND" "$(printf '%s' "$ROOT" | sed 's/[\\"]/\\&/g')" > "$TOOL_DIR/orch-install.json"
 case "$KIND" in normal) ;; *) echo "*** $(echo "$KIND" | tr a-z A-Z) INSTALL: this orch is marked as a $KIND install. ***" ;; esac
 # Put back the add-ons this machine had (the reinstall above drops them); nothing happens on a first install.
 TOOL_BIN="$(uv tool dir --bin 2>/dev/null || echo "$HOME/.local/bin")"
