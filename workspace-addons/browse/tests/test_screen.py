@@ -165,6 +165,17 @@ def test_a_view_passes_pictures_down_and_no_key_up_and_ends_with_the_browser(vie
 
 
 @linux
+def test_a_view_that_ends_never_takes_the_next_caller_with_it(views):
+    for _ in range(30):
+        got, s = ask(views.address, b'{"mode": "watch"}\n')
+        assert got["ok"] is True
+        s.close()
+        got, s = ask(views.address, b"[]\n")  # was reset now and then
+        assert got["ok"] is False
+        s.close()
+
+
+@linux
 def test_a_fifth_viewer_waits_and_a_place_comes_free(views):
     held = [ask(views.address, b'{"mode": "watch"}\n')[1] for _ in range(screen.MAX_VIEWS)]
     got, _s = ask(views.address, b'{"mode": "watch"}\n')

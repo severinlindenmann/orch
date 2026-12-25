@@ -8,7 +8,8 @@ Everything lives in `<orch home>/browse/<workspace id>/` (0700):
   profile/       the browser's own folder: every sign-in (as sensitive as a password)
   keys.json      one line per key: its sha256, the ticket, when it was last used. The key itself is never stored
   b.sock         the live view of its screen (screen.py), for this user only
-  state.json     {pid, port, state, browser, screen, view, why}: what runs, never a key or the private debugging port
+  state.json     {pid, port, state, browser, screen, view, tickets, control, why}: what runs, never a key or the
+                 private debugging port
   opened.jsonl   {t, ticket, host} for each site a ticket opened, and {t, host, why} for what was blocked
 """
 
@@ -28,7 +29,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import netcheck, paths, realbrowser, screen
+from . import hold, netcheck, paths, realbrowser, screen
 from .proxy import OpenFilter
 
 IDLE_SECONDS = 30 * 60
@@ -151,7 +152,9 @@ class Server:
             self.key_ticket, self.ensure_browser, self.opened, self.used, {"workspace": folder.name}
         )
         self.blocked = False  # files and settings pages were tried in the browser that runs, and do not open
-        self.views = screen.Views(folder, self.shown)
+        self.hold = hold.Hold(self.door, lambda t, text: hold.ticket_line(root, t, text), self.state)
+        self.views = screen.Views(folder, self.shown, hold=self.hold, stop=self._stopped_by_person)
+        self.said: tuple = ()
 
     # -- what the live view asks
 
@@ -217,9 +220,13 @@ class Server:
             self.state()
             return self.browser.ws_url
 
+    async def _stopped_by_person(self) -> None:
+        await self.close_browser("a person stopped it; it starts again when a helper needs it")
+
     async def _after_end(self) -> None:
         self.blocked = False
         await self.views.end_all()
+        self.hold.browser_ended()
         if self.gone:
             self.gone.cancel()
             await asyncio.gather(self.gone, return_exceptions=True)
@@ -237,8 +244,16 @@ class Server:
 
     # -- its own upkeep
 
+    def _said(self) -> tuple[list[str], str]:
+        """What the dashboard lists: the tickets with a page or a program here, and who has the browser."""
+        here = {*self.door.owner.values(), *(c.ticket for c in self.door.clients)}
+        if self.hold.state != "helper":  # the page that controls stays listed, with or without a tab
+            here |= {self.hold.ticket, *self.door.waited} - {""}
+        return sorted(here), self.hold.state
+
     def state(self, why: str = "", state: str = "ready") -> None:
         up = self.browser.running()
+        tickets, control = self.said = self._said()
         paths.write_state(
             self.folder,
             {
@@ -248,6 +263,8 @@ class Server:
                 "browser": "open" if up else "closed",
                 "screen": self.browser.display if up else "",
                 "view": self._view(),
+                "tickets": tickets if up else [],
+                "control": control,
                 **({"headless": True} if up and self.browser.headless else {}),
                 **({"why": why} if why else {}),
             },
@@ -285,6 +302,11 @@ class Server:
                 self.stopping.set()
                 return
         await self.door.drop({k["ticket"] for k in self.keys.values()})
+        await self.hold.tick()
+        if self.hold.state == "person":
+            self.used()
+        if self.said != self._said():
+            self.state()
         quiet = time.monotonic() - self.used_at
         if self.browser.proc is not None and not self.browser.running():
             async with self.starting:
@@ -331,6 +353,7 @@ class Server:
                     await asyncio.wait_for(self.stopping.wait(), 1)
         finally:
             await self.close_browser("")
+            await self.hold.written()
             await self.views.stop()
             await self.door.stop()
             self.filter.stop()

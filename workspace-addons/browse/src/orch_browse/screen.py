@@ -1,12 +1,15 @@
-"""The live view of the real browser's screen, watch only for now (ORCH-4536 c3; design.md on the ticket).
+"""The live view of the real browser's screen, to watch or to control (ORCH-4536; design.md on the ticket).
 
 x11vnc shows the screen. It never listens: one runs per viewer and speaks on its stdin and stdout, a socket pair this
 process holds (with -unixsock and -rfbport 0 it still opened a port on every IPv6 address). The one way in is a socket
-in the browser's private folder, for this user only: the caller says {"mode": "watch"} on one line, hears {"ok": true}
-or {"ok": false, "why"}, and then speaks VNC (RFB 3.8). The dashboard is the caller; it has the sign-in.
+in the browser's private folder, for this user only: the caller says {"mode": "watch"} or {"mode": "control", "page",
+"ticket", "who", "move"} on one line, hears {"ok": true} or {"ok": false, "why"}, and then speaks VNC (RFB 3.8). Or it
+asks one question, {"do": "state"|"renew"|"give"|"stop", "page", "epoch"}, and hears one line. The dashboard is the
+caller; it has the sign-in.
 
 A watcher sends no input, stopped twice: x11vnc runs with -viewonly, and WatchFilter reads what the viewer says and
-passes on only whole messages that ask for pictures. Control comes with the lock that makes helpers wait (c5).
+passes on only whole messages that ask for pictures. The one view in control also passes keys and the mouse, each
+only while its page holds the lock that makes helpers wait (hold.py); what it holds down is let go when it ends.
 """
 
 from __future__ import annotations
@@ -19,7 +22,8 @@ import shutil
 import socket
 import struct
 import sys
-from collections.abc import Callable
+import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from . import paths
@@ -28,8 +32,11 @@ from .realbrowser import child_env
 MAX_VIEWS = 4
 STALL_SECONDS = 20  # a viewer that does not read for this long is ended
 ASK_SECONDS = 5
+TAKE_SECONDS = 40  # the dashboard waits this long for control: helpers finish, a window opens
+RELEASE_SECONDS = 0.3
 CHUNK = 65536
 CLIP_MAX = 1 << 20
+NO_BROWSER = "No browser is open."
 NO_PROGRAM = "The live view needs the program x11vnc on this computer. A person installs it with the system's packages."
 
 VERSION = b"RFB 003.008\n"
@@ -58,7 +65,7 @@ class NoView(Exception):
 
 
 class Ended(Exception):
-    """The viewer said something a watcher never says."""
+    """The viewer said something a viewer never says."""
 
 
 class WatchFilter:
@@ -118,7 +125,7 @@ class WatchFilter:
         kind = self.buf[0]
         if kind in SIZES:
             got = self._take(SIZES[kind])
-            return got if got is None or kind in (0, 3) else b""
+            return got if got is None or kind in (0, 3) else self._input(got)
         if kind == 2:
             if len(self.buf) < 4:
                 return None
@@ -140,17 +147,44 @@ class WatchFilter:
             return b""
         raise Ended("an unknown message")
 
+    def _input(self, said: bytes) -> bytes:
+        return b""
+
+
+class ControlFilter(WatchFilter):
+    """Also keys and the mouse, never the clipboard. It knows what is held down."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.keys: set[int] = set()
+        self.mouse = (0, 0, 0)  # buttons, x, y
+
+    def _input(self, said: bytes) -> bytes:
+        if said[0] == 4:
+            down, key = struct.unpack(">xBxxI", said)
+            (self.keys.add if down else self.keys.discard)(key)
+        else:
+            self.mouse = struct.unpack(">xBHH", said)
+        return said
+
+    def releases(self) -> bytes:
+        """The messages that let go of everything."""
+        out = b"".join(struct.pack(">BBxxI", 4, 0, k) for k in sorted(self.keys))
+        buttons, x, y = self.mouse
+        self.keys, self.mouse = set(), (0, x, y)
+        return out + (struct.pack(">BBHH", 5, 0, x, y) if buttons else b"")
+
 
 def find_program() -> str | None:
     return shutil.which("x11vnc")
 
 
-def command(program: str, display: str, xauth: Path) -> list[str]:
+def command(program: str, display: str, xauth: Path, control: bool = False) -> list[str]:
     return [
         program,
         "-norc",  # never the person's own settings file
         "-inetd",  # stdin and stdout, no port and no socket of its own
-        "-viewonly",
+        *(() if control else ("-viewonly",)),
         "-display",
         display,
         "-auth",
@@ -173,23 +207,49 @@ def _uid(sock) -> int:
     return struct.unpack("3i", raw)[1]
 
 
+def _asked(line: bytes) -> dict | None:
+    """What the caller wants, or None: exactly these fields, short words."""
+    try:
+        doc = json.loads(line)
+    except ValueError:
+        return None
+    if doc == {"mode": "watch"}:
+        return doc
+    if not isinstance(doc, dict):
+        return None
+    fields = (
+        {"mode", "page", "ticket", "who", "move"} if doc.get("mode") == "control" else {"do", "page", "epoch"}
+    )
+    words = [doc.get(k) for k in fields - {"move", "epoch"}]
+    if set(doc) != fields or not all(isinstance(w, str) and len(w) <= 200 for w in words):
+        return None
+    if doc.get("mode") == "control" and not (doc["page"] and isinstance(doc["move"], bool)):
+        return None
+    return doc
+
+
 class Views:
-    """The socket and the views that are open. where() gives (display, access file) or raises NoView."""
+    """The socket and the views that are open. where() gives (display, access file) or raises NoView; hold decides who
+    controls (hold.Hold; without one there is only watching); stop() ends the browser for a person."""
 
     def __init__(
         self,
         folder: Path,
         where: Callable[[], tuple[str, Path]],
         program: Callable[[], str | None] = find_program,
+        hold=None,
+        stop: Callable[[], Awaitable[None]] | None = None,
     ):
-        self.where, self.program = where, program
+        self.where, self.program, self.hold, self.stop_browser = where, program, hold, stop
         self.address = paths.socket_path(folder)
         self.server: asyncio.Server | None = None
         self.tasks: set[asyncio.Task] = set()
+        # the ones that count; the view in control always has a place
+        self.watchers: set[asyncio.Task] = set()
 
     @property
     def open(self) -> int:
-        return len(self.tasks)
+        return len(self.watchers)
 
     async def listen(self) -> None:
         self.address.unlink(
@@ -212,25 +272,12 @@ class Views:
         await self.end_all()
         self.address.unlink(missing_ok=True)
 
-    async def _asked(self, reader, writer) -> tuple[str, str, Path]:
-        """(program, display, access file) for a caller that may watch, else NoView."""
-        if _uid(writer.get_extra_info("socket")) != os.getuid():
-            raise NoView("Not for this user.")
-        try:
-            async with asyncio.timeout(ASK_SECONDS):
-                asked = json.loads(await reader.readuntil(b"\n"))
-        except (TimeoutError, ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
-            asked = None
-        if asked == {"mode": "control"}:
-            raise NoView("The live view only shows the browser for now.")
-        if asked != {"mode": "watch"}:
-            raise NoView("That request could not be read.")
+    def _ready(self) -> tuple[str, str, Path]:
+        """(program, display, access file), else NoView."""
         display, xauth = self.where()
         program = self.program()
         if not program:
             raise NoView(NO_PROGRAM)
-        if self.open >= MAX_VIEWS:
-            raise NoView(f"{MAX_VIEWS} people are watching already. Close another view first.")
         return program, display, xauth
 
     async def _viewer(self, reader, writer) -> None:
@@ -238,23 +285,50 @@ class Views:
             writer.write(json.dumps(doc).encode() + b"\n")
 
         me = asyncio.current_task()
+        page = None
         try:
-            program, display, xauth = await self._asked(reader, writer)
-            self.tasks.add(me)  # nothing waits between the count above and here
+            if _uid(writer.get_extra_info("socket")) != os.getuid():
+                raise NoView("Not for this user.")
+            try:
+                async with asyncio.timeout(ASK_SECONDS):
+                    asked = _asked(await reader.readuntil(b"\n"))
+            except (TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+                asked = None
+            if asked is None:
+                raise NoView("That request could not be read.")
+            if self.hold is None and asked.get("mode") != "watch":
+                raise NoView("The live view only shows the browser here.")
+            if "do" in asked:
+                return say(await self.hold.answer(asked, self.stop_browser))
+            self._ready()
+            if asked["mode"] == "control":
+                self.tasks.add(me)
+                page = asked["page"]
+                await self.hold.take(page, asked["ticket"], asked["who"], asked["move"], reader.at_eof)
+                self.hold.view = me
+            elif self.open >= MAX_VIEWS:
+                raise NoView(f"{MAX_VIEWS} people are watching already. Close another view first.")
+            else:
+                self.tasks.add(me)
+                self.watchers.add(me)  # nothing waits between the count above and here
+            program, display, xauth = self._ready()  # again: taking control takes a moment
             say({"ok": True})
-            await self._show(command(program, display, xauth), reader, writer)
+            await self._show(command(program, display, xauth, bool(page)), reader, writer, page)
         except NoView as e:
             say({"ok": False, "why": str(e)})
         except asyncio.CancelledError:
-            pass  # the browser closed; the task ends here
+            pass  # the browser closed, or somebody else controls; the task ends here
         except (OSError, Ended):
             pass
         finally:
             self.tasks.discard(me)
+            self.watchers.discard(me)
+            if page:
+                self.hold.lost(page)
             with contextlib.suppress(OSError):
                 writer.close()
 
-    async def _show(self, argv: list[str], reader, writer) -> None:
+    async def _show(self, argv: list[str], reader, writer, page: str | None = None) -> None:
         mine, its = socket.socketpair()
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -265,9 +339,15 @@ class Views:
             raise
         finally:
             its.close()
+        wishes = None
         try:
             pictures, wishes = await asyncio.open_connection(sock=mine)
-            only = WatchFilter()
+            only = ControlFilter() if page else WatchFilter()
+
+            def said(data: bytes) -> bytes:
+                if page and not self.hold.may(page):  # right before it goes to the screen
+                    raise Ended("somebody else controls")
+                return only.feed(data)
 
             async def pass_on(source, to, change=lambda b: b) -> None:
                 while data := await source.read(CHUNK):
@@ -277,7 +357,7 @@ class Views:
 
             ways = {
                 asyncio.create_task(pass_on(pictures, writer)),
-                asyncio.create_task(pass_on(reader, wishes, only.feed)),
+                asyncio.create_task(pass_on(reader, wishes, said)),
             }
             try:
                 await asyncio.wait(ways, return_when=asyncio.FIRST_COMPLETED)
@@ -285,29 +365,37 @@ class Views:
                 for w in ways:
                     w.cancel()
                 await asyncio.gather(*ways, return_exceptions=True)
+                if page and (last := only.releases()):
+                    wishes.write(last)
+                    await asyncio.sleep(RELEASE_SECONDS)  # x11vnc reads and passes them on before it ends
         finally:
-            mine.close()
+            # through its transport: closing the socket under it later took away the next caller's (same file number)
+            wishes.transport.abort() if wishes else mine.close()
             if proc.returncode is None:
                 with contextlib.suppress(ProcessLookupError):
                     proc.kill()  # it only shows pictures: nothing to save
             await proc.wait()
 
 
-def connect(root: Path) -> socket.socket:
-    """For the dashboard: a connection that shows the workspace's browser. VNC (RFB) starts with its first byte. It
-    never starts the browser. shared.Refused says why there is no view."""
+def _call(root: Path, asked: dict, seconds: float, gone: Callable[[], bool]) -> tuple[dict, socket.socket]:
+    """Say one line, hear one line. shared.Refused says why not."""
     from . import shared
 
     if not sys.platform.startswith("linux"):
         raise shared.Refused("The live view of the whole browser works on Linux.")
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(ASK_SECONDS * 2)
+    s.settimeout(0.5)
     try:
         s.connect(str(paths.socket_path(shared.home(root))))
-        s.sendall(b'{"mode": "watch"}\n')
-        line = b""
-        while not line.endswith(b"\n") and len(line) < 1024:
-            b = s.recv(1)  # one at a time: the bytes after this line are the picture's
+        s.sendall(json.dumps(asked).encode() + b"\n")
+        line, deadline = b"", time.monotonic() + seconds
+        while not line.endswith(b"\n") and len(line) < 4096:
+            try:
+                b = s.recv(1)  # one at a time: the bytes after this line are the picture's
+            except TimeoutError:
+                if gone() or time.monotonic() > deadline:
+                    raise
+                continue
             if not b:
                 break
             line += b
@@ -316,8 +404,25 @@ def connect(root: Path) -> socket.socket:
             raise shared.Refused(str(said.get("why") or "There is no view now. Try again."))
     except (OSError, ValueError, AttributeError):
         s.close()
-        raise shared.Refused("No browser is open.") from None
+        raise shared.Refused(NO_BROWSER) from None
     except shared.Refused:
         s.close()
         raise
-    return s
+    s.settimeout(ASK_SECONDS * 2)
+    return said, s
+
+
+def connect(
+    root: Path, control: dict | None = None, gone: Callable[[], bool] = lambda: False
+) -> socket.socket:
+    """For the dashboard: a connection that shows the workspace's browser. VNC (RFB) starts with its first byte. It
+    never starts the browser. control {"page", "ticket", "who", "move"}: the view types too, and helpers wait."""
+    asked = {"mode": "control", **control} if control else {"mode": "watch"}
+    return _call(root, asked, TAKE_SECONDS if control else ASK_SECONDS * 2, gone)[1]
+
+
+def ask(root: Path, do: str, page: str = "", epoch: int = 0) -> dict:
+    """For the dashboard: {"state", "epoch", "mine", "since"?} after state, renew, give or stop."""
+    said, s = _call(root, {"do": do, "page": page, "epoch": epoch}, TAKE_SECONDS, lambda: False)
+    s.close()
+    return {k: v for k, v in said.items() if k != "ok"}
