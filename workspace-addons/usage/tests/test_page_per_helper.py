@@ -10,12 +10,13 @@ from orch_usage import cli as usage_cli
 from orch_usage import page, routing, store, switching
 
 SWITCHER_FULL = {"first": (100.0, 44.0), "second": (42.0, 61.0), "third": (5.0, 20.0)}
+BACK = "2099-01-01T12:00:00+00:00"  # the windows are still running
 
 
 @pytest.fixture
 def full_login(cli, per_start, ws):  # noqa: F811
     """The login account (first) is full; second and TEAMCO have room; helpers start one by one."""
-    per_start.answer(switcher_data(**SWITCHER_FULL))
+    per_start.answer(switcher_data(**SWITCHER_FULL, back=BACK))
     assert jrun(cli, "list")[0] == 0
     assert jrun(cli, "route", "start", "--by", "human:owner")[0] == 0
     assert jrun(cli, "switching", "on", "--by", "human:owner")[0] == 0
@@ -71,7 +72,7 @@ def test_no_full_account_warning_while_another_account_takes_the_work(full_login
 
 
 def test_the_last_account_with_room_is_still_worth_a_warning(full_login, ws):
-    full_login.answer(switcher_data(first=(100.0, 44.0), second=(42.0, 95.0), third=(100.0, 20.0)))
+    full_login.answer(switcher_data(first=(100.0, 44.0), second=(42.0, 95.0), third=(100.0, 20.0), back=BACK))
     m = _page(ws)
     assert m["status"]["account"] == "second" and m["status"]["tone"] == "attn"
     assert m["near"].startswith("second used 95% of its week")
@@ -147,7 +148,11 @@ def test_the_login_switching_way_keeps_its_line_and_switch(cli, full_login, ws):
     m = _page(ws)
     assert m["per_start"] is False and m["starts"] is None
     assert m["status"]["text"].startswith("first in use")
-    assert m["near"].startswith("first used 100% of its 5 hours")
+    assert m["near"] is None  # switching moves the work to second (ORCH-4918)
+    jrun(cli, "switching", "off", "--by", "human:owner")
+    m = _page(ws)
+    assert m["near"].startswith("first used 100% of its 5 hours. Fix: turn switching on")
+    assert m["box"]["kind"] == "switch-off"
 
 
 def test_a_switcher_that_cannot_run_one_helper_alone_keeps_the_switch(cli, fake_switcher, ws):

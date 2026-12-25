@@ -68,7 +68,7 @@ Schema: `service.schema.json` (one record). Example: `files/web-preview.json`.
 | `start \| stop \| status` (no id) | the regular check (see Health check): `{"running": true, "pid"}` \| `{"stopped": bool}` \| `{"running": bool, "pid"?}` (status exits 1 when it does not run); `orch start` / `orch stop` call these |
 | `auto <id> on \| off` | `{"service": row, "next"}` |
 | `important <id> on \| off` | `{"service": row, "next"}`; only the record changes (the job keeps running). On the page, Stop on a job marked important asks once first (ORCH-641) |
-| `remove <id>` | `{"removed": id, "next"}`: stops it, removes the platform entry and the record, keeps the log |
+| `remove <id>` | `{"removed": id, "next"}`: stops it, removes the platform entry and the record, takes its open question back, keeps the log |
 | `leave` | `{"removed": [names], "next"}`, run by `orch uninstall` first (manifest `leave = true`): stops and removes every service orch made here (platform entry, Windows keeper, program and record; logs stay); adopted jobs are left as they are. One it cannot remove, or a record it cannot read: exit 2 with the `remove` line, and the uninstall stops before anything else changed (ORCH-3664) |
 | `log <id> [--lines N]` (default 20, max 1000) | `{"id", "lines": [...]}`; every line goes through the core secret scan, a hit shows `••••••` in place of the value (the whole line when the value cannot be told apart); one-time sign-in codes (after a code word: `Dein Code: …`, `PIN …`) and sign-in link tokens (`?signin=`, `token=`, `#k=`, random path pieces, also in a link without its scheme; any 32+ random word), which the core scan lets pass, show `••••••` too (ORCH-4160). The same masking feeds `view` and the start-failure notice |
 | `found` | `{"found": [item]}`; item = `id` (`launchd:<label>` \| `systemd:<unit>`; plain programs are no items), `name`, `running`, `since`, `what` (one plain line), `how` (`kind`, `label`/`unit`, `path`, `pid`?), `command` (secret scan hits as `••••••`), `auto`. Nothing found = `[]` and one plain sentence; `others`? = number of plain programs running in the workspace folder (shown as one line "N other programs run here", only when > 0); Windows: `[]` and `"note"`. Reads only |
@@ -89,7 +89,9 @@ SO_EXCLUSIVEADDRUSE on Windows) works. So a listener on 127.0.0.1 or on every ad
 holds the port, and one on another single address (a forwarder) does not. `--port N` must be in the range, not
 kept and free. The service runs `<this python> -I -m orch_services.share_server --dir <folder> --port N --mark M`
 on the ticket (record `port` and `share: {dir, mark}`, schema): it binds 127.0.0.1 only with the same exclusive
-bind, answers GET and HEAD with the folder's files (405 for anything else; 404 for a path, or the index page of a
+bind. When that fails and a connect to the port is
+refused, only closing connections of an ended server hold it: it then binds with SO_REUSEADDR (never on Windows).
+It answers GET and HEAD with the folder's files (405 for anything else; 404 for a path, or the index page of a
 folder, whose real location is outside the folder or private at any depth: every dot name (`.orch`, `.ssh`, `.git`,
 `.env*`, `.npmrc`, ...) and key-like files (`*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.kdbx`, `id_rsa*`, `id_ed25519*`, ...),
 any case; those are also left out of the folder list; files are opened by the real path that was checked) and adds `X-Orch-Share: M` to every answer. The link check asks `http://<share_check>:N/`
@@ -97,8 +99,13 @@ without proxies or redirects for up to 10 s and passes only on 200 with that mar
 server that stopped fails it. A failed check removes only the service this call made and tries the next port (3
 ports at most; one with `--port`), then refuses with what answered ("Nothing was left running"). When the service tool refuses to stop or remove it, the
 record stays and the refusal gives the `remove` line. Printed:
-`http://<share_name>:N/`. The same folder again: the existing share's link when it still answers, else refused
+`http://<share_name>:N/`. The same folder again: the existing share's link when it still answers; when another
+program answers on its port (the share is stopped or cannot start, ORCH-5305) the same service moves to a free
+port of the range and the new link is printed with `Another program holds the old port N (<program>, process
+<pid>), so the share moved to port M.` (`--json`: `moved_from` = the old port, else `null`); else refused
 with the start / remove lines. `remove <id>` ends a share.
+`add` without `--port` whose command names a port of `share_ports` says so in its `note` (the port would not be
+known to orch, and a share could lose it to that service).
 
 ## Found on this computer and Manage with orch
 `found` lists background jobs of the person's own account that orch did not make; it only reads, nothing about a
@@ -132,8 +139,11 @@ log: `.orch/addons/services/checker.log` (service names and counts only).
   the listener on that port (`lsof -iTCP:<port> -sTCP:LISTEN`) is the driver's pid or one of its child processes;
   only the listener a `127.0.0.1` connect reaches counts (exact `127.0.0.1` first, then an IPv4 wildcard, then an
   IPv6 one);
-  otherwise `"Alive, but another program answers on its address"`. Where the listener cannot be read (Windows, no
-  `lsof`) the connect alone counts.
+  otherwise `"Another program holds its port N (<program>, process <pid>)"`, or `"The service <name> (<id>) holds
+  its port N"` when the listener belongs to another service of this workspace; the same text when the service is
+  not alive and another program answers on its port (it can never start then, ORCH-5305). The row's `health` then
+  carries `taken` = `{port, pid, name, service}` (kept in the state file as `watch.holder` until the next pass).
+  Where the listener cannot be read (Windows, no `lsof`) the connect alone counts and no program is named.
   A service the person stopped is not checked (`"Stopped, so not checked"`) and never failing.
 - A failure = a failed health check, or a start the platform did by itself since the last pass (driver `runs()`:
   launchd `runs` from `launchctl print`, systemd `NRestarts`; starts through orch move the baseline and do not
@@ -142,7 +152,10 @@ log: `.orch/addons/services/checker.log` (service names and counts only).
   ticket titled `Services: <name> keeps stopping` (found by title, else `orch ticket new`): text `<name> keeps
   stopping: it failed N times in the last 10 minutes. Affected: <depends>. Restart, Stop or Look into it?` (`What it
   affects is not known.` without `depends`; never guessed from names), options Restart / Stop / Look into it,
-  recommended Restart, or Look into it from 5 failures on (kept as `suggested`, the page's filled button). No second question while it is open (its id is in the state file).
+  recommended Restart, or Look into it from 5 failures on (kept as `suggested`, the page's filled button).
+  While another program holds its port, the text adds `<who> holds its port N, so Restart cannot help.` (for a
+  share also `Sharing the folder again moves it to a free port (orch services share).`) and Look into it is
+  recommended, never Restart; the row's question says the same. No second question while it is open (its id is in the state file).
   When another service has the same name, `<name>` in the question is `<name> (<id>)`, so each service gets its own
   question (ORCH-1683). Before asking, the pass looks on the ticket for an open, unanswered `services:health`
   question that starts with `<name> keeps stopping: ` and takes it over (a pass that ended between asking and saving, #1401).

@@ -68,7 +68,12 @@ def test_the_time_limit_of_an_upload_counts_per_piece_not_for_the_whole_file():
 
     import pytest
 
-    srv = socket.create_server(("127.0.0.1", 0))
+    # A small receive buffer: macOS lets it grow to several MB. The client had then sent everything while the
+    # server still read at 1 MB a step, and waited for the answer past its limit on a busy computer.
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 64 * 1024)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen()
     got = []
 
     def slow(stall):
@@ -86,7 +91,7 @@ def test_the_time_limit_of_an_upload_counts_per_piece_not_for_the_whole_file():
                 step = min(size, n + (1 << 20))
                 while n < step:
                     n += len(c.recv(step - n))
-                time.sleep(0.05)
+                time.sleep(0.1)
             if stall.is_set():
                 stall.wait_done.wait(10)
                 return
@@ -99,8 +104,8 @@ def test_the_time_limit_of_an_upload_counts_per_piece_not_for_the_whole_file():
     t = threading.Thread(target=slow, args=(ok,), daemon=True)
     t.start()
     begin = time.monotonic()
-    assert net.call("POST", url, body=body, timeout=0.6, retry=False)[0] == 200
-    assert time.monotonic() - begin > 0.7 and got == [True]  # longer than the limit in all
+    assert net.call("POST", url, body=body, timeout=2, retry=False)[0] == 200
+    assert time.monotonic() - begin > 2.2 and got == [True]  # longer than the limit in all
     stuck = threading.Event()
     stuck.wait_done = threading.Event()
     stuck.set()
@@ -138,6 +143,29 @@ def test_a_refusal_in_the_middle_of_a_big_upload_is_read():
         net.call("POST", f"http://127.0.0.1:{srv.getsockname()[1]}/v1/files", body=body, timeout=10)
     assert e.value.status == 507
     srv.close()
+
+
+def test_an_answer_in_the_middle_of_a_piece_stops_the_upload_at_once():
+    """Windows drops an unread answer when the server hangs up: once per 1 MB piece was too seldom to look."""
+    import socket
+
+    ours, server = socket.socketpair()
+    sent = []
+
+    class Line:
+        fileno = staticmethod(ours.fileno)
+
+        def sendall(self, data):
+            sent.append(len(data))
+            if len(sent) == 3:
+                server.sendall(b"HTTP/1.1 507 X\r\n")
+
+    with ours, server:
+        c = net._EarlyHTTP("127.0.0.1")
+        c.sock, c._sent = Line(), True
+        c.send(bytes(1024 * 1024))
+        c.send(bytes(1024 * 1024))
+    assert sent == [64 * 1024] * 3
 
 
 def test_connect_saves_token_and_installs_skill(proj, run, pub):
@@ -1427,6 +1455,25 @@ def test_env_set_from_a_pipe_list_and_unset_never_show_the_value(proj, run, pub,
     code, out, _ = run("publish", "env", "unset", "weekly-report", "API_TOKEN")
     assert code == 0 and "no variables" in out
     assert pub.env["weekly-report"] == {}
+
+
+def test_env_change_says_what_to_do_when_the_app_did_not_start(proj, run, pub, monkeypatch):
+    """ORCH-5610: the server answers status "failed" when the app does not pass its health check with the new
+    variables. The line says so with the next step (R8.4), never 'It is failed'."""
+    _deployed(proj, run, pub)
+    pub.apps["weekly-report"]["status"] = "failed"
+    monkeypatch.setattr(sys, "stdin", _Pipe("tok-s3cr3t-value\n"))
+    for words in (("set", "API_TOKEN"), ("unset", "API_TOKEN")):
+        code, out, err = run("publish", "env", words[0], "weekly-report", words[1])
+        assert code == 0, err
+        assert "did not start after the change and is down now" in out
+        assert (
+            "orch publish env set weekly-report NAME" in out and "orch publish restart weekly-report" in out
+        )
+        assert "Its log shows when you deploy it again" in out
+        assert "It is failed" not in out and "restarted" not in out and "s3cr3t" not in out
+    code, out, _ = run("publish", "env", "list", "weekly-report")
+    assert code == 0 and "did not start" not in out  # the list only reads: no restart happened
 
 
 def test_env_value_on_the_command_line_is_refused(proj, run, pub):
