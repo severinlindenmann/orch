@@ -56,7 +56,7 @@ def test_home_has_a_row_for_a_changed_key_with_held_messages(proj, monkeypatch):
         rows["two"]["id"] == f"relay:workspace-key:{PEER}"
         and rows["two"]["title"] == "Check Shop in Contacts"
     )
-    assert "2 messages from Shop wait" in rows["two"]["text"] and "Relay, Contacts" in rows["two"]["text"]
+    assert "2 messages from Shop wait" in rows["two"]["text"] and "If it moved" in rows["two"]["text"]
     assert rows["two"]["actions"] == [{"label": "Later", "later": True}] and rows["two"]["tone"] == "warn"
     (one,) = of(held=1, accepted_by="relay-pairing")
     assert "1 message from Shop waits" in one["text"]
