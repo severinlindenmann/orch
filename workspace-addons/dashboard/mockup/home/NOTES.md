@@ -162,3 +162,9 @@ Home: the question is body text; answering moves the card out, the next one in, 
   ticket) until the first ticket exists; `&helper=ready` shows it with the helper signed in. The next open step has the
   one filled button. The sign-in is a step here, so Blocked now does not repeat it. No setting; the card goes by itself.
 - Not drawn here: "Set up a helper" (no helper on this computer) and "orch is checking the sign-in." (no button yet).
+
+## 23 Dec 2026 (ORCH-5108, a ticket file orch cannot read)
+
+- `?broken` (here and on `board/list.html`): one banner above the page names the broken ticket file and how to fix it, in
+  the CLI's own sentence; it goes away when the file is whole again or deleted. Up to three files, then "And 2 more".
+- `ticket/*.html?missing=broken`: the ticket's own page says it can't be read and why, instead of "This ticket is not here".

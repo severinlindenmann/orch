@@ -178,7 +178,13 @@ a workflow under `.github/workflows/` or a CODEOWNERS file (root, `.github/` or 
 one with the core waiter in check-only mode (`run_one(url, False, queue=True)`) and never merged by the queue; its
 group is closed afterwards. Green: its head gets the mark ("Checked green in a queue group on top of <base>"), the
 Merge card is made on its ticket when there is none (the person's click merges it), and the entry ends `out`
-with reference state `owner merges` (nobody woken). Red: it leaves like any red group of one. Red (a check failed): the group is closed and only its members are split by what
+with reference state `owner merges` (nobody woken). Red: it leaves like any red group of one. A person's click goes
+next (ORCH-6107): a waiting entry whose Merge card a person answered Merge at its newest commit (GitHub takes no
+review from the author, so the queue merges it) stands behind the `first` entries and ahead of all others (entry
+fields `clicked`, `click_seen`: that commit), and its ticket says so (reference state `next to merge`). The rule "at
+most one round in three alone" holds it back once at most (`waited_turn`). `proved` (`<base>:<commit>`) is what its
+own green group checked: with `merge_alone` on, the Merge still standing and the base having changed none of its files
+since it took the base in, the queue approves and merges it without a second round; else it runs once more. Red (a check failed): the group is closed and only its members are split by what
 failed (ORCH-558): the words of the failed checks' names (`addons / dashboard-clickthroughs` -> addons, dashboard,
 clickthroughs; words like test or ubuntu left out) are compared with the words of each member's changed paths;
 the members sharing the most are the suspects. The others run again together first, the suspects after. No member

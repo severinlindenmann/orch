@@ -559,7 +559,15 @@
    "signin_state": "own",
    "can_delete": false,
    "looks": [],
-   "reach": "Claude, Codex, Copilot (if its version can)"
+   "reach": "Claude, Codex, Copilot (if its version can)",
+   "apps": {
+    "on": true,
+    "addresses": [
+     "https://maps.example.org"
+    ],
+    "new": [],
+    "code": "0000000000000000"
+   }
   },
   {
    "id": "service:mine:context7",
@@ -617,7 +625,16 @@
    ],
    "reach": "Claude, Codex, Copilot (if its version can)",
    "blocked": "contacts.delete, deals.delete",
-   "sign_in": "again"
+   "sign_in": "again",
+   "apps": {
+    "on": false,
+    "addresses": [
+     "https://*.example.org",
+     "https://cdn.crm.example.com"
+    ],
+    "new": [],
+    "code": "1111111111111111"
+   }
   },
   {
    "kind": "service",

@@ -444,6 +444,8 @@ def _meeting_text(d: dict) -> str:
     out = [d["data_note"], f"# {d['title']}", f"{_when(d['started'])} · {d['minutes']} min · {d['source']}"]
     if d["people"]:
         out.append("With: " + ", ".join(d["people"]))
+    if d.get("cut_words"):
+        out.append(d["cut_words"])
     out += ["", "Summary:", d["summary"] or "No summary yet."]
     if d["steps"]:
         out += ["", "Next steps:"]

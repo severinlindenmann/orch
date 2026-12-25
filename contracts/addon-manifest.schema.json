@@ -171,6 +171,7 @@
         }
       }
     },
+    "starts_waiting": { "type": "boolean", "default": false, "description": "true = while it is on, the add-on starts a ticket once the ticket or pull request it waits on is finished (it calls `orch run tend --wakes`). With no such add-on on, orch says that a waiting ticket needs a start instead of promising one." },
     "recommended": { "type": "boolean", "default": false, "description": "true = `orch init --recommended` turns it on. The core lists no add-on by name." },
     "docs": { "type": "string", "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9_./-]{1,200}$", "description": "JSON file inside the add-on folder with its pages on the Documentation page (docs-pages.md, docs-pages.schema.json)." },
     "gitignore": {

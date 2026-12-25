@@ -105,7 +105,8 @@ def _check(kind: str, value, allowed: list[str]) -> None:
         return
     near = difflib.get_close_matches(str(value), allowed, n=4, cutoff=0.5)
     hint = f" Closest: {', '.join(near)}." if near else ""
-    raise Refused(f"'{value}' is not an {kind} orch knows.{hint} See them all: orch look list")
+    a = "an" if kind[:1] in "aeiou" else "a"  # ORCH-5152: it said "an colour"
+    raise Refused(f"'{value}' is not {a} {kind} orch knows.{hint} See them all: orch look list")
 
 
 def _write(root: Path, icon, color, set_by) -> None:

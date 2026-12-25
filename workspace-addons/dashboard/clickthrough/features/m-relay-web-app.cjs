@@ -18,9 +18,14 @@ module.exports = {
     await page.locator('[data-key="phone-relay-address"]').waitFor({ timeout: 20000 });
     must(await page.locator('[data-key="phone-web-app"]').count() === 0, 'the Web app row shows before the relay says it is on');
 
-    // what whoami keeps when the relay admin turned the Web app on
+    // The relay admin turned the Web app on. The stand-in relay must say so too: the inbox is read in the background,
+    // that asks whoami, and a whoami without it removes the saved answer (ORCH-6120: the row never came).
+    const said = await fetch(r.url + '/v1/me/web-app', { method: 'PUT',
+      headers: { 'X-Orch-Workspace': r.workspace, Authorization: `Bearer ${r.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ off: false }) });
+    must(said.ok, `the stand-in relay refused: ${said.status}`);
+    // what whoami keeps of that answer (written here: the next background read may be minutes away)
     fs.mkdirSync(path.dirname(saved), { recursive: true });
-    fs.writeFileSync(saved, JSON.stringify({ on: true, by: 'admin', at: '2026-12-14T09:30:00Z', off_here: false, url: r.url + '/app' }));
+    fs.writeFileSync(saved, JSON.stringify((await said.json()).web_app));
     await reload();
     const value = page.locator('[data-key="phone-web-app-value"]');
     await value.waitFor({ timeout: 20000 });

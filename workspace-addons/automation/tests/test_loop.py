@@ -156,6 +156,83 @@ def test_slow_or_busy_run_is_not_a_failure(ws):
     assert tk(ws, "t_fail0002").get("questions") == []
 
 
+def _core_ended(ws, tid, **kw):
+    """Core's own record of the run the fake `orch run start` made (tickets.run_started, run_ended)."""
+    t = tk(ws, tid)
+    run = {"id": "r_1", "agent": "claude", "started": "2026-11-04T08:00:05Z", "ended": "2026-11-04T08:01:05Z"}
+    t["runs"] = [*(t.get("runs") or []), {**run, "minutes": 1, **kw}]
+    t["history"].append({"at": run["ended"], "by": "agent:claude", "text": "The helper wrote a line"})
+    (ws / f".orch/tickets/{tid}.json").write_text(json.dumps(t))
+
+
+def _page(ws, now):
+    from orch_automation.view import build
+
+    tables = {b.get("title"): b["rows"] for b in build(ws, now)["blocks"] if b["type"] == "table"}
+    return tables["Repeating"][0], [r["cells"]["result"] for r in tables["Recent starts"]]
+
+
+def _repeat(ws, tid):
+    ext = {"automation": {"recurring": True, "cron": "0 8 * * *", "tz": "UTC", "agent": "claude"}}
+    add_ticket(ws, tid, ext=ext)
+    s = Scheduler(ws)
+    assert s.tick(T(8)) == [tid]
+    return s
+
+
+def test_a_repeats_helper_that_crashes_after_a_minute_is_shown_as_stopped(ws):
+    """ORCH-5458: it ran longer than 10 seconds and wrote on the ticket, so the page said Done."""
+    s = _repeat(ws, "t_crash001")
+    end_run(ws, "t_crash001", age=60)
+    _core_ended(ws, "t_crash001", failed=True)
+    s.tick(T(8, 1))
+    line = json.loads((ws / ".orch/addons/automation/runs.jsonl").read_text().splitlines()[0])
+    assert line["exit"] == 1 and 59 <= line["took"] <= 61
+    assert "worked" not in load_state(ws)["t_crash001"]  # a crash is no run that worked
+    row, recent = _page(ws, T(9))
+    assert recent == ["Stopped with an error"]
+    assert row["cells"]["last"].startswith("Stopped \u00b7 ")
+    assert row["subtitle"] == "Press Start now to try again. The helper stopped with an error."
+    assert "Start now" in [a["label"] for a in row["actions"]]
+    assert tk(ws, "t_crash001")["questions"] == []  # core's crash rule decides about a next start
+
+
+def test_a_repeats_helper_that_ends_well_after_a_minute_is_done(ws):
+    s = _repeat(ws, "t_crash002")
+    end_run(ws, "t_crash002", age=60)
+    _core_ended(ws, "t_crash002")
+    s.tick(T(8, 1))
+    row, recent = _page(ws, T(9))
+    assert recent == ["Done in 1 min"] and row["cells"]["last"].startswith("Done \u00b7 ")
+    assert row["subtitle"] == "claude"
+
+
+def test_a_crash_nobody_watched_stays_stopped_when_the_next_run_starts(ws):
+    """ORCH-5458: after a restart of the loop (or Start now) no line is written when the helper ends: the page reads
+    core's record, and the line the next start writes for that run says the same."""
+    from orch_automation import roles
+
+    _repeat(ws, "t_crash003")
+    _core_ended(ws, "t_crash003", failed=True)  # the loop that watched it is gone
+    row, recent = _page(ws, T(9))
+    assert recent == ["Stopped with an error"] and row["cells"]["last"].startswith("Stopped \u00b7 ")
+    assert roles.runs(ws, tk(ws, "t_crash003"))[-1]["words"] == "stopped early"
+    roles.begin(ws, "t_crash003", "2026-11-05T08:00:00Z")
+    (line,) = roles.run_lines(ws, "t_crash003")
+    assert line["run"] == 1 and line["exit"] == 1
+
+
+def test_a_crash_is_no_warning_any_more_once_a_later_run_worked(ws):
+    from orch_automation import needs
+    from orch_automation.runner import history
+
+    add_ticket(ws, "t_crash004")
+    history(ws, "t_crash004", "2026-11-04T08:00:00Z", 60, 1)
+    assert len(needs.rows(ws, T(9))) == 1
+    history(ws, "t_crash004", "2026-11-04T09:00:00Z", 60, 0)
+    assert needs.rows(ws, T(10)) == []
+
+
 def test_a_live_run_without_a_log_is_not_a_fast_fail(ws):
     """ORCH-3792: a live session's start answer has no log; one that ran an hour and wrote nothing on the ticket
     (the person answered in the terminal) is not 'stopped within 10 seconds'."""

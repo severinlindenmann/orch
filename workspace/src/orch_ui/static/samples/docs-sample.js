@@ -1302,7 +1302,8 @@ window.DOCS_SAMPLE = {
     "A helper can add a server, but only a person gives the OK and signs in.",
     "A tool's own account connectors (from its web account) are off in helper runs until you turn them on on the Skills page.",
     "A server set up inside a helper tool can move in with its key. The tool's own copy still works outside orch until you remove it there.",
-    "The Skills page shows each server's source, its one sign-in state and which tools get it."
+    "The Skills page shows each server's source, its one sign-in state and which tools get it.",
+    "Some servers can show a small app in a Chat answer. Chat asks you first and names every address the app can reach; orch asks again before the app opens a link or changes something."
    ],
    "related": [
     "safety",
@@ -1348,6 +1349,10 @@ window.DOCS_SAMPLE = {
      [
       ".orch/run/mcp-calls/",
       "one line per tool call, kept 30 days; never contents"
+     ],
+     [
+      ".orch/local/mcp-app-servers.json",
+      "which servers' apps show without asking, and for which addresses"
      ]
     ]
    },
@@ -2974,7 +2979,8 @@ window.DOCS_SAMPLE = {
    "good": [
     "Off never deletes a file. On removes only the lines orch wrote; a line written by hand stays.",
     "In a workspace several people share, personal skills start off for helpers. Turn on the ones you need.",
-    "No AI call: the list and the switches are a program on this computer."
+    "No AI call: the list and the switches are a program on this computer.",
+    "Apps in Chat: a connected service that can show a small app has its own switch. On: it shows without asking, until it wants a new address. Off: Chat asks you first."
    ],
    "related": [
     "insights",

@@ -225,3 +225,41 @@ test('a whole folder is told from named test files', () => {
   for (const w of [[], ['tests'], ['tests/'], ['-q'], ['tests', '-k', 'x.py'], ['tests', '--ignore', 'tests/test_x.py'], ['--part=1/4', 'tests/test_x.py']]) assert.equal(whole(...w), true, w.join(' '));
   for (const w of [['tests/test_x.py'], ['tests/test_x.py::test_a', '-k', 'tests'], ['-n', '2', 'tests/test_x.py']]) assert.equal(whole(...w), false, w.join(' '));
 });
+
+// ORCH-5343: the browser on a spare Mac belongs to its admin. `playwright install chromium` stopped there at its lock
+// file (EACCES) although the browser was in place, so no click-through ever started.
+test('the browser is not installed again when it is already there', t => {
+  const repo = temp(t), there = path.join(repo, 'browsers', 'chromium-1'), version = spare.pinned();
+  const pw = path.join(repo, 'node_modules', '.playwright', version, 'node_modules', 'playwright');
+  fs.mkdirSync(path.join(repo, '.github', 'actions', 'playwright-chromium'), { recursive: true });
+  fs.copyFileSync(path.join(spareMac.REPO, '.github', 'actions', 'playwright-chromium', 'action.yml'),
+    path.join(repo, '.github', 'actions', 'playwright-chromium', 'action.yml'));
+  fs.mkdirSync(pw, { recursive: true });
+  fs.writeFileSync(path.join(pw, 'package.json'), '{}');
+  // a stand-in for Playwright's command: says where the browser goes, and fails like the admin's folder does
+  fs.writeFileSync(path.join(pw, 'cli.js'), `
+    const fs = require('node:fs');
+    fs.appendFileSync(${JSON.stringify(path.join(repo, 'calls'))}, process.argv.slice(2).join(' ') + '\\n');
+    if (process.argv.includes('--dry-run')) console.log('browser: chromium\\n  Install location:    ' + ${JSON.stringify(there)} + '\\n  Download url: x');
+    else { console.error('EACCES: permission denied, mkdir __dirlock'); process.exit(1); }`);
+  const calls = () => fs.readFileSync(path.join(repo, 'calls'), 'utf8').trim().split('\n');
+  const before = process.env.PW_DIR;
+  t.after(() => { if (before === undefined) delete process.env.PW_DIR; else process.env.PW_DIR = before; });
+
+  fs.mkdirSync(there, { recursive: true });
+  assert.equal(spare.prepare(repo), path.join(repo, spare.PICTURES));
+  assert.deepEqual(calls(), ['install --dry-run chromium']);
+  assert.equal(process.env.PW_DIR, path.dirname(pw));
+
+  fs.rmSync(there, { recursive: true });   // a missing browser is still installed (and its failure is not hidden)
+  assert.throws(() => spare.prepare(repo));
+  assert.deepEqual(calls().slice(1), ['install --dry-run chromium', 'install chromium']);
+});
+
+test('"there" means every folder Playwright names, and at least one', () => {
+  const plan = 'browser: chromium version 1\n  Install location:    /b/chromium-1\n  Download url: u\n\n'
+    + 'browser: ffmpeg\n  Install location:    /b/ffmpeg-1\n';
+  assert.equal(spare.browserThere(plan, () => true), true);
+  assert.equal(spare.browserThere(plan, f => f === '/b/chromium-1'), false);
+  assert.equal(spare.browserThere('', () => true), false);
+});

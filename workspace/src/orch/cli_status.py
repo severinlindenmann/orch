@@ -182,8 +182,11 @@ def _services_cmd(args, root: Path) -> None:
     if args.cmd == "restart":  # this workspace only: stop, then the same start as orch start (no page opened)
         if not (root / ".orch").is_dir():
             raise Refused("No orch workspace here. Run orch restart inside a workspace folder.")
-        from orch import runs_live
+        from orch import runs_live, settingsfile
 
+        bad = settingsfile.problem(root)  # the start would refuse: then everything stays down (ORCH-5110)
+        if bad:
+            raise Refused(f"{bad['text']} Nothing was stopped. {bad['fix']} Then run orch restart again.")
         stopped = services.stop(root.resolve())
         runs_live.stop_hidden(root.resolve())
         if not args.json:
