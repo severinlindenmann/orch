@@ -2,6 +2,7 @@
 use crate::api::parse_body;
 use crate::auth;
 use crate::error::*;
+use crate::packed::{packed, Packed};
 use crate::state::AppState;
 use crate::store::{self, msg_from_row, MSG_COLS};
 use crate::util::*;
@@ -243,7 +244,7 @@ fn phone_person(c: &rusqlite::Connection, pid: &str) -> rusqlite::Result<Option<
     )
 }
 
-async fn workspaces(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
+async fn workspaces(State(app): State<AppState>, h: HeaderMap) -> Res<Packed> {
     let c = app.db.lock().unwrap();
     let (pid, _, ws) = auth::phone(&c, &h)?;
     let open = open_questions(&c, &pid, &ws)?;
@@ -281,14 +282,14 @@ async fn workspaces(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value
             items.push(card);
         }
     }
-    Ok(Json(json!({"items": items, "next": null})))
+    Ok(packed(&h, json!({"items": items, "next": null})))
 }
 
 async fn questions(
     State(app): State<AppState>,
     h: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> Res<Json<Value>> {
+) -> Res<Packed> {
     let limit = q
         .get("limit")
         .and_then(|l| l.parse::<usize>().ok())
@@ -315,7 +316,7 @@ async fn questions(
     } else {
         None
     };
-    Ok(Json(json!({"items": items, "next": next})))
+    Ok(packed(&h, json!({"items": items, "next": next})))
 }
 
 /// The `after` cursor of a newest-first list (`next` of the page before); none = from the newest. ORCH-3731: a
@@ -335,7 +336,7 @@ async fn messages(
     State(app): State<AppState>,
     h: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> Res<Json<Value>> {
+) -> Res<Packed> {
     let limit = q
         .get("limit")
         .and_then(|l| l.parse::<usize>().ok())
@@ -384,7 +385,7 @@ async fn messages(
     } else {
         None
     };
-    Ok(Json(json!({"items": items, "next": next})))
+    Ok(packed(&h, json!({"items": items, "next": next})))
 }
 
 /// The v2 items of a phone, oldest first (?1 JSON list of device ids (`webapp::reads`), ?2 seq cursor, ?3 JSON workspace list, ?4 paired-at,
@@ -421,7 +422,7 @@ async fn items(
     State(app): State<AppState>,
     h: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> Res<Json<Value>> {
+) -> Res<Packed> {
     let limit = q
         .get("limit")
         .and_then(|l| l.parse::<usize>().ok())
@@ -461,7 +462,10 @@ async fn items(
         })
         .collect();
     let next = rows.last().map(|m| encode_cursor(m.seq));
-    Ok(Json(json!({"items": items, "next": next, "more": more})))
+    Ok(packed(
+        &h,
+        json!({"items": items, "next": next, "more": more}),
+    ))
 }
 
 /// Work-update texts for a phone, newest first (?1 JSON list of device ids, ?2 JSON workspace list, ?3 paired-at, ?4 ticket or NULL,
@@ -485,7 +489,7 @@ async fn updates(
     State(app): State<AppState>,
     h: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> Res<Json<Value>> {
+) -> Res<Packed> {
     let limit = q
         .get("limit")
         .and_then(|l| l.parse::<usize>().ok())
@@ -511,7 +515,7 @@ async fn updates(
         return if after.is_some() && ticket.is_some() {
             Err(bad_after())
         } else {
-            Ok(Json(json!({"items": [], "next": null})))
+            Ok(packed(&h, json!({"items": [], "next": null})))
         };
     }
     let reads = crate::webapp::reads(&c, &pid)?;
@@ -641,7 +645,7 @@ async fn updates(
                 "ticket_view": if ticket.is_some() { b["ticket_view"].clone() } else { views.get(i).cloned().unwrap_or(Value::Null) }})
         })
         .collect();
-    Ok(Json(json!({"items": items, "next": next})))
+    Ok(packed(&h, json!({"items": items, "next": next})))
 }
 
 /// `GET /v1/phone/blobs/<id>`: a proof file named in a `body.ticket_view` of a text that a workspace on this phone's
@@ -1862,6 +1866,7 @@ pub async fn push_message(app: &AppState, q: &Value) {
     {
         return;
     }
+    let once = OncePerReview::of(app, q, &from);
     let targets: Vec<(bool, String)> = {
         let c = app.db.lock().unwrap();
         let mut st = match c.prepare(
@@ -1896,10 +1901,12 @@ pub async fn push_message(app: &AppState, q: &Value) {
                         .or_default()
                         .allow(crate::util::now())
             })
+            .filter(|(.., id)| once.push(id))
             .map(|(s, t, ..)| (s, t))
             .collect()
     };
-    let web = web_targets(app, &to, &from, &q["body"], is_text);
+    let mut web = web_targets(app, &to, &from, &q["body"], is_text);
+    web.retain(|(id, _)| once.push(id));
     if targets.is_empty() && web.is_empty() {
         return;
     }
@@ -1946,6 +1953,56 @@ pub async fn push_message(app: &AppState, q: &Value) {
         send_pushes(app, targets, &payload),
         crate::webpush::send_all(app, web, &plain, q["type"] == "question"),
     );
+}
+
+/// How long a pushed result text stands for the review question of the same ticket (seconds). The workspace sends
+/// both in one pass; a slow pass takes a minute or two.
+const RESULT_PUSH_HOLDS: i64 = 600;
+
+/// One ticket in Review, one notification (relay-api.md "Push"): the workspace sends "Ready for your review" and
+/// then the review question. Where the text was pushed the question is silent; where it was not (text budget,
+/// mute) the question is the notification.
+struct OncePerReview<'a> {
+    app: &'a AppState,
+    /// "workspace|ticket" of a result text or a review question; `None` = any other message: always pushed
+    about: Option<String>,
+    is_text: bool,
+}
+
+impl<'a> OncePerReview<'a> {
+    fn of(app: &'a AppState, q: &Value, from: &str) -> Self {
+        let is_text = q["type"] == "text";
+        let one_of_both = if is_text {
+            q["body"]["update"]["kind"] == "result"
+        } else {
+            q["body"]["review"] == true
+        };
+        let about = q["ticket"]
+            .as_str()
+            .filter(|_| one_of_both)
+            .map(|t| format!("{from}|{t}"));
+        OncePerReview {
+            app,
+            about,
+            is_text,
+        }
+    }
+
+    /// Is this device pushed to? A result text is, and is remembered; a review question only without one before it.
+    fn push(&self, device: &str) -> bool {
+        let Some(about) = &self.about else {
+            return true;
+        };
+        let now = crate::util::now();
+        let mut m = self.app.result_pushes.lock().unwrap();
+        m.retain(|_, at| now - *at < RESULT_PUSH_HOLDS);
+        let key = format!("{about}|{device}");
+        if self.is_text {
+            m.insert(key, now);
+            return true;
+        }
+        m.remove(&key).is_none()
+    }
 }
 
 /// The web app's browsers a push goes to (ORCH-4142): the same rules as for phones (reach, `to`, mute, the text
@@ -2063,13 +2120,15 @@ fn percent_decoded(b: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Where the next `http://` or `https://` link starts (any case).
+/// Where the next `http://` or `https://` link starts (any case). It stops at the first one and copies nothing, so
+/// going from link to link reads a text once, however many links it holds.
 fn link_start(s: &str) -> Option<usize> {
-    let l = s.to_ascii_lowercase(); // ASCII only: the byte positions stay the same
-    match (l.find("http://"), l.find("https://")) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    }
+    let b = s.as_bytes();
+    let at = |i: usize, p: &[u8]| {
+        b.get(i..i + p.len())
+            .is_some_and(|x| x.eq_ignore_ascii_case(p))
+    };
+    (0..b.len()).find(|&i| at(i, b"http://") || at(i, b"https://"))
 }
 
 /// The marks that end a sentence or close a bracket or quote around a link; they stay after "link".
@@ -2087,10 +2146,14 @@ fn link_len(s: &str) -> usize {
 /// a user part or a `~` capability address (where a view token, a file key `#k=` or a password sits), and no
 /// when its message cannot be read. A plain link (a pull request address) keeps it.
 pub fn envelope_may_ride(env: &Value) -> bool {
+    envelope_bytes(env).is_some_and(|raw| message_may_ride(&raw))
+}
+
+/// The message bytes an envelope carries; none when they cannot be read.
+pub fn envelope_bytes(env: &Value) -> Option<Vec<u8>> {
     env["signed"]
         .as_str()
         .and_then(crate::msgsig::b64url_decode_strict)
-        .is_some_and(|raw| message_may_ride(&raw))
 }
 
 /// The message bytes an envelope carries may go to Apple (contracts/vectors/push-text-v1.json): JSON in which

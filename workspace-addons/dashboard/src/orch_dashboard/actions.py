@@ -3806,7 +3806,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         if row is not None and row.get("installed") is False:
             raise BadRequest("That add-on is not added yet, so there is nothing to turn off.")
     if op == "config.agent.test" and not _agent_exists(root, orch_bin, args["name"]):
-        raise BadRequest("That helper is not set up. Set it up in Settings > Helper first.")
+        raise BadRequest("That helper is not set up. Set it up in Settings > Your helper first.")
     if op == "config.agent.add" and _agent_exists(root, orch_bin, args["name"]):
         raise BadRequest(
             "A helper with that name is already set up. Pick another name (changing one is done in the terminal)."

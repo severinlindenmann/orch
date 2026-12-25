@@ -209,6 +209,10 @@ sample data, no scripts; the looks are in the master, `components.css` "ORCH-458
 
 The numbers come from the helper tool's own conversation file (no meter without one); costs are list prices.
 
+- 24 Dec 2026 (ORCH-5126): `chat-workspace.html`, `chat-message.html`: the file chip of a file the other workspace
+  sent is a link that saves the file with one click (it was a label that looked like a link). A file sent from here
+  stays a label. Product: `pages/chat.js` (`chatDmFile`), server `/api/chat/file/<message>`.
+
 ## The app of a connected server (ORCH-4673, 24 Dec)
 
 Draft D of ORCH-4672 as the product draws it (markup of the running dashboard on sample data; the looks are in the

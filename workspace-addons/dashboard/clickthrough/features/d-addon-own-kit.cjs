@@ -130,6 +130,8 @@ module.exports = {
       fs.writeFileSync(file, '<script>orch.show(() => { for (;;); })</script>');
       await open('#home');
       yes('kit-own-page');
+      // a tab opened before the server knows says "turned off" and asks again only after more than 20 s
+      await until(s => (s.addons || []).some(a => a.name === 'kit-own-page'), 'the looping add-on on');
       const stuck = await page.context().newPage();
       await stuck.goto(base + '/#addon/kit-own-page', { waitUntil: 'commit' });
       await page.waitForFunction(() => localStorage.getItem('orch-own-opening') === 'kit-own-page/page.html', null, { timeout: 20000 });
