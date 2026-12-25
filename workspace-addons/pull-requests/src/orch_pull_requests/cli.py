@@ -201,7 +201,31 @@ def needs_rows(root: Path) -> list[dict]:
             "since": since if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", since) else store.now(),
             "cli": "orch pull-requests queue add <url of the fix> --first",
         })  # fmt: skip
-    return out
+    return out + _signin_rows(root)
+
+
+def _signin_rows(root: Path) -> list[dict]:
+    """Pull requests wait, no runner is alive and gh has no sign-in for the set login: a person signs in."""
+    from . import signin
+
+    waiting = store.waiting(root)
+    if not waiting or runner_alive(root):
+        return []
+    want = signin.missing(root)
+    if want is None:
+        return []
+    since = str(waiting[0].get("added") or "")
+    return [{
+        "id": "pull-requests:signin:queue",
+        "source": "pull-requests",
+        "kind": "pull-requests:signin",
+        "ticket": None,
+        "title": f"The merge queue needs the GitHub sign-in of {want}"[:200],
+        "text": signin.missing_text(want)[:500],
+        "tone": "bad",
+        "since": since if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", since) else store.now(),
+        "cli": "gh auth login",
+    }]  # fmt: skip
 
 
 # -- commands ----------------------------------------------------------------------------------------------
@@ -278,8 +302,12 @@ def _round(root: Path) -> None:
     """One round of the background watcher: read the linked pull requests (the Pull requests page and the live
     state on tickets), then the Merge when green and failed-checks round, then the Health card's checks. A failed
     read never stops that round."""
-    from . import health, poll
+    from . import health, poll, signin
 
+    try:
+        signin.use(root, _github)  # after a restart gh may use another login than the set one (ORCH-6159)
+    except Exception as e:  # noqa: BLE001 - no gh: the parts below say so
+        print(f"Merge queue sign-in: {e.__class__.__name__}: {str(e)[:200]}", flush=True)
     try:
         got = poll.once(root)
         if got["refreshed"] or got["errors"] or got.get("skipped"):
@@ -531,6 +559,11 @@ def main(argv: list[str] | None = None) -> int:
             waiting = without_runner(root)
             if waiting:
                 print(f"{waiting} pull requests wait and no merge queue runner is running.")
+                from . import signin
+
+                want = signin.missing(root)
+                if want:
+                    print(signin.missing_text(want))
                 return 1
             print("The merge queue runner is fine.")
             return 0

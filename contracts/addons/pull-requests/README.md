@@ -24,7 +24,9 @@ merges, so sync holds a changed block until a person allows it.
   one line per block naming the check).
 - `orch pull-requests needs [--json]` (manifest `needs = true`): rows of `contracts/needs.schema.json` for
   `orch needs`, one per check that blocks the queue now: id `pull-requests:blocked:<repo>:<base>` (characters
-  outside the id pattern become `.`), kind `pull-requests:blocked`, ticket null, tone `bad`, `cli` how to add the fix.
+  outside the id pattern become `.`), kind `pull-requests:blocked`, ticket null, tone `bad`, `cli` how to add the fix. One more row, id
+  `pull-requests:signin:queue`, kind `pull-requests:signin`, when pull requests wait, no runner is alive and gh has
+  no sign-in for the set `login`: it names the login (`queue check` says the same).
 - `orch pull-requests health [--json]` (manifest `[[home_card]]` Health, ORCH-4649): an `orch.addon-view/1` answer with
   one `chips` row: relay and publish (only the ones turned on and connected here), the last finished checks of the
   branch the queue last worked on, and the merge queue. The background service asks every 5 minutes (`GET /health`
