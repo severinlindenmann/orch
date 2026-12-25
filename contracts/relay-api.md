@@ -573,7 +573,9 @@ check it (older acks without `reply_to` stay valid), in General the schema does;
 `ticket` and its `key`, which moves the phone's text into that topic. Started ends (back to ✓✓) when a later text on that
 ticket is a `result`, `failure`, `stopped` or `question` update, a question, or carries a `ticket_view` with `running: false`
 or `status: "waiting"`; a later `ack`/`working`
-for the same text starts it again. **In General** the same receipts work without a
+for the same text starts it again. The workspace sends the `ack` in the
+call that waits for the relay (`orch relay inbox --since`), not in its next automation pass, which starts the helper (ORCH-5826).
+**In General** the same receipts work without a
 ticket: a workspace text with `body.general: true`, no `ticket`, `reply_to` = the phone's General text and `body.update.kind`
 `ack` or `working` (only those two; no `title` needed, no `ticket_view`). These are stored and listed in
 `/v1/phone/messages`, never pushed, and not part of `/v1/phone/updates` (that view is per ticket).
@@ -917,6 +919,8 @@ pushed as before, except a text with `body.proposal_result`, `body.review_result
 **Tool warning** (`body.tool_alert`, tool-alert.md, vectors/tool-alert-v1.json): a workspace text to `phones` that warns a tool login, connection or key runs out soon or stopped working. The relay keeps and pushes it like any text without `update`; nothing in the relay changes. Phones show it as a row on the workspace, never as a bubble.
 **Text push budget** (per sending workspace and phone, kept in the relay's memory): at most 1 text push per 10 s and 30 per hour
 window (the window starts with the first push after the last one ended) for each (workspace, phone) pair; a text over the budget is still stored and listed, only its push is skipped.
+Texts with `update.kind` = `result` ("Done: …", "Ready for your review: …") have a budget of their own, with the same two limits, so a run
+of them never silences a text that waits for the person (ORCH-5808).
 Questions are not limited by it. The budget applies after the update-kind filter (quiet kinds never use it up).
 **One ticket in Review, one push:** a ticket that enters Review sends a `result` text ("Ready for your review: …") and then its review question (`body.review`). The question is not pushed to a phone that got the push of that ticket's `result` text in the 10 minutes before; a phone that did not (text budget) gets the push of the question. In the old format (`orch.msg/1`) the review question is never pushed. Stored and listed as usual.
 **Ticket key**: a message may carry `key` (the display key of its `ticket`, e.g. `DM1-12`, message.schema.json). A `key` that does not match `^[A-Z0-9]{2,4}-[1-9][0-9]{0,8}$` is dropped
