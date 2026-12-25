@@ -503,6 +503,11 @@ def read_lines() -> None:
 
             updateinfo.forget()
             print("forgot update-info", flush=True)
+        elif (
+            line.strip() == "end-webhooks"
+        ):  # after each click-through: the stand-in relay has none, as at the start
+            RELAY.webhooks.clear()
+            print("ended webhooks", flush=True)
 
 
 threading.Thread(target=tokens, daemon=True).start()

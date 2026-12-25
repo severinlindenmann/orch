@@ -385,7 +385,7 @@ class PublicAddress(repo.Refused):
     def __init__(self, address):
         super().__init__(
             "This sync address is public. Anyone can read your tickets. Choose it in the dashboard "
-            "(Settings, General, Sync), or add --public"
+            "(Settings, Add-ons, Backup), or add --public"
         )
         self.address = address
 
