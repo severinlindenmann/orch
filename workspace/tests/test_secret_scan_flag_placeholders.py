@@ -166,6 +166,7 @@ def test_a_name_after_a_token_option_in_code_is_no_secret(line):
 def test_a_written_value_after_a_token_option_in_code_stays_refused(line):
     assert secretscan.find(line, code=True, program=True, shape=True) != []
 
+
 @pytest.mark.parametrize("line", NAMES_IN_CODE)
 def test_code_reading_without_a_file_name_stays_strict(line):
     # mixed text read with code=True (the challenger's bundle) and fenced blocks keep the rule

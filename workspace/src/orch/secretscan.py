@@ -1533,9 +1533,9 @@ def find(
     reads it, the rest of the page as before (script_parts, ORCH-3206). With style=True (a style sheet,
     is_style) its selectors are read with code=True, its declarations and comments as before (style_parts,
     ORCH-3452). Every other detector is unchanged.
-    program=True only when a file NAME proves the text is program code: an unquoted name as the list item after
-    a quoted secret option is then a variable (ORCH-5888). Never set from code=True alone, which callers also
-    use for mixed text (challenger.hold_back), and never for a fenced block."""
+    program=True only when a file NAME proves the text is program code: an unquoted name as the list item
+    after a quoted secret option is then a variable (ORCH-5888). Never set from code=True alone, which
+    callers also use for mixed text (challenger.hold_back), and never for a fenced block."""
     from orch import phone_view
 
     found: dict[tuple[int, str], None] = {}
