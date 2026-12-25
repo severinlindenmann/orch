@@ -831,7 +831,11 @@ function render(arrived = new Set()) {
   // icons in the one-row person block (ORCH-1880), their words on hover
   reconcile(document.getElementById('side-settings'), fragment(!snapshot && state.settings ? h('a', {className:'nav-item nav-icon-only', href:'#settings', 'aria-label':'Settings', title:'Settings', 'aria-current':here === '#settings' ? 'page' : null}, navIcon('settings')) : null,
     snapshot ? null : h('a', {className:'nav-item nav-icon-only', href:'#docs', 'aria-label':'Documentation', title:'Documentation', 'aria-current':here === '#docs' ? 'page' : null}, navIcon('book'))));
-  if (changed) {
+  // ORCH-4506: another tab of the same Space keeps the head and the tabs; only the page under them changes, and glides
+  const tabSwitch = r.kind === 'space' && typeof spaceTabFrom === 'function' ? spaceTabFrom(main, r) : null;
+  const moving = !changed && !tabSwitch && r.kind === 'space' && typeof spaceRowsFrom === 'function' ? spaceRowsFrom(main) : null;
+  if ((changed || tabSwitch) && main.style.minHeight) main.style.minHeight = '';
+  if (changed && !tabSwitch) {
     for (const [host, mounted] of mounts) { if (main.contains(host)) leaveMount(host, mounted); }
     main.replaceChildren();
   }
@@ -847,6 +851,7 @@ function render(arrived = new Set()) {
     throw err;
   }
   if (tileRects) boardGlide(main, tileRects);
+  if (moving) spaceRowsGlide(main, moving);
   for (const [host, mounted] of mounts) if (!host.isConnected) leaveMount(host, mounted);
   if (typeof armLoadMore === 'function') armLoadMore(main);  // lists draw more rows as their end scrolls into view (ORCH-523)
   if (typeof liveDockSync === 'function') liveDockSync();  // the layer of the live page, outside main
@@ -882,7 +887,7 @@ function render(arrived = new Set()) {
   if (!changed && renderedRoute === r.hash && r.kind === 'home') {
     main.querySelectorAll('[data-need-row]').forEach(row => { if (arrived.has(row.dataset.needRow)) window.orch.needsIn(row); });
   }
-  if (changed) window.orch.enter(main);
+  if (changed && !tabSwitch) window.orch.enter(main);
   window.paintLiveBar?.();  // the live bar under every page (pages/livebar.js)
   renderedRoute = r.hash;
   if (!active?.isConnected && activeKey && !document.querySelector('dialog[open]')) {
@@ -902,7 +907,8 @@ function render(arrived = new Set()) {
   const lost = !document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected;
   if (soft && changed && !document.querySelector('dialog[open]') && (r.kind !== renderedKind || lost)) soft.arrive(main, title);
   renderedKind = r.kind;
-  window.scrollTo(...(changed ? (soft ? soft.scrollAfterChange() : [0, 0]) : scroll));
+  const to = changed || tabSwitch ? (soft ? soft.scrollAfterChange() : [0, 0]) : scroll;
+  if (tabSwitch) spaceTabGlide(main, tabSwitch, scroll, to); else window.scrollTo(...to);
   if (soft) { soft.hold(false); if (changed || first) soft.said(first ? '' : was, r.hash, r.kind); }
 }
 // Pointing at an add-on in the menu starts fetching its view, so the click finds it ready.
