@@ -133,7 +133,7 @@ def tend(root: Path, gh, clock=time.time, log=print, start=None) -> dict:
     cannot be read (nothing is queued)."""
     from orch import stuck, ticketindex
 
-    from .runner import _release_fix, admit, merge_cards, pr_key
+    from .runner import _release_fix, admit, merge_cards, move_clicked_up, pr_key
 
     queue = _newest_rows(store.read(root))
     queued = {r.get("ticket") for r in queue.values()}
@@ -235,6 +235,8 @@ def tend(root: Path, gh, clock=time.time, log=print, start=None) -> dict:
                 log(
                     f"The helper of {t.get('key') or t['id']} stopped with {url} ready: it is in the merge queue."
                 )
+    if out["added"]:
+        move_clicked_up(root, gh, log)  # a person said Merge on one of them already (ORCH-6107)
     _write_seen(root, {k: v for k, v in seen.items() if k in keep})
     # every pass, not only after an add: a computer restart kills the runner while entries wait (ORCH-4592)
     if start is not None and (out["added"] or store.needs_runner(root)):
