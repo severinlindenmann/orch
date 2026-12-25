@@ -139,7 +139,7 @@ def test_nothing_open_is_refused(proj, started):
 
 def test_cli(proj, run, started):
     _mk(proj, "Something open", description="x")
-    code, out, _ = run("triage")
+    code, out, _ = run("triage", "--list")
     assert code == 0 and "Tickets: 1 in Backlog" in out and "Next: orch triage --start" in out
     code, out, _ = run("triage", "--start", "--json")
     assert code == 0 and json.loads(out)["started"] is True
@@ -152,10 +152,10 @@ def _empty_said(out):
 
 
 def test_cli_empty_workspace_says_so_and_points_to_the_list(proj, run, started):
-    code, out, _ = run("triage")
+    code, out, _ = run("triage", "--list")
     assert code == 0 and "Tickets: 0 in Backlog" in out
     _empty_said(out)
-    code, out, _ = run("triage", "--json")
+    code, out, _ = run("triage", "--list", "--json")
     assert code == 0 and json.loads(out)["rows"] == [] and "Next:" not in out
     assert started == [] and triage.open_triage(proj) is None  # read-only
 
@@ -172,10 +172,10 @@ def test_cli_quiet_and_flagged_lists_still_offer_start(proj, run, started):
     # The CLI reads the real clock: a fixed "last worked" date turns stale 14 days later (red ci on 30 Nov).
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     _mk(proj, "Quiet one", worked=now, updated_at=now, description="x")
-    code, out, _ = run("triage")
+    code, out, _ = run("triage", "--list")
     assert "Nothing stands out." in out and "Every ticket" in out and "Next: orch triage --start" in out
     _mk(proj, "Old", worked="2026-10-01T09:00:00Z", updated_at="2026-10-01T09:00:00Z")
-    code, out, _ = run("triage")
+    code, out, _ = run("triage", "--list")
     assert "Worth a look (1)" in out and "Every ticket" in out and "Next: orch triage --start" in out
     assert "no tickets in these lanes" not in out
     code, out, _ = run("triage", "--start", "--no-run")

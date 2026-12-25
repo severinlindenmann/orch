@@ -92,7 +92,7 @@ if (typeof module === 'object' && module.exports) {
   // click, greyed choices say why. The functions above stay the plain model the tests check.
   const placesNow = () => liveStartPlaces(state?.runs, state?.settings, state?.start_line, state?.counts);
   const ticketOfId = id => (Array.isArray(state?.tickets) ? state.tickets : []).find(t => t.id === id) || null;
-  const built = new WeakMap();  // pane host -> the kit's Start choice
+  const built = new Map();  // pane host -> the kit's Start choice; a pane that left the page is taken out (ORCH-5752)
   // the layer draws its panes again when the line changes (the choice says where the ticket waits)
   window.liveStartKey = () => { const p = placesNow(); return [p.max, p.waiting]; };
   // The pane body of a ticket with no helper: a host the kit fills after the layer painted (liveStartMount).
@@ -101,11 +101,12 @@ if (typeof module === 'object' && module.exports) {
   };
   window.liveStartMount = function liveStartMount() {
     if (!window.UI?.startButton || typeof startFacts !== 'function') return;
+    for (const [host, btn] of built) if (!host.isConnected) { btn.destroy(); built.delete(host); }
     document.querySelectorAll('#live-dock [data-live-start-host]').forEach(host => {
       const t = ticketOfId(host.dataset.liveStartHost);
       if (!t) return;
       const why = liveStartWhy(t);
-      const facts = {...startFacts(t), running:false, why:why && {...why, answer:text => act('answer', {ticket:t.id, question:why.question?.id, digest:why.question?.digest, answer:text}, {quiet:true})}};  // the pane shows only while no helper runs on it
+      const facts = {...startFacts(t), running:false, fix:startSignIn(t, 'live-start-sign-in-'), why:why && {...why, answer:text => act('answer', {ticket:t.id, question:why.question?.id, digest:why.question?.digest, answer:text}, {quiet:true})}};  // the pane shows only while no helper runs on it
       const w = built.get(host);
       if (w) { w.update(facts); return; }
       // after a press the choice shows from its top, so the title and Starting… are seen, never under the pane header
