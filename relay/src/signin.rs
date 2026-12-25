@@ -1485,6 +1485,22 @@ async fn list_providers(State(app): State<AppState>, h: HeaderMap) -> Res<Json<V
     Ok(Json(Value::Array(out)))
 }
 
+/// The authenticator secret a setup link shows to one browser tab (ORCH-5154). The tab sends a random `mark` it
+/// keeps to itself, so a reload gets the same key again, while anyone else who opens the link gets another one and
+/// never learns the key the person finishes with. Derived from the master key, the link and the mark, so nothing
+/// new is stored. Without a mark (16 random bytes as hex) the secret is a new one, as before.
+pub fn setup_totp_secret(master: &Key, link: &str, mark: &str) -> Vec<u8> {
+    if mark.len() != 32 || !mark.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return new_totp_secret();
+    }
+    let mut h = <Hmac<Sha256> as Mac>::new_from_slice(master).expect("HMAC takes any key length");
+    for part in ["orch-relay setup totp v1", link, mark] {
+        h.update(part.as_bytes());
+        h.update(&[0]);
+    }
+    h.finalize().into_bytes()[..20].to_vec()
+}
+
 /// 20 random bytes: a new authenticator secret.
 pub fn new_totp_secret() -> Vec<u8> {
     let mut s = vec![0u8; 20];
