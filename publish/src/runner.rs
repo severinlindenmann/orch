@@ -1431,8 +1431,9 @@ async fn stop_taken_proc(Taken(mut p): Taken) {
     }
     let _ = p.child.kill().await;
     // its last lines reach the log, and nothing is written after this (a delete removes the file next); a
-    // helper process of the app that still holds the pipe does not hold the stop
-    if tokio::time::timeout(Duration::from_secs(1), &mut p.pump)
+    // helper process of the app that still holds the pipe does not hold the stop: what the app wrote is in the
+    // pipe already, so a moment is enough to copy it
+    if tokio::time::timeout(PUMP_LIMIT, &mut p.pump)
         .await
         .is_err()
     {
@@ -1441,6 +1442,8 @@ async fn stop_taken_proc(Taken(mut p): Taken) {
     }
 }
 
+/// How long a stop waits for the app's last lines when something still holds its output open.
+const PUMP_LIMIT: Duration = Duration::from_millis(300);
 /// Seconds an app gets to end on SIGTERM before it is killed (systemd unit and container alike).
 const STOP_GRACE_SECS: u64 = 5;
 /// Hard limit for one stop command (ORCH-3189): a stop that hangs longer (an engine or systemd that does
