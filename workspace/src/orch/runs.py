@@ -1445,6 +1445,8 @@ _NO_LOGIN = re.compile(r"not logged in|log ?in|sign ?in|authenticat|api key|unau
 def start_failure_reason(root: Path, rec: dict) -> str:
     """Why no agent appeared, as ONE OF A FIXED SET of plain messages. Never text copied from the agent's log
     (it can hold keys, tokens or credential URLs, and this goes to ticket history, Chat, the phone, hooks)."""
+    if rec.get("died"):  # check_start_timeout read its screen (ORCH-5231)
+        return rec["died"]
     name = str(rec.get("agent") or "")
     with contextlib.suppress(Exception):
         binary = (adapters.load(name, root).get("detect") or {}).get("binary")
@@ -1481,6 +1483,45 @@ def start_failure_reason(root: Path, rec: dict) -> str:
 TIMED_OUT = (
     "it did not start in time"  # nothing else was found: the agent only did not come up before the limit
 )
+
+
+_NO_FOLDER = re.compile(r"PermissionError|Operation not permitted|Permission denied|getcwd", re.I)
+_NO_PROGRAM = re.compile(r"command not found|No such file or directory|No module named|ModuleNotFound", re.I)
+
+
+def _died_at_once(rec: dict) -> bool:
+    """A live start whose terminal opened and whose wrapper is already gone, with no agent: it failed now,
+    not when the time limit is over (ORCH-5231). A run that is being stopped or closed did not fail."""
+    return (
+        rec.get("mode") == "live"
+        and bool(rec.get("tmux"))
+        and isinstance(rec.get("pid"), int)
+        and not (rec.get("hand") or rec.get("stop_requested") or rec.get("closing"))
+        and not agent_up(rec)
+        and state(rec) == "dead"
+    )
+
+
+def _keep_last_lines(root: Path, tid: str, rec: dict) -> None:
+    """Read what a start that died at once left on its screen, before its session is removed: the lines go to
+    a private log of the run (redacted), the reason (fixed words, as start_failure_reason) on `rec`."""
+    from orch import runs_live
+    from orch.phone_view import redact
+
+    with contextlib.suppress(Exception):
+        lines, code = runs_live.last_lines(root, tid)
+        text = "\n".join(lines)
+        if _NO_FOLDER.search(text):
+            rec["died"] = "its terminal was not allowed to read a file or folder it needs (run orch doctor)"
+        elif _NO_PROGRAM.search(text):
+            rec["died"] = "a program or file it needs is missing (run orch doctor)"
+        elif lines or code is not None:
+            rec["died"] = "its terminal closed at once" + (f" (exit code {code})" if code is not None else "")
+        if lines and not rec.get("log"):
+            log = run_dir(root) / "logs" / f"{rec['run']}-start.log"
+            with open_log(log) as f:
+                f.write((redact(text) + "\n").encode("utf-8"))
+            rec["log"] = log.relative_to(root).as_posix()
 
 
 def _log_detail(root: Path, rec: dict) -> str:
@@ -1540,6 +1581,8 @@ def _stuck(rec: dict, at: float) -> bool:
     job works on it) has no start to judge: it is never stuck here (ORCH-3658)."""
     if rec.get("hand"):
         return False
+    if _died_at_once(rec):
+        return True
     try:
         return not agent_up(rec) and at - _parse(rec["started_at"]) >= _limit(rec)
     except (KeyError, ValueError):
@@ -1557,7 +1600,9 @@ def check_start_timeout(root: Path, tid: str, at: float | None = None) -> str | 
         # only this machine's own runs (a claim file that arrived by sync is not ours to judge)
         if not rec or rec.get("host") != host() or not _stuck(rec, at):
             return None
-        if rec.get("mode") == "live" and _live_pane_has_output(root, tid, rec, at):
+        if _died_at_once(rec):
+            _keep_last_lines(root, tid, rec)
+        elif rec.get("mode") == "live" and _live_pane_has_output(root, tid, rec, at):
             return None
         reason = start_failure_reason(root, rec)
         text = f"Couldn't start the agent: {reason}"
@@ -1660,7 +1705,8 @@ def _say_start_failed(root: Path, tid: str, rec: dict, text: str) -> None:
             if detail:  # the agent's own last line, for the person who opens this log: redacted
                 f.write(("orch: the agent's last line was: " + detail + "\n").encode("utf-8"))
     with contextlib.suppress(Exception):
-        tickets.log(root, tid, text, "orch")
+        kept = f". What its terminal showed last: {rec['log']}" if rec.get("died") and rec.get("log") else ""
+        tickets.log(root, tid, text + kept, "orch")
     if rec.get("prepare"):  # Prepare fails quietly: the ticket stays in Backlog as saved (ORCH-738)
         with contextlib.suppress(Exception):
             tickets.set_prepare(
@@ -3997,6 +4043,13 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
     if not rec or rec["run"] != run:
         return 1
     set_process(root, tid, run, os.getpid())
+    from orch import runs_live
+
+    if runs_live.tmux_bin() not in (None, runs_live.BUILTIN):  # it runs: the terminal closes with it again
+        with contextlib.suppress(Exception):
+            runs_live.tmux(
+                root, "set-option", "-w", "-u", "-t", runs_live.target(tid), "remain-on-exit", timeout=5
+            )
     os.environ.pop("ORCH_ADDON", None)  # this wrapper's own lines are the run's, not an add-on's
     with contextlib.suppress(Exception):
         tickets.run_started(root, tid, run, name)

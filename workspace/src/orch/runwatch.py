@@ -14,7 +14,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from orch import modelpick, runs, runs_live, ticketindex, tickets
+from orch import modelpick, runs, runs_live, termserver, ticketindex, tickets
 
 SCREEN_LINES = 40
 SCREEN_MAX_LINES = 500
@@ -927,6 +927,20 @@ def tails(root: Path, tids: list[str], lines: int = SCREEN_LINES) -> dict[str, d
             out[tid] = {"lines": log_tail(root, rec, n), "log": True}
     if not todo or not runs_live.tmux_bin():
         return out
+    if len(termserver.servers(root)) > 1:  # after a tmux update: one call for each server
+        by: dict[str, list[str]] = {}
+        for tid in todo:
+            by.setdefault(termserver.where(root, tid), []).append(tid)
+        for server, some in by.items():
+            _tails_in(root, server, some, n, out)
+    else:
+        _tails_in(root, None, todo, n, out)
+    return out
+
+
+def _tails_in(root: Path, server: str | None, todo: list[str], n: int, out: dict[str, dict]) -> None:
+    """tails() for the sessions of one terminal server, into `out`."""
+    kw = {"server": server} if server else {}
     # the mark carries a word made for this call: a screen that shows the mark's own text (a helper reading
     # orch's code, or the output of this call) cuts nothing and is never taken for another session's screen
     mark = f"{_TAIL_MARK}{secrets.token_hex(8)} "
@@ -936,9 +950,9 @@ def tails(root: Path, tids: list[str], lines: int = SCREEN_LINES) -> dict[str, d
             args += ["display-message", "-p", mark + tid, ";"]
             args += ["capture-pane", "-e", "-p", "-J", "-S", f"-{n + 50}", "-t", runs_live.target(tid), ";"]
         try:
-            r = runs_live.tmux(root, *args[:-1], timeout=5)
+            r = runs_live.tmux(root, *args[:-1], timeout=5, **kw)
         except (OSError, subprocess.TimeoutExpired):
-            return out
+            return
         got: list[str] = []
         for part in r.stdout.split(mark)[1:]:
             tid, _, body = part.partition("\n")
@@ -955,7 +969,6 @@ def tails(root: Path, tids: list[str], lines: int = SCREEN_LINES) -> dict[str, d
         todo = todo[len(got) :]
         if not todo:
             break
-    return out
 
 
 _RAW_GLYPH = re.compile(r"^((?:\x1b\[[0-9;]*m)*)(\s*[>\u276f\u203a]\s?)")

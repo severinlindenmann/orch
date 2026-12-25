@@ -54,6 +54,7 @@ from orch import (
     procs,
     runhooks,
     runs,
+    termserver,
     tickets,
 )
 from orch.errors import Refused
@@ -261,11 +262,13 @@ def target(tid: str) -> str:
 
 
 def tmux(
-    root: Path, *args: str, input: str | None = None, timeout: float = 20
+    root: Path, *args: str, input: str | None = None, timeout: float = 20, server: str | None = None
 ) -> subprocess.CompletedProcess:
+    """One command to this workspace's terminal server: the one that holds the session `-t` names, else the
+    one new sessions go to (termserver; there is more than one only after tmux was updated), or `server`."""
     env = {k: v for k, v in os.environ.items() if k != "TMUX"}  # never nest in the person's own tmux
     return subprocess.run(
-        [*host_argv(), "-L", socket_name(root), *args],
+        [*host_argv(), "-L", server or termserver.for_args(root, args), *args],
         input=input,
         capture_output=True,
         text=True,
@@ -274,6 +277,23 @@ def tmux(
         timeout=timeout,
         env=env,
     )
+
+
+def last_lines(root: Path, tid: str) -> tuple[list[str], int | None]:
+    """What a live start whose program already ended left on its screen (start_live keeps it), and the exit
+    code. ([], None) when the program still runs or the session is gone. The text is the wrapper's own."""
+    ask = "#{pane_dead} #{pane_dead_status}"
+    r = tmux(root, "display-message", "-p", "-t", target(tid), ask, timeout=QUICK)
+    words = r.stdout.split()
+    if r.returncode != 0 or words[:1] != ["1"]:
+        return [], None
+    r = tmux(root, "capture-pane", "-p", "-J", "-S", "-", "-t", target(tid), timeout=QUICK)
+    rows = [clean(x).rstrip() for x in r.stdout.splitlines()] if r.returncode == 0 else []
+    rows = [x for x in rows if x and not x.startswith("Pane is dead")]  # tmux's own line
+    return rows[-LAST_LINES:], int(words[1]) if len(words) > 1 and words[1].isdigit() else None
+
+
+LAST_LINES = 40
 
 
 def session_exists(root: Path, tid: str) -> bool:
@@ -947,17 +967,24 @@ def start_live(
             with contextlib.suppress(Exception):
                 tickets.log(root, tid, keystart.start_line(credit), by)
         cmd += ["--env-file", str(env_file), "--"] + p["argv"]
+        server = termserver.ready(root)  # ORCH-5231: not in one whose program an update removed
+        # what a wrapper that dies at once wrote stays readable (last_lines); a wrapper that runs turns
+        # it off again (runs.wrap_live). orch's own host on Windows has no such setting.
+        stay = (";", "set-option", "-w", "-t", target(tid), "remain-on-exit", "on")
+        if tmux_bin() == BUILTIN:
+            stay = ()
         r = tmux(
             root, "new-session", "-d", "-P", "-F", "#{pane_pid}", "-x", "200", "-y", "50",
             "-s", tid, "-c", str(work), "-e", f"ORCH_ROOT={root}", "--", *cmd,
             # ORCH-707: orch's own server passes focus events on, so the tool shows no tmux tip about it
-            ";", "set-option", "-g", "focus-events", "on",
+            ";", "set-option", "-g", "focus-events", "on", *stay,
+            server=server,
         )  # fmt: skip
         if r.returncode != 0:
             raise Refused(f"tmux could not start the session: {r.stderr.strip() or 'unknown error'}")
         runs.set_process(
             root, tid, run, int(r.stdout.strip()),
-            tmux={"socket": socket_name(root), "session": tid},
+            tmux={"socket": server, "session": tid},
             live={"state": "starting", "since": tickets.now()},
         )  # fmt: skip
         runs.set_process_fields(root, tid, run, permissions=p.get("permissions"))  # ORCH-818: the pane header
@@ -970,7 +997,7 @@ def start_live(
         raise
     return {
         **{k: p[k] for k in ("agent", "adapter", "mode", "resumed", "session")},
-        "tmux": {"socket": socket_name(root), "session": tid},
+        "tmux": {"socket": server, "session": tid},
         "run": run,
         "log": None,
         "notes": copy_notes,
@@ -1214,7 +1241,8 @@ def _client_idle(root: Path, tid: str) -> float:
     # the whole server (one per workspace), not one session: a grouped or linked session shows the same
     # pane, and any client of it counts. A call that times out or cannot run is a failure, never "none".
     try:
-        r = tmux(root, "list-clients", "-F", "#{client_activity}", timeout=QUICK)
+        server = termserver.where(root, tid)
+        r = tmux(root, "list-clients", "-F", "#{client_activity}", timeout=QUICK, server=server)
     except (subprocess.TimeoutExpired, OSError):
         return 0.0
     if r.returncode != 0:
@@ -2725,7 +2753,7 @@ def attach(root: Path, tid: str, watch: bool) -> None:
         why = "" if tmux_bin() else " Live sessions need tmux, which is not installed here."
         raise Refused(f"No live session on {tid}.{why} Start one: orch run start {tid}")
     env = {k: v for k, v in os.environ.items() if k != "TMUX"}
-    rest = ["-L", socket_name(root), "attach", "-t", target(tid)] + (["-r"] if watch else [])
+    rest = ["-L", termserver.where(root, tid), "attach", "-t", target(tid)] + (["-r"] if watch else [])
     if tmux_bin() == BUILTIN:  # orch's own host (Windows): Ctrl+B then D leaves, the helper keeps running
         raise SystemExit(subprocess.call([*host_argv(), *rest], env=env))
     os.execvpe(tmux_prog(), ["tmux", *rest], env)  # the program found also off PATH; its name stays tmux
@@ -2999,14 +3027,15 @@ def stop_all(root: Path) -> list[str]:
             continue
     if inside or tmux_bin() is None:
         return names
-    with contextlib.suppress(Exception):  # sessions without a run record, then the program that held them
-        left = tmux(root, "list-sessions", "-F", "#{session_name}")
-        if left.returncode == 0:
-            for sid in left.stdout.split():
-                name = _session_name(root, sid) if re.fullmatch(r"t_[a-z0-9]+", sid) else "a helper"
-                if name not in names:
-                    names.append(name)
-            tmux(root, "kill-server")
+    for server in termserver.servers(root):
+        with contextlib.suppress(Exception):  # sessions without a run record, then the program that held them
+            left = tmux(root, "list-sessions", "-F", "#{session_name}", server=server)
+            if left.returncode == 0:
+                for sid in left.stdout.split():
+                    name = _session_name(root, sid) if re.fullmatch(r"t_[a-z0-9]+", sid) else "a helper"
+                    if name not in names:
+                        names.append(name)
+                tmux(root, "kill-server", server=server)
     return names
 
 
@@ -3095,6 +3124,8 @@ def cleanup(root: Path) -> list[str]:
     resumes it, unless the ticket was finished or it was idle for a day (runs._session_over)."""
     limit = idle_seconds(root)
     closed = []
+    with contextlib.suppress(Exception):
+        termserver.tidy(root)
     for rec in records(root):
         if rec.get("mode") != "live":
             continue
@@ -3102,6 +3133,11 @@ def cleanup(root: Path) -> list[str]:
         tid = rec["ticket"]
         st = runs.state(rec)
         if st == "dead":
+            if runs.check_start_timeout(root, tid):  # its start died at once: says why
+                continue
+            now = runs.read(root, tid)
+            if now and now["run"] != rec["run"]:  # it was started again just now: that session stays
+                continue
             if session_exists(root, tid):
                 tmux(root, "kill-session", "-t", target(tid))
             continue
