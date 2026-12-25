@@ -1,5 +1,6 @@
 // The one feed's folding (feed.js itself, ORCH-5602): the contract's own cases for the state of an item
 // (contracts/vectors/message-standard-fanout-v1.json `fold`) and a ticket page from full and light updates in any order.
+// Then what the page draws from it: whose line a ticket chat line is (ORCH-5459) and the number on the app icon (ORCH-5462).
 // Run: node --test relay/web/app/feed.test.js (relay/tests/browser-page/run.sh runs it in CI).
 'use strict';
 const test = require('node:test');
@@ -47,4 +48,33 @@ test('a second read from the start does not move the kept place back', () => {
   p.feedTake({ cursor: 'c9', message: m('m_9') }, true);
   assert.strictEqual(p.F.cursor, 'c9');
   assert.deepStrictEqual(p.F.rows.map((r) => r.id), ['m_9', 'm_1']);
+});
+
+// screens.js and offline.js themselves, with stand-ins for the parts of the page's script they call
+const fnOf = (file, ...names) => {
+  const src = fs.readFileSync(path.join(__dirname, file), 'utf8');
+  return names.map((n) => { const a = src.search(new RegExp('^  (async )?function ' + n + '\\(', 'm')); assert.ok(a >= 0, n); return src.slice(a, src.indexOf('\n  }\n', a) + 4); }).join('\n');
+};
+test('a ticket chat line with a typed name stands on the other side with that name, one without stays mine', () => {
+  const deps = { V: { answeredQ: {}, answered: {} }, D: { questions: [] }, R, DEV: { web: false }, status: () => 'working', isReviewQ: () => false, isCard: () => false, cardOpen: () => false, v2Of: () => [], lines: () => [],
+    esc: (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), rich: String, when: () => '08:00', ic: () => '', badge: () => '', teamStrip: () => '', composerHtml: () => '', personAvatar: () => '', sentFiles: () => '', fileChip: () => '' };
+  const ticketPane = new Function(...Object.keys(deps), fnOf('screens.js', 'bubble', 'ticketPane') + '\n  const linesHtml = (l) => l.map((x) => "@@" + bubble(x)).join("");\n  return ticketPane;')(...Object.values(deps));
+  const say = (line) => { const h = ticketPane({ ws: WS, ticket: 't_1', title: 'Quote', view: { history_tail: [{ chat: true, at: '2026-12-24T08:00:00Z', who: 'Severin', ...line }] } }, { name: 'Print desk' }).split('@@')[1]; return { mine: / mine"/.test(h), from: (/msg-from">([^]*?)<\/span>/.exec(h) || [])[1] }; };
+  assert.deepStrictEqual(say({ role: 'person', name: 'Anna', text: 'hi' }), { mine: false, from: 'Anna · not signed in' });
+  assert.deepStrictEqual(say({ role: 'person', name: '<b>Anna', text: 'hi' }), { mine: false, from: '&lt;b>Anna · not signed in' });
+  assert.deepStrictEqual(say({ role: 'person', name: 'You', text: 'hi' }), { mine: false, from: 'You · not signed in' }, 'a typed name proves nothing');
+  assert.deepStrictEqual(say({ role: 'person', text: 'hi' }), { mine: true, from: undefined });
+  assert.deepStrictEqual(say({ role: 'agent', who: 'Claude', text: 'hi' }), { mine: false, from: 'Helper' });
+});
+test('opening the app clears an icon number the worker raised while it slept', async () => {
+  const icon = { n: 0 }, kept = {}, P = { subOn: true, badge: -1, pushState: '' };
+  const navigator = { setAppBadge: async (n) => { icon.n = n; }, clearAppBadge: async () => { icon.n = 0; } };
+  const deps = { SHARED: false, DEV: { id: 'ph_me00000001', web: true }, P, D: { loaded: true, ws: [] }, PUSHDB: 'p', navigator, needsItems: () => [], dbStore: async (_db, _mode, f) => f({ put: (v) => { kept.badge = v.badge; } }) };
+  const { badgeSet, badgeAgain } = new Function(...Object.keys(deps), fnOf('offline.js', 'pushStateSave', 'badgeSet', 'badgeAgain') + '\n  return { badgeSet, badgeAgain };')(...Object.values(deps));
+  badgeSet(0);
+  icon.n = 1; kept.badge = 1; // the worker (sw.js) counted a question; it was answered on another device
+  badgeSet(0); // the page's own draw: the number it set last is the same, so this alone changes nothing
+  badgeAgain(); // after each load of the list
+  await new Promise((ok) => setImmediate(ok));
+  assert.deepStrictEqual([icon.n, kept.badge], [0, 0]);
 });

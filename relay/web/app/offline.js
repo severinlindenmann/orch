@@ -143,7 +143,7 @@
   function snapSave() {
     if (SHARED || !DEV || !DEV.web || !D.loaded || Date.now() - P.snapAt < 30000) return;
     P.snapAt = Date.now();
-    const snap = { v: SNAP_V, dev: { id: DEV.id, name: DEV.name, own: DEV.own, names: DEV.names }, at: Date.now(), ws: D.ws, tickets: D.tickets, questions: D.questions, messages: D.messages };
+    const snap = { v: SNAP_V, dev: { id: DEV.id, name: DEV.name, own: DEV.own }, at: Date.now(), ws: D.ws, tickets: D.tickets, questions: D.questions, messages: D.messages };
     dbStore(SNAPDB, 'readwrite', (o) => o.put(snap, 'last')).catch(() => { /* full or private: read again next time */ });
   }
   const snapLoad = () => dbStore(SNAPDB, 'readonly', (o) => o.get('last')).then((s) => (s && s.v === SNAP_V && s.dev && s.dev.id ? s : null), () => null);
@@ -151,7 +151,7 @@
   async function startOffline() {
     const s = await snapLoad();
     if (!s) { setState('signin'); signinError('No connection. orch opens when the connection is back.'); return offlineWait(); }
-    DEV = { id: s.dev.id, name: s.dev.name, web: true, own: s.dev.own, names: s.dev.names };
+    DEV = { id: s.dev.id, name: s.dev.name, web: true, own: s.dev.own };
     SHARED = false;
     DKEY = (await keyGet(DEV.id)) || null;
     Object.assign(D, { ws: s.ws || [], tickets: s.tickets || [], questions: s.questions || [], messages: s.messages || [], loaded: true });

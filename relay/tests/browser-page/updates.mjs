@@ -168,6 +168,18 @@ try {
     });
   });
 
+  await part('a typed name', async () => {
+    const at = nowZ(), said = (x) => ({ at, who: 'Owner', role: 'person', chat: true, ...x });
+    await v1(desk, { type: 'text', ticket: 't_typed1', key: 'UP-4', body: { text: 'Two people wrote on the dashboard.', update: { kind: 'note', title: 'Offer for Anna' }, ticket_view: { ...fullView('Offer for Anna'), history_tail: [said({ name: 'Anna', text: 'Anna typed her name' }), said({ text: 'Written without a name' })] } } });
+    await openTicket('t_typed1');
+    await lineOf('Anna typed her name').waitFor();
+    await both('typed-name', async (w) => {
+      const a = await whose('Anna typed her name'), b = await whose('Written without a name');
+      must(a === 'Anna · not signed in', `${w}: a line with a typed name carries that name (${a})`);
+      must(b === 'mine', `${w}: a line without a name stays mine (${b})`);
+    });
+  });
+
   // ---- 4. a group (ORCH-5399, ORCH-5459, ORCH-5462) ----
   let gseq = 0;
   const group = (text, extra = {}) => v1(desk, { type: 'text', ticket: 't_group1', key: 'UP-3', body: { text, group: { id: 'grp_t_group1', host: desk.id, title: 'Plan the launch', seq: ++gseq, members: [{ ws: desk.id, name: 'Offer desk' }, { ws: lab.id, name: 'Lab notes', added_by: 'you', joined_at: nowZ() }] }, ...extra } });
@@ -223,6 +235,24 @@ try {
     must(said === 'Put it live', `after the click it says the same (${said})`);
     const ans = await waitFor(async () => (await inboxOf(desk)).find((m) => m.type === 'answer'), 'the answer reaches the workspace');
     must(ans.body.answer === 'Merge' && ans.body.verdict.verdict === 'ok', 'the workspace gets the card\'s own word, as before: ' + ans.body.answer);
+  });
+  // ---- 6. signed in again: a new browser for the relay, the group text of the earlier one is still mine, once (ORCH-5399) ----
+  await part('a group text after signing in again', async () => {
+    await page.locator('details.b-me summary').click();
+    await page.getByRole('button', { name: 'Sign out' }).first().click();
+    await page.locator('#signout').getByRole('button', { name: 'Sign out' }).click();
+    await page.getByRole('heading', { name: 'You are signed out' }).waitFor();
+    await page.waitForTimeout(1500); // the relay counts whole seconds
+    await webSignIn(page, noa);
+    must((await browserOf(noa)).id !== me.id, 'signed in again: a new browser for the relay');
+    await tab('chats');
+    await page.locator('[data-open-group]').click();
+    await lineOf('Ben says Tuesday.').waitFor();
+    const mine = page.locator('#b-thread .thread-line-text').filter({ hasText: /^Monday\s+works for me\.$/ });
+    await both('group-again', async (w) => {
+      must((await mine.count()) === 1, `${w}: the group text of the earlier browser shows once (${await mine.count()})`);
+      must((await whose('Monday works for me.')) === 'mine', `${w}: and it is mine`);
+    });
   });
   must(!errors.length, 'no page errors: ' + errors.join(' | '));
 } finally { await browser.close(); }

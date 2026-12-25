@@ -122,7 +122,7 @@
     const mine = it.k === 'me', other = it.k === 'other'; // other = another person, named (ORCH-5459)
     const files = (mine ? sentFiles(it.files || []) : (it.files || []).map((f) => fileChip(f)).join('')) + (it.location ? locationChip(it.location) : '');
     const state = !mine ? '' : it.queued ? `<span class="msg-state x-wait" data-queued>${ic('clock', 12)} Waits for the connection</span>` : it.delivered ? '<span class="msg-state sent">Sent</span>' : `<span class="msg-state x-wait">${ic('clock', 12)} Waiting to send</span>`;
-    return `<div class="thread-line msg-row${mine ? ' mine' : ''}">${mine ? '' : other ? personAvatar(it.who) : `<span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span>`}<div class="msg-bubble">${mine ? '' : `<span class="msg-from">${other ? esc(it.who) : it.result ? 'Result' : 'Helper'}</span>`}
+    return `<div class="thread-line msg-row${mine ? ' mine' : ''}">${mine ? '' : other ? personAvatar(it.who) : `<span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span>`}<div class="msg-bubble">${mine ? '' : `<span class="msg-from">${other ? esc(it.who) + (it.typed ? ' · not signed in' : '') : it.result ? 'Result' : 'Helper'}</span>`}
       ${it.text ? `<span class="thread-line-text">${rich(it.text)}</span>` : ''}${files ? `<div class="msg-files">${files}</div>` : ''}<div class="x-foot">${!mine && it.id && it.speak && DEV.web ? speakBtn(it.id, it.text, it.who) : ''}${state}<span class="msg-time">${esc(when(it.at))}</span></div></div></div>`;
   }
   const personAvatar = (who) => `<span class="avatar" aria-hidden="true">${esc(R.initials(who))}</span>`;
@@ -233,9 +233,6 @@
   const micButton = (where) => (micOk() ? `<button type="button" class="btn ghost icon" data-mic="${where}" aria-pressed="${V.rec === where}" aria-label="Say it instead of typing">${ic('mic', 18)}</button>` : '');
   const recBar = () => `<div class="live-voice x-rec" data-rec role="status"><span class="live-voice-wave" aria-hidden="true">${'<i></i>'.repeat(9)}</span><span class="grow">${V.recBusy ? 'Writing down what you said…' : 'Listening… press again when you are done.'}</span><button type="button" class="btn ghost sm" data-rec-cancel>Delete</button></div>`;
 
-  // the names a workspace knows this person by: the relay account, this browser, or plain "You"
-  const isMyName = (who) => ['you', ...((DEV && DEV.names) || [])].some((n) => n && String(n).trim().toLowerCase() === String(who).trim().toLowerCase());
-
   // ---- a ticket: the review card, steps, results and the ticket chat ----
   function ticketPane(t, w) {
     const v = t.view || {}, st = status(t);
@@ -256,11 +253,10 @@
     // open cards stand at the top; once settled they are lines of the ticket chat
     const chat = lines(t, t.ws).filter((x) => !(x.k === 'v2' && isCard(x.m) && cardOpen(x.m)));
     for (const x of Array.isArray(v.history_tail) ? v.history_tail : []) {
-      // a line that also came as a message stands here already (its id is the message's); a person's line is mine only
-      // under my own name, any other person's carries theirs (ORCH-5459)
+      // a line that also came as a message stands here already (its id is the message's); a person's line with a typed
+      // name is somebody else's and carries that name, as on the phone (Conversation.swift chatLines, ORCH-5459)
       if (!x.chat || (x.id && chat.some((c) => c.id === x.id))) continue;
-      const who = x.name || x.who || SOMEONE;
-      chat.push({ k: x.role !== 'person' ? 'helper' : isMyName(who) ? 'me' : 'other', at: x.at, text: x.text, id: 'h_' + (x.id || x.at), who, delivered: true });
+      chat.push({ k: x.role !== 'person' ? 'helper' : x.name ? 'other' : 'me', at: x.at, text: x.text, id: 'h_' + (x.id || x.at), who: x.name, typed: true, delivered: true });
     }
     chat.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     h += `<section class="x-sec" aria-labelledby="tc-h"><h2 id="tc-h" class="x-h2">Ticket chat</h2><div class="x-log">${chat.length ? linesHtml(chat) : '<p class="meta">Nothing written here yet.</p>'}</div></section>`;

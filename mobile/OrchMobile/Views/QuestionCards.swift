@@ -332,6 +332,7 @@ enum QuestionCardRules {
     /// What a button reads for an option: the allow wording for permissions, otherwise `optionText` among the card's options.
     static func label(_ q: Question, _ option: String) -> String {
         if q.isAllow { return option == "No" ? "Don't allow" : q.label(option) }
+        if let card = q.message.body.card, q.message.body.options.isEmpty { return ReviewCard.liveWord(option, link: card.kind == .link) }
         return optionText(option, among: q.message.body.options)
     }
 

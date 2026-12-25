@@ -132,7 +132,7 @@
     } catch (_) { return signinError('Sign-in did not work. Check the connection and press Sign in again.'); }
   }
   async function startWeb(me, welcome) {
-    DEV = { id: me.device, name: me.person ? me.person + ' · ' + me.name : me.name, web: true, own: me.devices || [], names: [me.person, me.name] };
+    DEV = { id: me.device, name: me.person ? me.person + ' · ' + me.name : me.name, web: true, own: me.devices || [] };
     SHARED = !!me.shared;
     webMark(!SHARED);
     if (SHARED) { await feedForget(); await keysDrop(); await offlineForget(); }
