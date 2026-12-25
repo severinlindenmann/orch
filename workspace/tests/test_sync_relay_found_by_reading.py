@@ -1,6 +1,6 @@
 """ORCH-5037: six bugs of the sync step's write hold (syncgate) and the relay client found by reading, one
 test each (each failed on develop before its fix). The fourth, two refreshes at once, was fixed on develop
-first (ORCH-4459); its tests are in test_relay_client.py."""
+first (ORCH-4459); its tests are in test_relay_client.py. So was the fifth (ORCH-5122); its tests stay."""
 
 import json
 import os
@@ -160,13 +160,13 @@ def test_a_refused_message_is_not_asked_about_as_a_missing_answer(proj, run, rel
     connect(run, rel)
     tid = new_ticket("Numbers for March")
     monkeypatch.setattr(relay, "_post_message", _refuse(403))
-    with pytest.raises(Refused, match="not on your list"):
+    with pytest.raises(Refused, match="not on your list") as err:
         relay._message(
             proj, PEER, "text", {"text": "Can you send them?"}, ticket=tid, created_at=_days_ago(4)
         )
-    line = relay_view._sent(proj)[-1]
-    assert line["ticket"] == tid and line.get("watch") is True  # the sent log has its line
-    assert "not on your list" in relay.not_sent(proj)[line["id"]]
+    mid = err.value.message_id
+    assert mid not in [e["id"] for e in relay_view._sent(proj)]  # its line left the sent log (ORCH-5122)
+    assert "not on your list" in relay.not_sent(proj)[mid]
     assert relay.no_answer(proj) == []
     assert relay.ask_no_answer(proj) == []
 

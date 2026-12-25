@@ -6503,7 +6503,7 @@ def no_answer(root: Path) -> list[dict]:
         # `watch`: record_sent marks the lines an answer is looked for (never a group copy or a status note)
         if e.get("watch") is True and isinstance(e.get("ticket"), str) and isinstance(e.get("id"), str):
             newest[(e["ticket"], e["to"])] = e
-    out, picked, waiting, refused = [], None, None, None
+    out, picked, waiting = [], None, None
     for e in newest.values():
         age = _age_seconds(e.get("at"))
         if age is None or not NO_ANSWER_DAYS * 86400 <= age <= NO_ANSWER_LOOK_BACK_DAYS * 86400:
@@ -6518,10 +6518,6 @@ def no_answer(root: Path) -> list[dict]:
             waiting = {m.get("id") for m in outbox_list(root)}
         if e["id"] in waiting:
             continue  # it never left this computer: that is "Not sent yet", not a missing answer
-        if refused is None:
-            refused = set(not_sent(root)) - set(posted_ids(root))
-        if e["id"] in refused:
-            continue  # the relay refused it, or a secret was found: "Not sent", not a missing answer
         if (receipts(root)["got"].get(e["id"]) or {}).get("state") == "undelivered":
             continue  # ORCH-3386: their relay never took it, and the ticket says so already
         picked = pickups(root) if picked is None else picked
