@@ -212,6 +212,8 @@ Saved from the real ticket page (draft ORCH-730 section 6, draft folder draft-74
   facts and the sources with Open ↗. The sources it could not open stay in sight in the same box, each with Attach it
   (moves to Add to this ticket).
 - `ticket-not-prepared.html`: "Not prepared yet. Start still works." In line: "In line to be prepared. Start still works."
+  While Start is greyed (the helper is not signed in, its reason and Sign in stand under it) no line says to press it
+  (ORCH-4992): "Not prepared yet.", "In line to be prepared.", and for a ticket never started "No helper has worked on it yet."
   Helper signed out (ORCH-3774): Save starts nothing and the line is the core's "Waits for the sign-in: Codex is not
   signed in yet." (state word Backlog); an answer starts nothing either and the ticket is Waiting with the same line
   on its page, in the list and in the CLI.
