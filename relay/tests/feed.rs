@@ -1243,6 +1243,121 @@ async fn an_item_to_the_person_is_pushed_to_their_phones() {
     );
 }
 
+/// One event, one notification (relay-api.md "Push"): a ticket that enters Review sends its "Ready for your review"
+/// text and then the review question. The question is silent when that text reached the phone, and is the
+/// notification when the text was over the text budget: always exactly one, never none.
+#[tokio::test]
+async fn a_ticket_in_review_is_pushed_once_never_twice_and_never_not_at_all() {
+    let t = start().await;
+    let a = t.add_ws("Reviews").await;
+    let mine = device(&t, &[&a], "phone", Some(33)).await;
+    let body = json!({"apns_token": "ab".repeat(32), "sandbox": true});
+    let (s, _) = t
+        .phone(&mine.auth(), "POST", "/v1/phone/push", Some(body))
+        .await;
+    assert_eq!(s, 204);
+    let ready = |n: i64| {
+        let mut m = note(&a, n);
+        m["subtype"] = "update".into();
+        m["body"] = json!({"update": {"kind": "result"}});
+        m["summary"] = "Ready for your review: Order the pots".into();
+        m["ticket"] = json!({"id": "t_pots01", "owner": a.id});
+        m
+    };
+    let review = || {
+        let mut q = request(&a);
+        q["subtype"] = "review".into();
+        q["request"].as_object_mut().unwrap().remove("question_id");
+        q["body"] = json!({"question_id": "review-1", "review": true, "round": 1});
+        q["ticket"] = json!({"id": "t_pots01", "owner": a.id});
+        q
+    };
+    let text = ready(1);
+    assert_eq!(post(&t, &a, &text).await.0, 201);
+    assert_eq!(post(&t, &a, &review()).await.0, 201);
+    {
+        let sent = t.push.sent.lock().unwrap();
+        assert_eq!(sent.len(), 1, "one ticket in Review, two pushes: {sent:?}");
+        assert_eq!(sent[0].2["text_id"], text["id"]);
+    }
+    // a second round at once: its text is over the budget (1 text per 10 s), so the question is the push
+    assert_eq!(post(&t, &a, &ready(2)).await.0, 201);
+    let q = review();
+    assert_eq!(post(&t, &a, &q).await.0, 201);
+    let sent = t.push.sent.lock().unwrap();
+    assert_eq!(
+        sent.len(),
+        2,
+        "no push at all for the second round: {sent:?}"
+    );
+    assert_eq!(sent[1].2["message_id"], q["id"]);
+}
+
+/// ORCH-5808: "Done" texts have a text budget of their own, so a run of them never silences a text that waits for
+/// the person. Over that budget a "Done" text stays silent, and it never takes the place of another one.
+#[tokio::test]
+async fn done_texts_never_use_up_the_budget_of_a_text_that_needs_the_person() {
+    let t = start().await;
+    let a = t.add_ws("Finishes").await;
+    let mine = device(&t, &[&a], "phone", Some(35)).await;
+    let body = json!({"apns_token": "ab".repeat(32), "sandbox": true});
+    let (s, _) = t
+        .phone(&mine.auth(), "POST", "/v1/phone/push", Some(body))
+        .await;
+    assert_eq!(s, 204);
+    let done = |n: i64| {
+        let mut m = note(&a, n);
+        m["subtype"] = "update".into();
+        m["body"] = json!({"update": {"kind": "result"}});
+        m["summary"] = "Done: Order the pots".into();
+        m
+    };
+    let (first, second) = (done(1), done(2));
+    assert_eq!(post(&t, &a, &first).await.0, 201);
+    assert_eq!(post(&t, &a, &second).await.0, 201);
+    let mut waits = note(&a, 3);
+    waits["summary"] = "PIL-7 waits for your check.".into();
+    assert_eq!(post(&t, &a, &waits).await.0, 201);
+    let sent = t.push.sent.lock().unwrap();
+    let ids: Vec<&Value> = sent.iter().map(|p| &p.2["text_id"]).collect();
+    assert_eq!(
+        ids,
+        [&first["id"], &waits["id"]],
+        "the second Done text is over its budget, the one that waits is not"
+    );
+}
+
+/// What orch says back about an answer the person just gave ("Got it") is never pushed, on the one feed too.
+#[tokio::test]
+async fn the_reply_to_the_persons_own_answer_is_not_pushed() {
+    let t = start().await;
+    let a = t.add_ws("Replies").await;
+    let mine = device(&t, &[&a], "phone", Some(34)).await;
+    let body = json!({"apns_token": "ab".repeat(32), "sandbox": true});
+    let (s, _) = t
+        .phone(&mine.auth(), "POST", "/v1/phone/push", Some(body))
+        .await;
+    assert_eq!(s, 204);
+    for (i, (field, v)) in [
+        ("review_result", json!({"result": "applied"})),
+        (
+            "proposal_result",
+            json!({"result": "decided", "answer": "make"}),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut m = note(&a, i as i64 + 1);
+        m["summary"] = "Got it".into();
+        m["body"] = json!({field: v});
+        let (s, v) = post(&t, &a, &m).await;
+        assert_eq!(s, 201, "{v}");
+        let sent = t.push.sent.lock().unwrap();
+        assert!(sent.is_empty(), "{field} was pushed: {sent:?}");
+    }
+}
+
 /// Read-aloud and mute after the cut-over (ORCH-2836): a workspace text with a speak hint now lives only in the
 /// feed (to `person`), and `GET /v1/phone/speech/<id>` still finds it there (summary plus details, the hint's
 /// language) for a device of that workspace, never for another one. A muted workspace sends that phone no push,

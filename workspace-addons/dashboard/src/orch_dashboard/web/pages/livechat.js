@@ -47,12 +47,12 @@ function liveChatWho(by) {
 const LIVE_CHAT_STATUS = {review:'Review', done:'Done', active:'Working', todo:'To do', ready:'To do', blocked:'Blocked'};
 function liveChatEvent(e) {
   const text = String(e.text || '').trim(), by = String(e.by || '');
-  if (/^(?:[A-Z][\w.-]*(?: [A-Z][\w.-]*){0,2}|The agent) started$/.test(text) || /^Automation started an agent run/i.test(text)) return 'The helper started';
+  if (/^(?:[A-Z][\w.-]*(?: [A-Z][\w.-]*){0,2}|The (?:agent|helper)) started$/.test(text) || /^Automation started (?:an agent run|a helper)\b/i.test(text)) return 'The helper started';
   if (/finished the work and sent it to /i.test(text)) return 'The helper finished and sent it for review';
-  if (/^The agent stopped before the work was finished/i.test(text)) return 'The helper stopped before the work was finished';
+  if (/^The (?:agent|helper) stopped before the work was finished/i.test(text)) return 'The helper stopped before the work was finished';
   if (/^Sent the helper on\b/i.test(text)) return 'The helper was sent on: it had stopped with open steps';
   // ORCH-3273: a pull request or link the helper put on the ticket, and a pull request merged, in their place in the talk
-  const ref = /^Added reference (https?:\/\/\S+)$/.exec(text);
+  const ref = /^Added (?:link|reference) (https?:\/\/\S+)$/.exec(text);
   if (ref) { const pr = /\/pull\/(\d+)/.exec(ref[1]); return pr ? 'Pull request ' + pr[1] + ' is on the ticket' : 'A link was added to the ticket'; }
   const merged = /^Merged https:\/\/github\.com\/\S+?\/pull\/(\d+) with the group/.exec(text);
   if (merged) return 'Pull request ' + merged[1] + ' was merged';
@@ -289,9 +289,17 @@ function liveChatWith(rows, jobs) {
   if (!Array.isArray(jobs) || !jobs.length) return rows;
   return [...rows, ...jobs].map((r, n) => [r, n]).sort((a, b) => (liveChatTime(a[0].at) - liveChatTime(b[0].at)) || (a[1] - b[1])).map(x => x[0]).slice(-LIVE_CHAT_MAX);
 }
+// Nothing runs in a helper that was ended: a step that never got its answer is not "still running" any more.
+function liveChatEnded(r) {
+  if (!Array.isArray(r.did)) return r;
+  const {working, ...rest} = r;
+  return {...rest, did:r.did.map(s => s.state === 'running' ? {...s, state:'unknown'} : s)};
+}
 function liveChatStopped(rows, jobs, stopAt) {
-  const at = Number.isFinite(liveChatTime(stopAt)) ? stopAt : '';
-  const marked = rows.map(r => r.w === 'h' && (!at || liveChatTime(r.at) <= liveChatTime(at)) ? {...r, old:true} : r);
+  // the saved time is the start of the helper's last run: what its own conversation says after that came before the stop
+  let at = Number.isFinite(liveChatTime(stopAt)) ? stopAt : '';
+  if (at) for (const r of rows) if (r.w === 'h' && r.talk && liveChatTime(r.at) > liveChatTime(at)) at = r.at;
+  const marked = rows.map(r => r.w === 'h' && (!at || liveChatTime(r.at) <= liveChatTime(at)) ? {...liveChatEnded(r), old:true} : r);
   const all = [...marked, ...(Array.isArray(jobs) ? jobs : [])];
   const sorted = all.map((r, n) => [r, n]).sort((a, b) => (liveChatTime(a[0].at) - liveChatTime(b[0].at)) || (a[1] - b[1])).map(x => x[0]);
   const line = {w:'s', at};
@@ -400,7 +408,8 @@ const liveMoved = new Map();     // ticket id -> when something last moved
 const liveMoveSig = new Map();   // ticket id -> what its session and ticket looked like at the last look
 function liveMoveLook(id) {
   const st = typeof state === 'object' && state ? state : {}, run = st.runs?.[id] || null;
-  const {idle_seconds, closes_in_seconds, ...sess} = (typeof window === 'object' && window.LiveSessions?.get?.(id)) || {};  // the counters move by themselves
+  const {idle_seconds, closes_in_seconds, open_seconds, ...sess} = (typeof window === 'object' && window.LiveSessions?.get?.(id)) || {};  // the counters move by themselves
+  if (/^Nothing running/.test(sess.detail || '')) delete sess.detail;  // a counter too: "Nothing running for 5 min"
   const t = (Array.isArray(st.tickets) ? st.tickets : []).find(x => x?.id === id);
   return JSON.stringify([sess, run && [run.running, run.live?.state], t?.updated_at]);
 }

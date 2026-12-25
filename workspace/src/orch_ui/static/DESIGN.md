@@ -134,7 +134,7 @@ the first rows without any extra work.
   cheap test answers them.
 - **Could be automated, not in CI yet (run by hand when the change touches them):** A2 (tokens only), B2 (one filled
   button), C2 (URL per view), F4 (`role=status`), G1 (labels and `autocomplete`), H3 (keyboard run, Escape), H5 touch
-  44x44, H6 (axe-core, as in `e2e/full/web/stepper.mjs`), H7 (headings, landmarks), H9 200% text, J1, J3, J4, K1
+  44x44 on add-on pages (the dashboard pages, the menu, Search and New repeat: `e2e/dash_page_health.cjs`), H6 (axe-core, as in `e2e/full/web/stepper.mjs`), H7 (headings, landmarks), H9 200% text, J1, J3, J4, K1
   (Lighthouse or a DevTools trace), L5 (`UI.stamp` only). The automatic checks above run on the master gallery only;
   product pages and mockups are checked by these hand steps and the screenshots.
 
@@ -323,6 +323,11 @@ squeezes ("Save ticket" wrapped letter by letter in a 210 px box).
   *window*. A framed add-on page beside the panel is narrower than a phone while the window is a wide one with a mouse:
   the dashboard tells the frame (`kit/frame.js` sets `html[data-window=wide]`) and the touch rules stand down there
   (`:where(html:not([data-window=wide]))`); the frame also keeps the wide window's 24 px gutter (W-006).
+- **A field a person types in is 16 px on a phone** (ORCH-5730): every `input`, `textarea` and `select`, whatever its
+  class (`.input`, a search field, the message box, the search window, `.text-input`). Under 16 px iPhone Safari zooms
+  the whole page in on a tap and stays zoomed. One kit rule sets it for every page
+  (`components.css`, in the phone block) and outweighs page rules, so a page needs no phone size of its own.
+  `e2e/dash_page_health.cjs` fails on a visible field under 16 px at 390 and 320.
 - **A button's word never breaks inside itself** (`.btn`, `.chip`, `.badge`, `.pill`): a row of buttons wraps as
   whole buttons.
 - **The top bar is one row beside the panel** (W-004): "Updated just now" goes first; its breadcrumb keeps at least
@@ -359,7 +364,7 @@ there is still exactly one accent, and it is never used to tell two things on th
 - **Side panel:** editable owner, due and definition of done. Keep extra properties under one Details disclosure. Production edits save immediately, with rollback on failure and Undo where appropriate (BP-28).
 - **Ticket files as an explorer** (O-10 improved, 28 Nov): List / Big preview (one `.segmented`). The list groups (`.files-group-h`: Result, Evidence for tasks, Added by you), names who added a file and from which helper run, and puts pictures made from an original under it (`.files-row.files-child`). Big preview is `.files.files-pair` with `.files-preview`; its area is drawn by `FileViewer.inline(host, {files, index, onGo})`, the viewer's own renderers (never a second preview code). A parent ticket's list also holds its sub-tickets' files (ORCH-3461, every level below, dropped ones left out) in the same groups, each with a `.sub` line "From <key> <title> ›" that links to the sub-ticket; the files are linked, never copied.
 - **Conversation** (O-07 improved, 28 Nov): a ticket's history read as a chat is `.history-list.history-scroll.fill` (role=log): oldest at the top, newest at the bottom, its own scrolling area that opens at the newest line and ends at the window foot above the Live bar (the page sets `--conv-top`); a person's message is `.history-msg.mine` (right), the helper's and the event lines stay left; `.history-foot` under it says where to write. Never let a chat grow the page instead.
-- **Menu inside a box that scrolls** (O-08, 28 Nov): add `menu-layer` to the `details.menu` (the ticket's Properties › + Add). Its `.menu-pop` opens in the top layer (`UI.placeMenu`): never cut by the box, no extra scroll bar, never behind another layer; under its button or above it when the room above the Live bar is too small. Never raise a z-index or give a box `overflow:visible` for this.
+- **Menu inside a box that scrolls** (O-08, 28 Nov): add `menu-layer` to the `details.menu` (the ticket's Properties › + Add). Its `.menu-pop` opens in the top layer (`UI.placeMenu`): never cut by the box, no extra scroll bar, never behind another layer; under its button or above it when the room above the Live bar is too small. Never raise a z-index or give a box `overflow:visible` for this. Also for a menu whose button can stand on the left of a phone (the ticket's Actions, the Review card's More, Files › What is included; ORCH-5705): a plain `.menu-pop` hangs from the button's right edge and opened half off the screen. A menu inside a menu (the Start choice in a Tickets row's "…", ORCH-5356) leaves the outer one open and closes with it; inside a `menu-layer` menu `UI.startButton` makes its choice a `menu-layer` too.
 - **Building kit of an add-on's page** (ORCH-4744, owner picked draft D, 23 Dec; gallery "Building kit"): an add-on says
   what is there, orch draws it: `.vb-line` (one sentence), `.stats` with a coloured top edge, `.vb-board` (things as `.vb-row`,
   `.vb-tile`, or `.vb-thing` with `.vb-bars` / `.vb-dials`), `.vb-cols.is-two|.is-side`. The page's colour

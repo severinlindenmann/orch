@@ -54,6 +54,14 @@
     pushStateSave();
   }
 
+  // The worker counts a push up by itself, so what it left on the icon can differ from what this page set last
+  // (ORCH-5462): after each load, and when the worker counted something this page knows, the real count is set again.
+  function badgeAgain() {
+    if (!P.subOn || !D.loaded) return;
+    P.badge = -1; P.pushState = '';
+    badgeSet(needsItems().length);
+  }
+
   // ---- notifications ----
   // The row under Chats after the install row: draft A's second state. Only after a click is the browser asked.
   function notifyRow() {
@@ -126,13 +134,16 @@
     const [kind, ...rest] = words.split(':');
     if (['ticket', 'chat'].includes(kind)) P.open = { kind, id: rest.join(':') };
   }
-  if (swOk()) navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.open) openItem(e.data.open); });
+  if (swOk()) navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data && e.data.open) openItem(e.data.open);
+    if (e.data && e.data.counted && (F.ids.has(e.data.counted) || D.questions.some((q) => q.message.id === e.data.counted))) badgeAgain();
+  });
 
   // ---- the copy of the lists for a start without a connection ----
   function snapSave() {
     if (SHARED || !DEV || !DEV.web || !D.loaded || Date.now() - P.snapAt < 30000) return;
     P.snapAt = Date.now();
-    const snap = { v: SNAP_V, dev: { id: DEV.id, name: DEV.name }, at: Date.now(), ws: D.ws, tickets: D.tickets, questions: D.questions, messages: D.messages };
+    const snap = { v: SNAP_V, dev: { id: DEV.id, name: DEV.name, own: DEV.own }, at: Date.now(), ws: D.ws, tickets: D.tickets, questions: D.questions, messages: D.messages };
     dbStore(SNAPDB, 'readwrite', (o) => o.put(snap, 'last')).catch(() => { /* full or private: read again next time */ });
   }
   const snapLoad = () => dbStore(SNAPDB, 'readonly', (o) => o.get('last')).then((s) => (s && s.v === SNAP_V && s.dev && s.dev.id ? s : null), () => null);
@@ -140,7 +151,7 @@
   async function startOffline() {
     const s = await snapLoad();
     if (!s) { setState('signin'); signinError('No connection. orch opens when the connection is back.'); return offlineWait(); }
-    DEV = { id: s.dev.id, name: s.dev.name, web: true };
+    DEV = { id: s.dev.id, name: s.dev.name, web: true, own: s.dev.own };
     SHARED = false;
     DKEY = (await keyGet(DEV.id)) || null;
     Object.assign(D, { ws: s.ws || [], tickets: s.tickets || [], questions: s.questions || [], messages: s.messages || [], loaded: true });
@@ -153,10 +164,15 @@
   }
   function offlineWait() {
     clearInterval(offlineWait.t);
+    // The timer and the browser's "online" can come together, and "online" can come again long after the start:
+    // the wait ends once, with the first answer of the relay.
+    let over = false;
     const again = async () => {
+      if (over) return;
       const me = await meWeb();
-      if (me === OFFLINE) return;
-      clearInterval(offlineWait.t);
+      if (me === OFFLINE || over) return;
+      over = true;
+      clearInterval(offlineWait.t); window.removeEventListener('online', again);
       P.offline = false;
       if (me && me.kind === 'web') return startWeb(me, false);
       cut();

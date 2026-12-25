@@ -32,9 +32,10 @@ import contextlib
 import fnmatch
 import json
 import re
+import secrets
 from pathlib import Path
 
-from orch import runs, tickets
+from orch import procs, runs, tickets
 from orch.errors import Refused
 
 BY = "agent:release-keeper"
@@ -45,8 +46,9 @@ RELEASE_WITHOUT = "Release without them"
 FILES_SHOWN = 12  # matched files named in the brief
 VERDICTS = ("ok", "problems")
 OK = ("ok", "owner-ok")
-VERDICT_MAX = 256 * 1024
-KEEP = 1000  # pull requests remembered (only ones no longer in a release or open are let go)
+VERDICT_MAX = 4 * 1024 * 1024  # a larger file of results is not read
+VERDICT_ROOM = 1024 * 1024  # written at most (ORCH-6068: always less than what is read)
+KEEP = 1000  # pull requests remembered (the ones no longer in a release or open are let go first)
 TRUNCATED = 100  # GitHub lists at most this many files of a pull request: treat as matched
 RELEASE_ANYWAY = "Release anyway"
 KEEP_WAITING = "Keep waiting for the fix"
@@ -169,6 +171,68 @@ def open_hits(pr: dict, pats: tuple[str, ...]) -> list[str]:
     return matched(files, pats)
 
 
+# ---------------------------------------------------------------- files read, changed and written back
+
+
+def load_kept(p: Path, most: int, what: str) -> dict:
+    """The file for a caller that writes it back. ORCH-6068: one that is there and cannot be read never counts
+    as empty, or the next write loses all it holds. It cannot be opened now: Refused, nothing is written. It
+    is broken or over `most` bytes: it is moved aside, and what it held is reviewed again."""
+    try:
+        if p.stat().st_size <= most:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except FileNotFoundError:
+        return {}
+    except OSError as ex:
+        raise Refused(
+            f"The {what} ({p.name}) could not be read, so nothing was changed. Run the same command again."
+        ) from ex
+    except ValueError:
+        pass
+    stamp = re.sub(r"\D", "", tickets.now())
+    aside = p.with_name(f"{p.stem}.unreadable-{stamp}-{secrets.token_hex(2)}{p.suffix}")
+    try:
+        procs.replace(p, aside)
+    except OSError as ex:
+        raise Refused(
+            f"The {what} ({p.name}) is broken and could not be moved aside, so nothing was changed. "
+            f"Move {p} away yourself."
+        ) from ex
+    return {}
+
+
+def let_go(rows: dict, live, text=None, room: int = 0) -> dict:
+    """`rows` ({"<n>": {"at", ...}}) with at most KEEP pull requests, and few enough that text(rows) fits in
+    `room` characters. The oldest go first; the ones still open or in the next release (`live`, and any newer
+    than those) are never let go for the count, and for the size only after all others."""
+    known = {int(x) for x in live or [] if isinstance(x, int)}
+    top = max(known, default=None)
+
+    def counts(k: str) -> bool:
+        n = int(k) if k.isdecimal() else 0
+        return n in known or (top is not None and n > top)
+
+    order = sorted(rows, key=lambda k: (counts(k), str(rows[k].get("at") or "")))
+    gone = min(max(0, len(rows) - KEEP), sum(not counts(k) for k in rows) if known else len(rows))
+    while True:
+        left = set(order[gone:])
+        out = {k: v for k, v in rows.items() if k in left}
+        if not out or text is None or len(text(out)) <= room:
+            return out
+        gone += max(1, len(out) // 50)
+
+
+def _live(root: Path) -> list:
+    """The pull requests that still count, as the keeper's last pass noted them."""
+    from orch import releasekeeper
+
+    sec = releasekeeper.read_state(releasekeeper.Cfg(root)).get("security")
+    live = sec.get("live") if isinstance(sec, dict) else None
+    return live if isinstance(live, list) else []
+
+
 # ---------------------------------------------------------------- verdicts (written by the CLI only)
 
 
@@ -195,10 +259,20 @@ def _verdict_lock(root: Path):
     return runs.locked(root, VERDICT_LOCK, wait=30.0)
 
 
+def _load_verdicts(root: Path) -> dict:
+    """The verdicts for a caller that writes them back (VERDICT_LOCK held)."""
+    data = load_kept(_verdict_path(root), VERDICT_MAX, "file of security results")
+    return {k: v for k, v in data.items() if isinstance(v, dict)}
+
+
+def _verdict_text(data: dict) -> str:
+    return json.dumps(data, indent=1) + "\n"
+
+
 def _write_verdicts(root: Path, data: dict) -> None:
-    keep = dict(sorted(data.items(), key=lambda kv: str(kv[1].get("at") or ""))[-KEEP:])
+    keep_ = let_go(data, _live(root), _verdict_text, VERDICT_ROOM)
     runs.run_dir(root).mkdir(parents=True, exist_ok=True)
-    runs._atomic(_verdict_path(root), json.dumps(keep, indent=1) + "\n")
+    runs._atomic(_verdict_path(root), _verdict_text(keep_))
 
 
 def _keeper_entry(root: Path, n: int) -> dict | None:
@@ -329,7 +403,7 @@ def verdict(root: Path, n: int, word: str, line: str, by: str, sha: str = "") ->
         raise Refused("The line looks like it holds a secret: say it without the value.")
     rec = {"sha": e["sha"], "verdict": word, "line": why, "by": by, "at": tickets.now()}
     with _verdict_lock(root):
-        data = read_verdicts(root)
+        data = _load_verdicts(root)
         data[str(n)] = rec
         _write_verdicts(root, data)
     with contextlib.suppress(Refused, OSError, ValueError):
@@ -347,7 +421,7 @@ def keep(root: Path, n: int, rec: dict, expect: str | None) -> bool:
     `expect`, only while #n's verdict is still the OK for that commit: a helper's newer verdict is never
     written over. rec = {"sha", "verdict": "ok", "line", "by", "at", "kept_from"}."""
     with _verdict_lock(root):
-        data = read_verdicts(root)
+        data = _load_verdicts(root)
         cur = data.get(str(n))
         if expect is not None and not (cur and cur.get("sha") == expect and cur.get("verdict") == "ok"):
             return False
@@ -361,7 +435,7 @@ def keep(root: Path, n: int, rec: dict, expect: str | None) -> bool:
 def withdraw(root: Path, n: int, sha: str) -> bool:
     """ORCH-1591: takes back a kept OK of #n for `sha` (its members' OKs no longer hold). Only a kept one."""
     with _verdict_lock(root):
-        data = read_verdicts(root)
+        data = _load_verdicts(root)
         cur = data.get(str(n))
         if not (cur and cur.get("sha") == sha and cur.get("kept_from")):
             return False
@@ -383,7 +457,7 @@ def store_call_verdict(root: Path, n: int, sha: str, line: str, by: str) -> dict
         why = "first look found nothing High or Medium"
     rec = {"sha": sha, "verdict": "ok", "line": why, "by": by, "at": tickets.now()}
     with _verdict_lock(root):
-        data = read_verdicts(root)
+        data = _load_verdicts(root)
         cur = data.get(str(n))
         if cur and cur.get("sha") == sha:
             return None
@@ -405,7 +479,7 @@ def link_fix(root: Path, n: int, fix: int, by: str) -> dict:
         raise Refused(f"Pull request #{n} is not waiting for a security review.")
     _may_record(root, n, e)
     with _verdict_lock(root):
-        data = read_verdicts(root)
+        data = _load_verdicts(root)
         rec = data.get(str(n))
         if not rec or rec.get("sha") != e["sha"] or rec.get("verdict") != "problems":
             raise Refused(f"Pull request #{n} has no problems verdict to fix.")
@@ -451,7 +525,7 @@ def _held_line(w, tid: str | None) -> str | None:
         return None
 
 
-BACKLOG_LINE = "sits in Backlog, where nothing starts it: set it to Ready"
+BACKLOG_LINE = "sits in Backlog, where nothing starts it: set it to To do"
 
 
 def _unpark(w, n: int, e: dict) -> list[str]:
@@ -477,11 +551,11 @@ def _unpark(w, n: int, e: dict) -> list[str]:
 
     r = w.act(f"review-ready:#{n} {tid}", go)
     if not r:  # dry run
-        return [f"#{n}: would move the security review {key} from Backlog to Ready"]
+        return [f"#{n}: would move the security review {key} from Backlog to To do"]
     if r.get("err"):
         w.did[-1] = f"review-ready:#{n} {tid} failed"
         return [f"#{n}: the security review {key} {BACKLOG_LINE} ({r['err']})"]
-    return [f"#{n}: the security review {key} was in Backlog; moved to Ready so it starts by itself"]
+    return [f"#{n}: the security review {key} was in Backlog; moved to To do so it starts by itself"]
 
 
 def _open(w, tid: str | None) -> bool:
@@ -1007,13 +1081,27 @@ def _fix_hits(files: list[str], of: int) -> list[str]:
     return [f for f in files if not _TEST.search(f)] or [f"the fix of the security finding of #{of}"]
 
 
+def _same_commit(verdicts: dict, n: int, sha: str) -> list[int]:
+    """The other pull requests whose review found problems in this very commit. Two pull requests can end in
+    the same commit (one took the other's branch in), and then each has its own review: an OK under one number
+    never hides what the review under the other one found (#5832 and #6160)."""
+    out = []
+    for k, v in verdicts.items():
+        with contextlib.suppress(TypeError, ValueError):
+            if isinstance(v, dict) and v.get("verdict") == "problems" and sha and v.get("sha") == sha:
+                if int(k) != n:
+                    out.append(int(k))
+    return sorted(out)
+
+
 def _merged_rows(
-    w, pats: tuple[str, ...], fixers: dict[int, int] | None = None
+    w, pats: tuple[str, ...], fixers: dict[int, int] | None = None, verdicts: dict | None = None
 ) -> tuple[list[dict], list[str]]:
     """What is really in the next release: every first-parent change on develop since main, its full file
     list (renames as both names) and its pull request. A matched change no pull request can be found for, or
     whose merged head is unknown, holds the release. A pull request linked as the fix of a "problems" verdict
-    (fixers) counts as matched, also as a member of a merge queue group (#1568)."""
+    (fixers) counts as matched, also as a member of a merge queue group (#1568). A pull request whose review
+    found problems in a commit merged here under another number is in the release as well (_same_commit)."""
     from orch.releasekeeper import queue_merge
 
     prs: dict[int, dict] = {}
@@ -1048,6 +1136,15 @@ def _merged_rows(
         row = prs.setdefault(int(n), {"number": int(n), "title": c.get("title"), "url": c.get("url")})
         row["headRefOid"] = head
         row["hits"] = sorted(set(row.get("hits") or []) | set(hits))
+    if any(isinstance(v, dict) and v.get("verdict") == "problems" for v in (verdicts or {}).values()):
+        for n, row in list(prs.items()):
+            head = str(row.get("headRefOid") or "")
+            inside = [(n, head)] + [(m, str(mh)) for m, mh, _ in w.group_steps(n, head, pats) or []]
+            for m, mh in inside:
+                for k in _same_commit(verdicts or {}, m, mh):
+                    url = f"https://github.com/{w.cfg.repo}/pull/{k}"
+                    twin = {"number": k, "title": f"the same commit as #{m}", "url": url, "headRefOid": mh}
+                    prs.setdefault(k, {**twin, "hits": row["hits"]})
     return list(prs.values()), holds
 
 
@@ -1066,10 +1163,11 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
     lines: list[str] = _limit_answered(w, sec, role, window)
     waiting: dict[str, str] = {}  # merged pull requests the limit holds back: {number: merged head}
     fixers = _fixers(verdicts)
-    merged, holds = _merged_rows(w, pats, fixers)
+    merged, holds = _merged_rows(w, pats, fixers, verdicts)
     heads = {int(p["number"]): str(p.get("headRefOid") or "") for p in merged}
     rows = [(p, True) for p in merged]
-    rows += [(p, False) for p in w.open_prs() if not p.get("isDraft")]
+    unmerged = w.open_prs()
+    rows += [(p, False) for p in unmerged if not p.get("isDraft")]
     open_numbers = {int(p["number"]) for p, m in rows if not m}
     linked: dict = {}
 
@@ -1186,13 +1284,14 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
     if waiting:
         lines += _limit_card(w, sec, role, window, cap, waiting)
     lines += _end_lines(w, sec, role, verdicts, set(heads) | open_numbers, fixed_now)
-    if len(sec["prs"]) > KEEP:  # only pull requests no longer in a release or open are let go
-        live = {str(p["number"]) for p, _ in rows}
-        old = sorted(
-            (k for k in sec["prs"] if k not in live), key=lambda k: str(sec["prs"][k].get("at") or "")
-        )
-        for k in old[: len(sec["prs"]) - KEEP]:
-            sec["prs"].pop(k, None)
+    # what still counts: open (drafts too), in the next release, and the members a group's OK leans on
+    live = set(heads) | {int(p["number"]) for p in unmerged}
+    for e in [sec["prs"].get(str(n)) or {} for n in live]:
+        for item in e.get("members") or []:
+            with contextlib.suppress(TypeError, ValueError, IndexError):
+                live.add(int(item[0]))
+    sec["live"] = sorted(live)
+    sec["prs"] = let_go(sec["prs"], live)
     return lines, holds
 
 
@@ -1306,6 +1405,11 @@ def queue_hold(root: Path, repo: str, base: str, number: int, head: str, files) 
     v = verdicts.get(str(n)) or {}
     if str(e.get("owner_ok") or "").lower() == head:
         return None
+    for k in _same_commit(verdicts, n, head):  # the same commit, found bad under another number
+        other = entries(root).get(str(k)) or {}
+        if int(verdicts[str(k)].get("fixed_by") or 0) <= 0 and other.get("owner_ok") != head:
+            line = " ".join(str(verdicts[str(k)].get("line") or "").split())[:160]
+            return QUEUE_PROBLEMS + f" (reviewed as #{k}: {line})"
     if str(v.get("sha") or "").lower() == head:
         if v.get("verdict") == "ok":
             return None
