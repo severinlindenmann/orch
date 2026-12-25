@@ -161,7 +161,84 @@ def na(proj, run, tmp_path, monkeypatch, request):
     # add-on's Python alone took over 2 s and its rows came as needs-unavailable (ORCH-3900). The tests of a
     # late add-on have a saved answer and are held to FAST_BUDGET, not to this.
     monkeypatch.setattr(needs_mod, "PULL_TIMEOUT", 30)
+    monkeypatch.setattr(needs_mod, "FRESH_FOR", 0)  # asked every time; the tests of ORCH-5741 below set it
     return SimpleNamespace(folder=folder, spawned=spawned)
+
+
+@pytest.fixture
+def asked(na, monkeypatch):
+    """The add-ons a needs starts a process for, with an answer that stands for a minute."""
+    monkeypatch.setattr(needs_mod, "FRESH_FOR", 60)
+    monkeypatch.setattr(needs_mod, "FAST_BUDGET", 30)  # heard however busy the machine is
+    started = []
+    real = needs_mod._Pull.start
+    monkeypatch.setattr(needs_mod._Pull, "start", lambda self: started.append(self.name_) or real(self))
+    return started
+
+
+def test_asked_twice_in_a_row_starts_no_addon_process_the_second_time(na, asked, proj):
+    """ORCH-5741: 12,578 `orch needs` a day started one process per add-on each time."""
+    first = compute(proj)
+    assert asked == ["hello"] and [r["id"] for r in first] == ["hello:x"]
+    assert compute(proj) == first
+    assert asked == ["hello"] and na.spawned == []
+
+
+def test_an_answer_past_its_time_is_asked_again(na, asked, proj, monkeypatch):
+    compute(proj)
+    old = time.time() - 61
+    os.utime(proj / ".orch/run/needs-cache/hello.asked", (old, old))
+    (proj / "rows.json").write_text(json.dumps([_row(key="new")]), encoding="utf-8")
+    assert [r["id"] for r in compute(proj)] == ["hello:new"]
+
+
+@pytest.mark.parametrize(
+    "what", ["own file", "own folder", "ticket with its data", "ticket it names", "command"]
+)
+def test_a_change_the_answer_is_about_asks_the_addon_at_once(na, asked, proj, run, what):
+    tid, other = _ticket(run, "Named"), _ticket(run, "Other")
+    own = proj / ".orch" / "addons" / "hello" / "data"
+    own.mkdir(parents=True)
+    (own / "state.json").write_text("{}")
+    (proj / "rows.json").write_text(json.dumps([_row(ticket=tid)]), encoding="utf-8")
+    time.sleep(0.05)  # what was written before is before
+    compute(proj)
+    run("log", other, "a note on a ticket it does not speak of")
+    compute(proj)
+    assert asked == ["hello"]
+    if what == "own file":
+        (own / "state.json").write_text('{"a": 1}')
+    elif what == "own folder":
+        (own / "state.json").unlink()
+    elif what == "ticket with its data":
+        p = proj / ".orch" / "tickets" / f"{other}.json"
+        p.write_text(json.dumps({**json.loads(p.read_text(encoding="utf-8")), "ext": {"hello": {}}}))
+    elif what == "ticket it names":
+        run("log", tid, "a note")
+    else:
+        assert run("hello", "done-with-it")[0] is not None
+    compute(proj)
+    assert asked == ["hello", "hello"]
+
+
+def test_a_late_addon_is_refreshed_once_not_on_every_look(na, asked, proj, monkeypatch):
+    """An add-on that answers late was asked by a new background process on every look."""
+    monkeypatch.setattr(needs_mod, "FAST_BUDGET", 0.6)
+    compute(proj)
+    (proj / ".orch/run/needs-cache/hello.asked").unlink()
+    (proj / "mode.txt").write_text("late")
+    compute(proj)
+    assert na.spawned == ["hello"]
+    assert needs_mod.refresh(proj, "hello") is True
+    compute(proj)
+    assert na.spawned == ["hello"]
+
+
+def test_a_failed_answer_is_never_kept(na, asked, proj):
+    (proj / "mode.txt").write_text("broken")
+    compute(proj)
+    compute(proj)
+    assert asked == ["hello", "hello"]
 
 
 def test_addon_rows_are_added_and_cached(na, proj, run):
@@ -565,6 +642,9 @@ def test_a_finished_ticket_wait_nobody_started_is_named(proj, run):
     code, out, _ = run("wait", waiting, "--on", f"ticket:{other}")
     assert code == 0 and "orch needs" in out and "orch run start" in out
     assert _rows(run) == []  # not over yet
+    # something here starts waiting tickets; with nothing that does it is listed at once (ORCH-5105,
+    # test_tickets_wait.py)
+    assert run("run", "tend", "--wakes")[0] == 0
     assert run("ticket", "status", other, "done", "--summary", "did it")[0] == 0
     assert not [r for r in _rows(run) if r["ticket"] == waiting]  # just over: a watcher may be about to
     p = proj / ".orch" / "tickets" / f"{other}.json"

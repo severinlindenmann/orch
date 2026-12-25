@@ -239,6 +239,15 @@ test('more lanes than click-throughs start only as many as needed', async () => 
   assert.deepEqual([...lanesUsed], [0]);
 });
 
+test("GitHub's 4-processor Linux runs three lanes, everything else two, the variable wins", () => {
+  const { lanesFor } = require('../clickthrough/run.cjs');
+  assert.equal(lanesFor({ GITHUB_ACTIONS: 'true' }, 4, 'linux'), 3);
+  assert.equal(lanesFor({ GITHUB_ACTIONS: 'true' }, 2, 'linux'), 2);
+  assert.equal(lanesFor({ GITHUB_ACTIONS: 'true' }, 10, 'darwin'), 2);
+  assert.equal(lanesFor({}, 16, 'linux'), 2);
+  assert.equal(lanesFor({ CLICKTHROUGH_LANES: '1', GITHUB_ACTIONS: 'true' }, 4, 'linux'), 1);
+});
+
 // ORCH-1652: d-private left a git folder with no commit in the shared lane workspace, so k-copies-cleanup made no copy
 // whenever both landed on the same lane. After each click-through the lane gets its seeded git folder and settings back.
 test('after a click-through the lane workspace gets its seeded git folder and settings of this computer back', () => {
@@ -498,6 +507,28 @@ test('a click-through leaves no route on the context for the next one, also when
     assert.deepEqual(r.problems.map(p => p.split(' (at')[0]), problems);
     assert.deepEqual(did, ['page closed', 'routes off']);
   }
+});
+
+// 25 Dec, group #6650: f-pinned-merge had passed, its stand-in still read an /api/state answer when the page and context
+// closed: "apiResponse.json: Response has been disposed" ended the whole runner, with no word on which one it was
+test('an error nobody waited for fails its own click-through by name, a page closed under a stand-in only says so', async () => {
+  const { runOne, lateError } = require('../clickthrough/run.cjs');
+  const page = { on() {}, close: async () => {} }, ctx = { newPage: async () => page, unrouteAll: async () => {} };
+  const start = (file, run = async () => {}) => runOne(ctx, { base: 'http://127.0.0.1:1', dir: '/tmp/x' }, { file, name: file, run }, {});
+  const error = (text, file) => Object.assign(new Error(text), { stack: `${text}\n    at /w/clickthrough/features/${file}:19:28` });
+  const DISPOSED = 'apiResponse.json: Response has been disposed', said = [], log = l => said.push(l);
+  const passed = await start('f-late.cjs'), other = await start('f-other.cjs');
+  lateError(error(DISPOSED, 'f-late.cjs'), log);
+  lateError(error('"route.fetch: Request context disposed.', 'f-late.cjs'), log);
+  assert.deepEqual(passed.problems, []);
+  assert.match(said.join(), /after f-late\.cjs: its page closed while a stand-in was at work \(at f-late\.cjs:19\)/);
+  lateError(error('its stand-in is broken', 'f-late.cjs'), log);
+  assert.match(passed.problems.join(), /nobody waited for: its stand-in is broken \(at f-late\.cjs:19\)/);
+  assert.match(said.at(-1), /^FAILED {2}f-late\.cjs: /);
+  const during = await start('f-during.cjs', async () => lateError(error(DISPOSED, 'f-during.cjs'), log));
+  assert.match(during.problems.join(), /Response has been disposed/, 'while it runs the same error counts');
+  assert.deepEqual(other.problems, []);
+  assert.throws(() => lateError(new Error('of the runner itself'), log), /of the runner itself/);
 });
 
 // 25 Dec, group #6555: a tab d-addon-own-kit left open when it failed took the one answer of z-update's update

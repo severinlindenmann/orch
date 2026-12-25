@@ -390,6 +390,18 @@ def _yes(given: list[dict], peer: str, kind: str) -> str | None:
     return "always" if any(g.get("mode", "permanent") == "permanent" for g in hits) else "once"
 
 
+def _here(root: Path, live: list[dict], peer: str, kind: str) -> str | None:
+    """What this workspace gave `peer`, as `_yes` says it. A one-time allow that was used up counts no more
+    (ORCH-5125): the next task is asked again. An Always from the Always list (grants.py) counts."""
+    from orch import grants
+
+    open_ = [g for g in live if not (g.get("mode") == "once" and g.get("used"))]
+    grant = _yes(open_, peer, kind)
+    if grant != "always" and grants.fits(root, peer, grants.V1_ACTION[kind]) is not None:
+        return "always"
+    return grant
+
+
 def _state(allowed, grant: str | None) -> str:
     """One right on a workspace card (ORCH-4229): `no` the relay does not allow it (the admin decides),
     `always` an Always is in place, `yes` allowed once, `ask` allowed but asked each time."""
@@ -413,6 +425,10 @@ def _tags(v) -> list[str]:
         if isinstance(v, list)
         else []
     )
+
+
+def _ways(out, inbound) -> str:
+    return "both" if out and inbound else "out" if out else "in" if inbound else "none"
 
 
 def _cards(root: Path, got: list[dict], gave: list[dict]) -> dict:
@@ -450,25 +466,26 @@ def _cards(root: Path, got: list[dict], gave: list[dict]) -> dict:
             continue
         pid = w["id"]
         cs, af = w.get("can_send") or {}, w.get("accepts_from") or {}
-        out_ok = bool(cs.get("text")) and bool(cs.get("files"))
-        in_ok = bool(af.get("text")) and bool(af.get("files"))
+        texts, files = (_ways(cs.get(k), af.get(k)) for k in ("text", "files"))
         card: dict = {
             "id": pid,
             "name": plain(w.get("name") or pid, 60),
             **_look(w.get("icon"), w.get("color")),
             "online": w.get("online") is True,
             "tags": _tags(w.get("tags")),
-            "messages": "both" if out_ok and in_ok else "out" if out_ok else "in" if in_ok else "none",
+            "messages": texts,
             "you": {
                 "tasks": _state(cs.get("delegate"), _yes(a["received"], pid, "delegate")),
                 "work": _state(cs.get("start"), _yes(a["received"], pid, "start")),
             },
             "they": {
-                "tasks": _state(af.get("delegate"), _yes(live, pid, "delegate")),
-                "work": _state(af.get("start"), _yes(live, pid, "start")),
+                "tasks": _state(af.get("delegate"), _here(root, live, pid, "delegate")),
+                "work": _state(af.get("start"), _here(root, live, pid, "start")),
             },
             "link": f"app:chat/{pid}",
         }
+        if files != texts:  # ORCH-5368: texts may be allowed where files are not
+            card["files"] = files
         if w.get("description"):  # UNTRUSTED when the workspace wrote it: shown as plain text only
             card["description"] = plain(w["description"], 200)
         if not card["online"] and (seen := _stamp(w.get("last_seen"))):
@@ -740,7 +757,7 @@ def _peer_items(
         if e.get("update") in ("result", "failure"):
             item["auto"] = True
         pid = e["to"]
-        name = relay.name_of(root, pid)
+        name = relay._shown_name(root, pid, "them")
         if e["type"] == "file":
             item["file"] = {"name": line, **({"size": str(e["extra"])} if e.get("extra") else {})}
         elif e["type"] in ("delegate", "start"):
@@ -899,9 +916,11 @@ def view(root: Path) -> dict:
             }
         )
         return out
-    with contextlib.suppress(Exception):  # the admin's settings changed: pick them up now
-        relay.auto_refresh(root)
-    relay.send_waiting(root)  # ORCH-2312: the open page sends what waits; no `orch relay` command needed
+    down = relay.away(root)  # ORCH-5125: never "Connected" while the relay gives no answer
+    if not down:
+        with contextlib.suppress(Exception):  # the admin's settings changed: pick them up now
+            relay.auto_refresh(root)
+        relay.send_waiting(root)  # ORCH-2312: the open page sends what waits; no `orch relay` command needed
     got, gave = _received(root), _sent(root)
     cards = _cards(root, got, gave)
     peers = cards["items"] or cards["phones"]
@@ -930,6 +949,13 @@ def view(root: Path) -> dict:
             "status": {"label": "Not connected", "tone": "warn"},
             "link": {"label": "Connect Relay", "to": "app:settings/phone"},
         }
+    elif down:
+        out["notice"] = (
+            "The relay can't be reached. You can keep writing. Messages wait here and go out by themselves."
+            " Nothing is lost."
+        )
+        out["notice_tone"] = "warn"
+        out["header"] = {"status": {"label": "Not reachable", "tone": "warn"}}
     elif idle := relay.idle_notices(root):  # ORCH-2798: a phone or workspace is removed soon for silence
         out["notice"] = _idle_notice(idle)
         out["notice_tone"] = "warn"
@@ -943,6 +969,8 @@ def view(root: Path) -> dict:
         out["blocks"].append(trust)
     if peers and "link" not in out["header"]:
         out["header"]["link"] = {"label": "Open Chat", "to": "app:chat"}  # where the conversations are
+    if down or relay.key_refused(root):
+        cards["unreachable"] = True  # nobody is shown as online: it cannot be known
     out["blocks"].append(cards)
     return out
 
@@ -1004,8 +1032,8 @@ def needs(root: Path, now: dt.datetime | None = None) -> list[dict]:
                     "source": "relay",
                     "kind": "relay:device-key",
                     "ticket": None,
-                    "title": f"Check {name} in Contacts",
-                    "text": f"{name} paired again and cannot answer yet. Open Relay, Contacts to accept it.",
+                    "title": f"Check {name} on the Relay page",
+                    "text": f"{name} paired again and cannot answer yet. Open Relay to accept it.",
                     "tone": "warn",
                     "since": c.get("accepted_at") or now.strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "actions": [{"label": "Later", "later": True}],

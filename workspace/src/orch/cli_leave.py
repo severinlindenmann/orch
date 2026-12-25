@@ -119,6 +119,16 @@ def _launcher_row() -> dict:
     )
 
 
+def settings_checks(root: Path) -> list[dict]:
+    """One problem row when .orch/config.toml cannot be read, else one per value orch does not use."""
+    from orch import settingsfile
+
+    bad = settingsfile.problem(root)
+    if bad:
+        return [_row("settings file", False, bad["text"], bad["fix"])]
+    return [_row(f"setting {v['key']}", False, v["text"], v["fix"]) for v in settingsfile.ignored(root)]
+
+
 def install_checks(root: Path) -> list[dict]:
     rows = [_launcher_row()]
     if (root / ".git").exists():
@@ -160,10 +170,14 @@ def install_checks(root: Path) -> list[dict]:
             "Run: orch init",
         )
     )
+    rows += settings_checks(root)
     bad = addons.list_problem(root)
     if bad:  # every add-on reads as off then, and nothing else says why (ORCH-5552)
         rows.append(_row("add-on list", False, bad["text"], bad["fix"]))
-    agents = skills.detected_agents(root)
+    try:
+        agents = skills.detected_agents(root)
+    except (Refused, OSError):  # the settings file cannot be read (its own row): the other checks still run
+        agents = skills.detected_agents(None)
     if linked:  # ORCH-3309: every skill that is on reaches every agent kind, the workspace's own too
         try:
             missing = skills.missing_links(root, agents)
@@ -579,7 +593,10 @@ def doctor(root: Path) -> dict:
         from orch import init as init_mod
 
         # what orch init no longer prints (ORCH-4900); its label column becomes "Label: fact"
-        rows += [_row("setup", True, re.sub(r" {2,}", ": ", f)) for f in init_mod.setup_facts(root)]
+        try:
+            rows += [_row("setup", True, re.sub(r" {2,}", ": ", f)) for f in init_mod.setup_facts(root)]
+        except (Refused, OSError):
+            pass  # they come from the settings file, which has its own problem row (ORCH-5110)
         rows.append(_row("background work", True, procs.power_words(root)))  # ORCH-2407: the limits, in words
     mac = folder_row(root)  # report r-1119-1255-ws-6: launchd jobs die in Documents
     if mac:
@@ -647,8 +664,10 @@ def _home_keys(root: Path) -> list[str]:
     except Refused:
         return []
     done = []
+    from orch.workspace_move import FOLDER_KEYED
+
     key = config._perm_key(root)
-    for fn in ("permissions.json", "copies.json"):
+    for fn in FOLDER_KEYED:
         if adapters._drop_json_key(home / fn, [], key):
             done.append(fn)
     ports = home / "ports.json"

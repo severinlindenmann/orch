@@ -109,7 +109,7 @@ def freeze_ask(root, store, ticket, kind, data, value, ext=None):
 
 
 def derive(root, store, ticket, tickets=None):
-    tickets = orchcli.tickets(root) if tickets is None else tickets
+    tickets = orchcli.own_tickets(root) if tickets is None else tickets
     tid = ticket["id"]
     journal = store.journal_read()  # once per derive; passed down
     ents = authority.entries(store, ticket, journal)
@@ -509,7 +509,7 @@ def next_step(root, order):
         order = ticket["id"]
         if authority.closed(ticket):  # a person closed the order: the run is over, nothing to plan or write
             return {"order": order, "step": "done", "closed": True}
-        tickets = orchcli.tickets(root)
+        tickets = orchcli.own_tickets(root)
         d = derive(root, store, ticket, tickets)
         _measure(root, d)
         _log_ignored(root, store, order, d)
@@ -558,7 +558,10 @@ def next_step(root, order):
         if d["kind"] == "autopilot":
             d["grant_valid"] = any(clock() < g["until"] for g in autopilot.grants_of(store, ticket))
         refresh(root, store, order, d)
-        return _step(d)
+        step = _step(d)
+        if d["shipped"] and _left_open(ticket):  # shipped, but the ticket was never finished (ORCH-5115)
+            step["finish"] = f"Write the summary, then run: orch factory ship {order}"
+        return step
 
 
 # ---- crew, change, tiny, stop, ship ---------------------------------------------------------------------------
@@ -586,7 +589,7 @@ def crew_add(root, order, task):
     store = Store(root)
     with store.locked():
         ticket = commands.order_ticket(root, order)
-        tickets = orchcli.tickets(root)
+        tickets = orchcli.own_tickets(root)
         d = started_state(root, store, ticket, tickets)
         t = d["tasks"].get(task)
         if t is None:
@@ -735,19 +738,41 @@ def stop(root, order, data):
         return info
 
 
+def _left_open(ticket):
+    """The order's ticket still counts as open work: not closed, not in Review and not waiting for its sub-tickets
+    (core sends it on when the last of those is finished)."""
+    if ticket.get("status") == "waiting":
+        return (ticket.get("waiting_on") or {}).get("kind") != "tickets"
+    return not authority.closed(ticket) and ticket.get("status") != "review"
+
+
 def ship(root, order):
+    """Record the shipping, then finish the order's ticket through core (ORCH-5115): Done, or Review where agents may
+    not finish. When core keeps it open (no summary, an open question) the helper gets core's reason and runs ship
+    again: the shipping is recorded once, only the finishing is tried again."""
     store = Store(root)
     with store.locked():
         ticket = commands.order_ticket(root, order)
-        d = started_state(root, store, ticket)
-        if not d["finished"]:
-            raise Refused("The owner has not said Ship it yet.", "not_allowed")
-        if not d["ship_ok"]:
-            raise Refused("Only a person's Ship it ships.", "not_allowed")
-        store.journal_append({"type": "shipped", "order": d["tid"], "by": d["ship_by"]})
-        d = derive(root, store, commands.order_ticket(root, d["tid"]))
+        d = derive(root, store, ticket)
+        if not (d["shipped"] and _left_open(ticket)):
+            d = started_state(root, store, ticket)
+            if not d["finished"]:
+                raise Refused("The owner has not said Ship it yet.", "not_allowed")
+            if not d["ship_ok"]:
+                raise Refused("Only a person's Ship it ships.", "not_allowed")
+            store.journal_append({"type": "shipped", "order": d["tid"], "by": d["ship_by"]})
+            d = derive(root, store, commands.order_ticket(root, d["tid"]))
+        # before the finish: core takes no write of an agent on a closed ticket
         refresh(root, store, d["tid"], d)
-        return {"order": d["tid"], "step": "done"}
+        try:
+            done = orchcli.call(root, "ticket", "status", d["tid"], "done", write=True)
+        except Refused as error:
+            raise Refused(
+                f"The order is recorded as shipped, but its ticket is still open. {error} "
+                f"Then run again: orch factory ship {d['tid']}",
+                error.code,
+            ) from None
+        return {"order": d["tid"], "step": "done", "status": done.get("status")}
 
 
 def reconcile(root):

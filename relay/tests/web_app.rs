@@ -1309,6 +1309,33 @@ async fn old_browser_links_obey_the_switch_and_rights_and_stop_by_the_admins_but
     );
 }
 
+/// ORCH-5154: the history line of the cut counts one link as one ("1 old browser link stopped").
+#[tokio::test]
+async fn the_history_line_of_one_stopped_old_browser_link_is_singular() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    old_link(&t, &[&a]);
+    let (s, v) = t
+        .admin_json("POST", "/admin/api/old-browser-links/stop", None)
+        .await;
+    assert_eq!((s, v["stopped"].as_i64()), (200, Some(1)));
+    let line = |t: &T| {
+        let c = t.app.db.lock().unwrap();
+        c.query_row(
+            "SELECT what FROM relay_history WHERE kind='old_links' ORDER BY seq DESC LIMIT 1",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(line(&t), "1 old browser link stopped");
+    old_link(&t, &[&a]);
+    old_link(&t, &[&a]);
+    t.admin_json("POST", "/admin/api/old-browser-links/stop", None)
+        .await;
+    assert_eq!(line(&t), "2 old browser links stopped");
+}
+
 #[tokio::test]
 async fn old_browser_links_stop_by_themselves_after_the_grace_time() {
     let t = start().await;
@@ -1803,7 +1830,8 @@ async fn the_installed_app_has_its_manifest_worker_and_icons() {
     assert_eq!(f.headers()["x-frame-options"], "SAMEORIGIN");
     assert!(f.text().await.unwrap().contains("/app/frame.js"));
     let fj = get("/app/frame.js").await.unwrap();
-    assert!(fj.text().await.unwrap().contains("OPF1"));
+    let fj = fj.text().await.unwrap();
+    assert!(fj.contains("OPF1") && fj.contains("OPF2"));
     assert!(page
         .text()
         .await
@@ -2859,6 +2887,21 @@ async fn a_new_browser_reads_what_the_persons_phone_could_and_the_phone_stays_as
         ["For the phone", "For everyone"],
         "a phone reads its own texts only, as before"
     );
+    // ORCH-5459: the page learns which devices are this person's; another person's is not among them
+    let ben = person(&t, "Ben", rights(&[(&a, "member")])).await;
+    sign_in(&t, &ben).await;
+    let me = get_json(&t, &ck, "/app/me").await;
+    let mut own: Vec<&str> = me["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    own.sort();
+    let web = device_of(&t, &ida.id);
+    let mut want = [phone.0.as_str(), web.as_str()];
+    want.sort();
+    assert_eq!(own, want);
 }
 
 #[tokio::test]

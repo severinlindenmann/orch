@@ -58,6 +58,29 @@ def test_paste_connects_through_the_same_path_as_the_command(proj, run, pub, mon
     assert (cfg["url"], cfg["workspace"], cfg["token"]) == (pub.url, WS, pub.token)
 
 
+def test_connect_takes_the_token_off_the_command_line(proj, run, pub, monkeypatch):
+    """ORCH-5170: as `orch relay connect`: hidden typing at a terminal, else standard input."""
+    from orch import cli_clients, term
+
+    def saved():
+        f = proj / ".orch/secrets/publish.json"
+        token = json.loads(f.read_text())["token"]
+        f.unlink()
+        return token
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(f"\n{pub.token}\n"))
+    code, out, err = run("publish", "connect", pub.url, "--workspace", WS)
+    assert code == 0 and pub.token not in out + err, (out, err)
+    assert saved() == pub.token
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    code, out, err = run("publish", "connect", pub.url, "--workspace", WS)
+    assert code == 2 and "typing stays hidden" in err and not (proj / ".orch/secrets/publish.json").exists()
+    monkeypatch.setattr(term, "is_terminal", lambda s: True)
+    monkeypatch.setattr(cli_clients.getpass, "getpass", lambda prompt: pub.token)
+    assert run("publish", "connect", pub.url, "--workspace", WS)[0] == 0
+    assert saved() == pub.token
+
+
 def test_connect_without_values_says_how(proj, run):
     turn_on(proj, "publish")
     code, _, err = run("publish", "connect")

@@ -39,6 +39,13 @@ OWNER=${SUDO_USER:-}; [ -n "$OWNER" ] && [ "$OWNER" != root ] || { echo "Run it 
 PLIST=/Library/LaunchDaemons/io.orch.mac-runner.plist; LOOP=/Library/LaunchDaemons/io.orch.mac-runner-loop.plist
 SRC=$(cd "$(dirname "$0")" && pwd)
 
+# a running job is never killed by a rerun: step 1 stops the loop and every program of the runner user, which would
+# fail the job in the middle (the edge runner's setup has the same rule). ORCH_SETUP_FORCE=1 stops it anyway.
+if [ "${ORCH_SETUP_FORCE:-}" != 1 ] && pgrep -U "$U" -f 'Runner\.Worker' >/dev/null 2>&1; then
+  echo "A CI job is running on this Mac right now; run setup again when the runner is idle (or: sudo ORCH_SETUP_FORCE=1 bash $0)." >&2
+  exit 1
+fi
+
 # A change of a user record can wait for a macOS window ("... would like to administer your computer") when sudo
 # was started by a program that has not been allowed that (seen live 22 Nov: a helper's sudo waited forever).
 # Each change gets two minutes; then setup stops and says what to do.

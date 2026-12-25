@@ -1,4 +1,4 @@
-//! Files: the server only ever holds the encrypted blob (crypto.md, OPF1).
+//! Files: the server only ever holds the encrypted blob (crypto.md, OPF2 and OPF1).
 use crate::db::{self, FileRow, Workspace};
 use crate::err::{ApiError, ApiResult};
 use crate::{util, web, State};
@@ -9,7 +9,11 @@ use serde_json::{json, Value};
 
 /// File page: no inline script or eval; previews use blob: URLs made by file.js (img, media, the PDF frame) and the
 /// sandboxed /_/frame.html for HTML pages.
-pub const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob: https:; media-src blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+pub const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/// The blob formats this server takes (crypto.md section 1), said in `whoami` as `file_formats`: OPF2 is in pieces
+/// (ORCH-5321), OPF1 comes from older workspaces.
+pub const FORMATS: [&str; 2] = ["OPF1", "OPF2"];
 
 fn blob_path(st: &State, id: &str) -> std::path::PathBuf {
     st.cfg.blobs_dir().join(id)
@@ -101,7 +105,7 @@ pub struct Incoming {
 }
 
 impl Incoming {
-    /// Checks the first bytes of the part (`OPF1`, crypto.md); a part that is no encrypted file is removed.
+    /// Checks the first bytes of the part (`FORMATS`); a part that is no encrypted file is removed.
     pub fn new(part: PartFile, len: u64) -> ApiResult<Self> {
         use std::io::Read;
         let mut head = [0u8; 4];
@@ -109,10 +113,10 @@ impl Incoming {
             || std::fs::File::open(&part.path)?
                 .read_exact(&mut head)
                 .is_err()
-            || &head != b"OPF1"
+            || !(FORMATS.iter().any(|f| f.as_bytes() == head))
         {
             return Err(ApiError::invalid(
-                "The body is not an encrypted orch file (it must start with OPF1 and be at least 32 bytes).",
+                "The body is not an encrypted orch file (it must start with OPF2 or OPF1 and be at least 32 bytes).",
             ));
         }
         Ok(Incoming {
