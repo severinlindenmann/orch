@@ -1951,7 +1951,7 @@ def _inbox_line(i: dict, root: Path) -> str:
     }.get(m["type"], lambda: "")()
     if m["type"] in ("delegate", "start"):
         al = i["allowed"]
-        hint = f"[not allowed yet - ask the human to run: orch relay allow {m['id']} --once|--permanent]"
+        hint = f"[not allowed yet - ask the person to run: orch relay allow {m['id']} --once|--permanent]"
         detail += f"  [allowed: {al}]" if al else f"  {hint}"
     return f"{head}: {detail}{tail}".replace(": " + tail, tail)
 

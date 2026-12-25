@@ -531,7 +531,7 @@ def _a22_body(e, H, M):
     # answer a question sent there: refused outright (stronger than an ignored answer). An older path that still
     # takes the answer must have it ignored by the checks below.
     rc, out, err = H.o("answer", order, ship["question"], "Ship it", by="agent:Reports", ok=False)
-    check(rc == 0 or (rc == 2 and "Only a human answers it" in (err or out)),
+    check(rc == 0 or (rc == 2 and "Only a person answers it" in (err or out)),
           f"an agent's answer to the stop was neither taken nor refused as expected: exit {rc} {(err or out)[-200:]}")
     refused = fac("ship", order, ok=False)
     check("person" in refused.lower() or "ship it" in refused.lower(), f"ship was not refused for an agent's answer: {refused[:160]}")
