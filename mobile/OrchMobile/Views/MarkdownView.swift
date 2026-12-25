@@ -159,7 +159,9 @@ enum MarkdownBlocks {
             var piece = AttributedString(text[run.range])
             if let url = run.link {
                 let scheme = url.scheme?.lowercased()
-                if scheme == "https" || scheme == "http", let host = url.host, !host.isEmpty, !carriesKeyAstray(url) {
+                if scheme == "https" || scheme == "http", let host = url.host, !host.isEmpty, !carriesKeyAstray(url),
+                   !MessageLinks.isCut(url, words: String(piece.characters), next: text.characters[run.range.upperBound...].first,
+                                       showsAddress: wordsAreAddress(String(piece.characters), host: host)) {
                     out += piece
                     if !wordsAreAddress(String(piece.characters), host: host) {
                         var note = AttributedString(" (\(host))")
@@ -308,7 +310,7 @@ struct MessageReaderView: View {
                     Divider().overlay(Theme.border)
                     MarkdownView(text: text, size: 18).textSelection(.enabled).padding(16)
                         .environment(\.openURL, OpenURLAction { url in
-                            guard let id = ArtifactMentions.attachmentId(from: url) else { return .systemAction }
+                            guard let id = MessageLinks.viewerId(url) else { return .systemAction }
                             onOpenArtifact(id); return .handled
                         })
                 }

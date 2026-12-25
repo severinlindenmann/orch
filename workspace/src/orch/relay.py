@@ -7837,9 +7837,40 @@ def _applied_or_none(root: Path, m: dict) -> str | None:
     return _listed(root, m, "applied", _applied_ticket)
 
 
+def _is_load(m: dict) -> bool:
+    """A phone opened a ticket and asks for its full page (Load on open, ORCH-3541)."""
+    body = m.get("body")
+    phone = m.get("type") == "text" and str(m.get("from", "")).startswith("ph_")
+    return phone and isinstance(body, dict) and body.get("load") is True
+
+
+def _answer_loads(root: Path, msgs: list[dict]) -> bool:
+    """The loads of this pull, answered now: a person looks at "Loading…" and the phone gives up after 30 s,
+    while the next automation pass can be a minute away in a busy workspace. Only loads: every other message
+    is left to the pass. What fails here stays not seen, so inbox() takes it.
+    True: loads came, nothing else, and all of them were answered."""
+    loads = [m for m in msgs if _is_load(m)]
+    if not loads:
+        return False
+    from orch import phone_view
+
+    for m in loads:
+        with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError), locked(root):
+            if m["id"] not in seen(root):
+                _phone_text(root, m)
+                _mark_seen(root, m["id"])  # last
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError, TimeoutError):
+        phone_view.sync_loads(root)
+    if len(loads) != len(msgs) or phone_view.load_state(root).get("loads"):
+        return False  # something else came too, or a load still waits (more than LOAD_MAX at once)
+    done = seen(root)
+    return all(m["id"] in done for m in loads)
+
+
 def since(root: Path, seq: int, wait: int = 0) -> dict:
     """Every arrival after `seq`, seen or not: {"next", "items": [{seq, id, type, from, at, seen, applied,
-    allowed}]}. Pulls (waiting up to `wait` s when nothing newer is journaled) but marks nothing seen.
+    allowed}]}. Pulls (waiting up to `wait` s when nothing newer is journaled) but marks nothing seen,
+    except a ticket opened on a phone: that is answered here (_answer_loads).
     The journal is a hint: the flags come from the saved message file and the local state."""
     warning = None
     with contextlib.suppress(Refused):
@@ -7849,7 +7880,15 @@ def since(root: Path, seq: int, wait: int = 0) -> dict:
     sync_phone_views(root)
     sync_groups(root)
     try:
-        _pull(root, 0 if [e for e in _read_arrivals(root) if e["seq"] > seq] else wait)
+        end = time.monotonic() + wait
+        left = 0 if [e for e in _read_arrivals(root) if e["seq"] > seq] else wait
+        while True:
+            got, _ = _pull(root, left)
+            only_loads = _answer_loads(root, got)
+            # a person opens one ticket after the other: listen on, without the seconds of work above again
+            left = min(left, int(end - time.monotonic()))
+            if not only_loads or left <= 0:
+                break
     except Refused as e:  # best effort: the journal on disk is still true
         warning = str(e)
     have = _read_arrivals(root)
