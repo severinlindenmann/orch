@@ -97,3 +97,36 @@ test('a pull request that needs work says so in line, and a ticket nobody works 
   assert.match(text(tree), /no helper works on it now/);
   assert.match(text(tree), /works in a session of its own/);
 });
+
+// ORCH-5474: Change what it waits for. What the sheet sends for one click, in order.
+async function change(row, click, more = {}) {
+  const sent = [], kid = (tag, attrs = {}, ...kids) => Object.assign(h(tag, attrs, ...kids), {append() {}, addEventListener(_, fn) { this.click = fn; }});
+  let sheet;
+  const c = {h:kid, snapshot:false, route:() => ({kind:''}), fetch:async () => ({ok:false}), fragment:(...k) => h('fragment', {}, k), iconEl:() => null, href:id => '#ticket/' + id,
+    act:async (op, args) => { sent.push([op, args]); return {ok:true}; }, dialog:() => ({d:{append(n) { sheet = n; }}}),
+    window:{DashHelpers:helpers, orch:{open() {}, close() {}, toast() {}}}};
+  vm.createContext(c); vm.runInContext(fs.readFileSync(path.join(WEB, 'pages/queue.js'), 'utf8'), c);
+  vm.runInContext('qUi.data = ' + JSON.stringify({running:[t('run')], line:[t('new', {key:'K-new'})], after:[row], ...more}), c);
+  c.queueWait(row.id);
+  await sheet.click({target:{closest:() => ({dataset:click, disabled:false})}});
+  return sent.map(([op, args]) => { assert.equal(op, 'ticket.wait'); return JSON.parse(JSON.stringify(args)); });  // plain objects of this realm
+}
+test('the Review/Done switch keeps the workspace of the wait and the other waits of the ticket', async () => {
+  const far = after('b', 'x', {on:null, on_key:'WEB-9', workspace:'ws_other', more:2});
+  assert.deepEqual(await change(far, {waitEvent:'done'}), [{ticket:'t_b', on:'WEB-9', workspace:'ws_other', event:'done', also:true}]);
+  assert.deepEqual(await change(after('b', 'run', {workspace:null, more:0}), {waitEvent:'done'}), [{ticket:'t_b', on:'t_run', event:'done'}]);
+});
+test('another ticket to wait for replaces only the wait shown: the other waits stay', async () => {
+  const far = after('b', 'x', {on:null, on_key:'WEB-9', workspace:'ws_other', more:1, event:'done'});
+  assert.deepEqual(await change(far, {waitTo:'K-new'}), [{ticket:'t_b', on:'K-new', event:'done', also:true}, {ticket:'t_b', clear:true, on:'WEB-9', workspace:'ws_other'}]);
+  assert.deepEqual(await change(after('b', 'run', {more:0}), {waitTo:'K-new'}), [{ticket:'t_b', on:'K-new', event:'review'}]);
+  assert.deepEqual(await change(after('b', 'new', {more:1}), {waitTo:'K-new'}), [], 'the ticket it waits for already: nothing is sent, nothing is cleared');
+});
+test('Move to To do on a followed ticket the state does not list yet sends the revision the Queue read (ORCH-5740)', async () => {
+  const sent = [];
+  const c = {h, snapshot:false, window:{DashHelpers:helpers}, ticketOf:() => null, actRetry:async (op, args) => { sent.push([op, args()]); return {ok:true}; }};
+  vm.createContext(c); vm.runInContext(fs.readFileSync(path.join(WEB, 'pages/queue.js'), 'utf8'), c);
+  vm.runInContext('qUi.data = ' + JSON.stringify({after:[after('b', 'a', {on_revision:3})]}), c);
+  await vm.runInContext("qPatch('t_a', {status:'ready'})", c);
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [['ticket.patch', {ticket:'t_a', data:{status:'ready'}, if_revision:3}]]);
+});

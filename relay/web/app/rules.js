@@ -357,7 +357,7 @@
       const url = m[0].slice(0, end);
       let ok = false;
       try { const u = new URL(url); ok = u.protocol === 'https:' && !!u.hostname && !u.username && !u.password; } catch (_) { /* not an address */ }
-      if (!ok) continue;
+      if (!ok || m[0][end] === '…') continue; // cut or without its key (ORCH-5778): it opens nowhere, plain words
       if (m.index > at) out.push({ text: s.slice(at, m.index) });
       out.push({ text: url, href: url });
       at = m.index + url.length;

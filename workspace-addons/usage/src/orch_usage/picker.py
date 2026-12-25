@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -66,6 +67,9 @@ OPEN = ("held", "started")
 # ORCH-4397: "routed" (not counted here) is a helper start the core's before-start question sent to an account
 # (routing.decide). It holds no money, never expires as crashed and never counts toward a share or a day's starts; it
 # only says which account the start ran on and why (spread.build lists it under Started today).
+# ORCH-5433: until the core says that start began it is "asked", which counts nowhere: a start that waits in line is
+# asked about again each time, and one taken out of the line never began.
+ASKED_HOURS = 1  # the core says it within seconds of the answer; an older question began nothing
 COUNTED = ("held", "started", "done")
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DAY_WORDS = dict(zip(DAYS, ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")))
@@ -161,6 +165,13 @@ def _tidy(starts: dict, at: datetime) -> None:
         e = starts[sid]
         if str(e.get("day", "")) < keep_from:
             del starts[sid]
+            continue
+        if e.get("state") == "asked":
+            try:
+                if at - store.to_time(e["at"]) > timedelta(hours=ASKED_HOURS):
+                    del starts[sid]
+            except (KeyError, TypeError, ValueError):
+                del starts[sid]
             continue
         hours = {"held": HOLD_HOURS, "started": STARTED_HOURS}.get(e.get("state"))
         if hours is None:
@@ -504,18 +515,30 @@ def finished(root: Path, start: str, spent: float | None = None, at: datetime | 
 
 
 def routed(
-    root: Path, req: dict, a: dict, kind: str, model: str | None, why: str, at: datetime | None = None
-) -> None:
+    root: Path,
+    req: dict,
+    a: dict,
+    kind: str,
+    model: str | None,
+    why: str,
+    at: datetime | None = None,
+    own: bool = True,
+) -> str | None:
     """ORCH-4397: write down that the before-start answer sent this helper start to account `a`, and why, so the
-    Usage page can show which account each helper started on today. Never raises: a start never waits on this."""
+    Usage page can show which account each helper started on today. Never raises: a start never waits on this.
+    ORCH-5433: a core that says when the start began (`tells`) gets the entry's id for that and the entry is only
+    "asked" until began(); an older core says nothing more, so its start is written at the question. own: the
+    start runs on the login in use or the tool's own, not on a key or subscription the core opens for it."""
     at = at or datetime.now(UTC)
     ticket = req.get("ticket") if isinstance(req.get("ticket"), str) else None
     try:
         with store._lock(root):
             starts = _load(root)
             _tidy(starts, at)
-            starts[f"route:{ticket or '-'}:{_iso(at)}"] = {
-                "state": "routed",
+            tells = req.get("tells") is True
+            sid = f"route:{ticket or '-'}:{uuid.uuid4().hex[:12] if tells else _iso(at)}"
+            starts[sid] = {
+                "state": "asked" if tells else "routed",
                 "at": _iso(at),
                 "day": _day(at),
                 "ticket": ticket,
@@ -529,10 +552,48 @@ def routed(
                 "model": model,
                 "why": why[:200],
                 "workspace": computer.label(root),
+                **({"own": own} if tells else {}),
             }
             _save(root, starts)
+            return sid if tells else None
     except (store.Refused, OSError):
-        return
+        return None
+
+
+def began(root: Path, msg: dict, used: dict | None, at: datetime | None = None) -> bool:
+    """ORCH-5433: the start of an "asked" entry (`tell`) has begun, on account `used` (None: not known, and the
+    entry goes: no account rather than the wrong one). Once per entry. A start orch tried once more because its
+    first helper never came up (`retry_of`) takes the first one's place."""
+    at = at or datetime.now(UTC)
+    sid = msg.get("tell")
+    with store._lock(root):
+        starts = _load(root)
+        e = starts.get(sid) if isinstance(sid, str) else None
+        if not e or e.get("state") != "asked":
+            return False
+        first = msg.get("retry_of")
+        if isinstance(first, str) and first:
+            for k in [k for k, x in starts.items() if x.get("state") == "routed" and x.get("run") == first]:
+                del starts[k]
+        if used is None:
+            del starts[sid]
+        else:
+            if used["id"] != e.get("source") and msg.get("why"):
+                e["why"] = str(msg["why"])[:200]
+            e.pop("own", None)
+            e.update(
+                state="routed", at=_iso(at), day=_day(at), run=str(msg.get("run") or "")[:64] or None,
+                source=used["id"], label=used["label"], type=used["type"],
+            )  # fmt: skip
+        _tidy(starts, at)
+        _save(root, starts)
+        return used is not None
+
+
+def asked(root: Path, sid: object) -> dict | None:
+    """The entry of a start the core asked about and has not said began."""
+    e = _load(root).get(sid) if isinstance(sid, str) else None
+    return e if e and e.get("state") == "asked" else None
 
 
 def spread(root: Path, day: str) -> dict[str, dict]:
