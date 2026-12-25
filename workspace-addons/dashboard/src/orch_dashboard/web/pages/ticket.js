@@ -18,8 +18,19 @@ async function toggleTask(id, cid) {
   const t = ticketOf(id), task = array(t?.checklist).find(c => c.id === cid), lock = 'task-' + id + '-' + cid;
   if (!task || locks.has(lock)) return;
   locks.add(lock);
-  const result = task.wont_do ? await act('check.reopen', {ticket:t.id, check:cid}) : await act('check.set', {ticket:t.id, check:cid, done:!window.DashHelpers.resolved(task)});
+  // ORCH-5740: the tick shows at once, its answer follows; a refused one goes back
+  const show = task => {
+    const put = x => ({...x, checklist:array(x.checklist).map(c => c.id === cid ? task : c)});
+    state.tickets = state.tickets.map(x => x.id === t.id ? put(x) : x);
+    if (fullTickets.has(t.id)) fullTickets.set(t.id, put(fullTickets.get(t.id)));
+  };
+  const done = !window.DashHelpers.resolved(task);
+  const saved = task.wont_do ? act('check.reopen', {ticket:t.id, check:cid}) : act('check.set', {ticket:t.id, check:cid, done});
+  show({...task, done, wont_do:undefined});
+  render();
+  const result = await saved;
   locks.delete(lock);
+  if (!result.ok) show(task);
   render();
   if (!result.ok) window.orch.toast(result.text, 'error');
 }
@@ -37,7 +48,7 @@ function addonLink(addon, path, label, startLabel = addon) {
   // the live-session add-on's page is drawn by this dashboard (the live page): it has no server of its own to wait for
   const base = addonUrl(addon) || addons().some(a => a.name === addon && a.page?.live_session === true);
   return base ? h('a', {className:'chip outline', href: pageHash(addon, path)}, label)
-    : snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-action':'start'}, 'Start ' + startLabel);
+    : snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-action':'start', 'data-name':addon}, 'Start ' + startLabel);
 }
 function ticketLinks(t) {
   const links = array(t.refs).map(link => {
@@ -1866,7 +1877,7 @@ function ticketPhone(q) {
 }
 // ORCH-238 (owner, 17 Nov): what a person adds to a ticket (words, screenshots, files) reaches the helper in one path:
 // the files go on the ticket (`ticket.attach`), then the helper is told (`run.send`, and `run.start` when no helper is
-// on it; `ticket.changes` for a ticket in Review). Ticket chat, Review and the session panes send through it (O-07, 28 Nov:
+// on it; also in Review, ORCH-4701). Ticket chat, Review and the session panes send through it (O-07, 28 Nov:
 // the write box left the ticket's Overview).
 const TALK_SEND_MAX = 2000;  // run.send's limit (actions.MAX_TEXT)
 const TALK_TYPED_MAX = 1500;  // longer words go whole as a file (ORCH-4280, as New ticket's note.md): the message stays short
@@ -1921,10 +1932,7 @@ async function ticketTalkSend(tid, message) {
   if (!kept.ok) return kept;
   const text = ticketTalkText(message.text, kept.names);
   const partial = r => ({ok:false, dropFiles:files.length > 0, text:(files.length ? 'The files are on the ticket, but the helper was not told: ' : '') + talkFailed(r)});
-  if (t.status === 'review') {  // the same call as Send back: Ready, the note queued, a helper starts from it
-    const back = await act('ticket.changes', {ticket:tid, text});
-    return back.ok ? {ok:true, said:text, text:'Sent back to the helper with your note.'} : partial(back);
-  }
+  // ORCH-4701: also in Review a message is a message. Send back is its own button; the chat never moves the ticket.
   const sent = await act('run.send', {ticket:tid, text});
   if (!sent.ok) return partial(sent);
   const r = sent.state?.send_result;
@@ -1940,7 +1948,7 @@ async function ticketTalkSend(tid, message) {
 }
 function ticketStartAfterSend(tid) {
   const starter = window.UI?.startStarter;
-  const going = starter ? starter.start(tid, [['run.start', {ticket:tid}]]) : act('run.start', {ticket:tid});
+  const going = starter ? starter.start(tid, [['run.start', {ticket:tid}]], startSend) : act('run.start', {ticket:tid});
   return Promise.resolve(going).then(r => {
     if (r?.queued) window.orch?.toast?.('The ticket waits in line for a free helper place; the helper reads your message first.', 'info');
     else if (!r?.ok && !r?.again) window.orch?.toast?.('Saved on the ticket. Start the helper to go on.', 'info');
@@ -2593,7 +2601,7 @@ function ticketSelectedTab(t) {
 // shape of the kit's answer record. They show under the ticket's questions, not on a tab of their own.
 function ticketReviewAnswers(t) {
   return array(t.questions).filter(q => q.answer != null && q.decision && typeof q.decision === 'object')
-    .map(q => ({id:'core:q:' + t.id + ':' + q.id, ticket:t.id, key:q.id, text:q.text, by:(window.DashHelpers.listedName && window.DashHelpers.listedName(q.answered_by)) || q.answered_by, via:q.via, device:q.device, at:q.at, card:q.card || {}, shown:q.shown, decision:q.decision}))
+    .map(q => ({id:'core:q:' + t.id + ':' + q.id, ticket:t.id, key:q.id, text:q.text, by:(window.DashHelpers.listedName && window.DashHelpers.listedName(q.answered_by)) || q.answered_by, via:q.via, device:q.device, at:q.at, card:q.card || {}, ideas:q.ideas, shown:q.shown, decision:q.decision}))
     .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
 }
 const ticketTabList = t => [['overview', 'Overview', null], ['conversation', 'Conversation', conversationCount(t)], ['tasks', 'Tasks', array(t.checklist).length], ['files', 'Files', ticketFileCount(t)], ['activity', 'Activity', activityRows(t, 'All').length]];
@@ -3235,9 +3243,11 @@ function ticketStartWhenCard(t) {
   }
   if (['done', 'dropped'].includes(t.status)) return waits;
   // ORCH-5470: a wait on another workspace's ticket with the same key is not a wait on this one
-  const next = tickets().filter(o => o && o.status === 'waiting' && o.waiting_on?.kind === 'ticket' && !o.waiting_on.workspace && (startWhenSame(t, o.waiting_on.ref)));
+  // ORCH-5705: any of its waits, not only the one shown as waiting_on
+  const onThis = o => window.DashHelpers.waitsOf(o).find(w => w.kind === 'ticket' && !w.workspace && startWhenSame(t, w.ref));
+  const next = tickets().filter(o => o && onThis(o));
   if (!next.length) return waits;
-  const words = [...new Set(next.map(o => startWhenEvent(o.waiting_on).replace(/^is /, '')))].join(' or ');
+  const words = [...new Set(next.map(o => startWhenEvent(onThis(o)).replace(/^is /, '')))].join(' or ');
   const links = next.flatMap((o, i) => [i ? ', ' : null, startWhenLink(o)]);
   const nextCard = h('section', {className:'wait-card next', 'aria-label':'Next', 'data-key':'start-when-next-' + t.id},
     h('p', {}, 'Next: ', ...links, (next.length > 1 ? ' start' : ' starts') + ' when this is ' + words + '.'));
@@ -3324,7 +3334,7 @@ function ticketActionsMenu(t, run) {
     // (Esc or Close gives the keyboard back to the Actions button, the item itself is folded away by then)
     ticketMenuItem('cards', 'Properties', e => railToggle(t, railOpen.id !== t.id, e?.currentTarget?.closest?.('details')?.querySelector('summary')), 'props-open-' + t.id,
       {className:'menu-item narrow-only', 'aria-haspopup':'dialog', 'aria-expanded':String(railOpen.id === t.id), 'aria-controls':'ticket-rail-' + t.id}, n ? h('span', {className:'chip'}, String(n)) : null)].filter(Boolean);
-  return h('details', {className:'menu ticket-actions', 'data-key':'ticket-menu-' + t.id},
+  return h('details', {className:'menu menu-layer ticket-actions', 'data-key':'ticket-menu-' + t.id},
     h('summary', {className:'btn outline sm', 'aria-haspopup':'menu', 'data-key':'ticket-actions-' + t.id}, 'Actions', iconEl('chevron-down')),
     h('div', {className:'menu-pop menu-pop-wide ticket-actions-pop', role:'menu', 'aria-label':'Ticket actions'},
       h('div', {className:'grid-2'},
@@ -3877,7 +3887,8 @@ async function openNeed(row, trigger) {
   if (action.kind === 'start') {  // a background add-on stopped: one press starts it (no dialog to read first)
     if (trigger.disabled) return;
     trigger.disabled = true;
-    const result = await act('addon.start', {});
+    const down = /^core:down:(.+)$/.exec(row.id || '');  // the add-on this row is about; the others stay as they are
+    const result = await act('addon.start', down ? {name:down[1]} : {});
     trigger.disabled = false;
     window.orch.toast(result.ok ? 'Started' : result.text, result.ok ? 'ok' : 'error');
     return;

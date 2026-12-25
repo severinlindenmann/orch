@@ -163,6 +163,8 @@ async fn pair(State(app): State<AppState>, body: Bytes) -> Res<(StatusCode, Json
     let reply = json!({"phone_id": pid, "token": token, "name": dev_name, "workspaces": ws,
         "msg": crate::msgv2::caps_or_v1(&tx, &pid)});
     tx.commit()?;
+    // its workspaces hear the hint at once, not when their inbox long poll runs out
+    app.notify.notify_waiters();
     Ok((StatusCode::CREATED, Json(reply)))
 }
 
@@ -793,6 +795,10 @@ async fn answer(
                 q.typ == "question" && (q.to == "phones" || q.to == pid) && ws.contains(&q.from)
             })
             .ok_or_else(|| not_found("No such question."))?;
+        // ORCH-2798: nothing is stored for an unlinked workspace, also not an answer to its question
+        if crate::idle::unlinked(&c, &q.from) {
+            return Err(not_allowed(crate::idle::unlinked_refusal(&c, &q.from)));
+        }
         // ORCH-4140: a web browser needs a fresh code to approve (Always, a permission, Merge)
         if crate::webapp::is_web(&c, &pid) {
             let (qb, _) = store::open_payload(&app.key, &q);
@@ -1503,6 +1509,7 @@ async fn patch_settings(
         if crate::msgv2::caps(&c, &pid).as_ref() != Some(caps) {
             crate::msgv2::set_caps(&c, &pid, caps)?;
             store::bump_and_hint(&c, &app.key, &store::phone_workspaces(&c, &pid))?;
+            app.notify.notify_waiters();
         }
     }
     Ok(Json(settings_json(&c, &pid)))
@@ -1653,6 +1660,7 @@ async fn delete_workspace(
         return Err(not_found("No such workspace."));
     }
     drop_from_list(&c, &app.key, &pid, &ws, &wsid)?;
+    app.notify.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1680,6 +1688,7 @@ pub async fn workspace_drops_phone(
         return Err(not_found("No such phone."));
     }
     drop_from_list(&c, &app.key, &pid, &ws, &me)?;
+    app.notify.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1800,6 +1809,7 @@ async fn redeem(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<J
         )?;
     }
     tx.commit()?;
+    app.notify.notify_waiters();
     let out: Vec<Value> = list
         .iter()
         .filter_map(|w| store::ws_name(&c, w).map(|n| json!({"id": w, "name": n})))
@@ -1817,6 +1827,8 @@ async fn signout(State(app): State<AppState>, h: HeaderMap) -> Res<StatusCode> {
     store::forget_phone_mutes(&c, &pid);
     // Its workspaces no longer list this phone.
     store::bump_and_hint(&c, &app.key, &ws)?;
+    // the hint reaches a waiting inbox at once, and this device's live stream ends now
+    app.notify.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1850,6 +1862,7 @@ pub async fn push_message(app: &AppState, q: &Value) {
     {
         return;
     }
+    let once = OncePerReview::of(app, q, &from);
     let targets: Vec<(bool, String)> = {
         let c = app.db.lock().unwrap();
         let mut st = match c.prepare(
@@ -1884,10 +1897,12 @@ pub async fn push_message(app: &AppState, q: &Value) {
                         .or_default()
                         .allow(crate::util::now())
             })
+            .filter(|(.., id)| once.push(id))
             .map(|(s, t, ..)| (s, t))
             .collect()
     };
-    let web = web_targets(app, &to, &from, &q["body"], is_text);
+    let mut web = web_targets(app, &to, &from, &q["body"], is_text);
+    web.retain(|(id, _)| once.push(id));
     if targets.is_empty() && web.is_empty() {
         return;
     }
@@ -1934,6 +1949,56 @@ pub async fn push_message(app: &AppState, q: &Value) {
         send_pushes(app, targets, &payload),
         crate::webpush::send_all(app, web, &plain, q["type"] == "question"),
     );
+}
+
+/// How long a pushed result text stands for the review question of the same ticket (seconds). The workspace sends
+/// both in one pass; a slow pass takes a minute or two.
+const RESULT_PUSH_HOLDS: i64 = 600;
+
+/// One ticket in Review, one notification (relay-api.md "Push"): the workspace sends "Ready for your review" and
+/// then the review question. Where the text was pushed the question is silent; where it was not (text budget,
+/// mute) the question is the notification.
+struct OncePerReview<'a> {
+    app: &'a AppState,
+    /// "workspace|ticket" of a result text or a review question; `None` = any other message: always pushed
+    about: Option<String>,
+    is_text: bool,
+}
+
+impl<'a> OncePerReview<'a> {
+    fn of(app: &'a AppState, q: &Value, from: &str) -> Self {
+        let is_text = q["type"] == "text";
+        let one_of_both = if is_text {
+            q["body"]["update"]["kind"] == "result"
+        } else {
+            q["body"]["review"] == true
+        };
+        let about = q["ticket"]
+            .as_str()
+            .filter(|_| one_of_both)
+            .map(|t| format!("{from}|{t}"));
+        OncePerReview {
+            app,
+            about,
+            is_text,
+        }
+    }
+
+    /// Is this device pushed to? A result text is, and is remembered; a review question only without one before it.
+    fn push(&self, device: &str) -> bool {
+        let Some(about) = &self.about else {
+            return true;
+        };
+        let now = crate::util::now();
+        let mut m = self.app.result_pushes.lock().unwrap();
+        m.retain(|_, at| now - *at < RESULT_PUSH_HOLDS);
+        let key = format!("{about}|{device}");
+        if self.is_text {
+            m.insert(key, now);
+            return true;
+        }
+        m.remove(&key).is_none()
+    }
 }
 
 /// The web app's browsers a push goes to (ORCH-4142): the same rules as for phones (reach, `to`, mute, the text

@@ -59,7 +59,7 @@ TOP_KEYS = frozenset(
     "schema orch_api name version description run skill agents_block ticket_ext background dashboard "
     "ticket_view recommended gitignore runs_agents requires needs leave page ticket_links "
     "ticket_fields acts ticket_ext_inert selfcheck setup_check checks_own_stop before_start docs "
-    "before_start_required "
+    "before_start_required ticket_text "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
     "ticket_panel rule_area".split()
 )
@@ -1836,6 +1836,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         "ticket_ext_inert",
         "checks_own_stop",
         "before_start",
+        "ticket_text",
     ):
         if not isinstance(m.setdefault(key, False), bool):
             raise _bad(f"{key} is true or false")
@@ -3397,8 +3398,9 @@ def _remove_skill_folders(root: Path, name: str) -> None:
 
 
 def _run_leave(root: Path, name: str, m: dict) -> tuple[int, str] | None:
-    """`orch <name> leave --json` in its own process: (exit code, stdout), None when it could not run."""
-    env = addon_env(m, {**os.environ, "ORCH_ADDON": name, "ORCH_ROOT": str(root), "ORCH_BIN": orch_bin()})
+    """`orch <name> leave --json` in its own process: (exit code, stdout), None when it could not run. Its
+    output is UTF-8 whatever the code page (_child_env): the line names what it removed (ORCH-5619)."""
+    env = addon_env(m, _child_env(root, name))
     try:
         r = subprocess.run(
             command(m, "leave", "--json"),

@@ -275,3 +275,40 @@ def test_fill_touches_only_orch_commands():
     known = {"ticket": "WEB-1", "step": "c2"}
     assert refusals.fill("orch check note <ticket> <step> <x>", known) == "orch check note WEB-1 c2 <x>"
     assert refusals.fill("the tag <ticket> stays", known) == "the tag <ticket> stays"
+
+
+def _lines(*rows):
+    from datetime import UTC, datetime
+
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    path = addons.home() / refusals.FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        for text, ticket in rows:
+            f.write(json.dumps({"at": now, "ws": "w", "cmd": "ask", "text": text, "ticket": ticket}) + "\n")
+
+
+def test_the_same_refusal_twice_on_one_ticket_is_known_without_its_name(proj, run, tid, helper, monkeypatch):
+    monkeypatch.setenv("ORCH_TICKET", "t_secret1")
+    _refused(run, "ticket", "summary", tid, LONG)
+    assert refusals.twice(proj, "t_secret1") == []
+    _refused(run, "ticket", "summary", tid, LONG + "more")
+    (text,) = refusals.twice(proj, "t_secret1")
+    assert "characters" in text and refusals.twice(proj, "t_other01") == []
+    assert "t_secret1" not in (addons.home() / refusals.FILE).read_text(encoding="utf-8")
+    assert refusals.here(proj, 7) == 2 and refusals.here(proj / "elsewhere", 7) == 0
+
+
+def test_a_repeated_refusal_is_due_once_and_again_when_it_doubled(proj):
+    _lines(*[("Often.", f"t{i % 3}") for i in range(5)], *[("One ticket only.", "t1")] * 9, ("Rare.", "t1"))
+    _lines(*[(None, f"t{i}") for i in range(9)])  # an add-on's own refusal has no words to report
+    assert [(r["text"], r["times"], r["tickets"]) for r in refusals.due()] == [("Often.", 5, 3)]
+    assert refusals.due() == []
+    _lines(*[("Often.", "t1")] * 4)
+    assert refusals.due() == []
+    _lines(("Often.", "t1"))
+    again = refusals.due()
+    assert [r["times"] for r in again] == [10]
+    refusals.untold(again)  # as before: told at 5, so 10 is due again
+    assert json.loads((addons.home() / refusals.TOLD).read_text(encoding="utf-8")) == {"Often.": 5}
+    assert [r["times"] for r in refusals.due()] == [10]
