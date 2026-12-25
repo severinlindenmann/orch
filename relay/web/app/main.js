@@ -143,6 +143,14 @@
       const det = el.closest('details'); if (det) det.open = false;
       return d.v2Answer ? answer(m, d.v2Answer) : decide(m, d.v2Decide, d.scope);
     }
+    if (d.stopRun) { const t = tById(d.stopRun); if (t && !el.disabled) return stopRun(t); return; }
+    if (d.continueRun) {
+      const t = tById(d.continueRun); if (!t || el.disabled) return;
+      V.sending = true; render(); // a text on the ticket is what lets a stopped helper go on
+      try { if (await sendText(t.ws, { text: 'Continue', ticket: t.ticket }, [], cid()) === 'queued') toast(QUEUED_WORDS); } catch (x) { return sendError(x); }
+      V.sending = false; try { await refresh(); } catch (x) { if (x instanceof Cut) return cut(); }
+      return redraw();
+    }
     if (d.verdict) return answerVerdict(d.q, d.verdict);
     if (d.answer !== undefined && d.q) {
       const q = D.questions.find((x) => x.message.id === d.q); const qb = q ? qbOf(q) : {};

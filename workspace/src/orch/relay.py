@@ -8177,6 +8177,17 @@ def _answer_loads(root: Path, msgs: list[dict]) -> bool:
     return all(m["id"] in done for m in loads)
 
 
+def from_device(root: Path, m: dict) -> bool:
+    """The message is from a phone or browser this workspace knows, and that device's own key wrote it."""
+    from orch import onesend
+    from orch.commands import _known_sender
+
+    frm = str(m.get("from", ""))
+    return (
+        frm.startswith("ph_") and bool(_known_sender(root, frm)) and onesend.device_signature(root, m) == "ok"
+    )
+
+
 def _stop_now(root: Path, m: dict) -> None:
     """A phone's Stop (ORCH-5928): done in the call that got it, and the phones hear at once how it went. What
     cannot be written now stays not seen, so the next pull takes it (the same Stop twice stops once)."""

@@ -35,8 +35,9 @@ Shared error line "⚠︎ message" + "Try again". Signed out on 401: "This phone
 
 ## 2. Flows
 - Pairing: `orch://pair?relay=<url>&code=pc_<22>`; no manual code entry. Add another workspace: NOT in the app (admin assigns on the relay) → v3 adds it (an invitation link/QR per workspace).
-- Push: question (opens workspace chat at the question, pulsing border); text; relay pushes result/question/failure/stopped (title "KEY · title: first line"); never ack/working/note.
+- Push: question (opens workspace chat at the question, pulsing border); text; relay pushes result/question/failure/stopped (title "KEY · title: first line"); never ack/working/note. A question with two or three short options carries them as buttons, after Face ID; a tap on "Answered: …" takes it back for 8 s (ORCH-5927).
 - Answers: options only; free-text answers (empty options) exist in contract but not in UI.
+- Stop a working helper: "Working ›" top right in the chat, a sheet with Stop, then Continue; "Will stop when the computer is back." (ORCH-5928).
 - Voice: code exists (m4a, relay transcribe, on-device fallback), not in the UI. Errors: "Allow the microphone in Settings to dictate.", "Could not start the microphone.", "Too many recordings in a row. Wait a moment and try again.", "That recording is too long. Keep it under 2 minutes."
 - Theme dark only; Dynamic Type; 44 pt.
 

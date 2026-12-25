@@ -235,6 +235,24 @@
   const recBar = () => `<div class="live-voice x-rec" data-rec role="status"><span class="live-voice-wave" aria-hidden="true">${'<i></i>'.repeat(9)}</span><span class="grow">${V.recBusy ? 'Writing down what you said…' : 'Listening… press again when you are done.'}</span><button type="button" class="btn ghost sm" data-rec-cancel>Delete</button></div>`;
 
   // ---- a ticket: the review card, steps, results and the ticket chat ----
+  // The helper at work and its Stop (ORCH-5928): one row on top of the ticket, the same words as on the phone.
+  function stopRow(t, w, chat) {
+    const run = t.view && t.view.run, cmd = lastStop(t.ws, t.ticket);
+    const later = !!cmd && chat.some((x) => (x.k === 'me' || (x.k === 'v2' && isDev(x.m.from))) && Date.parse(x.at) > Date.parse(cmd.at || cmd.sent));
+    const now = R.stopView(run || null, cmd, { online: reachable(w), later, closed: status(t) === 'done', ran: cmd && cmd.ran });
+    if (!now) return '';
+    const at = (iso) => (iso && !isNaN(Date.parse(iso)) ? when(iso) : ''), stopped = cmd ? at(cmd.at) : ''; // a time today, else the day
+    const doing = run ? [run.doing, at(run.since) && 'since ' + at(run.since), 'on ' + w.name].filter(Boolean).join(' · ') : '';
+    const busy = !!F.busy['stop|' + t.id], stop = `<button type="button" class="btn outline" data-stop-run="${esc(t.id)}"${busy || !DKEY ? ' disabled' : ''}>Stop</button>`;
+    const [head, text, button] = {
+      working: ['The helper is working', doing, stop],
+      stopping: ['Stopping…', doing, ''],
+      waiting: ['Will stop when the computer is back.', doing, ''],
+      again: ['Not stopped', cmd && cmd.reason ? cmd.reason : 'No answer yet. Press Stop again.', stop],
+      stopped: [!stopped ? 'Stopped' : /\d:\d/.test(stopped) ? 'Stopped at ' + stopped : 'Stopped · ' + stopped, 'What is done stays done.', `<button type="button" class="btn outline" data-continue-run="${esc(t.id)}"${V.sending ? ' disabled' : ''}>Continue</button>`],
+    }[busy ? 'stopping' : now];
+    return `<div class="banner" data-stop-row="${busy ? 'stopping' : now}"><div class="grow" role="status"><strong>${esc(head)}</strong>${text ? `<p>${esc(text)}</p>` : ''}</div>${button}</div>`;
+  }
   function ticketPane(t, w) {
     const v = t.view || {}, st = status(t);
     const qs = D.questions.filter((q) => q.message.from === t.ws && q.message.ticket === t.ticket);
@@ -260,6 +278,7 @@
       chat.push({ k: x.role !== 'person' ? 'helper' : x.name ? 'other' : 'me', at: x.at, text: x.text, id: 'h_' + (x.id || x.at), who: x.name, typed: true, delivered: true });
     }
     chat.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    h = stopRow(t, w, chat) + h;
     h += `<section class="x-sec" aria-labelledby="tc-h"><h2 id="tc-h" class="x-h2">Ticket chat</h2><div class="x-log">${olderRow()}${chat.length ? linesHtml(chat) : '<p class="meta">Nothing written here yet.</p>'}</div></section>`;
     const word = reviews.some((q) => !V.answered[q.message.id]) ? 'review' : st;
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to tickets">${ic('chevron-right', 18)}</button>

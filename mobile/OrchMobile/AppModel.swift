@@ -186,7 +186,14 @@ final class AppModel {
     }
     /// ORCH-5780: a request's answer in its undo window (card id -> choice), and the own words last sent per card, so the
     /// card can show them (memory only; the relay and the ticket keep them).
-    struct ChosenRequest { let card: RequestCard; let option: RequestCard.Option; var at = Date() }
+    struct ChosenRequest { let card: RequestCard; let option: RequestCard.Option; var at = Date()
+        /// Seconds an answer tapped on a notification waits (ORCH-5927); nil = the card's own undo window.
+        var hold: Double? = nil
+    }
+    /// How long a tap on "Answered: ..." takes an answer back. Longer than on a card: the person has to read the notification first.
+    @ObservationIgnored var heldDelay: Duration = .seconds(8)
+    /// Says on the notification what became of the answer (tests listen here).
+    @ObservationIgnored var noticeSaid: (String, String, AnswerNotice) async -> Void = { id, ws, n in await n.post(messageId: id, workspace: ws) }
     private(set) var v2Chosen: [String: ChosenRequest] = [:]
     func setV2Chosen(_ id: String, _ c: ChosenRequest?) { v2Chosen[id] = c }
     @ObservationIgnored var v2ChosenTimers: [String: Task<Void, Never>] = [:]
@@ -1931,7 +1938,7 @@ final class AppModel {
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; feedReread = false; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ChosenTimers.values.forEach { $0.cancel() }; v2ChosenTimers = [:]; v2Chosen = [:]; v2OwnWords = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
-        UserDefaults.standard.removeObject(forKey: "v2KeptCommands")
+        UserDefaults.standard.removeObject(forKey: "v2KeptCommands"); HeldAnswer.all = [:]
         UserDefaults.standard.removeObject(forKey: "chatOutbox")
         reads.clear(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)
@@ -2015,6 +2022,9 @@ final class AppModel {
             default: break
             }
         }
+        #endif
+        #if DEBUG
+        if phase == .ready, d.bool(forKey: "demoAnswerPush") { await AnswerDemo.post(to: self) }
         #endif
         if phase == .ready { if !useMock { await PushPermission.registerIfAuthorized() } }
     }

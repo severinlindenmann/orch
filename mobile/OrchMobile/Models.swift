@@ -815,6 +815,16 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
     var wontDo: Int? = nil
     var running: Bool? = nil
     var started: Bool? = nil
+    /// The helper at work that this person may stop (ORCH-5928, message-standard.md §5.7); nil = nothing to stop, or an
+    /// older workspace or server.
+    var run: Run? = nil
+    /// Kept on the phone: the last run this ticket named, so a Stop of an earlier one is over when it ends.
+    var ran: String? = nil
+    struct Run: Codable, Sendable, Equatable {
+        let id: String
+        var since: String? = nil
+        var doing: String? = nil
+    }
     var attachments: [Attachment] = []
     var historyTail: [Line] = []
     /// What the ticket points at (web addresses, other tickets, files it produced, project files). Unknown kinds are left out.
@@ -865,6 +875,8 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
         wontDo = (try? c.decodeIfPresent(Int.self, forKey: .wontDo)).flatMap { $0 >= 0 ? $0 : nil }
         running = try? c.decodeIfPresent(Bool.self, forKey: .running)
         started = try? c.decodeIfPresent(Bool.self, forKey: .started)
+        run = try? c.decodeIfPresent(Run.self, forKey: .run)
+        ran = try? c.decodeIfPresent(String.self, forKey: .ran)
         attachments = (try? c.decodeIfPresent([Attachment].self, forKey: .attachments)) ?? []
         historyTail = (try? c.decodeIfPresent([Line].self, forKey: .historyTail)) ?? []
         refs = TicketRef.decodeList(c, forKey: .refs)
@@ -882,7 +894,7 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
             filesTotal = (try? c.decodeIfPresent(Int.self, forKey: .filesTotal)).flatMap { $0 >= 0 ? $0 : nil }
         }
     }
-    enum CodingKeys: String, CodingKey { case title, status, agent, summary, checklist, done, total, wontDo, running, started, attachments, historyTail, refs, results, light, due, prepare, found, away, filesTotal, keepsKeys }
+    enum CodingKeys: String, CodingKey { case title, status, agent, summary, checklist, done, total, wontDo, running, started, run, ran, attachments, historyTail, refs, results, light, due, prepare, found, away, filesTotal, keepsKeys }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(title, forKey: .title)
@@ -894,6 +906,8 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
         try c.encodeIfPresent(wontDo, forKey: .wontDo)
         try c.encodeIfPresent(running, forKey: .running)
         try c.encodeIfPresent(started, forKey: .started)
+        try c.encodeIfPresent(run, forKey: .run)
+        try c.encodeIfPresent(ran, forKey: .ran)
         try c.encodeIfPresent(light, forKey: .light)
         try c.encodeIfPresent(due, forKey: .due)
         try c.encodeIfPresent(prepare, forKey: .prepare)
@@ -933,6 +947,7 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
         result.summary = nonempty(summary) ?? result.summary
         result.running = running ?? result.running
         result.started = started ?? result.started
+        result.run = run   // no run named = no helper to stop
         result.light = nil
         return result
     }

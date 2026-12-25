@@ -33,7 +33,17 @@ mobile/
 | Settings: relay, workspaces, sign out (deletes the token) | – |
 | Add workspace (paired phone: Settings, or an `orch://pair?…` link opened from outside → the same "Add this workspace?" confirmation; nothing is sent before Add, closing keeps the pairing; an invitation for another server (scheme, host, port) is shown, never sent) | `POST /v1/phone/invitations/redeem` |
 
+| Stop a working helper (ORCH-5928): **Working ›** at the top of the ticket opens a sheet with what the helper does and **Stop**; then "Stopping…", "Stopped at 14:03" and **Continue** (it sends the text "Continue"). Computer off: "Will stop when the computer is back."; it stops only that run, never later work. Only who may start a ticket from the phone sees it; an older relay or workspace shows no pill | `GET /v1/feed`, `POST /v1/feed/messages` (`stop_ticket`) |
+
 Push tap opens the question. Pull to refresh; no background polling.
+
+## Answer on the notification (ORCH-5927)
+A plain question with two or three short options (28 letters at most each) carries them as buttons on its notification; hold it to
+see them. iOS asks for Face ID or the code first. The notification then says **Answered: Friday** / "Tap to take it back." for
+8 seconds; after that the answer goes out and it says "<workspace> is told.". "Not sent" opens the question in the app. If iOS ends
+the app before that, the answer goes out the next time the app runs. Any other question (long or many options, details to read, a
+permission, a review) has no buttons and opens the app. The options come only from the question the workspace itself wrote and
+the phone checked. The web app's notifications have no answer buttons: a browser cannot ask who holds the computer.
 
 ## Voice input
 The mic records m4a (`OrchMobile/Voice.swift`), `POST /v1/phone/transcribe` (`Content-Type: audio/m4a`, max 2 min), show the returned `text` in the field so the person can edit it before sending.

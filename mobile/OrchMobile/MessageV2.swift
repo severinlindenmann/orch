@@ -204,11 +204,11 @@ enum V2 {
         return f.string(from: date)
     }
 
-    /// §5.3: SHA-256 of the canonical JSON of `{subtype, target, chat, title, task, ticket, members, limits}` (missing
+    /// §5.3: SHA-256 of the canonical JSON of `{subtype, target, chat, title, task, ticket, members, limits, run}` (missing
     /// ones left out, as the relay does).
     static func paramsSha(subtype: String, chat: String, command: [String: JSONValue]) -> String {
         var p: [String: JSONValue] = ["subtype": .string(subtype), "target": command["target"] ?? .null, "chat": .string(chat)]
-        for k in ["title", "task", "ticket", "members", "limits"] { if let v = command[k] { p[k] = v } }
+        for k in ["title", "task", "ticket", "members", "limits", "run"] { if let v = command[k] { p[k] = v } }
         return sha256(JSONValue.object(p).canonical)
     }
 }
@@ -225,6 +225,8 @@ struct V2Message: Codable, Equatable, Sendable, Identifiable {
     init(raw: JSONValue, workspaceName: String?, fromName: String?, signed: Bool?) {
         self.raw = raw; self.workspaceName = workspaceName; self.fromName = fromName; self.signed = signed
     }
+    /// A workspace's message whose signature was checked before (it came with a notification, ORCH-5927).
+    init(checked raw: JSONValue, workspaceName: String?) { self.init(raw: raw, workspaceName: workspaceName, fromName: nil, signed: true) }
 
     init?(_ item: PhoneItem) {
         guard item.message["schema"]?.string == V2.schema, let id = item.message["id"]?.string, !id.isEmpty else { return nil }
@@ -328,6 +330,9 @@ struct CommandCard: Codable, Equatable, Sendable, Identifiable {
     var expiresAt: String? { message.command?["expires_at"]?.string }
     var sender: String { message.from }
     var fromPhone: Bool { sender.hasPrefix("ph_") }
+    /// A Stop of a helper (ORCH-5928): it shows on the ticket's own pill, never as a card.
+    var isStop: Bool { action == "stop_ticket" }
+    var stopRun: String { message.command?["run"]?.string ?? "" }
     /// The ticket a start_ticket names (an existing ticket of the target), else nil (a new ticket).
     var commandTicket: String? { message.command?["ticket"]?["id"]?.string }
     var commandTicketOwner: String? { message.command?["ticket"]?["owner"]?.string }
@@ -620,11 +625,12 @@ struct V2Fold: Codable, Equatable, Sendable {
                                      view: TicketSnapshot?, at: String?) {
         let key = "\(m.from)|\(t)"
         let old = tickets[key]
-        let merged = view.map {
+        var merged = view.map {
             $0.overlaid(on: old?.ticketView).keepingChat(of: old?.ticketView).keepingLinkKeys(of: old?.ticketView)
                 .keepingLoadedFiles(of: old?.ticketView)
         }
             ?? old?.ticketView
+        if view != nil { merged?.ran = view?.run?.id ?? old?.ticketView?.ran }   // never the sender's word
         let when = at ?? m.createdAt
         tickets[key] = TicketUpdate(id: m.id, workspace: m.from, workspaceName: m.workspaceName ?? old?.workspaceName ?? "",
                                     ticket: t, kind: kind ?? old?.kind ?? "note", title: title ?? old?.title,
@@ -1011,6 +1017,21 @@ enum V2Build {
             "schema": .string(V2.schema), "id": .string(V2.stableId(seed + "|" + target)), "from": .string(phone),
             "to": .string(target), "chat": .string(chat), "ticket": .object(t), "created_at": .string(V2.now(now)),
             "kind": .string("command"), "subtype": .string("start_ticket"), "summary": .string(title), "command": .object(cmd),
+        ])
+    }
+
+    /// Stop the helper on a ticket of `workspace` (§5.7, ORCH-5928): exactly the run the ticket's page names.
+    static func stopCommand(workspace: String, ticket: String, ticketKey: String?, run: String, phone: String, now: Date = Date()) -> JSONValue {
+        let chat = V2.chatId(workspace: workspace, ticket: ticket), own: [String: JSONValue] = ["id": .string(ticket), "owner": .string(workspace)]
+        var cmd: [String: JSONValue] = ["target": .string(workspace), "title": .string("Stop the helper"), "task": .string(""),
+                                        "ticket": .object(own), "run": .string(run)]
+        cmd["params_sha256"] = .string(V2.paramsSha(subtype: "stop_ticket", chat: chat, command: cmd))
+        var t = own
+        if let k = ticketKey, k.range(of: "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,6}$", options: .regularExpression) != nil { t["key"] = .string(k) }
+        return .object([
+            "schema": .string(V2.schema), "id": .string(V2.newId()), "from": .string(phone), "to": .string(workspace),
+            "chat": .string(chat), "ticket": .object(t), "created_at": .string(V2.now(now)), "kind": .string("command"),
+            "subtype": .string("stop_ticket"), "summary": .string("Stop the helper"), "command": .object(cmd),
         ])
     }
 

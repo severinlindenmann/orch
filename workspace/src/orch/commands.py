@@ -12,8 +12,8 @@ arrives as `orch.msg/2`. This module is the thin part that is new; everything el
 - a phone's decision (`decide`) answers the same allow question a dashboard click answers.
 - out: `sync` tells the phones the state of each command (waiting, allowed, started, finished, failed, not
   allowed, no longer needed) and every Always given or taken back, as `state` messages.
-- Stop from a phone (`stop_run`, ORCH-5928): the run the phone names ends at once, without a card, for a person who
-  may start work here.
+- Stop from a phone (`stop_run`, ORCH-5928): the run the phone names ends at once, without a card, for a
+  person who may start work here.
 - Take back from a phone (`phone_ends_always`): a paired phone whose person may decide here asks; this
   workspace keeps the grant and takes it back itself (grants.end_as).
 
@@ -280,18 +280,18 @@ def is_stop(m: dict) -> bool:
 
 
 def stop_run(root: Path, m: dict) -> str:
-    """A phone's Stop (message-standard.md §5.7): ends exactly the run it names, when the phone's person may start
-    work here. Never a question, never an Always. The record says how it went and `sync` tells the phones.
-    Called outside relay.lock (ending a helper takes seconds). The same Stop again changes nothing: its run is
-    gone. Returns a plain note; bad input never raises."""
-    from orch import onesend, runs, runs_live
+    """A phone's Stop (message-standard.md §5.7): ends exactly the run it names, when the phone's person may
+    start work here. Never a question, never an Always. The record says how it went and `sync` tells the
+    phones. Called outside relay.lock (ending a helper takes seconds). The same Stop again changes nothing:
+    its run is gone. Returns a plain note; bad input never raises."""
+    from orch import relay, runs, runs_live
 
     own = _own(root)
     cmd = m.get("command") if isinstance(m.get("command"), dict) else {}
     frm, run = str(m.get("from", "")), str(cmd.get("run") or "")
     if own is None or m.get("to") != own or cmd.get("target") != own:
         return "a command for another workspace: not used"
-    if not frm.startswith("ph_") or not _known_sender(root, frm) or onesend.device_signature(root, m) != "ok":
+    if not relay.from_device(root, m):
         return "a Stop that is not from a phone of this workspace: not used"
     try:
         sha = params_sha(m)
@@ -341,18 +341,18 @@ def stop_run(root: Path, m: dict) -> str:
         _save(root, d)
     if not go:
         return f"a Stop that is {WORDS[rec['state']]}"
-    with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
-        sync(root)  # the phone says Stopping while the helper ends
+    # the helper first: a slow relay never holds the Stop back (the caller tells the phones after it)
     try:
         ended = runs_live.stop(root, tid, hold=True, run=run)
     except Exception as e:  # noqa: BLE001 - the phone always hears how it ended
-        note(root, m, "failed", by="orch", where="orch", reason=str(e)[:200] or "The helper could not be stopped")
+        why = str(e)[:200] or "The helper could not be stopped"
+        note(root, m, "failed", by="orch", where="orch", reason=why)
         return "the helper could not be stopped"
-    if ended:
+    # not ended: it finished by itself between the two looks, so the phone's Stop came true all the same.
+    # A second reader of the same message finds the record moved: one line in the history.
+    if note(root, m, "finished", by=by, where="phone") and ended:
         with contextlib.suppress(Refused, OSError, ValueError):
             tickets.log(root, tid, "Stopped the helper from the phone", by)
-    # not ended: it finished by itself between the two looks, so the phone's Stop came true all the same
-    note(root, m, "finished", by=by, where="phone")
     return f"stopped the helper on {tid}"
 
 

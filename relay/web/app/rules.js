@@ -69,7 +69,25 @@
     if (!old || view.light !== true) return view;
     const out = { ...old };
     for (const k of LIGHT_FIELDS) if (k in view) out[k] = view[k];
+    if (view.run) out.run = view.run; else delete out.run; // no run named = no helper to stop (ORCH-5928)
     return out;
+  }
+
+  // The Stop of a working helper on a ticket (ORCH-5928, message-standard.md §5.7), the same on the phone (StopRules).
+  // run: the run the ticket page names; cmd: the newest Stop of this ticket {run, state, age}; o: {online: the
+  // workspace answers now, later: the person wrote after it, closed: the ticket is done, ran: the last run the ticket named}. What stands there:
+  // working (Stop) · stopping · waiting (the computer is off) · again (it did not work: Stop again) · stopped
+  // (Continue) · null (nothing).
+  function stopView(run, cmd, o) {
+    if (cmd && (run ? cmd.run === run.id : !o.ran || cmd.run === o.ran)) {
+      if (cmd.state === 'finished') return run || (!o.later && !o.closed) ? 'stopped' : null;
+      if (['refused', 'failed', 'expired', 'taken_back'].includes(cmd.state)) return run ? 'again' : null;
+      if (!o.online) return 'waiting';
+      // a workspace that is there answers in seconds; without an answer the button comes back
+      if (cmd.age > 120 && cmd.state !== 'started') return run ? 'again' : null;
+      return 'stopping';
+    }
+    return run ? 'working' : null;
   }
 
   // One name for the click that puts something live, as on the Review page (review.js liveWord, ORCH-4896). Only the
@@ -385,7 +403,7 @@
     return out;
   }
 
-  const api = { linkParts, ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, liveWord, reviewButtons, presence, initials, FRESH_MS,
+  const api = { linkParts, ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
     feedbackText, locationOf, mapLink, canSpeak };

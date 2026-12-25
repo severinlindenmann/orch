@@ -178,6 +178,13 @@ actor MockRelay: RelayAPI {
             // `-mockSigningKey YES`: Pilatus signs what it sends; its words wait until it is accepted (ORCH-5779)
             if UserDefaults.standard.bool(forKey: "mockSigningKey") { v2Log = v2Log.map(MockV2.signed) }
         }
+        // ORCH-5928: `-mockRun on|off`: a helper of Pilatus renames photos and can be stopped; off = its computer is off
+        if let run = UserDefaults.standard.string(forKey: "mockRun") {
+            feedOn = true
+            v2Log.append(MockV2.running(at: V2.now(Date().addingTimeInterval(run == "off" ? -1800 : -120))))
+        }
+        // ORCH-5927: `-demoAnswerPush YES`: a question with two short options, signed, as its notification brings it
+        if UserDefaults.standard.bool(forKey: "demoAnswerPush") { feedOn = true; v2Log.append(MockV2.dayPush) }
         let ms = UserDefaults.standard.integer(forKey: "mockLatencyMs")
         self.latency = latency ?? .milliseconds(ms > 0 ? ms : 150)
     }
@@ -234,11 +241,26 @@ actor MockRelay: RelayAPI {
                 v2Log.append(PhoneItem(message: MockV2.state(from: to, chat: m["chat"]?.string, subtype: "grant",
                                                              state: ["grant": .object(g), "at": .string(V2.now())]), workspaceName: names[to]))
             }
+        case ("command", "stop_ticket"):
+            if !workspaceOff { finishStop(id, from: to, ticket: m["ticket"]) }
         case ("command", _):
             v2Log.append(MockV2.item(of: id, from: to, value: "open", rev: nextRev(id), where_: nil, by: nil))
         default: break
         }
         return V2Receipt(id: id)
+    }
+    /// ORCH-5928: the computer of the Stop demo is off: a Stop waits on the server (`-mockRun off`).
+    private var workspaceOff = UserDefaults.standard.string(forKey: "mockRun") == "off"
+    /// The workspace stops the helper as commands.py `stop_run` does: Stopping at once, then stopped and a page without a run.
+    private func finishStop(_ id: String, from: String, ticket: JSONValue?) {
+        v2Log.append(MockV2.item(of: id, from: from, value: "allowed", rev: nextRev(id), where_: "phone", by: "human:ph_iphone0001"))
+        v2Log.append(MockV2.item(of: id, from: from, value: "started", rev: nextRev(id), where_: nil, by: nil))
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            v2Log.append(MockV2.item(of: id, from: from, value: "finished", rev: nextRev(id), where_: "phone", by: "human:ph_iphone0001"))
+            v2Log.append(MockV2.page(from: from, ticket: ticket?["id"]?.string ?? "", view: ["title": .string("Rename the product photos"), "status": .string("active"),
+                                                                                                "running": .bool(false), "light": .bool(true)], rev: 2))
+        }
     }
     private func nextRev(_ of: String) -> Int { v2Rev[of, default: 1] += 1; return v2Rev[of]! }
 
@@ -675,6 +697,9 @@ actor MockRelay: RelayAPI {
         }
         for (id, name) in names.sorted(by: { $0.key < $1.key }) where !list.contains(where: { $0.id == id }) {
             list.append(Workspace(id: id, name: name, description: "", tags: [], online: true, lastSeen: Self.now(), openQuestions: open(id)))
+        }
+        if let run = UserDefaults.standard.string(forKey: "mockRun") {
+            list[0].online = run == "on"; list[0].lastSeen = V2.now(Date().addingTimeInterval(run == "on" ? 0 : -1800))
         }
         for i in list.indices { list[i].hidden = hiddenOnes.contains(list[i].id) }
         // Screenshots of Accept (ORCH-1204): `-mockSigningKey YES` lists a key for Pilatus, not accepted yet on the phone.
@@ -1222,6 +1247,34 @@ enum MockV2 {
             "via": .object(["by": .string("workspace")])])
         return PhoneItem(message: m, workspaceName: "Pilatus Workspace")
     }
+    static let runTicket = "t_photos1", runId = "r_demo01", dayQuestionId = "m_mockdayquestion1"
+    /// A ticket's page from its workspace (§6.1 `state` `ticket`).
+    static func page(from: String, ticket: String, view: [String: JSONValue], rev: Int, at: String = V2.now()) -> PhoneItem {
+        guard var o = state(from: from, chat: V2.chatId(workspace: from, ticket: ticket), subtype: "ticket",
+                            state: ["ticket_view": .object(view), "rev": .int(rev), "at": .string(at)],
+                            ticket: .object(["id": .string(ticket), "key": .string("PIL-58"), "owner": .string(from)])).object
+        else { return PhoneItem(message: .null) }
+        o["to"] = .string("person")
+        return PhoneItem(message: .object(o), workspaceName: "Pilatus Workspace")
+    }
+    /// The ticket of picture phone-8: a helper works on it and its page names the run (ORCH-5928).
+    static func running(at: String) -> PhoneItem {
+        page(from: MockRelay.pilatus, ticket: runTicket, view: [
+            "title": .string("Rename the product photos"), "status": .string("active"), "running": .bool(true),
+            "run": .object(["id": .string(runId), "since": .string(at), "doing": .string("Renames photos")]),
+            "checklist": .array([.object(["text": .string("List the photos"), "done": .bool(true)]), .object(["text": .string("Rename them"), "done": .bool(false)])]),
+            "history_tail": .array([
+                .object(["at": .string(at), "who": .string("You"), "role": .string("person"), "text": .string("Rename the product photos of 2027"), "chat": .bool(true), "id": .string("h_1")]),
+                .object(["at": .string(at), "who": .string("Claude"), "role": .string("agent"), "text": .string("I am renaming all 2,000 photos in the shop folder now."), "chat": .bool(true), "id": .string("h_2")])]),
+        ], rev: 1, at: at)
+    }
+    /// "Friday or Monday?" of picture phone-7 (ORCH-5927).
+    static func dayQuestion() -> PhoneItem {
+        let q = ticketRequest(dayQuestionId, ticket: "t_7k3f9q", question: "Friday or Monday?", options: ["Friday", "Monday"])
+        var o = q.message.object ?? [:], t = o["ticket"]?.object ?? [:]
+        t["key"] = .string("PIL-13"); o["ticket"] = .object(t)
+        return PhoneItem(message: .object(o), workspaceName: q.workspaceName)
+    }
     static let ticketQuestionId = "m_mockticketq00001", pictureQuestionId = "m_mockpictureq0001"
     /// "Which name for the new column?" on PIL-13, in the form a workspace of today sends (onesend.py `to_person`).
     static func ticketQuestion(freeText: Bool = true) -> PhoneItem {
@@ -1253,6 +1306,8 @@ enum MockV2 {
             "subtype": .string("question"), "summary": .string(question), "request": .object(request), "body": .object(body)]),
                          workspaceName: "Pilatus Workspace")
     }
+    /// The day question as its push brings it.
+    static var dayPush: PhoneItem { signed(dayQuestion()) }
     /// An item of Pilatus with its signature (the demo key `pilatusKey` lists); every other item unchanged.
     static func signed(_ item: PhoneItem) -> PhoneItem {
         guard item.message["from"]?.string == MockRelay.pilatus, item.message["to"]?.string == "person", var o = item.message.object,

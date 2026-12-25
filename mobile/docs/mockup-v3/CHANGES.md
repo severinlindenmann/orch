@@ -1,3 +1,7 @@
+# 25 Dec Answer on the notification, stop a helper (ORCH-5927, ORCH-5928)
+- **Lock screen:** a question with two or three short options shows them as buttons when the notification is held, plus "Open the ticket". Face ID asks before an answer counts. Then the notification reads **Answered: Yes** / "Tap to take it back." for 8 s; after that "<workspace> is told.". Any other question (long options, details behind it, a permission) has no buttons and opens the app.
+- **Chat:** while a helper works, **Working ›** stands top right (picture phone-8). It opens a sheet: "The helper is working", what it does, since when and on which computer, and **Stop**. Then "Stopping…", then "Stopped at 14:03" with "What is done stays done." and **Continue**. Computer off: "Will stop when the computer is back.". Section 21 of the index has every state. Only who may start a ticket from the phone sees it.
+
 # 24 Dec One word: Try again and Confirm (ORCH-5420)
 - A message that was not sent offers **Try again** and Discard (was Retry); the file viewer's button says **Confirm publishing** (was Approve publishing).
 

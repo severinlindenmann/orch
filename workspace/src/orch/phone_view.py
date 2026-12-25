@@ -1142,8 +1142,8 @@ def _agent(root: Path, ticket: dict, h=None) -> tuple[str | None, bool]:
 
 
 def _run_view(root: Path, ticket: dict, h) -> dict | None:
-    """The run a phone may stop (ORCH-5928, message-standard.md §5.7 stop_ticket): its id, since when and the task
-    it is on. Only for a relay that takes a Stop for this workspace, never for a hidden ticket."""
+    """The run a phone may stop (ORCH-5928, message-standard.md §5.7 stop_ticket): its id, since when and the
+    task it is on. Only for a relay that takes a Stop for this workspace, never for a hidden ticket."""
     from orch import chatstate
 
     rec = runs.read(root, ticket["id"])
@@ -1153,20 +1153,24 @@ def _run_view(root: Path, ticket: dict, h) -> dict | None:
     if not re.fullmatch(r"r_[a-z0-9]{6,16}", rid) or not _TIME.fullmatch(since):
         return None
     out = {"id": rid, "since": since}
-    doing = next((c for c in ticket.get("checklist") or [] if c.get("state") == "doing" and not c.get("done")), None)
+    doing = next(
+        (c for c in ticket.get("checklist") or [] if c.get("state") == "doing" and not c.get("done")), None
+    )
     if doing and h is not None and (text := _clip(doing.get("text", ""), 120, h)):
         out["doing"] = text
     return out
 
 
 def _light_run(root: Path, ticket: dict) -> bool | str:
-    """What a light update says of the helper: running or not, and where the phone may stop it also which run and
-    which task, so a Stop never names a run that is over (ORCH-5928)."""
+    """What a light update says of the helper: running or not, and where the phone may stop it also which run
+    and which task, so a Stop never names a run that is over (ORCH-5928)."""
     running = _agent(root, ticket)[1]
     now = _run_view(root, ticket, None) if running else None
     if not now:
         return running
-    doing = next((c for c in ticket.get("checklist") or [] if c.get("state") == "doing" and not c.get("done")), {})
+    doing = next(
+        (c for c in ticket.get("checklist") or [] if c.get("state") == "doing" and not c.get("done")), {}
+    )
     return f"{now['id']} {doing.get('id', '')}"
 
 

@@ -92,7 +92,7 @@ struct RequestCardView: View {
                 .background(Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous))
                 .accessibilityElement(children: .ignore).accessibilityLabel(waiting.option.text).accessibilityValue("Selected")
                 .accessibilityIdentifier("request-chosen")
-            UndoCountdown(answer: waiting.option.text, seconds: model.undoSeconds, start: waiting.at,
+            UndoCountdown(answer: waiting.option.text, seconds: waiting.hold ?? model.undoSeconds, start: waiting.at,
                           undoId: "undo-\(card.id)") { model.undoRequest(card.id) }
         }
     }
