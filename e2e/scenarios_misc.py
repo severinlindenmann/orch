@@ -7,7 +7,7 @@ import time
 
 from lib import Fail, Skip, add_phone, check, http, scenario
 from scenarios_ws import EVID, tload
-from scenarios_pub import link_parts, opf1_decrypt
+from scenarios_pub import link_parts, open_blob
 
 
 def pair(e, names: list[str], label="Test iPhone"):
@@ -124,7 +124,7 @@ def f1(e):
     e.orch(ws, "check", "done", t, "c1", "--evidence", json.dumps({"type": "url", "ref": r["link"].split("#")[0]}))
     e.person(ws, "ticket", "status", t, "done")
     _, fid, key = link_parts(r["link"])
-    hdr, body = opf1_decrypt(http("GET", f"{e.pub.url}/f/{fid}/blob").body, key)
+    hdr, body = open_blob(http("GET", f"{e.pub.url}/f/{fid}/blob").body, key)
     check(body == f.read_bytes(), "published report differs")
     secs = time.time() - t0
     check(secs < 900, f"took {secs:.0f}s")

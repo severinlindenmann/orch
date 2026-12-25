@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 // The new message format in the app (ORCH-2600; contracts/message-standard.md §5.4, §5.5, §5.7, §5.9, §6, §12).
 // The phone tells the relay it reads v2, reads its items (command cards, requests, notes, their state, the Always
@@ -44,6 +47,7 @@ extension AppModel {
     /// One pull at a time (ORCH-4237): the refresh, a ticket opening and a decision each pulled, two pulls started
     /// from the same fold, and the later end put an older fold back (cards appeared, vanished and came back).
     private func loadItems() async {
+        await restored()   // the pull goes on from the kept cursor
         await feedFlight.run { [weak self] in await self?.loadItemsPass() }
     }
 
@@ -53,7 +57,9 @@ extension AppModel {
             if await loadFeed(generation) { return }
         }
         guard !v2Missing, generation == dataGeneration else { return }
-        var pulled: [V2Message] = [], cursor = v2Cursor, pages = 0
+        let reread = feedReread && feedState == false
+        if reread { feedReread = false }
+        var pulled: [V2Message] = [], cursor = reread ? nil : v2Cursor, pages = 0
         while pages < 10 {
             let page: PhoneItemsPage
             do { page = try await relayClient.items(after: cursor, limit: 200) }
@@ -64,10 +70,12 @@ extension AppModel {
             pages += 1
             if page.more != true { break }
         }
+        let verdicts = await feedVerdicts(pulled)
         guard generation == dataGeneration else { return }   // signed out or paired again meanwhile
         v2Cursor = cursor
         var fold = v2   // what changed during the pull stays: the pages go on top of the fold as it is now
-        for m in pulled { fold.apply(m) }
+        if reread { fold.startReread() }
+        for (m, v) in zip(pulled, verdicts) { fold.take(m, v) }
         settle(fold)
     }
 
@@ -82,17 +90,22 @@ extension AppModel {
         defer { feedPulling = false; if generation == dataGeneration { flushLive(skipping: pulled) } }
         // ORCH-4237: the pages are applied at the end on top of the fold as it is then, not on a copy taken before the
         // awaits (that copy put back an older state). `restart`: the relay did not know the cursor, so read from scratch.
-        var items: [V2Message] = [], restart = false, cursor = feedCursor, pages = 0
-        while pages < 10 {
+        // `reread` (ORCH-5779): after Accept the whole feed is read again on top of the fold, so what waited shows. The
+        // fold on screen stays until the last page is here; a lost connection leaves the wish for the next pull.
+        let reread = feedReread
+        feedReread = false
+        var items: [V2Message] = [], restart = false, cursor = reread ? nil : feedCursor, pages = 0
+        while pages < (reread ? 50 : 10) {
             let page: PhoneItemsPage
             do { page = try await relayClient.feed(after: cursor, limit: 200) }
             catch RelayError.api(404, _, _) where feedState == nil {
                 guard generation == dataGeneration else { return true }
-                feedState = false; return false
+                feedState = false; feedReread = reread; return false
             }
             catch RelayError.api(422, _, _) where cursor != nil { cursor = nil; items = []; pulled = []; restart = true; continue }   // a cursor of another relay: read it again
             catch {
                 guard generation == dataGeneration else { return true }
+                if reread { feedReread = true; return feedState != nil }
                 if feedState == nil { return false } else { break }   // not known yet: ask again with the next refresh
             }
             guard generation == dataGeneration else { return true }   // signed out or paired again meanwhile
@@ -106,11 +119,24 @@ extension AppModel {
             if page.more != true { break }
         }
         guard generation == dataGeneration else { return true }
+        let verdicts = await feedVerdicts(items)
+        guard generation == dataGeneration else { return true }
         feedCursor = cursor
-        var fold = restart ? V2Fold() : v2
-        for m in items { fold.apply(m) }
+        var base = v2
+        if reread { base.startReread() }   // first: lines of old tickets never checked go too, also when the relay lost the cursor
+        var fold = restart ? V2Fold(keepingOldOf: base) : base
+        for (m, v) in zip(items, verdicts) { fold.take(m, v) }
         settle(fold)
         return true
+    }
+
+    /// The check of a pull (FeedCheck, ORCH-5779). A key accepted or a switch turned while it ran: checked again.
+    private func feedVerdicts(_ items: [V2Message]) async -> [FeedCheck.Verdict?] {
+        while true {
+            let keys = feedKeys
+            let verdicts = await FeedCheck.verdicts(items, keys)
+            if keys == feedKeys { return verdicts }
+        }
     }
 
     /// Show a new fold; a choice on its way is done once its owner (or the relay) said something other than "open".
@@ -120,22 +146,52 @@ extension AppModel {
             if let r = fold.requests[id], let v = r.state?.value, v != "open", v != "read" { setV2Pending(id, nil) }
             if let g = fold.grants[id], g.takenBackAt != nil { setV2Pending(id, nil) }
         }
-        setV2(fold)
+        setV2(tidied(fold))
+    }
+
+    /// ORCH-5789: once an hour, or after many new tickets (a feed read again), old ones go; one that something waits on
+    /// again (a new question, a text not sent yet) comes back.
+    private func tidied(_ f: V2Fold) -> V2Fold {
+        let due = f.tickets.count > feedTidied.tickets + FeedKeep.doneMax || Date().timeIntervalSince(feedTidied.at) > 3600
+        guard due || f.old != nil else { return f }
+        var f = f
+        let needed = FeedKeep.needed(questions: questions, answers: answers, messages: messages, waiting: waitingTickets)
+        for key in needed where f.old?[key] != nil { f.bringBack(key) }
+        if due { f.forgetOld(needed: needed); feedTidied = (Date(), f.tickets.count) }
+        return f
+    }
+
+    /// Tickets with something of this phone's that has not left yet.
+    var waitingTickets: Set<String> { Set(outbox.items.compactMap { o in o.ticket.map { o.workspace + "|" + $0 } }) }
+
+    /// The person opened a ticket: a forgotten one comes back at once (its page is asked for next), and a finished one
+    /// stays for the coming days.
+    func keepOpened(workspace: String, ticket: String) {
+        let key = workspace + "|" + ticket, now = Date()
+        let day = FeedKeep.iso(daysAgo: 1, now)
+        guard v2.old?[key] != nil || (v2.tickets[key].map { $0.at < day } == true && (v2.opened?[key] ?? "") < day
+                                      && self.ticket(workspace, ticket)?.status == .done) else { return }
+        var f = v2
+        f.bringBack(key)
+        f.opened = (f.opened ?? [:]).merging([key: V2.now(now)]) { $1 }
+        setV2(f)
     }
 
     /// The live stream while the app is open (relay-api.md: the phone may use push plus `/v1/feed`; the stream makes
-    /// a decision in the browser show here at once). One stream at a time (the shell runs it once per active scene),
-    /// at most 5 reconnects with a growing pause, then the 10 s pull alone until the app opens again.
+    /// a decision in the browser show here at once). One stream at a time (the shell runs it once per active scene).
+    /// ORCH-4238: it comes back by itself, however often it failed, with a pause that grows to a minute (after 5
+    /// failures it used to stay away until the app was opened again); the 10 s pull runs while it is down.
     func followFeedLive() async {
         guard !useMock || watchInMock else { return }
         var failures = 0
         let generation = dataGeneration
         defer { liveUp = false }
-        while !Task.isCancelled, failures < 5, generation == dataGeneration {
+        while !Task.isCancelled, generation == dataGeneration {
             if feedState == false { return }   // an older relay: push and the pull only
             guard feedState == true else {
-                try? await Task.sleep(for: .seconds(10)); failures += 1; continue   // the first pull decides
+                try? await Task.sleep(for: liveWait); continue   // the first pull decides
             }
+            await restored()
             // ORCH-3535 (issue 4459): a pull still running sets the cursor at its end; the stream goes on from there
             // instead of reading the same rows a second time
             if feedPulling { try? await Task.sleep(for: .seconds(1)); continue }
@@ -154,11 +210,14 @@ extension AppModel {
                 flushLive()
                 failures = Self.liveFailures(failures, cleanEndAfter: Date().timeIntervalSince(opened))
             } catch RelayError.unauthorized { liveUp = false; flushLive(); return }
-            catch RelayError.api(let status, _, _) where status == 404 || status == 429 { flushLive(); return }
+            catch RelayError.api(let status, _, _) where status == 404 || status == 429 { flushLive(); failures = max(failures + 1, 5) }   // asked to wait: the long pause
             catch { liveUp = false; flushLive(); failures += 1 }
-            try? await Task.sleep(for: .seconds(2 << min(failures, 4)))
+            try? await Task.sleep(for: livePause(failures))
         }
     }
+
+    /// The pause before the live stream is opened again: 2, 4, 8, 16, 32, then every 60 seconds.
+    nonisolated static func livePause(after failures: Int) -> Duration { .seconds(min(60, 2 << min(max(failures, 0), 5))) }
 
     /// The failure count after a stream that ended without an error (ORCH-3698): one that stayed open a while (a network
     /// change, a proxy closing an idle line) was fine and starts the count again; only one that ended at once counts.
@@ -187,9 +246,10 @@ extension AppModel {
         let items = livePending
         livePending = []
         var fold = v2
+        let keys = feedKeys
         for item in items {
             if let id = item.message["id"]?.string, skipping.contains(id) { continue }
-            if let m = V2Message(item) { fold.apply(m) }
+            if let m = V2Message(item) { fold.take(m, FeedCheck.verdict(m, keys)) }
             if let c = item.cursor { feedCursor = c }
         }
         settle(fold)
@@ -295,18 +355,67 @@ extension AppModel {
         guard v2Pending[card.id] == nil, card.isOpen, let phone = phoneId else { return }
         setV2Pending(card.id, choice); haptic(.light)
         let key = card.id + "|" + choice + "|" + (scope?.rawValue ?? "")
-        let cid = v2ClientIds[key] ?? UUID().uuidString.lowercased()
-        v2ClientIds[key] = cid
-        UserDefaults.standard.set(v2ClientIds, forKey: "v2ClientIds")   // the same choice keeps its id after a restart (§3.1)
-        let msg = V2Build.decision(card, choice: choice, scope: scope, phone: phone, clientId: cid)
+        let msg = choiceMessage(key) { V2Build.decision(card, choice: choice, scope: scope, phone: phone, clientId: $0) }
         do {
             try await sendDevice(msg)
+            forgetChoice(key)
             announceV2(choice == "no" ? "Not allowed. \(senderName(card.target)) is told." : "Allowed. \(senderName(card.target)) is told.")
             await loadItems()
         } catch {
             setV2Pending(card.id, nil); haptic(.error)
+            if !Self.isRetryable(error) { forgetChoice(key) }
             showProblem(Self.v2Problem(error, workspace: senderName(card.target)))
             if case RelayError.api(409, _, _) = error { await loadItems() }   // shows where it was settled
+        }
+    }
+
+    // MARK: a request's answer with undo (ORCH-5780, the same 2 s as the older card)
+
+    /// Tap on an option or Discard: the card shows it at once, it is sent when the undo window ends or when the app
+    /// leaves the screen (`sendChosenAnswersNow`).
+    func chooseRequest(_ card: RequestCard, option: RequestCard.Option) {
+        guard v2Chosen[card.id] == nil, v2Pending[card.id] == nil, card.isOpen else { return }
+        guard phoneId != nil, signsWrites else { showProblem("Pair this phone again to answer here."); return }
+        setV2Answer(card.id, accepted: .some(nil), failed: .some(nil))
+        setV2Chosen(card.id, ChosenRequest(card: card, option: option)); haptic(.light)
+        v2ChosenTimers[card.id] = Task { [weak self, undoDelay] in
+            try? await Task.sleep(for: undoDelay)
+            guard !Task.isCancelled else { return }
+            await self?.sendChosenRequest(card.id)
+        }
+    }
+    func undoRequest(_ id: String) {
+        guard v2Chosen[id] != nil else { return }
+        v2ChosenTimers[id]?.cancel(); v2ChosenTimers[id] = nil; setV2Chosen(id, nil)
+        haptic(.light)
+    }
+    /// Ends the undo window and sends the answer (a second call does nothing).
+    func sendChosenRequest(_ id: String) async {
+        guard let chosen = v2Chosen[id] else { return }
+        v2ChosenTimers[id] = nil; setV2Chosen(id, nil)
+        await answerRequest(v2.requests[id] ?? chosen.card, option: chosen.option)
+    }
+    func sendChosenRequestsNow() {
+        let ids = Array(v2Chosen.keys)
+        guard !ids.isEmpty else { return }
+        for id in ids { v2ChosenTimers[id]?.cancel() }
+        #if canImport(UIKit)
+        let holder = BackgroundTaskHolder()
+        holder.id = UIApplication.shared.beginBackgroundTask(withName: "orch-request") { MainActor.assumeIsolated { holder.end() } }
+        #endif
+        Task { [weak self] in
+            for id in ids { await self?.sendChosenRequest(id) }
+            #if canImport(UIKit)
+            holder.end()
+            #endif
+        }
+    }
+    /// The option this phone chose, by the id it is kept under (own words and Discard are no options of the request).
+    func requestOption(_ card: RequestCard, id: String) -> RequestCard.Option? {
+        switch id {
+        case RequestCard.Option.ownId: return RequestCard.Option.own(v2OwnWords[card.id] ?? "")
+        case RequestCard.Option.discardId: return RequestCard.Option.discard
+        default: return card.options.first { $0.id == id }
         }
     }
 
@@ -316,25 +425,43 @@ extension AppModel {
         guard v2Pending[card.id] == nil, card.isOpen else { return }
         guard let phone = phoneId, signsWrites else { showProblem("Pair this phone again to answer here."); return }
         setV2Answer(card.id, accepted: .some(nil), failed: .some(nil))
+        if option.kind == .own { v2OwnWords[card.id] = option.label }
         setV2Pending(card.id, option.id); haptic(.light)
-        let key = "answer|" + card.id + "|" + option.id
-        let cid = v2ClientIds[key] ?? UUID().uuidString.lowercased()
-        v2ClientIds[key] = cid
-        UserDefaults.standard.set(v2ClientIds, forKey: "v2ClientIds")
+        // other words are another answer; the same words again are the same message
+        let words = option.kind == .own ? "|\(V2.sha256(option.label).prefix(16))" : ""
+        let key = "answer|\(card.id)|\(option.id)\(words)"
+        let msg = choiceMessage(key) { V2Build.answer(card, option: option, phone: phone, clientId: $0) }
         do {
-            try await sendDevice(V2Build.answer(card, option: option, phone: phone, clientId: cid))
+            try await sendDevice(msg)
+            forgetChoice(key)
             setV2Answer(card.id, accepted: .some(option.id))
-            announceV2("Answered. \(senderName(card.owner)) is told.")
+            announceV2((option.kind == .discard ? "Discarded. " : "Answered. ") + "\(senderName(card.owner)) is told.")
             await loadItems()
         } catch {
             // ORCH-3999: the chosen answer stays in sight as "Not sent" with Try again (it used to vanish without a word)
             setV2Pending(card.id, nil); haptic(.error)
+            if !Self.isRetryable(error) { forgetChoice(key) }
             // answered elsewhere first (409): the card's own state says so, never a "Not sent" that cannot be sent again
             if case RelayError.api(409, _, _) = error {} else { setV2Answer(card.id, failed: .some(option.id)) }
             showProblem(Self.v2Problem(error, workspace: senderName(card.owner)))
             if case RelayError.api(409, _, _) = error { await loadItems() }
         }
     }
+
+    /// The message of one choice (§3.1, ORCH-5612): built once and kept, so every retry of the same choice is the same
+    /// message (same id, time, grant and client_id) and the relay gives the first result again. A reply lost on the way
+    /// used to bring a new message under the old client_id: 409, "already decided somewhere else" for this phone's own tap.
+    private func choiceMessage(_ key: String, build: (String) -> JSONValue) -> JSONValue {
+        if let kept = v2Choices[key] { return kept }
+        let cid = v2ClientIds[key] ?? UUID().uuidString.lowercased()
+        v2ClientIds[key] = cid
+        UserDefaults.standard.set(v2ClientIds, forKey: "v2ClientIds")   // the same choice keeps its id after a restart (§3.1)
+        let msg = build(cid)
+        v2Choices[key] = msg
+        return msg
+    }
+    /// The relay gave its word on this choice (taken or refused): nothing is sent again, so nothing is kept.
+    private func forgetChoice(_ key: String) { if v2Choices[key] != nil { v2Choices[key] = nil } }
 
     /// Take back an Always from the phone (ORCH-2622): the workspace takes it back and tells every place.
     func takeBack(_ grant: GrantItem) async {

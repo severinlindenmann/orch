@@ -99,6 +99,9 @@ final class MacRelay {
     var device: MacDevice?
     let session: URLSession
 
+    /// Seconds before each further try of an upload or an answer (tests make it short)
+    var retryAfter: [Double] = [1, 3, 5]
+
     init(keys: MacKeyStore, tokens: MacTokenStore, device: MacDevice?) {
         self.keys = keys
         self.tokens = tokens
@@ -106,8 +109,11 @@ final class MacRelay {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 40
         c.httpAdditionalHeaders = ["X-Orch-Version": "companion-\(version)"]
+        c.protocolClasses = MacRelay.testProtocols + (c.protocolClasses ?? [])
         session = URLSession(configuration: c)
     }
+    /// `--mac-selftest` answers for the relay; empty in the app
+    static var testProtocols: [AnyClass] = []
 
     static func origin(_ s: String) -> String? {
         var t = s.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -181,7 +187,8 @@ final class MacRelay {
     }
 
     /// The callback `orch-companion://signin/back?code=…&state=…` → the device. Sends the seal statement right after.
-    func finishSignIn(_ start: SignInStart, callback: URL, name: String) async throws -> MacDevice {
+    /// `known` gets the device id before anything else can fail or use it.
+    func finishSignIn(_ start: SignInStart, callback: URL, name: String, known: @MainActor (String) -> Void = { _ in }) async throws -> MacDevice {
         let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
         guard callback.scheme == "orch-companion", items.first(where: { $0.name == "state" })?.value == start.state,
               let code = items.first(where: { $0.name == "code" })?.value else {
@@ -191,6 +198,7 @@ final class MacRelay {
                                        signed: false, base: start.base)
         guard s == 200, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let dev = o["device"] as? String,
               let tok = o["token"] as? String, let p = o["person"] as? [String: Any] else { throw fail(s, data) }
+        await known(dev)
         tokens.write(tok)
         let d = MacDevice(origin: start.origin, device: dev, personId: p["id"] as? String ?? "", personName: p["name"] as? String ?? "",
                           name: name, signedIn: Date().timeIntervalSince1970, base: start.base)
@@ -229,22 +237,28 @@ final class MacRelay {
 
     /// Post a signed result or check step: the final bytes are made once and sent again unchanged on a retry.
     func post(envelope: [String: Any]) async throws {
-        var last: Error = MacHTTPError(status: 0, code: "not_sent", message: "")
-        for attempt in 0..<4 {
+        try await again { _ = try await self.signed("POST", "/v1/computer/results", ["envelope": envelope], ok: [200, 201]) }
+    }
+
+    /// Up to four tries: only when the relay gave no answer or a passing refusal (busy, down).
+    private func again<T>(_ go: () async throws -> T) async throws -> T {
+        var tries = retryAfter.makeIterator()
+        while true {
             do {
-                _ = try await signed("POST", "/v1/computer/results", ["envelope": envelope], ok: [200, 201])
-                return
+                return try await go()
             } catch let e as MacHTTPError where e.status >= 400 && e.status < 500 && e.status != 429 && e.status != 401 {
                 throw e
             } catch {
-                last = error
-                try? await Task.sleep(nanoseconds: UInt64(1 + attempt * 2) * 1_000_000_000)
+                guard let wait = tries.next() else { throw error }
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
             }
         }
-        throw last
     }
 
-    func upload(_ sealed: [UInt8]) async throws -> [String: Any] {
+    /// The same sealed bytes on every try; a file that arrived twice is dropped by the relay after an hour.
+    func upload(_ sealed: [UInt8]) async throws -> [String: Any] { try await again { try await self.uploadOnce(sealed) } }
+
+    private func uploadOnce(_ sealed: [UInt8]) async throws -> [String: Any] {
         guard let d = device else { throw MacHTTPError(status: 401, code: "signed_out", message: "") }
         let (s, data) = try await call(d.origin, "POST", "/v1/computer/blobs", body: sealed, signed: true, contentType: "application/octet-stream", base: d.base)
         guard s == 201, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw fail(s, data) }

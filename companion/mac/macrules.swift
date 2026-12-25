@@ -204,7 +204,7 @@ func macOutcomeWords(_ a: MacActivity) -> String {
     case ("done", "rule"): return "Allowed by your rule"
     case ("done", "once"): return "Allowed once"
     case ("done", "always"): return "Allowed: always for this ticket"
-    case ("failed", _): return "Allowed, but it did not work"
+    case ("failed", _): return a.reason == "upload_failed" ? "Allowed, but the file did not reach the relay" : "Allowed, but it did not work"
     case ("refused", "off"): return "Refused: turned off"
     case ("refused", "person"): return "You said No"
     case ("refused", _):
@@ -215,6 +215,8 @@ func macOutcomeWords(_ a: MacActivity) -> String {
         case "locked": return "Refused: Mac locked"
         case "needs_permission": return "Refused: needs Accessibility"
         case "session_busy": return "Refused: a session is already running"
+        case "front_never_listed": return "Refused: an app that is never allowed was in front"
+        case "no_listener": return "Refused: Companion could not watch your input"
         case "never_listed": return "Refused: that app is never allowed"
         case "app_not_allowed": return "Refused: app or site outside the session"
         case "unknown_browser": return "Refused: a browser orch cannot check"

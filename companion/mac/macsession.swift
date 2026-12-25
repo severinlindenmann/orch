@@ -579,6 +579,9 @@ func macSessionSelftest(_ check: (Bool, String) -> Void) {
     check(ask(o) == .failure(.neverListed), "session: never-list is case-folded")
     check(macIsNeverListed("com.apple.finder") && macIsNeverListed("com.raycast.macos") && macIsNeverListed("com.parallels.desktop.appstore"),
           "never-list: Finder, launchers and VMs")
+    // no way to a Shortcut (contracts/mac.md "Shortcuts are not offered", ORCH-4667)
+    check(["com.apple.shortcuts", "com.apple.automator", "com.apple.scripteditor2"].allSatisfy(macIsNeverListed),
+          "never-list: Shortcuts, Automator and Script Editor")
     check(macIsCodeWindow("Microsoft Visual Basic - Offer.xlsm") && !macIsCodeWindow("Offer 2027.xlsx"), "code windows: the macro editor")
     o = ok; o["apps"] = .array([.string(Bundle.main.bundleIdentifier ?? "io.severin.orch.companion")])
     check(ask(o) == .failure(.neverListed) || Bundle.main.bundleIdentifier == nil, "session: Companion itself can never be named")

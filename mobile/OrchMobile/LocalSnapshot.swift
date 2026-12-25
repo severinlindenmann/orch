@@ -24,6 +24,13 @@ struct LocalSnapshot: Codable, Equatable {
     var feed: KeptFeed? = nil
     /// Envelope check verdicts of the kept rows (ORCH-4235): nil in a file from before, then each row is checked once more.
     var verdicts: [String: SignatureVerdicts.Saved]? = nil
+
+    /// Lets go of what is old (ORCH-5789), so a file an older app grew for weeks is small from the first start on.
+    /// `waiting`: tickets with something of this phone's not sent yet.
+    mutating func forgetOld(waiting: Set<String>, now: Date = Date()) {
+        let needed = FeedKeep.needed(questions: questions, answers: answers, messages: messages, waiting: waiting, now: now)
+        feed?.fold?.forgetOld(now: now, needed: needed)
+    }
 }
 
 /// Where the phone stopped reading the device feed (`/v1/feed`) and the fold that reading made: a start goes on from the

@@ -501,7 +501,9 @@ def test_an_address_the_relay_refuses_points_to_the_workspaces_tab(tws, monkeypa
     with pytest.raises(Refused) as got:
         signin_relay.start(tws, ORIGIN, "")
     msg = str(got.value)
-    assert "open Workspaces on the relay admin page" in msg and "Dashboard address to " + ORIGIN in msg
+    assert (
+        "open Workspaces on the relay admin page" in msg and f"add {ORIGIN} to its Dashboard addresses" in msg
+    )
 
 
 def test_turning_on_is_refused_under_an_agent_tool(tws, monkeypatch):

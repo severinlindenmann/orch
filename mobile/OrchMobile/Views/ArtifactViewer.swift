@@ -97,10 +97,10 @@ struct ArtifactViewer: View {
                         } else {
                             model.chooseAnswer(q, approval.option)
                             if model.pendingAnswers[q.id] != nil || model.answers[q.id] != nil { dismiss() }
-                            else { sendError = "Could not send your approval. Try again." }
+                            else { sendError = "Could not send your answer. Try again." }
                         }
                     } label: {
-                        Text("Approve publishing").themeFont(16, .semibold)
+                        Text("Confirm publishing").themeFont(16, .semibold)
                             .frame(maxWidth: .infinity, minHeight: 50)
                             .foregroundStyle(Theme.onBrand)
                             .background(Theme.brand, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
