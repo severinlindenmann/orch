@@ -826,6 +826,31 @@ _BOLD_END = re.compile(r"(?:\*\*|__)(?=[\s|]|\Z)[ \t]*+")
 _AMOUNT = re.compile(
     r"[~≈<>]?(?:\d{1,3}(?:[., '’]\d{3}){1,3}|\d{1,5}(?:[.,]\d{1,2})?) ?(?:k|m|mio|bn)?(?=[\s*|,;)/]|\Z)", re.I
 )
+# ORCH-6067: two shapes of review notes that were refused. A place in a program file (`secretrun.py:412`,
+# `mcpoauth.py:120-188`): a file name with a code extension, the number right after the colon, nothing but closing
+# punctuation behind it. And a label quoted alone (`password:` label): the code span closes right after the
+# separator, and what follows is a word about it from a short list, with no mixed letters and digits close behind.
+_CODE_FILE = re.compile(r"(?i)[\w-]\.(?:py|js|ts|rs|swift|go|sh|css|html|md)\Z")
+_LINE_REF = re.compile(r"\d{1,5}+(?:[-–]\d{1,5}+)?+(?=[`'\")\],.;*]*+(?:\s|\Z))")
+_SPAN_WORDS = frozenset(
+    "label labels prefix field parameter value name line lines pattern rule shape heading a an the and or are"
+    " in on to with from after before".split()
+)
+_AFTER_SPAN = re.compile(r"`[ \t),.;:*]*+")
+_MIXED_WORD = re.compile(r"(?<!\w)(?=\w*?\d)(?=\w*?[A-Za-z])\w{4,}+")
+
+
+def _quoted_label(t: str, start: int, before: str) -> bool:
+    """Is the hit a label quoted alone in a code span, followed by words about it (_SPAN_WORDS)?"""
+    if before.count("`") % 2 == 0 or t[start - 1 : start] not in (":", "="):
+        return False
+    if (m := _AFTER_SPAN.match(t, start)) is None:
+        return False
+    rest = t[m.end() :]
+    words = rest.split()[:4]
+    return not words or (words[0].rstrip(",.;:)") in _SPAN_WORDS and _MIXED_WORD.search(" ".join(words)) is None)
+
+
 # `var KEY = 'orch-theme'` quoted in a text: a named constant of a program, read as the code file would be
 _DECLARED = re.compile(r"(?<![\w.-])(?:var|let|const)[ \t]++\Z")
 
@@ -1039,6 +1064,10 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
         first = t[start:].split(None, 1)[:1]
         if runner and first and _result_call(first[0]) and not _pass_value(first[0], True):
             return False  # `PASS: foo()`, `PASS: foo() works`: a result line of one or two words (ORCH-2571)
+    if t[start - 1 : start] == ":" and _CODE_FILE.search(name) and _LINE_REF.match(t, start):
+        return False  # secretrun.py:412: a line of a program file (ORCH-6067)
+    if code is not True and _quoted_label(t, start, before):
+        return False  # `password:` label: the label is named, no value follows it (ORCH-6067)
     if sep == ":" and _PSEUDO.match(t, start) is not None:
         return False  # `.pin::after{`, `.pin.merged::after`: a selector's pseudo element or a path, no value
     if code is True:
