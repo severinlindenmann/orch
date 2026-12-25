@@ -150,7 +150,8 @@ def test_what_newly_waits_reaches_a_page_nobody_clicks_on_without_a_build(ws, mo
 
     copy = cache.state
     cache._changed(asked)
-    assert cache.state is copy, "a question the copy holds is not read again"
+    cache._changed(result)
+    assert cache.state is copy, "a question or result the copy holds is not read again"
 
     new = tickets.create(root, "Order the paper", by)[
         "id"
