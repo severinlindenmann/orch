@@ -255,7 +255,8 @@ function reviewSubtitle() {
   // that part instead of saying "Nothing waits" above cards (ORCH-420), and never another number than the badge
   if (!n) return 'Nothing new needs you. ' + shown + (shown === 1 ? ' card you put off is still here.' : ' cards you put off are still here.');
   // ORCH-5059: "7 answers get work moving again. 2 results to look at. The other 13 can wait.": counted from what really
-  // waits, the numbers of the three tiles (ORCH-5716: a result was called something that can wait). Without that fact on any card the sentence of ORCH-2316 stays.
+  // waits, the numbers of the three tiles (ORCH-5716: a result was called something that can wait). Without that
+  // fact on any card the sentence of ORCH-2316 stays.
   const cards = reviewCards();
   if (reviewWaitsKnown(cards)) {
     const {work, result, can_wait:rest} = reviewWaitsCount([...cards, ...reviewExtraWaits()]);
