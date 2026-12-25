@@ -2237,20 +2237,23 @@ def test_review_answer_argv_and_via(act_server, act_orch):
     assert code == 200, text
     a = acts(act_orch)[-1]
     assert a[:4] == ["review", "answer", "t_abcdef", "q3"]
-    assert a[a.index("--verdict") + 1] == "talk" and a[a.index("--picked") + 1] == "C"
+    assert a[a.index("--verdict") + 1] == "talk" and "--picked=C" in a
     note = json.loads(a[a.index("--note") + 1])  # the core reads words.text, not text
     assert note["words"] == {"text": "darker"} and "text" not in note and note["pins"][0]["n"] == 1
     assert a[a.index("--digest") + 1] == D64 and a[a.index("--via") + 1] == "dashboard"
     assert a[a.index("--by") + 1].startswith("human:") and "--proof-stdin" not in a
 
 
-def test_review_answer_text_option_with_spaces(act_server, act_orch):
-    label = "After update and rules change"  # a plain-text Choose option: the label is its id
+@pytest.mark.parametrize(
+    "label", ["After update and rules change", "x" * 221, "x" * 2000, "-10 % for everyone", "Two\nlines"]
+)
+def test_review_answer_takes_any_text_option(act_server, act_orch, label):
+    """A plain option is picked by its whole text; which options there are is the core's to say (ORCH-4882)."""
     args = {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "picked": label, "digest": D64}
     code, text, _ = post(act_server, {"op": "review.answer", "args": args})
     assert code == 200, text
     a = acts(act_orch)[-1]
-    assert a[a.index("--picked") + 1] == label
+    assert f"--picked={label}" in a
 
 
 @pytest.mark.parametrize(
@@ -2260,9 +2263,9 @@ def test_review_answer_text_option_with_spaces(act_server, act_orch):
         {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": "x"},
         {"ticket": "t_abcdef", "key": "q1; ls", "verdict": "ok", "digest": D64},
         {"ticket": "t_abcdef", "key": "q1", "verdict": "yes", "digest": D64},
-        {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "picked": "-C"},
-        {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "picked": "a\nb"},
-        {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "picked": "x" * 201},
+        {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "picked": ""},
+        {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "picked": "a\x00b"},
+        {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "picked": ["C"]},
         {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "note": "text"},
         {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "note": {"text": "x" * 9000}},
         {"ticket": "../x", "key": "q1", "verdict": "ok", "digest": D64},

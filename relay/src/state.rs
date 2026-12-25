@@ -207,6 +207,7 @@ pub struct App {
 }
 
 /// Text pushes per (workspace, phone): at most 1 per 10 s and 30 per hour. Extra texts are stored, not pushed.
+/// "Done" texts count on a budget of their own (phone::budget_key).
 #[derive(Default)]
 pub struct PushBudget {
     last: i64,

@@ -108,3 +108,4 @@ Names, goals and to-dos cannot contain `<` or `>`. A file must not be empty or c
 ## Files
 
 `.orch/spaces/<id>.json` holds one space. `.orch/spaces/<id>/files/` holds the files of its to-dos.
+Like tickets, they stay out of your team's git.
