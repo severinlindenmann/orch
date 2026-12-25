@@ -256,7 +256,7 @@ test('page health: every main page at 1280, 1920 and 390 px', {timeout: 420_000}
         for (const t of o.tiny) problems.push(`${vp.label} ${at}: tap target too small: ${t}`);
         for (const f of o.small) problems.push(`${vp.label} ${at}: field text under ${FIELD_FONT_MIN} px (an iPhone zooms the page): ${f}`);
         for (const c of o.cut) problems.push(`${vp.label} ${at}: cut off at the right edge: ${c}`);
-        for (const w of o.words) problems.push(`${vp.label} ${at}: never-list word ${w}`);
+        for (const w of o.words) problems.push(`${vp.label} ${at}: never-list word ${w} (a plain word in docs/wording.md counts on every page; to ban it in one place only, add a note in brackets there)`);
         for (const l of o.leaks) problems.push(`${vp.label} ${at}: program value on screen: ${l}`);
       };
       for (const hash of pages(state)) {

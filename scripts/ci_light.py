@@ -153,7 +153,8 @@ GITHUB_ONLY_EXIT = 2  # the local check's code for broken: the group is checked 
 # 23 Nov changed only the dashboard's Chat data and was red on GitHub in the Focus Chat step
 GROUP_PAGE_SMOKE = re.compile(
     r"^(workspace-addons/(focus|insights)/|workspace-addons/dashboard/src/"
-    r"|e2e/(focus_insights|focus_d/|headless\.cjs$|dash_[^/]+\.cjs$))"
+    r"|e2e/(focus_insights|focus_d/|headless\.cjs$|dash_[^/]+\.cjs$)"
+    r"|docs/wording\.md$)"  # its plain words are banned on every page (dash_page_health, ORCH-6151)
 )
 # Playwright in a folder of the check's own home, never a global install on a shared Mac. The browser goes to
 # PLAYWRIGHT_BROWSERS_PATH when the runner sets it (then it is kept between checks); else it is downloaded into the
