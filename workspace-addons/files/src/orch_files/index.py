@@ -158,7 +158,8 @@ def _body(con: sqlite3.Connection, rowid: int) -> str:
 
 
 # ---- tickets: title, key, where it stands, and the titles helpers gave their files
-VERSION = re.compile(r"^(?P<base>.+?)[-_ .]?v(?:ersion)?[-_ ]?(?P<n>\d{1,3})$", re.IGNORECASE)
+# A mark before the "v" is needed: nov2.md, rev3.pdf and mov1.mp4 are names, not versions of "no", "re", "mo".
+VERSION = re.compile(r"^(?P<base>.+?)[-_ .]v(?:ersion)?[-_ ]?(?P<n>\d{1,3})$", re.IGNORECASE)
 
 
 # Ticket files read before, by path: (size, changed time) -> what _tickets made of it. A re-check of a workspace
@@ -498,7 +499,10 @@ def _read_texts(con, root: Path, folds: bool, seconds, pr: Progress, on_progress
             if data is None:
                 state = 3  # could not be read now (locked, being synced): tried again on the next pass
             elif data:
-                kind2, body, found_title = extract.text_of(path, kind, data)
+                try:
+                    kind2, body, found_title = extract.text_of(path, kind, data)
+                except Exception:  # noqa: BLE001 - a file we cannot read is found by name; the pass goes on
+                    kind2, body, found_title = kind, "", None
                 if (body or found_title) and secret_in(body + "\n" + (found_title or ""), root):
                     body, secret, found_title = "", True, None  # nothing of it is kept, not even a title
                 elif kind in ("doc", "pdf") or extract.ext_of(path) == "xlsx":
@@ -618,10 +622,17 @@ def search(root: Path, q: str, limit: int = 50, names_only: bool = False) -> dic
                         break
         elif short:
             like = "%" + short[0].replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            # the word is folded (Ü -> u), so a name with other than plain letters is folded too before it is
+            # compared; plain names (most) never leave SQLite
+            con.create_function("fold", 1, lambda s: fold(s or ""), deterministic=True)
+            hit = (
+                "(lower({c}) LIKE :w ESCAPE '\\' OR (length({c}) <> length(CAST({c} AS BLOB)) "
+                "AND fold({c}) LIKE :w ESCAPE '\\'))"
+            )
+            where = hit.format(c="f.name") + " OR " + hit.format(c="coalesce(f.title, '')")
             rows = con.execute(
-                f"SELECT {COLS} FROM files f WHERE lower(f.name) LIKE ? ESCAPE '\\' "
-                "OR lower(coalesce(f.title, '')) LIKE ? ESCAPE '\\' ORDER BY f.mtime DESC LIMIT ?",
-                (like, like, limit * 4 + 1),
+                f"SELECT {COLS} FROM files f WHERE {where} ORDER BY f.mtime DESC LIMIT :n",
+                {"w": like, "n": limit * 4 + 1},
             ).fetchall()
             capped = len(rows) == limit * 4 + 1
             for r in rows:

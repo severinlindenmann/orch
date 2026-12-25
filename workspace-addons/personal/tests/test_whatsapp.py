@@ -42,6 +42,15 @@ def kinds(chat):
     return [(m["kind"], m["who"], m["text"]) for m in chat["messages"]]
 
 
+def test_a_name_that_starts_like_with_or_mit_is_kept_whole(wa):
+    """ORCH third round: "WhatsApp Chat - Mitra Kaya.zip" was kept as the chat "ra Kaya"."""
+    assert wa._name_from_file("WhatsApp Chat - Mitra Kaya.zip") == "Mitra Kaya"
+    assert wa._name_from_file("WhatsApp Chat - Withers Family.txt") == "Withers Family"
+    assert wa._name_from_file("WhatsApp Chat with Lea Brunner.txt") == "Lea Brunner"
+    assert wa._name_from_file("WhatsApp-Chat mit Mitja.txt") == "Mitja"
+    assert wa.parse(ANDROID_EN_US, "WhatsApp Chat - Mitra Kaya.zip")["name"] == "Mitra Kaya"
+
+
 # --- c3: reading an export -----------------------------------------------------------------------------------
 def test_iphone_german_export(wa):
     c = wa.parse(IPHONE_DE, "_chat.txt")
