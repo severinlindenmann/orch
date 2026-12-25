@@ -29,6 +29,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   session: a helper orch started takes no second ticket, a space's lead sends helpers off, and an epic sets its
   tickets going one after the other. A helper that stops with open tasks and asked nothing is sent on. The Manager
   and Chat are never ended by this, and a person's own session is never refused.
+- 2026-12-23 (ORCH-5080, owner pick A): **a ticket's live chat keeps one fixed line under its header**: step n of m with
+  its task, what the helper waits on when that is not the person, and the ticket's newest link. No time left: orch has
+  no honest number for it.
 - 2026-12-23 (ORCH-5204, owner pick on ORCH-5077 q2): **a shared file may be up to 500 MB on the live publish server**
   (`ORCH_PUBLISH_MAX_FILE_MB`; the default for other servers stays 100). Uploads go to the disk as they come in, sent
   and stored as one file: no upload in parts straight to S3.
