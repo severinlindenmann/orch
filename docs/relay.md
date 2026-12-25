@@ -99,6 +99,8 @@ Details and the event format: `contracts/relay-api.md` (Subscribers), `contracts
 `orch relay always` lists every Always given here (who may open a chat, open new requests or start tickets without
 asking, phones included); `orch relay always take-back <id>` takes one back, so the next one asks again. Only a person
 gives or takes back.
+The Allow card of a waiting task, start request or command counts only with a person's answer (terminal, dashboard or
+phone): `orch answer` refuses a helper there, and an answer on the card that is not a person's is never applied.
 
 ## A chat line, a request, an answer
 

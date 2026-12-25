@@ -901,6 +901,9 @@ def give_allow(
         out = commands.give(root, msg, mode, by, via, proven=proven)
         _settle_allow_question(root, msg, mid, mode, by, via, name or by)
         return out
+    if proven and not _a_person(by):
+        # ORCH-5295: `proven` says "checked as a person's own answer"; an answer of anyone else never is
+        raise Refused(ONLY_A_PERSON_ALLOWS)
     kind = msg["type"]
     key = msg.get("body", {}).get("key") if kind == "start" else None
     token = "ora_" + secrets.token_urlsafe(16)[:22]
@@ -5088,6 +5091,18 @@ def _person(answered_by) -> str:
     return s[6:] if s.startswith("human:") else s
 
 
+ONLY_A_PERSON_ALLOWS = (
+    "Only a person allows a task or a start request. Ask the person to answer its question on the dashboard "
+    "or the phone."
+)
+
+
+def _a_person(answered_by) -> bool:
+    """A person's label (orch gives a helper its own, whatever --by says: tickets.acting_actor)."""
+    s = str(answered_by or "")
+    return s.startswith("human:") and len(s) > 6
+
+
 def apply_allow_answers(root: Path) -> list[str]:
     """Apply each answered relay:allow question once (any surface answered it). Returns notes."""
     notes: list[str] = []
@@ -5151,12 +5166,22 @@ def apply_allow_answers(root: Path) -> list[str]:
                     "applied - see: orch relay inbox"
                 )
                 continue
-            if not (same and history.answer_proven(root, raw, raw_q)):
+            # ORCH-5295: only a person's answer decides (R3.2), as for a new request (apply_request_answers).
+            # answer_proven alone says where the answer was written, not who wrote it: a helper that
+            # answered the card itself was taken for the person, and its Allow or Always was given.
+            person = same and _a_person(raw_q.get("answered_by"))
+            if not (person and history.answer_proven(root, raw, raw_q)):
                 if any(g.get("message_id") == mid for g in allows(root)["given"]):
                     # allowed here already (orch relay allow): the binding is marked applied, nothing more; an
                     # allow given here never proves this (maybe synced) answer word
                     if synced or bound is not None:
                         orch_home.relay_allow_set(root, t["id"], q["id"], mid, applied=True)
+                    continue
+                if same and not person:
+                    skip(
+                        "Only a person's answer counts here, so this one is not applied - run: orch relay "
+                        f"allow {mid} --once (or --permanent), or: orch relay done {mid} to ignore it"
+                    )
                     continue
                 # an answer this machine cannot prove (e.g. synced from another computer) decides nothing here
                 skip(
