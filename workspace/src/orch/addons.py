@@ -3402,8 +3402,9 @@ def _remove_skill_folders(root: Path, name: str) -> None:
 
 
 def _run_leave(root: Path, name: str, m: dict) -> tuple[int, str] | None:
-    """`orch <name> leave --json` in its own process: (exit code, stdout), None when it could not run."""
-    env = addon_env(m, {**os.environ, "ORCH_ADDON": name, "ORCH_ROOT": str(root), "ORCH_BIN": orch_bin()})
+    """`orch <name> leave --json` in its own process: (exit code, stdout), None when it could not run. Its
+    output is UTF-8 whatever the code page (_child_env): the line names what it removed (ORCH-5619)."""
+    env = addon_env(m, _child_env(root, name))
     try:
         r = subprocess.run(
             command(m, "leave", "--json"),

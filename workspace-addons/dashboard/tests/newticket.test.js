@@ -941,14 +941,18 @@ const OTHERS = [
   {id:'t_new002', key:'ORCH-12', title:'Pricing page', status:'active', created:'2026-12-10T10:00:00Z'},
   {id:'t_rev003', key:'ORCH-15', title:'Price list', status:'review', created:'2026-12-02T10:00:00Z'},
   {id:'t_done04', key:'ORCH-9', title:'Finished', status:'done', created:'2026-12-11T10:00:00Z'}];
-const swHelpers = {DashHelpers:{scrubText:x => x, statusWord:s => ({active:'Working', review:'Review'})[s] || s}};
+const swReal = require('../src/orch_dashboard/web/helpers.js');
+const swHelpers = {DashHelpers:{scrubText:x => x, laneOf:swReal.laneOf, changesAsked:swReal.changesAsked, statusWord:swReal.statusWord}};
+const swStatusWord = /^const statusWord = .*$/m.exec(read('app.js'))[0];  // the page's own word for a ticket (its chip)
 const swToggle = s => walk(s.d).find(n => n.textContent === '＋ Start after a ticket');
 const swBox = s => walk(s.d).find(n => n.className === 'start-when');
 // the other tickets plus the one the form makes (so the form finds what it made), and every op sent
 function swSetup(settings, list = OTHERS) {
   const items = [...list], calls = [];
   const act = async (op, args) => { calls.push({op, args}); if (op === 'ticket.new') items.push({id:'new', title:args.title, status:'open'}); return {ok:true, state:{}}; };
-  return {...setupWith(settings, swHelpers, {tickets:() => items, act}), calls};
+  const word = {window:swHelpers, questions:t => (t.questions || []).filter(q => !q.answer)};
+  vm.runInNewContext(swStatusWord.replace('const ', 'this.'), word);
+  return {...setupWith(settings, swHelpers, {tickets:() => items, act, statusWord:word.statusWord}), calls};
 }
 test('ORCH-4061: Start after a ticket sits in the file row, opens the block and Save waits without preparing', async () => {
   const s = swSetup(HELPER);
@@ -972,6 +976,16 @@ test('ORCH-4061: Start after a ticket sits in the file row, opens the block and 
   const made = s.calls.find(x => x.op === 'ticket.new');
   assert.equal(JSON.stringify(made.args.start_when), JSON.stringify({ref:'t_new002', on:'review'}));
   assert.ok(!s.calls.some(x => x.op === 'run.start'), 'a waiting ticket is neither prepared nor started');
+});
+// The word of the other ticket's own chip (as on the ticket page, ORCH-5104): one that only waits is Waiting
+test('Start after a ticket: a ticket that only waits reads Waiting, one with an open question Needs you', async () => {
+  const s = swSetup(HELPER, [
+    {id:'t_wait01', key:'ORCH-21', title:'Pay the baker', status:'waiting', waiting_on:{kind:'ticket', ref:'t_new002', on:'review'}, created:'2026-12-12T10:00:00Z'},
+    {id:'t_ask002', key:'ORCH-20', title:'Plan the lunch', status:'waiting', waiting_on:{kind:'question', ref:'q1'}, questions:[{id:'q1', text:'Which restaurant?'}], created:'2026-12-11T10:00:00Z'}]);
+  await swToggle(s).click();
+  const options = walk(swBox(s)).find(n => n.tag === 'select').children.map(o => o.textContent);
+  assert.deepEqual([...options], ['ORCH-21 · Pay the baker · Waiting', 'ORCH-20 · Plan the lunch · Needs you']);
+  assert.match(text(swBox(s)), /ORCH-21 is Waiting now\./);
 });
 test('ORCH-4061: Remove takes the choice back; an other ticket already in Review starts it at once', async () => {
   const s = swSetup(HELPER);

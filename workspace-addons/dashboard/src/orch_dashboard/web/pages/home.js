@@ -702,6 +702,20 @@ function startHereCard(helper, fill) {
       h('span', {className:'grow'}, h('span', {className:'short-title'}, s.title), h('span', {className:'short-fact', title:s.text}, s.text)),
       h('span', {className:'short-side'}, s.done ? h('span', {className:'meta'}, 'Done') : s.action ? s.action(fill && s === next ? 'primary' : 'outline') : null))));
 }
+// The work that stopped short, one row per ticket. ORCH-5822: at 10,000 tickets it was 108 rows (ORCH-5709), and drawing
+// them all took Home from 0.47 s to 0.70 s. The first WORK_FIRST are drawn, the next ones as the end of the card nears
+// the view (the Tickets list's "Loading more…" mark, pages/tickets.js); the mark carries the count of what it hides.
+const WORK_FIRST = 20;
+function workRows(failed, stopped) {
+  const rows = [...failed.map(([t, sf]) => () => startFailedRow(t, sf)), ...stopped.map(g => () => stoppedRow(g.row))];
+  // the mark draws more only once seen: without an observer every row shows. moreMark and capOf (pages/tickets.js) are
+  // always there when Home draws: asking for them by typeof here would cost the page one more file (server.py, bundles)
+  const paged = rows.length > WORK_FIRST && typeof IntersectionObserver === 'function';
+  const cap = paged ? capOf('home-work', WORK_FIRST) : rows.length, hidden = Math.max(0, rows.length - cap);
+  const more = hidden ? moreMark('home-work', hidden, null, WORK_FIRST) : null;
+  more?.setAttribute('data-counts', String(hidden));
+  return {rows:rows.slice(0, cap).map(row => row()), more, hidden};
+}
 function home() {
   const {notices, failed, groups, changes, logins, stuck, askedItems, queued, count:mainCount} = needsToday(), all = tickets();
   // ORCH-4412: Home says everything that waits, the Spaces' questions too (one row per Space); the Review badge only the main part
@@ -717,8 +731,9 @@ function home() {
   const signIns = blockedLogins(logins.stopped).filter(i => i.name !== helper?.item?.name);
   const holdsFilled = el => !!el && (/\bprimary\b/.test(String(el.className || el.attrs?.className || '')) || [...(el.children || [])].some(holdsFilled));
   const mark = (el, kind) => { el.setAttribute?.('data-blocked', kind); el.setAttribute?.('data-counts', '0'); return el; };
+  const work = workRows(failed, stopped);
   const blocked = [...signIns.map(loginStoppedRow), ...(typeof serverSignins === 'function' ? serverSignins().map(serverSigninRow) : []), stoppedServicesRow(), lineStandsRow(), ...broken.map(g => mark(needActionsRow(g.row, 'need-' + g.row.id), 'addon')),
-    ...failed.map(([t, sf]) => startFailedRow(t, sf)), ...stopped.map(g => stoppedRow(g.row))].filter(Boolean);
+    ...work.rows].filter(Boolean);
   // THE number (the Review badge) minus the blocked rows that are part of it: what Needs you holds
   const waiting = Math.max(0, mainCount - stopped.length - failed.length);
   // what is neither blocked nor a card of Review, quiet at the foot: a login that runs out soon, an add-on's own
@@ -732,7 +747,7 @@ function home() {
   const day = now().toLocaleDateString('en-GB', {weekday:'long', day:'numeric', month:'long'});
   // ORCH-3401: ONE Blocked number (the core's counts.blocked): the card's number, Insights and `orch counts` say the
   // same. The card lists what stops work as rows, and the blocked tickets that have no row of their own as one line.
-  const {count:coreCount, tickets:stuckOnly} = blockedNow(all, [...failed.map(([t]) => t.id), ...stopped.map(g => g.row.ticket)], blocked.length);
+  const {count:coreCount, tickets:stuckOnly} = blockedNow(all, [...failed.map(([t]) => t.id), ...stopped.map(g => g.row.ticket)], blocked.length + work.hidden);
   // the sign-in that is a step of Start here is not counted a second time over the rows of Blocked now
   const inSteps = helper?.item && array(state.counts?.blocked?.items).some(i => i && i.kind === 'login' && i.name === helper.item.name) ? 1 : 0;
   const blockedCount = Math.max(0, coreCount - inSteps);
@@ -746,7 +761,7 @@ function home() {
     h('span', {className:'grow'}, stuckOnly + (stuckOnly === 1 ? ' ticket is' : ' tickets are') + ' blocked.'),
     h('a', {className:'btn ghost sm', href:'#tickets?view=stuck', 'data-key':'blocked-show'}, 'Show')) : null;
   const blockedCard = blocked.length || stuckLine ? h('section', {className:'card home-card', 'data-key':'blocked', id:'needs-you'},
-    h('header', {className:'card-h'}, h('h2', {}, 'Blocked now'), h('span', {className:'grow'}), h('span', {className:'meta', 'data-key':'blocked-count'}, String(blockedCount))), blocked, stuckLine) : null;
+    h('header', {className:'card-h'}, h('h2', {}, 'Blocked now'), h('span', {className:'grow'}), h('span', {className:'meta', 'data-key':'blocked-count'}, String(blockedCount))), blocked, work.more, stuckLine) : null;
   const alsoCard = also.length ? h('section', {className:'card home-card', 'data-key':'needs-notes-card'}, also) : null;
   if (firstDay) return fragment(head, banner, startHereCard(helper, !blocked.some(holdsFilled)), blockedCard, alsoCard);
   if (!all.length) {  // a read-only copy, or every ticket was dropped

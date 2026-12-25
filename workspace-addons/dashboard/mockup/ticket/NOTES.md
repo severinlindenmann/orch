@@ -391,6 +391,10 @@ it.": no link, no status of a ticket here with the same key, no "not found", no 
   (the box again with what was typed, the line selected), "Change name", "Cancel" (the old text stays). After the press the text says
   [key shop-admin] and the Keys row shows the key. Product: `pages/ticket.js` (`keepInline`), core `orch ticket edit
   --keep-key`.
+- 24 Dec 2026 (ORCH-5705): on a phone the Actions menu opens wholly inside the screen: it is a kit `menu-layer` menu, as
+  the Review card's More and Files › What is included. A long word (a file name, a link) wraps inside the answer card. A
+  ticket with two waits names both in its status line: "Waits until 1 May 2031, 08:00, or starts when ORCH-12 is Done."
+  Click-throughs: `l-phone-menus`, `a-files-about-menu`, `a-ticket-answer-long-word`, `a-ticket-two-waits`.
 
 ## One chat (ORCH-4701, owner picked draft C)
 

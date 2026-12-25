@@ -1160,7 +1160,7 @@ async fn feed(
     State(app): State<AppState>,
     h: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> Res<Json<Value>> {
+) -> Res<crate::packed::Packed> {
     let limit = q
         .get("limit")
         .and_then(|l| l.parse::<usize>().ok())
@@ -1170,7 +1170,8 @@ async fn feed(
     let c = app.db.lock().unwrap();
     let (pid, _, _) = auth::phone(&c, &h)?;
     let (items, next, more) = page(&c, &app.key, &pid, after, limit)?;
-    Ok(Json(
+    Ok(crate::packed::packed(
+        &h,
         json!({"items": items, "next": next.map(encode_cursor), "more": more}),
     ))
 }
