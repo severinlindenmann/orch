@@ -733,3 +733,4 @@ body.d2516a .w-need>a{display:flex;flex-direction:column;gap:4px;color:var(--tex
 body.d2516a .w-needbtns{display:flex;flex-wrap:wrap;gap:8px}
 body.d2516a .w-needh{margin:18px 16px 0;font-size:13px;color:var(--muted);text-transform:uppercase}
 body.d2516a .w-pins{display:flex;gap:8px;overflow-x:auto;padding:4px 16px 8px}
+body.d2516a .w-need.w-holds{border:1px solid var(--warning)}
