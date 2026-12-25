@@ -483,6 +483,23 @@ def _line_text(n: str, place: dict) -> str:
 LINE_START = "orch run tend"
 
 
+def _in_line(root: Path, tid: str, queued: list[dict]) -> dict | None:
+    """The place of the ticket's queued start in the line (_line_place), or None when it stands in no line."""
+    slots = any(i.get("via") == "slots" for i in queued)
+    # inside ticketindex.reuse() (a dashboard state build) once for all that wait in it (ORCH-5790)
+    line = ticketindex.once("line", root, lambda: _line(root)) if slots else []
+    return _line_place(root, tid, line) if tid in line else None
+
+
+def line_words(root: Path, t: dict) -> str | None:
+    """`orch ticket show` of a ticket whose start waits in line: the words of `orch run status` (ORCH-5430: a
+    person's start of a ticket that waits on another one showed only that wait)."""
+    with contextlib.suppress(Exception):  # an unreadable line never hides the ticket
+        if place := _in_line(root, t["id"], runs.undelivered(root, t["id"])):
+            return _line_text(t.get("key") or t["id"], place)
+    return None
+
+
 def status_of(root: Path, tid: str) -> tuple[dict, str]:
     n = tickets.load(root, tid).get("key") or tid  # how a person names it in the commands below
     runs.settle_orphan(root, tid)  # Working with no agent for a while: Ready (status matches reality)
@@ -503,12 +520,9 @@ def status_of(root: Path, tid: str) -> tuple[dict, str]:
         # is the whole line read (every pending file of the workspace). The dashboard asks this for 30 tickets
         # on every state build; the line read for each of them was 94% of that (1.6 s at 2,800 pending files)
         # and kept an idle dashboard near one full processor on a busy workspace.
-        slots = any(i.get("via") == "slots" for i in queued)
-        # inside ticketindex.reuse() (a dashboard state build) once for all that wait in it (ORCH-5790)
-        line = ticketindex.once("line", root, lambda: _line(root)) if slots else []
-        if tid in line:  # ORCH-2296: its start waits in line; say why, and who starts it
-            data["line"] = _line_place(root, tid, line)
-            text = _line_text(n, data["line"])
+        if place := _in_line(root, tid, queued):  # ORCH-2296: say why its start waits, and who starts it
+            data["line"] = place
+            text = _line_text(n, place)
         elif waiting and _background_runs(root):  # something here may pick it up: never "nothing will"
             text = (
                 f"{waiting} message{'s' if waiting != 1 else ''} waiting for the helper; no helper is "

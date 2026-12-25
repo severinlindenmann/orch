@@ -2424,6 +2424,9 @@ function ticketStripModel(t, run, fresh) {
   if (q) return m('Waiting for your answer' + (at ? ' since ' + at : '') + '.');
   // ORCH-235: a dated or outside wait says what it waits for and until when, never "Needs you"
   // (a helper that waits has the same word, ORCH-4858: its own line further down says for what)
+  // ORCH-5430: a person started it all the same and every helper place is taken: that start is what comes next, so it is
+  // said instead of "Starts when ... is in Review" (the words of the Live page, pages/livesessions.js)
+  if (s.word === 'Waiting' && !s.helper && ['ticket', 'time', 'pr'].includes(t.waiting_on?.kind) && array(state?.start_line?.waiting).includes(t.id)) return m('Waits in line for a free helper place.');
   if (s.word === 'Waiting' && !s.helper) return {...m((clean(window.DashHelpers.waitWords(t, tickets(), v => localStamp(v), state?.starts_waits)) || 'Waiting, with no date or reason given') + '.'), signin:t.waiting_on?.signin === true};
   if (t.status === 'review') {
     // a person moved it to Check by hand: say who, never that a helper finished

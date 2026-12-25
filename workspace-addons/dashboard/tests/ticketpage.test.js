@@ -801,3 +801,16 @@ test("ORCH-5663: a task with a link keeps its strike-through (won't do) and its 
   assert.equal(text(row('c4').btn), 'Plain and running');
   assert.equal(spins(row('c4').btn), 1);
 });
+test('a started ticket that waits on another one says it waits in line, not when the other is in Review (ORCH-5430)', () => {
+  const start = source.indexOf('function ticketStripModel'), end = source.indexOf('\nconst taskTitle', start);
+  const ctx = {questions:() => [], tickets:() => [], time:x => x, localStamp:x => x, clean:x => x, array:v => Array.isArray(v) ? v : [], state:{start_line:null},
+    window:{UI:{ticketState:() => ({pill:'waiting', word:'Waiting'})}, DashHelpers:helpers}};
+  vm.createContext(ctx); vm.runInContext(source.slice(start, end), ctx);
+  const t = {id:'t_b', status:'waiting', waiting_on:{kind:'ticket', ref:'ORCH-3', on:'review'}}, say = x => ctx.ticketStripModel(x, null, false).sentence;
+  assert.equal(say(t), 'Starts when ORCH-3 is in Review.');
+  ctx.state.start_line = {waiting:['t_other'], why:null};
+  assert.equal(say(t), 'Starts when ORCH-3 is in Review.');
+  ctx.state.start_line = {waiting:['t_other', 't_b'], why:null};
+  assert.equal(say(t), 'Waits in line for a free helper place.');
+  assert.doesNotMatch(say({...t, waiting_on:{kind:'external', ref:'sign-in', start:true}}), /Waits in line/, 'a start held for its own reason keeps that reason');
+});

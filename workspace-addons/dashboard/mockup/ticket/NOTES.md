@@ -382,6 +382,8 @@ in Review.", the card "Claude starts by itself when ORCH-12 of Marketing is in R
 status." and "That ticket is in Marketing, not in this one. Marketing tells this workspace only when its person allowed
 it.": no link, no status of a ticket here with the same key, no "not found", no summary promised. A board tile says
 "Waits for: ORCH-12 of Marketing". Product: `pages/ticket.js` ticketStartWhenAwayCard, `helpers.js` waitOf.
+`?s=waiting&line=1` (ORCH-5430): a person started it all the same and every helper place is taken. Status line "Waits in
+line for a free helper place."; the card stays. Product: `pages/ticket.js` ticketStripModel.
 
 ORCH-5105 (23 Dec): `?s=byhand` and `?s=ready` are the same card while no add-on here starts waiting tickets: it says
 that the ticket waits and to press Start now, then "This ticket can start now." New ticket: `new.html?after=ORCH-12&auto=off`.

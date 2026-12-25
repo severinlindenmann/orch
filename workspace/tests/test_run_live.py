@@ -387,6 +387,32 @@ def test_a_set_limit_of_four_and_the_fifth_starts_when_one_closes(proj, run, lab
 
 
 @needs_tmux
+def test_a_persons_start_of_a_ticket_that_waits_on_another_begins_when_a_place_is_free(
+    proj, run, lab, tmp_path, monkeypatch
+):
+    """ORCH-5430, end to end: every place taken, the start is kept, the ticket says so, and it begins."""
+    _fake_claude(tmp_path, monkeypatch)
+    _claude_live(proj)
+    config.set_live_max(proj, "2")
+    a, c, first, b = (_ticket(run, n) for n in ("A", "C", "First", "After the first"))
+    who = ("--by", "human:t")
+    assert run("run", "start", a, *who)[0] == 0 and run("run", "start", c, *who)[0] == 0
+    assert run("wait", b, "--on", f"ticket:{first}", *who)[0] == 0
+    code, out, err = run("run", "start", b, "--json", *who)
+    assert code == 2 and json.loads(out)["pending"] is True and "waits in line" in err
+    assert "waits in line for a free helper place (number 1 of 1)" in run("run", "status", b)[1]
+    assert runs_live.line_status(proj)["waiting"] == [b]  # Home and Tickets > Queue
+    shown = run("ticket", "show", b)[1]
+    assert "waits in line for a free helper place (number 1 of 1): 2 helpers are working at once" in shown
+    assert run("run", "start", b, *who)[0] == 2  # pressed again: one place, said once
+    assert [h["text"] for h in tickets.load(proj, b)["history"]].count(runs_live.START_KEPT) == 1
+    assert run("run", "stop", a, *who)[0] == 0
+    rec = _until(lambda: runs.read(proj, b), what="the waiting ticket's start began")
+    assert rec["mode"] == "live" and runs_live.waiting_line(proj) == []
+    assert "for a free helper place (number" not in run("ticket", "show", b)[1]
+
+
+@needs_tmux
 def test_an_urgent_start_goes_past_the_limit(proj, run, lab, tmp_path, monkeypatch):
     """ORCH-699: a red develop's fix ticket starts at once, also when every helper slot is taken."""
     _fake_claude(tmp_path, monkeypatch)
