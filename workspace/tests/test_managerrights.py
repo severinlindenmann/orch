@@ -378,7 +378,8 @@ def test_the_words_of_a_file_on_the_ticket_count(proj, task):
     "name,data",
     [
         ("plan.pdf", b"%PDF \xff\xfe\x00"),
-        ("deploy-now.png", b"\x89PNG"),
+        ("deploy-now.png", b"\x89PNG\r\n\x1a\n"),
+        ("b.pdf", b"GIF89a%PDF\xff"),
         ("list.png", b"Deploy it"),
         ("a.png", b"\xff\x00"),
     ],
@@ -397,7 +398,7 @@ def test_a_plain_picture_does_not_ask(proj, task):
     t = tickets.create(proj, "Price list", ME)
     f = tickets.artifacts_path(proj, t["id"]) / "list.png"
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_bytes(b"\x89PNG\xff\x00")
+    f.write_bytes(b"\x89PNG\r\n\x1a\n\xff\x00")
     assert _do(proj, task, _wish(t))[0]["how"] == "alone"
 
 
@@ -410,3 +411,13 @@ def test_every_reason_to_ask_fits_on_one_question(proj, task):
     f.write_bytes(b"\xff\x00")
     got = _do(proj, task, _wish(t), outside=True)[0]
     assert got["how"] == "asked" and got["always"] == list(managerrights.ALWAYS)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links need rights on Windows")
+def test_a_link_among_the_files_leaves_the_ticket_to_the_person(proj, task, tmp_path):
+    managerrights.set_level(proj, task, "alone", ME)
+    t = tickets.create(proj, "Price list", ME)
+    top = tickets.artifacts_path(proj, t["id"])
+    top.mkdir(parents=True, exist_ok=True)
+    (top / "more").symlink_to(tmp_path, target_is_directory=True)
+    assert _do(proj, task, _wish(t)) == [] and _status(proj, t) == "open"
