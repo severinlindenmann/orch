@@ -8,16 +8,16 @@ struct QuestionCard: View, Equatable {
     var onOpenArtifact: (String) -> Void
     var isStale: Bool = false
     var position: (n: Int, of: Int)? = nil
-    /// Needs you (ORCH-5922) names the workspace and ticket above the card: no "Needs your OK" line and no context.
-    var placedAbove = false
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Inside a Needs you card, which already names the kind, the workspace and the ticket.
+    @Environment(\.insideCard) private var insideCard
     @State private var showOther = false
     /// The closures do the same for the same question, so they are left out (ORCH-4238). What the card reads from the
     /// model (pending answer, ticks, undo) redraws it by itself.
     nonisolated static func == (a: QuestionCard, b: QuestionCard) -> Bool {
         a.item == b.item && a.conversationId == b.conversationId && a.isStale == b.isStale
-            && a.position?.n == b.position?.n && a.position?.of == b.position?.of && a.placedAbove == b.placedAbove
+            && a.position?.n == b.position?.n && a.position?.of == b.position?.of
     }
 
     var body: some View {
@@ -34,7 +34,7 @@ struct QuestionCard: View, Equatable {
                         Text("Answered")
                         if let at = model.answerTime(for: q.id) ?? model.pendingAnswerAt[q.id] { Text(at.formatted(date: .omitted, time: .shortened)) }
                     }.themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("question-answered-\(q.id)")
-                } else if !placedAbove {
+                } else if !insideCard {
                     HStack(spacing: 6) {
                         if q.isAllow {
                             Image(systemName: "lock").accessibilityLabel("Permission")
@@ -42,7 +42,7 @@ struct QuestionCard: View, Equatable {
                         Text(position.map { ConversationRules.needsYouText(position: $0.n, of: $0.of) } ?? "Needs your OK")
                     }.themeFont(13, .semibold).foregroundStyle(isStale ? Theme.muted : Theme.warn)
                 }
-                if let context = QuestionCardRules.context(q), !placedAbove || q.message.ticket == nil {
+                if let context = QuestionCardRules.context(q), !insideCard || context != cardTicket(q)?.displayTitle {
                     Text(context).themeFont(13).foregroundStyle(Theme.muted).lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("question-context")
@@ -68,10 +68,8 @@ struct QuestionCard: View, Equatable {
                     Text(ChatBuilder.timeText(item.at)).themeFont(13).foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
-            }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                .foregroundStyle(isStale ? Theme.muted : Theme.text)
-                .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(chosen != nil || isStale ? Theme.border : Theme.warn.opacity(0.35)))
+            }.foregroundStyle(isStale ? Theme.muted : Theme.text)
+                .cardFrame(waits: chosen == nil && !isStale)
                 .buttonStyle(PressStyle()).accessibilityElement(children: .contain)
                 .accessibilityIdentifier("question-\(q.id)")
         }

@@ -95,30 +95,34 @@ struct NeedsYouView: View {
         .accessibilityIdentifier("needs-open-\(hold.id)")
     }
 
-    @ViewBuilder private func card(_ hold: NeedsYouRules.Hold) -> some View {
+    /// One card: the heading, then the chat's own card without its frame.
+    private func card(_ hold: NeedsYouRules.Hold) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            heading(kind(hold), hold)
+            content(hold).environment(\.insideCard, true)
+        }.cardFrame(waits: true).accessibilityElement(children: .contain)
+    }
+
+    private func kind(_ hold: NeedsYouRules.Hold) -> String {
+        if hold.item.command != nil { return "Request" }
+        return hold.item.question?.isAllow == true ? "Permission" : "Question"
+    }
+
+    @ViewBuilder private func content(_ hold: NeedsYouRules.Hold) -> some View {
         let chat = hold.conversation
         if let command = hold.item.command {
-            VStack(alignment: .leading, spacing: 4) {
-                heading("Request", hold)
-                CommandCardView(card: command, here: command.target == chat.workspace)
-            }
+            CommandCardView(card: command, here: command.target == chat.workspace)
         } else if let request = hold.item.request {
-            VStack(alignment: .leading, spacing: 4) {
-                heading("Question", hold)
-                RequestCardView(card: request, onWriteOwn: { r in
-                    open(chat, reply: ReplyPreview(messageId: r.id, title: "Answer:", quote: r.title, request: r))
-                }, onOpenArtifact: { openArtifact($0, in: chat) },
-                                attachments: chat.ticket.flatMap { model.ticket(chat.workspace, $0)?.view?.attachments } ?? [])
-            }
-        } else if let question = hold.item.question {
-            VStack(alignment: .leading, spacing: 4) {
-                heading(question.isAllow ? "Permission" : "Question", hold)
-                QuestionCard(item: hold.item, conversationId: chat, onReply: { q in
-                    open(chat, reply: ReplyPreview(messageId: q.id, title: "Answering \(name(chat.workspace))", quote: q.message.body.text))
-                }, onWriteOwn: { q in
-                    open(chat, reply: ReplyPreview(messageId: q.id, title: "Answer:", quote: q.message.body.text, answering: q))
-                }, onOpenArtifact: { openArtifact($0, in: chat) }, placedAbove: true)
-            }
+            RequestCardView(card: request, onWriteOwn: { r in
+                open(chat, reply: ReplyPreview(messageId: r.id, title: "Answer:", quote: r.title, request: r))
+            }, onOpenArtifact: { openArtifact($0, in: chat) },
+                            attachments: chat.ticket.flatMap { model.ticket(chat.workspace, $0)?.view?.attachments } ?? [])
+        } else if hold.item.question != nil {
+            QuestionCard(item: hold.item, conversationId: chat, onReply: { q in
+                open(chat, reply: ReplyPreview(messageId: q.id, title: "Answering \(name(chat.workspace))", quote: q.message.body.text))
+            }, onWriteOwn: { q in
+                open(chat, reply: ReplyPreview(messageId: q.id, title: "Answer:", quote: q.message.body.text, answering: q))
+            }, onOpenArtifact: { openArtifact($0, in: chat) })
         }
     }
 
@@ -131,9 +135,7 @@ struct NeedsYouView: View {
                 .buttonStyle(ChoiceButtonStyle(primary: true))
                 .accessibilityIdentifier("needs-result-\(result.id)")
         }
-        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(Theme.border))
+        .cardFrame(waits: false)
         .accessibilityElement(children: .contain)
     }
 }

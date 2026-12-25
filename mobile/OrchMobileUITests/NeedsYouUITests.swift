@@ -16,6 +16,9 @@ final class NeedsYouUITests: XCTestCase {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = name; shot.lifetime = .keepAlways
         add(shot)
+        if let dir = ProcessInfo.processInfo.environment["ORCH_DRAFT_SHOTS"] {
+            try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+        }
     }
 
     func testAnswerOnTheCardAndOpenAResult() {

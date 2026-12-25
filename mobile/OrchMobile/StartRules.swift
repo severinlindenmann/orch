@@ -1,7 +1,7 @@
 import Foundation
 import Network
 
-// The Start tab (ORCH-3542, owner picks D1 + S3): each workspace with its pinned pages and apps and its dashboard.
+// A workspace's pinned pages and apps and its dashboard, one row on its screen (ORCH-5922; the Start tab until then).
 // Logic only, no views. The relay hands the list (`GET /v1/phone/workspaces` `pins`, `dashboard_url`); the phone keeps
 // nothing of its own. A dashboard opens at the address the relay admin set and the person signs in there the normal
 // way (password and authenticator code, 30 days): the phone adds no sign-in of its own.
@@ -47,7 +47,6 @@ enum DashboardReach: Equatable, Sendable {
 
 enum StartRules {
     static let maxTiles = 50
-    static let empty = "Nothing pinned. Pin pages in Publish on the computer."
     static let privateHint = "Some dashboards are only on the private network: the dot says if this phone gets there now."
 
     /// A dashboard address as the relay keeps it: `https://host[:port]` only. Anything else is not offered.
@@ -82,12 +81,6 @@ enum StartRules {
     static func shown(_ rows: [StartRow]) -> [StartRow] {
         rows.filter { $0.dashboard != nil || !$0.tiles.isEmpty }
     }
-
-    /// The cards, and the ones the person hid (ORCH-4525): under Hidden (N) every hidden workspace is listed, also one
-    /// with nothing to open here, so it can always be shown again.
-    static func listed(_ rows: [StartRow]) -> [StartRow] { shown(rows).filter { $0.hidden != true } }
-    static func away(_ rows: [StartRow]) -> [StartRow] { rows.filter { $0.hidden == true } }
-    static func awayTitle(_ count: Int) -> String { "Hidden (\(count))" }
 
     /// The private-network hint shows only when at least one dashboard did not answer.
     static func showsPrivateHint(_ reach: [String: DashboardReach]) -> Bool {
