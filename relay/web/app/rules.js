@@ -271,7 +271,8 @@
   // in the relay's order. Each row: its state ('open' with a dashboard address and heard from lately, 'offline', or
   // 'noaddress'), how many things need the person there (`needs`: a number for the workspaces the web app shows,
   // else null = not known here), its pins as Start tiles, and a plain link to its dashboard on its own computer
-  // while it is online and sent its port. `needsOf(id)` gives the count or null.
+  // while it is online and sent its port. `needsOf(id)` gives the count or null. `hidden`: the person hid it (ORCH-4525),
+  // it stands under Hidden (N) and still counts in the summary line, so nothing that waits is lost.
   function placeRows(places, needsOf) {
     const rows = (Array.isArray(places) ? places : []).slice(0, 200).filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string').map((p) => {
       const dash = dashboardUrl(p.dashboard_url), online = p.online === true;
@@ -280,7 +281,7 @@
       return {
         id: p.id, name: [...p.name.split(/[\r\n]+/).join(' ').trim()].slice(0, 80).join(''), icon: p.icon || null, color: p.color || null,
         state: !dash ? 'noaddress' : online ? 'open' : 'offline', dashboard: dash, last_seen: p.last_seen || null,
-        needs: Number.isInteger(n) && n >= 0 ? n : null,
+        needs: Number.isInteger(n) && n >= 0 ? n : null, hidden: p.hidden === true,
         local: online && port ? 'http://127.0.0.1:' + port + '/' : null,
         tiles: startRows([{ id: p.id, name: p.name, dashboard_url: null, pins: p.pins }]).flatMap((r) => r.tiles),
       };
@@ -334,7 +335,38 @@
     return setting === 'always' || !!body.speak;
   }
 
-  const api = { ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, reviewButtons, presence, initials, FRESH_MS,
+  // A text cut into plain pieces and links (ORCH-4941). Only https addresses become links; punctuation that ends the
+  // sentence, or a bracket that was opened before the address, is not part of it.
+  function linkParts(text) {
+    const s = String(text == null ? '' : text), out = [];
+    const re = /https:\/\/[^\s<>"'`]+/gi;
+    const PAIR = { ')': '(', ']': '[', '}': '{' };
+    let at = 0, m;
+    while ((m = re.exec(s))) {
+      if (m.index && /[\p{L}\p{N}+]/u.test(s[m.index - 1])) continue; // inside another word or scheme
+      // Each bracket is counted once and the count goes down as the end is cut, so a long run of closing brackets
+      // costs one pass, not one pass per bracket (ORCH-4998: 64 KiB of ")" kept the page busy for 18 s).
+      const left = { '(': 0, ')': 0, '[': 0, ']': 0, '{': 0, '}': 0 };
+      for (let i = 0; i < m[0].length; i++) if (m[0][i] in left) left[m[0][i]]++;
+      let end = m[0].length;
+      for (; end > 0; end--) {
+        const c = m[0][end - 1], open = PAIR[c];
+        if (open && left[c] > left[open]) left[c]--;
+        else if (!/[.,;:!?*…»“”‘’]/.test(c)) break;
+      }
+      const url = m[0].slice(0, end);
+      let ok = false;
+      try { const u = new URL(url); ok = u.protocol === 'https:' && !!u.hostname && !u.username && !u.password; } catch (_) { /* not an address */ }
+      if (!ok || m[0][end] === '…') continue; // cut or without its key (ORCH-5778): it opens nowhere, plain words
+      if (m.index > at) out.push({ text: s.slice(at, m.index) });
+      out.push({ text: url, href: url });
+      at = m.index + url.length;
+    }
+    if (at < s.length) out.push({ text: s.slice(at) });
+    return out;
+  }
+
+  const api = { linkParts, ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
     feedbackText, locationOf, mapLink, canSpeak };

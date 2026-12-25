@@ -260,6 +260,75 @@ def test_a_suspicious_call_to_a_bound_ticket_is_held(ws):
     assert Scheduler(ws).tick(T(8)) == [] and runs_started(ws) == []
 
 
+def _notes(ws, tid):
+    return [h["text"] for h in json.loads((ws / f".orch/tickets/{tid}.json").read_text())["history"]]
+
+
+def _ping(mid, payload, wid="wh_pppppppppp", ticket="t_ping0001"):
+    m = _hook(mid, wid, ticket=ticket)
+    m["body"]["payload"] = payload
+    return m
+
+
+def _inbox(ws, items):
+    (ws / "inbox.json").write_text(json.dumps(items))
+
+
+def test_calls_of_one_pass_start_one_helper_with_all_of_them(ws):
+    """ORCH-4720: three calls, two of them the same: one start, each different call written once."""
+    add_ticket(ws, "t_ping0001", status="active")
+    relay_on(ws, [_ping("m_1", "build red"), _ping("m_2", "build green"), _ping("m_3", "build red")])
+    assert Scheduler(ws).tick(T(8)) == ["t_ping0001"]
+    assert runs_started(ws) == ["t_ping0001"]
+    text = "\n".join(_notes(ws, "t_ping0001"))
+    assert text.count("build red") == 1 and text.count("build green") == 1
+    assert "The same call came 2 times." in text and "2 different calls came together" in text
+    assert {a[2] for a in names(ws) if a[:2] == ["relay", "done"]} == {"m_1", "m_2", "m_3"}
+
+
+def test_more_calls_soon_after_wait_and_then_go_together(ws):
+    add_ticket(ws, "t_ping0001", status="active")
+    relay_on(ws, [_ping("m_1", "one")])
+    assert Scheduler(ws).tick(T(8)) == ["t_ping0001"], "the first call is not held up"
+    (ws / "ended-t_ping0001").write_text("")  # its helper is done
+    _inbox(ws, [_ping("m_2", "two")])
+    assert Scheduler(ws).tick(T(8, 3)) == [], "a new loop still knows (kept in the state file)"
+    assert ["relay", "done", "m_2"] not in [a[:3] for a in names(ws)], "it stays in the inbox"
+    _inbox(ws, [_ping("m_2", "two"), _ping("m_3", "three")])
+    assert Scheduler(ws).tick(T(8, 10)) == ["t_ping0001"]
+    assert runs_started(ws) == ["t_ping0001"] * 2
+    text = "\n".join(_notes(ws, "t_ping0001"))
+    assert "two" in text and "three" in text
+
+
+def test_another_webhook_or_a_running_helper_is_not_held_up(ws):
+    add_ticket(ws, "t_ping0001", status="active")
+    relay_on(ws, [_ping("m_1", "one")])
+    Scheduler(ws).tick(T(8))
+    (ws / "ended-t_ping0001").write_text("")
+    _inbox(ws, [_ping("m_2", "form filled in", wid="wh_oncecall00")])
+    assert Scheduler(ws).tick(T(8, 2)) == ["t_ping0001"]
+    (ws / "ended-t_ping0001").unlink()
+    (ws / "busy-t_ping0001").write_text("")
+    _inbox(ws, [_ping("m_3", "fresh news")])
+    Scheduler(ws).tick(T(8, 4))
+    assert "fresh news" in "\n".join(_notes(ws, "t_ping0001")), "a live helper gets it at once"
+
+
+def test_a_broken_call_does_not_stop_the_others(ws):
+    add_ticket(ws, "t_ping0001", status="active")
+    relay_on(ws, [{**_ping("m_1", "x"), "body": "broken"}, _ping("m_2", "fine")])
+    assert Scheduler(ws).tick(T(8)) == ["t_ping0001"]
+
+
+def test_calls_for_two_tickets_stay_apart(ws):
+    add_ticket(ws, "t_ping0001", status="active")
+    add_ticket(ws, "t_ping0002", status="active")
+    relay_on(ws, [_ping("m_1", "for one"), _ping("m_2", "for two", ticket="t_ping0002")])
+    assert sorted(Scheduler(ws).tick(T(8))) == ["t_ping0001", "t_ping0002"]
+    assert "for two" not in "\n".join(_notes(ws, "t_ping0001"))
+
+
 def test_poll_interval(ws):
     relay_on(ws, [])
     s = Scheduler(ws)

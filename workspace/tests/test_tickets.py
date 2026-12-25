@@ -226,7 +226,7 @@ def test_wait_until_without_a_zone_is_local_time_and_the_reply_says_so(proj, run
         code, out, _ = run("wait", tid, "--until", "2030-11-20 08:00")
         assert code == 0
         assert read(proj, tid)["waiting_on"]["until"] == "2030-11-20T07:00:00Z"
-        assert "until Wed 20 Nov 08:00 (local time)" in out
+        assert "until Wed 20 Nov 2030 08:00 (local time)" in out
     finally:
         monkeypatch.undo()
         time.tzset()
@@ -234,11 +234,11 @@ def test_wait_until_without_a_zone_is_local_time_and_the_reply_says_so(proj, run
 
 def test_wait_until_and_on(proj, run, new_ticket, validate):
     tid = new_ticket()
-    assert run("wait", tid, "--until", "2026-11-05T08:00:00+01:00")[0] == 0
+    assert run("wait", tid, "--until", "2030-11-05T08:00:00+01:00")[0] == 0
     t = read(proj, tid)
     validate(t)
     assert t["status"] == "waiting"
-    assert t["waiting_on"] == {"kind": "time", "until": "2026-11-05T07:00:00Z"}
+    assert t["waiting_on"] == {"kind": "time", "until": "2030-11-05T07:00:00Z"}
     assert "wake_at" not in t and "type" not in t
     for on, want in (
         ("ticket:t_other1", {"kind": "ticket", "ref": "t_other1"}),
@@ -1041,6 +1041,29 @@ def test_closed_ticket_lets_an_agent_switch_a_repeat_off_and_nothing_else(proj, 
     assert "automation" not in t.get("ext", {}) and t["status"] == status
 
 
+def test_a_runs_own_notes_make_no_history_line(proj, new_ticket):
+    """ORCH-5040: fields an add-on schema marks x-orch-bookkeeping make no history line; every other
+    change, the same write without that mark or by anyone else, still writes one."""
+    contract = CONTRACTS / "addons" / "automation" / "ext.schema.json"
+    schema = json.loads(contract.read_text(encoding="utf-8"))
+    tid = new_ticket()
+
+    def write(schema=schema, by="agent:automation", **data):
+        t = tickets.ext_set(proj, tid, "automation", json.dumps(data), by, schema=schema)
+        return len(t["history"]), t
+
+    first, _ = write(recurring=True, cron="*/5 * * * *", next_run="2026-11-20T00:00:00Z")
+    for n in range(50):
+        lines, t = write(last_run=f"2026-11-20T01:{n:02d}:00Z", next_run=f"2026-11-20T02:{n:02d}:00Z")
+    assert lines == first and t["ext"]["automation"]["last_run"] == "2026-11-20T01:49:00Z"
+    assert tickets.load(proj, tid)["revision"] == t["revision"] >= 51  # saved: a newer write is still noticed
+    assert write(cron="0 7 * * *", next_run="2026-11-21T07:00:00Z")[0] == first + 1
+    assert write(paused=True)[0] == first + 2
+    assert write(schema=None, last_run="2026-11-21T07:00:00Z")[0] == first + 3
+    assert write(by="human:t", last_run="2026-11-21T08:00:00Z")[0] == first + 4  # only the add-on's own notes
+    assert write(by="agent:claude", next_run="2026-11-22T07:00:00Z")[0] == first + 5
+
+
 def test_closed_ticket_keeps_a_paused_repeat_block_against_an_agent(proj, new_ticket):
     """Removing the whole block of a paused repeat would undo its switch-off: refused for an agent on a
     closed ticket; switching it further off still works, and a person may remove it."""
@@ -1276,3 +1299,37 @@ def test_proof_state_guard_part_needs_no_task():
         _t([c], done_when="The proxy name and the facts; nothing changed on the server.")
     )
     assert ps["uncovered"] == []
+
+
+def test_an_empty_summary_never_replaces_the_handover(proj, run, new_ticket):
+    tid = new_ticket()
+    assert run("ticket", "summary", tid, "Important handover")[0] == 0
+    for empty in ("", "  \n "):
+        code, _, err = run("ticket", "summary", tid, empty)
+        assert code == 2 and "stays" in err and "orch ticket summary" in err
+    assert read(proj, tid)["summary"] == "Important handover"
+
+
+@pytest.mark.parametrize("options", [("", " "), ("Yes", ""), ("Yes", "Yes"), ("Yes", " yes ")])
+def test_answer_buttons_are_never_blank_or_twins(proj, run, new_ticket, options):
+    tid = new_ticket()
+    code, _, err = run("ask", tid, "Pick", "--option", options[0], "--option", options[1])
+    assert code == 2 and "--option" in err
+    assert not json.loads(run("ticket", "show", tid, "--json")[1])["questions"]
+
+
+def test_a_wait_in_the_past_is_refused_and_another_year_is_named(proj, run, new_ticket):
+    tid = new_ticket()
+    code, _, err = run("wait", tid, "--until", "2020-01-01T09:00")
+    assert code == 2 and "in the past" in err and "2020" in err
+    assert not read(proj, tid).get("waiting_on")
+    code, out, _ = run("wait", tid, "--until", "2999-12-23T09:00")
+    assert code == 0 and "2999" in out
+
+
+def test_finishing_with_an_empty_summary_keeps_the_old_one(proj, run, new_ticket):
+    tid = new_ticket()
+    assert run("ticket", "summary", tid, "Where it stands")[0] == 0
+    code, _, err = run("ticket", "status", tid, "done", "--summary", "")
+    assert code == 0, err
+    assert read(proj, tid)["summary"] == "Where it stands"

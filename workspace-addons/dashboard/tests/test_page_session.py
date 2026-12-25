@@ -593,7 +593,7 @@ ACT_ARGS = {
     "app.domain.check": {"name": "rust-test"},
     "app.domain.remove": {"name": "rust-test"},
     "answer": {"ticket": TID, "question": "q1", "digest": "a" * 64, "answer": "x"},
-    "question.discard": {"ticket": TID, "question": "q1"},
+    "question.discard": {"ticket": TID, "question": "q1", "digest": "a" * 64},
     "review.answer": {"ticket": TID, "key": "q1", "verdict": "ok", "digest": "a" * 64},
     "ticket.changes": {"ticket": TID, "text": "more"},
     "chat.say": {"text": "hi"},
@@ -645,6 +645,7 @@ ACT_ARGS = {
     "session.pin": {"session": TID, "pinned": True},
     "session.name": {"session": TID, "name": "Lunch money"},
     "session.new": {"kind": "empty"},
+    "mcp-app.call": {"app": "a" * 64, "method": "tools/call", "name": "x", "arguments": {}},
     "run.stop": {"ticket": TID},
     "ticket.wait": {"ticket": TID, "clear": True},
     "run.interrupt": {"ticket": TID},
@@ -701,6 +702,8 @@ ACT_ARGS = {
     "look.profile": {"service": "relay", "description": "Demo", "tags": ["a"]},
     "copies.clean": {},
     "triage.start": {"lanes": ["backlog"]},
+    "triage.run": {},
+    "triage.undo": {},
     "diag.set": {"on": False},
     "typing.set": {"on": True},
     "terminal-typing.set": {"on": True},
@@ -732,12 +735,33 @@ ACT_ARGS = {
     "logins.cancel": {"name": "claude"},
     "logins.code": {"name": "claude", "value": "abc#def"},
     "logins.replace": {"name": "payments", "value": "new-key-value"},
+    "mcp.signin.start": {"name": "docs"},
+    "mcp.signin.status": {"name": "docs"},
+    "mcp.signin.paste": {
+        "name": "docs",
+        "id": "0" * 16,
+        "value": "http://127.0.0.1:1/callback?code=c&state=s",
+    },
+    "mcp.signin.keep": {"name": "docs", "id": "0" * 16},
+    "mcp.signin.cancel": {"name": "docs", "id": "0" * 16},
     "card.run": {"ticket": TID, "key": "q1", "digest": "a" * 64},
     "contact.accept": {"peer": "ws_abcdefghij", "fingerprint": " ".join(["ABCD"] * 8), "name": "Home"},
     "contact.withdraw": {"peer": "ws_abcdefghij"},
     "contact.take_back": {"grant": "g_0123456789abcdef"},
     "webhook.off": {"id": "wh_abcdefghij"},  # ORCH-4577: Turn off on the Webhooks page
     "ticket.key": {"ticket": TID, "name": "shop-hook"},  # ORCH-3022: the Keys row's Remove
+    # ORCH-4978: these ran with the cookie alone, as the computer's own person
+    "ticket.new": {"title": "Spring campaign"},
+    "ticket.paste": {"text": "Spring campaign"},
+    "ticket.attach": {"ticket": TID, "files": [{"name": "a.md", "text": "x"}]},
+    "ticket.edit": {"ticket": TID, "title": "Spring campaign"},
+    "ticket.field": {"ticket": TID, "addon": "factory", "field": "size", "value": "S"},
+    "ticket.patch": {"ticket": TID, "data": {"status": "done"}, "if_revision": 1},
+    "log": {"ticket": TID, "text": "hi"},
+    "check.add": {"ticket": TID, "text": "One more step"},
+    "ref.add": {"ticket": TID, "target": "https://example.org/1"},
+    "ref.rm": {"ticket": TID, "n": 1},
+    "config.agent.test": {"name": "claude"},
 }
 
 
@@ -753,10 +777,9 @@ def test_every_person_op_is_refused_without_a_session_and_starts_no_child(live, 
     monkeypatch.setattr(acts, "_run", lambda *a, **k: calls.append(a))  # module-local, never subprocess.run
     monkeypatch.setattr(dash_data, "_run", lambda *a, **k: calls.append(a))
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: calls.append(a))
-    missing = [op for op in acts.OPS if acts.needs_session(op) and op not in ACT_ARGS]
+    missing = [op for op in acts.OPS if op not in ACT_ARGS]
     assert not missing, f"add valid args for: {missing}"
     for op, args in ACT_ARGS.items():
-        assert acts.needs_session(op), op
         st, _, body = post(port, "/api/act", {"op": op, "args": args})
         assert st == 403, (op, st, body)
     assert calls == []  # nothing was run for any of them
@@ -779,8 +802,14 @@ def test_every_person_op_runs_after_sign_in_through_a_proxy_from_another_compute
         def wait(self, *a, **k):
             return 0
 
-    monkeypatch.setattr(acts, "_run", lambda *a, **k: R())
-    monkeypatch.setattr(dash_data, "_run", lambda *a, **k: R())
+    class RawR(R):  # a call that asked for bytes (keeping a file on the ticket)
+        stdout, stderr = b"{}", b""
+
+    def run(*a, **k):
+        return R() if k.get("text") or k.get("encoding") else RawR()
+
+    monkeypatch.setattr(acts, "_run", run)
+    monkeypatch.setattr(dash_data, "_run", run)
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: R())
     tok = pagelaunch.write_launch_token(root, "dashboard")
     st, ck, body = post(port, "/session", {"token": tok}, remote())
@@ -789,22 +818,6 @@ def test_every_person_op_runs_after_sign_in_through_a_proxy_from_another_compute
     for op, args in ACT_ARGS.items():
         st, _, body = post(port, "/api/act", {"op": op, "args": args}, person)
         assert st != 403 and not body.decode(errors="replace").startswith("Sign in to "), (op, st, body)
-
-
-def test_the_free_ops_stay_free(live):
-    from orch_dashboard import actions as acts
-
-    for op in (
-        "ticket.new",
-        "ticket.paste",
-        "ticket.edit",
-        "ticket.field",
-        "log",
-        "check.add",
-        "ref.add",
-        "ref.rm",
-    ):
-        assert not acts.needs_session(op), op
 
 
 # ---- #539: the cookie alone is never a session (browsers send it to every loopback port) -------------------------
@@ -825,6 +838,10 @@ def test_session_answer_hands_over_the_secret_in_the_body_not_in_a_cookie(live):
     [
         ANSWER,
         {"op": "update.start", "args": {}},
+        *(
+            {"op": op, "args": ACT_ARGS[op]}
+            for op in ("ticket.patch", "log", "ticket.edit", "config.agent.test")
+        ),
     ],
     ids=lambda b: b["op"],
 )

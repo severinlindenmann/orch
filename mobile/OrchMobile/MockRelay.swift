@@ -14,6 +14,7 @@ actor MockRelay: RelayAPI {
     /// New-topic message id -> the ticket its ack named (ORCH-3546: an extra take sent with `join` goes on it).
     private var topicOfMessage: [String: String] = [:]
     private var mutes: [String: String?] = [:]
+    private var hiddenOnes: Set<String> = []
     private var removed: Set<String> = []
     private var usedCodes: Set<String> = []
     private var phoneSettings = PhoneSettings()
@@ -51,6 +52,9 @@ actor MockRelay: RelayAPI {
     func setReviewResult(_ r: String?) { reviewResultOverride = r }
     func setAutoDeliver(_ v: Bool) { autoDeliver = v }
     func setOffline(_ v: Bool) { offline = v }
+    /// Test hook (ORCH-5517): a settings change equal to this one is slow and then refused; every other one is saved.
+    private var slowRefusedSettings: SettingsPatch?
+    func refuseSettingsSlowly(_ p: SettingsPatch?) { slowRefusedSettings = p }
     func setSpeechMode(_ m: SpeechMode) { speechMode = m }
     private(set) var speechRequests: [(id: String, lang: String?)] = []
     private var answered: [String: String] = [:]
@@ -168,6 +172,11 @@ actor MockRelay: RelayAPI {
             feedOn = true
             if v2Log.isEmpty { v2Log = MockV2.seed() }
             v2Log.append(MockV2.request())
+            // two plain questions of tickets as a workspace of today sends them (ORCH-5780): own words and Discard are taken,
+            // the second shows a picture for an option
+            v2Log += [MockV2.ticketQuestion(), MockV2.pictureQuestion()]
+            // `-mockSigningKey YES`: Pilatus signs what it sends; its words wait until it is accepted (ORCH-5779)
+            if UserDefaults.standard.bool(forKey: "mockSigningKey") { v2Log = v2Log.map(MockV2.signed) }
         }
         let ms = UserDefaults.standard.integer(forKey: "mockLatencyMs")
         self.latency = latency ?? .milliseconds(ms > 0 ? ms : 150)
@@ -242,6 +251,11 @@ actor MockRelay: RelayAPI {
     /// The relay's settled value per item (§12.3: first wins).
     private var settledAt: [String: FeedReceipt.Settled] = [:]
     func setFeedOn(_ on: Bool) { feedOn = on }
+    /// client_id -> the answer or decision first sent under it (§3.1: identical again = the first result, else 409).
+    private var feedChoices: [String: JSONValue] = [:]
+    /// Test hook: the next answer or decision is taken and settled, but its reply never reaches the phone (ORCH-5612).
+    private var loseNextReply = false
+    func loseNextFeedReply() { loseNextReply = true }
     /// Test hook: the item's owner says its word with the next rev (confirms or overrides the relay, §12.4).
     func ownerState(of: String, from: String, value: String, where_: String) {
         v2Log.append(MockV2.item(of: of, from: from, value: value, rev: nextRev(of), where_: where_, by: nil))
@@ -310,9 +324,20 @@ actor MockRelay: RelayAPI {
               let to = msg["to"]?.string, reachable(to) else {
             throw RelayError.api(status: 404, code: "not_found", message: "No such item.")
         }
+        // the same client_id again, before the item's state (relay feed.rs settle)
+        let cid = msg[sub]?["client_id"]?.string
+        if let cid, let first = feedChoices[cid] {
+            guard first == msg else { throw RelayError.api(status: 409, code: "conflict", message: "This client_id was already used for another answer.") }
+            return FeedReceipt(id: msg["id"]?.string, settled: settledAt[of], duplicate: true)
+        }
         if let done = settledAt[of] {
             throw RelayError.api(status: 409, code: sub == "answer" ? "already_answered" : "already_decided",
                                  message: "Already settled \(done.where_ ?? "")")
+        }
+        if sub == "answer" {   // the relay's check (msgv2.rs, ms_answer): a listed option, or own words where they are taken
+            let rq = item["request"], a = msg["answer"], listed = rq?["options"]?.array?.contains { $0["id"] == a?["option"] } == true
+            let own = a?["option"]?.string == "other" && rq?["free_text"] == .bool(true) && a?["text"]?.string?.isEmpty == false
+            guard a?["option"]?.string == "other" ? own : listed else { throw Self.invalid("That is not an option of this request.") }
         }
         let value = sub == "answer" ? "answered" : (msg["decision"]?["choice"]?.string == "no" ? "refused" : "allowed")
         var w = m; w["via"] = .object(["by": .string("phone"), "person": .string("human:ph_iphone0001"), "verified": .bool(true)])
@@ -322,6 +347,11 @@ actor MockRelay: RelayAPI {
                                  value: value, rev: rev, where_: "phone", by: "human:ph_iphone0001", relay: true))
         let st = FeedReceipt.Settled(value: value, rev: rev, where_: "phone", at: V2.now())
         settledAt[of] = st
+        if msg["body"]?["discard"] == .bool(true) {   // the workspace closes it (onesend.py device_answer)
+            v2Log.append(MockV2.item(of: of, from: to, value: "taken_back", rev: nextRev(of), where_: "phone", by: nil, reason: "Discarded by the person"))
+        }
+        if let cid { feedChoices[cid] = msg }
+        if loseNextReply { loseNextReply = false; throw URLError(.networkConnectionLost) }
         return FeedReceipt(id: msg["id"]?.string, settled: st)
     }
 
@@ -646,6 +676,7 @@ actor MockRelay: RelayAPI {
         for (id, name) in names.sorted(by: { $0.key < $1.key }) where !list.contains(where: { $0.id == id }) {
             list.append(Workspace(id: id, name: name, description: "", tags: [], online: true, lastSeen: Self.now(), openQuestions: open(id)))
         }
+        for i in list.indices { list[i].hidden = hiddenOnes.contains(list[i].id) }
         // Screenshots of Accept (ORCH-1204): `-mockSigningKey YES` lists a key for Pilatus, not accepted yet on the phone.
         if UserDefaults.standard.bool(forKey: "mockSigningKey"), let i = list.firstIndex(where: { $0.id == Self.pilatus }) {
             list[i].signingKey = Self.pilatusKey
@@ -1087,6 +1118,10 @@ actor MockRelay: RelayAPI {
     func updateSettings(_ p: SettingsPatch) async throws -> PhoneSettings {
         try await check()
         guard p.isValid else { throw Self.invalid("settings") }
+        if p == slowRefusedSettings {
+            try? await Task.sleep(for: latency * 3)
+            throw Self.invalid("settings")
+        }
         if let v = p.speak { phoneSettings.speak = v }
         if let v = p.swissGerman { phoneSettings.swissGerman = v }
         if let v = p.ttsCapUsd { phoneSettings.ttsCapUsd = v }
@@ -1105,6 +1140,13 @@ actor MockRelay: RelayAPI {
         try await check()
         guard reachable(workspace) else { throw RelayError.api(status: 404, code: "not_found", message: "Workspace not found.") }
         mutes[workspace] = .some(mute.wire)
+        guard let w = try await workspaces().first(where: { $0.id == workspace }) else { throw RelayError.api(status: 404, code: "not_found", message: "Workspace not found.") }
+        return w
+    }
+    func setHidden(workspace: String, hidden: Bool) async throws -> Workspace {
+        try await check()
+        guard reachable(workspace) else { throw RelayError.api(status: 404, code: "not_found", message: "Workspace not found.") }
+        if hidden { hiddenOnes.insert(workspace) } else { hiddenOnes.remove(workspace) }
         guard let w = try await workspaces().first(where: { $0.id == workspace }) else { throw RelayError.api(status: 404, code: "not_found", message: "Workspace not found.") }
         return w
     }
@@ -1154,16 +1196,17 @@ enum MockV2 {
         if let ticket { m["ticket"] = ticket }
         return .object(m)
     }
-    static func item(of: String, from: String, value: String, rev: Int, where_: String?, by: String?, relay: Bool = false) -> PhoneItem {
+    static func item(of: String, from: String, value: String, rev: Int, where_: String?, by: String?, relay: Bool = false, reason: String? = nil) -> PhoneItem {
         var st: [String: JSONValue] = ["of": .string(of), "value": .string(value), "rev": .int(rev), "at": .string(V2.now())]
         if let where_ { st["where"] = .string(where_) }
         if let by { st["by"] = .string(by) }
+        if let reason { st["reason"] = .string(reason) }
         var m = state(from: from, chat: nil, subtype: "item", state: st)
         // the relay's own field on state it settled (§12.3), outside every sender's bytes
         if relay, case .object(var o) = m { o["relay"] = .object(["settled": .bool(true), "at": .string(V2.now())]); m = .object(o) }
         return PhoneItem(message: m, workspaceName: nil)
     }
-    static let requestId = "m_mockrequest0001"
+    static let requestId = "m_mockrequest00001"
     /// "Plan ready. Start work?" from Pilatus to its person (§12.1 `person`), in its General.
     static func request() -> PhoneItem {
         let from = MockRelay.pilatus
@@ -1171,13 +1214,52 @@ enum MockV2 {
             "schema": .string(V2.schema), "id": .string(requestId), "from": .string(from), "to": .string("person"),
             "chat": .string(V2.generalChat(from)), "created_at": .string(V2.now()), "kind": .string("request"),
             "subtype": .string("question"), "summary": .string("Plan ready. Start work?"),
-            "details": .string("The plan has three steps. The first one changes the backup job."),
+            "details": .string("The plan has three steps. The first one changes the backup job. PIL-12 waits for it. The plan: https://docs.example.com/plan"),
             "request": .object(["options": .array([
                 .object(["id": .string("start"), "label": .string("Start work"), "recommended": .bool(true)]),
                 .object(["id": .string("wait"), "label": .string("Wait")])]),
                 "respondents": .array([.string("human:owner")])]),
             "via": .object(["by": .string("workspace")])])
         return PhoneItem(message: m, workspaceName: "Pilatus Workspace")
+    }
+    static let ticketQuestionId = "m_mockticketq00001", pictureQuestionId = "m_mockpictureq0001"
+    /// "Which name for the new column?" on PIL-13, in the form a workspace of today sends (onesend.py `to_person`).
+    static func ticketQuestion(freeText: Bool = true) -> PhoneItem {
+        ticketRequest(ticketQuestionId, ticket: "t_7k3f9q", question: "Which name for the new column?",
+                      options: ["order_date", "ordered_at"], freeText: freeText)
+    }
+    static func pictureQuestion() -> PhoneItem {
+        ticketRequest(pictureQuestionId, ticket: "t_q3sum1", question: "Which chart goes into the summary?",
+                      options: ["Version A", "Version B"], previews: ["Version A": "a_bbbbbbbbbbbb"])
+    }
+    static func ticketRequest(_ id: String, ticket: String, question: String, options: [String], freeText: Bool = true,
+                              previews: [String: String] = [:], expiresAt: String? = nil, at: String = V2.now()) -> PhoneItem {
+        let from = MockRelay.pilatus
+        var request: [String: JSONValue] = [
+            "question_id": .string("q7"), "respondents": .array([.string("human:owner")]),
+            "options": .array(options.enumerated().map { (i, label) -> JSONValue in
+                var o: [String: JSONValue] = ["id": .string(label.lowercased().replacingOccurrences(of: " ", with: "_")), "label": .string(label)]
+                if i == 0 { o["recommended"] = .bool(true) }
+                return .object(o)
+            })]
+        if freeText { request["free_text"] = .bool(true) }
+        if let expiresAt { request["expires_at"] = .string(expiresAt) }
+        var body: [String: JSONValue] = ["question_id": .string("q7")]
+        if !previews.isEmpty { body["previews"] = .object(previews.mapValues(JSONValue.string)) }
+        return PhoneItem(message: .object([
+            "schema": .string(V2.schema), "id": .string(id), "from": .string(from), "to": .string("person"),
+            "chat": .string(V2.chatId(workspace: from, ticket: ticket)), "created_at": .string(at), "kind": .string("request"),
+            "ticket": .object(["id": .string(ticket), "owner": .string(from)]),
+            "subtype": .string("question"), "summary": .string(question), "request": .object(request), "body": .object(body)]),
+                         workspaceName: "Pilatus Workspace")
+    }
+    /// An item of Pilatus with its signature (the demo key `pilatusKey` lists); every other item unchanged.
+    static func signed(_ item: PhoneItem) -> PhoneItem {
+        guard item.message["from"]?.string == MockRelay.pilatus, item.message["to"]?.string == "person", var o = item.message.object,
+              let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: Data(repeating: 7, count: 32)) else { return item }
+        o["via"] = nil   // set by the relay, outside the signed bytes
+        guard let body = try? FeedSign.body(.object(o), key: key) else { return item }
+        return PhoneItem(message: body, workspaceName: item.workspaceName, cursor: item.cursor, fromName: item.fromName)
     }
     static func grant(id: String, sender: String, receiver: String, action: String, scope: JSONValue) -> PhoneItem {
         let g: [String: JSONValue] = ["id": .string(id), "sender": .string(sender), "receiver": .string(receiver), "action": .string(action),

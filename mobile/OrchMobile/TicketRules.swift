@@ -6,18 +6,36 @@ extension ConversationRules {
         total > 1 ? "Needs your OK · \(n) of \(total)" : "Needs your OK"
     }
 
-    static func openPosition(of id: String, in items: [ConvItem]) -> (n: Int, of: Int)? {
-        let open = items.indices.filter {
-            items[$0].kind == .question && items[$0].question?.isMakeTicket != true && items[$0].answer == nil && !isStale(index: $0, in: items)
+    /// An open question at this place: one of the older list, or a request of the feed (ORCH-5781).
+    static func isOpenQuestion(index: Int, in items: [ConvItem]) -> Bool {
+        let item = items[index]
+        if let request = item.request { return request.needsOK }
+        return item.kind == .question && item.question?.isMakeTicket != true && item.answer == nil && !isStale(index: index, in: items)
+    }
+
+    /// The person answered here and the ticket's page is still the one from before: its "Needs your OK" is old news
+    /// until the workspace sends the next one (ORCH-5781). `pageAt` = the time of the page the phone shows.
+    static func isAnsweredSince(_ pageAt: String, in items: [ConvItem]) -> Bool {
+        guard !items.indices.contains(where: { isOpenQuestion(index: $0, in: items) }), let page = date(pageAt) else { return false }
+        return items.contains { item in
+            guard let s = item.request?.state, s.value == "answered", let at = s.at.flatMap(date) else { return false }
+            return at >= page
         }
+    }
+
+    static func openPosition(of id: String, in items: [ConvItem]) -> (n: Int, of: Int)? {
+        let open = items.indices.filter { isOpenQuestion(index: $0, in: items) }
         guard let position = open.firstIndex(where: { items[$0].id == id }) else { return nil }
         return (position + 1, open.count)
     }
 
     static func answeredText(in items: [ConvItem]) -> String? {
-        let questions = items.indices.filter { items[$0].kind == .question && items[$0].question?.isMakeTicket != true && !isStale(index: $0, in: items) }
+        let questions = items.indices.filter {
+            if let r = items[$0].request { return r.needsOK || r.state?.value == "answered" }   // expired or taken back: neither
+            return items[$0].kind == .question && items[$0].question?.isMakeTicket != true && !isStale(index: $0, in: items)
+        }
         guard !questions.isEmpty else { return nil }
-        let answered = questions.filter { items[$0].answer != nil }.count
+        let answered = questions.filter { items[$0].answer != nil || items[$0].request?.state?.value == "answered" }.count
         return "\(answered) of \(questions.count) answered"
     }
 }
@@ -96,7 +114,7 @@ enum NotSentNote {
     static func text(status: Int?) -> String {
         switch status {
         case 403: "This workspace no longer takes messages from this phone. Ask its owner to add your phone again."
-        case 404: "A file in it is no longer on the server. Retry uploads it again."
+        case 404: "A file in it is no longer on the server. Try again uploads it once more."
         default: generic
         }
     }
@@ -106,7 +124,7 @@ enum NotSentNote {
     /// The short banner line outside the chat: names the affected message's workspace and points to the bubble.
     static func banner(workspace: String?) -> String {
         let to = workspace.map { " to \($0)" } ?? ""
-        return "A message\(to) was not sent. Open the chat to retry it."
+        return "A message\(to) was not sent. Open the chat to try again."
     }
     static let answer = "Your answer was not sent. Try answering again."
 }

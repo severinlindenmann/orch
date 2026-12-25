@@ -371,14 +371,16 @@ def test_a_continued_conversation_counts_as_used_now(proj, run, tmp_path, monkey
     old = "f88ec2ca-0930-42dd-9d5e-00fbbd59067d"
     tickets.record_session(proj, tid, "claude", old, runs.host())
 
+    before = runs._iso(time.time() - 3 * 3600)  # over a day old it would start fresh (ORCH-4721)
+
     def stamp(t):
-        t["sessions"][0]["last_used"] = "2026-01-01T00:00:00Z"
+        t["sessions"][0]["last_used"] = before
 
     tickets.apply_op(proj, tid, stamp, by=tickets.SYSTEM)
     assert run("run", "start", tid, "--mode", "oneshot")[0] == 0
     _wait(proj, tid)
     s = tickets.load(proj, tid)["sessions"][0]
-    assert s["id"] == old and s["last_used"] > "2026-01-01T00:00:00Z"
+    assert s["id"] == old and s["last_used"] > before
 
 
 def test_a_stop_we_asked_for_is_not_logged_as_an_error(proj, run, tmp_path, monkeypatch):
@@ -631,3 +633,81 @@ def test_a_wrapper_crash_mid_loop_leaves_no_claim_and_no_working(proj, run, monk
         runs.wrap(proj, rec["run"], tid, "codex", ["codex"])
     assert runs.read(proj, tid) is None  # the claim went with the wrapper
     assert tickets.load(proj, tid)["status"] != "active"  # and the ticket is not left Working
+
+
+GO_ON = "Model moved up to Opus. Go on with the ticket."
+
+
+def _claude_that_moves_up(tmp_path, monkeypatch):
+    """A scripted Claude: its first turn moves its ticket up and ends right there (the answer it got is kept);
+    every later turn finishes the ticket. Each call's arguments are one line of the returned file."""
+    d = tmp_path / "upbin"
+    d.mkdir()
+    calls, answer = tmp_path / "up-calls.txt", tmp_path / "up-answer.txt"
+    orch, log = f"{shlex.quote(sys.executable)} -m orch", f">> {shlex.quote(str(answer))} 2>&1"
+    f = d / "claude"
+    f.write_text(
+        "#!/bin/sh\n"
+        '[ "$1" = "--help" ] && { echo "choices: auto"; exit 0; }\n'
+        '[ "$1" = "--version" ] && { echo "2.1.0 (Claude Code)"; exit 0; }\n'
+        f'printf "%s " "$@" | tr "\\n" " " >> {shlex.quote(str(calls))}; echo >> {shlex.quote(str(calls))}\n'
+        f"if [ ! -f {shlex.quote(str(answer))} ]; then\n"
+        f'  {orch} ticket model "$ORCH_TICKET" up --why "it touches the sync design" '
+        f"> {shlex.quote(str(answer))} 2>&1\n"
+        "  exit 0\n"
+        "fi\n"
+        f'{orch} check done "$ORCH_TICKET" c1 --note "done on the bigger model" {log}\n'
+        f'{orch} ticket status "$ORCH_TICKET" done --summary "Step one is done." {log}\n'
+        "exit 0\n"
+    )
+    f.chmod(f.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", str(d) + os.pathsep + os.environ["PATH"])
+    return calls, answer
+
+
+def test_a_move_up_in_a_one_step_run_goes_on_by_itself_on_the_new_model(
+    proj, run, tmp_path, monkeypatch, subprocess_home, child_trust
+):
+    """ORCH-5710: the helper ends its turn right after `orch ticket model <id> up`. The wrapper takes the next
+    turn on Opus; before, the run ended there and the ticket lay in To do with nothing to start it again."""
+    calls, answer = _claude_that_moves_up(tmp_path, monkeypatch)
+    config.set_key(proj, "workspace", "agent", "claude")
+    config.set_permissions(proj, "ask")  # no `claude --help` probe in the fake's call log
+    tid = _ticket_with_check(proj, run)
+    assert run("run", "start", tid, "--mode", "oneshot")[0] == 0
+    _wait(proj, tid)
+    said = answer.read_text(encoding="utf-8")
+    assert "Moved up to Opus. End this reply now: orch starts the next turn on Opus by itself" in said
+    assert "next start" not in said
+    first, second = calls.read_text(encoding="utf-8").splitlines()
+    assert "--model sonnet" in first and "--model opus" in second
+    assert GO_ON in second
+    t = tickets.load(proj, tid)
+    assert t["checklist"][0]["done"] is True  # the work went on with no person
+    assert t["status"] in runs.FINISHED, t["status"]  # not back in To do
+    assert not any("stopped before the work was finished" in h["text"] for h in t["history"])
+
+
+def test_only_a_one_step_run_of_orchs_takes_the_next_turn_for_a_move_up(proj, run):
+    """ORCH-5710: with no run, a session by hand or a prepare run the answer stays "the next start"."""
+    tid = _ticket_with_check(proj, run)
+    assert runs.switch_next_turn(proj, tid, "opus") is False  # no run: nothing takes a next turn
+    rec = runs.claim(proj, tid, "agent:claude", "claude")
+    assert runs.switch_next_turn(proj, tid, "opus") is False  # no wrapper of orch's works under it
+    runs.set_process(proj, tid, rec["run"], os.getpid(), prepare=True)
+    assert runs.switch_next_turn(proj, tid, "opus") is False  # Prepare ends by itself
+    assert "model_switch" not in runs.read(proj, tid)
+    code, out = run("ticket", "model", tid, "up", "--why", "it touches the sync design")[:2]
+    assert code == 0 and "The next start runs on Opus." in out
+    runs.release(proj, tid, rec["run"])
+    other = _ticket_with_check(proj, run, "Another thing")
+    rec = runs.claim(proj, other, "agent:claude", "claude")
+    runs.set_process(proj, other, rec["run"], os.getpid())
+    code, out = run("ticket", "model", other, "up", "--why", "it touches the sync design")[:2]
+    assert code == 0 and "End this reply now: orch starts the next turn on Opus by itself" in out
+    assert runs.read(proj, other)["model_switch"]["to"] == "opus"
+    # the turn's end: the words that send it on wait as input, once
+    assert runs._switch_turn(proj, other, rec["run"]) is True
+    assert [i["text"] for i in runs.undelivered(proj, other)] == [GO_ON]
+    assert runs._switch_turn(proj, other, rec["run"]) is False
+    runs.release(proj, other, rec["run"])

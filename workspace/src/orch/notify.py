@@ -8,7 +8,8 @@ quiet hours sends ONE summary text instead of the held warnings. The senders (ph
 `may_send` before each send.
 
 Questions (owner, ORCH-4150 q4) stay off the phone until later: while their switch is off or in quiet hours
-a new question is not sent (`hold_question`; cards wait in phone_view.sync_cards by themselves), and once
+a new question is not sent (`hold_question`; cards wait in phone_view.sync_cards and review questions in
+phone_view.sync_reviews by themselves, stuck tickets in phone_stuck.sync in quiet hours), and once
 allowed again every held question that is still open goes out as itself, so they are not in the summary.
 
 Held: .orch/secrets/notify-held.json, {"kinds": {kind: n}, "since": time, "questions": [[ticket, question]]}.

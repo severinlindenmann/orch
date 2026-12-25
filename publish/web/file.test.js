@@ -173,3 +173,37 @@ test("ORCH-4159: a refused link is dropped whole, parentheses included", () => {
   const h = P.renderMarkdown("[wiki](https://e.example/Foo_(bar)) and ![y](javascript:alert(1)) done");
   assert.ok(h.includes('href="https://e.example/Foo_(bar)"') && !h.includes(")) ") && h.includes("[y] done"), h);
 });
+
+test("ORCH-5204: a big blob comes in pieces, a small one or a server without ranges in one", async () => {
+  const data = new Uint8Array(P.PIECE * 2 + 5).map((_, i) => i % 251);
+  const asked = [];
+  const server = (bytes, ranges = true) => async (from, to) => {
+    asked.push(from);
+    if (!ranges) return new Response(bytes);
+    const part = bytes.slice(from, to + 1);
+    return new Response(part, { status: 206, headers: { "content-range": `bytes ${from}-${from + part.length - 1}/${bytes.length}` } });
+  };
+  assert.ok(Buffer.from((await P.loadBlob(server(data))).blob).equals(Buffer.from(data)));
+  assert.deepEqual(asked.splice(0), [0, P.PIECE, P.PIECE * 2]);
+  assert.equal((await P.loadBlob(server(data.slice(0, 40)))).blob.length, 40);
+  assert.equal((await P.loadBlob(server(data, false))).blob.length, data.length);
+  assert.equal(asked.length, 2);
+  const gone = await P.loadBlob(async () => new Response("", { status: 410 }));
+  assert.equal(gone.blob, null);
+  assert.equal(gone.res.status, 410);
+  // replaced or expired half way: an error, never a mix of two files
+  const a = server(data), b = server(data.slice(1));
+  await assert.rejects(P.loadBlob((from, to) => (from ? b : a)(from, to)));
+  await assert.rejects(P.loadBlob(async (from, to) => (from ? new Response("", { status: 410 }) : a(from, to))));
+});
+
+// ORCH-4248: this was taken out once by an unrelated change (#5179) and no test noticed. The browser scenario P10 checks how it looks.
+test("phones: only the header line stays above the file, File info brings the rest back", () => {
+  const js = fs.readFileSync(path.join(__dirname, "file.js"), "utf8");
+  const css = fs.readFileSync(path.join(__dirname, "style.css"), "utf8");
+  assert.match(js, /info\.id = "file-info"/);
+  assert.match(js, /classList\.toggle\("info-open"\)/);
+  assert.match(js, /actions\.append\(info, dl, copy\)/);
+  assert.match(css, /\.pf:not\(\.info-open\) :is\(\.pf-note,\.pf-foot,[^{]*\{display:none\}/);
+  assert.match(css, /\.pf\.info-open \.pf-detail\{display:flex/);
+});

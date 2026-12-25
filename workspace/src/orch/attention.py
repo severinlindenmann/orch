@@ -12,6 +12,12 @@ Groups only order the work. They never answer, accept or close anything: what pa
 Reviewer setting (workflow.reviewer / reviewer_mode), and neither the Reviewer nor Away mode reads this
 module.
 
+What waits (ORCH-5059, three groups the Review list is ordered by, facts only, no AI call): Work waits, Look
+at the result, Can wait. A result to look at is its own group. Any other card is "Work waits" when work
+stopped, when orch itself holds something on it (a release), when another ticket waits on its ticket
+(`orch wait <id> --on ticket:<this>`), or when its ticket still has an open step. Everything else can wait:
+a question on a ticket with nothing left to do, a new request that starts no work yet.
+
 `week(root)` counts, for the last 7 days, what tells whether quick answers were too quick: answers taken
 back (undos), finished work sent back after it was accepted, and deadlines (`orch ask --due`) that passed
 unanswered.
@@ -19,6 +25,7 @@ unanswered.
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -83,7 +90,7 @@ def group_of(item: dict) -> dict:
     risky = [h for h in hits if h != VAGUE]
     if risky:
         return out("time", _WHY_HITS.get(risky[0], risky[0]))
-    if kind == "document" and _doc_words(card) > DOC_WORDS_LONG:
+    if kind in ("document", "result") and _doc_words(card) > DOC_WORDS_LONG:
         return out("time", "long to read")
     plain = bool(autoreview.PLAIN_TEXT.fullmatch(text)) and len(text) <= autoreview.AWAY_TEXT_MAX
     if plain and not hits and kind != "stuck":  # a vague go-ahead is not known to be small
@@ -95,6 +102,86 @@ def group_of(item: dict) -> dict:
         if item.get("one_tap") is True:
             return out("quick", "one tap, and you can undo it")
     return out("short", "one clear question" if kind in ("question", "choice") else "needs a look")
+
+
+WAITS = {"work": "Work waits", "result": "Look at the result", "can_wait": "Can wait"}
+WAITS_ORDER = tuple(WAITS)
+_RESULT_LANES = ("look", "proposed")
+_ORCH_HOLDS = ("agent:release-keeper",)  # orch's own questions that hold a release until they are answered
+
+
+def waits_of(item: dict, ticket: dict | None = None, waited_by: list[str] | None = None) -> dict:
+    """{group: work|result|can_wait, name, holds} for one stack item. `ticket` is the asking ticket,
+    `waited_by` the keys of the open tickets that wait on it. `holds` names what waits, in a few words,
+    and is "" outside "Work waits"."""
+    item = item if isinstance(item, dict) else {}
+    ticket = ticket if isinstance(ticket, dict) else {}
+    ck = item.get("card_kind") if isinstance(item.get("card_kind"), dict) else {}
+
+    def out(group: str, holds: str = "") -> dict:
+        return {"group": group, "name": WAITS[group], "holds": holds}
+
+    if ck.get("lane") in _RESULT_LANES:
+        return out("result")
+    if ck.get("kind") == "stuck":
+        return out("work", "work stopped")
+    if item.get("new_request"):  # starts no work until the person says Work on it
+        return out("can_wait")
+    if ck.get("kind") == "put_live" or item.get("asked_by") in _ORCH_HOLDS:
+        return out("work", "holds a release")
+    others = [k for k in waited_by or [] if isinstance(k, str) and k]
+    if others:
+        return out("work", f"holds {others[0]}" if len(others) == 1 else f"holds {len(others)} tickets")
+    steps = [c for c in ticket.get("checklist") or [] if isinstance(c, dict)]
+    if any(not c.get("done") and not c.get("wont_do") for c in steps):
+        pr = _open_pr(ticket)
+        return out("work", f"holds {pr}" if pr else "holds a task")
+    return out("can_wait")
+
+
+def _open_pr(ticket: dict) -> str:
+    """ "#5925" for the ticket's first linked pull request that is not merged or closed, else ""."""
+    for r in ticket.get("refs") or []:
+        if (
+            isinstance(r, dict)
+            and r.get("kind") == "github-pr"
+            and r.get("status") not in ("merged", "closed")
+        ):
+            m = re.search(r"/pull/([0-9]+)", str(r.get("url") or ""))
+            if m:
+                return f"#{m.group(1)}"
+    return ""
+
+
+def waited_on(rows: list[dict]) -> dict[str, list[str]]:
+    """ticket id -> the keys of the open tickets that wait on it (`orch wait <id> --on ticket:<other>`).
+    `rows` are tickets or index rows; a wait may name the other ticket by id or by key."""
+    by_ref = {}
+    for r in rows:
+        if isinstance(r, dict) and isinstance(r.get("id"), str):
+            by_ref[r["id"]] = r["id"]
+            if r.get("key"):
+                by_ref[str(r["key"]).upper()] = r["id"]
+    out: dict[str, list[str]] = {}
+    for r in rows:
+        if not isinstance(r, dict) or r.get("status") in ("done", "dropped"):
+            continue
+        key = str(r.get("key") or r.get("id"))
+        more = r.get("waits") if isinstance(r.get("waits"), list) else []
+        for w in [r.get("waiting_on"), *more]:  # several waits: `orch wait --also`
+            if not isinstance(w, dict) or w.get("kind") != "ticket":
+                continue
+            ref = str(w.get("ref") or "")
+            other = by_ref.get(ref) or by_ref.get(ref.upper())
+            if other and other != r.get("id") and key not in out.get(other, []):
+                out.setdefault(other, []).append(key)
+    return out
+
+
+def waits_rank(item: dict) -> int:
+    """Where a stack item sorts: Work waits first, then results, then what can wait."""
+    group = (item.get("waits") or {}).get("group") if isinstance(item, dict) else None
+    return WAITS_ORDER.index(group) if group in WAITS else 0
 
 
 def _passed(card: dict) -> bool:

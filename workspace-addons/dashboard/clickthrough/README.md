@@ -39,6 +39,8 @@ because the page never sends it.
   Start an add-on's page server from the page (its Start button), not with `orch(...)`: a server started by a
   short-lived orch would call an orch that is already gone;
 - an `orch` program first on PATH that is this checkout's orch (an add-on page such as Factory's calls orch by name);
+- an MCP server that wants a sign-in, with its own sign-in server (https on 127.0.0.1, a key pair only this run
+  trusts; address in `standins.mcp`): the click-through plays its sign-in page in the browser;
 - `ORCH_REPO` is this checkout, so "the newest orch" is read from here. An update or an uninstall then stops with
   a plain reason (this demo runs orch from its source folder, not from an installed tool folder).
 
@@ -55,6 +57,11 @@ and the pictures come back into `--out` (without it, into a new temporary folder
 Playwright version CI pins by itself. It uses the skill extra-power of the orch development workspace; on a computer
 without it the run simply happens here. Python tests: `node scripts/spare_mac.cjs pytest workspace tests/test_x.py` runs
 them in a throw-away home, here, or on a spare Mac when this computer is busy (`--spare-mac` after `pytest`: always).
+
+Where a spare Mac is set up, big runs go there without `--spare-mac`: the click-throughs without `--only`, a whole test
+folder or `--part` (`node scripts/spare_mac.cjs pytest workspace tests`) and the light check
+(`node scripts/spare_mac.cjs light --base origin/develop`). With no spare Mac on they do not run (exit 75) and are left
+to GitHub's checks of the pull request; `EXTRA_POWER=off` in front runs them here.
 
 Needs Node, uv and Playwright with Chromium (`PW_DIR=<folder with node_modules/playwright>` if it is not global).
 Everything runs in a throw-away home under `~/.orch-test` with `env -i`; the orch of this computer is never touched.
@@ -91,6 +98,8 @@ module.exports = {
   `orchAsPerson(...)` is the same as the person at the computer, `orchIn(dir, ...)` in another folder of the home,
   `git(dir, ...)` git with no settings of this computer, `python(code, ...args)` a short snippet with orch importable.
 - `until(check, what)`: after a change made outside the page, wait until the page's state passes `check(state)`.
+- `viewHas(addon, words)`: after a command changed what an add-on's page lists, wait for it before `open` (the
+  server keeps the view and an open page asks again only every 15 s).
 - `addonOff(name)`: turn an add-on off again at the end (as the person) and wait until the state no longer lists it; the one 404 the page may still get for that add-on's view (its own state lags a poll) is not an error.
 - `home` is the throw-away home, `standins` where the stand-ins listen.
 - `open(hash)` goes to a dashboard address and waits until it is drawn; `reload()` reloads and waits.
@@ -98,6 +107,11 @@ module.exports = {
   the newer state after, so poll for what you expect instead of sleeping (`waitForTimeout`) and reading once.
 - `slowOk(address)`: an add-on page's GET that may answer 503 while its first answer is built (the page says Try
   again) is no error; a RegExp names every address it matches.
+- Each click-through starts clean on its lane: a new browser context (no tab, route or page state of the one before), and
+  every file of the demo home as seeded (tickets, add-ons, settings, usage, webhooks). Only what the running server owns
+  stays: sessions, run records, logs. Helpers left running are stopped and Spaces left open are finished. To look for
+  something that is left behind all the same, run a part on one lane:
+  `CLICKTHROUGH_LANES=1 node workspace-addons/dashboard/clickthrough/run.cjs --part 2/2`.
 - A click-through that leaves the browser logged out (a failed login step) does not spoil the lane: after each
   one the runner checks the browser still reads the state and holds the page secret, else logs in again.
 - `act(op, fn)` runs `fn` (your click) and waits for the page to send `op`; it fails when the server refuses it.
