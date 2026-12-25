@@ -785,12 +785,8 @@ class Scheduler:
                 or orchcli.run_running(self.root, tid) is True
             ):
                 continue
+            # ORCH-5711: core said why it stopped and when it goes on as it noted the stop, so nothing is said here
             if orchcli.call(self.root, "wait", tid, "--until", fmt(reset)) is not None:
-                orchcli.log(
-                    self.root,
-                    tid,
-                    f"The helper stopped on the usage limit. It starts again at {reset:%H:%M} UTC, when the limit resets.",
-                )
                 marked.append(tid)
         return marked
 

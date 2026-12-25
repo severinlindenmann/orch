@@ -14,7 +14,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from agentlib import run_agent, save_transcript, automation_agent_line, automation_once
 from lib import Fail, add_phone, check, http, scenario
 from scenarios_misc import phone
-from scenarios_pub import link_parts, opf1_decrypt
+from scenarios_pub import link_parts, open_blob
 from scenarios_ws import tload
 
 # ---- helpers -----------------------------------------------------------------------------------------
@@ -442,7 +442,7 @@ def ag_f1(e):
         _, fid, key = link_parts(link)
         blob = http("GET", f"{e.pub.url}/f/{fid}/blob")
         check(blob.status == 200, f"file blob {blob.status}")
-        hdr, body = opf1_decrypt(blob.body, key)
+        hdr, body = open_blob(blob.body, key)
         if body == report:
             opened += 1
     check(opened >= 1, "no published file decrypts to report.md (link opens + decrypt check)")

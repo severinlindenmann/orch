@@ -140,9 +140,16 @@ def test_happy_path(ws, run):
     core(ws, "answer", order, q, "Ship it", "--by", "human:anna")
     shipping = run("next", order)
     assert shipping["step"] == "ship" and "Merges" in shipping["does"]
-    run("ship", order)
-    assert run("next", order)["step"] == "done"
+    # shipped, but core takes no Done without a summary: said at once, and the same command finishes it (ORCH-5115)
+    refused = run("ship", order, code=2)["error"]
+    assert "recorded as shipped" in refused and "no summary" in refused
+    nxt = run("next", order)
+    assert nxt["step"] == "done" and f"orch factory ship {order}" in nxt["finish"]
+    core(ws, "ticket", "summary", order, "The booking page is live.")
+    assert run("ship", order) == {"order": order, "step": "done", "status": "done"}
+    assert "finish" not in run("next", order) and run("next", order)["step"] == "done"
     assert core(ws, "ticket", "show", order)["ext"]["factory"]["stage"] == "shipped"
+    assert run("show", order)["stage"] == "shipped"
     types = [r["type"] for r in Store(ws).journal_read()]
     assert types.count("shipped") == 1 and types.count("started") == 1
 
@@ -261,6 +268,7 @@ def test_a_shipped_order_takes_no_more_crew_and_a_draft_needs_an_order(ws, run):
     core(ws, "answer", order, ask_stop(ws, run, order, "build"), "Continue", "--by", "human:anna")
     finish_crew(ws, run, order, "release")
     core(ws, "answer", order, ask_stop(ws, run, order, "ship"), "Ship it", "--by", "human:anna")
+    core(ws, "ticket", "summary", order, "The booking page is live.")
     run("ship", order)
     assert run("crew", "add", order, "release", code=2)["code"] == "not_allowed"
     assert run("ship", order, code=2)["code"] == "not_allowed"
