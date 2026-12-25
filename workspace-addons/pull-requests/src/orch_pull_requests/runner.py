@@ -32,7 +32,8 @@ branch, in line order:
 - a red group is closed and split by what failed (blame.py, ORCH-558, ORCH-1377): the members that change a
   failing test file or a module the failing suites import are the suspects, else those whose files share the most
   words with the failed tests and checks; the suspects are checked first (one alone), the others after. When
-  that tells nobody apart it is split in halves. A member waiting for its part may leave with `queue remove`. So one bad pull request in a
+  that tells nobody apart it is split in halves. A member waiting for its part leaves at once with
+  `queue remove`. So one bad pull request in a
   group of 10 that touches the failing area costs two more runs, not about four. A red group of one leaves the
   queue. A member left alone by the split is never merged on its own light checks, whatever `merge_alone` says
   (ORCH-909): it runs in a group of its own on top of the base, so the check that failed runs on it.
@@ -76,6 +77,11 @@ Every member is looked at again before its group is built, just before the group
 right before the merge (the waiter asks before_merge): one that was closed, made a draft, moved to another base
 branch, got a new commit, got changes requested or a Merge card is taken out and never merged with the group.
 Only the allowed base branches are merged into (settings.bases; never main).
+
+A group that can no longer merge ends at once: its members are looked at while its checks run too (stop_for), and
+when one got a new commit, was closed, made a draft, moved to another base branch or asked out (`queue remove`),
+the rest of its checks is cancelled and the others go back to the front without a try used. The failed jobs of a
+group run again once: a group the wait ran again already gets no second rerun for its flaky checks.
 
 Trouble that is neither green nor red (GitHub did not answer, no checks or no verdict in time, no room in the
 write limit, a failed fetch or push) sends the entries back to the front with a pause; after MAX_TRIES such
@@ -139,6 +145,7 @@ LABEL_LINE = (
 NO_ROOM = "this computer's GitHub write limit had no room for the group"
 # what a look at one pull request found
 OK, GONE_MERGED, LEAVE, AGAIN, UNKNOWN = "ok", "merged", "out", "again", "unknown"
+ASKED = "asked"  # `queue remove` while its group was checked
 HOLD = (
     "hold"  # waits in its place for something outside the queue (its security review, ORCH-4287); no try used
 )
@@ -147,6 +154,7 @@ LOOK_SECS = (
     60  # how often the entries that wait for something outside the queue are looked at while a group runs
 )
 START_AGAIN_SECS = 1800  # a security review that could not be started now is tried again after this
+MEMBER_LOOK_SECS = 120  # how often the members of a group being checked are listed (one GitHub read)
 IN_LINE = "waiting in line"  # store.add's why: not looked at yet
 CARRIES = "contains commits of"
 NOT_COMPARED = "its own commits could not be compared with the other open pull requests yet"
@@ -228,9 +236,10 @@ class Runner:
         self.clock, self.sleep = clock, sleep
         self.waiter = waiter or (
             lambda url, before_merge, merge=True, stop=None: prwait.run_one(
-                url, merge, before_merge=before_merge, queue=True, stop=stop, own_mark=MARK
+                url, merge, before_merge=before_merge, queue=True, stop=self.stop_for(url, stop), own_mark=MARK
             )
         )
+        self._watched: dict[str, tuple[str, list[dict]]] = {}  # group being checked -> its base and members
         self._take = take
         self._limit_take = ghlimit.take
         self.wake = wake or _wake
@@ -812,6 +821,8 @@ class Runner:
         """(view, kind, line, status) for one entry as GitHub and the tickets show it now. With base, it must
         still go into that base; with e['head'], its head must not have moved."""
         u = e["url"]
+        if self.asked_out(u):
+            return None, ASKED, f"{u} was taken out of the merge queue", ""
         card = cards.get(pr_key(u))
         if card and not e.get("proof"):  # a proof run only checks it; the person still merges it
             return (
@@ -945,6 +956,9 @@ class Runner:
             self.finish(e, OUT, line, status)
         elif kind == HOLD:
             self.hold_for(e, line, status)
+        elif kind == ASKED:
+            store.back_to_front(self.root, [e["url"]], line)  # leaves there (store._left)
+            self.log(f"{line} while its group was checked.")
         elif kind == AGAIN:  # a pause, so the members that did not change go on without it
             if _state(self.root, e["url"]) == RUNNING:
                 store.back_to_front(
@@ -972,6 +986,84 @@ class Runner:
             self.send_fixer(e, line, finding_text(e, why), "has a security finding")
         else:
             _tell_ticket(self.root, e["ticket"], u, line, "", False)
+
+    def asked_out(self, url: str) -> bool:
+        return bool((store.find(store.read(self.root), url) or {}).get("leave"))
+
+    # -- a group that can no longer merge ----------------------------------------------------------------
+    @contextlib.contextmanager
+    def watching(self, url: str, base: str, inside: list[dict]):
+        """While the group url is checked, a member that changes ends the wait (stop_for)."""
+        self._watched[url] = (base, inside)
+        try:
+            yield
+        finally:
+            self._watched.pop(url, None)
+
+    def stop_for(self, url: str, stop=None):
+        """What the waiter asks before every look at the checks of url: a reason to end the wait. The caller's
+        own (the group before it was not merged), or that a member of this group changed."""
+        if url not in self._watched:
+            return stop
+        base, inside = self._watched[url]
+        last: list[float] = []
+
+        def ask() -> str | None:
+            why = stop() if stop is not None else None
+            if why:
+                return why
+            try:
+                return changed()
+            except Exception:  # noqa: BLE001 - a look that broke ends no wait; the merge asks again (why_not)
+                return None
+
+        def changed() -> str | None:
+            asked = {r.get("url") for r in store.read(self.root) if r.get("state") == RUNNING and r.get("leave")}
+            for e in inside:
+                if e["url"] in asked:
+                    return f"#{e['number']} was taken out of the merge queue"
+            now = self.clock()
+            if last and now - last[0] < MEMBER_LOOK_SECS:
+                return None
+            last[:] = [now]
+            return self.changed_member(inside, base)
+
+        return ask
+
+    def changed_member(self, inside: list[dict], base: str) -> str | None:
+        """The first member that is not what was put in the group any more. One list of the open pull requests
+        names who may have changed; only what GitHub then says of that one counts. No answer: None."""
+        look = getattr(self.gh, "open_prs", None)
+        listed = look(inside[0]["repo"], base) if look is not None else None
+        if listed is None:
+            return None
+        rows = {r["number"]: r for r in listed}
+        for e in inside:
+            r = rows.get(e["number"]) or {}
+            if not e.get("head") or (r.get("headRefOid") == e["head"] and not r.get("isDraft")):
+                continue
+            v = self.gh.pr(e["url"])
+            if v is None:
+                continue
+            for changed, what in (
+                (v.get("state") != "OPEN", "is not open any more"),
+                (v.get("isDraft"), "was made a draft"),
+                (v.get("headRefOid") != e["head"], "got a new commit"),
+                (v.get("baseRefName") != base, "was moved to another base branch"),
+            ):
+                if changed:
+                    return f"#{e['number']} {what}"
+        return None
+
+    def cancel_rest(self, repo: str, url: str, sha: str) -> None:
+        """The checks of a group nobody waits for any more give their machines back."""
+        cancel = getattr(self.gh, "cancel_runs", None)
+        if cancel is None or not self.take("other", f"{url} cancel the rest of its checks"):
+            return
+        if cancel(repo, sha):
+            self.log(f"Cancelled the rest of the checks of {url}: it can no longer merge.")
+        else:
+            self.log(f"GitHub did not cancel the rest of the checks of {url}; they run to their end.")
 
     def check_members(self, entries: list[dict], base: str) -> list[dict]:
         """Look at each entry again; those still mergeable come back, the others are settled."""
@@ -1180,8 +1272,9 @@ class Runner:
         helper's branch never takes the base in. A fork is never put on a branch of the repository: merged
         directly when it may be, else it leaves the queue and a person merges it."""
         base = e.get("base") or ""
-        if e.get("lone") or e.get("proof") or e.get("red") or not settings.merge_alone(self.root):
-            # merge_alone off, or its group was red (ORCH-909): its light checks never ran what failed
+        if e.get("lone") or e.get("proof") or e.get("red") or e.get("recheck") or not settings.merge_alone(self.root):
+            # merge_alone off, or its group was red (ORCH-909) or ended before its verdict: its light checks never
+            # ran what failed there
             self.on_base(e, why)
             return
         stopped = self.pr_run_stopped(e)
@@ -1517,7 +1610,7 @@ class Runner:
         for e in inside:
             store.set_state(self.root, e["url"], RUNNING, f"in the group {url}", group=url)
         if len(inside) == 1 and inside[0].get("proof"):
-            return self._proof(repo, base, url, inside[0])
+            return self._proof(repo, base, url, sha, inside[0])
         if self._ahead is not None:
             for e in inside:
                 why = f"in the group {url}, checked on top of the group {self._ahead.url}"
@@ -1558,6 +1651,9 @@ class Runner:
                 why = f"a pull request of the group {url} changed before the merge; waits again"
                 store.back_to_front(self.root, [e["url"] for e in good], why)
             return []
+        if o.status == "stopped":
+            self.ended(url, base, inside, o)
+            return []
         unknown = bool(getattr(getattr(o, "verdict", None), "unknown", False))
         if o.status == "checks failed" and not unknown:
             look = getattr(self.gh, "failed_checks", None)  # the names, for the split (blame.py)
@@ -1578,6 +1674,16 @@ class Runner:
             return inside
         self.retry(inside, f"the group {url} was not merged: {o.line}")
         return []
+
+    def ended(self, url: str, base: str, inside: list[dict], o) -> None:
+        """A group whose wait ended because a member changed: that one is settled, the others go on, no try used.
+        Its verdict is not known, so none of them is merged on its own light checks later (recheck, alone())."""
+        good = self.check_members(inside, base)
+        why = f"its group {url} ended early ({o.line[-160:]}); waits again"
+        self.log(f"The group {url} ended early: {o.line}")
+        for e in good:
+            store.set_state(self.root, e["url"], RUNNING, why, recheck=True)
+        store.back_to_front(self.root, [e["url"] for e in good], why)
 
     # -- the local check (ORCH-1124, localcheck.py) ----------------------------------------------------------
     def group_check(self, inside: list[dict]) -> str:
@@ -1690,16 +1796,16 @@ class Runner:
             lead = self._ahead
             if lead is not None:  # this group is the one on top: it waits for the one before it
                 return self.wait_checks(
-                    repo, url, lambda head: self._after_lead(lead) or before(head), inside, stop=lead.failed
+                    repo, url, sha, lambda head: self._after_lead(lead) or before(head), inside, stop=lead.failed
                 )
             if not self.may_follow(inside):
-                return self.wait_checks(repo, url, before, inside)
+                return self.wait_checks(repo, url, sha, before, inside)
             me = Lead(repo, base, url, sha, threading.Event())
             got: list = []
 
             def wait() -> None:
                 try:
-                    got.append(self.wait_checks(repo, url, before, inside))
+                    got.append(self.wait_checks(repo, url, sha, before, inside))
                     me.merged = bool(got[0].ok and got[0].status == "merged")
                 except Exception as e:  # noqa: BLE001 - told to the caller as trouble, never as merged
                     got.append(_Trouble(url, e))
@@ -1718,24 +1824,29 @@ class Runner:
             self.tidy()  # merged: its branch goes; not merged: the group pull request is closed
 
     # -- a group red only in known flaky checks (ORCH-1340) --------------------------------------------------
-    def wait_checks(self, repo: str, url: str, before, inside: list[dict], stop=None):
+    def wait_checks(self, repo: str, url: str, sha: str, before, inside: list[dict], stop=None):
         """The waiter, plus ONE rerun of the failed jobs when the group is red only in known flaky checks; red
         again, the caller splits it as before. Runs before tidy, so the group pull request stays open."""
 
         def call():
             return self.waiter(url, before) if stop is None else self.waiter(url, before, stop=stop)
 
-        o = call()
-        if not self.flaky_rerun(repo, url, o, inside, stop):
-            return o
-        return call()
+        with self.watching(url, inside[0]["base"], inside):
+            o = call()
+            if self.flaky_rerun(repo, url, o, inside, self.stop_for(url, stop)):
+                o = call()
+        if o.status == "stopped":
+            self.cancel_rest(repo, url, sha)
+        return o
 
     def flaky_rerun(self, repo: str, url: str, o, inside: list[dict], stop=None) -> bool:
-        """A red group whose failed checks are all known flaky ones (summary checks aside): wait until its other
-        checks ended, run its failed jobs again once. True when a rerun started and the checks are waited for
+        """A red group whose failed checks are all known flaky ones (summary checks aside) and which the wait did
+        not run again yet: wait until its other checks ended, run its failed jobs again once. True when a rerun started and the checks are waited for
         again."""
         unknown = bool(getattr(getattr(o, "verdict", None), "unknown", False))
         if getattr(o, "status", "") != "checks failed" or unknown or not settings.flaky_checks(self.root):
+            return False
+        if getattr(getattr(o, "verdict", None), "retried", None):  # the wait ran them again already: once is enough
             return False
         look = getattr(self.gh, "own_checks", None)
         if look is None:
@@ -1824,6 +1935,9 @@ class Runner:
         """A group on top of another that did not merge (the one before it failed, or it was red or held while
         checked on top of it): its pull requests go back to the front without a try used and run again from the
         base branch in a round of their own, where a red run is split and counted as always."""
+        if o.status == "stopped" and not self._ahead.failed():  # one of its own members changed
+            self.ended(url, base, inside, o)
+            return []
         good = self.check_members(inside, base)  # one that changed is settled there
         if good:
             why = f"its group {url} was checked on top of another group and not merged ({o.line[:160]}); waits again"
@@ -1831,12 +1945,15 @@ class Runner:
             self.log(f"Back in line, no try used ({why}): " + ", ".join(e["url"] for e in good))
         return []
 
-    def _proof(self, repo: str, base: str, url: str, e: dict) -> list[dict]:
+    def _proof(self, repo: str, base: str, url: str, sha: str, e: dict) -> list[dict]:
         """A pull request a person merges (a Merge card, or a CI workflow change GitHub holds for the code owner),
         checked once in its own group on top of the base branch and never merged by the queue. On green its head
         gets the queue's mark (so the develop rule lets the person's merge in) and the Merge card is made when
         the ticket has none. Red: returned (still running) for the caller, like any red group."""
-        o = self.waiter(url, None, merge=False)
+        with self.watching(url, base, [e]):
+            o = self.waiter(url, None, merge=False)
+        if o.status == "stopped":
+            self.cancel_rest(repo, url, sha)
         self.tidy()  # never merged here: the group pull request is closed, its branch deleted
         unknown = bool(getattr(getattr(o, "verdict", None), "unknown", False))
         if o.ok and o.status == "checks passed":
@@ -1865,6 +1982,9 @@ class Runner:
                 return []
             store.set_state(self.root, e["url"], RUNNING, f"its group {url} was red", group=None, split=True)
             return [e]
+        if o.status == "stopped":
+            self.ended(url, base, [e], o)
+            return []
         self.retry([e], f"the group {url} gave no verdict: {o.line}")
         return []
 
@@ -1993,6 +2113,9 @@ class Runner:
 
     # -- the ticket --------------------------------------------------------------------------------------
     def finish(self, e: dict, state: str, line: str, status: str) -> None:
+        if state == OUT and self.asked_out(e["url"]):  # it leaves as asked: no helper is woken for it
+            self.settle(e, ASKED, f"{e['url']} was taken out of the merge queue", "")
+            return
         extra = (
             {"red_head": e["head"]} if state == OUT and status == "checks failed" and e.get("head") else {}
         )

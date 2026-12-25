@@ -330,6 +330,15 @@ class GitHub:
                                "attempt": int(r.get("run_attempt") or 1)}  # fmt: skip
         return sorted(newest.values(), key=lambda x: x["id"])
 
+    def cancel_runs(self, repo: str, head: str) -> bool:
+        """Cancel the unfinished pull_request workflow runs of head (a write: the caller takes a slot first). False
+        when GitHub did not list them or refused one."""
+        rows = self.pr_runs(repo, head)
+        if rows is None:
+            return False
+        ids = [x["id"] for x in rows if x["status"] != "completed"]
+        return all([self._run("run", "cancel", str(i), "--repo", repo).returncode == 0 for i in ids])
+
     def job_log(self, repo: str, job: int) -> str:
         """The log of one GitHub Actions job (failed steps only when gh can tell them), '' when unreadable."""
         got = self._run("run", "view", "--job", str(int(job)), "--repo", repo, "--log-failed", timeout=90)
