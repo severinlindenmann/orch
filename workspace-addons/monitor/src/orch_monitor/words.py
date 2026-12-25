@@ -69,6 +69,24 @@ def days_word(days: float | None) -> str | None:
     return "in about 1 day" if d == 1 else f"in about {d} days"
 
 
+UNKNOWN = "Not known"  # a number the computer did not give: never shown as 0% or "Fine" (ORCH-5503)
+
+
+def memory_pct(memory: dict[str, Any]) -> float | None:
+    """Share of memory in use, or None when the computer gave no numbers."""
+    total, used = (memory or {}).get("total_gb"), (memory or {}).get("used_gb")
+    return 100.0 * float(used) / float(total) if total and used is not None else None
+
+
+def missing_numbers(computer: dict[str, Any]) -> str | None:
+    """'processor or memory numbers', 'processor number', 'memory number', or None when both are there."""
+    cpu = (computer.get("cpu") or {}).get("busy") is None
+    mem = memory_pct(computer.get("memory") or {}) is None
+    if cpu and mem:
+        return "processor or memory numbers"
+    return "processor number" if cpu else "memory number" if mem else None
+
+
 def cpu_tone(busy: float | None) -> str:
     b = float(busy or 0)
     return FULL if b >= CPU_FULL else NEAR if b >= CPU_NEAR else CALM
@@ -185,6 +203,10 @@ def sentence(status: dict[str, Any], computer: dict[str, Any]) -> dict[str, Any]
         say, tone = f"The disk is getting full: {gb(disk.get('free_gb'))} free.", NEAR
     elif m_tone == NEAR or cpu_tone((computer.get("cpu") or {}).get("busy")) != CALM:
         say, tone = f"{computer.get('name') or 'The computer'} is busy, but nothing needs you.", NEAR
+    elif missing_numbers(computer) and not (cid == "this" and missing_numbers(computer) == "processor number"):
+        # this computer has no processor number only until its first look ends
+        say, tone = f"{computer.get('name') or cid} gives no {missing_numbers(computer)}.", CALM
+        more.append("Monitor cannot tell whether it is busy.")
     else:
         say, tone = "All fine: nothing needs you.", CALM
 

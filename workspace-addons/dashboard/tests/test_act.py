@@ -2237,20 +2237,23 @@ def test_review_answer_argv_and_via(act_server, act_orch):
     assert code == 200, text
     a = acts(act_orch)[-1]
     assert a[:4] == ["review", "answer", "t_abcdef", "q3"]
-    assert a[a.index("--verdict") + 1] == "talk" and a[a.index("--picked") + 1] == "C"
+    assert a[a.index("--verdict") + 1] == "talk" and "--picked=C" in a
     note = json.loads(a[a.index("--note") + 1])  # the core reads words.text, not text
     assert note["words"] == {"text": "darker"} and "text" not in note and note["pins"][0]["n"] == 1
     assert a[a.index("--digest") + 1] == D64 and a[a.index("--via") + 1] == "dashboard"
     assert a[a.index("--by") + 1].startswith("human:") and "--proof-stdin" not in a
 
 
-def test_review_answer_text_option_with_spaces(act_server, act_orch):
-    label = "After update and rules change"  # a plain-text Choose option: the label is its id
+@pytest.mark.parametrize(
+    "label", ["After update and rules change", "x" * 221, "x" * 2000, "-10 % for everyone", "Two\nlines"]
+)
+def test_review_answer_takes_any_text_option(act_server, act_orch, label):
+    """A plain option is picked by its whole text; which options there are is the core's to say (ORCH-4882)."""
     args = {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "picked": label, "digest": D64}
     code, text, _ = post(act_server, {"op": "review.answer", "args": args})
     assert code == 200, text
     a = acts(act_orch)[-1]
-    assert a[a.index("--picked") + 1] == label
+    assert f"--picked={label}" in a
 
 
 @pytest.mark.parametrize(
@@ -2260,9 +2263,9 @@ def test_review_answer_text_option_with_spaces(act_server, act_orch):
         {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": "x"},
         {"ticket": "t_abcdef", "key": "q1; ls", "verdict": "ok", "digest": D64},
         {"ticket": "t_abcdef", "key": "q1", "verdict": "yes", "digest": D64},
-        {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "picked": "-C"},
-        {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "picked": "a\nb"},
-        {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "picked": "x" * 201},
+        {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "picked": ""},
+        {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "picked": "a\x00b"},
+        {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "picked": ["C"]},
         {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "note": "text"},
         {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "note": {"text": "x" * 9000}},
         {"ticket": "../x", "key": "q1", "verdict": "ok", "digest": D64},
@@ -2596,7 +2599,7 @@ def test_a_bang_command_needs_the_page_session(ws, monkeypatch):
             actions.run_op(ws, SELF, op, args)
     assert seen == {}
     argv = actions.build_argv("run.local", {"ticket": "t_abcdef", "text": "git status"})
-    assert argv[:3] == ["run", "local", "t_abcdef"] and argv[-2:] == ["--", "git status"]
+    assert argv[:2] == ["run", "local"] and argv[-2:] == ["t_abcdef", "git status"]
     with pytest.raises(actions.BadRequest):
         actions.build_argv("run.continue", {"ticket": "t_abcdef", "text": "go", "id": "x"})
 
@@ -2698,6 +2701,25 @@ def test_check_edit_argv_puts_the_text_last_and_parses_in_the_real_cli():
         assert argv[argv.index("t_abcdef") :] == ["t_abcdef", "c1", *(["--"] if marker else []), text]
         ns = cli.build_parser().parse_args(argv)
         assert (ns.id, ns.check, ns.text) == ("t_abcdef", "c1", text)
+
+
+@pytest.mark.parametrize("op, sub", [("run.local", "local"), ("chat.term", "here")])
+def test_a_shell_line_from_the_page_comes_last_and_parses_in_the_real_cli(op, sub):
+    """`orch run local|here <t> [command]` end in an optional command, which Python 3.11 refuses after a flag
+    ("unrecognized arguments"): the same rule as an answer and a check edit (ORCH-3378)."""
+    built = []
+    for text, marker in (("git status", False), ("-x then y", True)):
+        argv = actions.build_argv(op, {"ticket": "t_abcdef", "text": text})
+        assert argv[:2] == ["run", sub]
+        assert argv[argv.index("t_abcdef") :] == ["t_abcdef", *(["--"] if marker else []), text]
+        built.append((argv, text))
+    # The order above is checked everywhere; this add-on's own test env has no cryptography.
+    pytest.importorskip("cryptography")  # the real CLI imports it
+    from orch import cli
+
+    for argv, text in built:
+        ns = cli.build_parser().parse_args(argv)
+        assert (ns.ticket, ns.command) == ("t_abcdef", text)
 
 
 def test_settings_say_what_one_preparation_costs(tmp_path):
