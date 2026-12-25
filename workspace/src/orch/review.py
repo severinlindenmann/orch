@@ -1260,7 +1260,8 @@ def _check_files(ticket: dict, root: Path | None) -> list[dict]:
 
 def _changed_since_proof(root: Path, tid: str, artifact: dict, copies: list[str]) -> bool:
     """True when the helper saved the artifact again after its evidence copies were made: the card then shows
-    the new version too. The bytes are read only when the size is the same and the artifact is the newer file.
+    the new version too. The bytes are read only when the size is the same and the artifact was touched later
+    (ctime too: a file moved or copied over it can keep an older mtime).
     A copy that is not on this computer (evidence/ is not in git) says nothing: not changed."""
     base = Path(root) / ".orch" / "tickets" / tid
     file = base / "artifacts" / artifact["name"]
@@ -1273,7 +1274,7 @@ def _changed_since_proof(root: Path, tid: str, artifact: dict, copies: list[str]
                 continue
             known = True
             if was.st_size == now.st_size and (
-                now.st_mtime <= was.st_mtime or filecmp.cmp(copy, file, shallow=False)
+                max(now.st_mtime, now.st_ctime) <= was.st_mtime or filecmp.cmp(copy, file, shallow=False)
             ):
                 return False
         except OSError:

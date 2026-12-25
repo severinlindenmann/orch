@@ -5,6 +5,8 @@ back once with what is missing, or left as ready with what was checked; the card
 
 import json
 import os
+import sys
+import time
 
 import pytest
 
@@ -217,6 +219,11 @@ def test_a_result_saved_again_after_its_evidence_shows_on_the_card(proj, run, ne
     assert second[0] == ["Poster", "poster.png"] and second[1] != first[1]
     f.write_bytes(PNG + b"second version")
     assert card()[0] == ["Poster", "poster.png"]
+    if sys.platform != "win32":  # there ctime is the creation time
+        time.sleep(0.05)  # file times are coarse on Linux
+        f.write_bytes(PNG[:-1] + b"!")  # an earlier render moved back: same size, an older time (cp -p, mv)
+        os.utime(f, (later - 3600, later - 3600))
+        assert card()[0] == ["Poster", "poster.png"]
     for copy in (art.parent / "evidence").iterdir():
         copy.unlink()  # another computer: the evidence copies are not in git
     assert card() == first
