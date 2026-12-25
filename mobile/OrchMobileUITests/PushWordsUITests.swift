@@ -55,6 +55,8 @@ final class PushWordsUITests: XCTestCase {
             let banner = springboard.descendants(matching: .any)
                 .matching(NSPredicate(format: "label CONTAINS %@", c.expected)).firstMatch
             XCTAssertTrue(banner.waitForExistence(timeout: 30), "\(c.name): no banner with \(c.expected)")
+            sleep(1)   // it is found while it still slides in: the picture shows it in place
+            XCTAssertTrue(banner.exists && banner.frame.minY > 0, "\(c.name): the banner is not on the screen")
             let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             attachment.name = c.name
             attachment.lifetime = .keepAlways
