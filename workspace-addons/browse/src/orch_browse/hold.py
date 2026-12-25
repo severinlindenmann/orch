@@ -4,7 +4,7 @@ One lock for the browser, takeover.Control, in the browser's own process. `page`
 makes the id). Taking control, in this order: the door shuts, commands under way get up to 10 s, the helpers'
 connections close, the address in front opens afresh in a window of the person's own on top (nothing a helper put into
 its page is in it), and only then a viewer that may type starts. Everything that opens meanwhile is the person's. Give back
-closes the person's pages and opens the door again; the sign-ins stay. A page that goes away only pauses: the helpers wait
+closes the person's pages and opens the door again; every sign-in stays. A page that goes away only pauses: the helpers wait
 until Give back or Stop. Who controlled from when to when goes on the ticket, never what was typed.
 """
 

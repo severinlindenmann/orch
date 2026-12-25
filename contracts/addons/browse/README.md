@@ -236,7 +236,7 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   "page", "epoch"}` on the same socket; an old epoch changes nothing. Taking it gives a helper's command under way 10 s, then
   closes every helper's connection (1013); a helper that connects waits 25 s, then gets 503 with the reason. The person gets
   the address in front in a window of their own; helpers' tabs stay as they were underneath, without a way in, and what a
-  helper's page opens meanwhile is closed. Give back closes the person's pages; sign-ins stay. Nobody is let back in by
+  helper's page opens meanwhile is closed. Give back closes the person's pages; every sign-in stays. Nobody is let back in by
   a page that went away: helpers wait until Give back or Stop.
 - **Who controlled when**: one line on the ticket the view was opened from and on every ticket whose helper waited, "<who>
   controlled the browser from 10:02 to 10:09."; control moved to another page of the person writes one line each. Never what

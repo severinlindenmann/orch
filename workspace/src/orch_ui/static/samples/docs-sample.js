@@ -2141,7 +2141,7 @@ window.DOCS_SAMPLE = {
     {
      "who": "helper",
      "text": "A helper opens a page in the workspace's one browser",
-     "detail": "All tickets share this browser and its sign-ins. It runs on a screen of its own that nothing outside this computer can reach."
+     "detail": "All tickets share this browser and every sign-in in it. It runs on a screen of its own that nothing outside this computer can reach."
     },
     {
      "who": "orch",
@@ -2187,13 +2187,13 @@ window.DOCS_SAMPLE = {
      ],
      [
       "orch browse real stop",
-      "close it; sign-ins stay"
+      "close it; every sign-in stays"
      ]
     ],
     "files": [
      [
       "<orch home>/browse/<workspace>/profile/",
-      "the shared browser's sign-ins, as sensitive as a password"
+      "every sign-in of the shared browser, as sensitive as a password"
      ],
      [
       "<orch home>/browse/<workspace>/state.json",

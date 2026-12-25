@@ -49,9 +49,9 @@ module.exports = {
       let body = '';
       q.on('data', d => { body += d; });
       q.on('end', () => {
-        if (q.method === 'POST') { sent.push(Object.fromEntries(new URLSearchParams(body))); r.setHeader('Set-Cookie', 'signed=in; Path=/'); }
+        if (q.method === 'POST') { sent.push(Object.fromEntries(new URLSearchParams(body))); r.setHeader('Set-Cookie', 'session=anna; Path=/'); }
         r.setHeader('Content-Type', 'text/html; charset=utf-8');
-        r.end(q.method === 'POST' || /signed=in/.test(q.headers.cookie || '') ? '<title>Office Partners</title><h1>Welcome back</h1>' : SIGN_IN);
+        r.end(q.method === 'POST' || /session=anna/.test(q.headers.cookie || '') ? '<title>Office Partners</title><h1>Welcome back</h1>' : SIGN_IN);
       });
     });
     await new Promise(ok => site.listen(0, '127.0.0.1', ok));
