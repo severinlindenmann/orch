@@ -27,7 +27,19 @@ module.exports = {
     orch('ask', tid, 'Send the camp letter today?', '--option', 'Send today', '--option', 'Wait a week');
     await open('#home');
     await until(s => (s.spaces || []).some(x => x.id === sid), 'the Space');
-    const problems = [];
+    const problems = [], size = page.viewportSize();
+    // the side menu: the long name is one line that ends in "…" inside the menu, and the menu does not scroll sideways
+    const sideMenu = async width => {
+      const side = await page.evaluate(() => {
+        const menu = document.querySelector('.sidebar'), list = menu.querySelector('.sidebar-scroll') || menu, link = menu.querySelector('a.nav-sub-item');
+        const label = link.querySelector('.nav-label'), style = getComputedStyle(label);
+        return { ends: Math.round(link.getBoundingClientRect().right - menu.getBoundingClientRect().right), spills: list.scrollWidth - list.clientWidth,
+          dots: style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap' && label.scrollWidth > label.clientWidth };
+      });
+      if (side.ends > 0) problems.push(`${width} px: the Space's link in the side menu ends ${side.ends} px outside the menu`);
+      if (side.spills > 1) problems.push(`${width} px: the side menu scrolls sideways (${side.spills} px)`);
+      if (!side.dots) problems.push(`${width} px: the long Space name does not end in "…" in the side menu`);
+    };
     try {
       await page.setViewportSize({ width: 768, height: 1024 });
       await open('#space/' + sid + '/chat');
@@ -42,13 +54,7 @@ module.exports = {
       }
       await shot('chat', null, [[768, 1024]]);
 
-      // the side menu: the link of the Space ends inside the menu, and the menu does not scroll sideways
-      const side = await page.evaluate(() => {
-        const menu = document.querySelector('.sidebar'), list = menu.querySelector('.sidebar-scroll') || menu, link = menu.querySelector('a.nav-sub-item');
-        return { ends: Math.round(link.getBoundingClientRect().right - menu.getBoundingClientRect().right), spills: list.scrollWidth - list.clientWidth };
-      });
-      if (side.ends > 0) problems.push(`768 px: the Space's link in the side menu ends ${side.ends} px outside the menu`);
-      if (side.spills > 1) problems.push(`768 px: the side menu scrolls sideways (${side.spills} px)`);
+      await sideMenu(768);
 
       // a laptop keeps two panes, and their heads fit
       await page.setViewportSize({ width: 1280, height: 800 });
@@ -56,8 +62,9 @@ module.exports = {
       const wide = await page.evaluate(panes);
       if (wide.length !== 2) problems.push(`1280 px: ${wide.length} panes, a laptop shows two`);
       for (const p of wide) if (p.spills > 1 || p.over > 0) problems.push(`1280 px: a pane head does not fit (${p.spills} px too wide, arrow ${p.over} px over the switch)`);
+      await sideMenu(1280);
     } finally {
-      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.setViewportSize(size);
     }
     must(!problems.length, 'the Space does not fit:\n' + problems.join('\n'));
   },
