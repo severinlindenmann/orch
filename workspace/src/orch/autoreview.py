@@ -466,7 +466,7 @@ def held(root: Path, ticket: dict) -> bool:
 def answer_away(root: Path, dry_run: bool = False) -> list[dict]:
     """Every open question on a working ticket: Away mode answers what it may at once. Returns
     [{ticket, key, question, routine, why, answer, done, away}]."""
-    from orch import reviewer  # reviewer imports autoreview: here, no cycle at load
+    from orch import history, reviewer  # reviewer imports autoreview: here, no cycle at load
 
     out = []
     for t in tickets.list_all(root):
@@ -478,6 +478,8 @@ def answer_away(root: Path, dry_run: bool = False) -> list[dict]:
             ok, why = away_answerable(t, q)
             if ok and reviewer.quote_stale(root, t, q):
                 ok, why = False, reviewer.QUOTE_STALE
+            if ok and not history.shown_here(root, t, q):
+                ok, why = False, reviewer.NOT_ASKED_HERE
             row = {
                 "ticket": t["id"],
                 "key": t.get("key") or t["id"],

@@ -477,6 +477,14 @@ test('fb18: the storage choice says "Another computer or your own storage" and g
   assert.match(text(byKey(card, 'sync-where-row-remote')), /Another computer or your own storage/);
   assert.match(text(byKey(card, 'sync-addr-example')), /github\.com\/your-name\/orch-copy/);
 });
+test('ORCH-5101: another place is offered only when Backup can save it; one in use stays shown', () => {
+  const local = {...BASE, ...INFO, mode:'local', remote:null};
+  assert.ok(byKey(settingsCard(local), 'sync-where-row-remote'));
+  const card = settingsCard({...local, remote_allowed:false});
+  assert.equal(byKey(card, 'sync-where-row-remote'), undefined);
+  assert.ok(byKey(card, 'sync-where-row-local') && byKey(card, 'sync-where-row-off'));
+  assert.equal(byKey(settingsCard({...BASE, ...INFO, remote_allowed:false}), 'sync-where-remote').checked, true);
+});
 test('fb18: a failed sync is one plain sentence and one button, never a raw error', async () => {
   const {page, calls} = syncPage({...BASE, ...INFO, shown:'offline', last_error:'offline'});
   const banner = byKey(page, 'sync-error');
