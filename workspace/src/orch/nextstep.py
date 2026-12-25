@@ -154,6 +154,8 @@ def _new(data, args) -> str:
 
 def _triage(data, args) -> str:
     if (data or {}).get("ticket"):
+        if data.get("paused") and not data.get("started"):
+            return f"a person starts it: orch run start {data['ticket']}"
         return f"watch it: orch run status {data['ticket']}"
     if isinstance(data, dict) and isinstance(data.get("card"), dict):
         c = data["card"]
