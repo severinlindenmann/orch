@@ -243,7 +243,8 @@ try {
     await page.locator('#signout').getByRole('button', { name: 'Sign out' }).click();
     await page.getByRole('heading', { name: 'You are signed out' }).waitFor();
     await page.waitForTimeout(1500); // the relay counts whole seconds
-    await webSignIn(page, noa);
+    await webSignIn(page, noa, { land: false }); // it opens on the list used last, not always Chats
+    await page.locator('body[data-state=app]').waitFor({ timeout: 20000 });
     must((await browserOf(noa)).id !== me.id, 'signed in again: a new browser for the relay');
     await tab('chats');
     await page.locator('[data-open-group]').click();
