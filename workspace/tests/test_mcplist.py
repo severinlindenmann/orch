@@ -674,3 +674,32 @@ def test_an_odd_claude_settings_file_turns_nothing_off(proj, text):
     f.parent.mkdir(exist_ok=True)
     f.write_text(text)
     assert set(mcplist.handed(proj)) == {"crm", "docs"}
+
+
+# ------------------------------------------------------------------ no key in the list (ORCH-5829)
+
+
+@pytest.mark.parametrize(
+    "server",
+    [
+        {"url": "https://mcp.example/s?api_key=abc123"},
+        {"url": "https://mcp.example/s/Zx81kQ07rT55pLm2"},
+        {"command": ["npx", "crm-mcp", "--api-key", "hunter2hunter2"]},
+        {"command": ["npx", "crm-mcp", "--token=7c1f3c52-5f0e-4a43-9d0b-0f2a54a1c9e7"]},
+        {"command": ["npx", "mcp-remote", "https://x.example/mcp", "Authorization: Bearer abcdefgh12345678"]},
+    ],
+)
+def test_add_refuses_a_key_in_the_address_or_the_arguments(proj, server):
+    with pytest.raises(mcplist.Refused) as e:
+        mcplist.add(proj, "crm", **server)
+    assert "holds a key" in str(e.value) or "hold a key" in str(e.value)
+    assert "orch mcp signin crm --token" in str(e.value)
+    for word in ("abc123", "Zx81kQ07rT55pLm2", "hunter2", "7c1f3c52", "abcdefgh12345678"):
+        assert word not in str(e.value)
+    assert mcplist.workspace_servers(proj) == {}
+
+
+def test_add_still_takes_an_address_with_an_id_and_plain_arguments(proj):
+    mcplist.add(proj, "a", url="https://mcp.example/environments/7c1f3c52-5f0e-4a43-9d0b-0f2a54a1c9e7/mcp")
+    mcplist.add(proj, "b", command=["npx", "-y", "@scope/crm-mcp@1.2.3", "--port", "8080", "/tmp/a b"])
+    assert set(mcplist.workspace_servers(proj)) == {"a", "b"}

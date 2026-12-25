@@ -334,7 +334,8 @@ def add(
     label: str | None = None,
     block: list[str] | None = None,
 ) -> dict:
-    """Add or change a workspace server. Refused for an admin name, a bad name or a bad shape. It waits for a
+    """Add or change a workspace server. Refused for an admin name, a bad name, a bad shape or a key in its
+    address or arguments. It waits for a
     person's OK (approve) before helpers get it. block: the tools helpers do not get; None keeps the list a
     server of this name already has (a change of its address never unblocks a tool), [] clears it."""
     name = check_name(name)
@@ -353,6 +354,14 @@ def add(
         server["blocked_tools"] = list(dict.fromkeys(block)) if isinstance(block, list) else block
     if shape(server)[0] is None:
         raise Refused(f"This server cannot be added: {shape(server)[1]}.")
+    from orch import mcpimport
+
+    if mcpimport.holds_key(root, shape(server)[0], ids_ok=True):  # the list is a plain file (ORCH-5829)
+        what, how = ("its address holds a key", "") if url else ("its arguments hold a key", " --env <NAME>")
+        raise Refused(
+            f"This server cannot be added: {what}, and the list never holds one. "
+            f"Add it without the key, then give the key once: orch mcp signin {name} --token{how}"
+        )
     return put(root, name, server)
 
 
