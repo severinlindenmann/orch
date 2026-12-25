@@ -5,6 +5,8 @@ import json
 import os
 import time
 
+import pytest
+
 from orch import history, needs, reads, ticketindex, tickets
 
 # File times move in kernel ticks: 4 ms on a Linux kernel with HZ=250 and no fine-grained times
@@ -733,3 +735,51 @@ def test_what_a_loop_keeps_of_a_ticket_is_read_again_only_when_its_file_changed(
     assert look() == ["Invoice export", "Weekly report"] and read == [b]
     p.unlink()
     assert look() == ["Invoice export"] and read == [] and list(kept.have) == [a]
+
+
+def _still(d):
+    """As if the folder had last changed a minute ago (a folder that just changed is not trusted)."""
+    old = time.time_ns() - 60_000_000_000
+    os.utime(d, ns=(old, old))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="on Windows every look is a whole one")
+def test_a_background_process_rests_while_the_folder_stands_still(proj, monkeypatch):
+    tid = tickets.create(proj, "Monthly report", by="agent:a")["id"]
+    d = proj / ".orch" / "tickets"
+    p = d / f"{tid}.json"
+    monkeypatch.setattr(ticketindex, "_STOOD", {})
+    monkeypatch.setattr(ticketindex, "_rest", 0.0)
+    clock = [1000.0]
+    monkeypatch.setattr(ticketindex.time, "monotonic", lambda: clock[0])
+    ticketindex.rest_between_full_looks()
+    _still(d)
+    assert [r["title"] for r in ticketindex.rows(proj)] == ["Monthly report"]
+
+    p.write_text(p.read_text().replace("Monthly report", "Weekly report"))  # by hand, in place
+    clock[0] += ticketindex.REST_MOST - 1
+    assert ticketindex.rows(proj)[0]["title"] == "Monthly report"  # the last look still holds
+    clock[0] += 2
+    assert ticketindex.rows(proj)[0]["title"] == "Weekly report"  # seen by the next whole look
+
+
+@pytest.mark.skipif(os.name == "nt", reason="on Windows every look is a whole one")
+def test_a_write_by_orch_is_seen_at_once_while_resting(proj, monkeypatch):
+    tickets.create(proj, "Monthly report", by="agent:a")
+    d = proj / ".orch" / "tickets"
+    monkeypatch.setattr(ticketindex, "_STOOD", {})
+    monkeypatch.setattr(ticketindex, "_rest", ticketindex.REST_MOST)
+    _still(d)
+    assert len(ticketindex.rows(proj)) == 1
+    tickets.create(proj, "Yearly report", by="agent:a")
+    assert len(ticketindex.rows(proj)) == 2
+
+
+def test_a_command_looks_at_every_file(proj):
+    tid = tickets.create(proj, "Monthly report", by="agent:a")["id"]
+    d = proj / ".orch" / "tickets"
+    p = d / f"{tid}.json"
+    _still(d)
+    ticketindex.rows(proj)
+    p.write_text(p.read_text().replace("Monthly report", "Weekly report"))  # by hand, in place
+    assert ticketindex.rows(proj)[0]["title"] == "Weekly report"

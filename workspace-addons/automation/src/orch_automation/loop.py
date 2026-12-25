@@ -1649,6 +1649,10 @@ class Scheduler:
     def run_forever(self, once: bool = False, sleep=None) -> None:
         stop = threading.Event()
         if not once and sleep is None:
+            with contextlib.suppress(ImportError, AttributeError):  # no orch in this Python, an older core
+                from orch import ticketindex
+
+                ticketindex.rest_between_full_looks()  # ORCH-5790: this process stays on
             from .listen import Listener  # LS-09: a long poll wakes the loop when something arrives
 
             threading.Thread(target=Listener(self.root, self.wake).run, args=(stop,), daemon=True).start()

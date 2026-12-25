@@ -12,6 +12,11 @@ A process that lives on (the dashboard, its read workers, the automation loop) k
 and opens only the ticket files that changed since its last look (ORCH-5741). Before, every look parsed the
 whole index again and every process that saw a change wrote all of it back.
 
+A background process (rest_between_full_looks) does not even look at every file each time: orch writes a
+file by putting a new one in the old one's place, which moves the folder's own time, so while the folder
+stands still the last look holds, for at most REST_MOST seconds. A file somebody edits in place by hand is
+seen that much later (ORCH-5790; the owner agreed to 15 seconds). Commands look at every file as before.
+
 A row holds what the lists need (`orch ticket list`, `orch needs`, the dashboard): see `_row`.
 """
 
@@ -24,6 +29,7 @@ import os
 import re
 import secrets
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -40,6 +46,27 @@ _REUSE: contextvars.ContextVar[dict | None] = contextvars.ContextVar("ticketinde
 _KEPT: dict[str, tuple[dict, frozenset]] = {}
 KEEP_ROOTS = 4
 WRITE_BEHIND = 50  # a copy this many tickets ahead of the file writes it: a new process reads no more
+REST_MOST = 15.0  # seconds a background process may go without looking at every ticket file
+# a folder changed this shortly before a look is not trusted: a second write in the same tick of the file
+# system's clock would not move its time again, and another program may still be writing a file it made
+SETTLED_NS = 2_000_000_000
+_rest = 0.0  # this process's own: 0 = every look is a whole one
+_STOOD: dict[str, tuple[tuple, float]] = {}  # {real path: (folder's mark, when the last whole look began)}
+
+
+def rest_between_full_looks() -> None:
+    """For a process that stays on and asks again and again (dashboard, read workers, the background passes):
+    while the ticket folder stands still, its last look holds for up to REST_MOST seconds. Not on Windows."""
+    global _rest
+    _rest = REST_MOST if os.name != "nt" else 0.0
+
+
+def _folder_mark(d: Path) -> tuple | None:
+    try:
+        st = os.stat(d)
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_ctime_ns)
 
 
 @contextlib.contextmanager
@@ -314,6 +341,13 @@ def _fresh(root: Path) -> dict:
 def _look(root: Path) -> dict:
     d, key = root / ".orch" / "tickets", os.path.realpath(root)
     kept = _KEPT.get(key)
+    began = time.monotonic()
+    mark = _folder_mark(d) if _rest else None  # before the files: a later write moves it
+    if kept and mark:
+        stood = _STOOD.get(key)
+        if stood and stood[0] == mark and began - stood[1] < _rest:
+            return kept[0]
+    settled = bool(mark) and time.time_ns() - mark[1] > SETTLED_NS
     old, behind = kept if kept else (_read_index(root), frozenset())
     files: dict = {}
     read: list[str] = []
@@ -355,6 +389,11 @@ def _look(root: Path) -> dict:
         with contextlib.suppress(StopIteration, KeyError, RuntimeError):  # another thread may drop one too
             del _KEPT[next(iter(_KEPT))]
     _KEPT[key] = (files, behind)
+    # a file that could not be opened is asked again at the next look, so that look is a whole one
+    if settled and not any(f.get("row") is None and "broken" not in f for f in files.values()):
+        _STOOD[key] = (mark, began)
+    else:
+        _STOOD.pop(key, None)
     return files
 
 

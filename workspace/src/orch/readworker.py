@@ -331,6 +331,9 @@ def serve() -> int:
     """The worker: read one request per line until stdin closes."""
     global IN_WORKER
     IN_WORKER = True
+    from orch import ticketindex
+
+    ticketindex.rest_between_full_looks()  # ORCH-5790: this process stays on
     proto_in = os.fdopen(os.dup(0), "r", encoding="utf-8")
     proto_out = os.fdopen(os.dup(1), "w", encoding="utf-8")
     null = os.open(os.devnull, os.O_RDWR)

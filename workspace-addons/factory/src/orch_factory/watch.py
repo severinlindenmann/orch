@@ -15,6 +15,7 @@ State in .orch/addons/factory/watch.json: per order the crew statuses seen and t
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sys
 import time
@@ -336,6 +337,11 @@ def _written(root):
 
 def loop(root, sleep=time.sleep):
     seen, turns = None, 0
+    if sleep is time.sleep:  # the real watcher
+        with contextlib.suppress(ImportError, AttributeError):  # no orch in this Python, an older core
+            from orch import ticketindex
+
+            ticketindex.rest_between_full_looks()  # ORCH-5790: this process stays on
     while True:
         now = _written(root)  # before the pass: a write during it counts for the next turn
         if now is not None and now == seen and turns < QUIET_TURNS - 1:
