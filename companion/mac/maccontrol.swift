@@ -9,7 +9,8 @@ import Foundation
 // batch (fail closed): the session runs and is calm (no input of the person for 100 ms), the front app is one of the
 // session's apps and never on the never-list, a browser's front tab is on one of the session's sites, the element
 // under a click or the focused element belongs to that app's own process, and before every key no secure input, no
-// password field, a readable focus, the same field the typing began in and no open menu. Pure parts: --mac-selftest.
+// password field, a readable focus, the same field the typing began in and no open menu.
+// While an Open or Save window is in front only plain escape is sent. Pure parts: --mac-selftest.
 
 // MARK: - pure parts
 
@@ -112,6 +113,13 @@ func macMenuOpen(_ windows: [[String: Any]]?, pid: pid_t) -> Bool {
 func macKeyHeld(_ key: MacKey?, menuOpen: Bool, rightClicked: Bool) -> String? {
     if let k = key, k.name == "escape", k.flags.isEmpty { return nil }
     return menuOpen || rightClicked ? "menu_open" : nil
+}
+
+/// Whether a window is the system's Open or Save window, or a sheet on it (Go to Folder, Replace?), told by the
+/// identifiers of the focused window and what holds it. Typing "/" there reaches every folder (tried on macOS 27.0.1,
+/// ORCH-5004), so the person picks the file; a helper may only close it with plain escape.
+func macIsFilePanel(_ identifiers: [String]) -> Bool {
+    identifiers.contains { ["save-panel", "open-panel", "GoToWindow"].contains($0) }
 }
 
 /// Seconds between a posted click or key and the next step's checks, so what it opened is there to be seen.
@@ -527,7 +535,7 @@ final class MacControl: MacControlHandler {
     }
 
     /// Before every posted event: running, calm, front app.
-    @MainActor private func eventCheck(_ s: MacSession, core: MacSessionCore, frontPid: inout pid_t?, site: Bool = true) -> String? {
+    @MainActor private func eventCheck(_ s: MacSession, core: MacSessionCore, frontPid: inout pid_t?, site: Bool = true, closing: Bool = false) -> String? {
         // the tap may be behind by a few ms: let it run once before the calm check
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002))
         guard core.running?.sid == s.sid else { return "stopped" }
@@ -541,6 +549,7 @@ final class MacControl: MacControlHandler {
         frontPid = front.processIdentifier
         guard let title = frontWindowTitle(front.processIdentifier) else { return "no_window" }
         if macIsCodeWindow(title) { core.setOutside(true); return "code_window" }
+        if !closing, filePanelOpen(front.processIdentifier) { return "file_window" }
         // a browser's front tab, before every click, key and scroll (and every 20 typed characters and each new line)
         if site, macBrowsers.contains(b) {
             guard let u = macFrontTab(front.bundleIdentifier ?? "")?["url"], let h = URL(string: u)?.host, macHostAllowed(h, s.sites) else {
@@ -576,6 +585,21 @@ final class MacControl: MacControlHandler {
         AXUIElementSetMessagingTimeout(app, 0.2)
         guard let w = ax(app, kAXFocusedWindowAttribute) else { return nil }
         return axString(w as! AXUIElement, kAXTitleAttribute) ?? ""
+    }
+
+    /// The front app's focused window is an Open or Save window, or sits on one.
+    private func filePanelOpen(_ pid: pid_t) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        guard let w = ax(app, kAXFocusedWindowAttribute) else { return true }  // unreadable = refuse
+        var ids: [String] = []
+        var cur: AXUIElement? = (w as! AXUIElement)
+        for _ in 0..<6 {
+            guard let c = cur else { break }
+            ids.append(axString(c, "AXIdentifier") ?? "")
+            cur = ax(c, kAXParentAttribute).map { $0 as! AXUIElement }
+        }
+        return macIsFilePanel(ids)
     }
 
     /// In a browser keys go only into the page (an element inside the web area), never into the address bar or other
@@ -669,7 +693,8 @@ final class MacControl: MacControlHandler {
                 if ch == "\n" { posted(); settle() }
             }
         case let .press(k):
-            if let why = eventCheck(s, core: core, frontPid: &pid) { return why }
+            let closing = k.name == "escape" && k.flags.isEmpty
+            if let why = eventCheck(s, core: core, frontPid: &pid, closing: closing) { return why }
             let (focused, fwhy) = focusCheck(pid: pid!)
             guard let fe = focused else { return fwhy }
             if let why = keyHeld(k, pid: pid!) { return why }
@@ -683,7 +708,7 @@ final class MacControl: MacControlHandler {
                 stamp(e, s)
                 e.post(tap: .cghidEventTap)
             }
-            if k.name == "escape", k.flags.isEmpty { rightClicked = false }
+            if closing { rightClicked = false }
             posted()
             what.append("pressed \(k.name)")
         case let .scroll(target, dx, dy):
@@ -875,6 +900,10 @@ func macControlSelftest(_ check: (Bool, String) -> Void) {
     check(macKeyHeld(macParseKey("escape")!, menuOpen: true, rightClicked: true) == nil, "menu: escape closes it")
     check(macKeyHeld(macParseKey("down")!, menuOpen: false, rightClicked: false) == nil && macKeyHeld(nil, menuOpen: false, rightClicked: false) == nil,
           "menu: keys pass without one")
+    check(macIsFilePanel(["save-panel", "", ""]) && macIsFilePanel(["open-panel"]) && macIsFilePanel(["GoToWindow", "save-panel", ""]),
+          "file window: Open, Save and Go to Folder are seen")
+    check(macIsFilePanel(["", "save-panel", ""]), "file window: a question on the Save window counts too")
+    check(!macIsFilePanel(["", ""]) && !macIsFilePanel(["_NS:34", "main"]) && !macIsFilePanel([]), "file window: other windows do not")
     check(macCleanAddress("https://u:p@helvetia.ch/offer?token=abc#x") == "https://helvetia.ch/offer", "address: no query, fragment or sign-in")
     check(macRedact("a\tZq8vL2mN4pR7sT1uW3xY6aB9cD\nb") == "a\t[hidden]\nb", "redact: tabs and new lines split words too")
     check(macRedact("api_key:\"Zq8vL2mN4pR7sT1uW3xY6aB9cD\",") == "[hidden]", "redact: a token in quotes after a colon")
