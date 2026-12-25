@@ -5,10 +5,11 @@ in priority order."""
 import json
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
-from orch import adapters, brake, config, runs, runs_live, runwatch, tend, tickets
+from orch import adapters, brake, config, runs, runs_live, runwatch, tend, ticketindex, tickets
 
 
 @pytest.fixture(autouse=True)
@@ -264,6 +265,45 @@ def test_the_wakes_pass_starts_a_done_wait_and_touches_no_idle_helper(proj, run,
     assert "Started the helper again" in _history(proj, tid)[-1]
     assert _history(proj, idle) == [] and runs.read(proj, idle) is not None  # no reminder, not ended
     assert tend.wakes(proj)["actions"] == []  # never twice
+
+
+def test_the_wakes_pass_reads_only_the_waiting_tickets(proj, run, new_ticket, starts, monkeypatch):
+    """ORCH-5790: it read all 10,000 ticket files once a minute to find the few that wait."""
+    other, tid, plain = new_ticket("crew"), new_ticket("lead"), new_ticket("plain")
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    _status(proj, other, "review")
+    ticketindex.rows(proj)
+    read, real = [], tickets.read_text
+    monkeypatch.setattr(
+        tickets, "read_text", lambda p, *a, **k: read.append(Path(p).stem) or real(p, *a, **k)
+    )
+    assert [r["ticket"] for r in tend._wakes(proj)] == [tid]
+    assert tid in read and plain not in read
+
+
+def test_a_line_that_cannot_move_is_known_without_a_pass(proj, new_ticket, monkeypatch):
+    """ORCH-5790: "stands" only when every start in line is held; a place that got free, a finished ticket's
+    session that could make room or anything unsure asks for the pass."""
+    a, b = new_ticket("a"), new_ticket("b")
+    for tid in (a, b):
+        runs_live._queue_for_slot(proj, tid, runs_live.AUTOMATION_BY, "it is due")
+    held = {a: "3 helpers are working at once", b: "3 helpers are working at once"}
+    monkeypatch.setattr(runs_live, "_held", lambda root, by="agent:tend": None)
+    monkeypatch.setattr(tend.procs, "helpers_busy", lambda root: None)
+    monkeypatch.setattr(runs_live, "auto_hold", lambda root, tid, by: held[tid])
+    assert tend.line_stands(proj) is True
+    held[b] = None
+    assert tend.line_stands(proj) is False  # b may start
+    monkeypatch.setattr(runs_live, "_held", lambda root, by="agent:tend": "the computer is very busy")
+    assert tend.line_stands(proj) is True  # nothing at all may start
+    monkeypatch.setattr(runs_live, "_held", lambda root, by="agent:tend": None)
+    held[b] = "3 helpers are working at once"
+    monkeypatch.setattr(runs_live, "records", lambda root: [{"ticket": b, "mode": "live"}])
+    assert tend.line_stands(proj) is True
+    _status(proj, b, "review")
+    assert tend.line_stands(proj) is False  # its session may end and make room
+    monkeypatch.setattr(runs_live, "records", lambda root: 1 / 0)
+    assert tend.line_stands(proj) is False  # unsure: the pass looks
 
 
 def test_the_wakes_pass_does_nothing_while_paused_or_at_the_usage_limit(

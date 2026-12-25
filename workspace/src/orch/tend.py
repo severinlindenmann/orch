@@ -627,9 +627,12 @@ def _wakes(root: Path) -> list[dict]:
     """Tickets waiting on another ticket that is finished now, or on a pull request that is merged or closed
     now (the state on the ticket's link), with no run: start them again.
     Nothing else is read: no helper looks before the thing changed (ORCH-815)."""
+    from orch import ticketindex
+
     out = []
     long: bool | None = None
-    for t in tickets.list_all(root):
+    # only the files of waiting tickets: all 10,000 were read here once a minute (ORCH-5790)
+    for t in ticketindex.load_where(root, lambda r: r.get("status") == "waiting"):
         if tickets.waits_for_kids(t) and tickets.children_wait(root, {**t, "status": "active"}) is None:
             out.append({"ticket": t["id"], "key": _key(t), "action": "kids", "t": t})  # ORCH-4302: missed
             continue
@@ -811,6 +814,37 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
                     key = runs_live.ref(root, tid)
                     done.append({"ticket": tid, "key": key, "action": "start", "done": True})
     return {"paused": False, "actions": done, "queue": queue(root)}
+
+
+def line_stands(root: Path) -> bool:
+    """ORCH-5790: True only when a wakes pass surely moves nothing in the line for a free helper place now:
+    every start in it is held by the same rules start_waiting() asks, and no finished ticket's session could
+    make room. The background pass then starts no process for it. Anything unsure is False: the pass looks."""
+    from orch import spaces, spaces_work
+
+    try:
+        if any(spaces_work._line(sp) for sp in spaces.list_all(root, include_finished=False)):
+            return False
+        closed: list[str] = []
+        line = [tid for tid, _ in runs_live.waiting_line(root, closed)]
+        if closed or any(tickets.is_general(root, tid) for tid in line):
+            return False
+        if runs_live._held(root) is not None:
+            return True
+        if procs.helpers_busy(root) is None and any(
+            r.get("mode") == "live" and runs_live._status(root, r["ticket"]) in FINISHED
+            for r in runs_live.records(root)
+        ):
+            return False  # make_room() may end that session
+        if runs_live._full(root):
+            return True
+        for tid in line:
+            items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
+            if not items or runs_live.auto_hold(root, tid, items[0]["by"]) is None:
+                return False
+        return True
+    except Exception:  # noqa: BLE001 - cannot tell: the pass itself looks
+        return False
 
 
 WAKES_PASS = ("run", "wakes-pass")  # under .orch/: when the last wake pass ran
