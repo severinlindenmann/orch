@@ -214,3 +214,33 @@ def test_the_background_look_starts_once_and_not_again_while_the_result_is_fresh
     os.utime(mark, (old, old))
     assert setupcheck.soon(proj) is False  # a fresh result: nothing to look at
     assert len(started) == 2
+
+
+def test_another_helper_is_never_shown_with_the_old_ones_line(proj, helper, monkeypatch):
+    """ORCH-5692: the kept result named the helper chosen before for up to 15 minutes. Its line goes at once with
+    the change (Settings or orch config agent), and the next page load looks again."""
+    from orch import config
+
+    monkeypatch.delenv("ORCH_NO_HEALTH_CHECK", raising=False)
+    monkeypatch.delenv(procs.BG_DEPTH, raising=False)
+    started = []
+    monkeypatch.setattr(procs, "background_start", lambda root, argv, **kw: started.append(argv) or True)
+    config.select_agent(proj, "codex")
+    helper["label"] = "Codex"
+    setupcheck.check(proj)
+    assert "Codex" in setupcheck.last(proj)["rows"][0]["fact"]
+    assert setupcheck.soon(proj) is False
+    config.select_agent(proj, "claude")
+    kept = setupcheck.last(proj)
+    assert "Codex" not in json.dumps(kept["rows"]) and "first-run" in {r["id"] for r in kept["rows"]}
+    assert [setupcheck.soon(proj) for _ in range(3)] == [True, False, False]
+    helper["label"] = "Claude Code"
+    setupcheck.check(proj)
+    assert "Claude Code" in setupcheck.last(proj)["rows"][0]["fact"]
+    # changed while the look ran: that result is the old helper's too
+    real = setupcheck.rows
+    monkeypatch.setattr(
+        setupcheck, "rows", lambda r: (real(r), config.select_agent(proj, "codex"))[0]
+    )
+    setupcheck.check(proj)
+    assert "helper" not in {r["id"] for r in setupcheck.last(proj)["rows"]}

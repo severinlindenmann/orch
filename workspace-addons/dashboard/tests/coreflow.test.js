@@ -338,6 +338,43 @@ test('a lane move sends the wait date or the replacing ticket, and Undo restores
   assert.deepEqual(sent.at(-1).data, {status:'waiting', waiting_on:{kind:'time', until}});
   assert.deepEqual(JSON.parse(JSON.stringify(ctx.state.tickets[1].waiting_on)), {kind:'time', until});
 });
+// ORCH-5706: the page may patch only a time, an outside wait or a question; every other wait is set with ticket.wait.
+test('Undo of a move sets every wait of the ticket again, in order, and says which ticket it could not put back', async () => {
+  const plain = x => JSON.parse(JSON.stringify(x)), PR = 'https://github.com/o/r/pull/7';
+  const TIME = {kind:'time', until:'2030-01-07T08:00:00Z'}, A = {kind:'ticket', ref:'t_aaaaaa', on:'review', at:'2026-12-24T08:00:00Z'};
+  const undo = async (waiting_on, waits, answer = () => ({ok:true})) => {
+    const sent = [];
+    const ctx = moveContext(async (op, body) => { sent.push([op, plain(body())]); return answer(op, sent.length); });
+    ctx.state.tickets = [{id:'t1', key:'ORCH-7', status:'waiting', revision:3, waiting_on, ...(waits ? {waits} : {})}];
+    await ctx.moveTicket('t1', 'open');
+    await ctx.toasts[0].undo.listeners.click();
+    await new Promise(r => setTimeout(r, 10));
+    return {sent:sent.slice(1), ctx};
+  };
+  let r = await undo(A);
+  assert.deepEqual(r.sent, [['ticket.wait', {ticket:'t1', on:'t_aaaaaa', event:'review'}]]);
+  assert.equal(r.ctx.state.tickets[0].status, 'waiting');
+  r = await undo({...A, workspace:'ws_abcdef0123'});
+  assert.deepEqual(r.sent, [['ticket.wait', {ticket:'t1', on:'t_aaaaaa', event:'review', workspace:'ws_abcdef0123'}]]);
+  r = await undo({kind:'pr', ref:PR});
+  assert.deepEqual(r.sent, [['ticket.wait', {ticket:'t1', kind:'pr', on:PR}]]);
+  // several: the time first (a patch), the others added to it
+  r = await undo(TIME, [A, {kind:'pr', ref:PR}, {kind:'external', ref:'the shop calls'}, TIME]);
+  assert.deepEqual(r.sent.map(([op, a]) => [op, a.data || a]), [['ticket.patch', {status:'waiting', waiting_on:TIME}],
+    ['ticket.wait', {ticket:'t1', on:'t_aaaaaa', event:'review', also:true}], ['ticket.wait', {ticket:'t1', kind:'pr', on:PR, also:true}],
+    ['ticket.wait', {ticket:'t1', kind:'external', on:'the shop calls', also:true}]]);
+  // its own question last: the other waits stay beside it
+  r = await undo({kind:'question', ref:'q1'}, [A]);
+  assert.deepEqual(r.sent.map(([op, a]) => [op, a.data?.waiting_on?.ref || a.on]), [['ticket.wait', 't_aaaaaa'], ['ticket.patch', 'q1']]);
+  // refused (the other ticket is Done meanwhile): back in Backlog, and the notice names the ticket
+  r = await undo(A, null, (op) => op === 'ticket.wait' ? {ok:false, text:'ORCH-1 is in Review already.'} : {ok:true});
+  assert.equal(r.ctx.state.tickets[0].status, 'open');
+  assert.deepEqual([r.ctx.toasts.at(-1).kind, r.ctx.toasts.at(-1).text], ['error', 'ORCH-7 could not be put back as it was. ORCH-1 is in Review already.']);
+  // a wait no page can set (a start orch holds): said, nothing sent
+  r = await undo({kind:'external', ref:'the helper did not start', start:true});
+  assert.deepEqual(r.sent, []);
+  assert.match(r.ctx.toasts.at(-1).text, /^ORCH-7 could not be put back as it was\. What it waited for cannot be set again from here\./);
+});
 // ORCH-235: Done on an epic whose sub-tickets are still open asks once ("Mark Done anyway" or Cancel); with all
 // sub-tickets finished it moves at once.
 function kidsContext(kidStatus) {

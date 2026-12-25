@@ -157,6 +157,18 @@ test('Sync card: open Backup settings, pick On this computer only, review, Save,
       assert.deepEqual(errors, []);
       await context.close();
     }
+    for (const width of [1280, 390]) {
+      // 1b. ORCH-5699: turned on, no place picked: nothing on the page says that Backup is on or that a copy is kept
+      const {context, page, errors} = await open(browser, width, {});
+      await page.locator('[data-key="sync-line"]').filter({hasText: 'Backup is off: no copy is kept.'}).waitFor();
+      const row = page.locator('[data-key="addon-detail-switch"]');
+      await row.getByText('Choose below where to keep a copy.').waitFor();
+      assert.doesNotMatch(await page.locator('[data-key="settings-addon-detail"]').innerText(), /Backup is on|Keeps a copy/);
+      await shot(page, page.locator('[data-key="settings-addon-detail"]'), `no-place-${width}`);
+      assert.equal(await noSideways(page), true, `no-place-${width}: no sideways scroll`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
     for (const width of [1440, 390]) {
       // 2. synced, remote (Variant A)
       {
