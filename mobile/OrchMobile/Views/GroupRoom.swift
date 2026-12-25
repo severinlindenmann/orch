@@ -13,7 +13,7 @@ struct GroupRoomView: View {
     /// Message rows on screen now: read goes only up to the last of these while scrolled up. A plain box, not state: a
     /// row scrolling in or out draws nothing again (ORCH-4238).
     @State private var visible = VisibleRows()
-    /// iOS 18 scroll position: a jump to an edge or a row holds while lazy rows get their real heights, so one is enough.
+    /// iOS 18 scroll position: a jump to the bottom edge holds while lazy rows get their real heights, so one is enough.
     @State private var position = ScrollPosition(idType: String.self)
     /// False until the room has scrolled to where it opens (an open approval card): the list starts at the bottom, and
     /// rows seen only in that first moment must not be marked read (P28 / P55).
@@ -27,6 +27,7 @@ struct GroupRoomView: View {
         Group {
             if let group {
                 let rows = transcript(group)
+                ScrollViewReader { proxy in
                     VStack(spacing: 0) {
                         header(group)
                         ScrollView {
@@ -52,7 +53,7 @@ struct GroupRoomView: View {
                                 // onDisappear set atBottom, the jump row below took its height from the list, and a card
                                 // that changed height made the two switch each other without end: the app stood still.
                                 Color.clear.frame(height: 1).id("group-bottom")
-                            }.scrollTargetLayout().padding(16)
+                            }.padding(16)
                         }
                         .scrollPosition($position)
                         .defaultScrollAnchor(.bottom).defaultScrollAnchor(.top, for: .alignment)
@@ -84,14 +85,17 @@ struct GroupRoomView: View {
                             let answered = Set(model.answers.keys).union(model.pendingAnswers.keys).union(model.queuedAnswers.keys)
                             let card = GroupRoomRules.openRowID(group, questions: model.questions, answered: answered)
                             if let card {
-                                position.scrollTo(id: card, anchor: .bottom)
+                                // A row in the middle, unlike the bottom edge, is not held: the first jump goes by guessed
+                                // row heights and can miss the card by a screen, the second (below) by the real ones.
+                                proxy.scrollTo(card, anchor: .bottom)
                             } else {
                                 positioned = true; markRead(group)
                                 position.scrollTo(edge: .bottom)
                             }
                             if !positioned {
-                                // nothing moves any more here; only the read mark waits until the rows on screen have reported
                                 try? await Task.sleep(for: .milliseconds(300))
+                                if let card { proxy.scrollTo(card, anchor: .bottom) }
+                                await Task.yield()
                                 // Opened at a card above the newest messages: the bottom marker has not reported leaving yet,
                                 // so do not let a stale "at the bottom" mark the unseen messages read (P55). It reports itself
                                 // again if it is really on screen.
@@ -107,6 +111,7 @@ struct GroupRoomView: View {
                         }
                         footer(group, onSent: { scrollToBottom() })
                     }
+                }
                 .onAppear { markRead(group) }
                 .onChange(of: group.messages) { _, _ in markRead(group) }
                 .sheet(isPresented: $members, onDismiss: {

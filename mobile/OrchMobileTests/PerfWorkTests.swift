@@ -499,8 +499,16 @@ final class PerfWorkTests: XCTestCase {
         let listRead = try await work("u_read_mark_list_open") {
             m.markRead(.topic(workspace: wsId(3), ticket: "t_pwork3x3")); try await settle()
         }
+        func row() -> String {
+            guard let s = m.workspaceSummaries.first(where: { $0.id == wsId(0) }) else { return "no row" }
+            return "at=\(s.lastAt ?? "-") unread=\(s.unread) line=\(WorkspacesListRules.preview(s).text.prefix(30)) order=\(m.workspaceSummaries.map { String($0.id.suffix(1)) }.joined())"
+        }
+        let rowBefore = row()
         box!.insert(try newMessage(4))
         let listNew = try await work("v_new_message_list_open") { await m.refresh(retry: false, quiet: true); try await settle() }
+        let rowAfter = row()
+        try await Task.sleep(for: .seconds(2))
+        print("PERFROW before \(rowBefore) | after \(rowAfter) | rows drawn 2 s later: \(PerfCount.value(.listRow))")
 
         XCTAssertEqual(elsewhere["chat_bodies"], 0, "a read mark in another chat does not redraw the open one")
         XCTAssertEqual(elsewhere["bubble_bodies"], 0)
