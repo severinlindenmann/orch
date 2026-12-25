@@ -898,12 +898,10 @@ def _shown(routes: dict, since: str) -> dict:
 def _starts_anyway(req: dict) -> bool:
     """A person's own start: the core goes on with the note "Started anyway" and holds nothing (the core's one
     person check, runs._ask_addons), so the ticket is not one that waits. An automatic start is held."""
-    by = req.get("by")
-    if not isinstance(by, str) or not by.startswith("human:"):
-        return False
     from orch import brake  # the core, imported when used (Usage starts fast)
 
-    return brake.is_person(by)
+    by = req.get("by")
+    return isinstance(by, str) and brake.is_person(by)
 
 
 def _hold(
