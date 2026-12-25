@@ -157,7 +157,7 @@ Increasing `max_group` does not help a PR that must run alone.
 | mobile | required (smoke set) | not run (owner, 20 Nov: ORCH-1118) | runs, full suite, also when proven | runs, with phone UI tests | required |
 | brand (words, tokens, CI time limits, Windows-safe paths: ORCH-872) | in light | required, always | runs unless proven | runs | required |
 | full e2e (`e2e` workflow, 03:17 UTC in winter, started by orch: see below; two jobs, `e2e (1/2)` = `rest` and `e2e (2/2)` = `long`, each under the 60-minute limit: `e2e/parts.py`, ORCH-2399) | | | | runs | |
-| perf at 10,000 seeded tickets (`perf` workflow: commands, pages, idle minute with the dashboard's share of one processor, ORCH-2507; nightly 02:41 UTC (started by orch, ORCH-3137) against the owner's limits in `e2e/perf/limits.json`, ORCH-525; a queue group that touches `workspace/`, `workspace-addons/` or `e2e/perf/` fails only on more than 30% slower than develop's numbers, R8.3, ORCH-1609: per row the slowest of develop's three newest perf runs, because one develop run is one machine: against develop's newest run from a fast one the same group measured Search at +36% (red) and then +26% (green) on 4 Dec, ORCH-3112; develop's times are first rewritten for the speed of the runner at hand, measured by a fixed piece of work on every perf run: `scripts/perf_calibrate.py`, ORCH-2399) | | required, when it touches orch | | runs | |
+| perf at 10,000 seeded tickets (`perf` workflow: commands, pages, idle minute with the dashboard's share of one processor, ORCH-2507; nightly 02:41 UTC (started by orch, ORCH-3137) against the owner's limits in `e2e/perf/limits.json`, ORCH-525; a queue group that touches `workspace/`, `workspace-addons/` or `e2e/perf/` fails only on more than 30% slower than develop's numbers, R8.3, ORCH-1609: per row the slowest of develop's three newest perf runs, because one develop run is one machine: against develop's newest run from a fast one the same group measured Search at +36% (red) and then +26% (green) on 4 Dec, ORCH-3112; develop's times are first rewritten for the speed of the runner at hand, measured by a fixed piece of work on every perf run: `scripts/perf_calibrate.py`, ORCH-2399; its `own-load` job, nightly and by hand only, measures the processor and memory of all of orch's own processes while stand-in helpers work and while nothing goes on, `e2e/perf/own_load.py`, and fails on more than 30% above develop's three newest good runs, ORCH-5741) | | required, when it touches orch | | runs | |
 
 On a pull request and a release, a check runs only when the change touches files it reads (paths filter in
 `ci.yml`); a skipped check counts as passed. "Always" = a queue group runs it whatever files it touches. Queue groups run no macOS part
@@ -397,7 +397,10 @@ program reads but not the ones it sets).
 The same `route` job decides (`scripts/edge_route.py`), with the Mac's rules:
 
 - **Only trusted runs**: a push to develop, the nightly run, a manual run and a release pull request. Pull requests
-  into develop stay on GitHub's machines for these jobs. The runner's job hook also refuses fork PRs.
+  into develop stay on GitHub's machines for these jobs. Merge queue groups (`orch-queue/` branches of this
+  repository) and manual runs on `copilot/` branches do reach orch edge for other jobs with
+  `EDGE_RUNNER=orch-edge-queue` (below). The runner's job hook lets those in and refuses every other pull request
+  into develop and every pull request from a fork.
 - **One setting moves them back**: repository variable `EDGE_RUNNER`. `orch-edge` = orch edge; anything else or
   unset = GitHub's machines (the default). `orch-edge-long`
   sends only the long runs that wait for nobody there: the nightly runs (ci.yml and the full e2e.yml) and manual

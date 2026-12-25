@@ -51,6 +51,23 @@ def _path(root: Path) -> Path:
     return computer.local_dir(root) / "proposals.json"
 
 
+def _core_refused():
+    """The core's own refusal (a ticket that is gone or busy): another class than Usage's `Refused`."""
+    from orch.errors import Refused as CoreRefused
+
+    return CoreRefused
+
+
+def _ticket_gone(root: Path, tid) -> bool:
+    """Is the ticket's file no longer there? (Anything unclear: no, so the next pass looks again.)"""
+    from orch import tickets
+
+    try:
+        return not tickets.ticket_path(root, str(tid)).exists()
+    except Exception:  # noqa: BLE001 - an odd id: not ours to judge
+        return False
+
+
 def _read(root: Path) -> dict:
     data = switching._read(_path(root))
     got = data.get("proposals") if isinstance(data, dict) else None
@@ -93,8 +110,8 @@ def card_ticket(root: Path, asked: str | None) -> str:
             try:
                 if tickets.load(root, tid).get("status") not in ("done", "dropped"):
                     return tid
-            except (Refused, OSError):
-                pass
+            except (Refused, _core_refused(), OSError):
+                pass  # the ticket is gone: a new one, as when it was closed
         t = tickets.create(root, TITLE, "agent:usage", fields={"note": NOTE})
         doc = {**doc, "schema": SCHEMA, "ticket": t["id"]}
         doc.setdefault("proposals", {})
@@ -465,12 +482,15 @@ def _undo_pass(root: Path, p: dict, at: datetime) -> str | None:
         p["state"] = "undone"
         return "Usage rule undone: " + " ".join(p.get("now") or [])[:300]
     if _hash(root, p.get("ids") or []) != p.get("hash"):
-        p["state"], why = "changed", "the rule changed since"
+        state, why = "changed", "the rule changed since"
     elif switching._iso(at) > _later(str(p.get("at") or ""), UNDO_DAYS * 24 * 60):
-        p["state"], why = "applied", f"Undo works for {UNDO_DAYS} days"
+        state, why = "applied", f"Undo works for {UNDO_DAYS} days"
     else:
         return None
+    # the line first: a ticket that cannot be written now is tried again on the next pass, never left with an Undo
+    # Usage no longer acts on
     tickets.itself_over(root, p["ticket"], p["question"], why, "agent:usage")
+    p["state"] = state
     return None
 
 
@@ -497,19 +517,25 @@ def act_on_answers(root: Path, at: datetime | None = None) -> list[dict]:
                     done.append({"proposal": pid, "state": p["state"], "note": note})
                 continue
             if p.get("state") == "live":
-                with contextlib.suppress(Refused, OSError, KeyError):  # a ticket that is gone: next pass
+                try:
                     note = _undo_pass(root, p, at)
-                    if note:
-                        _write(root, props)
-                        _say(root, p, note)
-                        done.append({"proposal": pid, "state": p["state"], "note": note})
+                except (Refused, _core_refused(), OSError, KeyError):
+                    # a ticket that is busy: the next pass. One that is gone took its line and its Undo with it:
+                    # the rule stays applied, and the other rules are still looked at
+                    if _ticket_gone(root, p.get("ticket")):
+                        p["state"] = "applied"
+                    continue
+                if note:
+                    _write(root, props)
+                    _say(root, p, note)
+                    done.append({"proposal": pid, "state": p["state"], "note": note})
                 continue
             if p.get("state") != "asked":
                 continue
             try:  # as the core shows it: an answer synced from elsewhere and not proven here is no person's
                 raw = tickets.load(root, p["ticket"])
                 t = history.shown_ticket(root, raw)
-            except (Refused, OSError, KeyError):
+            except (Refused, _core_refused(), OSError, KeyError):
                 continue
             q = next((x for x in t.get("questions") or [] if x.get("id") == p.get("question")), None)
             if q is None or q.get("kind") != KIND or q.get("answer") is None:

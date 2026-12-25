@@ -71,6 +71,14 @@ who = "people"
 summary = "Mark the new and changed shared skills as seen, so the note goes away"
 who = "people"
 
+[acts.apps-on]
+summary = "Show a connected service's app in Chat without asking"
+who = "people"
+
+[acts.apps-off]
+summary = "Ask before a connected service's app shows in Chat"
+who = "people"
+
 [acts.new]
 summary = "Make a new draft skill in this workspace"
 who = "people"

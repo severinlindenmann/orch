@@ -434,7 +434,8 @@ def now(root) -> dict:
         rows = needs.needs(root)  # every needs row, as Home draws them: work that stopped and broken add-ons
     except Exception:  # noqa: BLE001 - an add-on that cannot answer: the core rows alone
         rows = stuck.rows(root, shown)
-    return summary(shown, live_runs(root), hidden=quiet(root, shown), stopped=rows, **blocked_inputs(root))
+    c = summary(shown, live_runs(root), hidden=quiet(root, shown), stopped=rows, **blocked_inputs(root))
+    return {**c, "broken_files": tickets.broken_files(root)}  # what these numbers leave out (ORCH-5108)
 
 
 def blocked_inputs(root) -> dict:
@@ -459,6 +460,22 @@ def blocked_inputs(root) -> dict:
     return dict(logins=logins, services=running, signins=signins)  # keywords of summary()
 
 
+def _on_screen(tickets: list[dict], per: dict, need: dict, rows) -> list[str]:
+    """ORCH-1358: the tickets in no Space whose helper needs the person on its screen (an OK in the
+    terminal) and that no item or needs row stands for already: Home counts them too (home.js needsToday)."""
+    from orch import parked
+
+    known = set(need["tickets"]) | {r.get("ticket") for r in rows or [] if isinstance(r, dict)}
+    return [
+        t["id"]
+        for t in parked.without([t for t in tickets if isinstance(t, dict) and t.get("id") in per])
+        if per[t["id"]]["helper"] == "you"
+        and t["id"] not in known
+        and t.get("status") not in (*OPEN_DONE, "review")
+        and not space_of(t)
+    ]
+
+
 def summary(
     tickets: list[dict],
     runs: dict | None = None,
@@ -469,10 +486,12 @@ def summary(
     services: list | None = None,
     signins: list | None = None,
 ) -> dict:
-    """Everything a page counts, from one pass: {needs_you, helpers: {state: n}, working, running, stuck,
-    blocked, in_progress: [ids], not_started: [ids], tickets: {id: {step, progress, helper, stuck}}}.
+    """Everything a page counts, from one pass: {needs_you, home, helpers: {state: n}, working, running,
+    stuck, blocked, in_progress: [ids], not_started: [ids], tickets: {id: {step, progress, helper, stuck}}}.
     runs: {ticket id: run status dict}; stopped: the needs rows (stuck.rows, or every row of `orch needs`);
     logins: the last login check (health.last); services: the background add-ons (services.workspace_rows).
+    home (ORCH-5469): {count, screen}: the number Home and the workspace switcher show, needs_you's outside
+    plus the helpers that wait on their screen (_on_screen).
     stuck counts the blocked tickets only; blocked (ORCH-3401) is the one Blocked number every page shows."""
     runs = runs or {}
     per: dict[str, dict] = {}
@@ -494,6 +513,7 @@ def summary(
     from orch import tickets as core
 
     need = needs_you(tickets, hidden, stopped)
+    screen = _on_screen(tickets, per, need, stopped)
     waits = set(need["tickets"])
     in_progress, not_started = [], []
     for t in tickets:
@@ -504,6 +524,7 @@ def summary(
         (in_progress if started(t, per[t["id"]]["helper"]) else not_started).append(t["id"])
     return {
         "needs_you": need,
+        "home": {"count": need["outside"] + len(screen), "screen": screen},
         "in_progress": in_progress,
         "not_started": not_started,
         "helpers": helpers,

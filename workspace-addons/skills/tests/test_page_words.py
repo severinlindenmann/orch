@@ -254,6 +254,8 @@ def test_the_kit_hides_an_empty_first_cell_of_a_switch_list():
     css = (kit / "widgets.css").read_text(encoding="utf-8")
     assert ".switch-table td:first-child:empty,.switch-table th:first-child:empty{display:none}" in css
     assert ".switch-table tr:has(>td:first-child:empty){grid-template-columns:minmax(0,1fr)}" in css
+    # ORCH-5469: "Always on" is wider than the switch column: on a phone it stands whole under the name
+    assert ".switch-table tr:has(>td:first-child>.chip){grid-template-columns:minmax(0,1fr)}" in css
 
 
 def test_only_needs_a_look_has_a_pill():

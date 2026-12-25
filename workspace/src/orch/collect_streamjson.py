@@ -86,7 +86,7 @@ _READ_COMMAND = re.compile(r"^\s*(?:cd\s+\S+\s*&&\s*)?(?:cat|head|tail|sed(?!\s+
 def _skill_read(name: str, inp: dict) -> dict | None:
     """The skill a Read of its SKILL.md (or a read command naming one) uses; None for any other call."""
     if name == "Read":
-        # ORCH-5515: on Windows the Read tool's path has backslashes (C:\\Users\\Jo\\ws\\.agents\\skills\\...).
+        # ORCH-5515: on Windows the Read path has backslashes (C:\\Users\\Jo\\ws\\.agents\\skills\\...).
         text = str(inp.get("file_path") or "").replace("\\", "/")
     elif name == "Bash" and _READ_COMMAND.match(str(inp.get("command") or "")):
         text = str(inp.get("command") or "").split("\n", 1)[0]

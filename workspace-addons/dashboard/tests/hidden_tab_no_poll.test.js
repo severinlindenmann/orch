@@ -19,12 +19,30 @@ test('a hidden tab does not poll, a shown one does', () => {
 });
 
 test('every page poller goes through the visibility guard and a shown tab refreshes once', () => {
-  assert.match(handoff, /setInterval\(whenShown\(updateStatus\), 4000\)/);
+  assert.match(handoff, /setInterval\(whenShown\(function \(\) \{ if \(updateDue\(\)\) updateStatus\(\); \}\), 4000\)/);
   assert.match(handoff, /addEventListener\("visibilitychange"/);
   const app = fs.readFileSync(web + 'app.js', 'utf8');
   assert.match(app, /setInterval\(whenShown\(refresh\), 3000\)/);
   assert.match(app, /setInterval\(whenShown\(refresh\), up \? 20000 : 3000\)/);
   assert.match(app, /document\.addEventListener\('visibilitychange', whenShown\(refresh\)\)/);
+});
+
+test('the add-on page asks nothing in a hidden tab, nor beside its last ask', () => {
   const settings = fs.readFileSync(web + 'pages/settings.js', 'utf8');
-  assert.match(settings, /visibilityState !== 'hidden'\) loadAddon\(id\)/);
+  const timer = settings.match(/addonTimer = (setInterval\(.*\bloadAddon\(id\).*, 15000\);)/);
+  assert.ok(timer, 'the add-on page has its own timer');
+  const document = {visibilityState: 'hidden'};
+  const addonBusy = new Set();
+  const asked = [];
+  let tick;
+  vm.runInNewContext(timer[1], {document, addonBusy, id: 'relay', loadAddon: id => asked.push(id), setInterval: fn => { tick = fn; }});
+  tick(); tick();
+  assert.deepEqual(asked, [], 'hidden: nothing');
+  document.visibilityState = 'visible';
+  addonBusy.add('relay');
+  tick();
+  assert.deepEqual(asked, [], 'last ask still open: nothing');
+  addonBusy.clear();
+  tick();
+  assert.deepEqual(asked, ['relay'], 'shown and free: one ask');
 });

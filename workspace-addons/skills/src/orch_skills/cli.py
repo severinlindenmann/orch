@@ -18,6 +18,8 @@ from .switches import Refused
 
 VERBS = ("on", "off")
 OTHER = ("remove", "restore", "check")  # a shared skill out / back; ask the helper tool about the sign-in state
+APP_VERBS = ("apps-on", "apps-off")  # a service's app in a Chat answer: shows without asking, or asks first
+APP_TARGET = re.compile(r"apps:([A-Za-z0-9_][A-Za-z0-9_.-]{0,119}):([0-9a-f]{16})")  # the code: what the person saw
 BIN_VERBS = ("delete", "new")  # a workspace or computer skill into the bin; a new draft skill (restore: bin ids too)
 NEW_TARGET = re.compile(r"skill:workspace:[a-z0-9-]{1,64}")
 # The health check's clicks (ORCH-4795): act verb -> the `orch skills checkup` word it runs
@@ -37,6 +39,8 @@ HISTORY_WORD = {
     "edited": "edited",
     "delete": "moved to the bin",
     "new": "made as a draft",
+    "apps-on": "app shows in Chat without asking",
+    "apps-off": "app asks first in Chat",
     "arrived": "arrived from your admin",
     "updated": "updated by your admin",
     "seen": "marked the new and changed shared skills as seen",
@@ -121,6 +125,8 @@ RULE_WORD = {
     "edited": "edited",
     "delete": "moved to the bin",
     "new": "made as a draft",
+    "apps-on": "shows its app in Chat without asking",
+    "apps-off": "asks before it shows its app in Chat",
 }
 
 
@@ -323,6 +329,28 @@ def _other(args, root: Path) -> int:
     if res["changed"] and args.cmd != "check":
         _log(root, who, args.cmd, res["item"])
     return _emit(args, res, res["next"])
+
+
+def _apps(args, root: Path) -> int:
+    """Apps in Chat for one service (ORCH-4673). The target carries the code of the addresses the person looked at:
+    a yes never covers an address that came since."""
+    who = _actor(args.by)
+    if _a_helper_runs_this() or not who.startswith("human:"):
+        raise Refused("Only a person says which apps show in Chat. Ask the person to use the Skills page.")
+    m = APP_TARGET.fullmatch(args.target.strip())
+    if not m:
+        raise Refused("That is not something Skills can change. Reload the page and try again.")
+    from orch import mcpapps
+
+    name, on = m[1], args.cmd == "apps-on"
+    try:
+        changed = mcpapps.allow_server(root, name, on, who, m[2])
+    except mcpapps.Refused as e:
+        raise Refused(str(e)) from None
+    if changed:
+        _log(root, who, args.cmd, {"id": f"service:workspace:{name}", "name": name, "kind": "service"})
+    text = f"Apps from {name} show in Chat without asking." if on else f"Chat asks before it shows an app from {name}."
+    return _emit(args, {"changed": changed, "next": text}, text)
 
 
 def _person(args) -> str:
@@ -561,6 +589,8 @@ def run(args) -> int:
         return _restore(args, root)
     if args.cmd == "new":
         return _new(args, root)
+    if args.cmd in APP_VERBS:
+        return _apps(args, root)
     if args.cmd in OTHER:
         return _other(args, root)
     return _loop(args, root)
@@ -645,12 +675,14 @@ def main(argv=None) -> int:
                 return run(args)
             if args.verb in HEALTH:
                 return _health_act(args, _root(args.dir))
-            if args.verb not in VERBS + OTHER + BIN_VERBS:
+            if args.verb not in VERBS + OTHER + BIN_VERBS + APP_VERBS:
                 raise Refused(f"Skills has no '{args.verb}' action.")
             t = args.target or ""
             ok = {
                 "restore": skill_bin.BIN_TARGET.fullmatch(t) or TARGET.fullmatch(t),
                 "new": NEW_TARGET.fullmatch(t),
+                "apps-on": APP_TARGET.fullmatch(t),
+                "apps-off": APP_TARGET.fullmatch(t),
             }.get(args.verb, TARGET.fullmatch(t))
             if not ok:
                 raise Refused("That is not something Skills can change. Reload the page and try again.")

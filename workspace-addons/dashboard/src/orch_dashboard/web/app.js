@@ -98,6 +98,7 @@ const sameTicket = (t, id) => t && (String(t.id) === String(id) || (typeof t.key
 // ORCH-522: the live state holds open and recently finished tickets, as rows cut short ("slim": the last history lines
 // and proofs). The ticket page reads one whole ticket from GET /api/ticket/<id>, kept here; a newer live row reads it again.
 const fullTickets = new Map(), fullLoading = new Set(), fullMissing = new Set();
+const brokenTickets = new Map();  // the asked id or key -> {text, sure}: its ticket file is broken (ORCH-5108)
 function loadFullTicket(ref) {
   const key = String(ref);
   if (snapshot || fullLoading.has(key)) return null;
@@ -112,7 +113,7 @@ function loadFullTicket(ref) {
   // without an early read the read starts at once, as before
   const first = fresh ? Promise.resolve(fresh).then(b => b?.ticket && sameTicket(b.ticket, key) ? b : null, () => null).then(b => b || read()) : read();
   return first
-    .then(body => { const t = body?.ticket; if (t?.id) { fullTickets.set(t.id, t); fullMissing.delete(key); } else if (body) fullMissing.add(key); return t || null; })
+    .then(body => { const t = body?.ticket; if (body?.broken?.text) brokenTickets.set(key, body.broken); else brokenTickets.delete(key); if (t?.id) { fullTickets.set(t.id, t); fullMissing.delete(key); } else if (body) fullMissing.add(key); return t || null; })
     .catch(() => { fullMissing.add(key); return null; })
     .finally(() => { fullLoading.delete(key); if (typeof render === 'function') render(); });
 }
@@ -480,6 +481,7 @@ function holdsPlace(node) {
   if (node.nodeType !== 1 || typeof document !== 'object') return false;
   const at = document.activeElement;
   if (at && at !== document.body && node.contains(at)) return true;
+  if (node.querySelector('iframe.chat-app-frame')) return true;  // a frame that is moved loads again: the app in it would start over (ORCH-4673)
   try { return node.matches(':popover-open') || !!node.querySelector(':popover-open'); } catch (_) { return false; }  // a browser without popovers
 }
 function reconcile(target, source) {

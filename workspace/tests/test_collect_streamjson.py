@@ -555,10 +555,12 @@ def test_reading_a_skill_file_is_a_skill_use():
 
 
 def test_reading_a_skill_file_by_its_windows_path_is_a_skill_use():
-    """ORCH-5515: on Windows the Read tool names the file with backslashes; it is the same use of the skill."""
-    from orch_insights.collector import describe_tool
+    """ORCH-5515: on Windows the Read tool names the file with backslashes; it is the same skill use."""
+    from orch.collect_streamjson import describe_tool
 
-    used = lambda path: describe_tool("Read", {"file_path": path})[0]
+    def used(path):
+        return describe_tool("Read", {"file_path": path})[0]
+
     own = used("C:\\Users\\Jo\\ws\\.agents\\skills\\orch\\SKILL.md")
     assert (own["kind"], own["name"], own["source"]) == ("skill", "orch", "workspace")
     spaced = used("C:\\Users\\Jörg Meier\\OneDrive - Firma\\ws\\.agents\\skills\\orch-files\\SKILL.md")

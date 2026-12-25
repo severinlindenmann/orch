@@ -11,7 +11,7 @@ function setup(rows, answers) {
   const c = vm.createContext({snapshot:false, log, state:{tickets:rows}, array:v => Array.isArray(v) ? v : [], String, Promise,
     render: () => { log.renders++; },
     fetch: async url => { log.urls.push(url); const body = answers[url]; return body ? {ok:true, status:200, json:async () => body} : {ok:false, status:404}; }});
-  vm.runInContext(block + ';globalThis.ticketOf = ticketOf; globalThis.fullMissing = fullMissing;', c);
+  vm.runInContext(block + ';globalThis.ticketOf = ticketOf; globalThis.fullMissing = fullMissing; globalThis.brokenTickets = brokenTickets;', c);
   return c;
 }
 const idle = ms => new Promise(r => setTimeout(r, ms));
@@ -186,4 +186,14 @@ test('ticketOf finds a row by id or key without scanning the list, and still giv
   // a new list replaces the old one
   c.state.tickets = [{id:'t_b', title:'B2'}];
   assert.equal(c.ticketOf('t_b').title, 'B2');
+});
+test('ORCH-5108: a broken file is remembered with its reason, and forgotten once it is fixed', async () => {
+  const answers = {'/api/ticket/MB-2': {ticket:null, broken:{text:'The file is broken.', sure:true}}};
+  const c = setup([], answers);
+  await c.loadFullTicket('MB-2');
+  assert.equal(c.brokenTickets.get('MB-2').text, 'The file is broken.');
+  answers['/api/ticket/MB-2'] = {ticket:{id:'t_b', key:'MB-2'}};
+  await c.loadFullTicket('MB-2');
+  assert.equal(c.brokenTickets.size, 0);
+  assert.equal(c.ticketOf('MB-2').id, 't_b');
 });

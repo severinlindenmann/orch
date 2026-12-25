@@ -247,8 +247,9 @@ while :; do
     if [ -n "$why" ]; then log "$why"; break; fi
     sleep 5
   done
-  # a runner that ends at once, again and again (no network, sign-up removed on GitHub): wait longer each time
-  if [ $(( $(date +%s) - t0 )) -lt 60 ]; then fails=$((fails + 1)); else fails=0; fi
+  # a runner that ends at once without taking a job, again and again (no network, sign-up removed on GitHub): wait
+  # longer each time. A short job is a good round (the edge loop's rule, ORCH-1932).
+  if [ "$tj" = 0 ] && [ $(( $(date +%s) - t0 )) -lt 60 ]; then fails=$((fails + 1)); else fails=0; fi
   if [ "$fails" -gt 0 ]; then
     w=$((fails * 30)); [ "$w" -gt 600 ] && w=600
     log "the runner ended within a minute ($fails time(s) in a row); next start in ${w}s"; sleep "$w"
