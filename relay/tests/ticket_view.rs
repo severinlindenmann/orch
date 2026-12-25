@@ -351,3 +351,43 @@ async fn phone_blob_other_phone_and_workspace_removed_from_the_list_get_404() {
         "A is no longer on the list"
     );
 }
+
+/// A ticket's page as an `orch.msg/2` state to `person`, as a workspace sends it since the send-once feed.
+async fn send_page(t: &T, w: &Ws, rev: i64, attachments: Value) {
+    let m = json!({"schema": "orch.msg/2", "id": mid(), "from": w.id, "to": "person",
+        "chat": orch_relay::fanout::ms_chat_id(&w.id, "t_page01"), "created_at": "2026-12-25T09:00:00Z",
+        "kind": "state", "subtype": "ticket", "ticket": {"id": "t_page01", "owner": w.id},
+        "state": {"ticket_view": view("Page", attachments), "rev": rev, "at": "2026-12-25T09:00:00Z"}});
+    let (s, v) = t.call(w, "POST", "/v1/messages", Some(m)).await;
+    assert_eq!(s, 201, "{v}");
+}
+
+/// ORCH-5924: the files of a page sent to `person` open on the person's phone and nowhere else, and one that was
+/// fetched stays readable after a newer page that does not name it.
+#[tokio::test]
+async fn files_of_a_page_to_person_open_on_the_own_phone_only() {
+    let t = start().await;
+    let (a, b) = (t.add_ws("A").await, t.add_ws("B").await);
+    let (pa, pb) = (t.pair_phone(&[&a]).await, t.pair_phone(&[&b]).await);
+    let mine = upload(&t, &a, b"%PDF-1.4 a".to_vec()).await;
+    let theirs = upload(&t, &b, b"%PDF-1.4 b".to_vec()).await;
+    let loose = upload(&t, &a, b"%PDF-1.4 c".to_vec()).await;
+    let page = json!([file_att(&mine, 10), file_att(&theirs, 10)]);
+    send_page(&t, &a, 1, page).await;
+    assert_eq!(
+        phone_blob(&t, &pa, &mine).await,
+        (200, b"%PDF-1.4 a".to_vec())
+    );
+    assert_eq!(phone_blob(&t, &pb, &mine).await.0, 404, "another phone");
+    assert_eq!(
+        phone_blob(&t, &pa, &theirs).await.0,
+        404,
+        "a file another workspace uploaded, named by this one"
+    );
+    assert_eq!(phone_blob(&t, &pa, &loose).await.0, 404, "never named");
+    let (s, _) = t.call(&b, "GET", &format!("/v1/blobs/{mine}"), None).await;
+    assert_eq!(s, 404, "another workspace");
+    send_page(&t, &a, 2, json!([])).await;
+    assert_eq!(phone_blob(&t, &pa, &mine).await.0, 200, "after a newer page");
+    assert_eq!(phone_blob(&t, &pb, &mine).await.0, 404);
+}

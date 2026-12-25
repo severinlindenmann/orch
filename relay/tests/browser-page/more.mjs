@@ -362,6 +362,11 @@ try {
 } catch (e) {
   console.error('FAIL: ' + (e && e.stack || e));
   if (errors.length) console.error('page errors: ' + errors.join(' | '));
+  // what the page showed when it failed
+  for (const pg of browser ? browser.contexts().flatMap((x) => x.pages()) : []) {
+    await pg.screenshot({ path: OUT + '/failed.png' }).catch(() => {});
+    console.error('page said: ' + (await pg.locator('#b-thread').innerText({ timeout: 2000 }).catch(() => '')).replace(/\s+/g, ' ').slice(0, 900));
+  }
   process.exitCode = 1;
 } finally {
   if (browser) await browser.close();
