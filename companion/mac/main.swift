@@ -22,6 +22,8 @@ import Foundation
 /// The short state under a recording in the menu (draft A): the one thing a person wants to know about it.
 func menuStateWords(_ m: Meeting) -> String {
     if let r = m.sentTo { return "Sent to \(r)" }
+    // never "goes to" for one that did not go: Recordings says why (ORCH-5635)
+    if let r = m.remote, m.transcript == "done", m.sendProblem != nil { return "Not sent to \(r) yet" }
     if let t = m.delivered { return "On \(t)" }
     switch m.transcript {
     case "done": return m.remote.map { "Transcript ready · goes to \($0)" } ?? "Transcript ready"
@@ -251,8 +253,18 @@ func selftest() -> Int32 {
     if known.id(named: String(longName.prefix(40))) != "w0" || known.id(named: "Müller + Söhne") != "w1"
         || known.id(named: "Short") != "w2" || known.id(named: "Other") != nil
         || known.id(named: "Marketing und Verkauf der Region Zürich ") != "w3"
-        || known.id(named: "Kunden projekte Zentralschweiz und Tessi") != "w4" {
+        || known.id(named: "Kunden projekte Zentralschweiz und Tessi") != "w4"
+        // an orch from before ORCH-5635 cut first and lost the space the cut ended on: still found
+        || known.id(named: "Marketing und Verkauf der Region Zürich") != "w3" {
         failed += 1; print("FAIL a workspace is found by the name its wanted file carries (cut at 40, single spaces)")
+    }
+    // a workspace with those 39 characters as its whole name next to it: either could be meant, so neither is
+    let short = "Marketing und Verkauf der Region Zürich"
+    known.list = .ok([cutOnSpace, short].enumerated().map {
+        WorkspaceRow(id: "n\($0.offset)", name: $0.element, state: "running", dashboard: nil, startWithMac: false, protectedFolder: false)
+    }, at: Date())
+    if known.id(named: short) != nil || known.id(named: short + " ") != "n0" {
+        failed += 1; print("FAIL a name two workspaces could have handed over finds neither")
     }
     if barTitle(recording: true, elapsed: 761) != "12:41" || !barTitle(recording: false).isEmpty
         || barTitle(recording: true, paused: true) != "Paused" {
@@ -1808,14 +1820,15 @@ if let i = args.firstIndex(of: "--render-thismac"), i + 1 < args.count {
     let tab: ThisMacWindow.Tab = page == "rules" || page == "off" ? .rules : page == "activity" ? .activity : .workspaces
     exit(w.render(args[i + 1], tab: tab, select: page.hasPrefix("code") ? "w2" : "w1", dark: args.contains("--dark")) ? 0 : 1)
 }
-// The ask card with sample data: --render-mac-card out.png --kind screenshot|preview|file|link|clipboard|put [--first-second]
+// The ask card with sample data: --render-mac-card out.png --kind screenshot|preview|file|link|clipboard|put|openapp|openfile [--first-second]
 if let i = args.firstIndex(of: "--render-mac-card"), i + 1 < args.count {
     _ = NSApplication.shared
     let kind = args.firstIndex(of: "--kind").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "screenshot"
     let action = ["screenshot": "mac.screenshot", "preview": "mac.screenshot", "file": "mac.files_read", "link": "mac.open_url",
-                  "clipboard": "mac.clipboard_set", "put": "mac.files_put"][kind] ?? "mac.screenshot"
+                  "clipboard": "mac.clipboard_set", "put": "mac.files_put", "openapp": "mac.open_file", "openfile": "mac.open_file"][kind] ?? "mac.screenshot"
     let what = ["screenshot": "the Safari window", "preview": "the Safari window", "file": "~/Clients/Helvetia › Offer 2027.pdf",
-                "link": "github.com", "clipboard": "1 line, 53 characters", "put": "Downloads › From orch › Export Q4.csv"][kind] ?? ""
+                "link": "github.com", "clipboard": "1 line, 53 characters", "put": "Downloads › From orch › Export Q4.csv",
+                "openapp": "Numbers (/Applications)", "openfile": "Downloads › From orch › Offer 2027.pdf"][kind] ?? ""
     var preview: [UInt8]? = nil
     if kind == "preview" {
         let img = NSImage(size: NSSize(width: 640, height: 400), flipped: false) { r in
@@ -1829,7 +1842,8 @@ if let i = args.firstIndex(of: "--render-mac-card"), i + 1 < args.count {
     }
     let a = MacAsk(request: "mq_1", ws: "w1", wsName: "Pilatus", wsShort: "7KQ2", nameChanged: false, ticket: "t_812", ticketTitle: "Offer Helvetia",
                    action: action, what: what, canAlways: action != "mac.clipboard_set", preview: preview,
-                   text: kind == "clipboard" ? "Offer 2027 for Helvetia: 214 rows, 3 without a price" : "")
+                   text: kind == "clipboard" ? "Offer 2027 for Helvetia: 214 rows, 3 without a price" : "",
+                   opens: ["openapp": "app", "openfile": "file"][kind] ?? "")
     exit(MacCards().render(a, armed: !args.contains("--first-second"), to: args[i + 1]) ? 0 : 1)
 }
 if let i = args.firstIndex(of: "--read-recording"), i + 1 < args.count {

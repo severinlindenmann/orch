@@ -41,7 +41,10 @@
      "end": true
     }
    ],
-   "good": [],
+   "good": [
+    "The chat follows the page you open; Pin or words you have not sent keep it.",
+    "A message you send in Live goes to the helper only: your phone's ticket chat does not show it."
+   ],
    "related": [
     "helper-run"
    ],
@@ -52,8 +55,8 @@
       "the live page of one ticket"
      ],
      [
-      "orch focus status",
-      "is it running, and where?"
+      "orch focus setup",
+      "is everything Focus needs here?"
      ]
     ],
     "live": [

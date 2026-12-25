@@ -281,6 +281,45 @@ def test_load_where_reads_only_the_matching_files(proj, run, monkeypatch):
     assert first["title"] == "Invoice export" and "history" in first  # the whole stored ticket
 
 
+def test_sessions_without_a_ticket_read_only_the_hidden_files(proj, run, monkeypatch):
+    """ORCH-5299: `orch session list` read every ticket file once per kind and once per id (3 s at 5,000
+    tickets), and the dashboard asks it before it opens a terminal's screen, so the screen came seconds
+    late. Like the Chat and the Manager, the sessions are found among the hidden tickets alone."""
+    from orch import sessions
+
+    run("init")
+    _new(run, "Invoice export")
+    _new(run, "Monthly report")
+    term = tickets.ensure_session(proj, "terminal", "human:test")
+    second = tickets.ensure_session(proj, "terminal", "human:test", 2)
+    empty = tickets.ensure_session(proj, "empty", "human:test")
+    read = []
+    real = tickets.load
+    monkeypatch.setattr(tickets, "load", lambda root, tid: read.append(tid) or real(root, tid))
+    _no_full_list(monkeypatch)
+    assert [t["id"] for t in tickets.sessions_of(proj, "terminal")] == [term, second]
+    assert tickets.session_id(proj, "terminal", 2) == second
+    assert tickets.session_id(proj, "empty") == empty
+    assert set(read) == {term, second, empty}  # no other ticket's file was opened
+    rows = {r["id"]: r for r in sessions.listing(proj)}
+    assert {term, second, empty} <= set(rows) and rows[second]["number"] == 2
+
+
+def test_session_listing_looks_at_the_ticket_files_once(proj, run, monkeypatch):
+    """ORCH-5299: one listing is one look at the ticket folder, however many sessions there are."""
+    from orch import sessions
+
+    run("init")
+    _new(run, "Invoice export")
+    for n in (1, 2, 3):
+        tickets.ensure_session(proj, "terminal", "human:test", n)
+    looks = []
+    real = ticketindex._look
+    monkeypatch.setattr(ticketindex, "_look", lambda *a, **k: looks.append(1) or real(*a, **k))
+    assert len(sessions.listing(proj)) >= 3
+    assert len(looks) == 1
+
+
 def test_load_where_without_an_index_gives_the_same_answer(proj, run, monkeypatch):
     run("init")
     a = _new(run, "Invoice export")
@@ -360,6 +399,41 @@ def test_needs_and_the_lists_look_at_the_ticket_files_once(proj, run, monkeypatc
         looks.clear()
         reads.answer(proj, [*argv, "--json"])
         assert len(looks) == 1, argv
+
+
+def test_live_helpers_share_one_look_at_the_ticket_files(proj, run, monkeypatch):
+    """Every live helper asks for its sub-tickets, and each question looked at every ticket file again:
+    `orch counts` took 3 s with 15 helpers and 5,400 tickets."""
+    from orch import counts, runs, runs_live, runwatch, stuck
+
+    run("init")
+    ids = [_new(run, f"Invoice export {n}") for n in range(3)]
+    for tid in ids:
+        run("ticket", "status", tid, "active", "--by", "agent:test")
+    recs = {
+        tid: {"ticket": tid, "run": f"r_{tid}", "agent": "claude", "mode": "live", "live": {"state": "idle"}}
+        for tid in ids
+    }
+    monkeypatch.setattr(runs_live, "records", lambda root: list(recs.values()))
+    monkeypatch.setattr(runs, "read", lambda root, tid: recs.get(tid))
+    monkeypatch.setattr(runs, "state", lambda rec: "alive")
+    monkeypatch.setattr(runwatch, "tool_commands", lambda pid, table=None: [])
+    asked, looks = [], []
+    kids, look = ticketindex.children, ticketindex._look
+    monkeypatch.setattr(ticketindex, "children", lambda root, tid: asked.append(tid) or kids(root, tid))
+    monkeypatch.setattr(ticketindex, "_look", lambda root: looks.append(1) or look(root))
+    all_ = tickets.list_all(proj)
+    for name, read in (
+        ("run list", lambda: runwatch.list_runs(proj)),
+        ("stuck", lambda: stuck.rows(proj, all_)),
+        ("counts", lambda: counts.now(proj)),
+        ("run list again", lambda: runwatch.list_runs(proj)),  # the next read looks again: a change is seen
+    ):
+        asked.clear()
+        looks.clear()
+        read()
+        assert set(asked) == set(ids), name  # every helper did ask
+        assert len(looks) == 1, name
 
 
 def test_hidden_ids_chats_picks_and_accepted_never_read_every_ticket(proj, run, monkeypatch):
@@ -533,7 +607,7 @@ def test_index_of_the_older_version_is_rebuilt_with_done_times(proj, run):
     p.write_text(json.dumps(data), encoding="utf-8")
     rows = {r["id"]: r for r in ticketindex.rows(proj)}
     assert "done_at" in rows[a] and "closed_at" in rows[a]
-    assert json.loads(p.read_text(encoding="utf-8"))["version"] == ticketindex.VERSION == 11
+    assert json.loads(p.read_text(encoding="utf-8"))["version"] == ticketindex.VERSION == 13
 
 
 def test_index_of_version_7_is_rebuilt_with_the_space(proj, run):
