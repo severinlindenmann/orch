@@ -2,11 +2,14 @@
 
 import json
 import os
+import subprocess
 from datetime import UTC, datetime, timedelta
 
-from conftest import add_ticket, calls
+from conftest import T, add_ticket, calls
 
-from orch_automation import cli, roles, view
+from orch_automation import actions, cli, roles, view
+from orch_automation.cron import fmt
+from orch_automation.loop import Scheduler
 from orch_automation.runner import history, load_state
 
 REPEAT = {"automation": {"recurring": True, "cron": "0 */6 * * *", "tz": "UTC"}}
@@ -29,6 +32,50 @@ def test_a_run_gets_its_number_at_start_and_keeps_it(ws):
     history(ws, t["id"], "2026-11-02T00:00:00Z", 120, 0)
     assert _lines(ws, "runs.jsonl")[-1]["run"] == 2
     assert [r["run"] for r in roles.runs(ws, t)] == [2, 1]
+
+
+def _in_line(monkeypatch):
+    """Core's answer when a place is taken: no helper works on the ticket, it starts from the line later."""
+    from orch_automation import orchcli
+
+    out = json.dumps({"error": "waits in line", "pending": True, "held": "2 helpers are working at once"})
+    real = orchcli._run
+
+    def run(cmd, **kw):
+        if "start" in cmd:
+            return subprocess.CompletedProcess(cmd, 2, out, "")
+        return real(cmd, **kw)
+
+    monkeypatch.setattr(orchcli, "_run", run)
+
+
+def test_a_run_that_waited_in_line_keeps_its_own_result(ws, monkeypatch):
+    """Its result was booked on the run before it, or on no run at all ("It has not run yet")."""
+    t = _role(ws)
+    roles.begin(ws, t["id"], "2026-11-02T00:00:00Z")
+    roles.result(ws, t["id"], "all fine", "ok", run=1)
+    _in_line(monkeypatch)
+    assert actions.act(ws, "run", t["id"], by="human:anna")["result"] == "pending"
+    assert [r["run"] for r in roles.runs(ws, t)] == [1]  # it only waits: no run yet
+    roles.result(ws, t["id"], "one page is slow", "problems", run=2)
+    assert [(r["run"], r["text"]) for r in roles.runs(ws, t)] == [(2, "one page is slow"), (1, "all fine")]
+
+
+def test_a_planned_run_from_the_line_is_listed_once_its_helper_works(ws, monkeypatch):
+    from orch_automation import loop, orchcli
+
+    t = _role(ws)
+    s = loop.Scheduler(ws)
+    _in_line(monkeypatch)
+    assert s.start_run(t["id"], "planned", datetime(2026, 11, 2, tzinfo=UTC)) == "pending"
+    status = {"running": False}
+    monkeypatch.setattr(orchcli, "run_status", lambda root, tid: status)
+    s.begin_lined()
+    assert roles.runs(ws, t) == []
+    status = {"running": True, "claim": {"started_at": "2026-11-02T00:04:00Z"}}
+    s.begin_lined()
+    s.begin_lined()
+    assert [(r["run"], r["at"]) for r in roles.runs(ws, t)] == [(1, "2026-11-02T00:04:00Z")]
 
 
 def test_result_names_the_current_run_and_the_newest_wins(ws):
@@ -353,3 +400,48 @@ def test_list_says_automation_is_stopped_and_how_to_start_it(ws, capsys, monkeyp
     monkeypatch.setattr(cli.service, "running_pid", lambda root, **kw: 4242)
     assert cli.main(["--dir", str(ws), "list"]) == 0
     assert "Automation is stopped" not in capsys.readouterr().out
+    held = ws / ".orch/run/paused.json"
+    held.parent.mkdir(parents=True, exist_ok=True)
+    held.write_text("{}")
+    assert cli.main(["--dir", str(ws), "list"]) == 0
+    assert capsys.readouterr().out.rstrip().endswith("nothing starts by itself until orch resume.")
+
+
+def test_the_run_history_keeps_thirty_days_and_each_run_its_number(ws):
+    """ORCH-5040: runs.jsonl grew without end (19,155 lines) and every run start reads it whole."""
+    now = T(8, 0)
+    p = ws / ".orch/addons/automation/runs.jsonl"
+    rows = [  # a group's scripts: no number of their own, numbered by their order
+        {"ticket": "t_often001", "at": fmt(now - timedelta(hours=6 * n)), "took": 1, "exit": 0, "script": "a"}
+        for n in range(400, 0, -1)
+    ]
+    rows += [
+        {"ticket": "t_rare0001", "at": fmt(now - timedelta(days=30 * n)), "exit": 0} for n in range(15, 0, -1)
+    ]
+    p.write_text("".join(json.dumps(x) + "\n" for x in rows) + "not json\n")
+    before = {x["at"]: x["run"] for x in roles.run_lines(ws, "t_often001")}
+
+    Scheduler(ws).tick(now)
+
+    often = roles.run_lines(ws, "t_often001")
+    assert len(often) == 120 and often[0]["at"] == fmt(now - timedelta(days=30))
+    assert all(before[x["at"]] == x["run"] for x in often) and often[-1]["run"] == 400
+    assert len(roles.run_lines(ws, "t_rare0001")) == 12  # a monthly repeat keeps a year
+    size = p.stat().st_size
+    for day in range(1, 6):  # and it stays that long
+        for n in range(4):
+            history(ws, "t_often001", fmt(now + timedelta(days=day - 1, hours=6 * n)), 1, 0, script="a")
+        roles.trim_runs(ws, now + timedelta(days=day))
+        assert len(roles.run_lines(ws, "t_often001")) == 120
+    assert roles.run_lines(ws, "t_often001")[-1]["run"] == 420
+    assert p.stat().st_size <= size * 1.05
+    assert not list(p.parent.glob(".runs-*"))
+
+
+def test_a_trim_that_fails_never_stops_the_pass(ws, monkeypatch, capsys):
+    def full(*_):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(roles, "trim_runs", full)
+    assert Scheduler(ws).tick(T(8, 0)) == []
+    assert "run history: not shortened" in capsys.readouterr().out

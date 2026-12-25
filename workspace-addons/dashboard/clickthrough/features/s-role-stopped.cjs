@@ -2,10 +2,11 @@
 // the background work that starts every repeat is stopped: the page promises no next run, says "Automation is stopped"
 // where it names the next run, and Start Automation starts it. The script fails (ls of a folder that is not there):
 // the run says the script failed and leads to what it printed, with no word of a helper. A repeat of scripts only has
-// no Helper strength. On the phone each number of "What repeats found" has its name.
+// no Helper strength. On the phone each number of "What repeats found" has its name. A paused workspace (orch pause)
+// promises no next run either, and offers to turn Automation on.
 module.exports = {
   name: 'Role page: Automation stopped, a failed script run, scripts without Helper strength',
-  covers: ['addon.start'],
+  covers: ['addon.start', 'pause.resume'],
   async run({ page, open, reload, act, must, text, orchAsPerson, addonOn, addonOff, until, shot }) {
     addonOn('automation');
     try { orchAsPerson('automation', 'stop'); } catch (_) { /* it was not running */ }
@@ -29,7 +30,7 @@ module.exports = {
     await until(s => (s.addons || []).some(a => a.name === 'automation'), 'Automation on');
     await open('#ticket/' + tid);
     const strip = page.locator('[data-key="ticket-strip-' + tid + '"]');
-    await strip.locator('[data-key="role-stopped"]').waitFor({ timeout: 30000 });
+    await strip.locator('[data-key="role-held"]').waitFor({ timeout: 30000 });
     const head = await strip.innerText();
     must(/Automation is stopped/.test(head) && !/Nobody has to start it/.test(head), 'the header still promises it starts by itself: ' + head);
     must(await strip.getByRole('button', { name: 'Start Automation' }).isVisible(), 'the header has no Start Automation');
@@ -39,6 +40,9 @@ module.exports = {
     const last = page.locator('[data-key="role-last"]');
     await last.getByText('Run 1').waitFor({ timeout: 20000 });
     must(/the script failed/.test(await last.innerText()) && !/helper/i.test(await last.innerText()), 'Last run does not say the script failed: ' + await last.innerText());
+    // the longer words and the second button never squeeze "Repeats" into a column one letter wide: the row wraps
+    const wide = await next.locator('.role-fact.grow').evaluate(el => el.getBoundingClientRect().width);
+    must(wide >= 150, 'the Repeats fact of the Next run strip is squeezed to ' + wide + ' px');
     await shot('overview');
 
     // Runs: the script failed, and one button opens what it printed
@@ -67,7 +71,7 @@ module.exports = {
     const groupTid = JSON.parse(orchAsPerson('ticket', 'new', 'Two cellar scripts', '--json')).id;
     orchAsPerson('automation', 'repeat', groupTid, 'monthly 1 04:00', '--script', 'cellar-good=monthly 1 04:10', '--script', 'cellar-second=monthly 1 04:20');
     await open('#ticket/' + groupTid);
-    await page.locator('[data-key="ticket-strip-' + groupTid + '"]').locator('[data-key="role-stopped"]').waitFor({ timeout: 30000 });
+    await page.locator('[data-key="ticket-strip-' + groupTid + '"]').locator('[data-key="role-held"]').waitFor({ timeout: 30000 });
     await page.getByRole('tab', { name: 'Repeats' }).click();
     await page.locator('[data-key="role-setting-next"]').waitFor({ timeout: 20000 });
     must(await page.locator('[data-key="role-setting-model"]').count() === 0, 'a repeat of two scripts shows Helper strength');
@@ -91,12 +95,22 @@ module.exports = {
     await open('#ticket/' + tid);
     await strip.getByRole('button', { name: 'Start Automation' }).waitFor({ timeout: 30000 });
     await act('addon.start', () => strip.getByRole('button', { name: 'Start Automation' }).click());
-    await strip.locator('[data-key="role-stopped"]').waitFor({ state: 'detached', timeout: 60000 });
+    await strip.locator('[data-key="role-held"]').waitFor({ state: 'detached', timeout: 60000 });
     await reload();
     await next.getByText('Next run').waitFor({ timeout: 30000 });
     for (let i = 0; i < 40 && /Automation is stopped/.test(await next.innerText()); i++) await page.waitForTimeout(500);
     must(!/Automation is stopped/.test(await next.innerText()) && /Nobody has to start it/.test(await strip.innerText()), 'after Start Automation the page still says stopped: ' + await next.innerText());
     await shot('started');
+
+    // the whole workspace paused: no next run either, and one click turns it on again
+    orchAsPerson('pause');
+    await reload();
+    await strip.locator('[data-key="role-held"]').getByText('Automation is paused').waitFor({ timeout: 30000 });
+    must(/None while Automation is paused/.test(await next.innerText()), 'Next run still names a time while paused: ' + await next.innerText());
+    must(!/Nobody has to start it/.test(await strip.innerText()), 'the header still promises it starts by itself while paused');
+    await shot('paused');
+    await act('pause.resume', () => strip.getByRole('button', { name: 'Turn on Automation' }).click());
+    await strip.locator('[data-key="role-held"]').waitFor({ state: 'detached', timeout: 60000 });
 
     orchAsPerson('automation', 'repeat', tid, '--off');
     try { orchAsPerson('automation', 'stop'); } catch (_) { /* already stopped */ }

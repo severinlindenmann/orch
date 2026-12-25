@@ -1,7 +1,7 @@
 'use strict';
 // New places for add-ons (ORCH-4320, concept ORCH-3575 section 4): a card on Home ([[home_card]]) and a panel on the
 // ticket page ([[ticket_panel]]). Both are an add-on's answer to `orch <name> <args>` (GET /api/addon-place), drawn
-// with OrchBlocks from the place blocks only (stat, list, chart, chips; the server drops the rest), never the add-on's
+// with OrchBlocks from the place blocks only (views.PLACE_BLOCKS; the server drops the rest), never the add-on's
 // own HTML. A Home card can be moved or hidden; that choice is kept in this browser (localStorage), like the Tickets view.
 
 const placeViews = new Map();   // key -> {res, at, busy}: the last answer of each card or panel

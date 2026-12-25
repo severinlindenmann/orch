@@ -105,7 +105,7 @@ if (typeof module === 'object' && module.exports) {
       const t = ticketOfId(host.dataset.liveStartHost);
       if (!t) return;
       const why = liveStartWhy(t);
-      const facts = {...startFacts(t), running:false, why:why && {...why, answer:text => act('answer', {ticket:t.id, question:why.question?.id, digest:why.question?.digest, answer:text}, {quiet:true})}};  // the pane shows only while no helper runs on it
+      const facts = {...startFacts(t), running:false, fix:startSignIn(t, 'live-start-sign-in-'), why:why && {...why, answer:text => act('answer', {ticket:t.id, question:why.question?.id, digest:why.question?.digest, answer:text}, {quiet:true})}};  // the pane shows only while no helper runs on it
       const w = built.get(host);
       if (w) { w.update(facts); return; }
       // after a press the choice shows from its top, so the title and Starting… are seen, never under the pane header

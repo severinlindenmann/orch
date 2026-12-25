@@ -189,6 +189,19 @@ def _relay_connect(root, orch_bin, args, session):
     return _actions().paste_connect(root, orch_bin, args, session, "relay", "line")
 
 
+def workspace_name(root: Path, ws_id: str) -> str:
+    """The name of a connected workspace from the saved list (no network), "" when it is not known (ORCH-5470).
+    A name from the relay is data: one cleaned line."""
+    try:
+        from orch import relay
+        from orch.text import clean_untrusted
+
+        name = " ".join(clean_untrusted(relay.name_of(root, ws_id), 60).split())
+    except Exception:  # noqa: BLE001 - an older orch core or an unreadable list: no name
+        return ""
+    return "" if name == ws_id else name
+
+
 def web_app_detail(root: Path, name: str) -> dict | None:
     """Settings > Relay, the Web app row (ORCH-4190): what the relay last said, read from the saved answer (no
     network). None until the relay says the Web app is on here or this workspace turned it off: invisible otherwise."""
@@ -268,6 +281,12 @@ def load_webhooks(root: Path, orch_bin: str | None, fresh: bool = False) -> dict
         )  # the relay took too long: the last answer, if any, rather than nothing
     _WEBHOOKS[key] = (time.monotonic(), d)
     return d
+
+
+def forget_webhooks() -> None:
+    """After a write (Turn off): every page's next read asks again, not only the page that clicked (it sends
+    `fresh`); another open page was given the kept list with the deleted webhook for up to a minute."""
+    _WEBHOOKS.clear()
 
 
 def _webhook_off(a):

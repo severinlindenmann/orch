@@ -3382,7 +3382,8 @@ def test_workspace_text_routing_disk_error_is_tried_again(proj, run, rel, new_ti
 def test_stuck_and_status_notes_are_updates():
     from orch import relay_view
 
-    assert relay_view.is_update("text", "ORCH-9 is stuck. x", None)
+    assert relay_view.is_update("text", "ORCH-9 is blocked. x", None)
+    assert relay_view.is_update("text", "ORCH-9 is stuck. x", None)  # sent before ORCH-4857
     assert not relay_view.is_update("text", "Lunch at noon?", None)
 
 
