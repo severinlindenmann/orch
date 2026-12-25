@@ -79,6 +79,7 @@ from orch import (
     startwhen,
     stuck,
     tickets,
+    worklimits,
 )
 
 BY = "agent:helper-watcher"
@@ -627,6 +628,7 @@ def _wakes(root: Path) -> list[dict]:
     now (the state on the ticket's link), with no run: start them again.
     Nothing else is read: no helper looks before the thing changed (ORCH-815)."""
     out = []
+    long: bool | None = None
     for t in tickets.list_all(root):
         if tickets.waits_for_kids(t) and tickets.children_wait(root, {**t, "status": "active"}) is None:
             out.append({"ticket": t["id"], "key": _key(t), "action": "kids", "t": t})  # ORCH-4302: missed
@@ -640,6 +642,11 @@ def _wakes(root: Path) -> list[dict]:
         # ORCH-4656: any one of several waits wakes it; one that fired wins over one that only asks
         rows = [r for r in (_wake_row(root, t, w) for w in here) if r is not None]
         row = next((r for r in rows if r["action"] == "wake"), rows[0] if rows else None)
+        if row is not None and row["action"] == "wake" and worklimits.is_new_build(t):
+            if long is None:  # ORCH-5932: read once per pass, and only when a build could start
+                long = worklimits.queue_long(root) is not None
+            if long:
+                continue  # it keeps waiting; a later pass starts it once the merge queue is shorter
         if row is None:
             away = [w for w in ws if w not in here and _wake_row(root, t, w) is not None]
             if away:

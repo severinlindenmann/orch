@@ -1194,6 +1194,31 @@ def set_ready_fill(root: Path, value: str) -> int:
     return _set_workflow_number(root, "ready_fill", value, READY_FILL_CHOICES)
 
 
+# ORCH-5931, ORCH-5932 (worklimits.py): never more work than can be finished. The first values are the owner's
+WORK_LIMITS = {"findings_per_job": 8, "findings_unstarted": 50, "review_cards": 30, "queue_builds": 30}
+WORK_LIMIT_CHOICES = range(1, 1001)
+
+
+def work_limit(root: Path | None, key: str) -> int | None:
+    """One of WORK_LIMITS in [workflow]; None when a person turned it off (`none`)."""
+    if root is not None:
+        with contextlib.suppress(Refused):
+            if (read(root).get("workflow") or {}).get(key) == "none":
+                return None
+    return _workflow_number(root, key, WORK_LIMITS[key], WORK_LIMIT_CHOICES)
+
+
+def set_work_limit(root: Path, key: str, value: str) -> int | None:
+    v = value.strip().lower()
+    if v == "none":
+        set_key(root, "workflow", key, "none")
+        return None
+    if not (v.isascii() and v.isdigit()) or int(v) not in WORK_LIMIT_CHOICES:
+        raise Refused(f"Give none (no limit) or a number from 1 to {WORK_LIMIT_CHOICES[-1]}.")
+    set_key(root, "workflow", key, int(v))
+    return int(v)
+
+
 def set_live_idle_minutes(root: Path, value: str) -> int:
     if not value.isdigit() or not 1 <= int(value) <= 10080:
         raise Refused("Give a whole number of minutes, from 1 to 10080 (one week).")
