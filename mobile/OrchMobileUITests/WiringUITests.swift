@@ -25,7 +25,7 @@ final class WiringUITests: XCTestCase {
         must(app, good, "Looks good in the viewer")
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: good)], timeout: 10)
         good.tap()
-        XCTAssertFalse(app.buttons["artifact-close"].waitForExistence(timeout: 3), "the viewer closes after sending")
+        XCTAssertTrue(app.buttons["artifact-close"].waitForNonExistence(timeout: 20), "the viewer closes after sending")
         must(app, app.staticTexts["Looks good"], "my feedback bubble")
         let receipt = ["receipt-queued", "receipt-sent", "receipt-delivered", "receipt-started"].contains { el(app, $0).waitForExistence(timeout: 5) }
         XCTAssertTrue(receipt, "a receipt under the feedback message")

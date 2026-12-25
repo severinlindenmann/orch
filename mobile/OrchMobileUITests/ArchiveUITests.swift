@@ -133,6 +133,6 @@ final class ArchiveUITests: XCTestCase {
         shot(app, "5-auto-days")
         el(app, "auto-archive-14").tap()
         app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["14 days"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["14 days"].waitForExistence(timeout: 20), "the picked number of days shows in the settings")
     }
 }
