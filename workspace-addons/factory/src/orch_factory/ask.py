@@ -174,7 +174,7 @@ def ask(root, order, n, ws, items, by, pictures=True):
     store = Store(root)
     with store.locked():
         ticket = commands.order_ticket(root, order)
-        tickets = orchcli.tickets(root)
+        tickets = orchcli.own_tickets(root)
         d = flow.started_state(root, store, ticket, tickets)
         order = d["tid"]
         e = d["open"]
