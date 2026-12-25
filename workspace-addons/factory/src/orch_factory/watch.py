@@ -20,6 +20,7 @@ import sys
 import time
 
 from . import ask, authority, autopilot, flow, handover, orchcli
+from .render import clean
 from .store import Refused, Store, clock
 
 INTERVAL = 20
@@ -70,13 +71,13 @@ def _reasons(root, store, ticket, tickets, entry, granted, decided, d=None):
     if d["phase"] == "started" and d["kind"] == "run" and d.get("proposal", {}).get("handovers"):
         states, changed = handover.settle(root, store, d)
         if changed:  # a finished hand-over made its crew ticket done: rule (b) must see it
-            d = flow.derive(root, store, ticket, orchcli.tickets(root))
+            d = flow.derive(root, store, ticket, orchcli.own_tickets(root))
     woken = set(entry.get("woken", []))
     why, ids, plain = [], [], True
     for e in d["pending"]:
         q = e["q"]
         if authority.human(q) and q["id"] not in woken:
-            why.append(f"{authority.who(q).split(':', 1)[1]} answered {e['row']['kind'].split(':')[1]}")
+            why.append(f"{authority.who(q).split(':', 1)[1]} said {clean(q['answer'], 80)}")
             ids.append(q["id"])
             plain = plain and e["row"]["kind"] == "factory:stop"
     crew = {t["ext"]["factory"]["task"]: t.get("status") for t in d["crew"].values()}
@@ -184,7 +185,9 @@ def once(root):
     """One pass. Returns [{"order", "why"}] for the runs it started, and [{"order", "why", "stage", "crew"}] for each next
     stage it started itself."""
     store = Store(root)
-    tickets = orchcli.tickets(root)
+    # Factory's own tickets only (orders, crew, asks): every rule below reads no other one. The full list of a
+    # big workspace (41 MB at 3,000 tickets) was read on every pass, also when nothing ran (ORCH-4802).
+    tickets = orchcli.own_tickets(root)
     ask.resume(root, tickets)  # asks that waited for the relay go on
     todo = []
     with store.locked():

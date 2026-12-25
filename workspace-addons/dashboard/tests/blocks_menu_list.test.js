@@ -21,7 +21,6 @@ class El {
   all() { return this.kids.flatMap(k => [k, ...k.all()]); }
   cls(c) { return this.all().filter(n => n.className.split(' ').includes(c)); }
   querySelectorAll() { return this.all(); }
-  querySelector() { return null; }
 }
 global.document = {createElement: t => new El(t), createElementNS: (_, t) => new El(t), createDocumentFragment: () => new El('#frag')};
 global.location = {hash: '#addon/publish'};
@@ -209,19 +208,30 @@ test('a chip in the quiet line shortens with an ellipsis instead of being cut of
   assert.match(css, /\.mrow-sub \.chip\{[^}]*text-overflow:ellipsis/);
 });
 
-test('a row kept on screen by a refresh opens the panel of the file it shows now (ORCH-5074)', () => {
-  const only = items => rows(draw([list('Shared', items)]));
-  const shown = only([file(1), file(2), file(3)]);
-  assert.equal(new Set(shown.map(r => r.dataset.key)).size, 3, 'each row has its own key');
-  const fresh = only([file(1), file(3, {title: 'renamed.pdf'})]);
-  assert.equal(fresh[1].dataset.key, shown[2].dataset.key, 'a file keeps its key when a row above it goes');
-  const twins = only([{title: 'same'}, {title: 'same'}]);
-  assert.notEqual(twins[0].dataset.key, twins[1].dataset.key, 'two rows without an id are still two rows');
-  shown[1].dataset.key = fresh[1].dataset.key;   // the page's merge: a kept row takes the newer row's attributes only
-  const made = [];
-  global.document.body = {append: d => made.push(d)};
+test('after a refresh that puts a new row on top, "…" opens the menu of the row it stands in, with its state now (ORCH-5476)', () => {
+  // the page merges a redraw into the rows it shows (app.js sync): the old nodes stay, with their handlers, and get
+  // the new texts and attributes
+  const merge = (live, fresh) => {
+    live.className = fresh.className; live.text = fresh.text; live.attrs = {...fresh.attrs}; live.dataset = {...fresh.dataset};
+    fresh.kids.forEach((k, i) => { if (live.kids[i]) merge(live.kids[i], k); else live.append(k); });
+  };
+  const draw = items => B.render([{type: 'list', title: 'This week', menu: true, count: items.length, items}], {links: true});
+  const body = document.body, seen = [];
+  document.body = {append: d => { d.querySelector = () => null; seen.push(d); }};
   try {
-    for (const r of [shown[1], shown[2]]) click(r.cls('mrow-more')[0]);
-  } finally { delete global.document.body; }
-  assert.deepEqual(made.map(d => d.attrs['aria-label']), ['renamed.pdf', 'renamed.pdf']);
+    const page = draw([app('poll'), app('board')]);
+    merge(page, draw([app('new-page'), {...app('poll'), detail: [{label: 'State', value: 'Stopped'}]}, app('board')]));
+    const more = page.cls('mrow-more');
+    assert.deepEqual(more.map(b => b.attrs['aria-label']), ['More for new-page', 'More for poll', 'More for board']);
+    more.forEach(b => b.onclick());
+    assert.deepEqual(seen.map(d => d.attrs['aria-label']), ['new-page', 'poll', 'board']);
+    assert.match(seen[1].textContent, /StateStopped/);
+  } finally { document.body = body; }
+});
+
+test('each list says which one it is, so a refresh without the list above it keeps the fold and sort buttons on their own list (ORCH-5074)', () => {
+  // the page merges a redraw by data-key (app.js nodeKey): without one, lists are matched by their place
+  const keys = lists => draw(lists).cls('blk-menu').map(s => s.dataset.key);
+  assert.deepEqual(keys([list('Pinned', [file(1)]), list('Shared', [file(2)])]), ['mlist:Pinned', 'mlist:Shared']);
+  assert.deepEqual(keys([list('Shared', [file(2)])]), ['mlist:Shared']);
 });

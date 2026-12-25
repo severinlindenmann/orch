@@ -8,6 +8,8 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // text for the page, with its https addresses as links that open in a new tab
+  const rich = (s) => R.linkParts(s).map((p) => (p.href ? `<a class="x-link" href="${esc(p.href)}" target="_blank" rel="noopener noreferrer">${esc(p.text)}</a>` : esc(p.text))).join('');
   const ic = (n, s) => (typeof window.icon === 'function' ? window.icon(n, s) : '');
   // The relay dedupes retries on (device, client_id); a client_id is a UUID (message.schema.json).
   const cid = () => {
@@ -96,8 +98,9 @@
   async function proofFor(method, path, bytes) {
     if (!DKEY) return null;
     const t = Math.floor(Date.now() / 1000);
-    const text = `orch-web-proof-v1\n${method}\n${path}\n${await sha256hex(bytes)}\n${t}`;
-    return t + '.' + b64u(await crypto.subtle.sign({ name: 'Ed25519' }, DKEY.priv, enc(text)));
+    const n = b64u(crypto.getRandomValues(new Uint8Array(12))); // one proof is taken once: two equal writes must differ
+    const text = `orch-web-proof-v1\n${method}\n${path}\n${await sha256hex(bytes)}\n${t}\n${n}`;
+    return t + '.' + n + '.' + b64u(await crypto.subtle.sign({ name: 'Ed25519' }, DKEY.priv, enc(text)));
   }
   // The web app's key: kept from before, else made now and registered (proof of possession). A browser that lost
   // its key (cleared site data) registers a new one after a fresh code; without Ed25519 it only reads.

@@ -1,0 +1,122 @@
+// ORCH-4941: the web app's chat at 390 (a phone: touch) and 1280 (a computer): an https address in a helper's text is a
+// link that opens in a new tab and nothing else becomes one; a picture I sent has a preview that opens large; a file I
+// sent opens; the message box takes several lines. Run it with run.sh next to it (ONLY=chat). Pictures go to OUT.
+import { createRequire } from 'module';
+const require = createRequire(process.env.PW_DIR + '/');
+const { chromium } = require('playwright');
+import headless from '../../../e2e/headless.cjs'; // the keychain options (ORCH-615)
+import fs from 'fs';
+import { makePerson, webSignIn } from './signin.mjs';
+
+const PUB = process.env.PUB, ADM = process.env.ADM, TOK = process.env.ADMIN_TOKEN, OUT = process.env.OUT;
+const must = (c, m) => { if (!c) { console.error('FAIL: ' + m); process.exit(1); } else console.log('ok  ' + m); };
+const admin = async (method, path, body) => {
+  const r = await fetch(ADM + path, { method, headers: { 'X-Orch-Admin': TOK, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  return { s: r.status, j: r.status === 204 ? null : await r.json() };
+};
+const rid = (p) => p + Array.from({ length: 16 }, () => 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 36)]).join('');
+const wsH = (ws) => ({ 'X-Orch-Workspace': ws.id, Authorization: 'Bearer ' + ws.token, 'Content-Type': 'application/json' });
+const wsSend = async (ws, msg) => {
+  const m = { schema: 'orch.msg/1', id: rid('m_'), from: ws.id, created_at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), ...msg };
+  const r = await fetch(PUB + '/v1/messages', { method: 'POST', headers: wsH(ws), body: JSON.stringify(m) });
+  if (r.status >= 300) throw new Error('send ' + r.status + ' ' + (await r.text()));
+};
+
+(async () => {
+  const a = await admin('POST', '/admin/api/workspaces', { name: 'Offer desk', description: 'd', tags: ['x'] });
+  const ws = { id: a.j.id || a.j.workspace?.id, token: a.j.token };
+  await fetch(PUB + '/v1/whoami', { headers: wsH(ws) }); // online
+  must((await admin('PUT', `/admin/api/workspaces/${ws.id}/web-app`, { on: true })).s === 200, 'web app on');
+  const mia = await makePerson('Mia', { [ws.id]: 'member' });
+  const browser = await headless.launch(chromium, {});
+  const errors = [];
+
+  for (const width of [390, 1280]) {
+    const phone = width === 390;
+    const ctx = await browser.newContext({ viewport: { width, height: phone ? 844 : 800 }, hasTouch: phone, isMobile: phone, acceptDownloads: true });
+    await ctx.route('https://example.com/**', (r) => r.fulfill({ contentType: 'text/plain', body: 'the offer' }));
+    const page = await ctx.newPage();
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.goto(PUB + '/app');
+    await webSignIn(page, mia);
+    await page.locator('body[data-state=app]').waitFor();
+    const link = `https://example.com/offers/meier-${width}.pdf`;
+    await wsSend(ws, { to: 'phones', type: 'text', body: { text: `The offer is at ${link} - not at http://example.com/old or javascript:alert(1), <b>ok</b>?` } });
+    await wsSend(ws, { to: 'phones', type: 'question', ticket: 't_aaaaaa', key: 'O-1', body: { question_id: 'q' + width, text: `Is https://example.com/price-${width} right?`, options: ['Yes', 'No'], recommended: 'Yes' } });
+    await page.locator(`[data-open-chat="${ws.id}"]`).click();
+
+    // links
+    const bubble = page.locator('.msg-bubble', { hasText: `meier-${width}` }).first();
+    await bubble.locator('a').waitFor({ timeout: 20000 });
+    const hrefs = await bubble.locator('a').evaluateAll((l) => l.map((x) => [x.getAttribute('href'), x.target, x.rel]));
+    must(JSON.stringify(hrefs) === JSON.stringify([[link, '_blank', 'noopener noreferrer']]), `${width}: only the https address is a link, in a new tab: ${JSON.stringify(hrefs)}`);
+    must((await bubble.textContent()).includes('javascript:alert(1), <b>ok</b>?'), `${width}: the rest stays plain text`);
+    const [tab] = await Promise.all([ctx.waitForEvent('page'), bubble.locator('a').click()]);
+    await tab.waitForURL(link);
+    must(true, `${width}: a tap opens the address in a new tab`);
+    await tab.close();
+    await page.locator(`.qcard a[href="https://example.com/price-${width}"]`).waitFor({ timeout: 20000 });
+    must(true, `${width}: an address in a question is a link`);
+
+    // the box takes several lines
+    const box = page.locator('#b-thread [data-composer] textarea[name=text]');
+    // read in one go: the chat is drawn again when something new comes, and a box found a moment earlier, then
+    // replaced, measures 0 px (ORCH-5839)
+    const boxNow = () => page.evaluate(() => { const el = document.querySelector('#b-thread [data-composer] textarea[name=text]'); return { value: el.value, height: el.getBoundingClientRect().height }; });
+    const height = async () => (await boxNow()).height;
+    const one = await height();
+    await box.click();
+    await page.keyboard.type('Compare with https://example.com/competitor first.');
+    await page.keyboard.press(phone ? 'Enter' : 'Shift+Enter');
+    await page.keyboard.type('Second line.');
+    must((await box.inputValue()).includes('.\nSecond'), `${width}: ${phone ? 'Enter' : 'Shift+Enter'} starts a new line`);
+    for (let i = 0; i < 12; i++) await page.keyboard.press(phone ? 'Enter' : 'Shift+Enter');
+    const full = await height();
+    must(full > one + 40 && full < 180, `${width}: the box grew from ${Math.round(one)} to ${Math.round(full)} px and stops there`);
+    await box.fill('Compare with https://example.com/competitor first.\nSecond line.');
+    await page.screenshot({ path: `${OUT}/chat-typing-${width}.png` });
+
+    // send a picture and a file with it
+    const pic = await page.screenshot({ clip: { x: 0, y: 0, width: 320, height: 240 } });
+    await page.locator('#b-thread [data-attach]').setInputFiles([
+      { name: `Foto Zürich ${width}.png`, mimeType: 'image/png', buffer: pic },
+      { name: `notes-${width}.txt`, mimeType: 'text/plain', buffer: Buffer.from('the old offer\n') },
+    ]);
+    must((await box.inputValue()).includes('Second line.'), `${width}: the typed words stay while files are added`);
+    if (phone) await page.getByRole('button', { name: 'Send' }).click();
+    else { await box.click(); await page.keyboard.press('Enter'); }
+    const mine = page.locator('.msg-row.mine', { has: page.locator(`[data-name="notes-${width}.txt"]`) }).first();
+    await mine.waitFor({ timeout: 20000 });
+    must((await mine.locator('.thread-line-text').innerText()).includes('first.\nSecond line.'), `${width}: the line break is in the sent message${phone ? '' : ' (Enter sent it)'}`);
+    // the bubble can arrive over the live connection a moment before the send's own answer empties the box
+    await page.waitForFunction(() => document.querySelector('#b-thread [data-composer] [name=text]').value === '', null, { timeout: 20000 });
+    const after = await boxNow();
+    must(after.value === '' && Math.abs(after.height - one) < 2, `${width}: the box is empty and small again: ${JSON.stringify(after)}, before ${one} px`);
+    must((await mine.locator('.thread-line-text a').getAttribute('href')) === 'https://example.com/competitor', `${width}: my own address is a link too`);
+
+    // the picture: a preview that opens large, with Download
+    const img = mine.locator('.msg-pic img');
+    await img.waitFor({ timeout: 20000 });
+    await img.evaluate((el) => el.decode());
+    must((await img.evaluate((el) => el.naturalWidth)) === (await page.evaluate(() => 320 * devicePixelRatio)), `${width}: the sent picture has a preview`);
+    await page.screenshot({ path: `${OUT}/chat-sent-${width}.png` });
+    await mine.locator('.msg-pic').click();
+    const dlg = page.locator('#picture[open]');
+    await dlg.locator('img').waitFor();
+    await page.screenshot({ path: `${OUT}/chat-picture-${width}.png` });
+    const [d1] = await Promise.all([page.waitForEvent('download'), dlg.getByRole('button', { name: 'Download' }).click()]);
+    must(d1.suggestedFilename() === `Foto Zürich ${width}.png` && fs.readFileSync(await d1.path()).equals(pic), `${width}: the picture opens large and downloads as it was sent`);
+    await dlg.getByRole('button', { name: 'Close' }).click();
+    await page.waitForFunction(() => !document.querySelector('#picture img').getAttribute('src') && !document.querySelector('#picture h2').textContent);
+    must(true, `${width}: the closed large view keeps neither the picture nor its name`);
+
+    // the file opens
+    const [d2] = await Promise.all([page.waitForEvent('download'), mine.locator('button.msg-file').click()]);
+    must(d2.suggestedFilename() === `notes-${width}.txt` && fs.readFileSync(await d2.path(), 'utf8') === 'the old offer\n', `${width}: the sent file opens`);
+    must(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), `${width}: no sideways scroll`);
+    if (!phone) { await page.setViewportSize({ width: 1920, height: 1080 }); await page.screenshot({ path: `${OUT}/chat-sent-1920.png` }); }
+    await ctx.close();
+  }
+  must(!errors.length, 'no page errors: ' + errors.join(' | '));
+  await browser.close();
+})();

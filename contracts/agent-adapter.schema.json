@@ -63,6 +63,7 @@
       "properties": {
         "provider": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$", "description": "Whose sign-in the tool runs on (e.g. a subscription of this provider). Add-ons asked before a start (before-start.schema.json `providers`) use it to tell which account a start spends." },
         "label": { "type": "string", "minLength": 1, "maxLength": 32, "description": "Shown to people. \"{name}\" = the user's entry name." },
+        "install_url": { "type": "string", "pattern": "^https://[^\\s]+$", "maxLength": 300, "description": "The tool's own page on how to install it, linked for the person while the tool is not found." },
         "run_env": { "type": "object", "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "additionalProperties": { "type": "string" }, "description": "Plain settings for every helper process of this tool (one-step and live, subscription, key or gateway start), e.g. to switch off a question that would stop a session with nobody at the screen." },
         "run_settings": { "type": "object", "description": "Settings of the tool itself, merged into the per-run settings file a live start passes (e.g. to switch off a start-up question that would stop a helper nobody watches)." },
         "permission_env": { "type": "object", "propertyNames": { "enum": ["ask", "auto", "full"] }, "additionalProperties": { "type": "object", "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "additionalProperties": { "type": "string" } }, "description": "Plain settings for a helper process in one permission mode (ask, auto, full), on top of run_env; left out when the person's own tool config is stricter (as for permissions). E.g. at full: switch off the tool's own last question, so a helper in Bypass permissions never stops for a yes." },
@@ -92,6 +93,14 @@
             "binary": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$", "description": "The account switcher's program, found on the PATH." },
             "probe": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Arguments after the program that prove the account can run one helper alone (exit 0 within a few seconds)." },
             "run": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Arguments after the program put before the tool's own arguments." },
+            "profile": {
+              "type": "object", "additionalProperties": false, "required": ["homes", "name"],
+              "description": "Optional (ORCH-5417). Where the switcher keeps the tool folder it gives each account alone: `homes` are places under the person's home folder, `name` the folder's name there ({slot} first, * for the rest). The core reads it only to see whether an earlier conversation is saved for the account a run is on (session.transcript, looked for in that folder) before it continues it; a conversation that is not there starts fresh from the ticket.",
+              "properties": {
+                "homes": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "string", "pattern": "^(?!.*\\.\\.)[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+){0,5}$" } },
+                "name": { "type": "string", "pattern": "^\\{slot\\}[A-Za-z0-9._*-]{0,31}$" }
+              }
+            },
             "os": { "type": "array", "items": { "enum": ["posix", "nt"] }, "description": "Systems where it works (default every one)." }
           }
         },
@@ -113,17 +122,17 @@
         },
         "mcp_handover": {
           "type": "object", "additionalProperties": false, "required": ["format", "args"],
-          "description": "Optional (ORCH-4405). How the workspace's MCP server list (the workspace file plus the servers an admin shared, mcplist.py) reaches this tool at each start: `args` are inserted before the `--` that starts the prompt (at the end when there is none). format: a per-run JSON file ({mcp_file}) in one of two JSON shapes (servers-json/1: type stdio or http; local-json/1: type local or http with a tools list), or one inline TOML table ({mcp_table}) for a config override (toml-table/1). strict_args: added while the workspace gives helpers only orch's list (workspace.tool_mcp off). own: where the tool keeps its own servers (read only), to turn them off per start (own_off args with {name}, or enabled = false in the toml-table/1 table). block_args (ORCH-4595): added once per blocked tool of a server, with {server} and {tool} (the exact name) or {tool_id} (any other character than a letter, digit, _ or - as _); a JSON format without it is not handed a server that blocks tools, toml-table/1 writes disabled_tools instead. if_help_has: hand over only when the installed tool's --help names this option. Never a key: only a program with its arguments or an https address.",
+          "description": "Optional (ORCH-4405). How the workspace's MCP server list (the workspace file plus the servers an admin shared, mcplist.py) reaches this tool at each start: `args` are inserted before the `--` that starts the prompt (at the end when there is none). format: a per-run JSON file ({mcp_file}) in one of two JSON shapes (servers-json/1: type stdio or http; local-json/1: type local or http with a tools list), or one inline TOML table ({mcp_table}) for a config override (toml-table/1). strict_args: added while the workspace gives helpers only orch's list (workspace.tool_mcp off). own: where the tool keeps its own servers (read only), to turn them off per start (own_off args with {name}, or enabled = false in the toml-table/1 table). parents (in own): the same file is read in every folder above the working folder too, up to its git project. if_help_has: hand over only when the installed tool's --help names this option. Every server is handed over as an http address on orch's own MCP door for this run (ORCH-4618, mcpdoor.py) with the run's key: in the per-run file, or in toml-table/1 as bearer_token_env_var. call_id (ORCH-4670): the name in a tool call's _meta under which this tool sends its own id of the call; it finds the place of an app answer in the talk. Never a server's own login, program or address: the door blocks tools and adds logins the same way for every tool.",
           "properties": {
             "format": { "enum": ["servers-json/1", "toml-table/1", "local-json/1"] },
             "args": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "string", "minLength": 1, "maxLength": 64 } },
             "strict_args": { "type": "array", "maxItems": 4, "items": { "type": "string", "minLength": 1, "maxLength": 64 } },
-            "block_args": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "string", "minLength": 1, "maxLength": 64 } },
             "if_help_has": { "type": "string", "minLength": 1, "maxLength": 64 },
             "own_off": { "type": "object", "additionalProperties": false, "required": ["args"], "properties": { "if_help_has": { "type": "string", "minLength": 1, "maxLength": 64 }, "args": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "string", "minLength": 1, "maxLength": 64 } } } },
+            "call_id": { "type": "string", "minLength": 1, "maxLength": 128 },
             "home_env": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" },
             "home": { "type": "string", "minLength": 1, "maxLength": 64 },
-            "own": { "type": "array", "maxItems": 8, "items": { "type": "object", "additionalProperties": false, "required": ["file", "format", "path"], "properties": { "file": { "type": "string", "minLength": 1, "maxLength": 200 }, "format": { "enum": ["json", "toml"] }, "path": { "type": "array", "maxItems": 4, "items": { "type": "string", "minLength": 1, "maxLength": 64 } } } } }
+            "own": { "type": "array", "maxItems": 8, "items": { "type": "object", "additionalProperties": false, "required": ["file", "format", "path"], "properties": { "file": { "type": "string", "minLength": 1, "maxLength": 200 }, "format": { "enum": ["json", "toml"] }, "path": { "type": "array", "maxItems": 4, "items": { "type": "string", "minLength": 1, "maxLength": 64 } }, "parents": { "type": "boolean" } } } }
           }
         },
         "account_connectors": {
@@ -151,7 +160,8 @@
               "properties": {
                 "binary": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$", "description": "Found on PATH = installed." },
                 "env_any": { "type": "array", "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "description": "Any set = orch runs inside this tool (labels agent:<name>)." },
-                "env_prefix": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }
+                "env_prefix": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$", "description": "Any variable that starts with it = orch runs inside this tool, except the names in env_settings." },
+                "env_settings": { "type": "array", "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "description": "Optional (ORCH-5286). Names under env_prefix that the tool documents as settings a person puts in their own shell: they never say that the tool is running." }
               }
             }
           ]
@@ -236,7 +246,7 @@
                       "say": { "type": "string", "minLength": 1, "maxLength": 300, "description": "Plain words for people; {label} and {ticket} are filled in. Shown when the screen is not answered." },
                       "answer": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "string", "pattern": "^[A-Za-z0-9-]{1,16}$" }, "description": "Optional. tmux send-keys names that pass this screen (never a login or a permission prompt)." },
                       "what": { "type": "string", "minLength": 1, "maxLength": 40, "description": "With answer: plain words for the ticket history, e.g. \"folder trust\"." },
-                      "folder": { "type": "boolean", "description": "With answer: only when the run's folder is a workspace set up with `orch init` (its consent) and the screen names that folder." }
+                      "folder": { "enum": [true, false, "added"], "description": "With answer: only when the run's folder is a workspace set up with `orch init` (its consent) and the screen names a folder orch set up for this run. true: the folder the run works in (the workspace or orch's copy of it). \"added\": the ticket's own copy folder, which orch made and gives to the tool as an added folder. Any other folder is never answered." }
                     },
                     "dependentRequired": { "answer": ["what"] }
                   }
