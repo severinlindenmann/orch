@@ -27,7 +27,7 @@ def _ready(proj, t):
 def test_off_shows_the_choices_and_nothing_else(proj):
     d = managerview.view(proj)
     assert d["on"] is False and d["state"] == "off" and d["needs"] == [] and d["did"] == []
-    assert [t["id"] for t in d["tasks"]] == ["questions", "low"] and d["cost"]["limit"] == 0
+    assert [t["id"] for t in d["tasks"]] == [*managerservice.TASKS] and d["cost"]["limit"] == 0
     assert all(x["on"] for x in d["always"]) and tickets.manager_id(proj) is None  # looking makes nothing
 
 
@@ -66,7 +66,7 @@ def test_the_last_look_the_next_one_and_the_cost(on):
     managerservice.look(on, "questions", "clock", now)
     d = managerview.view(on, now)
     assert managerservice._epoch(d["next_at"]) - managerservice._epoch(d["looked_at"]) == 3600
-    assert {t["id"]: t["cost"] for t in d["tasks"]} == {"questions": 0, "low": 0.4}
+    assert {t["id"]: t["cost"] for t in d["tasks"] if t["cost"]} == {"low": 0.4}
 
 
 def test_the_reached_limit_is_in_what_it_did(on):

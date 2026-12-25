@@ -62,7 +62,7 @@ TOP_KEYS = frozenset(
     "ticket_fields acts ticket_ext_inert selfcheck setup_check checks_own_stop before_start docs "
     "before_start_required ticket_text "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
-    "ticket_panel rule_area watch".split()
+    "ticket_panel rule_area watch manager_task".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
 # marked when an update adds one. Declared, not enforced: an add-on runs as the person.
@@ -1825,6 +1825,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
     _check_selfcheck(m)
     _check_selfcheck(m, "watch")
     _check_setup_check(m)
+    _check_manager_task(m)
     if "merge_queue" in m:
         q = m["merge_queue"]
         if not isinstance(q, dict) or set(q) != {"read", "add"} or not all(map(_args_ok, q.values())):
@@ -2589,6 +2590,62 @@ def _check_selfcheck(m: dict, table: str = "selfcheck") -> None:
         ):
             raise _bad(f"a [[{table}]] entry needs label, fails and args (the command after orch <name>)")
     m[table] = sc
+
+
+MANAGER_TASK_ID = re.compile(r"[a-z][a-z0-9-]{0,23}")
+MANAGER_LEVELS = ("off", "tell", "ask", "alone")
+
+
+def _manager_setting_ok(row: dict) -> bool:
+    """The switch the job had before the Manager, with the commands that turn it on and off: all or none."""
+    if not {"setting", "on", "off"} & set(row):
+        return True
+    s = row.get("setting")
+    if not isinstance(s, dict) or set(s) != {"where", "key", "default"} or not isinstance(s["default"], bool):
+        return False
+    key = {"workspace": r"[a-z_]{1,40}\.[a-z_]{1,40}", "computer": r"[a-z_]{1,40}"}.get(str(s["where"]))
+    named = key is not None and isinstance(s["key"], str) and re.fullmatch(key, s["key"]) is not None
+    return named and _args_ok(row.get("on")) and _args_ok(row.get("off"))
+
+
+def _check_manager_task(m: dict) -> None:
+    """[[manager_task]] of a manifest (ORCH-4698): a job of the add-on that is a task of the Manager while it
+    is on (managerparts.py). Alone needs the job's own switch, Asks first the command that does it."""
+    rows = m.get("manager_task", [])
+    if not isinstance(rows, list) or len(rows) > 4:
+        raise _bad("manager_task has at most 4 entries")
+    need = {"id", "title", "does", "every", "levels", "look"}
+    for row in rows:
+        levels = row.get("levels") if isinstance(row, dict) else None
+        if (
+            not isinstance(row, dict)
+            or not need <= set(row)
+            or set(row) - need - {"may", "do", "setting", "on", "off"}
+            or not isinstance(row["id"], str)
+            or not MANAGER_TASK_ID.fullmatch(row["id"])
+            or not _text_ok(row["title"], 60)
+            or not _text_ok(row["does"], 200)
+            or isinstance(row["every"], bool)
+            or not isinstance(row["every"], int)
+            or not 10 <= row["every"] <= 1440
+            or not isinstance(levels, list)
+            or levels != [k for k in MANAGER_LEVELS if k in levels]
+            or not {"off", "tell"} <= set(levels)
+            or ("ask" in levels) != ("do" in row)
+            or ("alone" in levels) != ("setting" in row)
+            or row.get("may", "tell") not in levels
+            or row.get("may") == "alone"
+            or not _args_ok(row["look"])
+            or ("do" in row and not _args_ok(row["do"]))
+            or not _manager_setting_ok(row)
+        ):
+            raise _bad(
+                "a [[manager_task]] entry needs id, title, does, every (minutes), levels and look; asking "
+                "needs do, doing it alone needs setting, on and off"
+            )
+    if len({r["id"] for r in rows}) != len(rows):
+        raise _bad("two manager_task entries have the same id")
+    m["manager_task"] = rows
 
 
 def _check_setup_check(m: dict) -> None:

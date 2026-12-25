@@ -987,7 +987,8 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "The rounds come from the Automation add-on; without it, orch only does what you start.",
-    "With the watchdog on, a failure (a server down, checks red twice) opens one ticket and a helper starts on it."
+    "With the watchdog on, a failure (a server down, checks red twice) opens one ticket and a helper starts on it.",
+    "While the Manager is on, these jobs are its tasks: each one is off, tells you, asks you first or runs alone."
    ],
    "related": [
     "line",

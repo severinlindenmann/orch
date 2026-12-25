@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import brake, config, ownpasses, procs, runs, tickets
+from orch import brake, config, managerparts, ownpasses, procs, runs, tickets
 
 BY = "orch:manager"  # who writes the Manager's own history lines: they never wake it
 PAUSE_BETWEEN = 5 * 60  # an event brings a task's next look at the earliest this long after its last one
@@ -69,7 +69,11 @@ class Task:
     facts: Callable[[Path], list[str]] | None = None
     own_words: bool = False  # what it finds outside tickets is this computer's own, never someone's words
     does: str = ""  # one plain sentence for the page
-    may: str = "tell"  # its level until the owner sets one (managerrights.LEVELS)
+    may: str | Callable[[Path], str] = "tell"  # its level until the owner sets one (managerrights.LEVELS)
+    levels: tuple[str, ...] | None = None  # the levels it can have; None: all it makes sense for
+    # a job that had a switch before (managerparts): that switch on is Alone
+    own: Callable[[Path], bool] | None = None
+    set_own: Callable[..., None] | None = None  # (root, on=, by=)
 
 
 def _low_check(root: Path, now: float) -> list[tuple[str, str]]:
@@ -82,6 +86,18 @@ def _low_facts(root: Path) -> list[str]:
     from orch import managerruns
 
     return managerruns.low_facts(root)
+
+
+def _low_may(root: Path) -> str:
+    """The owner set workflow.ready_low: it moves tickets by itself today, and keeps that right."""
+    return "alone" if config.ready_low(root) else "ask"
+
+
+def _set_watchdog(root: Path, on: bool, by: str) -> None:
+    from orch import settingrules
+
+    settingrules.guard(root, "workflow.watchdog", "on" if on else "off", by)
+    config.set_watchdog(root, on)
 
 
 TASKS = {
@@ -101,6 +117,7 @@ TASKS = {
             60,
             ("state",),
             _low_check,
+            want=managerparts.low_want,
             judge=True,
             brief="Pick the Backlog tickets that should be worked on next and move them to To do "
             "(action ready): the most useful first, none that waits for something else, at most 5.",
@@ -108,10 +125,56 @@ TASKS = {
             own_words=True,  # it lists no ticket from outside
             does="While tickets start by themselves: when fewer than 3 are ready, it picks the next "
             "ones from the Backlog.",
-            may="ask",
+            may=_low_may,
+        ),
+        Task(
+            "account",
+            "Helpers stuck at the account question",
+            10,
+            (),
+            managerparts.account_check,
+            want=managerparts.on_ticket("account", "The subscription was switched while it worked."),
+            does="After a switch to another subscription a helper can stop at a question about accounts. "
+            "It answers it, so that the helper goes on with the subscription in use.",
+            may="alone",
+        ),
+        Task(
+            "git",
+            "Git steps that hang",
+            10,
+            (),
+            managerparts.git_check,
+            want=managerparts.on_ticket("git", "It runs for more than 20 minutes and holds up its helper."),
+            does="Stops a git step that a helper's own tool started and that runs for more than 20 minutes.",
+            may="alone",
+        ),
+        Task(
+            "watchdog",
+            "Something orch needs fails",
+            10,
+            (),
+            managerparts.watchdog_check,
+            want=managerparts.watchdog_want,
+            own_words=True,
+            does="Looks for a server that does not answer, a background part that stopped or checks that "
+            "fail, twice in a row. Then it opens one ticket with a helper on it.",
+            own=config.watchdog_on,
+            set_own=_set_watchdog,
         ),
     )
 }
+
+
+def tasks(root: Path) -> dict[str, Task]:
+    """Every task here: orch's own, and those of the add-ons that are on."""
+    return {**TASKS, **{t.id: t for t in managerparts.addon_tasks(root)}}
+
+
+def find(root: Path, tid: object) -> Task | None:
+    """One task; the add-ons are asked only for an id that is not orch's own."""
+    if not isinstance(tid, str):
+        return None
+    return TASKS.get(tid) or next((t for t in managerparts.addon_tasks(root) if t.id == tid), None)
 
 
 # ---- files ------------------------------------------------------------------------------------------------
@@ -277,7 +340,7 @@ def _events(root: Path, task: Task, row: dict, on_since: float, now: float) -> l
 def _on_tasks(root: Path) -> list[Task]:
     from orch import managerrights
 
-    return [t for t in TASKS.values() if managerrights.level(root, t.id) != "off"]
+    return [t for t in tasks(root).values() if managerrights.level(root, t) != "off"]
 
 
 def _outside(root: Path, task: Task, found: list[tuple[str, str]]) -> bool:
@@ -334,7 +397,7 @@ def wants_pass(root: Path, now: float | None = None) -> bool:
 def look(root: Path, tid: str, why: str, now: float | None = None) -> dict | None:
     """One look of one task, on record; None when another look of it is at work or the Manager is off."""
     root = Path(root)
-    task = TASKS.get(tid)
+    task = find(root, tid)
     if task is None:
         raise tickets.Refused(f"The Manager has no task {tid}. See them with: orch manager tasks")
     now = time.time() if now is None else now
@@ -388,11 +451,17 @@ def _want(root: Path, task: Task, found: list[tuple[str, str]], entry: dict, now
     """Hand in what the task wants done; orch decides (managerrights). A failure goes on record."""
     from orch import managerrights, managerruns
 
-    if not found or managerrights.level(root, task.id) == "off":
+    level = managerrights.level(root, task)
+    if not found or level == "off":
         return
     try:
-        wishes = task.want(root, now, found) if task.want else []
-        if task.judge:
+        # what it would do is said once, not at every look
+        told = set(row.get("keys") or []) if level == "tell" else set()
+        fresh = [f for f in found if f[0] not in told]
+        wishes = task.want(root, now, fresh or found) if task.want else None  # None: it leaves this to the AI
+        if wishes and not fresh:
+            wishes = []
+        if task.judge and wishes is None:
             keys = [k for k, _ in found]
             if (why := managerruns.wanted(root, row, keys, now)) is not None:
                 entry["no_ai"] = why
@@ -402,10 +471,11 @@ def _want(root: Path, task: Task, found: list[tuple[str, str]], entry: dict, now
                     kept = {k: at for k, at in old.items() if 0 <= now - at < managerruns.AGAIN}
                     _task_row(state, task.id)["judged"] = {**kept, **dict.fromkeys(keys, now)}
                 ran = managerruns.judge(root, task, found, entry["outside"])
+                ran["wishes"] = [w for w in ran["wishes"] if not managerrights.own_job(w)]
                 entry["outside"] = ran["outside"]
                 entry["ai"] = {k: v for k, v in ran.items() if k not in ("wishes", "outside")}
-                wishes = [*wishes, *ran["wishes"]]
-        entry["did"] = managerrights.handle(root, task.id, wishes, outside=entry["outside"])
+                wishes = ran["wishes"]
+        entry["did"] = managerrights.handle(root, task.id, wishes or [], outside=entry["outside"])
     except Exception as error:  # noqa: BLE001 - the look itself worked
         entry["error"] = f"{type(error).__name__}: {' '.join(str(error).split())}"[:300]
 

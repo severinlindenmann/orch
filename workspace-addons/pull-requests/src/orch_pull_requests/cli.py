@@ -1,4 +1,4 @@
-"""orch pull-requests queue add|list|remove|run, needs, health, tend, failed-checks, helper-stopped, daily-summary, start|stop|status (contract: contracts/addons/pull-requests/README.md)."""
+"""orch pull-requests queue add|list|remove|run, needs, health, tend, failed-checks, helper-stopped, daily-summary, manager-look, start|stop|status (contract: contracts/addons/pull-requests/README.md)."""
 
 from __future__ import annotations
 
@@ -519,6 +519,9 @@ def main(argv: list[str] | None = None) -> int:
     ds = sub.add_parser("daily-summary", help="one summary card on Review a day, after 07:00")
     ds.add_argument("state", nargs="?", choices=("on", "off", "status"), default="status")
     ds.add_argument("--json", action="store_true")
+    ds.add_argument("--by", help="who turns it on or off")
+    ml = sub.add_parser("manager-look", help="what the Manager's tasks of this add-on find (JSON)")
+    ml.add_argument("task", choices=("health", "daily"))
     w = sub.add_parser("watch")  # hidden: no help= keeps it out of the --help list
     w.add_argument("--root", help=argparse.SUPPRESS)
     args = p.parse_args(argv)
@@ -530,6 +533,12 @@ def main(argv: list[str] | None = None) -> int:
             return _checks_cmd(args, root)
         if args.cmd == "helper-stopped":
             return _stopped_cmd(args, root)
+        if args.cmd == "manager-look":
+            from . import daily, health
+
+            rows = health.problems(root) if args.task == "health" else daily.today(root, _github)
+            print(json.dumps({"found": [{"key": k, "line": line} for k, line in rows]}, ensure_ascii=False))
+            return 0
         if args.cmd == "daily-summary":
             return _daily_cmd(args, root)
         if args.cmd == "needs":

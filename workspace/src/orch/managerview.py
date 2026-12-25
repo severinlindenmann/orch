@@ -21,19 +21,20 @@ def _every(minutes: int) -> str:
 
 
 def acts(task: managerservice.Task) -> bool:
-    """It can hand in something to do; else it only tells."""
-    return task.want is not None or task.judge
+    """It can hand in something to do, or has a switch of its own; else it only tells."""
+    return task.want is not None or task.judge or task.own is not None
 
 
 def _may(root: Path, task: managerservice.Task) -> str:
-    may = managerrights.level(root, task.id)
+    may = managerrights.level(root, task)
     return may if acts(task) or may == "off" else "tell"
 
 
-def _tasks(root: Path, rows: list[dict], cost: dict) -> list[dict]:
-    last = {r["task"]: r for r in rows if r.get("task")}
+def _tasks(root: Path, every: list[managerservice.Task], rows: list[dict], cost: dict) -> list[dict]:
+    # a look only: what was done after a yes, or by a part of orch itself, is no look
+    last = {r["task"]: r for r in rows if r.get("task") and "found" in r}
     out = []
-    for t in managerservice.TASKS.values():
+    for t in every:
         r = last.get(t.id) or {}
         when = _every(t.every) + "".join(f", and {EVENTS[e]}" for e in t.on if e in EVENTS)
         out.append(
@@ -43,7 +44,7 @@ def _tasks(root: Path, rows: list[dict], cost: dict) -> list[dict]:
                 "does": t.does,
                 "when": when,
                 "may": _may(root, t),
-                "levels": list(managerrights.LEVELS) if acts(t) else ["off", "tell"],
+                "levels": list(t.levels or managerrights.LEVELS) if acts(t) else ["off", "tell"],
                 "last": {"at": r.get("at"), "ok": r.get("ok") is not False, "count": r.get("count") or 0,
                          "found": [runcard.masked(root, str(x)) for x in r.get("found") or []][:10]}
                 if r else None,
@@ -99,10 +100,11 @@ def view(root: Path, now: float | None = None) -> dict:
     rows = managerservice.record(root)
     cost = managercost.today(root)
     did = _did(root, rows)
+    every = managerservice.tasks(root)
     looks = [
-        (float(r["looked"]), managerservice.TASKS[tid].every * 60)
+        (float(r["looked"]), every[tid].every * 60)
         for tid, r in (state.get("tasks") or {}).items()
-        if tid in managerservice.TASKS and isinstance(r, dict) and isinstance(r.get("looked"), (int, float))
+        if tid in every and isinstance(r, dict) and isinstance(r.get("looked"), (int, float))
     ]
     on = managerrights.always(root)
     chat = None
@@ -117,7 +119,7 @@ def view(root: Path, now: float | None = None) -> dict:
         "needs": _needs(root),
         "done": sum(now - managerservice._epoch(d["at"]) < LATELY for d in lately),
         "did": did,
-        "tasks": _tasks(root, rows, cost),
+        "tasks": _tasks(root, list(every.values()), rows, cost),
         "levels": dict(managerrights.LEVELS),
         "always": [{"id": k, "words": w, "on": k in on} for k, w in managerrights.ALWAYS.items()],
         "cost": cost,

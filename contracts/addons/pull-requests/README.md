@@ -55,6 +55,8 @@ merges, so sync holds a changed block until a person allows it.
   the setting `act_on_failed_checks`; `tend` runs one pass now (nothing when off).
 - `orch pull-requests helper-stopped on|off|status [--json]`: `on`/`off` write the setting
   `queue_when_helper_stops` (below).
+- `orch pull-requests manager-look health|daily` (manifest `[[manager_task]]`, ORCH-4698): `{"found": [{"key", "line"}]}`:
+  what the Health card shows as not working, or what the day's summary would say. Reads only.
 - `orch pull-requests daily-summary on|off|status [--json]`: `on`/`off` write the setting `daily_summary` (below).
 
 ## Settings (`.orch/config.toml`, section `[pull_requests]`)

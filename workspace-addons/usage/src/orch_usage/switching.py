@@ -299,6 +299,15 @@ def config(root: Path) -> dict:
     return out
 
 
+def _tell_manager(root: Path, row: dict) -> None:
+    """The order moved by itself: on the record of this workspace's Manager while it is on (ORCH-4698)."""
+    try:
+        from orch import managerparts
+    except ImportError:  # no orch core, or an older one
+        return
+    managerparts.did(root, "usage-pace", f"{row['label']} is used first now", why=str(row.get("why") or ""))
+
+
 # ---------------------------------------------------------------- pace
 
 
@@ -954,8 +963,11 @@ def _look(root: Path, at: datetime, switch) -> dict:
     with store.change(root) as (accounts, rows):
         store.expire(accounts, rows, at, say=lambda ends: when.words(ends, tz))
         store.sync_found(accounts, rows, found, provider="anthropic", reader="cswap")
-        if evenpace.is_on(root):  # ORCH-4653: the order below, and every start's, is by pace
-            evenpace.reorder(accounts, found, rows, at)
+        # ORCH-4653: the order below, and every start's, is by pace
+        moved = evenpace.is_on(root) and evenpace.reorder(accounts, found, rows, at)
+        moved = rows[-1] if moved else None
+    if moved:
+        _tell_manager(root, moved)
     accounts = store.load(root)["accounts"]
 
     memory = _read(memory_path(root))

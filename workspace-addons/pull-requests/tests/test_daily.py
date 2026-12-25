@@ -262,3 +262,24 @@ def test_the_watcher_round_makes_it_after_the_health_checks(ws, monkeypatch):
     monkeypatch.setattr(health, "tend", lambda root, gh: 1 / 0)  # a failure of one never skips the other
     cli._round(ws)
     assert done == ["health", "daily", "daily"]
+
+
+def test_the_managers_task_says_the_days_numbers_and_makes_no_card(ws, on):
+    """ORCH-4698: on Tells me the Manager names them; the card stays with the switch."""
+    daily.set_on(ws, False)
+    assert daily.today(ws, Hub(), at(22, 6, 59)) == []
+    rows = daily.today(ws, Hub(), at(22, 7))
+    assert rows[0] == ("2026-12-22:0", "3 pull requests merged into develop in the last 24 hours")
+    assert daily.tend(ws, Hub(), at(22, 7)) is None and cards(ws) == []
+
+
+def test_the_card_goes_on_the_managers_record(ws, on, monkeypatch):
+    from orch import managerparts
+
+    said = []
+    monkeypatch.setattr(
+        managerparts, "did", lambda root, task, text, tid=None, why="": said.append((task, tid))
+    )
+    tid = daily.tend(ws, Hub(), at(22, 7))
+    daily.tend(ws, Hub(), at(22, 8))
+    assert said == [("pull-requests-daily", tid)]

@@ -109,6 +109,7 @@
   "gitignore": [],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "automation",
   "needs": true,
   "orch_api": 1,
@@ -303,6 +304,7 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "browse",
   "needs": false,
   "orch_api": 1,
@@ -440,6 +442,7 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "context",
   "needs": false,
   "orch_api": 1,
@@ -533,6 +536,7 @@
   "gitignore": [],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "dashboard",
   "needs": false,
   "orch_api": 1,
@@ -672,6 +676,7 @@
   "gitignore": [],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "factory",
   "needs": true,
   "orch_api": 1,
@@ -815,6 +820,7 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "files",
   "needs": false,
   "orch_api": 1,
@@ -928,6 +934,7 @@
   "gitignore": [],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "focus",
   "needs": true,
   "orch_api": 1,
@@ -1045,6 +1052,7 @@
   "gitignore": [],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "insights",
   "needs": true,
   "orch_api": 1,
@@ -1186,6 +1194,7 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "lessons",
   "needs": false,
   "orch_api": 1,
@@ -1336,6 +1345,7 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "monitor",
   "needs": true,
   "orch_api": 1,
@@ -1473,6 +1483,7 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "personal",
   "needs": false,
   "orch_api": 1,
@@ -1672,6 +1683,51 @@
    }
   ],
   "leave": false,
+  "manager_task": [
+   {
+    "does": "Tells you when the relay, the publish server, the checks after merging or the merge queue do not work.",
+    "every": 30,
+    "id": "health",
+    "levels": [
+     "off",
+     "tell"
+    ],
+    "look": [
+     "manager-look",
+     "health"
+    ],
+    "title": "Servers and checks"
+   },
+   {
+    "does": "Once a day after 07:00: merged pull requests, open tickets and what does not work. Alone puts it on Review as a card.",
+    "every": 60,
+    "id": "daily",
+    "levels": [
+     "off",
+     "tell",
+     "alone"
+    ],
+    "look": [
+     "manager-look",
+     "daily"
+    ],
+    "may": "off",
+    "off": [
+     "daily-summary",
+     "off"
+    ],
+    "on": [
+     "daily-summary",
+     "on"
+    ],
+    "setting": {
+     "default": false,
+     "key": "pull_requests.daily_summary",
+     "where": "workspace"
+    },
+    "title": "Daily summary"
+   }
+  ],
   "merge_queue": {
    "add": [
     "queue",
@@ -1940,6 +1996,7 @@
   ],
   "home_card": [],
   "leave": true,
+  "manager_task": [],
   "name": "services",
   "needs": true,
   "orch_api": 1,
@@ -2142,6 +2199,7 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "skills",
   "needs": true,
   "orch_api": 1,
@@ -2289,6 +2347,7 @@
   "gitignore": [],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "sync",
   "needs": true,
   "orch_api": 1,
@@ -2513,6 +2572,42 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [
+   {
+    "do": [
+     "manager",
+     "first"
+    ],
+    "does": "Puts the subscription first that would lose the most at its weekly reset. This counts for every workspace on this computer.",
+    "every": 60,
+    "id": "pace",
+    "levels": [
+     "off",
+     "tell",
+     "ask",
+     "alone"
+    ],
+    "look": [
+     "manager",
+     "look"
+    ],
+    "may": "off",
+    "off": [
+     "pace",
+     "off"
+    ],
+    "on": [
+     "pace",
+     "on"
+    ],
+    "setting": {
+     "default": true,
+     "key": "pace_order",
+     "where": "computer"
+    },
+    "title": "Account order"
+   }
+  ],
   "name": "usage",
   "needs": true,
   "orch_api": 1,

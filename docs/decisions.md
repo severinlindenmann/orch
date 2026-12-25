@@ -587,3 +587,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   types in Chat to another workspace for no ticket is a chat line there (no ticket, no card, no helper; Move makes
   a ticket), or the answer to the one ticket that waits for it; an answer never makes a ticket. A helper's text, a
   file and a handed-over task stay requests with their card. No switch (`docs/relay.md`).
+- 2026-12-25 (ORCH-4698, concept ORCH-4685): **the seven parts of the owner's script are tasks of the Manager, and
+  none is built or run twice.** Account question, hung git, To do runs low, the watchdog, and from add-ons
+  (`[[manager_task]]`) the Health card, the daily summary and the account order. Each has its own level. A job that had
+  a switch keeps it: that switch on is Alone, wherever it is set. The account question and the hung git had none and
+  start on Alone, as today. On Off, Tells me and Asks first the part leaves the job. With the Manager off nothing
+  changes. These jobs use no AI, and an AI run cannot hand them in.

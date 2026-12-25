@@ -218,3 +218,31 @@ def test_it_also_orders_while_switching_is_off(cli, switcher, ws, tmp_path):
     ahead_and_behind(tmp_path)
     r = switching.look(ws, T0)
     assert labels(ws)[0] == "TEAMCO" and r["did"] == "would switch" and switcher.changes() == []
+
+
+def test_the_managers_task_finds_the_move_and_makes_it_after_a_yes(cli, switcher, ws, tmp_path, monkeypatch):
+    """ORCH-4698: `orch usage manager look | first <account>`; nothing moves before the yes."""
+    from orch_usage import cli as command
+
+    monkeypatch.setattr(command, "_now", lambda: T0)
+    ahead_and_behind(tmp_path)
+    jrun(cli, "pace", "off", *ME)
+    switching.look(ws, T0)  # Usage knows the accounts by now
+    (f,) = json.loads(cli("manager", "look")[1])["found"]
+    assert f["line"].startswith("Use TEAMCO first: ") and labels(ws)[0] == "first"
+    code, _, err = cli("manager", "first", "acc_other", *ME)
+    assert code == 2 and "right already" in err and labels(ws)[0] == "first"
+    code, out, _ = cli("manager", "first", f["key"], *ME)
+    assert code == 0 and out.strip() == "TEAMCO is used first now" and labels(ws)[0] == "TEAMCO"
+    assert json.loads(cli("manager", "look")[1])["found"] == []
+
+
+def test_a_move_by_itself_goes_on_the_managers_record(switcher, ws, tmp_path, monkeypatch):
+    from orch import managerparts
+
+    said = []
+    monkeypatch.setattr(managerparts, "did", lambda root, task, text, **k: said.append((task, text)))
+    ahead_and_behind(tmp_path)
+    switching.look(ws, T0)
+    switching.look(ws, T0 + timedelta(seconds=30))
+    assert said == [("usage-pace", "TEAMCO is used first now")]

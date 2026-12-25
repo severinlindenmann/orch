@@ -16,8 +16,12 @@ already on it is not repeated; one that went away is said once. A problem still 
 Done opens a new one only after AGAIN_AFTER (its cause may take a while to go away); after Won't do only
 once it went away and came back.
 
+While the Manager is on this is one of its tasks (managerparts): on Alone it works as above; on Tells me or
+Asks first a pass only looks, and what would have opened a ticket waits in `pending` (open_pending, on a yes).
+
 State: .orch/run/watchdog.json {"at", "ticket", "started", "down": [keys], "problems": {key: {"title",
-"ticket", "at"}}}. What a check prints is data: one capped line, quoted as such in the ticket.
+"ticket", "at"}}, "pending": {key: {"title", "at"}}}. What a check prints is data: one capped line, quoted as
+such in the ticket.
 """
 
 from __future__ import annotations
@@ -49,6 +53,15 @@ def enabled(root: Path) -> bool:
     return config.watchdog_on(root)
 
 
+def only_looks(root: Path) -> bool:
+    """The setting is off, and the Manager's task wants to know (Tells me or Asks first)."""
+    from orch import managerrights, managerservice
+
+    if enabled(root) or not managerservice.is_on(root):
+        return False
+    return managerrights.level(root, "watchdog") in ("tell", "ask")
+
+
 def _path(root: Path) -> Path:
     return runs.run_dir(Path(root)) / "watchdog.json"
 
@@ -56,10 +69,9 @@ def _path(root: Path) -> Path:
 def load_state(root: Path) -> dict:
     d = net.read_json(_path(root), {})
     d = d if isinstance(d, dict) else {}
-    probs = d.get("problems")
-    d["problems"] = {
-        k: v for k, v in (probs if isinstance(probs, dict) else {}).items() if isinstance(v, dict)
-    }
+    for part in ("problems", "pending"):
+        rows = d.get(part)
+        d[part] = {k: v for k, v in (rows if isinstance(rows, dict) else {}).items() if isinstance(v, dict)}
     d["down"] = [k for k in d["down"] if isinstance(k, str)] if isinstance(d.get("down"), list) else []
     return d
 
@@ -254,7 +266,7 @@ def run_pass(
     root = Path(root)
     now = time.time() if now is None else now
     if not dry_run:
-        if not enabled(root):
+        if not enabled(root) and not only_looks(root):
             return {"skipped": "off"}
         if brake.paused(root) is not None:
             return {"skipped": "paused"}
@@ -318,6 +330,41 @@ def _pass(root: Path, crashed: list[str], dry_run: bool, now: float, run: selfch
     for k in [k for k in known if k.startswith("crashed:") and k not in found_keys]:
         if now - float(known[k].get("at") or 0) >= AGAIN_AFTER:
             known.pop(k)
+    pending = {
+        k: v
+        for k, v in st["pending"].items()
+        if k in found_keys
+        or not_known(k)
+        or (k.startswith("crashed:") and now - float(v.get("at") or 0) < AGAIN_AFTER)
+    }
+    if not enabled(root):  # the Manager says or asks (only_looks): nothing is opened
+        st["pending"] = pending | {p["key"]: {"title": p["title"], "at": now} for p in new}
+        _hand_over(root, st, [], now, is_open, res)  # a helper the person said yes to may still have to start
+        return res
+    st["pending"] = {}
+    _hand_over(root, st, new, now, is_open, res)
+    return res
+
+
+def open_pending(root: Path, now: float | None = None) -> dict:
+    """The person said yes: what waits goes on the open ticket, or on a new one with a helper."""
+    root = Path(root)
+    res: dict = {"ticket": None, "opened": False, "started": False, "why": None}
+    with relay.locked(root, wait=2.0, name=LOCK):
+        st = load_state(root)
+        new = [{"key": k, "title": plain(v.get("title"))} for k, v in st["pending"].items()]
+        if new:
+            status = _status(root, st.get("ticket"))
+            st["pending"] = {}
+            is_open = status is not None and status not in CLOSED
+            _hand_over(root, st, new, time.time() if now is None else now, is_open, res)
+    return res
+
+
+def _hand_over(root: Path, st: dict, new: list[dict], now: float, is_open: bool, res: dict) -> None:
+    """New problems on the open ticket or on a new one, a helper on it, the state saved (under the lock)."""
+    known, tid = st["problems"], st.get("ticket")
+    status = _status(root, tid)
     if new:
         if is_open:
             _add(root, tid, new)  # refused (a busy ticket): nothing is saved, the next pass adds it
@@ -334,6 +381,11 @@ def _pass(root: Path, crashed: list[str], dry_run: bool, now: float, run: selfch
             _open(root, tid, new)
         res["ticket"] = tid
         status = _status(root, tid)
+        from orch import managerparts
+
+        if enabled(root):  # after a yes the Manager's own record says it
+            text = "Opened a ticket" if res["opened"] else "Added a new problem"
+            managerparts.did(root, "watchdog", text, tid, plain(new[0]["title"]))
     if tid and st.get("started") is False and status in ("ready", "active"):
         from orch import counts
 
@@ -342,7 +394,6 @@ def _pass(root: Path, crashed: list[str], dry_run: bool, now: float, run: selfch
         st["started"] = res["started"] = why is None
         res["why"] = why
     net.write_json(_path(root), st)
-    return res
 
 
 def doctor_row(root: Path, now: float | None = None) -> dict | None:

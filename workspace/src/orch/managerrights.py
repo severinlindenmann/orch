@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import brake, config, dispatcher, history, people, runs, runs_live, tickets
+from orch import brake, config, dispatcher, history, managerparts, people, runs, runs_live, tickets
 from orch.errors import Refused
 from orch.managerservice import BY
 from orch.refs import local_refs
@@ -87,14 +87,22 @@ def _table(root: Path) -> dict:
     return d if isinstance(d, dict) else {}
 
 
-def level(root: Path, task: str) -> str:
+def level(root: Path, task) -> str:
+    """The level of a task (its id, or the Task). A job with a switch of its own is on Alone exactly while
+    that switch is on."""
     from orch import managerservice
 
-    known = managerservice.TASKS.get(task)
-    v = _table(root).get(f"task_{task}")
+    known = managerservice.find(root, task) if isinstance(task, str) else task
+    v = _table(root).get(f"task_{task if isinstance(task, str) else task.id}")
+    if known is None:
+        return v if isinstance(v, str) and v in LEVELS else "tell"
+    if known.own is not None and known.own(root):
+        return "alone"
     if v is None:
-        return known.may if known else "tell"
-    return v if isinstance(v, str) and v in LEVELS else "tell"
+        v = known.may(root) if callable(known.may) else known.may
+    if not isinstance(v, str) or v not in (known.levels or LEVELS) or (v == "alone" and known.own):
+        return "tell"
+    return v
 
 
 def always(root: Path) -> set[str]:
@@ -130,16 +138,40 @@ def set_level(root: Path, task: str, value: str, by: str) -> list[str]:
     owner_only(root, by)
     if value not in LEVELS:
         raise Refused(f"Pick one of: {', '.join(LEVELS)}.")
-    if task != "all" and task not in managerservice.TASKS:
+    every = managerservice.tasks(root)
+    if task != "all" and task not in every:
         raise Refused(f"The Manager has no task {task}. See them with: orch manager tasks")
-    ids = [t for t in managerservice.TASKS if level(root, t) != "off"] if task == "all" else [task]
-    changed = [t for t in ids if level(root, t) != value]
-    for t in changed:
-        config.set_key(root, "manager", f"task_{t}", value)
+    if task != "all" and value not in (every[task].levels or LEVELS):
+        can = ", ".join(LEVELS[k] for k in every[task].levels)
+        raise Refused(f"“{every[task].title}” can only be set to: {can}.")
+    ids = [t for t in every if level(root, every[t]) != "off"] if task == "all" else [task]
+    changed, failed = [], None
+    for t in ids:
+        # with `all`, a task that cannot have this level only tells
+        to = value if value in (every[t].levels or LEVELS) else "tell"
+        if level(root, every[t]) == to:
+            continue
+        try:
+            _set_one(root, every[t], to, by)
+        except Refused as e:  # the others are still set, and what was set is on record
+            failed = e
+            continue
+        changed.append(t)
     if changed:
         managerservice.note(root, {"why": "you", "may": value, "tasks": changed, "by": by})
         settle(root)
+    if failed is not None:
+        raise failed
     return changed
+
+
+def _set_one(root: Path, task, to: str, by: str) -> None:
+    if task.own is not None:
+        if task.own(root) != (to == "alone"):
+            task.set_own(root, on=to == "alone", by=by)
+        if to == "alone":
+            return  # its switch says it
+    config.set_key(root, "manager", f"task_{task.id}", to)
 
 
 def set_always(root: Path, line: str, on: bool, by: str) -> bool:
@@ -265,6 +297,9 @@ class Action:
     needs_ticket: bool = True
     spends: Callable[[Path], bool] = lambda root: False  # it can start AI work
     most: Callable[[Path], str] = lambda root: "alone"  # what the workspace allows helpers
+    # a job of orch's own (managerparts): it acts on orch's programs or settings and gives nobody the ticket's
+    # words, so they do not count. Only its task hands it in, never an AI run.
+    own: bool = False
 
 
 def _starts_most(root: Path) -> str:
@@ -287,9 +322,30 @@ ACTIONS = {
             spends=lambda root: True,
         ),
         Action("ticket", "Make a new ticket", MAKE, "Not now", _make_no, _make_do, needs_ticket=False),
+        Action(
+            "account", "Answer the account question of this ticket's helper", "Answer it", "Not now",
+            managerparts.account_no, managerparts.account_do, own=True,
+        ),
+        Action(
+            "git", "Stop the hung git step of this ticket's helper", "Stop it", "Not now",
+            managerparts.git_no, managerparts.git_do, own=True,
+        ),
+        Action(
+            "watchdog", "Open a ticket with a helper on it", "Open the ticket", "Not now",
+            managerparts.watchdog_no, managerparts.watchdog_do, needs_ticket=False, own=True,
+        ),
+        Action(
+            "part", "", "Do it", "Not now", managerparts.part_no, managerparts.part_do,
+            needs_ticket=False, own=True,
+        ),
     )
 }  # fmt: skip
 OTHER = Action("other", "Do something else", MAKE, "Leave it", _make_no, _make_do, needs_ticket=False)
+
+
+def own_job(wish: dict) -> bool:
+    """One of orch's own jobs: an AI run cannot hand it in."""
+    return isinstance(a := wish.get("action"), str) and a in ACTIONS and ACTIONS[a].own
 
 
 def over_limit(root: Path) -> bool:
@@ -357,7 +413,7 @@ def _is_picture(name: str, data: bytes) -> bool:
 def _blocked(root: Path, act: Action, t: dict | None, wish: dict) -> str | None:
     """Why it cannot be done now, or None. A link among the ticket's files leads to something that can change
     unseen: a person goes on with that ticket."""
-    if act.needs_ticket and t is not None:
+    if act.needs_ticket and t is not None and not act.own:
         top = tickets.artifacts_path(root, t["id"])
         if top.is_symlink() or (top.is_dir() and any(f.is_symlink() for f in top.rglob("*"))):
             return "a file on the ticket is a link to another place"
@@ -414,6 +470,11 @@ def _words(root: Path, t: dict | None, wish: dict) -> str:
     return "\n".join([*tickets._labels(_reads(root, t, wish)), files])
 
 
+def _about(act: Action, t: dict | None) -> dict | None:
+    """The ticket whose words the wish is about; a job of orch's own is about none."""
+    return t if act.needs_ticket and not act.own else None
+
+
 def _seen(root: Path, t: dict | None, wish: dict) -> str:
     """Which words the person was asked about: a yes counts only while the ticket still says the same."""
     doc = json.dumps(_reads(root, t, wish), sort_keys=True, ensure_ascii=False, default=str)
@@ -422,6 +483,8 @@ def _seen(root: Path, t: dict | None, wish: dict) -> str:
 
 def _holds(root: Path, act: Action, t: dict | None, wish: dict) -> list[str]:
     """The lines of the always-asks list this wish is under."""
+    if act.own:
+        return []
     text = _words(root, t, wish)
     hit = {k for k, r in _ABOUT_RE.items() if r.search(text)}
     if act.spends(root) and over_limit(root):
@@ -466,14 +529,15 @@ def handle(root: Path, task: str, wishes: list, *, outside: bool) -> list[dict]:
         t = _find(root, raw.get("ticket"))
         if act.needs_ticket and t is None:
             continue
-        wish = {"say": _say(raw), "why": _line(raw.get("why")), "outside": outside}
-        if t is not None and from_outside(root, t):
+        wish = {"say": _say(raw), "why": _line(raw.get("why")), "outside": outside and not act.own}
+        wish |= {k: str(raw[k]) for k in ("part", "key") if act.own and k in raw}
+        if t is not None and not act.own and from_outside(root, t):
             wish["outside"] = True
         if _blocked(root, act, t, wish) is not None:
             continue
-        seen = _seen(root, t if act.needs_ticket else None, wish)  # before the words are judged
+        seen = _seen(root, _about(act, t), wish)  # before the words are judged
         held = _holds(root, act, t, wish)
-        unread = act.needs_ticket and _files(root, t["id"])[2]
+        unread = act.needs_ticket and not act.own and _files(root, t["id"])[2]
         how = _may(root, task, act, held, wish["outside"] or unread)
         row = _row(task, act, t, wish, held)
         if how == "tell":
@@ -496,7 +560,7 @@ def _row(task: str, act: Action, t: dict | None, wish: dict, held: list[str]) ->
     row = {"id": "m_" + secrets.token_hex(4), "task": task, "action": act.id, "why": wish["why"]}
     if t is not None:
         row |= {"ticket": t["id"], "key": t.get("key") or t["id"], "title": t.get("title") or ""}
-    row["text"] = f"{act.what}: {wish['say']}" if not act.needs_ticket else act.what
+    row["text"] = act.what if act.needs_ticket else f"{act.what}: {wish['say']}" if act.what else wish["say"]
     if held:
         row["always"] = held
     return row
@@ -533,25 +597,30 @@ def is_ours(q: object) -> bool:
 
 
 def _ask(root: Path, task: str, act: Action, t: dict | None, wish: dict, wid: str, held: list[str]) -> bool:
-    seen = _seen(root, t if act.needs_ticket else None, wish)
+    seen = _seen(root, _about(act, t), wish)
     if t is None:  # about no ticket: on the Manager's own, which its page and Home show
         t = tickets.load(root, tickets.ensure_manager(root, BY))
     about = {"task": task, "action": act.id, "say": wish["say"]}
+    about |= {k: wish[k] for k in ("part", "key") if k in wish}
     # about a ticket the same action is the same question, however it is worded; else the words count
     same = ("task", "action") if not tickets.is_hidden(t) else ("task", "action", "say")
+    if "key" in about:  # a job of orch's own says itself what is the same thing
+        same = ("task", "action", "key")
     mine = [q for q in t.get("questions") or [] if is_ours(q)]
     if sum(q["action"]["manager"].get("task") == task and q.get("answer") is None for q in mine) >= OPEN_MAX:
         return False
     for q in mine:
-        if any(q["action"]["manager"].get(k) != about[k] for k in same):
+        if any(q["action"]["manager"].get(k) != about.get(k) for k in same):
             continue
         if q.get("answer") is None:
             return False
         if not q.get("taken_back") and q["answer"] != act.yes and _age(q.get("answered_at")) < NO_HOLDS:
             return False  # any other answer was a no
     title = f"“{_line(t['title'], 80)}”" if not tickets.is_hidden(t) else ""
-    if act is OTHER or act.id == "ticket":
-        text = f"The Manager suggests: {wish['say']}."
+    if act is OTHER or act.id in ("ticket", "part"):
+        text = f"The Manager suggests: {wish['say'].rstrip('.')}."
+    elif not act.needs_ticket:
+        text = f"{act.what}: {wish['say']}?"
     else:
         text = f"{act.what}: {title}?"
     tickets.ask(
@@ -577,6 +646,7 @@ def _age(at: object) -> float:
 def _of(q: dict) -> tuple[Action, dict]:
     m = q["action"]["manager"]
     wish = {"say": _line(m.get("say")), "why": _line(m.get("why")), "outside": m.get("outside") is not False}
+    wish |= {k: str(m[k]) for k in ("part", "key") if k in m}
     return ACTIONS.get(m.get("action"), OTHER), wish
 
 
@@ -590,7 +660,7 @@ def _why_over(root: Path, t: dict, q: dict) -> str | None:
         return "this task no longer asks"
     act, wish = _of(q)
     about, m = (_without_ours(t) if act.needs_ticket else None), q["action"]["manager"]
-    if _seen(root, about, wish) != m.get("seen"):
+    if _seen(root, _about(act, about), wish) != m.get("seen"):
         return "the ticket changed since it was asked"
     if set(_holds(root, act, about, wish)) - set(m.get("held") or []):
         return "it now falls under what always asks you first"

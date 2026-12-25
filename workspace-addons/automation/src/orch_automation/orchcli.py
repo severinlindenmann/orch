@@ -70,7 +70,7 @@ def call(root: Path, *args: str, by: bool | str = True, stdin: str | None = None
     `by`: True = the scheduler (BY), a string = that actor (a person pressing a dashboard button), False = no --by.
     `stdin`: text for orch to read (a ticket's texts with --texts-stdin, ORCH-3417), never shown as an argument."""
     try:
-        return _call(root, args, by, stdin)
+        return _call(root, args, by, stdin, timeout)
     finally:
         if tuple(args[:2]) not in _ONLY_READ:
             _changed()
@@ -81,7 +81,7 @@ def _changed() -> None:
     CHANGES += 1
 
 
-def _call(root: Path, args: tuple, by: bool | str, stdin: str | None):
+def _call(root: Path, args: tuple, by: bool | str, stdin: str | None, timeout: int):
     if by is False and "--" not in args and stdin is None:
         got = _here(root, args)
         if got is not None:
