@@ -645,6 +645,7 @@ ACT_ARGS = {
     "session.pin": {"session": TID, "pinned": True},
     "session.name": {"session": TID, "name": "Lunch money"},
     "session.new": {"kind": "empty"},
+    "mcp-app.choose": {"ticket": TID, "id": "0" * 20 + "-" + "a" * 8, "choice": "always"},
     "mcp-app.call": {"app": "a" * 64, "method": "tools/call", "name": "x", "arguments": {}},
     "run.stop": {"ticket": TID},
     "ticket.wait": {"ticket": TID, "clear": True},

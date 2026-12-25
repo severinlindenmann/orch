@@ -437,6 +437,25 @@ test('ORCH-3017: our message shows Read, then Answered with a link to the reply;
   assert.doesNotMatch(view, /message-m_them000000000002-answers/);  // a reply to something unknown says nothing
 });
 
+test('ORCH-5123: a removed workspace keeps its conversation and says why nobody writes there', () => {
+  const c = context();
+  vm.runInContext(`chatDm.contacts = [{ws:'${WS}',name:'Home',can:{chat:false},gone:true,count:2}];
+    chatDm.threads.set('${WS}', {messages:[{id:'1',by:'${WS}',text:'the red bike is ready'},{id:'2',by:'you',text:'lost',state:'failed'}]});`, c);
+  const view = JSON.stringify(c.chatDmThread());
+  assert.match(view, /the red bike is ready/);
+  assert.match(view, /Nobody can write here now, because this workspace is no longer in your list/);
+  assert.match(view, /Not sent\./);
+  assert.doesNotMatch(view, /textarea|Try again|Check the connection|not in your contacts/);
+  assert.match(JSON.stringify(c.chatList()), /row-ws_/);
+});
+test('ORCH-5123: a text waiting for the relay says Not sent yet, not Sending', () => {
+  const c = context();
+  vm.runInContext(`chatDm.threads.set('${WS}', {messages:[{id:'1',by:'you',text:'hi',state:'sending',status:{label:'Not sent yet',tone:'warn'}}]});`, c);
+  const view = JSON.stringify(c.chatDmThread());
+  assert.match(view, /Not sent yet/);
+  assert.doesNotMatch(view, /Sending/);
+});
+
 // ORCH-5724: on a phone Back inside a conversation changed the address to #chat and the screen kept the conversation.
 test('ORCH-5724: Back from an open conversation to #chat shows the list of chats; going there on purpose does not', () => {
   const c = context();
@@ -556,4 +575,21 @@ test('ORCH-5723: no number, no watch', async () => {
   assert.equal(c.chatBadge(), null);
   for (let i = 0; i < 20; i++) await Promise.resolve();
   assert.deepEqual(timers.filter(ms => ms === 5000), []);
+});
+test('ORCH-5126: a file the other workspace sent is a link that saves it; a file sent from here stays a label', () => {
+  const c = context();
+  vm.runInContext(`chatDm.threads.set('${WS}', {messages:[
+    {id:'m_zrs13i91ge7jenen', at:'2026-12-24T12:52:09Z', by:'${WS}', file:{name:'result.md', size:'47 B'}},
+    {id:'m_psl44w1dcuvp44wp', at:'2026-12-24T12:53:09Z', by:'you', file:{name:'brief.pdf', size:'2.0 KB'}, state:'delivered'}]});`, c);
+  const chips = (n, out = []) => { if (n && n.attrs && n.attrs.className === 'chat-file-chip') out.push(n); (n && n.children || []).forEach(k => chips(k, out)); return out; };
+  const [theirs, ours] = chips(c.chatDmThread());
+  assert.equal(theirs.tag, 'a');
+  assert.equal(theirs.attrs.href, '/api/chat/file/m_zrs13i91ge7jenen');
+  assert.equal(theirs.attrs.download, 'result.md');
+  assert.match(JSON.stringify(theirs.children), /result\.md · 47 B/);
+  assert.equal(ours.tag, 'span');
+  assert.equal(ours.attrs.href, undefined);
+  // a shared copy of the page has no file to fetch: the chip is a label there
+  c.snapshot = true;
+  assert.equal(chips(c.chatDmThread())[0].tag, 'span');
 });

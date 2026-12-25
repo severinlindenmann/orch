@@ -566,13 +566,13 @@ function needQuestionRow(item, fill) {
 // A result to check: the card's own OK word (Close it) answers it through the Review page's path (review.answer, after the
 // same 5 s Undo); Comment opens its card on Review. A card that cannot be closed yet (a question still open) opens there.
 // So does one the card itself would keep working on (ORCH-5634: its suggest is 'no', a step left, a part without proof,
-// no picture of the result): the row says what is left and never offers a one-tap Close it.
+// no picture of the result), or whose pull request is not merged yet (ORCH-5893, 'wait'): the row says what is left and never offers a one-tap Close it.
 function needResultRow(item, fill) {
   const t = ticketOf(item.ticket);
   if (!t) return null;
   // the card's short need ("A part you asked for may be missing") when it has one; its long ask names Review's buttons
   const id = 'core:review:' + t.id, card = reviewCardOf(id), need = clean(card?.card?.need || '').replace(/\.?$/, '.');
-  const open = card?.card?.suggest === 'no', left = open ? clean(card.card.left?.title || '').replace(/\.?$/, '.') : '';
+  const open = ['no', 'wait'].includes(card?.card?.suggest), left = open ? clean(card.card.left?.title || '').replace(/\.?$/, '.') : '';
   const here = !snapshot && card && !card.card?.blocked && !open && typeof card.digest === 'string';
   const side = here ? [h('div', {'data-result':id, 'data-fill':fill ? '1' : null, 'data-key':'need-close-' + id}),
     h('a', {className:'btn outline sm', href:needAddress(id), 'data-key':'need-comment-' + id}, 'Comment')]
@@ -653,6 +653,8 @@ function greeting() {
 // The helper step reads the last sign-in check: the chosen tool's own login, or a helper that needs none.
 function helperStep() {
   const H = window.DashHelpers, out = H.helperSignedOut(state.logins), title = 'Sign in your helper';
+  const bad = state.settings?.file_problem;  // ORCH-5110: the list of helpers is empty then, but one may be set up
+  if (bad) return {title:'orch cannot read its settings file', text:clean(bad.text) + ' ' + clean(bad.fix)};
   if (out) {
     const never = H.needNever(out);
     return {title, text:never ? H.SIGN_IN_WHY : H.helperStartReason(state.logins), item:out,
@@ -712,12 +714,13 @@ function home() {
   const waiting = Math.max(0, mainCount - stopped.length - failed.length);
   // what is neither blocked nor a card of Review, quiet at the foot: a login that runs out soon, an add-on's own
   // row, changes to put live, the notes, the merge queue and what is parked
-  const other = groups.filter(g => !broken.includes(g) && !isHelperRow(g.row) && !isFactoryDraftRow(g.row) && (needActs(g.row).length || !g.row.ticket || !g.row.answer?.question));
+  // a background add-on that does not run is the row of Blocked now (stoppedServicesRow), never a second one here (ORCH-5407)
+  const other = groups.filter(g => !broken.includes(g) && g.row.kind !== 'addon:not-running' && !isHelperRow(g.row) && !isFactoryDraftRow(g.row) && (needActs(g.row).length || !g.row.ticket || !g.row.answer?.question));
   const parked = parkedList();
   const also = [...logins.soon.map(loginSoonRow), ...other.map(g => noteRow(g.row)), ...changes.map(changeRow),
     ...(notices.length ? [notesLine(notices), ...(notesOpen ? notices.map(noteRow) : [])] : []), queueLine(queued),
     ...(parked.length ? [parkedLine(parked), ...(parkedOpen ? parked.map(parkedRow) : [])] : [])].filter(Boolean);
-  const banner = [lineBanner(), typeof reviewPausedLine === 'function' ? reviewPausedLine() : null, typeof browseAskBanner === 'function' ? browseAskBanner() : null, updateCheckCard(), autoUpdateNote()];
+  const banner = [typeof brokenFilesBanner === 'function' ? brokenFilesBanner() : null, lineBanner(), typeof reviewPausedLine === 'function' ? reviewPausedLine() : null, typeof browseAskBanner === 'function' ? browseAskBanner() : null, updateCheckCard(), autoUpdateNote()];
   const day = now().toLocaleDateString('en-GB', {weekday:'long', day:'numeric', month:'long'});
   const said = day + (needCount ? ' · ' + needCount + (needCount === 1 ? ' thing needs you' : ' things need you') : '');
   // ORCH-3904: the phone keeps the top bar with New ticket, so Home has no second one (it had, ORCH-1698)

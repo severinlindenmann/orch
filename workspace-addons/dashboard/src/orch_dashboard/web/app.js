@@ -98,6 +98,7 @@ const sameTicket = (t, id) => t && (String(t.id) === String(id) || (typeof t.key
 // ORCH-522: the live state holds open and recently finished tickets, as rows cut short ("slim": the last history lines
 // and proofs). The ticket page reads one whole ticket from GET /api/ticket/<id>, kept here; a newer live row reads it again.
 const fullTickets = new Map(), fullLoading = new Set(), fullMissing = new Set();
+const brokenTickets = new Map();  // the asked id or key -> {text, sure}: its ticket file is broken (ORCH-5108)
 function loadFullTicket(ref) {
   const key = String(ref);
   if (snapshot || fullLoading.has(key)) return null;
@@ -112,7 +113,7 @@ function loadFullTicket(ref) {
   // without an early read the read starts at once, as before
   const first = fresh ? Promise.resolve(fresh).then(b => b?.ticket && sameTicket(b.ticket, key) ? b : null, () => null).then(b => b || read()) : read();
   return first
-    .then(body => { const t = body?.ticket; if (t?.id) { fullTickets.set(t.id, t); fullMissing.delete(key); } else if (body) fullMissing.add(key); return t || null; })
+    .then(body => { const t = body?.ticket; if (body?.broken?.text) brokenTickets.set(key, body.broken); else brokenTickets.delete(key); if (t?.id) { fullTickets.set(t.id, t); fullMissing.delete(key); } else if (body) fullMissing.add(key); return t || null; })
     .catch(() => { fullMissing.add(key); return null; })
     .finally(() => { fullLoading.delete(key); if (typeof render === 'function') render(); });
 }
@@ -480,6 +481,7 @@ function holdsPlace(node) {
   if (node.nodeType !== 1 || typeof document !== 'object') return false;
   const at = document.activeElement;
   if (at && at !== document.body && node.contains(at)) return true;
+  if (node.querySelector('iframe.chat-app-frame')) return true;  // a frame that is moved loads again: the app in it would start over (ORCH-4673)
   try { return node.matches(':popover-open') || !!node.querySelector(':popover-open'); } catch (_) { return false; }  // a browser without popovers
 }
 function reconcile(target, source) {
@@ -737,6 +739,7 @@ function spacesNav(here, navLink) {
   };
   return fragment(navLink('#spaces', 'Spaces', 'space'), list.length ? h('div', {className:'nav-sub', 'data-key':'nav-spaces'}, list.map(item)) : null);
 }
+let busyKey = '';  // the button that lost the keyboard while it saves (render gives it back)
 function render(arrived = new Set()) {
   if (!state) return;
   // ORCH-2159: changing Tickets filters is an in-page update. Keep the search input, caret and scroll.
@@ -884,6 +887,14 @@ function render(arrived = new Set()) {
   renderedRoute = r.hash;
   if (!active?.isConnected && activeKey && !document.querySelector('dialog[open]')) {
     [...document.querySelectorAll('a,button,summary')].find(n => nodeKey(n) === activeKey)?.focus({preventScroll:true});
+  }
+  // ORCH-5516: a pressed switch or button is off while it saves, and the browser takes the keyboard from it: it gets it back when
+  // it is on again, unless the person went on to something else in between.
+  if (changed) busyKey = '';
+  else if (active?.isConnected && active.disabled && activeKey) busyKey = activeKey;
+  else if (busyKey) {
+    const back = document.activeElement === document.body ? [...document.querySelectorAll('button')].find(n => nodeKey(n) === busyKey) : null;
+    if (!back?.disabled) { back?.focus({preventScroll:true}); busyKey = ''; }
   }
   const soft = typeof SoftNav === 'object' ? SoftNav : null;
   // Another kind of page, or the focused control went with the old page: the keyboard place and a screen reader

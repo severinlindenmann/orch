@@ -111,6 +111,12 @@ test('the router: a #review link to a Space card opens it in that Space\'s Revie
   assert.doesNotMatch(sp, /plan-needs/, 'the Work tab has no Needs you list any more');
 });
 
+test('the Review tab of a Space has a page heading for a screen reader (ORCH-5422)', () => {
+  const fold = /className:'space-fold'[\s\S]*?space-fold-prog/.exec(read('pages/spaces.js'))[0];
+  assert.equal(fold.match(/h\('h1'/g)?.length, 1);
+  assert.match(fold, /h\('h1', \{className:'sr-only'\}, clean\(d\.name\)/);
+});
+
 // ---- ORCH-5456: the pages beside Home and Review that read the needs-you list (found after the merge of ORCH-4412) ----
 // ctx with pages/pulse.js and pages/livewall.js loaded on top of the real home.js / review.js
 function ctxWith(files, over = {}, more = {}) {
@@ -165,6 +171,8 @@ test('ORCH-5456 search: a result to check in a Space opens that Space\'s Review,
   const rep = TICKETS.find(t => t.id === 't_rep001'), fly = TICKETS.find(t => t.id === 't_fly001');
   assert.equal(searchNeedRow({ticket:rep.id, question:null}, 0, rep, 'PER-190', TRIP.id).href, '#space/' + TRIP.id + '/review');
   assert.equal(searchNeedRow({ticket:rep.id, question:null}, 0, rep, 'PER-190', '').href, '#review');
+  const left = searchNeedRow({ticket:rep.id, question:null, stopped:'reviewer:unsure'}, 0, rep, 'PER-190', '');
+  assert.equal(left.label, 'Sort the trip tickets is ready to check', 'ORCH-5711: a result the Reviewer left, not stopped work'); assert.equal(left.href, '#review');
   const q = searchNeedRow({ticket:fly.id, question:'q1'}, 1, fly, 'PER-166', TRIP.id);
   assert.deepEqual([q.kind, q.href, q.label, q.id], ['question', '#ticket/t_fly001', 'Flights to book now', 'need-1']);
   // the palette asks the page which Space an item is in (pages/home.js itemSpace)

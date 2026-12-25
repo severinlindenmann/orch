@@ -240,6 +240,16 @@ test('other errors show the message and bring the card back', async () => {
   assert.equal(toasts[0].m, 'Not allowed.'); assert.equal(decks.length, 2);
 });
 
+test('ORCH-4882: a refused answer opens its own card again, not the next one', async () => {
+  const api = fakeApi([[card('a'), card('b'), card('c')]], async () => ({ok: false, error: {code: 'refused', message: 'Pick an option again.'}}));
+  const {decks} = await mount(api);
+  decks[0].o.onDecide(decks[0].items[0], 'ok', null);
+  decks[0].answers.a = {}; decks[0].index = 1;  // the deck moved on to b while the answer was saved
+  await flush(); await flush();
+  const last = decks[decks.length - 1];
+  assert.equal(last.items[last.o.start].id, 'a');
+});
+
 test('ORCH-2182: the deck is drawn again when the decision-first switch changes (settings that came late too)', async () => {
   let on = false;
   const api = fakeApi([[card('a')]]);
@@ -929,6 +939,17 @@ test('ORCH-5197: what was refused or answered meanwhile is named, the rest stays
   decks[0].o.onDecide(decks[0].items[0], 'ok', {picked: 'Wait'}); await flush(); await flush();
   assert.deepEqual(plain(toasts), [{m: 'Pull request #5899: Lea answered it at 09:10. Pull request #5730: the question changed, look at it again. The other 2 answers are saved.', k: 'error'}]);
   assert.deepEqual([...decks.at(-1).items].map(i => i.id), ['core:q:t_1:q3'], 'the changed one waits again');
+  page.destroy();
+});
+
+test('ORCH-4882: a refused joint card is the one on screen again, not the next one', async () => {
+  const answer = async () => ({ok: false, error: {code: 'refused', message: 'Pick an option again.'}});
+  const {decks, page} = await mount(fakeApi([[...four(), plainQ()]], answer));
+  decks[0].o.onDecide(decks[0].items[0], 'ok', {picked: 'Wait'});
+  decks[0].answers[decks[0].items[0].id] = {}; decks[0].index = 1;  // the deck moved on while the answers were saved
+  await flush(); await flush();
+  const last = decks.at(-1);
+  assert.equal(last.items[last.o.start].id, 'joint:t_1:abc');
   page.destroy();
 });
 
