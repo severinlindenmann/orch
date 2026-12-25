@@ -354,7 +354,11 @@ final class Workspaces: NSObject, NSMenuDelegate {
     /// orch's id of the workspace with this name (the name a workspace hands Companion with its wanted file);
     /// nil when no or several workspaces have it.
     func id(named name: String) -> String? {
-        let m = rows().filter { $0.name == name || wantedName($0.name) == name }
+        // the last test: an orch from before ORCH-5635 cut the name first, so a cut that ended on a space lost it
+        let m = rows().filter {
+            let w = wantedName($0.name)
+            return $0.name == name || w == name || (w.hasSuffix(" ") && String(w.dropLast()) == name)
+        }
         return m.count == 1 ? m[0].id : nil
     }
 

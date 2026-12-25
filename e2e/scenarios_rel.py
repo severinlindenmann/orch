@@ -725,3 +725,83 @@ def r20(e):
     second = made("R20 a second request")
     check(len(second) == 1 and second[0]["questions"] == [], f"a started ticket with no card: {second}")
     check(runs_reach(base + 3) == base + 3, f"the second request did not start by itself ({_agent_runs(log)} of {base + 3})")
+
+
+@scenario("R21")
+def r21(e):
+    """ORCH-5122: a message the relay refused is not shown as sent. Pilatus and Reports are paired and have talked;
+    the admin takes the pair away; before Pilatus refreshes its list, its helper writes to Reports by name and hands
+    it a task. Both are refused, in words that name Reports and the next step (never "this id"). After the admin gave
+    the pair back: neither is a line of the sent log, nothing waits, Reports never gets them, and the conversation
+    and `orch ticket show` say "Not sent" with the reason (before: "Sent" and "Waiting for Reports"). With a browser
+    here, Chat > Reports in the dashboard is checked too (pictures at 1280, 1920 and 390 into E2E_SHOTS)."""
+    i = ids(e)
+    name = e.label("Reports")
+    text, task = "R21 are you still there?", "R21 draw the logo"
+    e.orch("Pilatus", "relay", "refresh")
+    pt = e.orchj("Pilatus", "ticket", "new", "R21 parts order")["id"]
+    e.orch("Pilatus", "relay", "send", name, "R21 first hello", "--ticket", pt)
+    rules = (e.rel.admin.call("GET", "/admin/api/rules").json() or {}).get("rules", [])
+    apart = [r for r in rules if {r["from"], r["to"]} != {i["Pilatus"], i["Reports"]}]
+
+    def put(rs, what):
+        r = e.rel.admin.call("PUT", "/admin/api/rules", {"rules": rs})
+        check(r.status == 200, f"{what}: {r}")
+
+    put(apart, "take the pair away")
+    try:
+        rc, out, err = e.orch("Pilatus", "relay", "send", name, text, "--ticket", pt, ok=False)
+        said = out + err
+        check(rc != 0, f"a text to a workspace the admin took away was not refused: {said[-200:]}")
+        check(f"{name} is not in your list yet" in said and "orch relay refresh" in said and "with this id" not in said,
+              f"the refusal does not name {name} and the next step: {said[-300:]}")
+        rc, out, err = e.orch("Pilatus", "relay", "delegate", name, task, "--text", "in blue", "--ticket", pt, ok=False)
+        check(rc != 0 and f"{name} is not in your list yet" in out + err, f"the task was not refused in words: {(out + err)[-300:]}")
+    finally:
+        put(rules, "give the pair back")
+    e.accept_relay_peers()
+    e.orch("Pilatus", "relay", "refresh")
+
+    log = e.ws("Pilatus") / ".orch" / "run" / "relay" / "sent.jsonl"
+    sent = [json.loads(ln).get("preview") for ln in log.read_text().splitlines()] if log.is_file() else []
+    check("R21 first hello" in sent and text not in sent and task not in sent, f"the sent log keeps a refused message: {sent[-5:]}")
+    waits = list((e.ws("Pilatus") / ".orch" / "outbox").glob("m_*.json"))
+    check(not waits, f"a refused message waits in the outbox: {[w.name for w in waits]}")
+    got = [str((m.get("body") or {}).get("text") or (m.get("body") or {}).get("title") or "") for m in inbox(e, "Reports")]
+    check("R21 first hello" in got and text not in got and task not in got, f"Reports' inbox: {got[-5:]}")
+
+    rows = e.orchj("Pilatus", "chat", "thread", i["Reports"], by="human:e2e")["messages"]
+    label = lambda m: (m.get("status") or {}).get("label") or ""  # noqa: E731
+    first = [m for m in rows if m.get("text") == "R21 first hello"]
+    refused = [m for m in rows if m.get("text") == text]
+    handed = [m for m in rows if (m.get("task") or {}).get("title") == task]
+    check(len(first) == 1 and not label(first[0]).startswith("Not sent"), f"the text that went out: {first}")
+    check(len(refused) == 1 and label(refused[0]).startswith(f"Not sent: {name} is not in your list yet"),
+          f"Chat does not say the refused text was not sent: {refused}")
+    check(len(handed) == 1 and label(handed[0]) == "Not sent" and "not in your list yet" in handed[0]["task"].get("note", ""),
+          f"Chat does not say the refused task was not sent: {handed}")
+    shown = e.orch("Pilatus", "ticket", "show", pt)[1]
+    check(f"{name}: Not sent: " in shown and "Waiting for" not in shown, f"orch ticket show: {shown[-400:]}")
+    return "refused text and task are Not sent, with the reason" + _r21_dashboard(e, i["Reports"], text, task)
+
+
+def _r21_dashboard(e, ws: str, text: str, task: str) -> str:
+    """Chat > Reports in Pilatus' dashboard, like a person sees it. Needs node and Playwright; without them the
+    checks above still count."""
+    from scenarios_look import browser_half, find_node, find_pw_dir
+
+    if not find_pw_dir() or not find_node(e.path):
+        return "; dashboard not checked (no browser here)"
+    rc, out, err = e.addon_add("Pilatus", "dashboard")
+    check(rc == 0, f"addon add dashboard: {(err or out)[-300:]}")
+    try:
+        e.orch("Pilatus", "start", "--no-open")
+        url = next((a["url"] for r in e.orchj("Pilatus", "status") for a in r["addons"] if a["addon"] == "dashboard"), "")
+        launch = next((x["url"] for x in e.orchj("Pilatus", "start", "--print-launch-url").get("launch") or []
+                       if x.get("addon") == "dashboard"), "")
+        check(url and "#launch=" in launch, "the dashboard did not start with a sign-in link")
+        got = browser_half(e, "dash_refused_text.cjs", url, launch, ws, text, task, os.environ.get("E2E_SHOTS", ""))
+        check(not got["errors"] and got["noOverflow"], f"dashboard: errors or a cut-off layout: {got}")
+        return f"; Chat in the dashboard says so too ({len(got['shots'])} pictures)"
+    finally:
+        e.sh(["orch", "stop", "--all"], cwd=e.path_of("Pilatus"))
