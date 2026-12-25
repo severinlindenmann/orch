@@ -382,12 +382,14 @@ def _want(root: Path, task: Task, found: list[tuple[str, str]], entry: dict, now
     try:
         wishes = task.want(root, now, found) if task.want else []
         if task.judge:
-            new = any(k not in set(row.get("keys") or []) for k, _ in found)
-            if (why := managerruns.wanted(root, row, new, now)) is not None:
+            keys = [k for k, _ in found]
+            if (why := managerruns.wanted(root, row, keys, now)) is not None:
                 entry["no_ai"] = why
             else:
                 with _change(root) as state:
-                    _task_row(state, task.id)["judged"] = now
+                    old = _task_row(state, task.id).get("judged") or {}
+                    kept = {k: at for k, at in old.items() if 0 <= now - at < managerruns.AGAIN}
+                    _task_row(state, task.id)["judged"] = {**kept, **dict.fromkeys(keys, now)}
                 ran = managerruns.judge(root, task, found, entry["outside"])
                 entry["outside"] = ran["outside"]
                 entry["ai"] = {k: v for k, v in ran.items() if k not in ("wishes", "outside")}

@@ -21,7 +21,7 @@ from orch import brake, dispatcher, inbox_suggest, managercost, managerrights, r
 from orch.errors import Refused
 
 SMALL, BIG = "haiku", "sonnet"
-AGAIN = 24 * 3600  # the same finding is judged again after this long
+AGAIN = 4 * 3600  # the same finding is judged again after this long, also when it was gone in between
 MEMORY_MAX = 4000
 FACTS_MAX = 12_000
 ANSWER_TOKENS = 4000  # the most an answer is counted with before it is there
@@ -70,9 +70,17 @@ def digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
 
 
-def save_memory(root: Path, text: str, by: str, outside: bool = False, seen: str | None = None) -> dict:
-    """Write the whole page. A person's save takes the outside mark off: they read it. `seen`: the digest of
-    the page they had open; another one by now is refused."""
+def save_memory(
+    root: Path,
+    text: str,
+    by: str,
+    outside: bool = False,
+    seen: str | None = None,
+    read: bool = True,
+) -> dict:
+    """Write the whole page. A person's save takes the outside mark off. `seen`: the digest of
+    the page they had open; another one by now is refused. `read`: they had the whole page before them (not when
+    they only add a line)."""
     from orch import managerservice
 
     text = "\n".join(line.rstrip() for line in str(text).replace("\r\n", "\n").split("\n")).strip()
@@ -86,9 +94,9 @@ def save_memory(root: Path, text: str, by: str, outside: bool = False, seen: str
         if seen is not None and digest(memory(root)["text"]) != seen:
             raise Refused("The page changed meanwhile. Open it again, then save.")
         mark = _mark_path(root)
-        if person:
+        if person and read:
             mark.unlink(missing_ok=True)
-        elif outside or by != managerservice.BY:  # a helper may have read anything
+        elif not person and (outside or by != managerservice.BY):  # a helper may have read anything
             runs._atomic(mark, "1\n")
         runs._atomic(_memory_path(root), text + "\n" if text else "")
     return memory(root)
@@ -106,11 +114,12 @@ def _data(root: Path, text: str, most: int) -> str:
 def _lately(root: Path) -> list[str]:
     from orch import managerservice
 
-    out = []
+    out = []  # only orch's own words: what a run said may come from someone outside
     for r in managerservice.record(root, 200):
         for d in r.get("did") or []:
             who = "the person said yes" if d.get("how") == "yes" else d.get("how")
-            out.append(f"{r.get('at')} {d.get('text')} {d.get('key') or ''}: {who}")
+            act = managerrights.ACTIONS.get(d.get("action"), managerrights.OTHER)
+            out.append(f"{r.get('at')} {act.what} {d.get('key') or ''}: {who}")
     return out[-LATELY:]
 
 
@@ -151,7 +160,12 @@ def _most(model: str, text: str) -> float:
 
 
 def _call(root: Path, task_id: str, model: str, text: str) -> dict | None:
-    """One counted call: {"answer": parsed or None}; None when it does not fit under the limit."""
+    """One counted call: {"answer": parsed or None}; None when it does not fit under the limit, or it was
+    switched off or paused meanwhile."""
+    from orch import managerservice
+
+    if brake.paused(root) is not None or not managerservice.is_on(root):
+        return None
     most = _most(model, text)
     if not managercost.reserve(root, task_id, most):
         return None
@@ -166,13 +180,15 @@ def _call(root: Path, task_id: str, model: str, text: str) -> dict | None:
     return {"answer": parse(answer)}
 
 
-def wanted(root: Path, row: dict, new: bool, now: float) -> str | None:
-    """Why no AI run for this finding now ("limit", "again", "busy"), or None when one is due."""
+def wanted(root: Path, row: dict, keys: list[str], now: float) -> str | None:
+    """Why no AI run for these findings now (paused, off, full, again, busy), or None when one is due."""
+    if brake.paused(root) is not None:
+        return "paused"
     state = managercost.today(root)["state"]
     if state in ("off", "full"):
         return state
-    judged = row.get("judged")
-    if not new and isinstance(judged, (int, float)) and 0 <= now - judged < AGAIN:
+    judged = row.get("judged") or {}
+    if all(k in judged and 0 <= now - judged[k] < AGAIN for k in keys):
         return "again"
     if dispatcher.budget_hold(root, now) is not None:  # every subscription is at its limit
         return "busy"

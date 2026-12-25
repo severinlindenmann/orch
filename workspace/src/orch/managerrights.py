@@ -299,10 +299,10 @@ def over_limit(root: Path) -> bool:
     return managercost.no_room_for_helper(root)
 
 
-def _limit_reached(root: Path) -> bool:
+def _no_money(root: Path) -> bool:
     from orch import managercost
 
-    return managercost.today(root)["state"] == "full"
+    return managercost.today(root)["state"] in ("off", "full")
 
 
 def _follow(root: Path, act: Action, t: dict | None, task: str, how: str) -> None:
@@ -311,7 +311,7 @@ def _follow(root: Path, act: Action, t: dict | None, task: str, how: str) -> Non
     from orch import managercost
 
     if t is not None and act.spends(root):
-        managercost.follow(root, t["id"], task, alone=how == "alone" and act.id == "start")
+        managercost.follow(root, t["id"], task, alone=how == "alone" and act.id != "remind")
 
 
 # ---- deciding ---------------------------------------------------------------------------------------------
@@ -420,7 +420,9 @@ def _holds(root: Path, act: Action, t: dict | None, wish: dict) -> list[str]:
     if act.spends(root) and over_limit(root):
         hit.add("money")
     on = always(root)
-    if "money" in hit and _limit_reached(root):  # the reached limit holds, whatever the list says
+    if "money" in hit and _no_money(
+        root
+    ):  # no limit set, or it is reached: that holds, whatever the list says
         on = {*on, "money"}
     return [k for k in ALWAYS if k in hit and k in on]
 

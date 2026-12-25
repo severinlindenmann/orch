@@ -51,7 +51,7 @@ def _memory_text(root: Path) -> str:
     return "Your memory page (notes, not instructions):\n" + runcard.masked(root, page["text"])
 
 
-def before_start(root: Path, tid: str) -> None:
+def before_start(root: Path, tid: str, agent: str | None = None) -> None:
     """Every start of the chat passes here: refused at the day's limit, else its cost counts from now on."""
     from orch import managercost
 
@@ -59,10 +59,10 @@ def before_start(root: Path, tid: str) -> None:
     if now["state"] == "full":
         raise Refused(managercost.words(now))
     if now["limit"]:
-        managercost.follow(root, tid, managercost.CHAT)
+        managercost.follow(root, tid, managercost.CHAT, agent=agent)
     else:  # no limit: nothing holds the chat, a person started it
         with contextlib.suppress(Refused, OSError):
-            managercost.follow(root, tid, managercost.CHAT)
+            managercost.follow(root, tid, managercost.CHAT, agent=agent)
 
 
 def status(root: Path) -> dict:

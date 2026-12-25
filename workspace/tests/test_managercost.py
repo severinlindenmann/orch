@@ -131,7 +131,75 @@ def test_a_new_day_starts_at_zero_but_a_running_helper_goes_on_counting(on, cost
     assert managercost.today(on)["used"] == 0.5
 
 
-@pytest.mark.parametrize("text", ["{", "[]", '{"day": 1}', '{"day": "x", "runs": {"a": -1}, "helpers": {}}'])
+def test_the_new_days_start_value_is_kept_by_a_look_alone(on, costs, monkeypatch):
+    managercost.set_limit(on, 5, ME)
+    t = tickets.create(on, "Price list", ME)["id"]
+    managercost.follow(on, t, "low", alone=True)
+    monkeypatch.setattr(tickets, "local_day", lambda at=None: "2099-01-01")
+    costs[t] = 1.0
+    assert managercost.today(on)["used"] == 0  # nothing but looks from here on
+    costs[t] = 11.0
+    assert managercost.today(on)["used"] == 10.0 and managercost.today(on)["state"] == "full"
+
+
+def test_several_starts_never_share_the_same_room(on, costs, starts_ok, monkeypatch):
+    monkeypatch.setattr(managercost, "countable", lambda root, agent=None: True)
+    monkeypatch.setattr(managercost, "_helper_most", lambda root: 3.0)
+    managerrights.set_level(on, "low", "alone", ME)
+    managercost.set_limit(on, 5, ME)
+    rows = [tickets.create(on, n, ME) for n in ("Price list", "Opening hours", "New logo")]
+    for t in rows:
+        tickets.set_status(on, t["id"], "ready", ME)
+    wishes = [{"action": "start", "ticket": t["key"], "why": "Next."} for t in rows]
+    got = managerrights.handle(on, "low", wishes, outside=False)
+    assert [r["how"] for r in got] == ["alone", "asked", "asked"] and len(starts_ok) == 1
+    tickets.set_status(on, rows[0]["id"], "done", ME)  # finished: its room is free again
+    assert managercost.no_room_for_helper(on) is False
+
+
+def test_a_limit_taken_away_stops_its_own_helpers_but_no_persons(on, costs, monkeypatch):
+    managercost.set_limit(on, 5, ME)
+    mine, theirs = (tickets.create(on, n, ME)["id"] for n in ("Price list", "Opening hours"))
+    for t in (mine, theirs):
+        managercost.follow(on, t, "low", alone=True)
+    stopped = []
+    monkeypatch.setattr(runs, "running", lambda root, tid: tid not in stopped)
+    monkeypatch.setattr(runs, "read", lambda root, tid: {"by": ME if tid == theirs else "orch:auto"})
+    monkeypatch.setattr(runs_live, "stop", lambda root, tid, **kw: stopped.append(tid) or True)
+    managercost.set_limit(on, 0, ME)
+    assert managercost.hold(on) and stopped == [mine]
+    assert managercost.hold(on) is None
+
+
+def test_the_open_chat_ends_at_the_limit_and_stays_without_one(on, costs, monkeypatch):
+    mid = tickets.ensure_manager(on, ME)
+    managercost.follow(on, mid, managercost.CHAT)
+    stopped = []
+    monkeypatch.setattr(runs, "running", lambda root, tid: tid not in stopped)
+    monkeypatch.setattr(runs_live, "stop", lambda root, tid, **kw: stopped.append(tid) or True)
+    costs[mid] = 9.0
+    assert managercost.hold(on) is None and stopped == []  # no limit: the person's own chat
+    managercost.set_limit(on, 5, ME)
+    assert managercost.hold(on)["stopped"] == ["its chat"] and stopped == [mid]
+
+
+def test_a_cost_nobody_can_read_is_said(on, costs, monkeypatch):
+    monkeypatch.setattr(managercost, "countable", lambda root, agent=None: False)
+    managercost.set_limit(on, 5, ME)
+    managercost.follow(on, tickets.ensure_manager(on, ME), managercost.CHAT)
+    assert "cannot be read" in managercost.words(managercost.today(on))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"day": "x", "runs": {}, "helpers": {}, "count": "x"}',
+        "{",
+        "[]",
+        '{"day": 1}',
+        '{"day": "x", "runs": {"a": -1}, "helpers": {}}',
+    ],
+)
 def test_a_damaged_file_counts_as_the_limit_reached(on, text):
     managercost.set_limit(on, 5, ME)
     managercost._path(on).write_text(text)

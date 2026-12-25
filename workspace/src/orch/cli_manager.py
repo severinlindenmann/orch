@@ -108,7 +108,7 @@ def dispatch(args, root: Path) -> bool:
         elif args.add is not None:
             new = f"{page['text'].rstrip()}\n{args.add}".strip()
             seen = managerruns.digest(page["text"])
-            page = managerruns.save_memory(root, new, _who(args), seen=seen)
+            page = managerruns.save_memory(root, new, _who(args), seen=seen, read=False)
         text = page["text"].rstrip() or "The memory page is empty."
         if page["outside"]:
             text += "\n\nIt holds words from outside: until a person saves it, the Manager only asks."
@@ -182,7 +182,9 @@ def _entry_text(r: dict) -> str:
         return f"{at}  Undone by {r.get('by')}: {r.get('text')}"
     if r.get("why") == "limit":
         text = f"{at}  The limit of ${r.get('limit')} a day is reached: no more AI today"
-        return text + (f". Helpers stopped: {', '.join(r['stopped'])}" if r.get("stopped") else "")
+        if not r.get("limit"):
+            text = f"{at}  The limit is 0: no AI"
+        return text + (f". Stopped: {', '.join(r['stopped'])}" if r.get("stopped") else "")
     if "limit" in r:
         return f"{at}  Limit set to ${r['limit']} a day by {r.get('by')}"
     if "may" in r:
@@ -212,6 +214,7 @@ NO_AI = {
     "off": "no limit is set",
     "full": "the limit for today is reached",
     "again": "it thought about this lately",
+    "paused": "automation is paused",
     "busy": "the AI subscription is at its own limit",
 }
 

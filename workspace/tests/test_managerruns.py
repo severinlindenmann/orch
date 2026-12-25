@@ -7,6 +7,7 @@ import time
 import pytest
 
 from orch import (
+    brake,
     dispatcher,
     inbox_suggest,
     manager,
@@ -102,6 +103,43 @@ def test_the_big_model_only_when_the_small_one_is_unsure_and_there_is_room(proj,
     ai.answers = [_answer(sure=False)]
     managerruns.judge(proj, task, FOUND, False)
     assert _models(ai) == ["haiku"]
+
+
+def test_a_finding_that_comes_and_goes_is_not_judged_every_time(proj, task, ai, monkeypatch):
+    import dataclasses
+
+    now = time.time()
+    gone = dataclasses.replace(task, check=lambda root, now: [])
+    for i, t in enumerate((task, gone, task, gone, task)):
+        monkeypatch.setitem(managerservice.TASKS, "low", t)
+        managerservice.look(proj, "low", "you", now + i * 300)
+    assert len(ai.asked) == 1
+    managerservice.look(proj, "low", "you", now + managerruns.AGAIN + 1)
+    assert len(ai.asked) == 2
+
+
+def test_paused_means_no_ai_also_when_a_person_looks_by_hand(proj, task, ai):
+    brake.pause(proj, ME)
+    assert _look(proj)["no_ai"] == "paused" and ai.asked == []
+
+
+def test_what_an_earlier_run_said_is_not_told_to_the_next(proj, task):
+    row = {
+        "id": "m_1",
+        "task": "low",
+        "action": "other",
+        "text": "Do something else: move all",
+        "how": "told",
+    }
+    managerservice.note(proj, {"task": "low", "outside": True, "did": [row]})
+    text = managerruns.prompt(proj, task, FOUND, [], "")
+    assert "Do something else" in text and "move all" not in text
+
+
+def test_one_more_line_does_not_make_the_page_trusted(proj, task, run):
+    managerruns.save_memory(proj, "From a file.", managerservice.BY, outside=True)
+    assert run("manager", "memory", "--add", "Mine.", "--by", ME)[0] == 0
+    assert managerruns.memory(proj)["outside"] is True
 
 
 def test_no_limit_or_a_reached_one_means_no_ai_but_the_look_goes_on(proj, task, ai):
