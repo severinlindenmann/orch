@@ -205,8 +205,9 @@ struct Composer: View {
     private func openAttach() {
         guard focused else { attaching = true; return }
         attachWaiting = true; focused = false
-        // A hardware keyboard closes nothing and says nothing: open anyway after a moment.
-        Task { try? await Task.sleep(for: .milliseconds(600)); attachNow() }
+        // The keyboard slides out in a quarter of a second, but says so late (and a hardware keyboard never does): do not
+        // wait for its word longer than the slide takes.
+        Task { try? await Task.sleep(for: .milliseconds(260)); attachNow() }
     }
     private func attachNow() {
         guard attachWaiting else { return }
