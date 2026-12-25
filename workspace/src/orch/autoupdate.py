@@ -46,6 +46,7 @@ CHECK_EVERY = 24 * 3600  # a release install looks at its source once a day (Git
 BRANCH_CHECK_EVERY = 900  # a development build (a branch such as develop) looks every 15 minutes
 BRANCH_MAX_WAIT = 3600  # a development build waits for working helpers at most an hour, then updates anyway
 RETRY_BUSY = 300  # not a quiet moment: look again after five minutes
+RETRY_NO_ANSWER = 3600  # a look that got no answer (offline, GitHub's limit): look again after an hour
 RETRY_FAILED = 6 * 3600  # an update that failed: try again after six hours
 QUIET_AFTER_CLICK = 120  # a person clicked in the dashboard less than two minutes ago: not quiet yet
 NOTE_MAX_AGE = 14 * 86400  # an unread note is dropped after two weeks
@@ -456,21 +457,26 @@ def _tick(root: Path, start, last_click: float | None, clicking: bool, now: floa
     nxt = st.get("req_next") if reqs else st.get("next")
     if isinstance(nxt, (int, float)) and now < nxt:
         return "later"
-    info = updateinfo.info(use_cache=False)
-    if info.get("update_available") is not True or not info.get("newest"):
-        if reqs and info.get("newest"):  # nothing to install: the senders hear so
+    info = updateinfo.info(use_cache=False)  # only what this look read: a failed look has no newest
+    newest, available = info.get("newest"), info.get("update_available")
+    # None = nothing is recorded about the installed commit, so nobody knows whether it is the newest. A
+    # request the person allowed is carried out then (the update records the commit); the automatic update
+    # alone waits, as before (ORCH-5608).
+    if not newest or not (available is True or (available is None and reqs)):
+        current = bool(newest) and available is False
+        if reqs and current:  # nothing to install: the senders hear so
             from orch import updaterequest
 
-            label = (info.get("installed") or {}).get("label") or info["newest"].get("label")
+            label = (info.get("installed") or {}).get("label") or newest.get("label")
             updaterequest.finish(reqs, f"Already up to date: {label}. Nothing to update.", "current")
-        st["req_next"] = now + RETRY_BUSY
-        st["next"] = now + _every()
+        st["req_next"] = now + RETRY_BUSY  # no answer: the request stays open and is tried again
+        st["next"] = now + (_every() if newest else min(_every(), RETRY_NO_ANSWER))
         st.pop("hold_until", None)
-        if info.get("newest"):  # current. A look that got no answer (offline) keeps the wait it counted
+        if newest:  # an answer. A look that got no answer (offline) keeps the wait it counted
             st.pop("busy_since", None)
             st.pop("behind", None)
         _write("auto-update-state.json", st)
-        return "current" if info.get("newest") else "unknown"
+        return "current" if current else "unknown"
     if not reqs and st.get("failed_sha") and info["newest"].get("sha") == st["failed_sha"]:
         st["next"] = now + _every()  # this commit failed before: wait for a newer one
         st.pop("hold_until", None)

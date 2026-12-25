@@ -775,7 +775,8 @@ def test_an_unmerged_pull_request_and_a_second_look_only_say_so(tk, run):
     for r in t["refs"]:  # as the pull-requests add-on keeps them
         r.update(kind="github-pr", status="ready to merge")
     assert review.check_card(t, root)["then"] == (
-        "The ticket is done, although pull request #12 is not merged yet. Nothing else starts."
+        "The ticket is done, although pull request #12 is not merged yet. Nothing else starts. "
+        "Nobody looks after the merge then."
     )
     lookreview.queue(root, tid, "the look of a page changed")
     t = tickets.load(root, tid)

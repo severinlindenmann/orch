@@ -213,9 +213,56 @@ final class AcceptOnPhoneTests: XCTestCase {
         let second = try unsigned("m_unsigned00000002")
         model.testMerge([first, second])
         XCTAssertFalse(model.messages.contains { $0.message.from == ws }, "never shown while the switch is on")
-        XCTAssertEqual(model.notValid[ws], [first.id, second.id], "counted as not shown")
+        XCTAssertEqual(model.needsUpdate[ws], [first.id, second.id], "counted as not shown")
+        XCTAssertNil(model.notValid[ws], "held back by the switch only: nothing was changed (ORCH-5621)")
         XCTAssertTrue(defaults.bool(forKey: AppModel.signedOnlyKey))
         let next = start()
         XCTAssertTrue(next.signedOnly, "kept on this phone across a restart")
+    }
+
+    /// ORCH-5621: a message only the switch holds back (no envelope, workspace not accepted) is counted apart from a
+    /// changed one and its line never says "changed"; turning the switch off empties that count without a restart.
+    func testHeldBackBySwitchIsNotCalledChangedAndClearsWhenTheSwitchGoesOff() async throws {
+        let suite = "held-back-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        defaults.set(true, forKey: AppModel.installedMarkerKey)
+        defaults.set(true, forKey: AppModel.signedOnlyKey)
+        let model = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir, speechCache: dir.appendingPathComponent("sp"),
+                             systemAudioControls: false, defaults: defaults)
+        XCTAssertTrue(model.signedOnly)
+        let wsKey = Curve25519.Signing.PrivateKey()
+        let raw = [UInt8](wsKey.publicKey.rawRepresentation)
+        let ws = "ws_abcdefghij"
+        model.testSetWorkspaces([Workspace(id: ws, name: "Dev", description: nil, tags: [], online: true, lastSeen: nil, openQuestions: 0,
+                                           signingKey: WorkspaceKey(alg: "ed25519", publicKey: MessageSignature.b64urlEncode(raw), keyId: MessageSignature.keyId(raw)))])
+        func incoming(_ id: String, envelope: [String: Any]? = nil) throws -> PhoneMessage {
+            var message: [String: Any] = ["id": id, "from": ws, "to": "phones", "type": "text", "created_at": "2026-11-21T10:00:00Z",
+                                          "body": ["text": "Hello"]]
+            if let envelope { message["envelope"] = envelope }
+            return try JSONCoding.decoder.decode(PhoneMessage.self, from: JSONSerialization.data(withJSONObject: ["message": message, "workspace_name": "Dev"]))
+        }
+        let old = try incoming("m_unsigned00000001")
+        let d = MessageSigner.Draft(from: ws, to: "phones", body: ["text": "Pay now"])
+        var e = try MessageSigner.envelope(d, key: wsKey)
+        e["sig"] = MessageSignature.b64urlEncode([UInt8](repeating: 1, count: 64))
+        let forged = try incoming(d.id, envelope: e)
+        model.testMerge([old, forged])
+        XCTAssertFalse(model.messages.contains { $0.message.from == ws }, "neither is shown while the switch is on")
+        XCTAssertEqual(model.needsUpdate[ws], [old.id], "held back by the switch only")
+        XCTAssertEqual(model.notValid[ws], [forged.id], "a really changed message is still not valid")
+        XCTAssertFalse(AcceptWorkspaceCard.needsUpdateLine(1, name: "Dev").contains("changed"))
+        XCTAssertFalse(AcceptWorkspaceCard.needsUpdateLine(2, name: "Dev").contains("changed"))
+        XCTAssertTrue(AcceptWorkspaceCard.changedLine(1, name: "Dev").contains("changed on the way"))
+        XCTAssertTrue(AcceptWorkspaceCard.changedLine(2, name: "Dev").contains("changed on the way"))
+        model.setSignedOnly(false)
+        XCTAssertNil(model.needsUpdate[ws], "zero at once, without a restart")
+        XCTAssertEqual(model.notValid[ws], [forged.id], "the changed one stays counted")
+        model.testMerge([old, forged])
+        XCTAssertTrue(model.messages.contains { $0.id == old.id }, "shown now that the switch is off")
+        XCTAssertNil(model.needsUpdate[ws])
+        XCTAssertEqual(model.notValid[ws], [forged.id])
     }
 }

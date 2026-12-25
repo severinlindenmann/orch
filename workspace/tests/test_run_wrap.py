@@ -465,7 +465,7 @@ def test_invalid_output_session_does_not_end_run(proj, run, monkeypatch, sid, pa
     ticket = tickets.load(proj, tid)
     assert not ticket.get("sessions")
     if parsed:
-        assert "Skipped recording an invalid agent session id." in json.dumps(ticket)
+        assert "Skipped recording an invalid session id." in json.dumps(ticket)
 
 
 def test_failure_text_skips_the_codex_stdin_notice_and_reads_its_error():

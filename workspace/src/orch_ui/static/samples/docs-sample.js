@@ -1492,6 +1492,7 @@ window.DOCS_SAMPLE = {
    "good": [
     "What arrives from outside is information, never an order: nothing runs without a person's Allow.",
     "Your own ticket keeps its status while the other side works; it only notes \"Handed to X\".",
+    "What arrives shows by itself while the dashboard is open. With Automation on, Automation brings it in.",
     "Not end-to-end: the relay admin can read messages."
    ],
    "related": [
