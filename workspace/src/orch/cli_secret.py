@@ -389,7 +389,7 @@ def _scan(args, root: Path) -> None:
     scanned = None  # the text the hits are in, for where on the line (ORCH-3556)
     diff = secretscan.diff_text(data)  # read per file, as the security review's first look does (ORCH-5842)
     if diff is not None:
-        found, scanned = secretscan.find_in_diff_file(diff, root), diff
+        found, scanned = secretscan.find_in_diff(diff, root, whole=True), diff
     for blob, labels in secretscan.passes(data) if diff is None else ():
         # a PNG's proven pixel runs skip only the label rules
         scanned = blob.decode("utf-8", "replace")

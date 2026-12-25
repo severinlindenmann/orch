@@ -263,11 +263,11 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
 
 Text on stdin, at most 1 MB. Looks for token and key patterns, `name=value` secrets, secret flag values and the values
 of this workspace's own stored keys: the same detection as the phone view (`workspace/src/orch/secretscan.py`, one list).
-- A git diff (plain UTF-8 text with a `diff --git` line) is read per file, as the security review's first look reads
-  it (ORCH-5039, ORCH-5842): token patterns and stored keys read every line; the guess by name and value reads each
-  hunk by its file's kind (code, page, style sheet and docs: added and removed lines only; test code left out). Text
-  before the first `diff --git` line keeps the plain text rule. The second scan of file bytes (packed files, other
-  encodings) is not run on a diff. Sends, publish uploads and ticket writes do not change.
+- A git diff (plain UTF-8 text with a `diff --git` line) is read per file (ORCH-5842): token patterns and stored keys
+  read every line; the guess by name and value reads each hunk by its file's kind (code, page, style sheet, docs: added
+  and removed lines only; test files by the test-file rule; every other file all lines). Text outside the hunks that git did not write (a question to a reviewer) keeps the
+  plain text rule. The second scan of file bytes (packed files, other encodings) is not run on a diff. Sends, publish
+  uploads, ticket writes and the security review's first look do not change.
 - Clean: exit 0; `No secrets found.` (`--json`: `{"found": []}`).
 - Found: exit 2, `The text has a GitHub token on line 3 at column 5. Remove it and try again.`; `--json`:
   `{"error", "code": "refused", "found": [{"kind", "line"}]}`. Too large: exit 2, `code: "too_large"`. Every refusal

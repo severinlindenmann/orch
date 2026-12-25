@@ -1,5 +1,5 @@
-"""`orch secret scan` reads a git diff as a diff, not as prose (ORCH-5842): ordinary code in the diff a helper sends
-to a reviewer was refused again and again, while the security review's first look already read it per file."""
+"""`orch secret scan` reads a git diff as a diff, not as prose (ORCH-5842): ordinary code in a diff
+for a reviewer was refused again and again, while the security review already read it per file."""
 
 from types import SimpleNamespace
 
@@ -69,5 +69,16 @@ def test_a_settings_file_after_a_code_file_keeps_its_unchanged_lines(tmp_path):
 
 
 def test_a_made_up_password_in_a_test_file_of_the_diff_passes(tmp_path, capsys):
-    scan(tmp_path, diff("tests/test_login.py", f'{NAME} = "{WORD}"'))
+    scan(tmp_path, diff("tests/test_login.py", f'{NAME} = "test-{NAME}"'))
     assert "No secrets found." in capsys.readouterr().out
+
+
+def test_text_after_the_diff_keeps_the_strict_text_rule(tmp_path):
+    line = f"{NAME} = {WORD.rstrip('xyz')}"
+    with pytest.raises(Refused, match="on line 7"):
+        scan(tmp_path, CODE + line + "\n")
+
+
+def test_a_strong_value_in_a_test_file_of_the_diff_is_refused(tmp_path):
+    with pytest.raises(Refused, match="password or secret"):
+        scan(tmp_path, diff("tests/test_login.py", f'{NAME} = "Zq8vL2mN4pR7sT1uW3x"'))

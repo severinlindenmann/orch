@@ -1689,10 +1689,15 @@ _LEFT_OUT = re.compile(r"[?&][\w-]{1,40}+=(?:[A-Za-z]{1,8}_)?(?:…|\.\.\.)(?=[&
 
 
 _DIFF_START = re.compile(r"^diff --git ", re.M)
+# the lines git writes around the hunks; every other line outside a hunk is somebody's text
+_DIFF_HEADER = re.compile(
+    r"diff --git |index [0-9a-f]|--- |\+\+\+ |@@ |(?:new|deleted) file mode |(?:old|new) mode "
+    r"|similarity index |(?:rename|copy) (?:from|to) |Binary files "
+)
 
 
 def diff_text(data: bytes) -> str | None:
-    """data as text when it is plain UTF-8 holding a git diff, else None: what find_in_diff_file reads."""
+    """data as text when it is plain UTF-8 holding a git diff, else None: what find_in_diff reads."""
     if b"\0" in data:  # binary, packed or UTF-16: the scan of file bytes reads those
         return None
     try:
@@ -1702,15 +1707,7 @@ def diff_text(data: bytes) -> str | None:
     return text if _DIFF_START.search(text) else None
 
 
-def find_in_diff_file(text: str, root: Path | None = None) -> list[dict]:
-    """find_in_diff() for `orch secret scan` of a diff, or a text with one in it (ORCH-5842). What stands
-    before the first `diff --git` line (a question to a reviewer) keeps the strict rule for plain text."""
-    before = text[: _DIFF_START.search(text).start()]
-    found = {(f["line"], f["kind"]) for f in (*find(before, root), *find_in_diff(text, root))}
-    return [{"kind": k, "line": ln} for ln, k in sorted(found)]
-
-
-def find_in_diff(diff: str, root: Path | None = None) -> list[dict]:
+def find_in_diff(diff: str, root: Path | None = None, *, whole: bool = False) -> list[dict]:
     """find() for a git diff that goes to a reviewer, lines counted in the diff (ORCH-5039). The token
     patterns and the stored keys read every line. The guess by name and value (`password: x`) reads each hunk
     as a file scan reads its file (is_code, is_markup, is_style by the name): in code, pages, style sheets and
@@ -1718,7 +1715,10 @@ def find_in_diff(diff: str, root: Path | None = None) -> list[dict]:
     too. The code of a test file (is_test) is left out: its passwords are made up. The attributes of a page's
     tags are read as code, as in a .vue file. A hunk is as long as its header says, so an added line that
     looks like a header stays a line of its file. Every other line (headers, commit marks, anything
-    unreadable) is read as text."""
+    unreadable) is read as text.
+
+    whole=True (`orch secret scan`, ORCH-5842): a test file is read as a file scan reads it (is_test) instead
+    of left out, and text outside the hunks that git did not write keeps the strict rule for plain text."""
     found = {(f["line"], f["kind"]) for f in find(diff, root, labels=False, shape=True)}
     lines = diff.split("\n")
 
@@ -1732,9 +1732,12 @@ def find_in_diff(diff: str, root: Path | None = None) -> list[dict]:
             # only what is read as an attribute leaves the text
             text_rows = [(n, _TAG.sub(lambda m: _TAG_ATTR.sub(" ", m.group()), t)) for n, t in rows]
             ways = [(text_rows, False), (attrs, True)]
+        test = whole and bool(name) and is_test(name)
         for read, code in ways:
             text = "\n".join(t for _, t in read)
-            for h in find(text, shape=True, code=code, markup=is_markup(name), style=is_style(name)):
+            for h in find(
+                text, shape=True, code=code, test=test, markup=is_markup(name), style=is_style(name)
+            ):
                 n = read[h["line"] - 1][0]
                 if not marks or lines[n - 1][:1] in marks:
                     found.add((n, h["kind"]))
@@ -1768,13 +1771,17 @@ def find_in_diff(diff: str, root: Path | None = None) -> list[dict]:
                 after.append(i)
         program = is_code(name) or is_markup(name) or is_style(name)
         if program or Path(name or "").suffix.lower() in _PROSE_SUFFIXES:
-            if not (is_code(name) and is_test(name)):
+            if whole or not (is_code(name) and is_test(name)):
                 scan(before, name, "-")
                 scan(after, name, "+")
         else:
             scan(before, name)
             scan(after, name)
     scan(rest, None, cut=0)
+    if whole:
+        text_rows = [n for n in rest if not _DIFF_HEADER.match(lines[n - 1])]
+        for h in find("\n".join(lines[n - 1] for n in text_rows), root):
+            found.add((text_rows[h["line"] - 1], h["kind"]))
     return [{"kind": k, "line": ln} for ln, k in sorted(found)]
 
 
