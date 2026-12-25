@@ -22,6 +22,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import os
 import re
 import secrets
 from collections.abc import Callable
@@ -47,6 +48,7 @@ WISHES_MAX = 5  # of one run
 OPEN_MAX = 3  # questions of one task that wait on one ticket
 NO_HOLDS = 7 * 24 * 3600
 TEXT_MAX = 160
+PICTURES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic")
 FILES_MAX = 300  # files of one ticket that are looked at
 FILE_MAX = 4 * 1024 * 1024
 OWNER_ONLY = (
@@ -315,26 +317,32 @@ _READ = (
 )
 
 
-def _files(root: Path, tid: str) -> tuple[list, str]:
-    """(what identifies each file on the ticket, the words of its text files). A helper reads both."""
+def _files(root: Path, tid: str) -> tuple[list, str, bool]:
+    """(what identifies each file on the ticket, their names and the words of text files, whether one could
+    not be read as text). A helper reads them all; pictures count as read."""
     marks: list = []
     words: list[str] = []
     top = tickets.artifacts_path(root, tid)
     found = sorted(top.rglob("*")) if top.is_dir() else []
-    for f in found[:FILES_MAX]:
+    unread = len(found) > FILES_MAX
+    for n, f in enumerate(found):
         name = f.relative_to(top).as_posix()
-        if f.is_symlink() or not f.is_file():
-            marks.append([name, "link" if f.is_symlink() else "folder"])
-            continue
-        st = f.stat()
-        if st.st_size > FILE_MAX:  # too big to read each time
+        words.append(name)
+        st = f.lstat()
+        if f.is_symlink() or f.is_dir():
+            unread = unread or f.is_symlink()
+            marks.append([name, os.readlink(f) if f.is_symlink() else "folder"])
+        elif n >= FILES_MAX or st.st_size > FILE_MAX or not f.is_file():  # too much to read each time
+            unread = True
             marks.append([name, st.st_size, st.st_mtime_ns, st.st_ctime_ns])
-            continue
-        data = f.read_bytes()
-        marks.append([name, hashlib.sha256(data).hexdigest()])
-        with contextlib.suppress(UnicodeDecodeError):  # a picture has no words
-            words.append(name + "\n" + data.decode("utf-8"))
-    return [len(found), marks], "\n".join(words)
+        else:
+            data = f.read_bytes()
+            marks.append([name, hashlib.sha256(data).hexdigest()])
+            if f.suffix.lower() not in PICTURES:
+                text = data.decode("utf-8", "replace")
+                unread = unread or "\0" in text or "\ufffd" in text
+                words.append(text)
+    return marks, "\n".join(words), unread
 
 
 def _reads(root: Path, t: dict | None, wish: dict) -> dict:
@@ -377,9 +385,10 @@ def _holds(root: Path, act: Action, t: dict | None, wish: dict) -> list[str]:
     return [k for k in ALWAYS if k in hit and k in on]
 
 
-def _may(root: Path, task: str, act: Action, held: list[str], outside: bool) -> str:
+def _may(root: Path, task: str, act: Action, held: list[str], unsure: bool) -> str:
+    """`unsure`: words from outside, or a file nobody could look into."""
     lvl = level(root, task)
-    if lvl == "alone" and (held or outside or act is OTHER or act.most(root) != "alone"):
+    if lvl == "alone" and (held or unsure or act is OTHER or act.most(root) != "alone"):
         return "ask"
     return lvl
 
@@ -416,7 +425,8 @@ def handle(root: Path, task: str, wishes: list, *, outside: bool) -> list[dict]:
             continue
         seen = _seen(root, t if act.needs_ticket else None, wish)  # before the words are judged
         held = _holds(root, act, t, wish)
-        how = _may(root, task, act, held, wish["outside"])
+        unread = act.needs_ticket and _files(root, t["id"])[2]
+        how = _may(root, task, act, held, wish["outside"] or unread)
         row = _row(task, act, t, wish, held)
         if how == "tell":
             row["how"] = "told"

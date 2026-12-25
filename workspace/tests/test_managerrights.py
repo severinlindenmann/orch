@@ -372,3 +372,22 @@ def test_the_words_of_a_file_on_the_ticket_count(proj, task):
     t = tickets.create(proj, "Price list", ME)
     tickets.attach(proj, t["id"], "plan.md", b"Then deploy it to production", ME)
     assert _do(proj, task, _wish(t))[0]["always"] == ["prod"]
+
+
+@pytest.mark.parametrize("name,data", [("plan.pdf", b"%PDF \xff\xfe\x00"), ("deploy-now.png", b"\x89PNG")])
+def test_a_file_orch_cannot_look_into_or_with_such_a_name_asks(proj, task, name, data):
+    managerrights.set_level(proj, task, "alone", ME)
+    t = tickets.create(proj, "Price list", ME)
+    f = tickets.artifacts_path(proj, t["id"]) / name
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(data)
+    assert _do(proj, task, _wish(t))[0]["how"] == "asked"
+
+
+def test_a_plain_picture_does_not_ask(proj, task):
+    managerrights.set_level(proj, task, "alone", ME)
+    t = tickets.create(proj, "Price list", ME)
+    f = tickets.artifacts_path(proj, t["id"]) / "list.png"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(b"\x89PNG\xff\x00")
+    assert _do(proj, task, _wish(t))[0]["how"] == "alone"
