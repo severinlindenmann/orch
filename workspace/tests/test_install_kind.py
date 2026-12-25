@@ -66,7 +66,8 @@ def test_installer_records_match_the_format(tmp_path):
         cmd = line[0].replace('"$TOOL_DIR/orch-install.json"', f"'{out}'")
         subprocess.run(["sh", "-c", f"KIND={kind}; ROOT={tmp_path}; {cmd}"], check=True)
         assert json.loads(out.read_text()) == json.loads(home_mod.install_record_text(kind, tmp_path))
-        odd = r'/Users/a "b" c\d/tools'  # ORCH-5170: a home path with a quote or a backslash gave a broken record
+        # ORCH-5170: a home path with a quote or a backslash gave a broken record
+        odd = r'/Users/a "b" c\d/tools'
         subprocess.run(["sh", "-c", cmd], check=True, env={**os.environ, "KIND": kind, "ROOT": odd})
         assert json.loads(out.read_text())["root"] == odd
     sh = (ROOT / "install.sh").read_text(encoding="utf-8")
@@ -89,7 +90,9 @@ def test_installer_rejects_a_bad_kind():
 @pytest.mark.parametrize("tail, ok", [("", True), (".git", True), ("#x", False), ("?x", False), (" x", False),
                                       ("'x", False), ('"x', False), ("\nx", False)])  # fmt: skip
 def test_installer_refuses_an_address_that_changes_the_rest_of_the_line(tmp_path, tail, ok):
-    """ORCH-5170: install.sh checks ORCH_REPO as install.ps1 does. A fake uv: nothing is fetched or installed."""
+    """ORCH-5170: install.sh checks ORCH_REPO as install.ps1 does.
+
+    A fake uv: nothing is fetched or installed."""
     asked = tmp_path / "asked"
     for name in ("uv", "tmux"):
         f = tmp_path / name

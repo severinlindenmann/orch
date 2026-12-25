@@ -765,7 +765,8 @@ def _run_publish(args, root: Path, out) -> None:
         elif not (args.url and args.workspace):
             raise Refused(
                 "To connect, give the address and --workspace from your admin "
-                "(orch asks for the token), or paste the admin's whole text with: orch publish connect --paste"
+                "(orch asks for the token), or paste the admin's whole text with: "
+                "orch publish connect --paste"
             )
         elif not args.token:
             args.token = _read_token()
