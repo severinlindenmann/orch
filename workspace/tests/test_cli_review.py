@@ -1124,3 +1124,15 @@ def test_a_card_belongs_to_a_step_and_stays_open_when_the_step_is_finished(tk, r
     assert run("check", "done", tid, "c1", "--note", "built", "--by", "agent:x")[0] == 0
     (q,) = tickets.load(root, tid)["questions"]
     assert q["answer"] is None, "a card the person has not looked at is never taken back by a finished step"
+
+
+def test_a_card_never_marks_its_step_wont_do(tk, run):
+    """ORCH-5881: only the plain won't-do question does that; a card's buttons carry a helper's own words."""
+    root, tid = tk
+    assert run("check", "add", tid, "Build the block", "--by", "agent:x")[0] == 0
+    code, out, err = run(
+        "ask", tid, "Mark step c1 as won't do?", "--choose", "Step", "--option", "yes=Yes",
+        "--option", "no=No", "--then", "I go on.", "--check", "c1", "--json", "--by", "agent:x",
+    )  # fmt: skip
+    assert code == 0, out + err
+    assert not tickets._wont_do_yes(json.loads(out), "yes")
