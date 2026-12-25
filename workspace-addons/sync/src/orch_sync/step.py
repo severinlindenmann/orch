@@ -258,7 +258,7 @@ def validate_tree(root, tree, *, leaving=False):
             folders[folder] = count + 1, used + size
     # every byte of every blob is scanned, once per (path, blob) for each process; documents every time
     is_doc = lambda p: bool(paths.TICKET.fullmatch(p)) or p == "ticket-counter.json"
-    wanted = [p for p, e in rows.items() if is_doc(p) or (p, e[1]) not in _CLEAN]  # clean: no words either
+    wanted = [p for p, e in rows.items() if is_doc(p) or (p, e[1]) not in _CLEAN]
     by_oid = {}
     for p in wanted:
         by_oid.setdefault(rows[p][1], []).append(p)
