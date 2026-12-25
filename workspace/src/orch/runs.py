@@ -2856,6 +2856,8 @@ def start(
         raise Refused(f"No helper started: {why}. Someone who may start work can start it.")
     # R8.6: paused, or over the daily cap, for an automatic start; counted below once it really began (#1293)
     brake.check_start(root, tid, by, count=False)
+    if not _helper_at_work(root, tid, take_over):  # one still at work only gets the message
+        runs_live.refuse_closed(root, tid)
     gone = refuse_if_held(root, tid, take_over)  # ORCH-2510: no second helper next to a live outside session
     if by != runs_live.AUTOMATION_BY:  # an explicit start (any caller) ends a person's stop hold
         runs_live.clear_held(root, tid)

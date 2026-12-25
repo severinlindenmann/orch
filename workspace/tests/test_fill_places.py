@@ -244,6 +244,21 @@ def test_a_start_that_would_wait_says_the_ticket_is_closed(proj, run, new_ticket
     assert runs.undelivered(proj, tid) == []
 
 
+@pytest.mark.parametrize("status,word", [("done", "Done"), ("dropped", "Won't do")])
+def test_a_start_with_a_free_place_says_the_ticket_is_closed(
+    proj, run, new_ticket, monkeypatch, status, word
+):
+    tid = new_ticket()
+    _set(proj, tid, status=status)
+    monkeypatch.setattr(adapters, "chosen", lambda root: "generic")
+    code, out, err = run("run", "start", tid, "--mode", "oneshot")
+    said = out + err
+    key = runs_live.ref(proj, tid)
+    assert code == 2 and "Started" not in said, said
+    assert f"{key} is closed ({word})" in said and f"orch ticket status {key} ready" in said
+    assert runs.read(proj, tid) is None and runs.undelivered(proj, tid) == []
+
+
 # ---------------------------------------------------------------- 5: the end of an overload
 
 

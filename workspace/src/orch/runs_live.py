@@ -810,6 +810,17 @@ def again(
     return out
 
 
+def refuse_closed(root: Path, tid: str) -> None:
+    """No helper starts on a Done or Won't do ticket (ORCH-4787, ORCH-5698): said with the way to open it."""
+    status = _status(root, tid)
+    if status in tickets.CLOSED:
+        n = ref(root, tid)
+        raise Refused(
+            f"No helper started: {n} is closed ({tickets.STATUS_WORDS[status]}). "
+            f"To work on it again, open it first: orch ticket status {n} ready"
+        )
+
+
 def _queue_for_slot(
     root: Path,
     tid: str,
@@ -824,13 +835,7 @@ def _queue_for_slot(
     the work (a person's Start always wins over Prepare).
     start: how it starts (again()); queued again, the newer choices are added to the kept ones.
     A closed ticket never starts from the line (waiting_line), so it is refused in plain words (ORCH-4787)."""
-    status = _status(root, tid)
-    if status in tickets.CLOSED:
-        n = ref(root, tid)
-        raise Refused(
-            f"No helper started: {n} is closed ({tickets.STATUS_WORDS[status]}). "
-            f"To work on it again, open it first: orch ticket status {n} ready"
-        )
+    refuse_closed(root, tid)
     with runs.locked(root, tid):
         items = runs._pending_read(root, tid)
         mine = [i for i in items if i.get("via") == "slots" and not i.get("delivered_at")]
