@@ -33,6 +33,7 @@ from orch import (
     adapters,
     addons,
     brake,
+    cardkinds,
     config,
     crashstop,
     diag,
@@ -62,6 +63,12 @@ NOT_STARTED = "orch could not start the agent: "  # how a turn whose program nev
 START_WATCHDOG_SECONDS = 90  # a streaming agent that prints nothing for this long after its start is hung
 PENDING_KINDS = ("answer", "message", "event", "text")
 _ALPHA = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+
+# ORCH-6133: the limit `orch ask` refuses on, said where a run is told to ask
+ASK_LENGTH = (
+    f"The question is one sentence of at most {cardkinds.QUESTION_WORDS_MAX} words; details go in --fact."
+)
 
 
 def start_watchdog_seconds() -> float:
@@ -2064,7 +2071,8 @@ def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None 
         "add no task for that and don't write that it was sent. "
         "Answering a person's message is still your job.",
         f'Every question for the person goes on the ticket with orch ask {tid} "<question>" --option A '
-        "--option B: a question only in your reply is not seen.",
+        "--option B: a question only in your reply is not seen. "
+        f"{ASK_LENGTH}",
         f"Files you make for this ticket (reports, exports, drafts) go in the folder printed by "
         f"orch ticket artifacts-dir {tid}, unless the person asked for a file in the project itself.",
         files_line(root, tid),
@@ -2220,7 +2228,7 @@ def prepare_prompt(ticket: dict, items: list[dict], root: Path) -> str:
         "Do not start or finish any of them.",
         "4. Only when something unclear blocks the work: ask ONE question with options and your "
         f'recommendation (orch ask {tid} "<question>" --option A --option B --recommend A). Otherwise ask '
-        "nothing.",
+        f"nothing. {ASK_LENGTH}",
         "5. Then stop. Write no summary and do not move the ticket: orch marks it Prepared by itself. When "
         "the person presses Start, this same conversation continues and you do the work then.",
     ]
