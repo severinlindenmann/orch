@@ -510,3 +510,53 @@ def test_stopping_the_lead_lets_its_tickets_go_at_once(proj, monkeypatch):
     # a lead that was not running still lets go of claims left behind
     hold(proj, sp, a["key"])
     assert spacelead.stop(proj, sp["id"], "human:tester")["released"] == [a["key"]]
+
+
+@pytest.mark.parametrize("how", ["send", "run"])
+def test_a_file_that_cannot_go_on_the_ticket_stays_on_the_space_and_is_said(proj, run, sent, tmp_path, how):
+    """ORCH-5449: a Windows-1252 csv (Excel on Windows) was on neither the ticket nor the space afterwards."""
+    sp = space(proj)
+    good, bad = tmp_path / "notes.txt", tmp_path / "preise.csv"
+    good.write_text("ok\n", encoding="utf-8")
+    bad.write_bytes("Zürich;12\n".encode("cp1252"))
+    spaces.todo(proj, sp["id"], "human:tester", text="Compare prices", files=[str(good), str(bad)])
+    if how == "send":
+        code, out, err = run("space", "send", sp["id"], "d1", *BY)
+        assert code == 0, err
+        assert "still on the to-do d1: preise.csv" in out
+    else:
+        row = ok(run, "space", "run", sp["id"], "d1")["items"][0]
+        assert row["kept"] == ["preise.csv"]
+    tid = sent[0][0]
+    s = spaces.load(proj, sp["id"])
+    [d] = s["todos"]
+    assert d["files"] == ["preise.csv"] and "preise.csv" in d["note"] and "UTF-8" in d["note"]
+    assert d["text"].startswith("Files left over from ") and s["order"] == [tid, "d1"]
+    folder = spaces.files_dir(proj, sp["id"])
+    assert (folder / "preise.csv").read_bytes() == bad.read_bytes()
+    assert not (folder / "notes.txt").exists()
+    assert (proj / ".orch" / "tickets" / tid / "artifacts" / "notes.txt").is_file()
+    assert any("preise.csv" in h["text"] for h in tickets.load(proj, tid)["history"])
+    runs.release(proj, tid)
+    again = ok(run, "space", "send", sp["id"], "d1")["key"]  # sent again: still kept, one prefix
+    [d] = spaces.load(proj, sp["id"])["todos"]
+    assert d["files"] == ["preise.csv"] and d["text"] == f"Files left over from {again}: Compare prices"
+
+
+def test_finishing_a_space_stops_its_lead(proj, monkeypatch):
+    """ORCH-5449: the lead's session went on after Finish space."""
+    sp = space(proj)
+    a = tk(proj, sp, "A")
+    rec = lead_session(proj, sp)
+    hold(proj, sp, a["key"])
+    stopped = []
+
+    def stop(root, tid, hold=False):
+        stopped.append((tid, hold))
+        runs.release(root, tid, runs.read(root, tid)["run"])
+        return True
+
+    monkeypatch.setattr(runs_live, "stop", stop)
+    spaces.finish(proj, sp["id"], "human:tester")
+    assert stopped == [(rec["ticket"], True)]
+    assert runs.read(proj, a["id"]) is None

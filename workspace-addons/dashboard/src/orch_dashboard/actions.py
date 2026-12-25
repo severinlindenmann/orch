@@ -2719,6 +2719,20 @@ def _space_plain(cmd):
     return build
 
 
+def _upload_name(hint: str) -> str:
+    """The name of an uploaded file as the person gave it: the last part of the hint, its letters kept (ORCH-5609:
+    'Frühling März.pptx' stays that, as on a ticket). The stem is cut, never the type; orch picks the name it
+    keeps (tickets.attach_name)."""
+    from . import ticketfiles
+
+    base = ticketfiles.real_name(hint.replace("\\", "/").rsplit("/", 1)[-1], 240)
+    stem, dot, ext = base.rpartition(".")
+    if not dot:
+        stem, ext = base, ""
+    stem = stem[:80].encode("utf-8")[:200].decode("utf-8", "ignore").rstrip(" .") or "file"
+    return f"{stem}.{ext[:16]}" if dot else stem
+
+
 def space_todo(root: Path, orch_bin: str | None, args, session: bool = False) -> tuple[int, str, dict | None]:
     """space.todo with pasted, dropped or picked files (the Space page's add line and task panel): each file is
     checked like a ticket's (type, size), written to a folder of its own for this click, handed to
@@ -2741,14 +2755,10 @@ def space_todo(root: Path, orch_bin: str | None, args, session: bool = False) ->
     try:
         paths = []
         for i, (hint, raw) in enumerate(files):
-            base = (
-                re.sub(r"[^A-Za-z0-9._ -]", "_", hint.replace("\\", "/").rsplit("/", 1)[-1]).strip(" .")
-                or "file"
-            )
             d = tmp / str(i)
             d.mkdir()
-            (d / base[:120]).write_bytes(raw)
-            paths.append(f"--file={d / base[:120]}")
+            (d / _upload_name(hint)).write_bytes(raw)
+            paths.append(f"--file={d / _upload_name(hint)}")
         # flags first, then the space and the text side by side (see OPTIONAL_TAIL: Python 3.11's argparse)
         marker = ["--"] if tail and tail[0].startswith("-") else []
         argv = [*words[:2], *flags, *paths, "--by", actor(root), "--json", *words[2:], *marker, *tail]
@@ -3320,7 +3330,7 @@ def _attach_all(
         if isinstance(out, dict) and isinstance(out.get("name"), str):
             saved.append(out["name"])
         else:
-            failed.append(re.sub(r"[^A-Za-z0-9._ -]", "_", hint.rsplit("/", 1)[-1])[:60])
+            failed.append(_upload_name(hint)[:60])
     return {"saved": saved, "failed": failed}
 
 
