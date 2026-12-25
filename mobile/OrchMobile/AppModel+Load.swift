@@ -60,6 +60,8 @@ extension AppModel {
     /// page newer than that base ends the wait.
     func loadTicket(workspace: String, ticket: String, now: Date = Date(), wait limit: Duration = TicketLoad.wait) async {
         rememberOpenTicket(workspace: workspace, ticket: ticket)   // the share sheet offers it first (ORCH-4004)
+        await restored()
+        keepOpened(workspace: workspace, ticket: ticket)
         let key = Self.loadKey(workspace: workspace, ticket: ticket)
         if ticketLoads[key]?.phase == .loading { return }
         if let asked = ticketLoadAsked[key], now.timeIntervalSince(asked) < TicketLoad.again, ticketLoads[key] == nil { return }

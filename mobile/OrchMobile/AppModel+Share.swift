@@ -49,6 +49,7 @@ extension AppModel {
     /// (also for a short while after the person leaves the app; big files go on in the background session).
     /// The app group also says which phone is paired (its id only), so the extension saves nothing while signed out.
     func sendSharedDrops() async {
+        await restored()   // never hands the share sheet an empty list while the kept one is still being read
         guard let c = credentials, mock == nil, let store = SharedDropStore.shared() else { return }
         store.setPairedPhone(c.phoneId)
         ShareUploadPass.save(ShareUploadPass(relay: c.relay, phoneId: c.phoneId, token: c.token))   // the extension's upload pass

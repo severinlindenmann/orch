@@ -115,7 +115,7 @@
       const res = await fetch('/api/places', {cache: 'no-store'});
       if (before !== relChange) relAt = 0;  // ask again at the next open
       else if (res.ok) {  // a Hide or Show ran meanwhile: this list may be from before it
-        rel = takeRel(await res.json()); relAt = rel && Array.isArray(rel.relay) ? now() : 0; if (menu) draw(); }  // no list yet: ask again at the next open
+        rel = takeRel(await res.json()); relAt = rel && Array.isArray(rel.relay) ? now() : 0; redraw(); }  // no list yet: ask again at the next open
     } catch (_) { /* no list: the menu stays as it is */ } finally { relBusy = false; }
   }
   const relayMode = () => !!(P && rel && Array.isArray(rel.relay) && rel.relay.length);
@@ -535,6 +535,20 @@
     menu.replaceChildren(...kids.flat().filter(Boolean));
     menu.style.top = box.offsetTop + box.offsetHeight + 4 + 'px';
     if (S.rowMenu) placeRowMenu();
+  }
+
+  // The list arrived while the menu is open: draw() replaces every row, so the keyboard focus goes back to the same entry
+  // (or the first one), never to the page (ORCH-5118). A step or a rename does not show the list: the way back draws it.
+  function redraw() {
+    if (!menu || S.step || S.renaming) return;
+    const was = menu.contains(document.activeElement) ? document.activeElement : null;
+    const same = x => x.getAttribute('aria-current') || x.getAttribute('href') || x.getAttribute('aria-label') || x.textContent;
+    const key = was && same(was), caret = was && was.matches('input') ? [was.selectionStart, was.selectionEnd] : null;
+    draw();
+    if (!was || S.rowMenu) return;  // an open "…" menu takes the focus itself
+    const to = [...menu.querySelectorAll('[role=menuitem], button, a, input')].find(x => same(x) === key) || menu.querySelector('[role=menuitem]');
+    to?.focus({preventScroll: true});
+    if (caret && to?.matches('input')) to.setSelectionRange(...caret);
   }
 
   function toggle() {

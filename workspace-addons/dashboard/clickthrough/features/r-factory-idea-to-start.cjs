@@ -8,7 +8,7 @@ module.exports = {
   name: 'Factory: an idea becomes an order, the proposal is read and Start starts it',
   covers: ['addon.start'],
   async run({ page, open, reload, act, must, text, orch, orchAsPerson, addonOn, addonOff, until, workspace, slowOk, shot }) {
-    addonOn('factory');
+    await addonOn('factory');
     // the idea opens its new order's page, and a busy computer can be slow to build the Factory home: their first
     // answer may still be built (503, the page says Try again)
     slowOk(/^\/addon\/factory\/api\/(order\/t_[a-z0-9]+|home)$/);

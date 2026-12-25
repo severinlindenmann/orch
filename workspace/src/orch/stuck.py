@@ -478,7 +478,7 @@ def _failing_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]:
 def _unsure_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]:
     """A ticket in Review the Reviewer left for the person (reviewer.json `left`): it waits for their check.
     A ticket whose own question waits has that question as its row."""
-    from orch import reviewer
+    from orch import reviewer, tickets
 
     state = reviewer._read_state(root)
     rows = []
@@ -488,6 +488,11 @@ def _unsure_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]:
         if t.get("status") != "review" or not isinstance(why, str) or not why or _open_question(t):
             continue
         said = " ".join(why.split()).rstrip(".")
+        ask = (
+            "Wait for the merge: the ticket then closes or comes back by itself."
+            if tickets.unmerged_pulls(t)
+            else reviewer.ask_left(why)
+        )
         rows.append(
             {
                 "id": f"core:unsure:{t['id']}",
@@ -496,7 +501,7 @@ def _unsure_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]:
                 "ticket": t["id"],
                 "title": _title(t),
                 # ORCH-3457: why it waits for the person and what they are asked to do, never "not sure"
-                "text": _clip(f"{said[:1].upper()}{said[1:]}. {reviewer.ask_left(why)}"),
+                "text": _clip(f"{said[:1].upper()}{said[1:]}. {ask}"),
                 # ORCH-1717: Home shows this plain reason with a Check mark (phone and orch needs keep text)
                 "short": reviewer.plain_left(why),
                 "tone": "needs-you",
