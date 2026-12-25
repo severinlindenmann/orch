@@ -713,9 +713,27 @@ def problems(root: Path, name: str, pid: object) -> list[dict]:
         return []
     return [
         {"fact": _printable(p["fact"], 400), "next": _printable(p.get("next") or "", 300)}
+        | ({"address": p["address"]} if isinstance(p.get("address"), str) else {})
         for p in d["problems"][:5]
         if isinstance(p, dict) and isinstance(p.get("fact"), str)
     ]
+
+
+def network_problems(root: Path, name: str, pid: object) -> list[str]:
+    """The lines of `problems` that are about the address for other computers, for whoever is about to send a
+    person there (ORCH-5419). [] when that is off. An older all-addresses setting also opens 127.0.0.1: the
+    network address is open without it, so its failure does not count."""
+    from orch import config
+
+    try:
+        table = config.read(root).get("dashboard")
+    except Refused:
+        return []
+    if not isinstance(table, dict) or not table.get("listen"):
+        return []
+    local = str(table["listen"]).startswith("127.")  # behind a gateway: 127.0.0.1 is the address
+    found = [p for p in problems(root, name, pid) if local or p.get("address") != "127.0.0.1"]
+    return problem_lines({"problems": found})
 
 
 def problem_lines(row: dict) -> list[str]:
