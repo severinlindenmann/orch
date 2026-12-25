@@ -59,8 +59,9 @@ def _did(root: Path, rows: list[dict]) -> list[dict]:
     out = []
     for r in reversed(rows):
         if r.get("why") == "limit":
+            stopped = [runcard.masked(root, str(x)) for x in r.get("stopped") or []]
             out.append({"id": "", "at": r.get("at"), "how": "limit", "limit": r.get("limit"),
-                        "stopped": [str(x) for x in r.get("stopped") or []]})  # fmt: skip
+                        "stopped": stopped})  # fmt: skip
         for d in reversed(r.get("did") or []):
             if d.get("how") == "asked":
                 continue
@@ -83,7 +84,7 @@ def _needs(root: Path) -> list[dict]:
                 "question": q["id"], "digest": tickets.question_digest(q),
                 "text": runcard.masked(root, str(q.get("text") or "")),
                 "why": runcard.masked(root, str(q.get("because") or "")),
-                "facts": [str(x) for x in q.get("facts") or []],
+                "facts": [runcard.masked(root, str(x)) for x in q.get("facts") or []],
                 "options": [str(x) for x in q.get("options") or []],
                 "task": q["action"]["manager"].get("task"),
             }
