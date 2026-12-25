@@ -10,8 +10,10 @@ module.exports = {
     orchAsPerson('start', 'automation');
     // the file as a copied workspace brings it: the switch is on and nobody turned it on here
     python('import sys; from pathlib import Path; from orch import config; r = Path(sys.argv[1]); config.set_dispatcher(r, False, "human:me"); config.set_key(r, "workflow", "dispatcher", True)', workspace);
+    // Automation asks this once a minute; here its orch is gone with the short-lived uv environment that started it
+    orchAsPerson('run', 'own-passes', '--from', 'automation');
     try {
-      await until(s => s.settings?.passes_run === true && (s.settings?.not_here || []).includes('workflow.dispatcher'), 'Automation runs and the switch waits', 120000);
+      await until(s => s.settings?.passes_run === true && (s.settings?.not_here || []).includes('workflow.dispatcher'), 'Automation runs and the switch waits', 90);
       await open('#tickets?shelf=queue');
       await k('queue-idle').waitFor({ timeout: 20000 });
       must(/until you turn it on here/.test(await k('queue-idle').innerText()), 'the Queue tab does not say what is missing');
