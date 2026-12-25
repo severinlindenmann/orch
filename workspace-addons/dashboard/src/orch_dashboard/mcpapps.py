@@ -25,6 +25,9 @@ Known limits: an app can make the browser look up a host name or open a bare con
 request; and a declared name is checked as text only, so one that points to an address of this network passes. The
 person sees the names before saying yes (ORCH-4673).
 
+The same lock holds the own page or own piece of an add-on made in a workspace (ORCH-4744, `own_page`): its file from
+the copy the person said yes to, with nothing declared, so nothing outside at all.
+
 Design note and outside challenge: ORCH-4669 (mcp-apps-design-2026-12-21.md, section 8 wins). Two points differ: the
 bridge stays on window messages, because apps built with the spec's own library know no other way; and the address has
 no key, because the page needs the sign-in, is asked for only by a frame of this app, and stays locked in anywhere.
@@ -158,18 +161,65 @@ def page(root: Path, app: str) -> tuple[int, bytes, str, dict, str | None]:
     doc = mcpapps.load(root, app)
     if doc is None:
         return (*NOT_FOUND, None)
-    html = OPENING + _SHADOW.sub("data-no-shadow", doc["html"])
+    return _locked("", doc["html"], doc["ui"])
+
+
+def _locked(before: str, html: str, ui: dict | None) -> tuple[int, bytes, str, dict, str | None]:
+    """One page in the lock: OPENING first, then orch's own `before`, then the page with its shadow trees taken out."""
     return (
         200,
-        html.encode(),
+        (OPENING + before + _SHADOW.sub("data-no-shadow", html)).encode(),
         "text/html; charset=utf-8",
-        {**HEADERS, "Connection-Allowlist": allowlist(doc["ui"])},
-        policy(doc["ui"]),
+        {**HEADERS, "Connection-Allowlist": allowlist(ui)},
+        policy(ui),
     )
 
 
+# What an own page finds ready (ORCH-4744): orch's colours as `--orch-*`, `orch.show(fn)` (called with the add-on's
+# data, now and each time it changes) and `orch.act(verb, target)` (asks for one of the add-on's own buttons). It says
+# after every draw that it drew, or that it failed, so the dashboard can show the normal blocks instead.
+BRIDGE = """<meta name="color-scheme" content="dark"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>*{box-sizing:border-box}body{margin:0;font:14px/20px system-ui,sans-serif;color:var(--orch-text);background:transparent;overflow-wrap:anywhere}</style>
+<script>(() => {
+  const up = parent, post = up.postMessage.bind(up), say = m => post(m, '*');
+  let draw = null, last = null, drawn = false, high = 0;
+  const size = () => {
+    const px = Math.ceil(document.documentElement.getBoundingClientRect().height);
+    if (px !== high) { high = px; say({orch: 'height', px}); }
+  };
+  const failed = e => say({orch: 'error', text: String(e && e.message || e).slice(0, 200)});
+  const run = () => {
+    if (!draw || !last) return;
+    try { draw(last.data, {name: last.name, at: last.at}); } catch (e) { failed(e); return; }
+    drawn = true; say({orch: 'shown', n: last.n}); size();
+  };
+  addEventListener('message', e => {
+    if (e.source !== up || !e.data || e.data.orch !== 'data') return;
+    last = e.data;
+    for (const [k, v] of Object.entries(last.colours || {})) document.documentElement.style.setProperty('--orch-' + k, v);
+    run();
+  });
+  addEventListener('error', e => { if (!drawn) failed(e.message); });
+  addEventListener('DOMContentLoaded', () => { new ResizeObserver(size).observe(document.documentElement); say({orch: 'ready'}); });
+  window.orch = Object.freeze({
+    show(fn) { draw = fn; run(); },
+    act(verb, target) { say({orch: 'act', verb: String(verb), target: String(target)}); },
+  });
+})();</script>
+"""
+
+
+def own_page(root: Path, name: str, file: str) -> tuple[int, bytes, str, dict, str | None]:
+    """(code, body, content type, headers, policy) of an own page or piece of the add-on `name`: only from the copy
+    the person said yes to, only while the add-on is on here."""
+    from orch import addonown
+
+    html = addonown.page_html(root, name, file)
+    return (*NOT_FOUND, None) if html is None else _locked(BRIDGE, html, None)
+
+
 def frame_request_ok(headers) -> bool:
-    """Only the Chat page's own frame loads an app page: an iframe, from this app. A tab, a link, a script or a
+    """Only a frame of this dashboard (Chat's, an own page's) loads an app page: an iframe, from this app. A tab, a link, a script or a
     sandboxed page (cross-site) gets nothing. A browser sends no Sec-Fetch headers to a plain-http address of another
     computer: then the page still runs only sandboxed (its policy says so), opened in a tab too. A Chromium too old
     for the Connection-Allowlist gets nothing: a prerender link would get out of it."""

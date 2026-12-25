@@ -51,7 +51,11 @@ header JSON  = {"name": "report.pdf", "type": "application/pdf", "size": 12345}
   its token: the outgoing scan lets exactly that token through, only in a link to that app on this
   workspace's publish server; any other secret in the same message is still refused. Other workspaces,
   groups, subscribers (`phones` without fan-out), the ticket file, the sent log and the Chat history never
-  hold a key or token. Off switches: sign out a lost phone (no new messages); Stop sharing the file or renew
+  hold a key or token. The summary (ORCH-5632): with fan-out the first line of such a text is the item's
+  `summary`, whole for the own devices, and a subscriber event keeps the summary. The relay cuts it there
+  (`ms_sub_text`, message-standard.md §12.7): a word with a file key (`#k=`) or a view token (`apv_`), in any
+  spelling, ends before its first `?`, `#` or `%` (the link keeps its address) or reads "link"; the same for
+  the ticket title of a `state` `ticket` event. Off switches: sign out a lost phone (no new messages); Stop sharing the file or renew
   the app's token in Publish (links already on the phone stop working).
 - This workspace's own signed-in dashboard (the live page and its ticket page, never a snapshot or a send) puts
   the key back on every link to a file this workspace shared, also inside text (a history line, a question, a
@@ -136,6 +140,9 @@ and the workspace's folder name. Code: `workspace-addons/sync/src/orch_sync/safe
 
 - Recovery code: 20 random bytes as base32, 8 groups of 4. The workspace keeps it in `.orch/secrets/sync-copy.json`; the
   person writes it down. Lost code and lost workspace = the copy can't be read. No rotation in the prototype.
+  A key file that is there but damaged is never replaced by itself: status says `key_damaged` and names the way on.
+  Only choosing the folder again (`copy on`) starts a new copy with a new code, in a folder of its own; the damaged
+  file stays as `.orch/secrets/sync-copy.damaged-<time>.json` and the old copies still open with the old code (ORCH-5508).
 - The dashboard shows the code only to the owner's own session (`POST /api/copy-code`, never stored, cached or logged;
   ORCH-5201). `orch sync act copy-code`, `copy-on`, `copy-off` and `copy-written` refuse a helper.
 - Keys: HKDF-SHA256(code bytes, no salt, info `orch-sync-copy-v1`, 64 bytes). First 32: AES-256-GCM. Last 32: names.

@@ -163,7 +163,7 @@
   }
   const accById = id => model.accounts.find(a => a.id === id);
   function baseOf(a) {
-    return {on: !!a.on, limits: a.limits.map(l => ({period: l.period, value: num(l.value), until: l.until ? day(l.until) : ''})),
+    return {on: !!a.on, limits: a.limits.map(l => ({period: l.period, value: num(l.value), until: l.until_local || (l.until ? day(l.until) : '')})),
       for: kindSort(a.for || []), model: a.model || 'any', end: a.ends_local || '', left: '',
       stops: Object.fromEntries(Object.entries(a.model_stops || {}).map(([m, v]) => [m, num(v)]))};
   }
@@ -558,7 +558,7 @@
   function barLines(b) {
     const used = typeof b.used === 'number' ? b.used : null;
     const head = used == null ? 'not read yet' : amount(used, b.unit) + (b.estimated ? ' (estimated)' : '');
-    const right = b.unit === '%' ? resetWords(b.resets_at, used) : (b.until ? 'ends ' + dateWords(b.until) : b.resets_at ? resetWords(b.resets_at, true) : '');
+    const right = b.unit === '%' ? resetWords(b.resets_at, used) : (b.until ? 'ends ' + endWords(b.until_local || b.until) : b.resets_at ? resetWords(b.resets_at, true) : '');
     if (b.unit === '%' && !b.until) {  // ORCH-4397 (draft D): one line per window or model: used, its stop, its reset
       const stop = b.limit != null ? 'stops at ' + amount(b.limit, b.limit_unit || '%') : b.early != null ? 'stops at ' + num(b.early) + '% (default)' : 'no stop';
       return [h('span', {}, (b.model ? b.model.charAt(0).toUpperCase() + b.model.slice(1) : SHORT[b.period] || b.label) + ' ' + head + ' ',

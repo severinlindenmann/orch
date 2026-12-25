@@ -300,7 +300,10 @@ def test_every_built_in_rule_is_one_plain_sentence_without_a_technical_line():
         assert not any(x in then for x in ("->", "_", "|", ": ", "(")), then
     by = {r["id"]: r["then"] for r in rows}
     assert by["b-memory-busy"] == "When memory is over 90 % for 5 minutes, new helpers wait."
-    assert by["b-load-busy"] == "When processor load is over 100 % for 5 minutes, new helpers wait."
+    assert (
+        by["b-load-busy"]
+        == "When processor load is over 100 % and the processor is over 70 % busy for 5 minutes, new helpers wait."
+    )
     assert by["b-test-homes"] == "When there are finished test folders, Monitor removes them."
     assert by["b-leftover-programs"] == (
         "When programs a finished helper left behind still run after 10 minutes, Monitor stops them."
@@ -368,3 +371,40 @@ def test_a_stop_rule_says_which_ones_go():
 )
 def test_a_sentence_never_says_something_else_than_the_rule_does(watch, when, then, says):
     assert says in words.rule_sentence({"id": "r_abc123", "watch": watch, "when": when, "then": then})
+
+
+@pytest.mark.parametrize(("state", "by_itself"), [("on", True), ("off", False), ("trying", False)])
+@pytest.mark.parametrize("entry", ["pytest-temp", "vm-run-logs"])
+def test_what_can_go_follows_the_state_of_its_rule(entry, state, by_itself):
+    """ORCH-5503: the words came from a fixed list, so a rule turned off still "removes these by itself"."""
+    status = {"folders": [{"entry": entry, "count": 2, "can_go_gb": 1.0, "cleanable": True}]}
+    rule = {"id": "b-x", "state": state, "then": {"do": "clean", "entry": entry}}
+    row = page.from_api(status, {"rules": [rule]})["can_go"][0]
+    assert row["auto"] is by_itself
+    shown = page.can_go({"can_go": [row]}, "this")[0]
+    assert ("action" in shown) is not by_itself
+
+
+def test_a_computer_without_processor_and_memory_numbers_is_not_shown_as_zero_or_fine():
+    """ORCH-5503: a Mac over ssh answers, but the probe reads /proc: unknown must not look calm."""
+    four = {"cpu_pct": None, "memory_pct": None, "disk_free_gb": 300}
+    mac = {"id": "mac", "name": "Old Mac", "kind": "server", "reach": "ssh:mac", "up": True, "four": four,
+           "details": {}, "disks": [{"id": "main", "label": "/", "free_gb": 300, "total_gb": 500}]}  # fmt: skip
+    m = page.build(page.from_api({"computers": [{"id": "this"}, mac]}))
+    view = m["views"]["mac"]
+    for n in view["numbers"][:2]:
+        assert (n["value"], n["big"], n["unit"], n["state"]) == ("—", "—", "", "Not known")
+        assert "sub" not in n
+    assert view["sentence"]["say"] == "Old Mac gives no processor or memory numbers."
+    card = next(c for c in m["overview"] if c["id"] == "mac")
+    assert [(b["value"], b["pct"]) for b in card["bars"][:2]] == [("Not known", None)] * 2
+    assert (card["pill"], card["tone"]) == ("Numbers missing", "unknown")
+
+
+def test_a_warning_still_shows_when_another_number_is_unknown(busy):
+    other = copy.deepcopy(busy["computers"][0]) | {"id": "vm", "name": "vm", "cpu": {"busy": None}}
+    busy["computers"].append(other)  # memory is under pressure there, the processor number is missing
+    m = page.build(busy)
+    card = next(c for c in m["overview"] if c["id"] == "vm")
+    assert card["tone"] == "full" and card["pill"] != "Numbers missing"
+    assert m["views"]["vm"]["sentence"]["say"] == "Memory is under pressure."

@@ -42,7 +42,9 @@ merges, so sync holds a changed block until a person allows it.
   60 minutes, with their links (goal 20); and group start to merged, the minutes from opening a group pull request
   to its merge (GitHub's created and merged times), the middle over the last 20 merged groups (goal under 6).
   `--json` adds `hour` {count, goal, start, end, prs} and `group_minutes` {groups, middle}.
-- `orch pull-requests queue remove <url>`: only a waiting entry.
+- `orch pull-requests queue remove <url>`: a waiting entry leaves at once. One in the group being checked now is
+  noted (`leave` on its entry in `queue.json`, still `running`): its group ends, the rest of its checks is cancelled,
+  it leaves, and the others go back to the front without a try used. Added again before that, it stays.
 - `orch pull-requests queue run`: the runner (one per workspace, lock folder `runner.lock`).
 - `orch pull-requests failed-checks on|off|status|tend [--json]`: the failed-checks part (below). `on`/`off` write
   the setting `act_on_failed_checks`; `tend` runs one pass now (nothing when off).
@@ -180,6 +182,16 @@ so its merges are counted (`orch github writes`) but never wait for the hourly m
 on, `orch ref wait --merge` refuses a pull request into one of the queue's base branches (before any wait) and
 names the `queue add` line instead; into another base branch it still waits for the hourly merge count and still
 takes the base in.
+
+While a group's checks run (ORCH-4786) the runner looks every minute at the waiting entries that wait for something
+outside the queue, and once at each new one: own checks red again after their one rerun -> out at once; a security
+review with an OK -> in line again; one that has not started -> started now by the release keeper's rules
+(`secreview.queue_start`: its paths, its limit per release, two tries), not at the keeper's next pass. Such a start is
+noted in `security-started.json` in the run folder and the keeper takes it over. An entry that carries commits of
+another open pull request into the same base branch waits while that one waits for its security review or has a
+finding ("contains commits of #n, which ..."): merging it would merge the other one too. No try is used. Red checks
+and a security finding wake the ticket's helper. A Done ticket that links the pull request is opened again; without
+the link the queue uses another open ticket that links it, or makes one follow-up ticket. Won't do stays closed.
 
 Known limit: a base branch whose rules require an approving review never merges a group pull request (nobody
 reviews it); its members end after 3 tries. The queue is meant for base branches without that rule.

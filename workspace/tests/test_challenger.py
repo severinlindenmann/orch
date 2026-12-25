@@ -5,13 +5,14 @@ script."""
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 from test_pictures import _art, menu
 
-from orch import challenger, tickets
+from orch import brake, challenger, tickets
 
 AGENT = "agent:claude"
 PR = "https://github.com/acme/app/pull/4474"
@@ -207,6 +208,27 @@ def test_one_paid_call_per_ticket_at_a_time(proj, run, new_ticket, monkeypatch):
     assert challenger.start(proj, tid) is True
     assert challenger.start(proj, tid) is False  # a loop of moves to Review never spends twice
     assert len(spawned) == 1
+
+
+def test_a_paused_workspace_pays_for_no_check_and_says_so(proj, run, new_ticket, monkeypatch):
+    """`orch pause` stops all automation (R8.6), the paid call too; the ticket says so."""
+    spawned, real = [], subprocess.Popen
+
+    def popen(argv, *a, **k):  # only the paid call's process; the ps and git calls around it are real
+        return spawned.append(argv) if "orch.challenger" in argv else real(argv, *a, **k)
+
+    monkeypatch.setattr(challenger.subprocess, "Popen", popen)
+    assert run("config", "set", "workflow.evidence_challenger", "watch", "--by", "human:tester")[0] == 0
+    tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts")
+    run("check", "done", tid, "c1", "--note", "counted", "--by", "human:tester")
+    tickets.set_status(proj, tid, "review", "human:tester")
+    brake.pause(proj, "human:tester")
+    assert challenger.start(proj, tid) is False and spawned == []
+    t = tickets.load(proj, tid)
+    assert t["challenge"]["state"] == "not checked" and "paused" in t["challenge"]["why"]
+    assert "Not checked by the evidence challenger: automation is paused" in t["history"][-1]["text"]
+    brake.resume(proj)
+    assert challenger.start(proj, tid) is True and len(spawned) == 1  # the pause left no cooldown behind
 
 
 def test_a_result_is_not_written_once_the_ticket_left_review(proj, run, new_ticket):
