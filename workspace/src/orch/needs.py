@@ -132,9 +132,10 @@ def _may_need(r: dict, live: set[str]) -> bool:
     )
 
 
-def _candidates(root: Path, skip: set[str] | frozenset = frozenset()) -> list[dict]:
+def _candidates(root: Path, skip: set[str] | frozenset = frozenset(), only: str | None = None) -> list[dict]:
     """The tickets core_rows looks at, read in full, in list_all order: only those the index says may
-    need a person (ORCH-521: with 10,000 tickets reading every file took seconds). skip: the parked ones."""
+    need a person (ORCH-521: with 10,000 tickets reading every file took seconds). skip: the parked ones.
+    only: that ticket alone."""
     try:
         live = {
             e.name[:-5] for e in os.scandir(root / ".orch" / "run" / "tickets") if e.name.endswith(".json")
@@ -143,7 +144,7 @@ def _candidates(root: Path, skip: set[str] | frozenset = frozenset()) -> list[di
         live = set()
     out = []
     for r in ticketindex.rows(root):
-        if r["id"] in skip or not _may_need(r, live):
+        if r["id"] in skip or (only is not None and r["id"] != only) or not _may_need(r, live):
             continue
         try:
             t = tickets.load(root, r["id"])
@@ -233,14 +234,15 @@ def _stranded_row(root: Path, t: dict, title: str, now: str) -> list[dict]:
     return []
 
 
-def core_rows(root: Path, now: str | None = None) -> list[dict]:
+def core_rows(root: Path, now: str | None = None, only: str | None = None) -> list[dict]:
+    """orch's own rows, without the add-ons'. only: the rows of that ticket alone (see again)."""
     now = now or _now()
     rows = []
     from orch import parked
 
     resting = parked.ids(root, now)  # ORCH-2431: no row for these, whatever they hold
     seen = set(resting)
-    shown = history.shown_json(root, _candidates(root, resting))  # every person field as proven here
+    shown = history.shown_json(root, _candidates(root, resting, only))  # every person field as proven here
     for t in shown:
         seen.add(t["id"])
         back = (t.get("work") or {}).get("bring_back") or {}
@@ -308,6 +310,8 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
     from orch import worktrees
 
     for item in worktrees._pending(root)["kept"]:
+        if only is not None and item["ticket"] != only:
+            continue
         if item.get("bring_back") and item["ticket"] not in seen and not _in_work(root, item["ticket"]):
             rows.append(_bring_back_row(item["ticket"], item["ticket"], item, now))
     from orch import stuck
@@ -317,6 +321,8 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
     # its row of work that stopped (ORCH-1205 showed "check failed" and "wake time passed" side by side)
     has_row = {r["ticket"] for r in [*rows, *halted] if r["kind"] != "overdue-wait"}
     rows = [r for r in rows if r["kind"] != "overdue-wait" or r["ticket"] not in has_row] + halted
+    if only is not None:  # what follows is about the workspace, not about a ticket
+        return rows
     rows += deploy_rows(root, now)
     from orch import health
 
@@ -345,7 +351,7 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
 
 
 DEPLOY_RED_H = 24  # a release deploy that waits longer than this is a red row (ORCH-4076)
-KEEPER_STATE_MAX = 512 * 1024  # releasekeeper.STATE_MAX: a larger state is not read
+KEEPER_STATE_MAX = 512 * 1024  # releasekeeper.STATE_ROOM: the keeper never writes more
 
 
 def _utc(v) -> datetime | None:
@@ -827,6 +833,32 @@ def needs(root: Path) -> list[dict]:
                 continue
             seen.add(r["id"])
             rows.append(r)
+    return _sorted(rows)
+
+
+def _sorted(rows: list[dict]) -> list[dict]:
     order = {t: i for i, t in enumerate(TONES)}
-    rows.sort(key=lambda r: (order[r["tone"]], r["since"], r["id"]))
-    return rows
+    return sorted(rows, key=lambda r: (order.get(r.get("tone"), len(order)), r.get("since") or "", r["id"]))
+
+
+def again(root: Path, held: list[dict], tid: str) -> list[dict]:
+    """`held` (an earlier needs()) with orch's own rows of ticket `tid` read again (ORCH-5740: a click on one
+    ticket read every ticket and asked every add-on). An add-on's rows stay as they were, minus those of a
+    ticket that is parked now and those that ask what a row of orch's asks already; `held` is not changed."""
+    from orch import parked
+
+    own = core_rows(root, only=tid)
+    resting = tid in parked.ids(root)
+    asked = {r["answer"]["question"] for r in own if "answer" in r}
+
+    def stays(r: dict) -> bool:
+        if r.get("ticket") != tid:
+            return True
+        ans = r.get("answer")
+        return (
+            r.get("source") != "core"
+            and not resting
+            and not (isinstance(ans, dict) and ans.get("question") in asked)
+        )
+
+    return _sorted([r for r in held if stays(r)] + own)

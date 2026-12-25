@@ -212,9 +212,6 @@ def _discard(a):
 
 
 REVIEW_KEY = re.compile(r"review|q[0-9]{1,4}")
-# An option id is short, but a plain-text option (orch ask --option "After the update") uses its whole label as id:
-# any printable text up to 200 characters, not starting with "-" (it is one argv item, never a shell string).
-PICKED = re.compile(r"[^\x00-\x1f\x7f\s-][^\x00-\x1f\x7f]{0,199}")
 REVIEW_VERDICTS = ("ok", "no", "talk")
 MAX_REVIEW_NOTE = 8 * 1024  # the same cap as `orch review answer --note`
 
@@ -246,7 +243,9 @@ def _card_term(a):
 
 def _review_answer(a):
     """`orch review answer <ticket> <key> --verdict v [--picked ID] [--note JSON] --digest D --via dashboard`.
-    The core re-checks the digest and the size of the note; this only keeps the argv plain."""
+    The core re-checks the digest and the size of the note; this only keeps the argv plain.
+    picked is one of the question's own options, a plain option by its whole text (ORCH-4882): only the core says
+    which options there are (review._decision), so there is no second rule on its length or first character here."""
     _only(a, ("ticket", "key", "verdict", "picked", "note", "digest"))
     key = a.get("key")
     if not (isinstance(key, str) and REVIEW_KEY.fullmatch(key)):
@@ -257,9 +256,9 @@ def _review_answer(a):
     flags = ["--verdict", verdict]
     picked = a.get("picked")
     if picked is not None:
-        if not (isinstance(picked, str) and PICKED.fullmatch(picked)):
-            raise BadRequest("That is not an option.")
-        flags += ["--picked", picked]
+        if not (isinstance(picked, str) and picked):
+            raise BadRequest("Your answer could not be read. Reload the page and pick an option again.")
+        flags.append(f"--picked={picked}")  # one item: an option may start with "-"
     note = a.get("note")
     if note is not None:
         if not isinstance(note, dict):
@@ -3157,7 +3156,7 @@ def actor_name(root: Path | None = None) -> str:
 
 # Ops whose orch command ends in an optional text after its ids, with the number of command words before the ids
 # (ORCH-3378): these put their flags before the ids, see build_argv.
-OPTIONAL_TAIL = {"answer": 1, "check.edit": 2, "space.todo": 2}
+OPTIONAL_TAIL = {"answer": 1, "check.edit": 2, "space.todo": 2, "run.local": 2, "chat.term": 2}
 
 
 UNSENDABLE = "A text holds a character that cannot be used here. Remove it and try again."
@@ -3794,7 +3793,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         if row is not None and row.get("installed") is False:
             raise BadRequest("That add-on is not added yet, so there is nothing to turn off.")
     if op == "config.agent.test" and not _agent_exists(root, orch_bin, args["name"]):
-        raise BadRequest("That helper is not set up. Set it up in Settings > Helper first.")
+        raise BadRequest("That helper is not set up. Set it up in Settings > Your helper first.")
     if op == "config.agent.add" and _agent_exists(root, orch_bin, args["name"]):
         raise BadRequest(
             "A helper with that name is already set up. Pick another name (changing one is done in the terminal)."

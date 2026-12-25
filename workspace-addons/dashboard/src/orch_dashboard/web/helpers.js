@@ -55,6 +55,26 @@
   /* ORCH-235: what a Waiting ticket waits for, in one line: "Waits until Mon 09:00 · The price list",
      "Waits for ORCH-12", "Waits: the supplier". `all` finds the other ticket, `stamp(at)` says a time. '' = nothing known. */
   function waitWords(t, all, stamp) {
+    const head = oneWaitWords(t, all, stamp), more = head && moreWaitWords(t, all, stamp);
+    return more ? head + ', or ' + more : head;
+  }
+  /* ORCH-5705: every wait a Waiting ticket keeps, the shown one (waiting_on) first. Several (`orch wait --also`,
+     ORCH-4656) are in `waits` and any one of them starts it; a question or a held start is no such wait (the core's
+     tickets.active_waits). */
+  function waitsOf(t) {
+    const plain = w => !!w && ['time', 'ticket', 'pr', 'external'].includes(w.kind) && w.start !== true && w.signin !== true && typeof w.hold !== 'string';
+    const head = t && t.waiting_on;
+    if (!t || t.status !== 'waiting' || !plain(head)) return [];
+    const same = w => ['kind', 'ref', 'until', 'on', 'workspace'].every(k => (w[k] || '') === (head[k] || ''));
+    return [head, ...arr(t.waits).filter(w => plain(w) && !same(w))];
+  }
+  // The waits beside the shown one, to go on a sentence: "starts when ORCH-12 is Done, or for pull request #7". '' = none.
+  function moreWaitWords(t, all, stamp) {
+    const name = w => w.workspace && w.workspace === t.waiting_on.workspace ? t.wait_workspace : null;
+    return waitsOf(t).slice(1).map(w => oneWaitWords({...t, waiting_on:w, wait_workspace:name(w)}, all, stamp))
+      .filter(Boolean).map(x => x.replace(/^Waits: /, 'for ').replace(/^Waits /, '').replace(/^[SD]/, c => c.toLowerCase())).join(', or ');
+  }
+  function oneWaitWords(t, all, stamp) {
     const w = (t && t.waiting_on) || {}, ref = typeof w.ref === 'string' ? w.ref.trim() : '';
     if (w.kind === 'ticket' && ref) {
       // ORCH-5470: a ticket of another workspace is named with that workspace, never looked up among the tickets here
@@ -1195,6 +1215,8 @@
     const at = new Date(w.until);
     return Number.isFinite(at.getTime()) ? dueKey(at) + 'T' + String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0') : '';
   };
+  // ORCH-5663: the wake time of a ticket on the calendar has passed (the wait line then reads "Due now", ORCH-2523)
+  const calWakeDue = (t, status, now = Date.now()) => !!calWake(t, status) && Date.parse(t.waiting_on.until) <= now;
   const calAt = (t, status) => calDayOf(t && t.due) ? t.due : calWake(t, status);
   const calNum = s => calDate(s).getDate();
   const calDayShort = s => CAL_DOW[calDow(s)] + ' ' + calNum(s) + ' ' + DUE_MONTHS[calDate(s).getMonth()];
@@ -1236,7 +1258,7 @@
     const lateList = dated.filter(late).sort((a, b) => String(a.due).localeCompare(String(b.due)) || order(a, b));
     return {mode, day, today, title:calTitle(mode, day), weeks, late:lateList, noDue:arr(items).length - dated.length};
   }
-  const calendar = {plan:calendarPlan, at:calAt, wake:calWake, cut:calCut, step:calStep, title:calTitle, dayOf:calDayOf, time:calTime, okDay:calOkDay, monday:calMonday, add:calAdd,
+  const calendar = {plan:calendarPlan, at:calAt, wake:calWake, wakeDue:calWakeDue, cut:calCut, step:calStep, title:calTitle, dayOf:calDayOf, time:calTime, okDay:calOkDay, monday:calMonday, add:calAdd,
     dow:calDow, num:calNum, dayShort:calDayShort, dayLong:calDayLong, range:calRange, DOW:CAL_DOW};
   // ORCH-517: a poll that held a recent revision gets only what changed (state_delta.py). Returns the new state,
   // or null when the delta does not fit the state held (the caller then fetches the whole state). Unchanged
@@ -1298,5 +1320,5 @@
     return {home: page('home'), tickets: page('tickets'), inbox: page('inbox'), review: page('review'), live: liveOpen || liveHere,
       more: !!menuOpen || (!over && !!here && !liveHere && !['#home', '#tickets', '#inbox', '#review'].includes(here))};
   }
-  return {fromPhone, menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, waitOf, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, computerBusy, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks};
+  return {fromPhone, menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, waitsOf, waitOf, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, computerBusy, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks};
 });

@@ -1,7 +1,7 @@
 """Ticket references and shared display rules for the CLI, dashboard and phone.
 
 Web references use active add-on kinds from [[ticket_links]], known-site labels,
-then a plain Reference label. Other references identify tickets, artifacts or files.
+then a plain Link label. Other references identify tickets, artifacts or files.
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ def check_url(url) -> str:
         except (ValueError, UnicodeError):
             out = ""
     if not out or len(out) > MAX_URL:
-        raise Refused("A web reference must be a web address that starts with https:// or http://.")
+        raise Refused("A link must be a web address that starts with https:// or http://.")
     return out
 
 
@@ -156,24 +156,24 @@ def describe(link: dict, kinds: list[dict], root: Path | None = None) -> dict:
     """How a reference is shown: label, short label (the type
     name, for lists), icon key and monogram, title (stored, else the short address), status (the stored word,
     for every web reference; readers show it with a capital first letter), group (Artifacts tab: the add-on
-    label, else "References") and preview."""
+    label, else "Links") and preview."""
     if not valid_reference(link, root):
         return dict(
             kind="invalid",
             host="",
-            title="invalid reference",
-            short="invalid reference",
+            title="broken link",
+            short="broken link",
             status=None,
             preview=None,
             addon=None,
-            label="Reference",
-            type="Reference",
+            label="Link",
+            type="Link",
             icon="link",
             mono=None,
-            group="References",
+            group="Links",
         )
     if link.get("kind") in ("ticket", "artifact", "file"):
-        label = link["kind"].capitalize()
+        label = "File" if link["kind"] == "artifact" else link["kind"].capitalize()
         value = one_line(target(link), 300)
         if root is not None and link["kind"] in ("ticket", "artifact"):
             from orch import tickets
@@ -200,7 +200,7 @@ def describe(link: dict, kinds: list[dict], root: Path | None = None) -> dict:
             type=label,
             icon=link["kind"],
             mono=None,
-            group="References",
+            group="Links",
         )
     url = link.get("url") if isinstance(link.get("url"), str) else ""
     title = one_line(link["title"]) if isinstance(link.get("title"), str) else ""
@@ -211,7 +211,7 @@ def describe(link: dict, kinds: list[dict], root: Path | None = None) -> dict:
     out = {
         "kind": kind_of(link),
         "host": _host_path(url)[0],  # the real host, always shown next to the type
-        "title": title or one_line(short_url(url), 300) or "Reference",
+        "title": title or one_line(short_url(url), 300) or "Link",
         "short": one_line(short_url(url), 300),
         "status": shown,  # the stored lower-case word, for every web reference
         "preview": None,
@@ -228,15 +228,15 @@ def describe(link: dict, kinds: list[dict], root: Path | None = None) -> dict:
             addon=k["addon"],
         )
     elif s:
-        out.update(label=s["name"], type=s["name"], icon=s["icon"], mono=s["mono"], group="References")
+        out.update(label=s["name"], type=s["name"], icon=s["icon"], mono=s["mono"], group="Links")
     else:
-        out.update(label="Reference", type="Reference", icon="link", mono=None, group="References")
+        out.update(label="Link", type="Link", icon="link", mono=None, group="Links")
     return out
 
 
 def ref_name(link: dict, root: Path | None = None) -> str:
     """A short name for history lines: the site and the item's own key (`GitHub #812`, `Jira BILL-207`),
-    else the site (or "Reference") and the short address."""
+    else the site (or "Link") and the short address."""
     d = describe(link, [], root)
     m = re.search(r"/(?:issues|pull|pulls|merge_requests)/([0-9]+)", _host_path(link.get("url") or "")[1])
     m2 = re.search(r"/browse/([A-Za-z][A-Za-z0-9]*-[0-9]+)", _host_path(link.get("url") or "")[1])
@@ -267,20 +267,20 @@ def detect(root: Path, tid: str, value: str, kind=None, title=None, kinds=(), *,
     from orch import safefile, tickets
 
     if not value or "\0" in value:
-        raise Refused("Give a reference without empty or hidden characters.")
+        raise Refused("Give a link without empty or hidden characters.")
     if re.match(r"https?://", value, re.I):
         url = check_url(value)
         kind = kind or kind_for(url, list(kinds))
         if not KIND_RE.fullmatch(kind) or kind in ("ticket", "artifact", "file"):
-            raise Refused("Give a web reference kind, such as url or github:pr.")
+            raise Refused("Give a kind of link, such as url or github:pr.")
         out = dict(kind=kind, url=url)
         if title:
             if len(title) > 200:
-                raise Refused("A reference title is at most 200 characters.")
+                raise Refused("A link title is at most 200 characters.")
             out["title"] = one_line(title)
         return out
     if kind or title:
-        raise Refused("Kind and title are only used for web references.")
+        raise Refused("Kind and title are only used for web links.")
     if re.fullmatch(r"(?:t_[a-z0-9]+|[a-z0-9]{2,4}-[1-9][0-9]*)", value, re.I):
         other = tickets.load(root, tickets.resolve(root, value.lower()))["id"]
         if other == tid:
@@ -295,19 +295,19 @@ def detect(root: Path, tid: str, value: str, kind=None, title=None, kinds=(), *,
             name = rest
         if not check_exists:
             if safefile._parts(name) is None:
-                raise Refused("Give an artifact name inside its ticket folder.")
+                raise Refused("Give the name of a file inside its ticket folder.")
             return dict(kind="artifact", ticket=owner, name=name)
         try:
             data = safefile.read_ticket_file(root, owner, "artifacts", name, 0)
         except safefile.TooLarge:
             data = b""
         if data is None:
-            raise Refused("That artifact does not exist as a regular file.")
+            raise Refused("That file does not exist in the ticket folder.")
         return dict(kind="artifact", ticket=owner, name=name)
     # "javascript:alert(1)", "mailto:x" or "ftp://x" are web-style addresses this field does not take
     # (ORCH-236); a one-letter drive ("C:/x") and a file line ("notes.md:12") are still files.
     if "://" in value or re.match(r"[a-z][a-z0-9+.-]+:(?![0-9]+$)", value, re.I):
-        raise Refused("A web reference starts with https:// or http://.")
+        raise Refused("A web link starts with https:// or http://.")
     value = value.replace("\\", "/")
     line = None
     match = re.fullmatch(r"(.+):([0-9]+)", value)
@@ -391,18 +391,18 @@ def local_refs_to_write(root: Path, tid: str) -> list[dict]:
     name = f".orch/local/refs/{tid}.json"
     try:
         if not stat.S_ISREG(path.lstat().st_mode):
-            raise Refused(f"The private references file {name} must be a real file.")
+            raise Refused(f"The private links file {name} must be a real file.")
         values = json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return []
     except OSError:
-        raise Refused(f"The private references file {name} can't be read right now. Try again.") from None
+        raise Refused(f"The private links file {name} can't be read right now. Try again.") from None
     except ValueError:
         values = None
     if not isinstance(values, list):
         raise Refused(
-            f"The private references file {name} is broken (not a valid list): fix it by hand, or delete it"
-            " to drop its references."
+            f"The private links file {name} is broken (not a valid list): fix it by hand, or delete it"
+            " to drop its links."
         )
     return [ref for ref in values if valid_reference(ref, root)]
 
@@ -413,7 +413,7 @@ def write_local(root: Path, tid: str, values: list[dict]) -> None:
     path = local_path(root, tid)
     for folder in (root / ".orch", path.parent.parent, path.parent):
         if folder.is_symlink():
-            raise Refused("The local references folder must be a real folder.")
+            raise Refused("The local links folder must be a real folder.")
     harness.protect_local(root)  # .orch/local/ stays out of git; the team's .gitignore is never edited
     net.write_json(path, values, private=True)
 
