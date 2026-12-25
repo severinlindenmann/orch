@@ -1,0 +1,170 @@
+"""ORCH-5780: words typed in a ticket's chat on the phone answer the ticket's one open question. Before, they
+started the helper and the question stayed open, so orch refused Review ("q1 is not answered yet")."""
+
+import json
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from test_phone_proposal import PHONE, conn  # noqa: F401  (the fixture)
+from test_relay_client import msg
+
+from orch import net, people, relay, runs, tickets
+
+WORDS = "Neither, take the blue ones from Meier"
+MID = "m_say0000000000001"
+
+
+def _ticket(run):
+    code, out, err = run("ticket", "new", "Order pots", "--json", "--by", "agent:x")
+    assert code == 0, err
+    return json.loads(out)["id"]
+
+
+def _ask(run, tid, text="Which pots do you want?", *more):
+    code, out, err = run(
+        "ask", tid, text, "--option", "Yes", "--option", "No", "--phone", *more, "--by", "agent:x"
+    )
+    assert code == 0, out + err
+
+
+def _say(run, conn, tid, body, mid=MID, seconds=60, **kw):  # noqa: F811
+    at = (datetime.now(UTC) + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    body = {"text": body} if isinstance(body, str) else body
+    conn.inbox.append({**msg(mid, "text", body, frm=PHONE, ticket=tid, **kw), "created_at": at})
+    code, out, err = run("relay", "inbox")
+    assert code == 0, out + err
+
+
+def _question(proj, tid, n=0):
+    return tickets.load(proj, tid)["questions"][n]
+
+
+def _sent_question(conn):  # noqa: F811
+    return next(m["id"] for m in conn.sent if m["type"] == "question")
+
+
+def _closed(conn):  # noqa: F811
+    return [m["reply_to"] for m in conn.sent if "taken_back" in m["body"]]
+
+
+def test_typed_words_are_the_answer_and_review_is_free(proj, run, conn):  # noqa: F811
+    tid = _ticket(run)
+    _ask(run, tid)
+    _say(run, conn, tid, WORDS)
+    q = _question(proj, tid)
+    assert q["answer"] == WORDS and q["via"] == "phone" and q["answered_by"].startswith("human:")
+    t = tickets.load(proj, tid)
+    assert t["waiting_on"] is None and tickets._open_questions(t) == []
+    # the helper hears it once, and knows which question it answers
+    (item,) = runs.undelivered(proj, tid)
+    assert WORDS in item["text"] and "q1" in item["text"] and item["human"] is True
+    # the relay got a text, not an answer: the card on the phones is closed by the workspace, once
+    run("relay", "inbox")
+    run("relay", "inbox")
+    assert _closed(conn) == [_sent_question(conn)]
+
+
+def test_the_helper_that_asked_from_another_ticket_gets_it(proj, run, conn, monkeypatch):  # noqa: F811
+    from orch import runs_live
+
+    asker, tid = _ticket(run), _ticket(run)
+    _ask(run, tid)
+    tickets.apply_op(proj, tid, lambda t: t["questions"][0].__setitem__("from_ticket", asker), by="agent:x")
+    told = []
+    monkeypatch.setattr(runs_live, "pass_answer", lambda root, t, q, by, **kw: told.append((t, q["answer"])))
+    _say(run, conn, tid, WORDS)
+    assert told == [(tid, WORDS)]
+
+
+def test_the_same_text_twice_is_one_answer(proj, run, conn):  # noqa: F811
+    tid = _ticket(run)
+    _ask(run, tid)
+    _say(run, conn, tid, WORDS)
+    before = tickets.load(proj, tid)
+    _say(run, conn, tid, WORDS)
+    after = tickets.load(proj, tid)
+    assert after["questions"] == before["questions"] and len(after["history"]) == len(before["history"])
+
+
+def test_a_voice_message_answers_too(proj, run, conn):  # noqa: F811
+    tid = _ticket(run)
+    _ask(run, tid)
+    _say(run, conn, tid, {"voice": {"transcript": WORDS, "lang": "en"}})
+    assert _question(proj, tid)["answer"] == WORDS
+
+
+def test_a_reply_to_the_question_answers_it_when_two_are_open(proj, run, conn):  # noqa: F811
+    tid = _ticket(run)
+    _ask(run, tid)
+    _ask(run, tid, "Deliver on Friday?")
+    _say(run, conn, tid, WORDS, reply_to=_sent_question(conn))
+    assert _question(proj, tid)["answer"] == WORDS and _question(proj, tid, 1)["answer"] is None
+
+
+@pytest.mark.parametrize(
+    ("body", "kw"),
+    [
+        ("Which colours are there?", {}),  # the person asks back
+        ({"text": "a picture is wrong", "feedback": {"verdict": "changes", "artifact_id": "a1"}}, {}),
+        ({"text": "come in", "team": {"add": "ws_sales00001"}}, {}),
+        (WORDS, {"reply_to": "m_other000000000001"}),  # a reply to something else
+        (WORDS, {"seconds": -3600}),  # written before the question was asked
+        ({"attachments": []}, {}),
+    ],
+    ids=["asks back", "feedback", "add a workspace", "reply to another line", "older than it", "no words"],
+)
+def test_what_is_no_answer_leaves_the_question_open(proj, run, conn, body, kw):  # noqa: F811
+    tid = _ticket(run)
+    _ask(run, tid)
+    _say(run, conn, tid, body, **kw)
+    assert _question(proj, tid)["answer"] is None and _closed(conn) == []
+    assert len(runs.undelivered(proj, tid)) == 1  # the helper still gets the text
+
+
+def test_two_open_questions_stay_open(proj, run, conn):  # noqa: F811
+    tid = _ticket(run)
+    _ask(run, tid)
+    _ask(run, tid, "Deliver on Friday?")
+    _say(run, conn, tid, WORDS)
+    assert [q["answer"] for q in tickets.load(proj, tid)["questions"]] == [None, None]
+
+
+def test_a_card_or_a_question_the_phone_never_got_or_that_changed_stays_open(proj, run, conn):  # noqa: F811
+    tid = _ticket(run)
+    code, out, err = run("ask", tid, "Only here?", "--option", "Yes", "--option", "No", "--by", "agent:x")
+    assert code == 0, out + err
+    path = relay._asked_path(proj)
+    net.write_json(path, {}, True)  # not sent to the phones
+    _say(run, conn, tid, WORDS)
+    assert _question(proj, tid)["answer"] is None
+
+    two = _ticket(run)
+    _ask(run, two)
+    tickets.apply_op(
+        proj, two, lambda t: t["questions"][0].__setitem__("text", "Which plates?"), by="agent:x"
+    )
+    _say(run, conn, two, WORDS, mid="m_say0000000000002")
+    assert _question(proj, two)["answer"] is None
+
+    three = _ticket(run)
+    _ask(run, three)
+    tickets.apply_op(
+        proj, three, lambda t: t["questions"][0].__setitem__("card", {"kind": "choice"}), by="agent:x"
+    )
+    _say(run, conn, three, WORDS, mid="m_say0000000000003")
+    assert _question(proj, three)["answer"] is None
+
+
+def test_a_person_who_may_write_but_not_decide_leaves_it_open(proj, run, conn, monkeypatch):  # noqa: F811
+    tid = _ticket(run)
+    _ask(run, tid)
+    real = people.who_sent
+
+    def who_sent(root, phone, action, **kw):
+        if action == "answer":
+            raise people.PhoneRefused("Mia may not decide here")
+        return real(root, phone, action, **kw)
+
+    monkeypatch.setattr(people, "who_sent", who_sent)
+    _say(run, conn, tid, WORDS)
+    assert _question(proj, tid)["answer"] is None and len(runs.undelivered(proj, tid)) == 1
