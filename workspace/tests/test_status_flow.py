@@ -163,11 +163,11 @@ def test_actor_from_environment_and_explicit_override(proj, run, new_ticket, mon
     assert tickets.load(proj, tid)["status"] == "done"
 
 
-def test_the_switch_is_a_plain_setting(proj, run, monkeypatch):
-    monkeypatch.setattr(tickets, "agent_tool", lambda: "generic")
+def test_a_person_turns_the_switch_on_and_a_helper_may_turn_it_off(proj, run, monkeypatch):
     code, out, err = run("config", "set", "workflow.agents_may_finish", "on", "--by", "human:tester")
     assert code == 0, out + err
     assert config.agents_may_finish(proj) is True
+    monkeypatch.setattr(tickets, "agent_tool", lambda: "generic")
     assert run("config", "set", "workflow.agents_may_finish", "off")[0] == 0
     assert not config.agents_may_finish(proj)
 
@@ -345,9 +345,65 @@ def test_wait_until_history_line_is_local_time(proj, new_ticket, monkeypatch):
     time.tzset()
     try:
         tid = new_ticket()
-        tickets.wait(proj, tid, "2026-11-20T08:00:00Z", None, "agent:claude")
+        tickets.wait(proj, tid, "2099-01-20T08:00:00Z", None, "agent:claude")
         text = tickets.load(proj, tid)["history"][-1]["text"]
         assert text.startswith("Waiting until ") and "09:00" in text and "Z" not in text.replace("Zurich", "")
     finally:
         monkeypatch.undo()
         time.tzset()
+
+
+# ---------------------------------------------------------------- a pull request still open (ORCH-5893)
+
+PULL = "https://github.com/acme/app/pull/12"
+
+
+def _with_pull(proj, run, new_ticket, status, title="Fix the export"):
+    tid = new_ticket(title)
+    tickets.ref_add(proj, tid, PULL, "agent:x")
+    t = tickets.load(proj, tid)
+    t["refs"][0].update(kind="github-pr", status=status)
+    tickets.save(proj, t)
+    tickets.set_summary(proj, tid, "Finished.", "human:tester")
+    run("check", "add", tid, "Test it")
+    assert run("check", "done", tid, "c1", "--command", "uv run pytest -q", "--by", "human:tester")[0] == 0
+    return tid
+
+
+@pytest.mark.parametrize("patch", [False, True])
+def test_a_helpers_done_waits_for_the_open_pull_request(proj, run, new_ticket, patch):
+    config.set_agents_may_finish(proj, True, "human:tester")
+    tid = _with_pull(proj, run, new_ticket, "ready to merge")
+    before = tickets.load(proj, tid)
+    with pytest.raises(Refused, match=r"pull request #12 is not merged yet") as e:
+        if patch:
+            tickets.patch(proj, tid, before["revision"], '{"status":"done"}', "agent:generic")
+        else:
+            tickets.set_status(proj, tid, "done", "agent:generic")
+    assert f"orch wait {before['key']} --on pr:{PULL}" in str(e.value)
+    assert tickets.load(proj, tid)["status"] == before["status"]
+
+
+@pytest.mark.parametrize("status", ["merged", "closed", "not found"])
+def test_a_helpers_done_works_once_the_pull_request_is_over(proj, run, new_ticket, status):
+    config.set_agents_may_finish(proj, True, "human:tester")
+    tid = _with_pull(proj, run, new_ticket, status)
+    assert tickets.set_status(proj, tid, "done", "agent:generic")["status"] == "done"
+
+
+def test_a_person_still_marks_it_done(proj, run, new_ticket):
+    tid = _with_pull(proj, run, new_ticket, "open")
+    assert tickets.set_status(proj, tid, "done", "human:tester")["status"] == "done"
+
+
+def test_a_helpers_done_still_goes_to_review_where_only_a_person_finishes(proj, run, new_ticket):
+    config.set_agents_may_finish(proj, False, "human:tester")
+    tid = _with_pull(proj, run, new_ticket, "open")
+    assert tickets.set_status(proj, tid, "done", "agent:generic")["status"] == "review"
+
+
+def test_a_security_review_never_waits_for_the_pull_request_it_reads(proj, run, new_ticket):
+    """The merge waits for that review: a wait the other way round would never end."""
+    config.set_agents_may_finish(proj, True, "human:tester")
+    tid = _with_pull(proj, run, new_ticket, "open", "Security review: pull request #12")
+    assert tickets.set_status(proj, tid, "done", "agent:generic")["status"] == "done"

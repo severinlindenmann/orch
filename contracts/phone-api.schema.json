@@ -167,7 +167,8 @@
         "color": { "type": ["string", "null"], "description": "look.md: a token; unknown tokens fall back to Automatic (read shape, not the allowlist)" },
         "signing_key": { "oneOf": [{ "$ref": "workspaces.schema.json#/$defs/signing_key" }, { "type": "null" }], "description": "The workspace's registered key (ORCH-1204), a HINT only: the phone shows its fingerprint with Accept and trusts it only after the person accepted it" },
         "dashboard_url": { "oneOf": [{ "type": "string", "pattern": "^https://[^/?#@]+$" }, { "type": "null" }], "description": "ORCH-3542: the dashboard address the relay admin set (https origin, no path) or null. The Start tab opens it; the person signs in there the normal way. Absent from an older relay = none." },
-        "pins": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/pin_item" }, "description": "ORCH-3542: what the workspace pinned in Publish (PUT /v1/me/pins), oldest first. Absent from an older relay = none." }
+        "pins": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/pin_item" }, "description": "ORCH-3542: what the workspace pinned in Publish (PUT /v1/me/pins), oldest first. Absent from an older relay = none." },
+        "hidden": { "type": "boolean", "description": "ORCH-4525: the phone's person hid this workspace from their list (Start tab: under Hidden). Display only: chats, questions and pushes are as before. Absent from an older relay = not hidden, and Hide is not offered." }
       }
     },
     "pin_item": {
@@ -191,8 +192,11 @@
       "properties": { "items": { "type": "array", "items": { "$ref": "#/$defs/workspace_item" } }, "next": { "type": ["string", "null"] } }
     },
     "workspace_patch_request": {
-      "type": "object", "required": ["muted_until"],
-      "properties": { "muted_until": { "$ref": "#/$defs/muted_until" } }
+      "type": "object", "anyOf": [{ "required": ["muted_until"] }, { "required": ["hidden"] }],
+      "properties": {
+        "muted_until": { "$ref": "#/$defs/muted_until" },
+        "hidden": { "type": "boolean", "description": "ORCH-4525: hide it from (true) or show it in (false) the lists of the phone's person, on every device. Display only." }
+      }
     },
 
     "settings": {
@@ -204,8 +208,29 @@
         "tts_used_usd_month": { "type": "number", "minimum": 0 },
         "mute_all_until": { "$ref": "#/$defs/muted_until", "description": "Mute all: no push of any kind to this phone while \"forever\" or in the future. Absent from an older relay = off." },
         "group_mutes": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/group_mute" }, "description": "Active group mutes of this phone (expired ones are not listed). Absent from an older relay = none." },
+        "ticket_news": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/ticket_news" }, "description": "The tickets whose news are on for this device's person (relay-api.md, What rings), newest first. Absent from an older relay = the relay rings for every finished ticket and has no switch." },
         "msg": { "$ref": "#/$defs/msg_caps", "description": "What this phone told the relay it reads (ORCH-2622). Absent from an older relay = the relay does not take it; the phone then gets v1 only." }
       }
+    },
+    "ticket_news": {
+      "type": "object", "required": ["workspace", "ticket", "until", "unseen"], "additionalProperties": false,
+      "properties": {
+        "workspace": { "type": "string", "pattern": "^ws_[a-z0-9]{10}$" },
+        "ticket": { "type": "string", "pattern": "^t_[a-z0-9]{6,16}$" },
+        "until": { "$ref": "#/$defs/time", "description": "Seven days after the person's last own line." },
+        "unseen": { "type": "integer", "minimum": 0, "description": "New lines and results since the person last looked, on any device." }
+      }
+    },
+    "ticket_news_request": {
+      "type": "object", "anyOf": [{ "required": ["news"] }, { "required": ["seen"] }],
+      "properties": {
+        "news": { "type": "boolean", "description": "Turn the ticket's news on or off for the person." },
+        "seen": { "const": true, "description": "The person has seen the newest: unseen goes to 0, and the news of a done ticket end." }
+      }
+    },
+    "ticket_news_response": {
+      "type": "object", "required": ["ticket_news"], "additionalProperties": false,
+      "properties": { "ticket_news": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/ticket_news" } } }
     },
     "group_mute": {
       "type": "object", "required": ["host", "id", "muted_until"], "additionalProperties": false,

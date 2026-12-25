@@ -205,7 +205,9 @@ def test_list_shows_every_run_without_writing(proj, new_ticket, run, monkeypatch
     monkeypatch.setattr(runwatch, "_table", lambda: TABLE)
     # The ticket index is a cache `run list` may bring up to date. Whether ticket B's own command already did
     # depends on the clock: history.sync_enabled keeps its "no" while the .orch folder times stay put, and
-    # where file times move in 4 ms steps (orch edge, Linux 6.12) B can land in A's step. Refresh it first.
+    # where file times move in 4 ms steps (orch edge, Linux 6.12) B can land in A's step. Refresh it first,
+    # as a new process does (one that lives on writes it only now and then, ORCH-5741).
+    ticketindex._KEPT.clear()
     ticketindex.rows(proj, include_hidden=True)
     before = _files(proj)
     code, out, err = run("run", "list", "--json")
@@ -287,17 +289,17 @@ def test_screen_returns_the_last_lines_read_only(proj, new_ticket, run, monkeypa
         ("waiting", [{"kind": "person", "what": "x", "ref": "q1"}, {"kind": "person", "what": "y"}], None,
          ("you", "Needs you", "Your answer and your OK on the screen")),
         ("waiting", [{"kind": "command", "label": "pr-green.sh", "seconds": 360, "what": "x"}], 60,
-         ("waiting", "On hold", "Waiting for its own command: running a script · 6 min")),
+         ("waiting", "Waiting", "Waiting for its own command: running a script · 6 min")),
         ("waiting", [{"kind": "command", "label": "ls", "seconds": 2040, "what": "x"}], 60,
-         ("waiting", "On hold", "Waiting for its own command · 34 min")),
+         ("waiting", "Waiting", "Waiting for its own command · 34 min")),
         ("waiting", [{"kind": "command", "label": "sleep", "seconds": 240, "what": "x"}], 60,
-         ("waiting", "On hold", "Waiting · 4 min")),
+         ("waiting", "Waiting", "Waiting · 4 min")),
         ("waiting", [{"kind": "command", "label": "the pull request checks", "seconds": 1080, "what": "x"}],
          60,
-         ("waiting", "On hold", "Waiting for the pull request checks · 18 min")),
+         ("waiting", "Waiting", "Waiting for the pull request checks · 18 min")),
         # r-1130-1252-ws: the screen says working, the ticket waits: Home, Live and the ticket page say so too
         ("working", [{"kind": "ticket", "what": "ticket ORCH-2517", "ref": "t_x"}], None,
-         ("waiting", "On hold", "Waiting for ticket ORCH-2517")),
+         ("waiting", "Waiting", "Waiting for ticket ORCH-2517")),
         ("working", [{"kind": "person", "what": "an answer from the person", "ref": "q1"},
                      {"kind": "command", "label": "pytest", "doing": "Running tests", "what": "x"}], None,
          ("you", "Needs you", "Your answer")),

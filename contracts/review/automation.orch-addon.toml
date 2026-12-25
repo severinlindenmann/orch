@@ -12,6 +12,13 @@ agents_block = "skills/orch-automation/AGENTS-block.md"
 ticket_ext = "ext.schema.json"             # byte-identical copy of contracts/addons/automation/ext.schema.json
 needs = true                               # orch automation needs --json
 background = true                          # has `orch automation start|stop`
+starts_waiting = true                      # each pass starts tickets whose wait is over (startwaits.py)
+
+# "orch ask <ticket> ... --run": the person allows a script with one click (ORCH-4459)
+[[run_card]]
+args = ["script", "allow", "{name}", "--expect", "{hash}", "--runs", "{command}"]
+changes = "Lets the script {name} run by itself on this computer. It runs: {command}"
+undo = ["script", "remove", "{name}"]
 
 # How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
 [about]

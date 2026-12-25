@@ -300,8 +300,13 @@ def record(
     summary: str | None = None,
     chat: str | None = None,
     follow: list[str] | None = None,
+    outside: bool = False,
+    continues: str | None = None,
 ) -> dict:
     """Add one Chat text to its day's file (once per message id). by: "you" or the workspace id.
+    continues: the chat this new one goes on from (Start a fresh chat); a chat started here by itself after a
+    ticket was made names it too, so words from outside in the older chat still count (_outside_before).
+    outside: orch wrote the line but it holds words from outside (a call): a ticket made from it is marked.
     files: [{name, size}] attached to the Chat ticket with this message (chat_files checked them).
     chat (ORCH-4585): the chat it belongs to; None = chatlist.chat_for_record decides (a new conversation
     starts one, an answer goes where the person wrote). follow: up to 3 short follow-up questions of an answer."""
@@ -310,6 +315,8 @@ def record(
     entry: dict = {"id": mid, "at": at, "by": by, "via": via, "text": str(text)[:MAX_TEXT], "day": day}
     if convo_start:
         entry["convo_start"] = True
+    if outside:
+        entry["outside"] = True
     if short := tickets.clean_summary(summary):
         entry["summary"] = short  # the helper's own short line of a long answer (O-19)
     if files:
@@ -328,6 +335,8 @@ def record(
     uniq = list({json.dumps(c, sort_keys=True): c for c in cards}.values())
     if uniq:
         entry["refs"] = uniq[:10]
+    from orch import chatlist
+
     with tickets._locked(root, "chat"):
         d = _read_day(root, day)
         if any(m.get("id") == mid for m in d["messages"]):  # kept once; the caller sees it was there
@@ -338,8 +347,9 @@ def record(
             previous = previous_messages[-1] if previous_messages else None
             if previous and previous.get("moved_to"):
                 entry["convo_start"] = True
-        from orch import chatlist
-
+                continues = continues or chatlist.chat_of(root, previous.get("id"))
+        if continues:
+            entry["continues"] = continues
         entry["chat"] = chat or chatlist.chat_for_record(
             root, mid, by, via, bool(entry.get("convo_start")), reply_to
         )
@@ -399,7 +409,13 @@ def read_day(root: Path, day: str) -> dict:
 
 def live_cards(root: Path, msgs: list[dict]) -> list[dict]:
     """ORCH-4590: a connection or key card says how it is now (ready, ended, deleted), read from the key store
-    at every read; never its value."""
+    at every read; never its value. ORCH-4673: an answer carries the small apps of its tool answers (`apps`)."""
+    from orch import mcpapps
+
+    try:
+        msgs = mcpapps.attach(root, msgs)
+    except (OSError, ValueError, Refused):  # the texts show without their apps
+        pass
     if not any(
         isinstance(r, dict) and r.get("kind") == "connection" for m in msgs for r in m.get("refs") or []
     ):
@@ -544,6 +560,9 @@ def say(
         hit = chatpick.resolve(root, str(on.get("kind") or ""), str(on.get("id") or ""), who)
         if not hit or on.get("kind") not in ("ticket", "space"):
             raise Refused("That ticket or space was not found.")
+        # as chatlist.work_on, whose own refusal comes after the message is kept: too late to say
+        if hit.get("status") in tickets.CLOSED:
+            raise Refused(f"{hit['label']} is closed. Open it again first, or pick another ticket.")
         if hit.get("owner") and not on.get("anyway"):
             raise Refused(f"This is {hit['owner']}'s ticket. Work on it anyway?")
     if fresh is not None and (not new or chat):
@@ -566,7 +585,9 @@ def say(
             return {"id": mid, "ticket": gid, "day": seen["day"], "sent": False, "chat": seen.get("chat")}
     mid = mid or relay.new_id()
     waiting = _unanswered_elsewhere(root, chat, bool(new))
-    entry = record(root, mid, "you", tickets.PERSON_VIA, text, convo_start=new, files=kept, chat=chat)
+    entry = record(
+        root, mid, "you", tickets.PERSON_VIA, text, convo_start=new, files=kept, chat=chat, continues=fresh
+    )
     if entry.get(
         "existing"
     ):  # the same send at the same moment (two tabs, a retry): the first one tells the helper
@@ -672,7 +693,7 @@ def _unanswered_elsewhere(root: Path, chat: str | None, new: bool) -> dict | Non
     from orch import chatlist
 
     try:
-        msgs = chatlist.group(chatlist._all(root, 7))
+        msgs = chatlist.group(chatlist._all(root))
     except (OSError, ValueError, Refused):
         return None
     i = next((n for n in range(len(msgs) - 1, -1, -1) if chatlist.is_person(msgs[n])), None)
@@ -849,6 +870,14 @@ def ticket_hint(key: str) -> str:
     return f'This message was written in the ticket\'s chat. Answer there: orch chat reply --ticket {key} "<your answer>"'
 
 
+def input_id(mid: str) -> str:
+    """The id of the queued input that carries the chat line `mid` (p_ and the same 16 characters), so a view
+    that reads both (the ticket's lines, and what was sent to the helper) shows the message once (ORCH-4701).
+    A message sent only to the helper (`orch run send`: Live, a Space) stays with its run on this computer
+    (runs.human_sent) and is never copied into the ticket file: that file goes to sync, copies and exports."""
+    return "p_" + mid.removeprefix("m_")
+
+
 def say_ticket(root: Path, ref: str, text: str, by: str | None = None, by_name: str | None = None) -> dict:
     """A person writes in a ticket's chat (the dashboard Chats page): one chat line on the ticket (theirs, via
     dashboard, with the name they typed if any) and the same words handed to the ticket's helper, as Send to
@@ -874,7 +903,7 @@ def say_ticket(root: Path, ref: str, text: str, by: str | None = None, by_name: 
 
     ticketchats.mark_acted(root, t["id"], line_id=mid)
     runs.pending_add(root, t["id"], "orch", "event", ticket_hint(t.get("key") or t["id"]), "chat")
-    sent = runs_live.send(root, t["id"], who, text)
+    sent = runs_live.send(root, t["id"], who, text, pid=input_id(mid))
     return {"id": mid, "ticket": t["id"], "key": t.get("key") or t["id"], "send": sent}
 
 
@@ -882,7 +911,9 @@ def reply_ticket(root: Path, ref: str, text: str, summary: str | None = None) ->
     """The helper answers in a ticket's chat (`orch chat reply --ticket <id>` on a ticket that is not the
     workspace Chat): one chat line on the ticket by the helper."""
     text = _ticket_text(text)
-    short = tickets.clean_summary(summary) or msgsummary.require(text, None, "chat answer")  # ORCH-2539
+    short = tickets.clean_summary(summary) or msgsummary.require(
+        text, None, "chat answer", f"orch chat reply --ticket {ref}"
+    )  # ORCH-2539
     t = _chat_ticket(root, ref)
     who = tickets.current_actor()
     mid = tickets.chat_line_id()
@@ -926,6 +957,34 @@ def _from_workspace(m: dict) -> bool:
     return m.get("via") == "workspace" and bool(re.fullmatch(r"ws_[a-z0-9]{10}", str(m.get("by") or "")))
 
 
+def _outside_words(m: dict) -> bool:
+    """A Chat line with words from outside: another workspace's, or orch's card of a call (record's `outside`)."""
+    return _from_workspace(m) or m.get("outside") is True
+
+
+def _outside_before(root: Path, mid: str) -> bool:
+    """Could the helper's proposal `mid` repeat words from outside? Looks at all it answers from, not only at the
+    exchange the ticket copies: every chat since the person last started one, the chats those go on from
+    (`continues`), each as a whole, however old. A call's card often comes before the person's "make a ticket
+    for that"."""
+    from orch import chatlist
+
+    rows = chatlist.group(chatlist._all(root))
+    end = next((i for i, m in enumerate(rows) if m["id"] == mid), None)
+    if end is None:
+        return True  # not in the record any more: nobody can tell
+    i = end
+    while i > 0 and not (rows[i].get("convo_start") and not rows[i].get("continues")):
+        i -= 1
+    chats = {m["chat"] for m in rows[i : end + 1]}
+    more = True
+    while more:
+        older = {m["continues"] for m in rows if m["chat"] in chats and isinstance(m.get("continues"), str)}
+        more = not older <= chats
+        chats |= older
+    return any(m["chat"] in chats and _outside_words(m) for m in rows[: end + 1])
+
+
 def _asks(m: dict) -> bool:
     """A Chat line that asks for something: the person's, or another workspace's. Never the helper's own."""
     return m.get("by") == "you" or _from_workspace(m)
@@ -942,6 +1001,7 @@ def _open_to(root: Path, ticket: dict, asker: dict) -> None:
     if r["from"] != frm:
         return  # already open to another workspace: never a second one
     r["messages"] = list(dict.fromkeys([*r.get("messages", []), asker["id"]]))[-50:]
+    relay.add_ask(r, frm, asker["id"])  # ORCH-4711: its result goes back to them at Review
     try:
         theirs = relay._peer_ticket(relay.load_message(root, asker["id"]))
     except (Refused, OSError, ValueError, KeyError):
@@ -997,6 +1057,8 @@ def _make_ticket(root: Path, mid: str, title: str | None = None, by: str | None 
                 i -= 1
             conversation = entries[max(i, start) : end + 1]
             making = {"id": tickets.new_id(root), "messages": [m["id"] for m in conversation]}
+            if _outside_before(root, mid):
+                making["outside"] = True  # kept: a second try after a crash marks it the same
             message["making"] = making
             proposal_document = next(d for d in documents if any(m is message for m in d["messages"]))
             net.write_json(_day_path(root, proposal_document["day"]), proposal_document, True)
@@ -1021,6 +1083,9 @@ def _make_ticket(root: Path, mid: str, title: str | None = None, by: str | None 
                 tickets.placeholder_title(title if title is not None else proposals[0]["title"]),
                 who,
                 fields={"note": note[:2000]},
+                ext=tickets.outside_ext()
+                if making.get("outside") or any(map(_outside_words, conversation))
+                else None,
                 tid=making["id"],
                 title_auto=title is None,
             )
@@ -1181,7 +1246,7 @@ def _with_chats(root: Path, msgs: list[dict]) -> list[dict]:
         rated = {}
     if not all(m.get("chat") for m in msgs):
         try:
-            of = {m["id"]: m["chat"] for m in chatlist.group(chatlist._all(root, 7))}
+            of = {m["id"]: m["chat"] for m in chatlist.group(chatlist._all(root))}
         except (OSError, ValueError, Refused):
             of = {}
         msgs = [m if m.get("chat") or m.get("id") not in of else {**m, "chat": of[m["id"]]} for m in msgs]
@@ -1322,7 +1387,13 @@ HELPER_COMMANDS = {
     # its ticket afterwards. Both name a real ticket, never the Chat.
     ("relay", "move"): ("write", {"id", "ticket"}, ("ticket",)),
     ("relay", "link"): ("write", {"id", "ticket"}, ("ticket",)),
-    ("chat", "reply"): ("reply", {"text", "reply_to", "ticket", "ref", "summary"}, ("ticket",)),
+    # follow, about, done_when, step (ORCH-4585): the follow-up buttons and the filled-in Make ticket card, words
+    # only (secret-scanned in reply); helper_prompt asks for them, so they must pass here (ORCH-4839)
+    ("chat", "reply"): (
+        "reply",
+        {"text", "reply_to", "ticket", "ref", "summary", "follow", "about", "done_when", "step"},
+        ("ticket",),
+    ),
     # ORCH-4590: keep a password or key it made for a card (value on stdin), and end it; Show, Copy and Delete
     # are the signed-in person's (chatkeys.reveal / delete: renew.person_only)
     ("chat", "keep"): ("read", {"title", "kind", "row", "secret_label", "until", "used_by"}, ()),
@@ -1345,7 +1416,7 @@ HELPER_COMMANDS = {
     ("run", "argv"): ("run", {"ticket", "agent", "session"}, ("ticket",)),
     ("run", "event"): ("run", {"ticket", "kind", "run", "session_id"}, ("ticket",)),
 }
-_NO_DEST = {"cmd", "sub", "json", "wsub", "func"}
+_NO_DEST = {"cmd", "sub", "sub_dest", "json", "wsub", "func"}  # sub_dest: set by cli's parser, never typed
 _PHONE_TARGET = re.compile(r"phones|ph_[a-z0-9]{10}")
 
 
@@ -1550,7 +1621,38 @@ def _text_both_ways(row: dict) -> bool:
 
 def contacts(root: Path, by: str | None = None) -> list[dict]:
     _dm_person(by)
-    return _contacts_list(root)
+    listed = _contacts_list(root)
+    return listed + _dm_gone(root, {c["ws"] for c in listed})
+
+
+def _dm_gone(root: Path, listed: set[str]) -> list[dict]:
+    """ORCH-5123: a saved conversation with a workspace that is no longer in the list (the admin took the pair
+    away) stays readable: `gone`, with no rights, so dm_send refuses it. _contacts_list() (the helper's send,
+    pickers) never has them."""
+    out = []
+    for path in sorted((chat_dir(root) / "dm").glob("ws_*.json"))[:500]:
+        ws = path.stem
+        if ws in listed or not _DM_WS.fullmatch(ws):
+            continue
+        try:
+            count, last_at, unread = _dm_summary(root, ws)
+            if not count:
+                continue
+            name = _dm_read(root, ws).get("name")
+        except Refused:
+            continue
+        out.append(
+            {
+                "ws": ws,
+                "name": relay.clean_untrusted(name, 100) if name else "Another workspace",
+                "can": can_of(None),
+                "gone": True,
+                "count": count,
+                "last_at": last_at,
+                "unread": unread,
+            }
+        )
+    return out
 
 
 def _contacts_list(root: Path) -> list[dict]:
@@ -1704,6 +1806,12 @@ def _dm_read(root: Path, ws: str) -> dict:
         ),
         "schema": "orch.chat-dm/1",
         "ws": ws,
+        # ORCH-5123: their name when last listed: the conversation keeps it once the list no longer has them
+        **(
+            {"name": name[:100]}
+            if isinstance(name := data.get("name") if isinstance(data, dict) else None, str) and name
+            else {}
+        ),
         "messages": [m for m in rows if isinstance(m, dict)] if isinstance(rows, list) else [],
         # every inbox id ever imported: the 500-message cap never forgets it, so a cut message cannot come back
         "seen": [
@@ -1788,17 +1896,28 @@ def dm_send(
             if not old or old.get("by") != "you" or old.get("state") != "failed":
                 raise Refused("Only a failed message can be retried.")
             data["messages"].remove(old)
+            from orch import relay_view
+
+            relay_view.forget_not_sent(root, old.get("relay_id"))  # ORCH-5122: its line is gone, not doubled
         data["messages"].append(entry)
+        if contact["name"] != ws:
+            data["name"] = contact["name"]
         data["read"] = entry["id"]  # whoever writes has read what came before
         tell = _dm_tell_read(data)
         _dm_write(root, ws, data)
     try:
-        sent = relay.send_text(root, ws, text)
+        # ORCH-5124: a person wrote it (checked above), also when the dashboard runs this command for them
+        # with no terminal: the text says so (body.via), and the other side keeps it a chat line
+        sent = relay.send_text(root, ws, text, via=tickets.PERSON_VIA)
         entry["relay_id"] = sent["id"]
         if sent.get("sent") is True:
             entry["state"] = "delivered"
     except Exception as exc:  # Once saved, return the message even if sending fails.
         entry.update(state="failed", error=relay.clean_untrusted(str(exc), 200))
+        if isinstance(mid := getattr(exc, "message_id", None), str):
+            entry["relay_id"] = (
+                mid  # ORCH-5122: the relay refused it: the same message in the relay's records
+            )
     _dm_read_told(root, ws, tell)
     with contextlib.suppress(Exception):
         with tickets._locked(root, "chat"):
@@ -1909,7 +2028,7 @@ def dm_mark_read(root: Path, ws: str, by: str | None = None) -> dict:
     """The person opened the conversation with this workspace: its unread count starts again from here, and
     the other workspace hears once that its messages up to here were read (ORCH-3017)."""
     _dm_person(by)
-    _dm_contact(root, ws, by)
+    gone = _dm_contact(root, ws, by).get("gone")
     tell = None
     with tickets._locked(root, "chat"):
         data = _dm_read(root, ws)
@@ -1917,7 +2036,7 @@ def dm_mark_read(root: Path, ws: str, by: str | None = None) -> dict:
         moved = data.get("read") != last and bool(last or _dm_path(root, ws).exists())
         if moved:
             data["read"] = last
-        tell = _dm_tell_read(data)
+        tell = None if gone else _dm_tell_read(data)  # nobody to tell while they are not listed
         if moved or tell:
             _dm_write(root, ws, data)
     _dm_read_told(root, ws, tell)
@@ -1992,6 +2111,11 @@ def _dm_sync_contacts(root: Path, peers: list[dict], wait: float = 5.0) -> None:
             for ws, d in data.items()
         }
         changed = set()
+        for c in peers:
+            d = data.get(c["ws"])
+            if d and d["messages"] and not c.get("gone") and d.get("name") != c["name"] != c["ws"]:
+                d["name"] = c["name"]
+                changed.add(c["ws"])
         for msg in reversed(list(_dm_inbox(root))):  # oldest first: append order = arrival order
             if (
                 not isinstance(msg, dict)

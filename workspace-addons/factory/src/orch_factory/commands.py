@@ -89,14 +89,19 @@ def idea_act(root, text, by):
         )
         store.write(f"drafts/{ticket['id']}/v1.md", text.encode() + b"\n", frozen=True)
         orchcli.set_ext(root, ticket, by=by, role="order", kind="run", stage="draft", draft=1, idea_box=True)
+    signin = False
     try:  # the agent writes the first real draft; when no agent can start, the idea is still saved
-        orchcli.call(root, "run", "start", ticket["id"], write=True, by=by)
-        started = True
+        # signed out: no run that fails minutes later; core starts it after the sign-in (ORCH-4755)
+        answer = orchcli.call(root, "run", "start", ticket["id"], "--wait-signin", write=True, by=by)
+        signin = isinstance(answer, dict) and answer.get("signin") is True
+        started = not signin
     except Refused:
         started = False
     words = (
         "Idea saved. Your helper is writing the first draft."
         if started
+        else "Idea saved. Your helper is not signed in yet. It writes the first draft after you sign in."
+        if signin
         else "Idea saved. Start your helper on it to get the first draft."
     )
     return {"order": ticket["id"], "started": started, "text": words}
@@ -305,8 +310,11 @@ def describe(store, ticket):
     return {
         "order": ticket["id"],
         "title": ticket["title"],
-        # a closed order shows its ticket's status (done / dropped), never a stale "running" (#2739)
-        "stage": ticket["status"] if authority.closed(ticket) else ext.get("stage"),
+        # a closed order shows its ticket's status (done / dropped), never a stale "running" (#2739); a shipped one
+        # stays shipped (its ticket is closed by the shipping, ORCH-5115)
+        "stage": ticket["status"]
+        if authority.closed(ticket) and ext.get("stage") != "shipped"
+        else ext.get("stage"),
         "proposal": ext.get("proposal", {}).get("n"),
         "questions": [q for q in qs if q.get("answer") is None],
         "started": authority.from_ticket(store, ticket),
@@ -321,7 +329,7 @@ def listing(root):
     """Every order; one that cannot be read is listed with its problem instead of hiding the others."""
     store = Store(root)
     result = []
-    for t in orchcli.tickets(root):
+    for t in orchcli.own_tickets(root):
         if factory_ext(t).get("role") != "order":
             continue
         try:

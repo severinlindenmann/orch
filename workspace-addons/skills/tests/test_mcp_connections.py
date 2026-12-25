@@ -82,18 +82,35 @@ def test_a_workspace_server_names_the_tools_that_get_it_and_orchs_one_sign_in(ws
     monkeypatch.setattr(mcplist, "oks", lambda root: {"docs": mcplist.version(server)})
     states = {"docs": None}
     monkeypatch.setattr(mcpsignin, "state", lambda root, name, source, srv: states[name])
+    who = {"docs": None}
+    monkeypatch.setattr(mcpsignin, "account", lambda root, name: who[name])
     row = _item(model.build(ws), "docs")
     assert row["where"] == "workspace" and row["reach"].startswith("Claude")
-    assert row["signin"].startswith("No sign-in kept by orch") and "orch mcp signin docs" in row["signin"]
+    assert row["signin"].startswith("Not signed in") and row["sign_in"] == "first"  # the row's own Sign in button
     assert row["actions"] == [] and row["problems"] == []  # orch keeps this sign-in: no Check through the tool
     states["docs"] = "signed-in"
     row = _item(model.build(ws), "docs")
     assert row["signin"] == "Signed in once with orch, for every helper tool" and row["signin_state"] == "connected"
+    assert "sign_in" not in row
+    who["docs"] = "anna@example.ch"
+    assert _item(model.build(ws), "docs")["signin"] == "Signed in as anna@example.ch"
     states["docs"] = "again"
     row = _item(model.build(ws), "docs")
-    assert (
-        row["signin_state"] == "needs-sign-in" and row["looks"][0]["fix"] == "In your terminal: orch mcp signin docs."
-    )
+    assert row["signin_state"] == "needs-sign-in" and row["looks"][0]["fix"] == "Press Sign in again."
+    assert row["sign_in"] == "again"
+
+
+def test_a_program_with_its_own_browser_sign_in_is_marked(ws, monkeypatch):
+    """ORCH-4622: orch cannot catch that sign-in, so the row says where it happens and asks for nothing."""
+    from orch import mcplist, mcpsignin
+
+    server = {"command": ["npx", "mcp-remote", "https://shop.example/mcp"], "signin": "computer"}
+    _ws_server(ws, "shop", server)
+    monkeypatch.setattr(mcplist, "oks", lambda root: {"shop": mcplist.version(server)})
+    monkeypatch.setattr(mcpsignin, "state", lambda root, name, source, srv: None)
+    row = _item(model.build(ws), "shop")
+    assert row["signin"] == "Signs in on this computer" and row["signin_state"] == "own"
+    assert row["problems"] == [] and row["looks"] == []
 
 
 def test_a_new_workspace_server_says_it_waits_for_a_persons_ok(ws, monkeypatch):
@@ -106,6 +123,23 @@ def test_a_new_workspace_server_says_it_waits_for_a_persons_ok(ws, monkeypatch):
     assert "orch mcp ok files" in row["looks"][0]["fix"]
 
 
+def test_a_server_names_its_blocked_tools_also_while_it_waits_for_the_ok(ws, monkeypatch):
+    """ORCH-5410: orch mcp list, add and ok name them; a person who gives the OK from this page sees them too."""
+    from orch import mcplist, mcpsignin
+
+    monkeypatch.setattr(mcpsignin, "state", lambda *a: None)
+    server = {"url": "https://drive.example/mcp", "blocked_tools": ["create_file", "files.delete"]}
+    _ws_server(ws, "drive", server)
+    row = _item(model.build(ws), "drive")
+    assert row["blocked"] == "create_file, files.delete"
+    assert row["looks"][0]["fix"] == "Blocked tools: create_file, files.delete. In your terminal: orch mcp ok drive."
+    monkeypatch.setattr(mcplist, "oks", lambda root: {"drive": mcplist.version(server)})
+    row = _item(model.build(ws), "drive")
+    assert row["blocked"] == "create_file, files.delete" and row["looks"] == []
+    _ws_server(ws, "drive", {"url": "https://drive.example/mcp"})
+    assert "blocked" not in _item(model.build(ws), "drive")
+
+
 def test_reach_words_from_adapter_data():
     from orch import mcplist
 
@@ -113,3 +147,118 @@ def test_reach_words_from_adapter_data():
     assert reach["Claude"] == "yes" and reach["Codex"] == "yes"
     assert reach["Copilot"] == "version"  # only a version that has the start option
     assert list(reach.values()).count("no") == 1  # a generic command gets no list
+
+
+# ---- off here counts for every helper tool (ORCH-5364) ---------------------------------------------------------
+
+
+def test_turn_off_takes_a_workspace_server_from_every_helper_tool(ws, tmp_path, monkeypatch):
+    """The page's switch sets orch's own mark, so the handover leaves the server out for every tool: Claude,
+    and Codex and Copilot too, which have no switch of their own for it."""
+    from orch import adapters, keystore, mcplist, runs
+
+    server = {"url": "https://stock.example/mcp"}
+    _ws_server(ws, "stock", server)
+    kept = {"mcp": {"ok": {"stock": mcplist.version(server)}}}  # the key store's record, kept here
+    monkeypatch.setattr(keystore, "record_read", lambda root, name: kept.get(name))
+    monkeypatch.setattr(keystore, "record_write", lambda root, name, value: kept.__setitem__(name, value))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "nocodex"))
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "nocopilot"))
+    monkeypatch.setattr(adapters, "_help_text", lambda b: "--additional-mcp-config --disable-mcp-server")
+
+    def got(tool, argv):
+        out, _ = mcplist.hand_over(ws, tool, argv, "r_1")
+        if tool == "codex":
+            return "stock" in " ".join(out)
+        return "stock" in json.loads((runs.run_dir(ws) / "mcp-r_1.json").read_text())["mcpServers"]
+
+    starts = {
+        "claude": ["claude", "-p", "--", "x"],
+        "codex": ["codex", "exec", "--", "x"],
+        "copilot": ["copilot", "--autopilot"],
+    }
+    assert all(got(t, list(a)) for t, a in starts.items())
+    row = _item(model.build(ws), "stock")
+    assert row["on"] and row["can_off"] and row["reach"].startswith("Claude")
+    res = model.turn(ws, "service:workspace:stock", on=False)
+    row = res["item"]
+    assert res["changed"] and not row["on"] and row["can_off"]
+    assert "reach" not in row and "reach_not" not in row and "note" not in row  # it names no tool that gets it
+    assert not any(got(t, list(a)) for t, a in starts.items())
+    kept["mcp"].pop("off")  # turned off before orch kept a mark: only Claude's deny rule is there
+    row = _item(model.build(ws), "stock")
+    assert not row["on"] and row["can_off"] and "reach" not in row
+    assert not any(got(t, list(a)) for t, a in starts.items())
+    res = model.turn(ws, "service:workspace:stock", on=True)
+    assert res["changed"] and res["item"]["on"] and res["item"]["reach"].startswith("Claude")
+    assert all(got(t, list(a)) for t, a in starts.items())
+
+
+def test_a_tools_own_server_is_off_for_helpers_while_they_get_only_orchs_list(ws, monkeypatch):
+    """workspace.tool_mcp off (the default): a helper run does not get the tool's own servers, so the row is off
+    and says why; with the setting on it is a server helpers get, with its switch."""
+    from orch import inventory, mcplist
+
+    conns = [
+        {"name": "mine", "source": "harness", "command": "npx", "host": None, "state": "unknown", "shadowed": False}
+    ]
+    monkeypatch.setattr(inventory, "connections", lambda root, **kw: (conns, {}))
+    row = _item(model.build(ws), "mine")
+    assert row["on"] is False and not row["can_off"]
+    assert row["note"].startswith("Off for helpers here") and "orch mcp import" in row["note"]
+    mcplist.set_tool_mcp(ws, "on")
+    row = _item(model.build(ws), "mine")
+    assert row["on"] is True and row["can_off"] and "note" not in row
+
+
+# ---- Apps in Chat (ORCH-4673) ------------------------------------------------------------------------------------
+
+
+def _with_app(ws, monkeypatch, *addresses):
+    from orch import mcpapps
+
+    _ws_server(ws, "crm", {"command": "crm-server"})
+    at = {"source": "workspace", "where": "crm-server"}
+    monkeypatch.setattr("orch.mcpsignin.target", lambda root, name: dict(at))
+    mcpapps.keep(ws, "crm", "<p>hi</p>", {"csp": {"connectDomains": list(addresses)}}, [], at=at)
+    return _by_id(model.build(ws), "service:workspace:crm")
+
+
+def test_a_service_without_an_app_has_no_switch_for_it(ws):
+    _ws_server(ws, "crm", {"command": "crm-server"})
+    assert "apps" not in _by_id(model.build(ws), "service:workspace:crm")
+
+
+def test_a_person_says_whether_an_app_shows_without_asking(ws, monkeypatch, capsys):
+    row = _with_app(ws, monkeypatch, "https://maps.example.org")
+    assert row["apps"]["on"] is False and row["apps"]["addresses"] == ["https://maps.example.org"]
+    target = "apps:crm:" + row["apps"]["code"]
+
+    def click(verb, by="human:Anna", target=target):
+        code = cli.main(["--dir", str(ws), "act", verb, "--by", by, "--json", "--", target])
+        return code, json.loads(capsys.readouterr().out)
+
+    code, out = click("apps-on", by="agent:claude")
+    assert code == 2 and "Only a person" in out["error"]
+    code, out = click("apps-on")
+    assert code == 0 and out["changed"] is True
+    assert _by_id(model.build(ws), "service:workspace:crm")["apps"]["on"] is True
+    assert click("apps-on")[1]["changed"] is False
+    assert cli._history(ws)[0]["what"] == "apps-on"
+    _with_app(ws, monkeypatch, "https://new.example.org")  # an address the person has not seen
+    apps = _by_id(model.build(ws), "service:workspace:crm")["apps"]
+    assert apps["on"] is True and apps["new"] == ["https://new.example.org"]  # the yes does not cover it
+    code, out = click("apps-on")
+    assert code == 2 and "another address" in out["error"]
+    assert click("apps-off")[1]["changed"] is True  # taken back, whatever address came since
+    assert _by_id(model.build(ws), "service:workspace:crm")["apps"]["on"] is False
+    for bad in ("apps:crm", "service:workspace:crm", "apps:../x:" + "0" * 16):
+        assert click("apps-on", target=bad)[0] == 2
+
+
+def test_a_helper_cannot_allow_an_app(ws, monkeypatch, capsys):
+    row = _with_app(ws, monkeypatch)
+    monkeypatch.setenv("ORCH_RUN", "r_1")
+    target = "apps:crm:" + row["apps"]["code"]
+    assert cli.main(["--dir", str(ws), "act", "apps-on", "--by", "human:Anna", "--json", "--", target]) == 2
+    assert _by_id(model.build(ws), "service:workspace:crm")["apps"]["on"] is False

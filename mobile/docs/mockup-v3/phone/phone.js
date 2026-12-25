@@ -379,7 +379,7 @@ function msgHTML(c, m, tail = 'tail', first = true) {
     cls = 'w-hasatt';
   }
   let after = '';
-  if (m.tick === 'fail') after = `<div class="w-after w-bad">Not sent${m.why ? ' · ' + esc(m.why) : ''}<button data-act="retry" data-id="${m.id}">Retry</button></div>`;
+  if (m.tick === 'fail') after = `<div class="w-after w-bad">Not sent${m.why ? ' · ' + esc(m.why) : ''}<button data-act="retry" data-id="${m.id}">Try again</button></div>`;
   if (m.tick === 'wait' && tail) after = `<div class="w-after">${ic('clock', 'w-pi')}Waiting to send</div>`;
   return `<div class="w-m ${out ? 'out' : 'in'} ${tail}" data-i="${c.msgs.indexOf(m)}" ${m.at ? `data-at="${m.at}"` : ''}>${grpAv(c, m, tail)}<div class="w-bb ${cls}">${inner}</div>${after}</div>`;
 }
@@ -520,7 +520,7 @@ function scrSettings() {
   const rows = WS.map(w => `<div class="w-row w-static">${av(w, 'md' + (w.offline ? ' w-off' : ''))}<span class="w-rc"><span class="w-r1"><b>${esc(w.name)}</b></span><span class="w-r2"><span class="w-pv one">${w.offline ? '<span class="w-warn">Computer not reachable</span>' : '<span class="w-ok">Connected</span>'}</span></span></span></div>`).join('');
   return `<div class="w-scr"><header class="w-nb"><div class="w-nbrow">${backLink('#/', 'Workspaces')}<span></span></div><h1 class="w-lt">Settings</h1></header>
   <div class="w-body w-setbody"><h3 class="w-glabel">Workspaces connected</h3><div class="w-card">${rows}<a class="w-cell w-addrow" href="#/settings/add"><span class="w-celli w-hue-a">${ic('plus')}</span><span>Add workspace</span>${ic('next', 'w-chev')}</a></div>
-  <h3 class="w-glabel">Notifications</h3><div class="w-card"><div class="w-cell"><span class="w-celli w-hue-e">${ic('belloff')}</span><span>Mute all chats</span>${toggle(state.muteAll, 'muteall', 'Mute all chats')}</div></div><p class="w-cardnote">${state.muteAll ? 'No sounds or banners. Unread counts still show.' : 'You get a notification for every new message. Mute single chats in their chat info.'}</p>
+  <h3 class="w-glabel">Notifications</h3><div class="w-card"><div class="w-cell"><span class="w-celli w-hue-e">${ic('belloff')}</span><span>Mute all chats</span>${toggle(state.muteAll, 'muteall', 'Mute all chats')}</div></div><p class="w-cardnote">${state.muteAll ? 'No sounds or banners. Unread counts still show.' : 'You get a notification for questions, results to check, and tickets you wrote in or started here. Mute single chats in their chat info.'}</p>
   <h3 class="w-glabel">Voice</h3><div class="w-card"><a class="w-cell" href="#/settings/language"><span class="w-celli w-hue-b">${ic('globe')}</span><span>Voice language</span><em>${state.lang}</em>${ic('next', 'w-chev')}</a></div><p class="w-cardnote">The language you speak in voice messages and new chats.</p></div></div>`;
 }
 function scrLang() {
@@ -1004,7 +1004,7 @@ const INDEX = [
   ['9 · Chat info', [['Chat info', '#/info/fern-20'], ['Media', '#/media/fern-20/media'], ['Files', '#/media/fern-20/files'], ['Links', '#/media/fern-20/links'], ['Chat info, four members', '#/info/mgmt-22']]],
   ['10 · New chat', [['Pick workspace', '#/new'], ['Talk, before', '#/new/fern/talk'], ['Talk, screen stays on', '#/new/fern/talk?rec=1'], ['Talk, after Stop: nothing sent yet', '#/new/fern/talk?rec=done'], ['Type, field on keyboard', '#/new/fern/type']]],
   ['11 · Voice message', [['Voice message with its words', '#/chat/fern-20?at=voice']]],
-  ['12 · Offline', [['Message and photo waiting to send', '#/chat/bh-4'], ['Not sent: a refused message, Retry', '#/chat/fern-21']]],
+  ['12 · Offline', [['Message and photo waiting to send', '#/chat/bh-4'], ['Not sent: a refused message, Try again', '#/chat/fern-21']]],
   ['13 · Empty', [['Workspace without chats', '#/ws/pers'], ['Search without hits', '#/search?q=zebra']]],
   ['14 · Settings', [['Settings', '#/settings'], ['Add workspace (invite link)', '#/settings/add'], ['Voice language', '#/settings/language']]],
   ['15 · Long messages', [["Today's style (no summary, folded by the app)", '#/chat/orch-2301?at=top'], ['With a summary', '#/chat/orch-rule?at=top'],

@@ -166,13 +166,14 @@ function ticketStartWhenChoices() {
 function ticketStartWhen(row, after, changed, who) {
   let choices = ticketStartWhenChoices();
   if (!choices.length) return null;  // nothing to start after: no button
-  const H = window.DashHelpers, name = o => o.key || o.id, word = o => H?.statusWord ? H.statusWord(o.status, o.started) : o.status;
+  const name = o => o.key || o.id, word = o => statusWord(o);  // the word of its own chip: one that only waits is Waiting (as ORCH-5104)
+  const manual = typeof state !== 'undefined' && state?.starts_waits === false;  // ORCH-5105: nothing here starts it by itself
   const toggle = button('＋ Start after a ticket', 'btn outline sm new-ticket-start-when', () => use(true, true));
   toggle.setAttribute('aria-expanded', 'false');
   const box = el('div', 'start-when'); box.id = 'new-ticket-start-when-' + serial; box.hidden = true;
   toggle.setAttribute('aria-controls', box.id);
   const head = el('div', 'start-when-head'), remove = button('Remove', 'btn ghost sm', () => use(false, false));
-  head.append(el('h3', '', 'Start by itself when'), remove);
+  head.append(el('h3', '', manual ? 'Wait until' : 'Start by itself when'), remove);
   const pick = el('select', 'input'), when = el('select', 'input');
   pick.id = box.id + '-ticket'; when.id = box.id + '-on';
   const fill = () => {  // on open: the list as it is now (a status may have changed since the page was built)
@@ -201,7 +202,8 @@ function ticketStartWhen(row, after, changed, who) {
     const o = other(), v = value(), helper = who();
     line.className = 'meta start-when-line' + (v?.now ? ' warn' : '');
     line.textContent = !o ? '' : v?.now ? name(o) + ' is already ' + (o.status === 'done' ? 'Done' : 'in Review') + ': ' + helper + ' starts as soon as you save.'
-      : name(o) + ' is ' + word(o) + ' now. This ticket waits; ' + helper + ' starts when ' + name(o) + ' ' + START_WHEN_ON[when.value] + ' and gets its summary and results.';
+      : name(o) + ' is ' + word(o) + ' now. This ticket waits' + (manual ? '. When ' + name(o) + ' ' + START_WHEN_ON[when.value] + ', open this ticket and press Start now.'
+        : '; ' + helper + ' starts when ' + name(o) + ' ' + START_WHEN_ON[when.value] + ' and gets its summary and results.');
     changed();
   };
   const use = (yes, moveTo) => {
@@ -386,6 +388,8 @@ function ticketForm(t, {host = null} = {}) {
     // a short list to pick from; one, or none: no box at all (ORCH-3743, R7.5: the page says "helper", the tool's
     // name is in Settings > Helper).
     helpers = ticketHelpers(typeof state !== 'undefined' && state ? state.settings : null);
+    // ORCH-5110: while config.toml cannot be read no helper starts and nothing is saved, whatever tools are installed
+    if (typeof state !== 'undefined' && state?.settings?.file_problem) helpers = [];
     noHelper = helpers.length === 0;
     const noHelperRow = helpers.length === 1;
     if (helpers.length && !noHelperRow) {
@@ -509,9 +513,13 @@ function ticketForm(t, {host = null} = {}) {
       if (sw) saveLine.textContent = sw.now ? who + ' begins at once. This uses paid helper time.' : 'Costs nothing now. When it starts it uses paid helper time.';
     };
     if (!startBtn) {
-      saveLine.textContent = 'Goes to Tickets. No helper is set up yet, so nothing starts. ';
-      const setup = el('a', 'new-ticket-link', 'Set up a helper'); setup.href = '#settings/helper';
-      saveLine.append(setup);
+      const bad = typeof state !== 'undefined' && state?.settings?.file_problem;
+      if (bad) saveLine.textContent = clean(bad.text) + ' ' + clean(bad.fix) + ' Until then a ticket cannot be saved.';  // ORCH-5110
+      else {
+        saveLine.textContent = 'Goes to Tickets. No helper is set up yet, so nothing starts. ';
+        const setup = el('a', 'new-ticket-link', 'Set up a helper'); setup.href = '#settings/helper';
+        saveLine.append(setup);
+      }
     }
     submit.addEventListener('click', () => { if (!created) startAfter = false; });  // a retry keeps the first choice
     submit.className = 'btn primary new-ticket-save-btn';
@@ -713,7 +721,7 @@ function ticketForm(t, {host = null} = {}) {
         const sp = spacePick?.value === 'auto' && created.space && byOrch ? array(state?.spaces).find(x => x && x.id === created.space) : null;
         ticketSpaceAdded = sp ? {id:created.id, space:sp.id, name:sp.name, icon:sp.icon || ''} : null;
         if (onPage) { await launchInto(created); return; }
-        window.orch.toast(waitSent ? 'Saved. It starts by itself when ' + waitSent.label + '.' : startAfter ? (epicMade ? 'Ticket and its parts created' : 'Ticket created') : 'Saved. The ' + (epicMade ? 'ticket and its parts are' : 'ticket is') + ' open; start it when you are ready.', 'ok');
+        window.orch.toast(waitSent ? (state?.starts_waits === false ? 'Saved. It waits until ' : 'Saved. It starts by itself when ') + waitSent.label + '.' : startAfter ? (epicMade ? 'Ticket and its parts created' : 'Ticket created') : 'Saved. The ' + (epicMade ? 'ticket and its parts are' : 'ticket is') + ' open; start it when you are ready.', 'ok');
         window.orch.close(d);
         await startNow();
         if (typeof href === 'function') location.hash = href(created.id);  // Start now and Save ticket both open the new ticket

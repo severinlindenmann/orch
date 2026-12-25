@@ -19,12 +19,9 @@ const MAX_PAYLOAD: usize = 1024 * 1024;
 
 /// Columns and the replay table for verified webhooks (message-standard.md §5.8). Older databases get them too.
 pub fn init(c: &rusqlite::Connection) -> rusqlite::Result<()> {
-    let _ = c.execute("ALTER TABLE webhooks ADD COLUMN verify TEXT", []);
-    let _ = c.execute("ALTER TABLE webhooks ADD COLUMN secret BLOB", []);
-    let _ = c.execute(
-        "ALTER TABLE webhooks ADD COLUMN inbox INTEGER NOT NULL DEFAULT 0",
-        [],
-    );
+    crate::store::add_column(c, "webhooks", "verify TEXT")?;
+    crate::store::add_column(c, "webhooks", "secret BLOB")?;
+    crate::store::add_column(c, "webhooks", "inbox INTEGER NOT NULL DEFAULT 0")?;
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS webhook_seen(webhook TEXT NOT NULL, mark TEXT NOT NULL, at INTEGER NOT NULL,
             PRIMARY KEY(webhook, mark));
@@ -107,6 +104,18 @@ pub async fn create(
                 "A workspace can have at most 20 Inbox addresses. Delete one first: orch relay webhook delete <id>.",
             ));
         }
+    } else {
+        // a used `once` address takes no call any more, so it does not count
+        let n: i64 = c.query_row(
+            "SELECT COUNT(*) FROM webhooks WHERE workspace=?1 AND inbox=0 AND (mode='permanent' OR used=0)",
+            [&me],
+            |r| r.get(0),
+        )?;
+        if n >= crate::state::WEBHOOKS_MAX {
+            return Err(invalid(
+                "A workspace can have at most 200 webhooks. Delete one first: orch relay webhook delete <id>.",
+            ));
+        }
     }
     let id = rand_id("wh_", 10);
     let token = rand_token("whk_", 16);
@@ -185,11 +194,25 @@ pub async fn call(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    // ORCH-4802: a HEAD only looks at the link (mail scanners, chat previews, uptime checks): it delivers
+    // nothing and uses up no `once` address. Answered before anything is read, so it says nothing about
+    // whether the address exists.
+    if method == Method::HEAD {
+        return StatusCode::NO_CONTENT.into_response();
+    }
     match deliver(app, method, id, q, headers, body) {
         Ok(Ok(s)) => s.into_response(),
         Err(e) => e.into_response(),
         Ok(Err(limit)) => limited(limit),
     }
+}
+
+/// ORCH-2798: nothing is stored for an unlinked workspace, also not what the outside sends to its addresses. Said
+/// only to a caller that has the address's token; the workspace is not named to the outside.
+fn unlinked_address() -> ApiError {
+    not_allowed(
+        "The workspace of this address was unlinked from the relay after a long time without contact, so nothing is kept for it. Ask the relay admin to link it again.",
+    )
 }
 
 /// 429 with `Retry-After` for a refused call.
@@ -230,6 +253,13 @@ fn deliver(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
+    // ORCH-4843: the kept headers and the query are stored too, so they count like the body
+    let mut size = body.len() + content_type.len();
+    size += q.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>();
+    size += kept
+        .iter()
+        .map(|(k, v)| k.len() + v.as_str().map_or(0, str::len))
+        .sum::<usize>();
     let mut wh_body = json!({"webhook_id": id, "method": method.as_str(), "content_type": content_type,
         "headers": kept, "query": q, "payload": String::from_utf8_lossy(&body), "verified": false});
 
@@ -264,6 +294,9 @@ fn deliver(
     if !ct_eq(&hash, &token_hash(&token)) {
         return Err(unauthorized());
     }
+    if crate::idle::unlinked(&c, &ws) {
+        return Err(unlinked_address());
+    }
     // a verified webhook takes only calls the service proved, each once (message-standard.md §5.8)
     let mut mark = None;
     if let Some(kind) = verify.as_deref() {
@@ -295,7 +328,7 @@ fn deliver(
         }
     }
     // Counted only after the token check and before anything is stored or a `once` webhook is used up.
-    if let Err(limit) = app.webhook_admit(&id, body.len() as u64, now()) {
+    if let Err(limit) = app.webhook_admit(&id, size as u64, now()) {
         return Ok(Err(limit));
     }
     // One transaction: a `once` webhook is used up in the same step that stores the message.
@@ -425,6 +458,9 @@ async fn inbox_deliver(
         };
         if !ct_eq(&hash, &token_hash(&token)) {
             return Err(unauthorized());
+        }
+        if crate::idle::unlinked(&c, &ws) {
+            return Err(unlinked_address());
         }
         if mode != "permanent" && used {
             return Err(gone("This webhook was already used."));

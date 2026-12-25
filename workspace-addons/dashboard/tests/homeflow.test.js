@@ -19,7 +19,9 @@ function ctx(extra = {}) {
     name:v => String(v || '').replace(/^(human|agent):/, ''), capitalise:v => v, snapshot:false, locks:new Set(), localStorage:{getItem:() => null, setItem(){}}, state:{settings:{}, runs:{}, services:[]}, setTimeout, clearTimeout,
     el:(tag, cls, t) => h(tag, {className:cls}, t), fragment:(...k) => h('fragment', {}, k), card:(key, title, suffix, kids) => h('section', {'data-key':key, className:'card'}, title, suffix, kids), emptyRow:t => h('p', {}, t),
     button:(label, cls, fn) => { const b = h('button', {className:'btn ' + cls}, label); b.onclick = fn; return b; }, heading:(t, s) => h('header', {}, t, s), href:id => '#ticket/' + id, render(){}, time:v => kit.UI.stamp(v), parse:v => new Date(v), now:() => new Date('2026-11-14T12:00:00Z'), today:() => '2026-11-14',
-    act:async (op, args) => { acts.push([op, args]); return {ok:true}; }, ...extra};
+    act:async (op, args) => { acts.push([op, args]); return {ok:true}; },
+    startDirect:async args => { acts.push(['run.start', args]); return {ok:true}; },  // pages/start.js is not loaded here: a start outside the Start button
+    ...extra};
   c.toasts = toasts; c.acts = acts;
   vm.createContext(c); vm.runInContext(read('pages/ticket.js'), c); vm.runInContext(read('pages/home.js'), c);
   vm.runInContext(read('pages/tickets.js').match(/function isStuck\(t\) \{[\s\S]*?\n\}/)[0], c); return c;
@@ -151,6 +153,19 @@ test('Home A: blocked work first, one line and one action each; Needs you lists 
   assert.deepEqual(order, order.slice().sort((a, b) => a - b)); assert.ok(order.every(i => i > -1));
   assert.ok(!key(page, 'tiles') && !key(page, 'review-line') && !key(page, 'finished-today'), 'the number row, the Review line and Finished are gone');
 });
+test('ORCH-4890: up to three short answers answer on Home; four, long ones or a question that is not one tap open first', () => {
+  const row = (options, oneTap = true) => {
+    const page = homeCtx([{id:'t1', key:'PIL-1', title:'Hotel', status:'waiting', questions:[{id:'q1', text:'Which hotel?', options}]}], [], {review:cards({...qcard('t1', oneTap), options}),
+      counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'t1', question:'q1'}]}, in_progress:[], not_started:[]}}).home();
+    return key(page, 'need-answer-core:q:t1:q1') ? 'here' : text(key(page, 'need-open-core:q:t1:q1'));
+  };
+  assert.equal(row(['Hotel Seeblick', 'Hotel Bahnhof', 'Decide in January']), 'here');
+  assert.equal(row(['Blue', 'Green']), 'here');
+  assert.equal(row(['x'.repeat(30), 'y'.repeat(30)]), 'here', '60 letters together still fit');
+  assert.equal(row(['x'.repeat(31), 'y'.repeat(30)]), 'Open to decide', 'long answers open first');
+  assert.equal(row(['A', 'B', 'C', 'D']), 'Open to decide', 'four answers open first');
+  assert.equal(row(['Hotel Seeblick', 'Hotel Bahnhof', 'Decide in January'], false), 'Open to decide', 'a card, money, sending or deleting opens first');
+});
 test('Home A: with nothing blocked there is no Blocked card; the first row fills its suggested answer; nothing waiting says so', () => {
   const {tickets, rows} = BUSY();
   const calm = rows.filter(r => r.kind === 'question'), list = tickets.filter(t => !['t7'].includes(t.id));
@@ -177,6 +192,26 @@ test('Home A: with nothing blocked there is no Blocked card; the first row fills
     counts:{needs_you:{stopped:1, queue:[], items:[{ticket:'r2', question:null, stopped:'reviewer:unsure', row:'core:unsure:r2'}]}}}).home();
   assert.match(text(key(unsure, 'need-core:review:r2')), /^checkThe result is ready to check\.PIL-2 ?Paint the roomComment$/, 'never the card\'s words about Review\'s buttons');
   assert.equal(key(unsure, 'need-close-core:review:r2').attrs['data-result'], 'core:review:r2');
+  // ORCH-5634: a result the card itself would keep working on (suggest 'no': a step left, no picture of the result, a part
+  // without proof) never offers a one-tap Close it: the row says what is left and opens Review to decide
+  const leftRow = more => { const p = homeCtx([{id:'r3', key:'PIL-3', title:'Paint the room', status:'review'}], [], {review:cards(rcard('r3', more)), counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'r3'}]}}}).home();
+    return {row:key(p, 'need-core:review:r3'), close:key(p, 'need-close-core:review:r3'), open:key(p, 'need-open-core:review:r3')}; };
+  for (const [more, says] of [
+    [{suggest:'no', left:{tone:'warn', title:'1 step is left', text:'Keep working finishes it.'}}, '1 step is left.'],
+    [{suggest:'no', left:{tone:'bad', title:'No picture of the result', text:'Look at the work itself before you close it.'}}, 'No picture of the result.'],
+    [{suggest:'wait', left:{tone:'warn', title:'Pull request #12 is not merged yet', text:'Press Later and wait for the merge.'}}, 'Pull request #12 is not merged yet.'],
+    [{suggest:'no', need:'A part you asked for may be missing', left:{tone:'warn', title:'1 part has no proof'}}, 'A part you asked for may be missing.']]) {
+    const r = leftRow(more);
+    assert.ok(!r.close, says + ' no one-tap Close it');
+    assert.ok(text(r.row).startsWith('check' + says + 'PIL-3'), text(r.row));
+    assert.match(text(r.row), /Paint the roomOpen to decide$/);
+    assert.equal(r.open.attrs.href, '#review?card=' + encodeURIComponent('core:review:r3'));
+    assert.equal(nodes(r.row).find(n => n.attrs?.['data-tone']).attrs['data-tone'], 'attn');
+  }
+  // nothing left (suggest 'ok'): still one tap
+  const clear = leftRow({suggest:'ok', left:{tone:'ok', title:'All steps are done'}});
+  assert.equal(clear.close.attrs['data-result'], 'core:review:r3'); assert.ok(!clear.open);
+  assert.match(text(clear.row), /^checkThe result is ready to check\.PIL-3 ?Paint the roomComment$/);
   // a read-only copy answers nothing: Open goes to the ticket
   const copy = homeCtx(list, calm, {review:cards(qcard('t1', true)), counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'t1', question:'q1'}]}}}, {snapshot:true}).home();
   assert.equal(key(copy, 'need-open-core:q:t1:q1').attrs.href, '#ticket/t1');
@@ -261,23 +296,44 @@ test('CX-01: the Helpers row and the number of helpers working come from one rea
   assert.deepEqual(opened, [['w', true]], 'Watch opens the helper in the Live layer');
   assert.ok(!key(homeCtx(tickets, [], {}).home(), 'working-card'), 'no helper at work: no card');
 });
-test('W-017: day one is "Write your first ticket" with one filled New ticket; a sign-in notice is one line, one button, only for the chosen helper tool, no terminal', () => {
+test('ORCH-4898: day one is Start here, three steps with one filled button; a sign-in notice is one line, one button, only for the chosen helper tool, no terminal', () => {
   const login = (name, chosen, more = {}) => ({name, label:name[0].toUpperCase() + name.slice(1), kind:'login', state:'renew', helper:name, chosen, stops:[], sign_in:name + ' login', ...more});
   // the walk's picture: the workspace runs Claude, the Codex login stopped
   const other = homeCtx([], [], {logins:{items:[login('codex', false), {...login('claude', true), state:'works'}]}}).home();
-  assert.match(text(other), /^Nothing needs you/);
+  assert.match(text(other), /^Good /);
   assert.ok(!key(other, 'blocked'), 'a tool this workspace does not use says nothing');
-  assert.match(text(key(other, 'empty')), /Write your first ticket/);
+  assert.match(text(key(other, 'start-here')), /^Start here2 of 3 done.*Your helper is ready.*Done3Write your first ticketOne sentence is enough\.New ticket$/);
   const firsts = nodes(other).filter(n => /\bprimary\b/.test(n.attrs?.className || ''));
   assert.deepEqual(firsts.map(text), ['New ticket'], 'one filled button');
   assert.ok(!key(other, 'needs-card') && !key(other, 'working-card') && !key(other, 'done-today') && !key(other, 'all-tickets'), 'nothing else on day one');
-  // the chosen tool is signed out: one line with one button above the first step
-  const own = homeCtx([], [], {logins:{items:[login('codex', true)]}}).home(), row = key(own, 'login-stopped-codex');
-  assert.equal(text(row), "Your helper's sign-in stopped working.Helpers start no new work.Sign in");
-  assert.equal(nodes(row).filter(n => n.tag === 'button' || n.tag === 'a').length, 1);
-  assert.equal(key(own, 'login-stopped-codex-sign-in').attrs.href, '#settings/agent');
-  assert.doesNotMatch(text(own), /terminal|this computer|codex login\b(?! stopped)|\brun\b/i);
-  assert.ok(nodes(own).findIndex(n => n === row) < nodes(own).findIndex(n => n.attrs?.['data-key'] === 'empty'));
+  // the chosen tool is signed out: its sign-in is step 2 with the one filled button, never also a row of Blocked now
+  const signIn = (item, k, look) => h('button', {className:'btn ' + look + ' sm', 'data-key':k}, 'Sign in');
+  const blockedOf = (...names) => ({blocked:{count:names.length, items:names.map(name => ({kind:'login', name}))}});
+  const filled = page => nodes(page).filter(n => /\bprimary\b/.test(n.attrs?.className || '')).map(text);
+  const never = {...login('codex', true), worked:false};
+  const own = homeCtx([], [], {logins:{items:[never]}, counts:blockedOf('codex')}, {signInAction:signIn}).home(), row = key(own, 'start-here-2');
+  assert.equal(text(row), '2Sign in your helperHelpers start no new work until you sign in.Sign in');
+  assert.equal(text(key(own, 'start-here-count')), '1 of 3 done');
+  assert.ok(key(own, 'login-stopped-codex'), 'the #sign-in link finds the button');
+  assert.ok(!key(own, 'blocked'));
+  assert.deepEqual(filled(own), ['Sign in']);
+  assert.doesNotMatch(text(own), /terminal|this computer|codex login|\brun\b/i);
+  // another tool that stopped stays in Blocked now, and the number is its rows
+  const wiki = {name:'wiki', label:'Company wiki', kind:'connection', state:'unreachable', stops:[]};
+  const both = homeCtx([], [], {logins:{items:[never, wiki]}, counts:blockedOf('codex', 'wiki')}, {signInAction:signIn}).home();
+  assert.equal(text(key(both, 'blocked-count')), '1');
+  assert.ok(!text(key(both, 'blocked')).includes('Your helper'));
+  // no check yet: never a wrong Done; no helper on this computer: the way to set one up
+  const early = homeCtx([], [], {logins:null}).home();
+  assert.match(text(key(early, 'start-here-2')), /orch is checking the sign-in\.$/);
+  assert.deepEqual(filled(early), ['New ticket']);
+  const none = homeCtx([], [], {logins:{items:[]}, settings:{agents:[{name:'claude', found:false}]}}).home();
+  assert.equal(key(none, 'start-here-helper').attrs.href, '#settings/helper');
+  // the first ticket, whatever its state, ends it; a read-only copy never shows it
+  for (const status of ['open', 'active', 'done']) assert.ok(!key(homeCtx([{id:'t', title:'T', status}], [], {logins:{items:[never]}}, {signInAction:signIn}).home(), 'start-here'), status);
+  const dropped = homeCtx([], [], {tickets:[{id:'t', title:'T', status:'dropped'}], logins:{items:[never]}}, {signInAction:signIn}).home();
+  assert.ok(!key(dropped, 'start-here') && key(dropped, 'empty') && key(dropped, 'blocked'), 'a dropped first ticket does not bring it back');
+  assert.ok(!key(homeCtx([], [], {}, {snapshot:true, newButton:() => null}).home(), 'start-here'));
   // a login orch can renew itself offers that (the renew step's own button); a connection that is not a helper tool still shows
   const renew = homeCtx([{id:'t', title:'T', status:'active'}], [], {logins:{items:[login('codex', true, {renew:true}), {name:'wiki', label:'Company wiki', kind:'connection', state:'unreachable', stops:[{id:'t', title:'T'}]}]}},
     {renewButton:item => item.renew ? h('button', {className:'btn primary sm'}, 'Renew') : null}).home();
@@ -298,5 +354,12 @@ test('W-054 A: Home names a service only through the add-on’s own row (work de
   const svc = homeCtx(tickets, [], {services:[{addon:'sync', running:false}, {addon:'mail', running:false, idle:true}]}, {addons:() => [{name:'sync', dashboard:{label:'sync'}}]}).home();
   assert.equal(text(key(svc, 'background')), 'Sync has stopped.Its work waits. Your tickets and everything else still work.Start Sync');
   assert.equal(key(svc, 'background').attrs['data-blocked'], 'service');
+});
+test('ORCH-5407: a background add-on that does not run is one row of Blocked now, never a second bare row at the foot', () => {
+  const down = {id:'core:down:sync', source:'core', kind:'addon:not-running', ticket:null, since:at, title:'Sync', text:'Sync is not running (last seen never)', tone:'bad'};
+  const page = homeCtx([{id:'w', title:'Plan', status:'active'}], [down], {services:[{addon:'sync', running:false, last_seen:null}]}, {addons:() => [{name:'sync', dashboard:{label:'Sync'}}]}).home();
+  assert.match(text(key(page, 'background')), /^Sync is not started yet\./);
+  assert.ok(!key(page, 'need-core:down:sync'), 'no second row that only says "Sync"');
+  assert.ok(!key(page, 'needs-notes-card'), 'no empty-looking card for it');
 });
 

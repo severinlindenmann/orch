@@ -26,6 +26,16 @@ test('ORCH-3732: the bar menu shows the sentence; the wall shows it once, under 
   assert.match(WALL, /typeof liveSignIn === 'function' \? liveSignIn\(\) : null/);
 });
 
+test('ORCH-4886: the pane\'s Start choice gets the ticket page\'s Sign in, under its own key', () => {
+  const PANE = fs.readFileSync(path.join(PAGES, 'live-start.js'), 'utf8'), START = fs.readFileSync(path.join(PAGES, 'start.js'), 'utf8');
+  assert.match(PANE, /fix:startSignIn\(t, 'live-start-sign-in-'\)/);
+  const reason = 'Your helper is not signed in yet. Helpers start no new work until you sign in.', item = {helper:'codex'};
+  const c = {state:{}, window:{DashHelpers:{needItems:() => [item], helperStartReason:() => reason}}, signInAction:(i, key) => [i, key]};
+  vm.createContext(c); vm.runInContext(START, c);
+  assert.deepEqual([...vm.runInContext("startSignIn({id:'t_1'}, 'live-start-sign-in-')", c)(reason)], [item, 'live-start-sign-in-t_1']);
+  assert.deepEqual([...vm.runInContext("startSignIn({id:'t_1'})", c)(reason)], [item, 'start-sign-in-t_1']);
+});
+
 test('ORCH-3732: liveSignIn() is the bar\'s notice, or nothing', () => {
   const c = {window:{}, document:{addEventListener() {}}, addEventListener() {}};
   vm.createContext(c);

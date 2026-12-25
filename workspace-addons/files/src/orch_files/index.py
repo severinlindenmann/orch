@@ -25,7 +25,7 @@ from pathlib import Path
 from . import extract, walk
 from .state import load as person_state
 
-SCHEMA = 4
+SCHEMA = 5  # 5: every name and text is folded here (an index made before is built again)
 MAX_TEXT_READ = extract.TEXT_LIMIT
 MAX_HITS = 200
 TEXT_BATCH = 64
@@ -42,6 +42,8 @@ def db_path(root: Path) -> Path:
 
 def fold(s: str) -> str:
     """Lower case without accents: Müller -> muller, Ærø -> ærø (only marks are dropped)."""
+    if s.isascii():
+        return s.lower()  # most text: no marks to drop
     n = unicodedata.normalize("NFKD", s)
     return "".join(c for c in n if not unicodedata.combining(c)).casefold()
 
@@ -119,9 +121,10 @@ def _ensure(con: sqlite3.Connection) -> None:
 
 
 def _folds(con: sqlite3.Connection) -> bool:
-    """True when the text must be folded here (the SQLite of this computer cannot drop accents itself)."""
-    row = con.execute("SELECT v FROM meta WHERE k='tokenizer'").fetchone()
-    return not (row and "remove_diacritics" in row[0])
+    """Always: the words looked for are folded here (fold), so the names and the text must be folded the same
+    way. SQLite's own remove_diacritics drops the marks of Latin letters only and keeps ß: with it alone
+    "Straße", "район", "Ελλάδα" or a Japanese or Korean name was never found, not even by its own name."""
+    return True
 
 
 def _put(
@@ -207,8 +210,10 @@ def _ticket_of(path: str, tid: str, size: int) -> tuple[dict | None, bool]:
     if not isinstance(t, dict):
         return None, True
     titles: dict[str, str] = {}
-    for c in t.get("checklist") or []:
-        for ev in (c or {}).get("evidence") or [] if isinstance(c, dict) else []:
+    checklist = t.get("checklist")
+    for c in checklist if isinstance(checklist, list) else []:  # a wrong shape never stops the index pass
+        evs = c.get("evidence") if isinstance(c, dict) else None
+        for ev in evs if isinstance(evs, list) else []:
             if isinstance(ev, dict) and ev.get("type") == "file" and ev.get("title") and ev.get("ref"):
                 titles.setdefault(str(ev["ref"]).rsplit("/", 1)[-1], str(ev["title"])[:160])
     return {
@@ -248,6 +253,10 @@ def _name_text(path: str, title: str | None, ticket: dict | None) -> str:
 
 
 # ---- refresh
+class Busy(RuntimeError):
+    """Another process still brings the index up to date."""
+
+
 @dataclass
 class Progress:
     total: int = 0
@@ -273,15 +282,26 @@ def leave_out(root: Path) -> tuple[str, ...]:
         return ()
 
 
-def refresh(root: Path, text_seconds: float | None = None, on_progress=None) -> Progress:
+def refresh(
+    root: Path, text_seconds: float | None = None, on_progress=None, wait: float | None = None
+) -> Progress:
     """Bring the index up to date. Names of every file first; then the text of files not read yet, newest first,
-    for at most `text_seconds` (None: all of them). Returns what was done."""
+    for at most `text_seconds` (None: all of them). `wait`: seconds to wait for a refresh another process runs
+    (REFRESH_WAIT); Busy after that. Returns what was done."""
     root = Path(root).resolve()
     t0 = time.monotonic()
+    asked = time.time()
     pr = Progress()
-    with _LOCK:
+    with _LOCK, _one_pass(root, REFRESH_WAIT if wait is None else wait) as got:
+        if not got:
+            raise Busy("The files are still being read by another search. Try again in a minute.")
         con = connect(root, write=True)
         try:
+            if _covered(con, asked):  # a pass that began after this one was asked for has just done it all
+                pr.total = con.execute("SELECT count(*) FROM files").fetchone()[0]
+                pr.seconds = round(time.monotonic() - t0, 3)
+                return pr
+            began = time.time()
             folds = _folds(con)
             tickets = _tickets(root)
             known_tickets = {r[0] for r in con.execute("SELECT id FROM tickets")}
@@ -349,6 +369,7 @@ def refresh(root: Path, text_seconds: float | None = None, on_progress=None) -> 
             if pr.changed or pr.removed or changed_tickets or set(tickets) != set(known_tickets):
                 _bump(con)
             con.execute("INSERT OR REPLACE INTO meta VALUES('names_at', ?)", (str(time.time()),))
+            con.execute("INSERT OR REPLACE INTO meta VALUES('names_from', ?)", (str(began),))
             con.execute("INSERT OR REPLACE INTO meta VALUES('ignored_shown', ?)", ("1" if show else "0",))
             con.commit()
             con.execute("UPDATE files SET text_state=0 WHERE text_state=3")  # last pass could not read them
@@ -359,11 +380,54 @@ def refresh(root: Path, text_seconds: float | None = None, on_progress=None) -> 
             pr.total = con.execute("SELECT count(*) FROM files").fetchone()[0]
             pr.unread = con.execute("SELECT count(*) FROM files WHERE text_state=0").fetchone()[0]
             con.execute("INSERT OR REPLACE INTO meta VALUES('checked_at', ?)", (str(time.time()),))
+            con.execute("INSERT OR REPLACE INTO meta VALUES('texts_from', ?)", (str(began),))
             con.commit()
         finally:
             con.close()
     pr.seconds = round(time.monotonic() - t0, 3)
     return pr
+
+
+REFRESH_WAIT = 120.0  # seconds a refresh waits for another process's one
+
+
+@contextlib.contextmanager
+def _one_pass(root: Path, wait: float):
+    """One refresh of this workspace at a time, over all processes (the page's server, searches). Yields False when
+    another one still runs after `wait` seconds."""
+    try:
+        from orch.procs import file_lock
+    except ImportError:  # no core here: only the lock inside this process
+        yield True
+        return
+    with file_lock(cache_dir(root) / "refresh.lock", wait=wait) as got:
+        yield got
+
+
+def _from(con: sqlite3.Connection, k: str) -> float:
+    row = con.execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()
+    return float(row[0]) if row else 0.0
+
+
+def _covered(con: sqlite3.Connection, asked: float) -> bool:
+    return (
+        _from(con, "texts_from") > asked
+        and con.execute("SELECT 1 FROM files WHERE text_state=0 LIMIT 1").fetchone() is None
+    )
+
+
+def checked_since(root: Path, asked: float) -> tuple[bool, bool]:
+    """(names, texts): whether a pass that began after `asked` has listed every file, and has read their text."""
+    try:
+        con = connect(root)
+    except (FileNotFoundError, sqlite3.Error):
+        return False, False
+    try:
+        return _from(con, "names_from") > asked, _from(con, "texts_from") > asked
+    except sqlite3.Error:
+        return False, False
+    finally:
+        con.close()
 
 
 def _bump(con: sqlite3.Connection) -> None:
@@ -543,8 +607,10 @@ def search(root: Path, q: str, limit: int = 50, names_only: bool = False) -> dic
                 for r in rest:
                     if r["id"] in seen:
                         continue
-                    line = _line(_body(con, r["id"]), long + short)
-                    if short and not all(s in fold(r["name"]) or (line and s in fold(line)) for s in short):
+                    body = _body(con, r["id"])
+                    # the line shown holds a long word when one does; a short word may be on any line of the text
+                    line = _line(body, long) or _line(body, short)
+                    if not all(s in fold(r["name"]) or _line(body, [s]) for s in short):
                         continue
                     seen.add(r["id"])
                     items.append({**_row(r), "found": "text", "line": line})

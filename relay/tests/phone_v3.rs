@@ -450,7 +450,7 @@ async fn phone_uploads_have_limits_and_read_rules() {
             [orch_relay::util::now() - 91 * 86400],
         )
         .unwrap();
-        orch_relay::store::purge(&c, t.dir.path(), orch_relay::util::now()).unwrap();
+        orch_relay::store::purge(&c, &t.app.key, t.dir.path(), orch_relay::util::now()).unwrap();
     }
     assert_eq!(phone_blob(&t, &p, &bid).await.0, 404);
 }
@@ -585,7 +585,7 @@ async fn settings_defaults_patch_and_monthly_usage() {
     assert_eq!(s, 200);
     assert_eq!(
         v,
-        json!({"speak": "auto", "swiss_german": false, "tts_cap_usd": 10, "tts_used_usd_month": 0, "mute_all_until": null, "group_mutes": [],
+        json!({"speak": "auto", "swiss_german": false, "tts_cap_usd": 10, "tts_used_usd_month": 0, "mute_all_until": null, "group_mutes": [], "ticket_news": [],
             "msg": {"versions": [1], "actions": ["message", "files", "request"]}})
     );
     let (s, v) = t
@@ -1047,7 +1047,7 @@ async fn upload_quota_per_phone_per_day_and_unused_uploads_expire() {
             [&p.0],
         )
         .unwrap();
-        orch_relay::store::purge(&c, t.dir.path(), orch_relay::util::now()).unwrap();
+        orch_relay::store::purge(&c, &t.app.key, t.dir.path(), orch_relay::util::now()).unwrap();
     }
     assert_eq!(phone_blob(&t, &p, &uid).await.0, 404);
     assert_eq!(phone_blob(&t, &p, &nid).await.0, 200);

@@ -111,6 +111,29 @@ def test_start_starts_only_background_addons_and_records_them(svc, proj, run):
     assert len(again) == 1 and again[0]["install"] == services.install_id()
 
 
+def test_start_with_a_name_starts_that_addon_only(svc, proj, run, monkeypatch):
+    """ORCH-5049: Start on one add-on must not bring back another one that was stopped on purpose."""
+    calls = []
+    real = services._services
+    monkeypatch.setattr(services, "_services", lambda root: {**real(root), "zother": {"background": True}})
+    call = services._call
+
+    def fake(root, name, m, sub, *a, **k):
+        calls.append((name, sub))
+        return call(root, name, m, sub, *a, **k) if name == "hello" else {"running": False}
+
+    monkeypatch.setattr(services, "_call", fake)
+    code, out, err = run("start", "hello", "--no-open")
+    assert code == 0, err
+    assert calls == [("hello", "start")] and "zother" not in out
+    calls.clear()
+    code, _, err = run("start", "quiet")  # on here, but nothing of it runs in the background
+    assert code == 2 and "orch status" in err and calls == []
+    # the Linux service starts every add-on, so it never goes with a name
+    code, _, err = run("start", "hello", "--install-service", "--no-open")
+    assert code == 2 and "without a name" in err and calls == []
+
+
 def test_start_json_and_failure(svc, proj, run):
     (proj / "fail.txt").write_text("x", encoding="utf-8")
     code, out, err = run("start", "--json")
@@ -267,6 +290,21 @@ def test_restart_stops_then_starts_this_workspace_only(svc, proj, run, tmp_path,
     assert (proj / "svc.txt").exists() and (ws2 / "svc.txt").exists()
     code, out, _ = run("restart", "--json")
     assert code == 0 and json.loads(out)["addons"][0]["addon"] == "hello"
+
+
+def test_restart_with_a_settings_file_that_cannot_be_read_stops_nothing(svc, proj, run):
+    """ORCH-5110: it stopped everything, then the start refused, so nothing ran any more."""
+    run("start")
+    cfg = proj / ".orch" / "config.toml"
+    good = cfg.read_text(encoding="utf-8") if cfg.exists() else ""
+    cfg.write_text("[workspace\n" + good, encoding="utf-8")
+    code, out, err = run("restart")
+    assert code == 2 and "Stopped" not in out
+    assert "line 1 is not valid. Nothing was stopped. Correct line 1" in err
+    assert (proj / "svc.txt").exists()
+    assert [a["addon"] for w in services.status() for a in w["addons"]] == ["hello"]
+    cfg.write_text(good, encoding="utf-8")
+    assert run("restart")[0] == 0
 
 
 def test_restart_outside_a_workspace_is_refused(proj, run, tmp_path, monkeypatch):
@@ -457,6 +495,20 @@ def test_start_never_calls_a_stopped_addon_running():
     long_bad = cli_status._service_line({"addon": "dashboard-tester", "error": "x"})
     assert "dashboard-tester  did not start" in long_bad
     assert cli_status._service_line({"addon": "sync", "pid": 5}, 15) == "  sync           running (pid 5)"
+
+
+def test_status_line_says_running_and_how_to_open():
+    """ORCH-4900: no address (it only leads to the sign-in page) and no process number."""
+    from orch import cli_status
+
+    page = {"addon": "dashboard", "running": True, "pid": 5, "url": "http://127.0.0.1:28849"}
+    assert cli_status._status_line(page, 12, True) == "  dashboard   running   open it: orch login"
+    assert cli_status._status_line(page, 12) == "  dashboard   running"  # another workspace's page
+    assert (
+        cli_status._status_line({"addon": "monitor", "url": page["url"]}, 12, True) == "  monitor     running"
+    )
+    assert "not running" in cli_status._status_line({"addon": "sync", "running": False}, 12, True)
+    assert "did not start: x" in cli_status._status_line({"addon": "sync", "error": "x"}, 12, True)
 
 
 def test_ago_words():
@@ -681,7 +733,7 @@ def test_restart_hint_only_on_a_linux_server():
 def test_start_prints_the_restart_hint(svc, proj, run, monkeypatch):
     from orch import cli_status
 
-    monkeypatch.setattr(cli_status, "restart_hint", lambda: "After a restart of this server ...")
+    monkeypatch.setattr(cli_status, "restart_hint", lambda root=None: "After a restart of this server ...")
     code, out, err = run("start")
     assert code == 0, err
     assert out.index("Stop: orch stop") < out.index("After a restart of this server")
@@ -734,6 +786,33 @@ def test_a_stop_while_the_running_list_is_unreadable_stops_and_never_saves_over(
     code, _, err = run("stop")
     assert code == 0, err
     assert not (proj / "svc.txt").exists() and p.read_bytes() == before
+
+
+def test_status_and_stop_work_on_a_full_disk(svc, proj, run, monkeypatch):
+    """A full disk refused `orch stop` (and status, once a listed process had ended): the list of running
+    services could not be tidied. The stop is done, and the dead entries drop on a later look."""
+    import errno
+
+    assert run("start")[0] == 0
+    p = services.running_path()
+    dead = {"workspace": str(proj), "addon": "gone", "pid": 2**22 + 1}
+    p.write_text(json.dumps([*json.loads(p.read_text()), dead]))
+    before = p.read_bytes()
+    real = services.procs.write_text_atomic
+
+    def full(path, *a, **kw):
+        if path == p:
+            raise OSError(errno.ENOSPC, "No space left on device", str(path))
+        return real(path, *a, **kw)
+
+    monkeypatch.setattr(services.procs, "write_text_atomic", full)
+    assert "gone" not in {e["addon"] for e in services.running()}
+    code, _, err = run("stop")
+    assert code == 0, err
+    assert not (proj / "svc.txt").exists() and p.read_bytes() == before
+    monkeypatch.setattr(services.procs, "write_text_atomic", real)
+    services.running()  # the next look tidies the list
+    assert "gone" not in {e["addon"] for e in json.loads(p.read_text())}
 
 
 def test_answer_reads_an_answer_over_several_lines():

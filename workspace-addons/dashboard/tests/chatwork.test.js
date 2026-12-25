@@ -7,7 +7,9 @@ const cw = require(path.join(__dirname, '../src/orch_dashboard/web/pages/chatwor
 
 test('a pick says what it will do, and never promises a tell without a phone', () => {
   assert.equal(cw.cwDoes({kind:'person', label:'Anna', can_tell:true}), 'Anna gets told');
-  assert.equal(cw.cwDoes({kind:'person', label:'Anna', can_tell:false}), 'Anna has no phone to tell');
+  assert.equal(cw.cwDoes({kind:'person', label:'Anna', can_tell:false, relay:true}), 'Anna has no phone to tell');
+  assert.equal(cw.cwDoes({kind:'person', label:'Anna', can_tell:false, relay:false}), 'Anna is not told', 'no relay: no word about phones');
+  assert.equal(cw.cwDid({kind:'person', label:'Anna', result:'no_relay'}), 'Anna was not told');
   assert.equal(cw.cwDoes({kind:'helper', label:'Empty helper 2'}), 'Empty helper 2 is asked too');
   assert.equal(cw.cwDoes({kind:'ticket', label:'ORCH-12'}), 'The helper gets the context of ORCH-12');
 });
@@ -64,4 +66,13 @@ test('a sent message is split around its mentions, the longer name first', () =>
   assert.deepEqual(cw.cwSplit('Please tell @Anna that @ORCH-12 is ready, and @Ann too', [ann, anna, t]),
     ['Please tell ', anna, ' that ', t, ' is ready, and ', ann, ' too']);
   assert.deepEqual(cw.cwSplit('no picks', [anna]), ['no picks']);
+});
+
+test('a pick taken out of the text is gone, also when a longer name starts the same', () => {
+  const ann = {label:'Ann'}, anna = {label:'Anna'}, one = {label:'ORCH-1'}, twelve = {label:'ORCH-12'};
+  assert.deepEqual(cw.cwPicked('ask @Anna about @ORCH-12', [ann, anna, one, twelve]), [anna, twelve]);
+  assert.deepEqual(cw.cwPicked('ask @Ann and @Anna', [ann, anna]), [ann, anna]);
+  assert.deepEqual(cw.cwPicked('see @ORCH-12', [one]), [], 'typed by hand: another ticket');
+  assert.deepEqual(cw.cwPicked('@Ann, see @ORCH-1.', [ann, one]), [ann, one]);
+  assert.deepEqual(cw.cwPicked('', [ann]), []);
 });

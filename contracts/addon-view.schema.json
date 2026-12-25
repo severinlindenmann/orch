@@ -11,6 +11,10 @@
     "generated_at": { "$ref": "#/$defs/time", "description": "When the add-on computed this view. The dashboard shows it as 'as of HH:MM'." },
     "notice": { "$ref": "#/$defs/text", "description": "Optional one-line state, e.g. 'The scheduler is stopped: nothing starts by itself.'" },
     "notice_tone": { "$ref": "#/$defs/tone" },
+    "layout": { "enum": ["one", "two", "side"], "default": "one", "description": "How blocks with a `column` stand: under each other, two equal columns, or a wide and a narrow one. One column on a phone." },
+    "accent": { "enum": ["mint", "blue", "violet"], "default": "mint", "description": "The page's colour. Warning and error colours never change." },
+    "own_page": { "$ref": "#/$defs/ownFile", "description": "The whole page is drawn by this HTML file of the add-on (made in a workspace only). `blocks` stay needed: they are shown when the page does not open, on the phone and by an older dashboard." },
+    "data": { "type": "object", "description": "Anything the own page and own pieces draw (at most 64 KB as JSON). orch never shows it itself." },
     "zones": { "type": "object", "additionalProperties": false, "description": "Optional, from the add-on whose repeat window the dashboard draws (`addon.edit`): the time zone the window's time is read in, an IANA name. `new`: a new repeat (what saving without a zone uses); `repeats`: each saved repeat by ticket id, as the scheduler reads it. Shown beside the time field; no name is taken from the browser.", "properties": { "new": { "$ref": "#/$defs/zonename" }, "repeats": { "type": "object", "maxProperties": 500, "propertyNames": { "pattern": "^t_[a-z0-9]{1,32}$" }, "additionalProperties": { "$ref": "#/$defs/zonename" } } } },
     "button": { "type": "object", "required": ["label", "action"], "additionalProperties": false, "description": "Optional: one button shown with the notice. `action.op` must be one the dashboard knows (`addon.start`, which starts background work, or `addon.refresh`, which reads the view again; args none); unknown ops are not drawn.", "properties": { "label": { "$ref": "#/$defs/text", "maxLength": 30 }, "action": { "allOf": [ { "$ref": "#/$defs/action" }, { "properties": { "args": { "maxProperties": 0 } } } ] } } },
     "header": { "type": "object", "additionalProperties": false, "description": "Optional, drawn at the right of the page heading: a status pill, one quiet link and/or one primary button. A button's `action.op` must be one the dashboard knows (`link.share`, `addon.refresh`, and `link.connect` for the shipped publish add-on, drawn as a box to paste the admin's text with Connect); unknown ops are not drawn.", "properties": {
@@ -51,30 +55,30 @@
     "block": {
       "type": "object",
       "required": ["type"],
-      "properties": { "type": { "enum": ["stat", "list", "calendar", "timeline", "chips", "table", "footnote", "settings", "radio", "split", "chart", "flow", "contacts", "conversations", "workspaces"] } },
+      "properties": { "type": { "enum": ["stat", "list", "calendar", "timeline", "chips", "table", "footnote", "settings", "radio", "split", "chart", "flow", "contacts", "conversations", "workspaces", "headline", "meter", "board", "own"] } },
       "oneOf": [
         { "$ref": "#/$defs/stat" }, { "$ref": "#/$defs/list" }, { "$ref": "#/$defs/calendar" },
         { "$ref": "#/$defs/timeline" }, { "$ref": "#/$defs/chips" }, { "$ref": "#/$defs/table" },
         { "$ref": "#/$defs/footnote" }, { "$ref": "#/$defs/settings" }, { "$ref": "#/$defs/radio" },
         { "$ref": "#/$defs/split" }, { "$ref": "#/$defs/chart" }, { "$ref": "#/$defs/flow" },
         { "$ref": "#/$defs/contacts" }, { "$ref": "#/$defs/conversations" },
-        { "$ref": "#/$defs/workspaces" }
+        { "$ref": "#/$defs/workspaces" }, { "$ref": "#/$defs/headline" }, { "$ref": "#/$defs/meter" }, { "$ref": "#/$defs/board" }, { "$ref": "#/$defs/own" }
       ]
     },
     "stat": {
       "type": "object", "required": ["type", "label", "value"], "additionalProperties": false,
       "properties": {
-        "type": { "const": "stat" },
+        "type": { "const": "stat" }, "column": { "$ref": "#/$defs/column" },
         "label": { "$ref": "#/$defs/text", "maxLength": 40 },
-        "value": { "oneOf": [{ "type": "number" }, { "$ref": "#/$defs/text", "maxLength": 24 }] },
-        "tone": { "$ref": "#/$defs/tone" }
+        "value": { "oneOf": [{ "type": "number" }, { "$ref": "#/$defs/text", "maxLength": 60 }] },
+        "text": { "$ref": "#/$defs/text", "maxLength": 200, "description": "A quiet line under the number; it wraps." }, "tone": { "$ref": "#/$defs/tone" }
       }
     },
     "list": {
       "type": "object", "required": ["type", "title", "items"], "additionalProperties": false,
       "description": "A list of rows. Pages (W-052): `list` blocks that follow each other with the same `title` are the pages of ONE list, in order (first page first). The dashboard shows one page at a time with Previous page / Next page under it; `count` and `meta` of the first page are the list's. A heading link (`header.link`) to the add-on's own page (`app:addon/<name>`) on a view with such a list is drawn as the button to the next page. A consumer that knows nothing of pages draws the lists one under the other.",
       "properties": {
-        "type": { "const": "list" },
+        "type": { "const": "list" }, "column": { "$ref": "#/$defs/column" },
         "title": { "$ref": "#/$defs/text", "maxLength": 60 },
         "meta": { "$ref": "#/$defs/meta" },
         "count": { "type": "integer", "minimum": 0, "description": "Optional number shown quietly at the right of the heading." },
@@ -117,7 +121,7 @@
     "calendar": {
       "type": "object", "required": ["type", "days"], "additionalProperties": false,
       "properties": {
-        "type": { "const": "calendar" },
+        "type": { "const": "calendar" }, "column": { "$ref": "#/$defs/column" },
         "title": { "$ref": "#/$defs/text", "maxLength": 60 },
         "meta": { "$ref": "#/$defs/meta" },
         "compact": { "type": "boolean", "description": "One row per day with its starts on single lines; frequent repeats as one line of pills; empty days in a row fold into one row." },
@@ -150,7 +154,7 @@
     "timeline": {
       "type": "object", "required": ["type", "items"], "additionalProperties": false,
       "properties": {
-        "type": { "const": "timeline" },
+        "type": { "const": "timeline" }, "column": { "$ref": "#/$defs/column" },
         "title": { "$ref": "#/$defs/text", "maxLength": 60 },
         "meta": { "$ref": "#/$defs/meta" },
         "items": {
@@ -170,7 +174,7 @@
     "chips": {
       "type": "object", "required": ["type", "items"], "additionalProperties": false,
       "properties": {
-        "type": { "const": "chips" },
+        "type": { "const": "chips" }, "column": { "$ref": "#/$defs/column" },
         "title": { "$ref": "#/$defs/text", "maxLength": 60 },
         "meta": { "$ref": "#/$defs/meta" },
         "items": { "type": "array", "maxItems": 30, "items": { "$ref": "#/$defs/chip" } }
@@ -179,7 +183,7 @@
     "table": {
       "type": "object", "required": ["type", "columns", "rows"], "additionalProperties": false,
       "properties": {
-        "type": { "const": "table" },
+        "type": { "const": "table" }, "column": { "$ref": "#/$defs/column" },
         "title": { "$ref": "#/$defs/text", "maxLength": 60 },
         "meta": { "$ref": "#/$defs/meta" },
         "compact": { "type": "boolean", "description": "Tight rows (40 px) with small buttons, for a long table of short facts." },
@@ -220,7 +224,7 @@
       "type": "object", "required": ["type", "labels", "series"], "additionalProperties": false,
       "description": "A bar chart of a few numbers over a short span (e.g. per day). Drawn as plain bars with a legend; each bar's numbers show on hover or focus. Two consecutive `half` blocks sit side by side.",
       "properties": {
-        "type": { "const": "chart" },
+        "type": { "const": "chart" }, "column": { "$ref": "#/$defs/column" },
         "title": { "$ref": "#/$defs/text", "maxLength": 60 },
         "meta": { "$ref": "#/$defs/meta" },
         "span": { "enum": ["half"] },
@@ -238,7 +242,7 @@
       "type": "object", "required": ["type", "title", "stages"], "additionalProperties": false,
       "description": "Work moving from left to right through a few stages (e.g. a merge queue: being checked, in line, merged lately). Each stage has a headline, small linked chips, and optionally a progress bar or a row of small bars. Stacked on a narrow window.",
       "properties": {
-        "type": { "const": "flow" },
+        "type": { "const": "flow" }, "column": { "$ref": "#/$defs/column" },
         "title": { "$ref": "#/$defs/text", "maxLength": 60 },
         "link": { "$ref": "#/$defs/link", "description": "Optional: the title links here." },
         "meta": { "$ref": "#/$defs/meta" },
@@ -266,7 +270,7 @@
       "type": "object", "required": ["type", "text"], "additionalProperties": false,
       "description": "One quiet line under the page, with an optional link.",
       "properties": {
-        "type": { "const": "footnote" },
+        "type": { "const": "footnote" }, "column": { "$ref": "#/$defs/column" },
         "text": { "$ref": "#/$defs/text" },
         "link": { "$ref": "#/$defs/pagelink" }
       }
@@ -275,7 +279,7 @@
       "type": "object", "required": ["type", "title", "rows"], "additionalProperties": false,
       "description": "A card of settings rows: a quiet label on the left, the value (and a note) next to it, an optional button at the right. A `radio` block that follows is drawn inside the same card.",
       "properties": {
-        "type": { "const": "settings" },
+        "type": { "const": "settings" }, "column": { "$ref": "#/$defs/column" },
         "title": { "$ref": "#/$defs/text", "maxLength": 60 },
         "rows": {
           "type": "array", "minItems": 1, "maxItems": 12,
@@ -296,7 +300,7 @@
       "type": "object", "required": ["type", "items"], "additionalProperties": false,
       "description": "Contacts with fingerprint and state (added 21 Nov, ORCH-1203; message keys, contracts/crypto.md): the contacts that need an Accept on top, each with its fingerprint, the check line, a name field and one Accept; this workspace's own fingerprint beside them; every other contact in a table. The dashboard says every word itself (the state names, the check line, the buttons); the add-on gives only ids, names, fingerprints, states, counts and times. Accept and Stop trusting are the dashboard's own ops `contact.accept` / `contact.withdraw`, a person's own click in a dashboard they are logged in to. Only the core relay view sends it; older dashboards skip it.",
       "properties": {
-        "type": { "const": "contacts" },
+        "type": { "const": "contacts" }, "column": { "$ref": "#/$defs/column" },
         "title": { "$ref": "#/$defs/text", "maxLength": 60 },
         "own": { "type": "object", "required": ["fingerprint"], "additionalProperties": false, "properties": {
           "name": { "$ref": "#/$defs/text", "maxLength": 60 },
@@ -328,7 +332,8 @@
       "type": "object", "required": ["type", "items"], "additionalProperties": false,
       "description": "The workspaces this one can talk to as contact cards (added 16 Dec 2026, ORCH-4229): this workspace's own card (what the others see), then one card per workspace with its icon and colour, description, tags, whether messages and files go both ways, what you may do there and what it may do here (give tasks, start work), and Open in Chat; a tag filter above the cards; the paired phones in a row below. The dashboard says every word for the states itself. Descriptions are plain text, never markup.",
       "properties": {
-        "type": { "const": "workspaces" },
+        "type": { "const": "workspaces" }, "column": { "$ref": "#/$defs/column" },
+        "unreachable": { "type": "boolean", "description": "The server that says who is online cannot be reached: no card or phone says online or offline (ORCH-5125)." },
         "title": { "$ref": "#/$defs/text", "maxLength": 60 },
         "own": { "type": "object", "required": ["name"], "additionalProperties": false, "properties": {
           "name": { "$ref": "#/$defs/text", "maxLength": 60 },
@@ -346,7 +351,8 @@
             "seen": { "$ref": "#/$defs/text", "maxLength": 40, "description": "When it was last seen, in words; only when not online." },
             "description": { "$ref": "#/$defs/text", "description": "UNTRUSTED when the workspace wrote it: plain text only." },
             "tags": { "type": "array", "maxItems": 8, "items": { "type": "string", "pattern": "^[a-z0-9-]{1,24}$" } },
-            "messages": { "enum": ["both", "out", "in", "none"], "description": "Messages and files: both ways, only from here to it (out), only from it to here (in), or none." },
+            "messages": { "enum": ["both", "out", "in", "none"], "description": "Messages: both ways, only from here to it (out), only from it to here (in), or none. Without `files`, files go the same way." },
+            "files": { "enum": ["both", "out", "in", "none"], "description": "Which way files go; only when that differs from `messages`." },
             "you": { "$ref": "#/$defs/rights", "description": "What this workspace may do there." },
             "they": { "$ref": "#/$defs/rights", "description": "What it may do here." },
             "link": { "$ref": "#/$defs/link", "description": "app:chat/<workspace id>: its conversation in Chat." },
@@ -370,7 +376,7 @@
       "type": "object", "required": ["type", "items"], "additionalProperties": false,
       "description": "One conversation per workspace (added 25 Nov, RP5): a list of workspaces (`items`) with the thread of the chosen one beside it (phone width: the list first, then the thread). Each message says who wrote it (`you` or `them`), when, and either `text`, a `file` or a handed-over `task` (a small card). Under your own messages `state` is what this workspace already records: Sent, Not sent yet, Waiting for <Name>. `offline` is one line naming the messages that wait. The dashboard sends a message with its own op `message.send` ({workspace, text}). Older dashboards skip the block.",
       "properties": {
-        "type": { "const": "conversations" },
+        "type": { "const": "conversations" }, "column": { "$ref": "#/$defs/column" },
         "title": { "$ref": "#/$defs/text", "maxLength": 60 },
         "items": { "type": "array", "maxItems": 12, "items": {
           "type": "object", "required": ["id", "name", "messages"], "additionalProperties": false,
@@ -403,7 +409,7 @@
       "type": "object", "required": ["type", "groups"], "additionalProperties": false,
       "description": "List and panel (added 17 Nov, ORCH-326): a slim list of things on the left (state mark, title, state word, one optional main button) and the chosen one in full on the right; on a phone the list first, then the panel with a way back. The chosen item has an address (`?<param>=<id>` after the page's hash). Every action of an item must name that item's own `id` as its target. Older dashboards skip this block.",
       "properties": {
-        "type": { "const": "split" },
+        "type": { "const": "split" }, "column": { "$ref": "#/$defs/column" },
         "title": { "$ref": "#/$defs/text", "maxLength": 60, "description": "Optional label of the list for screen readers, e.g. 'Services'." },
         "param": { "type": "string", "pattern": "^[a-z]{1,12}$", "default": "item", "description": "The address word of the chosen item, e.g. 'svc'." },
         "empty": { "$ref": "#/$defs/empty" },
@@ -420,11 +426,19 @@
         }
       }
     },
+    "column": { "enum": [1, 2], "description": "Which column the block stands in when the view has `layout` two or side. A block without it goes over the whole width." },
+    "meterItem": { "type": "object", "required": ["label", "value"], "additionalProperties": false, "description": "One level: `value` of `max` (default 100). Out of range is drawn at the edge. Only warn, needs-you and bad change its colour.", "properties": { "label": { "$ref": "#/$defs/text", "maxLength": 40 }, "value": { "type": "number" }, "max": { "type": "number", "exclusiveMinimum": 0, "default": 100 }, "text": { "$ref": "#/$defs/text", "maxLength": 60, "description": "The level in words, e.g. '6 of 32 GB'. Without it: value of max." }, "tone": { "$ref": "#/$defs/tone", "description": "warn and bad colour the level; every other tone keeps the page's colour." } } },
+    "headline": { "type": "object", "required": ["type", "title"], "additionalProperties": false, "description": "One sentence on top that says how things are.", "properties": { "type": { "const": "headline" }, "column": { "$ref": "#/$defs/column" }, "title": { "$ref": "#/$defs/text", "maxLength": 80 }, "text": { "$ref": "#/$defs/text", "maxLength": 200 }, "tone": { "$ref": "#/$defs/tone" } } },
+    "meter": { "type": "object", "required": ["type", "items"], "additionalProperties": false, "description": "Levels side by side: bars or dials.", "properties": { "type": { "const": "meter" }, "column": { "$ref": "#/$defs/column" }, "title": { "$ref": "#/$defs/text", "maxLength": 60 }, "meta": { "$ref": "#/$defs/meta" }, "look": { "enum": ["bars", "dials"], "default": "bars" }, "items": { "type": "array", "maxItems": 12, "items": { "$ref": "#/$defs/meterItem" } }, "empty": { "$ref": "#/$defs/empty" } } },
+    "boardItem": { "type": "object", "required": ["title", "state"], "additionalProperties": false, "dependentRequired": { "actions": ["id"] }, "description": "One thing on a board: a machine, a printer, a shop.", "properties": { "id": { "$ref": "#/$defs/splitId", "description": "Needed for `actions`; each action names it as its target." }, "title": { "$ref": "#/$defs/text", "maxLength": 80 }, "subtitle": { "$ref": "#/$defs/text", "maxLength": 80, "description": "Where or what it is." }, "state": { "$ref": "#/$defs/chip", "description": "The state word and its tone." }, "icon": { "type": "string", "pattern": "^[a-z][a-z-]{0,23}$", "description": "A name of the dashboard's icon set, e.g. printer; an unknown name draws none." }, "text": { "$ref": "#/$defs/text", "maxLength": 200, "description": "What is going on, in a sentence; it wraps." }, "note": { "$ref": "#/$defs/text", "maxLength": 60, "description": "A quiet line at the foot of a tile, e.g. 'Ink 18% left'." }, "old": { "type": "boolean", "description": "It cannot be reached: its levels are from the last answer and are drawn pale (`text` says from when)." }, "meters": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/meterItem" } }, "actions": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/splitButton" } } } },
+    "board": { "type": "object", "required": ["type", "items"], "additionalProperties": false, "description": "Things and how they are: as rows, as coloured tiles, or each with its levels as bars or dials.", "properties": { "type": { "const": "board" }, "column": { "$ref": "#/$defs/column" }, "title": { "$ref": "#/$defs/text", "maxLength": 60 }, "meta": { "$ref": "#/$defs/meta" }, "look": { "enum": ["rows", "tiles", "bars", "dials"], "default": "rows" }, "items": { "type": "array", "maxItems": 30, "items": { "$ref": "#/$defs/boardItem" } }, "empty": { "$ref": "#/$defs/empty" } } },
+    "ownFile": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,40}\\.html$" },
+    "own": { "type": "object", "required": ["type", "file"], "additionalProperties": false, "description": "A piece the add-on draws itself (only an add-on made in a workspace): an HTML file beside its main.py, shown in a closed frame. At most 4 per view. See addon-manifest.md, Own design.", "properties": { "type": { "const": "own" }, "column": { "$ref": "#/$defs/column" }, "title": { "$ref": "#/$defs/text", "maxLength": 60 }, "file": { "$ref": "#/$defs/ownFile" } } },
     "splitId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_.:-]{0,63}$" },
     "splitButton": {
       "type": "object", "required": ["label"], "additionalProperties": false,
       "description": "A button: `action` (sent as is; for `addon.act` the target must be the item's id) or `link` (a ticket, an https page or a dashboard page). `confirm` = ask once before sending (the shared dialog: what will happen, a Keep button and this button; no typed word).",
-      "properties": { "label": { "$ref": "#/$defs/text", "maxLength": 30 }, "action": { "$ref": "#/$defs/action" }, "link": { "$ref": "#/$defs/link" }, "primary": { "type": "boolean" }, "confirm": { "type": "object", "required": ["title", "lines"], "additionalProperties": false, "properties": { "title": { "$ref": "#/$defs/text", "maxLength": 80 }, "lines": { "type": "array", "minItems": 1, "maxItems": 5, "items": { "$ref": "#/$defs/text" } }, "keep": { "$ref": "#/$defs/text", "maxLength": 30, "default": "Keep it" } } } }
+      "properties": { "label": { "$ref": "#/$defs/text", "maxLength": 30 }, "action": { "$ref": "#/$defs/action" }, "link": { "$ref": "#/$defs/link" }, "safe": { "type": "boolean", "description": "Only read for a press that comes from an own page or an own piece: orch asks the person before each of those, except where this is true (try again, read again: it changes nothing)." }, "primary": { "type": "boolean" }, "confirm": { "type": "object", "required": ["title", "lines"], "additionalProperties": false, "properties": { "title": { "$ref": "#/$defs/text", "maxLength": 80 }, "lines": { "type": "array", "minItems": 1, "maxItems": 5, "items": { "$ref": "#/$defs/text" } }, "keep": { "$ref": "#/$defs/text", "maxLength": 30, "default": "Keep it" } } } }
     },
     "splitItem": {
       "type": "object", "required": ["id", "title", "state", "panel"], "additionalProperties": false,
@@ -447,7 +461,7 @@
           "properties": {
             "text": { "$ref": "#/$defs/text", "description": "One quiet line under the title: what it is." },
             "buttons": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/splitButton" }, "description": "In order (Start or Stop, then Restart). Open log is added by the dashboard when there is a log." },
-            "facts": {
+            "meters": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/meterItem" }, "description": "Levels of this item, drawn as bars or dials (`look`)." }, "look": { "enum": ["bars", "dials"], "default": "bars" }, "facts": {
               "type": "array", "maxItems": 12,
               "items": {
                 "type": "object", "required": ["label"], "additionalProperties": false,
@@ -487,7 +501,7 @@
       "type": "object", "required": ["type", "title", "options"], "additionalProperties": false,
       "description": "One choice out of a few. The option with `selected` is the saved one. Choosing another sends its `action` (`addon.act`, a plain verb and a plain-word target) or, with `link`, goes to the page where that choice is made. The new state shows after the add-on answers: nothing changes on screen first.",
       "properties": {
-        "type": { "const": "radio" },
+        "type": { "const": "radio" }, "column": { "$ref": "#/$defs/column" },
         "title": { "$ref": "#/$defs/text", "maxLength": 60 },
         "options": {
           "type": "array", "minItems": 2, "maxItems": 5,

@@ -318,6 +318,19 @@ test('Prepare waiting for the helper sign-in (ORCH-3774): one plain line, no Sta
   assert.ok(!nodes(s).some(n => n.attrs.className === 'spinner'));
   assert.equal(text(sentenceOf(c.detail({...base, status:'open', prepare:{state:'waiting', at:'x', why}}))), 'In line to be prepared. Start still works.', 'only the sign-in flag changes the line');
 });
+test('ORCH-4886: the sign-in is said once: under the greyed Start with its Sign in, not in the line under the title too', () => {
+  const codex = {name:'codex', label:'Codex', kind:'login', state:'renew', worked:false, helper:'codex', chosen:true, renew:true};
+  const c = ctx({state:{runs:{}, logins:{items:[codex]}, settings:{agents:[{name:'codex', label:'Codex', found:true, chosen:true}]}}, signInAction:(item, key) => h('button', {'data-key':key}, 'Sign in')});
+  const why = 'Waits for the sign-in: Codex is not signed in yet';
+  for (const patch of [{status:'open', prepare:{state:'waiting', at:'x', signin:true, why}},
+    {status:'waiting', sessions:[{id:'s'}], waiting_on:{kind:'external', ref:why, signin:true}}]) {
+    const tree = c.detail({...base, ...patch}), strip = text(nodes(tree).find(n => /(^| )strip( |$)/.test(n.attrs.className || '')));
+    assert.equal(sentenceOf(tree), undefined, patch.status);
+    assert.equal(strip.match(/not signed in yet/g).length, 1, strip);
+    assert.match(strip, /Your helper is not signed in yet\. Helpers start no new work until you sign in\.Sign in/);
+  }
+  assert.ok(sentenceOf(c.detail({...base, status:'waiting', waiting_on:{kind:'external', ref:'the supplier'}})), 'another wait keeps its line');
+});
 test('What I found: folded line with counts, sources with web links only, Could not open in sight with one action', () => {
   const c = ctx();
   const found = {sources:[{name:'MKT-214 Spring newsletter', link:'https://acme.example/browse/MKT-214', opened:true, lines:'One mail with the garden range.'},
@@ -498,6 +511,22 @@ test('ORCH-2140 W2: a saved ticket with no helper tool set up shows Two ways to 
   const tool = page([{name:'claude', label:'Claude', chosen:true}]);
   assert.ok(!tool.some(n => /two-ways/.test(n.attrs?.className || '')));
   assert.ok(tool.some(n => n.attrs?.['data-key'] === 'ticket-start'));
+});
+
+test('ORCH-5110: a settings file that cannot be read is named with its fix, never "No helper is set up yet"', () => {
+  const StartChoiceState = require('../../../workspace/src/orch_ui/static/start-choice-state.js');
+  const file_problem = {file:'.orch/config.toml', line:1, text:'The settings file .orch/config.toml cannot be read: line 1 is not valid.', fix:'Correct line 1, or remove the line you added last.'};
+  const installed = [{name:'claude', label:'Claude', found:true, status:'ready'}];  // a tool can be there: still no start
+  for (const t of [{status:'open'}, {status:'open', agents:installed}, {status:'active', checklist:[{id:'c1', text:'Book', done:true, at:'2026-11-14T11:00:00Z'}]}]) {
+    const c = ctx({state:{runs:{}, settings:{agents:t.agents || [], file_problem}}}); c.window.StartChoiceState = StartChoiceState;
+    const all = nodes(c.detail({...base, key:'ORCH-7', ...t}));
+    const card = all.find(n => n.attrs?.['data-key'] === 'settings-file-problem');
+    assert.match(text(card), /config\.toml cannot be read: line 1 is not valid\..*Correct line 1/);
+    assert.ok(!all.some(n => /No helper is set up yet|Set up a helper/.test(text(n))), t.status);
+    assert.ok(!all.some(n => n.attrs?.['data-key'] === 'ticket-start'), 'no Start that would be refused');
+  }
+  const done = ctx({state:{runs:{}, settings:{agents:[], file_problem}}}); done.window.StartChoiceState = StartChoiceState;
+  assert.ok(!nodes(done.detail({...base, key:'ORCH-7', status:'done'})).some(n => n.attrs?.['data-key'] === 'settings-file-problem'));
 });
 
 // ORCH-2388: with no helper tool the page drew a greyed Start squeezed beside its reason (a question open, or work

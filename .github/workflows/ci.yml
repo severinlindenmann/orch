@@ -68,6 +68,7 @@ jobs:
       smoke: ${{ steps.f.outputs.smoke }}
       e2e: ${{ steps.f.outputs.e2e }}
       w2w: ${{ steps.f.outputs.w2w }}
+      story: ${{ steps.f.outputs.story }}
       addons: ${{ steps.f.outputs.addons }}
       wall: ${{ steps.f.outputs.wall }}
       publish: ${{ steps.f.outputs.publish }}
@@ -123,6 +124,8 @@ jobs:
             # the relay path (ORCH-2552): the relay server, the relay client, Chat, messaging, the phone view, the
             # automation that carries every message, and the flows themselves. scripts/ci_light.py W2W is the same list.
             w2w: ['relay/**', 'workspace/src/orch/builtin/relay/**', 'workspace/src/orch/relay*.py', 'workspace/src/orch/chat*.py', 'workspace/src/orch/cli_chat.py', 'workspace/src/orch/msg*.py', 'workspace/src/orch/phone_*.py', 'workspace/src/orch/people.py', 'workspace/src/orch/cli_people.py', 'workspace/src/orch/ticketchats.py', 'workspace-addons/automation/src/**', 'contracts/relay-api*', 'contracts/message*', 'contracts/phone-api*', 'e2e/scenarios_w2w.py', 'e2e/fixtures/w2w-agent/**', '.github/workflows/e2e-w2w.yml']
+            # the story run's own files and the dashboard's pages (ORCH-5736): with w2w, what MSG-STORY clicks through
+            story: ['workspace-addons/dashboard/src/**', 'workspace/src/orch_ui/static/**', 'e2e/scenarios_story.py', 'e2e/story_walk.cjs', 'e2e/fixtures/story-agent/**', '.github/workflows/e2e-story.yml']
             addons: ['workspace-addons/**', 'workspace/**', 'contracts/**', 'e2e/focus_insights*', 'e2e/scenarios_services.py', 'e2e/dash_services_tab.cjs', '.github/workflows/addons.yml']
             # what the browser add-on's network wall reads (ORCH-4971): the add-on, the four orch modules it imports itself, the
             # job and the actions it sets itself up with
@@ -323,11 +326,8 @@ jobs:
     uses: ./.github/workflows/workspace.yml
     with:
       linux: ${{ needs.changes.outputs.proven != 'true' }}
-      # The Linux shards go where the checks go (orch edge for queue groups and develop pushes while a runner is
-      # online, else GitHub's machines; a run whose runners stay offline starts again on GitHub, #3375).
-      # They were held on GitHub while four timing tests went red on edge (runwatch, broken ticket, bgwork,
-      # dispatcher; ORCH-1932); all four are steady since ORCH-2329.
-      checks: ${{ needs.route.outputs.checks || '"ubuntu-latest"' }}
+      # The Linux shards always run on GitHub's machines, never on orch edge: three long shards of one queue group
+      # filled all three runners there and the next group stood in line (ORCH-4835).
       # PRs into develop and merge queue groups: Linux only (+ the CLI smoke on Windows/macOS below). macOS and
       # Windows run on develop itself: every push (never cancelled, see concurrency), the nightly run and the
       # release check (the keeper's manual run with windows=true); a red one opens the release keeper's
@@ -366,6 +366,14 @@ jobs:
     needs: changes
     if: needs.changes.outputs.w2w == 'true'
     uses: ./.github/workflows/e2e-w2w.yml
+  # The story run MSG-STORY (ORCH-5736): one ticket from New ticket to Done across two workspaces, by clicks in both
+  # dashboards. On a pull request that touches the relay path or the dashboard, beside the other jobs. Shown, never
+  # required: not in the final check's needs, and its story step never fails the job (e2e-story.yml). Never in a
+  # queue group: the queue reads every check, and a group gets no job more. Nightly it runs in the full e2e.
+  e2e-story:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.queue != 'true' && (needs.changes.outputs.w2w == 'true' || needs.changes.outputs.story == 'true')
+    uses: ./.github/workflows/e2e-story.yml
   addons:
     needs: [changes, route]
     # A push to develop that a green group proved runs only page-smoke (it runs the Focus click-through, ORCH-1457);

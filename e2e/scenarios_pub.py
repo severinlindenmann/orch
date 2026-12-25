@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import struct
+import subprocess
 import time
 from pathlib import Path
 
@@ -20,8 +21,17 @@ def b64u_decode(t: str) -> bytes:
     return base64.urlsafe_b64decode(t + "=" * (-len(t) % 4))
 
 
-def opf1_decrypt(blob: bytes, key: bytes) -> tuple[dict, bytes]:
-    """Independent reader of crypto.md section 1."""
+def open_blob(blob: bytes, key: bytes) -> tuple[dict, bytes]:
+    """Independent reader of crypto.md section 1: "Blob format v2" (in pieces), or v1."""
+    if blob[:4] == b"OPF2":
+        inner = AESGCM(AESGCM(key).decrypt(blob[4:16], blob[16:64], b"OPF2"))
+        at = 68 + struct.unpack(">I", blob[64:68])[0]
+        hdr = json.loads(inner.decrypt(bytes(12), blob[68:at], blob[:68]))
+        bind, step = hashlib.sha256(blob[:at]).digest(), (1 << 20) + 16
+        body = b"".join(inner.decrypt((i + 1).to_bytes(12, "big"), blob[a:a + step], bind)
+                        for i, a in enumerate(range(at, len(blob), step)))
+        check(hdr["size"] == len(body), "header size does not match")
+        return hdr, body
     check(blob[:4] == b"OPF1" and len(blob) >= 32, "bad magic or too short")
     plain = AESGCM(key).decrypt(blob[4:16], blob[16:], b"OPF1")  # raises InvalidTag on a wrong key
     n = struct.unpack(">I", plain[:4])[0]
@@ -145,8 +155,8 @@ def p2(e):
     r, data = share(e, "Pilatus")
     base, fid, key = link_parts(r["link"])
     blob = http("GET", f"{e.pub.url}/f/{fid}/blob")
-    check(blob.status == 200 and blob.body[:4] == b"OPF1", f"blob fetch {blob.status}")
-    hdr, body = opf1_decrypt(blob.body, key)
+    check(blob.status == 200 and blob.body[:4] == b"OPF2", f"blob fetch {blob.status}")
+    hdr, body = open_blob(blob.body, key)
     check(body == data and hdr["name"] == "report.pdf", "decrypted bytes differ")
     check(data[:64] not in blob.body, "plaintext found in the stored blob")
     if e.mode == "local":
@@ -168,7 +178,7 @@ def p3(e):
     check(r["expires_at"] and r["expires_at"] > time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 80000)), f"days=1 expiry {r['expires_at']}")
     blob = http("GET", f"{e.pub.url}/f/{fid}/blob").body
     try:
-        opf1_decrypt(blob, os.urandom(32))
+        open_blob(blob, os.urandom(32))
         raise Fail("wrong key decrypted")
     except Fail:
         raise
@@ -339,7 +349,8 @@ def p9(e):
 @scenario("P10", local_only=True)
 def p10(e):
     """Shared-link and app pages in a browser at 1440 and 390 (ORCH-895): the file page decrypts the link's file and
-    shows it, a cut-short or wrong key says so, a stopped link says the file is gone, a stopped app says it is paused. No
+    shows it, a file with no preview (an 80-character name) and a video the browser can't play get the download card
+    (ORCH-5076), a cut-short or wrong key says so, a stopped link says the file is gone, a stopped app says it is paused. No
     sideways scrolling, no script error. Browser half: pub_pages.cjs."""
     from scenarios_look import browser_half
 
@@ -348,6 +359,13 @@ def p10(e):
     f.write_text("name,amount\nAnna,120\nBen,95\n")  # text, not random bytes: those hit #997
     r = e.orchj("Pilatus", "publish", "file", str(f), "--days", "2")
     base, fid, key = link_parts(r["link"])
+    long = "Projektplan 2027 Kunde Mueller und Soehne AG - Entwurf Version 3 final (CH).docx"
+    doc = e.ws("Pilatus") / long
+    doc.write_text("not a real Word file\n")
+    docx = e.orchj("Pilatus", "publish", "file", str(doc))
+    clip = e.ws("Pilatus") / "p10-clip.mp4"
+    clip.write_text("no video a browser can decode\n")
+    video = e.orchj("Pilatus", "publish", "file", str(clip))
     g = e.ws("Pilatus") / "p10-gone.txt"
     g.write_text("gone soon\n")
     gone = e.orchj("Pilatus", "publish", "file", str(g))
@@ -357,6 +375,8 @@ def p10(e):
     check(e.orchj("Pilatus", "publish", "stop", n)["status"] == "stopped", "stop the app")
     pages = [
         {"name": "file", "url": r["link"], "expect": ["p10-sales.csv", "Anna", "Ben"]},
+        {"name": "no-preview", "url": docx["link"], "expect": ["No preview for Word files yet"], "card": True},
+        {"name": "no-codec", "url": video["link"], "expect": ["This browser can\u2019t play this video."], "card": True},
         {"name": "cut-key", "url": r["link"][:-12], "expect": ["It may have been cut short"]},  # a link pasted short
         {"name": "wrong-key", "url": r["link"].split("#k=")[0] + "#k=" + "A" * 43, "expect": ["It may have been cut short"]},
         {"name": "gone", "url": gone["link"], "expect": ["Check the link or ask the sender"], "status": 404},
@@ -368,9 +388,10 @@ def p10(e):
     check(len(got) == 2 * len(pages), f"pages seen: {[(x['name'], x['width']) for x in got]}")
     bad = [f"{x['name']}@{x['width']}: missing {x['missing']}" for x in got if x["missing"]]
     bad += [f"{x['name']}@{x['width']}: scrolls sideways" for x in got if x["hscroll"]]
+    bad += [f"{x['name']}@{x['width']}: {x['layout']}" for x in got if x["layout"]]
     bad += [f"{x['name']}@{x['width']}: {x['errors'][:2]}" for x in got if x["errors"]]
     check(not bad, "; ".join(bad))
-    return "file page, cut and wrong key, gone link and paused app at 1440 and 390"
+    return "file page, download card, cut and wrong key, gone link and paused app at 1440 and 390"
 
 
 def key_forms(key: bytes) -> list[bytes]:
@@ -400,7 +421,7 @@ def p11(e):
     for path in (f"/f/{fid}", f"/f/{fid}/blob", f"/f/{fid}/meta"):
         g = http("GET", f"{e.pub.url}{path}", {"Referer": link})
         check(g.status == 200, f"GET {path} -> {g.status}")
-    check(opf1_decrypt(http("GET", f"{e.pub.url}/f/{fid}/blob").body, key)[1] == data, "round trip differs")
+    check(open_blob(http("GET", f"{e.pub.url}/f/{fid}/blob").body, key)[1] == data, "round trip differs")
     t = e.orchj("Pilatus", "ticket", "new", "P11 share the report")["id"]
     e.orch("Pilatus", "check", "add", t, "Share the report")
     e.orch("Pilatus", "ref", "add", t, link)
@@ -416,3 +437,80 @@ def p11(e):
     check(not ws_hits, f"workspace files outside .orch/secrets hold the key: {ws_hits}")
     tj = "".join(p.read_text("utf-8") for p in (e.ws("Pilatus") / ".orch" / "tickets").glob("t_*.json"))
     check(f"/f/{fid}#k=\u2026" in tj, "the ticket lost the link without its key")
+
+
+@scenario("P12", local_only=True)
+def p12(e):
+    """A person shares a 20 MB file from the dashboard for 30 days with a note, no terminal (ORCH-5077), on the real
+    publish server: `orch publish list` shows the end 30 days ahead, the opened link shows the note and holds the same
+    bytes, Extend offers the same three choices. Pictures at 1280, 1920 and 390. Browser half: dash_share_big.cjs."""
+    from scenarios_look import browser_half
+
+    # the run's own publish server takes 2 MB (P4): this one has the normal limit
+    pp, pa = lib.free_port(e.used_ports), lib.free_port(e.used_ports)
+    url, admin, pd = f"http://127.0.0.1:{pp}", f"http://127.0.0.1:{pa}", e.tmp / "p12-publish-data"
+    pd.mkdir()
+    env = {**e.pub.env, "ORCH_PUBLISH_DATA_DIR": str(pd), "ORCH_PUBLISH_LISTEN": f"127.0.0.1:{pp}",
+           "ORCH_PUBLISH_ADMIN_LISTEN": f"127.0.0.1:{pa}", "ORCH_PUBLISH_PUBLIC_ORIGIN": url}
+    mb = int(os.environ.get("E2E_SHARE_MB", "20"))  # 450 by hand: the biggest files, with the server's memory (ORCH-5204)
+    if os.environ.get("E2E_SHARE_FILE"):  # a real video by hand: how soon it starts and skips (ORCH-5321)
+        mb = -(-os.path.getsize(os.environ["E2E_SHARE_FILE"]) >> 20)
+    if mb > 100:
+        env["ORCH_PUBLISH_MAX_FILE_MB"] = "500"
+    else:
+        del env["ORCH_PUBLISH_MAX_FILE_MB"]
+    shared = e.pub
+    with open(e.tmp / "p12-publish.log", "w") as log:
+        proc = subprocess.Popen([e.bins["publish"]], env=env, stdout=log, stderr=log, cwd=e.tmp)
+    e.pids.append(proc.pid)
+    try:
+        check(lib.wait_http(url + "/health"), "the second publish server did not start; see p12-publish.log")
+        e.pub = lib.Server("publish", url, admin, lib.Admin(admin, env["ORCH_PUBLISH_ADMIN_TOKEN"]), proc, pd)
+        said = _p12(e, browser_half, mb)
+        peak = Path(f"/proc/{proc.pid}/status")
+        if peak.is_file():  # Linux: the most memory the server ever held
+            kb = int(next(x for x in peak.read_text().splitlines() if x.startswith("VmHWM")).split()[1])
+            check(kb < 150 * 1024, f"the publish server held {kb // 1024} MB while a {mb} MB file went through")
+            said += f", the server held {kb // 1024} MB at most"
+        return said
+    finally:
+        e.pub = shared
+        proc.terminate()
+        proc.wait(10)
+
+
+def _p12(e, browser_half, mb):
+    from datetime import UTC, datetime
+
+    e.connect_publish("Deck")
+    ws = e.ws("Deck")
+    video = os.environ.get("E2E_SHARE_FILE")
+    data = Path(video).read_bytes() if video else os.urandom(1024) * (mb * 1024)
+    f = e.tmp / f"p12-deck{Path(video).suffix if video else '.bin'}"
+    f.write_bytes(data)
+    rc, out, err = e.addon_add(ws, "dashboard")
+    check(rc == 0, f"addon add dashboard: {(err or out)[-300:]}")
+    try:
+        e.orch(ws, "start", "--no-open")
+        url = next((a["url"] for r in e.orchj(ws, "status") for a in r["addons"] if a["addon"] == "dashboard"), "")
+        launch = next((x["url"] for x in e.orchj(ws, "start", "--print-launch-url").get("launch") or []
+                       if x.get("addon") == "dashboard"), "")
+        check(url and "#launch=" in launch, "the dashboard did not start or gave no sign-in link")
+        got = browser_half(e, "dash_share_big.cjs", url, launch, str(f), "Slides for Monday", os.environ.get("E2E_SHOTS", ""),
+                           str(max(60, 2 * mb) * 1000), timeout=max(240, 5 * mb))
+    finally:
+        e.sh(["orch", "stop", "--all"], cwd=ws)
+    row = next(x for x in e.orchj(ws, "publish", "list")["files"] if x["name"] == f.name)
+    left = datetime.fromisoformat(row["expires_at"]) - datetime.now(UTC)
+    check(row["size"] == len(data) and 29.9 < left.total_seconds() / 86400 <= 30, f"the list shows {row['size']} bytes, {left} left")
+    check(got["status"].endswith("It works for 30 days."), got["status"])
+    check(got["note"], "the file page does not show the note")
+    check(got["saved"] == hashlib.sha256(data).hexdigest(), "the downloaded file differs from the picked one")
+    _, fid, key = link_parts(got["link"])
+    head, body = open_blob(http("GET", f"{e.pub.url}/f/{fid}/blob").body, key)
+    check(body == data and head.get("note") == "Slides for Monday", "the shared file differs from the picked one")
+    want = ["For 7 days", "For 30 days", "For 90 days"]
+    check(got["choices"] == want and got["extend"] == [w + " from today" for w in want], f"{got['choices']} {got['extend']}")
+    check(not got["errors"] and not got["hscroll"], f"page errors {got['errors'][:2]}, scrolls sideways {got['hscroll']}")
+    check(not list((ws / ".orch" / "run" / "share").iterdir()), "a copy of the shared file was left behind")
+    return f"{len(data) >> 20} MB from the dashboard, 30 days, note on the file page, same bytes downloaded {got.get('video') or ''}"
