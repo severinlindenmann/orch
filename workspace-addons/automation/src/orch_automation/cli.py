@@ -77,6 +77,8 @@ def describe(root: Path) -> list[dict]:
             )
         s = (t.get("ext") or {}).get("automation") or {}
         if s.get("recurring") is True and s.get("cron"):
+            # the zone the scheduler reads it in (loop.tz_of): its own, else the workspace's, else UTC
+            tz = plain.zone(plain.repeat_zone(root, s))
             if s.get("paused") is True:  # switched off: listed, no next time
                 rows.append(
                     {
@@ -87,12 +89,12 @@ def describe(root: Path) -> list[dict]:
                         "cron": s["cron"],
                         "at": None,
                         "off": True,
-                        "when": cron_human(s["cron"], plain.zone(s.get("tz"))),
+                        "when": cron_human(s["cron"], tz),
                     }
                 )
                 continue
             for n, c in sorted(group_of(t).items()):  # each script of a group on its own plan
-                nx = next_after(c, datetime.now(UTC), plain.zone(s.get("tz")))
+                nx = next_after(c, datetime.now(UTC), tz)
                 gat = fmt(nx) if nx else None
                 rows.append(
                     {
@@ -103,11 +105,11 @@ def describe(root: Path) -> list[dict]:
                         "script": n,
                         "cron": c,
                         "at": gat,
-                        "when": cron_human(c, plain.zone(s.get("tz"))),
+                        "when": cron_human(c, tz),
                         "local": local_text(gat),
                     }
                 )
-            nxt = next_after(s["cron"], datetime.now(UTC), plain.zone(s.get("tz")))
+            nxt = next_after(s["cron"], datetime.now(UTC), tz)
             at = fmt(nxt) if nxt else state.get(t["id"], {}).get("next_run")
             rows.append(
                 {
@@ -117,7 +119,7 @@ def describe(root: Path) -> list[dict]:
                     "kind": "repeat",
                     "cron": s["cron"],
                     "at": at,
-                    "when": cron_human(s["cron"], plain.zone(s.get("tz"))),
+                    "when": cron_human(s["cron"], tz),
                     "local": local_text(at),
                     **({"group": sorted(group_of(t))} if group_of(t) else {}),
                 }

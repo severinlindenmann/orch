@@ -288,6 +288,23 @@ def ask(root: Path, t: dict, w: dict, why: str, other: str, by: str) -> bool:
     return True
 
 
+def _wait_again(root: Path, tid: str, by: str) -> bool:
+    """ORCH-4850: the wait the question was about is gone and nothing starts now, so the ticket waits on its
+    other waits at once, not only after a run (tickets._keep_waits_after_question). False: it has none."""
+    from orch import tickets
+
+    def op(ticket):
+        left = tickets.waits_of(ticket) if "waits" in ticket else []
+        if not left or ticket.get("status") != "ready":
+            return tickets.NO_WRITE
+        ticket["status"], ticket["waiting_on"] = "waiting", tickets.wait_head(left)
+        words = "; ".join(tickets.wait_words(w, root) for w in left)
+        tickets.add_history(ticket, by, f"Waiting again {words}")
+        return True
+
+    return tickets.apply_op(root, tid, op, by=by)[1] is True
+
+
 def after_answer(root: Path, tid: str, q: dict, by: str) -> str | None:
     """Act on a person's answer to the start-when question. Returns the history line, if any."""
     act = q.get("action") if isinstance(q.get("action"), dict) else {}
@@ -308,6 +325,8 @@ def after_answer(root: Path, tid: str, q: dict, by: str) -> str | None:
         tickets.set_status(root, tid, "dropped", by)
         return None
     if ans == REMOVE:
+        if _wait_again(root, tid, by):
+            return None
         t = tickets.load(root, tid)
         if t.get("status") == "waiting":
             tickets.wait(root, tid, None, None, by, clear=True)

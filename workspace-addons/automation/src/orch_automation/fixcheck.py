@@ -426,8 +426,13 @@ def _end(root: Path, tid: str) -> dict | None:
 def finish_without(root: Path, tid: str, line: str) -> None:
     """The check ended without a proposal: its card is asked again with one line why (only while it is open)."""
     fix = _end(root, tid)
-    if fix is None or not _card_open(root, tid, fix.get("qid")):
-        return  # ended already, or the person answered the first card: nothing more to ask
+    if fix is None:
+        return  # ended already
+    if fix.get("qid") is None:  # the first card could not be asked: this one is the failure's card
+        ask_card(root, tid, fix.get("text") or "The script did not work.", [line])
+        return
+    if not _card_open(root, tid, fix.get("qid")):
+        return  # the person answered the first card: nothing more to ask
     orchcli.call(
         root, "ask", tid, "--take-back", str(fix["qid"]), "The helper's check ended; the new card says how."
     )
@@ -474,10 +479,19 @@ class FixError(Exception):
     """Plain words for the helper."""
 
 
+# git reads each of these as a rename or copy, and its numstat then names only the new file (ORCH-4850)
+MOVES = ("rename from ", "rename to ", "rename old ", "rename new ", "copy from ", "copy to ")
+
+
 def _refuse_text(diff: str) -> None:
     if "GIT binary patch" in diff or "\nBinary files " in f"\n{diff}":
         raise FixError("A binary change cannot be shown on the card; describe it in --cause instead.")
     for line in diff.splitlines():
+        if line.startswith(MOVES):
+            raise FixError(
+                "A fix never renames, moves or copies files: the card would show only the new name. Write the "
+                "change to each file itself, or leave the move to the person."
+            )
         if line.startswith(("old mode ", "new mode ")) or (
             line.startswith("new file mode ") and line.split()[-1] != "100644"
         ):
@@ -553,7 +567,10 @@ def propose(root: Path, tid: str, name: str, cause: str, fix: str | None, diff_p
     cur = _fix(root, tid)
     if cur.get("script") != name or cur.get("done"):
         raise FixError(f"No check of the script {name} is open on this ticket.")
-    if not _card_open(root, tid, cur.get("qid")):
+    # the first card could not be asked (no id stored): nobody answered it, and the proposal's card is the
+    # failure's first; a card a later failed run asked in the meantime is the one it replaces
+    qid = cur.get("qid") if cur.get("qid") is not None else (open_card(t) or {}).get("id")
+    if cur.get("qid") is not None and not _card_open(root, tid, qid):
         _end(root, tid)
         raise FixError("The person already answered the card, so this proposal is not used. Stop here.")
     cause = _clip(cause, 190)
@@ -582,10 +599,9 @@ def propose(root: Path, tid: str, name: str, cause: str, fix: str | None, diff_p
         changed = changed_since(root, cur.get("snap") or {})
         ok = (q := _git(root, "apply", "-p1", "--check", data=raw)) is not None and q.returncode == 0
         if changed:
+            # who changed them is not known (the person, another helper or this one): nobody is named (ORCH-4850)
             facts.append(
-                "The helper changed "
-                + ", ".join(changed[:3])
-                + " while it looked, so Fix now is not offered."
+                "Changed while the helper looked: " + ", ".join(changed[:3]) + ". So Fix now is not offered."
             )
         elif not ok:
             facts.append("The proposed change does not fit the files, so Fix now is not offered.")
@@ -614,9 +630,10 @@ def propose(root: Path, tid: str, name: str, cause: str, fix: str | None, diff_p
                 STATE: {**_fix(root, tid), "offer": offer, "sha": sha, "card": {"text": text, "facts": facts}}
             },
         )
-    orchcli.call(
-        root, "ask", tid, "--take-back", str(cur["qid"]), "A helper found the cause; the new card has it."
-    )
+    if qid is not None:
+        orchcli.call(
+            root, "ask", tid, "--take-back", str(qid), "A helper found the cause; the new card has it."
+        )
     _ask(root, tid, text, facts, options)
     return {"ticket": tid, "script": name, "fix_now": offer, "files": sorted(files)}
 
