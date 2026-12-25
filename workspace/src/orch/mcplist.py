@@ -91,9 +91,10 @@ def admin_servers(root: Path) -> dict[str, dict]:
 def record_admin(root: Path, table: dict) -> None:
     """Called by `orch relay refresh` when it writes .orch/secrets/mcp.json: the hash of the admin's server
     table, kept in the key store (outside the folder). Only a file that matches it counts."""
-    rec = _record(root)
-    rec["admin"] = version(table if isinstance(table, dict) else {})
-    _write_record(root, rec)
+    with _record_lock(root):  # read and write as one step: an OK given at the same moment stays
+        rec = _record(root)
+        rec["admin"] = version(table if isinstance(table, dict) else {})
+        _write_record(root, rec)
 
 
 def _record(root: Path) -> dict:
@@ -110,6 +111,16 @@ def _write_record(root: Path, rec: dict) -> None:
     from orch import keystore
 
     keystore.record_write(root, RECORD, rec)
+
+
+@contextlib.contextmanager
+def _record_lock(root: Path):
+    """Around every read-then-write of the record: the OKs and the admin's hash share one file, so two
+    writers (orch mcp ok, orch relay refresh) would else write back what the other just changed."""
+    from orch import home as orch_home
+
+    with orch_home._key_lock(orch_home.key_dir(root)):
+        yield
 
 
 def workspace_servers(root: Path) -> dict[str, dict]:
@@ -416,12 +427,19 @@ def approve(
         raise Refused(f"There is no workspace server named {name}.")
     if name in admin_servers(root):
         raise Refused(f"The relay admin shares a server named {name}; the admin's is used.")
+    why = shape(raw)[1]
+    if why:  # an OK changes nothing for it: say so instead of "helpers get it"
+        raise Refused(f"{name} cannot be handed to helpers as it is: {why}. Change it, then give it its OK.")
     v = version(raw)
     digest = v.removeprefix("sha256:")
-    if seen is not None and not (
-        len(seen) >= SHORT and hmac.compare_digest(digest[: len(seen)], seen.lower()[: len(digest)])
-    ):
-        raise Refused(f"{name} changed since you looked at it. See it again with: orch mcp list")
+    if seen is not None:
+        # as any view shows it: the short version, or the whole one with its "sha256:" in front
+        looked = seen.strip().lower().removeprefix("sha256:")
+        if not (
+            len(looked) >= SHORT
+            and hmac.compare_digest(digest[: len(looked)].encode(), looked[: len(digest)].encode())
+        ):
+            raise Refused(f"{name} changed since you looked at it. See it again with: orch mcp list")
     _set_ok(root, name, v)
     return {"name": name, "version": v, "server": raw}
 
@@ -432,16 +450,17 @@ def short(v: str | None) -> str | None:
 
 
 def _set_ok(root: Path, name: str, v: str | None) -> None:
-    rec = _record(root)
-    ok = rec.get("ok") if isinstance(rec.get("ok"), dict) else {}
-    if v is None:
-        if name not in ok:
-            return
-        ok.pop(name, None)
-    else:
-        ok[name] = v
-    rec["ok"] = ok
-    _write_record(root, rec)
+    if v is None and name not in (_record(root).get("ok") or {}):
+        return  # nothing to take back: no write, no key folder made for it
+    with _record_lock(root):  # read and write as one step: a relay refresh at the same moment stays
+        rec = _record(root)
+        ok = rec.get("ok") if isinstance(rec.get("ok"), dict) else {}
+        if v is None:
+            ok.pop(name, None)
+        else:
+            ok[name] = v
+        rec["ok"] = ok
+        _write_record(root, rec)
 
 
 # ----------------------------------------------------------------------------------- the setting

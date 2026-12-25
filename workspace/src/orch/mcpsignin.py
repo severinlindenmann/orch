@@ -383,6 +383,10 @@ def account(root: Path, name: str) -> str | None:
 def state(root: Path, name: str, source: str, server: dict | None) -> str | None:
     """The sign-in state a person sees: signed-in, again (sign in again), other-address (the server moved
     since the sign-in), or None (no sign-in)."""
+    from orch import mcplist
+
+    if not isinstance(name, str) or not mcplist.NAME_RE.match(name):
+        return None  # a name orch never uses (an entry written by hand) has no sign-in to renew
     try:
         rec = read(root, name)
     except Refused:
