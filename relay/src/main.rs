@@ -1,5 +1,5 @@
 use orch_relay::cli::{self, Cmd};
-use orch_relay::{admin, api, crypto, push, state};
+use orch_relay::{crypto, push, state};
 use std::sync::Arc;
 
 fn main() {
@@ -45,6 +45,7 @@ fn main() {
 
 async fn run(allow_root: bool) -> Result<(), String> {
     cli::check_root(allow_root, cli::is_root())?;
+    let stop_signal = shutdown_signal();
     let cfg = state::Config::from_env()?;
     let (pub_addr, admin_addr) = (cfg.public_listen.clone(), cfg.admin_listen.clone());
     // Ports before the data folder: a second copy stops here without touching anything.
@@ -73,14 +74,29 @@ async fn run(allow_root: bool) -> Result<(), String> {
     orch_relay::idle::spawn(app.clone());
     orch_relay::fed::spawn(app.clone()); // ORCH-3385: pushes texts to partner relays
     tracing::info!("public on {pub_addr}, admin on {admin_addr}");
-    // the peer address feeds the sign-in limits per client address (signin_pages::client_addr)
-    let a = axum::serve(
-        pl,
-        api::router(app.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    orch_relay::serve(pl, al, app, async {
+        let sig = stop_signal.await;
+        tracing::info!("orch-relay: {sig}, finishing what is under way");
+    })
+    .await
+}
+
+/// Listens for SIGTERM and SIGINT from now on (set up before the ports bind, so an early stop is caught too);
+/// the returned future ends with the name of the one that came.
+fn shutdown_signal() -> impl std::future::Future<Output = &'static str> {
+    use tokio::signal::unix::{signal, SignalKind};
+    let streams = (
+        signal(SignalKind::terminate()),
+        signal(SignalKind::interrupt()),
     );
-    let b = axum::serve(al, admin::router(app));
-    tokio::select! {
-        r = a => r.map_err(|e| e.to_string()),
-        r = b => r.map_err(|e| e.to_string()),
+    async move {
+        let (Ok(mut term), Ok(mut int)) = streams else {
+            tracing::warn!("cannot listen for stop signals; a stop cuts requests under way");
+            return std::future::pending().await;
+        };
+        tokio::select! {
+            _ = term.recv() => "SIGTERM",
+            _ = int.recv() => "SIGINT",
+        }
     }
 }

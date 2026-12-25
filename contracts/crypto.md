@@ -51,7 +51,11 @@ header JSON  = {"name": "report.pdf", "type": "application/pdf", "size": 12345}
   its token: the outgoing scan lets exactly that token through, only in a link to that app on this
   workspace's publish server; any other secret in the same message is still refused. Other workspaces,
   groups, subscribers (`phones` without fan-out), the ticket file, the sent log and the Chat history never
-  hold a key or token. Off switches: sign out a lost phone (no new messages); Stop sharing the file or renew
+  hold a key or token. The summary (ORCH-5632): with fan-out the first line of such a text is the item's
+  `summary`, whole for the own devices, and a subscriber event keeps the summary. The relay cuts it there
+  (`ms_sub_text`, message-standard.md §12.7): a word with a file key (`#k=`) or a view token (`apv_`), in any
+  spelling, ends before its first `?`, `#` or `%` (the link keeps its address) or reads "link"; the same for
+  the ticket title of a `state` `ticket` event. Off switches: sign out a lost phone (no new messages); Stop sharing the file or renew
   the app's token in Publish (links already on the phone stop working).
 - This workspace's own signed-in dashboard (the live page and its ticket page, never a snapshot or a send) puts
   the key back on every link to a file this workspace shared, also inside text (a history line, a question, a
@@ -61,7 +65,7 @@ header JSON  = {"name": "report.pdf", "type": "application/pdf", "size": 12345}
   scan lets exactly that token through, only in a link to that app on this workspace's publish server (the
   same `mask_own_links`); the ticket file keeps the link as `?token=…`. Any other secret is still refused.
 - The browser page fetches `/f/<id>/blob`, decrypts with WebCrypto (`importKey("raw")` + `decrypt({name: "AES-GCM", iv, additionalData, tagLength: 128})`), then offers the download.
-- Cap: 100 MB = 100 × 1024 × 1024 bytes of **file content** (env `PUBLISH_MAX_FILE_MB`, default 100). The server accepts blobs up to cap + 64 KiB + 36 bytes (header + overhead). One-shot GCM in memory is fine at this size.
+- Cap: 100 MB = 100 × 1024 × 1024 bytes of **file content** (env `PUBLISH_MAX_FILE_MB`, default 100). The server accepts blobs up to cap + 64 KiB + 36 bytes (header + overhead). The sender may encrypt piece by piece (the blob is the same); the browser decrypts in one go, tried up to 500 MB.
 - Test vectors: `vectors/publish-blob-v1.json` (one good blob, one good blob with a `note`, plus `wrong key` and `truncated` cases that must fail). Python, Rust (tests only) and the browser JS must all pass them.
 - The **chat preview** of a file is **not** encrypted (ORCH-4629): chat apps read it without the key. It holds the kind of
   file, the workspace name (while shown on shared pages), for a picture a small cropped copy without metadata, and a text

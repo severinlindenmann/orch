@@ -8,7 +8,7 @@ const read = f => fs.readFileSync(require('node:path').join(WEB, f), 'utf8');
 const source = [read('app.js'), ...['home', 'tickets', 'ticket', 'newticket', 'settings'].map(p => read('pages/' + p + '.js'))].join('\n');
 const action = source.slice(source.indexOf('async function act('), source.indexOf('async function refresh('));
 function context(fetch, snapshot = false) {
-  const ctx = {snapshot, state:{tickets:[{id:'t_abcdef', status:'ready'}]}, starting:new Set(), startedAt:new Map(), writing:0, mutation:0, refreshAgain:false, fetch, renders:[], toasts:[]};
+  const ctx = {snapshot, state:{tickets:[{id:'t_abcdef', status:'ready'}]}, starting:new Set(), startedAt:new Map(), writing:0, mutation:0, refreshAgain:false, served:null, saving:new Map(), savedOver:false, savingEnd:id => ctx.saving.delete(id), fetch, renders:[], toasts:[]};
   ctx.ticketOf = id => ctx.state.tickets.find(t => t.id === id);
   ctx.render = () => ctx.renders.push({status:ctx.state.tickets[0].status, starting:ctx.starting.has('t_abcdef')});
   ctx.accept = next => { ctx.state = next; };
@@ -133,6 +133,18 @@ test('ticket search matches title, key, owner and note; Mine excludes agents', (
   ctx.window = {DashHelpers:{}};
   const linked = ctx.ticketParents([{id:'p', children:['a','b']}, {id:'a'}, {id:'b', parent:'other'}]);
   assert.equal(linked[1].parent, undefined); assert.equal(linked[2].parent, 'other');
+});
+
+// ORCH-5782: people remember what came out, not the title. The same words as search_text in orch/ticketsearch.py.
+test('ticket search finds the words of a result, an outcome, a task and its proof', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(ticketsSource.slice(ticketsSource.indexOf('function filterTickets'), ticketsSource.indexOf('function filteredTickets')), ctx);
+  const items = [{id:'a', title:'October sales', summary:'Sales up 8%, two new customers.', outcome:{changed:'The chart shows margins'}},
+    {id:'b', title:'Trip', description:'By train', checklist:[null, {text:'Call them', evidence:[null, {type:'note', ref:'Linde agreed'}, {type:'command', ref:'pytest -q', text:'42 passed'}, {type:'file', ref:'x', title:'Offer', summary:'Moved to Friday'}]}]},
+    {id:'c', title:'Bare', checklist:null, outcome:null}];
+  for (const [query, ids] of [['Two New customers', ['a']], ['margins', ['a']], ['linde', ['b']], ['42 passed', ['b']], ['offer', ['b']], ['friday', ['b']], ['call them', ['b']], ['train', ['b']], ['pytest -q', []], ['42', ['b']], ['4', []], ['8', ['a']]]) {
+    assert.deepEqual(Array.from(ctx.filterTickets(items, query, false), t => t.id), ids, query);
+  }
 });
 
 // ORCH-58: typing the number (58, ORCH-58, #58) finds that ticket and only that one; 58 is not ORCH-158.
