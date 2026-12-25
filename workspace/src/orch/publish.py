@@ -856,11 +856,13 @@ def check(root: Path, path: Path) -> dict:
     shown: dict = {}
     if path.is_dir() and (path / "app.toml").is_file():
         manifest = read_manifest(path)
-        pack(path, root=root, name=manifest["name"])
+        pack(path, root=root, name=manifest["name"], report=shown)
         kind = "app"
     else:
         _file_content(root, path, shown)
         kind = "folder" if path.is_dir() else "file"
+    if kind == "app":
+        shown["name"] = manifest["name"]
     return {"ok": True, "kind": kind, **shown}
 
 
@@ -1944,13 +1946,16 @@ def pack(
     auth: bool | None = None,
     root: Path | None = None,
     name: str | None = None,
+    report: dict | None = None,
 ) -> bytes:
     """tar.gz of the folder. `reach` ("public" | "private") and `auth` override app.toml (None keeps it).
-    `name`: the app name, scanned with the paths inside (the contents are not: ORCH-4021)."""
+    `name`: the app name, scanned with the paths inside (the contents are not: ORCH-4021).
+    `report` gets "skipped": the secret-looking files left out, as bundle() reports them (ORCH-5479)."""
     if (folder / ".orch").exists():
         raise Refused("This folder is the workspace root. Publish an app folder inside it.")
     buf = io.BytesIO()
     scanned: list[str] = []
+    skipped: list[str] = []
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for dirpath, dirs, files in os.walk(folder):
             dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
@@ -1960,6 +1965,7 @@ def pack(
                 if p.is_symlink() or f in SKIP_DIRS or f.startswith(".") or not p.is_file():
                     continue
                 if SECRET_NAMES.match(f):  # key files stay out of an app, as of a folder (ORCH-4021, R5.2)
+                    skipped.append(rel)
                     continue
                 raw = p.read_bytes()
                 # mac.md §2.1: a file from This Mac never leaves. Checked on the bytes as they are on disk,
@@ -1979,10 +1985,24 @@ def pack(
                 scanned.append(rel)
                 tar.addfile(info, io.BytesIO(raw))
     scan_names(root, scanned, name, "app")  # the names only: contents are not scanned (ORCH-4021, R5.2)
+    if report is not None:
+        report["skipped"] = sorted(_shown_skipped(root, r) for r in skipped)
     data = buf.getvalue()
     if len(data) > MAX_APP:
         raise Refused("The app folder is bigger than 100 MB.")
     return data
+
+
+def app_left_out(skipped: list[str], app: str = "<app>") -> str:
+    """The lines for an app's left-out files with the next step, "" when none (ORCH-5479): the app runs on
+    the server without them, so a code file named secrets.py must be renamed and a key set on the server."""
+    if not skipped:
+        return ""
+    return (
+        f"\nLeft out (look like secrets): {', '.join(skipped)}\n"
+        "The app runs without them. If one is code the app needs, rename it (for example secrets.py to "
+        f"app_secrets.py) and deploy again. Set a key or token with: orch publish env set {app} NAME"
+    )
 
 
 def manifest_auth(m: dict) -> bool:
@@ -2039,6 +2059,7 @@ def deploy(
     q = [x for x in (_life(days, permanent), "new_token=1" if new_token else "") if x]
     # helpers take turns per app (ORCH-4723). app.toml is read again once it is this helper's turn: another
     # helper may have changed it during the wait, and the answer must say who can open the app that went up
+    shown: dict = {}
     with locks.during(root, f"deploy:{m['name']}", say=lambda line: print(line, file=sys.stderr, flush=True)):
         name, m = m["name"], read_manifest(folder)
         if m["name"] != name:
@@ -2050,8 +2071,9 @@ def deploy(
             root,
             "PUT",
             f"/v1/apps/{m['name']}" + (f"?{'&'.join(q)}" if q else ""),
-            pack(folder, reach, auth, root, m["name"]),
+            pack(folder, reach, auth, root, m["name"], shown),
         )
+    res["skipped"] = shown["skipped"]  # the files that stayed behind are named, never silent (ORCH-5479)
     needs_link = auth if auth is not None else manifest_auth(m)
     res.setdefault("reach", reach or m.get("reach", "public"))
     res["auth"] = needs_link
