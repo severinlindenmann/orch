@@ -8,7 +8,9 @@ an add-on with a saved answer gets FAST_BUDGET from the start, one without gets 
 answers from its saved answer and one detached `orch needs --refresh-addon <name>` saves a fresh one for the
 next call; saved rows come back with stale = true when the pull failed or the saved answer is older than
 STALE_AFTER. An add-on that was late is not waited for the next time (ORCH-2289): its saved answer is shown
-at once and the background refresh alone asks it, until one refresh gets its answer quickly again. So
+at once and the background refresh alone asks it, until one refresh gets its answer quickly again. An add-on
+asked less than FRESH_FOR ago is not asked again while nothing it speaks of changed (ORCH-5741: every look
+started one new process per add-on, most of them for the answer of a second before). So
 `orch needs` takes about as long as its core part, however many add-ons are on.
 A parked ticket (parked.py: in Backlog, or waiting on a time, a ticket or something outside) gives no row at
 all, from the core or an add-on (ORCH-2431); `orch needs --parked` lists those.
@@ -33,6 +35,9 @@ from orch.errors import Refused
 
 PULL_TIMEOUT = 2  # the longest an add-on is waited for: first answer, background refresh
 FAST_BUDGET = 0.6  # seconds from the start of needs: a later add-on with a saved answer answers from it
+FRESH_FOR = (
+    10.0  # seconds an answer stands without asking again, while nothing it is about changed (_still_right)
+)
 STALE_AFTER = 120  # a saved answer older than this is shown as not up to date
 TONES = ("needs-you", "bad", "warn")
 ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}:[A-Za-z0-9_.:-]{1,200}$")
@@ -481,6 +486,80 @@ def _write_cache(root: Path, name: str, rows: list[dict]) -> None:
         pass
 
 
+def _asked_mark(root: Path, name: str) -> Path:
+    """Beside a good saved answer: when the add-on was asked for it (the text) and when it had answered (the
+    file's own time)."""
+    return _cache_path(root, name).with_suffix(".asked")
+
+
+def _save_answer(root: Path, name: str, rows: list[dict], asked: float) -> None:
+    _write_cache(root, name, rows)
+    try:
+        procs.write_text_atomic(_asked_mark(root, name), repr(asked))
+    except OSError:
+        pass  # only the speed: it is asked again
+
+
+def ask_again(root: Path, name: str) -> None:
+    """The next needs asks this add-on, however short ago it answered (one of its commands ran)."""
+    try:
+        _asked_mark(root, name).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+OWN_FILES_MAX = 2000  # more files than this in an add-on's own folder are not looked through: it is asked
+
+
+def _own_files_changed(root: Path, name: str, since_ns: int) -> bool:
+    """Something in the add-on's own folder (.orch/addons/<name>, two levels) was written since `since_ns`."""
+    folders, seen = [(root / ".orch" / "addons" / name, 0)], 0
+    while folders:
+        d, depth = folders.pop()
+        try:
+            if d.stat().st_mtime_ns >= since_ns:
+                return True
+            entries = list(os.scandir(d))
+        except FileNotFoundError:
+            continue  # it keeps nothing here
+        except OSError:
+            return True
+        seen += len(entries)
+        if seen > OWN_FILES_MAX:
+            return True
+        for e in entries:
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    if depth < 1:
+                        folders.append((Path(e.path), depth + 1))
+                elif e.stat(follow_symlinks=False).st_mtime_ns >= since_ns:
+                    return True
+            except OSError:
+                return True
+    return False
+
+
+def _still_right(root: Path, name: str) -> list[dict] | None:
+    """The add-on's saved rows when it was asked less than FRESH_FOR ago and, since then, nothing changed that
+    they are about: its own files, the tickets with its data and the tickets its rows name. None: ask it."""
+    mark = _asked_mark(root, name)
+    try:
+        answered = mark.stat().st_mtime_ns
+        if not 0 <= time.time() - answered / 1e9 < FRESH_FOR:
+            return None
+        asked = float(mark.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    rows = _read_cache(root, name)
+    if rows is None or _own_files_changed(root, name, answered):
+        return None
+    named = {r["ticket"] for r in rows if r["ticket"]}
+    # a hundredth earlier: a file's time comes from a coarser clock than time.time()
+    if ticketindex.changed_since(root, asked - 0.01, lambda r: r["id"] in named or name in r["ext"]):
+        return None
+    return rows
+
+
 # Set for an add-on's `needs --json` child: an `orch needs` under it asks no add-on again (ORCH-2372).
 INSIDE = "ORCH_NEEDS_INSIDE"
 
@@ -516,6 +595,7 @@ class _Pull(threading.Thread):
         super().__init__(daemon=True, name=f"needs-{name}")
         self.root, self.name_, self.m = root, name, m
         self.rows: list[dict] | None = None
+        self.asked = time.time()
         self.proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
         self._stopped = False
@@ -700,7 +780,7 @@ def refresh(root: Path, name: str) -> bool:
         m = addons.active_manifests(root).get(name)
         if not m or not m.get("needs"):
             return False
-        began = time.monotonic()
+        began, asked = time.monotonic(), time.time()
         rows = _pull(root, name, m)
         # asked in line again once it answers well inside the budget (half: there the core rows are made
         # at the same time); no good answer: the next needs asks it itself and says what is wrong
@@ -708,7 +788,7 @@ def refresh(root: Path, name: str) -> bool:
             _set_late(root, name, False)
         if rows is None:
             return False
-        _write_cache(root, name, rows)
+        _save_answer(root, name, rows, asked)
         return True
     finally:
         try:
@@ -749,7 +829,7 @@ def _settle(root: Path, name: str, p: _Pull, deadline: float | None) -> list[dic
     if late:
         p.stop()
     elif p.rows is not None:
-        _write_cache(root, name, p.rows)
+        _save_answer(root, name, p.rows, p.asked)
         return p.rows
     cached = _read_cache(root, name)
     if cached is None:
@@ -788,12 +868,22 @@ def _option_labels(q: dict) -> list[str]:
 
 
 def needs(root: Path) -> list[dict]:
+    with ticketindex.reuse():  # one read-only pass: the ticket files are looked at once
+        return _needs(root)
+
+
+def _needs(root: Path) -> list[dict]:
     start = time.monotonic()
     pulls: dict[str, _Pull | list[dict]] = {}
+    right: set[str] = set()  # answered a moment ago and nothing changed: neither asked nor refreshed
     # asked by an add-on's own needs command: the core rows only, never the add-ons once more
     asked = {} if os.environ.get(INSIDE) else addons.active_manifests(root)
     for name, m in sorted(asked.items()):
         if m.get("needs"):
+            if (fresh := _still_right(root, name)) is not None:
+                pulls[name] = fresh
+                right.add(name)
+                continue
             # late last time: its saved answer now, never a wait for (and a stop of) a child that comes late
             saved = _read_cache(root, name) if _late_mark(root, name).is_file() else None
             if saved is not None:
@@ -820,7 +910,13 @@ def needs(root: Path) -> list[dict]:
     for name, p in pulls.items():
         budget = FAST_BUDGET if _cache_path(root, name).is_file() else PULL_TIMEOUT + 1
         with diag.span("needs.addon", root=root, min_ms=diag.SLOW_MS, addon=name, saved=isinstance(p, list)):
-            got = _saved(root, name, p) if isinstance(p, list) else _settle(root, name, p, start + budget)
+            got = (
+                p
+                if name in right
+                else _saved(root, name, p)
+                if isinstance(p, list)
+                else _settle(root, name, p, start + budget)
+            )
         for r in got:
             if r["ticket"] is not None:
                 if resting is None:

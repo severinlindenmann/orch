@@ -109,7 +109,7 @@ def freeze_ask(root, store, ticket, kind, data, value, ext=None):
 
 
 def derive(root, store, ticket, tickets=None):
-    tickets = orchcli.tickets(root) if tickets is None else tickets
+    tickets = orchcli.own_tickets(root) if tickets is None else tickets
     tid = ticket["id"]
     journal = store.journal_read()  # once per derive; passed down
     ents = authority.entries(store, ticket, journal)
@@ -509,7 +509,7 @@ def next_step(root, order):
         order = ticket["id"]
         if authority.closed(ticket):  # a person closed the order: the run is over, nothing to plan or write
             return {"order": order, "step": "done", "closed": True}
-        tickets = orchcli.tickets(root)
+        tickets = orchcli.own_tickets(root)
         d = derive(root, store, ticket, tickets)
         _measure(root, d)
         _log_ignored(root, store, order, d)
@@ -586,7 +586,7 @@ def crew_add(root, order, task):
     store = Store(root)
     with store.locked():
         ticket = commands.order_ticket(root, order)
-        tickets = orchcli.tickets(root)
+        tickets = orchcli.own_tickets(root)
         d = started_state(root, store, ticket, tickets)
         t = d["tasks"].get(task)
         if t is None:
