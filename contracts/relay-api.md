@@ -589,7 +589,8 @@ preview) and, for permission questions (options `Once` / `Always` / `No`), optio
 <scope>"). A question that belongs to a task (`orch ask --check`) carries `about` (the task's text, one line, at
 most 120 characters) and `task` (its id); the phone shows "About: <task>" on the card and groups its Review cards by
 ticket (the ticket whose oldest card waited longest first), then task, then oldest first, as the dashboard does. An
-older phone ignores both.
+older phone ignores both. Another workspace's new request ("Work on it") and its `delegate` or `start` that needs Allow
+go to `phones` too, once, as a normal question; only a phone's answer counts for them, a subscriber's is ignored (ORCH-5815).
 A question of a ticket in a Space (ORCH-4413, Space Review 2) carries `space: {"id": "s_…", "name": "<the Space's
 name>"}` (the name one line, at most 80 characters, hidden and cut like the title). The phone shows the open questions
 of one Space as ONE row on the workspace screen ("World Trip 2027", "3 waiting") that opens the Space's questions, each

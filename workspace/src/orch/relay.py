@@ -3394,7 +3394,7 @@ def _ask_again(root: Path, asked: dict | None, mid: str = "") -> None:
             return
         if isinstance(q.get("card"), dict):
             phone_view.send_card_again(root, t, q)
-        elif q.get("kind") in (None, "plain", "relay:allow"):
+        elif q.get("kind") in (None, "plain", "relay:allow", "relay:request"):
             send_question(root, t, q)
 
 
@@ -3446,6 +3446,9 @@ def _apply_answer_checked(root: Path, msg: dict, final: bool = False) -> tuple[s
     if not asked:
         _note_group_refusal(root, msg, why)
         return why, None
+    if not str(msg.get("from", "")).startswith("ph_") and _phone_action(root, asked) == "allow":
+        # ORCH-5815: a subscriber may answer a plain question, never let another workspace's work start here
+        return f"ignored: only a person answers {asked['question_id']}", None
     if asked.get("review") is True:
         return _apply_review_answer(root, msg, asked, final)
     if asked.get("proposal") is True:
@@ -5132,6 +5135,7 @@ def sync_phone_views(root: Path) -> None:
         phone_view.sync_light(root)
         phone_view.sync_reviews(root)
         phone_view.sync_cards(root)
+        phone_view.sync_requests(root)
         sync_closed(root)
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         send_working(root)
@@ -5889,6 +5893,7 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
         from orch import phone_view
 
         phone_view.sync_loads(root)  # ORCH-3541: a load of this pull is answered now
+        phone_view.sync_requests(root)  # ORCH-5815: a request of this pull reaches the phones now
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
         ask_no_answer(root)  # last: an answer that came with this pull is counted first
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
