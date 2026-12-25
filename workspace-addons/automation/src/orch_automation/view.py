@@ -783,7 +783,8 @@ def build(root: Path, now: datetime | None = None) -> dict:
             "days": days,
         }
         # the week strip sits above the stable table, and only with two or more schedules (one needs no calendar)
-        blocks += [week, *tables] if len(sched_rows) >= 2 else tables
+        # ORCH-5387: none while paused, its times would promise starts that do not happen
+        blocks += [week, *tables] if len(sched_rows) >= 2 and not held else tables
         found = roles_table(root, tickets)
         if found:
             blocks.append(found)
@@ -885,7 +886,7 @@ def build(root: Path, now: datetime | None = None) -> dict:
         # the next start in plain words, as the line at the top says it; nothing starts by itself while stopped
         soon = (
             f"{clean(events[0][1].get('title'), 60)} starts {_soon(events[0][0], now)}. "
-            if pid and events
+            if pid and not held and events
             else ""
         )
         blocks.append(

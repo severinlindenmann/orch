@@ -1848,6 +1848,8 @@ def run(args: argparse.Namespace) -> None:
             how = (
                 "a helper started on it"
                 if r["started"]
+                else f"the workspace is paused, so a person has to start it: orch run start {r['ticket']}"
+                if r["paused"]  # ORCH-5387: orch resume does not start it
                 else "start a helper on it when you are ready"
                 if args.no_run
                 else f"it waits for a helper ({r['why']})"
