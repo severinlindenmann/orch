@@ -216,11 +216,11 @@ struct ChatsListView: View {
         let name = WorkspaceAlias.name(for: summary.workspace)
         let now = MinuteClock.shared.now   // one shared clock, not one TimelineView per row (perf step 4)
         let line = WorkspacesListRules.preview(summary)
-        let unreachable = WorkspacesListRules.unreachable(summary.presence, now: now)
+        let unreachable = WorkspacesListRules.unreachable(model.presence(of: summary.id, now: now), now: now)
         let muted = model.notificationsMuted(workspace: summary.id, now: now)
         return NavigationLink(value: ChatRoute.workspace(summary.id)) {
             HStack(alignment: .top, spacing: 14) {
-                WorkspaceBadge(name: name, icon: summary.workspace.icon, color: summary.workspace.color, size: slim ? 40 : 52, lastSeen: .some(summary.workspace.lastSeen), id: summary.id)
+                WorkspaceBadge(name: name, icon: summary.workspace.icon, color: summary.workspace.color, size: slim ? 40 : 52, lastSeen: .some(model.lastSeen(of: summary.id)), id: summary.id)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(name).themeFont(17, .semibold).lineLimit(ChatsRowRules.titleLines(typeSize.isAccessibilitySize))

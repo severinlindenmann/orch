@@ -24,7 +24,7 @@ module.exports = {
     const pick = page.locator('.chat-page [data-key="cw-pick"]');
     // the list of the bare "@" (the two newest tickets) shows first; the one for "lunch" takes its place
     await pick.locator('[role=option]', { hasText: 'Plan the team lunch' }).waitFor({ timeout: 15000 })
-      .catch(() => { throw new Error('the @ list does not show the lunch ticket'); });
+      .catch(async e => { throw new Error('the @ list does not show the lunch ticket: ' + e.message.split('\n')[0] + '\n' + (await pick.allInnerTexts()).join('\n')); });
     await box.press('Enter');
     must((await page.locator('.chat-page [data-key="cw-ment"]').innerText()).includes('The helper gets the context of'), 'the pick does not say what it does');
     await box.press('End');

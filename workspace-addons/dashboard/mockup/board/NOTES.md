@@ -254,3 +254,5 @@ so the CLI, the page and the phone say the same thing.
   first, "ORCH-12 · title · status"), When it (is in Review / is Done), Remove, one line what happens; Save ticket
   becomes Save and wait ("Nothing starts now. When it starts it may cost money.") and Start now steps aside. The other
   ticket already in Review: the line warns and Save reads Save and start. Looks: kit `.start-when`.
+- 24 Dec 2026 (ORCH-5705): a ticket with two waits names both in the list; on a phone the line wraps (kit short row
+  `factWrap`) and is never cut.
