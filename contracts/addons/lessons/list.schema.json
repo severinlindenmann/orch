@@ -8,8 +8,8 @@
   "properties": {
     "lessons": { "type": "array", "items": { "$ref": "#/$defs/lesson" } },
     "bytes": { "type": "integer", "minimum": 0, "description": "UTF-8 size of the AGENTS text if every lesson were in it." },
-    "cap": { "const": 3072 },
-    "shown": { "type": "integer", "minimum": 0, "description": "How many lessons fit into the AGENTS text (newest first)." },
+    "cap": { "const": 1024 },
+    "shown": { "type": "integer", "minimum": 0, "description": "How many lessons are in the AGENTS text every start reads (what fitted the most tickets lately, then the newest)." },
     "unreadable": { "type": "integer", "minimum": 0, "description": "Files in the lessons folder that were skipped." }
   },
   "$defs": {
@@ -29,7 +29,10 @@
         "reviewed_by": { "$ref": "#/$defs/actor" },
         "reviewed_at": { "$ref": "#/$defs/time" },
         "outdated": { "type": "boolean", "description": "true = added, edited and reviewed more than 90 days ago: the person keeps it (`review`), edits it or removes it." },
-        "shown": { "type": "boolean", "description": "false = left out of the AGENTS text (over the cap)." }
+        "target": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[^\\u0000-\\u001f<>]+$", "description": "Where the lesson belongs: `orch`, `rules` (the workspace's AGENTS.md or CLAUDE.md) or the path of a .md file in the workspace." },
+        "sent": { "type": "string", "maxLength": 80, "description": "The problem report a lesson about orch went out as." },
+        "times": { "type": "integer", "minimum": 1, "description": "How often it was learned." },
+        "shown": { "type": "boolean", "description": "false = not in the AGENTS text (a ticket it fits still gets it)." }
       }
     }
   }

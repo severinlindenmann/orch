@@ -21,15 +21,22 @@ Other things in the message box:
 
 - **@** mentions a ticket, space, workspace, person or helper. A person is told on their paired phone, if they have
   one. A helper gets your words. A ticket, space or workspace gives your helper context.
-- **Work on a ticket** ties the chat to one ticket or space. **Leave** makes it a free chat again. For someone else's
+- **Work on a ticket**, in the **+** menu, ties the chat to one ticket or space. **Leave** makes it a free chat again. For someone else's
   ticket, orch asks first.
-- **Model for this chat**: **Auto** (orch picks for each message), **Fast**, **Best**, or Haiku, Sonnet, Opus by name.
+- **Model for this chat**: **Auto** (orch picks for each message), **Fast**, **Best**, or Haiku, Sonnet, Opus by name. It
+  shows only when your helper tool lets orch pick the model.
 
 All your chats share one helper memory. The page shows how full it is and what a chat has cost at list price. When it
 is almost full, choose **Start a fresh chat**; the helper can read the chat you came from.
 
 Passwords: a password or key that a helper made is not written in the chat text. You get a card with **Copy** and
 **Show** instead.
+
+What you or a helper write in a chat or a question is saved as written: orch does not check it for passwords, so a
+link or a key in a message never stops it. One exception: when your answer to a question holds one API key or token that
+orch knows by its form, orch keeps it for that ticket and the answer shows only its name ([secrets.md](secrets.md)). On the way to a phone a password in it is shown as `[hidden]`, and a
+ticket made from such a chat leaves that line out. Ticket texts, evidence, files, sends to other workspaces and
+publish are still checked, and `orch ask` still refuses a question that asks a person for a password.
 
 With a connected relay, your paired phones get the chat too. Without one, it stays on this computer.
 
@@ -50,11 +57,9 @@ Every command also takes `--json` and `--by`. **You** means a person only. **Hel
 |---|---|---|---|
 | `orch chat say [text] [--new] [--chat ID] [--file NAME]... [--mention KIND:ID]... [--on KIND:ID] [--anyway] [--model M] [--fresh CHAT] [--id ID]` | write in Chat. `--file` names a file already attached to the Chat ticket. `--on` sets what a chat works on. `--fresh` (with `--new`) starts from another chat | You | no |
 | `orch chat say <text> --ticket T [--name NAME]` | write in a ticket's chat; its helper is told | You | no |
-| `orch chat reply <text> [--reply-to ID] [--ref KIND:VALUE]... [--summary LINE] [--follow Q]...` | the helper answers. `--ref` adds a card (`ticket:`, `reference:`, `file:`, `proposal:`, `connection:`); `--follow` adds up to 3 follow-up questions | Helper | yes, see note |
-| `orch chat reply ... --ref proposal:<title> [--about TEXT] [--done-when TEXT] [--step TEXT]...` | fill in the Make ticket card (up to 8 steps) | Helper | see note |
+| `orch chat reply <text> [--reply-to ID] [--ref KIND:VALUE]... [--summary LINE] [--follow Q]...` | the helper answers. `--ref` adds a card (`ticket:`, `reference:`, `file:`, `proposal:`, `connection:`); `--follow` adds up to 3 follow-up questions | Helper | yes |
+| `orch chat reply ... --ref proposal:<title> [--about TEXT] [--done-when TEXT] [--step TEXT]...` | fill in the Make ticket card (up to 8 steps) | Helper | yes |
 | `orch chat reply <text> --ticket T [--summary LINE]` | answer in a ticket's chat (plain text only) | Helper | no |
-
-Note: today orch refuses `--follow`, `--about`, `--done-when` and `--step` when the Chat helper uses them.
 
 ### Your chats
 
@@ -117,7 +122,11 @@ Texts, files, mail and calls that reach the workspace are listed here with the t
 | `orch chat daily --post` | write yesterday's card in Chat, once (the automation add-on does this) | Both | no |
 
 Guessing is off until a person turns it on with `orch config set workflow.sort suggest`. A guess costs a small model call, with at most 200 items or 1 USD a day.
-Nothing moves by itself unless a person also lists a source in `workflow.sort_on`. The points command does nothing
+Nothing moves by itself unless a person also turns a source on: Settings > Inbox, `orch inbox sort <source>... on|off
+[--sure 80]`, or `workflow.sort_on`. Any source can be turned on at once. For mail, website forms (webhook) and tool
+items the rule is "Only a clear booking code": an item goes to a ticket by itself only when a code of 6 or more
+capital letters and digits stands on exactly one open ticket; a ticket key, a plain number or the model's guess stays
+a proposal. Turning on a source from outside says once that a sender can be faked. The points command does nothing
 while guessing is off.
 
 The file for `points` looks like `{"id", "title", "transcript": [{"who", "at", "text"}], "link"}` (`link` is optional).
@@ -135,6 +144,11 @@ These need the relay. A message goes to a person in another workspace, not to yo
 
 The Chat helper cannot run these four.
 
+What you type here is a chat line, not a request: `docs/relay.md`, "A chat line, a request, an answer". An answer
+to it comes back into this conversation and makes no ticket. A line
+the other person types to you stays a line here too (no ticket, no card, no helper); **Move** under it makes a
+ticket when it is work.
+
 ## Limits
 
 | Thing | Limit |
@@ -147,7 +161,7 @@ The Chat helper cannot run these four.
 ## The Manager
 
 The Manager is not part of Chat. It is a helper that is always on, one per workspace, and it looks after your tickets
-and helpers: what is running, what waits for your answer, starting, nudging or stopping helpers, and tidying tickets.
+and helpers: what is running, what waits for your answer, starting, reminding or stopping helpers, and tidying tickets.
 It has the rights of a normal helper and starts a separate helper for real work on a ticket. It asks you before
 anything that cannot be undone, costs money, touches production or is visible outside.
 

@@ -499,7 +499,7 @@ def decide(root: Path, m: dict) -> str:
                         "refused",
                         by="orch",
                         where="orch",
-                        reason=onesend.not_accepted(f"refused: {e}"),
+                        reason=onesend.not_accepted(f"refused: {e}", onesend._where_of(m)),
                     )
                     _save(root, d)
         return f"a decision that is not used: {e}"
@@ -1012,6 +1012,26 @@ def open_chat_done(root: Path, msg: dict, tid: str | None) -> None:
         note(root, msg, "finished", by="orch", where="orch")
 
 
+INTERRUPTED = "Interrupted"
+
+
+def _fail_interrupted(root: Path) -> None:
+    """An open_chat is started and ended in one step under relay.lock (relay.done). One still `started`
+    while nobody holds that lock was cut off after its start (a crash, a file that could not be written):
+    it becomes failed and is never run again by itself (message-standard.md §6.4, ORCH-5606)."""
+    from orch import relay
+
+    with relay.locked(root), lock(root):
+        d = _load(root)
+        moved = [
+            _move(r, "failed", by="orch", where="orch", reason=INTERRUPTED)
+            for r in d["runs"].values()
+            if r.get("action") == "open_chat" and r.get("state") == "started"
+        ]
+        if any(moved):
+            _save(root, d)
+
+
 def run_allowed(root: Path) -> list[str]:
     """An open_chat that is allowed (the person's Allow, or an Always) is done by orch at once: no helper
     has to pick it up. Returns the ids done. Called by every relay pull, outside relay.lock."""
@@ -1019,6 +1039,7 @@ def run_allowed(root: Path) -> list[str]:
 
     if not _path(root).exists() or _linked(root):
         return []
+    _fail_interrupted(root)
     with lock(root):
         d = _load(root)
         ids = [

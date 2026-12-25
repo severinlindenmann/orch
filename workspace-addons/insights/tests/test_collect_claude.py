@@ -552,6 +552,20 @@ def test_reading_a_skill_file_is_a_skill_use():
     }
 
 
+def test_reading_a_skill_file_by_its_windows_path_is_a_skill_use():
+    """ORCH-5515: on Windows the Read tool names the file with backslashes; it is the same use of the skill."""
+    from orch_insights.collector import describe_tool
+
+    used = lambda path: describe_tool("Read", {"file_path": path})[0]
+    own = used("C:\\Users\\Jo\\ws\\.agents\\skills\\orch\\SKILL.md")
+    assert (own["kind"], own["name"], own["source"]) == ("skill", "orch", "workspace")
+    spaced = used("C:\\Users\\Jörg Meier\\OneDrive - Firma\\ws\\.agents\\skills\\orch-files\\SKILL.md")
+    assert (spaced["kind"], spaced["name"], spaced["source"]) == ("skill", "orch-files", "workspace")
+    theirs = used("C:\\Users\\Jo\\.claude\\skills\\notes\\SKILL.md")
+    assert (theirs["kind"], theirs["name"], theirs["source"]) == ("skill", "notes", "harness")
+    assert used("C:\\Users\\Jo\\ws\\README.md")["kind"] == "tool"
+
+
 def test_plugin_connection_counts_under_its_server_name():
     from orch_insights.collector import describe_tool
 

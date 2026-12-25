@@ -7,7 +7,9 @@ as it is: the dashboard and the phone show that text to people, and a shell comm
 `count` writes one line per refused command to `refusals.jsonl` in the orch home, which every workspace of
 this computer shares; `orch diag refusals` adds them up, so the most common ones can be fixed. A line holds
 only words of orch's own program: every part of the message that is not a piece of text in the code (a title,
-a name, a path, a number) becomes "…" (`template`). Nothing is sent anywhere.
+a name, a path, a number) becomes "…" (`template`). A repeated
+one is reported once where problem reports already go, with those words only (`due`, called by an add-on;
+ORCH-4728).
 `orch config set diag.enabled off` stops it, like the rest of the debug log.
 """
 
@@ -30,6 +32,8 @@ FILE = "refusals.jsonl"
 ROTATE_BYTES = 1_000_000  # then one older file is kept beside it
 TEXT_MAX = 240
 DAYS = 30
+TOLD = "refusals-told.json"  # in the orch home: refusal -> its number when it was reported
+DUE_TIMES, DUE_TICKETS = 5, 3  # so often, on so many tickets: a fault of orch, not of one helper
 
 _COMMAND = re.compile(
     r"\borch (?:ask|wait|log|ref add|ticket [a-z-]+|check [a-z-]+) <(?:id|ticket)>(?: <step>)?"
@@ -177,6 +181,15 @@ def template(e: BaseException) -> str:
     return text if len(text) <= TEXT_MAX else text[: TEXT_MAX - 1].rstrip() + "…"
 
 
+def _ws_mark(root: Path | None) -> str:
+    return hashlib.sha256(os.path.realpath(root).encode("utf-8")).hexdigest()[:12]
+
+
+def _ticket_mark(root: Path | None, ticket: str) -> str:
+    """A ticket as the log knows it: a hash, never its key or title."""
+    return hashlib.sha256(f"{os.path.realpath(root)}\0{ticket}".encode()).hexdigest()[:12]
+
+
 def count(root: Path | None, command: str, e: BaseException | None) -> None:
     """One refused command, written down. Never raises and never waits long: a missed line is no loss.
     `e` None: an add-on's own program refused, which says its reason itself."""
@@ -188,10 +201,12 @@ def count(root: Path | None, command: str, e: BaseException | None) -> None:
             return
         row = {
             "at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "ws": hashlib.sha256(os.path.realpath(root).encode("utf-8")).hexdigest()[:12],
+            "ws": _ws_mark(root),
             "cmd": command[:60],
             "text": template(e) if e is not None else None,
         }
+        if ticket := os.environ.get("ORCH_TICKET"):  # a helper's run: which refusals repeat on one ticket
+            row["ticket"] = _ticket_mark(root, ticket)
         data = (json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8")
         with statefile.locked(path.with_name(FILE + ".lock"), wait=0.1, stale_after=30):
             # not there yet, or Windows while a reader has it open: write on, it turns over the next time
@@ -207,10 +222,10 @@ def count(root: Path | None, command: str, e: BaseException | None) -> None:
                 os.close(fd)
 
 
-def summary(days: int = DAYS, limit: int = 10) -> dict:
-    """How often each refusal happened in every workspace of this computer, the most common first."""
+def _rows(days: int):
+    """The readable lines of the last days, oldest first."""
     since = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    path, groups, total, spaces = _path(), {}, 0, set()
+    path = _path()
     for p in (path.with_name(FILE + ".1"), path):
         try:
             lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -219,20 +234,85 @@ def summary(days: int = DAYS, limit: int = 10) -> dict:
         for ln in lines:
             try:
                 r = json.loads(ln)
-                at, cmd, text = r["at"], str(r["cmd"]), r.get("text")
+                at, _ = r["at"], r["cmd"]
             except (ValueError, KeyError, TypeError):
                 continue  # a broken line is skipped, the rest still counts
-            if not isinstance(at, str) or at < since:
-                continue
-            key = str(text) if text else f"(orch {cmd} says why itself)"
-            g = groups.setdefault(key, {"times": 0, "ws": set(), "cmds": Counter(), "last": at})
-            total += 1
-            g["times"] += 1
-            g["cmds"][cmd] += 1
-            g["last"] = max(g["last"], at)
-            if r.get("ws"):
-                g["ws"].add(r["ws"])
-                spaces.add(r["ws"])
+            if isinstance(at, str) and at >= since:
+                yield r
+
+
+def here(root: Path, days: int) -> int:
+    """How many commands were refused in this workspace."""
+    mark = _ws_mark(root)
+    return sum(r.get("ws") == mark for r in _rows(days))
+
+
+def twice(root: Path, ticket: str, days: int = 7) -> list[str]:
+    """The refusals a helper met more than once on this ticket."""
+    mark = _ticket_mark(root, ticket)
+    seen = Counter(
+        r["text"] for r in _rows(days) if r.get("ticket") == mark and isinstance(r.get("text"), str)
+    )
+    return [text for text, n in seen.items() if n > 1]
+
+
+def due(limit: int = 3) -> list[dict]:
+    """Repeated refusals nobody was told of yet, marked as told: each once per computer, again when its number
+    doubled. Not told after all: `untold`."""
+    path = _path().with_name(TOLD)
+    if not path.parent.is_dir():
+        return []
+    with statefile.locked(path.with_name(TOLD + ".lock"), wait=2.0, stale_after=30):
+        told = _told(path)
+        out = [
+            {**r, "before": told.get(r["text"])}
+            for r in summary(limit=500)["refusals"]
+            if not r["text"].startswith("(orch ")  # an add-on's own refusal: there are no words to report
+            and r["times"] >= max(DUE_TIMES, 2 * told.get(r["text"], 0))
+            and r["tickets"] >= DUE_TICKETS
+        ][:limit]
+        if out:
+            _save_told(path, {**told, **{r["text"]: r["times"] for r in out}})
+    return out
+
+
+def untold(rows: list[dict]) -> None:
+    path = _path().with_name(TOLD)
+    with statefile.locked(path.with_name(TOLD + ".lock"), wait=2.0, stale_after=30):
+        told = _told(path) | {r["text"]: r["before"] for r in rows}  # as it was before `due`
+        _save_told(path, {k: v for k, v in told.items() if v})
+
+
+def _told(path: Path) -> dict[str, int]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, int)} if isinstance(data, dict) else {}
+
+
+def _save_told(path: Path, told: dict[str, int]) -> None:
+    tmp = path.with_name(f".{TOLD}.{os.getpid()}")
+    tmp.write_text(json.dumps(told, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def summary(days: int = DAYS, limit: int = 10) -> dict:
+    """How often each refusal happened in every workspace of this computer, the most common first."""
+    groups, total, spaces = {}, 0, set()
+    for r in _rows(days):
+        at, cmd, text = r["at"], str(r["cmd"]), r.get("text")
+        key = str(text) if text else f"(orch {cmd} says why itself)"
+        g = groups.setdefault(key, {"times": 0, "ws": set(), "tickets": set(), "cmds": Counter(), "last": at})
+        total += 1
+        g["times"] += 1
+        g["cmds"][cmd] += 1
+        g["last"] = max(g["last"], at)
+        if r.get("ws"):
+            g["ws"].add(r["ws"])
+            spaces.add(r["ws"])
+        if r.get("ticket"):
+            g["tickets"].add(r["ticket"])
     top = sorted(groups.items(), key=lambda kv: (-kv[1]["times"], kv[0]))
     return {
         "days": days,
@@ -244,6 +324,7 @@ def summary(days: int = DAYS, limit: int = 10) -> dict:
                 "text": k,
                 "times": g["times"],
                 "workspaces": len(g["ws"]),
+                "tickets": len(g["tickets"]),
                 "commands": [c for c, _ in g["cmds"].most_common(3)],
                 "last": g["last"],
             }
