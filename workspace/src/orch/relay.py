@@ -1302,8 +1302,8 @@ def _refuse_wrong_clock(raw: bytes, relay_ms: int | None) -> None:
     if ahead <= msgsig.FUTURE_SKEW_MS:
         return
     err = Refused(
-        f"This computer's clock is {round(ahead / 60000)} minutes ahead, so the other workspace does not take "
-        "the message. Set the clock right, then send it again."
+        f"This computer's clock is {round(ahead / 60000)} minutes ahead, so the other workspace does not "
+        "take the message. Set the clock right, then send it again."
     )
     err.status = 422  # an answer about this message: it does not wait in the outbox
     raise err
@@ -7831,7 +7831,7 @@ def _attach_request_file(
     (nothing in it runs until someone unpacks it) and text or a table that is not UTF-8. Everything else (a
     program, a shortcut, an Office file with macros, a web page, an SVG, code, a file that is not what its
     name says) stays on the relay: the ticket says how to fetch it. A re-run after a crash finds the same
-    bytes under the same name and keeps them. `by`: the workspace it came from, whom the ticket's line names."""
+    bytes under the same name and keeps them. `by`: whom the ticket's line names (its sender)."""
     if data is None or len(data) > tickets.ATTACH_MAX:
         return None, NOT_FETCHED
     from orch import adapters
@@ -8148,6 +8148,7 @@ def _note_peer_status(root: Path, msg: dict) -> tuple[str, str | None]:
     kind = _update_kind(msg["body"])
     label = kind if kind in ("ack", "working", "note") else "status"  # a known word only, never their text
     line = f"Status from {who}: {said}" if said else f"Status from {who}: {label}"
+    from orch import inbox_drop
 
     def op(t):
         r = t.setdefault("ext", {}).setdefault("relay", {})
@@ -8156,6 +8157,8 @@ def _note_peer_status(root: Path, msg: dict) -> tuple[str, str | None]:
         r["messages"] = [*r.get("messages", []), mid][-50:]
         r["outside"] = True  # stays when the id drops off the list (dispatcher.refill)
         tickets.add_history(t, _by_relay(frm), line, "relay")
+        if kind == "note" and said:  # someone's words (ack and working are orch's own receipts): ORCH-5594
+            inbox_drop.several(t, r, {frm})
 
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
     return f"noted on {tickets.load(root, tid).get('key') or tid}", tid

@@ -149,6 +149,22 @@ def test_a_handed_over_ticket_with_words_of_another_workspace_sends_nothing_back
     assert "Contoso says 42" not in json.dumps(gone)
 
 
+@pytest.mark.parametrize("kind, stops", [("note", True), ("ack", False)])
+def test_a_status_note_with_words_counts_and_a_receipt_does_not(proj, run, rel, kind, stops):
+    _listed(rel)
+    rel.snapshot["workspaces"]["workspaces"].append(
+        {**rel.snapshot["workspaces"]["workspaces"][0], "id": OTHER, "name": "Contoso"}
+    )
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    assert run("relay", "send", OTHER, "How many?", "--ticket", tid)[0] == 0
+    _text(rel, "m_asks000000000002", "42, for you only", ticket="t_other0001", reply_to=rel.sent[-1]["id"])
+    rel.inbox[-1]["from"] = OTHER
+    rel.inbox[-1]["body"]["update"] = {"kind": kind}
+    run("relay", "inbox")
+    assert (inbox_drop.SEVERAL in _history(proj, tid)) is stops
+
+
 def test_a_second_message_of_the_workspace_that_handed_it_over_keeps_the_result(proj, run, rel):
     _listed(rel)
     connect(run, rel)
