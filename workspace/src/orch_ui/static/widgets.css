@@ -1335,6 +1335,15 @@ button.live-pt:hover{color:var(--brand)}
   .live-panel[data-mode=bottom] .live-pane[data-fold-right] .live-shelf>:not(.live-shelf-top),.live-panel[data-mode=bottom] .live-pane[data-fold-right] .live-shelf-h{display:none}
 }
 .live-now{margin:0;font-weight:600;overflow-wrap:anywhere}
+/* ORCH-5080: the fixed line of a ticket's pane, under its header: step n of m with its task, what it waits on, the
+   newest link at the end. One row; in a narrow pane the link takes its own row. */
+.live-where{display:flex;flex:none;flex-wrap:wrap;gap:var(--s1) var(--s3);align-items:center;min-width:0;padding:var(--s1) var(--s3);border-bottom:1px solid var(--border);background:var(--surface-2);font-size:13px}
+.live-where[hidden]{display:none}
+.live-where-step{display:flex;flex:1 1 20rem;gap:var(--s2);align-items:center;min-width:0}
+.live-where-step .progress{flex:none;width:48px}.live-where-step strong{flex:none}.live-where-task{color:var(--text-muted)}
+.live-where>.badge{flex:none;max-width:100%}
+.live-where-link{display:flex;gap:var(--s2);align-items:center;min-width:0;max-width:100%;margin-left:auto}
+.live-where-link .meta{flex:none;margin:0}.live-where-link .btn{min-width:0;max-width:min(22rem,100%)}.live-where-link .btn svg{flex:none}
 .live-ask{display:grid;gap:var(--s2);margin:var(--s2) 0}.live-ask-q{margin:0;font-weight:600;overflow-wrap:anywhere}.live-ask-why{margin:0;overflow-wrap:anywhere}.live-ask-opts,.live-ask-line{display:flex;flex-wrap:wrap;gap:var(--s2)}.live-ask-line .input{flex:1;min-width:0}
 /* ORCH-4704: the plan of a plan card asked by a helper without a ticket page (the Manager), then it scrolls */
 .live-ask-doc{max-height:calc(var(--s8) * 5);overflow:auto;overflow-wrap:anywhere}
