@@ -24,6 +24,8 @@ module.exports = {
     await open('#addon/relay');
     const send = page.locator('.wsc-card').filter({ hasText: 'Kitchen' }).getByRole('link', { name: 'Open in Chat' }).first();
     await send.waitFor({ timeout: 30000 }).catch(async () => { throw new Error('no Open in Chat on the Kitchen card on Relay:\n' + (await text()).slice(0, 500)); });
+    // the contact cards stand on the page itself: a card around them put their heading on its edge
+    must(await page.locator('.blk-wsc').count() === 1 && await page.locator('.blk-wsc.card').count() === 0, 'the workspace cards sit in one more card');
     await send.click();
     const box = page.getByRole('textbox', { name: 'Message Kitchen' });
     await box.waitFor({ timeout: 20000 });
