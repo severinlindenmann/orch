@@ -2681,13 +2681,17 @@ def test_check_edit_argv_puts_the_text_last_and_parses_in_the_real_cli():
 def test_a_shell_line_from_the_page_comes_last_and_parses_in_the_real_cli(op, sub):
     """`orch run local|here <t> [command]` end in an optional command, which Python 3.11 refuses after a flag
     ("unrecognized arguments"): the same rule as an answer and a check edit (ORCH-3378)."""
-    pytest.importorskip("cryptography")  # the real CLI imports it
-    from orch import cli
-
+    built = []
     for text, marker in (("git status", False), ("-x then y", True)):
         argv = actions.build_argv(op, {"ticket": "t_abcdef", "text": text})
         assert argv[:2] == ["run", sub]
         assert argv[argv.index("t_abcdef") :] == ["t_abcdef", *(["--"] if marker else []), text]
+        built.append((argv, text))
+    # The order above is checked everywhere; this add-on's own test env has no cryptography.
+    pytest.importorskip("cryptography")  # the real CLI imports it
+    from orch import cli
+
+    for argv, text in built:
         ns = cli.build_parser().parse_args(argv)
         assert (ns.ticket, ns.command) == ("t_abcdef", text)
 
