@@ -162,6 +162,10 @@ def view(
         )
     elif moved and by_you:
         out.update(why="kept in Chat by you", best_guess=False)
+    elif item.get("source") == "workspace" and reason == "chat" and item.get("type") == "text":
+        # ORCH-5124: what another workspace wrote and orch kept in Chat (a chat line, an answer to a text
+        # sent for no ticket): one quiet line with Move, so the person makes a ticket of it when it is work
+        out.update(why="no ticket", best_guess=False)
     else:
         return None
     if "unsure" not in out:  # Move's suggestions: the best tickets other than where it is
@@ -235,31 +239,85 @@ def _words_for(t: dict | None) -> str:
 MOVED_OFF = "the item it was made for moved to "
 
 
-def _request_q(t: dict, mid: str) -> dict | None:
-    """The 'Work on it?' question of the ticket orch made only for item `mid` (a workspace's new request)."""
-    r = (t.get("ext") or {}).get("relay") or {}
-    if r.get("request_message") != mid:
-        return None
+def _card(t: dict) -> dict | None:
     return next((q for q in t.get("questions") or [] if q.get("kind") == "relay:request"), None)
 
 
-def _close_request(root: Path, old: dict, mid: str, to_words: str, by: str) -> str:
+def _others_wait(root: Path, t: dict, qid: str, mid: str, to_words: str, held: bool) -> tuple | None:
+    """ORCH-5523: a follow-up about the same ticket of theirs is held on the same 'Work on it?' card. Lets go
+    of the moved item's own held pickup there, so the person's later Yes never starts it. Returns (how many
+    other messages still wait, whether the moved item was waiting), or None when the list cannot be read."""
+    from orch import relay  # relay imports inbox_sorted
+
+    left = ((t.get("ext") or {}).get("relay") or {}).get("left") or []
+    others: list[str] = []
+    mine: list[str] = []
+
+    def fn(data):
+        def on_card(k):
+            v = data.get(k)
+            return isinstance(v, dict) and v.get("ticket") == t["id"] and v.get("hold") == qid
+
+        others.extend(k for k in data if k != mid and k not in left and on_card(k))
+        if on_card(mid):
+            mine.append(mid)
+            del data[mid]["hold"]
+            data[mid]["not_started"] = f"the person moved it to {to_words}"[:200]
+
+    try:
+        with contextlib.nullcontext() if held else relay.locked(root):  # not reentrant
+            relay._pickups_edit(root, fn)
+    except (OSError, Refused):  # the list is busy or unreadable
+        return None
+    return len(others), bool(mine)
+
+
+def _close_request(root: Path, old: dict, mid: str, to_words: str, by: str, held: bool = False) -> dict:
     """ORCH-3470: the person moved the item off the ticket orch made only for it. Its open 'Work on it?'
     question is discarded (the person's own settle) and the ticket dropped, so no Yes there starts a helper on
-    an item that now lives elsewhere. Returns the question id ("" when there was nothing open)."""
-    q = _request_q(old, mid)
+    an item that now lives elsewhere. ORCH-5523: while other messages wait on that card, the ticket and its
+    question stay for them; the last one to leave closes it. Returns {} (nothing to do), {"closed": question
+    id} or {"kept": how many wait}."""
+    q = _card(old)
     if q is None or q.get("answer") is not None or old.get("status") in tickets.CLOSED:
-        return ""
+        return {}
+    own = ((old.get("ext") or {}).get("relay") or {}).get("request_message") == mid
+    gone = ((old.get("ext") or {}).get("relay") or {}).get("moved_off") == q["id"]  # the request left before
+    found = _others_wait(root, old, q["id"], mid, to_words, held)
+    if found is None:  # the request's own card closes, as before; never a Yes that starts the moved item
+        found = (0, False) if own else None
+    if found is None:  # not let go now: the ticket remembers it left, and the next pass drops its hold
+        # ORCH-5584: always, asking no list first (one may be unreadable, the ticket's keeps only the newest);
+        # an extra mark can only hold something back for the person's OK
+        def note(tk):
+            r = tk.setdefault("ext", {}).setdefault("relay", {})
+            r["left"] = sorted({*(r.get("left") or []), mid})
+
+        tickets.apply_op(root, old["id"], note, by=by)
+        return {}
+    wait, waited = found
+    if not (own or waited or (gone and not wait)):
+        return {}
 
     def drop(tk):  # first: the marker lets Undo find it even if the discard below fails
-        tk.setdefault("ext", {}).setdefault("relay", {})["moved_off"] = q["id"]
+        r = tk.setdefault("ext", {}).setdefault("relay", {})
+        if own:
+            r["moved_off"] = q["id"]
+        else:
+            r["left"] = sorted({*(r.get("left") or []), mid})
+        if wait or not (own or gone):
+            return
         if tk["status"] not in tickets.CLOSED:
             tk["status"], tk["waiting_on"] = "dropped", None
         tickets.add_history(tk, by, f"Dropped: {MOVED_OFF}{to_words}. Undo brings it back.")
 
     tickets.apply_op(root, old["id"], drop, by=by)
+    if wait:
+        return {"kept": wait}
+    if not (own or gone):
+        return {}
     tickets.discard(root, old["id"], q["id"], by, VIA)
-    return q["id"]
+    return {"closed": q["id"]}
 
 
 def _reopen_request(root: Path, t: dict, mid: str, by: str, held: bool = False) -> str:
@@ -267,10 +325,16 @@ def _reopen_request(root: Path, t: dict, mid: str, by: str, held: bool = False) 
     for the person's OK, and the held pickup holds again. Returns the question id ("" when not ours)."""
     from orch import relay  # relay imports inbox_sorted
 
-    q = _request_q(t, mid)
+    q = _card(t)
     r = (t.get("ext") or {}).get("relay") or {}
-    if q is None or r.get("moved_off") != q["id"]:
+    if q is None:
         return ""
+    own = r.get("request_message") == mid and r.get("moved_off") == q["id"]
+    follow_up = mid in (r.get("left") or [])  # ORCH-5523
+    if not own and not follow_up:
+        return ""
+    if q.get("answer") is not None and q.get("taken_back") is None:
+        return ""  # the person answered the card while the item was away: that answer does not start it
 
     def hold(data):  # first: a held pickup on a question still settled is dropped again, never started
         rec = data.get(mid)
@@ -289,6 +353,14 @@ def _reopen_request(root: Path, t: dict, mid: str, by: str, held: bool = False) 
         relay._pickups_edit(root, hold)
     if not tickets.reopen_question(root, t["id"], q["id"], by, f"Undo: {q['id']} is open again"):
         return ""
+
+    def mark(tk):
+        rel = tk.setdefault("ext", {}).setdefault("relay", {})
+        rel["left"] = [m for m in rel.get("left") or [] if m != mid]
+        if not own and r.get("moved_off"):  # the request is still elsewhere: its own Undo needs this
+            rel["moved_off"] = r["moved_off"]
+
+    tickets.apply_op(root, t["id"], mark, by=by)
     return q["id"]
 
 
@@ -368,9 +440,12 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "", held: bool 
             with contextlib.suppress(Refused, OSError, ValueError):
                 tickets.log(root, old["id"], f"An inbox item moved to {_words_for(target)} ({mid}).", by)
             with contextlib.suppress(Refused, OSError, ValueError):
-                if _close_request(root, tickets.load(root, old["id"]), mid, _words_for(target), by):
-                    res["request"] = "closed"
+                done = _close_request(root, tickets.load(root, old["id"]), mid, _words_for(target), by, held)
+                if done:
+                    res["request"] = "closed" if "closed" in done else "kept"
                     res["request_ticket"] = old.get("key") or old["id"]
+                if done.get("kept"):
+                    res["request_waiting"] = done["kept"]
     return res
 
 
@@ -388,6 +463,10 @@ def text(res: dict) -> str:
     if res.get("request") == "closed":
         key = res["request_ticket"]
         out += f" {key} was made only for it: its Work on it question is closed and it is dropped."
+    elif res.get("request") == "kept":
+        n = res["request_waiting"]
+        more = "1 more message waits" if n == 1 else f"{n} more messages wait"
+        out += f" {res['request_ticket']} stays open: {more} there for your answer."
     elif res.get("request") == "open again":
         out += " Its Work on it question is open again."
     if res.get("why_not"):

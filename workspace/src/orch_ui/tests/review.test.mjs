@@ -95,6 +95,17 @@ test('ORCH-2186: mapCard carries the ideas (text only, at most 12); Save sends h
   await flush();
   assert.deepEqual(JSON.parse(JSON.stringify(sent[0])), {id: 'a', digest: 'd-a', verdict: 'ok', picked: null, note: {ideas: {keep: [1], no: [3], later: []}}});
 });
+test('ORCH-4983: mapCard carries the answers of each line only when they fit; Save sends the words', async () => {
+  const {UI} = load(), ideas = ['A', 'B'], idea_words = [['Drop', 'Keep'], ['Same ticket', 'Different']];
+  const map = x => JSON.parse(JSON.stringify(UI.review.mapCard(card('w', x), fakeApi([[]]), NOW).ideaWords ?? null));
+  assert.deepEqual(map({ideas, idea_words}), idea_words);
+  assert.equal(map({ideas}), null); assert.equal(map({ideas: ['A', ''], idea_words}), null); assert.equal(map({ideas, idea_words: [['Drop']]}), null);
+  const sent = [];
+  const {decks} = await mount(fakeApi([[card('a', {ideas, idea_words})]], async b => { sent.push(b); return {ok: true}; }));
+  decks[0].o.onDecide(decks[0].items[0], 'ok', {picks: {1: 'Keep'}});
+  await flush();
+  assert.deepEqual(JSON.parse(JSON.stringify(sent[0].note)), {picks: {1: 'Keep'}});
+});
 test('ORCH-2183: mapCard carries the quote with its day; words taken away or changed are dropped', () => {
   const {UI} = load();
   const at = new Date(NOW.getTime() - 5 * 864e5);
@@ -229,6 +240,16 @@ test('other errors show the message and bring the card back', async () => {
   assert.equal(toasts[0].m, 'Not allowed.'); assert.equal(decks.length, 2);
 });
 
+test('ORCH-4882: a refused answer opens its own card again, not the next one', async () => {
+  const api = fakeApi([[card('a'), card('b'), card('c')]], async () => ({ok: false, error: {code: 'refused', message: 'Pick an option again.'}}));
+  const {decks} = await mount(api);
+  decks[0].o.onDecide(decks[0].items[0], 'ok', null);
+  decks[0].answers.a = {}; decks[0].index = 1;  // the deck moved on to b while the answer was saved
+  await flush(); await flush();
+  const last = decks[decks.length - 1];
+  assert.equal(last.items[last.o.start].id, 'a');
+});
+
 test('ORCH-2182: the deck is drawn again when the decision-first switch changes (settings that came late too)', async () => {
   let on = false;
   const api = fakeApi([[card('a')]]);
@@ -325,6 +346,13 @@ test('ORCH-4884: an ideas answer under Answered says how it was sorted, not "Loo
   assert.equal(rec({ideas: {keep: ['A', 'B'], no: [], later: []}}), '2 kept, 0 no');
   assert.equal(rec({}), 'Looks good');
 });
+
+test('ORCH-4983: a card whose lines have their own answers says under Answered how many were answered', () => {
+  const {UI} = load();
+  vm.runInNewContext(read('widgets.js').match(/^UI\.picksWord=.*$/m)[0], {UI});
+  const rec = UI.answerRecord(entry({action: 'approve', picks: {1: 'Drop', 3: 'Keep'}}, {card: {kind: 'draft', title: 'Triage'}}), {now: NOW});
+  assert.equal(rec.byClass('decision-verdict')[0].textContent, '2 answered');
+});
 test('answerRecord: words per action, text via textContent, relation lines', () => {
   const {UI} = load();
   const w = (a, k) => UI.review.verdictWord({card: k || {kind: 'draft', ok_label: 'Build it'}, decision: a});
@@ -337,6 +365,20 @@ test('answerRecord: words per action, text via textContent, relation lines', () 
   assert.match(rec.textContent, /Replaced by a later answer\./); assert.ok(rec.classList.contains('replaced'));
   assert.ok(rec.byClass('decision-verdict')[0].className.includes('talk'));
   assert.match(UI.answerRecord(entry({action: 'approve', replaces: 'q3'}), {now: NOW}).textContent, /Replaces your earlier answer\./);
+});
+
+test('own words on a question are an answer, never "Sent back for changes" (ORCH-5102)', () => {
+  const {UI} = load(), words = 'Neither. ' + 'x'.repeat(1491);
+  const d = {action: 'send_back', summary: words, changes: [words], words: {text: words}};
+  for (const card of [{}, null, {kind: 'choice', title: 'Which size?'}]) {
+    const rec = UI.answerRecord(entry(d, {card}), {now: NOW});
+    assert.equal(rec.byClass('decision-verdict')[0].textContent, 'Answered in your words');
+    assert.equal(rec.byClass('decision-words')[0].children[0].textContent, words);
+    const now = UI.appliesNow([entry(d, {card})], {});
+    assert.match(now.textContent, /Answered in your words/); assert.equal(now.textContent.split(words).length, 2, 'the words once');
+  }
+  assert.equal(UI.review.verdictWord(entry(d, {card: {kind: 'draft'}})), 'Sent back for changes');
+  assert.equal(UI.review.verdictWord(entry(d, {card: {}, ideas: ['A', 'B']})), 'Sent back for changes');
 });
 
 test('appliesNow: the newest answer nobody replaced, with its changes', () => {
@@ -897,6 +939,17 @@ test('ORCH-5197: what was refused or answered meanwhile is named, the rest stays
   decks[0].o.onDecide(decks[0].items[0], 'ok', {picked: 'Wait'}); await flush(); await flush();
   assert.deepEqual(plain(toasts), [{m: 'Pull request #5899: Lea answered it at 09:10. Pull request #5730: the question changed, look at it again. The other 2 answers are saved.', k: 'error'}]);
   assert.deepEqual([...decks.at(-1).items].map(i => i.id), ['core:q:t_1:q3'], 'the changed one waits again');
+  page.destroy();
+});
+
+test('ORCH-4882: a refused joint card is the one on screen again, not the next one', async () => {
+  const answer = async () => ({ok: false, error: {code: 'refused', message: 'Pick an option again.'}});
+  const {decks, page} = await mount(fakeApi([[...four(), plainQ()]], answer));
+  decks[0].o.onDecide(decks[0].items[0], 'ok', {picked: 'Wait'});
+  decks[0].answers[decks[0].items[0].id] = {}; decks[0].index = 1;  // the deck moved on while the answers were saved
+  await flush(); await flush();
+  const last = decks.at(-1);
+  assert.equal(last.items[last.o.start].id, 'joint:t_1:abc');
   page.destroy();
 });
 

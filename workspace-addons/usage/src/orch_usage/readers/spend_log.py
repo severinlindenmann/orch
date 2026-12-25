@@ -15,6 +15,7 @@ says since the start of the limit's period; the provider's own figure may differ
 from __future__ import annotations
 
 import json
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -28,6 +29,9 @@ STEP = 64 * 1024  # halving stops when the span is this small
 MARGIN = timedelta(days=2)  # a step's last line can come after later lines: start this much earlier
 # One process reads the same log many times per decision: the parsed lines are kept, and only new bytes read again.
 _CACHE: dict[str, dict] = {}
+# The Usage page answers in threads and two of its reads can meet on the same log: one at a time reads on from the
+# kept end, so new lines are never added twice (ORCH-5496).
+_LOCK = threading.Lock()
 
 
 def _when(text) -> datetime | None:
@@ -117,37 +121,40 @@ class _TooBig(Exception):
 def _rows(path: Path, start: datetime | None) -> list[dict]:
     """The log's lines as dicts: all of them, or for a big log those from shortly before `start`. Kept per process
     and read on from where the last read ended while the file only grows."""
-    st = path.stat()
-    key, size = (st.st_dev, st.st_ino), st.st_size
-    want = None if start is None or size <= TAIL_FROM else start - MARGIN
-    c = _CACHE.get(str(path))
-    fits = (
-        c is not None
-        and c["key"] == key
-        and c["end"] <= size
-        and (c["from"] is None or (want is not None and c["from"] <= want))
-    )
-    with open(path, "rb") as f:
-        if fits and c["end"]:  # the same file, only grown? (a file written anew in place is read again)
-            f.seek(max(0, c["end"] - 64))
-            fits = f.read(min(64, c["end"])) == c["seam"]
-        if not fits:
-            base = _offset(f, size, want) if want is not None else 0
-            if want is None and size > WHOLE_MAX:
-                raise _TooBig
-            f.seek(max(0, base - 64))
-            seam = f.read(base - max(0, base - 64))  # the bytes before the start, to see a rewrite next time
-            c = {"key": key, "from": want if base else None, "end": base, "rows": [], "seam": seam}
-        f.seek(c["end"])
-        chunk = f.read(size - c["end"])
-    whole = chunk.rfind(b"\n") + 1
-    c["rows"].extend(_parse(chunk[:whole]))
-    c["end"] += whole
-    if whole:
-        c["seam"] = (c["seam"] + chunk[:whole])[-64:]
-    _CACHE[str(path)] = c
-    # a last line without its line end is counted now and read again next time (it may still be being written)
-    return c["rows"] + _parse(chunk[whole:]) if chunk[whole:].strip() else c["rows"]
+    with _LOCK:
+        st = path.stat()
+        key, size = (st.st_dev, st.st_ino), st.st_size
+        want = None if start is None or size <= TAIL_FROM else start - MARGIN
+        c = _CACHE.get(str(path))
+        fits = (
+            c is not None
+            and c["key"] == key
+            and c["end"] <= size
+            and (c["from"] is None or (want is not None and c["from"] <= want))
+        )
+        with open(path, "rb") as f:
+            if fits and c["end"]:  # the same file, only grown? (a file written anew in place is read again)
+                f.seek(max(0, c["end"] - 64))
+                fits = f.read(min(64, c["end"])) == c["seam"]
+            if not fits:
+                base = _offset(f, size, want) if want is not None else 0
+                if want is None and size > WHOLE_MAX:
+                    raise _TooBig
+                f.seek(max(0, base - 64))
+                seam = f.read(
+                    base - max(0, base - 64)
+                )  # the bytes before the start, to see a rewrite next time
+                c = {"key": key, "from": want if base else None, "end": base, "rows": [], "seam": seam}
+            f.seek(c["end"])
+            chunk = f.read(size - c["end"])
+        whole = chunk.rfind(b"\n") + 1
+        c["rows"].extend(_parse(chunk[:whole]))
+        c["end"] += whole
+        if whole:
+            c["seam"] = (c["seam"] + chunk[:whole])[-64:]
+        _CACHE[str(path)] = c
+        # a last line without its line end is counted now and read again next time (it may still be being written)
+        return c["rows"] + _parse(chunk[whole:]) if chunk[whole:].strip() else c["rows"]
 
 
 def read(source: dict, since: str | None) -> CreditUse:

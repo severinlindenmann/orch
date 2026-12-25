@@ -154,20 +154,34 @@ pub async fn pass(st: &State) -> Pass {
     }
     // queued deletes
     loop {
-        let keys = db::s3_deletes(&st.db.lock().unwrap(), 100).unwrap_or_default();
+        let keys = db::read_or_log(
+            "s3: the queued deletes",
+            db::s3_deletes(&st.db.lock().unwrap(), 100),
+        )
+        .unwrap_or_default();
         if keys.is_empty() {
             break;
         }
         let mut any = false;
         for k in keys {
             // a key written again meanwhile is a live object: only the queue entry goes
-            if db::s3_is_pointer(&st.db.lock().unwrap(), &k).unwrap_or(true) {
+            let live = db::s3_is_pointer(&st.db.lock().unwrap(), &k);
+            let Some(live) = db::read_or_log("s3: a pointer", live) else {
+                out.failed += 1;
+                return out;
+            };
+            if live {
                 let _ = db::s3_delete_done(&st.db.lock().unwrap(), &k);
                 continue;
             }
             match s.delete(&k).await {
                 Ok(()) => {
-                    let _ = db::s3_delete_done(&st.db.lock().unwrap(), &k);
+                    // still queued when this is not saved: ended here, or this loop would never stop
+                    let done = db::s3_delete_done(&st.db.lock().unwrap(), &k);
+                    if db::read_or_log("s3: the queued deletes", done).is_none() {
+                        out.failed += 1;
+                        return out;
+                    }
                     out.deleted += 1;
                     any = true;
                 }
@@ -228,11 +242,17 @@ fn candidates(st: &State) -> Vec<Candidate> {
     };
     let (files, apps, have) = {
         let c = st.db.lock().unwrap();
-        (
-            db::all_files(&c).unwrap_or_default(),
-            db::all_apps(&c).unwrap_or_default(),
-            db::s3_pointer_set(&c).unwrap_or_default(),
-        )
+        let all = (|| {
+            Ok((
+                db::all_files(&c)?,
+                db::all_apps(&c)?,
+                db::s3_pointer_set(&c)?,
+            ))
+        })();
+        match db::read_or_log("s3: the files to move", all) {
+            Some(v) => v,
+            None => return vec![],
+        }
     };
     let has = |kind: &str, owner: &str, version: &str, path: &str| {
         have.contains(&(kind.into(), owner.into(), version.into(), path.into()))
@@ -431,15 +451,18 @@ pub async fn leftover_check(st: &State) -> Result<Value, S3Error> {
     let mut sample = Vec::new();
     loop {
         let (items, next) = s.list(token.as_deref()).await?;
+        // not read is not "none known": then nothing is counted as a leftover
         let known = {
             let c = st.db.lock().unwrap();
-            let mut k = db::s3_all_keys(&c).unwrap_or_default();
-            // app backups (ORCH-5269) have their own table
-            for b in db::backups(&c, None).unwrap_or_default() {
-                k.insert(crate::backup::s3_key(&b.app, &b.id));
-            }
-            k
-        };
+            db::s3_all_keys(&c).and_then(|mut k| {
+                // app backups (ORCH-5269) have their own table
+                for b in db::backups(&c, None)? {
+                    k.insert(crate::backup::s3_key(&b.app, &b.id));
+                }
+                Ok(k)
+            })
+        }
+        .map_err(|e| S3Error::Down(format!("the known files cannot be read: {e}")))?;
         for it in items {
             if known.contains(&it.key) || it.last_modified.as_str() > cutoff.as_str() {
                 continue;

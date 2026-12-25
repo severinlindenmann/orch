@@ -98,8 +98,8 @@
     const d = e.data;
     if ((e.origin !== location.origin && !(window.OrchFrame || {}).on) || e.source !== window.parent || !d || typeof d !== 'object' || !asked.has(d.id)) return;
     if (d.type === 'orch.act.done') asked.get(d.id)({ok: true, answer: d.answer});
-    // the dashboard passes on only plain numbers of a Save: how many of how many, and why the next one was not
-    else if (d.type === 'orch.save.done') asked.get(d.id)({ok: true, answer: {revision: d.revision, changed: d.changed, saved: d.saved, of: d.of, refused: d.refused}});
+    // the dashboard passes on only plain numbers of a Save: how many of how many, why the next one was not, and its hints
+    else if (d.type === 'orch.save.done') asked.get(d.id)({ok: true, answer: {revision: d.revision, changed: d.changed, saved: d.saved, of: d.of, refused: d.refused, hints: d.hints}});
     else if (d.type === 'orch.act.failed' || d.type === 'orch.save.failed') asked.get(d.id)({ok: false, stale: d.stale === true, error: typeof d.error === 'string' ? d.error.slice(0, 300) : ''});
   });
   function ask(msg, ms) {
@@ -163,7 +163,7 @@
   }
   const accById = id => model.accounts.find(a => a.id === id);
   function baseOf(a) {
-    return {on: !!a.on, limits: a.limits.map(l => ({period: l.period, value: num(l.value), until: l.until ? day(l.until) : ''})),
+    return {on: !!a.on, limits: a.limits.map(l => ({period: l.period, value: num(l.value), until: l.until_local || (l.until ? day(l.until) : '')})),
       for: kindSort(a.for || []), model: a.model || 'any', end: a.ends_local || '', left: '',
       stops: Object.fromEntries(Object.entries(a.model_stops || {}).map(([m, v]) => [m, num(v)]))};
   }
@@ -469,6 +469,12 @@
       if (!Object.keys(o).length) delete edits.acc[id];
     });
   }
+  // ORCH-5411: what the dashboard's answer adds to "Saved", the same sentence the command line gives: with order by
+  // pace on, a moved subscription moves back at the next look, and the person must read why and how to keep the order
+  function withHints(text, a) {
+    const hints = Array.isArray(a && a.hints) ? a.hints.filter(x => typeof x === 'string' && x) : [];
+    return hints.length ? text.replace(/\.?$/, '. ') + hints.join(' ') : text;
+  }
   async function reloadKeep() {
     note = null;
     await load(true);
@@ -506,11 +512,11 @@
       const missed = refused ? list[refused.index] : left.find(c => !c.quiet) || left[0];
       const saved = Number.isInteger(a.saved) ? a.saved : list.length - left.length;
       const of = Number.isInteger(a.of) ? a.of : list.length;
-      note = {text: 'Saved ' + saved + ' of ' + of + '. Not saved: ' + (missed ? missed.words : 'a change') + (refused && refused.error ? ': ' + refused.error.replace(/\.$/, '') : '') + '.'};
+      note = {text: withHints('Saved ' + saved + ' of ' + of + '. Not saved: ' + (missed ? missed.words : 'a change') + (refused && refused.error ? ': ' + refused.error.replace(/\.$/, '') : '') + '.', a)};
       draw(model);
       return;
     }
-    say(a.changed === false ? 'Saved. It was already like that.' : 'Saved');
+    say(a.changed === false ? 'Saved. It was already like that.' : withHints('Saved', a));
     stopEditing();
   }
 
@@ -558,7 +564,7 @@
   function barLines(b) {
     const used = typeof b.used === 'number' ? b.used : null;
     const head = used == null ? 'not read yet' : amount(used, b.unit) + (b.estimated ? ' (estimated)' : '');
-    const right = b.unit === '%' ? resetWords(b.resets_at, used) : (b.until ? 'ends ' + dateWords(b.until) : b.resets_at ? resetWords(b.resets_at, true) : '');
+    const right = b.unit === '%' ? resetWords(b.resets_at, used) : (b.until ? 'ends ' + endWords(b.until_local || b.until) : b.resets_at ? resetWords(b.resets_at, true) : '');
     if (b.unit === '%' && !b.until) {  // ORCH-4397 (draft D): one line per window or model: used, its stop, its reset
       const stop = b.limit != null ? 'stops at ' + amount(b.limit, b.limit_unit || '%') : b.early != null ? 'stops at ' + num(b.early) + '% (default)' : 'no stop';
       return [h('span', {}, (b.model ? b.model.charAt(0).toUpperCase() + b.model.slice(1) : SHORT[b.period] || b.label) + ' ' + head + ' ',

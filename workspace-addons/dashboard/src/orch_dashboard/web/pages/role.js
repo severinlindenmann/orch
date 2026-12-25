@@ -6,7 +6,6 @@
 
 const ROLE_TABS = ['overview', 'runs', 'schedule', 'chat', 'files', 'tasks', 'activity'];
 const ROLE_SHOWN = ['overview', 'runs', 'schedule', 'chat', 'files'];
-const ROLE_NOTE = 'For the next run: ';
 const ROLE_LIMITS = [30, 45, 60, 75, 90, 120, 180];
 const ROLE_REPEATS = [['every hour', 'Every hour'], ['every 3 hours', 'Every 3 hours'], ['every 6 hours', 'Every 6 hours'], ['every day at 03:00', 'Every day at 03:00'], ['every monday at 08:00', 'Every week, Monday 08:00']];
 const roleData = new Map();  // ticket id -> {at, busy, rev, data}
@@ -216,13 +215,6 @@ function roleChatRows(t, data) {
   const st = typeof state === 'object' && state ? state : {};
   const rows = liveChatModel(t, st.me || '', liveChatMine(st.runs?.[t.id], liveChatSent.get(t.id)))
     .filter(r => !(r.w === 'e' && r.text === 'The helper started'));  // the run card says it
-  for (const e of array(t.history)) {
-    const text = String(e?.text || '');
-    if (/^human:/.test(String(e?.by || '')) && text.startsWith(ROLE_NOTE)) {
-      rows.push({w:'y', text:text.slice(ROLE_NOTE.length), at:e.at, who:e.by === st.me ? '' : liveChatWho(e.by)});
-      rows.push({w:'e', text:'Saved for the next run', at:e.at});
-    }
-  }
   for (const r of data?.runs || []) if (r.at) rows.push({w:'run', run:r, at:r.at});
   return rows.map((r, n) => [r, n]).sort((a, b) => (liveChatTime(a[0].at) - liveChatTime(b[0].at)) || (a[1] - b[1])).map(x => x[0]);
 }
@@ -242,13 +234,19 @@ function roleChatPanel(t, data, openQs) {
   const thread = h('div', {className:'live-chat', role:'log', 'aria-label':'Runs and messages of ' + clean(t.title), tabindex:'0', 'data-key':'role-thread', 'data-role-thread':t.id},
     out.length ? out : h('p', {className:'meta live-chat-empty'}, 'No runs or messages yet.'),
     openQs.map(q => ticketQuestion(t, q)));
-  const input = h('input', {className:'input', type:'text', maxlength:'1500', 'aria-label':'Tell it something for the next run', placeholder:'Tell it something for the next run', 'data-key':'role-say-' + t.id});
-  const form = h('form', {className:'role-say', 'data-key':'role-say'}, input, h('button', {type:'submit', className:'btn primary sm'}, 'Send'));
+  // the words typed are the ticket's one draft, as in every other place of its chat (onechat.js)
+  const input = h('input', {className:'input', type:'text', maxlength:'1500', value:liveMsgDraft.get(t.id) || '', 'data-live-msg-text':t.id, 'aria-label':'Tell it something for the next run', placeholder:'Tell it something for the next run', 'data-key':'role-say-' + t.id});
+  input.addEventListener('input', () => oneDraft(t.id, input.value, input));
+  const form = h('form', {className:'role-say', 'data-key':'role-say'}, input, h('button', {type:'submit', className:'btn outline sm'}, 'Send to next run'));
   form.onsubmit = async e => {
     e.preventDefault();
     const input = e.currentTarget.querySelector('input'), text = input.value.trim(); if (!text) return;
-    const result = await act('log', {ticket:t.id, text:ROLE_NOTE + text});
-    if (result.ok) { input.value = ''; window.orch.toast('Saved. It reads this when the next run starts.', 'ok'); }
+    const send = e.currentTarget.querySelector('button');
+    if (send.disabled) return;  // Enter twice: one line
+    send.disabled = true;
+    let result;
+    try { result = await liveNextRunSend(t.id, text); } finally { send.disabled = false; }
+    if (result.ok) { if (input.value.trim() === text) { input.value = ''; oneDraft(t.id, ''); } window.orch.toast('Saved. It reads this when the next run starts.', 'ok'); }
     else window.orch.toast(typeof changeError === 'function' ? changeError(result) : 'Not saved. Try again.', 'error');
   };
   const next = data?.schedule?.next?.[0];
