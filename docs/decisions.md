@@ -3,6 +3,9 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-25 (ORCH-4506, owner picked draft A "Glide" of three): **every tab of a Space has the same head, and the tabs
+  glide.** The one-line head on a Space's Review tab (ORCH-4410 draft D, 17 Dec) is gone, on a phone too. The line slides
+  to the picked tab and the page moves along the tab order; rows glide only after a person's action, never on a refresh.
 - 2026-12-23 (ORCH-5290, owner pick A on q1): **a test instance has its own personal skills folder.** A dev or
   test install with `ORCH_HOME_STRICT` and `ORCH_HOME` under `<account home>/.orch-test` shows and changes the agent
   tools' personal files of its own `HOME` there, never the account's. Every other start keeps the account's home.

@@ -306,6 +306,11 @@ input[type=checkbox],input[type=radio]{width:16px;height:16px;accent-color:var(-
 .tabs{display:flex;align-items:stretch;gap:16px;border-bottom:1px solid var(--border);flex-wrap:wrap}
 .tabs a,.tabs button{min-height:40px;padding:8px 4px;background:none;border:0;border-bottom:2px solid transparent;color:var(--text-muted);text-decoration:none;display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:500}
 .tabs [aria-selected=true],.tabs [aria-current=page]{border-bottom-color:var(--brand);color:var(--text)}
+/* .tabs.glide: the line is one mark per tab that can slide to the next (motion.js orch.tabsGlide) */
+.tabs.glide [role=tab]{position:relative}
+.tabs.glide [aria-selected=true]{border-bottom-color:transparent}
+.tabs.glide [aria-selected=true]::after{content:'';position:absolute;inset:auto 0 -2px;height:2px;background:var(--brand);transform-origin:left center;pointer-events:none}
+@media(forced-colors:active){.tabs.glide [aria-selected=true]::after{background:Highlight}}
 .tabs sup{font:13px var(--font-ui);color:var(--text-muted);vertical-align:baseline;margin-left:4px}
 /* Narrow screens: tabs stay one row and scroll sideways inside their bar, never wrap to a second row (ORCH-1693).
    ORCH-3742: a cut row says so. components.js marks a row that scrolls [data-more], and the edge that hides tabs
