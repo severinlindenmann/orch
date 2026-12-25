@@ -44,7 +44,7 @@ RUNS_ITSELF_FILES = (
 
 BRIEF = """You work alone on one orch ticket; nobody answers questions in this session.
 You run on a spare computer, not the one the ticket lives on. Your folder holds the project's last commit,
-without history. Read the project's instruction files first (AGENTS.md, CLAUDE.md); they bind you.
+without history. Read the project's instruction files first (such as AGENTS.md); they bind you.
 There is no orch, no ticket store, no GitHub sign-in and no way back: do not try them. Stop every program you
 started. Never print, write or commit a key.
 
