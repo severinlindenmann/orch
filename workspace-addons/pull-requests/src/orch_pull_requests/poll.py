@@ -382,9 +382,7 @@ def keep_queue_verdict(root: Path, data: dict) -> None:
     for url, r in data["prs"].items():
         if r.get("state") != "OPEN" or r.get("status") in ("checks failed", "draft", "closed", "merged"):
             continue
-        mine = store.find(rows, store.canonical(url))
-        sha = r.get("head_sha")
-        if mine and mine.get("state") == store.OUT and sha and mine.get("red_head") == sha:
+        if store.red_for(rows, url, r.get("head_sha") or ""):
             r["status"] = "checks failed"
 
 

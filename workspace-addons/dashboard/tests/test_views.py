@@ -140,12 +140,14 @@ def test_a_good_view_is_kept_and_renewed_in_the_background(ws, fake_orch, monkey
     assert p.pull("scheduler")["state"] == "ok" and len(runs) == 1
     assert p.pull("scheduler")["state"] == "ok" and len(runs) == 1  # young: no new pull
     p.last["scheduler"]["fetched"] -= views.VIEW_FRESH + 1
-    assert p.pull("scheduler")["state"] == "ok"  # older: served at once ...
+    got = p.pull("scheduler")
+    assert got["state"] == "ok" and got["old"] is True  # older: served at once, and says so ...
     for _ in range(100):  # ... and renewed in the background
         if len(runs) == 2 and not p.inflight:
             break
         time.sleep(0.02)
     assert len(runs) == 2 and time.time() - p.last["scheduler"]["fetched"] < 5
+    assert "old" not in p.pull("scheduler")  # renewed: not old any more
     p.forget()
     assert p.pull("scheduler")["state"] == "ok" and len(runs) == 3  # after an action: pulled before answering
 
