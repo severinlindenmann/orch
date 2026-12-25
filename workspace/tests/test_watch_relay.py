@@ -195,7 +195,7 @@ def test_an_event_for_a_ticket_that_is_busy_for_a_moment_starts_it_on_the_next_p
         assert run("relay", "inbox")[0] == 0
     assert starts == [tid]
     assert len(_watch_texts(rel, "ack")) == 1
-    assert tickets.load(ws, tid)["ext"]["relay"]["watch_event"]["ref"] == "MKT-7"
+    assert [e["ref"] for e in tickets.load(ws, tid)["ext"]["relay"]["watch_events"]] == ["MKT-7"]
 
 
 def test_an_event_marks_the_ticket_as_from_outside(ws, run, rel, new_ticket, starts):

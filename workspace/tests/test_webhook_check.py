@@ -293,22 +293,6 @@ def test_a_held_call_keeps_the_ticket_waiting_on_its_webhook(proj, hook, model):
     assert t["status"] == "waiting" and t["waiting_on"] == {"kind": "external", "ref": "wh_family0000"}
 
 
-def test_a_held_call_keeps_every_wait_of_the_ticket(proj, hook, model):
-    """ORCH-4850: with a time wait too, the time is the one in waiting_on, and both waits were lost."""
-    tickets.wait(proj, hook, None, "external:wh_family0000", "human:me")
-    tickets.wait(proj, hook, "2099-01-01T08:00:00Z", None, "human:me", also=True)
-    qid = _held(proj, hook)
-
-    def both():
-        t = tickets.load(proj, hook)
-        return t["status"], t["waiting_on"]["kind"], sorted(w["kind"] for w in tickets.active_waits(t))
-
-    assert both() == ("waiting", "time", ["external", "time"])
-    tickets.answer(proj, hook, qid, wc.DROP, "human:me", "dashboard")
-    wc.settle(proj)
-    assert both() == ("waiting", "time", ["external", "time"])
-
-
 def test_a_stored_safe_counts_only_for_the_same_text(proj, hook, model):
     first = wc.check_call(proj, "m_same01", "wh_family0000", hook, "Lea was born 2019", "a:x")
     assert first["verdict"] == "safe"

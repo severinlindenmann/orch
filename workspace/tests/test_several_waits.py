@@ -289,6 +289,7 @@ def test_a_settled_question_names_the_ticket_still_waited_on_by_its_key(proj, ru
     assert f"on ticket {key}" in line and other not in line
 
 
+@pytest.mark.parametrize("answer, status", [("Remove the wait", "waiting"), ("Start anyway", "ready")])
 def test_the_answer_about_one_wait_settles_only_that_one(proj, run, new_ticket, starts, answer, status):
     other, tid = new_ticket("crew"), new_ticket("lead")
     assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
