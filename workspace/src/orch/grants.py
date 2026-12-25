@@ -47,8 +47,6 @@ ACTION_ALIASES = {
     "requests": "make_ticket",
     "start": "start_ticket",
     "work": "start_ticket",
-    "update": "update_orch",
-    "updates": "update_orch",
     "watch": "watch_ticket",
 }
 # update_orch (ORCH-3016, orch.updaterequest): an update request of that workspace runs without asking; this
@@ -168,8 +166,8 @@ def sender_id(root: Path, typed: str) -> str:
     ]
     wanted = typed.strip().casefold()
     hits = [w for w in rows if str(w.get("name") or "").strip().casefold() == wanted]
-    # a workspace is matched before a phone of the same name, as `orch relay send` does (relay.resolve)
-    hits = [w for w in hits if w["id"].startswith("ws_")] or hits
+    # unlike `orch relay send`, a workspace never wins over a phone of the same name: an Always is a standing
+    # right, and a workspace can be named like the person's phone
     if len(hits) == 1:
         return hits[0]["id"]
     if hits:

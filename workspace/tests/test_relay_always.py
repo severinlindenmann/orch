@@ -265,6 +265,21 @@ def test_two_of_one_name_ask_for_the_id(ws):
         grants.give(ws, "Twin", "make_ticket", by="human:Severin")
 
 
+def test_a_workspace_named_like_a_phone_is_not_picked_for_it(ws):
+    f = ws / ".agents" / "skills" / "orch-relay" / "workspaces.json"
+    d = {
+        "self": ME,
+        "workspaces": [{"id": MGMT, "name": "iPhone"}],
+        "phones": [{"id": PHONE, "name": "iPhone"}],
+    }
+    f.write_text(json.dumps(d))
+    with msgtrust.as_person(), pytest.raises(Refused, match="Type the id instead"):
+        grants.give(ws, "iPhone", "make_ticket", by="human:Severin")
+    with msgtrust.as_person(), pytest.raises(Refused, match="There is no action"):
+        grants.give(ws, MGMT, "update", by="human:Severin")  # a right to update orch is never a short word
+    assert grants.listing(ws) == []
+
+
 def test_the_dashboard_grant_gives_an_always_and_a_helper_cannot(ws, run, rel, monkeypatch):
     from orch import ownerpick, tickets
 
