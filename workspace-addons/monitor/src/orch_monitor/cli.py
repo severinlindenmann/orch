@@ -96,7 +96,7 @@ def own_ticket() -> str | None:
 
 
 # The cleans a helper may run itself (by hand or through its own rule); every other entry is the person's.
-HELPER_CLEANS = ("test-homes", "pytest-temp", "vm-run-logs")
+HELPER_CLEANS = ("test-homes", "pytest-temp", "vm-run-logs", "orch-data")
 
 
 def helpers_own(r: dict) -> bool:

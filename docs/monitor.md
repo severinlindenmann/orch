@@ -64,6 +64,8 @@ One plain JSON file per rule in `.orch/addons/monitor/rules/<id>.json` (schema
 | b-vm-run-logs | Windows test run folders older than 3 days | clean | **on** (q4) |
 | b-uv-cache, b-npm-cache | the caches over 5 / 3 GB | clean (prune / verify) | try run |
 | b-simulators | Simulator devices whose system is gone | clean (`simctl delete unavailable`) | try run |
+| b-simulator-systems | Simulator systems not used for 14 days | clean (`simctl runtime delete`) | try run |
+| b-xcode-build-data | Xcode build data of projects not built for 14 days | clean | try run |
 | b-helper-worktrees | helper copies over 20 GB | suggest | on |
 | b-orch-folders | the workspace's `.orch` over 10 GB | tell | on |
 | b-others-down | another computer does not answer for 3 min | tell | on |
@@ -82,6 +84,9 @@ A person switches a built-in rule on or off (`orch monitor rule on|off <id>`); t
 | vm-run-logs | `~/.orch-test/winvm-runs/20*` | untouched 3 days |
 | uv-cache, npm-cache | `uv cache prune` (both uv caches), `npm cache verify` | a fixed command, no path |
 | simulators-unavailable | `xcrun simctl delete unavailable` | a fixed command |
+| simulator-systems | `xcrun simctl runtime delete --notUsedSinceDays 14` | a fixed command; needs an Xcode that has it |
+| xcode-build-data | `~/Library/Developer/Xcode/DerivedData/<project>-<28 letters>` | untouched 14 days, and neither Xcode nor a build runs |
+| orch-data | this workspace's old run logs, left-over temp files, details of old runs | past their limit (`orch doctor data`); the core also does it once a day by itself |
 | orch-folders, helper-worktrees | sizes only | never cleaned |
 
 A size is exact when the 3-second walk sees the whole folder. A bigger folder is estimated from folders picked at

@@ -739,6 +739,7 @@ HINTS = {
     "doctor workspace": 'do what a "to do" row says, then run orch doctor workspace again',
     "doctor setup": "orch doctor pass --dry-run",
     "doctor clean": "orch doctor",
+    "doctor data": "orch config set data.run_days 7 keeps run logs shorter (7, 30, 90 or 365 days)",
     "doctor remove-temp": "orch ticket list",
     "doctor stop-pids": "orch ticket list",
     "logins": _logins,
