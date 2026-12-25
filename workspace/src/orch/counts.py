@@ -434,7 +434,8 @@ def now(root) -> dict:
         rows = needs.needs(root)  # every needs row, as Home draws them: work that stopped and broken add-ons
     except Exception:  # noqa: BLE001 - an add-on that cannot answer: the core rows alone
         rows = stuck.rows(root, shown)
-    return summary(shown, live_runs(root), hidden=quiet(root, shown), stopped=rows, **blocked_inputs(root))
+    c = summary(shown, live_runs(root), hidden=quiet(root, shown), stopped=rows, **blocked_inputs(root))
+    return {**c, "broken_files": tickets.broken_files(root)}  # what these numbers leave out (ORCH-5108)
 
 
 def blocked_inputs(root) -> dict:
