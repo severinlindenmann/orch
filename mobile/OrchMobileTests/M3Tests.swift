@@ -619,7 +619,7 @@ final class M3HelperTests: XCTestCase {
         let cfg = URLSessionConfiguration.ephemeral; cfg.protocolClasses = [StubURLProtocol.self]
         var f = PublishFetcher(session: URLSession(configuration: cfg)); f.maxBytes = 1000
         do { _ = try await f.load(link); XCTFail("over the cap") } catch { XCTAssertEqual(error as? PublishError, .broken) }
-        XCTAssertEqual(PublishFetcher.maxBlobBytes, 100 * 1_048_576 + 65_536 + 36)
+        XCTAssertEqual(PublishFetcher.maxBlobBytes, 100 * (1_048_576 + 16) + 65_536 + 84)
     }
     func testAgentLinksOpenOnlyAsWebAddresses() {
         func link(_ raw: String) -> ArtifactItem { ArtifactItem(TicketSnapshot.Attachment(kind: "pr", title: "PR", url: raw)) }
