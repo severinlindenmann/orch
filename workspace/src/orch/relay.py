@@ -2995,13 +2995,16 @@ def _send_closed(root: Path, qmid: str, tid: str, reason: str | None, at: float 
         log_send_failure(root, f"taken back {fixed['id']} failed", exc)
         status = getattr(exc, "status", None)
         final = isinstance(status, int) and 400 <= status < 500 and status not in (403, 408, 429)
-        if at is not None and not final:  # an older relay (403), busy (429) or a server fault: later again
+        if not final:  # an older relay (403), busy (429), a server fault, a full disk: later again
+            # The take-back command (`at` None) frees it too: it was left claimed for good, the sweep skips
+            # a claimed record, and the phone kept the card of a question nobody waits for.
+            again = (time.time() if at is None else at) + CLOSE_RETRY
 
             def free(asked):
                 rec = asked.get(qmid)
                 if isinstance(rec, dict) and rec.get("taken_back_msg") == fixed:
                     rec["taken_back_retry"] = rec.pop("taken_back_msg")
-                    rec["close_after"] = at + CLOSE_RETRY
+                    rec["close_after"] = again
 
             _asked_edit(root, free)
             return None
@@ -3970,7 +3973,9 @@ def _unsettled_device_writes(root: Path, messages: list) -> set[str]:
 def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
     """Download, save every message first, journal the new ids, then ack. Marks nothing seen."""
     wait = max(0, min(30, wait))
-    messages, cut = _inbox_pages(root, wait)
+    with net.server_time() as clock:
+        messages, cut = _inbox_pages(root, wait)
+    relay_ms = max(clock, default=None)  # our own clock may be behind: a laptop that just woke (ORCH-5840)
     later = _unsettled_device_writes(root, messages) if cut else set()
     from orch import keepkey, msgtrust
 
@@ -3990,7 +3995,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         # the decisive check, here and not on the relay: only a verified (or, before the cut-over, unsigned)
         # message is ever saved where the rest of orch reads it (ORCH-1202)
         try:
-            v = msgtrust.check_incoming(root, m, hold_unlisted=True)
+            v = msgtrust.check_incoming(root, m, hold_unlisted=True, relay_ms=relay_ms)
         except Refused as e:  # the trust list cannot be read: leave it on the relay for the next pull
             log_send_failure(root, "check of a received message", e)
             continue
@@ -4533,15 +4538,23 @@ def _working_add(root: Path, mid: str, to: str, tid: str, general: bool, kind: s
         _v3_save(root, st)
 
 
+def _working_drop(root: Path, mid: str) -> None:
+    """Take one waiting "working" note out of the phone state as it is on disk NOW. send_working saved the
+    copy it read at its start after each send: what another process wrote while a send was on the network
+    (a new phone text's ack, its "working" note, its saved files) was put back to the old copy."""
+    st = _v3_state(root)
+    if st["working"].pop(mid, None) is not None:
+        _v3_save(root, st)
+
+
 def send_working(root: Path) -> list[str]:
     """The "working" update for phone texts whose agent run has started: the text went into a run
     (kind item: its queued input was delivered) or the run of a new ticket exists (kind run). Once each."""
-    st = _v3_state(root)
     sent = []
-    for mid, w in list(st["working"].items()):
+    for mid, w in list(_v3_state(root)["working"].items()):
         tid, ready = w.get("ticket"), False
         if time.time() - float(w.get("at", 0)) > WORKING_DAYS * 86400 or not _ticket_exists(root, tid):
-            st["working"].pop(mid)
+            _working_drop(root, mid)
             continue
         if w.get("kind") == "run":
             rec = runs.read(root, tid)
@@ -4549,20 +4562,18 @@ def send_working(root: Path) -> list[str]:
         else:
             item = next((i for i in runs._pending_read(root, tid) if i["id"] == "p_" + mid[2:]), None)
             if item is None:
-                st["working"].pop(mid)
+                _working_drop(root, mid)
                 continue
             ready = bool(item.get("delivered_at"))
         if not ready:
             continue
-        st["working"].pop(mid)
-        _v3_save(root, st)  # first: never twice
+        _working_drop(root, mid)  # first: never twice
         with contextlib.suppress(Refused):
             if w.get("general"):
                 send_text(root, w["to"], "Working on it", None, "working", mid, general=True)
             else:
                 send_text(root, w["to"], "Working on it", tid, "working", mid)
             sent.append(mid)
-    _v3_save(root, st)
     return sent
 
 
@@ -4830,7 +4841,7 @@ def _phone_drop(root: Path, msg: dict, who: str, final: bool) -> tuple[str, str]
 
     try:
         r = inbox_drop.from_phone(root, msg, who, fetch, final)
-    except Transient:
+    except (Transient, LockBusy):  # the list is busy: the next pull saves it
         raise
     except Refused as e:  # e.g. the Inbox is full today: the phone hears why, nothing is kept
         _ack_once(root, mid, frm, "", True, f"Not saved in the Inbox: {e}"[:300])
