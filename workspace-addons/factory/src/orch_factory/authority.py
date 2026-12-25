@@ -131,14 +131,16 @@ def check_frozen(file_kind, value):
     _caps(value, file_kind)
 
 
-def expected(order, kind, rel, h, data):
-    """(text, options, action) Factory must have asked for this frozen file; anything else has no authority."""
+def expected(order, kind, rel, h, data, proposal=None):
+    """(text, options, action) Factory must have asked for this frozen file; anything else has no authority.
+    `proposal`: the frozen proposal a person started; the ship stop says from it what Ship it does (ORCH-5114)."""
     folder, prefix, file_kind = FOLDERS[kind]
     m = re.fullmatch(rf"{folder}/{re.escape(order)}/{prefix}([1-9][0-9]*)\.json", rel)
     if not m or not isinstance(data, dict) or data.get("kind") != file_kind:
         raise Refused("A Factory question does not match its frozen file.", "tampered")
     check_frozen(file_kind, data)
-    text, options = render(kind, data, int(m[1]))
+    ship = proposal["ship"] if proposal and file_kind == "stop" and data["stage"] == "ship" else None
+    text, options = render(kind, data, int(m[1]), ship)
     action = {"order": order, "file": rel, "hash": h}
     if kind == "factory:autopilot":
         action["days"] = data["limits"]["days"]
@@ -221,6 +223,7 @@ def entries(store, ticket, journal=None):
     if set(asked) - superseded - present:
         raise Refused("A recorded Factory question is missing.", "tampered")
     result = []
+    begun = None  # the proposal a person started: its question always comes before the stops it led to
     for q in ticket.get("questions", []):
         row = asked.get(q["id"])
         if not row or q["id"] in superseded:
@@ -236,7 +239,7 @@ def entries(store, ticket, journal=None):
             raise Refused("The frozen Factory file has changed or is missing.", "tampered")
         try:
             data = json.loads(raw)
-            text, options, action = expected(ticket["id"], row["kind"], row["file"], row["hash"], data)
+            text, options, action = expected(ticket["id"], row["kind"], row["file"], row["hash"], data, begun)
         except (ValueError, UnicodeError):
             raise Refused("A frozen Factory file is not valid.", "tampered") from None
         except Refused as error:
@@ -247,6 +250,8 @@ def entries(store, ticket, journal=None):
         if not asked_as_frozen(q, row["kind"], data, n, text, options):
             raise Refused("A Factory question's text does not match its frozen file.", "tampered")
         result.append({"q": q, "row": row, "data": data, "n": n})
+        if begun is None and human_start(q):
+            begun = data
     leads = {e["row"]["kind"] for e in result if e["row"]["kind"] in LEAD}
     if len(leads) > 1:
         raise Refused("This order has both run and autopilot questions.", "tampered")
