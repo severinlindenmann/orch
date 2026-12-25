@@ -83,3 +83,6 @@ Rules
 - Words are the same in sentences: "Needs you (2)", "Answered Yes · Marco · phone", "Evidence on this task".
 - The agent's own text (what it writes in a ticket) is not rewritten. Only words that orch itself puts on screen follow the table.
 - Add a word here first, then in the UI; the test list is in `brand/tests/test_wording.py`.
+- A plain word in the last column is banned on every dashboard page (`e2e/dash_page_health.cjs`), also when the row
+  is about the phone. To ban it in one place only, add a note in brackets: `Merge (on a Review card)`. A new plain
+  word also goes into `PAGE_WIDE` in `brand/tests/test_wording.py`.

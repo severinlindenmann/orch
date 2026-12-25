@@ -305,6 +305,7 @@ def test_the_page_smoke_runs_only_when_the_group_touches_focus_or_insights():
         "e2e/focus_d/steps.cjs",  # group 2409 of 21 Nov: red on GitHub in the Focus click-through
         "e2e/dash_sync_card.cjs",
         "e2e/headless.cjs",
+        "docs/wording.md",  # ORCH-6151: its plain words are banned on every dashboard page
         # group 2718 of 23 Nov: the Chat contacts cache in the dashboard broke the Focus Chat step on GitHub
         "workspace-addons/dashboard/src/orch_dashboard/data.py",
         "workspace-addons/dashboard/src/orch_dashboard/web/pages/liveterm.js",
