@@ -33,7 +33,8 @@ SERVER_OPS = {
     "update.check.dismiss",
 }
 OWNERS = sorted((set(actions.OPS) | SERVER_OPS) - actions.EVERYONE_OPS - {"addon.act"})
-# Ops the owner's own password or relay sign-in never had: only the sign-in link's session (ORCH-1486, 4190, 4320)
+# Ops the owner's own password or relay sign-in never had: only the sign-in link's session (ORCH-1486, 4190, 4320);
+# addon.link without `do` counts as one from a link, its made-here half has its own test (ORCH-5304)
 LINK_ONLY = {op for op in OWNERS if op.startswith("people.")} | {"relay.web_app", "addon.link"}
 TERM = {
     "/api/term/input": {"ticket": "t_abc123", "data": "!id\r"},
@@ -117,6 +118,62 @@ def test_the_owner_is_never_refused_by_the_rule(live, monkeypatch, door):  # noq
         st, _, body = req(port, "POST", "/api/act", {"op": op, "args": {}}, **kw)
         assert (st, body) == (422, b"ran"), (op, st, body)
     assert ran == [(op, True) for op in ops]
+
+
+ADDON_DO = {
+    "own_read": {"name": "printer"},
+    "own_on": {"name": "printer", "expect": "c" * 64},
+    "read": {"link": "https://example.org/a.git"},
+    "add": {"link": "https://example.org/a.git", "name": "printer", "commit": "a" * 40, "expect": "c" * 64},
+    "look": {"name": "printer"},
+    "update": {"name": "printer", "expect": "c" * 64},
+    "back": {"name": "printer"},
+}
+
+
+@pytest.mark.parametrize("who", ["link", "relay-owner", "password-owner", "relay-member", "password-member"])
+def test_made_here_is_the_owners_on_any_sign_in_and_a_link_only_the_sign_in_links(live, monkeypatch, who):  # noqa: F811
+    """ORCH-5304: one op, two rules. Both walls (the server's and run_op's) are the real ones here."""
+    root, start, _calls = live
+    port = start()
+    assert set(ADDON_DO) == set(actions.ADDON_LINK_DO)
+    ran = []
+    monkeypatch.setattr(
+        actions,
+        "addon_link",
+        lambda r, b, args, session: (ran.append((args["do"], session)), (422, "ran", None))[1],
+    )
+    door, _, right = who.partition("-")
+    if door == "link":
+        kw = _link(root, port)
+    else:
+        c, p = (
+            _relay_signin(monkeypatch, right)
+            if door == "relay"
+            else _password(monkeypatch, owner=right == "owner")
+        )
+        kw = {"cookie": c, "page": p}
+    may = set(ADDON_DO) if door == "link" else set(actions.ADDON_OWN_DO) if right == "owner" else set()
+    for do, more in ADDON_DO.items():
+        ran.clear()
+        body = {"op": "addon.link", "args": {"do": do, **more}}
+        st, _, text = req(port, "POST", "/api/act", body, **kw)
+        if do in may:
+            assert (st, text, ran) == (422, b"ran", [(do, True)]), (who, do, st, text)
+            if door != "link":  # the cookie alone, without the page key, turns nothing on
+                assert req(port, "POST", "/api/act", body, cookie=kw["cookie"])[0] == 403 and len(ran) == 1
+        else:
+            why = (
+                actions.ADDON_OWN_OWNER_ONLY if do in actions.ADDON_OWN_DO else actions.ADDON_LINK_OWNER_ONLY
+            )
+            assert (st, text.decode(), ran) == (403, why, []), (who, do, st, text)
+
+
+@pytest.mark.parametrize(
+    "args", [None, [], {}, {"do": None}, {"do": ["own_on"]}, {"do": "own_on "}, {"do": "new"}]
+)
+def test_an_add_on_click_that_is_not_plainly_made_here_needs_the_sign_in_link(args):
+    assert actions.addon_link_refusal(args, link=False, owner=True) == actions.ADDON_LINK_OWNER_ONLY
 
 
 @pytest.mark.parametrize("path", sorted(TERM))
@@ -313,7 +370,7 @@ def _cards(root):
 CARD_ARGS = {
     "answer": lambda tid, q: {"ticket": tid, "question": q, "answer": "Yes", "digest": "a" * 64},
     "review.answer": lambda tid, q: {"ticket": tid, "key": q, "verdict": "ok", "digest": "a" * 64},
-    "question.discard": lambda tid, q: {"ticket": tid, "question": q},
+    "question.discard": lambda tid, q: {"ticket": tid, "question": q, "digest": "a" * 64},
 }
 
 

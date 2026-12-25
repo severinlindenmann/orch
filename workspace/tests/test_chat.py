@@ -129,6 +129,15 @@ def test_phone_and_helper_texts_are_in_the_day_file_and_history(proj, run, conn)
     assert len(chat.read_day(proj, today)["messages"]) == 2
 
 
+def test_a_phone_text_is_answered_on_the_model_of_its_chat(proj, run, conn, monkeypatch):
+    from orch import chatlist
+
+    monkeypatch.setattr(chat, "_takes_model", lambda root: True)
+    chatlist.keep_next_model(proj, "haiku")  # what an earlier message in another chat asked for
+    _general(proj, conn, run, "Kannst du pruefen?")
+    assert chatlist.next_model(proj) == "sonnet"  # its own chat is on auto: fast
+
+
 def test_own_dashboard_text_shows_in_chat_and_queues_human_input(proj, run, conn):
     code, out, _ = run("chat", "say", "Bitte den Bericht", "--json", "--by", "human:marco")
     assert code == 0 and json.loads(out)["sent"] is True

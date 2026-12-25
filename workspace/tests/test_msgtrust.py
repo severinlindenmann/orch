@@ -6,6 +6,7 @@ or bypassed. Every refusal below is the receiving workspace's own.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import time
 
@@ -1310,6 +1311,61 @@ def test_unsigned_from_a_workspace_is_refused_by_default_as_needing_an_update(ws
     assert code == 0 and json.loads(out) == {"refuse_unsigned": True, "default": True}
 
 
+def _contact_line(run, name: str = "Reports") -> str:
+    code, out, _ = run("relay", "contacts")
+    assert code == 0
+    return next(line for line in out.splitlines() if line.startswith(name))
+
+
+@pytest.mark.unsigned_refused_default
+def test_needs_an_orch_update_ends_once_the_workspace_is_accepted(ws, run, rel, person):
+    """ORCH-5613: an old peer that was updated has a key; once a person accepts it the hint is no longer
+    true. The refusal itself stays on the refused list."""
+    rel.inbox.append(_plain())
+    inbox(run)
+    assert "needs an orch update" in _contact_line(run)
+    accept(ws, PEER)
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    assert c["state"] == "accepted" and c["unsigned"] == 0
+    assert "needs an orch update" not in _contact_line(run)
+    assert msgtrust.refused(ws)[-1]["code"] == "missing_signature"
+
+
+@pytest.mark.unsigned_refused_default
+def test_needs_an_orch_update_ends_with_its_first_verified_signed_message(ws, run, rel):
+    """ORCH-5613: after its update the workspace signs; its first message that verifies (the paired key is
+    taken in on first contact) ends the hint, with no step by a person."""
+    rel.inbox.append(_plain())
+    inbox(run)
+    assert "needs an orch update" in _contact_line(run)
+    m = signed_msg(SEED_PEER)
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] in handled_ids(ws)
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    assert c["unsigned"] == 0 and "needs an orch update" not in _contact_line(run)
+    assert "last_unsigned" not in msgtrust._load(ws)["contacts"][PEER]
+
+
+def test_from_a_newer_orch_ends_once_a_later_message_is_read(ws, run, rel, person):
+    """ORCH-5613: after this computer's orch was updated the peer's next message is read fine, so "update
+    orch on this computer" is no longer true. Another refused one in between keeps the hint."""
+    accept(ws, PEER)
+    rel.inbox.append(signed_msg(SEED_PEER, later_field={"x": 1}))
+    inbox(run)
+    assert "from a newer orch: update orch on this computer" in _contact_line(run)
+    rel.inbox.append(signed_msg(SEED_EVIL))  # not from its key: refused, nothing was read
+    inbox(run)
+    assert "from a newer orch" in _contact_line(run)
+    m = signed_msg(SEED_PEER)
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] in handled_ids(ws)
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    assert c["newer"] == 0 and "from a newer orch" not in _contact_line(run)
+    assert "last_newer" not in msgtrust._load(ws)["contacts"][PEER]
+
+
 @pytest.mark.unsigned_refused_default
 def test_an_accepted_workspace_that_suddenly_sends_unsigned_is_not_valid(ws, run, rel, person):
     accept(ws, PEER)
@@ -1431,6 +1487,109 @@ def test_first_message_from_an_unlisted_sender_is_held_while_the_relay_is_away(w
     out = inbox(run)  # nothing new on the relay: the pull still settles the waiting one
     assert m["id"] in handled_ids(ws) and m["id"] in {x["id"] for x in out}
     assert msgtrust.held(ws) == [] and m["id"] in _arrived_ids(ws)
+
+
+def test_a_message_let_in_by_a_refresh_outside_a_pull_reaches_inbox_since(ws, run, rel, monkeypatch):
+    """ORCH-5606: the pull's own refresh failed, the message is held and acked. `orch relay refresh` (what
+    the inbox notice says to run) lets it in: it is journaled there, or no watcher on --since ever hears."""
+    from orch import relay
+    from orch.errors import Refused
+
+    def away(root):
+        raise Refused("The relay could not be reached.")
+
+    rel.snapshot["workspaces"]["workspaces"].append(_dir_entry(NEWBIE, SEED_NEWBIE, "kunde-b"))
+    m = signed_msg(SEED_NEWBIE, frm=NEWBIE, body={"text": "test 2"})
+    rel.inbox.append(m)
+    real = relay.refresh
+    monkeypatch.setattr(relay, "refresh", away)
+    inbox(run)
+    assert m["id"] in rel.acked and m["id"] not in handled_ids(ws)
+    monkeypatch.setattr(relay, "refresh", real)
+    assert run("relay", "refresh")[0] == 0
+    assert m["id"] in handled_ids(ws) and msgtrust.held(ws) == []
+    assert m["id"] in _arrived_ids(ws)
+    code, out, err = run("relay", "inbox", "--since", "0", "--json")
+    assert code == 0, err
+    assert m["id"] in {x["id"] for x in json.loads(out)["items"]}
+
+
+def test_a_refresh_that_fails_halfway_still_journals_what_it_let_in(ws, run, rel, monkeypatch):
+    """ORCH-5606: two senders' messages waited, saving the second one fails. The first is already let in and
+    acked, so the failing refresh has to journal it."""
+    from orch import net, relay
+    from orch.errors import Refused
+
+    def away(root):
+        raise Refused("The relay could not be reached.")
+
+    held = []
+    for seed, frm, name in ((SEED_NEWBIE, NEWBIE, "kunde-b"), (SEED_EVIL, "ws_kundec0001", "kunde-c")):
+        rel.snapshot["workspaces"]["workspaces"].append(_dir_entry(frm, seed, name))
+        held.append(signed_msg(seed, frm=frm, body={"text": "hello"}))
+    rel.inbox.extend(held)
+    real = relay.refresh
+    monkeypatch.setattr(relay, "refresh", away)
+    inbox(run)
+    monkeypatch.setattr(relay, "refresh", real)
+    first, second = sorted(held, key=lambda m: m["from"])
+    write = net.write_json
+
+    def locked_file(path, data, *rest):
+        if path.name == f"{second['id']}.json" and path.parent.name == "inbox":
+            raise OSError("in use")
+        return write(path, data, *rest)
+
+    monkeypatch.setattr(net, "write_json", locked_file)
+    with contextlib.suppress(OSError):
+        run("relay", "refresh")
+    assert first["id"] in handled_ids(ws) and second["id"] not in handled_ids(ws)
+    assert first["id"] in _arrived_ids(ws)
+
+
+def _late_delegate(seed: bytes, frm: str) -> dict:
+    two_hours = int(time.time() * 1000) - 2 * 3600_000
+    return signed_msg(seed, frm=frm, type_="delegate", body={"text": "Run it"}, created_ms=two_hours)
+
+
+def _not_started(rel, mid: str, to: str) -> bool:
+    told = [
+        x
+        for x in rel.sent
+        if x.get("type") == "text"
+        and x.get("reply_to") == mid
+        and (x["body"].get("update") or {}).get("kind") == "failure"
+    ]
+    return len(told) == 1 and told[0]["to"] == to and told[0]["body"]["text"] == relay.NOT_STARTED_LATE
+
+
+def test_a_late_delegate_from_a_sender_only_the_relay_lists_is_answered_not_started(ws, run, rel):
+    """ORCH-5606: held for the list, acked, then refused as an unknown key and nobody was told. The listed
+    key signed it, it is only late: refused as expired like an accepted sender's, and the sender hears it."""
+    rel.snapshot["workspaces"]["workspaces"].append(_dir_entry(NEWBIE, SEED_NEWBIE, "kunde-b"))
+    late = _late_delegate(SEED_NEWBIE, NEWBIE)
+    rel.inbox.append(late)
+    inbox(run)
+    assert late["id"] in rel.acked and late["id"] not in handled_ids(ws) and msgtrust.held(ws) == []
+    assert msgtrust.refused(ws)[-1]["id"] == late["id"] and msgtrust.refused(ws)[-1]["code"] == "expired"
+    assert _not_started(rel, late["id"], NEWBIE)
+    inbox(run)
+    assert _not_started(rel, late["id"], NEWBIE)  # once
+
+
+def test_a_late_first_delegate_from_a_listed_sender_is_answered_not_started(ws, run, rel):
+    late = _late_delegate(SEED_OTHER, OTHER)  # on our list since connect, never wrote before
+    rel.inbox.append(late)
+    inbox(run)
+    assert msgtrust.refused(ws)[-1]["code"] == "expired" and _not_started(rel, late["id"], OTHER)
+
+
+def test_a_late_delegate_signed_with_another_key_is_still_an_unknown_key(ws, run, rel):
+    late = _late_delegate(SEED_EVIL, OTHER)
+    rel.inbox.append(late)
+    inbox(run)
+    assert msgtrust.refused(ws)[-1]["code"] == "unknown_key"
+    assert not [x for x in rel.sent if x.get("reply_to") == late["id"]]
 
 
 def test_an_unlisted_forgery_is_refused_after_the_refresh_and_logged(ws, run, rel):

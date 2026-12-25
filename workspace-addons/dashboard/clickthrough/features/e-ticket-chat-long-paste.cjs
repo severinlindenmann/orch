@@ -16,7 +16,7 @@ module.exports = {
     must(text.length > 5000, 'the paste is not long');
 
     await open('#chat/' + tid);
-    const box = page.locator(`[data-chat-box="${tid}"] textarea`);
+    const box = page.locator(`[data-one-chat="${tid}"] [data-live-msg-text]`);
     await box.waitFor({ timeout: 20000 });
     await box.focus();
     await page.keyboard.insertText(text);  // the browser's own edit: a maxlength would cut it here, as for a person
@@ -40,6 +40,6 @@ module.exports = {
     must(got.said.some(s => /Read it and carry on/.test(s) && s.length < 2000), 'the chat line does not tell the helper to read the file');
 
     await reload();
-    await page.locator('.chat-log .msg-file', { hasText: 'message-' }).first().waitFor({ timeout: 20000 });
+    await page.locator('.one-chat .live-chat .msg-file', { hasText: 'message-' }).first().waitFor({ timeout: 20000 });
   },
 };
