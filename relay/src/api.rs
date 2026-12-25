@@ -717,7 +717,7 @@ async fn post_message_v2(
         if msg["from"].as_str() != Some(&me) {
             return Err(forbidden("`from` must be the authenticated workspace."));
         }
-        // ORCH-5809: the signed words of the push ride beside the message, never part of it
+        // ORCH-5809: the workspace's own copy of the push's words rides beside the message, never part of it
         let copy = msg.as_object_mut().and_then(|o| o.remove("push_envelope"));
         // with an envelope: checked like v1 and handed on (ORCH-2743, msgsig.md); with "envelopes only" on,
         // a message without one is refused as for v1

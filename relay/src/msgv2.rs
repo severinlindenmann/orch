@@ -1432,10 +1432,10 @@ pub fn push_form(m: &Value) -> Option<Value> {
     Some(q)
 }
 
-/// ORCH-5809: a message that says more than its summary still shows its words: the workspace signs a copy of
+/// ORCH-5809: a message that says more than its summary still shows its words: the workspace seals a copy of
 /// them alone (msgsig.md "Push copy", purpose `push`) and sends it as `push_envelope`. It rides as the push's
 /// envelope only when its bytes say exactly what the relay reads from the message itself, so no detail and no
-/// link beyond the summary reaches Apple. The phone checks the signature.
+/// link beyond the summary reaches Apple. The phone checks the envelope.
 pub fn add_push_copy(q: &mut Value, m: &Value, copy: Option<&Value>) {
     let Some(copy) = copy else { return };
     if !m["envelope"].is_object() || q.get("envelope").is_some() {

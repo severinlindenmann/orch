@@ -1,5 +1,5 @@
 {
- "about": "ORCH-5809: the signed copy of a push's words (contracts/msgsig.md 'Push copy'). copy is what the workspace signs for message, and the only thing the relay lets ride for it. Replayed by relay/tests/push_copy.rs and workspace/tests/test_push_copy.py.",
+ "about": "ORCH-5809: the copy of a push's words (contracts/msgsig.md 'Push copy'). copy is what the workspace seals for message, and the only thing the relay lets ride for it. Replayed by relay/tests/push_copy.rs and workspace/tests/test_push_copy.py.",
  "cases": [
   {
    "name": "question with details",

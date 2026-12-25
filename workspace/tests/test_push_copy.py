@@ -1,5 +1,5 @@
-"""ORCH-5809: the signed copy of a push's words (contracts/msgsig.md "Push copy"). The vectors are replayed by the
-relay too (relay/tests/push_copy.rs)."""
+"""ORCH-5809: the signed copy of a push's words (contracts/msgsig.md "Push copy"). The vectors are
+replayed by the relay too (relay/tests/push_copy.rs)."""
 
 import json
 from pathlib import Path
