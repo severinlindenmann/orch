@@ -406,12 +406,14 @@ def test_several_tickets_opened_in_a_row_are_answered_by_one_wait(proj, run, new
     real_pull, real_sync = relay._pull, relay.sync_phone_views
 
     def pull(root, wait):
+        if not wait:  # the looks between the steps before the wait (ORCH-5826)
+            return [], {}
         waits.append(wait)
         conn.inbox.append(coming.pop(0))
         return real_pull(root, 0)
 
     monkeypatch.setattr(relay, "_pull", pull)
-    monkeypatch.setattr(relay, "sync_phone_views", lambda root: before.append(1) or real_sync(root))
+    monkeypatch.setattr(relay, "sync_phone_views", lambda root, *a: before.append(1) or real_sync(root, *a))
     got = relay.since(proj, 0, 30)
     assert len(waits) == 3 and len(coming) == 1, "two opens, then the text ends the wait"
     assert before == [1], "the work before the wait ran once"

@@ -95,11 +95,13 @@ def ticket(root, order):
 
 
 def tickets(root):
+    """Every ticket with its whole history (105 MB at 10,000 tickets): only `reconcile` needs those without
+    Factory's data; every other caller asks own_tickets (ORCH-5741)."""
     return call(root, "ticket", "list", "--all")
 
 
 def own_tickets(root):
-    """Only the tickets with Factory's data (orders and their crew), without reading every ticket (ORCH-603).
+    """Only the tickets with Factory's data (orders, their crew and asks), without reading every ticket (ORCH-603).
     An orch without `--ext` refuses it: then the full list."""
     try:
         return call(root, "ticket", "list", "--all", "--ext", "factory")
