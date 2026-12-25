@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from orch import runs, tickets, triage
+from orch import brake, runs, tickets, triage
 from orch.errors import Refused
 
 T = datetime(2026, 11, 17, 9, 0, tzinfo=UTC)
@@ -129,6 +129,18 @@ def test_start_without_a_run_only_opens_the_ticket(proj, run, started):
     assert code == 0 and r["started"] is False and r["why"] == "" and r["id"].startswith("t_")
     assert started == []
     assert triage.open_triage(proj) == r["ticket"]
+
+
+@pytest.mark.parametrize("extra", [(), ("--no-run",)])
+def test_a_triage_opened_while_paused_says_a_person_has_to_start_it(proj, run, extra):
+    # ORCH-5387: nothing starts it, also not after orch resume
+    _mk(proj, "Something open", description="x")
+    brake.pause(proj, "human:tester")
+    code, out, _ = run("triage", "--start", "--by", "agent:claude", *extra)
+    assert code == 0
+    key = triage.open_triage(proj)
+    assert f"a person has to start it: orch run start {key}" in out
+    assert "the workspace is paused" in out and "waits for a helper" not in out
 
 
 def test_nothing_open_is_refused(proj, started):

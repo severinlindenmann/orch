@@ -18,7 +18,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import devexpert, history, runs, tickets
+from orch import brake, devexpert, history, runs, tickets
 from orch import text as textmod
 from orch.errors import Refused
 
@@ -308,4 +308,5 @@ def start(
         except Exception as e:  # noqa: BLE001 - busy, paused or no helper: the ticket waits in line
             why = " ".join(str(e).split())[:160]
     return {"ticket": t.get("key") or tid, "id": tid, "open": len(res["rows"]), "lanes": list(lanes),
-            "findings": len(res["findings"]), "started": started, "why": why}  # fmt: skip
+            "findings": len(res["findings"]), "started": started, "why": why,
+            "paused": brake.paused(root) is not None}  # fmt: skip
