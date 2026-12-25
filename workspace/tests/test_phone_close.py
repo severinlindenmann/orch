@@ -200,15 +200,17 @@ def test_a_new_review_round_closes_the_old_one_only(proj, run, conn):  # noqa: F
     assert [m["reply_to"] for m in _closed(conn)] == [rounds[0]]
 
 
-def test_cards_stale_from_before_clear_over_a_few_pulls(proj, run, conn):  # noqa: F811
+def test_cards_stale_from_before_clear_over_a_few_pulls(proj, run, conn, monkeypatch):  # noqa: F811
     """Questions answered in orch before this existed: the sweep finds them all, CLOSE_MAX a pull."""
-    n = relay.CLOSE_MAX + 5
+    # 4, not the real 20: making 25 tickets took over 180 s on a slow Windows machine (release 103)
+    monkeypatch.setattr(relay, "CLOSE_MAX", 4)
+    n = relay.CLOSE_MAX + 2
     for i in range(n):
         tid = _new_ticket(run, f"Old question {i}")
         _ask(run, tid)
         assert run("answer", tid, "q1", "CSV", "--by", "human:me")[0] == 0
     assert len(relay.sync_closed(proj)) == relay.CLOSE_MAX
-    assert len(relay.sync_closed(proj)) == 5
+    assert len(relay.sync_closed(proj)) == 2
     assert relay.sync_closed(proj) == []
     assert len({m["reply_to"] for m in _closed(conn)}) == n
 

@@ -85,12 +85,12 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
             PRIMARY KEY(hash, person));",
     )?;
     // The address the relay may send people back to (admin "Dashboard address"), and the person a phone belongs to.
-    let _ = c.execute("ALTER TABLE workspaces ADD COLUMN dashboard_url TEXT", []);
+    crate::store::add_column(c, "workspaces", "dashboard_url TEXT")?;
     // ORCH-4461: its other addresses (a JSON list); `dashboard_url` stays the main one, the one every list shows
-    let _ = c.execute("ALTER TABLE workspaces ADD COLUMN dashboard_more TEXT", []);
-    let _ = c.execute("ALTER TABLE phones ADD COLUMN person_id TEXT", []);
+    crate::store::add_column(c, "workspaces", "dashboard_more TEXT")?;
+    crate::store::add_column(c, "phones", "person_id TEXT")?;
     // ORCH-4844: the network that started the flow (`addr_site`), for `make_room`
-    let _ = c.execute("ALTER TABLE signin_flows ADD COLUMN site TEXT", []);
+    crate::store::add_column(c, "signin_flows", "site TEXT")?;
     // ORCH-4504: a workspace a phone or browser dropped itself, or that dropped it (a lost phone): it stays off that
     // device's derived list until the device is removed
     c.execute(
@@ -98,16 +98,10 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         [],
     )?;
     // ORCH-4504: the person's "Phones and browsers" switch, on by default
-    let _ = c.execute(
-        "ALTER TABLE people ADD COLUMN devices INTEGER NOT NULL DEFAULT 1",
-        [],
-    );
+    crate::store::add_column(c, "people", "devices INTEGER NOT NULL DEFAULT 1")?;
     // The person's generation: raised by every admin Reset, carried in the ticket and the check, so after a Reset
     // the person is signed out of every workspace.
-    let _ = c.execute(
-        "ALTER TABLE people ADD COLUMN gen INTEGER NOT NULL DEFAULT 0",
-        [],
-    );
+    crate::store::add_column(c, "people", "gen INTEGER NOT NULL DEFAULT 0")?;
     Ok(())
 }
 
@@ -1256,6 +1250,7 @@ async fn edit_person(
     // the web app and phone reach follow the rights at once, in the same transaction (ORCH-4140, ORCH-4504)
     crate::webapp::sync(&tx, &app.key)?;
     tx.commit()?;
+    app.notify.notify_waiters();
     Ok(Json(person_json(&c, &id)?))
 }
 
@@ -1287,6 +1282,7 @@ async fn reset_person(
     tx.commit()?;
     // a Reset signs every browser of the person out (ORCH-4140)
     end_web_devices(&c, &app.key, &id)?;
+    app.notify.notify_waiters();
     crate::places::end_handovers(&c, &id);
     let mut p = person_json(&c, &id)?;
     p["setup_url"] = url.into();

@@ -41,6 +41,19 @@ const pages = JSON.parse(fs.readFileSync(specFile, 'utf8'));
       });
       if (pg.card && !(await p.locator('.other-card').getByRole('button', { name: 'Download file' }).isVisible())) layout.push('no Download file button');
       if (shots) await p.screenshot({ path: `${shots}/p10-${pg.name}-${w}.png`, fullPage: true });
+      // ORCH-4248: on a phone only the header line stays above the file; File info brings the footer and the whole name back
+      const info = p.locator('#file-info');
+      if (await info.count()) {
+        const shown = () => Promise.all(['.pf-foot', '.pf-detail'].map(s => p.locator(s).isVisible()));
+        const phone = w < 700;
+        if (await info.isVisible() !== phone) layout.push(`File info is ${phone ? 'missing' : 'shown'} at ${w}`);
+        if (phone) {
+          if ((await shown()).some(Boolean)) layout.push('the footer or the details show before File info is pressed');
+          await info.click();
+          if (!(await shown()).every(Boolean)) layout.push('File info does not bring the footer and the details back');
+          if (shots) await p.screenshot({ path: `${shots}/p10-${pg.name}-${w}-info.png`, fullPage: true });
+        }
+      } else if (await p.locator('.pf-actions').count()) layout.push('no File info button');
       out.push({ name: pg.name, width: w, found, missing: pg.expect.filter(t => !found.includes(t)), hscroll, layout, errors });
       await p.close();
     }

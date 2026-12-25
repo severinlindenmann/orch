@@ -553,12 +553,17 @@ def test_a_list_row_draws_the_edit_prompt_and_delete_for_an_item_id(tmp_path):
     assert prompt[0]["data"]["verb"] == "edit" and prompt[0]["data"]["promptLabel"] == "Edit lesson"
     assert prompt[0]["data"]["value"].startswith("Run the web tests") and prompt[0]["text"] == "Edit"
     rm = [n for n in nodes if n["tag"] == "button" and n["data"].get("addonAct")]
-    assert [(n["data"]["verb"], n["data"]["target"]) for n in rm] == [("rm", "l_k2m9q4"), ("rm", "l_a1b2c3")]
+    assert [(n["data"]["verb"], n["data"]["target"]) for n in rm] == [
+        ("use", "l_s4t5u6"),  # a suggested change (ORCH-4728): Use it and Delete, no Edit
+        ("rm", "l_s4t5u6"),
+        ("rm", "l_k2m9q4"),
+        ("rm", "l_a1b2c3"),
+    ]
     # the row with a source ticket opens (the ticket link sits inside, ORCH-2099); the row with nothing to open
     # shows its buttons at the end of the row, no accordion to expand first (#863)
     assert sum(n["tag"] == "details" for n in nodes) == 1
     acts = [n for n in nodes if n["cls"] == "row-acts"]
-    assert [[k["text"] for k in a["kids"]] for a in acts] == [["Edit", "Delete"]]
+    assert [[k["text"] for k in a["kids"]] for a in acts] == [["Use it", "Delete"], ["Edit", "Delete"]]
 
 
 @node
@@ -591,9 +596,8 @@ def test_the_edit_prompt_is_not_drawn_for_unsafe_arguments(tmp_path):
     ]
     for args in bads:
         v = json.loads(LESSONS.read_text())
-        v["blocks"][0]["items"] = [
-            {"title": "T", "actions": [{"label": "Edit", "action": {"op": "addon.prompt", "args": args}}]}
-        ]
+        item = {"title": "T", "actions": [{"label": "Edit", "action": {"op": "addon.prompt", "args": args}}]}
+        v["blocks"] = [{**v["blocks"][0], "items": [item]}]  # only this row: the example has more lists
         nodes = list(walk(run(tmp_path, v)))
         assert not [n for n in nodes if n["data"].get("addonPrompt")], args
 
