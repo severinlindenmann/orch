@@ -446,8 +446,9 @@ _SHORT_FLAGS = {  # the letter alone (-pX: X is the value) or after boolean lett
 # the next list item after "--token", : a quoted string, an already hidden value, else up to the item's end
 _ITEM_VAL = re.compile(r"\"(?:[^\"\\\n]|\\.)*+\"?|'[^'\n]*+'?|`[^`\n]*+`?|\[hidden\]|[^\s,\])]++")
 # ORCH-5888: in program code an unquoted list item after the quoted flag is a name (`"--token", rel.token`),
-# never a written value. Only a whole plain or dotted name the list goes on after.
-_NAME_ITEM = re.compile(r"[A-Za-z_]\w*+(?:\.[A-Za-z_]\w*+)*+(?=\s*+[,)\]])")
+# never a written value. Only a whole plain or dotted name of letters and `_` the list goes on after: a word
+# with a digit stays a value (a commented-out line may hold one).
+_NAME_ITEM = re.compile(r"[A-Za-z_]++(?:\.[A-Za-z_]++)*+(?=\s*+[,)\]])")
 # A shell argument can concatenate quoted and bare pieces. Hide the whole argument, including curly
 # quotes copied from prose, rather than leaving the piece after a closing quote visible (ORCH-2952).
 _FLAG_VAL = re.compile(

@@ -1514,6 +1514,7 @@ def find(
     test: bool = False,
     markup: bool = False,
     style: bool = False,
+    program: bool = False,
 ) -> list[dict]:
     """[{kind, line}] (line from 1, one entry per kind and line), in text order. Pattern kinds first, then any
     other line the phone view's scrub would change (key=value, spaced values, flag values), then lines that
@@ -1531,7 +1532,10 @@ def find(
     With markup=True (a web page, is_markup) the text of an inline JavaScript <script> is read as code=True
     reads it, the rest of the page as before (script_parts, ORCH-3206). With style=True (a style sheet,
     is_style) its selectors are read with code=True, its declarations and comments as before (style_parts,
-    ORCH-3452). Every other detector is unchanged."""
+    ORCH-3452). Every other detector is unchanged.
+    program=True only when a file NAME proves the text is program code: an unquoted name as the list item after
+    a quoted secret option is then a variable (ORCH-5888). Never set from code=True alone, which callers also
+    use for mixed text (challenger.hold_back), and never for a fenced block."""
     from orch import phone_view
 
     found: dict[tuple[int, str], None] = {}
@@ -1563,7 +1567,8 @@ def find(
                 )
             if code or shape:  # ORCH-2499/2511: a secret name counts only with a value of a value's shape
                 hit = any(
-                    phone_view._scrub_text(f, kv=False, code=bool(as_code)) != f or _kv_shape(f, as_code, test)
+                    phone_view._scrub_text(f, kv=False, code=program and as_code is True) != f
+                    or _kv_shape(f, as_code, test)
                     for f in dict.fromkeys(forms)
                 )
             else:
@@ -1736,7 +1741,13 @@ def find_in_diff(diff: str, root: Path | None = None, *, whole: bool = False) ->
         for read, code in ways:
             text = "\n".join(t for _, t in read)
             for h in find(
-                text, shape=True, code=code, test=test, markup=is_markup(name), style=is_style(name)
+                text,
+                shape=True,
+                code=code,
+                program=code,
+                test=test,
+                markup=is_markup(name),
+                style=is_style(name),
             ):
                 n = read[h["line"] - 1][0]
                 if not marks or lines[n - 1][:1] in marks:
@@ -2147,6 +2158,7 @@ def _scan_bytes(
                         strict=strict,
                         labels=labels,
                         code=code,
+                        program=code,
                         shape=True,
                         test=test,
                         markup=markup and not start,

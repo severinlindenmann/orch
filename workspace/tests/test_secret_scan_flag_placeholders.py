@@ -150,12 +150,13 @@ WRITTEN_IN_CODE = [
     f'cmd = ["deploy", "{TOKEN_OPT}", 48151623]',
     f"deploy {TOKEN_OPT} hunter2",
     f'run("deploy {TOKEN_OPT} hunter2")',
+    f'# args: ["{PW_OPT}", Summer2026]',  # a commented-out value with a digit
 ]
 
 
 @pytest.mark.parametrize("line", NAMES_IN_CODE)
 def test_a_name_after_a_token_option_in_code_is_no_secret(line):
-    assert secretscan.find(line, code=True, shape=True) == []
+    assert secretscan.find(line, code=True, program=True, shape=True) == []
     # the phone view cannot know it reads code, and a text that is not code stays strict
     assert phone_view._scrub_text(line) != line
     assert secretscan.find(line, shape=True) != []
@@ -163,4 +164,16 @@ def test_a_name_after_a_token_option_in_code_is_no_secret(line):
 
 @pytest.mark.parametrize("line", WRITTEN_IN_CODE)
 def test_a_written_value_after_a_token_option_in_code_stays_refused(line):
-    assert secretscan.find(line, code=True, shape=True) != []
+    assert secretscan.find(line, code=True, program=True, shape=True) != []
+
+@pytest.mark.parametrize("line", NAMES_IN_CODE)
+def test_code_reading_without_a_file_name_stays_strict(line):
+    # mixed text read with code=True (the challenger's bundle) and fenced blocks keep the rule
+    assert secretscan.find(line, code=True) != []
+    assert secretscan.find(f"```python\n{line}\n```", shape=True) != []
+
+
+@pytest.mark.parametrize(("name", "hit"), [("app.py", False), ("deploy.yaml", True)])
+def test_the_file_name_decides_for_a_file(name, hit):
+    data = f'args: ["{PW_OPT}", swordfish]\n'.encode()
+    assert bool(secretscan.scan_file(data, name=name)[0]) is hit
