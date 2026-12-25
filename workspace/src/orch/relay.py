@@ -8418,7 +8418,7 @@ def done(root: Path, mid: str) -> dict:
                     commands.started(root, msg, tid)
             elif tid is None and v2:
                 # put aside while it waited: its card closes on the phones too
-                commands.note(root, msg, "refused", where="workspace", reason="Put aside in the workspace")
+                commands.note(root, msg, "refused", where="workspace", reason=commands.PUT_ASIDE)
             if v2 and commands.is_open_chat(root, msg):
                 commands.open_chat_done(root, msg, tid)  # orch adds the members itself (ORCH-2678)
             res["ticket"] = tid
