@@ -14,18 +14,20 @@ import importlib
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from orch import agentsdata, config, launchenv
+from orch import agentsdata, config, launchenv, procs
 from orch.errors import Refused
 from orch.session_ids import SESSION_ID_RE, valid_session_id
 
@@ -737,7 +739,8 @@ def trust_folder(
     Returns "set", "already", "none" (nothing declared) or "skipped" (file missing, unreadable or changing).
 
     Only the one key is set. The file belongs to the tool, which may write it at the same moment: read it,
-    merge, re-read just before an atomic replace and give up (never clobber) when it changed meanwhile."""
+    merge, re-read just before an atomic replace and give up (never clobber) when it changed meanwhile. All
+    under the tool's own lock (tool_lock): of two starts at once, none loses its entry (ORCH-5763)."""
     t = ((load(name, root).get("live") or {}).get("trust")) if name else None
     if not t:
         return "none"
@@ -754,40 +757,125 @@ def trust_folder(
     keys = [folder if k == "{folder}" else k for k in t["path"]]
     if f.is_symlink():
         return "skipped"  # never replace a link with a file
-    for _ in range(3):
-        try:
-            raw = f.read_bytes()
-            doc = json.loads(raw)
-        except (OSError, ValueError):
-            return "skipped"
-        if not isinstance(doc, dict):
-            return "skipped"
+    said = "skipped"
+
+    def mark(doc: dict) -> bool:
+        nonlocal said
         node = doc
         for k in keys[:-1]:
             nxt = node.get(k)
             if nxt is None:
                 nxt = node[k] = {}
             if not isinstance(nxt, dict):
-                return "skipped"
+                return False
             node = nxt
         if node.get(keys[-1]) is True:
-            return "already"
+            said = "already"
+            return False
         node[keys[-1]] = True
-        tmp = f.with_name(f".{f.name}.orch-{os.getpid()}.tmp")
+        return True
+
+    if not f.is_file():
+        return said
+    # most starts find the entry there: say so without taking the tool's lock
+    try:
+        node = json.loads(_read_busy(f))
+    except (OSError, ValueError):
+        return said
+    for k in keys:
+        node = node.get(k) if isinstance(node, dict) else None
+    if node is True:
+        return "already"
+    with tool_lock(f) as got:
+        return "set" if got and _change_json(f, mark) else said
+
+
+TOOL_LOCK_OLD = 60  # seconds after which a left-over lock folder beside a tool's file no longer counts
+TOOL_LOCK_WAIT = 3.0  # a start waits this long for the tool, or another start, to finish its write
+
+
+@contextlib.contextmanager
+def tool_lock(f: Path, wait: float | None = None):
+    """One writer at a time for a file that belongs to an agent tool: the tool's own lock, a folder
+    `<file>.lock` beside it, so the tool itself waits as well (ORCH-5763). Yields False when it could not be
+    had within `wait` seconds (TOOL_LOCK_WAIT): then nothing may be written. A lock left behind long ago is
+    taken over (_take_over)."""
+    lock = f.with_name(f.name + ".lock")
+    end = time.monotonic() + (TOOL_LOCK_WAIT if wait is None else wait)
+    got = False
+    while True:
+        try:
+            lock.mkdir()
+            got = True
+            break
+        except FileExistsError:
+            if _take_over(f, lock):
+                got = True
+                break
+        except OSError:  # Windows: a lock that is just being removed says "access denied" for a moment
+            if os.name != "nt":
+                break
+        if time.monotonic() >= end:
+            break
+        time.sleep(0.02)
+    try:
+        yield got
+    finally:
+        if got:
+            with contextlib.suppress(OSError):
+                lock.rmdir()
+
+
+def _take_over(f: Path, lock: Path) -> bool:
+    """Take a lock folder that was left behind. One orch writer at a time judges its age and replaces it:
+    two that both saw the old one would otherwise remove each other's new lock."""
+    with contextlib.suppress(OSError):
+        if time.time() - lock.stat().st_mtime < TOOL_LOCK_OLD:
+            return False
+        with procs.file_lock(f.with_name(f.name + ".orch-takeover"), wait=0) as alone:
+            if alone and time.time() - lock.stat().st_mtime >= TOOL_LOCK_OLD:
+                lock.rmdir()
+                lock.mkdir()
+                return True
+    return False
+
+
+def _read_busy(f: Path) -> bytes:
+    """The file's bytes. Windows refuses a read in the moment another start puts its own version in place:
+    waited out, or this start would give up without its entry (ORCH-5763)."""
+    return procs._wait_free(f.read_bytes)
+
+
+def _change_json(f: Path, change: Callable[[dict], bool], tries: int = 3) -> bool:
+    """Apply `change` to the JSON object in `f` (it returns False when there is nothing to write) and put the
+    file in place in one step. A file that is malformed stays untouched, one that changed meanwhile is read
+    again. The temporary name is this one write's own: two threads never share it (ORCH-5763)."""
+    for _ in range(tries):
+        try:
+            raw = _read_busy(f)
+            doc = json.loads(raw)
+        except (OSError, ValueError):
+            return False
+        if not isinstance(doc, dict) or not change(doc):
+            return False
+        tmp = f.with_name(f".{f.name}.orch-{secrets.token_hex(6)}.tmp")
         try:
             mode = f.stat().st_mode & 0o777
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-            with os.fdopen(fd, "w", encoding="utf-8") as out:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as out:
                 json.dump(doc, out, indent=2, ensure_ascii=False)
-            if f.read_bytes() != raw:
-                continue  # the tool wrote meanwhile: read again
-            os.replace(tmp, f)
-            return "set"
+            with contextlib.suppress(OSError):
+                os.chmod(tmp, mode)  # the file keeps its own mode, whatever the umask
+            if _read_busy(f) != raw:
+                continue  # written meanwhile: read again
+            procs.replace(tmp, f)
+            return True
         except OSError:
-            return "skipped"
+            return False
         finally:
-            tmp.unlink(missing_ok=True)
-    return "skipped"
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)
+    return False
 
 
 def _encode_folder(folder: Path) -> str:
@@ -826,11 +914,35 @@ def forget_folder(name: str, folder: Path, base: Path, environ: Mapping[str, str
         tr = (a.get("live") or {}).get("trust")
         if tr and tr.get("path", [None])[-2:-1] == ["{folder}"]:
             tb = Path(env.get(tr.get("dir_env") or "", "") or env.get("HOME") or Path.home())
-            if _drop_json_key(tb / tr["file"], [*tr["path"][:-2]], str(folder)):
+            if _forget_trust(tb / tr["file"], tr, folder):
                 done.append(f"{name}: trust entry")
+            if environ is None and tr.get("dir_env"):  # a start on a stored subscription marked it there too
+                from orch import acctrun
+
+                for d in acctrun.every_own_folder(name):
+                    if _forget_trust(d / tr["file"], tr, folder):
+                        done.append(f"{name}: trust entry of an account")
     except Exception:  # noqa: BLE001 - cleanup of traces is best effort
         pass
     return done
+
+
+def _forget_trust(f: Path, trust: dict, folder: Path) -> bool:
+    parents = [*trust["path"][:-2]]
+
+    def there() -> bool:  # most accounts never saw this copy: look before taking the tool's lock
+        try:
+            node = json.loads(_read_busy(f))
+        except (OSError, ValueError):
+            return False
+        for k in parents:
+            node = node.get(k) if isinstance(node, dict) else None
+        return isinstance(node, dict) and str(folder) in node
+
+    if f.is_symlink() or not there():
+        return False
+    with tool_lock(f) as got:
+        return got and _drop_json_key(f, parents, str(folder))
 
 
 def _rm_tree_nofollow(d: Path) -> bool:
@@ -844,33 +956,17 @@ def _drop_json_key(f: Path, parents: list[str], key: str) -> bool:
     replace after a re-read check; a link, a malformed file or a file that changed meanwhile: untouched."""
     if f.is_symlink() or not f.is_file():
         return False
-    for _ in range(3):
-        try:
-            raw = f.read_bytes()
-            doc = json.loads(raw)
-        except (OSError, ValueError):
-            return False
+
+    def drop(doc: dict) -> bool:
         node = doc
         for k in parents:
             node = node.get(k) if isinstance(node, dict) else None
         if not isinstance(node, dict) or key not in node:
             return False
         del node[key]
-        tmp = f.with_name(f".{f.name}.orch-{os.getpid()}.tmp")
-        try:
-            mode = f.stat().st_mode & 0o777
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-            with os.fdopen(fd, "w", encoding="utf-8") as out:
-                json.dump(doc, out, indent=2, ensure_ascii=False)
-            if f.read_bytes() != raw:
-                continue
-            os.replace(tmp, f)
-            return True
-        except OSError:
-            return False
-        finally:
-            tmp.unlink(missing_ok=True)
-    return False
+        return True
+
+    return _change_json(f, drop)
 
 
 def screen(name: str, root: Path | None, text: str, tid: str) -> dict | None:

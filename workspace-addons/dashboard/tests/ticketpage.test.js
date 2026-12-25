@@ -445,7 +445,7 @@ test("O-12 improved: the quiet … holds Edit, Move up / down, Won't do (its rea
   const calls = [];
   const h = (tag, attrs = {}, ...kids) => ({tag, attrs, hidden:!!attrs.hidden, children:kids.flat(Infinity).filter(x => x != null && x !== false), listeners:{}, setAttribute(k,v){this.attrs[k]=v;}, addEventListener(type, fn){this.listeners[type] = fn;}, focus(){}, select(){}, contains(){return false;}});
   const t = {id:'t_test', checklist:[{id:'c1', text:'First', done:true}, {id:'c2', text:'Second', done:false}, {id:'c3', text:'Skip this', wont_do:true, state:'doing', reason:'No longer needed'}]};
-  const c = context({h, clean:String, ticketActor:() => '', taskProofChips:() => null, state:{runs:{}}, locks:new Set(), ticketOf:() => t, render(){}, setTimeout:() => 0,
+  const c = context({h, clean:String, ticketActor:() => '', taskProofChips:() => null, state:{runs:{}, tickets:[]}, fullTickets:new Map(), locks:new Set(), ticketOf:() => t, render(){}, setTimeout:() => 0,
     document:{querySelector:() => null, querySelectorAll:() => [], addEventListener(){}}, oneLine:(v, n) => String(v ?? '').slice(0, n), act:async (op, args) => { calls.push([op, args]); return {ok:true}; }});
   vm.runInContext(source.slice(source.indexOf('async function toggleTask'), source.indexOf('function localUrl')), c);
   vm.runInContext(source.slice(source.indexOf('// A change request (origin'), source.indexOf('// "+ Add task"')), c);

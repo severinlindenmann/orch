@@ -596,6 +596,7 @@ test('decision first: You decide, If you wait and What matters lead the card; li
   assert.equal(card.children.indexOf(box), card.children.indexOf(head) + 1, 'the facts come right under the decision');
   const more = card.querySelector('.swipe-more');
   assert.ok(more, 'one More menu');
+  assert.ok(more.matches('.menu.menu-layer') && more.querySelector('.menu-pop'), 'it opens in the top layer, inside the screen (ORCH-5705)');
   assert.deepEqual(more.querySelectorAll('.menu-item').map(words).map(s => s.trim()), ['Mockup', 'Open']);
   assert.equal(card.querySelector('.swipe-foot-row').children.filter(x => x.tag === 'a').length, 0, 'no loose link buttons');
   assert.ok(host.querySelector('.swipe-act.ok'), 'the answers stay in the bar');
@@ -778,6 +779,18 @@ test('ideas: everything sorted is a plain Save; the answer reads as counts', asy
   const vm2 = {}; vm.runInNewContext(readFileSync(new URL('../static/widgets.js', import.meta.url), 'utf8'), {window: vm2.window = {UI: {}}, document: doc, setTimeout, clearTimeout, performance, console, Promise});
   assert.equal(vm2.window.UI.ideasWord({keep: [1, 3], no: [2]}, 3), '2 kept, 1 no');
   assert.equal(vm2.window.UI.ideasWord({keep: [1], no: [], later: [2]}, 5), '1 kept, 0 no, 4 for later');
+});
+// ORCH-4983: triage's card: each line has its own answers, sent as the very words; no switch needed, one line is enough
+const linesCard = extra => ideasCard({title: 'Triage', ideas: ['A waits for B', 'C looks like D', 'E had no change'], ideaWords: [['Move B to To do', 'Stop waiting', 'Leave'], ['Same ticket', 'Different'], ['Park until 21 Jan', 'Drop', 'Keep']], ...extra});
+test('lines with their own answers: those words are on the buttons and in the answer', async () => {
+  const {host, okBtn, decided} = deck([linesCard(), linesCard({id: 'q8'})]);
+  const rows = host.querySelectorAll('.swipe-idea');
+  const words = [...rows].map(r => [...r.querySelectorAll('button')].map(b => b.textContent));
+  assert.deepEqual(words, [['Move B to To do', 'Stop waiting', 'Leave'], ['Same ticket', 'Different'], ['Park until 21 Jan', 'Drop', 'Keep']]);
+  rows[0].querySelectorAll('button')[1].click(); rows[1].querySelectorAll('button')[1].click();
+  assert.match(okBtn.textContent, /Save, 1 not answered/);
+  okBtn.click(); await new Promise(r => setTimeout(r, 200));
+  assert.deepEqual(JSON.parse(JSON.stringify(decided)), [{id: 'q7', v: 'ok', note: {picks: {1: 'Stop waiting', 2: 'Different'}}}]);
 });
 test('ideas: switch off draws the plain list and Looks good, as before', () => {
   const {host, okBtn} = deck([ideasCard()]);
@@ -977,6 +990,12 @@ test('ORCH-3775: results count in plain words (no yes-word), one line per kind o
   assert.deepEqual(tallyLines(host), ['2 look good', '1 not done']);
   assert.doesNotMatch(host.querySelector('.swipe-done').textContent, /approv/i);
   assert.ok(noBtn);
+});
+test('ORCH-5634: a result closed with Close it counts as closed, never as "looks good"; a draft keeps its word', async () => {
+  const {host, okBtn} = deck([check('a'), draft('b')]);
+  okBtn.click(); await wait(160);
+  host.querySelector('.swipe-act.ok').click(); await wait(160);
+  assert.deepEqual(tallyLines(host), ['1 looks good', '1 closed']);
 });
 test('ORCH-3775: the finish card words of widgets.js hold no yes-word', () => {
   const src = readFileSync(new URL('../static/widgets.js', import.meta.url), 'utf8');

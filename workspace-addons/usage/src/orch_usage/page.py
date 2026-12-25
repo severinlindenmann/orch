@@ -67,7 +67,7 @@ def history_rows(root: Path, at: datetime | None = None) -> list[dict]:
             # ORCH-3740: a lease line from before the fix (no 'switching' field) must not say switching happens while
             # Switch by itself is off; newer lines carry the state they were written in and are shown as they are
             what = computer.lease_words(lease.group(1), False) + (lease.group(2) or "")
-        text = what[:1].upper() + what[1:] if label == "Usage" else f"{label}: {what}"
+        text = store.history_words({**r, "what": what})
         ws = r.get("workspace")
         if isinstance(ws, str) and ws and ws != here and what.startswith("switched to"):
             text = f"{computer.words(ws)['switched']}: {r.get('before') or '?'} → {r.get('after') or label}"
@@ -226,7 +226,7 @@ def status_line(
     }
 
 
-def _bars(row: dict) -> list[dict]:
+def _bars(row: dict, tz=None) -> list[dict]:
     """One bar per use window or limit: how far it is, against which limit, and when it starts again."""
     limits = {lim["period"]: lim for lim in row["rule"]["limits"]}
     bars = []
@@ -239,6 +239,7 @@ def _bars(row: dict) -> list[dict]:
             bar.update(unit="$", used=u.get("spent"), estimated=bool(u.get("estimated")), note=u.get("note"))
             if lim and lim["period"] == "until":
                 bar["until"] = lim.get("until")
+                bar["until_local"] = store.last_day(lim.get("until"), tz)  # the day typed, never the UTC day
             elif lim and lim["period"] == "month":  # when the month's credit starts again (its reset day)
                 bar["resets_at"] = store.utc_text(store.month_window(lim, datetime.now(UTC))[1])
         if lim:
@@ -314,6 +315,20 @@ def _full_until(row: dict) -> str | None:
         if isinstance(u.get("pct"), (int, float)) and u["pct"] >= 100
     ]
     return max(full) if full else None
+
+
+def _stop_until(acc: dict) -> str | None:
+    """When a subscription at a stop of its own takes helpers again: the last reset of the windows at their stop, since
+    all must be open. None when none is at its stop, or a reset is not known."""
+    at_stop = [
+        str(b.get("resets_at") or "")
+        for b in acc["bars"]
+        if b.get("limit_unit") == "%"
+        and isinstance(b.get("used"), (int, float))
+        and isinstance(b.get("limit"), (int, float))
+        and b["used"] >= b["limit"]
+    ]
+    return max(at_stop) if at_stop and all(at_stop) else None
 
 
 def _state(row: dict) -> str:
@@ -486,7 +501,7 @@ def build(data: dict, root: Path) -> dict:
                 "order": row["order"],
                 "state": _state(row),
                 "missing": bool(row.get("missing")),  # gone from the switcher, also while it is off
-                "bars": _bars(row),
+                "bars": _bars(row, tz),
                 "model_bars": _model_bars(row),
                 "model_stops": dict(
                     rule.get("model_stops") or {}
@@ -495,7 +510,14 @@ def build(data: dict, root: Path) -> dict:
                 "default_stops": {p: v for p, v in switching.DEFAULT_EARLY.items() if v < 100.0}
                 if row["type"] == "subscription"
                 else {},
-                "limits": [dict(lim) for lim in rule["limits"]],
+                # a limit until a date also says its last day in the workspace's zone: the date field shows that
+                # day and sends it back, so a Save of a new amount keeps the end (ORCH-5396)
+                "limits": [
+                    {**lim, "until_local": store.last_day(lim.get("until"), tz)}
+                    if lim.get("period") == "until"
+                    else dict(lim)
+                    for lim in rule["limits"]
+                ],
                 "periods": list(store.allowed_periods(row)),
                 "unit": store.default_unit(row),
                 "ends": ends,
@@ -533,6 +555,7 @@ def build(data: dict, root: Path) -> dict:
         # ORCH-1837: also the account in use (Today skipped ALTYCA for its limit while Subscriptions said In use now)
         if acc["state"] in ("ready", "in-use") and spread.skipped(acc):
             acc["state"] = "limit" if acc["full_until"] is None else "full"
+        acc["stop_until"] = _stop_until(acc) if acc["state"] == "limit" else None  # the pill says until when
     fc = _forecast(root, data)  # ORCH-3065: how long each kind of work lasts at today's pace
     subs = [a for a in accounts if a["type"] == "subscription"]
     tool = signedin.row(root, data["accounts"])
@@ -556,10 +579,10 @@ def build(data: dict, root: Path) -> dict:
         "switcher_owner": owner,
         "one_account": len(subs) <= 1,
         "flapping": None if per_start else switch_flapping(root),
-        "near": data.get("near"),  # the same line `orch usage list` prints (near.warning)
+        "near": data.get("near"),  # the same line `orch usage list` prints (near.look)
         "near_fix": data.get(
             "near_fix"
-        ),  # the click that raises that limit (near.button): the page shows a button
+        ),  # the click that raises that limit (near.look): the page shows a button
         "warnings": list(data["warnings"]),
         # kinds of work whose starts wait now (routing): one line each, in the kinds' order
         "waiting": [
@@ -598,7 +621,7 @@ def build(data: dict, root: Path) -> dict:
         "prepare": data.get("prepare"),  # preparing tickets on Save: used today of the daily limit (ORCH-741)
     }
     # ORCH-4912: at most one box above the accounts; a full account whose work moved on is said in the top line only
-    moves = per_start or model["switching"] or bool(owner and not owner.get("mine") and owner.get("running"))
+    moves = per_start or computer.work_moves(root, owner)
     model["box"] = box = onebox.pick(model, now, moves, starts)
     if box and (
         box["kind"] == "all-full"
