@@ -2417,6 +2417,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         workspace_description,
         workspace_name,
     )
+    from orch.settingsfile import problem as file_problem
 
     try:  # read-only look: the entry `orch share on` writes (a link is never followed)
         f = root / "AGENTS.md"
@@ -2428,6 +2429,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
     except (OSError, ValueError):
         share = False
     return {
+        "file_problem": file_problem(root),  # ORCH-5110: config.toml cannot be read: no helper list, no saves
         "people_list": person_list(root),  # Settings, People: the workspace's person list (orch people)
         "agents_may_finish": agents_may_finish(root),
         "release_merge_on": release_merge_on(root),  # Settings: "Merge releases without my click"
@@ -3712,7 +3714,8 @@ def _chat_fingerprint(root: Path) -> tuple:
     # who can be messaged changes when an add-on is turned on or off or a connection is made: the add-on list and
     # the connection files in .orch/secrets (time and size only, never read). Without them a contacts list read
     # before the connection stayed for CHAT_TTL and a ticket chat showed no + Add (ORCH-1652).
-    paths = [root / ".orch" / "addons.json"]
+    # A removed connection shows in an add-on's own list in its skill folder (ORCH-5123).
+    paths = [root / ".orch" / "addons.json", *root.glob(".agents/skills/*/workspaces.json")]
     try:
         with os.scandir(root / ".orch" / "secrets") as it:
             paths += [Path(e.path) for e in it if e.name.endswith(".json")]

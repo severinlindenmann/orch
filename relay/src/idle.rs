@@ -315,6 +315,7 @@ pub fn remove_phone(c: &Connection, pid: &str) -> rusqlite::Result<Vec<String>> 
     let old = store::phone_workspaces(c, pid);
     c.execute("DELETE FROM phones WHERE id=?1", [pid])?;
     store::forget_phone_mutes(c, pid);
+    crate::news::forget(c, pid)?;
     c.execute("DELETE FROM phone_mutes WHERE phone=?1", [pid])?;
     c.execute("DELETE FROM pair_codes WHERE phone_id=?1", [pid])?;
     c.execute("DELETE FROM phone_drops WHERE phone=?1", [pid])?;

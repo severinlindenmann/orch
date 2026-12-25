@@ -3644,6 +3644,34 @@ for case in mvec["patch"]:
         fails.append(f"mute vector patch {case['name']}: expected {'ok' if case['ok'] else 'refused'}")
 
 
+def news_push(case):
+    """relay-api.md, What rings: only "Done" (a result whose ticket page says done) needs the ticket's news on."""
+    m = case["message"]
+    b = m["body"]
+    status = m.get("status") or b.get("ticket_view", {}).get("status")
+    finished = m["type"] == "text" and b.get("update", {}).get("kind") == "result" and status == "done"
+    return case["news"] or not finished
+
+
+def news_words(push):
+    n, key = push.get("news"), push.get("key")
+    if type(n) is not int or n < 1 or not re.fullmatch(r"[A-Z0-9]{2,4}-[1-9][0-9]{0,8}", str(key or "")):
+        return None
+    return f"News in {key}" if n == 1 else f"{n} new lines in {key}"
+
+
+tnvec = json.loads((HERE / "vectors" / "ticket-news-v1.json").read_text(encoding="utf-8"))
+for case in tnvec["cases"]:
+    if news_push(case) != case["push"]:
+        fails.append(f"ticket-news vector {case['name']}: expected push={case['push']}")
+for case in tnvec["words"]:
+    if news_words(case["push"]) != case["body"]:
+        fails.append(f"ticket-news vector words {case['name']}: expected {case['body']!r}")
+for case in tnvec["patch"]:
+    if (not phone_errors("ticket_news_request", case["request"])) != case["ok"]:
+        fails.append(f"ticket-news vector patch {case['name']}: expected {'ok' if case['ok'] else 'refused'}")
+
+
 # Review question (relay-api.md, Review question): the question validates; the cases are fixed outcomes.
 rqvec = json.loads((HERE / "vectors" / "review-question-v1.json").read_text(encoding="utf-8"))
 check("message", rqvec["question"], True, "review-question vector: question")

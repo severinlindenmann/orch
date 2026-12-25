@@ -64,7 +64,8 @@ function helper(none){document.body.dataset.helper=none?'none':'ready';button.se
   const plan=$('#plan-label');if(none){$('#more .new-ticket-check').after(plan);$('[data-plan-note]').textContent='When it starts, the helper waits for your OK before work begins.';save.textContent='Goes to Tickets. No helper is set up yet, so nothing starts. ';const a=document.createElement('a');a.className='new-ticket-link';a.href='../settings/settings-helper.html';a.textContent='Set up a helper';save.append(a)}else{$('[data-start-cell]').append(plan);save.textContent=saveText;document.querySelector('[name=helper]:checked')?.dispatchEvent(new Event('change'))}
   const u=new URL(location.href);if(none)u.searchParams.set('helper','none');else u.searchParams.delete('helper');try{history.replaceState(null,'',u)}catch{}}
 button.onclick=()=>helper(document.body.dataset.helper!=='none');
-helper(new URLSearchParams(location.search).get('helper')==='none');
+const state0=new URLSearchParams(location.search).get('helper');helper(state0==='none'||state0==='badsettings');
+if(state0==='badsettings')save.textContent='The settings file .orch/config.toml cannot be read: line 1 is not valid. Correct line 1, or remove the line you added last. Until then a ticket cannot be saved.';  // ORCH-5110
 })();
 // Voice (ORCH-4503, look round 2): the microphone sits in the box's corner; while listening a strip inside the box
 // shows a moving level, the time, Stop and Cancel, so nothing below moves. The words land after what is typed, to

@@ -287,7 +287,9 @@ the helper, never a block.
 ### 6.1 The state kind
 Answering, reading, a helper moving on or a grant change in one place updates every other place: the workspace
 dashboard, every phone of the person, and other workspaces in the chat. These updates are `kind: state` messages; they
-have no summary, no details, no attachments and are never a bubble, never pushed, never unread.
+have no summary, no details, no attachments and are never a bubble, never pushed, never unread. (Helper lines that are
+new in a `ticket` state's `history_tail` can make the relay ring for the person who wrote in that ticket, with a count
+only: relay-api.md, What rings.)
 
 | subtype | Carries | Replaces |
 |---|---|---|

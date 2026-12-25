@@ -7619,10 +7619,11 @@ def run_started(root: Path, tid: str, run: str, agent: str) -> None:
     apply_op(root, tid, op, by=SYSTEM, keep_revision=True)
 
 
-def run_ended(root: Path, tid: str, run: str) -> None:
+def run_ended(root: Path, tid: str, run: str, failed: bool = False) -> None:
     """The run ended: its record gets the end time and its whole working minutes (ORCH-4717: a live session
     that stood open over night is not work); the time from start to end where the agent tool keeps no
-    conversation. A run with no record (it never got going) or one that ended already is left alone."""
+    conversation. `failed`: it ended with an error (ORCH-5458). A run with no record (it never got going) or
+    one that ended already is left alone."""
     ended, minutes = now(), None
     with contextlib.suppress(Exception):  # read before the ticket's lock is taken: a long file takes a moment
         from orch import usage
@@ -7646,6 +7647,8 @@ def run_ended(root: Path, tid: str, run: str) -> None:
         r["ended"] = ended
         if minutes is not None:
             r["minutes"] = minutes
+        if failed:
+            r["failed"] = True
 
     apply_op(root, tid, op, by=SYSTEM, keep_revision=True)
 

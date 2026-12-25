@@ -593,3 +593,6 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   a switch keeps it: that switch on is Alone, wherever it is set. The account question and the hung git had none and
   start on Alone, as today. On Off, Tells me and Asks first the part leaves the job. With the Manager off nothing
   changes. These jobs use no AI, and an AI run cannot hand them in.
+- 2026-12-25 (ORCH-5921, owner): **the phone rings only for what needs the person, and for tickets they wrote in or
+  started on the phone.** Those stay unread until seen; news end when the ticket is done and seen, 7 days after the last
+  own line, or with one tap. Opening a ticket turns nothing on. Another finished ticket waits silently in the list.
