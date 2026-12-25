@@ -1217,7 +1217,7 @@ final class AppModel {
     /// Only the "Got it" lines, for the sent screen.
     func refreshUpdates() async {
         if let u = try? await client.updates() {
-            updates = u
+            if updates != u { updates = u }   // the same list again must not empty every prepared list (ORCH-4238)
             for qid in QuestionClosing.closedByTicket(questions: questions, updates: u, answers: answers, pending: Set(pendingAnswers.keys)) {
                 answers[qid] = ""; markAnsweredElsewhere(qid)
             }
