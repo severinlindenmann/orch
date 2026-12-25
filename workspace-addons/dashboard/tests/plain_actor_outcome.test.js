@@ -19,6 +19,14 @@ test('a relayed line names the sending workspace, never its id', () => {
   assert.doesNotMatch(rows[0].who, /ws_/);
 });
 
+test('ORCH-5760: another workspace\'s line on Activity holds its words, not the log\'s notes on where it landed', () => {
+  const line = (text, by = 'agent:relay from ws_jp0vr5xh06') => H.historyView([{at: '2026-12-10T13:10:28Z', by, text}], [], null, {}, relayed)[0].line;
+  assert.strictEqual(line('Message from Management: Thanks (all of you) (landed here: answer to your message)'), 'Message from Management: Thanks (all of you)');
+  assert.strictEqual(line('File from Management: a.md - the list (on this ticket as a (2).md) (landed here: it names this ticket)'), 'File from Management: a.md - the list');
+  assert.strictEqual(line('File from Management: a.exe (the file is not on this ticket: orch relay download m_5o7yi5rg85hmnzp8) (landed in Chat: no ticket found)'), 'File from Management: a.exe');
+  assert.match(line('Message from Management: x (landed here: y)', 'agent:claude'), /landed here/, 'only core\'s own line is shortened');
+});
+
 test('a finished note drops orch command text and the message id with its words', () => {
   const note = 'Checked with git: PR 4472 is in main. Sent via orch relay send Management as reply to m_5o7yi5rg85hmnzp8.';
   const out = H.cleanOutcome(note);

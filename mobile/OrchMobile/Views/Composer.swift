@@ -193,7 +193,7 @@ struct Composer: View {
     private var composeRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
             control("plus", "Attach", "composer-attach") { focused = false; attaching = true }.disabled(target == nil || busy || isAnswering)
-            TextField(target == nil ? unavailableText : (reply?.answering?.isReview == true ? "What should change?" : placeholder), text: $text, axis: .vertical)
+            TextField(target == nil ? unavailableText : (reply?.answering?.isReview == true || reply?.request?.isReview == true ? "What should change?" : placeholder), text: $text, axis: .vertical)
                 .themeFont(17).lineLimit(1...5).padding(.horizontal, 12).padding(.vertical, 10)
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.xl - 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.xl - 8, style: .continuous).stroke(Theme.borderStrong))

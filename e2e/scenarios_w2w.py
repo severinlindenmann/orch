@@ -704,6 +704,10 @@ def flow_g(e):
     e.orch(M, "check", "add", t, "Read the result", by="agent:e2e")
     m1 = e.orchj(M, "relay", "send", i[F], "G1 the first message", "--ticket", t, by="agent:e2e")["id"]
     n.tick(F)
+    if any(q.get("kind") == "relay:request" and q.get("answer") is None for x in n.tickets(F) if x["status"] == "waiting"
+           for q in x.get("questions") or []):  # run on its own: no earlier flow said Always start theirs (ORCH-5760)
+        _work_on_it(n, F)
+        n.tick(F)
     n.tick(M)
     f = e.ws(M) / "g-list.md"
     f.write_text("# List\n\n- fern\n- moss\n")
