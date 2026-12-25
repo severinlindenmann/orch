@@ -575,7 +575,12 @@ def _sync_ledger(root: Path, files: list, apps: list | None = None) -> None:
             if isinstance(a, dict) and NAME_RE.match(str(a.get("name", "")))
         ]
     if rows != led["files"] or seen != led["apps"] or not fresh:
-        net.write_json(_ledger_path(root), {"synced_at": _now_iso(), "files": rows, "apps": seen}, True)
+        try:
+            net.write_json(_ledger_path(root), {"synced_at": _now_iso(), "files": rows, "apps": seen}, True)
+        except OSError:
+            # a full disk, a folder that cannot be written: a list only reads, so it still answers with what
+            # the server said; the record stays as it is and follows on the next list
+            return
 
 
 def _is_past(iso) -> bool:
