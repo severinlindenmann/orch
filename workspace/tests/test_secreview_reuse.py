@@ -409,7 +409,7 @@ def test_an_ok_is_not_carried_on_from_a_commit_found_bad_under_another_number(tm
     out = go(
         tmp_path,
         open_prs=[opr(11, ["relay/src/a.rs"], H)],
-        keep={"11": {"kind": "same"}},
+        keep={f"11:{M1}:{H}": {"kind": "same"}},
         state={"security": {"prs": {"11": {"sha": M1, "tid": "t_sec11"}, "10": {"sha": M2}}}},
         security_verdicts=_moved_on(),
     )
