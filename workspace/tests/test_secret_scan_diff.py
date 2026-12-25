@@ -82,3 +82,9 @@ def test_text_after_the_diff_keeps_the_strict_text_rule(tmp_path):
 def test_a_strong_value_in_a_test_file_of_the_diff_is_refused(tmp_path):
     with pytest.raises(Refused, match="password or secret"):
         scan(tmp_path, diff("tests/test_login.py", f'{NAME} = "Zq8vL2mN4pR7sT1uW3x"'))
+
+
+def test_a_hunk_shaped_line_before_the_diff_hides_nothing(tmp_path):
+    before = f"@@ -1,1 +1,1 @@\n {NAME} = {WORD.rstrip('xyz')}\n"
+    with pytest.raises(Refused, match="on line 2"):
+        scan(tmp_path, before + CODE)

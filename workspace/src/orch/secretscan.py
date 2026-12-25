@@ -1744,18 +1744,19 @@ def find_in_diff(diff: str, root: Path | None = None, *, whole: bool = False) ->
 
     rest: list[int] = []
     name = None
+    in_diff = not whole  # whole: a hunk-shaped line in the text before the diff opens nothing
     i = 0
     while i < len(lines):
         raw = lines[i]
         i += 1
         rest.append(i)
         if raw.startswith("diff --git "):
-            name = None
+            name, in_diff = None, True
         elif raw.startswith(("--- ", "+++ ")) and raw[4:] != "/dev/null":
             # git ends a name with a blank by a tab and quotes one with umlauts
             name = raw[4:].rstrip("\r\t").strip('"')
         m = _HUNK.match(raw)
-        if m is None:
+        if m is None or not in_diff:
             continue
         olds, news = (int(g) if g is not None else 1 for g in m.groups())
         before: list[int] = []  # the file's old text
