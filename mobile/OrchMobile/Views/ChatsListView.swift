@@ -220,7 +220,7 @@ struct ChatsListView: View {
                                 unreachable: WorkspacesListRules.unreachable(model.presence(of: summary.id, now: now), now: now),
                                 muted: model.notificationsMuted(workspace: summary.id, now: now),
                                 menuMuted: summary.workspace.isMuted(now: now))
-            .equatable()
+            .steady()
     }
 
     @ViewBuilder private func searchResults(_ result: ChatSearchResult) -> some View {

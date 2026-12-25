@@ -15,19 +15,12 @@ struct WorkspaceListRow: View, Equatable {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     nonisolated static func == (a: WorkspaceListRow, b: WorkspaceListRow) -> Bool {
-        let parts: [(String, Bool)] = [("slim", a.slim == b.slim), ("name", a.name == b.name), ("time", a.time == b.time),
-            ("unreachable", a.unreachable == b.unreachable), ("muted", a.muted == b.muted), ("menuMuted", a.menuMuted == b.menuMuted),
-            ("workspace", a.summary.workspace == b.summary.workspace), ("presence", a.summary.presence == b.summary.presence),
-            ("general", a.summary.general == b.summary.general), ("topics", a.summary.topics == b.summary.topics),
-            ("open", a.summary.openQuestions == b.summary.openQuestions), ("lastAt", a.summary.lastAt == b.summary.lastAt)]
-        print("ROWDEBUG == \(a.summary.id) \(b.summary.id) differs: \(parts.filter { !$0.1 }.map(\.0))")
-        return parts.allSatisfy(\.1)
+        a.slim == b.slim && a.name == b.name && a.time == b.time && a.unreachable == b.unreachable
+            && a.muted == b.muted && a.menuMuted == b.menuMuted && a.summary == b.summary
     }
 
     var body: some View {
         let _ = PerfCount.add(.listRow)
-        let _ = print("ROWDEBUG body \(summary.id)")
-        let _ = Self._printChanges()
         let line = WorkspacesListRules.preview(summary)
         return NavigationLink(value: ChatRoute.workspace(summary.id)) {
             HStack(alignment: .top, spacing: 14) {

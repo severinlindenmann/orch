@@ -735,11 +735,11 @@ struct ConversationView: View {
             }, onWriteOwn: { q in
                 reply = ReplyPreview(messageId: q.id, title: "Answer:", quote: q.message.body.text, answering: q)
             }, onOpenArtifact: openArtifact, isStale: stale, position: ConversationRules.openPosition(of: item.id, in: items))
-                .equatable()
+                .steady()
         } else if item.side == .me && item.voice != nil {
             OwnVoiceBubble(item: item, conversationLanguage: language, onRetry: historyDay == nil ? retry : {}, onDiscard: historyDay == nil ? discard : {}, onReply: historyDay == nil ? replyHere : nil, waitNote: wait,
                            readOnly: historyDay != nil, day: Calendar.current.startOfDay(for: Date()))
-                .equatable()
+                .steady()
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 // Ticket chats name who wrote each incoming message (team chat step 1); General is one-to-one.
@@ -749,14 +749,14 @@ struct ConversationView: View {
                 if item.side == .them && item.label == nil && item.canPlay && item.speak != nil {
                     AgentMemoBubble(item: item, conversationId: resolved, workspaceName: workspaceName, onReply: canReply ? replyHere : nil,
                                     readOnly: historyDay != nil, day: Calendar.current.startOfDay(for: Date()))
-                        .equatable()
+                        .steady()
                 } else {
                     MessageBubble(item: item, conversationId: resolved, conversationLanguage: language, workspaceName: workspaceName,
                                   quotedText: item.replyTo.flatMap { key in items.first { $0.id == key }?.preview },
                                   onRetry: historyDay == nil ? retry : nil, onDiscard: historyDay == nil ? discard : nil, onOpenArtifact: openArtifact, attachments: ticket?.view?.attachments ?? [], onReply: canReply ? replyHere : nil, waitNote: wait,
                                   hugsContent: MessageBubble.hugs(item), readOnly: historyDay != nil,
                                   day: Calendar.current.startOfDay(for: Date()))
-                        .equatable()
+                        .steady()
                 }
             }
         }
