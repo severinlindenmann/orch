@@ -272,6 +272,65 @@ def test_leave_it_runs_nothing_but_is_recorded(ws):
     assert tk(ws, "t_leave001")["ext"]["automation"]["acted"] == ["q1"]
 
 
+def _lines(ws, tid):
+    return [h["text"] for h in tk(ws, tid)["history"] if h["text"].startswith("Nothing was started")]
+
+
+def _card(qid="q1", answer="what is the issue", **kw):
+    options = ["Try again", "Leave it"]
+    return {
+        "id": qid,
+        "text": "x",
+        "options": options,
+        "kind": "automation:failure",
+        "answer": answer,
+        "answered_by": "human:s",
+        **kw,
+    }
+
+
+def test_an_answer_in_own_words_starts_nothing_and_says_so_once(ws):
+    """ORCH-5046: before, such an answer was marked as handled without a word."""
+    add_ticket(
+        ws,
+        "t_words001",
+        questions=[_card()],
+        ext={"automation": {"recurring": True, "cron": "0 3 1 1 *", "script": "boom"}},
+    )
+    add_ticket(ws, "t_words002", questions=[_card()])
+    for m in (0, 1):  # the second pass (a restart) adds nothing
+        assert Scheduler(ws).tick(T(8, m)) == [] and runs_started(ws) == []
+    (line,) = _lines(ws, "t_words001")
+    assert "q1" in line and "Try again" in line and "Start now" in line
+    assert line.endswith("orch automation fix-failed on")
+    (line,) = _lines(ws, "t_words002")  # no script: Helper check would not help
+    assert "orch run start t_words002" in line and "fix-failed" not in line
+
+
+def test_no_line_for_a_choice_a_card_taken_back_or_a_closed_ticket(ws):
+    add_ticket(ws, "t_words003", questions=[_card(answer="Leave it")])
+    add_ticket(ws, "t_words004", questions=[_card(answer="Taken back: x", taken_back={"reason": "x"})])
+    add_ticket(ws, "t_words005", status="done", questions=[_card()])
+    Scheduler(ws).tick(T(8))
+    for tid in ("t_words003", "t_words004", "t_words005"):
+        assert _lines(ws, tid) == [], tid
+
+
+def test_an_old_card_is_never_acted_on_again_however_many_there_are(ws):
+    """Only 50 handled cards were remembered: with one more, the oldest was handled again on every pass."""
+    ids = [f"q{n}" for n in range(1, 52)]
+    add_ticket(
+        ws,
+        "t_words006",
+        questions=[_card(q) for q in ids],
+        ext={"automation": {"acted": ids[:-1]}},
+    )
+    for m in (0, 1, 2):
+        Scheduler(ws).tick(T(8, m))
+    (line,) = _lines(ws, "t_words006")
+    assert "q51" in line and tk(ws, "t_words006")["ext"]["automation"]["acted"] == ids
+
+
 def test_one_answer_leads_to_exactly_one_run(ws):
     """review-49-50 F1: an answer from the relay is applied by the CLI; the loop starts one run, then not again."""
     add_ticket(ws, "t_ask00001", status="active")
