@@ -1196,7 +1196,9 @@ Merge need a session that typed a code in the last 10 minutes (the sign-in's own
 need none.
 
 **Workspace side.** `GET /v1/whoami` carries `web_app: {on, by, at, off_here, url}`. `PUT /v1/me/web-app {off: bool}`
-turns the web app off (or on again) for this workspace alone; the admin's switch stays as it is.
+turns the web app off (or on again) for this workspace alone and answers the same object; the admin's switch (`on`)
+stays as it is. `workspace_off` (the same as `off_here`) and `workspace_off_at` come along; a relay from before
+ORCH-5464 sends only those two and no `url`, so a workspace reads either name.
 
 **Admin** (admin listener only): `PUT /admin/api/workspaces/<id>/web-app {on}` → `200 {on, by, at, off_here, url}`;
 `POST /admin/api/browsers/<id>/signout` → `204`; `GET /admin/api/old-browser-links` → `{count, url, ends, ended}`;

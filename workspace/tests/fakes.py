@@ -393,15 +393,14 @@ def make_relay() -> Fake:
         req = json.loads(body)
         if set(req) != {"off"} or not isinstance(req["off"], bool):
             return 422, {"error": "invalid", "message": "Send off: true or false."}
-        on = not req["off"]
-        return 200, {
-            "web_app": {
-                "on": on,
-                "by": "admin",
-                "at": "2026-12-14T09:30:00Z",
-                "off_here": req["off"],
-                "url": f.url + "/app",
-            }
+        return 200, {  # as the relay's switch_json: `on` is the admin's switch and stays on
+            "on": True,
+            "by": "admin",
+            "at": "2026-12-14T09:30:00Z",
+            "off_here": req["off"],
+            "workspace_off": req["off"],
+            "workspace_off_at": "2026-12-14T10:00:00Z",
+            "url": f.url + "/app",
         }
 
     f.route("PUT", "/v1/me/web-app", put_web_app)
