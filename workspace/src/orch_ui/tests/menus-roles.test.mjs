@@ -37,14 +37,15 @@ class N {
 function load() {
   const body = new N('body');
   let ready = null, observed = null;
+  const keys = [];
   globalThis.window = {};
   const on = {};
-  globalThis.document = Object.assign(body, {body, activeElement: null, addEventListener(t, f) { if (t === 'DOMContentLoaded') ready = f; else (on[t] ||= []).push(f); }});
+  globalThis.document = Object.assign(body, {body, activeElement: null, addEventListener(t, f, capture) { if (t === 'DOMContentLoaded') ready = f; else (on[t] ||= []).push(f); if (t === 'keydown' && capture) keys.push(f); }});
   globalThis.MutationObserver = class { constructor(f) { observed = f; } observe() {} };
   delete require.cache[require.resolve('../static/components.js')];
   require('../static/components.js');
   ready();
-  return {body, redraw: () => observed(), press: target => (on.pointerdown || []).forEach(f => f({target}))};
+  return {body, redraw: () => observed(), keys, press: target => (on.pointerdown || []).forEach(f => f({target}))};
 }
 
 const pop = (cls, attrs, ...buttons) => new N('div', cls, attrs).append(...buttons.map(b => new N('button', '', {'aria-label': b})));
@@ -151,4 +152,31 @@ test('a top-layer menu fits the content viewport beside a reserved desktop scrol
   UI.placeMenu({});
   assert.equal(pop.style.left, '937px');
   assert.equal(Number.parseFloat(pop.style.left) + pop.offsetWidth, 1257);
+});
+
+test('Escape closes an open menu and stops there; a closed menu leaves Escape to the page (ORCH-5117)', () => {
+  const {body, redraw} = load();
+  const d = details(pop('menu-pop', {}, 'Stop', 'Move'));
+  body.append(d);
+  redraw();
+  d.children[0].focus = () => {};
+  const press = () => { let taken = false; d.listeners.keydown.forEach(f => f({key: 'Escape', preventDefault() { taken = true; }, stopImmediatePropagation() {}})); return taken; };
+  d.open = true;
+  assert.equal(press(), true);
+  assert.equal(d.open, false);
+  assert.equal(press(), false);
+});
+
+test('Escape the page closes an open menu with is taken: neither the menu nor the page acts on it again (ORCH-5117)', () => {
+  const {body, redraw, keys} = load();
+  const d = details(pop('menu-pop', {}, 'Stop', 'Move'));
+  body.append(d);
+  redraw();
+  d.children[0].focus = () => {};
+  d.open = true;
+  d.listeners.toggle.forEach(f => f());  // the page now knows this menu is the open one
+  const e = {key: 'Escape', defaultPrevented: false, target: d.children[0], preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() {}};
+  keys.forEach(f => f(e));  // document, capture: before the menu's own handler
+  assert.equal(d.open, false);
+  assert.equal(e.defaultPrevented, true);
 });

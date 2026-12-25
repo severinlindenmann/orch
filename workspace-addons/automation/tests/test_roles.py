@@ -5,9 +5,11 @@ import os
 import subprocess
 from datetime import UTC, datetime, timedelta
 
-from conftest import add_ticket, calls
+from conftest import T, add_ticket, calls
 
 from orch_automation import actions, cli, roles, view
+from orch_automation.cron import fmt
+from orch_automation.loop import Scheduler
 from orch_automation.runner import history, load_state
 
 REPEAT = {"automation": {"recurring": True, "cron": "0 */6 * * *", "tz": "UTC"}}
@@ -328,3 +330,43 @@ def test_finding_files_show_on_the_current_run_and_evidence_files_say_so(ws):
     assert r["outcome"] == "running" and r["files"] == [
         {"name": "shot.png", "state": "unknown", "kind": "evidence"}
     ]
+
+
+def test_the_run_history_keeps_thirty_days_and_each_run_its_number(ws):
+    """ORCH-5040: runs.jsonl grew without end (19,155 lines) and every run start reads it whole."""
+    now = T(8, 0)
+    p = ws / ".orch/addons/automation/runs.jsonl"
+    rows = [  # a group's scripts: no number of their own, numbered by their order
+        {"ticket": "t_often001", "at": fmt(now - timedelta(hours=6 * n)), "took": 1, "exit": 0, "script": "a"}
+        for n in range(400, 0, -1)
+    ]
+    rows += [
+        {"ticket": "t_rare0001", "at": fmt(now - timedelta(days=30 * n)), "exit": 0} for n in range(15, 0, -1)
+    ]
+    p.write_text("".join(json.dumps(x) + "\n" for x in rows) + "not json\n")
+    before = {x["at"]: x["run"] for x in roles.run_lines(ws, "t_often001")}
+
+    Scheduler(ws).tick(now)
+
+    often = roles.run_lines(ws, "t_often001")
+    assert len(often) == 120 and often[0]["at"] == fmt(now - timedelta(days=30))
+    assert all(before[x["at"]] == x["run"] for x in often) and often[-1]["run"] == 400
+    assert len(roles.run_lines(ws, "t_rare0001")) == 12  # a monthly repeat keeps a year
+    size = p.stat().st_size
+    for day in range(1, 6):  # and it stays that long
+        for n in range(4):
+            history(ws, "t_often001", fmt(now + timedelta(days=day - 1, hours=6 * n)), 1, 0, script="a")
+        roles.trim_runs(ws, now + timedelta(days=day))
+        assert len(roles.run_lines(ws, "t_often001")) == 120
+    assert roles.run_lines(ws, "t_often001")[-1]["run"] == 420
+    assert p.stat().st_size <= size * 1.05
+    assert not list(p.parent.glob(".runs-*"))
+
+
+def test_a_trim_that_fails_never_stops_the_pass(ws, monkeypatch, capsys):
+    def full(*_):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(roles, "trim_runs", full)
+    assert Scheduler(ws).tick(T(8, 0)) == []
+    assert "run history: not shortened" in capsys.readouterr().out

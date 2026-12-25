@@ -91,6 +91,14 @@ nothing. It is a display hint and never a right: the receiver's Chat folds a lon
 first, then Details) and shows a person's as written. A text without it, or with any other value, is treated as
 before (folded when long); an older receiver ignores the field. Example body: `{"text": "…", "via": "helper"}`.
 
+ORCH-5124 (additive, no new field): a receiver also reads `via: "dashboard"` on a
+text with no `ticket` and no `reply_to` as "a person typed this in Chat" and keeps it a line of the conversation
+(no ticket, no card, no helper, no `Passed on` receipt; `Read` follows as usual), or passes it to the one ticket
+of its own that waits for an answer from the sender (as a reply link to that ticket's question would). It never
+makes a new ticket, a card or a right: the only work it can continue is a ticket that itself asked the sender. A sender sets `dashboard` only for words a person wrote (the dashboard's Chat,
+`orch chat send`, a person's own `orch relay send`); a text without the field, or with `helper`, is handled as
+before on every receiver.
+
 ### Receipts between workspaces (ORCH-2348)
 
 No new route, no new field: a receipt is an ordinary `text` message the receiving workspace's orch sends by itself,
@@ -129,6 +137,8 @@ with `body.update.kind = "ack"` and `reply_to` = the id of the message it is abo
   any other update; a sender that hears nothing shows `Sent` as before.
 - A receipt is not an answer. The sender's orch asks its own person once (a ticket question, three options) when a
   text or file about an open ticket has had no answer from that workspace for 3 days.
+  Once that workspace has written on the ticket (or the message replies to one of its messages), only a message with
+  a question mark in its words is waited on: a closing thank-you never becomes a question (ORCH-5079).
 
 ### Result of a handed-over task (ORCH-2530)
 

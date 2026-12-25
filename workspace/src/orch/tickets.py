@@ -5497,6 +5497,22 @@ def off_values(schema: dict | None) -> dict:
     }
 
 
+# an add-on marks a field of its ticket_ext schema it writes by itself at every run (ORCH-5040)
+BOOKKEEPING_MARK = "x-orch-bookkeeping"
+
+
+def bookkeeping_only(cur: object, new: dict, schema: dict | None) -> bool:
+    """The change from cur to new touches only fields the add-on's ticket_ext schema marks with
+    x-orch-bookkeeping (ORCH-5040: a repeat's last and next run wrote 8,400 history lines on one ticket).
+    Declared by the add-on; core names no field."""
+    props = (schema or {}).get("properties") if isinstance(schema, dict) else None
+    if not isinstance(props, dict):
+        return False
+    marked = {k for k, v in props.items() if isinstance(v, dict) and v.get(BOOKKEEPING_MARK) is True}
+    old = cur if isinstance(cur, dict) else {}
+    return bool(marked) and {k for k in set(old) | set(new) if old.get(k) != new.get(k)} <= marked
+
+
 def _repeat_block(ticket: dict, addon: str, schema: dict | None) -> tuple[dict, dict] | None:
     """(ext block, off values) of an ACTIVE add-on whose own ticket_ext schema marks fields that switch a
     repeat off, else None (R1.2: core names no add-on)."""
@@ -5567,7 +5583,9 @@ def ext_set(
         if schema is not None:
             validate_ext(schema, merged, addon)  # small schema check; no subprocess
         ext[addon] = merged
-        add_history(ticket, by, f"Set ext.{addon}")
+        # the add-on's own notes of a run are no change of the plan; anyone else's write always leaves a line
+        if not (by == f"agent:{addon}" and bookkeeping_only(cur, merged, schema)):
+            add_history(ticket, by, f"Set ext.{addon}")
 
     def only_off(ticket) -> bool:
         block = _repeat_block(ticket, addon, schema)
@@ -5951,6 +5969,9 @@ def ask(
         if preparing and ticket["status"] == "open":  # Prepare's one question: the ticket stays in Backlog
             add_history(ticket, by, f"Asked {q['id']}")
             return q
+        kept = waits_of(ticket)
+        if kept and "waits" not in ticket:  # ORCH-5473: the one wait it had stays next to the question
+            ticket["waits"] = kept
         ticket["status"] = "waiting"
         ticket["waiting_on"] = {"kind": "question", "ref": q["id"]}
         add_history(ticket, by, f"Asked {q['id']}, waiting")
@@ -6185,6 +6206,26 @@ def _release_wait(root: Path, tid: str, ticket: dict, qid: str) -> None:
             if ticket["status"] == "waiting":  # Working only while an agent runs; else Ready to go on
                 chat = hidden_kind(ticket) is not None  # the Chat and Manager tickets are never Working
                 ticket["status"] = "ready" if chat or not runs.running(root, tid) else "active"
+                _keep_waits_after_question(ticket, qid)
+
+
+def _keep_waits_after_question(ticket: dict, qid: str) -> None:
+    """ORCH-5473: the settled question woke the ticket like any one of its waits (wake_wait): the other
+    waits stay, said in the history, and count again when the run ends. A start-when question was about
+    its own wait on the other ticket: that one ends with the answer, as it always did."""
+    q = next((x for x in ticket.get("questions") or [] if x.get("id") == qid), None)
+    act = q.get("action") if isinstance(q, dict) and isinstance(q.get("action"), dict) else {}
+    sw = act.get("start_when") if isinstance(act.get("start_when"), dict) else None
+    left = [
+        w
+        for w in waits_of(ticket)
+        if not (sw and w.get("kind") == "ticket" and str(w.get("ref") or "") == str(sw.get("ref") or ""))
+    ]
+    if not left:
+        ticket.pop("waits", None)
+        return
+    ticket["waits"], ticket[AFTER_RUN] = left, True
+    add_history(ticket, SYSTEM, f"{qid} is settled; it still waits {'; '.join(wait_words(w) for w in left)}")
 
 
 def _start_when_again(ticket: dict, q: dict) -> str | None:
