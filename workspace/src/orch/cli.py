@@ -2409,27 +2409,24 @@ def run(args: argparse.Namespace) -> None:
             getattr(args, "workspace", None),
             getattr(args, "also", False),
         )
-        _out(
-            args,
-            t,
-            (
-                _wait_said(root, t, args)
-                if args.clear or len(tickets.waits_of(t)) > 1
-                else f"{t.get('key') or t['id']} is waiting"
-                + (
-                    f" until {net.when(t['waiting_on']['until'])} (local time)"
-                    if args.until
-                    else f" {tickets.wait_words(t['waiting_on'], root)}"
-                )
-                + (f". {t['watch_note']}" if t.get("watch_note") else "")
-                + (
-                    f". Note: this replaced the wait {t['replaced_wait']}; to keep it too, add --also"
-                    if t.get("replaced_wait")
-                    else ""
-                )
+        said = (
+            _wait_said(root, t, args)
+            if args.clear or len(tickets.waits_of(t)) > 1
+            else f"{t.get('key') or t['id']} is waiting"
+            + (
+                f" until {net.when(t['waiting_on']['until'])} (local time)"
+                if args.until
+                else f" {tickets.wait_words(t['waiting_on'], root)}"
             )
-            + _wait_start(root, t, args),
+            + (f". {t['watch_note']}" if t.get("watch_note") else "")
+            + (
+                f". Note: this replaced the wait {t['replaced_wait']}; to keep it too, add --also"
+                if t.get("replaced_wait")
+                else ""
+            )
         )
+        later = _wait_start(root, t, args)
+        _out(args, t, said.rstrip(".") + later if later else said)  # `later` starts with its own full stop
     elif cmd == "check" and sub == "add":
         t, c = tickets.check_add(root, args.id, args.text, by(), args.covers)
         c = history.shown_item(root, t, "checklist", c)
