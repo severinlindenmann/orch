@@ -127,15 +127,17 @@ def _costs(root: Path, tids: list[str]) -> dict[str, float]:
     return {tid: float(v["cost"] or 0) for tid, v in usage.spend(root, items).items()} if items else {}
 
 
-def follow(root: Path, tid: str, task: str, alone: bool = False, agent: str | None = None) -> None:
-    """From now on what this ticket's helper costs is the Manager's. `alone`: nobody said yes to it.
+def follow(root: Path, tid: str, task: str, alone: bool | None = False, agent: str | None = None) -> None:
+    """From now on what this ticket's helper costs is the Manager's. `alone`: it starts it
+    with nobody's yes; False: a person said yes; None: neither, what holds stays.
     Room for what it may cost is held until the ticket is finished, so several starts never share it."""
     base = _costs(root, [tid]).get(tid, 0.0)
     most = 0.0 if task == CHAT else _helper_most(root)
     blind = not countable(root, agent)
     with _change(root) as d:
-        row = d["helpers"].setdefault(tid, {"base": base, "task": task, "alone": alone})
-        row["alone"] = bool(row.get("alone")) and alone  # a person's yes stands
+        row = d["helpers"].setdefault(tid, {"base": base, "task": task})
+        row["yes"] = bool(row.get("yes")) or alone is False  # a person's yes stands
+        row["alone"] = not row["yes"] and (bool(row.get("alone")) or alone is True)
         row["most"], row["blind"] = most, blind
 
 
@@ -168,9 +170,9 @@ def _finished(root: Path, tid: str) -> bool:
 
 
 def today(root: Path) -> dict:
-    """{"limit", "used", "held", "by_task": {task: dollars}, "runs", "blind", "state": off|ok|small|full}. off:
-    no AI, no limit is set; small: over STEP_DOWN; full: the limit is reached (or the numbers cannot be read);
-    held: room kept for helpers at work; blind: it started one whose cost cannot be counted."""
+    """{"limit", "used", "held", "by_task": {task: dollars}, "runs", "blind", "state":
+    off|ok|small|full}. off: no AI, no limit is set; small: over STEP_DOWN; full: the limit is reached (or the
+    numbers cannot be read); held: room kept for helpers at work; blind: it started one whose cost cannot be counted."""
     root = Path(root)
     _roll(root)
     return _today(root, _read(root))

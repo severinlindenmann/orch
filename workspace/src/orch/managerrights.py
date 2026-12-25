@@ -311,7 +311,8 @@ def _follow(root: Path, act: Action, t: dict | None, task: str, how: str) -> Non
     from orch import managercost
 
     if t is not None and act.spends(root):
-        managercost.follow(root, t["id"], task, alone=how == "alone" and act.id != "remind")
+        alone = None if act.id == "remind" else True  # a reminder of its own is nobody's yes to the helper
+        managercost.follow(root, t["id"], task, alone=False if how == "yes" else alone)
 
 
 # ---- deciding ---------------------------------------------------------------------------------------------

@@ -135,7 +135,7 @@ def test_the_manager_chat_never_goes_on_with_a_long_conversation(proj, transcrip
     transcript(72)
     tickets.end_sessions(proj, tid)
     assert "ended" not in tickets.load(proj, tid)["sessions"][0]
-    assert runs.plan(proj, tid, agent="claude")["resumed"] is False  # ORCH-4696: it starts from its memory page
+    assert runs.plan(proj, tid, agent="claude")["resumed"] is False  # ORCH-4696: the memory page
 
 
 def test_a_conversation_a_person_picked_goes_on_after_review(proj, new_ticket, transcript, monkeypatch):

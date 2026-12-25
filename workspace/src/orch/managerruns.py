@@ -79,8 +79,8 @@ def save_memory(
     read: bool = True,
 ) -> dict:
     """Write the whole page. A person's save takes the outside mark off. `seen`: the digest of
-    the page they had open; another one by now is refused. `read`: they had the whole page before them (not when
-    they only add a line)."""
+    the page they had open; another one by now is refused. `read`: they had the whole page before them
+    (not when they only add a line)."""
     from orch import managerservice
 
     text = "\n".join(line.rstrip() for line in str(text).replace("\r\n", "\n").split("\n")).strip()

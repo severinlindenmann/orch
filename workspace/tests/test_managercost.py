@@ -117,6 +117,21 @@ def test_a_yes_of_a_person_keeps_the_helper(on, costs):
     assert managercost._read(on)["helpers"][t]["alone"] is False
 
 
+def test_a_reminder_of_its_own_is_nobodys_yes(on, costs, monkeypatch):
+    managercost.set_limit(on, 5, ME)
+    act = managerrights.ACTIONS
+    t, u = (tickets.create(on, n, ME) for n in ("Price list", "Opening hours"))
+    managerrights._follow(on, act["start"], t, "low", "alone")
+    managerrights._follow(on, act["remind"], t, "low", "alone")
+    managerrights._follow(on, act["remind"], u, "low", "alone")  # a helper a person had started
+    rows = managercost._read(on)["helpers"]
+    assert rows[t["id"]]["alone"] is True and rows[u["id"]]["alone"] is False
+    managerrights._follow(on, act["start"], u, "low", "alone")
+    assert managercost._read(on)["helpers"][u["id"]]["alone"] is True
+    managerrights._follow(on, act["remind"], t, "low", "yes")
+    assert managercost._read(on)["helpers"][t["id"]]["alone"] is False
+
+
 def test_a_new_day_starts_at_zero_but_a_running_helper_goes_on_counting(on, costs, monkeypatch):
     managercost.set_limit(on, 5, ME)
     t = tickets.create(on, "Price list", ME)["id"]
