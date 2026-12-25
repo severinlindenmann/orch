@@ -1968,13 +1968,14 @@ final class AppModel {
         content.title = shown.title
         content.body = shown.body
         Task {
-            let center = UNUserNotificationCenter.current()
-            for _ in 0..<60 {   // until the person (the test) allows notifications
-                if await center.notificationSettings().authorizationStatus == .authorized { break }
-                try? await Task.sleep(nanoseconds: 500_000_000)
+            // Shown once the test has left the app: a banner over the open app would be gone before the picture.
+            for await _ in NotificationCenter.default.notifications(named: UIApplication.didEnterBackgroundNotification)
+                .map({ _ in () }) {
+                let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 2, repeats: false)
+                try? await UNUserNotificationCenter.current().add(
+                    UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: trigger))
+                break
             }
-            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 4, repeats: false)
-            try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: trigger))
         }
     }
     #endif
