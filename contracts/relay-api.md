@@ -120,7 +120,8 @@ with `body.update.kind = "ack"` and `reply_to` = the id of the message it is abo
   1:1 `delegate` or `start`. Same form as above (`ack`, `reply_to` = the task, `body.general: true`, no `ticket`);
   it follows the `Delivered` the task got while it waited, so a task has at most these two. No reason and no name
   goes back. The sender shows "Declined" on that message and on the ticket it was about; it replaces Delivered and
-  is never replaced. A sender that does not know the line yet reads it as Delivered (every line it does not know
+  is never replaced. The ticket that handed the task over gets it back once (ORCH-5722): its helper is started
+  with "Declined: <the task's title>", as for Not started, so it does not keep waiting. A sender that does not know the line yet reads it as Delivered (every line it does not know
   counts as that). Not sent for a task of a group (chat-groups.md has its own note) or one put aside by a helper
   (`orch relay done`).
 - `Read` (ORCH-3017): the one fixed line the receiver's orch sends when its person reads the conversation with the
