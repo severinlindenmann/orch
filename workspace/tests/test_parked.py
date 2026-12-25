@@ -197,3 +197,33 @@ def test_a_wait_on_a_ticket_ends_when_that_ticket_is_finished(proj, run):
     tickets.set_status(proj, first, "review", "agent:claude")
     assert f"core:q:{then}:q1" in [r["id"] for r in _needs(run)]
     assert then in [c["ticket"] for c in review.stack(proj)]
+
+
+def _waits_on_a_failing_step(run, other_status):
+    """A ticket with a step that keeps failing, waiting on another ticket in `other_status`: its id."""
+    other, tid = _new(run, "Ship the release"), _new(run, "Announce the release")
+    assert run("check", "add", tid, "Post the announcement")[0] == 0
+    for _ in range(stuck.FAILED_RUNS):
+        assert run("check", "record", tid, "c1", "--cmd", "make", "--exit", "1")[0] == 0
+    assert run("ticket", "wait", tid, "--on", f"ticket:{other}")[0] == 0
+    assert run("ticket", "status", other, other_status, "--by", "human:tester")[0] == 0
+    return tid
+
+
+def test_a_wait_on_a_finished_ticket_ended_though_that_ticket_is_not_in_the_list(proj, run):
+    """ORCH-5657: `orch needs` passes only the tickets that may need a person (never a done one): the
+    finished ticket is looked up in the ticket index, so the row of work that stopped is back."""
+    assert run("init")[0] == 0
+    tid = _waits_on_a_failing_step(run, "done")
+    only = [tickets.load(proj, tid)]  # the candidate list: no finished ticket in it
+    assert [r["ticket"] for r in stuck.rows(proj, only)] == [tid]
+    assert [(r["ticket"], r["kind"]) for r in _needs(run)] == [(tid, "helper:failing")]
+    assert _number(proj, run) == 1
+
+
+def test_a_wait_on_an_unfinished_ticket_still_gives_no_stuck_row(proj, run):
+    assert run("init")[0] == 0
+    tid = _waits_on_a_failing_step(run, "ready")
+    assert stuck.rows(proj, [tickets.load(proj, tid)]) == []
+    assert stuck.stuck_rows(proj, [tickets.load(proj, tid)]) == []
+    assert _needs(run) == []

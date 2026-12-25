@@ -98,7 +98,9 @@ def _call(root: Path, args: tuple, by: bool | str, stdin: str | None):
     cmd = [*_orch_cmd(), *head, "--json"] + (["--by", actor] if by else []) + tail
     try:
         extra = {"input": stdin} if stdin is not None else {}
-        p = _run(cmd, cwd=root, capture_output=True, text=True, timeout=120, **extra)
+        # orch reads and prints UTF-8; without this Windows uses its own code page both ways (ORCH-5450)
+        extra |= {"text": True, "encoding": "utf-8", "errors": "replace"}
+        p = _run(cmd, cwd=root, capture_output=True, timeout=120, **extra)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if p.returncode != 0:

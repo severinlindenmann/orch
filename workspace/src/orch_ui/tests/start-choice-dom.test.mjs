@@ -44,6 +44,7 @@ function mount(o = {}) {
   require('../static/start-choice.js');
   const root = new N('#root'), host = new N('div');
   root.append(host);
+  if (o.inLayer) host.closest = sel => sel === '.menu-layer' ? root : null;  // the host sits in a top-layer menu
   const sent = [], toasts = [];
   let reply = {ok: true};
   const send = async (op, args) => { sent.push([op, args]); return typeof reply === 'function' ? reply(op, args) : reply; };
@@ -420,6 +421,12 @@ test('holdReason greys Start with the reason and a click starts nothing', async 
   assert.ok(m.q(n => n.className === 'start-why' && n.textContent === 'Answer the question first.'));
   const ok = mount({});
   assert.equal(ok.main().disabled, false);
+});
+
+// ORCH-5356: in a row's "…" menu (kit menu-layer) the Start choice opens in the top layer too, so that menu does not cut it.
+test('inside a top-layer menu the Start choice is a top-layer menu too; elsewhere it is a plain menu', () => {
+  assert.equal(mount().q(n => n.tag === 'details').className, 'menu');
+  assert.equal(mount({inLayer: true}).q(n => n.tag === 'details').className, 'menu menu-layer');
 });
 
 // ORCH-5752: the starter lives as long as the page. A button it still tells keeps its whole removed table in memory:

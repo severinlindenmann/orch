@@ -895,7 +895,24 @@ def _shape_ticket(
     mobile.mark_chat_history(t)
     _mark_repeat(t)
     _mark_wait_workspace(root, t)
+    _mark_unmerged(t)
     return t
+
+
+def _mark_unmerged(t: dict) -> None:
+    """ORCH-5893: `unmerged` on an unfinished ticket: how many of its pull requests are not merged yet and the one
+    line that says so (the core's rule and words). A list row has no links (PAGE_ONLY), and Mark Done asks first."""
+    t.pop("unmerged", None)  # never a stored one
+    if t.get("status") in ("done", "dropped"):
+        return
+    try:
+        from orch import tickets as core_tickets
+
+        pulls = core_tickets.unmerged_pulls(t)
+        if pulls:
+            t["unmerged"] = {"count": len(pulls), "text": core_tickets.unmerged_text(pulls)}
+    except (ImportError, AttributeError):  # without the core, or with an older one: Mark Done asks nothing
+        return
 
 
 def mark_made_here(root: Path, t: dict) -> list:

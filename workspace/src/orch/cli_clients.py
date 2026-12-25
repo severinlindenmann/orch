@@ -1701,7 +1701,15 @@ def _build_send(root: Path, args, sub: str, t: str | None) -> dict:
     """send, delegate and start: one path for a real send and for --dry-run (relay.dry_run())."""
     if sub == "delegate":
         return relay.send_delegate(
-            root, args.workspace, args.title, args.text, args.check, t, args.group, args.full
+            root,
+            args.workspace,
+            args.title,
+            args.text,
+            args.check,
+            t,
+            args.group,
+            args.full,
+            by=tickets.acting_by(args),
         )
     if sub == "start":
         return relay.send_start(root, args.workspace, args.key, args.text, t)
@@ -1943,7 +1951,7 @@ def _inbox_line(i: dict, root: Path) -> str:
     }.get(m["type"], lambda: "")()
     if m["type"] in ("delegate", "start"):
         al = i["allowed"]
-        hint = f"[not allowed yet - ask the human to run: orch relay allow {m['id']} --once|--permanent]"
+        hint = f"[not allowed yet - ask the person to run: orch relay allow {m['id']} --once|--permanent]"
         detail += f"  [allowed: {al}]" if al else f"  {hint}"
     return f"{head}: {detail}{tail}".replace(": " + tail, tail)
 

@@ -275,6 +275,27 @@ def test_option_splits_title_from_a_windows_full_path(tk):
     assert cli_review._option(root, "B=Time: 9:30", tid) == {"id": "B", "title": "Time: 9:30"}
 
 
+def test_option_picture_with_a_space_in_its_path(tk):
+    """ORCH-3399: a space in the path (a workspace in "OneDrive - Firma") made the whole text the title: no
+    picture and no error. A title that only ends in a file name stays a title."""
+    from orch import cli_review
+
+    root, tid = tk
+    folder = root / "My Files"
+    folder.mkdir()
+    own = tickets.artifacts_path(root, tid)
+    own.mkdir(parents=True, exist_ok=True)
+    for f in (folder / "a b.png", own / "c d.png"):
+        f.write_bytes(b"\x89PNG\r\n\x1a\nA")
+    for path in ("My Files/a b.png", str(folder / "a b.png"), "artifacts/c d.png", str(own / "c d.png")):
+        got = cli_review._option(root, f"A=First look:{path}", tid)
+        assert got["title"] == "First look" and got["preview"]["type"] == "img", path
+    with pytest.raises(review.Refused, match="is outside this workspace"):
+        cli_review._option(root, "A=First look:C:\\My shots\\a.png", tid)
+    title = "Keep both: the old one and new.png"
+    assert cli_review._option(root, f"B={title}", tid) == {"id": "B", "title": title}
+
+
 @pytest.mark.parametrize(
     "src, says",
     [
@@ -775,7 +796,8 @@ def test_an_unmerged_pull_request_and_a_second_look_only_say_so(tk, run):
     for r in t["refs"]:  # as the pull-requests add-on keeps them
         r.update(kind="github-pr", status="ready to merge")
     assert review.check_card(t, root)["then"] == (
-        "The ticket is done, although pull request #12 is not merged yet. Nothing else starts."
+        "The ticket is done, although pull request #12 is not merged yet. Nothing else starts. "
+        "Nobody looks after the merge then."
     )
     lookreview.queue(root, tid, "the look of a page changed")
     t = tickets.load(root, tid)

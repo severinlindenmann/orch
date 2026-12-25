@@ -139,10 +139,12 @@
     if (verdict === 'ok' && card.kind === 'choice' && card.preview && card.preview.type === 'options' && !picked) return toast('Pick one first.', true);
     const btn = R.reviewButtons(card).find((b) => b.verdict === verdict) || { label: verdict };
     const pickTitle = picked ? ((card.preview.options.find((o) => o.id === picked) || {}).title || picked) : '';
-    const words = verdict === 'talk' ? 'Ask for changes: ' + note : pickTitle ? btn.label + ': ' + pickTitle : btn.label;
+    const said = (label) => (verdict === 'talk' ? 'Ask for changes: ' + note : pickTitle ? label + ': ' + pickTitle : label);
+    // the page shows the button's word; the answer that is sent keeps the card's own label (ORCH-5400)
+    const shown = said(btn.label), words = verdict === 'ok' ? said(card.ok_label || 'Looks good') : shown;
     const v = { verdict, digest: qb.digest };
     if (verdict !== 'no' && picked) v.picked = picked;
     if (note && verdict !== 'no') v.note = { words: { text: note } };
-    if (!qb.digest) return answerQ(qid, { answer: verdict === 'talk' ? 'changes' : 'accept' }, words); // an old review question
-    return answerQ(qid, { answer: words.slice(0, 2000), verdict: v }, words);
+    if (!qb.digest) return answerQ(qid, { answer: verdict === 'talk' ? 'changes' : 'accept' }, shown); // an old review question
+    return answerQ(qid, { answer: words.slice(0, 2000), verdict: v }, shown);
   }

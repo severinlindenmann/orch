@@ -93,12 +93,14 @@ elif args[:2] == ["relay", "done"]:
     print(json.dumps({{"ticket": json.loads(t.read_text()).get(args[2])}}) if t.exists() else "{{}}")
 elif args[:2] == ["ticket", "new"]:
     n = len(list(tdir.glob("*.json"))) + 1
-    t = {{"id": "t_new%03d" % n, "title": args[2], "status": "open",
+    # like core: the texts on stdin and the answer are UTF-8, whatever this computer's code page is (ORCH-5450)
+    texts = json.loads(sys.stdin.buffer.read().decode("utf-8")) if "--texts-stdin" in args else {{"title": args[2]}}
+    t = {{"id": "t_new%03d" % n, **texts, "status": "open",
          "created_at": "2026-11-01T00:00:00Z", "history": []}}
     if "--parent" in args: t["parent"] = args[args.index("--parent") + 1]
     for i, a in enumerate(args):
         if a == "--ext": k, _, v = args[i + 1].partition("="); t.setdefault("ext", {{}})[k] = json.loads(v)
-    save(t); print(json.dumps(t))
+    save(t); sys.stdout.reconfigure(encoding="utf-8"); print(json.dumps(t, ensure_ascii=False))
 elif args[:2] == ["people", "may-start"]:  # ORCH-1161: may-start.json says no when a test writes it
     p = root / "may-start.json"
     print(p.read_text() if p.exists() else json.dumps({{"ok": True, "why": None}}))
