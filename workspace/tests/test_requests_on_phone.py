@@ -135,3 +135,21 @@ def test_a_refused_answer_sends_the_request_to_the_phones_again(proj, run, phone
     (q,) = _asked(phone)
     relay._ask_again(proj, {"ticket": q["ticket"], "question_id": q["body"]["question_id"]}, q["id"])
     assert len(_asked(phone)) == 2
+
+
+@pytest.mark.parametrize("kind", ["request", "allow"])
+def test_a_subscriber_never_lets_another_workspaces_work_start(proj, run, phone, kind):
+    """A relay subscriber (sub_) may answer a plain phone question; these two only a person answers."""
+    if kind == "request":
+        _request(phone, "m_reqs000000005822")
+    else:
+        phone.inbox.append(msg("m_deleg00000005822", "delegate", {"title": "Add rate limit", "text": "x"}))
+    run("relay", "inbox")
+    (q,) = _asked(phone)
+    body = {"question_id": q["body"]["question_id"], "answer": q["body"]["options"][1]}
+    ans = msg("m_answ000000005822", "answer", body, frm="sub_nightmon01")
+    phone.inbox.append({**ans, "ticket": q["ticket"], "reply_to": q["id"]})
+    run("relay", "inbox")
+    run("relay", "inbox")
+    assert tickets.load(proj, q["ticket"])["questions"][0]["answer"] is None, "still open for the person"
+    assert [m for m in phone.sent if m["type"] == "allow"] == [] and relay.pickups(proj, waiting=True) == []

@@ -3446,6 +3446,9 @@ def _apply_answer_checked(root: Path, msg: dict, final: bool = False) -> tuple[s
     if not asked:
         _note_group_refusal(root, msg, why)
         return why, None
+    if not str(msg.get("from", "")).startswith("ph_") and _phone_action(root, asked) == "allow":
+        # ORCH-5815: a subscriber may answer a plain question, never let another workspace's work start here
+        return f"ignored: only a person answers {asked['question_id']}", None
     if asked.get("review") is True:
         return _apply_review_answer(root, msg, asked, final)
     if asked.get("proposal") is True:
