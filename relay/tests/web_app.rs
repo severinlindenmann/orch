@@ -257,6 +257,39 @@ async fn sign_in(t: &T, p: &Person) -> String {
     pair(&set)
 }
 
+/// ORCH-5033: the "new browser" push goes out on its own: a stalled connection to Apple never holds the sign-in answer.
+#[tokio::test]
+async fn the_sign_in_answer_does_not_wait_for_the_pushes() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let p = person(&t, "Ada", rights(&[(&a, "member")])).await;
+    for tok in ["tok1", "tok2"] {
+        let ph = t.pair_phone(&[&a]).await;
+        t.app
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE phones SET person_id=?1, apns_token=?2 WHERE id=?3",
+                [&p.id, tok, &ph.0],
+            )
+            .unwrap();
+    }
+    let s = app_start(&t).await;
+    let code = pages(&t, &s, &p).await;
+    let stall = std::time::Duration::from_secs(8);
+    *t.push.delay.lock().unwrap() = Some(stall);
+    let t0 = std::time::Instant::now();
+    let r = finish(&t, &s, &code, &s.verifier, Some(&s.flow_cookie)).await;
+    assert_eq!(r.status(), 200);
+    assert!(t0.elapsed() < stall, "waited {:?}", t0.elapsed());
+    // both phones are told, neither waits for the other
+    while t.push.sent.lock().unwrap().len() < 2 {
+        assert!(t0.elapsed() < stall, "one phone waited for the other");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
 async fn reach(t: &T, cookie: &str) -> (u16, Vec<String>) {
     let r = app_req(t, reqwest::Method::GET, "/app/me", Some(cookie))
         .send()
@@ -591,6 +624,128 @@ async fn starts_from_one_address_are_limited() {
     assert_eq!(r.status(), 429);
 }
 
+/// One start as the proxy hands it on, from this client address: the status and the flow's page.
+async fn start_from(t: &T, addr: &str) -> (u16, String) {
+    let r = app_req(t, reqwest::Method::POST, "/app/signin/start", None)
+        .header("X-Forwarded-For", addr)
+        .json(&json!({"state": orch_relay::util::rand_token("", 16), "code_challenge": "a".repeat(43), "code_challenge_method": "S256"}))
+        .send()
+        .await
+        .unwrap();
+    let s = r.status().as_u16();
+    let v: Value = r.json().await.unwrap_or(Value::Null);
+    let path = v["url"].as_str().unwrap_or("").trim_start_matches(ORIGIN);
+    (s, path.to_string())
+}
+
+/// `n` app flows started a minute ago, 20 per site, as a flood leaves them.
+fn flood(t: &T, n: i64) {
+    let c = t.app.db.lock().unwrap();
+    let at = now() - 60;
+    let tx = c.unchecked_transaction().unwrap();
+    for i in 0..n {
+        c.execute(
+            "INSERT INTO signin_flows(id,workspace,state,nonce,challenge,return_to,created_at,expires_at,site)
+             VALUES(?1,'relay:app','s','n','c','r',?2,?3,?4)",
+            rusqlite::params![orch_relay::util::rand_id("sf_", 24), at, at + 600, format!("198.51.100.{}", i / 20)],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+}
+
+async fn page_status(t: &T, path: &str) -> u16 {
+    let r = http().get(format!("{}{path}", t.base)).send().await;
+    r.unwrap().status().as_u16()
+}
+
+/// ORCH-4844: a full list of sign-ins nobody opened never refuses the next person.
+#[tokio::test]
+async fn a_flood_of_starts_never_blocks_a_new_sign_in() {
+    let t = start().await;
+    let max = orch_relay::webapp::APP_FLOWS_OPEN;
+    let mut first = String::new();
+    for i in 0..max {
+        let addr = format!("198.51.100.{}", 1 + i / orch_relay::webapp::STARTS_PER_ADDR);
+        let (s, path) = start_from(&t, &addr).await;
+        assert_eq!(s, 201, "start {i}");
+        if i == 0 {
+            first = path;
+        }
+    }
+    let (s, path) = start_from(&t, "203.0.113.7").await;
+    assert_eq!(s, 201);
+    assert_eq!(page_status(&t, &path).await, 200);
+    assert_ne!(page_status(&t, &first).await, 200, "the oldest one went");
+    let n: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM signin_flows", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, max, "the table stays bounded");
+}
+
+/// ORCH-4844: a flood pushes out its own starts, never the older one of a person elsewhere; nor does an IPv6
+/// network that starts from a new /64 each time.
+#[tokio::test]
+async fn a_flood_does_not_end_the_sign_in_of_a_person_at_work() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let p = person(&t, "Cleo", rights(&[(&a, "member")])).await;
+    let max = orch_relay::webapp::APP_FLOWS_OPEN;
+    let (_, waiting) = start_from(&t, "203.0.113.1").await;
+    let typed = app_start(&t).await;
+    let r = http()
+        .post(format!("{}{}/password", t.base, typed.flow_path))
+        .header("Origin", ORIGIN)
+        .form(&[("name", p.name.as_str()), ("password", PW)])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 303);
+    // both are the oldest on the relay
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE signin_flows SET created_at=created_at-300", [])
+        .unwrap();
+    flood(&t, max);
+    for i in 0..60 {
+        let (s, _) = start_from(&t, &format!("2001:db8:1:{i:x}::1")).await;
+        assert_eq!(s, 201);
+    }
+    assert_eq!(page_status(&t, &waiting).await, 200);
+    assert_eq!(page_status(&t, &typed.flow_path).await, 200);
+    // the /48 counts as one network: a list full of its starts from other /64s drops those, nobody else's
+    let own: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM signin_flows WHERE site='2001:db8:1::/48'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!((20..60).contains(&own), "{own}");
+}
+
+/// ORCH-4844: one IPv6 host holds a whole /64, so the /64 is what counts.
+#[tokio::test]
+async fn two_ipv6_addresses_of_one_64_share_a_counter() {
+    let t = start().await;
+    for i in 0..orch_relay::webapp::STARTS_PER_ADDR {
+        let (s, _) = start_from(&t, &format!("2001:db8:1:2::{i:x}")).await;
+        assert_eq!(s, 201);
+    }
+    assert_eq!(start_from(&t, "2001:db8:1:2:ffff::1").await.0, 429);
+    assert_eq!(start_from(&t, "2001:db8:1:3::1").await.0, 201);
+}
+
 #[tokio::test]
 async fn the_cookie_counts_only_from_the_app_itself_and_never_on_the_admin_listener() {
     let t = start().await;
@@ -874,6 +1029,87 @@ async fn sign_out_by_the_browser_the_admin_or_a_reset_ends_the_session_at_once()
         .unwrap()
         .iter()
         .any(|i| i["kind"] == "web_signout"));
+}
+
+/// ORCH-5034: every way a browser is signed out wakes a workspace waiting on its inbox at once.
+#[tokio::test]
+async fn signing_a_browser_out_wakes_the_waiting_inbox() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Finn", rights(&[(&a, "member")])).await;
+    let mut late = vec![];
+    for step in [
+        "signs out",
+        "signs out everywhere",
+        "is signed out by the admin",
+        "has browsers turned off",
+        "is reset by the admin",
+    ] {
+        let ck = sign_in(&t, &p).await;
+        let dev = device_of(&t, &p.id);
+        t.app
+            .db
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM messages WHERE type='refresh-hint'", [])
+            .unwrap();
+        let req = t
+            .http
+            .get(format!("{}/v1/inbox?wait=6", t.base))
+            .header("X-Orch-Workspace", &a.id)
+            .header("Authorization", format!("Bearer {}", a.token));
+        let t0 = std::time::Instant::now();
+        let poll = tokio::spawn(async move {
+            let v: Value = req.send().await.unwrap().json().await.unwrap();
+            (t0.elapsed().as_secs_f64(), v)
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        let status = match step {
+            "signs out" | "signs out everywhere" => {
+                let path = if step == "signs out" {
+                    "/app/signout"
+                } else {
+                    "/app/signout-all"
+                };
+                app_req(&t, reqwest::Method::POST, path, Some(&ck))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status()
+                    .as_u16()
+            }
+            "is signed out by the admin" => {
+                let path = format!("/admin/api/browsers/{dev}/signout");
+                t.admin_json("POST", &path, None).await.0
+            }
+            "is reset by the admin" => {
+                let path = format!("/admin/api/people/{}/reset", p.id);
+                t.admin_json("POST", &path, None).await.0
+            }
+            _ => {
+                let path = format!("/admin/api/people/{}", p.id);
+                t.admin_json("PATCH", &path, Some(json!({"devices": false})))
+                    .await
+                    .0
+            }
+        };
+        assert!((200..300).contains(&status), "{step}: {status}");
+        let (secs, v) = poll.await.unwrap();
+        assert!(
+            v["items"].to_string().contains("refresh-hint"),
+            "a browser {step}: the workspace is told to refresh: {v}"
+        );
+        if secs > 3.0 {
+            late.push(format!("{step}: after {secs:.1} s"));
+        }
+        if step == "has browsers turned off" {
+            let path = format!("/admin/api/people/{}", p.id);
+            t.admin_json("PATCH", &path, Some(json!({"devices": true})))
+                .await;
+        }
+    }
+    assert!(late.is_empty(), "the inbox was not woken: {late:?}");
 }
 
 /// ORCH-4141: "This is a shared computer" in Settings. On: the cookie ends with the browser and the session with the
@@ -2318,9 +2554,11 @@ async fn a_web_upload_takes_its_slot_before_its_body_is_read() {
     let p = person(&t, "Jan", rights(&[(&a, "member")])).await;
     let (ck, dev, k) = signed_in_with_key(&t, &p).await;
     let file = vec![5u8; 3 * 1024 * 1024];
+    // another file: the same one again within a second carries the same proof and is refused as sent twice
+    let next = vec![6u8; 3 * 1024 * 1024];
     // twice: the slot is given back after each
     assert_eq!(
-        web_write(&t, &ck, &k, reqwest::Method::POST, "/v1/phone/blobs", &file)
+        web_write(&t, &ck, &k, reqwest::Method::POST, "/v1/phone/blobs", &next)
             .await
             .status(),
         201
@@ -2621,6 +2859,21 @@ async fn a_new_browser_reads_what_the_persons_phone_could_and_the_phone_stays_as
         ["For the phone", "For everyone"],
         "a phone reads its own texts only, as before"
     );
+    // ORCH-5459: the page learns which devices are this person's; another person's is not among them
+    let ben = person(&t, "Ben", rights(&[(&a, "member")])).await;
+    sign_in(&t, &ben).await;
+    let me = get_json(&t, &ck, "/app/me").await;
+    let mut own: Vec<&str> = me["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    own.sort();
+    let web = device_of(&t, &ida.id);
+    let mut want = [phone.0.as_str(), web.as_str()];
+    want.sort();
+    assert_eq!(own, want);
 }
 
 #[tokio::test]

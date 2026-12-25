@@ -208,7 +208,13 @@ def _ticket(history, **extra):
         ),
         (
             "agent:copilot",
-            "Added reference https://github.com/o/r/pull/4615",
+            "Added reference https://github.com/o/r/pull/4615",  # written before 24 Dec 2026
+            "pull_request",
+            "Copilot linked pull request #4615",
+        ),
+        (
+            "agent:copilot",
+            "Added link https://github.com/o/r/pull/4615",
             "pull_request",
             "Copilot linked pull request #4615",
         ),
@@ -230,6 +236,7 @@ def test_history_lines_in_plain_words(by, text, kind, words):
         "Reference GitHub #2799: status blocked -> merged",
         "Sent via orch relay send Management as reply to m_ab12cd34.",
         "Added reference https://example.com/some/page",
+        "Added link https://example.com/some/page",
         "anything someone logged by hand with t_abc123 in it",
     ],
 )
@@ -545,3 +552,75 @@ def test_only_changed_runs_are_read_and_pending_is_listed_once(ws, monkeypatch, 
     cli_record.events_since(root, datetime.now(UTC) - timedelta(hours=1))
     assert picked == ["r_old00002", "r_new00001"]
     assert len(looks) == len(names) + 1  # one per run, and one for the only run with pending writes
+
+
+# ---- ORCH-5448: the lines orch writes itself, through the real writers -----------------------------------
+
+
+def _live(root, kind):
+    answer = feed.read(root, datetime.now(UTC) - timedelta(minutes=5))
+    return [e for e in answer["events"] if e["kind"] == kind]
+
+
+@pytest.mark.parametrize("draft", [False, True])
+def test_a_helper_that_says_done_shows_the_move_to_review(ws, monkeypatch, draft):
+    root, t = ws
+    monkeypatch.setattr(tickets.ownerpick, "carries_draft", lambda ticket: draft)
+    tickets.set_status(root, t["id"], "active", "agent:claude")
+    tickets.set_summary(root, t["id"], "The login page is fixed.", "agent:claude")
+    assert tickets.set_status(root, t["id"], "done", "agent:claude")["status"] == "review"
+    e = _live(root, "state")[-1]
+    assert e["text"] == "Claude moved it to Review"
+    assert e["data"] == {"from": "active", "to": "review"}
+
+
+def test_done_again_on_a_ticket_in_review_is_no_move(ws):
+    root, t = ws
+    tickets.set_status(root, t["id"], "active", "agent:claude")
+    tickets.set_summary(root, t["id"], "The login page is fixed.", "agent:claude")
+    tickets.set_status(root, t["id"], "done", "agent:claude")
+    tickets.set_status(root, t["id"], "done", "agent:claude")
+    assert [e["data"]["to"] for e in _live(root, "state")] == ["active", "review"]
+
+
+def test_a_patch_to_done_shows_the_move_to_review_once(ws):
+    root, t = ws
+    tickets.set_status(root, t["id"], "active", "agent:claude")
+    tickets.set_summary(root, t["id"], "The login page is fixed.", "agent:claude")
+    revision = tickets.load(root, t["id"])["revision"]
+    tickets.patch(root, t["id"], revision, '{"status": "done"}', "agent:claude")
+    moves = [e["data"] for e in _live(root, "state")]
+    assert len(moves) == 2 and moves[-1] == {"from": "active", "to": "review"}
+
+
+@pytest.mark.parametrize("more", [{}, {"moved": "x"}, {"moved": {"from": ["t_abc123"]}}])
+def test_a_review_line_without_a_known_from_still_shows(more):  # an older line, or a broken one from sync
+    said = "agent:claude finished the work and sent it to Review"
+    t = _ticket([{"at": at(1), "by": "agent:claude", "text": said, **more}])
+    e = feed._history_event(t, t["history"][0], 0, feed._Names(Path("/nonexistent")))
+    assert e["text"] == "Claude moved it to Review" and e["data"] == {"from": None, "to": "review"}
+
+
+def test_a_question_asked_while_preparing_needs_you(ws, monkeypatch):
+    from orch import prepare
+
+    root, t = ws
+    monkeypatch.setattr(prepare, "running_prepare", lambda *a, **k: True)
+    tickets.ask(root, t["id"], "Which page?", ["New", "Old"], "New", "agent:claude")
+    assert tickets.load(root, t["id"])["status"] == "open"  # Prepare's question leaves it in Backlog
+    (e,) = _live(root, "question")
+    assert e["text"] == "Claude asked: Which page?"
+    assert e["needs_you"] is True and e["data"]["open"] is True
+
+
+def test_an_attached_file_is_a_file_event(ws):
+    root, t = ws
+    tickets.attach(root, t["id"], "The plan.md", b"# Plan", "human:Severin")
+    (e,) = _live(root, "file")
+    assert e["text"] == "Severin added the file The plan.md"
+    assert e["data"] == {"name": "The plan.md", "how": "added"}
+
+
+def test_attached_in_a_line_logged_by_hand_is_no_file():
+    t = _ticket([{"at": at(1), "by": "agent:claude", "text": "Attached the log to t_abc123 and went on"}])
+    assert feed._history_event(t, t["history"][0], 0, feed._Names(Path("/nonexistent"))) is None

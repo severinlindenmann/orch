@@ -32,14 +32,29 @@
   function cut() { endSession('cut'); }
 
   let timer = null, busy = false;
-  async function refresh(withThread) {
+  // ifNew: draw only when something new was read, so a page somebody is using is not drawn again for nothing
+  async function refresh(withThread, ifNew) {
     if (busy || !DEV) return;
     busy = true;
     try {
       if (F.conn !== 'live' && !F.filling) await feedCatchUp().catch((e) => { if (e instanceof Cut) throw e; }); // the stream is down: read the feed here
-      await loadAll(); if (withThread !== false) await loadThread(); render();
-      snapSave(); pushStateSave(); if (P.out.length) outboxFlush();
+      const was = ifNew ? D.sig + JSON.stringify(D.thread) : '';
+      await loadAll(); if (withThread !== false) await loadThread();
+      if (!ifNew || was !== D.sig + JSON.stringify(D.thread)) render();
+      badgeAgain(); snapSave(); pushStateSave(); if (P.out.length) outboxFlush();
     } catch (e) { if (e instanceof Cut) cut(); } finally { busy = false; }
+  }
+  // The live stream says something came in the old format (ORCH-4939): read it now, at most once a second; a read
+  // that is already running may have missed it, so another one follows it.
+  let soon = null, lastSoon = 0;
+  function refreshSoon() {
+    if (soon) return;
+    soon = setTimeout(() => {
+      soon = null;
+      if (!DEV || document.hidden) return; // a hidden page reads again when it is shown
+      if (busy || !D.loaded) return refreshSoon();
+      lastSoon = Date.now(); refresh(true, true);
+    }, Math.max(100, lastSoon + 1000 - Date.now()));
   }
   async function startApp(welcome) {
     setState('app');
@@ -117,7 +132,7 @@
     } catch (_) { return signinError('Sign-in did not work. Check the connection and press Sign in again.'); }
   }
   async function startWeb(me, welcome) {
-    DEV = { id: me.device, name: me.person ? me.person + ' · ' + me.name : me.name, web: true };
+    DEV = { id: me.device, name: me.person ? me.person + ' · ' + me.name : me.name, web: true, own: me.devices || [] };
     SHARED = !!me.shared;
     webMark(!SHARED);
     if (SHARED) { await feedForget(); await keysDrop(); await offlineForget(); }
@@ -129,7 +144,7 @@
     await startApp(false);
     if (welcome) toast('You are signed in' + (SHARED ? '. Nothing is kept on this computer.' : '.'));
   }
-  // A fresh authenticator code for Always, a command approval, Merge, or a new key (resolves true when accepted).
+  // A fresh authenticator code for Always, a command approval, Put it live, or a new key (resolves true when accepted).
   function stepUp() {
     return new Promise((ok) => {
       const d = $('#stepup'), f = d.querySelector('form'), err = d.querySelector('[data-stepup-error]');

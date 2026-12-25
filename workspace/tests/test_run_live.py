@@ -378,7 +378,7 @@ def test_a_set_limit_of_four_and_the_fifth_starts_when_one_closes(proj, run, lab
         assert run("run", "start", tid)[0] == 0
     code, out, err = run("run", "start", ids[4], "--json")
     assert code == 2 and json.loads(out)["pending"] is True and "4 helpers are working at once" in err
-    assert "Settings > Helper > Helpers at once" in err and "orch run stop" not in err
+    assert "Settings > Limits > Helpers at once" in err and "orch run stop" not in err
     assert runs.read(proj, ids[4]) is None
     assert [i["via"] for i in runs.undelivered(proj, ids[4])] == ["slots"]
     assert run("run", "stop", ids[0])[0] == 0  # a slot opens: the waiting ticket starts
@@ -642,7 +642,7 @@ def test_start_can_name_the_agent_for_one_run(proj, run, lab, tmp_path, monkeypa
     assert tickets.sessions_for(proj, tid, tickets.load(proj, tid), "claude", runs.host())
     assert config.agent_name(proj) == "fake"  # the folder's choice is unchanged
     code, _, err = run("run", "start", tid, "--agent", "nobody")
-    assert code == 2 and "No agent called 'nobody'" in err
+    assert code == 2 and "No helper called 'nobody'" in err
 
 
 @needs_tmux

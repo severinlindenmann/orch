@@ -25,12 +25,21 @@ def history(ws, order):
 
 def test_wakes_once_for_a_person_start(ws, run):
     order, _ = started(ws, run)
-    assert watch.once(ws) == [{"order": order, "why": "anna answered start"}]
+    assert watch.once(ws) == [{"order": order, "why": "anna said Start"}]
     assert runs(ws) == [{"ticket": order, "agent": None, "by": "agent:factory"}]
-    assert "Factory woke the manager: anna answered start" in history(ws, order)
+    assert "Factory woke the manager: anna said Start" in history(ws, order)
     assert watch.once(ws) == [] and len(runs(ws)) == 1  # never twice, even if nobody called next
     run("next", order)
     assert watch.once(ws) == [] and len(runs(ws)) == 1
+
+
+def test_the_activity_line_names_the_answer_not_the_question_kind(ws, run, proposal):
+    """ORCH-5113: Not now on the Start card was written as "answered start"."""
+    order = run("idea", "Booking")["order"]
+    q = run("propose", order, "--file", "-", data=proposal)["question"]
+    core(ws, "answer", order, q, "Not now", "--by", "human:anna")
+    assert watch.once(ws) == [{"order": order, "why": "anna said Not now"}]
+    assert "Factory woke the manager: anna said Not now" in history(ws, order)
 
 
 def test_never_for_an_agent_answer(ws, run):
@@ -223,12 +232,12 @@ def test_send_back_still_wakes_the_manager(ws, run):
     order, q = waiting_stop(ws, run)
     watch.once(ws)
     core(ws, "answer", order, q, "Send back", "--by", "human:anna")
-    assert watch.once(ws) == [{"order": order, "why": "anna answered stop"}]
+    assert watch.once(ws) == [{"order": order, "why": "anna said Send back"}]
 
 
 def test_first_stage_stays_with_the_manager(ws, run):
     order, _ = started(ws, run, data=plain_line())
-    assert watch.once(ws) == [{"order": order, "why": "anna answered start"}]
+    assert watch.once(ws) == [{"order": order, "why": "anna said Start"}]
     assert manager_runs(ws, order) and len(runs(ws)) == 1
 
 
@@ -256,7 +265,7 @@ def test_next_stage_that_cannot_start_wakes_the_manager(ws, run, monkeypatch):
 
 def test_once_command_json(ws, run):
     order, _ = started(ws, run)
-    assert run("watch", "--once") == {"woken": [{"order": order, "why": "anna answered start"}]}
+    assert run("watch", "--once") == {"woken": [{"order": order, "why": "anna said Start"}]}
     assert run("watch", "--once") == {"woken": []}
 
 
@@ -601,7 +610,7 @@ def test_a_pass_reads_only_the_factory_tickets(ws, run):
     seen (it carries Factory's data), and an orch without --ext is asked for the full list as before."""
     order, _ = started(ws, run)
     (ws / "no-full-list").touch()  # the fake core refuses a full list from here on
-    assert watch.once(ws) == [{"order": order, "why": "anna answered start"}]
+    assert watch.once(ws) == [{"order": order, "why": "anna said Start"}]
     (ws / "no-full-list").unlink()  # `next` and `crew add` are the manager's commands, not the watcher's
     run("next", order)
     tid = run("crew", "add", order, "booking-form")["ticket"]
