@@ -687,8 +687,9 @@ struct ConversationView: View {
         }
     }
     /// A tap on a picture, file or preview in the conversation: `id` is a blob id, or the id of a topic attachment / question preview.
-    private func openArtifact(_ id: String, in chat: ConversationID? = nil) {
-        guard let item = model.artifact(id, in: chat ?? resolved) else { return }
+    private func openArtifact(_ id: String) { openArtifact(id, in: resolved) }
+    private func openArtifact(_ id: String, in chat: ConversationID) {
+        guard let item = model.artifact(id, in: chat) else { return }
         if item.kind == ArtifactItem.Kind.link { if let url = item.safeLinkURL { openURL(url) } } else { viewing = item }
     }
     /// General today, once earlier days exist: "Today · fresh start"; a tap says what the helper forgets.
