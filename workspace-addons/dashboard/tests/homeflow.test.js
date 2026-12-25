@@ -192,6 +192,26 @@ test('Home A: with nothing blocked there is no Blocked card; the first row fills
     counts:{needs_you:{stopped:1, queue:[], items:[{ticket:'r2', question:null, stopped:'reviewer:unsure', row:'core:unsure:r2'}]}}}).home();
   assert.match(text(key(unsure, 'need-core:review:r2')), /^checkThe result is ready to check\.PIL-2 ?Paint the roomComment$/, 'never the card\'s words about Review\'s buttons');
   assert.equal(key(unsure, 'need-close-core:review:r2').attrs['data-result'], 'core:review:r2');
+  // ORCH-5634: a result the card itself would keep working on (suggest 'no': a step left, no picture of the result, a part
+  // without proof) never offers a one-tap Close it: the row says what is left and opens Review to decide
+  const leftRow = more => { const p = homeCtx([{id:'r3', key:'PIL-3', title:'Paint the room', status:'review'}], [], {review:cards(rcard('r3', more)), counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'r3'}]}}}).home();
+    return {row:key(p, 'need-core:review:r3'), close:key(p, 'need-close-core:review:r3'), open:key(p, 'need-open-core:review:r3')}; };
+  for (const [more, says] of [
+    [{suggest:'no', left:{tone:'warn', title:'1 step is left', text:'Keep working finishes it.'}}, '1 step is left.'],
+    [{suggest:'no', left:{tone:'bad', title:'No picture of the result', text:'Look at the work itself before you close it.'}}, 'No picture of the result.'],
+    [{suggest:'wait', left:{tone:'warn', title:'Pull request #12 is not merged yet', text:'Press Later and wait for the merge.'}}, 'Pull request #12 is not merged yet.'],
+    [{suggest:'no', need:'A part you asked for may be missing', left:{tone:'warn', title:'1 part has no proof'}}, 'A part you asked for may be missing.']]) {
+    const r = leftRow(more);
+    assert.ok(!r.close, says + ' no one-tap Close it');
+    assert.ok(text(r.row).startsWith('check' + says + 'PIL-3'), text(r.row));
+    assert.match(text(r.row), /Paint the roomOpen to decide$/);
+    assert.equal(r.open.attrs.href, '#review?card=' + encodeURIComponent('core:review:r3'));
+    assert.equal(nodes(r.row).find(n => n.attrs?.['data-tone']).attrs['data-tone'], 'attn');
+  }
+  // nothing left (suggest 'ok'): still one tap
+  const clear = leftRow({suggest:'ok', left:{tone:'ok', title:'All steps are done'}});
+  assert.equal(clear.close.attrs['data-result'], 'core:review:r3'); assert.ok(!clear.open);
+  assert.match(text(clear.row), /^checkThe result is ready to check\.PIL-3 ?Paint the roomComment$/);
   // a read-only copy answers nothing: Open goes to the ticket
   const copy = homeCtx(list, calm, {review:cards(qcard('t1', true)), counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'t1', question:'q1'}]}}}, {snapshot:true}).home();
   assert.equal(key(copy, 'need-open-core:q:t1:q1').attrs.href, '#ticket/t1');

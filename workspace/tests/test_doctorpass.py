@@ -399,6 +399,16 @@ def test_full_disk_holds_helpers_and_lets_go_only_when_it_held_them(ws):
     assert _pass(ws, disk_free_gb=13)["hold"] == "resumed" and brake.paused(ws) is None
 
 
+def test_the_pause_it_lifts_itself_names_the_health_check(ws, run):
+    """ORCH-5636: `orch status` said 'turned back on by unknown' after the health check lifted its pause."""
+    _pass(ws, disk_free_gb=8)
+    assert _pass(ws, disk_free_gb=13)["hold"] == "resumed"
+    rec = brake.resumed(ws)
+    assert rec["by"] == doctorpass.BY and rec["paused_by"] == doctorpass.BY
+    out = run("status")[1]
+    assert f"Automation was turned back on by {doctorpass.BY} on " in out and "by unknown" not in out
+
+
 def test_a_person_s_pause_is_never_lifted(ws):
     brake.pause(ws, "human:owner", "holiday")
     assert _pass(ws, disk_free_gb=8)["hold"] is None

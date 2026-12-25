@@ -1,5 +1,6 @@
 """`orch stop` also ends the live sessions of tickets a person can not see (Chat/General, waiting input)."""
 
+import json
 import os
 import secrets
 import shutil
@@ -27,14 +28,19 @@ def test_stop_ends_chat_helper_and_pending_sessions_by_exact_name(proj, monkeypa
         other = "t_someoneelse"
         d = runs.run_dir(proj) / "pending"
         d.mkdir(parents=True, exist_ok=True)
-        (d / f"{pend}.jsonl").write_text("", encoding="utf-8")
-        for name in (general, pend, other):
+        item = {"id": "i1", "text": "one more thing", "by": "human:t", "kind": "message"}
+        (d / f"{pend}.jsonl").write_text(json.dumps(item) + "\n", encoding="utf-8")
+        # ORCH-5709: its input was all taken (the file stays for good): a working helper, left alone
+        read = "t_allread01"
+        (d / f"{read}.jsonl").write_text(json.dumps({**item, "delivered_at": "x"}) + "\n", encoding="utf-8")
+        for name in (general, pend, other, read):
             _new(proj, name)
         got = runs_live.stop_hidden(proj)
         assert sorted(got) == sorted([general, pend])
         assert not runs_live.session_exists(proj, general)
         assert not runs_live.session_exists(proj, pend)
         assert runs_live.session_exists(proj, other)  # any other session is left alone
+        assert runs_live.session_exists(proj, read)
         assert runs_live.stop_hidden(proj) == []
     finally:
         runs_live.tmux(proj, "kill-server")
