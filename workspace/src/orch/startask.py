@@ -191,9 +191,10 @@ def ask(
     agent_given: bool,
     credit: dict | None = None,
 ) -> tuple[dict, list[str]]:
-    """{"agent"?, "model"?, "account"?, "key"?, "why"?, "subscriptions"?, "tells"?} for this start, and notes.
+    """{"agent"?, "model"?, "account"?, "key"?, "why"?, "key_by"?, "subscriptions"?, "tells"?} for this start, and notes.
     Raises Wait. "tells": {add-on: its `tell`}, for began() once the start began.
-    "key": the key-store name of the credit the start runs on (an answer's `keyname`, with its account).
+    "key": the key-store name of the credit the start runs on (an answer's `keyname`, with its account);
+    "key_by": the add-on that named it.
     credit: a start on an API key ({"account": label, ...}); the request names it, so an add-on can refuse
     it."""
     from orch import adapters, modelpick
@@ -249,6 +250,7 @@ def ask(
             key = ans.get("keyname")
             if isinstance(key, str) and _KEY.fullmatch(key) and not req.get("credit"):
                 out["key"] = key  # start on this credit (keystart.py checks it; the value is never sent)
+                out["key_by"] = name
                 out["why"] = say
             elif not req.get("credit"):
                 from orch import acctrun

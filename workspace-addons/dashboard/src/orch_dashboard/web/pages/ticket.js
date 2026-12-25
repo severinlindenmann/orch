@@ -2384,6 +2384,8 @@ function ticketPrepareSentence(m) {
 }
 function ticketStripModel(t, run, fresh) {
   const noTool = typeof ticketNoHelperTool === 'function' && ticketNoHelperTool();  // ORCH-2388: then no line names a Start button
+  // ORCH-4992: Start is greyed (the reason and Sign in stand under it): no line says to press it
+  const startOff = window.DashHelpers.helperStartReason(typeof state === 'object' && state ? state.logins : null), noStart = noTool || !!startOff;
   const q = questions(t)[0], asked = window.DashHelpers.askedAt(t, typeof needsList === 'function' ? needsList() : []), at = asked ? time(asked) : '';
   // the pill and its word come from the kit's one rule (ORCH-71): every page shows the same for the same ticket
   // ORCH-415: a helper that may be stuck is passed too (helperState gives null when none runs), so the pill never says no helper
@@ -2416,8 +2418,8 @@ function ticketStripModel(t, run, fresh) {
   if (t.bring_back?.state === 'waiting') return m('Helper has changes waiting for you.');
   const prep = ticketPrepare(t);
   if (prep) {
-    const said = {waiting:'In line to be prepared. Start still works.', preparing:'Preparing: reading the links and filling in the ticket.',
-      prepared:'Prepared' + (prep.at ? ' ' + time(prep.at) : '') + '.' + (noTool ? '' : ' Press ' + ticketStartWord(t) + ' to begin.'), not_prepared:'Not prepared yet. Start still works.'}[prep.state];
+    const said = {waiting:'In line to be prepared.' + (startOff ? '' : ' Start still works.'), preparing:'Preparing: reading the links and filling in the ticket.',
+      prepared:'Prepared' + (prep.at ? ' ' + time(prep.at) : '') + '.' + (noStart ? '' : ' Press ' + ticketStartWord(t) + ' to begin.'), not_prepared:'Not prepared yet.' + (startOff ? '' : ' Start still works.')}[prep.state];
     // ORCH-3774: Save while the helper is signed out starts nothing; the one line says what it waits for
     if (prep.state === 'waiting' && prep.signin === true && typeof prep.why === 'string' && prep.why) return {...m(clean(prep.why).replace(/[.]?$/, '.')), prepare:prep.state, signin:true};
     return {...m(said), prepare:prep.state};
@@ -2427,15 +2429,15 @@ function ticketStripModel(t, run, fresh) {
     if (s.helper) return m(((window.UI?.helperWhy ? window.UI.helperWhy(s.helper.detail) : s.helper.detail) || s.word) + '.');
     return m(openChanges(t).length ? 'Helper is working on your change.' : 'Helper is working.');
   }
-  if (window.DashHelpers.changesAsked(t) && (fresh || !run?.running)) return m('Sent back. Your helper makes a new version when it starts' + (noTool ? '.' : '; press ' + ticketStartWord(t) + ' to begin now.'));
+  if (window.DashHelpers.changesAsked(t) && (fresh || !run?.running)) return m('Sent back. Your helper makes a new version when it starts' + (noStart ? '.' : '; press ' + ticketStartWord(t) + ' to begin now.'));
   // ORCH-2149 (4): a just-saved ticket says 'Not started' (Home's word for it, docs/wording.md), not the lane's
   // name 'Backlog', which read as jargon; the line under the title then does not say it a second time
   // ORCH-2388: with no helper tool there is no Start to press; the line says what is true
-  const begins = noTool ? 'No helper is set up yet.' : 'Your helper begins when you press ' + ticketStartWord(t) + '.';
+  const begins = noTool ? 'No helper is set up yet.' : startOff ? 'No helper has worked on it yet.' : 'Your helper begins when you press ' + ticketStartWord(t) + '.';
   // ORCH-3735 (UX audit 10 Dec, finding 4): a ticket with a task done or in progress was started, whatever its lane
   // says: the line never says Not started next to "2 of 3 tasks done"
   const begun = array(t.checklist).some(c => c && !c.wont_do && (c.done || c.state === 'doing'));
-  if (fresh && begun) return m(noTool ? begins : 'No helper is working on it right now. Press ' + ticketStartWord(t) + ' to go on.');
+  if (fresh && begun) return m(noTool ? begins : 'No helper is working on it right now.' + (startOff ? '' : ' Press ' + ticketStartWord(t) + ' to go on.'));
   if (fresh && t.status === 'open' && s.word === 'Backlog') return {...m(begins), word:'Not started'};
   if (fresh) return m('Not started. ' + begins);
   if (ticketPaused(t, run)) return m('Paused' + (at ? ' ' + at : '') + '.');

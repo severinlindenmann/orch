@@ -169,8 +169,11 @@ def _create_lock(lock: Path) -> None:
             os.link(tmp, lock)
             return
         except FileExistsError:
-            if _lock_text(lock) == procs.own_token():
-                return  # NFS may report EEXIST for a link that did succeed: it is our lock
+            # NFS may report EEXIST for a link that did succeed: then the lock is this very file. Its words do
+            # not tell: another thread of this process writes the same ones (ORCH-5687)
+            with contextlib.suppress(OSError):
+                if os.path.samefile(tmp, lock):
+                    return
             raise
         except OSError as e:
             no_links = e.errno in _NO_LINK_ERRNOS or getattr(e, "winerror", None) in (1, 50)
@@ -2621,6 +2624,28 @@ def _add_dir(argv: list[str], after: str, folder: Path) -> list[str]:
 # ---------------------------------------------------------------- start
 
 
+def _addon_waits(root: Path, tid: str, by: str, w, notes: list[str], over_limit, addons_win, queue) -> None:
+    """What an add-on's wait (startask.Wait) does to this start: refused or held and put in line, else (a
+    person's own start, an over_limit start) one note and the start goes on (see _ask_addons)."""
+    from orch import runs_live, startask
+
+    if addons_win:  # ORCH-4226: Usage and Monitor win over a send from a space; nothing is held
+        raise Refused(f"No helper sent: {w.why}") from None
+    if brake.is_person(by) or over_limit:
+        notes.append(f"Started anyway: {w.why}")
+        return
+    if queue is None:
+        startask.hold(root, tid, w)
+        raise Refused(f"Not started: {w.why}") from None
+    queue()  # first: a closed ticket is refused here and never set to Waiting
+    startask.hold(root, tid, w)
+    raise Busy(
+        f"{runs_live.ref(root, tid)} waits in line: {w.why.rstrip('.')}. "
+        "It starts by itself when that passes.",
+        {"pending": True, "held": w.why, "hold": w.name},
+    ) from None
+
+
 def _ask_addons(
     root: Path,
     tid: str,
@@ -2640,28 +2665,15 @@ def _ask_addons(
     forgotten); it is only a note for a person's own start and for an over_limit start (a red develop never
     waits, ORCH-699). No such add-on: (name, None, None), nothing called. `picked` gets the credit an answer
     named (its account label and key-store name), for a start on that credit, and `tells` (startask.began)."""
-    from orch import runs_live, startask
+    from orch import startask
 
     picked = picked if picked is not None else {}
 
     try:
         out, said = startask.ask(root, tid, by, mode, name, given)
     except startask.Wait as w:
-        if addons_win:  # ORCH-4226: Usage and Monitor win over a send from a space; nothing is held
-            raise Refused(f"No helper sent: {w.why}") from None
-        if brake.is_person(by) or over_limit:
-            notes.append(f"Started anyway: {w.why}")
-            return name, None, None
-        if queue is None:
-            startask.hold(root, tid, w)
-            raise Refused(f"Not started: {w.why}") from None
-        queue()  # first: a closed ticket is refused here and never set to Waiting
-        startask.hold(root, tid, w)
-        raise Busy(
-            f"{runs_live.ref(root, tid)} waits in line: {w.why.rstrip('.')}. "
-            "It starts by itself when that passes.",
-            {"pending": True, "held": w.why, "hold": w.name},
-        ) from None
+        _addon_waits(root, tid, by, w, notes, over_limit, addons_win, queue)
+        return name, None, None
     notes += said
     if out.get("tells"):
         picked["tells"] = out["tells"]
@@ -2669,7 +2681,7 @@ def _ask_addons(
         adapters.load(out["agent"], root)
         name = out["agent"]
     if out.get("key") and out.get("account"):  # Usage picked a credit for this start (e.g. a model gateway)
-        picked.update(account=out["account"], key=out["key"], why=out.get("why") or "")
+        picked.update(account=out["account"], key=out["key"], why=out.get("why") or "", by=out["key_by"])
     elif out.get("subscriptions"):  # ORCH-4396: this helper alone on a stored subscription (acctrun)
         picked["subscriptions"] = out["subscriptions"]
     return name, out.get("model"), out.get("model_by")
@@ -2897,6 +2909,11 @@ def start(
         try:  # the credit Usage picked (ORCH-2795: a model gateway); one it cannot use here starts as usual
             credit = keystart.check(root, name, picked, picked=True)
         except Refused as e:
+            asker = picked["by"]
+            if startask.must_answer(root, asker, startask.askers(root).get(asker, {})):
+                # ORCH-5550: the add-on's switch promises no other account (Only API keys): as its own wait
+                w = startask.Wait(asker, f"{picked['account']} cannot be used here: {e}", None)
+                _addon_waits(root, tid, by, w, notes, over_limit, addons_win, held_in_line)
             other_why = f"Not started on {picked['account']}: {e} The helper starts as usual."
             notes.append(other_why)
     elif credit is not None:
@@ -3174,6 +3191,10 @@ def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None, an
     out = health_signed_out(root, agent) or _tool_line(root, agent)
     if out:  # ORCH-3774: a prepare run that can only fail never starts; it is prepared after the sign-in
         _drop_prepare_slot(root, tid)
+        ok, why = people.start_allowed(root, tid, by)
+        if not ok:  # ORCH-4926: orch itself goes on after the sign-in, so it is refused now, as signed in
+            tickets.set_prepare(root, tid, "not_prepared", "orch", why=why)
+            return {"ticket": tid, "prepare": True, "skipped": why}
         tickets.set_prepare(root, tid, "waiting", "orch", why=out["line"], line=out["line"], signin=True)
         return {"ticket": tid, "prepare": True, "skipped": out["line"], "signin": True}
     if prepare.used(root)["used"] >= prepare.used(root)["limit"]:  # also before it waits in line

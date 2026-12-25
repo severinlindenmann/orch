@@ -99,6 +99,9 @@ tickets._write(root, t)
       await pictures('before');
 
       // Run here: the terminal opens right under the command, the command typed, waiting for Enter
+      // (the chat stands at its end, messages follow the command, ORCH-5303)
+      await page.locator('#live-dock [data-live-chat]').first().evaluate(b => { b.scrollTop = b.scrollHeight; });
+      await page.waitForTimeout(300);
       await act('chat.term', () => first.locator('[data-key="live-here-run"]').click());
       await page.locator('#live-dock [data-live-here][data-state="waiting"], #live-dock [data-live-here] .run-error').first().waitFor({ timeout: 30000 });
       const said = await first.locator('.run-error').first().textContent({ timeout: 500 }).catch(() => '');
@@ -110,6 +113,12 @@ tickets._write(root, t)
       await page.waitForTimeout(800);  // the smooth scroll to the plain line
       must(await first.locator('.live-here-say').isVisible() && await first.locator('.live-here-say').evaluate(e => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }),
         'the plain line above the terminal is not in view after Run here');
+      const sayAt = () => first.locator('.live-here-say').evaluate(e => { const r = e.getBoundingClientRect(), b = e.closest('[data-live-chat]').getBoundingClientRect(); return {above:Math.round(b.top - r.top), below:Math.round(r.bottom - b.bottom)}; });
+      for (const wait of [0, 2500]) {  // also after the next reads of the chat
+        await page.waitForTimeout(wait);
+        const at = await sayAt();
+        must(at.above <= 0 && at.below <= 0, 'the plain line above the terminal is outside the chat\'s view: ' + JSON.stringify(at));
+      }
       must(await first.locator('.run-term-live').count() === 1, 'the live terminal is not under the command');
       const term = termNow();
       must(term, 'the plain terminal is not open');

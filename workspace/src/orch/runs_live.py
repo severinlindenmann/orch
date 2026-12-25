@@ -2563,7 +2563,9 @@ def _start_for_answer(root: Path, tid: str, by: str, *, prepare: bool = False) -
             return None
 
     out = health.signed_out(root)
-    if out:  # ORCH-3774: no run that can only fail; the ticket waits for the sign-in and goes on after it
+    # ORCH-3774: no run that can only fail; the ticket waits for the sign-in and goes on after it. Not for a
+    # person without Start work (ORCH-4926): orch itself goes on after the sign-in, so runs.start refuses now
+    if out and people.start_allowed(root, tid, by)[0]:
         with contextlib.suppress(Exception):
             tickets.wait_for_signin(root, tid, out["line"], "orch")
         return None

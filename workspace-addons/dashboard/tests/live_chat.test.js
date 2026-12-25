@@ -678,3 +678,31 @@ test('ORCH-4701: words for the next run of a repeating ticket show in every chat
     {at:'2026-12-22T09:01:00Z', by:'agent:helper', text:'For the next run: not a person'}]}, 'human:lume'));
   assert.deepEqual(rows.map(r => [r.w, r.text]), [['y', 'Count the white wine first'], ['e', 'Saved for the next run']]);
 });
+
+test('ORCH-5303: after Run here the chat follows its end only down to the line above the terminal, until a scroll by hand', () => {
+  const page = {getComputedStyle: () => ({scrollMarginTop: '40px'})};
+  vm.createContext(page);
+  vm.runInContext(source.slice(source.indexOf('function liveHereKeep('), source.indexOf('// ORCH-3977: text the person selected')), page);
+  const on = {};
+  let sayAt = 500, says = true;  // where the line sits in the chat's own content
+  const box = {scrollTop: 900, scrollHeight: 1000, addEventListener: (type, f) => { on[type] = f; }, getBoundingClientRect: () => ({top: 100}),
+    querySelectorAll: () => [other, wrap]};
+  const other = {dataset: {liveHere: 'other'}, querySelector: () => assert.fail('another command does not count')};
+  const wrap = {dataset: {liveHere: 'k'}, closest: () => box,
+    querySelector: () => says ? {getBoundingClientRect: () => ({top: 100 + sayAt - box.scrollTop})} : null};
+  const end = () => { box.scrollTop = 900; page.liveChatToEnd(box); return box.scrollTop; };
+  assert.equal(end(), 1000, 'no Run here: the end');
+  page.liveHereKeep(wrap);
+  assert.equal(end(), 460, 'messages follow: the line stays in view, with its margin');
+  sayAt = 1300;
+  assert.equal(end(), 1000, 'the line is below the end the chat can reach: the end');
+  sayAt = 500;
+  on.keydown({target: {closest: () => wrap}});  // typed in the terminal
+  on.pointerdown({target: wrap});               // a click in the chat
+  assert.equal(end(), 460);
+  says = false;
+  assert.equal(end(), 1000, 'the command ended: no line, the end again');
+  says = true;
+  on.wheel({target: wrap});
+  assert.equal(end(), 1000, 'the person scrolled');
+});
