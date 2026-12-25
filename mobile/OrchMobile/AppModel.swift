@@ -3,6 +3,7 @@ import Observation
 #if canImport(UIKit)
 import UIKit
 #endif
+import SafariServices
 
 enum Tab: Hashable { case chats, settings }
 
@@ -236,7 +237,11 @@ final class AppModel {
     private let session: URLSession
     let voiceMode: VoiceInput.Mode
 
-    private let outboxDirectory: URL
+    let outboxDirectory: URL
+    /// Commands waiting to be sent again, read from their file once (AppModel+V2 `kept`).
+    @ObservationIgnored var keptCommands: [JSONValue]?
+    /// Forgets the logins and pages of the in-app browser (Safari view); tests put their own in.
+    static var clearBrowser: () -> Void = { SFSafariViewController.DataStore.default.clearWebsiteData(completionHandler: nil) }
     private let defaults: UserDefaults
     private let credentialStore: any CredentialStore
     /// The last credential read failed without saying the pairing is gone: queue and snapshot are kept, and the next
@@ -309,8 +314,9 @@ final class AppModel {
             credentialsUnavailable = true; message = AppModel.credentialsUnavailableMessage
             if !owner.isEmpty { phase = .ready; restoreSnapshot(phoneId: owner) }
         case .missing:
-            box.wipe(); drafts.wipe()
+            box.wipe(); drafts.wipe(); KeptCommands.wipe(besideOutbox: outboxDirectory)
             if defaults.object(forKey: "pairedPhoneId") != nil {
+                Self.forgetOpened()
                 message = AppModel.pairAgainMessage
                 defaults.removeObject(forKey: "pairedPhoneId")
             }
@@ -796,7 +802,7 @@ final class AppModel {
             credentials = c; credentialsUnavailable = false
             if !useMock { TrustStore.savePhoneId(c.phoneId) }   // the notification extension checks "for this phone"
             defaults.set(c.phoneId, forKey: "pairedPhoneId")
-            if outbox.phone != c.phoneId { LocalSnapshotStore.delete(at: snapshotURL); outbox.wipe(); drafts.wipe(); SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil); outbox = Outbox(directory: outboxDirectory, phone: c.phoneId) }
+            if outbox.phone != c.phoneId { LocalSnapshotStore.delete(at: snapshotURL); outbox.wipe(); drafts.wipe(); keptCommands = []; KeptCommands.wipe(besideOutbox: outboxDirectory); SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil); outbox = Outbox(directory: outboxDirectory, phone: c.phoneId) }
             pairedWorkspaces = r.workspaces
             inviteState = .none
             phase = .notifyStep
@@ -1948,7 +1954,16 @@ final class AppModel {
         if pendingSignOut.load() == old { pendingSignOut.delete() }
     }
 
+    /// What opening things left on the phone: the in-app browser's logins to dashboards, the small previews of shared
+    /// pictures, and opened files (ORCH-5174).
+    static func forgetOpened() {
+        clearBrowser()
+        try? FileManager.default.removeItem(at: inboxThumbRoot)
+        OpenedFiles.removeAll()
+    }
+
     private func reset() {
+        Self.forgetOpened()
         dataGeneration &+= 1   // ORCH-4237: a refresh, pull or stream still on its way shows nothing of the old pairing
         snapshotTask?.cancel(); snapshotTask = nil; snapshotRevision = -1; restoredFromSnapshot = false
         restoring?.cancel(); restoring = nil; feedTidied = (Date(), 0)
@@ -1962,7 +1977,7 @@ final class AppModel {
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; feedReread = false; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ChosenTimers.values.forEach { $0.cancel() }; v2ChosenTimers = [:]; v2Chosen = [:]; v2OwnWords = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
-        UserDefaults.standard.removeObject(forKey: "v2KeptCommands")
+        keptCommands = []; KeptCommands.wipe(besideOutbox: outboxDirectory)
         UserDefaults.standard.removeObject(forKey: "chatOutbox")
         reads.clear(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)
