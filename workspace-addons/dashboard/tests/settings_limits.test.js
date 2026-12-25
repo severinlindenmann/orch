@@ -21,7 +21,7 @@ function load() {
   const src = read('settings.js');
   const part = (from, to) => src.slice(src.indexOf(from), src.indexOf(to));
   const c = vm.createContext({h, array:v => Array.isArray(v) ? v : [], snapshot:false, settingsBusy:new Set(), settingsPending:new Map(), settingsSaving:() => null,
-    settingsText:(tag, a, t) => h(tag, a, t), state:{}, render() {}, document:{querySelector:() => null}, window:{orch:{toast() {}}}});
+    settingsText:(tag, a, t) => h(tag, a, t), state:{}, render() {}, document:{querySelector:() => null}, window:{orch:{toast() {}}, DashHelpers:{computerBusy:() => ''}}});
   vm.runInContext(part('const LIVE_MAX_CHOICES', 'function shareCard') + part('function prepareRow', 'async function prepareSwitch') + read('settings-limits.js'), c);
   return c;
 }

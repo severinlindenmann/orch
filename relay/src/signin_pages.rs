@@ -130,6 +130,22 @@ fn ended() -> Response {
     )
 }
 
+/// The end page of one sign-in: the web app's own has a button back to /app (ORCH-4938).
+fn ended_flow(c: &Connection, flow: &str) -> Response {
+    if !si::is_app_flow(c, flow) {
+        return ended();
+    }
+    secure(
+        html(
+            StatusCode::GONE,
+            "This sign-in has ended",
+            "<a class=\"btn primary lg\" href=\"/app\">Sign in again</a>",
+        ),
+        None,
+        None,
+    )
+}
+
 fn see_other(to: &str, form_to: Option<&str>, cookie: Option<String>) -> Response {
     let mut r = StatusCode::SEE_OTHER.into_response();
     if let Ok(v) = HeaderValue::from_str(to) {
@@ -379,7 +395,7 @@ async fn flow_page(
 ) -> Response {
     let c = app.db.lock().unwrap();
     let Ok(Some(f)) = si::open_flow(&c, &flow) else {
-        return ended();
+        return ended_flow(&c, &flow);
     };
     if f.step == "code" && cookie_matches(&h, &flow_cookie(&f.id), f.browser_hash.as_deref()) {
         return code_page(&app, &c, &f, None, StatusCode::OK);
@@ -455,7 +471,7 @@ async fn continue_step(
     }
     let c = app.db.lock().unwrap();
     let Ok(Some(fl)) = si::open_flow(&c, &flow) else {
-        return ended();
+        return ended_flow(&c, &flow);
     };
     let Some(person) = may_continue(&c, &fl, &h) else {
         return see_other(&format!("/signin/{}?other=1", fl.id), None, None);
@@ -502,7 +518,7 @@ async fn password_step(
     let (person, hash, reserved) = {
         let c = app.db.lock().unwrap();
         let Ok(Some(fl)) = si::open_flow(&c, &flow) else {
-            return ended();
+            return ended_flow(&c, &flow);
         };
         if si::addr_blocked(&c, &addr) {
             return start_page(
@@ -557,7 +573,7 @@ async fn password_step(
     let ok = si::verify_password_async(hash, pw).await && !too_long;
     let c = app.db.lock().unwrap();
     let Ok(Some(fl)) = si::open_flow(&c, &flow) else {
-        return ended();
+        return ended_flow(&c, &flow);
     };
     let (true, Some(p)) = (ok, person) else {
         // the reserved rows stay: they are this wrong try
@@ -582,7 +598,7 @@ async fn password_step(
         )
         .unwrap_or(0);
     if n != 1 {
-        return ended();
+        return ended_flow(&c, &fl.id);
     }
     see_other(&format!("/signin/{}", fl.id), None, Some(set))
 }
@@ -601,7 +617,7 @@ async fn code_step(
     let typed = form(&body).get("code").cloned().unwrap_or_default();
     let c = app.db.lock().unwrap();
     let Ok(Some(fl)) = si::open_flow(&c, &flow) else {
-        return ended();
+        return ended_flow(&c, &flow);
     };
     let (Some(person), true) = (fl.person.clone(), fl.step == "code") else {
         return start_page(&app, &c, &fl, "", None, StatusCode::OK);
@@ -705,7 +721,7 @@ async fn oidc_begin(
     {
         let c = app.db.lock().unwrap();
         let Ok(Some(fl)) = si::open_flow(&c, &flow) else {
-            return ended();
+            return ended_flow(&c, &flow);
         };
         if si::addr_blocked(&c, &addr) {
             return message(
@@ -844,7 +860,7 @@ async fn oidc_back(
         return link_done(&c, &pending, &p, &issuer, &subject);
     }
     let Ok(Some(fl)) = si::open_flow(&c, &pending.target) else {
-        return ended();
+        return ended_flow(&c, &pending.target);
     };
     let Some(person) = oidc::linked_person(&c, &issuer, &subject).ok().flatten() else {
         si::fail(&c, &si::addr_key(&addr));
@@ -871,7 +887,7 @@ async fn oidc_back(
         )
         .unwrap_or(0);
     if n != 1 {
-        return ended();
+        return ended_flow(&c, &fl.id);
     }
     see_other(&format!("/signin/{}", fl.id), None, None)
 }
@@ -1062,7 +1078,7 @@ async fn setup_finish(
             "This password is too long. Use at most 1024 characters.",
         ));
     }
-    let typed = v["code"].as_str().unwrap_or("").trim().to_string();
+    let typed = si::code_norm(v["code"].as_str().unwrap_or(""));
     let (id, step, verified) = {
         let c = app.db.lock().unwrap();
         let (id, _) = match setup_person(&c, &token, &addr) {

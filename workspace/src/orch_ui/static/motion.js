@@ -2,7 +2,14 @@
 (() => {
   const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const resume = () => delete document.documentElement.dataset.refresh;
+  // What is already on the page starts its entry again once the mark is gone: it is ended at once, or the phone's sheet
+  // slides in anew under the finger and the first tap after a reload is lost. A spinner has no end and goes on.
+  const resume = () => {
+    const root = document.documentElement;
+    if (root.dataset.refresh === undefined) return;
+    delete root.dataset.refresh;
+    for (const a of document.getAnimations?.() || []) try { a.finish(); } catch { /* it never ends */ }
+  };
   if (performance.getEntriesByType('navigation')[0]?.type === 'reload') document.documentElement.dataset.refresh = '';
   // capture: the mark goes before the page's own handlers run, so the very click that opens something after a reload moves too (W-039)
   ['pointerdown','keydown'].forEach(type => document.addEventListener(type, resume, {once:true, capture:true}));

@@ -32,6 +32,7 @@ from .mobile import (
     MOBILE_STDIN_OPS,
     OWNER_ONLY_OPS,
     WEB_APP_OWNER_ONLY,
+    forget_webhooks,
 )
 
 _run = subprocess.run  # tests patch this name, never the global subprocess.run (other threads use that)
@@ -200,15 +201,17 @@ def _answer(a):
 
 
 def _discard(a):
-    """ORCH-3069: Discard on an open question card: `orch answer <ticket> <q> --discard` (the person only)."""
-    _only(a, ("ticket", "question"))
-    return ["answer", _tid(a.get("ticket")), _qid(a.get("question"))], ["--discard", "--via", "dashboard"], []
+    """ORCH-3069: Discard on an open question card: `orch answer <ticket> <q> --discard` (the person only).
+    ORCH-5522: with the digest of the question as the card showed it, as an answer has: one changed since is refused."""
+    _only(a, ("ticket", "question", "digest"))
+    return (
+        ["answer", _tid(a.get("ticket")), _qid(a.get("question"))],
+        ["--discard", "--via", "dashboard", "--question-digest", _question_digest(a)],
+        [],
+    )
 
 
 REVIEW_KEY = re.compile(r"review|q[0-9]{1,4}")
-# An option id is short, but a plain-text option (orch ask --option "After the update") uses its whole label as id:
-# any printable text up to 200 characters, not starting with "-" (it is one argv item, never a shell string).
-PICKED = re.compile(r"[^\x00-\x1f\x7f\s-][^\x00-\x1f\x7f]{0,199}")
 REVIEW_VERDICTS = ("ok", "no", "talk")
 MAX_REVIEW_NOTE = 8 * 1024  # the same cap as `orch review answer --note`
 
@@ -240,7 +243,9 @@ def _card_term(a):
 
 def _review_answer(a):
     """`orch review answer <ticket> <key> --verdict v [--picked ID] [--note JSON] --digest D --via dashboard`.
-    The core re-checks the digest and the size of the note; this only keeps the argv plain."""
+    The core re-checks the digest and the size of the note; this only keeps the argv plain.
+    picked is one of the question's own options, a plain option by its whole text (ORCH-4882): only the core says
+    which options there are (review._decision), so there is no second rule on its length or first character here."""
     _only(a, ("ticket", "key", "verdict", "picked", "note", "digest"))
     key = a.get("key")
     if not (isinstance(key, str) and REVIEW_KEY.fullmatch(key)):
@@ -251,9 +256,9 @@ def _review_answer(a):
     flags = ["--verdict", verdict]
     picked = a.get("picked")
     if picked is not None:
-        if not (isinstance(picked, str) and PICKED.fullmatch(picked)):
-            raise BadRequest("That is not an option.")
-        flags += ["--picked", picked]
+        if not (isinstance(picked, str) and picked):
+            raise BadRequest("Your answer could not be read. Reload the page and pick an option again.")
+        flags.append(f"--picked={picked}")  # one item: an option may start with "-"
     note = a.get("note")
     if note is not None:
         if not isinstance(note, dict):
@@ -811,26 +816,26 @@ def _prepare_set(a):
 
 
 def _live_set(a):
-    """Settings > Limits > Never more than: null = no limit, else 2 to 10; `orch config set workspace.live_max`."""
+    """Settings > Limits > Never more than: null = no limit, else 2 to 20; `orch config set workspace.live_max`."""
     _only(a, ("max",))
     if "max" not in a:
-        raise BadRequest("Pick No limit or a number from 2 to 10.")
+        raise BadRequest("Pick No limit or a number from 2 to 20.")
     v = a["max"]
     if v is None:
         return ["config", "set", "workspace.live_max", "none"], [], []
-    if type(v) is not int or not 2 <= v <= 10:
-        raise BadRequest("Pick No limit or a number from 2 to 10.")
+    if type(v) is not int or not 2 <= v <= 20:
+        raise BadRequest("Pick No limit or a number from 2 to 20.")
     return ["config", "set", "workspace.live_max", str(v)], [], []
 
 
 # ORCH-4150: the settings that were terminal-only, one op for all of them. Each key: what the page may send.
 # The core decides who may change it (orch.settingrules, `--by` the signed-in person); this only checks shape.
 SETTING_NUMBERS = {
-    "workspace.auto_max": (1, 10),
+    "workspace.auto_max": (1, 20),
     "workspace.background_max": (1, 64),
     "workspace.live_idle_minutes": (1, 10080),
     "workflow.prepare_daily_limit": (0, 500),
-    "workflow.dispatcher_helpers": (1, 10),
+    "workflow.dispatcher_helpers": (1, 20),
     "workflow.budget_cap_percent": (50, 100),  # ORCH-4520: the Queue tab's Use of the weekly budget
     "github.merge_per_hour": (1, 200),
     "github.pr_per_hour": (1, 200),
@@ -925,7 +930,7 @@ def _copies_set(a):
     v = a[key]
     if key == "mode":
         if v not in COPY_MODES:
-            raise BadRequest("Pick Off, When agents work together, or Every time.")
+            raise BadRequest("Pick Off, When helpers work together, or Every time.")
         return ["config", "set", "workflow.copies", v], [], []
     if key == "max":
         if type(v) is not int or not 1 <= v <= 20:
@@ -1094,6 +1099,18 @@ def _triage_start(a):
         raise BadRequest("Pick at least one lane.")
     picked = [x for x in TRIAGE_LANES if x in lanes]
     return ["triage", "--start", "--no-run", "--json", "--lanes", ",".join(picked)], [], []
+
+
+def _triage_run(a):
+    """Tickets > Triage > Triage now: `orch triage` tidies by fixed rules, no helper (ORCH-4983)."""
+    _only(a, ())
+    return ["triage", "--json"], [], []
+
+
+def _triage_undo(a):
+    """Undo in the same menu: the last triage's changes go back."""
+    _only(a, ())
+    return ["triage", "--undo", "--json"], [], []
 
 
 def _copies_remove_orphaned(a):
@@ -1640,20 +1657,25 @@ def _ticket_wait(a):
     """ORCH-4520, the Queue tab: start this ticket after another one (`orch wait <id> --on ticket:<ref> --event
     review|done`), or no longer wait (`--clear`: it is back in To do). The core refuses a loop, itself, a Dropped
     ticket and an event that already happened. workspace (its id) and also (keep the waits it has): Undo sets
-    every wait again as it was (ORCH-4846)."""
+    every wait again as it was (ORCH-4846). clear with on (and workspace) takes only that wait away; the ticket
+    keeps the others (ORCH-5474: Change what it waits for)."""
     _only(a, ("ticket", "on", "event", "clear", "workspace", "also"))
     tid = _tid(a.get("ticket"))
-    if _flag(a.get("clear")):
-        if any(a.get(k) is not None for k in ("on", "event", "workspace", "also")):
-            raise BadRequest("Clear goes alone.")
+    on, ws = a.get("on"), a.get("workspace")
+    clear = _flag(a.get("clear"))
+    if clear and (a.get("event") is not None or a.get("also") is not None or (on is None and ws is not None)):
+        raise BadRequest("Clear goes alone, or with the one ticket it no longer waits for.")
+    if clear and on is None:
         return ["wait", tid], ["--clear"], []
-    on, event = a.get("on"), a.get("event", "review")
     if not (isinstance(on, str) and TICKET_REF.fullmatch(on)):
         raise BadRequest("Pick the ticket it starts after.")
-    if event not in START_WHEN_EVENTS:
-        raise BadRequest("It starts when the other ticket is in Review or Done.")
-    flags = [f"--on=ticket:{on}", f"--event={event}"]
-    ws = a.get("workspace")
+    if clear:
+        flags = ["--clear", f"--on=ticket:{on}"]
+    else:
+        event = a.get("event", "review")
+        if event not in START_WHEN_EVENTS:
+            raise BadRequest("It starts when the other ticket is in Review or Done.")
+        flags = [f"--on=ticket:{on}", f"--event={event}"]
     if ws is not None:
         if not (isinstance(ws, str) and WORKSPACE_ID.fullmatch(ws)):
             raise BadRequest("That is not a workspace.")
@@ -1870,8 +1892,15 @@ def _session_unbind(a):
 
 
 def _addon_start(a):
-    _only(a, ())
-    return ["start"], ["--no-open"], []
+    """Start what runs in the background: the one add-on a button names (the others stay as they are, ORCH-5049), or
+    every stopped one ("Start them"). The core refuses a name that is not on here."""
+    _only(a, ("name",))
+    name = a.get("name")
+    if name is None:
+        return ["start"], ["--no-open"], []
+    if not (isinstance(name, str) and ADDON.fullmatch(name) and name not in RESERVED):
+        raise BadRequest("That is not an add-on.")
+    return ["start", name], ["--no-open"], []
 
 
 # Never in an add-on target: C0/C1 controls, line separators, bidi overrides, isolates and marks, zero-width
@@ -2036,7 +2065,7 @@ def addon_review_target(
 
 def _agent_name(v) -> str:
     if not (isinstance(v, str) and AGENT.fullmatch(v)):
-        raise BadRequest("That is not an agent name (lowercase letters, digits and -).")
+        raise BadRequest("That is not a helper name (lowercase letters, digits and -).")
     return v
 
 
@@ -2102,7 +2131,7 @@ def _private_allow(a):
     """Allow ONE settings command, bound to what the person saw: the name and the key (hash) of the entry."""
     _only(a, ("name", "key"))
     if not (isinstance(a.get("name"), str) and re.fullmatch(r"[a-z][a-z0-9-]{0,31}", a["name"])):
-        raise BadRequest("Pick the agent.")
+        raise BadRequest("Pick the helper.")
     if not (isinstance(a.get("key"), str) and re.fullmatch(r"[0-9a-f]{64}", a["key"])):
         raise BadRequest("Look at the command again.")
     return ["private", "allow", a["name"], "--key", a["key"]], [], []
@@ -2223,8 +2252,19 @@ ADDON_LINK_DO = (
 ADDON_LINK_OWNER_ONLY = (
     "Only the owner of this computer can add an add-on from a link, here on its own dashboard."
 )
+# One made in this workspace is the owner's on any sign-in of their own, not the link alone (owner, ORCH-5304)
+ADDON_OWN_DO = ("own_read", "own_on")
+ADDON_OWN_OWNER_ONLY = "Only the owner can turn on an add-on made in this workspace."
 ADDON_LINK_TIMEOUT = 600  # a fetch and a new Python environment with its packages
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def addon_link_refusal(args, link: bool, owner: bool) -> str | None:
+    """Why this sign-in may not do this `addon.link` click, or None. `link`: the sign-in link's session; `owner`:
+    the owner on any sign-in of theirs. Anything but own_read / own_on is outside code: the sign-in link only."""
+    if isinstance(args, dict) and args.get("do") in ADDON_OWN_DO:
+        return None if link or owner else ADDON_OWN_OWNER_ONLY
+    return None if link else ADDON_LINK_OWNER_ONLY
 
 
 def addon_link(root: Path, orch_bin: str | None, args, session: bool) -> tuple[int, str, dict | None]:
@@ -2253,6 +2293,13 @@ def addon_link(root: Path, orch_bin: str | None, args, session: bool) -> tuple[i
         from orch import addongit
     except ImportError:
         raise Unavailable("Adding an add-on from a link needs a newer orch. Update orch first.") from None
+    # by its folder, never its name: a bare name can also mean one a teammate listed from a git link (ORCH-5304)
+    own = f"./.orch/own-addons/{name}"
+    if do in ADDON_OWN_DO:
+        from orch import addonown
+
+        if not addonown.is_own(root, name):
+            raise BadRequest(f"There is no add-on {name} made in this workspace.")
     if do in ("read", "add"):
         if not isinstance(link, str) or not link.strip() or len(link) > 400:
             raise BadRequest("Paste a git link.")
@@ -2270,9 +2317,9 @@ def addon_link(root: Path, orch_bin: str | None, args, session: bool) -> tuple[i
         else:
             argv = ["addon", "add", link.strip(), "--preview", "--json"]
     elif do == "own_read":  # an add-on made in this workspace: its card (ORCH-4321)
-        argv = ["addon", "add", name, "--preview", "--json"]
+        argv = ["addon", "add", own, "--preview", "--json"]
     elif do == "own_on":  # exactly what the card showed: refused when the folder changed since
-        argv = ["addon", "add", name, "--yes", "--expect", expect, "--json"]
+        argv = ["addon", "add", own, "--yes", "--expect", expect, "--json"]
     elif do == "look":
         argv = ["addon", "update", name, "--preview", "--json"]
     elif do == "update":
@@ -2364,6 +2411,10 @@ def _link_unpreview(a):
     return ["publish", "preview", *_link(a)[0][2:]], ["--off"], []
 
 
+# A published app's name; never a leading "-": the CLI would read it as an option (ORCH-4981)
+APP_NAME = re.compile(r"[a-z0-9][a-z0-9-]{1,39}")
+
+
 def _pin(kind, on):
     """Pin or unpin a shared file (by id) or an app (by name) on the Publish page (ORCH-3484). Local only."""
 
@@ -2371,9 +2422,7 @@ def _pin(kind, on):
         key = "id" if kind == "link" else "name"
         _only(a, (key,))
         v = a.get(key)
-        if not isinstance(v, str) or not re.fullmatch(
-            r"f_[a-z0-9]+" if kind == "link" else r"[a-z0-9-]{2,40}", v
-        ):
+        if not isinstance(v, str) or not re.fullmatch(r"f_[a-z0-9]+" if kind == "link" else APP_NAME, v):
             raise BadRequest(
                 "That is not a shared file id." if kind == "link" else "That is not an app name."
             )
@@ -2388,7 +2437,7 @@ def _app(verb):
     def build(a):
         _only(a, ("name",))
         name = a.get("name")
-        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]{2,40}", name):
+        if not isinstance(name, str) or not APP_NAME.fullmatch(name):
             raise BadRequest("That is not an app name.")
         return ["publish", verb, name], [], []
 
@@ -2399,7 +2448,7 @@ def _app_set(a):
     """New settings for a published app (`orch publish settings <name>`): reach, link, how long, a new link."""
     _only(a, ("name", "reach", "auth", "days", "permanent", "new_token"))
     name = a.get("name")
-    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]{2,40}", name):
+    if not isinstance(name, str) or not APP_NAME.fullmatch(name):
         raise BadRequest("That is not an app name.")
     flags = []
     if "reach" in a:
@@ -2436,7 +2485,7 @@ APP_ENV_VALUE_MAX = 8 * 1024  # the publish server's limit per value
 
 def _app_name_of(a) -> str:
     name = a.get("name")
-    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]{2,40}", name):
+    if not isinstance(name, str) or not APP_NAME.fullmatch(name):
         raise BadRequest("That is not an app name.")
     return name
 
@@ -2446,6 +2495,19 @@ def _app_var_of(a) -> str:
     if not isinstance(var, str) or not APP_ENV_NAME.fullmatch(var):
         raise BadRequest("A variable name has 1 to 64 characters: A-Z, 0-9 and _, not starting with a digit.")
     return var
+
+
+def app_env_not_started(out, name: str, var: str, removed: bool) -> str | None:
+    """The variable is saved (or removed), but the app did not come back with it (ORCH-5610): the sharing server
+    answers status "failed" when the restart does not pass its health check. The page then says so as an error,
+    never "restarted and uses it now". None when the app is fine."""
+    if not (isinstance(out, dict) and out.get("status") == "failed"):
+        return None
+    if removed:
+        did = f"{var} is removed, but {name} did not start without it and is not running now. Add it again"
+    else:
+        did = f"{var} is saved, but {name} did not start with it and is not running now. Check the value"
+    return f"{did}, then start {name} again. Its log shows when your helper deploys {name} again."
 
 
 def _app_env_unset(a):
@@ -2868,6 +2930,8 @@ OPS = {
     "copies.set": _copies_set,
     "copies.clean": _copies_clean,
     "triage.start": _triage_start,
+    "triage.run": _triage_run,
+    "triage.undo": _triage_undo,
     "copies.remove_orphaned": _copies_remove_orphaned,
     "copies.retry": _copies_retry,
     "copies.approve": _copies_approve,
@@ -3058,6 +3122,8 @@ def owner_only_why(op) -> str:
 # (BROWSER_ENV) open only for the OWNER_SIGNIN_OPS (a "!" line, Run once, Run in terminal on a card and the plain terminal's typing switch
 # that Run in terminal turns on first), nothing else that is the owner's alone (people list, web apps).
 OWNER_SIGNIN_OPS = LOCAL_RUN_OPS | {"terminal-typing.set"}
+# ORCH-4621: a hash of the session of this request's browser: an MCP sign-in is confirmed where it was started
+REQUEST_SESSION: contextvars.ContextVar[str] = contextvars.ContextVar("orch_request_session", default="")
 REQUEST_OWNER: contextvars.ContextVar[bool] = contextvars.ContextVar("orch_request_owner", default=False)
 
 
@@ -3090,7 +3156,7 @@ def actor_name(root: Path | None = None) -> str:
 
 # Ops whose orch command ends in an optional text after its ids, with the number of command words before the ids
 # (ORCH-3378): these put their flags before the ids, see build_argv.
-OPTIONAL_TAIL = {"answer": 1, "check.edit": 2, "space.todo": 2}
+OPTIONAL_TAIL = {"answer": 1, "check.edit": 2, "space.todo": 2, "run.local": 2, "chat.term": 2}
 
 
 UNSENDABLE = "A text holds a character that cannot be used here. Remove it and try again."
@@ -3275,7 +3341,8 @@ def human_env(root: Path, orch_bin: str) -> dict:
 
 
 SHARE_PIECE = 3 * 1024 * 1024  # raw bytes of one piece of a picked file; the page sends a file piece by piece
-SHARE_SECONDS = 960  # the most one upload to the sharing server may take (the server itself gives it 900 s)
+# The most one upload to the sharing server may take (500 MB; the server gives 900 s per 100 MB).
+SHARE_SECONDS = 4800
 _UPLOAD = re.compile(r"[0-9a-f]{32}")
 
 
@@ -3600,9 +3667,10 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     if op in OWNER_ONLY_OPS and REQUEST_PERSON.get():
         raise NeedsPerson(WEB_APP_OWNER_ONLY)
     if op == "addon.link" and REQUEST_PERSON.get():
-        raise NeedsPerson(
-            ADDON_LINK_OWNER_ONLY
-        )  # outside code runs as the owner: never another person's click
+        # outside code runs as the owner: never another person's click; one made here: the owner's own sign-in too
+        why = addon_link_refusal(args, link=False, owner=REQUEST_OWNER.get())
+        if why:
+            raise NeedsPerson(why)
     if REQUEST_PERSON.get() and not REQUEST_OWNER.get() and not everyone_may(op, args, root):
         raise NeedsPerson(
             owner_only_why(op)
@@ -3720,10 +3788,10 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         if row is not None and row.get("installed") is False:
             raise BadRequest("That add-on is not added yet, so there is nothing to turn off.")
     if op == "config.agent.test" and not _agent_exists(root, orch_bin, args["name"]):
-        raise BadRequest("That helper is not set up. Set it up in Settings > Helper first.")
+        raise BadRequest("That helper is not set up. Set it up in Settings > Your helper first.")
     if op == "config.agent.add" and _agent_exists(root, orch_bin, args["name"]):
         raise BadRequest(
-            "An agent with that name is already set up. Pick another name (changing one is done in the terminal)."
+            "A helper with that name is already set up. Pick another name (changing one is done in the terminal)."
         )
     if op == "addon.act" and args.get("review") is True:
         # phase 1: what the person will confirm; nothing runs (with any orch, a test fake too)
@@ -3791,6 +3859,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     if r.returncode == 0:
         if op.startswith("look."):
             look_forget(root)
+        if op == "webhook.off":
+            forget_webhooks()
         if op in (
             "link.extend",
             "link.stop",
@@ -3829,6 +3899,10 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             "update.auto",
         ):
             _audit(root, op, args)
+        if op == "app.env.unset" and (
+            down := app_env_not_started(out, args["name"], args["var"], removed=True)
+        ):
+            return 422, down, None
         if op in ("copies.clean", "copies.remove_orphaned", "copies.retry"):
             from . import data as _data
 
@@ -3969,6 +4043,55 @@ def _checks_approve(a):
     return ["checks", "approve", _login_name(a)], ["--hash", h], []
 
 
+# ORCH-4619: the Sign in window of an MCP server (`orch mcp signin <name> --page ...`, workspace/src/orch/mcpweb.py)
+SERVER_NAME = re.compile(r"[a-z0-9_-]{1,64}")
+PAGE_ORIGIN = re.compile(r"https?://[A-Za-z0-9.:\[\]_-]{1,255}")  # location.origin
+SIGNIN_ID = re.compile(r"[0-9a-f]{16}")
+
+
+def _mcp_name(a) -> str:
+    v = a.get("name")
+    if not isinstance(v, str) or not SERVER_NAME.fullmatch(v) or v.startswith("-"):
+        raise BadRequest("That is not a service of this workspace.")
+    return v
+
+
+def _mcp_page(a, step: str) -> tuple[list, list]:
+    """The words and flags of one step on the attempt the page's window belongs to."""
+    if not isinstance(a.get("id"), str) or not SIGNIN_ID.fullmatch(a["id"]):
+        raise BadRequest("That sign-in is not known here. Press Sign in again.")
+    return ["mcp", "signin", _mcp_name(a)], ["--page", step, "--id", a["id"]]
+
+
+def _mcp_signin_start(a):
+    _only(a, ("name", "another", "at"))
+    if a.get("another") not in (None, True, False):
+        raise BadRequest("another is yes or no.")
+    at = a.get("at")
+    if at is not None and not (isinstance(at, str) and PAGE_ORIGIN.fullmatch(at)):
+        raise BadRequest("at is the address this page is open at.")
+    return (
+        ["mcp", "signin", _mcp_name(a)],
+        ["--page", "start", *(["--another"] if a.get("another") else []), *(["--at", at] if at else [])],
+        [],
+    )
+
+
+def _mcp_signin_status(a):
+    _only(a, ("name",))
+    return ["mcp", "signin", _mcp_name(a)], ["--page", "status"], []
+
+
+def _mcp_signin_keep(a):
+    _only(a, ("name", "id"))
+    return (*_mcp_page(a, "keep"), [])
+
+
+def _mcp_signin_cancel(a):
+    _only(a, ("name", "id"))
+    return (*_mcp_page(a, "cancel"), [])
+
+
 def _logins_renew(a):
     _only(a, ("name",))
     return ["logins", "renew", _login_name(a)], [], []
@@ -3988,6 +4111,11 @@ PERSON_GRANT_OPS = frozenset(
     {
         "logins.renew",
         "logins.status",
+        "mcp.signin.start",  # ORCH-4619: sign in to an MCP server, and say whose account it is
+        "mcp.signin.status",
+        "mcp.signin.paste",
+        "mcp.signin.keep",
+        "mcp.signin.cancel",
         "chat.key.delete",  # ORCH-4590: Delete and Undo on a card in Chat (chatkeys.delete: renew.person_only)
         "chat.key.show",  # Show and Copy (chat_key, through /api/chat/key)
         "run.local",  # ORCH-3272: a "!" line runs only for the signed-in person (orch run local refuses without)
@@ -4025,6 +4153,8 @@ def _person_env(root: Path, orch_bin: str, op: str, session: bool) -> tuple[dict
         env.pop(
             BROWSER_ENV, None
         )  # the owner's own sign-in (ORCH-4350): the core's walls take it as the owner
+    if op in ("mcp.signin.start", "mcp.signin.keep") and REQUEST_SESSION.get():
+        env["ORCH_MCP_PAGE_SESSION"] = REQUEST_SESSION.get()
     fds: tuple[int, ...] = ()
     if op in PERSON_GRANT_OPS:
         if not session:
@@ -4032,7 +4162,11 @@ def _person_env(root: Path, orch_bin: str, op: str, session: bool) -> tuple[dict
         from orch import renew
 
         try:
-            fd = renew.hand_over(env, renew.GRANT_ENV, renew.grant(root, reading=op == "logins.status"))
+            fd = renew.hand_over(
+                env,
+                renew.GRANT_ENV,
+                renew.grant(root, reading=op == "logins.status" or op == "mcp.signin.status"),
+            )
         except Exception:  # noqa: BLE001  no guarded orch home here: nothing to renew from this page
             raise Unavailable(
                 "orch cannot do this in this workspace."
@@ -4067,25 +4201,31 @@ def _run_with_fds(cmd, fds: tuple[int, ...], **kw):
 LOGIN_INPUT_OPS = {  # op: (argv after the name, what the value is called in a refusal)
     "logins.code": (["--code", "-"], "code"),
     "logins.replace": ([], "key"),
+    "mcp.signin.paste": ([], "address"),  # the last page of the sign-in: its address holds the one-time code
 }
 
 
 def login_input(
     root: Path, orch_bin: str | None, op: str, args, session: bool
 ) -> tuple[int, str, dict | None]:
-    """`orch logins renew <name> --code -` / `orch logins replace <name>` with the value on stdin."""
+    """`orch logins renew <name> --code -` / `orch logins replace <name>` / `orch mcp signin <name> --page paste` with
+    the value on stdin."""
     if not isinstance(args, dict):
         raise BadRequest("The arguments must be an object.")
-    _only(args, ("name", "value"))
+    mcp = op == "mcp.signin.paste"
+    _only(args, ("name", "id", "value") if mcp else ("name", "value"))
     if not session:
         raise NeedsPerson(SIGNIN)
-    name, value = _login_name(args), args.get("value")
+    name, value = _mcp_name(args) if mcp else _login_name(args), args.get("value")
     tail, what = LOGIN_INPUT_OPS[op]
     if not isinstance(value, str) or not value.strip() or len(value) > LOGIN_INPUT_MAX or "\x00" in value:
         raise BadRequest(f"Paste the {what} first.")
     if not orch_bin:
         raise Unavailable("The orch command is not available here.")
-    words = ["logins", "renew", name, *tail] if op == "logins.code" else ["logins", "replace", name]
+    if mcp:
+        words = [w for part in _mcp_page(args, "paste") for w in part]
+    else:
+        words = ["logins", "renew", name, *tail] if op == "logins.code" else ["logins", "replace", name]
     env, fds = _person_env(root, orch_bin, op, session)
     try:
         r = _run_with_fds(
@@ -4168,6 +4308,8 @@ def app_env_set(root: Path, orch_bin: str | None, args, session: bool) -> tuple[
         out = None
     if r.returncode == 0:
         _audit(root, "app.env.set", {"name": name, "var": var})
+        if down := app_env_not_started(out, name, var, removed=False):
+            return 422, down, None
         vars_ = out.get("vars") if isinstance(out, dict) else None
         return 200, "", {"name": name, "vars": vars_ if isinstance(vars_, list) else []}
     msg = out.get("error") if isinstance(out, dict) else None
@@ -4270,6 +4412,10 @@ OPS["checks.approve"] = _checks_approve
 OPS["logins.renew"] = _logins_renew
 OPS["logins.status"] = _logins_status
 OPS["logins.cancel"] = _logins_cancel
+OPS["mcp.signin.start"] = _mcp_signin_start
+OPS["mcp.signin.status"] = _mcp_signin_status
+OPS["mcp.signin.keep"] = _mcp_signin_keep
+OPS["mcp.signin.cancel"] = _mcp_signin_cancel
 OPS["chat.send_ws"] = _chat_send_ws
 
 OPS["chat.sync_ws"] = _chat_sync_ws

@@ -32,7 +32,7 @@ module.exports = {
     fs.chmodSync(stub, 0o755);
     const own = [];  // the accounts that get stops here
     try {
-      addonOn('usage');
+      await addonOn('usage');
       slowOk(/\/addon\/usage\//);
       const list = JSON.parse(orchAsPerson('usage', 'list', '--json'));
       const id = label => list.accounts.find(a => a.label === label).id;
@@ -86,7 +86,7 @@ for h, key, title, model, on, why in [
       // the cards say one word: stops at, no stop, Stop reached
       const tile = id => frame.locator(`.usage-tile[data-acc="${id}"]`);
       const card = await tile(north).innerText();
-      must(/Stop reached/.test(card) && /5 hours 74% stops at 70%/.test(card) && /Week 61% no stop/.test(card) && /Fable 48% stops at 48%/.test(card), 'the card does not say where NORTHWIND stops: ' + card);
+      must(/Stop reached until \S/.test(card) && /5 hours 74% stops at 70%/.test(card) && /Week 61% no stop/.test(card) && /Fable 48% stops at 48%/.test(card), 'the card does not say where NORTHWIND stops: ' + card);
       const said = await frame.locator('body').innerText();
       must(!/switches at|At its stop|takes helpers up to|own limit|How work is spread/i.test(said), 'the page still has an old word for a stop, or the spread');
       await shot('usage');
@@ -95,6 +95,22 @@ for h, key, title, model, on, why in [
       const field = (id, w) => frame.locator(`[data-f="acc:${id}:stop:${w}"]`);
       const bar = frame.locator('[data-save-bar]');
       await frame.locator('#edit').click();
+      await field(north, 'week').waitFor({ timeout: 10000 });
+      // ORCH-4919: every row is laid out the same whatever its name's length, and on a phone the Save bar ends above the tabs
+      const rows = await frame.locator('.usage-erow').evaluateAll(list => list.map(r => {
+        const top = r.querySelector('h3').getBoundingClientRect(), on = r.querySelector('input.switch').getBoundingClientRect();
+        return [Math.round(on.top - top.top), Math.round(on.left - top.left)].join(',');
+      }));
+      must(rows.length > 1 && new Set(rows.map(r => r.split(',')[0])).size === 1, 'the rows of Change rules differ: ' + rows.join(' | '));
+      const over = await frame.locator('.usage-erow').evaluateAll(list => list.filter(r => [...r.querySelectorAll('.usage-e-id .pill')].some(p => p.getBoundingClientRect().right > r.querySelector('.usage-e-id').getBoundingClientRect().right)).length);
+      must(over === 0, 'a pill in Change rules lies over the stops beside it');
+      const size = page.viewportSize();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(600);
+      const save = await frame.locator('[data-f=bar-save]').boundingBox(), barBox = await bar.boundingBox(), tabs = await page.locator('body > .tabbar').boundingBox();
+      must(save && tabs && barBox.y + barBox.height <= tabs.y && save.y + save.height <= tabs.y, `the Save bar lies under the phone's tabs: ${JSON.stringify({ barBox, save, tabs })}`);
+      if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, 'rules-phone-390.png') });
+      await page.setViewportSize(size);
       must((await field(north, 'week').inputValue()) === '' && (await field(north, 'week').getAttribute('placeholder')) === 'No stop', 'NORTHWIND week shows a stop it does not have');
       must((await field(north, 'fable').inputValue()) === '48', 'the Fable stop of NORTHWIND is not 48');
       await field(north, 'week').fill('140');

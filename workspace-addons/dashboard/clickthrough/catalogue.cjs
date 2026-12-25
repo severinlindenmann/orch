@@ -34,6 +34,7 @@ function serverOps() {
   }
   const acts = read(path.join(SRC, 'actions.py'));
   for (const m of acts.matchAll(/op == "([a-z][a-z0-9_.-]*)"/g)) ops.add(m[1]);
+  for (const m of acts.matchAll(/^OPS\["([a-z][a-z0-9_.-]*)"\]\s*=/gm)) ops.add(m[1]);
   for (const m of acts.matchAll(/op in \(([^)]*)\)/g)) for (const k of m[1].matchAll(/"([a-z][a-z0-9_.-]*)"/g)) ops.add(k[1]);
   const srv = read(path.join(SRC, 'server.py'));
   for (const m of srv.matchAll(/body\.get\("op"\) == "([a-z][a-z0-9_.-]*)"/g)) ops.add(m[1]);

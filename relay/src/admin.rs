@@ -345,6 +345,7 @@ async fn signout_browser(
     if !crate::webapp::admin_signout(&c, &app.key, &id)? {
         return Err(not_found("No such browser."));
     }
+    app.notify.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1170,23 +1171,27 @@ fn save_shared(app: &AppState, kind: &str, name: &str, value: &Value) -> Res<i64
 /// Remove one shared item and its assignments; false when there was none.
 fn remove_shared(app: &AppState, kind: &str, name: &str) -> Res<bool> {
     let c = app.db.lock().unwrap();
-    let affected = shared::assigned_ws(&c, kind, name);
-    let n = c.execute(
+    // ORCH-5033: the item, its assignments and the hint go together or not at all, so a retry finds it again
+    let tx = c.unchecked_transaction()?;
+    let affected = shared::assigned_ws(&tx, kind, name);
+    let n = tx.execute(
         &format!("DELETE FROM {} WHERE name=?1", shared::table(kind)),
         [name],
     )?;
     let legacy = kind == "credentials" && name == shared::MEETING_SERVICE;
     if legacy {
-        crate::transcribe::remove_legacy_service(&c)?;
+        crate::transcribe::remove_legacy_service(&tx)?;
     }
     if n == 0 {
+        tx.commit()?;
         return Ok(false);
     }
-    c.execute(
+    tx.execute(
         "DELETE FROM assign WHERE kind=?1 AND name=?2",
         params![kind, name],
     )?;
-    store::bump_and_hint(&c, &app.key, &affected)?;
+    store::bump_and_hint(&tx, &app.key, &affected)?;
+    tx.commit()?;
     drop(c);
     app.notify.notify_waiters();
     Ok(true)
@@ -1639,9 +1644,11 @@ async fn list_phones(
         });
         let long_ago = now() - 7 * 86400;
         let state_of = |p: &Value| {
-            if p["paired"] != true {
+            // a Mac is only listed after its first sign-in: without a token it is signed out, not waiting (ORCH-4851)
+            let signed_out = p["paired"] != true && p["kind"] == "computer";
+            if p["paired"] != true && !signed_out {
                 "waiting"
-            } else if p["online"] == true {
+            } else if p["online"] == true && !signed_out {
                 "online"
             } else if p["_last"].as_i64().is_none_or(|t| t < long_ago) {
                 "away"
@@ -1841,5 +1848,6 @@ async fn del_phone(
     crate::idle::remember_removed(&c, &id, "admin", None);
     let old = crate::idle::remove_phone(&c, &id)?;
     store::bump_and_hint(&c, &app.key, &old)?;
+    app.notify.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
 }

@@ -32,6 +32,7 @@ EXEMPT_FILES = {
     "publish/web/look-data.js",  # scripts/gen_look_web.py
     "publish/web/look-bundle.js",  # scripts/gen_look_web.py
     "workspace-addons/dashboard/mockup/previews/viewer-html.html",  # a sample user web page inside the preview mockup
+    "workspace-addons/dashboard/mockup/addons/own-addon-page.html",  # a sample own page of a user's add-on, shown in a frame
 }
 EXEMPT_TESTS = re.compile(r"(^|/)tests/|\.test\.js$")  # tests may plant hex colours and <style> to check the lint and the CSP
 EXTS = {".css", ".html", ".js", ".swift"}

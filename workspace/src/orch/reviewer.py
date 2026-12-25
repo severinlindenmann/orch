@@ -25,7 +25,8 @@ person turns on: `workflow.reviewer_answers`.
 
 Off until the owner turns it on (`orch config set workflow.reviewer on`). Nothing happens while automation is
 paused. Each ticket is decided once per change: the state file remembers the ticket's revision after the
-decision, so a quiet ticket gets no second line. No AI call: a repeating automation script runs the pass.
+decision, so a quiet ticket gets no second line. No AI call: orch runs the pass by
+itself (ownpasses), or a repeating script does.
 """
 
 from __future__ import annotations
@@ -1281,16 +1282,18 @@ def _answered_words(raw: str) -> str:
     return f'answered "{m.group("ans")}"' if m and m.group("ans") else "answered " + raw
 
 
-def _changed_since(root: Path, start: float | None) -> list[dict]:
+def _changed_since(root: Path, start: float | None, only: str | None = None) -> list[dict]:
     """The tickets with a history line at or after `start` (every ticket when None): a line older than `start`
     is never listed, so a ticket whose newest line is older holds nothing (ORCH-1621: only their files are
-    read, not all 10,000). A day of slack covers a time written without its zone."""
+    read, not all 10,000). A day of slack covers a time written without its zone. only: that ticket alone."""
     from orch import ticketindex
 
     if start is None:
-        return tickets.list_all(root)
+        return [t for t in tickets.list_all(root) if only is None or t["id"] == only]
 
     def keep(row: dict) -> bool:
+        if only is not None and row.get("id") != only:
+            return False
         if row.get("itself_stays"):  # ORCH-4904: a release that still waits is listed whatever the day
             return True
         newest = _at(row.get("last_at")) if row.get("last_at") else None
@@ -1299,12 +1302,12 @@ def _changed_since(root: Path, start: float | None) -> list[dict]:
     return ticketindex.load_where(root, keep)
 
 
-def accepted(root: Path, since: str) -> list[dict]:
+def accepted(root: Path, since: str, only: str | None = None) -> list[dict]:
     """What the Reviewer, the Auto Reviewer and Away mode did for the owner since `since` (ISO), newest first:
     {ticket, key, title, at, why, sent_back, auto, undo, undone} plus `answer` + `question` for an answer and
     `back` for a send-back (sent_back: the owner sent an accepted ticket back since; undo: what Undo would
     take
-    back now, None when it cannot any more; undone: the owner undid it)."""
+    back now, None when it cannot any more; undone: the owner undid it). only: that ticket alone."""
     from orch import autoreview
 
     start = _at(since)
@@ -1312,7 +1315,7 @@ def accepted(root: Path, since: str) -> list[dict]:
     acc_lines = (tickets.ACCEPTED_LINE, autoreview.AUTO_ACCEPTED_LINE)
     ans_lines = (tickets.ANSWERED_LINE, autoreview.AUTO_ANSWERED_LINE)
     back_lines = (tickets.SENT_BACK_LINE, autoreview.AUTO_SENT_BACK_LINE)
-    for t in _changed_since(root, start):
+    for t in _changed_since(root, start, only):
         lines = [h for h in history.lines(root, t) if isinstance(h, dict)]
         undone = [
             str(h.get("text") or "")
@@ -1420,15 +1423,18 @@ def picks_text(picks: list[dict]) -> list[str]:
 
 def waiting_questions(root: Path) -> list[dict]:
     """Open questions that wait for the person on tickets that are not finished, one row per ticket (draft
-    cards are left out: they are in "Waiting for your pick")."""
-    from orch import ticketindex
+    cards are left out: they are in "Waiting for your pick"). A parked ticket (parked.py: in Backlog, or it
+    waits on a time, a ticket or the outside) asks nothing now and gives no row, as the Needs you number
+    (counts.needs_you) leaves it out (ORCH-5633)."""
+    from orch import parked, ticketindex
 
     out = []
+    asleep = parked.ids(root)
     with_open = ticketindex.load_where(
         root, lambda r: bool(r.get("questions_open")) and r.get("status") not in ("done", "dropped")
     )
     for t in with_open:
-        if t.get("status") in ("done", "dropped") or t.get("general") is True:
+        if t.get("status") in ("done", "dropped") or t.get("general") is True or t["id"] in asleep:
             continue
         drafts = {q.get("id") for q in ownerpick.waiting_pick(t)}
         qs = [

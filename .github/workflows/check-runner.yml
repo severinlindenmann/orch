@@ -9,6 +9,9 @@ on:
         value: ${{ jobs.pick.outputs.machine || '"ubuntu-latest"' }}
 jobs:
   pick:
+    # Off (EDGE_RUNNER is not orch-edge-queue) is the normal state: GitHub's machines are faster. Measured 19-22 Dec
+    # (docs/ci-checks.md): 10 min against 16 on a normal day and 39 on a busy one. orch edge is the fall back for a
+    # time when GitHub's machines are backed up, and only when every runner there is online and idle at the pick.
     # No checkout: the runner-list credential is used only by the hosted lookup.
     if: >-
       vars.EDGE_RUNNER == 'orch-edge-queue' && github.repository == 'severinlindenmann/orch' &&
@@ -27,9 +30,9 @@ jobs:
         run: |
           set -o pipefail
           if gh api "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" |
-             jq -e 'any(.runners[]; .status == "online" and
-               (["self-hosted","Linux","ARM64","orch-edge"] - [.labels[].name] == []))' >/dev/null; then
+             jq -e '[.runners[] | select(["self-hosted","Linux","ARM64","orch-edge"] - [.labels[].name] == [])] |
+               length > 0 and all(.[]; .status == "online" and .busy == false)' >/dev/null; then
             echo 'machine=["self-hosted","Linux","ARM64","orch-edge"]' >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::No online Linux check runner confirmed; using ubuntu-latest"
+            echo "::notice::Not every Linux check runner is confirmed online and idle; using ubuntu-latest"
           fi
