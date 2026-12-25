@@ -7115,17 +7115,26 @@ def _asking_ticket(root: Path, frm: str) -> str | None:
     them in the last few days asks for something (a question mark, a please, marked question) and nothing of
     theirs reached the ticket since. A ticket that only answered them does not wait. Only when exactly one
     fits: two are a guess, and the typed line stays a chat line the person moves."""
+    cands = [tid for tid, _ in open_asks(root, frm)]
+    return cands[0] if len(cands) == 1 else None
+
+
+def open_asks(root: Path, to: str, only: str | None = None) -> list[tuple[str, dict]]:
+    """[(ticket, our text)]: our open tickets that asked the workspace `to` something in the last few days and
+    got nothing back since. `only`: just that ticket."""
     from orch import relay_view, thanks
 
     newest: dict[str, dict] = {}
     for e in relay_view._sent(root):
-        if e.get("to") != frm or e.get("type") != "text" or not isinstance(e.get("ticket"), str):
+        if e.get("to") != to or e.get("type") != "text" or not isinstance(e.get("ticket"), str):
+            continue
+        if only is not None and e["ticket"] != only:
             continue
         if e.get("update") and e["update"] not in PEER_UPDATES_ROUTED:
             continue  # a quiet status note (ack, working, note) asks nothing
         newest[e["ticket"]] = e
     picked = pickups(root)
-    cands = []
+    out = []
     for tid, e in newest.items():
         age = _age_seconds(e.get("at"))
         if age is None or age > WAITING_ON_DAYS * 86400:
@@ -7140,10 +7149,10 @@ def _asking_ticket(root: Path, frm: str) -> str | None:
         if t.get("general") is True or t.get("status") in ("done", "dropped"):
             continue
         # same second counts as answered: unsure means a chat line, never a guess at a ticket
-        since = [p for p in picked if p.get("from") == frm and p.get("ticket") == tid]
+        since = [p for p in picked if p.get("from") == to and p.get("ticket") == tid]
         if not any(str(p.get("at") or "") >= str(e.get("at") or "") for p in since):
-            cands.append(t["id"])
-    return cands[0] if len(cands) == 1 else None
+            out.append((t["id"], e))
+    return out
 
 
 def _stays_in_chat(root: Path, msg: dict, who: str, why: str) -> tuple[str, None]:
