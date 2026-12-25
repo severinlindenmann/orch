@@ -219,6 +219,161 @@ def test_a_404_that_is_not_a_missing_chat_waits_and_keeps_the_mark(proj, run, co
     assert chatstate.sync(proj, now=11.0 + chatstate.BACK_OFF) == [tid]  # the mark was kept
 
 
+# ---- a mark further than the relay's last line (ORCH-5919) ------------------------------------------------
+
+TOO_FAR = "This chat has no line that far yet."
+
+
+class _Rule:
+    """The relay's rule for a workspace's read mark (relay/src/feed.rs: last_seq, move_mark): the chat's
+    last line is the highest `seq` it stored for it; a row without one (state) counts as 0."""
+
+    def __init__(self, rel):
+        self.rows, self.marks, self.tries, self.down, self.rel = [], {}, [], False, rel
+        rel.routes.insert(0, ("POST", "/v1/messages", self))
+
+    def last(self, chat):
+        return max((m.get("seq") or 0 for m in self.rows if m.get("chat") == chat), default=None)
+
+    def __call__(self, meth, q, raw):
+        m = json.loads(raw)
+        read = m.get("subtype") == "read"
+        if self.down and not read:
+            return 503, {"error": "down", "message": "x"}
+        if read:
+            chat, up = m["chat"], m["state"]["read_up_to"]
+            self.tries.append((m["ticket"]["id"], up))
+            if self.last(chat) is None:
+                return 404, {"error": "not_found", "message": "No such chat."}
+            if up > self.last(chat):
+                return 422, {"error": "invalid", "message": TOO_FAR}
+            if up <= self.marks.get(chat, 0):
+                return 200, {"id": m["id"], "kept": True, "read_up_to": self.marks[chat]}
+            self.marks[chat] = up
+        self.rows.append(m)
+        self.rel.sent.append(m)
+        return 201, {"id": m["id"]}
+
+    def mark(self, tid):
+        return self.marks.get(chatstate.chat_id(WS, tid))
+
+    def last_of(self, tid):
+        return self.last(chatstate.chat_id(WS, tid))
+
+
+@pytest.fixture
+def rule(proj, run, conn):  # noqa: F811
+    conn.snapshot["serves"] = ["fanout", "chat_seq"]
+    assert run("relay", "refresh")[0] == 0
+    return _Rule(conn)
+
+
+def _state_row(rule, tid):
+    """The relay knows the chat from a state alone (the ticket's status): no line of it went through."""
+    rule.rows.append({"chat": chatstate.chat_id(WS, tid), "kind": "state", "from": WS})
+
+
+def _to_phones(run, tid, text):
+    code, out, err = run("relay", "send", "phones", text, "--ticket", tid, "--update", "result")
+    assert code == 0, out + err
+
+
+def _mark_all(proj, tid):
+    ticketchats.mark_read(proj, tid, chatstate.READER)
+    return ticketchats.reads(proj, chatstate.READER)[tid]["lines"]
+
+
+def test_the_relay_still_says_the_words_a_refused_mark_is_known_by():
+    src = (_C.parent / "relay" / "src" / "feed.rs").read_text(encoding="utf-8")
+    for words in (chatstate.NO_CHAT, chatstate.TOO_FAR, chatstate.NOT_IN_CHAT):
+        assert f'"{words}' in src
+
+
+def test_a_mark_too_far_never_holds_up_the_others_and_is_not_repeated(proj, run, rule, shared):
+    """The reported fault: the first ticket's one line never went to the phones, so the relay's last line
+    is 0 and mark 1 is refused; every other mark waited an hour behind it, each hour again."""
+    first, second = sorted([_chat(proj, run, n=1), _chat(proj, run, n=1)])
+    _state_row(rule, first)
+    _to_phones(run, second, "The logo is ready")
+    for tid in (first, second):
+        _mark_all(proj, tid)
+    assert chatstate.sync(proj, now=10.0) == [second]
+    assert chatstate.sync(proj, now=11.0) == []
+    assert chatstate.sync(proj, now=11.0 + chatstate.BACK_OFF) == []
+    assert [t for t, _ in rule.tries] == [first, second]  # one try, no hourly repeat
+
+
+def test_lines_the_phones_never_got_put_the_mark_ahead_and_the_relays_last_line_is_sent(
+    proj, run, rule, shared
+):
+    """Why the count here runs ahead: a mark counts every chat line of the ticket, the relay only those sent
+    to the person's devices. All the relay has is read then, so the mark goes up to the last number given."""
+    tid = _new_ticket(run, "Logo for the fair")
+    _to_phones(run, tid, "The first draft is ready")
+    _say(proj, tid, "Nice", "2026-11-30T09:01:00+00:00")  # lines that stay here
+    _say(proj, tid, "Use blue", "2026-11-30T09:02:00+00:00")
+    n = _mark_all(proj, tid)
+    assert n > rule.last_of(tid) == 1  # the cause, as numbers
+    assert chatstate.sync(proj, now=10.0) == [tid]
+    assert rule.mark(tid) == 1
+    tries = len(rule.tries)
+    assert chatstate.sync(proj, now=10.0 + 2 * chatstate.BACK_OFF) == [] and len(rule.tries) == tries
+
+
+def test_a_result_takes_the_number_of_its_own_chat_line(proj, run, rule, shared):
+    """The common way to be ahead: a result got its number before it was written as a chat line, so with one
+    line here already it went out as line 1 while it is line 2, and the mark was one too far every time."""
+    tid = _chat(proj, run, n=1)
+    _to_phones(run, tid, "The logo is ready")
+    assert _mark_all(proj, tid) == rule.last_of(tid) == 2
+    assert chatstate.sync(proj, now=10.0) == [tid] and rule.tries == [(tid, 2)]
+
+
+def test_a_later_message_is_not_read_by_the_older_mark_and_a_new_look_reads_it(proj, run, rule, shared):
+    tid = _chat(proj, run, n=1)
+    _state_row(rule, tid)
+    _mark_all(proj, tid)
+    assert chatstate.sync(proj, now=10.0) == []
+    _to_phones(run, tid, "The logo is ready")  # now the relay has a line there
+    assert chatstate.sync(proj, now=11.0) == [] and rule.mark(tid) is None  # nobody read this one
+    _mark_all(proj, tid)
+    assert chatstate.sync(proj, now=12.0) == [tid]
+    assert rule.mark(tid) == rule.last_of(tid)
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["too far", "no such chat"])
+def test_a_mark_on_a_message_still_in_the_outbox_goes_once_it_arrived(proj, run, rule, shared, known):
+    """The other way to be ahead: the message has its number, but the relay could not take it yet."""
+    tid = _chat(proj, run, n=1)
+    if known:
+        _state_row(rule, tid)
+    rule.down = True
+    _to_phones(run, tid, "The logo is ready")
+    n = _mark_all(proj, tid)
+    assert chatstate.sync(proj, now=10.0) == []
+    tries = len(rule.tries)
+    assert chatstate.sync(proj, now=11.0) == [] and len(rule.tries) == tries  # nothing changed
+    rule.down = False
+    relay.resend_outbox(proj)
+    assert rule.last_of(tid) >= n
+    assert chatstate.sync(proj, now=12.0) == [tid] and rule.mark(tid) == n
+
+
+def test_a_group_chat_this_workspace_is_not_in_does_not_hold_up_the_others(proj, run, conn, shared):  # noqa: F811
+    first, second = sorted([_chat(proj, run), _chat(proj, run)])
+
+    def left(m, q, b):
+        body = json.loads(b)
+        if body["ticket"]["id"] == first:
+            return 403, {"error": "not_allowed", "message": "You are not in this chat."}
+        return 201, {"id": body["id"]}
+
+    conn.routes.insert(0, ("POST", "/v1/messages", left))
+    for tid in (first, second):
+        _mark_all(proj, tid)
+    assert chatstate.sync(proj, now=10.0) == [second]
+
+
 def test_unknown_chats_count_toward_the_sends_of_one_pull(proj, run, conn, shared, monkeypatch):  # noqa: F811
     monkeypatch.setattr(chatstate, "SEND_MAX", 2)
     tids = sorted(_chat(proj, run) for _ in range(3))
