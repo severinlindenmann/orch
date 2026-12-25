@@ -769,3 +769,35 @@ test('a sent-back ticket says it was sent back, not "Not started" (ORCH-460)', (
   assert.match(ctx.ticketStripModel(asked, null, true).sentence, /^Sent back\./);
   assert.match(ctx.ticketStripModel({...asked, checklist:[]}, null, true).sentence, /^Not started\./);
 });
+
+test("ORCH-5663: a task with a link keeps its strike-through (won't do) and its spinner (helper on it); the Edit task button has neither", () => {
+  const h = (tag, attrs = {}, ...kids) => ({tag, attrs, children:kids.flat(Infinity).filter(x => x != null && x !== false)});
+  const t = {id:'t_test', status:'active', checklist:[
+    {id:'c1', text:'Read https://example.org/a first', wont_do:true, reason:'No longer needed'},
+    {id:'c2', text:'Check https://example.org/b', state:'doing'},
+    {id:'c3', text:'No address here', wont_do:true},
+    {id:'c4', text:'Plain and running', state:'doing'}]};
+  const c = context({h, clean:String, ticketActor:() => '', taskProofChips:() => null, state:{runs:{t_test:{running:true}}, settings:null}, locks:new Set(), ticketOf:() => t, render(){}, setTimeout:() => 0,
+    document:{querySelector:() => null, querySelectorAll:() => [], addEventListener(){}}});
+  c.window.FileViewer = {linkText:words => h('frag', {}, words)};
+  vm.runInContext(source.slice(source.indexOf('// A change request (origin'), source.indexOf('// "+ Add task"')), c);
+  const nodes = n => n && typeof n === 'object' ? [n, ...n.children.flatMap(nodes)] : [];
+  const text = n => typeof n === 'string' ? n : n.children.map(text).join('');
+  const spins = n => nodes(n).filter(x => x.attrs.className === 'ticket-spinner').length;
+  const row = cid => { const all = nodes(c.taskRows(t).find(li => li.attrs['data-key'] === 'task-' + cid)); return {words:all.find(n => n.tag === 'p' && /^task-title/.test(n.attrs.className)), btn:all.find(n => n.attrs['data-key'] === 'task-title-' + cid)}; };
+  const wont = row('c1');
+  assert.equal(wont.words.attrs.className, 'task-title task-wont', 'the words with the link are struck through');
+  assert.equal(text(wont.words), 'Read https://example.org/a first');
+  assert.equal(wont.btn.attrs.className, 'task-title task-title-btn', 'the button is not');
+  assert.equal(text(wont.btn), 'Edit task');
+  const running = row('c2');
+  assert.equal(spins(running.words), 1, 'the helper is on it: the spinner stays before the words');
+  assert.equal(running.words.attrs.className, 'task-title');
+  assert.equal(text(running.btn), 'Edit task');
+  assert.equal(spins(running.btn), 0);
+  // a task without an address is as before: the title itself is the button
+  assert.equal(row('c3').words, undefined);
+  assert.equal(row('c3').btn.attrs.className, 'task-title task-title-btn task-wont');
+  assert.equal(text(row('c4').btn), 'Plain and running');
+  assert.equal(spins(row('c4').btn), 1);
+});
