@@ -786,13 +786,17 @@ def again(
     credit: dict | None = None,
     model: str | None = None,
     take_over: bool = False,
+    retry_of: str | None = None,
 ) -> dict:
     """How a start that waits in line starts once a place is free (ORCH-1677): its mode, and the tool, fresh,
     --allow, API key choice and model only when the start named them. Names and words only, never a key's
-    value. take_over (ORCH-5661): the start may go next to a live session outside orch, as it was asked."""
+    value. take_over (ORCH-5661): the start may go next to a live session outside orch, as it was asked.
+    retry_of: it is the one retry of that run (ORCH-5512), so the start from the line is not retried again."""
     out: dict = {"mode": mode}
     if take_over:
         out["take_over"] = True
+    if retry_of:
+        out["retry_of"] = retry_of
     if model:
         out["model"] = model
     if agent:
@@ -3524,6 +3528,8 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
                     kw["model"] = s["model"]
                 if _takes_over(items):
                     kw["take_over"] = True  # ORCH-5661: the take-over it was asked with
+                if isinstance(s.get("retry_of"), str):
+                    kw["_retry_of"] = s["retry_of"]  # ORCH-5512: the one retry stays the only one
                 runs.start(root, tid, items[0]["by"], **kw)
             started.append(tid)
         if quick and tid not in started and (name := _start_held_by(root, tid)):
