@@ -77,6 +77,7 @@ try {
   await page_(ws, { running: false, light: true });
   await shown('stopped');
   must(/Stopped at \d\d:\d\d[^]*What is done stays done\./.test(await row.innerText()), 'stopped, and what stays');
+  must(!/Working/.test(await pg.locator('.b-thread-h:visible').first().innerText()), 'the top of the ticket does not say Working any more');
   await pictures('stopped');
   await row.getByRole('button', { name: 'Continue' }).click();
   await waitFor(async () => (await inbox(ws)).some((m) => ((m.body && m.body.text) || m.summary) === 'Continue'), 'Continue reaches the ticket as a text');

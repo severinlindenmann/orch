@@ -278,11 +278,12 @@
       chat.push({ k: x.role !== 'person' ? 'helper' : x.name ? 'other' : 'me', at: x.at, text: x.text, id: 'h_' + (x.id || x.at), who: x.name, typed: true, delivered: true });
     }
     chat.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-    h = stopRow(t, w, chat) + h;
+    const stop = stopRow(t, w, chat);
+    h = stop + h;
     h += `<section class="x-sec" aria-labelledby="tc-h"><h2 id="tc-h" class="x-h2">Ticket chat</h2><div class="x-log">${olderRow()}${chat.length ? linesHtml(chat) : '<p class="meta">Nothing written here yet.</p>'}</div></section>`;
     const word = reviews.some((q) => !V.answered[q.message.id]) ? 'review' : st;
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to tickets">${ic('chevron-right', 18)}</button>
-      <div class="grow"><h1 class="truncate">${esc(t.title)}</h1><span class="meta truncate">${t.key ? esc(t.key) + ' · ' : ''}${esc(w.name)}</span></div>${badge(word)}</header>
+      <div class="grow"><h1 class="truncate">${esc(t.title)}</h1><span class="meta truncate">${t.key ? esc(t.key) + ' · ' : ''}${esc(w.name)}</span></div>${word === 'working' && stop.includes('data-stop-row="stopped"') ? '' : badge(word)}</header>
       ${teamStrip(t, w)}<div class="b-scroll" tabindex="0" aria-label="Ticket ${esc(t.title)}"><div class="x-col">${h}</div></div><div class="b-compose">${composerHtml(w, t)}</div>`;
   }
   function resultCard(a, t, i) {
