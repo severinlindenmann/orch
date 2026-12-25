@@ -1622,9 +1622,12 @@ def send_waiting(root: Path) -> None:
     """ORCH-2312: what the Contacts page promises ("goes out by itself"). The page asks for its view while it
     is open, and that look sends what waits in .orch/outbox/. Before, only the next `orch relay` command did,
     so a person who uses the page alone waited for ever. While the relay stays away there is one short try
-    every OUTBOX_TRY_EVERY seconds. Never raises: the view is shown whatever happens here."""
+    every OUTBOX_TRY_EVERY seconds. Never raises: the view is shown whatever happens here. A helper run of
+    another workspace that looks sends nothing (ORCH-5873)."""
+    from orch import service_guard
+
     with contextlib.suppress(Exception):
-        if not outbox_list(root):
+        if service_guard.visiting(root) or not outbox_list(root):
             return
         stamp = root.joinpath(".orch", *OUTBOX_TRIED)
         # the stamp holds the try's own time.time(), not its file time: the kernel stamps files with its
@@ -5437,7 +5440,12 @@ def _hint_applied(root: Path, m: dict) -> bool:
 
 def auto_refresh(root: Path) -> bool:
     """When the admin's "new settings are waiting" notice is pending, do what `orch relay refresh` does.
-    The refresh marks the notices seen. Nothing pending: no call. A failed refresh keeps the notice."""
+    The refresh marks the notices seen. Nothing pending: no call. A failed refresh keeps the notice. Never for
+    a helper run of another workspace (ORCH-5873)."""
+    from orch import service_guard
+
+    if service_guard.visiting(root):
+        return False
     done_ids = seen(root)
     for f in (root / ".orch" / "inbox").glob("m_*.json"):
         if f.stem in done_ids:

@@ -100,6 +100,14 @@ _READS = {  # every other subcommand is refused
     "tools": frozenset({"list", "notes"}),
     "people": frozenset({"list"}),
     "doctor": frozenset(),  # plain `orch doctor` reads; its subcommands clean up, schedule or stop things
+    # ORCH-5338: `orch share on|off` writes the team's AGENTS.md and .gitattributes there, `orch private
+    # move|allow` changes what the team repo tracks and which helper command may run
+    "share": frozenset({"status"}),
+    "private": frozenset({"status"}),
+    # ORCH-5361: everything else there sends, shares or changes something with that workspace's own keys.
+    # A write behind one of these names gets a name of its own in subcommand().
+    "relay": frozenset({"whoami", "status", "view", "needs", "contacts", "always", "outbox"}),
+    "publish": frozenset({"whoami", "check", "list", "view", "pins"}),
 }
 _REFUSED = {  # these subcommands are refused (_ALL: the whole command)
     # they claim a ticket or start a helper on one, or take either away again (ORCH-5296: the lead too)
@@ -141,8 +149,26 @@ def subcommand(args) -> str | None:
     """The subcommand of a parsed line, as the lists above name it. Every parser keeps it under a name of
     its own (sub, space_cmd, checks_action, ...): cli's parser puts that name on the line (sub_dest), so no
     list can miss a command because of its parser (ORCH-5296). Two commands hide what they do one step
-    further: `space lead <start|stop|show>` and `triage --start` (with --no-run it only opens a ticket)."""
+    further: `space lead <start|stop|show>` and `triage --start` (with --no-run it only opens a ticket);
+    `share` and `private` take their action as a plain word (ORCH-5338). `relay contacts`, `relay always` and
+    `relay outbox` show by default and change or send with one more word or switch (ORCH-5361)."""
     sub = getattr(args, getattr(args, "sub_dest", None) or "sub", None)
+    if args.cmd in (
+        "share",
+        "private",
+    ):  # ORCH-5338: no subparser, the action is a plain word (default status)
+        return getattr(args, "state", None)
+    if args.cmd == "relay":
+        if (
+            sub == "contacts"
+            and args.csub not in (None, "list", "refused")
+            and not (args.csub == "unsigned" and args.state == "status")
+        ):
+            return f"contacts {args.csub}"
+        if sub == "always" and args.asub != "list":
+            return f"always {args.asub}"
+        if sub == "outbox" and args.resend:
+            return "outbox --resend"
     if args.cmd == "space" and sub == "lead":
         return f"lead {args.lead_cmd}"
     if args.cmd == "triage" and getattr(args, "start", False) and not getattr(args, "no_run", False):
@@ -153,8 +179,13 @@ def subcommand(args) -> str | None:
 def work(root: Path) -> None:
     """The floor under every command: runs.claim and runs.start call it, so a claim or a helper start by a
     run of another workspace is refused whichever command asked for it (ORCH-5296)."""
-    if os.environ.get("ORCH_RUN") and run_from_elsewhere(root):
+    if visiting(root):
         raise Refused(OTHER_WORKSPACE)
+
+
+def visiting(root: Path) -> bool:
+    """This process is in a helper run of another workspace than `root`."""
+    return bool(os.environ.get("ORCH_RUN")) and run_from_elsewhere(root)
 
 
 def own_workspace(root: Path, cmd: str, sub: str | None = None) -> None:
