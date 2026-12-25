@@ -75,6 +75,9 @@ pub struct Inner {
     pub app_names: Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// workspaces with an app deploy queued or running: one at a time each (a second one answers 429)
     pub deploys: Mutex<std::collections::HashSet<String>>,
+    /// apps somebody stopped since their last deploy began or their last restart: a deploy that was under way
+    /// does not start them again (ORCH-5027). Read and written under `app_lock`
+    pub stopped: Mutex<std::collections::HashSet<String>>,
     /// upload bodies held in memory now, over all workspaces (`cfg.uploads_at_once` turns; ORCH-4008)
     pub uploads: Arc<tokio::sync::Semaphore>,
     /// per workspace: uploads being read now (at most `cfg.uploads_per_workspace`)
@@ -161,6 +164,7 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
         runner: runner::Runner::default(),
         app_lock: tokio::sync::Mutex::new(()),
         app_names: Mutex::new(Default::default()),
+        stopped: Mutex::new(Default::default()),
         deploys: Mutex::new(Default::default()),
         uploads: Arc::new(tokio::sync::Semaphore::new(turns)),
         uploading: Mutex::new(Default::default()),
