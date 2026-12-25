@@ -338,8 +338,6 @@ def _sort_key_lambda(text: str, pos: int) -> bool:
     """Does a sort key's lambda start at text[pos:]?"""
     if (m := _SORT_KEY.match(text, pos)) is None:
         return False
-    from orch import secretscan
-
     body = text[m.end() : m.end() + _SORT_BODY_MAX + 1].split("\n", 1)[0]
     if len(body) > _SORT_BODY_MAX or re.search(rf"\b{m.group(1)}\b", body) is None:
         return False
