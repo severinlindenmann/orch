@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from lib import check
-from scenarios_fanout import Device, Fan, accept_device, fan_scenario, fold
+from scenarios_fanout import Fan, fan_scenario, fold
 from scenarios_w2w import known
 
 HOUR = 3600
@@ -25,12 +25,6 @@ TICKET, TIE_TICKET = "ORCH-5840", "ORCH-5371"
 
 def _tickets(f: Fan, ws: str, words: str) -> list[str]:
     return [t["id"] for t in f.n.tickets(ws) if words in json.dumps(t, ensure_ascii=False)]
-
-
-def _phone(e, f: Fan, ws: str, name: str) -> Device:
-    d = Device(e, [f.ids[ws]], f"{f.tag} {name}")
-    accept_device(e, ws, d.id)
-    return d
 
 
 class _SlowClock:
@@ -95,19 +89,20 @@ def msg_clock(e, f: Fan):
 
 @fan_scenario("MSG-NIGHT")
 def msg_night(e, f: Fan):
-    phone, F = _phone(e, f, f.F, "night phone"), f.ids[f.F]
+    # Personal, not Fernscout: flow E turns Fernscout's people list on, and a phone tied to no person is refused there
+    phone, P = f.phone("night phone"), f.ids[f.P]
     want = [f"NIGHT {i:02d}: do number {i:02d}" for i in range(1, 26)]
-    sent = [phone.text(F, w) for w in want]
+    sent = [phone.text(P, w) for w in want]
     check(all(r.status == 201 for r, _ in sent), f"the relay keeps them: {[r.status for r, _ in sent]}")
     check(not any(phone.delivered(mid) for _, mid in sent[:3]), "the phone says Delivered while the computer sleeps")
-    f.n.tick(f.F)  # the computer wakes: one pass
-    n = {w[:8]: len(_tickets(f, f.F, w)) for w in want}
+    f.n.tick(f.P)  # the computer wakes: one pass
+    n = {w[:8]: len(_tickets(f, f.P, w)) for w in want}
     check(set(n.values()) == {1}, f"each text one ticket after the night, not {({k: v for k, v in n.items() if v != 1})}")
     late = [mid for _, mid in sent if not phone.delivered(mid)]
     check(not late, f"{len(late)} texts are work, but the phone does not say Delivered")
 
     # the phone and the computer answer the same question at the same second
-    a, b, P, told = f.phone("phone one"), f.phone("phone two"), f.ids[f.P], []
+    a, b, told = f.phone("phone one"), f.phone("phone two"), []
     for k, pause in enumerate((0, 0.4)):
         tid = f.ticket(f"NIGHT tie {k}")
         q = f.ask(tid, f"NIGHT tie {k}: which?", "Red", "Blue")
