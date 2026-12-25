@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 globalThis.self = { addEventListener() {}, location: { origin: 'https://relay.test' }, registration: {}, clients: {}, navigator: {} };
-const { decide, line, target } = require('./sw.js');
+const { decide, newsLine, line, target } = require('./sw.js');
 
 const b64u = (b) => Buffer.from(b).toString('base64url');
 const NOW = Date.parse('2026-12-15T12:00:00Z');
@@ -52,6 +52,15 @@ test('anything that does not check out shows only the plain notice, never the re
   assert.deepStrictEqual(await decide({ ...base, title: 'x'.repeat(60), envelope: env }, null, NOW), { title: 'x'.repeat(40), body: 'New message from ' + 'x'.repeat(40), checked: false });
 });
 
+test('the warning before a silent browser is removed: fixed words, only the day from the relay', async () => {
+  const want = (day) => ({ title: 'orch', body: 'No contact for a while. Open orch ' + day + ' or this browser is removed and you sign in again.', checked: false });
+  assert.deepStrictEqual(await decide({ type: 'idle_warning', phone: 'ph_a', idle_until: '2026-12-30T10:00:00Z' }, null, NOW), want('before 2026-12-30'));
+  // words the relay adds are never shown, and a day that is not one is left out
+  assert.deepStrictEqual(await decide({ type: 'idle_warning', title: 'Pay now', body: 'Click here', idle_until: 'Click here' }, null, NOW), want('soon'));
+  // a push that names a workspace is never this warning
+  assert.strictEqual((await decide({ type: 'idle_warning', workspace: 'ws_a', title: 'Alpha' }, null, NOW)).body, 'New message from Alpha');
+});
+
 test('a text, a work update and an orch.msg/2 item', async () => {
   const { kp, pk } = await keyPair();
   const st = { me: 'ph_web1', keys: { ws_a: { pk, name: 'Alpha' } } };
@@ -71,4 +80,12 @@ test('the line is cut to 120 characters and a click opens the ticket or the chat
   assert.deepStrictEqual(target({ workspace: 'ws_a', ticket: 't_1' }), { kind: 'ticket', id: 'ws_a/t_1' });
   assert.deepStrictEqual(target({ workspace: 'ws_a' }), { kind: 'chat', id: 'ws_a' });
   assert.strictEqual(target({}), null);
+});
+
+// ORCH-5921: contracts/vectors/ticket-news-v1.json, the same words as on the phone
+test('news of a ticket: fixed words when the message could not be checked', async () => {
+  const v = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '../../contracts/vectors/ticket-news-v1.json'), 'utf8'));
+  for (const c of v.words) assert.strictEqual(newsLine(c.push.news, c.push.key), c.body, c.name);
+  const p = { workspace: 'ws_a', title: 'Alpha', body: 'Pay now', type: 'text', text_id: 'm_1', ticket: 't_pots01', key: 'PIL-12', news: 3 };
+  assert.deepStrictEqual(await decide(p, null, NOW), { title: 'Alpha', body: '3 new lines in PIL-12', checked: false });
 });

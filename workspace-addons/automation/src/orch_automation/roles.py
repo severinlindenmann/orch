@@ -1,7 +1,7 @@
 """Runs of a repeating ticket (a role) and what came of them (ORCH-827, ORCH-814).
 
 Three local files next to runs.jsonl in .orch/addons/automation/ (gitignored like it):
-- runs.jsonl      one line per finished or skipped run: {ticket, at, took, exit, run?, script?, skipped?};
+- runs.jsonl      one line per finished or skipped run: {ticket, at, took, exit, run?, script?, skipped?, crashed?};
                   kept for RUN_DAYS days (trim_runs)
 - outcomes.jsonl  the result a helper wrote for one run: {ticket, run, outcome, text, checked[], files[], cost?, at};
                   a second result for the same run replaces the first (newest line wins)
@@ -24,7 +24,7 @@ import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import runfiles, scripts
+from . import orchcli, runfiles, scripts
 from .cron import fmt, parse
 from .runner import _replace, append_run, file_lock, load_state, sdir, update_state
 
@@ -142,6 +142,19 @@ def trim_runs(root: Path, now: datetime) -> int:
     return gone
 
 
+def crashed(t: dict | None, at: str | None) -> bool:
+    """The newest helper run that ended since `at` ended with an error (core's run record on the ticket, ORCH-5458).
+    A minute early counts: Start now notes its time just after core started the run."""
+    since = parse(at)
+    ended = [
+        r
+        for r in (t or {}).get("runs") or []
+        if isinstance(r, dict) and r.get("ended") and since and (start := parse(r.get("started")))
+        and start >= since - timedelta(minutes=1)
+    ]  # fmt: skip
+    return bool(ended) and ended[-1].get("failed") is True
+
+
 def begin(root: Path, tid: str, at: str | None = None, limit: int | None = None) -> int:
     """A run starts now: give it the next number and remember it as the ticket's current run, with the time limit
     that holds for it (a change counts from the next run)."""
@@ -154,7 +167,9 @@ def begin(root: Path, tid: str, at: str | None = None, limit: int | None = None)
         and all(x["run"] != prev["run"] for x in done)
     ):
         # a run nobody watched to its end (Run now on a helper): keep it in the list before the next one starts
-        append_run(root, {"ticket": tid, "at": prev["at"], "took": None, "exit": 0, "run": prev["run"]})
+        bad = crashed(orchcli.ticket(root, tid), prev["at"])
+        line = {"ticket": tid, "at": prev["at"], "took": None, "exit": 1 if bad else 0, "run": prev["run"]}
+        append_run(root, {**line, **({"crashed": True} if bad else {})})
         done.append({"run": prev["run"]})
     n = max([x["run"] for x in done] + [int(st.get("run_count") or 0)]) + 1
     cur = {"run": n, "at": at or fmt(datetime.now(UTC)), **({"limit": limit} if limit else {})}
@@ -430,7 +445,8 @@ def runs(root: Path, t: dict, running: bool = False) -> list[dict]:
     cur = (load_state(root).get(tid) or {}).get("current_run") or {}
     if isinstance(cur.get("run"), int) and not any(r["run"] == cur["run"] for r in out):
         o = outcomes.get(cur["run"])
-        kind = "running" if running else o["outcome"] if o else "none"
+        ended = "stopped" if crashed(t, cur.get("at")) else "none"
+        kind = "running" if running else o["outcome"] if o else ended
         out.append(
             {
                 "run": cur["run"],

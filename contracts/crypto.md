@@ -7,6 +7,7 @@ Prototype rule: standard pieces only, no own crypto. AES-256-GCM everywhere; ran
 The server stores only ciphertext. The key never reaches the server.
 
 - The CLI (`orch publish file`) encrypts: a new random 32-byte key and a random 12-byte IV per file. The browser decrypts.
+- Two blob formats: v2 (`OPF2`, "Blob format v2" below) for new uploads, and v1 for older links and older servers.
 - Blob format v1 (`OPF1`), exact byte slices:
 
 ```
@@ -90,6 +91,44 @@ index  = {"v": 1, "entry": "index.html", "files": [{"path": "index.html", "type"
   Vector: `vectors/publish-bundle-v1.json` (the bundle bytes, not encrypted: `good` with index.html, `good_no_index`
   with nested folders and no index.html; plus `must_fail` cases).
 
+### Blob format v2 (`OPF2`, ORCH-5321): in pieces
+
+For every new upload to a server that takes it. A reader opens any part of the file without the rest, so a video starts
+at once and a download shows its progress. v1 links keep opening: a reader looks at the first 4 bytes.
+
+```
+P            = 1048576                       piece size, fixed (1 MiB of file bytes)
+blob[0:4]    = "OPF2"                        magic, ASCII
+blob[4:16]   = wrap IV, 12 random bytes
+blob[16:64]  = AES-256-GCM(link key, wrap IV, AAD "OPF2", inner key)      32 bytes + 16 tag
+blob[64:68]  = H, u32 big-endian: length of the locked header, 17 <= H <= 65552
+blob[68:68+H] = AES-256-GCM(inner key, IV 0, AAD blob[0:68], header JSON)  H - 16 bytes + 16 tag
+then piece i = 0, 1, ... n-1, one after another, n = ceil(size / P):
+             = AES-256-GCM(inner key, IV i+1, AAD B, file bytes [i*P : min((i+1)*P, size)])   + 16 tag
+IV k         = k as a 12-byte big-endian number
+B            = SHA-256(blob[0:68+H]), 32 bytes
+header JSON  = as v1: {"name", "type", "size", optional "note"}
+```
+
+- **Keys:** the link key (43 characters after `#k=`) locks nothing but the inner key. Every upload, also one that
+  replaces a file behind the same link, makes a new random inner key and wrap IV. So no key and IV pair ever locks two
+  different contents. A new try after a broken
+  connection may send the same blob again only from the same bytes, held in memory; bytes read from the disk again get a
+  new inner key.
+- **Reader rules** (any failure = "wrong key or broken file"): magic; H in range; open the inner key, then the header;
+  header is UTF-8 JSON with a whole number `size`, 0 to 2^53-1; the whole blob is exactly `68 + H + size + 16 * n` bytes (from
+  `Content-Range` when read in parts): a cut or longer blob is refused before the first piece. A piece is used only
+  after its tag was checked; its length comes from the locked `size`, never from what the server says. Pieces may be opened in any order.
+- A file replaced while someone has it open: the next piece fails, the page says so and offers to open it again.
+- What the server can still do: refuse, or give an older whole version of the same link (as with v1). It cannot change,
+  move, cut or mix pieces, and learns nothing but the size.
+- Which format a sender writes: v2 when the server's `whoami` lists `OPF2` in `file_formats`, else v1.
+- The page gives the service worker (`/f/worker.js`) the inner key as a key object it cannot read out, never the link key.
+- Vectors: `vectors/publish-blob-v2.json`. Python, Rust (tests only), the browser JS, the relay's page frame and the phone
+  must all pass them.
+- Challenge (Claude API credit, 25 Dec 2026): counter IVs, wrapping and splicing found fine; the retry rule, the `size` rule
+  and the piece length rule came from it.
+
 ## 1b. Message envelope (workspaces and phones)
 
 Ed25519 over the exact message bytes with a purpose tag: `msgsig.md` (vectors: `vectors/msgsig-v1.json`, Python,
@@ -140,6 +179,9 @@ and the workspace's folder name. Code: `workspace-addons/sync/src/orch_sync/safe
 
 - Recovery code: 20 random bytes as base32, 8 groups of 4. The workspace keeps it in `.orch/secrets/sync-copy.json`; the
   person writes it down. Lost code and lost workspace = the copy can't be read. No rotation in the prototype.
+  A key file that is there but damaged is never replaced by itself: status says `key_damaged` and names the way on.
+  Only choosing the folder again (`copy on`) starts a new copy with a new code, in a folder of its own; the damaged
+  file stays as `.orch/secrets/sync-copy.damaged-<time>.json` and the old copies still open with the old code (ORCH-5508).
 - The dashboard shows the code only to the owner's own session (`POST /api/copy-code`, never stored, cached or logged;
   ORCH-5201). `orch sync act copy-code`, `copy-on`, `copy-off` and `copy-written` refuse a helper.
 - Keys: HKDF-SHA256(code bytes, no salt, info `orch-sync-copy-v1`, 64 bytes). First 32: AES-256-GCM. Last 32: names.

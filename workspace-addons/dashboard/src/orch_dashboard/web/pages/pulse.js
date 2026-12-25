@@ -232,7 +232,7 @@ function pulseSince(list, from, need, now = Date.now()) {
 // scope: '' = outside Spaces (the rows of the card), a space id = what waits in that Space's own Review (ORCH-4412)
 function pulseNeedsItems(scope = '') {
   if (typeof needsToday !== 'function') return [];
-  return array(needsToday(scope).askedItems).filter(i => i.question || (!i.start && !i.stopped));
+  return array(needsToday(scope).askedItems).filter(i => i.question || (!i.start && !window.DashHelpers.workStopped(i)));
 }
 // ORCH-5456: the Spaces that wait ([{space, n}], pages/home.js): one row each under the card's own rows, as on Home,
 // so the card never says "Nothing needs you now." while questions wait in a Space.
@@ -395,6 +395,15 @@ function pulsePage() {
   pulseUi.fresh.clear();
   return fragment(head, notice, sinceLine, pulseNeedsCard(needs, spaces), pulseTools(pulseCounts(win, asks.length)), pulseMonitor(win, from, now, needsIds));
 }
+// The mark a tap means: marks closer together than a finger is wide lie over each other, so the nearest one counts,
+// not the one drawn on top (ORCH-5731). A key press has no place: the mark that has the focus.
+function pulseMarkAt(ev) {
+  let best = ev.target.closest('.pulse-mark');
+  if (!best || !ev.detail) return best;
+  const off = m => { const r = m.getBoundingClientRect(); return Math.abs(r.left + r.width / 2 - ev.clientX); };
+  for (const m of best.parentElement.querySelectorAll('.pulse-mark')) if (off(m) < off(best)) best = m;
+  return best;
+}
 // one click handler for the page (the page is drawn again often; a node's own listener would be lost)
 globalThis.document?.addEventListener?.('click', ev => {
   const b = ev.target.closest?.('[data-pulse]');
@@ -411,7 +420,7 @@ globalThis.document?.addEventListener?.('click', ev => {
   else if (what === 'goto-needs') { pulseUi.needsAll = true; render(); document.getElementById('pulse-needs')?.scrollIntoView({block:'start', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}); return; }
   else if (what === 'retry') { pulseUi.src?.close(); pulseUi.src = null; pulseUi.failed = false; pulseConnect(); }
   else if (what === 'open') {
-    const mark = ev.target.closest('.pulse-mark');
+    const mark = pulseMarkAt(ev);
     if (mark) { pulseUi.open = b.dataset.tk; pulseUi.sel = mark.dataset.id; }
     else { pulseUi.open = pulseUi.open === b.dataset.tk ? null : b.dataset.tk; pulseUi.sel = null; }
   } else return;

@@ -56,7 +56,7 @@ struct MuteAllSettings: View {
                     if on { choosing = true } else { Task { await model.muteAll(.off) } }
                 })).themeFont(17).tint(Theme.brand).accessibilityIdentifier("mute-all")
                 Text(muted ? MuteRules.mutedText(model.settings.muteAllUntil, now: context.date)
-                           : "You get a notification for questions and finished work.")
+                           : "You get a notification for questions, results to check, and tickets you wrote in or started here.")
                     .themeFont(13).foregroundStyle(Theme.muted)
                 NotificationDeniedNote()
             }.padding(16)

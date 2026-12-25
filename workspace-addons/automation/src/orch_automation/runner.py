@@ -160,15 +160,25 @@ def update_state(root: Path, tid: str, **kw) -> None:
         if not got:
             raise RuntimeError("The automation state is busy in another process. Try again in a moment.")
         st = _read_for_update(d)
-        st.setdefault(tid, {}).update(kw)
+        mine = st.setdefault(tid, {})
+        if kw and all(k in mine and mine[k] == v for k, v in kw.items()):
+            return  # it says so already: the whole file was written again per ticket and pass (ORCH-5741)
+        mine.update(kw)
         save_state(root, st)
 
 
 def history(
-    root: Path, tid: str, at: str, took: int, code: int, script: str | None = None, run: int | None = None
+    root: Path,
+    tid: str,
+    at: str,
+    took: int,
+    code: int,
+    script: str | None = None,
+    run: int | None = None,
+    crashed: bool = False,
 ) -> None:
     """One line per finished run in runs.jsonl (the dashboard view reads it); a group's script adds its name, a run
-    started with a number (roles.begin) its number."""
+    started with a number (roles.begin) its number, a helper that ended with an error `crashed`."""
     if run is None:
         cur = (load_state(root).get(tid) or {}).get("current_run") or {}
         run = cur.get("run") if cur.get("at") == at and isinstance(cur.get("run"), int) else None
@@ -179,6 +189,7 @@ def history(
         "exit": code,
         **({"run": run} if run else {}),
         **({"script": script} if script else {}),
+        **({"crashed": True} if crashed else {}),
     }
     append_run(root, line)
 

@@ -8,7 +8,7 @@ module.exports = {
   name: 'Role page: runs, schedule, chat and pause on a ticket that runs by itself',
   covers: ['addon.act', 'log'],
   async run({ page, open, reload, act, must, text, orchAsPerson, addonOn, addonOff, until, shot }) {
-    addonOn('automation');
+    await addonOn('automation');
     const title = 'Check the wine cellar';
     const tid = JSON.parse(orchAsPerson('ticket', 'new', title, '--json')).id;
     orchAsPerson('ticket', 'edit', tid, '--note', 'Every month it counts the bottles in the cellar and compares them with the list. What is missing becomes a ticket for you. It changes nothing itself.');

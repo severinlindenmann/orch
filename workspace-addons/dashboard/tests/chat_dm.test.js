@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 const WS = 'ws_abcdefghij';
-function context() {
+function context(more = {}) {
   const h = (tag, attrs = {}, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null),
     style:{}, classList:{add(){}}, append(...nodes){this.children.push(...nodes);}, prepend(...nodes){this.children.unshift(...nodes);},
     addEventListener(){}, querySelector(){return null;}, get textContent(){return JSON.stringify(this.children);}});
@@ -16,7 +16,7 @@ function context() {
     MutationObserver:class {observe(){}}, document:{documentElement:{}, querySelector:() => null},
     window:{addEventListener:(name, fn) => events[name] = fn, orch:{open(){}, close:async () => {}, toast(){}}},
     fetch:async url => ({ok:true, json:async () => url.endsWith('contacts') ? [{ws:WS,name:'Home',can:{chat:true,files:true}}] : {ws:WS,messages:[]}}),
-    dialog:() => ({d:h('dialog'), actions:h('div')})});
+    dialog:() => ({d:h('dialog'), actions:h('div')}), ...more});
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/chat.js'), 'utf8'), c);
   vm.runInContext(`chatDm.contacts = [{ws:'${WS}',name:'Home',can:{chat:true,files:true}}]; chatUi.open = '${WS}';`, c);
   return c;
@@ -339,6 +339,24 @@ test('O-26: the workspace conversation shows helper texts short, files, tasks an
   assert.doesNotMatch(view, /Picked up · ORCH-12/);               // an old "picked up" is in the opened message, not on every line
   assert.match(JSON.stringify(c.chatList()), /Thanks/);
 });
+// ORCH-5122: what the relay refused is in the conversation as not sent, with the reason, never as Sent or Waiting
+test('ORCH-5122: a text and a task the relay refused say Not sent with the reason', () => {
+  const c = context();
+  const why = 'Home is not in your list yet: your admin chooses who you can write to on the relay admin page. After that, run: orch relay refresh';
+  vm.runInContext(`chatDm.threads.set('${WS}', {messages:[
+    {id:'m1', at:'2026-11-28T09:00:00Z', by:'helper', text:'First hello', state:'delivered', status:{label:'Sent', tone:'good'}},
+    {id:'m2', at:'2026-11-28T09:10:00Z', by:'helper', text:'Are you still there?', state:'delivered', status:{label:${JSON.stringify('Not sent: ' + why)}, tone:'warn'}},
+    {id:'m3', at:'2026-11-28T09:20:00Z', by:'workspace', task:{title:'Draw the logo', from:'ORCH-7', note:${JSON.stringify(why)}}, state:'delivered', status:{label:'Not sent', tone:'warn'}},
+    {id:'m4', at:'2026-11-28T09:30:00Z', by:'${WS}', text:'Hello again'}]});`, c);
+  const find = (n, ok, out = []) => { if (n && n.attrs && ok(n)) out.push(n); (n && n.children || []).forEach(k => find(k, ok, out)); return out; };
+  const states = find(c.chatDmThread(), n => /chat-delivery/.test(n.attrs.className || '')).map(n => JSON.stringify(n));
+  assert.equal(states.length, 1);                                  // the text that went out and is not the last one says nothing
+  assert.match(states[0], /saved/); assert.match(states[0], /"grow"/);  // the sentence wraps beside its dot
+  assert.match(states[0], /Not sent: Home is not in your list yet/);
+  const view = JSON.stringify(c.chatDmThread());
+  assert.match(view, /Task you handed over · from ticket ORCH-7/); assert.match(view, /badge needs[^}]*}[^\]]*Not sent/);
+  assert.doesNotMatch(view, /Waiting for/);
+});
 // ORCH-3471 (owner, 16 Dec): a text from another workspace that orch sorted gets the same line with Move as a phone text
 test('ORCH-3471: a sorted text from a workspace shows where it went with Move, in place of Picked up; ours never', () => {
   const c = context();
@@ -418,6 +436,108 @@ test('ORCH-3017: our message shows Read, then Answered with a link to the reply;
   assert.match(view, /message-m_them000000000001-answers/);
   assert.doesNotMatch(view, /message-m_them000000000002-answers/);  // a reply to something unknown says nothing
 });
+
+test('ORCH-5123: a removed workspace keeps its conversation and says why nobody writes there', () => {
+  const c = context();
+  vm.runInContext(`chatDm.contacts = [{ws:'${WS}',name:'Home',can:{chat:false},gone:true,count:2}];
+    chatDm.threads.set('${WS}', {messages:[{id:'1',by:'${WS}',text:'the red bike is ready'},{id:'2',by:'you',text:'lost',state:'failed'}]});`, c);
+  const view = JSON.stringify(c.chatDmThread());
+  assert.match(view, /the red bike is ready/);
+  assert.match(view, /Nobody can write here now, because this workspace is no longer in your list/);
+  assert.match(view, /Not sent\./);
+  assert.doesNotMatch(view, /textarea|Try again|Check the connection|not in your contacts/);
+  assert.match(JSON.stringify(c.chatList()), /row-ws_/);
+});
+test('ORCH-5123: a text waiting for the relay says Not sent yet, not Sending', () => {
+  const c = context();
+  vm.runInContext(`chatDm.threads.set('${WS}', {messages:[{id:'1',by:'you',text:'hi',state:'sending',status:{label:'Not sent yet',tone:'warn'}}]});`, c);
+  const view = JSON.stringify(c.chatDmThread());
+  assert.match(view, /Not sent yet/);
+  assert.doesNotMatch(view, /Sending/);
+});
+
+// ORCH-5724: on a phone Back inside a conversation changed the address to #chat and the screen kept the conversation.
+test('ORCH-5724: Back from an open conversation to #chat shows the list of chats; going there on purpose does not', () => {
+  const c = context();
+  vm.runInContext('chatUi.listOpen = false', c);
+  c.location.hash = '#chat';
+  c.chatBackToList({oldURL:'http://x/#chat/' + WS});
+  assert.equal(vm.runInContext('chatUi.listOpen', c), true, 'Back shows the list');
+  // a conversation opened again from its address is on screen again
+  c.location.hash = '#chat/m_abcdefghij0000';
+  c.chatBackToList({oldURL:'http://x/#chat'});
+  assert.equal(vm.runInContext('chatUi.listOpen', c), false);
+  // New chat and "your helper's chat" go to #chat on purpose: the conversation stays on screen
+  c.chatGoTop();
+  assert.equal(c.location.hash, '#chat');
+  c.chatBackToList({oldURL:'http://x/#chat/m_abcdefghij0000'});
+  assert.equal(vm.runInContext('chatUi.listOpen', c), false);
+  // from another page nothing changes
+  c.location.hash = '#chat';
+  c.chatBackToList({oldURL:'http://x/#home'});
+  assert.equal(vm.runInContext('chatUi.listOpen', c), false);
+});
+test('ORCH-5724: a half-written text to another workspace is still there after a reload, and gone once sent', () => {
+  const kept = {};
+  const storage = {getItem:k => kept[k] ?? null, setItem:(k, v) => { kept[k] = String(v); }};
+  const first = context({localStorage:storage});
+  vm.runInContext(`chatUi.drafts['${WS}'] = 'Can you send the list by'; chatUi.drafts.chat = 'for my helper';`, first);
+  const again = context({localStorage:storage});  // the page loads again
+  assert.equal(vm.runInContext(`chatUi.drafts['${WS}']`, again), 'Can you send the list by');
+  assert.equal(vm.runInContext('chatUi.drafts.chat', again) || '', '', 'a helper chat keeps its own text per chat (helperchats.js)');
+  vm.runInContext(`chatUi.drafts['${WS}'] = '';`, again);
+  assert.equal(vm.runInContext(`chatUi.drafts['${WS}']`, context({localStorage:storage})) || '', '');
+});
+// ORCH-5724 with ORCH-5124: a line a person typed in another workspace makes no ticket and no card here, so the Chat
+// number (menu, and the dot on the phone's More) is all that shows it on Home and every other page.
+function onHome(answers) {
+  const looks = [], drawn = [];
+  const c = context({route:() => ({kind:'home'}), render:() => drawn.push(1), document:{documentElement:{}, querySelector:() => null, hidden:false},
+    fetch:async url => {
+      looks.push(url);
+      const a = answers.length > 1 ? answers.shift() : answers[0];
+      if (a === 'lost') throw new Error('offline');
+      return a === 'off' ? {ok:false} : {ok:true, json:async () => a};
+    }});
+  vm.runInContext("chatUi.open = 'chat'", c);
+  const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
+  return {c, looks, drawn, settle};
+}
+const kitchen = (unread, at) => [{ws:WS, name:'Kitchen', can:{chat:true}, count:unread, unread, last_at:at}];
+test('ORCH-5724: a line from another workspace shows at Chat on Home at once, not with the next minute', async () => {
+  const {c, looks, drawn, settle} = onHome([kitchen(0, ''), kitchen(1, '2026-12-24T10:00:00Z')]);
+  c.state.dm_mark = 'one';
+  assert.equal(c.chatBadge(), null); await settle();
+  c.chatBadge(); await settle();
+  assert.equal(looks.length, 1, 'the same mark within the minute: no second look');
+  c.state.dm_mark = 'two';                       // the line came
+  c.chatBadge(); await settle();
+  assert.equal(looks.length, 2);
+  assert.equal(drawn.length, 1, 'the page is drawn again');
+  assert.equal(c.chatBadge().attrs['aria-label'], '1 unread');
+});
+test('ORCH-5724: a line in the conversation you just left counts on the next page', async () => {
+  const {c, settle} = onHome([kitchen(1, '2026-12-24T10:00:00Z')]);
+  vm.runInContext(`chatUi.open = '${WS}'`, c);   // you wrote to them, then went Home
+  c.state.dm_mark = 'one'; c.chatBadge(); await settle();
+  assert.equal(c.chatBadge().children[0], 1);
+  c.route = () => ({kind:'chat'});               // back in it: it is on screen, no number
+  assert.equal(c.chatBadge(), null);
+});
+test('ORCH-5724: no contacts yet, a lost connection or a look under way never lose a line', async () => {
+  for (const first of [[], 'off', 'lost']) {
+    const {c, settle} = onHome([first, kitchen(1, '2026-12-24T10:00:00Z')]);
+    c.state.dm_mark = 'one'; c.chatBadge(); await settle();
+    c.state.dm_mark = 'two'; c.chatBadge(); await settle();
+    assert.equal(c.chatBadge()?.children[0], 1, 'after ' + JSON.stringify(first));
+  }
+  const {c, looks, settle} = onHome([kitchen(0, ''), kitchen(1, '2026-12-24T10:00:00Z')]);
+  c.state.dm_mark = 'one'; c.chatBadge();
+  c.state.dm_mark = 'two';                       // while the first look runs, and nothing draws the page again
+  await settle();
+  assert.equal(looks.length, 2);
+  assert.equal(c.chatBadge().children[0], 1);
+});
 test('ORCH-5723: a Chat number that shows is looked at again every 5 s, so a read on another page takes it away here', async () => {
   const c = context(), looks = [], timers = [];
   let now = 1000000, renders = 0, unread = 1;
@@ -455,4 +575,21 @@ test('ORCH-5723: no number, no watch', async () => {
   assert.equal(c.chatBadge(), null);
   for (let i = 0; i < 20; i++) await Promise.resolve();
   assert.deepEqual(timers.filter(ms => ms === 5000), []);
+});
+test('ORCH-5126: a file the other workspace sent is a link that saves it; a file sent from here stays a label', () => {
+  const c = context();
+  vm.runInContext(`chatDm.threads.set('${WS}', {messages:[
+    {id:'m_zrs13i91ge7jenen', at:'2026-12-24T12:52:09Z', by:'${WS}', file:{name:'result.md', size:'47 B'}},
+    {id:'m_psl44w1dcuvp44wp', at:'2026-12-24T12:53:09Z', by:'you', file:{name:'brief.pdf', size:'2.0 KB'}, state:'delivered'}]});`, c);
+  const chips = (n, out = []) => { if (n && n.attrs && n.attrs.className === 'chat-file-chip') out.push(n); (n && n.children || []).forEach(k => chips(k, out)); return out; };
+  const [theirs, ours] = chips(c.chatDmThread());
+  assert.equal(theirs.tag, 'a');
+  assert.equal(theirs.attrs.href, '/api/chat/file/m_zrs13i91ge7jenen');
+  assert.equal(theirs.attrs.download, 'result.md');
+  assert.match(JSON.stringify(theirs.children), /result\.md · 47 B/);
+  assert.equal(ours.tag, 'span');
+  assert.equal(ours.attrs.href, undefined);
+  // a shared copy of the page has no file to fetch: the chip is a label there
+  c.snapshot = true;
+  assert.equal(chips(c.chatDmThread())[0].tag, 'span');
 });
