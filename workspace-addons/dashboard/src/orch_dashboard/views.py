@@ -567,7 +567,7 @@ def _block_ok(b) -> bool:
                     lambda i: (
                         _display(i, "title")
                         and _opt_text(i, "subtitle")
-                        and _opt(i, "tag", lambda v: isinstance(v, str) and bool(_TAG.fullmatch(v)))
+                        and _opt(i, "tag", lambda v: isinstance(v, str) and bool(_FIND_TAG.fullmatch(v)))
                         and _opt(i, "icon", lambda v: isinstance(v, str) and bool(_ICON.fullmatch(v)))
                         and _opt(i, "when", _when)
                         and _opt(
@@ -898,6 +898,7 @@ def _ws_card_ok(w):
                 "description",
                 "tags",
                 "messages",
+                "files",
                 "you",
                 "they",
                 "link",
@@ -913,6 +914,7 @@ def _ws_card_ok(w):
         and _opt_text(w, "description")
         and _tags_ok(w.get("tags"))
         and w.get("messages") in ("both", "out", "in", "none")
+        and ("files" not in w or w["files"] in ("both", "out", "in", "none"))
         and _rights_ok(w.get("you"))
         and _rights_ok(w.get("they"))
         and _opt(w, "link", _link)
@@ -934,7 +936,8 @@ def _ws_phone_ok(p):
 def _workspaces_ok(b):
     items, own, phones = b.get("items"), b.get("own"), b.get("phones", [])
     return (
-        _keys_only(b, ("type", "title", "own", "items", "phones", "empty"))
+        _keys_only(b, ("type", "title", "own", "items", "phones", "empty", "unreachable"))
+        and _opt(b, "unreachable", lambda v: isinstance(v, bool))
         and _opt_text(b, "title", 60)
         and (
             own is None
@@ -992,7 +995,7 @@ def _zones(z):
     )
 
 
-_TAG = re.compile(r"^[a-z]{1,12}$")
+_FIND_TAG = re.compile(r"^[a-z]{1,12}$")  # what a list row is found by; a workspace's own tags: _TAG
 _ICON = re.compile(r"^[a-z][a-z-]{0,23}$")
 
 
@@ -1014,7 +1017,7 @@ def _find(f):
             _keys_only(x, ("label", "tag"))
             and _display(x, "label", 20)
             and isinstance(x.get("tag"), str)
-            and bool(_TAG.fullmatch(x["tag"]))
+            and bool(_FIND_TAG.fullmatch(x["tag"]))
             for x in filters
         )
     )
@@ -1175,6 +1178,7 @@ class ViewPuller:
             str, tuple[str, list[str]]
         ] = {}  # a place's key -> (add-on, args after `orch <name>`)
         self.gen = 0  # counts the actions (forget): a pull begun before the last one may show the old state
+        self.page_seen: float | None = None  # when a page last asked for its state (time.monotonic)
 
     def _run(self, name: str, page: int = 1, argv: list[str] | None = None):
         if not self.orch_bin:

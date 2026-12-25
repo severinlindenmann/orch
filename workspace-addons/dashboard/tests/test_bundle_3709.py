@@ -161,7 +161,7 @@ def test_14_other_workspaces_are_asked_side_by_side_and_capped(monkeypatch, tmp_
         time.sleep(0.02)
         with mem:
             busy[0] -= 1
-        return [1, 2]
+        return {"home": {"count": 2, "screen": []}}
 
     monkeypatch.setattr(data, "run_orch", run_orch)
     out = look._workspaces(tmp_path, "orch")

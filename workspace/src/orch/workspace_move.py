@@ -1,7 +1,7 @@
 """`orch workspace move-here`: after a person moved a workspace folder, its saved keys and the per-folder
 records in the orch home still name the old path (ORCH-853). This re-binds the key folder (home.move_here: a
-copy is refused) and moves the old path's entries: permissions.json and copies.json (keyed by a hash of the
-real path), ports.json ("<path>\\t<add-on>"), consent.json and running.json (a "workspace" field).
+copy is refused) and moves the old path's entries: the FOLDER_KEYED files (keyed by a hash of the real
+path), ports.json ("<path>\\t<add-on>"), consent.json and running.json (a "workspace" field).
 
 Only a person, at a terminal, outside any helper run: a helper that could re-bind a key folder could point a
 forged workspace id at another workspace's keys (N17).
@@ -20,6 +20,20 @@ from orch.errors import Refused
 NOT_A_PERSON = (
     "Only you can do this, a helper can't. Run orch workspace move-here yourself in a terminal in the moved "
     "folder."
+)
+
+
+# Every file in the orch home that keeps one entry per workspace folder under config._perm_key (ORCH-5144):
+# a move takes the entry along and `orch uninstall` drops it. A new file keyed that way goes in here.
+FOLDER_KEYED = (
+    "permissions.json",
+    "copies.json",
+    "look-set-by.json",
+    "profile-set-by.json",
+    "shared-pages.json",
+    "link-previews.json",
+    "session-modes.json",
+    "people.json",
 )
 
 
@@ -74,8 +88,9 @@ MOVED, NONE, FAILED = "moved", "none", "failed"
 
 def _rewrite(f: Path, change) -> str:
     """Apply `change(doc) -> bool` to the JSON in `f` and replace it atomically, keeping the file's rights.
-    MOVED; NONE (no file, or nothing of the old path in it); FAILED (a link, a malformed or unreadable file, a
-    write error, or a file that kept changing): then it is untouched and the move stops before the keys."""
+    MOVED; NONE (no file, nothing of the old path in it, or not JSON: every reader takes such a file as
+    empty, and no retry would mend it); FAILED (a link, an unreadable file, a write error, or a file that
+    kept changing): then it is untouched and the move stops before the keys."""
     if not os.path.lexists(f):
         return NONE
     if f.is_symlink() or not f.is_file():
@@ -83,9 +98,12 @@ def _rewrite(f: Path, change) -> str:
     for _ in range(3):
         try:
             raw = f.read_bytes()
-            doc = json.loads(raw)
-        except (OSError, ValueError):
+        except OSError:
             return FAILED
+        try:
+            doc = json.loads(raw)
+        except ValueError:
+            return NONE
         if not change(doc):
             return NONE
         tmp = f.with_name(f".{f.name}.orch-move-{os.getpid()}.tmp")
@@ -110,12 +128,14 @@ def _rewrite(f: Path, change) -> str:
 
 def _rename_key(old_keys: list[str], new_key: str):
     def change(doc) -> bool:
-        if not isinstance(doc, dict) or new_key in doc:
-            return False  # the new folder has its own entry already: keep that one
-        old_key = next((k for k in old_keys if k in doc), None)
-        if old_key is None:
+        if not isinstance(doc, dict):
+            return False
+        found = [doc.pop(k) for k in old_keys if k != new_key and k in doc]
+        if not found:
             return False  # nothing to move
-        doc[new_key] = doc.pop(old_key)
+        # the new folder's own entry wins; the old path keeps none either way (the next workspace made
+        # there must not start with this one's permissions)
+        doc.setdefault(new_key, found[0])
         return True
 
     return change
@@ -127,10 +147,8 @@ def _rename_prefix(old: str, new: str):
             return False
         moved = False
         for k in [k for k in doc if isinstance(k, str) and "\t" in k and _same(k.split("\t", 1)[0], old)]:
-            nk = new + "\t" + k.split("\t", 1)[1]
-            if nk not in doc:
-                doc[nk] = doc.pop(k)
-                moved = True
+            doc.setdefault(new + "\t" + k.split("\t", 1)[1], doc.pop(k))  # the new folder's own entry wins
+            moved = True
         return moved
 
     return change
@@ -159,9 +177,9 @@ def move_records(home: Path, old: str, new: str, wid: str) -> tuple[list[str], l
     """Move the old path's entries in the orch home to the new path: (files changed, files that failed).
     Safe to run again: what already moved has nothing of the old path left."""
     done, failed = [], []
+    by_key = _rename_key([_hash_key(f) for f in _forms(old)], _hash_key(new))
     for name, change in (
-        ("permissions.json", _rename_key([_hash_key(f) for f in _forms(old)], _hash_key(new))),
-        ("copies.json", _rename_key([_hash_key(f) for f in _forms(old)], _hash_key(new))),
+        *((name, by_key) for name in FOLDER_KEYED),
         ("ports.json", _rename_prefix(old, new)),
         ("consent.json", _rename_field(old, new, wid)),
     ):

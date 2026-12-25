@@ -1514,6 +1514,7 @@ def find(
     test: bool = False,
     markup: bool = False,
     style: bool = False,
+    program: bool = False,
 ) -> list[dict]:
     """[{kind, line}] (line from 1, one entry per kind and line), in text order. Pattern kinds first, then any
     other line the phone view's scrub would change (key=value, spaced values, flag values), then lines that
@@ -1531,7 +1532,10 @@ def find(
     With markup=True (a web page, is_markup) the text of an inline JavaScript <script> is read as code=True
     reads it, the rest of the page as before (script_parts, ORCH-3206). With style=True (a style sheet,
     is_style) its selectors are read with code=True, its declarations and comments as before (style_parts,
-    ORCH-3452). Every other detector is unchanged."""
+    ORCH-3452). Every other detector is unchanged.
+    program=True only when a file NAME proves the text is program code: an unquoted name as the list item
+    after a quoted secret option is then a variable (ORCH-5888). Never set from code=True alone, which
+    callers also use for mixed text (challenger.hold_back), and never for a fenced block."""
     from orch import phone_view
 
     found: dict[tuple[int, str], None] = {}
@@ -1563,7 +1567,8 @@ def find(
                 )
             if code or shape:  # ORCH-2499/2511: a secret name counts only with a value of a value's shape
                 hit = any(
-                    phone_view._scrub_text(f, kv=False) != f or _kv_shape(f, as_code, test)
+                    phone_view._scrub_text(f, kv=False, code=program and as_code is True) != f
+                    or _kv_shape(f, as_code, test)
                     for f in dict.fromkeys(forms)
                 )
             else:
@@ -1688,7 +1693,26 @@ _TAG_ATTR = re.compile(r"""(?<![^\s"'<>/=])[^\s"'<>/=]++\s*+=\s*+(?:"[^"]*+"|'[^
 _LEFT_OUT = re.compile(r"[?&][\w-]{1,40}+=(?:[A-Za-z]{1,8}_)?(?:…|\.\.\.)(?=[&`'\")\s]|\Z)")
 
 
-def find_in_diff(diff: str, root: Path | None = None) -> list[dict]:
+_DIFF_START = re.compile(r"^diff --git ", re.M)
+# the lines git writes around the hunks; every other line outside a hunk is somebody's text
+_DIFF_HEADER = re.compile(
+    r"diff --git |index [0-9a-f]|--- |\+\+\+ |@@ |(?:new|deleted) file mode |(?:old|new) mode "
+    r"|similarity index |(?:rename|copy) (?:from|to) |Binary files "
+)
+
+
+def diff_text(data: bytes) -> str | None:
+    """data as text when it is plain UTF-8 holding a git diff, else None: what find_in_diff reads."""
+    if b"\0" in data:  # binary, packed or UTF-16: the scan of file bytes reads those
+        return None
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return text if _DIFF_START.search(text) else None
+
+
+def find_in_diff(diff: str, root: Path | None = None, *, whole: bool = False) -> list[dict]:
     """find() for a git diff that goes to a reviewer, lines counted in the diff (ORCH-5039). The token
     patterns and the stored keys read every line. The guess by name and value (`password: x`) reads each hunk
     as a file scan reads its file (is_code, is_markup, is_style by the name): in code, pages, style sheets and
@@ -1696,7 +1720,10 @@ def find_in_diff(diff: str, root: Path | None = None) -> list[dict]:
     too. The code of a test file (is_test) is left out: its passwords are made up. The attributes of a page's
     tags are read as code, as in a .vue file. A hunk is as long as its header says, so an added line that
     looks like a header stays a line of its file. Every other line (headers, commit marks, anything
-    unreadable) is read as text."""
+    unreadable) is read as text.
+
+    whole=True (`orch secret scan`, ORCH-5842): a test file is read as a file scan reads it (is_test) instead
+    of left out, and text outside the hunks that git did not write keeps the strict rule for plain text."""
     found = {(f["line"], f["kind"]) for f in find(diff, root, labels=False, shape=True)}
     lines = diff.split("\n")
 
@@ -1710,27 +1737,37 @@ def find_in_diff(diff: str, root: Path | None = None) -> list[dict]:
             # only what is read as an attribute leaves the text
             text_rows = [(n, _TAG.sub(lambda m: _TAG_ATTR.sub(" ", m.group()), t)) for n, t in rows]
             ways = [(text_rows, False), (attrs, True)]
+        test = whole and bool(name) and is_test(name)
         for read, code in ways:
             text = "\n".join(t for _, t in read)
-            for h in find(text, shape=True, code=code, markup=is_markup(name), style=is_style(name)):
+            for h in find(
+                text,
+                shape=True,
+                code=code,
+                program=is_code(name),
+                test=test,
+                markup=is_markup(name),
+                style=is_style(name),
+            ):
                 n = read[h["line"] - 1][0]
                 if not marks or lines[n - 1][:1] in marks:
                     found.add((n, h["kind"]))
 
     rest: list[int] = []
     name = None
+    in_diff = not whole  # whole: a hunk-shaped line in the text before the diff opens nothing
     i = 0
     while i < len(lines):
         raw = lines[i]
         i += 1
         rest.append(i)
         if raw.startswith("diff --git "):
-            name = None
+            name, in_diff = None, True
         elif raw.startswith(("--- ", "+++ ")) and raw[4:] != "/dev/null":
             # git ends a name with a blank by a tab and quotes one with umlauts
             name = raw[4:].rstrip("\r\t").strip('"')
         m = _HUNK.match(raw)
-        if m is None:
+        if m is None or not in_diff:
             continue
         olds, news = (int(g) if g is not None else 1 for g in m.groups())
         before: list[int] = []  # the file's old text
@@ -1746,13 +1783,17 @@ def find_in_diff(diff: str, root: Path | None = None) -> list[dict]:
                 after.append(i)
         program = is_code(name) or is_markup(name) or is_style(name)
         if program or Path(name or "").suffix.lower() in _PROSE_SUFFIXES:
-            if not (is_code(name) and is_test(name)):
+            if whole or not (is_code(name) and is_test(name)):
                 scan(before, name, "-")
                 scan(after, name, "+")
         else:
             scan(before, name)
             scan(after, name)
     scan(rest, None, cut=0)
+    if whole:
+        text_rows = [n for n in rest if not _DIFF_HEADER.match(lines[n - 1])]
+        for h in find("\n".join(lines[n - 1] for n in text_rows), root):
+            found.add((text_rows[h["line"] - 1], h["kind"]))
     return [{"kind": k, "line": ln} for ln, k in sorted(found)]
 
 
@@ -2165,6 +2206,7 @@ def _scan_bytes(
                         strict=strict,
                         labels=labels,
                         code=code,
+                        program=code,
                         shape=True,
                         test=test,
                         markup=markup and not start,

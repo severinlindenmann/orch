@@ -198,12 +198,15 @@
     return root;
   }
   // Small, safe Markdown: headings, lists, tables, quotes, rules, code, emphasis and web links; HTML stays text.
-  function inlineMd(text, f) {
+  // ORCH-5663: marks nest (a link inside bold, bold inside a link), and an address keeps one pair of its own
+  // brackets (`.../Foo_(bar)`). `inLink` = the words of a link: emphasis is drawn, no second link is made inside.
+  function inlineMd(text, f, inLink = false) {
     const out = document.createDocumentFragment();
-    const re = /!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`/g;
+    const plain = s => inLink ? s : linkText(s);
+    const re = /!\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`/g;
     let last = 0, m;
     while ((m = re.exec(text))) {
-      if (m.index > last) out.append(linkText(text.slice(last, m.index)));
+      if (m.index > last) out.append(plain(text.slice(last, m.index)));
       if (m[2] !== undefined) {
         if (f?.name && /^[A-Za-z0-9._ \/-]+$/.test(m[2]) && !/^\/|\.\./.test(m[2])) {
           const dir = f.name.includes('/') ? f.name.slice(0, f.name.lastIndexOf('/') + 1) : '';
@@ -211,15 +214,15 @@
         } else out.append(m[1]);
       } else if (m[4] !== undefined) {
         const url = webUrl(m[4]);
-        if (url) { const a = el('a', 'text-link', m[3]); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; out.append(a); }
+        if (url && !inLink) { const a = el('a', 'text-link'); a.append(inlineMd(m[3], f, true)); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; out.append(a); }
         else out.append(m[3]);
       }
-      else if (m[5] !== undefined) { const strong = el('strong'); strong.append(linkText(m[5])); out.append(strong); }
-      else if (m[6] !== undefined) { const em = el('em'); em.append(linkText(m[6])); out.append(em); }
-      else { const code = el('code'); code.append(linkText(m[7])); out.append(code); }
+      else if (m[5] !== undefined) { const strong = el('strong'); strong.append(inlineMd(m[5], f, inLink)); out.append(strong); }
+      else if (m[6] !== undefined) { const em = el('em'); em.append(inlineMd(m[6], f, inLink)); out.append(em); }
+      else { const code = el('code'); code.append(plain(m[7])); out.append(code); }
       last = m.index + m[0].length;
     }
-    if (last < text.length) out.append(linkText(text.slice(last)));
+    if (last < text.length) out.append(plain(text.slice(last)));
     return out;
   }
   function renderMd(src, f = {}) {

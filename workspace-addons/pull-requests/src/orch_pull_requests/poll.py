@@ -3,8 +3,9 @@ per repository), keep what was seen in .orch/addons/pull-requests/prs.json, and 
 shows changed. Tickets change only through the core (`orch pull-requests act refresh -- <ticket>`), never here.
 
 prs.json: {"schema": "orch.pull-requests-prs/1", "polled_at", "repos": {"<owner/name>": {"polled_at", "error"?,
-"own", "open": [<number>]}}, "prs": {"<url>": <row>}, "linked": {"<url>": {"id", "key"}}} (rows from prstate.row;
-linked: the ticket that links each pull request in prs, written by the job's pass).
+"own", "open": [<number>]}}, "prs": {"<url>": <row>}, "linked": {"<url>": {"id", "key"}}, "look": ["<ticket id>"]}
+(rows from prstate.row; linked: the ticket that links each pull request in prs; look: the tickets the next pass asks
+for by name; both written by the job's pass).
 own: this login may change the repository; of another project's repository only linked pull requests are kept.
 """
 
@@ -13,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -157,8 +159,27 @@ def save(root: Path, data: dict) -> None:
 SKIPPED = "Could not read the ticket list; kept the last read."
 
 
+def _here(root: Path, args: tuple):
+    """(exit code, JSON) of a read the core answers in this process (orch.reads.call) when ORCH_BIN is this very
+    orch, or None to start the command (ORCH-5741: the watcher started an orch every minute to list the tickets)."""
+    try:
+        from orch import procs, reads
+
+        cmd = _orch_cmd()
+        name = cmd[0] if os.path.dirname(cmd[0]) else shutil.which(cmd[0])
+        if cmd != procs.orch_python_argv() and not reads.same_orch(name):
+            return None
+        return reads.call(Path(root), [*args, "--json"], timeout=60.0)
+    except Exception:  # noqa: BLE001 - whatever went wrong, the command gets its chance
+        return None
+
+
 def orch(root: Path, *args: str, env: dict | None = None, timeout: int = 60):
     """`$ORCH_BIN <args> --json` → parsed JSON, or None on any failure."""
+    if args[:2] in (("ticket", "list"), ("ticket", "show")) and not env:
+        got = _here(root, args)
+        if got is not None:
+            return got[1] if got[0] == 0 else None
     head, tail = list(args), []
     if "--" in head:
         cut = head.index("--")
@@ -186,14 +207,54 @@ def orch(root: Path, *args: str, env: dict | None = None, timeout: int = 60):
         return None
 
 
-def tickets(root: Path) -> list[dict] | None:
-    """Every ticket, or None when `orch ticket list` failed (a timeout on a busy machine): never read as "no
-    tickets", or the pass would drop every repository and pull request it keeps (ORCH-3813)."""
-    data = orch(root, "ticket", "list", "--all")
+def _listed(root: Path, *flags: str) -> list[dict] | None:
+    data = orch(root, "ticket", "list", *flags)
     items = data.get("tickets") if isinstance(data, dict) else data
     if not isinstance(items, list):
         return None
     return [t for t in items if isinstance(t, dict) and isinstance(t.get("id"), str) and ID_RE.match(t["id"])]
+
+
+def tickets(root: Path) -> list[dict] | None:
+    """Every ticket, or None when `orch ticket list` failed (a timeout on a busy machine): never read as "no
+    tickets", or the pass would drop every repository and pull request it keeps (ORCH-3813). 105 MB at 10,000
+    tickets: for a person's look, not for the pass every minute (watched)."""
+    return _listed(root, "--all")
+
+
+def watched(root: Path, data: dict) -> list[dict] | None:
+    """The tickets a pass is about: those not finished, the finished ones with this add-on's data, and by name
+    (data["look"], kept by the last pass) a ticket that was open then and one finished before its pull request
+    was ever read. None as `tickets`. The first pass, without that list, reads every ticket once (ORCH-5741)."""
+    look = data.get("look")
+    if not isinstance(look, list):
+        return tickets(root)
+    rows, own = _listed(root), _listed(root, "--all", "--ext", EXT)
+    if rows is None or own is None:
+        return None
+    out = {t["id"]: t for t in [*own, *rows]}
+    for tid in look:
+        if not isinstance(tid, str) or not ID_RE.match(tid) or tid in out:
+            continue
+        t = orch(root, "ticket", "show", tid)
+        if isinstance(t, dict) and t.get("id") == tid:
+            out[tid] = t
+        elif (Path(root) / ".orch" / "tickets" / f"{tid}.json").exists():
+            return None  # there, but not readable now: no pass rather than a forgotten pull request
+    return list(out.values())
+
+
+def look_again(ts: list[dict], data: dict) -> list[str]:
+    """The tickets the next pass asks for by name (watched)."""
+    return sorted(
+        t["id"]
+        for t in ts
+        if open_ticket(t)
+        or (
+            EXT not in (t.get("ext") or {})
+            and any(ln["status"] not in FINAL or ln["url"] in data["prs"] for ln in links(t))
+        )
+    )
 
 
 # ---------------------------------------------------------------- what the tickets link
@@ -461,8 +522,8 @@ def forget(data: dict, want: dict[str, list[int]]) -> None:
 def once(root: Path, fetch=gh.fetch) -> dict:
     """One pass of the background job: {"repos", "prs", "refreshed", "errors"}, plus "skipped" when the tickets
     could not be read: then the pass changes nothing and the page keeps the last good read (ORCH-3813)."""
-    ts = tickets(root)
     data = load(root)
+    ts = watched(root, data)
     if ts is None:
         return {"repos": [], "prs": len(data["prs"]), "refreshed": [], "errors": {}, "skipped": SKIPPED}
     want = plan(ts)
@@ -475,6 +536,7 @@ def once(root: Path, fetch=gh.fetch) -> dict:
     # which ticket links each kept pull request, as of this pass: the page reads it from here instead of every
     # ticket in full (at 2,600 tickets that read took longer than the page may wait, ORCH-2529)
     data["linked"] = {u: {"id": t["id"], "key": t["key"]} for u, t in linked.items() if u in data["prs"]}
+    data["look"] = look_again(ts, data)
     save(root, data)
     end_merged_in_queue(root, data)
     refreshed = apply(root, ts, data)

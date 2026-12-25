@@ -125,8 +125,16 @@ def _tags(v):
 
 MAX_WORKSPACES = 50
 NEEDS_WORKERS = (
-    4  # `orch needs` of the other workspaces side by side (ORCH-3709: one after another, 3 s each)
+    4  # `orch counts` of the other workspaces side by side (ORCH-3709: one after another, 3 s each)
 )
+
+
+def home_needs(counts) -> int | None:
+    """The number a workspace's Home shows ("2 things need you"), from its one count (orch/counts.py, ORCH-5469);
+    None when it is not known."""
+    home = counts.get("home") if isinstance(counts, dict) else None
+    n = home.get("count") if isinstance(home, dict) else None
+    return n if isinstance(n, int) else None
 
 
 def _workspaces(root: Path, orch_bin: str | None) -> list[dict]:
@@ -136,7 +144,7 @@ def _workspaces(root: Path, orch_bin: str | None) -> list[dict]:
     here = str(root.resolve())
     found = []
     for w in rows if isinstance(rows, list) else []:
-        if len(found) >= MAX_WORKSPACES:  # the cap before any `orch needs` runs, not only on the result
+        if len(found) >= MAX_WORKSPACES:  # the cap before any `orch counts` runs, not only on the result
             break
         if not (
             isinstance(w, dict) and isinstance(w.get("workspace"), str) and isinstance(w.get("name"), str)
@@ -160,14 +168,12 @@ def _workspaces(root: Path, orch_bin: str | None) -> list[dict]:
         try:
             if (
                 url
-                and w["workspace"] != here  # this workspace: the state's own needs list counts it (ORCH-1621)
+                and w["workspace"] != here  # this workspace: the state's own counts say it (ORCH-1621)
                 and path.is_absolute()
                 and path.is_dir()
                 and (path / ".orch").is_dir()
             ):
-                items = run_orch(orch_bin, ["needs", "--json"], path, timeout=3.0)
-                if isinstance(items, list):
-                    return len(items)
+                return home_needs(run_orch(orch_bin, ["counts", "--json"], path, timeout=3.0))
         except (OSError, ValueError):
             pass
         return None
