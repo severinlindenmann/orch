@@ -48,7 +48,14 @@ WISHES_MAX = 5  # of one run
 OPEN_MAX = 3  # questions of one task that wait on one ticket
 NO_HOLDS = 7 * 24 * 3600
 TEXT_MAX = 160
-_PICTURE = re.compile(rb"\x89PNG|\xff\xd8\xff|GIF8|RIFF....WEBP|....ftyp(heic|heix|mif1|avif)", re.S)
+_PICTURE = {
+    ".png": rb"\x89PNG\r\n\x1a\n",
+    ".jpg": rb"\xff\xd8\xff",
+    ".jpeg": rb"\xff\xd8\xff",
+    ".gif": rb"GIF8[79]a",
+    ".webp": rb"RIFF....WEBP",
+    ".heic": rb"....ftyp(heic|heix|mif1)",
+}
 FILES_MAX = 300  # files of one ticket that are looked at
 FILE_MAX = 4 * 1024 * 1024
 OWNER_ONLY = (
@@ -317,6 +324,22 @@ _READ = (
 )
 
 
+def _is_picture(name: str, data: bytes) -> bool:
+    """By its name and by its first bytes."""
+    begins = _PICTURE.get(os.path.splitext(name)[1].lower())
+    return begins is not None and re.match(begins, data, re.S) is not None
+
+
+def _blocked(root: Path, act: Action, t: dict | None, wish: dict) -> str | None:
+    """Why it cannot be done now, or None. A link among the ticket's files leads to something that can change
+    unseen: a person goes on with that ticket."""
+    if act.needs_ticket and t is not None:
+        top = tickets.artifacts_path(root, t["id"])
+        if top.is_symlink() or (top.is_dir() and any(f.is_symlink() for f in top.rglob("*"))):
+            return "a file on the ticket is a link to another place"
+    return act.blocked(root, t, wish)
+
+
 def _files(root: Path, tid: str) -> tuple[list, str, bool]:
     """(what identifies each file on the ticket, their names and the words of text files, whether one could
     not be read as text). A helper reads them all; pictures count as read."""
@@ -330,10 +353,7 @@ def _files(root: Path, tid: str) -> tuple[list, str, bool]:
         words.append(name)
         st = f.lstat()
         if f.is_symlink() or f.is_dir():
-            unread = unread or f.is_symlink()
-            to = f.stat() if f.is_symlink() and f.exists() else st  # what a link leads to can change too
-            at = [to.st_size, to.st_mtime_ns, to.st_ctime_ns] if f.is_symlink() else "folder"
-            marks.append([name, os.readlink(f) if f.is_symlink() else "", at])
+            marks.append([name, os.readlink(f) if f.is_symlink() else "folder"])
         elif n >= FILES_MAX or st.st_size > FILE_MAX or not f.is_file():  # too much to read each time
             unread = True
             marks.append([name, st.st_size, st.st_mtime_ns, st.st_ctime_ns])
@@ -342,7 +362,7 @@ def _files(root: Path, tid: str) -> tuple[list, str, bool]:
             marks.append([name, hashlib.sha256(data).hexdigest()])
             text = data.decode("utf-8", "replace")
             words.append(text)
-            unread = unread or (("\0" in text or "\ufffd" in text) and not _PICTURE.match(data))
+            unread = unread or (("\0" in text or "\ufffd" in text) and not _is_picture(f.name, data))
     return marks, "\n".join(words), unread
 
 
@@ -422,7 +442,7 @@ def handle(root: Path, task: str, wishes: list, *, outside: bool) -> list[dict]:
         wish = {"say": _say(raw), "why": _line(raw.get("why")), "outside": outside}
         if t is not None and from_outside(root, t):
             wish["outside"] = True
-        if act.blocked(root, t, wish) is not None:
+        if _blocked(root, act, t, wish) is not None:
             continue
         seen = _seen(root, t if act.needs_ticket else None, wish)  # before the words are judged
         held = _holds(root, act, t, wish)
@@ -542,7 +562,7 @@ def _why_over(root: Path, t: dict, q: dict) -> str | None:
         return "the ticket changed since it was asked"
     if set(_holds(root, act, about, wish)) - set(m.get("held") or []):
         return "it now falls under what always asks you first"
-    return act.blocked(root, about, wish)
+    return _blocked(root, act, about, wish)
 
 
 def after_answer(root: Path, tid: str, q: dict, by: str) -> None:
