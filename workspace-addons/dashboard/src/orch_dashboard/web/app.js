@@ -1281,7 +1281,7 @@ function dialog(title, cls = 'dialog', lock = '') {
   d.addEventListener('close', () => {
     const resolving = d.dataset.resolving === 'true';
     if (lock && !resolving) locks.delete(lock);
-    for (const [host, mounted] of mounts) if (d.contains(host)) { mounted.destroy(); mounts.delete(host); }
+    for (const [host, mounted] of mounts) if (d.contains(host)) leaveMount(host, mounted);  // an answer in its Undo window goes out first
     d.remove();
     if (!resolving) render();
     // The trigger is already focused (kit/overlay.js, ORCH-2060); only a trigger the render above replaced is found again
