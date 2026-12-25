@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -31,6 +32,20 @@ def _rec(root: Path, **kw) -> Path:
     data = {"pid": os.getpid(), "port": 8433, "nonce": NONCE, "started": "Mon Nov 23 10:00:00 2026", **kw}
     f.write_text(json.dumps(data), encoding="utf-8")
     return f
+
+
+def _gone(pid):
+    """stop() only sends the signal: wait until the server has ended, else the leftover-program guard finds it."""
+    for _ in range(100):
+        if hasattr(os, "WNOHANG"):  # a child of this test process lingers as a zombie that still "is alive"
+            try:
+                os.waitpid(pid, os.WNOHANG)
+            except OSError:
+                pass
+        if not service.alive(pid):
+            return True
+        time.sleep(0.1)
+    return False
 
 
 # --- runfiles -------------------------------------------------------------------------------------------------
@@ -237,6 +252,21 @@ def test_identity_check_against_a_real_server(odd, live):
     assert service.ident(live.port, "zz") is None  # a malformed challenge gets 404
     _rec(odd, port=live.port, started=live.started)
     assert service.running(odd) == {"pid": live.pid, "port": live.port}
+
+
+def test_one_missed_answer_does_not_forget_the_running_server(odd, live, monkeypatch):
+    """A busy moment: the page server answers /ready a little late. Personal asks again; a dropped record would
+    leave that server running for good (stop says "not running") and the next start would add a second one."""
+    real, asked = service.ident, []
+
+    def late(port, c):
+        asked.append(c)
+        return None if len(asked) == 1 else real(port, c)
+
+    monkeypatch.setattr(service, "ident", late)
+    _rec(odd, port=live.port, started=live.started)
+    assert service.running(odd) == {"pid": live.pid, "port": live.port}
+    assert (service._dir(odd) / "server.json").exists() and len(asked) == 2
 
 
 def test_identity_check_refuses_a_wrong_answer(odd, monkeypatch):
@@ -483,3 +513,62 @@ def test_serve_without_auto_port_does_not_hide_a_busy_port(odd, monkeypatch):
     monkeypatch.setattr(server, "make_server", make)
     with pytest.raises(OSError):
         cli.main(["--dir", str(odd), "serve", "--port", "8433"])
+
+
+@pytest.mark.skipif(os.name == "nt", reason="holds the server with SIGSTOP")
+def test_a_server_that_hangs_keeps_its_record_and_can_still_be_stopped(tmp_path, monkeypatch):
+    """ORCH-4802 (core-9): the record was dropped, the next start made a second server and orch stop ended
+    only that one."""
+    import contextlib
+    import signal
+
+    root = tmp_path / "ws"
+    (root / ".orch").mkdir(parents=True)
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(Path(__file__).resolve().parents[3] / "workspace" / "src"),
+                                                      os.environ.get("PYTHONPATH", "")]))  # fmt: skip
+    cur = service.start(root)
+    try:
+        monkeypatch.setattr(service, "ANSWER_WAIT", 0.5)
+        os.kill(cur["pid"], signal.SIGSTOP)
+        try:
+            assert service.running(root) is None
+            with pytest.raises(RuntimeError, match="busy"):
+                service.start(root)
+            assert service.stop(root) == "stopped"  # hung for good: still ours by pid, start and command
+            assert service._record(root) is None
+        finally:
+            with contextlib.suppress(OSError):
+                os.kill(cur["pid"], signal.SIGCONT)
+    finally:
+        service.stop(root)
+    assert _gone(cur["pid"])
+
+
+def test_two_starts_at_once_make_one_server(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    root = tmp_path / "ws"
+    (root / ".orch").mkdir(parents=True)
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(Path(__file__).resolve().parents[3] / "workspace" / "src"),
+                                                      os.environ.get("PYTHONPATH", "")]))  # fmt: skip
+    with ThreadPoolExecutor(2) as pool:
+        a, b = pool.map(lambda _: service.start(root), range(2))
+    try:
+        assert a == b
+    finally:
+        assert service.stop(root) == "stopped"
+    assert _gone(a["pid"])
+
+
+def test_stop_works_on_a_full_disk(tmp_path, monkeypatch):
+    """ORCH-5551: its lock file could not be written, so `orch stop` left this page running."""
+    import errno
+
+    from orch_personal import service
+
+    def full(root):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(service, "_one_at_a_time", full)
+    monkeypatch.setattr(service, "_stop", lambda root: "stopped")
+    assert service.stop(tmp_path) == "stopped"
