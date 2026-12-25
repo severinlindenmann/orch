@@ -120,8 +120,9 @@ def test_run_stop_with_waiting_input_holds_it_from_the_automation(proj, run):
     for i in items:
         i["delivered_at"] = tickets.now()
     runs._pending_write(proj, tid, items)
-    _stop_a_run(proj, run, tid)  # a second stop, nothing waiting: no hold
-    assert not runs_live._held_path(proj, tid).exists()
+    _stop_a_run(proj, run, tid)  # a second stop, nothing waiting: no input is held
+    # ORCH-5709: the file stays as the mark that a person stopped this helper (nothing continues it by itself)
+    assert json.loads(runs_live._held_path(proj, tid).read_text(encoding="utf-8")) == {"ids": []}
     assert json.loads(run("run", "status", tid, "--json")[1])["stop_held_ids"] == []
 
 

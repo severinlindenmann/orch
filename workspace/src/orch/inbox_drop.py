@@ -553,6 +553,18 @@ def _note(
 SEVERAL = "Holds messages of several workspaces: no result goes back by itself. Answer each: orch relay send"
 
 
+def several(tk: dict, r: dict, senders: set) -> None:
+    """ORCH-4711, ORCH-5543: inside a ticket write, after a message of the workspaces `senders` went on ticket
+    `tk` (r: its ext.relay). When the ticket answers a workspace by itself at Review and one of the senders is
+    not among those it answers, it answers nobody any more and says so once: what one workspace sent is never
+    told to another. Every way a message reaches a ticket calls this (put here, inbox_place.put,
+    relay._route_peer_text)."""
+    asks = [a for a in r.get("asks") or [] if isinstance(a, dict)]
+    if asks and senders - {a.get("from") for a in asks}:
+        r.pop("asks")
+        tickets.add_history(tk, BY, SEVERAL, VIA)
+
+
 def put(
     root: Path,
     refs: list[str],
@@ -659,11 +671,7 @@ def put(
         if any(not is_own(e) for e in todo):
             r["outside"] = True  # never started by itself from Backlog (dispatcher.refill)
         tickets.add_history(tk, BY, note, VIA, chat=True)
-        senders = {e.get("from") for e in todo if e.get("source") == "workspace"}
-        asks = [a for a in r.get("asks") or [] if isinstance(a, dict)]
-        if asks and senders - {a.get("from") for a in asks}:  # ORCH-4711: now another workspace's too
-            r.pop("asks")
-            tickets.add_history(tk, BY, SEVERAL, VIA)
+        several(tk, r, {e.get("from") for e in todo if e.get("source") == "workspace"})
         wrote.extend(new)
 
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
@@ -1022,7 +1030,8 @@ def _view_item(root: Path, e: dict, now: datetime) -> dict:
 
 
 def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
-    """The Inbox grouped by drop: view waiting (default), put (on a ticket, newest first), bin, or all.
+    """The Inbox grouped by drop: view waiting (default), put (put on a ticket in the last PUT_KEEP_DAYS
+    days, newest first), bin, or all.
     Returns {view, groups: [{batch, source, from, from_name, came_at, items: [...]}], counts}."""
     if view not in ("waiting", "put", "bin", "all"):
         raise Refused("Choose waiting, put, bin or all.")
@@ -1030,6 +1039,7 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
         with contextlib.suppress(OSError, ValueError, Refused):
             tidy(root)
     now = _now()
+    put_since = now - timedelta(days=PUT_KEEP_DAYS)
     rows = [e for e in inbox_sorted.items(root) if _is_drop(e)]
     day = tickets.local_day()
     counts = {"waiting": 0, "bin": 0, "put_today": 0, "put_by_itself_today": 0}
@@ -1047,7 +1057,7 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
                 counts["put_by_itself_today"] += 1
         want = {
             "waiting": e.get("reason") in WAITING,
-            "put": on,
+            "put": on and (_at(e.get("at")) or now) >= put_since,
             "bin": in_bin,
             "all": e.get("reason") in WAITING or on or in_bin,
         }[view]

@@ -51,6 +51,10 @@ ALLOW = {
     ): "shown ticket (_read_many -> history.shown_json); cuts the history to its tail",
     (
         "workspace-addons/dashboard/src/orch_dashboard/data.py",
+        "mark_made_here",
+    ): "takes a stored made_here mark off shown lines, no author; the core sets its own (ORCH-4701)",
+    (
+        "workspace-addons/dashboard/src/orch_dashboard/data.py",
         "_mark_missing_proofs",
     ): "file marks, no author",
     ("workspace-addons/dashboard/src/orch_dashboard/data.py", "add_artifact_marks"): "links, no author",
@@ -131,6 +135,10 @@ PERSON_OK = {
         "workspace-addons/dashboard/src/orch_dashboard/server.py",
         "_activity_viewer",
     ): "a sign-in session record's person (ORCH-4231, orch.signin), not a ticket",
+    (
+        "workspace-addons/dashboard/src/orch_dashboard/server.py",
+        "_act_caller",
+    ): "a sign-in session record's person (ORCH-4981: two people are two callers), not a ticket",
     (
         "workspace/src/orch/signin_relay.py",
         "_recheck",
