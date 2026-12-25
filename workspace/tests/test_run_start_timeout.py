@@ -485,3 +485,113 @@ def test_a_start_keeps_its_choices_on_the_run_record(proj, new_ticket, monkeypat
     mode, opts, retry_of = seen[0]
     assert mode == "oneshot" and retry_of == "r_first"
     assert opts["fresh"] is True and opts["model"] == "opus" and opts["allow"]
+
+
+def _full_house(monkeypatch, n=2):
+    from orch import runs_live
+
+    monkeypatch.setattr(runs_live, "_full", lambda root: n)  # every helper place is taken
+    monkeypatch.setattr(runs, "_retry_start", _real_retry_start)
+
+
+def _line_start(proj, tid):
+    return next(i["start"] for i in runs.undelivered(proj, tid) if i.get("via") == "slots")
+
+
+def _retry_waits_in_line(proj, tid, old):
+    """ORCH-5512: what a person sees while the one retry waits for a free helper place."""
+    from orch import runs_live
+
+    assert runs.read(proj, tid) is None  # the first start is ended
+    t = tickets.load(proj, tid)
+    assert t["status"] == "ready" and not t.get("waiting_on")  # like every start in line: not Waiting
+    assert not any("Couldn't start" in h.get("text", "") for h in t["history"])
+    assert any("waits in line and starts once more" in h.get("text", "") for h in t["history"])
+    assert tid in [x for x, _ in runs_live.waiting_line(proj)]
+    assert _line_start(proj, tid)["retry_of"] == old["run"]  # the place in line knows it is the retry
+
+
+def test_a_retry_that_waits_in_line_is_not_a_failed_start_and_stays_the_only_retry(
+    proj, new_ticket, monkeypatch
+):
+    """ORCH-5512, one step at a time: the retry found every helper place taken, so it stood in line, and
+    the person was told 'Couldn't start' while the same start began by itself later, without its mark."""
+    from orch import runs_live
+
+    tid = new_ticket()
+    old = _start(proj, tid, mode="oneshot")
+    _full_house(monkeypatch)
+    assert runs.check_start_timeout(proj, tid) is None  # nothing failed for the person
+    _retry_waits_in_line(proj, tid, old)
+    assert _line_start(proj, tid)["mode"] == "oneshot"
+    # a place is free: the start from the line carries the mark
+    started = []
+
+    def fake_start(root, t, by, **kw):
+        started.append(kw)
+        rec = runs.claim(
+            root, t, by, kw.get("agent") or "claude", pid=os.getpid(), retry_of=kw.get("_retry_of")
+        )
+        return {"run": rec["run"]}
+
+    monkeypatch.setattr(runs, "start", fake_start)
+    monkeypatch.setattr(runs_live, "_full", lambda root: None)
+    assert runs_live.start_waiting(proj) == [tid]
+    assert len(started) == 1 and started[0]["_retry_of"] == old["run"] and started[0]["mode"] == "oneshot"
+    assert runs.read(proj, tid)["retry_of"] == old["run"]
+    # it runs out of time too: now the reason, and no third start
+    _edit(proj, tid, started_at=_ago(90))
+    text = "Couldn't start the helper: it did not start in time"
+    assert runs.check_start_timeout(proj, tid) == text
+    assert len(started) == 1 and runs.read(proj, tid) is None
+    t = tickets.load(proj, tid)
+    assert t["status"] == "waiting" and t["waiting_on"]["ref"] == text
+
+
+def test_a_live_retry_that_waits_in_line_is_not_a_failed_start(proj, new_ticket, monkeypatch):
+    """ORCH-5512, a live start: runs_live.start_live puts it in line and raises the same Busy."""
+    from orch import runs_live
+
+    tid = new_ticket()
+    old = _start(proj, tid, mode="live", age=200, live={"state": "starting", "since": _ago(100)})
+    monkeypatch.setattr(runs_live, "session_exists", lambda root, t: True)
+    monkeypatch.setattr(runs_live, "tmux", lambda *a, **k: None)
+    monkeypatch.setattr(runs_live, "available", lambda a: True)
+    _full_house(monkeypatch)
+    assert runs.check_start_timeout(proj, tid) is None
+    _retry_waits_in_line(proj, tid, old)
+    assert _line_start(proj, tid)["mode"] == "live"
+    seen = []
+    monkeypatch.setattr(runs, "start", lambda root, t, by, **kw: seen.append(kw) or {})
+    monkeypatch.setattr(runs_live, "_full", lambda root: None)
+    assert runs_live.start_waiting(proj) == [tid]
+    assert seen[0]["_retry_of"] == old["run"] and seen[0]["mode"] == "live"
+
+
+def test_a_retry_held_as_a_start_no_person_made_waits_in_line_too(proj, new_ticket, monkeypatch):
+    """ORCH-5512: the hold for starts no person made (runs_live.auto_place) raises Busy after queueing."""
+    from orch import runs_live
+
+    tid = new_ticket()
+    rec = runs.claim(proj, tid, runs_live.AUTOMATION_BY, "claude", pid=os.getpid())
+    _edit(proj, tid, started_at=_ago(90), mode="oneshot")
+    monkeypatch.setattr(runs_live, "auto_hold", lambda root, t, by: "this computer is busy")
+    monkeypatch.setattr(runs, "_retry_start", _real_retry_start)
+    assert runs.check_start_timeout(proj, tid) is None
+    _retry_waits_in_line(proj, tid, rec)
+
+
+def test_a_busy_retry_that_is_not_in_line_still_says_why(proj, new_ticket, monkeypatch):
+    """ORCH-5512: only a retry that really stands in line is no failure; any other refusal says the reason."""
+    tid = new_ticket()
+    _start(proj, tid)
+
+    def busy(*a, **k):
+        raise runs.Busy("somebody already works on it", {"pending": True})
+
+    monkeypatch.setattr(runs, "start", busy)
+    monkeypatch.setattr(runs, "_retry_start", _real_retry_start)
+    text = runs.check_start_timeout(proj, tid)
+    assert text == "Couldn't start the helper: it did not start in time"
+    t = tickets.load(proj, tid)
+    assert t["status"] == "waiting" and t["waiting_on"]["ref"] == text

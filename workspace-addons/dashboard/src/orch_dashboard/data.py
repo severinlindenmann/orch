@@ -2960,6 +2960,27 @@ def read_ticket(root: Path, orch_bin: str | None, tid: str, live: dict | None = 
     return _own_link_keys(root, t, in_text=True)
 
 
+def load_broken_files(root: Path) -> list[dict]:
+    """ORCH-5108: [{file, text}] of the ticket files that hold no valid JSON, with the core's own sentence (what
+    is broken and how to fix it). Empty with an older core."""
+    try:
+        from orch import tickets
+
+        return tickets.broken_files(root)
+    except Exception:  # noqa: BLE001 - an older core or an unreadable folder: the page never fails on this
+        return []
+
+
+def broken_ticket(root: Path, ref: str) -> dict | None:
+    """ORCH-5108: {text, sure} when a broken ticket file is why this id or key was not found, else None."""
+    try:
+        from orch import tickets
+
+        return tickets.broken_ticket(root, ref)
+    except Exception:  # noqa: BLE001 - as above
+        return None
+
+
 def load_parked(root: Path, orch_bin: str | None) -> list[dict]:
     """ORCH-2431: what is parked (`orch needs --parked --json`): the tickets that ask nothing until they come
     back, with the reason. Empty with an older core."""
@@ -3325,6 +3346,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "ticket_counts": counts,
         "spaces": load_spaces(root),  # ORCH-4223: Show menu and Space chips on the Tickets page
         "skipped": skipped,
+        # ORCH-5108: the ticket files no list can show, for the banner on Home and Tickets; live page only
+        "broken_files": load_broken_files(root) if with_settings else [],
         "addons": addons,
         "general": general,  # snapshots carry no phone chat
         # Chat (former General): helper name, today's texts with cards, the strip counts, the History list.
