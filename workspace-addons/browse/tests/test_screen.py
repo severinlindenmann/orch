@@ -11,6 +11,7 @@ import struct
 import subprocess
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -242,6 +243,10 @@ class Viewer:
         for c in text:
             self.key(ord(c))
 
+    def close(self) -> None:
+        self.f.close()
+        self.s.close()
+
     def picture(self) -> bytes:
         self.s.sendall(struct.pack(">BBHHHH", 3, 0, 0, 0, self.w, self.h))
         out, left = bytearray(self.w * self.h * 4), self.w * self.h
@@ -279,6 +284,11 @@ def person(folder) -> tuple[Viewer, subprocess.Popen]:  # noqa: F811
 CTRL, ENTER = 0xFFE3, 0xFF0D
 
 
+def page_now(raw) -> str:
+    """The text of the pages the browser itself put up instead of the one asked for."""
+    return " ".join(t.inner_text("body") for t in raw.contexts[0].pages if t.url.startswith("chrome-error:"))
+
+
 @real
 @seen
 def test_watching_the_real_screen(up, site):  # noqa: F811
@@ -303,7 +313,7 @@ def test_watching_the_real_screen(up, site):  # noqa: F811
         other, proc = person(up.folder)
         other.type("person")  # the same keys do arrive from a viewer that may type: the test can fail
         page.wait_for_function("document.querySelector('#i').value === 'person'", timeout=10_000)
-        other.s.close()
+        other.close()
         proc.wait(10)
         # nothing of it listens on the network
         pids = {f"pid={x}," for x in realbrowser._procs_with(str(up.folder / "Xauthority"))}
@@ -338,8 +348,11 @@ def test_a_person_at_the_keyboard_opens_no_files_and_no_settings(up, site):  # n
                 you.type(url)
                 you.key(ENTER)
                 page.wait_for_timeout(1000)
-                texts = [t.inner_text("body") for t in raw.contexts[0].pages if t.url.startswith(url)]
-                assert texts and all("blocked" in t.lower() for t in texts), url
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list") as r:
+                    assert any(t["url"].startswith(url) for t in json.load(r)), (
+                        url
+                    )  # it was typed and refused
+                assert "This page is blocked" in page_now(raw), url
             you.key(CTRL, ord("l"))
             you.type(site + "/")
             you.key(ENTER)
@@ -349,5 +362,5 @@ def test_a_person_at_the_keyboard_opens_no_files_and_no_settings(up, site):  # n
                 you.key(CTRL, ord(letter))
                 page.wait_for_timeout(1500)
                 assert differs(before, you.picture()) < 0.1, letter
-            you.s.close()
+            you.close()
             proc.wait(10)

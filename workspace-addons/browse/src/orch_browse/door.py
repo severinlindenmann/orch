@@ -542,26 +542,27 @@ class Door:
 
     async def pages_blocked(self) -> bool:
         """Files and settings pages really do not open in this browser (realbrowser.BLOCKED; another Chromium may read
-        its settings differently). Tried in a tab of its own; False also when it cannot tell."""
-        tid = ""
+        its settings differently). False also when it cannot tell."""
         try:
-            tid = (await self.link.call("Target.createTarget", {"url": "about:blank", "background": True}))[
-                "targetId"
-            ]
+            return await self._blocks("file:///") and await self._blocks("chrome://version/")
+        except (Refuse, TimeoutError, ConnectionClosed, KeyError):
+            return False
+
+    async def _blocks(self, url: str) -> bool:
+        """In a tab of its own each: Chromium 156 crashes when a tab that was just refused one page is sent on to a
+        chrome:// page in the same moment (measured)."""
+        tid = (await self.link.call("Target.createTarget", {"url": "about:blank", "background": True}))[
+            "targetId"
+        ]
+        try:
             sid = (await self.link.call("Target.attachToTarget", {"targetId": tid, "flatten": True}))[
                 "sessionId"
             ]
-            for url in ("file:///", "chrome://version/"):
-                went = await self.link.call("Page.navigate", {"url": url}, sid)
-                if went.get("errorText") != "net::ERR_BLOCKED_BY_ADMINISTRATOR":
-                    return False
-            return True
-        except (Refuse, TimeoutError, ConnectionClosed, KeyError):
-            return False
+            went = await self.link.call("Page.navigate", {"url": url}, sid)
+            return went.get("errorText") == "net::ERR_BLOCKED_BY_ADMINISTRATOR"
         finally:
-            if tid:
-                with contextlib.suppress(Refuse, TimeoutError, ConnectionClosed):
-                    await self.link.call("Target.closeTarget", {"targetId": tid})
+            with contextlib.suppress(Refuse, TimeoutError, ConnectionClosed):
+                await self.link.call("Target.closeTarget", {"targetId": tid})
 
     def _discovering(self, ticket: str) -> list[Client]:
         return [c for c in self.clients if c.ticket == ticket and c.discover]
