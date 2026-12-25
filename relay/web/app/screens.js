@@ -41,9 +41,9 @@
   // new note from the workspace was invisible in the list until the chat was opened. Old texts and feed items both.
   function wsLast(ws) {
     let best = null;
-    const take = (at, text, me) => {
+    const take = (at, text, me, who) => {
       text = String(text || '').split('\n')[0].trim();
-      if (text && (!best || Date.parse(at) > Date.parse(best.at))) best = { at, text, me };
+      if (text && (!best || Date.parse(at) > Date.parse(best.at))) best = { at, text, me, who };
     };
     for (const it of D.messages) {
       const m = it && it.message;
@@ -51,7 +51,7 @@
     }
     for (const m of v2Of(ws, null)) {
       if (m.kind !== 'message' || ['answer', 'decision', 'receipt'].includes(m.subtype)) continue; // a card's label
-      take(m.created_at, m.summary || (m.body && m.body.text), isDev(m.from));
+      take(m.created_at, m.summary || (m.body && m.body.text), isDev(m.from) && isMine(m.from), isDev(m.from) ? SOMEONE : '');
     }
     return best;
   }
@@ -85,7 +85,7 @@
       const n = unreadOf(w.id, null) + D.tickets.filter((t) => t.ws === w.id).reduce((a, t) => a + unreadOf(t.ws, t.ticket), 0), need = wsNeeds(w.id);
       return `<button type="button" class="b-row x-chat" role="listitem" data-open-chat="${esc(w.id)}" aria-current="${V.kind === 'chat' && V.id === w.id}">${wsb(w)}
         <span class="grow"><span class="x-line"><strong class="truncate">${esc(w.name)}</strong>${last ? `<time class="meta">${esc(when(last.at))}</time>` : ''}</span>
-        <span class="x-line"><span class="truncate muted">${last ? esc((last.me ? 'You: ' : 'Helper: ') + last.text) : 'Write here to start something new.'}</span>${n ? `<span class="count" aria-label="${n} new">${n}</span>` : ''}</span>
+        <span class="x-line"><span class="truncate muted">${last ? esc((last.me ? 'You' : last.who || 'Helper') + ': ' + last.text) : 'Write here to start something new.'}</span>${n ? `<span class="count" aria-label="${n} new">${n}</span>` : ''}</span>
         <span class="x-line"><span class="meta">${esc(presenceWord(w))}</span>${need ? `<span class="badge needs">Needs you ${need}</span>` : ''}</span></span></button>`;
     }).join('')}</div>`;
   }
@@ -119,18 +119,20 @@
 
   // ---- a chat: a workspace's own conversation, with the open questions of its tickets as cards ----
   function bubble(it) {
-    const mine = it.k === 'me';
+    const mine = it.k === 'me', other = it.k === 'other'; // other = another person, named (ORCH-5459)
     const files = (mine ? sentFiles(it.files || []) : (it.files || []).map((f) => fileChip(f)).join('')) + (it.location ? locationChip(it.location) : '');
     const state = !mine ? '' : it.queued ? `<span class="msg-state x-wait" data-queued>${ic('clock', 12)} Waits for the connection</span>` : it.delivered ? '<span class="msg-state sent">Sent</span>' : `<span class="msg-state x-wait">${ic('clock', 12)} Waiting to send</span>`;
-    return `<div class="thread-line msg-row${mine ? ' mine' : ''}">${mine ? '' : `<span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span>`}<div class="msg-bubble">${mine ? '' : `<span class="msg-from">${it.result ? 'Result' : 'Helper'}</span>`}
+    return `<div class="thread-line msg-row${mine ? ' mine' : ''}">${mine ? '' : other ? personAvatar(it.who) : `<span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span>`}<div class="msg-bubble">${mine ? '' : `<span class="msg-from">${other ? esc(it.who) : it.result ? 'Result' : 'Helper'}</span>`}
       ${it.text ? `<span class="thread-line-text">${rich(it.text)}</span>` : ''}${files ? `<div class="msg-files">${files}</div>` : ''}<div class="x-foot">${!mine && it.id && it.speak && DEV.web ? speakBtn(it.id, it.text, it.who) : ''}${state}<span class="msg-time">${esc(when(it.at))}</span></div></div></div>`;
   }
+  const personAvatar = (who) => `<span class="avatar" aria-hidden="true">${esc(R.initials(who))}</span>`;
   function cardLine(inner, at) { return `<div class="thread-line msg-row"><span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span><div class="msg-bubble is-card">${inner}<span class="msg-time">${esc(when(at))}</span></div></div>`; }
   function v2Html(m) {
     if (m.kind === 'request') return requestCard(m);
     if (m.kind === 'command') return commandCard(m);
     if (m.subtype === 'update') return `<p class="sys-line">${rich(m.summary || '')}</p>`;
     const more = detailsFold(m);
+    if (isDev(m.from) && !isMine(m.from)) return `<div class="thread-line msg-row">${personAvatar(SOMEONE)}<div class="msg-bubble"><span class="msg-from">${SOMEONE}</span><span class="thread-line-text">${rich(m.summary || '')}</span>${more}<span class="msg-time">${esc(when(m.created_at))}</span></div></div>`;
     if (isDev(m.from)) return `<div class="thread-line msg-row mine"><div class="msg-bubble"><span class="thread-line-text">${rich(m.summary || '')}</span>${more}<div class="x-foot"><span class="msg-state sent">${m.from === DEV.id ? 'Sent' : m.via && m.via.by === 'browser' ? 'From another browser' : 'From the phone'}</span><span class="msg-time">${esc(when(m.created_at))}</span></div></div></div>`;
     const sp = DEV.web && R.canSpeak({ text: m.summary, speak: m.body && m.body.speak }, speakSetting()) ? speakBtn(m.id, m.summary, (wsById(wsOfItem(m)) || {}).name) : '';
     return `<div class="thread-line msg-row"><span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span><div class="msg-bubble"><span class="msg-from">${m.subtype === 'result' ? 'Result' : 'Helper'}</span><span class="thread-line-text">${rich(m.summary || '')}</span>${more}${sp ? `<div class="x-foot">${sp}<span class="msg-time">${esc(when(m.created_at))}</span></div>` : `<span class="msg-time">${esc(when(m.created_at))}</span>`}</div></div>`;
@@ -141,7 +143,15 @@
     const out = [];
     if (t) {
       const wn = (wsById(t.ws) || {}).name;
-      for (const u of D.thread) out.push({ k: u.kind === 'ack' || u.kind === 'working' ? 'sys' : 'helper', at: u.at, text: u.text, id: u.id, result: u.kind === 'result', speak: R.canSpeak({ text: u.text, speak: u.speak }, speakSetting()), who: wn });
+      // a group's host sends each text of a person back to every device: my own stands here already (ORCH-5399)
+      const byId = new Map(D.messages.map((it) => [it.message.id, it.message]));
+      const echo = (id) => { const b = (byId.get(id) || {}).body; return b && b.group && b.by === 'you' && b.origin ? b.origin : null; };
+      for (const u of D.thread) {
+        const o = echo(u.id);
+        if (o && byId.has(o.id)) continue;
+        if (o) { out.push({ k: o.from === 'dashboard' || isMine(o.from) ? 'me' : 'other', at: u.at, text: u.text, id: u.id, who: SOMEONE, delivered: true }); continue; }
+        out.push({ k: u.kind === 'ack' || u.kind === 'working' ? 'sys' : 'helper', at: u.at, text: u.text, id: u.id, result: u.kind === 'result', speak: R.canSpeak({ text: u.text, speak: u.speak }, speakSetting()), who: wn });
+      }
       for (const it of D.messages) { const m = it.message; if (isDev(m.from) && m.to === t.ws && m.ticket === t.ticket) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, id: m.id }); }
     } else {
       for (const it of D.messages) {
@@ -223,6 +233,9 @@
   const micButton = (where) => (micOk() ? `<button type="button" class="btn ghost icon" data-mic="${where}" aria-pressed="${V.rec === where}" aria-label="Say it instead of typing">${ic('mic', 18)}</button>` : '');
   const recBar = () => `<div class="live-voice x-rec" data-rec role="status"><span class="live-voice-wave" aria-hidden="true">${'<i></i>'.repeat(9)}</span><span class="grow">${V.recBusy ? 'Writing down what you said…' : 'Listening… press again when you are done.'}</span><button type="button" class="btn ghost sm" data-rec-cancel>Delete</button></div>`;
 
+  // the names a workspace knows this person by: the relay account, this browser, or plain "You"
+  const isMyName = (who) => ['you', ...((DEV && DEV.names) || [])].some((n) => n && String(n).trim().toLowerCase() === String(who).trim().toLowerCase());
+
   // ---- a ticket: the review card, steps, results and the ticket chat ----
   function ticketPane(t, w) {
     const v = t.view || {}, st = status(t);
@@ -242,7 +255,13 @@
     }
     // open cards stand at the top; once settled they are lines of the ticket chat
     const chat = lines(t, t.ws).filter((x) => !(x.k === 'v2' && isCard(x.m) && cardOpen(x.m)));
-    for (const x of Array.isArray(v.history_tail) ? v.history_tail : []) if (x.chat) chat.push({ k: x.role === 'person' ? 'me' : 'helper', at: x.at, text: x.text, id: 'h_' + (x.id || x.at), delivered: true });
+    for (const x of Array.isArray(v.history_tail) ? v.history_tail : []) {
+      // a line that also came as a message stands here already (its id is the message's); a person's line is mine only
+      // under my own name, any other person's carries theirs (ORCH-5459)
+      if (!x.chat || (x.id && chat.some((c) => c.id === x.id))) continue;
+      const who = x.name || x.who || SOMEONE;
+      chat.push({ k: x.role !== 'person' ? 'helper' : isMyName(who) ? 'me' : 'other', at: x.at, text: x.text, id: 'h_' + (x.id || x.at), who, delivered: true });
+    }
     chat.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     h += `<section class="x-sec" aria-labelledby="tc-h"><h2 id="tc-h" class="x-h2">Ticket chat</h2><div class="x-log">${chat.length ? linesHtml(chat) : '<p class="meta">Nothing written here yet.</p>'}</div></section>`;
     const word = reviews.some((q) => !V.answered[q.message.id]) ? 'review' : st;

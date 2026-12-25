@@ -142,6 +142,8 @@ async function onPush(data) {
     const n = (Number(st.badge) || 0) + 1;
     await kv('readwrite', (s) => s.put({ ...st, badge: n }, 'state')).catch(() => {});
     await self.navigator.setAppBadge(n).catch(() => {});
+    // an open page that has this question already sets the real count again (ORCH-5462)
+    for (const w of await self.clients.matchAll({ type: 'window', includeUncontrolled: true })) w.postMessage({ counted: p.message_id });
   }
   await self.registration.showNotification(shown.title, {
     body: shown.body,
