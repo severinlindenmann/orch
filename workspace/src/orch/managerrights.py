@@ -293,8 +293,25 @@ OTHER = Action("other", "Do something else", MAKE, "Leave it", _make_no, _make_d
 
 
 def over_limit(root: Path) -> bool:
-    """No limit is set and nothing is counted yet, so any spending is above the limit: it asks."""
-    return True
+    """Work that costs money does not fit under the day's limit (managercost); with no limit nothing fits."""
+    from orch import managercost
+
+    return managercost.no_room_for_helper(root)
+
+
+def _limit_reached(root: Path) -> bool:
+    from orch import managercost
+
+    return managercost.today(root)["state"] == "full"
+
+
+def _follow(root: Path, act: Action, t: dict | None, task: str, how: str) -> None:
+    """What the ticket's helper costs from now on is the Manager's. Before it starts, so nothing is missed; if
+    it cannot be counted, it is not done."""
+    from orch import managercost
+
+    if t is not None and act.spends(root):
+        managercost.follow(root, t["id"], task, alone=how == "alone" and act.id == "start")
 
 
 # ---- deciding ---------------------------------------------------------------------------------------------
@@ -403,6 +420,8 @@ def _holds(root: Path, act: Action, t: dict | None, wish: dict) -> list[str]:
     if act.spends(root) and over_limit(root):
         hit.add("money")
     on = always(root)
+    if "money" in hit and _limit_reached(root):  # the reached limit holds, whatever the list says
+        on = {*on, "money"}
     return [k for k in ALWAYS if k in hit and k in on]
 
 
@@ -478,6 +497,7 @@ def _row(task: str, act: Action, t: dict | None, wish: dict, held: list[str]) ->
 def _act(root: Path, act: Action, t: dict | None, wish: dict, row: dict, how: str, seen: str) -> None:
     try:
         wish["seen"] = seen
+        _follow(root, act, t, row["task"], how)
         row["text"], row["how"] = act.do(root, t, wish), how
         if "made" in wish:
             made = tickets.load(root, wish["made"])

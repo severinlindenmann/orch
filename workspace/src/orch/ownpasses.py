@@ -149,7 +149,7 @@ def ask(root: Path, source: str, repeats: tuple[str, ...] = (), now: float | Non
             row: dict = {"at": now}
             if name == "manager":  # its tasks have their own times and events
                 try:
-                    due = bool(_manager().due(root, now))
+                    due = _manager().wants_pass(root, now)
                 except Exception:  # noqa: BLE001 - one broken look never stops the other passes
                     due = False
             if name == "watcher":

@@ -1191,9 +1191,8 @@ def manager_id(root: Path) -> str | None:
 
 
 MANAGER_NOTE = (
-    "The Manager: an always-on helper the person talks to in Focus or joins in a terminal. It looks after "
-    "the workspace's tickets and helpers with the full rights of a normal helper. Nothing ends its session "
-    "by itself."
+    "The Manager's chat: a helper the person talks to in Focus or joins in a terminal. It looks after "
+    "the workspace's tickets and helpers with the full rights of a normal helper. It closes when it is quiet."
 )
 
 

@@ -8,7 +8,7 @@ import json
 import sys
 from pathlib import Path
 
-from orch import manager, managerrights, managerservice, nextstep, tickets
+from orch import manager, managercost, managerrights, managerruns, managerservice, nextstep, tickets
 
 
 def add_parsers(sub, common) -> None:
@@ -28,11 +28,18 @@ def add_parsers(sub, common) -> None:
     x = s.add_parser("always", parents=[common], help="what it always asks you first (the owner only)")
     x.add_argument("line", choices=list(managerrights.ALWAYS))
     x.add_argument("value", choices=["on", "off"])
+    x = s.add_parser("limit", parents=[common], help="the most it may use a day (the owner only sets it)")
+    x.add_argument("dollars", type=int, nargs="?", help="whole dollars a day; 0 means no AI")
+    s.add_parser("cost", parents=[common], help="what it used today")
+    x = s.add_parser("memory", parents=[common], help="its memory page: read it, write it new or add a line")
+    g = x.add_mutually_exclusive_group()
+    g.add_argument("--set", dest="page", metavar="TEXT", help="the whole page")
+    g.add_argument("--add", metavar="LINE", help="one more line")
     x = s.add_parser("undo", parents=[common], help="take back something it did")
     x.add_argument("id", help="the id orch manager record shows, m_...")
-    x = s.add_parser("start", parents=[common], help="start the Manager (made the first time); it stays on")
-    x.add_argument("--fresh", action="store_true", help="end its conversation and start an empty one")
-    s.add_parser("stop", parents=[common], help="end the Manager's session (its conversation is kept)")
+    x = s.add_parser("start", parents=[common], help="start the Manager (made the first time)")
+    x.add_argument("--fresh", action="store_true", help="end the open conversation and start a new one")
+    s.add_parser("stop", parents=[common], help="end the Manager's session")
     s.add_parser("status", parents=[common], help="is the Manager on, and does it run")
 
 
@@ -52,7 +59,7 @@ def dispatch(args, root: Path) -> bool:
         else:
             text = "The Manager is off." if d["changed"] else "The Manager was already off."
             if d["session_stopped"]:
-                text += " Its session ended; the conversation is kept."
+                text += " Its session ended."
         _out(args, d, text)
     elif args.sub == "tasks":
         rows = [
@@ -85,6 +92,27 @@ def dispatch(args, root: Path) -> bool:
         words = managerrights.ALWAYS[args.line]
         text = f"{words}: it {'always asks you first' if args.value == 'on' else 'no longer always asks'}."
         _out(args, {"line": args.line, "on": args.value == "on", "changed": changed}, text)
+    elif args.sub in ("limit", "cost"):
+        if args.sub == "limit" and args.dollars is not None:
+            managercost.set_limit(root, args.dollars, _who(args))
+        now = managercost.today(root)
+        text = managercost.words(now)
+        if args.sub == "cost":
+            text += "".join(f"\n    {_cost_name(k)}: ${v:.2f}" for k, v in now["by_task"].items())
+            text += f"\nAI runs today: {now['runs']}"
+        _out(args, now, text)
+    elif args.sub == "memory":
+        page = managerruns.memory(root)
+        if args.page is not None:
+            page = managerruns.save_memory(root, args.page, _who(args))
+        elif args.add is not None:
+            new = f"{page['text'].rstrip()}\n{args.add}".strip()
+            seen = managerruns.digest(page["text"])
+            page = managerruns.save_memory(root, new, _who(args), seen=seen)
+        text = page["text"].rstrip() or "The memory page is empty."
+        if page["outside"]:
+            text += "\n\nIt holds words from outside: until a person saves it, the Manager only asks."
+        _out(args, page, text)
     elif args.sub == "undo":
         row = managerrights.undo(root, args.id, _who(args))
         _out(args, row, f"Undone: {row['text']} ({row['key']}).")
@@ -115,7 +143,7 @@ def dispatch(args, root: Path) -> bool:
         _out(
             args,
             d,
-            "Stopped the Manager. Its conversation is kept." if d["stopped"] else "The Manager is not on.",
+            "Stopped the Manager." if d["stopped"] else "The Manager is not on.",
         )
     else:
         d = manager.status(root)
@@ -127,7 +155,9 @@ def dispatch(args, root: Path) -> bool:
             if d["running"]
             else "Its chat session is not open. Start it: orch manager start"
         )
-        _out(args, {**d, "service": service}, f"{service['words']}\n{session}")
+        now = managercost.today(root)
+        text = "\n".join([service["words"], *([managercost.words(now)] if service["on"] else []), session])
+        _out(args, {**d, "service": service, "cost": now}, text)
     return True
 
 
@@ -135,6 +165,11 @@ def _who(args) -> str:
     """--by, else the person or helper seen; a helper in the environment counts as one whatever --by says."""
     tool = tickets.agent_tool()
     return "agent:" + str(tool) if tool else tickets.current_actor(getattr(args, "by", None))
+
+
+def _cost_name(task: str) -> str:
+    known = managerservice.TASKS.get(task)
+    return "Talking to it" if task == managercost.CHAT else known.title if known else task
 
 
 def _entry_text(r: dict) -> str:
@@ -145,6 +180,11 @@ def _entry_text(r: dict) -> str:
         return f"{at}  Nothing was looked at from {r['gap_from']} to {r['gap_to']}"
     if "undone" in r:
         return f"{at}  Undone by {r.get('by')}: {r.get('text')}"
+    if r.get("why") == "limit":
+        text = f"{at}  The limit of ${r.get('limit')} a day is reached: no more AI today"
+        return text + (f". Helpers stopped: {', '.join(r['stopped'])}" if r.get("stopped") else "")
+    if "limit" in r:
+        return f"{at}  Limit set to ${r['limit']} a day by {r.get('by')}"
     if "may" in r:
         return f"{at}  {', '.join(r['tasks'])}: {managerrights.LEVELS.get(r['may'])}, set by {r.get('by')}"
     if "always" in r:
@@ -160,7 +200,31 @@ def _entry_text(r: dict) -> str:
     found = r.get("found") or []
     if not found:
         return f"{head}: nothing found"
-    return f"{head}: {r.get('count', len(found))} found" + "".join(f"\n    {line}" for line in found) + did
+    return (
+        f"{head}: {r.get('count', len(found))} found"
+        + "".join(f"\n    {line}" for line in found)
+        + _ai_text(r)
+        + did
+    )
+
+
+NO_AI = {
+    "off": "no limit is set",
+    "full": "the limit for today is reached",
+    "again": "it thought about this lately",
+    "busy": "the AI subscription is at its own limit",
+}
+
+
+def _ai_text(r: dict) -> str:
+    if why := NO_AI.get(r.get("no_ai")):
+        return f"\n    Without AI: {why}"
+    ai = r.get("ai")
+    if not isinstance(ai, dict):
+        return ""
+    if ai.get("stopped") == "limit":
+        return "\n    The AI run stopped: the limit for today is reached"
+    return f"\n    {ai['error']}" if ai.get("error") else ""
 
 
 HOW = {"told": "Would do", "asked": "Asked you", "alone": "Did", "yes": "Did", "failed": "Could not do"}

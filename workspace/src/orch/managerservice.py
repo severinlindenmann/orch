@@ -63,11 +63,45 @@ class Task:
     check: Callable[[Path, float], list[tuple[str, str]]]  # [(key of the thing, one line about it)]
     # what it wants done about what it found, as wishes orch decides on (managerrights.handle)
     want: Callable[[Path, float, list[tuple[str, str]]], list[dict]] | None = None
+    # needs judgement: a new finding starts one short AI run (managerruns), told `brief` and `facts`
+    judge: bool = False
+    brief: str = ""
+    facts: Callable[[Path], list[str]] | None = None
     own_words: bool = False  # what it finds outside tickets is this computer's own, never someone's words
     may: str = "tell"  # its level until the owner sets one (managerrights.LEVELS)
 
 
-TASKS = {t.id: t for t in (Task("questions", "Questions that wait", 60, ("question",), _open_questions),)}
+def _low_check(root: Path, now: float) -> list[tuple[str, str]]:
+    from orch import managerruns
+
+    return managerruns.low_check(root, now)
+
+
+def _low_facts(root: Path) -> list[str]:
+    from orch import managerruns
+
+    return managerruns.low_facts(root)
+
+
+TASKS = {
+    t.id: t
+    for t in (
+        Task("questions", "Questions that wait", 60, ("question",), _open_questions),
+        Task(
+            "low",
+            "Ready work runs low",
+            60,
+            ("state",),
+            _low_check,
+            judge=True,
+            brief="Pick the Backlog tickets that should be worked on next and move them to To do "
+            "(action ready): the most useful first, none that waits for something else, at most 5.",
+            facts=_low_facts,
+            own_words=True,  # it lists no ticket from outside
+            may="ask",
+        ),
+    )
+}
 
 
 # ---- files ------------------------------------------------------------------------------------------------
@@ -272,6 +306,20 @@ def due(root: Path, now: float | None = None) -> list[tuple[str, str]]:
     return [(tid, why) for _, tid, why in sorted(out)]
 
 
+WATCH_EVERY = 5 * 60  # while helpers it started are at work: is the limit still kept
+
+
+def wants_pass(root: Path, now: float | None = None) -> bool:
+    """A task is due, or helpers it started are at work and nobody looked at the limit lately."""
+    from orch import managercost
+
+    now = time.time() if now is None else now
+    if due(root, now):
+        return True
+    held = _num(_state(root).get("held_at"))
+    return is_on(root) and not 0 <= now - held < WATCH_EVERY and managercost.at_work(root)
+
+
 def look(root: Path, tid: str, why: str, now: float | None = None) -> dict | None:
     """One look of one task, on record; None when another look of it is at work or the Manager is off."""
     root = Path(root)
@@ -310,7 +358,7 @@ def look(root: Path, tid: str, why: str, now: float | None = None) -> dict | Non
             found = None
         if found is not None:
             entry["outside"] = _outside(root, task, found)
-            _want(root, task, found, entry, now)
+            _want(root, task, found, entry, now, row)
         with _change(root) as state:
             row = _task_row(state, tid)
             row.pop("running", None)
@@ -325,16 +373,26 @@ def look(root: Path, tid: str, why: str, now: float | None = None) -> dict | Non
         return entry
 
 
-def _want(root: Path, task: Task, found: list[tuple[str, str]], entry: dict, now: float) -> None:
+def _want(root: Path, task: Task, found: list[tuple[str, str]], entry: dict, now: float, row: dict) -> None:
     """Hand in what the task wants done; orch decides (managerrights). A failure goes on record."""
-    from orch import managerrights
+    from orch import managerrights, managerruns
 
-    if task.want is None or not found or managerrights.level(root, task.id) == "off":
+    if not found or managerrights.level(root, task.id) == "off":
         return
     try:
-        entry["did"] = managerrights.handle(
-            root, task.id, task.want(root, now, found), outside=entry["outside"]
-        )
+        wishes = task.want(root, now, found) if task.want else []
+        if task.judge:
+            new = any(k not in set(row.get("keys") or []) for k, _ in found)
+            if (why := managerruns.wanted(root, row, new, now)) is not None:
+                entry["no_ai"] = why
+            else:
+                with _change(root) as state:
+                    _task_row(state, task.id)["judged"] = now
+                ran = managerruns.judge(root, task, found, entry["outside"])
+                entry["outside"] = ran["outside"]
+                entry["ai"] = {k: v for k, v in ran.items() if k not in ("wishes", "outside")}
+                wishes = [*wishes, *ran["wishes"]]
+        entry["did"] = managerrights.handle(root, task.id, wishes, outside=entry["outside"])
     except Exception as error:  # noqa: BLE001 - the look itself worked
         entry["error"] = f"{type(error).__name__}: {' '.join(str(error).split())}"[:300]
 
@@ -364,16 +422,21 @@ def _note_dead(root: Path, tid: str) -> None:
 def run(root: Path, now: float | None = None) -> dict:
     """The Manager's own pass: every due task, one after the other. The switch and the pause are asked again
     before each."""
-    from orch import managerrights
+    from orch import managercost, managerrights
 
     looks = []
     if is_on(root) and brake.paused(root) is None:
         managerrights.settle(root)
+        managercost.hold(root)
+        with _change(root) as state:
+            state["held_at"] = time.time() if now is None else now
     for tid, why in due(root, now):
         if brake.paused(root) is not None:
             break
         if (entry := look(root, tid, why, now)) is not None:
             looks.append(entry)
+    if looks and is_on(root):
+        managercost.hold(root)  # the last run may have reached it
     return {"looks": looks}
 
 

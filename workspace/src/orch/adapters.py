@@ -246,14 +246,17 @@ def render(name: str, kind: str, mode: str, v: Mapping, root: Path | None = None
     return out
 
 
-def answer_argv(name: str, prompt: str, root: Path | None = None) -> tuple[list[str], str] | None:
-    """(argv, result format) for one tool-free answer on the tool's small model (adapter `answer`), or None
+def answer_argv(
+    name: str, prompt: str, root: Path | None = None, model: str | None = None
+) -> tuple[list[str], str] | None:
+    """(argv, result format) for one tool-free answer on the tool's small model (adapter `answer`; `model`:
+    another one of orch's names, ORCH-4696), or None
     when this tool gives no such answer. The program is found like a helper's (find_binary)."""
     a = load(name, root)
     sect = a.get("answer")
     if not sect:
         return None
-    model = tool_model(a, sect["model"]) or sect["model"]
+    model = tool_model(a, model or sect["model"]) or model or sect["model"]
     argv = [prompt if i == "{prompt}" else i.replace("{model}", model) for i in sect["fresh"]]
     exe = find_binary(argv[0])
     if exe is None:
