@@ -1822,7 +1822,9 @@ def test_looks_are_refused_off_taste_items_twice_named_or_too_long(ws, run, item
     assert words in run("stop", order, "--file", "-", data=json.dumps(data).encode(), code=2)["error"]
 
 
-@pytest.mark.parametrize("name", ["look-cards-dom.test.mjs", "draft-actions-dom.test.mjs"])
+@pytest.mark.parametrize(
+    "name", ["look-cards-dom.test.mjs", "draft-actions-dom.test.mjs", "start-helper-dom.test.mjs"]
+)
 def test_the_page_on_a_tiny_dom(name):
     import shutil
     from pathlib import Path
