@@ -196,7 +196,8 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
 - **Files**: `<orch home>/browse/<workspace id>/` (0700, never in the workspace): `profile/` (every sign-in, as
   sensitive as a password), `keys.json` (sha256 of each key, ticket, run, last use), `state.json` (`pid, port, state,
   browser: open|closed, screen, headless?, why?`), `opened.jsonl` (`{t, ticket, host}` for what a ticket opened, `{t,
-  host, port, verdict, why}` for what was blocked; never a path), `browser.log`, `serve.log`, `broker.lock`.
+  host, port, verdict, why}` for what was blocked; never a path), `browser.log`, `serve.log`, `broker.lock`,
+  `b.sock` (the live view, below).
 - **The process**: one per folder (file lock). With Services on it is the service `browser` (`closes_itself`: a stop
   reaches this process only; signalling the browser's own processes at the same moment lost its newest logins, 5 of
   5 tries); else a process of its own that ends when nobody has a key. The browser starts on the first attach, starts again
@@ -218,10 +219,23 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   tabs; a key nobody used for 24 hours ends.
 - **The network** (`OpenFilter`): every site, this computer and the local network. Refused by address after the one
   lookup: cloud metadata (`netcheck.METADATA`), and on this computer the browser's, the door's and the filter's own port.
+- **Its own pages** (ORCH-4536): files (`file:`), settings and the other `chrome:` pages, page source, developer tools and
+  the windows that list this computer's folders are off, for a person at the live view too. Set in the browser's own profile
+  before every start (`policy.url_blocklist`, `select_file_dialogs.allowed`), never by a policy file: that needs admin
+  rights and would change the person's own Chromium. After every start orch tries `file:///` and `chrome://version`; when one
+  opens, the live view stays off and helpers go on. A helper sets a file on a page without a window.
+- **The live view of its screen** (`screen.py`, ORCH-4536, watch only so far; no dashboard page uses it yet): `b.sock`
+  (0600 in the 0700 folder, the caller's user is checked). The caller sends one line `{"mode": "watch"}`, hears
+  `{"ok": true}` or `{"ok": false, "why"}` and then speaks VNC (RFB 3.8, no password). `control` is refused until helpers wait
+  for a person. One x11vnc per viewer on stdin/stdout: it never listens (`-unixsock` with `-rfbport 0` still opened a
+  port on every IPv6 address). A watcher's keys, mouse and clipboard are dropped twice, by `-viewonly` and by orch, which
+  passes on whole messages that ask for pictures only. At most 4 viewers; one that does not read for 20 s is ended; watching
+  is not use. Needs x11vnc from the system's packages (`view` in `state.json` says whether there is a view).
 - **Limits, said plainly**: a program of the same user can read the profile, and any program on this computer,
   another account's too, can search for the private port and drive the browser: use it on a computer you do not share. Tickets share
   logins, so one logging out logs out all; a page's own script, or a cookie set as already expired, can still remove a login. A popup's first moments are not seen by its helper. Downloads go to the
   browser's own folder until ORCH-4535. A computer that reaches the web only through a company proxy is not supported yet.
-- **Tests**: `test_door.py` (the rules, against a stand-in browser), `test_open_filter.py`, `test_real_browser.py` (two
+- **Tests**: `test_door.py` (the rules, against a stand-in browser), `test_open_filter.py`, `test_screen.py` (the live view and the closed
+  pages, also with real keys on the real screen), `test_real_browser.py` (two
   Playwright clients at once, logins over a close, a crash and a killed process, idle close, nothing left running;
   skipped without Linux, Xvfb, a full Chromium and its sandbox).
