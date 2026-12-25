@@ -299,3 +299,20 @@ def test_the_review_card_shows_before_and_after_and_a_red_strip_without_a_result
     assert card["left"]["text"] == "Built in CI only. Look at the work itself before you close it."
     assert card["suggest"] == "no"
     assert {"text": "No picture of the result: built in CI only", "tone": "bad"} in card["preview"]["chips"]
+
+
+def test_a_picture_that_stayed_the_same_is_read_once(proj, run, new_ticket, monkeypatch):
+    """ORCH-5741: each state build of the dashboard hashed every picture of every Review card again."""
+    tid = _ticket(proj, run, new_ticket)
+    p = _art(proj, tid, "menu-1280.png", menu(1280, 800))
+    p = proj / ".orch" / "tickets" / tid / "artifacts" / "menu-1280.png"
+    reads, real = [], type(p).read_bytes
+    monkeypatch.setattr(type(p), "read_bytes", lambda self: reads.append(self.name) or real(self))
+    first = pictures._Prints(proj).get(p)
+    assert pictures._Prints(proj).get(p) == first and reads == ["menu-1280.png"]
+    p.write_bytes(menu(390, 800))
+    again = pictures._Prints(proj).get(p)
+    assert again["size"][0] == 390 and again["sha"] != first["sha"] and len(reads) == 2
+    link = p.with_name("link.png")
+    link.symlink_to(p)
+    assert pictures._Prints(proj).get(link) is None  # a link is still no picture

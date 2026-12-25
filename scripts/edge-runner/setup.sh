@@ -138,6 +138,19 @@ if [ "${1:-}" = register ]; then
 fi
 [ -z "${1:-}" ] || { echo "usage: sudo bash $0 [register]" >&2; exit 2; }
 
+# Memory, worked out before anything is stopped (a refused count must leave the runners as they are): the machine
+# minus 1.5 GB (relay, publish and hub test services, the system) for the runners. A job's user
+# services (only the Services run starts some, one job per run) get a cap of their own, outside the runners': 1.5 GB
+# for one runner, 1 GB for several, counted once. The rest is one shared pool (the slice orch-edge-runners.slice):
+# the runners together never take more, but one heavy job (the relay build: one rustc takes 1.6 GB) may use most of
+# it while the others run light tests. An even split (1.8 GB each with 3) killed rustc (ORCH-1126 measured run).
+MEM_MB=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo)
+if [ "$N" = 1 ]; then USER_MB=1536; else USER_MB=1024; fi
+POOL_MB=$(( MEM_MB - 1536 - USER_MB ))
+[ $(( POOL_MB / N )) -ge 1024 ] || { echo "$N runners leave each less than 1 GB of memory; use a lower ORCH_RUNNER_COUNT." >&2; exit 1; }
+RUN_MAX=$POOL_MB; [ "$RUN_MAX" -gt 5120 ] && RUN_MAX=5120
+RUN_MAX=${RUN_MAX}M; POOL_MAX=${POOL_MB}M; USER_MAX=${USER_MB}M
+
 # a running job is never killed by a re-install: stopping the runners would fail it in the middle (22 Nov: a re-install
 # failed three jobs of the release keeper's test run). ORCH_SETUP_FORCE=1 stops them anyway. A job GitHub hands a
 # runner in the seconds between this check and the stop below is still lost: re-install when no run is due.
@@ -149,18 +162,6 @@ fi
 stop_all
 no_online_discard
 journal_warning
-
-# Memory: the machine minus 1.5 GB (relay, publish and hub test services, the system) for the runners. A job's user
-# services (only the Services run starts some, one job per run) get a cap of their own, outside the runners': 1.5 GB
-# for one runner, 1 GB for several, counted once. The rest is one shared pool (the slice orch-edge-runners.slice):
-# the runners together never take more, but one heavy job (the relay build: one rustc takes 1.6 GB) may use most of
-# it while the others run light tests. An even split (1.8 GB each with 3) killed rustc (ORCH-1126 measured run).
-MEM_MB=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo)
-if [ "$N" = 1 ]; then USER_MB=1536; else USER_MB=1024; fi
-POOL_MB=$(( MEM_MB - 1536 - USER_MB ))
-[ $(( POOL_MB / N )) -ge 1024 ] || { echo "$N runners leave each less than 1 GB of memory; use a lower ORCH_RUNNER_COUNT." >&2; exit 1; }
-RUN_MAX=$POOL_MB; [ "$RUN_MAX" -gt 5120 ] && RUN_MAX=5120
-RUN_MAX=${RUN_MAX}M; POOL_MAX=${POOL_MB}M; USER_MAX=${USER_MB}M
 
 echo "== 1/6 packages"
 export DEBIAN_FRONTEND=noninteractive

@@ -36,6 +36,7 @@ get it.
 | `ok <name> --seen <version>` | Gives the OK. `list` shows the version | A person |
 | `signin <name>` | Signs in once for every helper tool. `--token` pastes a key instead; `--start` and `--finish` sign in from another device | A person |
 | `signout <name>` | Forgets the sign-in | A person |
+| `log` | Which helper used which tool of a server, newest last. `--ticket`, `--server` and `--last <number>` narrow it (default: the last 50) | Anyone |
 
 ```sh
 $ orch mcp add docs --url https://example.com/mcp

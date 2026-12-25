@@ -22,6 +22,8 @@ import Foundation
 /// The short state under a recording in the menu (draft A): the one thing a person wants to know about it.
 func menuStateWords(_ m: Meeting) -> String {
     if let r = m.sentTo { return "Sent to \(r)" }
+    // never "goes to" for one that did not go: Recordings says why (ORCH-5635)
+    if let r = m.remote, m.transcript == "done", m.sendProblem != nil { return "Not sent to \(r) yet" }
     if let t = m.delivered { return "On \(t)" }
     switch m.transcript {
     case "done": return m.remote.map { "Transcript ready · goes to \($0)" } ?? "Transcript ready"
@@ -251,8 +253,18 @@ func selftest() -> Int32 {
     if known.id(named: String(longName.prefix(40))) != "w0" || known.id(named: "Müller + Söhne") != "w1"
         || known.id(named: "Short") != "w2" || known.id(named: "Other") != nil
         || known.id(named: "Marketing und Verkauf der Region Zürich ") != "w3"
-        || known.id(named: "Kunden projekte Zentralschweiz und Tessi") != "w4" {
+        || known.id(named: "Kunden projekte Zentralschweiz und Tessi") != "w4"
+        // an orch from before ORCH-5635 cut first and lost the space the cut ended on: still found
+        || known.id(named: "Marketing und Verkauf der Region Zürich") != "w3" {
         failed += 1; print("FAIL a workspace is found by the name its wanted file carries (cut at 40, single spaces)")
+    }
+    // a workspace with those 39 characters as its whole name next to it: either could be meant, so neither is
+    let short = "Marketing und Verkauf der Region Zürich"
+    known.list = .ok([cutOnSpace, short].enumerated().map {
+        WorkspaceRow(id: "n\($0.offset)", name: $0.element, state: "running", dashboard: nil, startWithMac: false, protectedFolder: false)
+    }, at: Date())
+    if known.id(named: short) != nil || known.id(named: short + " ") != "n0" {
+        failed += 1; print("FAIL a name two workspaces could have handed over finds neither")
     }
     if barTitle(recording: true, elapsed: 761) != "12:41" || !barTitle(recording: false).isEmpty
         || barTitle(recording: true, paused: true) != "Paused" {

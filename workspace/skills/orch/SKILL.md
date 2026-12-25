@@ -95,6 +95,7 @@ When the ticket reaches Review, orch sends its summary and files to the person b
 - Asking for a password, token or key, also as an option. Never put one in a ticket, note or chat text.
 - A summary (ticket or step) over 200 characters: details go in `--note` or a file.
 - `done` with a step without evidence, or a part of Done when that no step covers: name it with `--proves "<that part, quoted>"` on `orch check done`. A pull request needs a check that ran.
+- Where helpers may finish: `done` while a linked pull request is not merged: `orch wait <id> --on pr:<url>`.
 - Visual work without a picture of the finished result on a task.
 - "Won't do": only the person marks it, and only the exact question in `evidence` does it.
 - Answering a card, a draft or a run card yourself: only the person does.
