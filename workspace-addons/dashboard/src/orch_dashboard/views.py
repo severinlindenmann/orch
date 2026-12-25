@@ -890,7 +890,9 @@ _GRANT = re.compile(r"g_[a-z0-9]{16}")
 def _always_ok(a):
     """The card's live Always by right (ORCH-4462): grant ids only, what Take back sends."""
     return _keys_only(a, ("tasks", "work")) and all(
-        isinstance(ids, list) and len(ids) <= 8 and all(isinstance(i, str) and _GRANT.fullmatch(i) for i in ids)
+        isinstance(ids, list)
+        and len(ids) <= 8
+        and all(isinstance(i, str) and _GRANT.fullmatch(i) for i in ids)
         for ids in a.values()
     )
 
