@@ -831,12 +831,9 @@ def test_v1_home_and_ticket_controls():
     assert "function connectionNotice(connectionEl, hadState, kind = 'offline')" in home
     assert "connectionNotice(connection, !!state, failKind)" in js
     assert "main.replaceChildren(skeletonFor(hashKind(location.hash)))" in js
-    # ORCH-58: a number (58, ORCH-58) matches the key exactly; words search title, key, owner and note
-    assert (
-        "keyMatch(t, needle)" in tickets
-        and "t.key, t.owner, t.note]" in tickets
-        and "startsWith('agent:')" in tickets
-    )
+    # ORCH-58: a number (58, ORCH-58) matches the key exactly; words search the texts and the result (ORCH-5782)
+    assert "keyMatch(t, needle) || wordMatch(t, needle)" in tickets
+    assert "startsWith('agent:')" in tickets
     assert "'data-key':'ticket-search'" in tickets and "aria-pressed" in tickets
     # The shell's unused old delegation and shared CSS are outside this lane's edit scope.
     for old in ("Jump to", "status-jumps", "board-jump", "boardCol"):

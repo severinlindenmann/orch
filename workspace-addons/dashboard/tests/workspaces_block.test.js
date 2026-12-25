@@ -114,3 +114,10 @@ test('the card says texts apart from files, and none only when neither is allowe
   assert.equal(said('both', 'out'), 'Messages: both ways · Files: only from here');
   assert.equal(said('none'), 'No messages or files yet');
 });
+
+test('with the relay away no card and no phone says online or offline (ORCH-5125)', () => {
+  const root = draw({...block(), unreachable: true});
+  assert.equal(root.cls('wsc-seen').length, 0);
+  assert.equal(root.cls('wsc-card').length, 2);   // the cards and their rights stay
+  assert.doesNotMatch(words(root), /Online|Offline|Last seen/);
+});

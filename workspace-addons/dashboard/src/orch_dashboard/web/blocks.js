@@ -650,7 +650,8 @@ const OrchBlocks = (() => {
         const card = el('article', 'card wsc-card'); card.setAttribute('aria-label', w.name); card.dataset.tags = arr(w.tags).join(' ');
         const c = wscColor(w); if (c) card.dataset.c = c;
         const hd = el('header', 'wsc-card-h'), nm = el('div', 'grow');
-        nm.append(el('h3', '', w.name), wscOnline(w.online, w.seen));
+        nm.append(el('h3', '', w.name));
+        if (!b.unreachable) nm.append(wscOnline(w.online, w.seen));
         hd.append(wscBadge(w, 46, 'wsc-tile'), nm);
         const body = el('div', 'wsc-card-b');
         body.append(el('p', w.description ? 'wsc-desc' : 'wsc-desc muted', w.description || 'No description yet. The admin sets it.'));
@@ -700,7 +701,8 @@ const OrchBlocks = (() => {
       for (const p of phones) {
         const card = el('article', 'card pad wsc-phone'); card.setAttribute('aria-label', p.name);
         const badge = el('span', 'wsb s46'); badge.setAttribute('aria-hidden', 'true'); badge.append(icon(p.kind === 'browser' ? 'monitor' : 'phone'));
-        const g = el('div', 'grow'); g.append(el('h3', '', p.name), wscOnline(p.online, p.seen, p.kind === 'browser' ? 'A browser' : 'Phone'));
+        const g = el('div', 'grow'); g.append(el('h3', '', p.name));
+        if (!b.unreachable) g.append(wscOnline(p.online, p.seen, p.kind === 'browser' ? 'A browser' : 'Phone'));
         if (Number.isInteger(p.days_left)) g.append(el('p', 'meta', p.days_left === 1 ? 'Ends in 1 day unless used' : 'Ends in ' + p.days_left + ' days unless used'));
         card.append(badge, g, linked('btn outline sm', 'app:chat', [icon('chat'), 'Open in Chat']));
         pg.append(card);

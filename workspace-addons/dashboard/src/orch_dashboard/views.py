@@ -936,7 +936,8 @@ def _ws_phone_ok(p):
 def _workspaces_ok(b):
     items, own, phones = b.get("items"), b.get("own"), b.get("phones", [])
     return (
-        _keys_only(b, ("type", "title", "own", "items", "phones", "empty"))
+        _keys_only(b, ("type", "title", "own", "items", "phones", "empty", "unreachable"))
+        and _opt(b, "unreachable", lambda v: isinstance(v, bool))
         and _opt_text(b, "title", 60)
         and (
             own is None
@@ -1177,6 +1178,7 @@ class ViewPuller:
             str, tuple[str, list[str]]
         ] = {}  # a place's key -> (add-on, args after `orch <name>`)
         self.gen = 0  # counts the actions (forget): a pull begun before the last one may show the old state
+        self.page_seen: float | None = None  # when a page last asked for its state (time.monotonic)
 
     def _run(self, name: str, page: int = 1, argv: list[str] | None = None):
         if not self.orch_bin:
