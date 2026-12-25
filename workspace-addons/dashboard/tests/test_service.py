@@ -1,6 +1,7 @@
 import json
 import os
 import socket
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -800,3 +801,56 @@ def test_orch_3967_a_dashboard_a_start_still_waits_for_is_never_ended(ws, monkey
         ],
     )
     assert service.workspace_dashboards(ws) == [102]  # its start is over (ready file gone): an old one
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX (ps)")
+def test_a_second_start_leaves_a_dashboard_that_is_still_booting_alone(ws, monkeypatch):
+    """Two starts at once: the first one's server has not written its ready file yet, and the second one ended it
+    ("The dashboard did not start"). The start now makes the file before the process."""
+    seen, asked, real, starting = [], [], subprocess.Popen, service._starting
+    monkeypatch.setattr(service, "_starting", lambda cmd, root: asked.append(cmd) or starting(cmd, root))
+
+    def spawn(*args, **kwargs):
+        proc = real(*args, **kwargs)
+        if "orch_dashboard" not in args[0]:  # the ps of a look goes through Popen too
+            return proc
+        end = time.monotonic() + 10
+        while not asked and time.monotonic() < end:  # until ps shows the new process
+            seen[:] = [service.workspace_dashboards(ws)]  # what another start would end right now
+        return proc
+
+    monkeypatch.setattr(service.subprocess, "Popen", spawn)
+    cur = service.start(ws, port=_free_port())
+    try:
+        assert asked and seen == [[]]
+        assert service.workspace_dashboards(ws) == [cur["pid"]]  # its start is over: an ordinary one again
+        assert not list(_rundir(ws).glob("ready-*"))
+    finally:
+        assert service.stop(ws) == "stopped"
+
+
+def test_a_booting_dashboard_is_known_in_a_folder_with_spaces(tmp_path):
+    ws = tmp_path / "Meine Übersicht 2026"
+    run = _rundir(ws)
+    run.mkdir(parents=True)
+    ready = service._dir(ws) / "ready-0123456789ab.json"
+    ready.write_text("")
+    cmd = f"/py -P -m orch_dashboard --dir {ws} serve --ready-file {ready} --port 8420 --auto-port"
+    assert service._starting(cmd, ws)
+    old = time.time() - service.START_WAIT - 5
+    os.utime(ready, (old, old))
+    assert not service._starting(cmd, ws)  # left behind by a start that was killed: no protection for ever
+    ready.unlink()
+    assert not service._starting(cmd, ws)
+
+
+def test_a_start_that_cannot_spawn_leaves_no_ready_file(ws, monkeypatch):
+    monkeypatch.setattr(service, "workspace_dashboards", lambda root: [])
+
+    def refuse(*args, **kwargs):
+        raise OSError("no more processes")
+
+    monkeypatch.setattr(service.subprocess, "Popen", refuse)
+    with pytest.raises(OSError, match="no more processes"):
+        service.start(ws, port=_free_port())
+    assert not list(_rundir(ws).glob("ready-*"))

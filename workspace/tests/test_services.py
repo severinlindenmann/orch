@@ -292,6 +292,21 @@ def test_restart_stops_then_starts_this_workspace_only(svc, proj, run, tmp_path,
     assert code == 0 and json.loads(out)["addons"][0]["addon"] == "hello"
 
 
+def test_restart_with_a_settings_file_that_cannot_be_read_stops_nothing(svc, proj, run):
+    """ORCH-5110: it stopped everything, then the start refused, so nothing ran any more."""
+    run("start")
+    cfg = proj / ".orch" / "config.toml"
+    good = cfg.read_text(encoding="utf-8") if cfg.exists() else ""
+    cfg.write_text("[workspace\n" + good, encoding="utf-8")
+    code, out, err = run("restart")
+    assert code == 2 and "Stopped" not in out
+    assert "line 1 is not valid. Nothing was stopped. Correct line 1" in err
+    assert (proj / "svc.txt").exists()
+    assert [a["addon"] for w in services.status() for a in w["addons"]] == ["hello"]
+    cfg.write_text(good, encoding="utf-8")
+    assert run("restart")[0] == 0
+
+
 def test_restart_outside_a_workspace_is_refused(proj, run, tmp_path, monkeypatch):
     out = tmp_path.parent / f"{tmp_path.name}-plain2"
     out.mkdir()

@@ -282,17 +282,23 @@ def start(root: Path, port: int | None = None) -> dict:
     ]
     from orch.procs import service_start  # ORCH-2409: the one door for a long-running start
 
-    with runfiles.open_append(d / "server.log") as out:
-        proc = service_start(
-            root,
-            cmd,
-            start=subprocess.Popen,
-            cwd=root,
-            stdout=out,
-            stderr=subprocess.STDOUT,
-            env={**os.environ, "ORCH_ROOT": str(root.resolve()), "ORCH_DASHBOARD_NONCE": nonce},
-            **background_popen_kwargs(),
-        )
+    # there before the process is (still empty): another start or stop at this moment leaves it alone (_starting)
+    runfiles.open_append(ready).close()
+    try:
+        with runfiles.open_append(d / "server.log") as out:
+            proc = service_start(
+                root,
+                cmd,
+                start=subprocess.Popen,
+                cwd=root,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                env={**os.environ, "ORCH_ROOT": str(root.resolve()), "ORCH_DASHBOARD_NONCE": nonce},
+                **background_popen_kwargs(),
+            )
+    except BaseException:
+        runfiles.remove(ready)
+        raise
     try:
         end = time.time() + 15
         info = None
@@ -485,14 +491,21 @@ def workspace_dashboards(root: Path) -> list[int] | None:
     return sorted(set(out))
 
 
+# s: a start is over by then (15 s for the ready file, then its answer); an older file is a leftover
+START_WAIT = 60.0
+
+
 def _starting(cmd: str, root: Path) -> bool:
-    """A start of this workspace still waits for this server (its ready file is there): another start or stop
-    running at the same moment never ends it (it is not in server.json yet)."""
-    m = re.search(r" --ready-file (\S+)", cmd)
+    """A start of this workspace still waits for this server (its ready file is there, made before the process):
+    another start or stop running at the same moment never ends it (it is not in server.json yet)."""
+    m = re.search(r" --ready-file (.+?/ready-[^/\s]+\.json)(?: |$)", cmd)  # the folder may have spaces
     if not m:
         return False
     f = Path(m.group(1))
-    return f.parent == _dir(root) and f.name.startswith("ready-") and f.exists()
+    try:
+        return f.parent == _dir(root) and time.time() - f.lstat().st_mtime < START_WAIT
+    except OSError:
+        return False
 
 
 def _gone(pid: int, born: str, timeout: float = EXIT_WAIT) -> bool:

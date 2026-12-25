@@ -272,10 +272,97 @@ _BLANK = re.compile(r"[ \t\r]*+")
 _SHAPE_REST = 400
 
 
+# `data-key` names an element of a page (`<div data-key="after-answer">`, `[data-key=device-link]`,
+# `'data-key':'card-go-' + q.id`): a diff of a page or a script is full of them (ORCH-5094). The value is no
+# secret when it is such a name: small plain words, at most two short numbers (`q1`, `x0`, `60`) after them,
+# a variable put in (`${id}`, `' + id + '`), joined with `+` only to more of these or to a variable. It may
+# start with a variable of short letters-only words after the quoted attribute (`'data-key':key + '-open'`).
+# Only this attribute: any other name (data-token, data-api-key) and any other value (random letters,
+# `hunter2`, capitals) keeps its rules.
+_DOM_SEP = r"[-_.:]"
+_DOM_ID = r"[A-Za-z_$][A-Za-z_$.?]{0,30}+"  # a variable inside a name: no digits
+_DOM_WORD = (
+    rf"(?:[a-z]{{1,20}}+(?![A-Za-z0-9])|\$\{{{_DOM_ID}\}}"
+    rf"|'[ \t]*+\+[ \t]*+{_DOM_ID}[ \t]*+\+[ \t]*+'|\"[ \t]*+\+[ \t]*+{_DOM_ID}[ \t]*+\+[ \t]*+\")"
+)
+_DOM_NUMBER = r"[a-z]{0,2}+[0-9]{1,3}+(?![A-Za-z0-9])"
+_DOM_NAME = re.compile(
+    rf"{_DOM_WORD}(?:{_DOM_SEP}{_DOM_WORD}){{0,12}}+"
+    rf"(?:{_DOM_SEP}{_DOM_NUMBER}(?:{_DOM_SEP}{_DOM_WORD}){{0,4}}+){{0,2}}+{_DOM_SEP}?+"
+)
+_DOM_QUOTE = re.compile(r"\\*+[\"'`]")
+_DOM_PLUS = re.compile(r"[ \t]*+\+[ \t]*+")
+_DOM_VAR = re.compile(r"[A-Za-z_$][\w$]{0,40}+(?:\??\.[A-Za-z_$][\w$]{0,40}+){0,5}+")
+_DOM_FIRST = re.compile(r"[a-z][A-Za-z]{0,11}+(?:\??\.[a-z][A-Za-z]{0,11}+){0,3}+(?=[ \t]*+[+},])")
+_DOM_GLUE = re.compile(rf"{_DOM_SEP}++")  # the `'-'` between two variables
+_DOM_LETTERS = re.compile(r"[A-Za-z]++")
+_DOM_CAMEL = re.compile(r"[A-Z]?[a-z]++|[A-Z]++")
+_DOM_NEXT = re.compile(r"[\s,;)\]}>\"'`]{0,20}+([A-Za-z0-9+/=_~-]*+)")
+
+
+def _dom_random(value: str) -> bool:
+    """Does a run of letters read like random ones: over 15 letters without a capital between, six consonants
+    in a row, or capitals all over (`aXbYcZdWeQ`)? A word of a name or a variable does not."""
+    for run in _DOM_LETTERS.findall(value):
+        parts = _DOM_CAMEL.findall(run)
+        if len(parts) > 5 or max(map(len, parts)) > 15 or secretscan._CONSONANTS.search(run):
+            return True
+    return False
+
+
+def _dom_name(text: str, head) -> int | None:
+    """Where the value of a `data-key` ends when it is the name of an element (see _DOM_NAME), else None. Only
+    as a page or a script writes it: `data-key=` with no blank, or the quoted `'data-key':`. A line of
+    settings (`data-key: x`, `data-key = "x"`) keeps the full rule."""
+    if head.group(1) != "data-key":
+        return None
+    script = head.group("sep") == ":" and head.group(2).lstrip("\\")[:1] in ("'", '"')
+    if not script and head.group(2) != "=":
+        return None
+    end = _dom_end(text, head, _DOM_FIRST.match(text, head.end()) if script else None)
+    return None if end is None or _dom_random(text[head.end() : end]) else end
+
+
+def _dom_end(text: str, head, first) -> int | None:
+    """Where the value ends by its form alone; `first` is the variable it starts with, if any."""
+    pos = head.end()
+    if first is None and _DOM_QUOTE.match(text, pos) is None:
+        # [data-key=device-link]: without quotes only in a selector
+        m = _DOM_NAME.match(text, pos) if head.start() and text[head.start() - 1] == "[" else None
+        return m.end() if m is not None and text[m.end() : m.end() + 1] == "]" else None
+    for part in range(8):
+        if (q := _DOM_QUOTE.match(text, pos)) is not None:
+            glue = _DOM_GLUE.match(text, q.end()) if part else None  # `+ '-open'`, or only the `'-'`
+            m = _DOM_NAME.match(text, glue.end() if glue is not None else q.end()) or glue
+            if m is None or not text.startswith(q.group(0), m.end()):
+                return None
+            pos = m.end() + len(q.group(0))
+        else:
+            m = _DOM_VAR.match(text, pos) if part else first
+            if m is None or secretscan._looks_secret(m.group(0)):
+                return None
+            pos = m.end()
+        if (plus := _DOM_PLUS.match(text, pos)) is None:
+            break
+        pos = plus.end()
+    else:
+        return None
+    after = text[pos : pos + 1]
+    if head.group("sep") != ":":
+        return pos if not after or after.isspace() or after in ",;)]}>/" else None
+    # after `:` the value is the rest of the line: only a closed field ends it
+    if after and after not in ",;)]}\r\n":
+        return None
+    return None if secretscan._looks_secret(_DOM_NEXT.match(text, pos).group(1)) else pos
+
+
 def _no_secret_shape(text: str, head) -> int | None:
-    """Where the scan goes on when the value at head.end() is a printf conversion, a list of ticket ids or
-    one letter of arithmetic (see _PRINTF), else None. Reads at most _SHAPE_REST characters of the line
-    (linear over a line of many labels); a rule that needs the whole rest of a longer line does not apply."""
+    """Where the scan goes on when the value at head.end() is a printf conversion, a list of ticket ids, one
+    letter of arithmetic (see _PRINTF) or the name of a page's element (_dom_name), else None. Reads at most
+    _SHAPE_REST characters of the line (linear over a line of many labels); a rule that needs the whole rest
+    of a longer line does not apply."""
+    if (named := _dom_name(text, head)) is not None:
+        return named
     pos = head.end()
     nl = text.find("\n", pos, pos + _SHAPE_REST + 1)
     end = nl if nl != -1 else min(len(text), pos + _SHAPE_REST)
@@ -445,6 +532,10 @@ _SHORT_FLAGS = {  # the letter alone (-pX: X is the value) or after boolean lett
 }
 # the next list item after "--token", : a quoted string, an already hidden value, else up to the item's end
 _ITEM_VAL = re.compile(r"\"(?:[^\"\\\n]|\\.)*+\"?|'[^'\n]*+'?|`[^`\n]*+`?|\[hidden\]|[^\s,\])]++")
+# ORCH-5888: in program code an unquoted list item after the quoted flag is a name (`"--token", rel.token`),
+# never a written value. Only a whole plain or dotted name of letters and `_` the list goes on after: a word
+# with a digit stays a value (a commented-out line may hold one).
+_NAME_ITEM = re.compile(r"[A-Za-z_]++(?:\.[A-Za-z_]++)*+(?=\s*+[,)\]])")
 # A shell argument can concatenate quoted and bare pieces. Hide the whole argument, including curly
 # quotes copied from prose, rather than leaving the piece after a closing quote visible (ORCH-2952).
 _FLAG_VAL = re.compile(
@@ -525,8 +616,9 @@ def _flag_placeholder(text: str, pos: int, end: int) -> int | None:
     return None
 
 
-def _flag_values(text: str) -> list[tuple[int, int]]:
-    """(start, end) of every secret flag value in text, unsorted; values may overlap."""
+def _flag_values(text: str, code: bool = False) -> list[tuple[int, int]]:
+    """(start, end) of every secret flag value in text, unsorted; values may overlap. code=True: the text is
+    program code, so a name as the next list item is no value (_NAME_ITEM)."""
     spans = []
     pos, eol = 0, -1
     while (flag := _LONG_FLAG.search(text, pos)) is not None:
@@ -535,6 +627,8 @@ def _flag_values(text: str) -> list[tuple[int, int]]:
             eol = _line_end(text, pos)
         if not secret_name(flag.group(1)) or (text.startswith(_NEXT_FLAG, pos) and flag.group(0)[-1] != "="):
             continue  # a plain flag, or a secret one with no value: --password --token x, "--password", "--x"
+        if code and flag.group("item") is not None and _NAME_ITEM.match(text, pos, eol):
+            continue
         if (ph := _flag_placeholder(text, pos, eol)) is not None:
             pos = ph  # --token <token>, --token=$ORCH_TOKEN: names the value, nothing to hide
             continue
@@ -557,10 +651,10 @@ def _flag_values(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _hide_flag_values(t: str) -> str:
+def _hide_flag_values(t: str, code: bool = False) -> str:
     """Each secret flag value becomes [hidden] (overlapping values become one); the flag itself stays."""
     out, last = [], 0
-    for start, end in sorted(_flag_values(t)):
+    for start, end in sorted(_flag_values(t, code)):
         if start >= last:
             out += [t[last:start], HIDDEN]
         last = max(last, end)
@@ -924,15 +1018,16 @@ _SPACED_VALUES = (
 #   values still read every byte (#997).
 # Over-redaction is accepted (fail safe): `--token-count 512`, `use --token to set it` hide the next word,
 # `bypass=1`, `compass: north` and the rest of a `token: ...` line are hidden.
-def _scrub_text(t: str, kv: bool = True) -> str:
-    """kv=False leaves `name: value` pairs to the caller (secretscan's file scan of code, ORCH-2499)."""
+def _scrub_text(t: str, kv: bool = True, code: bool = False) -> str:
+    """kv=False leaves `name: value` pairs to the caller (secretscan's file scan of code, ORCH-2499).
+    code=True: the text is program code (_flag_values)."""
     for rx in _SECRET_PATTERNS:
         t = rx.sub(HIDDEN, t)
     if kv:
         t = _SECRET_KV.sub(lambda m: m.group(1) + m.group(2) + HIDDEN, t)
     for rx in _SPACED_VALUES:
         t = rx.sub(lambda m: m.group(0)[: m.start("v") - m.start()] + HIDDEN, t)
-    return _hide_flag_values(t)
+    return _hide_flag_values(t, code)
 
 
 def _clip(text: str, n: int, h=None) -> str:
