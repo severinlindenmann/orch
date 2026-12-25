@@ -499,3 +499,49 @@ test('a click-through leaves no route on the context for the next one, also when
     assert.deepEqual(did, ['page closed', 'routes off']);
   }
 });
+
+// 25 Dec, group #6555: a tab d-addon-own-kit left open when it failed took the one answer of z-update's update
+test('the next click-through of a lane starts on a new context: no tab, no page state of the one before', async () => {
+  const { cleanContext } = require('../clickthrough/run.cjs');
+  const did = [], signed = { cookies: [], origins: [] }, next = {};
+  const browser = { newContext: async o => { did.push(['new', o.storageState]); return next; } };
+  const old = tabs => ({ pages: () => Array(tabs).fill({}), close: async () => { did.push(['closed']); } });
+  const said = [];
+  assert.equal(await cleanContext(browser, old(1), signed, 'd-addon-own-kit.cjs', l => said.push(l)), next);
+  assert.deepEqual(did, [['closed'], ['new', signed]], 'the old one is closed first, the new one is signed in');
+  assert.match(said.join(), /after d-addon-own-kit\.cjs: closed 1 tab it left open/);
+  await cleanContext(browser, old(0), signed, 'quiet.cjs', l => said.push(l));
+  assert.equal(said.length, 1, 'nothing left open: nothing said');
+});
+
+test('after a click-through every file of the demo home is as seeded, except what the running server owns', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { seedState, restoreSeed } = require('../clickthrough/run.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-home-'));
+  const at = f => path.join(dir, ...f.split('/'));
+  const write = (f, text) => { fs.mkdirSync(path.dirname(at(f)), { recursive: true }); fs.writeFileSync(at(f), text); };
+  const read = f => (fs.existsSync(at(f)) ? fs.readFileSync(at(f), 'utf8') : null);
+  try {
+    const ticket = 'Pilatus/.orch/tickets/t_lunch1.json';
+    write(ticket, '{"title": "Plan the team lunch"}');
+    write('Pilatus/.orch/ticket-counter.json', '{"next": 5}');
+    write('orch/keys/k/dashboard-sessions.json', 'old');
+    const srv = { dir }, seed = seedState(srv), log = [];
+    const restore = () => restoreSeed(srv, seed, 'a-middle-width.cjs', l => log.push(l), () => {});
+    assert.deepEqual(restore(), [], 'nothing changed: nothing put back');
+    write(ticket, '{"title": "Plan the team lunch", "status": "done"}');
+    fs.rmSync(at('Pilatus/.orch/ticket-counter.json'));
+    write('Pilatus/.orch/tickets/t_lunch2.json', '{"title": "Plan the team lunch on Friday"}');
+    write('Pilatus/.orch/run/relay/webhook-log.json', '{"m_mid": {}}');
+    const server = ['orch/keys/k/dashboard-sessions.json', 'Pilatus/.orch/run/bg/service.json', 'Pilatus/.orch/run/dashboard/last-state.gz', 'fake-agent.log'];
+    for (const f of server) write(f, 'new');
+    assert.deepEqual(restore(), ['put 4 files back']);
+    assert.match(log.join(), /after a-middle-width\.cjs: put 4 files back/);
+    assert.equal(read(ticket), '{"title": "Plan the team lunch"}');
+    assert.equal(read('Pilatus/.orch/ticket-counter.json'), '{"next": 5}', 'a removed file comes back');
+    assert.equal(read('Pilatus/.orch/tickets/t_lunch2.json'), null, 'a ticket it made is gone');
+    assert.equal(read('Pilatus/.orch/run/relay/webhook-log.json'), null, 'the calls of its webhook are gone');
+    for (const f of server) assert.equal(read(f), 'new', f + ' is the running server\'s own');
+    assert.deepEqual(restore(), [], 'as seeded again');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

@@ -107,6 +107,10 @@ module.exports = {
   the newer state after, so poll for what you expect instead of sleeping (`waitForTimeout`) and reading once.
 - `slowOk(address)`: an add-on page's GET that may answer 503 while its first answer is built (the page says Try
   again) is no error; a RegExp names every address it matches.
+- Each click-through starts clean on its lane: a new browser context (no tab, route or page state of the one before), and
+  every file of the demo home as seeded (tickets, add-ons, settings, usage, webhooks). Only what the running server owns
+  stays: sessions, run records, logs. To look for something that is left behind all the same, run a part on one lane:
+  `CLICKTHROUGH_LANES=1 node workspace-addons/dashboard/clickthrough/run.cjs --part 2/2`.
 - A click-through that leaves the browser logged out (a failed login step) does not spoil the lane: after each
   one the runner checks the browser still reads the state and holds the page secret, else logs in again.
 - After each click-through the runner also puts back what would change a later one: the workspace settings
