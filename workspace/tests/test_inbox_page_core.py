@@ -1,8 +1,7 @@
 """ORCH-4002: what the Inbox page needs from the core.
 
 File details (time taken, camera, place) read from the kept original; Undo of a put (back into the Inbox);
-per-source decisions ("You accepted 41 of 44") and the switch that unlocks after 30 of them; the waiting
-count.
+per-source decisions ("You accepted 41 of 44") and the switch per source; the waiting count.
 """
 
 from __future__ import annotations
@@ -134,6 +133,99 @@ def test_back_to_inbox_undoes_a_put_and_the_item_can_go_again(proj):
     assert len(again["put"]) == 2, "taken back items can be put on the same ticket again"
 
 
+def _files(proj, tid):
+    return {f["name"]: (proj / f["path"]).read_bytes() for f in tickets.artifacts_list(proj, tid)}
+
+
+def _drop_on(proj, tid, *files):
+    d = inbox_drop.drop(proj, list(files), by=ME)
+    inbox_drop.put(proj, [d["batch"]], tid, how="person", by=ME, to_closed=True)
+    return d["batch"]
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_undo_takes_the_files_off_and_adding_again_gives_one_copy(proj, closed):
+    """ORCH-5453: also on a closed ticket, which stays closed."""
+    tid = tickets.create(proj, "Kitchen", ME)["id"]
+    if closed:
+        tickets.set_status(proj, tid, "dropped", ME)
+    batch = _drop_on(proj, tid, ("a.txt", b"one"), ("b.txt", b"two"))
+    assert set(_files(proj, tid)) == {"a.txt", "b.txt"}
+    r = inbox_drop.back_to_inbox(proj, [batch], by=ME)
+    assert _files(proj, tid) == {} and r["files_kept"] == []
+    inbox_drop.delete(proj, [batch], by=ME)  # the ticket page's Undo does both
+    _drop_on(proj, tid, ("a.txt", b"one"), ("b.txt", b"two"))
+    assert set(_files(proj, tid)) == {"a.txt", "b.txt"}
+    assert (tickets.load(proj, tid)["status"] == "dropped") is closed
+
+
+def test_dropping_a_deleted_item_again_brings_it_back_only_for_a_person(proj):
+    d = inbox_drop.drop(proj, [("a.txt", b"one")], by=ME, batch="b_first00")
+    inbox_drop.delete(proj, [d["batch"]], by=ME)
+    r = inbox_drop.drop(proj, [("other name.txt", b"one")], by=ME, batch="b_second0")
+    assert r["items"][0]["id"] == d["items"][0]["id"]
+    row = inbox_drop.listing(proj)["groups"][0]
+    assert row["batch"] == "b_second0" and row["items"][0]["files"][0]["name"] == "other name.txt"
+    inbox_drop.drop(proj, [("a.txt", b"one")], by=ME, batch="b_third00")  # it waits: the newest group has it
+    assert [g["batch"] for g in inbox_drop.listing(proj)["groups"]] == ["b_third00"]
+
+    for source, batch in (("webhook", None), ("phone", "b_phone000")):  # a retry leaves the bin alone
+        kw = {"source": source, "frm": "x", "by": "orch", "batch": batch}
+        x = inbox_drop.drop(proj, [("w.txt", source.encode())], **kw)
+        inbox_drop.delete(proj, [x["batch"]], by=ME)
+        inbox_drop.drop(proj, [("w.txt", source.encode())], **kw)
+        assert inbox_drop.waiting_count(proj) == 1
+
+
+def test_undo_leaves_a_file_that_was_there_before(proj):
+    tid = tickets.create(proj, "Kitchen", ME)["id"]
+    tickets.attach(proj, tid, "a.txt", b"one", ME)  # the same name and the same bytes
+    batch = _drop_on(proj, tid, ("a.txt", b"one"))
+    assert set(_files(proj, tid)) == {"a.txt", "a (2).txt"}
+    inbox_drop.back_to_inbox(proj, [batch], by=ME)
+    assert _files(proj, tid) == {"a.txt": b"one"}
+
+
+@pytest.mark.parametrize(
+    "use",
+    [
+        {"checklist": [{"text": "Read a.txt"}]},
+        {"checklist": [{"text": "x", "evidence": [{"type": "file", "source": "artifacts/a.txt"}]}]},
+        {"questions": [{"text": "Which?", "card": {"files": [{"ref": "artifacts/a.txt"}]}}]},
+        {"summary": "The numbers are in A.TXT."},
+        {"note": "See artifacts/a.txt"},
+    ],
+)
+def test_a_file_the_work_names_is_in_use(use):
+    assert tickets.names_file(use, "a.txt")
+
+
+def test_other_names_and_the_request_do_not_use_the_file():
+    other = {
+        "title": "Read a.txt",
+        "note": "a.txt comes later",
+        "history": [{"text": "Attached a.txt"}],
+        "summary": "data.txt, a.txt.bak and a (2).txt are done",
+    }
+    assert not tickets.names_file(other, "a.txt")
+    assert tickets.names_file({"refs": [{"url": "artifacts/my%20plan.txt"}]}, "my plan.txt")
+
+
+def test_undo_keeps_a_file_used_as_evidence_or_changed_since(proj):
+    tid = tickets.create(proj, "Kitchen", ME)["id"]
+    batch = _drop_on(proj, tid, ("a.txt", b"one"), ("b.txt", b"two"), ("c.txt", b"three"))
+    tickets.artifacts_path(proj, tid).joinpath("b.txt").write_bytes(b"two, edited")
+
+    def use(tk):
+        tk["summary"] = "The offer is in a.txt."
+
+    tickets.apply_op(proj, tid, use, by=ME)
+    r = inbox_drop.back_to_inbox(proj, [batch], by=ME)
+    assert _files(proj, tid) == {"a.txt": b"one", "b.txt": b"two, edited"}
+    assert sorted(r["files_kept"]) == ["a.txt", "b.txt"]
+    assert "Still on the ticket" in tickets.load(proj, tid)["history"][-1]["text"]
+
+
 def test_only_a_person_takes_back_and_only_what_is_on_a_ticket(proj):
     d = inbox_drop.drop(proj, text="waiting", by=ME)
     with pytest.raises(Refused, match="is on a ticket|not on a ticket"):
@@ -173,21 +265,22 @@ def test_accepting_a_proposal_counts(proj, monkeypatch):
     assert inbox_drop.listing(proj)["decisions"]["computer"] == {"decided": 1, "accepted": 1}
 
 
-def test_the_switch_unlocks_after_30_decisions_off_always_works(proj, monkeypatch):
-    with pytest.raises(Refused, match="Decide 30 more"):
-        inbox_drop.set_sort(proj, ["phone"], True, 80, by=ME)
+def test_a_person_turns_any_source_on_at_once(proj):
+    """ORCH-4547: no 30 decisions first, for sources from outside too; still a person only."""
+    assert inbox_drop.listing(proj)["decisions"] == {} and config.sort_on(proj) == []
+    with pytest.raises(Refused, match="Only a person"):
+        inbox_drop.set_sort(proj, ["mail"], True, 80, by="agent:claude")
+    assert inbox_drop.set_sort(proj, ["mail"], True, 90, by=ME)["outside"] is True
+    assert config.sort_on(proj) == ["mail"]
+    assert config.sort_sure_all(proj)["by_source"] == {}, "only a booking code counts: no level is kept"
+    assert inbox_drop.set_sort(proj, ["phone"], True, None, by=ME)["outside"] is False
     with pytest.raises(Refused, match="Only a person"):
         inbox_drop.set_sort(proj, ["phone"], False, None, by="agent:claude")
     r = inbox_drop.set_sort(proj, ["phone"], False, None, by=ME)
     assert r["on"] is False and "phone" not in config.sort_on(proj)
-    monkeypatch.setattr(
-        inbox_drop,
-        "decisions",
-        lambda rows: {"tool": {"decided": 20, "accepted": 19}, "workspace": {"decided": 10, "accepted": 9}},
-    )
     r = inbox_drop.set_sort(proj, ["tool", "workspace"], True, 70, by=ME)
     assert set(config.sort_on(proj)) >= {"tool", "workspace"}
-    assert config.sort_sure(proj, "tool") == 70 and config.sort_sure(proj, "phone") == 80
+    assert config.sort_sure(proj, "workspace") == 70 and config.sort_sure(proj, "phone") == 80
     assert config.sort_mode(proj) == "suggest"
     inbox_drop.set_sort(proj, ["tool"], False, None, by=ME)
     assert "tool" not in config.sort_on(proj) and "workspace" in config.sort_on(proj)
@@ -200,6 +293,13 @@ def test_cli_back_and_sort(proj, run):
     assert run("inbox", "put", mid, tid)[0] == 0
     code, out, _ = run("inbox", "back", mid, "--json")
     assert code == 0 and json.loads(out)["back"] == [mid]
-    code, _, err = run("inbox", "sort", "phone", "on")
-    assert code == 2 and "Decide 30 more" in err
+    code, out, _ = run("inbox", "sort", "phone", "on")
+    assert code == 0 and "faked" not in out
     assert run("inbox", "sort", "phone", "off")[0] == 0
+    code, out, _ = run("inbox", "sort", "mail", "on", "--sure", "70")
+    assert code == 0 and "only a clear booking code" in out and "% sure" not in out
+    assert inbox_drop.OUTSIDE_NOTE in out
+    code, out, _ = run("inbox", "sort", "tool", "workspace", "on", "--sure", "70")
+    assert code == 0 and "at least 70% sure; only a clear booking code for tool" in out
+    code, out, _ = run("inbox", "sort", "mail", "off")
+    assert code == 0 and "faked" not in out

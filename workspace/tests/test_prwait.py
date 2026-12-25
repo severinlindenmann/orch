@@ -740,6 +740,54 @@ def test_a_missing_required_check_is_waited_for_while_a_run_is_still_open():
     assert not v.green and "still waiting" in v.why and "unfinished workflow runs: ci" in v.why
 
 
+def _machine_case(mac_state, polls_waiting, then_green=True):
+    done = [{"name": n, "state": "SUCCESS", "bucket": "pass"} for n in ("light", "needed")]
+    waiting = [*done[:1], {"name": "smoke (macos-15)", "state": mac_state, "bucket": "pending"}]
+    end = [[*done, {"name": "smoke (macos-15)", "state": "SUCCESS", "bucket": "pass"}]] if then_green else []
+    return prwait.Replay({"required": ["needed"], "polls": [waiting] * polls_waiting + end})
+
+
+def test_a_check_that_only_waits_for_a_machine_is_waited_for_past_the_hour():
+    """23 Dec (ORCH-5099): queue groups 5961 and 5980 had every check green but the macOS smoke, which GitHub
+    had not started for an hour (its macOS machines were busy). The group was closed unmerged and the next
+    one went to the back of the same line: nothing merged for hours. Nothing failed and nothing runs: the
+    wait goes on, and the group is green when the check gets its machine and passes."""
+    src = _machine_case("QUEUED", 75)
+    src.url = PR
+    v = prwait.wait(src, queue=True)
+    assert v.green, v.line()
+    assert src.t > prwait.TIMEOUT_SECS
+    late = [text for at, text in src.said if at >= prwait.TIMEOUT_SECS]
+    assert late and all("waits for a machine at GitHub" in x for x in late)
+    assert not any("waits for a machine" in text for at, text in src.said if at < prwait.TIMEOUT_SECS)
+
+
+def test_a_check_that_never_gets_a_machine_ends_the_wait_without_a_verdict():
+    src = _machine_case("QUEUED", 1, then_green=False)
+    v = prwait.wait(src, queue=True)
+    assert not v.green and v.unknown and "still waiting" in v.why
+    limit = prwait.TIMEOUT_SECS + prwait.MACHINE_WAIT_SECS
+    assert limit <= src.t < limit + 3 * prwait.POLL_SECS
+
+
+@pytest.mark.parametrize("state", ["IN_PROGRESS", "PENDING", "WAITING"])
+def test_a_check_that_runs_is_given_up_at_the_hour_as_before(state):
+    src = _machine_case(state, 1, then_green=False)
+    v = prwait.wait(src, queue=True)
+    assert not v.green and v.unknown and "still waiting" in v.why
+    assert prwait.TIMEOUT_SECS <= src.t < prwait.TIMEOUT_SECS + 3 * prwait.POLL_SECS
+
+
+def test_a_red_check_beside_one_that_waits_for_a_machine_is_not_waited_past_the_hour():
+    """Outside the queue the wait lets the rest end; with a red check there is nothing to wait longer for."""
+    red = [{"name": "light", "state": "FAILURE", "bucket": "fail"},
+           {"name": "smoke (macos-15)", "state": "QUEUED", "bucket": "pending"}]  # fmt: skip
+    src = prwait.Replay({"required": ["needed"], "polls": [red]})
+    v = prwait.wait(src)
+    assert not v.green and "still waiting" in v.why
+    assert src.t < prwait.TIMEOUT_SECS + 3 * prwait.POLL_SECS
+
+
 def test_overlap_while_ci_is_jammed_does_not_take_develop_in(fake_gh):
     """ORCH-454: taking develop in starts every check again; never while 20 or more jobs wait."""
     pulls, merges = fake_gh
@@ -910,3 +958,41 @@ def test_live_look_ends_the_wait_once_the_run_finished(monkeypatch):
     src.gh_json = lambda *args: answers.get(args[1])
     checks, open_runs = src.look()
     assert open_runs == "" and checks[0]["bucket"] == "pass" and src.last == checks
+
+
+def _seen_then_lost(lost_polls, last):
+    """A queue group whose checks run for 20 minutes, then GitHub answers `lost_polls` looks with nothing."""
+    going = [_c("build", "PENDING"), _c("lint", "SUCCESS")]
+    polls = [going] * 20 + [[]] * lost_polls + [[_c("build", last), _c("lint", "SUCCESS")]]
+    return prwait.Replay({"repo": "acme/app", "isDraft": False, "required": [], "polls": polls})
+
+
+def test_one_empty_answer_after_the_checks_were_seen_is_not_no_checks():
+    """ORCH-4786: group #5734 showed 73 checks for 22 minutes; one failed read closed it as "no checks after
+    1413s", because that long after the start any empty answer counted as none."""
+    v = prwait.wait(_seen_then_lost(3, "SUCCESS"), queue=True)
+    assert v.green, v.why
+    v = prwait.wait(_seen_then_lost(3, "FAILURE"))
+    assert not v.green and not v.unknown and "build FAILURE" in v.why
+
+
+def test_checks_that_never_come_back_end_at_the_time_limit_as_unknown():
+    src = _seen_then_lost(500, "SUCCESS")
+    v = prwait.wait(src)
+    assert not v.green and v.unknown and "did not list the checks at the last look" in v.why
+    assert any("just now; looking again" in text for _, text in src.said)
+
+
+def test_a_failed_read_of_the_checks_is_told_apart_from_no_checks(monkeypatch):
+    monkeypatch.setattr(prwait.shutil, "which", lambda name: "/usr/bin/gh")
+    src = prwait.Live("https://github.com/acme/app/pull/1")
+    monkeypatch.setattr(src, "view", lambda: None)
+    for out, err, unread in (
+        ("", "HTTP 502: Bad Gateway", True),
+        ("<html>", "", True),
+        ("", "no checks reported on the 'x' branch", False),
+        ("[]", "", False),
+    ):
+        got = subprocess.CompletedProcess([], 1, out, err)
+        monkeypatch.setattr(prwait, "_run", lambda argv, timeout=30, got=got: got)
+        assert src.look()[0] == [] and src.unread is unread

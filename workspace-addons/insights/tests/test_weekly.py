@@ -107,7 +107,7 @@ def test_cli_week(week_ws, capsys):
     assert cli.main(["--dir", str(week_ws), "week"]) == 0
     out = capsys.readouterr().out
     assert out.startswith("Last 7 days\n") and "Blocked now: 1" in out
-    assert "Next: look at a stuck ticket with `orch ticket show ORCH-aaa006`." in out
+    assert "Next: look at a blocked ticket with `orch ticket show ORCH-aaa006`." in out
 
 
 def test_route_reads_the_cli_answer(server, fake_orch):
@@ -188,13 +188,13 @@ def test_a_stopped_login_is_one_blocked_row_like_home(week_ws, monkeypatch, caps
     monkeypatch.setattr(health, "last", lambda root: {"schema": "orch.health/1", "items": [login]})
     answer = weekly.collect(week_ws, NOW)
     assert answer["stuck"] == [
-        {"key": "", "title": "The Codex login stopped working.", "why": "blocked"},
+        {"key": "", "title": "Your helper's sign-in stopped working.", "why": "blocked"},
         {"key": "ORCH-aaa006", "title": "Ticket t_aaa006", "why": "question"},
     ]
     v = weekly.view(answer)
     assert v["stuck"] == 2 and [r["why"] for r in v["stuck_rows"]] == ["Blocked", "Question waits"]
     out = weekly.text(v)
-    assert "Blocked now: 2\n  The Codex login stopped working. (Blocked)\n" in out
+    assert "Blocked now: 2\n  Your helper's sign-in stopped working. (Blocked)\n" in out
     assert "orch ticket show ORCH-aaa006" in out, "the next step names a ticket, never the login row"
 
 

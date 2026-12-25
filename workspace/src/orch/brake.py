@@ -63,13 +63,18 @@ def clean_reason(reason: str | None) -> str | None:
 
 
 def pause(root: Path, by: str, reason: str | None = None) -> dict:
-    """Pause automation. Pausing again keeps the first record (who paused it, when and why)."""
+    """Pause automation. Pausing again keeps the first record (who paused it, when and why); only a person
+    pausing over a pause no person set puts their name on it, so no helper lifts it afterwards (ORCH-5171)."""
     rec = paused(root)
+    stamp = {"by": by, "at": datetime.now(UTC).isoformat(timespec="seconds")}
     if rec is None:
-        rec = {"by": by, "at": datetime.now(UTC).isoformat(timespec="seconds")}
+        rec = stamp
         why = clean_reason(reason)
         if why:
             rec["reason"] = why
+        _write(_paused_path(root), rec)
+    elif by.startswith("human:") and not str(rec.get("by") or "").startswith("human:"):
+        rec = {**rec, **stamp}
         _write(_paused_path(root), rec)
     return rec
 
@@ -80,6 +85,20 @@ def paused_words(rec: dict) -> str:
     if not why:
         return PAUSED_REFUSAL
     return f"Automation is paused in this workspace: {why.rstrip('.')}. Turn it back on with: orch resume."
+
+
+def refuse_helper_resume(root: Path, by: str) -> None:
+    """ORCH-5171: the pause is the person's brake on helpers (R8.6), so a helper never lifts a pause a person
+    set. A helper is an agent tool or an orch run in the environment, or a caller that names itself
+    agent:<tool>; a pause a helper set itself, it may lift."""
+    rec = paused(root)
+    if rec is None or not str(rec.get("by") or "").startswith("human:"):
+        return
+    if tickets._helper_tool() or (by.startswith("agent:") and by != "agent:unknown"):
+        raise Refused(
+            "A person paused automation in this workspace, so only a person turns it back on. "
+            "Ask them to run orch resume, or to click Turn on in the dashboard."
+        )
 
 
 def resume(root: Path, by: str | None = None) -> bool:
@@ -164,11 +183,17 @@ def check_start(root: Path, tid: str, by: str, count: bool = True) -> None:
     """Called by runs.start before anything is planned: refuse an automatic start while paused or over the
     cap; with count, count an automatic start that goes ahead (runs.start counts later, with count_start,
     once the start really began). A person's start passes untouched."""
+    from orch import crashstop
+
     if is_person(by):
+        with contextlib.suppress(Exception):  # ORCH-4721: a person's start ends the stop after two crashes
+            crashstop.clear(root, tid)
         return
     rec = paused(root)
     if rec is not None:
         raise Refused(paused_words(rec))
+    if crashstop.held(root, tid):
+        raise Refused(crashstop.REFUSED)
     msg = (
         f"This ticket already ran {CAP_PER_DAY} times on its own today; "
         "start it yourself or wait until tomorrow."

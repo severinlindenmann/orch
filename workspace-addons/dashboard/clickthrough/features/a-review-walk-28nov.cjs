@@ -6,19 +6,25 @@
 // - O-04 / W-042: at phone width the card comes first and the list after it in the same page;
 // - W-039: Esc closes the ticket beside the card and the page stays where it was;
 // - W-043: a paused automation is one line on top; "Turn on" turns it on again (orch resume) with one click.
+const fs = require('node:fs');
+const path = require('node:path');
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
 module.exports = {
   name: 'Review: card first, five rows with Next five and All, no Compare, the paused line with Turn on',
   covers: ['pause.resume', 'page:review'],
-  async run({page, open, reload, act, orch, orchAsPerson, python, until, must, shot}) {
+  async run({page, open, reload, act, orch, orchAsPerson, python, until, must, shot, workspace}) {
     const made = [];
     try { await walk(); } finally { tidy(); }
     // the tickets made here are closed again, so later click-throughs find the lists they expect
     function tidy() { for (const tid of made) { try { orchAsPerson('ticket', 'status', tid, 'dropped'); } catch (e) { /* already closed */ } } }
     async function walk() {
+    // each menu has a picture: results with nothing to look at would stand as one card (ORCH-4902), and this walk is about the list
+    fs.writeFileSync(path.join(workspace, 'menu-walk.png'), PNG);
     for (let i = 1; i <= 8; i++) {
       const tid = python('import sys; from pathlib import Path; from orch import tickets; print(tickets.create(Path.cwd(), sys.argv[1], "agent:standin")["id"])', 'Walk ' + i + ': menu for week ' + i).trim();
       orch('check', 'add', tid, 'Write the menu');
-      orch('check', 'done', tid, 'c1', '--note', 'Menu ' + i + ' written.');
+      orch('check', 'done', tid, 'c1', '--note', 'Menu ' + i + ' written.', '--file', 'menu-walk.png');
       orch('ticket', 'summary', tid, 'Week ' + i + ' has six dishes with seasonal vegetables.');
       orch('ticket', 'status', tid, 'done');
       made.push(tid);
@@ -33,10 +39,14 @@ module.exports = {
     must(await rows.count() + await side.locator('[data-review-group]').count() === 5, 'five rows at first, not ' + (await rows.count()));
     must((await side.locator('.review-list-head').innerText()).includes(total + ' waiting'), 'the list head says how many wait');
     must(await page.getByRole('button', {name:/^Compare$/}).count() === 0 && await page.locator('.review-tick-box').count() === 0, 'no Compare button and no ticks');
-    // W-003: one number in the menu badge and the heading
-    const nums = await page.evaluate(() => ({
-      badge: Number(document.querySelector('.sidebar a[href="#review"] .count')?.textContent || 0),
-      line: Number((/(\d+) things? needs? you/.exec(document.querySelector('main [data-key="heading"]')?.innerText || '') || [])[1] || 0)}));
+    // W-003: one number in the menu badge and the heading (ORCH-5059: "N answers get work moving again. The other M can
+    // wait." adds up to it)
+    const nums = await page.evaluate(() => {
+      const s = document.querySelector('main [data-key="heading"]')?.innerText || '';
+      const of = re => Number((re.exec(s) || [])[1] || 0);
+      return {badge: Number(document.querySelector('.sidebar a[href="#review"] .count')?.textContent || 0),
+        line: of(/(\d+) things? needs? you/) || of(/(\d+) answers? gets? work/) + (/One other can wait/.test(s) ? 1 : of(/The other (\d+) can wait/))};
+    });
     must(nums.badge > 0 && nums.badge === nums.line, 'the heading says ' + nums.line + ', the menu badge ' + nums.badge);
     // W-036: the card and its buttons are on screen without scrolling, and the Reviewer's history is not on Waiting
     must(await page.locator('[data-key="review-accepted"]').count() === 0, "the Reviewer's history is on Waiting");
@@ -65,16 +75,19 @@ module.exports = {
     // a row opens its card
     await side.locator('[data-review-row]', {hasText:'Week 7'}).first().click();
     await page.locator('.swipe-card:not(.under):not(.under2)', {hasText:'Week 7'}).first().waitFor();
-    must((await side.locator('[data-review-row][aria-current="true"]').innerText()).includes('Week 7'), 'the row of the card on screen is marked');
+    must((await side.locator('[data-review-row][aria-current="true"]').innerText()).includes('menu for week 7'), 'the row of the card on screen is marked');
     await side.getByRole('button', {name:'First five'}).click();
     must(JSON.stringify(await shownRows()) === JSON.stringify(page1), 'First five does not show the first rows again');
     // W-003: answer one card: the menu badge, the heading, the Waiting tab and the list drop together at once (the
     // answer itself is saved after the Undo time); Undo brings all four back
-    const numbers = () => page.evaluate(() => ({
-      badge: Number(document.querySelector('.sidebar a[href="#review"] .count')?.textContent || 0),
-      line: Number((/(\d+) things? needs? you/.exec(document.querySelector('main [data-key="heading"]')?.innerText || '') || [])[1] || 0),
-      tab: Number(document.querySelector('[data-review-nav] button[data-show="deck"] .meta')?.textContent || 0),
-      list: Number(document.querySelector('[data-review-queue]')?.dataset.reviewTotal || 0)}));
+    const numbers = () => page.evaluate(() => {
+      const s = document.querySelector('main [data-key="heading"]')?.innerText || '';
+      const of = re => Number((re.exec(s) || [])[1] || 0);
+      return {badge: Number(document.querySelector('.sidebar a[href="#review"] .count')?.textContent || 0),
+        line: of(/(\d+) things? needs? you/) || of(/(\d+) answers? gets? work/) + (/One other can wait/.test(s) ? 1 : of(/The other (\d+) can wait/)),
+        tab: Number(document.querySelector('[data-review-nav] button[data-show="deck"] .meta')?.textContent || 0),
+        list: Number(document.querySelector('[data-review-queue]')?.dataset.reviewTotal || 0)};
+    });
     const n0 = await numbers();
     await side.getByRole('button', {name:/^All /}).click();
     await side.locator('[data-review-row]', {hasText:'Week 2'}).first().click();
@@ -148,12 +161,11 @@ module.exports = {
       return {head: t('.swipe-head'), preview: t('.swipe-preview'), foot: t('.swipe-foot:not(.empty)'), acts: Math.round(document.querySelector('.swipe-actions').getBoundingClientRect().top + scrollY), cardEnd: Math.round(c.getBoundingClientRect().bottom + scrollY)};
     });
     must(read.head != null && (read.preview == null || read.head < read.preview) && (read.foot == null || (read.foot > read.head && (read.preview == null || read.foot > read.preview))), 'the phone card is not question, evidence, explanation: ' + JSON.stringify(read));
-    // O-06: the phone's own list (Needs you · 1 of N) has no Compare and no ticks either
-    await page.locator('.swipe-jump-all').click();
-    const over = page.locator('.swipe-overview');
+    // O-06: the phone's own list (the row above the card opens it, ORCH-4905) has no Compare and no ticks either
+    await page.locator('.review-bar-list').click();
+    const over = page.locator('dialog[data-review-sheet]');
     await over.locator('.review-row').first().waitFor();
     must(await over.getByRole('button', {name:/Compare/}).count() === 0 && await over.locator('.review-tick-box').count() === 0, 'the phone list has Compare');
-    await shot('phone-list');
     await over.getByRole('button', {name:'Close'}).click();
     await over.waitFor({state:'detached'});
     // the keyboard reaches the card before the list (W-036): the first stops inside the page are the switch (Waiting,

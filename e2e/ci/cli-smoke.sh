@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CLI smoke for CI (R1.6, R3.4): orch is already installed (install.sh / install.ps1) and on PATH.
 # Runs in a test folder (under .orch-test in the home) whose name has a space and an umlaut. bash on all three OSes (Git Bash on Windows).
-#   cli-smoke.sh <addon-name>      # the add-on to add and remove again (default: focus)
+#   cli-smoke.sh <addon-name>      # a built-in add-on to add and remove again (default: focus)
 set -eu
 ADDON="${1:-focus}"
 # Never the real ~/.orch-tool: orch's per-machine folder is a temp folder under the home, and strict mode makes any
@@ -102,7 +102,14 @@ run_wait orch addon add "$ADDON" --yes
 orch addon list
 step "addon remove $ADDON"
 run_wait orch addon remove "$ADDON"
-run_wait orch addon uninstall "$ADDON"
+step "$ADDON is built in: uninstall is refused"
+if out="$(orch addon uninstall "$ADDON" 2>&1)"; then echo "$out"; echo "$ADDON was uninstalled"; exit 1; fi
+echo "$out"
+case "$out" in *"not remove it"*) ;; *) exit 1 ;; esac
+step "an add-on from orch: add, remove, uninstall"
+run_wait orch addon add insights --yes
+run_wait orch addon remove insights
+run_wait orch addon uninstall insights
 step "uninstall orch"
 uv tool uninstall orch-workspace
 hash -r

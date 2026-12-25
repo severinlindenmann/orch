@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import stat
 import sys
 from pathlib import Path
@@ -417,6 +418,8 @@ def _scan(args, root: Path) -> None:
     if inside and found[0]["kind"] != "keys-unreadable" and " on line " in text:
         text = text.replace(" on line ", " in a file inside it on line ", 1)
     err = Refused(text)
+    if len(found) > 1 and path is not None and not getattr(args, "json", False):
+        err.hint = f"orch secret scan {shlex.quote(str(path))} --json"  # every place at once (ORCH-4719)
     err.extra = {"code": "refused", "found": found, **({"inside": True} if inside else {})}
     raise err
 
@@ -466,7 +469,7 @@ def dispatch(args, root: Path) -> bool:
             "ticket-remove",
         )  # fmt: skip  (ticket-add widens: a person only)
         if not lowering:  # a helper may switch access off, never overwrite or remove a key or widen a profile
-            renew.not_helper(who)
+            renew.not_helper(who, renew.KEY_PERSON_ONLY)
         extra: dict = {}
         if action == "add":
             if args.file is not None and args.type != "key-file":
