@@ -47,7 +47,8 @@
   (dispatcher.why_not), one a person stopped, or one that stopped more than CONTINUE_WITHIN ago.
 
 Every action is a line in the ticket's history. Nothing else happens while automation is paused
-(`orch pause`). No daemon: a repeating script runs the pass. A session with input still waiting to go in, a
+(`orch pause`). The pass runs by itself while the dispatcher is on (ownpasses), or from a repeating script.
+A session with input still waiting to go in, a
 running command (a CI watcher, a test run), helpers of its own still running in the background, a question on
 its screen, or a person who typed to it in its window in the last bgwork.TALK_MINUTES is never touched
 (ORCH-267).
@@ -997,10 +998,13 @@ def _wait_again(root: Path, tid: str, w: dict, here: bool) -> None:
         tickets.apply_op(root, tid, op, by=BY)
 
 
-def run(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
+def run(root: Path, dry_run: bool = False, now: float | None = None, alone: bool = False) -> dict:
     """One pass: {"paused": bool, "actions": [...], "queue": [...]}. dry_run only says what it would do.
-    The pass holds the tend lock, so a live wrapper's own look (tend_own) never reminds the same helper."""
-    with _lock(root, 30.0):  # not had in time: the pass goes on (a wrapper only skips its look)
+    The pass holds the tend lock, so a live wrapper's own look (tend_own) never reminds the same helper.
+    alone (orch's own pass, ownpasses): never next to another pass; {"busy": True} when one is at work."""
+    with _lock(root, 30.0) as got:  # not had in time: the pass goes on (a wrapper only skips its look)
+        if alone and not got:
+            return {"paused": False, "busy": True, "actions": [], "queue": []}
         return _run(root, dry_run, now)
 
 

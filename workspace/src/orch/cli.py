@@ -116,6 +116,15 @@ def _needs_setup(root: Path) -> bool:
     return not (root / ".orch").is_dir()
 
 
+def _config_writes(args) -> bool:
+    """An `orch config` line that saves something: without `orch init` it would leave a folder with only
+    .orch/config.toml in it, half a workspace (ORCH-5341). The reading lines (get, changes, propose,
+    ask-when show) still answer."""
+    if args.cmd != "config":
+        return False
+    return args.sub in ("set", "agent") or (args.sub == "ask-when" and args.action != "show")
+
+
 def _find_root() -> Path:
     """The workspace root, always resolved (parent and child must agree on the string): ORCH_ROOT when set,
     else the nearest folder upwards with .orch/, else the current folder."""
@@ -1889,6 +1898,8 @@ def run(args: argparse.Namespace) -> None:
             data = {"ok": True, "refreshed": done, **({"notes": notes} if args.json and notes else {})}
             _out(args, data, "Refreshed: " + ", ".join(done or ["nothing"]))
     elif _module_runs(cmd):  # ORCH-2929: only the module that runs this command is imported
+        if _config_writes(args) and _needs_setup(root):
+            raise Refused(nextstep.NOT_SET_UP)  # before .orch/config.toml is written (ORCH-5341)
         _module(_OWNER[cmd]).dispatch(args, root)
     elif cmd == "job":
         from orch import cli_job

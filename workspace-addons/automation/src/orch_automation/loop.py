@@ -19,6 +19,7 @@ from pathlib import Path
 from . import fixcheck, orchcli, roles, scripts, service, startwaits, syncapproval
 from .cron import fmt, is_due, last_due, next_after, parse, valid
 from .orchcli import tickets as read_tickets
+from .ownpasses import by_repeats
 from .plain import daily_or_slower, workspace_tz, zone
 from .runner import history, load_config, load_state, sdir, update_state
 
@@ -130,6 +131,7 @@ GENERAL_NOTE = "General conversation"  # `orch relay inbox` note of a phone text
 DOCTOR_EVERY = 60  # seconds between two asks for the scheduled health checks (core runs them every 15 min)
 WATCHDOG_TIMEOUT = 300  # it may start a helper, which alone can wait 150 s (orchcli.RUN_START_TIMEOUT)
 WATCHDOG_EVERY = 600  # seconds between two looks for failures (core setting workflow.watchdog, no AI)
+OWN_EVERY = 50  # seconds between two asks for orch's own passes (ORCH-5761)
 SKILL_REVIEW_EVERY = 3600  # seconds between two looks at the skills' review-by dates (core, no AI)
 TRIAGE_EVERY = 3600  # core decides whether the night's pass is due
 # ORCH-4720: more calls of a webhook this soon after it started a helper wait and go together
@@ -383,6 +385,7 @@ class Scheduler:
         self.last_skill_review: datetime | None = None
         self.last_watchdog: datetime | None = None
         self.crashed: dict[str, str] = {}  # parts of a pass that raised since the watchdog was last told
+        self.last_own: datetime | None = None
         self.last_trim: datetime | None = None
         self.last_triage: datetime | None = None
         self.wake = threading.Event()  # the listener sets it when something arrived
@@ -1009,6 +1012,7 @@ class Scheduler:
         self.trim_runs(now)
         if workspace_paused(self.root):
             self.doctor_soon(now)
+            self.own_passes(now)  # core starts nothing while paused; it only sees that this service runs
             self.wake.clear()
             return []
         started: list[str] = self.close_paused(now)
@@ -1033,6 +1037,7 @@ class Scheduler:
                     f"{t.get('id')}: pass failed: {self.note_crash('a ticket of a round', error)}", flush=True
                 )
         started += [t for t in self.start_waits(now, rows) if t not in started]
+        self.own_passes(now, rows)
         self.doctor_soon(now)
         self.skill_reviews(now)
         self.triage(now)
@@ -1276,6 +1281,21 @@ class Scheduler:
         why = f"{type(error).__name__}: {' '.join(str(error).split())}"
         self.crashed[part] = why[:300]
         return why
+
+    def own_passes(self, now: datetime, rows: list[dict] | None = None) -> None:
+        """ORCH-5761: 'Start tickets by themselves' and the Reviewer work by themselves while they are on. Once a
+        minute core decides whether one of its two passes is due and starts it in the background (`orch run
+        own-passes`). A pass that a script repeat here already runs is named, and core leaves it to that repeat."""
+        if self.last_own and timedelta(0) <= now - self.last_own < timedelta(seconds=OWN_EVERY):
+            return
+        self.last_own = now
+        try:
+            mine = by_repeats(self.root, rows or [])
+        except Exception as error:  # noqa: BLE001 - ORCH-3795: one broken look never stops the pass
+            print(f"own passes: pass failed: {self.note_crash('own passes', error)}", flush=True)
+            return
+        repeats = [x for name in mine for x in ("--repeat", name)]
+        orchcli.call(self.root, "run", "own-passes", "--from", "automation", *repeats, by=False)
 
     def trim_runs(self, now: datetime) -> None:
         """Once a day: old lines leave the run history (ORCH-5040). A failure never stops the pass."""
