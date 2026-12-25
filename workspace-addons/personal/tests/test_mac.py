@@ -50,7 +50,7 @@ class FakeRelay:
                 "items": [self.mac.device_row(self.ticked)] if self.mac else [],
             }
         if (method, path) == ("POST", "/v1/mac/blobs"):
-            bid = f"b_{len(self.blobs)}"
+            bid = f"b_{len(self.blobs):016d}"  # the form the relay makes
             self.blobs[bid] = bytes(body)
             return 201, {"blob_id": bid, "size": len(body), "sha256": hashlib.sha256(body).hexdigest()}
         if (method, path) == ("POST", "/v1/mac/requests"):
@@ -90,7 +90,7 @@ class FakeRelay:
             status, res, f, reason = self.mac.run(outer, obj, file)
             m, sealed_blob = self.mac.result(outer, status, res, f, reason)
             if sealed_blob:
-                bid = f"b_{len(self.blobs)}"
+                bid = f"b_{len(self.blobs):016d}"  # the form the relay makes
                 self.blobs[bid] = sealed_blob
                 m["sealed"]["blob_id"] = bid
             env = self.mac.sign_result(m)
