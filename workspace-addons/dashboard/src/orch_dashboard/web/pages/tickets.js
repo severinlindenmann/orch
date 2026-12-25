@@ -218,7 +218,17 @@ function filterTickets(items, query, mine, me = '', person = '', view = '', grou
   const needle = String(query || '').trim().toLowerCase(), who = person ? ownerKey(person, me) : '';
   return items.filter(t => (!mine || (me ? String(t.owner || '') === me : !String(t.owner || '').startsWith('agent:'))) &&
     (!who || ownerKey(t.owner, me) === who) && (!group || t.id === group || t.parent === group) && (!view || inView(t, view)) &&
-    (!needle || keyMatch(t, needle) || [t.title, /^#?\d+$/.test(needle) ? '' : t.key, t.owner, t.note].some(value => String(value || '').toLowerCase().includes(needle))));
+    (!needle || keyMatch(t, needle) || wordMatch(t, needle)));
+}
+// ORCH-5782: people remember what came out, not the title. The same words as search_text in orch/ticketsearch.py: the
+// result and what a task's evidence says too, but no command line, path or link (only a note's ref is words). Evidence
+// is full of numbers: there only the whole number counts (58, not 358).
+function wordMatch(t, needle) {
+  const number = /^#?\d+$/.test(needle), list = v => Array.isArray(v) ? v.filter(Boolean) : [], tasks = list(t.checklist);
+  const has = v => typeof v === 'string' && v.toLowerCase().includes(needle);
+  if ([number ? '' : t.key, t.title, t.owner, t.note, t.description, t.summary].some(has) || Object.values(t.outcome || {}).some(has) || tasks.some(c => has(c.text))) return true;
+  const proof = number ? v => has(v) && new RegExp('(^|\\D)' + needle + '(?!\\d)').test(v) : has;
+  return tasks.some(c => list(c.evidence).some(e => proof(e.title) || proof(e.summary) || proof(e.text) || (e.type === 'note' && proof(e.ref))));
 }
 // ORCH-58: "58" or "ORCH-58" finds that ticket by its number (exact, so 58 is not ORCH-158); words search the text.
 // ORCH-236: the key typed without its dash ("orch58", "orch 58") finds it too.
