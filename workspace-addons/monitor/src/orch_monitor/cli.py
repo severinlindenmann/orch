@@ -30,7 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import act, api, catalogue, charts, remote, rules, store
+from . import act, api, catalogue, charts, remote, rules, store, words
 from .rules import RuleError
 
 ACTOR_RE = re.compile("(?:human|" + "agent" + r"):[^\x00-\x1f]{1,64}")  # split: a pattern, not shown words
@@ -283,7 +283,7 @@ def _look_words(look: dict) -> str:
 
 def rule_line(r: dict) -> str:
     st = {"on": "on", "off": "off", "trying": "try run"}[r["state"]]
-    return f"  {r['id']:<22} {st:<8} {r['title']}\n      {rules.describe(r)}"
+    return f"  {r['id']:<22} {st:<8} {r['title']}\n      {words.rule_sentence(r) or rules.describe(r)}"
 
 
 def cmd_rules(args, root: Path) -> int:
@@ -473,7 +473,7 @@ def rule_add(args, root: Path, who: str) -> int:
         nxt = f"It starts as a try run: orch monitor dry-run {r['id']}, then orch monitor rule on {r['id']}"
     else:
         nxt = f"It is on. See it: orch monitor rule show {r['id']}"
-    return emit(args, r, f"Added rule {r['id']}: {rules.describe(r)}\n{nxt}")
+    return emit(args, r, f"Added rule {r['id']}: {words.rule_sentence(r) or rules.describe(r)}\n{nxt}")
 
 
 def cmd_dry_run(args, root: Path) -> int:
