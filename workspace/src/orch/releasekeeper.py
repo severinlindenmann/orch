@@ -133,7 +133,8 @@ TEST_BRANCH = "release-test/"
 KEEP_STAGED = 2  # newest prepared programs kept per server (rollback)
 PASSED = ("SUCCESS", "SKIPPED", "NEUTRAL")
 DONE = {"done", "dropped", "wontdo", "archived"}
-STATE_MAX = 512 * 1024
+STATE_MAX = 4 * 1024 * 1024  # a larger state is not read
+STATE_ROOM = 512 * 1024  # written at most (ORCH-6068: always less than what is read)
 NOTE_MAX = 1900
 TITLE_MAX = 90
 MERGE_LINE = re.compile(r"^Merge pull request #(\d+) from \S")  # GitHub's own merge commit subject
@@ -4120,8 +4121,18 @@ def read_state(cfg: Cfg) -> dict:
 
 
 def _write_state(cfg: Cfg, st: dict) -> None:
+    """ORCH-6068: over STATE_ROOM the oldest security reviews go, never the release itself."""
+
+    def text(prs: dict | None = None) -> str:
+        out = st if prs is None else {**st, "security": {**st["security"], "prs": prs}}
+        return json.dumps(out, indent=1, default=str) + "\n"
+
+    sec = st.get("security")
+    if len(text()) > STATE_ROOM and isinstance(sec, dict) and isinstance(sec.get("prs"), dict):
+        rows = {k: v for k, v in sec["prs"].items() if isinstance(v, dict)}
+        sec["prs"] = secreview.let_go(rows, sec.get("live"), text, STATE_ROOM)
     cfg.run_dir.mkdir(parents=True, exist_ok=True)
-    runs._atomic(cfg.state_path, json.dumps(st, indent=1, default=str) + "\n")
+    runs._atomic(cfg.state_path, text())
 
 
 def hold_text(cfg: Cfg) -> str | None:
@@ -4273,7 +4284,11 @@ def run(
             tickets.SYSTEM,
         )
         reopened = f"{role} was Done while its repeat runs: opened it again"
-    st = read_state(cfg)
+    st = (
+        read_state(cfg)
+        if dry_run
+        else secreview.load_kept(cfg.state_path, STATE_MAX, "release keeper's state")
+    )
     w = world or World(root, cfg, dry=dry_run, known=known)
     try:
         lines = pass_once(w, st, role, hold_text(cfg))
