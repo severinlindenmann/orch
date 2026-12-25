@@ -263,6 +263,25 @@ def is_active(root: Path) -> bool | None:
     return addon_on(root, "automation")
 
 
+def closed_to_loop(t: dict) -> bool:
+    """ORCH-5916: would core refuse the loop's own write because the ticket is closed? Such a refusal is final until a
+    person opens the ticket, so the loop does not ask (it would ask again on every pass). As in core: on a done
+    ticket the add-on still keeps up its own ext block, on a dropped one nothing. Only for the loop's own passes:
+    a person's or helper's command is core's to decide (switching a repeat off works on a closed ticket)."""
+    status = t.get("status")
+    return status == "dropped" or (
+        status == "done" and not isinstance((t.get("ext") or {}).get("automation"), dict)
+    )
+
+
+def take_back(root: Path, t: dict, q: dict, reason: str):
+    """The loop's `orch ask <id> --take-back`, or None without asking when the ticket is closed to it. Core lets
+    who asked settle its own open question on a closed ticket too (ORCH-4727)."""
+    if closed_to_loop(t) and q.get("asked_by") != BY:
+        return None
+    return call(root, "ask", t["id"], "--take-back", str(q.get("id")), reason)
+
+
 def set_ext(root: Path, t: dict, remove: tuple = (), by: str | None = None, **changes) -> bool:
     """Write ext.automation (merged with what is there); checked against the ticket revision when it has one."""
     cur = dict((t.get("ext") or {}).get("automation") or {})
