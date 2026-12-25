@@ -26,6 +26,13 @@
     return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
   }
 
+  // Is this device one of the signed-in person's (this browser, their phone, another browser)? The feed also carries what
+  // other people's devices wrote to the same workspace (ORCH-5459). DEV.own comes from /app/me; a `ph_` sender in
+  // D.messages is always the person's own (relay-api.md "What a browser reads").
+  const ownIds = () => new Set([DEV && DEV.id, ...((DEV && DEV.own) || []), ...D.messages.map((it) => it.message && it.message.from).filter(isDev)]);
+  const isMine = (id) => !!DEV && (id === DEV.id || ownIds().has(id));
+  const SOMEONE = 'Someone else';
+
   async function loadAll() {
     const [ws, up, qs, ms] = await Promise.all([
       api('GET', '/v1/phone/workspaces'),
@@ -39,15 +46,17 @@
     const places = DEV && DEV.web ? await api('GET', '/app/places').then((r) => (Array.isArray(r && r.items) ? r.items : null), (x) => (x instanceof Cut ? null : D.places)) : null;
     if (before === V.hideN || !D.places) D.places = places; // a Hide or Show ran meanwhile: this list may be from before it
     D.ws = (Array.isArray(ws) ? ws : ws.items || []).map((w, i) => ({ ...w, c: COLORS[i % COLORS.length] }));
+    const known = new Map(D.tickets.map((t) => [t.id, t.view])); // a light update keeps the tasks and files (ORCH-5602)
     D.tickets = (up.items || []).map((u) => ({
       id: u.workspace + '/' + u.ticket, ws: u.workspace, ticket: u.ticket, key: u.key || '',
-      title: (u.ticket_view && u.ticket_view.title) || u.title || u.key || 'Ticket', view: u.ticket_view || null, at: u.at, last: u.text || '',
+      title: (u.ticket_view && u.ticket_view.title) || u.title || u.key || 'Ticket', view: R.ticketView(known.get(u.workspace + '/' + u.ticket), u.ticket_view), at: u.at, last: u.text || '',
     }));
     D.questions = Array.isArray(qs) ? qs : qs.items || [];
     takeTexts(Array.isArray(ms) ? ms : ms.items || [], ms.next, D.loaded && had === wsIds(D.ws));
     D.sig = JSON.stringify([up, qs, ms]);
     D.loaded = true;
     mergeV2Tickets();
+    feedWiden();
   }
   // The texts, newest first, over all chats. The relay gives 100 at a time (ORCH-5844): older ones that were read stay
   // under the newest page as long as the two still meet; Older.next is the place after the oldest one here.
@@ -96,6 +105,10 @@
     if (!t) { D.thread = []; return; }
     const r = await api('GET', '/v1/phone/updates?workspace=' + encodeURIComponent(t.ws) + '&ticket=' + encodeURIComponent(t.ticket) + '&limit=100');
     // Another conversation was opened while this one loaded: drop the answer, never show it under the wrong title.
-    if (gen === V.gen) D.thread = r.items || [];
+    if (gen !== V.gen) return;
+    D.thread = r.items || [];
+    // the list gives only the newest update: a light one lies over the last full page in the ticket's own updates
+    const now = tById(V.id), views = D.thread.filter((u) => u.ticket_view).map((u) => u.ticket_view), full = views.find((v) => !v.light);
+    if (now && !now.v2 && full) now.view = R.ticketView(full, views[0]);
   }
 
