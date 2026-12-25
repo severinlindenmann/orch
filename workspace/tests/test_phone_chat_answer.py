@@ -186,3 +186,30 @@ def test_a_text_with_a_key_is_no_answer(proj, run, conn):  # noqa: F811
     key = "gh" + "p_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
     _say(run, conn, tid, f"Use this: {key}")
     assert _question(proj, tid)["answer"] is None and _closed(conn) == []
+
+
+def test_a_question_still_in_the_outbox_is_not_answered(proj, run, conn, monkeypatch):  # noqa: F811
+    """The relay was away when it was asked: it counts from the moment the relay took it."""
+    from orch.errors import Refused
+
+    tid, real = _ticket(run), relay._post_message
+
+    def away(*a, **kw):
+        e = Refused("The relay is not reachable.")
+        e.unreachable = True
+        raise e
+
+    monkeypatch.setattr(relay, "_unreachable", lambda e: True)
+    monkeypatch.setattr(relay, "_post_message", away)
+    ask = ("ask", tid, "Which pots do you want?", "--option", "Yes", "--option", "No", "--phone")
+    assert run(*ask, "--by", "agent:x")[0] == 2  # saved on the ticket, not sent yet
+    (rec,) = [r for r in net.read_json(relay._asked_path(proj), {}).values() if r["ticket"] == tid]
+    assert "sent_at" not in rec
+    monkeypatch.setattr(relay, "_post_message", real)
+    relay._flush_outbox(proj)
+    (rec,) = [r for r in net.read_json(relay._asked_path(proj), {}).values() if r["ticket"] == tid]
+    assert rec["sent_at"]
+    _say(run, conn, tid, WORDS, seconds=-5)
+    assert _question(proj, tid)["answer"] is None
+    _say(run, conn, tid, WORDS, mid="m_say0000000000002")
+    assert _question(proj, tid)["answer"] == WORDS

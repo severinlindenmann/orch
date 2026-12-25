@@ -1392,6 +1392,9 @@ def _record_posted(root: Path, mid: str) -> None:
         with tickets._locked(root, "relay-posted"):
             ids = [x for x in posted_ids(root) if x != mid]
             net.write_json(p, (ids + [mid])[-5000:], True)
+    with contextlib.suppress(Exception):  # a question that waited in the outbox is on its way only now
+        if mid in net.read_json(_asked_path(root), {}):
+            _set_asked(root, mid, sent_at=tickets.now())
 
 
 def _problem_path(root: Path) -> Path:
@@ -2447,8 +2450,9 @@ def send_question(
         "question_id": q["id"],
         "to": "phones",
         "question_digest": tickets.question_digest(q),  # the question as the phones were shown it
-        "sent_at": tickets.now(),  # a chat text written before this send never answers it (_chat_answers)
     }
+    if msg.get("sent"):  # a chat text written before this never answers it (_chat_answers); a queued one
+        rec["sent_at"] = tickets.now()  # gets its time when the relay takes it (_record_posted)
     if wire["options"] != q["options"]:
         rec["options"] = wire["options"]  # as the phone shows them: its pick is read back (_real_option)
     if sha := _SIGNED_QUESTIONS.pop(str(msg.get("id")), None):
