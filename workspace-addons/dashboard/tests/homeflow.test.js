@@ -148,7 +148,7 @@ test('Home A: blocked work first, one line and one action each; Needs you lists 
   // an intentional pause and a full start line are calm notices above, never rows of Blocked now; the merge queue is a quiet line
   assert.ok(key(page, 'review-paused') && key(page, 'start-line'));
   assert.ok(!nodes(blocked).some(n => ['review-paused', 'start-line', 'needs-queue'].includes(n.attrs?.['data-key'])));
-  assert.match(text(key(page, 'needs-queue')), /2 in the merge queue, nothing to do/);
+  assert.match(text(key(page, 'needs-queue')), /^2 wait to be merged, nothing to do$/);
   const order = ['blocked', 'needs-card', 'needs-notes-card'].map(k => nodes(page).findIndex(n => n.attrs?.['data-key'] === k));
   assert.deepEqual(order, order.slice().sort((a, b) => a - b)); assert.ok(order.every(i => i > -1));
   assert.ok(!key(page, 'tiles') && !key(page, 'review-line') && !key(page, 'finished-today'), 'the number row, the Review line and Finished are gone');
