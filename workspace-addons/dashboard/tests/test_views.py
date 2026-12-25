@@ -105,6 +105,14 @@ def test_a_workspace_tag_of_another_form_is_refused(tag):
     assert list(VALIDATOR.iter_errors(v)) and check_view(v) is None
 
 
+def test_a_workspace_card_may_say_that_files_go_another_way():
+    v = _workspaces_view(["web"])
+    for files, ok in (("none", True), ("out", True), ("some", False), (None, False)):
+        v["blocks"][0]["items"][0]["files"] = files
+        assert (not list(VALIDATOR.iter_errors(v))) is ok
+        assert (check_view(v) is not None) is ok
+
+
 @pytest.mark.parametrize("tag", ["b2b", "front-desk"])
 def test_the_tag_a_list_row_is_found_by_stays_letters_only(tag):
     v = {**example(), "blocks": [{"type": "list", "items": [{"title": "Row", "tag": tag}]}]}

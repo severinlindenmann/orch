@@ -898,6 +898,7 @@ def _ws_card_ok(w):
                 "description",
                 "tags",
                 "messages",
+                "files",
                 "you",
                 "they",
                 "link",
@@ -913,6 +914,7 @@ def _ws_card_ok(w):
         and _opt_text(w, "description")
         and _tags_ok(w.get("tags"))
         and w.get("messages") in ("both", "out", "in", "none")
+        and ("files" not in w or w["files"] in ("both", "out", "in", "none"))
         and _rights_ok(w.get("you"))
         and _rights_ok(w.get("they"))
         and _opt(w, "link", _link)

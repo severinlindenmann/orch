@@ -612,6 +612,15 @@ const OrchBlocks = (() => {
     return p;
   }
   const WSC_MSG = {both: 'Messages and files: both ways', out: 'Messages and files: only from here', in: 'Messages and files: only to here', none: 'No messages or files yet'};
+  const WSC_WAY = {both: 'both ways', out: 'only from here', in: 'only to here'};
+  // ORCH-5368: `files` is sent only when files go another way than messages
+  function wscMsg(w) {
+    const m = WSC_WAY[w.messages] ? w.messages : 'none', f = w.files === undefined ? m : WSC_WAY[w.files] ? w.files : 'none';
+    if (m === f) return WSC_MSG[m];
+    if (f === 'none') return 'Messages: ' + WSC_WAY[m] + ' · No files';
+    if (m === 'none') return 'Files: ' + WSC_WAY[f] + ' · No messages';
+    return 'Messages: ' + WSC_WAY[m] + ' · Files: ' + WSC_WAY[f];
+  }
   function drawWorkspaces(b) {
     const s = el('section', 'blk blk-wsc panel-stack'), items = arr(b.items), phones = arr(b.phones), key = String(b.title || 'workspaces');
     if (b.own && b.own.name) {
@@ -648,8 +657,11 @@ const OrchBlocks = (() => {
         const tg = el('div', 'wsc-tags');
         if (arr(w.tags).length) for (const x of w.tags) { const t = el('button', 'chip wsc-tag', x); t.type = 'button'; t.dataset.tag = x; t.setAttribute('aria-label', 'Show workspaces with the tag ' + x); tg.append(t); }
         else tg.append(el('span', 'badge dashed', 'No tags yet'));
-        const both = el('p', 'wsc-both' + (w.messages === 'both' ? '' : ' is-not'));
-        both.append(icon('send'), icon('file'), el('span', '', WSC_MSG[w.messages] || WSC_MSG.none));
+        const all2 = w.messages === 'both' && (w.files === undefined || w.files === 'both');
+        const both = el('p', 'wsc-both' + (all2 ? '' : ' is-not'));
+        if (!(w.messages === 'none' && w.files && w.files !== 'none')) both.append(icon('send'));
+        if (w.files !== 'none') both.append(icon('file'));
+        both.append(el('span', '', wscMsg(w)));
         const two = el('div', 'wsc-rights2'); two.append(wscRights('You may', w.you), wscRights(w.name + ' may', w.they));
         body.append(tg, both, two);
         if (w.last) { const p = el('p', 'meta wsc-last'); p.append(shownLink2(w.link) ? linked('', w.link, ['Last message ' + w.last]) : 'Last message ' + w.last); body.append(p); }
