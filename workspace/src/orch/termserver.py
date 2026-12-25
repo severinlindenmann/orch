@@ -26,7 +26,7 @@ from pathlib import Path
 LOOK_SECONDS = 5  # each question to a server; one that does not answer in time is left as it is
 _TARGET = re.compile(r"=(t_[a-z0-9]+)(?::|$)")
 REASONS = {
-    "removed": "its program was removed from this computer (tmux was updated or uninstalled)",
+    "removed": "its program was removed (tmux was updated or uninstalled)",
     "replaced": "its program was replaced by another version of tmux",
     "blind": "programs started in it cannot read this folder",
 }
