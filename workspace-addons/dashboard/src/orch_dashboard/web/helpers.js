@@ -193,6 +193,9 @@
     return relay && !relay.detail.connected ? 'Not connected' : '';
   }
 
+  // what core adds to the end of such a line, in its own words (relay.py landed_why, _route_peer_text)
+  const LANDED_NOTE = /\s*\(landed (?:here|in Chat): [^()]*\)$/;
+  const FILE_NOTE = /\s*\((?:on this ticket as .+?|the file is not on this ticket: [^()]*)\)$/;
   function historyLine(entry, checklist) {
     const text = String((entry && entry.text) ?? '').trim();
     let m;
@@ -229,6 +232,8 @@
     if (/^Check c\d+ done/i.test(text) || /^(Checked|Done)\b.*\bc\d+/.test(text) || /^Task .* done/i.test(text)) return 'Finished a task';
     if (/^Added task|^Added check/i.test(text)) return 'Added a task';
     if (/^Linked|^Link added/i.test(text)) return 'Added a link';
+    // ORCH-5760: another workspace's message or file: its words, without the log's own notes on where it landed
+    if (/^agent:relay from ws_/.test(String((entry && entry.by) || '')) && /^(?:Message|File) from /.test(text)) return text.replace(LANDED_NOTE, '').replace(FILE_NOTE, '');
     // ORCH-2140: one word for this step, also on older history lines that said Check
     return plainNames(text).replace(/ moved it to Review$/, ' sent it to Review').replace(/ sent it to Check\b/, ' sent it to Review').replace(/the owner's Check$/, "the owner's review");
   }

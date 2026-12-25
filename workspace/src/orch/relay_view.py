@@ -328,28 +328,23 @@ def _kept(lines: list[str]) -> list[str]:
 def link_sent(root: Path, mid: str, ticket: str) -> dict | None:
     """ORCH-3932: give a message we sent (no ticket yet) its ticket afterwards, so an answer to it and every
     later reply find that ticket (relay._sent_ticket). Returns the entry as it is now, or None when the sent
-    log has no message `mid` (gone, or never ours). The caller holds relay.lock."""
+    log has no message `mid` (gone, or never ours). The caller holds relay.lock; the log's own lock is taken
+    inside it (ORCH-5793: a send at the same moment lost its line)."""
     path = _sent_path(root)
     if path is None or not path.is_file():
         return None
-    lines = path.read_text(encoding="utf-8").splitlines()
-    hit = None
-    for i, ln in enumerate(lines):
-        try:
-            e = json.loads(ln)
-        except ValueError:
-            continue
-        if isinstance(e, dict) and e.get("id") == mid and isinstance(e.get("to"), str):
-            hit = (i, e)
-    if hit is None:
-        return None
-    i, e = hit
-    if e.get("ticket") == ticket:
+    with _logs_lock(root):
+        rows = _lines(path)
+        hits = [i for i, (_, e) in enumerate(rows) if e.get("id") == mid and isinstance(e.get("to"), str)]
+        if not hits:
+            return None
+        e = rows[hits[-1]][1]
+        if e.get("ticket") == ticket:
+            return e
+        e = {**e, "ticket": ticket[:40], "linked_at": tickets.now()}
+        rows[hits[-1]] = (json.dumps(e), e)
+        net.write_atomic(path, "".join(ln + "\n" for ln, _ in rows).encode("utf-8"), True)
         return e
-    e = {**e, "ticket": ticket[:40], "linked_at": tickets.now()}
-    lines[i] = json.dumps(e)
-    net.write_atomic(path, ("\n".join(lines) + "\n").encode("utf-8"), True)
-    return e
 
 
 def _sent(root: Path) -> list[dict]:

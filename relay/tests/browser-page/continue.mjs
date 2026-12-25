@@ -70,7 +70,11 @@ try {
   await page.goto(PUB + '/app');
   await page.getByRole('heading', { name: 'Chats' }).waitFor({ timeout: 20000 });
   await page.locator('.b-me summary').click();
+  // the page draws Settings once more when they have loaded: a click before that hits a button that is gone (ORCH-5859)
+  const loaded = page.waitForResponse((r) => r.url().endsWith('/v1/phone/settings') && r.request().method() === 'GET');
   await page.getByRole('button', { name: 'Settings' }).click();
+  await loaded;
+  await page.locator('.switch[disabled]').first().waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'Sign out all browsers' }).waitFor();
   await page.getByRole('button', { name: 'Sign out all browsers' }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${OUT}/settings-signout-all-1280.png` });

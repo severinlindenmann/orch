@@ -8242,6 +8242,7 @@ def attach(
     originals: bool = False,
     any_type: bool = False,
     outside: bool = False,
+    line_by: str | None = None,
 ) -> dict:
     """The file is written under gate -> ticket lock; the history line (its own lock) comes after.
     Keep `data` as a file in .orch/tickets/<id>/artifacts/ (name picked by attach_name; a clash gets
@@ -8250,7 +8251,8 @@ def attach(
     attached. `exact` (an allowed file name made by orch itself): that name or nothing, an existing file
     means it was done before (returned with existed=True, nothing written). `request`: the file came with the
     request (a new ticket's files): its name is kept in the ticket's `request.files`. `outside`: the file came
-    from outside: it never gets the name of an agent's guide (adapters.outside_name)."""
+    from outside: it never gets the name of an agent's guide (adapters.outside_name). `line_by`: who the
+    history line names when it is not who writes it (the workspace that sent the file)."""
     if folder not in (None, FEEDBACK_DIR):
         raise Refused("That folder is not allowed.")
     ticket_path(root, tid)
@@ -8269,7 +8271,7 @@ def attach(
         if not line and (not request or kept):
             return NO_WRITE
         if line:
-            add_history(t, by, text)
+            add_history(t, line_by or by, text)
         if request:
             _add_request_file(t, res["name"])
 
