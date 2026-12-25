@@ -155,7 +155,7 @@ def _out(argv: list[str], timeout: float = 10) -> str:
     if prev is not None:
         if prev.is_alive():
             if b is not None:
-                b.errors.append(f"{name} is still stuck from an earlier look")
+                b.errors.append(f"{name} has not finished since an earlier look")
             return ""
         _stuck.pop(name, None)
     try:

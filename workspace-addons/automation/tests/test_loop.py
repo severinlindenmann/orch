@@ -692,7 +692,7 @@ def test_a_failed_start_gives_the_input_back_at_most_three_times(ws):
         Scheduler(ws).tick(T(8, m))
     assert runs_started(ws).count("t_queue005") == 3
     t = json.loads((ws / ".orch/tickets/t_queue005.json").read_text())
-    assert sum("could not start an agent after 3 tries" in str(h.get("text")) for h in t["history"]) == 1
+    assert sum("could not start a helper after 3 tries" in str(h.get("text")) for h in t["history"]) == 1
     (ws / "noagent").unlink()
     (ws / "pending-t_queue005").write_text(json.dumps(["p_answer0005", "p_answer0006"]))
     assert Scheduler(ws).tick(T(9)) == ["t_queue005"]  # a new item still starts

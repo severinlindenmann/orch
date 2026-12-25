@@ -415,7 +415,7 @@ class Scheduler:
         if res["result"] == "started":
             if n:
                 roles.begin(self.root, tid, fmt(now), time_limit(t))
-            orchcli.log(self.root, tid, f"Automation started an agent run ({reason}).")
+            orchcli.log(self.root, tid, f"Automation started a helper ({reason}).")
             starts = (load_state(self.root).get(tid, {}).get("starts") or [])[-49:]
             update_state(self.root, tid, starts=[*starts, fmt(datetime.now(UTC))])
             self.watch[tid] = {"t0": time.time(), "at": fmt(now), "log": res.get("log"), "hist": others(t)}
@@ -689,7 +689,7 @@ class Scheduler:
             if not failed:
                 update_state(self.root, tid, **{WORKED: fmt(datetime.now(UTC))})
             if failed:
-                self.fail(tid, "the agent stopped within 10 seconds without doing anything")
+                self.fail(tid, "the helper stopped within 10 seconds without doing anything")
 
     def act_on_answers(self, now: datetime) -> list[str]:
         """Answered automation:failure questions: 'Try again' = one run. The id is saved first, so never twice."""
@@ -889,10 +889,12 @@ class Scheduler:
                 orchcli.log(
                     self.root,
                     tid,
-                    f"Input waiting on this ticket could not start an agent after "
+                    f"Input waiting on this ticket could not start a helper after "
                     f"{QUEUED_TRIES} tries. It stays queued.",
                 )
-                self.fail(tid, f"the agent could not be started for the waiting input ({QUEUED_TRIES} tries)")
+                self.fail(
+                    tid, f"the helper could not be started for the waiting input ({QUEUED_TRIES} tries)"
+                )
         return started
 
     def chat_stub(self) -> list[dict]:

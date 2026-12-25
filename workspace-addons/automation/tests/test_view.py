@@ -940,3 +940,11 @@ def test_recent_starts_say_how_the_helper_run_went(ws):
     _helper_repeat(ws, [{**run, "minutes": 12}])
     (recent,) = [b for b in blocks(build(ws, T(9)), "table") if b.get("title") == "Recent starts"]
     assert [r["cells"]["result"] for r in recent["rows"]] == ["Done in 12 min"]  # ORCH-3745: not "Started"
+
+
+def test_a_repeats_linked_tickets_show_the_status_words_of_the_word_list():
+    from orch_automation import view
+
+    t = {"id": "t_a", "title": "Weekly report", "status": "ready"}
+    kids = [{"id": "t_b", "title": "One run", "status": "dropped", "parent": "t_a"}]
+    assert [x["status"]["label"] for x in view._linked(t, [t, *kids])] == ["To do", "Won't do"]

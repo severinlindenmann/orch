@@ -328,14 +328,14 @@ def _arrival(a: dict) -> dict:
 
 
 _STATUS = {
-    "ready": ("Ready", "neutral"),
+    "ready": ("To do", "neutral"),
     "review": ("Review", "warn"),
     "open": ("Backlog", "neutral"),
     "active": ("Working", "good"),
     "waiting": ("Waiting", "warn"),
     "blocked": ("Blocked", "warn"),
     "done": ("Done", "good"),
-    "dropped": ("Dropped", "neutral"),
+    "dropped": ("Won't do", "neutral"),
 }
 
 
