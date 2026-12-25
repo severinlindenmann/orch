@@ -203,15 +203,15 @@ async function stayLoggedIn(ctx, base, again, file = '') {
   return again();
 }
 
-/** A new context for the next click-through of a lane, signed in as the lane is (`signed`: its storageState right after
+/** A new context for the next click-through of a lane, signed in as the lane is (`savedLogin`: its storageState right after
  *  the sign-in; no new token, a few milliseconds). The old one goes with all it still holds: tabs, routes, what pages
  *  kept in localStorage. A tab d-addon-own-kit left open when it failed read the answer of z-update's update, which the
  *  server gives only once, and z-update failed too (group #6555). */
-async function cleanContext(browser, old, signed, file = '', log = console.log) {
+async function cleanContext(browser, old, savedLogin, file = '', log = console.log) {
   const left = old.pages().length;
   await withTimeout(old.close(), 30000, 'closing the browser context').catch(() => {});
   if (left) log(`        after ${file || 'a click-through'}: closed ${left} tab${left > 1 ? 's' : ''} it left open`);
-  return browser.newContext({ viewport: SIZE, storageState: signed });
+  return browser.newContext({ viewport: SIZE, storageState: savedLogin });
 }
 
 /** Record what the page does: ops sent (with their answer) and the router kinds it showed. */
@@ -887,7 +887,7 @@ async function browse(all, picked, o, started) {
   if (broken) { for (const one of servers) one.stop(); await browser.close(); throw broken.reason; }
   console.log(`ready after ${Math.round((Date.now() - started) / 1000)}s`);
   let run;
-  const signed = await Promise.all(ctxs.map(x => x.storageState()));   // each lane's sign-in, for its next contexts
+  const savedLogins = await Promise.all(ctxs.map(x => x.storageState()));   // each lane's sign-in, for its next contexts
   const spent = [];   // the fresh servers of the second tries, stopped at the end
   try {
     const seeds = servers.map(seedState);
@@ -898,10 +898,10 @@ async function browse(all, picked, o, started) {
         const r = await runOne(ctxs[k], servers[k], c, o);
         await withTimeout(servers[k].endWebhooks(), 10000, 'ending the webhooks').catch(() => {});
         const put = restoreSeed(servers[k], seeds[k], c.file);
-        ctxs[k] = await cleanContext(browser, ctxs[k], signed[k], c.file);
+        ctxs[k] = await cleanContext(browser, ctxs[k], savedLogins[k], c.file);
         ctxs[k] = await stayLoggedIn(ctxs[k], servers[k].base, async () => {
           const again = await signIn(browser, servers[k]);
-          signed[k] = await again.storageState();
+          savedLogins[k] = await again.storageState();
           return again;
         }, c.file);
         // the server reads what was put back now, not in its next background build under the next click-through
