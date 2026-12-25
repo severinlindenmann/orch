@@ -129,7 +129,7 @@ def _put_back(t: dict) -> list[dict] | None:
 def gather(root: Path, now: float | None = None) -> dict | None:
     """Every fact the Queue tab needs, read once from core. None with an older core."""
     try:
-        from orch import config, dispatcher, history, mergequeue, runs, runs_live, standing
+        from orch import config, dispatcher, mergequeue, runs_live, standing
         from orch import tickets as core
     except ImportError:
         return None
@@ -153,11 +153,7 @@ def gather(root: Path, now: float | None = None) -> dict | None:
         )
     line = []
     for tid, prio in runs_live.waiting_line(root):
-        by = ""
-        with contextlib.suppress(Exception):
-            items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
-            by = str(items[0].get("by") or "") if items else ""
-        line.append({"id": tid, "priority": prio, "by_hand": history.is_person_line(by)})
+        line.append({"id": tid, "priority": prio, "by_hand": runs_live.by_hand(root, tid)})
     picks = []
     with contextlib.suppress(Exception):
         picks = [{"id": c["ticket"], "rank": c.get("rank")} for c in dispatcher.candidates(root)]
@@ -385,7 +381,9 @@ def build(f: dict) -> dict:
         tid, w = t["id"], t.get("waiting_on") or {}
         if tid in running_ids or tid in in_line:
             continue
-        if t.get("question") is not None and t.get("status") != "review":
+        # a question in Backlog asks nothing now (ORCH-5633): the ticket counts under Backlog, as the list says
+        asks = t.get("status") not in ("open", "review") or (t.get("status") == "review" and t.get("built"))
+        if t.get("question") is not None and asks:
             need_rows.append({**ref(t), "why": "question", "question": t.get("question")})
             continue
         if t.get("built"):
