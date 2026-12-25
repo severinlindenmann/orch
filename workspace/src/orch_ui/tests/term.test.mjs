@@ -135,6 +135,43 @@ test('ORCH-2199: no switch; a click into the screen types there, a drag only sel
   assert.equal(ui.typing(), true, 'Enter on the screen types there too (the keyboard way in)');
 });
 
+const escAt = timeStamp => ({type: 'keydown', key: 'Escape', timeStamp, preventDefault() {}});
+const busy = ms => { const end = Date.now() + ms; while (Date.now() < end) { /* the page stalls: no timer, no key */ } };
+function typingNow() { const l = live(); l.ui.setTyping(true); return l; }
+
+test('ORCH-6130: Esc twice stops typing when a busy page handles the second press late', async () => {
+  const {ui, sent, xt} = typingNow();
+  const t = performance.now();
+  xt.keys(escAt(t));
+  busy(ESC_GAP);
+  xt.keys(escAt(t + 80));
+  assert.equal(ui.typing(), false, 'pressed 80 ms apart, however late the page got to it');
+  await wait(ESC_GAP);
+  assert.deepEqual(sent, [], 'the helper gets no Esc');
+});
+
+test('ORCH-6130: the wait for a second Esc ran out in a stall: a second press already there still only stops typing', async () => {
+  const {ui, sent, xt} = typingNow();
+  const t = performance.now();
+  xt.keys(escAt(t));
+  const second = new Promise(r => setTimeout(() => { xt.keys(escAt(t + 80)); r(); }, ESC_GAP - 30));  // due after term.js' own timer
+  busy(ESC_GAP);
+  await second;
+  assert.equal(ui.typing(), false);
+  await wait(60);
+  assert.deepEqual(sent, [], 'the helper gets no Esc');
+});
+
+test('ORCH-6130: two Escs pressed far apart but handled together are both the helper\'s', async () => {
+  const {ui, sent, xt} = typingNow();
+  const t = performance.now();
+  xt.keys(escAt(t));
+  xt.keys(escAt(t + ESC_GAP));
+  await wait(ESC_GAP);
+  assert.equal(ui.typing(), true);
+  assert.equal(sent.join(''), '\x1b\x1b', 'the first press is not lost');
+});
+
 test('Ctrl+C or Cmd+C with a selection copies it and is not sent; without a selection Ctrl+C goes to the helper', () => {
   const {ui, xt} = live();
   ui.setTyping(true);
