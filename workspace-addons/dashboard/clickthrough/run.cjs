@@ -645,8 +645,11 @@ const RUN_END_MS = 13 * 60000 + 30000;
 const MIN_RETRY_MS = 45000;
 /** The first round runs on this many seeded servers at once, each with its own throw-away home and browser context
  *  (ORCH-1402: one after the other the suite took 14m45s of the job's 15). Each click-through already passes alone on
- *  a fresh server (the second try), so none needs another one's leftovers. CLICKTHROUGH_LANES=1 runs them in a row. */
-const LANES = Math.max(1, Number(process.env.CLICKTHROUGH_LANES) || 2);
+ *  a fresh server (the second try), so none needs another one's leftovers. CLICKTHROUGH_LANES=1 runs them in a row.
+ *  On GitHub's Linux machine with 4 processors it is 3: with 2, part 2/2 ran into the job's 15 minutes (ORCH-5900). */
+const lanesFor = (env = process.env, cpus = os.availableParallelism(), platform = process.platform) =>
+  Math.max(1, Number(env.CLICKTHROUGH_LANES) || (env.GITHUB_ACTIONS && platform === 'linux' && cpus >= 4 ? 3 : 2));
+const LANES = lanesFor();
 
 /** promise, or a plain error after ms; the timer is always cleared when it settles (an unref timer let Node 20 end a pending test as cancelled) */
 function withTimeout(promise, ms, what) {
@@ -918,6 +921,6 @@ function verdict(results, features, unsteady = UNSTEADY) {
   return { failed, unsteady: shaky, missing, excused, code: failed.length || missing.length ? 1 : 0 };
 }
 
-module.exports = { args, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, runOne, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
+module.exports = { args, lanesFor, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, runOne, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
 
 if (require.main === module) main().then(c => process.exit(c), e => { console.error(e); process.exit(1); });

@@ -239,6 +239,15 @@ test('more lanes than click-throughs start only as many as needed', async () => 
   assert.deepEqual([...lanesUsed], [0]);
 });
 
+test("GitHub's 4-processor Linux runs three lanes, everything else two, the variable wins", () => {
+  const { lanesFor } = require('../clickthrough/run.cjs');
+  assert.equal(lanesFor({ GITHUB_ACTIONS: 'true' }, 4, 'linux'), 3);
+  assert.equal(lanesFor({ GITHUB_ACTIONS: 'true' }, 2, 'linux'), 2);
+  assert.equal(lanesFor({ GITHUB_ACTIONS: 'true' }, 10, 'darwin'), 2);
+  assert.equal(lanesFor({}, 16, 'linux'), 2);
+  assert.equal(lanesFor({ CLICKTHROUGH_LANES: '1', GITHUB_ACTIONS: 'true' }, 4, 'linux'), 1);
+});
+
 // ORCH-1652: d-private left a git folder with no commit in the shared lane workspace, so k-copies-cleanup made no copy
 // whenever both landed on the same lane. After each click-through the lane gets its seeded git folder and settings back.
 test('after a click-through the lane workspace gets its seeded git folder and settings of this computer back', () => {
