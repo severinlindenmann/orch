@@ -4172,6 +4172,12 @@ def _restart_locked(
             names.add(n)
     if not names:
         return [], lines
+    from orch import settingsfile
+
+    bad = settingsfile.problem(root)
+    if bad:  # the start would refuse: the running ones stay up (ORCH-5110)
+        why = f"{bad['text']} {bad['fix']} Then {RESTART_BY_HAND} {root}"
+        return [], [*lines, *(f"{label(n)} not restarted: {why}" for n in sorted(names))]
     try:
         stops = {r["addon"]: r for r in services.stop(root, only=names, restart=True)}
     except Exception as e:
