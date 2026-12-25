@@ -26,7 +26,15 @@ pub fn init(c: &rusqlite::Connection) -> rusqlite::Result<()> {
         "CREATE TABLE IF NOT EXISTS webhook_seen(webhook TEXT NOT NULL, mark TEXT NOT NULL, at INTEGER NOT NULL,
             PRIMARY KEY(webhook, mark));
          CREATE TABLE IF NOT EXISTS webhook_blobs(blob_id TEXT NOT NULL, msg_id TEXT NOT NULL, PRIMARY KEY(blob_id, msg_id));",
-    )
+    )?;
+    // when the workspace fetched the file (ORCH-5466). Files acked before the relay kept this count as fetched now.
+    if crate::store::add_column(c, "webhook_blobs", "fetched_at INTEGER")? {
+        c.execute(
+            "UPDATE webhook_blobs SET fetched_at=?1 WHERE msg_id IN (SELECT id FROM messages WHERE acked_at IS NOT NULL)",
+            [now()],
+        )?;
+    }
+    Ok(())
 }
 
 pub async fn create(
@@ -408,15 +416,28 @@ fn clean_text(raw: &str) -> Option<String> {
     (!t.trim().is_empty()).then_some(t)
 }
 
-/// Live Inbox file bytes of a workspace: files of webhook messages that went to it and still exist.
+/// A fetched Inbox file stays this long, so a download that broke off can be repeated; then the purge takes it.
+pub const FETCHED_KEEP_SECS: i64 = 86_400;
+
+/// Inbox file bytes that wait for a workspace: files of webhook messages to it that it has not both acked and
+/// fetched. The ack alone is not enough: a workspace acks a message when it is saved, before it fetches the file.
 fn inbox_used(c: &rusqlite::Connection, ws: &str) -> rusqlite::Result<u64> {
     c.query_row(
         "SELECT COALESCE(SUM(b.size),0) FROM webhook_blobs wb JOIN messages m ON m.id=wb.msg_id
-         JOIN blobs b ON b.id=wb.blob_id WHERE m.type='webhook' AND m.to_addr=?1",
+         JOIN blobs b ON b.id=wb.blob_id WHERE m.type='webhook' AND m.to_addr=?1
+           AND (m.acked_at IS NULL OR wb.fetched_at IS NULL)",
         [ws],
         |r| r.get::<_, i64>(0),
     )
     .map(|n| n.max(0) as u64)
+}
+
+/// The workspace has fetched this file. Only the first time counts; nothing happens for any other file.
+pub fn mark_fetched(c: &rusqlite::Connection, blob: &str, at: i64) -> rusqlite::Result<usize> {
+    c.execute(
+        "UPDATE webhook_blobs SET fetched_at=?2 WHERE blob_id=?1 AND fetched_at IS NULL",
+        params![blob, at],
+    )
 }
 
 /// POST/PUT /inbox/<id>?token=whk_...&name=...&text=... : the body is ONE file for the workspace's Inbox.

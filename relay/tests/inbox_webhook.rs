@@ -641,6 +641,117 @@ async fn a_full_inbox_answers_507_until_files_are_fetched_and_gone() {
     assert_eq!(put(&t, &url, vec![b'a'; 41]).await.status(), 202);
 }
 
+async fn ack_all(t: &T, w: &Ws) {
+    let ids: Vec<Value> = t.inbox(w).await.iter().map(|m| m["id"].clone()).collect();
+    let (s, _) = t
+        .call(w, "POST", "/v1/inbox/ack", Some(json!({ "ids": ids })))
+        .await;
+    assert_eq!(s, 204);
+}
+
+fn purge_at(t: &T, at: i64) {
+    let c = t.app.db.lock().unwrap();
+    orch_relay::store::purge(&c, &t.app.key, t.dir.path(), at).unwrap();
+}
+
+#[tokio::test]
+async fn a_full_inbox_has_room_again_once_the_file_is_acked_and_fetched() {
+    let _g = serial().await;
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    t.app.inbox_store_max.store(100, Relaxed);
+    let (_, url) = make_inbox(&t, &a, "permanent").await;
+    assert_eq!(put(&t, &url, vec![b'a'; 60]).await.status(), 202);
+    let blob = t.inbox(&a).await[0]["body"]["file"]["blob_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(put(&t, &url, vec![b'b'; 60]).await.status(), 507);
+    // the workspace acks a message when it is saved, before it fetches the file: that file still counts
+    ack_all(&t, &a).await;
+    assert_eq!(put(&t, &url, vec![b'b'; 60]).await.status(), 507);
+    assert_eq!(fetch(&t, &a, &blob).await.status(), 200);
+    assert_eq!(put(&t, &url, vec![b'b'; 60]).await.status(), 202);
+    // the second file is not fetched yet: it counts
+    assert_eq!(put(&t, &url, vec![b'c'; 60]).await.status(), 507);
+}
+
+#[tokio::test]
+async fn a_file_fetched_but_not_acked_still_counts() {
+    let _g = serial().await;
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    t.app.inbox_store_max.store(100, Relaxed);
+    let (_, url) = make_inbox(&t, &a, "permanent").await;
+    assert_eq!(put(&t, &url, vec![b'a'; 60]).await.status(), 202);
+    let blob = t.inbox(&a).await[0]["body"]["file"]["blob_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(fetch(&t, &a, &blob).await.status(), 200);
+    assert_eq!(put(&t, &url, vec![b'b'; 60]).await.status(), 507);
+    ack_all(&t, &a).await;
+    assert_eq!(put(&t, &url, vec![b'b'; 60]).await.status(), 202);
+}
+
+#[tokio::test]
+async fn a_fetched_file_leaves_the_disk_after_a_day_and_one_not_fetched_stays() {
+    let _g = serial().await;
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let (_, url) = make_inbox(&t, &a, "permanent").await;
+    assert_eq!(put(&t, &url, b"fetched".to_vec()).await.status(), 202);
+    assert_eq!(put(&t, &url, b"waits".to_vec()).await.status(), 202);
+    let blobs: Vec<String> = t
+        .inbox(&a)
+        .await
+        .iter()
+        .map(|m| m["body"]["file"]["blob_id"].as_str().unwrap().to_string())
+        .collect();
+    ack_all(&t, &a).await;
+    assert_eq!(fetch(&t, &a, &blobs[0]).await.status(), 200);
+    let now = orch_relay::util::now();
+    purge_at(&t, now + DAY / 2);
+    // a download that broke off can be repeated for a day
+    assert_eq!(fetch(&t, &a, &blobs[0]).await.status(), 200);
+    purge_at(&t, now + DAY + 60);
+    assert!(!t.app.blob_path(&blobs[0]).exists());
+    assert_eq!(fetch(&t, &a, &blobs[0]).await.status(), 404);
+    assert!(t.app.blob_path(&blobs[1]).exists());
+    assert_eq!(fetch(&t, &a, &blobs[1]).await.status(), 200);
+    assert_eq!(
+        count(&t, "SELECT COUNT(*) FROM messages WHERE type='webhook'"),
+        2
+    );
+}
+
+#[tokio::test]
+async fn files_acked_before_the_relay_kept_fetches_count_as_fetched_after_the_update() {
+    let _g = serial().await;
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    t.app.inbox_store_max.store(100, Relaxed);
+    let (_, url) = make_inbox(&t, &a, "permanent").await;
+    assert_eq!(put(&t, &url, vec![b'a'; 30]).await.status(), 202);
+    ack_all(&t, &a).await;
+    assert_eq!(put(&t, &url, vec![b'b'; 30]).await.status(), 202);
+    {
+        let c = t.app.db.lock().unwrap();
+        c.execute_batch("ALTER TABLE webhook_blobs DROP COLUMN fetched_at")
+            .unwrap();
+        orch_relay::webhooks::init(&c).unwrap();
+        orch_relay::webhooks::init(&c).unwrap(); // the next start changes nothing
+    }
+    assert_eq!(
+        count(
+            &t,
+            "SELECT COUNT(*) FROM webhook_blobs WHERE fetched_at IS NOT NULL"
+        ),
+        1
+    );
+    assert_eq!(put(&t, &url, vec![b'c'; 70]).await.status(), 202);
+}
+
 #[tokio::test]
 async fn a_workspace_can_have_20_inbox_addresses() {
     let _g = serial().await;

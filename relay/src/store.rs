@@ -1074,6 +1074,14 @@ pub fn purge_each(
             )
         })?;
     }
+    // ORCH-5466: an Inbox file the workspace acked and fetched a day ago goes before its message does
+    hold(&|c| {
+        c.execute(
+            "DELETE FROM webhook_blobs WHERE fetched_at<?1
+             AND msg_id IN (SELECT id FROM messages WHERE acked_at IS NOT NULL)",
+            [at - crate::webhooks::FETCHED_KEEP_SECS],
+        )
+    })?;
     // the mark "taken back" goes with its question
     hold(&|c| {
         c.execute(
@@ -1137,13 +1145,15 @@ pub fn purge_each(
 }
 
 /// Delete the rows of at most `PURGE_BATCH` files that ran out and return their ids (the caller deletes the
-/// files): older than 90 days, or a phone upload never named in a sent text or v2 message after 24 hours.
+/// files): older than 90 days, a phone upload never named in a sent text or v2 message after 24 hours, or an
+/// Inbox file no webhook message holds any more (its row and its hold are stored together, so none is new).
 /// ORCH-3731: an old upload that a newer stored message still names stays until that message goes.
 fn purge_blob_batch(c: &Connection, at: i64) -> rusqlite::Result<Vec<String>> {
     let mut st = c.prepare(
         "DELETE FROM blobs WHERE id IN (
            SELECT id FROM blobs WHERE (created_at<?1 OR (uploader LIKE 'ph\\_%' ESCAPE '\\' AND created_at<?2
-             AND id NOT IN (SELECT blob_id FROM phone_blobs) AND id NOT IN (SELECT blob_id FROM view_blobs)))
+             AND id NOT IN (SELECT blob_id FROM phone_blobs) AND id NOT IN (SELECT blob_id FROM view_blobs))
+             OR uploader LIKE 'webhook:%')
              AND id NOT IN (SELECT blob_id FROM problems)
              AND id NOT IN (SELECT blob_id FROM messages WHERE blob_id IS NOT NULL)
              AND id NOT IN (SELECT blob_id FROM view_blobs) AND id NOT IN (SELECT blob_id FROM phone_blobs)

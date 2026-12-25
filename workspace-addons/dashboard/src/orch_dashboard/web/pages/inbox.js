@@ -465,7 +465,8 @@ function inboxSettingsPanel() {
   const dec = d.decisions || {}, on = new Set(inboxArr(d.sort_on)), sure = d.sure || {};
   const rows = INBOX_SOURCES.map(s => {
     const done = s.sources.reduce((a, x) => a + (dec[x]?.decided || 0), 0), ok = s.sources.reduce((a, x) => a + (dec[x]?.accepted || 0), 0);
-    const isOn = s.sources.every(x => on.has(x)), level = Number(sure.by_source?.[s.sources[0]] ?? sure.default ?? 80);
+    const own = s.sources.find(x => sure.by_source?.[x] != null);  // a row of two sources: the level is kept for one of them
+    const isOn = s.sources.every(x => on.has(x)), level = Number(own ? sure.by_source[own] : sure.default ?? 80);
     const busy = inboxUi.busy.has('sort-' + s.key);
     const count = done ? 'You accepted ' + ok + ' of ' + done + ' proposal' + (done === 1 ? '' : 's') : 'No decisions yet';
     const levels = h('span', {className:'segmented', role:'radiogroup', 'aria-label':'How sure for ' + s.name},

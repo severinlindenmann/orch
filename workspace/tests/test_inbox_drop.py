@@ -536,3 +536,101 @@ def test_put_on_tickets_shows_the_last_seven_days(proj, starts, monkeypatch):
     assert len(inbox_drop.listing(proj, "put")["groups"]) == 1
     monkeypatch.setattr(inbox_drop, "_now", lambda: now + timedelta(days=8))
     assert inbox_drop.listing(proj, "put")["groups"] == []
+
+
+# ------------------------------------------------------------------ sent again after the bin (ORCH-5465)
+
+
+def _days_on(monkeypatch, days):
+    """The clock of the Inbox and its list, `days` from now."""
+    at = datetime.now(UTC) + timedelta(days=days)
+    monkeypatch.setattr(inbox_drop, "_now", lambda: at)
+    monkeypatch.setattr(tickets, "now", lambda: at.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    return at
+
+
+SENDERS = [
+    ("computer", {}),
+    ("tool", {"frm": "scanner"}),
+    ("mail", {"frm": "anna@example.org"}),
+]
+
+
+@pytest.mark.parametrize("emptied", [False, True])
+@pytest.mark.parametrize(("source", "kw"), SENDERS)
+def test_dropped_again_after_delete_waits_once_with_its_file(proj, monkeypatch, source, kw, emptied):
+    first = inbox_drop.drop(proj, [("a.txt", b"one")], source=source, by=ME, **kw)
+    mid = first["items"][0]["id"]
+    inbox_drop.delete(proj, [mid], by=ME)
+    if emptied:
+        at = _days_on(monkeypatch, inbox_drop.BIN_DAYS + 1)
+        assert inbox_drop.tidy(proj, at)["removed"] == [mid]
+    again = inbox_drop.drop(proj, [("a.txt", b"one")], source=source, by=ME, **kw)
+    assert [(x["id"], x["new"]) for x in again["items"]] == [(mid, True)]
+    d = inbox_drop.listing(proj)
+    assert (d["counts"]["waiting"], d["counts"]["bin"]) == (1, 0)
+    assert inbox_drop.file_path(proj, mid, "a.txt").read_bytes() == b"one"
+
+
+@pytest.mark.parametrize("source", ["webhook", "workspace", "tool"])
+def test_an_expired_outside_item_sent_again_waits_its_full_14_days(proj, monkeypatch, source):
+    def send(batch):
+        return inbox_drop.drop(proj, [("a.txt", b"one")], source=source, frm="x", batch=batch, by="orch")
+
+    mid = send("b_first00")["items"][0]["id"]
+    at = _days_on(monkeypatch, inbox_drop.OUTSIDE_DAYS + 1)
+    assert inbox_drop.tidy(proj, at)["expired"] == [mid]
+    send("b_first00")  # the same message once more (a retry): it stays in the bin
+    assert inbox_drop.waiting_count(proj) == 0
+    assert send("b_second0")["items"][0]["new"] is True
+    assert inbox_drop.waiting_count(proj) == 1
+    assert _row(proj, mid)["came_at"] == tickets.now(), "it came in now, not 15 days ago"
+    assert inbox_drop.tidy(proj, at + timedelta(days=13))["expired"] == []
+    assert inbox_drop.tidy(proj, at + timedelta(days=15))["expired"] == [mid]
+
+
+def test_items_sent_again_from_the_bin_count_for_the_senders_day(proj, monkeypatch):
+    monkeypatch.setitem(inbox_drop.LIMITS, "tool", (2, 10**9))
+    kw = {"source": "tool", "frm": "scanner", "by": "orch"}
+    for i in range(3):
+        _days_on(monkeypatch, i)
+        inbox_drop.drop(proj, text=f"note {i}", **kw)
+    inbox_drop.delete(proj, [e["id"] for e in inbox_sorted.items(proj)], by=ME)
+    _days_on(monkeypatch, 4)
+    inbox_drop.drop(proj, text="note 0", **kw)
+    inbox_drop.drop(proj, text="note 1", **kw)
+    with pytest.raises(Refused, match="Inbox is full"):
+        inbox_drop.drop(proj, text="note 2", **kw)
+
+
+@pytest.mark.parametrize("over", [0, 2])
+def test_a_phone_share_names_the_files_it_could_not_fetch(proj, over):
+    n = inbox_drop.PARTS_MAX + over if over else 1
+    atts = [{"name": "wall.jpg", "blob_id": "b_0"}] + [{"name": f"p{i}.txt"} for i in range(n)]
+    msg = {
+        "id": "m_ph0nem1ss000001",
+        "from": "phone",
+        "body": {"drop": True, "text": "For the kitchen", "attachments": atts},
+    }
+
+    def fetch(att):
+        return None if att["name"] == "wall.jpg" else att["name"].encode()
+
+    r = inbox_drop.from_phone(proj, msg, "Tester", fetch, final=True)
+    words = next(x["id"] for x in r["items"] if "name" not in x)
+    said = inbox_drop._message(proj, words)["body"]["text"].splitlines()
+    want = ["For the kitchen", "Files that could not be fetched: wall.jpg"]
+    if over:
+        want.append(f"{over} more files were not taken (at most {inbox_drop.PARTS_MAX}).")
+    assert said == want
+
+
+def test_long_words_do_not_push_out_the_name_of_a_missing_file(proj):
+    msg = {
+        "id": "m_ph0nem1ss000002",
+        "from": "phone",
+        "body": {"drop": True, "text": "word " * 5000, "attachments": [{"name": "wall.jpg"}]},
+    }
+    r = inbox_drop.from_phone(proj, msg, "Tester", lambda att: None, final=True)
+    said = inbox_drop._message(proj, r["items"][0]["id"])["body"]["text"]
+    assert said.endswith("Files that could not be fetched: wall.jpg")
