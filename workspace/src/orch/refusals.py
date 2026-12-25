@@ -33,7 +33,9 @@ ROTATE_BYTES = 1_000_000  # then one older file is kept beside it
 TEXT_MAX = 240
 DAYS = 30
 TOLD = "refusals-told.json"  # in the orch home: refusal -> its number when it was reported
-DUE_TIMES, DUE_TICKETS = 5, 3  # so often, on so many tickets: a fault of orch, not of one helper
+# so often, and twice or more on each of so many tickets: a fault of orch. One refusal per ticket is a guard
+# that did its job (ORCH-6067)
+DUE_TIMES, DUE_TICKETS = 5, 3
 
 _COMMAND = re.compile(
     r"\borch (?:ask|wait|log|ref add|ticket [a-z-]+|check [a-z-]+) <(?:id|ticket)>(?: <step>)?"
@@ -281,7 +283,7 @@ def due(limit: int = 3) -> list[dict]:
             for r in summary(limit=500)["refusals"]
             if not r["text"].startswith("(orch ")  # an add-on's own refusal: there are no words to report
             and r["times"] >= max(DUE_TIMES, 2 * told.get(r["text"], 0))
-            and r["tickets"] >= DUE_TICKETS
+            and r["repeated"] >= DUE_TICKETS
         ][:limit]
         if out:
             _save_told(path, {**told, **{r["text"]: r["times"] for r in out}})
@@ -319,7 +321,8 @@ def summary(days: int = DAYS, limit: int = 10) -> dict:
     for r in _rows(days):
         at, cmd, text = r["at"], str(r["cmd"]), r.get("text")
         key = str(text) if text else f"(orch {cmd} says why itself)"
-        g = groups.setdefault(key, {"times": 0, "ws": set(), "tickets": set(), "cmds": Counter(), "last": at})
+        new = {"times": 0, "ws": set(), "tickets": Counter(), "cmds": Counter(), "last": at}
+        g = groups.setdefault(key, new)
         total += 1
         g["times"] += 1
         g["cmds"][cmd] += 1
@@ -328,7 +331,7 @@ def summary(days: int = DAYS, limit: int = 10) -> dict:
             g["ws"].add(r["ws"])
             spaces.add(r["ws"])
         if r.get("ticket"):
-            g["tickets"].add(r["ticket"])
+            g["tickets"][r["ticket"]] += 1
     top = sorted(groups.items(), key=lambda kv: (-kv[1]["times"], kv[0]))
     return {
         "days": days,
@@ -341,6 +344,7 @@ def summary(days: int = DAYS, limit: int = 10) -> dict:
                 "times": g["times"],
                 "workspaces": len(g["ws"]),
                 "tickets": len(g["tickets"]),
+                "repeated": sum(n > 1 for n in g["tickets"].values()),  # tickets that met it twice or more
                 "commands": [c for c, _ in g["cmds"].most_common(3)],
                 "last": g["last"],
             }

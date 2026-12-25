@@ -826,6 +826,11 @@ _BOLD_END = re.compile(r"(?:\*\*|__)(?=[\s|]|\Z)[ \t]*+")
 _AMOUNT = re.compile(
     r"[~≈<>]?(?:\d{1,3}(?:[., '’]\d{3}){1,3}|\d{1,5}(?:[.,]\d{1,2})?) ?(?:k|m|mio|bn)?(?=[\s*|,;)/]|\Z)", re.I
 )
+# ORCH-6067: a line of a program file in a review note (`secretrun.py:412`, `mcpoauth.py:120-188`): a file
+# name with a code extension, the number right after the colon, only closing punctuation behind it
+_CODE_FILE = re.compile(r"(?i)[\w-]\.(?:py|js|ts|rs|swift|go|sh|css|html|md)\Z")
+_LINE_REF = re.compile(r"\d{1,5}+(?:[-–]\d{1,5}+)?+(?=[`'\")\],.;*]*+(?:\s|\Z))")
+
 # `var KEY = 'orch-theme'` quoted in a text: a named constant of a program, read as the code file would be
 _DECLARED = re.compile(r"(?<![\w.-])(?:var|let|const)[ \t]++\Z")
 
@@ -1057,6 +1062,13 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
         first = t[start:].split(None, 1)[:1]
         if runner and first and _result_call(first[0]) and not _pass_value(first[0], True):
             return False  # `PASS: foo()`, `PASS: foo() works`: a result line of one or two words (ORCH-2571)
+    if (
+        code is not True
+        and t[start - 1 : start] == ":"
+        and _CODE_FILE.search(name)
+        and _LINE_REF.match(t, start)
+    ):
+        return False  # secretrun.py:412 in a note: a line of a program file (ORCH-6067)
     if sep == ":" and _PSEUDO.match(t, start) is not None:
         return False  # `.pin::after{`, `.pin.merged::after`: a selector's pseudo element or a path, no value
     if code is True:
