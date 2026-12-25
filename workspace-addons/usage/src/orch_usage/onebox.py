@@ -19,7 +19,11 @@ def _names(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
-def _time(value: object) -> datetime | None:
+def many_full(n: int) -> str:
+    return "Both accounts are full" if n == 2 else f"All {n} accounts are full"
+
+
+def to_time(value: object) -> datetime | None:
     try:  # the switcher writes +00:00 and parts of a second, Usage's own times end in Z
         t = datetime.fromisoformat(str(value)) if value else None
     except ValueError:
@@ -29,7 +33,7 @@ def _time(value: object) -> datetime | None:
 
 def _second(value: object) -> str | None:
     """A time as Usage writes it, to the second: two sources of the same reset then read the same."""
-    t = _time(value)
+    t = to_time(value)
     return store.utc_text(t) if t else None
 
 
@@ -45,13 +49,13 @@ def _bar_full(b: dict, at: datetime) -> bool:
     cap = b["limit"] if b.get("limit") is not None else 100.0 if b.get("unit") == "%" else None
     if not isinstance(used, (int, float)) or not isinstance(cap, (int, float)) or used < cap:
         return False
-    back = _time(b.get("resets_at"))
+    back = to_time(b.get("resets_at"))
     return back is None or back > at
 
 
 def free_at(acc: dict, at: datetime) -> str | None:
     """When a full account starts again: the last of its full windows to reset; None when that is not known."""
-    times = [_time(b.get("resets_at")) for b in acc.get("bars") or [] if _bar_full(b, at)]
+    times = [to_time(b.get("resets_at")) for b in acc.get("bars") or [] if _bar_full(b, at)]
     return store.utc_text(max(times)) if times and all(times) else None
 
 
@@ -111,7 +115,7 @@ def pick(m: dict, at: datetime | None = None, moves: bool = False, starts: dict 
             "kind": "waiting",
             "tone": "attn",
             "title": f"Work for {kinds} waits",
-            "text": f"{' '.join(dict.fromkeys(w['why'] for w in waiting))} Raise a limit or allow another account for {kinds} with Change rules.".strip(),
+            "text": f"{' '.join(dict.fromkeys(w['why'] for w in waiting))} Raise a stop or limit, or allow another account for {kinds} with Change rules.".strip(),
         }
     stuck = in_use is None or full(in_use, at)  # nothing takes the work until the person or a reset helps
     room = [a for a in subs if a is not in_use and _room(a, at)]
@@ -140,7 +144,7 @@ def pick(m: dict, at: datetime | None = None, moves: bool = False, starts: dict 
             "tone": "attn",
             "title": None,
             "text": re.sub(r" Fix: .*$", "", m["near"]),
-            "button": {"do": "raise", "words": f"Raise it to {fix['value']}", "value": fix},
+            "button": {"do": "raise", "words": f"Raise the stop to {fix['value']}", "value": fix},
         }
     soon = m.get("runs_out")
     if soon:
@@ -195,7 +199,6 @@ def _none_has_room(m: dict, subs: list[dict], starts: dict, at: datetime) -> dic
 
 def _full_box(m: dict, fulls: list[dict], first: str | None, until: str | None) -> dict:
     one = len(fulls) == 1
-    many = "Both accounts are full" if len(fulls) == 2 else f"All {len(fulls)} accounts are full"
     if until:
         when = "it" if one else first
         text = f"Helpers wait and go on by themselves when {when} starts again. Nothing to do."
@@ -205,7 +208,7 @@ def _full_box(m: dict, fulls: list[dict], first: str | None, until: str | None) 
     return {
         "kind": "all-full",
         "tone": "attn",
-        "title": f"{fulls[0]['label']} is full" if one else many,
+        "title": f"{fulls[0]['label']} is full" if one else many_full(len(fulls)),
         "until": until,
         "text": text,
         "button": {"do": "add-key", "words": "Add an API key"} if can_add else None,

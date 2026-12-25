@@ -111,6 +111,10 @@ fn ids(items: &[Value]) -> Vec<String> {
 #[tokio::test]
 async fn catch_up_after_100_tickets() {
     let t = start().await;
+    // a busy day sent in seconds: more than a workspace may send in a minute (ORCH-4843)
+    t.app
+        .sends_per_minute
+        .store(u32::MAX, std::sync::atomic::Ordering::Relaxed);
     let w = t.add_ws("Busy").await;
     let p = t.pair_phone(&[&w]).await;
     let (tickets, per_ticket) = (100usize, 17i64);

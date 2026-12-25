@@ -1,0 +1,10 @@
+{
+  "schema": "orch.addon-view/1",
+  "generated_at": "2026-12-23T10:00:00Z",
+  "blocks": [
+    {
+      "type": "own",
+      "file": "../page.html"
+    }
+  ]
+}

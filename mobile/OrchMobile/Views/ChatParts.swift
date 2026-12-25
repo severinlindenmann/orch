@@ -595,7 +595,7 @@ struct MessageBubble: View {
         item.attachments.isEmpty && item.queuedFiles.isEmpty && item.artifacts.isEmpty && item.location == nil && item.feedback == nil
     }
     private var failed: Bool { if case .failed? = item.receipt { true } else { false } }
-    /// Retry/Discard or a "Try again later" note need their own line; else the time and ticks sit inline.
+    /// Try again/Discard or a "Try again later" note need their own line; else the time and ticks sit inline.
     private var needsOwnLine: Bool { mine && (failed || (waitNote != nil && item.receipt == .queued)) }
     /// A photo or a map alone: no frame around it (a failed or waiting one keeps its frame for the line below).
     private var mediaOnly: Bool {
@@ -658,7 +658,7 @@ struct MessageBubble: View {
     }
 }
 
-/// VoiceOver custom actions shared by every bubble: Reply, Retry and Discard on a failed send, Listen where the text can be read aloud.
+/// VoiceOver custom actions shared by every bubble: Reply, Try again and Discard on a failed send, Listen where the text can be read aloud.
 struct BubbleActions: ViewModifier {
     @Environment(AppModel.self) private var model
     let item: ConvItem
@@ -672,7 +672,7 @@ struct BubbleActions: ViewModifier {
             .accessibilityActions {
                 if let onReply { Button("Reply", action: onReply) }
                 if failed {
-                    if let onRetry { Button("Retry", action: onRetry) }
+                    if let onRetry { Button("Try again", action: onRetry) }
                     if let onDiscard { Button("Discard", action: onDiscard) }
                 }
                 if item.incoming && item.canPlay { Button("Listen") { model.play(item, in: conversationId) } }
