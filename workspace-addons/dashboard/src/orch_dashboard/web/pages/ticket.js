@@ -18,8 +18,19 @@ async function toggleTask(id, cid) {
   const t = ticketOf(id), task = array(t?.checklist).find(c => c.id === cid), lock = 'task-' + id + '-' + cid;
   if (!task || locks.has(lock)) return;
   locks.add(lock);
-  const result = task.wont_do ? await act('check.reopen', {ticket:t.id, check:cid}) : await act('check.set', {ticket:t.id, check:cid, done:!window.DashHelpers.resolved(task)});
+  // ORCH-5740: the tick shows at once, its answer follows; a refused one goes back
+  const show = task => {
+    const put = x => ({...x, checklist:array(x.checklist).map(c => c.id === cid ? task : c)});
+    state.tickets = state.tickets.map(x => x.id === t.id ? put(x) : x);
+    if (fullTickets.has(t.id)) fullTickets.set(t.id, put(fullTickets.get(t.id)));
+  };
+  const done = !window.DashHelpers.resolved(task);
+  const saved = task.wont_do ? act('check.reopen', {ticket:t.id, check:cid}) : act('check.set', {ticket:t.id, check:cid, done});
+  show({...task, done, wont_do:undefined});
+  render();
+  const result = await saved;
   locks.delete(lock);
+  if (!result.ok) show(task);
   render();
   if (!result.ok) window.orch.toast(result.text, 'error');
 }
