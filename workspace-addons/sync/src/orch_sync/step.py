@@ -14,7 +14,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from orch import macheld, procs, syncgate, tickets
 from orch.errors import Refused as CoreRefused
 
-from . import cli, hiding, history, incoming, merge, paths, pause, records, repo, scan, stagecache
+from . import cli, hiding, history, incoming, merge, paths, pause, records, removals, repo, scan, stagecache
 from . import problems as storage
 
 MB = 1_000_000
@@ -321,22 +321,28 @@ def check_unsent(root, tree, url, state):
         raise pause.Pause(f"Not synced: {found[0]}: secret", found)
 
 
-def deletions(old, new, root=None, *, allowed=frozenset()):
-    """Pause when many files of tickets go. `allowed`: "path:blob" of removals a person allowed (pause.deletable):
-    they count for nothing here."""
-    gone = [p for p in old.keys() - new.keys() if paths.ARTIFACT.fullmatch(p)]
+def gone(old, new, root=None):
+    """The files of tickets that go from `old` to `new`."""
+    out = [p for p in old.keys() - new.keys() if paths.ARTIFACT.fullmatch(p)]
     if root is not None:
         # Fable A7 (incoming only): an artifact cut to less than half its size counts as removed too.
         size = lambda e: int(repo.git(root, "cat-file", "-s", e[1]).stdout)
-        gone += [
+        out += [
             p
             for p in old.keys() & new.keys()
             if paths.ARTIFACT.fullmatch(p) and old[p] != new[p] and size(new[p]) * 2 < size(old[p])
         ]
+    return out
+
+
+def deletions(old, new, root=None, *, allowed=frozenset(), before=()):
+    """Pause when many files of tickets go. `allowed`: "path:blob" of removals a person allowed (pause.deletable):
+    they count for nothing here. `before`: what other computers removed in the last day (removals.recent)."""
+    went = gone(old, new, root)
     if allowed:  # ORCH-3836: a person's Delete them covers exactly the copy it names
-        gone = [p for p in gone if f"{p}:{old[p][1]}" not in allowed]
-    if incoming.many_removed(gone, old, incoming=root is not None):
-        raise pause.Pause(f"Many files were removed ({len(gone)}). Apply?", gone)
+        went = [p for p in went if f"{p}:{old[p][1]}" not in allowed]
+    if removals.many(went, old, before, incoming=root is not None):
+        raise pause.Pause(removals.words(len(went), len({*before} - {*went})), went)
 
 
 STAT_CACHE = "run/sync/stage.index"  # the last pass's staging index: git's own lstat cache, never synced
@@ -798,7 +804,13 @@ def merged_tree(root, head, remote, index, now, first=False):
     renumber(root, index, now, merges, held={Path(p).stem for p in ours if paths.TICKET.fullmatch(p)})
     tree = repo.git(root, "write-tree", index=index).stdout.decode().strip()
     validate_tree(root, tree)
-    deletions(ours, entries(root, tree), root, allowed=pause.deletable(root))
+    deletions(
+        ours,
+        entries(root, tree),
+        root,
+        allowed=pause.deletable(root),
+        before=removals.recent(root, now, ours),
+    )
     return tree, merges
 
 
@@ -1122,6 +1134,7 @@ def _run(root, reason, now, remote_allowed):
                             local=head,
                             gone=_renamed_away(root),
                             deletable=pause.deletable(root),
+                            before=removals.recent(root, now, entries(root, head)),
                         )
                         problems = [
                             p
@@ -1168,6 +1181,7 @@ def _run(root, reason, now, remote_allowed):
                             if "merges" not in pending:
                                 raise Busy("Pending merge needs a fresh check: busy")
                             apply(root, head, pending["new"], state, pending["merges"])
+                            _count_removed(root, now, head, pending["new"])
                             head = pending["new"]
                         repo.safe(root, "run/sync/pending.json").unlink()
                     tree = stage(root, head, index, state, now)
@@ -1216,6 +1230,7 @@ def _run(root, reason, now, remote_allowed):
                         )
                         with syncgate.hold(root):
                             apply(root, head, new, state, merges)
+                            _count_removed(root, now, head, new)
                         repo.safe(root, "run/sync/pending.json").unlink()
                         head = new
                 if not network:
@@ -1308,6 +1323,11 @@ def _idle(root, seen, previous, settings, network):
         except (ValueError, OSError):
             return None
     return head
+
+
+def _count_removed(root, now, head, new):
+    """ORCH-5834: what this pass took away here counts for a day."""
+    removals.note(root, now, entries(root, head), entries(root, new), pause.deletable(root))
 
 
 def _case_names(root, head, problems):

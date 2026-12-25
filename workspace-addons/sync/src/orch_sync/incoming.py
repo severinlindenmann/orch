@@ -4,7 +4,7 @@ import json
 import math
 from dataclasses import dataclass
 
-from . import paths, repo, scan
+from . import paths, removals, repo, scan
 
 MB = 1_000_000
 
@@ -87,11 +87,12 @@ def many_removed(gone, old, *, incoming=False):
 
 
 def check(
-    root, ref="origin/orch-state", *, base="HEAD", local=None, gone=(), deletable=frozenset()
+    root, ref="origin/orch-state", *, base="HEAD", local=None, gone=(), deletable=frozenset(), before=()
 ) -> Result:
     """PR 4 must merge result.commit only after accepting result.problems. `gone`: local paths a person
     renamed away (orch sync resolve --rename-local) that the next stage removes: no case clash with them.
-    `deletable`: "path:blob" of removals a person allowed (pause.deletable)."""
+    `deletable`: "path:blob" of removals a person allowed (pause.deletable). `before`: the paths other computers
+    removed in the last day (removals.recent), counted in."""
     # The step supplies the common ancestor: a new local-only ticket is not a remote deletion.
     problems = []
     tip = None
@@ -178,10 +179,11 @@ def check(
                     deleted.append(path)
         # a person's "Delete them" (pause.delete_them) covers exactly the removed copy it names
         # Delete them is bound to this machine's synced copy (HEAD), which may differ from the common ancestor
-        before = {e[3]: e[2] for e in old} | ({e[3]: e[2] for e in tree(root, local)} if local else {})
-        deleted = [p for p in deleted if f"{p}:{before.get(p)}" not in deletable]
-        if many_removed(deleted, [e[3] for e in old], incoming=True):
-            problems.append(Problem("", "needs-confirm", f"Many files were removed ({len(deleted)}). Apply?"))
+        here = {e[3]: e[2] for e in old} | ({e[3]: e[2] for e in tree(root, local)} if local else {})
+        deleted = [p for p in deleted if f"{p}:{here.get(p)}" not in deletable]
+        if removals.many(deleted, [e[3] for e in old], before, incoming=True):
+            text = removals.words(len(deleted), len({*before} - {*deleted}))
+            problems.append(Problem("", "needs-confirm", text))
         old_oids = {e[3]: e[2] for e in old}
         for _, _, oid, path in entries:
             data = repo.git(root, "cat-file", "blob", oid).stdout
