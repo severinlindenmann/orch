@@ -12,6 +12,7 @@ from test_real_browser import A, _pw, _Site, folder, real, site, up  # noqa: F40
 from test_screen import ENTER, HELLO, KEY, MOUSE, Viewer, clip, seen
 
 from orch_browse import hold, paths, screen, shared, takeover
+from orch_browse.door import Door
 
 # ------------------------------------------------------------------ what the view in control may say
 
@@ -163,6 +164,39 @@ def test_the_lease_ends_and_a_closed_browser_holds_nobody():
     run(test)
 
 
+def test_a_helpers_page_opens_nothing_over_the_person():
+    """Its planted popup closes at once and is nobody's; the person's own popup (a sign-in window) stays theirs."""
+
+    async def go():
+        door, calls = Door(lambda _k: None, None), []
+
+        class Link:
+            async def call(self, method, params=None, sid=None):
+                calls.append((method, (params or {}).get("targetId")))
+                return {"sessionId": "s", "result": {"value": "visible"}}
+
+        door.link = Link()
+
+        async def made(tid, opener=""):
+            info = {"targetId": tid, "type": "page", "url": "https://x.example/", "openerId": opener}
+            await door._event({"method": "Target.targetCreated", "params": {"targetInfo": info}})
+            await asyncio.gather(*door.tasks)
+
+        await made("helper")
+        door.claim("helper", "t_1")
+        door.free.clear()
+        await made("mine")
+        await made("signin", "mine")
+        assert door.persons == {"mine", "signin"} and not calls
+        await made("planted", "helper")
+        await made("planted2", "planted")
+        closed = [t for m, t in calls if m == "Target.closeTarget"]
+        assert closed == ["planted", "planted2"] and ("Target.activateTarget", "mine") in calls
+        assert door.persons == {"mine", "signin"} and door.tabs_of("t_1") == ["helper"]
+
+    asyncio.run(go())
+
+
 # ------------------------------------------------------------------ with the real browser
 
 
@@ -204,6 +238,8 @@ def test_a_person_types_while_the_helper_waits_and_gives_back(up, site, monkeypa
         )
         title = page.title()
         until(lambda: paths.read_state(up.folder).get("tickets") == [A])
+        page.evaluate("onclick = () => setTimeout(() => open('/planted', 'w', 'width=600,height=500'), 2500)")
+        page.mouse.click(5, 300)  # a page may open a window a few seconds after a click
 
         you = control(up.ws)
         st = screen.ask(up.ws, "state", "p1")
@@ -223,8 +259,13 @@ def test_a_person_types_while_the_helper_waits_and_gives_back(up, site, monkeypa
         you.key(0xFFE3, ord("l"))
         you.type(site + "/typed-by-anna")
         you.key(ENTER)
-        time.sleep(2)
+        until(lambda: "/planted" in asked)  # the page did try, over the person's window
+        time.sleep(1)
         assert not came
+        you.key(0xFFE3, ord("l"))  # the person's window is in front again and has the keys
+        you.type(site + "/still-anna")
+        you.key(ENTER)
+        until(lambda: "/still-anna" in asked)
         with pytest.raises(shared.Refused):  # a page that is not in control gives nothing back
             screen.ask(up.ws, "give", "p2", st["epoch"])
         assert screen.ask(up.ws, "give", "p1", st["epoch"])["state"] == "helper"

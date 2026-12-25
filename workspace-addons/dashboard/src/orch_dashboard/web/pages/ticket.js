@@ -3471,6 +3471,7 @@ function detail(t) {
     ticketOutcomeCard(t),
     // the helper's browser, small and live (ORCH-1494): right above the tasks line, so it shows without scrolling
     typeof browsePeekHost === 'function' ? browsePeekHost(t.id, 'ticket') : null,
+    typeof screenHost === 'function' ? screenHost(t.id) : null,  // the workspace's one browser, watch or control (ORCH-4536)
     ticketProgressBeside(t, review || planQ ? null : overviewTasksLine(t)),
     planQ ? null : ticketParts(t, children),
     addonRows(t), typeof ticketAddonPanels === 'function' ? ticketAddonPanels(t) : null, ticketLinks(t),

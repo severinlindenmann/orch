@@ -550,7 +550,12 @@ class Door:
             ticket = self.owner.get(tid)
             if not ticket:
                 opener = info.get("openerId") or ""
-                if method == "Target.targetCreated" and (self.held or opener in self.persons):
+                new = method == "Target.targetCreated"
+                if new and self.held and opener and opener not in self.persons:
+                    # a helper's page opened it over the person's: never where they type a password. What it opens
+                    # itself has an opener that is not the person's either, so it closes too.
+                    self._spawn(self._reject(tid))
+                elif new and (self.held or opener in self.persons):
                     self.persons.add(tid)
                     if not self.held:  # opened by a page that was just closed
                         self._spawn(self._close(tid))
@@ -703,6 +708,12 @@ class Door:
         bounds = dict(zip(("left", "top", "width", "height"), (0, 0, *SCREEN), strict=True))
         await self.link.call("Browser.setWindowBounds", {"windowId": window, "bounds": bounds})
         await self.link.call("Target.activateTarget", {"targetId": tid})
+
+    async def _reject(self, tid: str) -> None:
+        await self._close(tid)
+        for t in list(self.persons & self.infos.keys()):
+            if await self._shows(t):
+                await self.link.call("Target.activateTarget", {"targetId": t})
 
     async def close_persons(self) -> None:
         for _ in range(3):  # a closing page may open another

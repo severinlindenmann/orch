@@ -168,6 +168,7 @@ function browsePeekOpen(ticket, place) {
 // Called after each paint (and after Focus paints its layer): every [data-live-browse] host shows its ticket's view,
 // every [data-browse-peek] host its preview; streams open for what is shown, close for what is not.
 function mountLiveBrowse() {
+  if (typeof mountLiveScreen === 'function') mountLiveScreen();  // the workspace's one browser (livescreen.js)
   if (!window.UI?.browserView || typeof document !== 'object') return;
   const want = new Set();
   document.querySelectorAll('[data-live-browse]').forEach(host => {
@@ -201,7 +202,7 @@ function mountLiveBrowse() {
 }
 
 // ---- the list (GET /api/browse/list), read while a place is on screen ----
-const browseShown = () => !!document.querySelector('[data-browse-peek],[data-live-browse],[data-browse-page],[data-browse-asks]');
+const browseShown = () => !!document.querySelector('[data-browse-peek],[data-live-browse],[data-live-screen],[data-browse-page],[data-browse-asks]');
 function browsePoll() {
   if (!browseOn() || !browseShown()) { clearTimeout(browseList.timer); browseList.timer = 0; return; }
   if (!browseList.tried) { browseListLoad(); return; }
@@ -461,7 +462,7 @@ function browserListPage(a) {
     {label:'Open add-ons', onClick:() => { location.hash = '#settings/addons'; }}));
   const own = doc.browsers.find(r => r.open && r.own) || null;
   const live = doc.browsers.filter(r => r.open && !r.own), ended = doc.browsers.filter(r => !r.open && !r.own && r.ended && browseToday(r.ended));
-  const body = [browseOwnSection(own)];
+  const body = [typeof screenSection === 'function' ? screenSection() : null, browseOwnSection(own)].filter(Boolean);
   if (live.length) body.push(h('section', {className:'stack', 'data-key':'browse-live'}, h('h2', {}, 'Live now', h('span', {className:'muted'}, ' · ' + live.length)),
     live.map(r => h('section', {className:'stack', 'data-key':'browse-row-' + r.ticket},
       h('h3', {}, h('a', {href:'#ticket/' + encodeURIComponent(r.ticket)}, browseTitle(r))),

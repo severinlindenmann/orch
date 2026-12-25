@@ -86,4 +86,9 @@
 .bview[data-full=true] .bview-bar{display:none}
 .bview[data-full=true] .bview-screen{flex:1 1 auto;min-height:0;display:flex;align-items:center;justify-content:center}
 .bview[data-full=true] .bview-canvas{width:auto;height:auto;max-width:100%;max-height:100%;aspect-ratio:auto}
+/* The workspace's one browser (screenview.js, ORCH-4536): noVNC draws into this box and scales to it. */
+.bview-vnc{width:100%;aspect-ratio:1280/800;max-height:70vh}
+.bview[data-state=connecting] .bview-vnc{opacity:.5;filter:grayscale(1)}
+.bview-say.wrap{white-space:normal}
+.bview[data-full=true] .bview-vnc{height:100%;max-height:none;aspect-ratio:auto}
 @media (max-width:720px){.bview[data-full=true] .bview-ctl{order:9;border-top:1px solid var(--border);border-bottom:0}.bview-ctl-acts{width:100%}.bview-ctl-acts .btn{flex:1 1 auto}}
