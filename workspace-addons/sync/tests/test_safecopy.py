@@ -306,9 +306,67 @@ def test_the_same_code_after_off_and_on_and_a_damaged_key_is_never_replaced(work
     assert safecopy.recovery_code(root) == code and list(folder.iterdir()) == [target]
     key = root / ".orch/secrets" / safecopy.KEY
     key.write_text("{")
-    with pytest.raises(repo.Refused, match="can't be read"):
+    for refused in (safecopy.recovery_code, safecopy.run, safecopy.written_down):
+        with pytest.raises(safecopy.KeyDamaged, match="damaged"):
+            refused(root)
+        assert key.read_text() == "{"
+
+
+def test_orch_5508_a_damaged_key_names_the_way_on_and_a_chosen_folder_starts_a_new_copy(work):
+    root, _, folder = work
+    target, code = made(work)
+    key = root / ".orch/secrets" / safecopy.KEY
+    seen = json.loads(key.read_text())
+    key.write_text("{")
+    with pytest.raises(repo.Refused):
+        safecopy.run(root, NOW + DAY + 1)
+    s = safecopy.status(root)
+    # what a page shows and what a command line shows both name the way on; nothing asks for a code nobody can show
+    assert s["key_damaged"] is True and s["on"] and s["last_ok"] == safecopy._iso(NOW)
+    assert "Choose the folder again" in s["problem"] and "orch sync" not in s["problem"]
+    assert "orch sync copy on <folder>" in s["last_error"]
+    assert "new recovery code" in s["problem"] and "new recovery code" in s["last_error"]
+    assert "Write down" not in cli.copy_line(s)
+    assert [r["id"] for r in needs.rows(root) if r["id"] == "sync:copy:code"] == []
+    # the way on: the person chooses the folder (the same one counts). The damaged file is kept beside the new key.
+    s = safecopy.turn_on(root, folder, NOW + DAY + 2)
+    aside = [p for p in key.parent.iterdir() if p.name.startswith("sync-copy.damaged-")]
+    assert [p.read_text() for p in aside] == ["{"]
+    new = json.loads(key.read_text())
+    assert new["id"] != seen["id"] and new["code"] != code and new["seen"] is False
+    assert (s["key_damaged"], s["last_error"], s["problem"], s["last_ok"], s["code_seen"]) == (
+        False,
+        None,
+        None,
+        None,
+        False,
+    )
+    assert safecopy.due(root, NOW + DAY + 3)
+    safecopy.run(root, NOW + DAY + 3)
+    # the old copy is untouched in its own folder and still opens with the old code; the new one has its own
+    assert sorted(p.name for p in folder.iterdir()) == sorted({target.name, f"{target.name[:-8]}{new['id']}"})
+    assert safecopy._open_day(safecopy.Box(code), safecopy._days(target)[-1]) is not None
+    assert [r["id"] for r in needs.rows(root)] == ["sync:copy:code"]
+
+
+def test_orch_5508_a_key_that_is_only_held_by_another_program_is_not_damaged(work, monkeypatch):
+    root, _, folder = work
+    _target, code = made(work)
+    key = root / ".orch/secrets" / safecopy.KEY
+    read = type(key).read_text
+
+    def held(self, *a, **k):
+        if self.name == safecopy.KEY:
+            raise PermissionError(13, "held")
+        return read(self, *a, **k)
+
+    monkeypatch.setattr(type(key), "read_text", held)
+    s = safecopy.status(root)
+    assert s["key_damaged"] is False and "right now" in s["last_error"] and "Try again" in s["problem"]
+    with pytest.raises(repo.Refused, match="right now"):
         safecopy.turn_on(root, folder)
-    assert key.read_text() == "{"
+    monkeypatch.undo()
+    assert safecopy.recovery_code(root) == code and list(key.parent.glob("sync-copy.damaged-*")) == []
 
 
 def test_the_background_loop_makes_the_copy_with_sync_itself_off(work, monkeypatch):

@@ -1251,6 +1251,10 @@ const OrchBlocks = (() => {
     });
     return b;
   }
+  // What each row's menu is about now, by the key on its "…" button. A redraw keeps the row nodes on screen and gives them
+  // new texts and attributes, also when the order changed, but never new handlers: a handler asks here by the button's
+  // key of now, so "More for A" never opens the menu of the row that stood there before (ORCH-5476).
+  const menuItems = new Map();
   function menuRow(it, menuFor) {
     const acts = arr(it.actions), pinA = acts.find(isPin), first = acts.find(a => !isPin(a));
     const li = el('li', 'mrow' + (pinA && /unpin$/.test(pinA.action.op) ? ' is-pinned' : ''));
@@ -1276,11 +1280,13 @@ const OrchBlocks = (() => {
     const more = el('button', 'btn ghost icon sm mrow-more'); more.type = 'button';
     const mi = iconNode('more'); if (mi) more.append(mi); else more.textContent = '…';
     more.setAttribute('aria-haspopup', 'dialog'); more.setAttribute('aria-label', 'More for ' + it.title); more.title = 'More';
-    more.dataset.fkey = 'more:' + (pin ? pin.dataset.fkey.slice(4) : String(it.title));
-    more.onclick = () => menuFor(it, more);
+    more.dataset.fkey = 'more:' + (pin ? pin.dataset.fkey.slice(4) : vis && keyOf(vis, '') !== ':' ? keyOf(vis, '') : String(it.title));
+    menuItems.set(more.dataset.fkey, it);
+    const openMenu = () => menuFor(menuItems.get(more.dataset.fkey) || it, more);
+    more.onclick = openMenu;
     box.append(more); li.append(box);
     // a narrow page: a tap on the row (not on a button) opens its menu, the thumb's way in
-    li.onclick = e => { if (tight() && !e.target.closest('button,a,select,input')) menuFor(it, more); };
+    li.onclick = e => { if (tight() && !e.target.closest('button,a,select,input')) openMenu(); };
     return li;
   }
   // The row menu: a modal dialog (focus goes in, Esc and a click beside it close, focus goes back to "…").

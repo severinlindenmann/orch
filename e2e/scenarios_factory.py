@@ -672,7 +672,7 @@ def _a23_body(e):
     check(len(delegates) == 1, f"expected one delegate, got {[m['type'] for m in msgs]}")
     check(sum(1 for m in msgs if m["type"] == "file") == 1, f"not exactly one file arrived: {[m['type'] for m in msgs]}")
     # the other side allows it once and finishes; the result comes back
-    e.orch(member, "relay", "allow", delegates[0]["id"], "--once", by="human:tester")
+    e.person_at_terminal(member, "relay", "allow", delegates[0]["id"], "--once")  # only a person allows
     done = e.orchj(member, "relay", "done", delegates[0]["id"])
     tid = done.get("ticket") or done.get("id")
     check(tid, f"no ticket for the allowed task: {done}")
