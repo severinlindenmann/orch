@@ -1779,6 +1779,20 @@ def load_chat_days(root: Path, orch_bin: str | None) -> list | None:
     return d if isinstance(d, list) else None
 
 
+def _dm_mark(root: Path) -> str:
+    """ORCH-5724: changes whenever a conversation with another workspace does (a line came, was sent or was read).
+    A line there makes no ticket and no card (ORCH-5124), so without it the state stays the same and no open page
+    looks at the contacts for its Chat number. Names, times and sizes only, no file is read; "" = no conversation."""
+    rows = []
+    with contextlib.suppress(OSError), os.scandir(root / ".orch" / "chat" / "dm") as it:
+        for e in it:
+            if e.name.endswith(".json"):
+                with contextlib.suppress(OSError):
+                    st = e.stat(follow_symlinks=False)
+                    rows.append((e.name, st.st_mtime_ns, st.st_size))
+    return hashlib.sha256(repr(sorted(rows)).encode()).hexdigest()[:16] if rows else ""
+
+
 def _inbox_waiting(root: Path) -> int:
     try:
         from orch import inbox_drop
@@ -2848,6 +2862,40 @@ def load_review(root: Path, orch_bin: str | None) -> dict:
     }
 
 
+def _review_again(root: Path, orch_bin: str | None, held, tid: str) -> dict:
+    """The Review data after a click on one ticket: the held lists with only that ticket read again (ORCH-5740: every
+    click read the whole pile, one click after the other). The whole lists when nothing good is held or the core
+    cannot read one ticket (an older one, another `orch`)."""
+    if orch_bin == SELF and isinstance(held, dict) and not held.get("failed"):
+        try:
+            from orch import reads
+
+            got = reads.review_again(root, held, tid)
+        except Exception:  # noqa: BLE001, S110 - an older core: the whole lists, as before
+            pass
+        else:
+            got["answered"] = got["answered"][:ANSWERED_MAX]
+            for key in ("cards", "answered"):  # the other tickets' rows have their whole links already
+                own = iter(_own_link_keys(root, [r for r in got[key] if r.get("ticket") == tid]))
+                got[key] = [next(own) if r.get("ticket") == tid else r for r in got[key]]
+            return got
+    return load_review(root, orch_bin)
+
+
+def _needs_again(root: Path, orch_bin: str, held, tid: str) -> list | None:
+    """The needs list after a click on one ticket: the held one with that ticket's rows read again (ORCH-5740), else
+    the whole list. An add-on's own rows follow with the next full build."""
+    if orch_bin == SELF and isinstance(held, list):
+        try:
+            from orch import reads
+
+            return reads.needs_again(root, held, tid)
+        except Exception:  # noqa: BLE001, S110 - an older core: the whole list, as before
+            pass
+    needs = run_orch(orch_bin, ["needs", "--json"], root)
+    return needs if isinstance(needs, list) else None
+
+
 _KINDS: dict[str, list] = {}  # the link kinds of the last full build, per workspace
 
 
@@ -2945,13 +2993,50 @@ def load_parked(root: Path, orch_bin: str | None) -> list[dict]:
     )
 
 
-def _patched_counts(root: Path, orch_bin: str | None, held: dict, before: dict, t: dict) -> dict:
-    """ticket_counts after one ticket changed: from the ticket index when the core has one (exact, a new ticket
-    too), else the held totals with the ticket moved from its old status to its new one. A ticket the held state
-    did not show keeps the totals (it may be a finished one, already counted)."""
+def _patched_counts(root: Path, orch_bin: str | None, held: dict, moves: list[tuple[dict, dict]]) -> dict:
+    """ticket_counts after some tickets changed (`moves`: each one before and after): from the ticket index when
+    the core has one (exact, a new ticket too), else the held totals with each ticket moved from its old status to
+    its new one."""
     rows = _index_rows(root) if orch_bin == SELF else None
     if rows is not None:
         return ticket_counts(rows)
+    for before, t in moves:
+        held = _moved_count(held, before, t)
+    return held
+
+
+CATCH_UP = 3  # tickets that changed beside the clicked ones and are read into its quick copy; more wait for the build
+
+
+def _behind(rows: list[dict], state: dict, first: set) -> list[str]:
+    """The tickets this copy shows older than their files are, or not at all though the page lists them; `first` leads
+    (the parents of a clicked ticket: a click that moves it writes them too), then the newest."""
+    held = {t["id"]: t.get("revision") for t in state.get("tickets") or []}
+    late = [r for r in rows if r["id"] in held and r.get("revision") != held[r["id"]]]
+    new = set(live_ids(rows)) - set(held)
+    late += [r for r in rows if r["id"] in new]
+    late.sort(key=lambda r: str(r.get("updated_at") or ""), reverse=True)
+    return [r["id"] for r in sorted(late, key=lambda r: r["id"] not in first)]
+
+
+def _parts_again(tickets: list[dict], parts: dict[str, dict]) -> list[dict]:
+    """The rows with the parts each ticket has now: a ticket taken off its parent left that one's list only with the
+    next full build, so "Part of" still showed it. Rows that did not change stay the same objects."""
+    out = []
+    for t in tickets:
+        p = parts.get(t["id"]) or {}
+        now = {
+            "children": list(p.get("children") or []),
+            "parts_done": p.get("parts_done", 0),
+            "parts_total": p.get("parts_total", 0),
+        }
+        out.append(t if all(t.get(k) == v for k, v in now.items()) else {**t, **now})
+    return out
+
+
+def _moved_count(held: dict, before: dict, t: dict) -> dict:
+    """The held totals with one ticket moved. A ticket the held state did not show keeps the totals (it may be a
+    finished one, already counted)."""
     old_st, new_st = before.get("status"), t.get("status")
     by = dict(held.get("by_status") or {}) if isinstance(held.get("by_status"), dict) else {}
     if not before or old_st == new_st or old_st not in by:
@@ -2968,6 +3053,57 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
     review cards fresh; everything else stays as it was until the background build replaces it. Before, every
     click waited for a full build (seconds with helpers running). None when the ticket cannot be read (the
     caller builds in full)."""
+    out, unread = patch_tickets(root, orch_bin, state, [tid])
+    return None if unread else out
+
+
+def patch_tickets(root: Path, orch_bin: str | None, state: dict, tids: list[str]) -> tuple[dict, set[str]]:
+    """patch_ticket for clicks that wait at the same moment: (the copy, the tickets that cannot be read). What
+    costs the same for one ticket as for ten (the look at the ticket files, the totals, the revision) is done once
+    (ORCH-5740: on a slow computer it took longer than the time between two clicks, so each click waited longer
+    than the one before)."""
+    out, unread, moves = state, set(), []
+    with _reuse_index():  # begun after these clicks wrote their tickets, so the one look holds them all
+        for tid in dict.fromkeys(tids):
+            got = _patch_one(root, orch_bin, out, tid)
+            if got is None:
+                unread.add(tid)
+                continue
+            out, move = got
+            if move is not None:
+                moves.append(move)
+        rows = _index_rows(root) if orch_bin == SELF else None
+        if rows is not None:
+            # what else changed: a full build no longer follows at once, so this copy is what a reload shows
+            near = {t.get("parent") for move in moves for t in move}
+            for tid in [i for i in _behind(rows, out, near) if i not in tids][:CATCH_UP]:
+                got = _patch_one(root, orch_bin, out, tid)
+                if got is not None:
+                    out = got[0]
+        if out is state:
+            return state, unread
+        if rows is not None:
+            out["tickets"] = _parts_again(out["tickets"], _parts(rows))
+            out["sessions"] = shape_sessions(load_sessions(root), out["runs"])  # a terminal this click opened
+        out["counts"] = load_counts(
+            out["tickets"],
+            out["runs"],
+            root,
+            out["needs"],
+            logins=state.get("logins"),
+            services=state.get("services"),
+            signins=state.get("signins"),
+        )  # the clicked ticket changes the numbers at once too (ORCH-3401: the Blocked count keeps its logins)
+        if isinstance(state.get("ticket_counts"), dict) and moves:  # the per-status totals too (ORCH-3709)
+            out["ticket_counts"] = _patched_counts(root, orch_bin, state["ticket_counts"], moves)
+    out["now"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    out["rev"] = state_rev(out)
+    return out, unread
+
+
+def _patch_one(root: Path, orch_bin: str | None, state: dict, tid: str) -> tuple[dict, tuple | None] | None:
+    """A new copy with one ticket read again, still without the totals and the revision (patch_tickets), and the
+    ticket before and after (None for a hidden one, which no total counts). None when it cannot be read."""
     raw = run_orch(orch_bin, ["ticket", "show", tid, "--json"], root)
     if not orch_bin:  # standalone: the file itself
         path = root / ".orch" / "tickets" / f"{tid}.json"
@@ -2977,7 +3113,10 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
     if not (isinstance(raw, dict) and raw.get("general") is not True and _valid_ticket(raw, tid)):
         return None
     with ThreadPoolExecutor(max_workers=2) as pool:
-        f_review = pool.submit(load_review, root, orch_bin)
+        # in a copy of this context: it shares the one look at the ticket files (_reuse_index)
+        f_review = pool.submit(
+            contextvars.copy_context().run, _review_again, root, orch_bin, state.get("review"), tid
+        )
         t = _shape_ticket(root, orch_bin, raw, {}, from_file=not orch_bin)
         _mark_tickets(root, [t])
         _shape_refs(root, [t], True)
@@ -3000,6 +3139,20 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
     if tid not in old and not hidden:
         tickets.insert(0, t)
     parent = t.get("parent")
+    # taken off its parent, or moved: the old one no longer holds it
+    if before and before.get("parent") != parent:
+        was = int(before.get("status") == "done")
+        tickets = [
+            {
+                **x,
+                "children": [c for c in x["children"] if c != tid],
+                "parts_done": max(0, x.get("parts_done", 0) - was),
+                "parts_total": max(0, x.get("parts_total", 0) - 1),
+            }
+            if x["id"] != parent and tid in (x.get("children") or [])
+            else x
+            for x in tickets
+        ]
     # its parent counts its parts: a part made by this click too, not only the done ones
     if isinstance(parent, str) and parent in old:
         rows = _index_rows(root) if orch_bin == SELF else None
@@ -3045,8 +3198,8 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
         )
     ):
         # A new or edited question must also reach Home's needs list, not just the open ticket.
-        needs = run_orch(orch_bin, ["needs", "--json"], root)
-        if isinstance(needs, list):
+        needs = _needs_again(root, orch_bin, state.get("needs"), tid)
+        if needs is not None:
             out["needs"] = _own_link_keys(root, needs, in_text=True)  # as the full build gives them
     if orch_bin and moved:
         out["parked"] = load_parked(root, orch_bin)
@@ -3057,20 +3210,14 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
         out["sessions"] = shape_sessions(load_sessions(root), out["runs"])
     add_warmth(root, [t], out["runs"])
     out["review"] = review
-    out["counts"] = load_counts(
-        tickets,
-        out["runs"],
-        root,
-        out["needs"],
-        logins=state.get("logins"),
-        services=state.get("services"),
-        signins=state.get("signins"),
-    )  # the clicked ticket changes the numbers at once too (ORCH-3401: the Blocked count keeps its logins)
-    if isinstance(state.get("ticket_counts"), dict) and not hidden:  # the per-status totals too (ORCH-3709)
-        out["ticket_counts"] = _patched_counts(root, orch_bin, state["ticket_counts"], before, t)
-    out["now"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    out["rev"] = state_rev(out)
-    return out
+    return out, (None if hidden else (before, t))
+
+
+def catch_up(root: Path, orch_bin: str | None, state: dict) -> dict | None:
+    """The copy with what changed outside a click read in (state_cache: while clicks hold the full build back); None
+    when it holds everything already."""
+    out, _unread = patch_tickets(root, orch_bin, state, [])
+    return None if out is state else out
 
 
 def patch_settings(root: Path, orch_bin: str | None, state: dict, op: str) -> dict:
@@ -3189,6 +3336,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "ticket_chats": ticket_chats,
         # ORCH-4002: the number beside Inbox in the menu (live page only; a shared copy has no Inbox)
         "inbox": {"waiting": _inbox_waiting(root)} if with_settings else None,
+        # the page looks at the contacts for its Chat number when this changes; live page only
+        "dm_mark": _dm_mark(root) if with_settings else None,
         "needs": needs if isinstance(needs, list) else [],
         "parked": f_parked.result() if f_parked else [],  # ORCH-2431: live page only
         "paused": load_paused(root) if with_settings else None,  # W-043: live page only

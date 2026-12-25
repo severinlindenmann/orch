@@ -214,7 +214,7 @@ function tcHeader(t) {
   const waiting = tcStatusWord(t) === 'Waiting for your answer';
   // draft A: one line of title, the key and who is in it under it, where it stands on the right; small icon buttons
   return h('header', {className:'chat-thread-head', 'data-key':'thread-head'},
-    h('div', {className:'chat-head-top'}, chatButton('‹ Chats', 'back', {className:'chat-button chat-back'}),
+    h('div', {className:'chat-head-top'}, chatButton('‹ Chat', 'back', {className:'chat-button chat-back'}),
       h('span', {className:'avatar chat-avatar chat-ticket-pic', 'aria-hidden':'true'}, iconEl('ticket')),
       h('div', {className:'chat-head-text'}, h('h2', {'data-key':'chat-title', tabindex:'-1', title:clean(t.title)}, clean(t.title)),
         chatText('p', 'chat-head-meta', [t.key || '', who].filter(Boolean).join(' · '))),
@@ -414,7 +414,7 @@ async function tcSay(t, typed, files = []) {
   if (r && r.state === 'none' && !r.delivered) {
     // the line is saved: the box is free at once and the helper starts after it (ORCH-3531: it waited for the start)
     const starter = window.UI?.startStarter;
-    const going = starter ? starter.start(id, [['run.start', {ticket:id}]]) : act('run.start', {ticket:id});
+    const going = starter ? starter.start(id, [['run.start', {ticket:id}]], startSend) : act('run.start', {ticket:id});
     Promise.resolve(going).catch(() => null).then(started => {
       const ok = started?.ok || started?.again || started?.queued;
       window.orch.toast(ok ? 'Sent. A helper starts and reads it first.' : 'Saved in the chat. Start the helper to go on.', ok ? 'ok' : 'info');
