@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const LISTEN = {}; // the worker's own listeners, by event
-globalThis.self = { addEventListener(k, f) { LISTEN[k] = f; }, location: { origin: 'https://relay.test' }, registration: {}, clients: {}, navigator: {} };
+globalThis.self = { addEventListener(k, f) { LISTEN[k] = f; }, location: { origin: 'https://relay.test' }, registration: {}, clients: { matchAll: async () => [] }, navigator: {} };
 const { decide, line, target, onPush } = require('./sw.js');
 
 const b64u = (b) => Buffer.from(b).toString('base64url');
