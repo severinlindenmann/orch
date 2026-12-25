@@ -280,7 +280,8 @@ struct Composer: View {
                     waveform
                     if !locked {
                         Text("‹ Slide to cancel").themeFont(13).foregroundStyle(Theme.muted)
-                            .offset(x: reduceMotion ? 0 : slide).opacity(1 + Double(slide) / 120)
+                            .offset(x: reduceMotion ? 0 : slide)
+                            .opacity(max(0, 1 + Double(slide) / 40))   // gone before it reaches the sound bars
                     }
                 } else if !segments.isEmpty {
                     control(playing ? "pause.fill" : "play.fill", playing ? "Pause preview" : "Play preview", "rec-play") { togglePlayback() }

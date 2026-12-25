@@ -25,7 +25,8 @@ struct ReviewBar: View {
                     .accessibilityElement(children: .combine).accessibilityIdentifier("review-accepted")
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
             } else {
-                buttons
+                // They go at once: fading, "Ask for changes" stood behind the word "Accepted".
+                buttons.transition(.asymmetric(insertion: .opacity, removal: .identity))
             }
         }.animation(Motion.smooth(reduceMotion), value: accepting || pending == "accept")
             .background(Theme.bg)
