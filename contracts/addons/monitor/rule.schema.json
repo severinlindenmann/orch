@@ -32,7 +32,20 @@
         "under": { "type": "number", "minimum": 0 },
         "for": { "oneOf": [{ "type": "integer", "minimum": 0, "maximum": 604800 }, { "type": "string", "pattern": "^[0-9]{1,5}[smhd]$" }], "description": "How long the threshold must hold (seconds, or 30s / 10m / 2h / 1d)." },
         "clear": { "type": "number", "description": "Back to normal only on the safe side of this level (hysteresis). Default: the threshold." },
-        "trend": { "enum": ["rising", "falling"] }
+        "trend": { "enum": ["rising", "falling"] },
+        "and": {
+          "type": "object",
+          "description": "A second number of the same target (ORCH-4861): the rule counts only while both are past their thresholds for the whole `for`, and clears when either is back on its safe side.",
+          "required": ["metric"],
+          "properties": {
+            "metric": { "$ref": "#/properties/when/properties/metric" },
+            "over": { "type": "number", "minimum": 0 },
+            "under": { "type": "number", "minimum": 0 },
+            "clear": { "type": "number" }
+          },
+          "not": { "anyOf": [{ "required": ["for"] }, { "required": ["trend"] }, { "required": ["and"] }] },
+          "oneOf": [{ "required": ["over"] }, { "required": ["under"] }]
+        }
       },
       "oneOf": [{ "required": ["over"] }, { "required": ["under"] }]
     },

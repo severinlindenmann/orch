@@ -9,7 +9,7 @@ module.exports = {
   name: 'Session history: reopen an earlier conversation of a ticket',
   covers: ['session.reopen'],
   async run({ page, open, reload, act, must, text, orch, orchAsPerson, addonOn, python, workspace, home, until, addonOff }) {
-    addonOn('focus');
+    await addonOn('focus');
     const tid = JSON.parse(orch('ticket', 'new', 'Write the party invite', '--json')).id;
     // two conversations of a built-in helper tool whose conversations orch can read (from orch's adapter list; this
     // file names no tool), the older one saved where that tool keeps it in the throw-away home; recording the

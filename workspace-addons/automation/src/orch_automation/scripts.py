@@ -335,12 +335,34 @@ def runner_argv(root: Path, tid: str, member: str | None = None) -> list[str]:
     return [*argv, "--name", member] if member else argv
 
 
+# ORCH-5040: bytes of scripts.log; the newest half stays (weeks of a script that runs every 5 minutes)
+SCRIPTS_LOG_MAX = 2_000_000
+
+
+def trim_scripts_log(p: Path, limit: int = SCRIPTS_LOG_MAX) -> None:
+    """Over `limit` bytes: keep the newest half, from the start of a line. Shortened in place, because a script that
+    is running holds the file open to add its line. Never follows a link, never stops a start."""
+    try:
+        if p.is_symlink() or p.stat().st_size <= limit:
+            return
+        with os.fdopen(os.open(p, os.O_RDWR | getattr(os, "O_BINARY", 0) | runfiles.NOFOLLOW), "r+b") as f:
+            f.seek(-(limit // 2), os.SEEK_END)
+            tail = f.read()
+            f.seek(0)
+            # Windows: a running script writes on at its old place and leaves zero bytes before its line
+            f.write(tail[tail.find(b"\n") + 1 :].replace(b"\0", b""))
+            f.truncate()
+    except OSError:
+        pass
+
+
 def _start_runner(root: Path, tid: str, member: str | None = None) -> None:
     """`orch automation script run <tid>` in the background; it waits for the script and records the result."""
     from orch.procs import background_popen_kwargs
 
     from .runner import sdir
 
+    trim_scripts_log(sdir(root) / "scripts.log")
     with runfiles.open_append(sdir(root) / "scripts.log") as out:
         subprocess.Popen(
             runner_argv(root, tid, member),
@@ -534,6 +556,10 @@ def run(root: Path, tid: str, name: str, at: str, on_fail, member: bool = False)
                 out.write(f"orch: the script could not be started: {e}\n")
                 code = 127
         history(root, tid, at, max(0, round(time.time() - t0)), code, script=name if member else None)
+        if code == 0:
+            from .loop import script_worked
+
+            script_worked(root, tid, name)
         if code != 0:
             kept = _attach_log(root, tid, name, root / rel)
             where = f" Open {kept} under the ticket's files to read what it printed." if kept else ""

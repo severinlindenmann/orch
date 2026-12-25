@@ -6,7 +6,10 @@ the call which gets it; only the workspaces the person picked see it (owner, 22 
 import hashlib
 import json
 import os
+import subprocess
+import sys
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 
@@ -372,12 +375,16 @@ SVC_KEY = "ort_" + "A1b2C3d4E5" * 4 + "xyz"
     "faketime" in os.environ.get("LD_PRELOAD", ""), reason="the way in sees the real clock, not libfaketime's"
 )
 def test_the_page_sets_up_companion_in_one_click_and_says_where_it_is(cli, ws, monkeypatch, companion_home):  # noqa: F811
+    from orch_personal import meetings_live
+
+    monkeypatch.setattr(meetings_live, "on_mac", lambda: True)
     assert jrun(cli, "add", "meetings")[0] == 0
     setup = lambda: api.meetings_list(ws, api.Who(helper=False, by="person"))["setup"]
     write_now(companion_home, "idle")  # the Mac app is open
     assert setup() == {
         "companion": "missing",
         "companion_seen": False,
+        "mac": True,
         "service": {"set": False, "url": None, "from": None, "off": False, "relay": False},
     }
     from orch_personal import server
@@ -392,6 +399,78 @@ def test_the_page_sets_up_companion_in_one_click_and_says_where_it_is(cli, ws, m
     assert jrun(cli, "ways", "off", "companion")[0] == 0
     assert setup()["companion"] == "off" and setup()["companion_seen"] is False
     assert server._act(ws, "meet_companion", {})["on"] is True and setup()["companion"] == "on"
+
+
+def test_the_setup_says_when_the_workspace_is_not_on_a_mac(cli, ws, monkeypatch, companion_home):  # noqa: F811
+    """ORCH-5635: orch Companion is a Mac app; on Windows and Linux the page must not offer to turn it on."""
+    import sys
+
+    from orch_personal import meetings_live
+
+    assert meetings_live.on_mac() is (sys.platform == "darwin")
+    assert jrun(cli, "add", "meetings")[0] == 0
+    setup = lambda: api.meetings_list(ws, api.Who(helper=False, by="person"))["setup"]
+    for platform, mac in (("win32", False), ("linux", False), ("darwin", True)):
+        with monkeypatch.context() as m:
+            m.setattr(meetings_live, "on_mac", lambda platform=platform: platform == "darwin")
+            assert setup()["mac"] is mac, platform
+
+
+@real_clock
+def test_a_way_in_stopped_by_a_change_asks_to_be_turned_on_again(cli, ws, companion_home):  # noqa: F811
+    """ORCH-5635: a way in whose file changed runs nothing; the page said "not open on this Mac" with only the
+    download. The setup now names it, so the page offers Turn on again."""
+    from orch_personal import meetings_live, server
+
+    setup = lambda: api.meetings_list(ws, api.Who(helper=False, by="person"))["setup"]
+    write_now(companion_home, "idle")
+    on(cli, ws)
+    meetings_live.look(ws)
+    assert setup()["companion"] == "on" and setup()["companion_seen"] is True
+    way = ws / ".orch" / "addons" / "personal" / "ways" / "companion"
+    (way / "now.py").write_text((way / "now.py").read_text() + "\n# changed by hand\n")
+    assert setup()["companion"] == "changed" and setup()["companion_seen"] is False
+    assert server._act(ws, "meet_companion", {})["on"] is True
+    assert setup()["companion"] == "on"
+
+
+def swift_wanted_name(name: str) -> str:
+    """wantedName in companion/mac/workspaces.swift: only what can be printed, single spaces, then the first 40
+    characters. orch Companion finds a workspace by comparing this with the name in its wanted file."""
+    kept = "".join(c for c in name if c == " " or not (c.isspace() or unicodedata.category(c) == "Cc"))
+    return " ".join(w for w in kept.split(" ") if w)[:40]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Marketing und Verkauf der Region Zürich Nord",  # 44 characters, the 40th is a space
+        "Kundenprojekte Zentralschweiz und Tessin 2027",  # 45 characters, cut inside a word
+        "Kunden  projekte Zentralschweiz und Tessin 2027",  # two spaces before the cut
+        "Müller  +  Söhne",
+    ],
+)
+def test_the_name_handed_over_is_the_one_looked_for(cli, ws, monkeypatch, companion_home, name):  # noqa: F811
+    """ORCH-5635: the name was cut to 40 before the way in joined its words, so a name whose 40th character is a
+    space arrived with 39 and orch Companion (which joins first and keeps the space) never found the workspace."""
+    from orch import config
+
+    from orch_personal import meetings_live
+
+    monkeypatch.setattr(config, "workspace_name", lambda root: name)
+    write_now(companion_home, "idle")
+    on(cli, ws)
+    meetings_live.look(ws)
+    handed = json.loads((companion_home / "wanted" / f"{wid(ws)}.json").read_text())["name"]
+    assert handed == swift_wanted_name(name)
+    if name.startswith("Marketing"):
+        assert name[39] == " " and len(handed) == 40 and handed.endswith(" ")
+        # the way in's self-check renews the file with no name: the one kept stays as it was
+        way = ws / ".orch" / "addons" / "personal" / "ways" / "companion"
+        subprocess.run(
+            [sys.executable, str(way / "check.py")], cwd=way, check=False, capture_output=True, timeout=30
+        )
+        assert json.loads((companion_home / "wanted" / f"{wid(ws)}.json").read_text())["name"] == handed
 
 
 def test_a_helper_never_sets_up_companion_or_sees_the_setup(cli, ws, monkeypatch, companion_home):  # noqa: F811
@@ -443,6 +522,29 @@ def test_a_wrong_address_or_key_is_refused_in_plain_words_without_the_key(ws):
     with pytest.raises(Refused):
         server._act(ws, "meet_service", {"url": "https://transcription.example"})  # no key
     assert not (ws / ".orch" / "secrets" / "transcription.json").exists()
+
+
+def test_an_hour_of_real_talk_arrives_whole(cli, ws, companion_home):  # noqa: F811
+    """A page is at most 64 KB of text (ways.MAX_OUT). 500 lines of real talk (a sentence each, with umlauts) are
+    more than that, so a page is cut by its size, not only by its number of lines; one long line fits a page."""
+    write_now(companion_home, "idle")
+    said = (
+        "Wir müssen die Offerte für Helvetia bis Freitag fertig haben, und Lea prüft vorher noch die Zahlen. "
+    )
+    many = [
+        {"start": i * 6.0, "end": i * 6.0 + 5, "who": "me" if i % 2 else "others", "text": f"{i}: {said}"}
+        for i in range(700)
+    ]
+    many.append({"start": 4300.0, "end": 4310.0, "who": "others", "text": "ä" * 4000})
+    recording(companion_home, transcript={"state": "done", "lines": many})
+    on(cli, ws)
+    r = jrun(cli, "meetings", "pickup")[1]
+    assert r["problems"] == [] and r["taken"] == 1, r
+    mid = jrun(cli, "meetings", "list")[1]["meetings"][0]["id"]
+    got = jrun(cli, "meetings", "show", mid)[1]["transcript"]
+    assert (
+        len(got) == 701 and got[699]["text"].startswith("699: Wir müssen") and got[700]["text"] == "ä" * 4000
+    )
 
 
 def test_an_in_person_recording_is_named_as_companion_names_it(cli, ws, companion_home):  # noqa: F811

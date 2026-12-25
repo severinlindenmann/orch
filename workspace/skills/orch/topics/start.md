@@ -3,7 +3,7 @@
 **Start or resume work**
 
     orch ticket list                      # pick the ticket that fits
-    orch ticket list --search "<words>"   # find one by words in its title, tasks or note, or its number (--all: finished too)
+    orch ticket list --search "<words>"   # find one by words in its title, tasks, note or result, or its number (--all: finished too)
     orch ticket list --waiting            # waiting on a person (a question); --blocked: on a time, a ticket or the outside
     orch ticket new "<title>"             # none fits
     orch ticket show <id>                 # read it before you work
@@ -16,7 +16,7 @@
                                         # feature, small_feature, draft = drafts/mockups/designs/look, other; small = a few
                                         # files, no new command or setting, no look or words); owner / due only where
                                         # their text says them (their title stays in the history)
-    orch ticket kind <id> <kind>          # change the kind later; a kind a person set only a person changes
+    orch ticket kind <id> <kind>          # change the kind later (your own wrong one too); a kind a person set only a person changes
     orch changes --since <date|tag>       # release notes: done tickets by kind, with their evidence links
     orch check add <id> "<step>"          # one per piece of the person's work, plain words (no ids, paths, commands);
                                         # BEFORE you start; 0 steps is wrong

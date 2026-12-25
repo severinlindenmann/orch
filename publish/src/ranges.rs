@@ -109,7 +109,10 @@ pub async fn file_response(
     if first > 0 && file.seek(std::io::SeekFrom::Start(first)).await.is_err() {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
-    let body = Body::from_stream(tokio_util::io::ReaderStream::new(file.take(count)));
+    let body = Body::from_stream(tokio_util::io::ReaderStream::with_capacity(
+        file.take(count),
+        256 * 1024, // the default of 4 KB makes a big download several times slower (ORCH-5204)
+    ));
     let mut r = Response::new(body);
     *r.status_mut() = status;
     let h = r.headers_mut();

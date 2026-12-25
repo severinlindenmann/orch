@@ -11,7 +11,7 @@ person then sees whether files changed since the check.
 Limits of `orch check record`:
 - --output is a plain file in this workspace or this ticket's working copy; not under .orch (so not the ticket's files folder), not in a folder or with a name starting with a dot, not named like a key, secret or token, and not a link.
 
-Visual work (a page, a draft, slides, a poster) moves to Review only when a task carries a picture of the finished result; the person's own picture or a before picture never counts, and pictures left in the files folder on no task are named.
+Visual work (a page, a draft, slides, a poster) moves to Review only when a task carries a picture of the finished result; the person's own picture or a before picture never counts.
 A before picture goes on with `--role support` (a second `orch check done` on the same step); no picture possible: `orch ticket status <id> done --no-picture ci-only|not-visible-yet`.
 The move to Review runs an evidence check by the kind of work: a pull request needs a check that ran (`--command` or `orch check record`), every part of Done when needs a task; what is missing comes back at once as a list (at most two send-backs in all, shared with the reviewers). Its points show on the Review card.
 
@@ -36,6 +36,7 @@ Limits of `orch check done`:
 Only the person marks a step "Won't do"; you cannot. Ask instead, with the step on the question:
 
     orch ask <id> "Mark step c2 as won't do?" --option yes --option "No, run it in CI" --check c2
+    orch ask <id> "Mark steps c2, c3 and c5 as won't do?" --option yes --option "No, run them in CI" --check c2 --check c3 --check c5   # several: ONE card
 
 Ask in exactly these words (other words are refused: their yes would not mark the step); give the reason in a step
 note first. Say in the no option where the step would run; a bare yes and no is refused. Never offer a protected
@@ -45,7 +46,7 @@ throwaway server. Wait for the answer. A yes marks the step won't do by itself; 
 **Files you make**
 
     orch ticket artifacts-dir <id>        # prints the folder (.orch/tickets/<id>/artifacts/) and creates it
-    orch ticket artifacts <id> [--json]   # what is there: name, size, time, path
+    orch ticket artifacts <id> [--json]   # what is there: name, size, time, path (without --json also the evidence files and files people sent)
 
 Write reports, exports, drafts, pictures and other output files for a ticket into that folder, unless the person
 explicitly asks for a file in the project. Give each a plain name (`connection-check.md`, not `out2.tmp`): the

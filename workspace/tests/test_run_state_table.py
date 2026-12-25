@@ -290,7 +290,7 @@ def test_give_up_keeps_the_input_for_one_step_or_leaves_a_note(proj, new_ticket,
 def test_waits_for_later_only_for_a_wait_that_wakes_itself(proj, new_ticket, status, waiting_on, later):
     tid = new_ticket()
     _ticket(proj, tid, status=status, waiting_on=waiting_on)
-    assert runs_live._waits_for_later(proj, tid) is later
+    assert runs_live._waits_for_later(proj, tid, []) is later
 
 
 def test_end_binding_frees_only_the_sessions_own_claim(proj, new_ticket):

@@ -66,7 +66,7 @@ WENT_OUT = re.compile(
 
 AUTO_POINTS_LINE = "Auto Reviewer, point by point ({kind}): "
 AUTO_ACCEPTED_LINE = "Accepted for you by the Auto Reviewer: "
-AUTO_SENT_BACK_LINE = "Sent back by the Auto Reviewer: "
+AUTO_SENT_BACK_LINE = tickets.AUTO_SENT_BACK_LINE
 AUTO_LEFT_LINE = "Left for you by the Auto Reviewer: "
 AUTO_ANSWERED_LINE = "Answered for you in Away mode: "
 UNDONE_LINE = "Undone by you: "

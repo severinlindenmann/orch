@@ -261,10 +261,10 @@ def test_a_start_while_prepare_runs_goes_on_into_the_work_in_the_same_run(proj, 
     tid = _new(run)
     real = runs._prepare_end
 
-    def slow_end(root, t, r, rc, by):  # the person presses Start just before the prepare run ends
+    def slow_end(root, t, r, rc, by, spent):  # the person presses Start just before the prepare run ends
         code, out, _ = run("run", "start", t, "--mode", "oneshot", "--by", "human:t", "--json")
         assert code == 2 and json.loads(out)["pending"] is True
-        real(root, t, r, rc, by)
+        real(root, t, r, rc, by, spent)
 
     monkeypatch.setattr(runs, "_prepare_end", slow_end)
     rec = runs.claim(proj, tid, "human:t", "fake", "oneshot", prepare=True)
@@ -284,9 +284,9 @@ def test_a_start_during_a_prepare_that_failed_stays_queued_for_a_normal_start(pr
     tid = _new(run)
     real = runs._prepare_end
 
-    def end(root, t, r, rc, by):
+    def end(root, t, r, rc, by, spent):
         assert run("run", "start", t, "--mode", "oneshot", "--by", "human:t")[0] == 2
-        real(root, t, r, rc, by)
+        real(root, t, r, rc, by, spent)
 
     monkeypatch.setattr(runs, "_prepare_end", end)
     rec = runs.claim(proj, tid, "human:t", "fake", "oneshot", prepare=True)
