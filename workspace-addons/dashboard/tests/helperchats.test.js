@@ -284,3 +284,46 @@ test('ORCH-5123: No chats yet only when nothing is listed below', () => {
   assert.match(c.hcList().textContent, /No chats yet/);
   assert.doesNotMatch(c.hcList(true).textContent, /No chats yet/);
 });
+
+// ORCH-5724: the dots for a helper's answer were made only while the Chat page was on screen.
+function away(c, kind, hash) {
+  Object.getPrototypeOf(c).route = () => ({kind});
+  c.location = {hash, origin:'', pathname:'/'};
+}
+test('ORCH-5724: an unread answer shows on every page: the dot at Chat in the menu and in the tab title', () => {
+  const c = context({chats:CHATS}, '#home');
+  away(c, 'home', '#home');
+  assert.equal(c.chatNewAnswer(), true);
+  assert.equal(c.chatTitleMark(), '● ');
+  const mark = c.chatBadge();
+  assert.equal(mark.attrs.className, 'chat-hist-dot');
+  assert.equal(mark.attrs['aria-label'], 'New answer');
+  away(c, 'tickets', '#tickets');
+  assert.equal(c.chatBadge().attrs['aria-label'], 'New answer');
+  // with nothing unread there is no dot
+  c.state = {...c.state, chat:{...c.state.chat, chats:CHATS.map(x => ({...x, unread:false}))}};
+  assert.equal(c.chatNewAnswer(), false);
+  assert.equal(c.chatTitleMark(), '');
+  assert.equal(c.chatBadge(), null);
+});
+test('ORCH-5724: the dots go when the chat is opened, and another chat keeps them', () => {
+  const c = context({chats:CHATS}, '#chat/m_news000000000000a');
+  away(c, 'chat', '#chat/m_news000000000000a');
+  c.chatUi.open = 'chat';
+  assert.equal(c.chatNewAnswer(), false, 'the open chat is being read');
+  assert.equal(c.chatBadge(), null);
+  away(c, 'chat', '#chat/m_surv000000000000a');
+  assert.equal(c.chatNewAnswer(), true, 'another chat is open: the answer is still new');
+  // the newest chat is the unread one: away from Chat it is not "the open one"
+  away(c, 'home', '#home');
+  assert.equal(c.chatNewAnswer(), true);
+});
+test('ORCH-5724: a number from other workspaces and a new answer show together, both said', () => {
+  const c = context({chats:CHATS}, '#home');
+  away(c, 'home', '#home');
+  vm.runInContext("chatDm.contacts = [{ws:'ws_abcdefghij', name:'Kitchen', unread:2, last_at:'2026-12-20T10:00:00Z'}]", Object.getPrototypeOf(c));
+  const mark = c.chatBadge();
+  assert.equal(mark.attrs['aria-label'], '2 unread, New answer');
+  assert.equal(nodes(mark, n => n.attrs?.className === 'chat-hist-dot').length, 1);
+  assert.equal(nodes(mark, n => n.attrs?.className === 'count')[0].textContent, '2');
+});

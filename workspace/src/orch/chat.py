@@ -1890,6 +1890,9 @@ def dm_send(
             if not old or old.get("by") != "you" or old.get("state") != "failed":
                 raise Refused("Only a failed message can be retried.")
             data["messages"].remove(old)
+            from orch import relay_view
+
+            relay_view.forget_not_sent(root, old.get("relay_id"))  # ORCH-5122: its line is gone, not doubled
         data["messages"].append(entry)
         if contact["name"] != ws:
             data["name"] = contact["name"]
@@ -1905,6 +1908,10 @@ def dm_send(
             entry["state"] = "delivered"
     except Exception as exc:  # Once saved, return the message even if sending fails.
         entry.update(state="failed", error=relay.clean_untrusted(str(exc), 200))
+        if isinstance(mid := getattr(exc, "message_id", None), str):
+            entry["relay_id"] = (
+                mid  # ORCH-5122: the relay refused it: the same message in the relay's records
+            )
     _dm_read_told(root, ws, tell)
     with contextlib.suppress(Exception):
         with tickets._locked(root, "chat"):

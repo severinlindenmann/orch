@@ -100,3 +100,10 @@ test('no workspace yet: this workspace and the empty state, no filter', () => {
   assert.match(words(root), /No other workspaces yet/);
   assert.equal(root.cls('wsc-me').length, 1);
 });
+
+test('with the relay away no card and no phone says online or offline (ORCH-5125)', () => {
+  const root = draw({...block(), unreachable: true});
+  assert.equal(root.cls('wsc-seen').length, 0);
+  assert.equal(root.cls('wsc-card').length, 2);   // the cards and their rights stay
+  assert.doesNotMatch(words(root), /Online|Offline|Last seen/);
+});
