@@ -143,7 +143,7 @@ def test_work_that_stopped_is_in_the_number_once():
         {"id": "core:wait:t_idle", "source": "core", "kind": "overdue-wait", "ticket": "t_idle"},
     ]
     n = counts.needs_you(ts, stopped=rows)
-    assert (n["count"], n["stopped"], n["results"], n["questions"]) == (3, 2, 1, 0)
+    assert (n["count"], n["stopped"], n["results"], n["questions"]) == (3, 1, 2, 0)  # ORCH-5711: a result
     assert {"ticket": "t_unsure", "question": None} not in n["items"]  # its unsure row is its Check card
     assert counts.summary(ts, stopped=rows)["needs_you"] == n
     assert counts.needs_you(ts)["count"] == 2  # without the rows: the two results
