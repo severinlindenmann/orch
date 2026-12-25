@@ -1,6 +1,7 @@
 'use strict';
 // The sign-in screen of a browser that is not signed in (behind a gateway, on another device): it never shows an
-// empty page. Which screen comes from GET /signin/door:
+// empty page (a workspace that does not answer: one sentence and Try again, ORCH-5519). Which screen comes from
+// GET /signin/door:
 // - the relay door (ORCH-3033), when the owner pinned it: only "Sign in with <relay>" (UI.doorRelay); a relay that
 //   cannot be reached is said in one line, never a silent fallback to another door. Back from the relay, the way
 //   back's own page (relay-back.js) finishes the sign-in with the verifier the start kept in this tab's
@@ -17,6 +18,9 @@
   let me = null, door = null, kind = null;
   let starting = false;  // the first /session/me of this page is on its way
   let settingUp = false;  // a setup link is being checked: its steps open next (ORCH-3307)
+  let said = null;  // the sentence of the problem screen that is up (ORCH-5519)
+  let again = 0, tries = 0;  // the sign-in page's next try by itself, and how many it made
+  let leaving = false;  // the sign-in page is reloading for the dashboard
   window.orchBrowserPerson = null;
 
   const post = (path, body) => fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
@@ -28,7 +32,7 @@
   function cover(on) {
     behind().forEach(n => { n.hidden = on; if (on) n.setAttribute('inert', ''); else n.removeAttribute('inert'); });
   }
-  function close() { if (door) door.remove(); door = null; kind = null; cover(false); }
+  function close() { if (door) door.remove(); door = null; kind = null; said = null; cover(false); }
   function setPerson(p) {
     window.orchBrowserPerson = p || null;
     window.dispatchEvent(new CustomEvent('orch:person', {detail: window.orchBrowserPerson}));
@@ -157,6 +161,18 @@
     mount(UI.doorLogin({notice: typeof notice === 'string' ? notice : null}), 'login');
   }
 
+  // ORCH-5519: the sign-in page (signin.html) has nothing on it but what this script lays there. When the workspace
+  // does not answer, or the dashboard does not come, it says so in one sentence with a Try again (UI.doorProblem),
+  // never an empty page. The same sentence is not laid twice (a try by itself must not take the focus again).
+  const NO_ANSWER = 'This page cannot reach the workspace right now. It keeps trying by itself.';
+  const NOT_OPEN = 'You are signed in, but the dashboard did not open. Try again.';
+  const signInPage = () => document.documentElement.hasAttribute('data-signin-only');
+  function showProblem(text, onRetry) {
+    if (!window.UI?.doorProblem || (kind === 'problem' && said === text)) return;
+    mount(UI.doorProblem({text, onRetry}), 'problem');
+    said = text;
+  }
+
   async function logout() {
     try { await post('/session/logout', {}); } catch (_) { /* gone anyway */ }
     try { localStorage.removeItem(KEY); sessionStorage.removeItem(KEY); } catch (_) { /* none */ }
@@ -167,12 +183,14 @@
   // so a browser that arrives from another site (the way back from the relay, a link on another site) sends it with
   // the page's own calls but not with the page itself. A reload from this page sends it: the dashboard comes. Once
   // per minute at most without the dashboard in between, so a cookie the page request never carries cannot reload
-  // without end.
+  // without end. Then, or when the browser keeps no data to count with, the page says so with a Try again (ORCH-5519).
   const AGAIN = 'orch_signin_reload';  // when the sign-in page last reloaded itself (cleared once the dashboard is here)
   function onSignInPage() {
+    if (leaving) return;  // two checks at once both said signed in
     let last = 0;
-    try { last = Number(sessionStorage.getItem(AGAIN)) || 0; sessionStorage.setItem(AGAIN, String(Date.now())); } catch (_) { return; }
-    if (Date.now() - last <= 60000) return;
+    try { last = Number(sessionStorage.getItem(AGAIN)) || 0; sessionStorage.setItem(AGAIN, String(Date.now())); } catch (_) { last = Infinity; }
+    if (!(Date.now() - last > 60000)) { showProblem(NOT_OPEN, () => location.reload()); return; }
+    leaving = true;
     if (document.readyState === 'complete') location.reload();  // a reload while the page still loads can be dropped
     else window.addEventListener('load', () => location.reload(), {once: true});
   }
@@ -180,16 +198,28 @@
   async function load(notice) {
     let r;
     starting = true;
-    try { r = await fetch('/session/me', {cache: 'no-store'}); } catch (_) { r = null; } finally { starting = false; }
+    const drop = () => { if (again) { clearTimeout(again); again = 0; } };
+    drop();  // this try takes the place of the one that waits
+    // on the sign-in page a check that never comes back is no answer too: given up after 10 s
+    const signal = signInPage() ? window.AbortSignal?.timeout?.(10000) : undefined;
+    try { r = await fetch('/session/me', {cache: 'no-store', signal}); } catch (_) { r = null; } finally { starting = false; }
+    if (r?.ok || r?.status === 401) { drop(); tries = 0; }  // answered: no wait another try may have left goes on
     if (r?.status === 401) { await showLogin(notice); return; }
-    if (!r?.ok) {  // offline or a server error: the page says so. A broken link's line opens the sign-in only on the
-      // sign-in page: a dashboard page may belong to a signed-in browser (ORCH-4883)
-      if (window.orchLinkNote && document.documentElement.hasAttribute('data-signin-only')) await showLogin();
+    if (!r?.ok) {  // offline or a server error: a dashboard page says so itself (app.js). A broken link's line opens
+      // the sign-in only on the sign-in page: a dashboard page may belong to a signed-in browser (ORCH-4883)
+      if (!signInPage()) return;
+      if (window.orchLinkNote) { await showLogin(); return; }
+      // ORCH-5519: nothing else on the sign-in page says it. One sentence with a Try again, and the page asks again
+      // by itself: after 2 s, then twice as long each time, half a minute at most (a restart for an update is short)
+      if (kind && kind !== 'problem') return;  // a sign-in is up: it stays
+      showProblem(NO_ANSWER, () => load(notice));
+      drop();  // two tries at once (the button and the wait) leave one wait
+      again = setTimeout(() => load(notice), Math.min(30000, 2000 * 2 ** tries++));
       return;
     }
     const said = notice || window.orchLinkNote;
     window.orchLinkNote = null;  // signed in: a sign-in link that did not work changes nothing
-    if (document.documentElement.hasAttribute('data-signin-only')) { onSignInPage(); return; }
+    if (signInPage()) { onSignInPage(); return; }
     try { sessionStorage.removeItem(AGAIN); } catch (_) { /* no storage */ }
     if (kind === 'login') close();  // a refused sign-in link in a browser that is still logged in: nothing to do
     me = await r.json();

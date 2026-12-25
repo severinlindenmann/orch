@@ -23,8 +23,8 @@ Done = ticked here, tests green, and the e2e scenario (docs/e2e-scenarios.md) pa
 
 ## workspace-addons
 - [ ] dashboard: list, detail, Inbox (relay set up), one tab per active add-on from `view --json` (stale / error states, "as of"), ticket rows from `ticket_view`, empty state, snapshot to publish without add-on content
-- [ ] scheduler: `orch wait --until` wakes, `orch scheduler repeat` (cron in `ext.scheduler`), runs claude/codex/any CLI, inbox start, start/stop, tab via `view --json`
-- [ ] no add-on on → no trace of scheduler/dashboard in `--help`, skills, AGENTS.md (e2e A12)
+- [ ] automation: `orch wait --until` wakes, `orch automation repeat` (cron in `ext.automation`), runs claude/codex/any CLI, inbox start, start/stop, tab via `view --json`
+- [ ] no add-on on → no trace of automation/dashboard in `--help`, skills, AGENTS.md (e2e A12)
 
 ## publish
 - [ ] files E2E (/f/ page decrypts), temp/permanent, sweep, 100 MB

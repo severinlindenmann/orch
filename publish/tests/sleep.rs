@@ -554,6 +554,7 @@ async fn sleep_redeploy_during_wake_is_served() {
 async fn sleep_stop_taken_does_not_touch_a_newer_process() {
     let t = setup();
     let mk = |port: u16, log: &str| orch_publish::runner::Spec {
+        limits: Default::default(),
         dir: t.dir.path().to_path_buf(),
         start: "sleep 30".into(),
         port,

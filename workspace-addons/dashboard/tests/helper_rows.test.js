@@ -76,6 +76,28 @@ test('idle helper: Remind sends one fixed message; with no live helper it starts
   assert.deepEqual(gone.calls.map(x => x[0]), ['run.send', 'run.start']);
 });
 
+// ORCH-5709: a started ticket whose helper is gone with tasks open (it ended by itself, with an error, or was killed)
+const GONE = {id:'core:gone:' + TID, source:'core', kind:'helper:gone', ticket:TID, title:'Invoice export', tone:'needs-you', since:'2026-11-16T10:00:00Z',
+  text:'The helper stopped before the work was finished. Continue goes on where it left off. 2 tasks open.', cli:'orch run start DM-1'};
+test('helper gone with tasks open: one row that counts, and Continue starts the helper in one click', async () => {
+  const {c, calls} = context();
+  const row = c.stoppedRow(GONE);
+  assert.match(text(row), /stopped before the work was finished/);
+  assert.match(text(row), /Invoice export/);
+  assert.equal(row.attrs['data-stopped'], 'helper:gone'); assert.equal(row.attrs['data-counts'], '1');
+  assert.equal(vm.runInContext('isHelperRow', c)(GONE), true);
+  assert.deepEqual(buttons(row).map(text), ['Continue']);
+  // the one Start button (pages/start.js), as the "could not start" row uses it: its menu, sign-in and Starting… words
+  assert.equal(all(row, x => x.attrs && x.attrs['data-start-host'] === TID).length, 1);
+  // a row whose ticket the page does not hold yet: a plain Continue that sends the one start
+  const bare = c.stoppedRow({...GONE, id:'core:gone:t_zzzzzz', ticket:'t_zzzzzz'});
+  assert.deepEqual(buttons(bare).map(text), ['Continue']);
+  await click(buttons(bare)[0]);
+  assert.deepEqual(calls.map(x => x[0]), ['run.start'], 'one start; nobody is there to remind');
+  assert.equal(calls[0][1].ticket, 't_zzzzzz');
+  assert.equal(buttons(context({snapshot:true}).c.stoppedRow(GONE)).length, 0, 'a shared copy has no button');
+});
+
 test('the Review card still finds the words and the fresh start it shares with Home', async () => {
   const {c, calls} = context({runs:{[TID]:{running:true}}, results:{'run.stop':{ok:false, text:'Could not stop it.'}}});
   assert.match(vm.runInContext('MERGE_ASK', c), /passed its checks but is still open/);
@@ -145,4 +167,30 @@ test('a ticket the Reviewer left for you is a card of the Review page, never a r
   assert.doesNotMatch(said, /Blocked now/);
   assert.match(said, /1 thing waits in Review/);
   assert.equal(ticket.status, 'review');
+});
+
+// ORCH-5822: at 10,000 tickets Home drew 108 stopped rows at once and opened half as slow again. It draws the first 20;
+// the "Loading more…" mark at the end draws the next ones once seen, and says how many of THE number it hides.
+test('a long Blocked now draws 20 rows first and the next ones when its end is seen; no row and no count is lost', () => {
+  const {c} = context();
+  const src = fs.readFileSync(path.join(PAGES, 'tickets.js'), 'utf8');
+  let draws = 0;
+  Object.assign(c, {render() { draws++; }, loadFinished() {}, startHost:() => null});
+  const stopped = Array.from({length:45}, (_, i) => ({row:{...GONE, id:'core:gone:t_row' + i, ticket:'t_row' + i}}));
+  const work = () => { c.stopped = stopped; return vm.runInContext('workRows([], stopped)', c); };
+  assert.equal(work().rows.length, 45, 'without an observer every row shows');
+  const H = c.h;
+  c.h = (...a) => { const n = H(...a); n.setAttribute = (k, v) => { n.attrs[k] = v; }; return n; };
+  c.IntersectionObserver = class {};
+  vm.runInContext(src.match(/^const ROWS_STEP = .*$/m)[0] + '\n' + src.match(/^const capOf = .*$/m)[0] + '\n' + src.match(/^function moreMark[\s\S]*?^}$/m)[0], c);
+  const counted = w => w.rows.reduce((n, r) => n + Number(r.attrs['data-counts']), 0) + Number(w.more?.attrs['data-counts'] || 0);
+  let w = work();
+  assert.deepEqual([w.rows.length, w.hidden, counted(w)], [20, 25, 45]);
+  assert.match(text(w.more), /Loading more/);
+  vm.runInContext("moreHandlers.get('home-work')()", c);  // its end came into view
+  w = work();
+  assert.deepEqual([w.rows.length, w.hidden, counted(w), draws], [40, 5, 45, 1]);
+  vm.runInContext("moreHandlers.get('home-work')()", c);
+  w = work();
+  assert.deepEqual([w.rows.length, w.hidden, w.more, counted(w)], [45, 0, null, 45]);
 });
