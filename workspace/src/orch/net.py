@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import email.utils
 import functools
 import http.client
 import io
@@ -38,6 +39,30 @@ def one_wait_per_host():
         yield
     finally:
         _NO_ANSWER.reset(tok)
+
+
+# The server's own time (HTTP Date) of the answers read inside server_time(); None outside it.
+_SERVER_TIME: contextvars.ContextVar[list | None] = contextvars.ContextVar("orch_net_time", default=None)
+
+
+@contextlib.contextmanager
+def server_time():
+    """Collects the time each answer read inside says the server had, in ms (ORCH-5840: a computer that just
+    woke can have an old clock). An answer without a readable Date adds nothing."""
+    got: list[int] = []
+    tok = _SERVER_TIME.set(got)
+    try:
+        yield got
+    finally:
+        _SERVER_TIME.reset(tok)
+
+
+def _note_time(headers) -> None:
+    got = _SERVER_TIME.get()
+    if got is None:
+        return
+    with contextlib.suppress(TypeError, ValueError, OverflowError):
+        got.append(int(email.utils.parsedate_to_datetime(headers.get("Date")).timestamp() * 1000))
 
 
 @functools.cache
@@ -163,6 +188,7 @@ def _send(req, timeout, limit=None, redirects: bool = True, retry: bool = True):
             time.sleep(delays.pop(0))
             continue
         with r:
+            _note_time(r.headers)
             if limit is None:
                 return r.status, r.read()
             raw = r.read(limit + 1)  # never buffers more than limit + 1 bytes

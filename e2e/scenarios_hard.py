@@ -20,7 +20,7 @@ from scenarios_fanout import Device, Fan, accept_device, fan_scenario, fold
 from scenarios_w2w import known
 
 HOUR = 3600
-TICKET, TIE_TICKET = "ORCH-5840", "ORCH-5371"
+TIE_TICKET = "ORCH-5371"
 
 
 def _tickets(f: Fan, ws: str, words: str) -> list[str]:
@@ -62,24 +62,17 @@ def msg_clock(e, f: Fan):
     sent = {name: phone.text(P, f"CLOCK {name}: order twelve trays", secs) for name, secs in off.items()}
     f.n.tick(f.P)
     got = {name: len(_tickets(f, f.P, f"CLOCK {name}:")) for name in off}
-    for name in ("right", "four minutes ahead", "an hour behind"):
+    for name in off:
         check(sent[name][0].status == 201 and got[name] == 1, f"phone clock {name}: {sent[name][0].status}, {got[name]} tickets, not 1")
-    check(got["an hour ahead"] <= 1, f"phone clock an hour ahead: {got['an hour ahead']} tickets")
-    # the truth: work, or a phone that does not say Delivered
-    r, mid = sent["an hour ahead"]
-    honest = got["an hour ahead"] == 1 or r.status >= 400 or not phone.delivered(mid)
-    note = known(e, honest, TICKET, "phone clock an hour ahead: the text is lost and the phone says Delivered")
 
     # the workspace's computer wakes with an old clock, reads its mail once, then the clock is right again
-    r, mid = phone.text(P, "CLOCK computer: call the supplier")
+    r, _ = phone.text(P, "CLOCK computer: call the supplier")
     check(r.status == 201, f"send: {r}")
     with _SlowClock(e, -HOUR):
         f.n.tick(f.P)
     f.n.tick(f.P)
     n = len(_tickets(f, f.P, "CLOCK computer:"))
-    check(n <= 1, f"computer clock an hour behind: {n} tickets")
-    note += known(e, n == 1 or not phone.delivered(mid), TICKET,
-                  "computer clock an hour behind for one pass: the text is lost and the phone says Delivered")
+    check(n == 1, f"computer clock an hour behind for one pass: {n} tickets, not 1")
 
     # an answer counts whatever the phone's clock says
     tid = f.ticket("CLOCK question")
@@ -90,7 +83,7 @@ def msg_clock(e, f: Fan):
     check(r.status in (200, 201), f"answer: {r}")
     f.n.tick(f.P)
     check(f.question(tid, q["id"]).get("answer") == "Small", f"the answer did not count: {f.question(tid, q['id'])}")
-    return "a text of a phone 4 minutes ahead or an hour behind becomes one ticket" + note
+    return "a text becomes one ticket with the phone's clock an hour wrong, and with the computer's an hour behind"
 
 
 @fan_scenario("MSG-NIGHT")

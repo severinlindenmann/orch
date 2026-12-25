@@ -3809,7 +3809,9 @@ def _unsettled_device_writes(root: Path, messages: list) -> set[str]:
 def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
     """Download, save every message first, journal the new ids, then ack. Marks nothing seen."""
     wait = max(0, min(30, wait))
-    messages, cut = _inbox_pages(root, wait)
+    with net.server_time() as clock:
+        messages, cut = _inbox_pages(root, wait)
+    relay_ms = max(clock, default=None)  # our own clock may be behind: a laptop that just woke (ORCH-5840)
     later = _unsettled_device_writes(root, messages) if cut else set()
     from orch import keepkey, msgtrust
 
@@ -3829,7 +3831,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         # the decisive check, here and not on the relay: only a verified (or, before the cut-over, unsigned)
         # message is ever saved where the rest of orch reads it (ORCH-1202)
         try:
-            v = msgtrust.check_incoming(root, m, hold_unlisted=True)
+            v = msgtrust.check_incoming(root, m, hold_unlisted=True, relay_ms=relay_ms)
         except Refused as e:  # the trust list cannot be read: leave it on the relay for the next pull
             log_send_failure(root, "check of a received message", e)
             continue
