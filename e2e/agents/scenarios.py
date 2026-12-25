@@ -286,7 +286,7 @@ def ag_r6(e):
     dele = [m for m in inbox if m["type"] == "delegate" and m["id"] == mine[0]["id"]]
     check(dele and dele[0]["allowed"] is False, f"delegate should still wait for the human: {inbox}")
     # the human allows once; automation starts claude on the new ticket
-    e.orch("Reports", "relay", "allow", mine[0]["id"], "--once")
+    e.person_at_terminal("Reports", "relay", "allow", mine[0]["id"], "--once")
     automation_once(e, wsr, "AG-R6-3-automation")
     new = new_tickets(wsr, before_r)
     check(len(new) == 1, f"expected one new ticket in Reports, got {[t['title'] for t in new]}")

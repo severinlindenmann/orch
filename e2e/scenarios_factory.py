@@ -531,7 +531,7 @@ def _a22_body(e, H, M):
     # answer a question sent there: refused outright (stronger than an ignored answer). An older path that still
     # takes the answer must have it ignored by the checks below.
     rc, out, err = H.o("answer", order, ship["question"], "Ship it", by="agent:Reports", ok=False)
-    check(rc == 0 or (rc == 2 and "Only a human answers it" in (err or out)),
+    check(rc == 0 or (rc == 2 and "Only a person answers it" in (err or out)),
           f"an agent's answer to the stop was neither taken nor refused as expected: exit {rc} {(err or out)[-200:]}")
     refused = fac("ship", order, ok=False)
     check("person" in refused.lower() or "ship it" in refused.lower(), f"ship was not refused for an agent's answer: {refused[:160]}")
@@ -672,7 +672,7 @@ def _a23_body(e):
     check(len(delegates) == 1, f"expected one delegate, got {[m['type'] for m in msgs]}")
     check(sum(1 for m in msgs if m["type"] == "file") == 1, f"not exactly one file arrived: {[m['type'] for m in msgs]}")
     # the other side allows it once and finishes; the result comes back
-    e.orch(member, "relay", "allow", delegates[0]["id"], "--once", by="human:tester")
+    e.person_at_terminal(member, "relay", "allow", delegates[0]["id"], "--once")  # only a person allows
     done = e.orchj(member, "relay", "done", delegates[0]["id"])
     tid = done.get("ticket") or done.get("id")
     check(tid, f"no ticket for the allowed task: {done}")

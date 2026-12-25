@@ -475,7 +475,7 @@ def _pr_words(text: str, say: str) -> tuple[str, dict] | None:
             else "A pull request left the merge queue",
             {"queue": "left", "number": int(n.group(1)) if n else None},
         )
-    if m := re.fullmatch(r"Added reference (\S+)", text):
+    if m := re.fullmatch(r"Added (?:link|reference) (\S+)", text):
         n = _PR_URL.fullmatch(m.group(1))
         return (
             (f"{say} linked pull request #{n.group(1)}", {"linked": True, "number": int(n.group(1))})
