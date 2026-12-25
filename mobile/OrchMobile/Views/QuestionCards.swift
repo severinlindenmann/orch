@@ -64,9 +64,8 @@ struct QuestionCard: View, Equatable {
                     options(q)
                     if let refused { notSentLine(refused) }
                 }
-                if chosen == nil {
-                    Text(ChatBuilder.timeText(item.at)).themeFont(13).foregroundStyle(Theme.muted)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
+                if chosen == nil && !insideCard {
+                    timeText.frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }.foregroundStyle(isStale ? Theme.muted : Theme.text)
                 .cardFrame(waits: chosen == nil && !isStale)
@@ -130,6 +129,16 @@ struct QuestionCard: View, Equatable {
                 ForEach(q.message.body.options, id: \.self) { option in choiceButton(q, option: option, primary: option == primary) }
             }
         }
+        if insideCard {
+            CardFootRow { ownWaysOut(q) } end: { timeText }
+        } else {
+            ownWaysOut(q)
+        }
+    }
+
+    private var timeText: some View { Text(ChatBuilder.timeText(item.at)).themeFont(13).foregroundStyle(Theme.muted) }
+
+    @ViewBuilder private func ownWaysOut(_ q: Question) -> some View {
         if !isStale, item.answer == nil, ConversationRules.showsWriteOwn(q) {
             Button { onWriteOwn(q) } label: {
                 Text("Write your own").themeFont(15).foregroundStyle(Theme.brand)
