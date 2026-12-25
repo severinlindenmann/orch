@@ -2,6 +2,8 @@
 request and an outside wait together; any one wakes the ticket and the others stay."""
 
 import json
+import subprocess
+import sys
 
 import pytest
 
@@ -135,6 +137,19 @@ def test_a_finished_ticket_wakes_it_too(proj, run, new_ticket, prs_on, starts):
     assert _kinds(tickets.load(proj, tid)) == ["external", "pr", "time"]
 
 
+def test_a_finished_ticket_wakes_it_after_its_helper_was_killed(proj, run, new_ticket, starts):
+    """ORCH-5501: the record a killed helper left (a computer restart) is no run."""
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    runs.claim(proj, tid, "human:tester", "generic", pid=gone.pid)
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    assert runs.read(proj, tid) and not runs.held(proj, tid)
+    tickets.apply_op(proj, other, lambda x: x.update(status="review"), by="agent:x")
+    assert [a["action"] for a in tend.run(proj)["actions"]] == ["wake"]
+    assert starts == [tid]
+
+
 def test_two_wakers_on_one_ticket_start_one_run(proj, run, new_ticket):
     tid = new_ticket("x")
     assert run("wait", tid, "--on", "external:wh_abcdefghij")[0] == 0
@@ -201,6 +216,42 @@ def test_an_older_orch_that_clears_the_wait_never_brings_the_waits_back(proj, ru
     assert tickets.load(proj, tid)["status"] == "ready"
 
 
+# -- ORCH-5473: a question never takes the ticket's other waits ---------------------------------------------
+
+
+def _ask_and_answer(run, tid):
+    assert run("ask", tid, "Blue or red?", "--option", "Blue", "--option", "Red")[0] == 0
+    code, shown, _ = run("ticket", "show", tid)
+    code, _, err = run("answer", tid, "q1", "Blue")
+    assert code == 0, err
+    return shown
+
+
+def test_an_answer_wakes_it_and_the_other_waits_stay(proj, run, new_ticket):
+    tid = new_ticket("x")
+    assert run("wait", tid, "--on", "external:other")[0] == 0
+    assert run("wait", tid, "--until", LATER, "--also")[0] == 0
+    assert "Also waiting on external other; until " in _ask_and_answer(run, tid)
+    t = tickets.load(proj, tid)
+    assert t["status"] == "ready" and t["waiting_on"] is None and _kinds(t) == ["external", "time"]
+    assert any("it still waits on external other; until " in h["text"] for h in t["history"])
+    assert "Waits again after this run on external other; until " in run("ticket", "show", tid)[1]
+    tickets.apply_op(proj, tid, lambda x: x.update(status="active"), by="agent:claude")
+    assert tickets.agent_stopped(proj, tid, "agent:claude") is True  # the run that read the answer ended
+    t = tickets.load(proj, tid)
+    assert t["status"] == "waiting" and t["waiting_on"] == {"kind": "time", "until": LATER}
+    assert _kinds(t) == ["external", "time"]
+
+
+def test_a_question_keeps_the_one_wait_the_ticket_had(proj, run, new_ticket):
+    tid = new_ticket("x")
+    assert run("wait", tid, "--until", LATER)[0] == 0
+    assert "Also waiting until " in _ask_and_answer(run, tid)
+    t = tickets.load(proj, tid)
+    assert t["status"] == "ready" and _kinds(t) == ["time"]
+    assert any("it still waits until " in h["text"] for h in t["history"])
+
+
 def test_history_names_the_other_ticket_by_its_key_never_its_inside_id(proj, run, new_ticket):
     """A second wait, the wait that is left when one goes and the wait a run's end goes back to say the
     ticket's key in the history: the inside id (t_...) is no name for a person, and the ticket page drops
@@ -226,3 +277,13 @@ def test_history_names_the_other_ticket_by_its_key_never_its_inside_id(proj, run
     assert run("ticket", "status", tid, "active")[0] == 0
     assert tickets.agent_stopped(proj, tid, "agent:claude") is True
     assert last() == f"Waiting again on ticket {key}"
+
+
+def test_a_settled_question_names_the_ticket_still_waited_on_by_its_key(proj, run, new_ticket):
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    key = tickets.load(proj, other)["key"]
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    assert run("wait", tid, "--until", LATER, "--also")[0] == 0
+    _ask_and_answer(run, tid)
+    line = next(h["text"] for h in tickets.load(proj, tid)["history"] if "it still waits" in h["text"])
+    assert f"on ticket {key}" in line and other not in line

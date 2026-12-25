@@ -160,7 +160,10 @@ def test_ids_and_text_are_checked(act_server, act_orch):
         ("session.end", {"kind": "chat", "ticket": "t_abcdef"}),
         ("run.interrupt", {"ticket": "nope"}),
         ("run.interrupt", {"ticket": "t_abcdef", "kind": "chat"}),
-        ("addon.start", {"name": "x"}),
+        ("addon.start", {"name": "../x"}),
+        ("addon.start", {"name": "--all"}),
+        ("addon.start", {"name": "ticket"}),
+        ("addon.start", {"names": ["files"]}),
         (
             "pull.merge",
             {"ticket": "t_abcdef", "url": "https://example.com/acme/app/pull/1", "head": "a" * 40},
@@ -495,6 +498,7 @@ def test_argv_snapshot_per_op(act_server, act_orch):
             ["ticket", "patch", "t_abcdef", "--if-revision=4", *common, "--", '{"status": "done"}'],
         ),
         ({"op": "addon.start", "args": {}}, ["start", "--no-open", *common]),
+        ({"op": "addon.start", "args": {"name": "files"}}, ["start", "files", "--no-open", *common]),
     ]
     for body, want in cases:
         code, text, _ = post(act_server, body)

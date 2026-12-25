@@ -32,7 +32,7 @@
 .bpeek[hidden],.bpeek-btn[hidden],.bpeek-ended[hidden],.bpeek-go[hidden]{display:none}
 .bpeek-btn{display:grid;grid-template-columns:calc(var(--s9) * 2) minmax(0,1fr);grid-template-areas:"pic text" "pic foot";align-items:start;gap:var(--s1) var(--s3);width:100%;padding:var(--s2);border:1px solid var(--border);border-radius:var(--r2);background:var(--surface);color:var(--text);font:inherit;text-align:left;cursor:pointer;transition:border-color var(--dur-base) ease-out}
 .bpeek-btn:hover{border-color:var(--border-strong)}
-.bpeek-btn:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+.bpeek-btn:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .bpeek-btn[aria-expanded=true]{border-color:var(--brand)}
 .bpeek-btn[aria-expanded=true]{grid-template-columns:minmax(0,1fr);grid-template-areas:"text"}
 .bpeek-btn[aria-expanded=true] .bpeek-foot,.bpeek-btn[aria-expanded=true] .bpeek-pic{display:none}

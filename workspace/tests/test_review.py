@@ -105,6 +105,22 @@ def test_change_appends_entry_and_marks_old(tk):
         review.change(root, tid, q["id"], "no", by=ME, via="cli")
 
 
+def test_a_changed_answer_still_goes_to_the_sub_tickets_helper_that_asked(tk):
+    """ORCH-5659: the new entry keeps from_ticket, so the changed answer reaches the helper that asked."""
+    from orch import runs_live
+
+    root, tid = tk
+    sub = tickets.create(root, "Upload the build", ME, parent=tid)["id"]
+    card, shown = review.prepare_card(root, tid, CHOICE)
+    ask = {"card": card, "shown": shown, "from_ticket": sub}
+    _, q = tickets.ask(root, tid, "Which one?", ["A", "B", "C"], None, "agent:claude", **ask)
+    assert q["from_ticket"] == sub
+    review.decide(root, tid, q["id"], "ok", "B", by=ME, via="phone")
+    new = review.change(root, tid, q["id"], "ok", "C", by=ME, via="dashboard")
+    assert new["from_ticket"] == sub and tickets.load(root, tid)["questions"][1]["from_ticket"] == sub
+    assert runs_live.answer_target(root, tid, new) == sub
+
+
 def test_answered_twice_and_agents_are_refused(tk):
     root, tid = tk
     q = _ask(root, tid, DRAFT)
@@ -550,6 +566,82 @@ def test_no_on_a_wont_do_question_leaves_the_step_open(tk, monkeypatch):
     q = _wont_q(proj, tid, "c1")
     review.decide(proj, tid, q["id"], "ok", "No, run it in CI", None, by=ME, via="test")
     assert not tickets.load(proj, tid)["checklist"][0].get("wont_do")
+
+
+def _wont_step(proj, tid, monkeypatch, tool=None):
+    monkeypatch.setattr(tickets, "agent_tool", lambda: tool)
+    tickets.check_add(proj, tid, "Run on iOS", "agent:claude")
+    return _wont_q(proj, tid, "c1")["id"]
+
+
+NO = "No, run it in CI"
+
+
+@pytest.mark.parametrize("tool", [None, "claude"])  # claude: the dashboard was started from a helper
+def test_a_yes_changed_to_no_opens_the_step_again(tk, monkeypatch, tool):
+    """ORCH-5491: change() recorded the No and left the step won't do, so the helper never ran it."""
+    proj, tid = tk
+    qid = _wont_step(proj, tid, monkeypatch, tool)
+    review.decide(proj, tid, qid, "ok", "yes", None, by=ME, via="dashboard")
+    assert tickets.load(proj, tid)["checklist"][0]["wont_do"] is True
+    new = review.change(proj, tid, qid, "ok", NO, None, by=ME, via="dashboard")
+    t = tickets.load(proj, tid)
+    step = t["checklist"][0]
+    assert new["answer"] == NO
+    assert not step.get("wont_do") and not step.get("reason") and step["done"] is False
+    lines = [h["text"] for h in t["history"]]
+    assert sum(x == "Reopened c1" for x in lines) == 1, lines
+    assert not any("Could not" in x for x in lines), lines
+
+
+def test_yes_no_yes_ends_as_wont_do_and_the_next_no_opens_it(tk, monkeypatch):
+    proj, tid = tk
+    q1 = _wont_step(proj, tid, monkeypatch)
+    review.decide(proj, tid, q1, "ok", "yes", None, by=ME, via="dashboard")
+    q2 = review.change(proj, tid, q1, "ok", NO, None, by=ME, via="dashboard")["id"]
+    q3 = review.change(proj, tid, q2, "ok", "yes", None, by=ME, via="dashboard")["id"]
+    t = tickets.load(proj, tid)
+    assert t["checklist"][0]["wont_do"] is True
+    assert sum("as won't do" in h["text"] for h in t["history"]) == 2  # q1 and q3, no double mark
+    review.change(proj, tid, q3, "ok", NO, None, by=ME, via="dashboard")
+    assert not tickets.load(proj, tid)["checklist"][0].get("wont_do")
+
+
+def test_a_step_the_person_marked_with_their_own_reason_stays_wont_do(tk, monkeypatch):
+    proj, tid = tk
+    qid = _wont_step(proj, tid, monkeypatch)
+    review.decide(proj, tid, qid, "ok", "yes", None, by=ME, via="dashboard")
+    tickets.check_wont_do(proj, tid, "c1", ME, "No iPhone here")
+    review.change(proj, tid, qid, "ok", NO, None, by=ME, via="dashboard")
+    t = tickets.load(proj, tid)
+    step = t["checklist"][0]
+    assert step["wont_do"] is True and step["reason"] == "No iPhone here"
+    assert not any("Reopened" in h["text"] or "Could not" in h["text"] for h in t["history"])
+
+
+def test_a_step_the_person_marked_before_answering_closes_its_question(tk, monkeypatch):
+    """The step is finished, so its question is taken back (ORCH-4722): no yes or No can move the step."""
+    proj, tid = tk
+    qid = _wont_step(proj, tid, monkeypatch)
+    tickets.check_wont_do(proj, tid, "c1", ME, "No iPhone here")
+    with pytest.raises(Refused, match="taken back"):
+        review.decide(proj, tid, qid, "ok", "yes", None, by=ME, via="dashboard")
+    with pytest.raises(Refused, match="taken back"):
+        review.change(proj, tid, qid, "ok", NO, None, by=ME, via="dashboard")
+    step = tickets.load(proj, tid)["checklist"][0]
+    assert step["wont_do"] is True and step["reason"] == "No iPhone here"
+
+
+def test_a_changed_yes_a_helper_wrote_in_the_terminal_says_why_the_step_stays(tk, monkeypatch):
+    """Only a person opens a won't-do step. A change that is not a person's click leaves it and says so."""
+    proj, tid = tk
+    qid = _wont_step(proj, tid, monkeypatch)
+    review.decide(proj, tid, qid, "ok", "yes", None, by=ME, via="dashboard")
+    monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
+    review.change(proj, tid, qid, "ok", NO, None, by=ME, via="cli")
+    t = tickets.load(proj, tid)
+    assert t["checklist"][0]["wont_do"] is True
+    assert sum("Could not open c1 again" in h["text"] for h in t["history"]) == 1
 
 
 def test_a_yes_marks_the_step_once_even_when_the_server_runs_under_a_helper(tk, monkeypatch):

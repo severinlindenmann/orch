@@ -1030,7 +1030,8 @@ def _view_item(root: Path, e: dict, now: datetime) -> dict:
 
 
 def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
-    """The Inbox grouped by drop: view waiting (default), put (on a ticket, newest first), bin, or all.
+    """The Inbox grouped by drop: view waiting (default), put (put on a ticket in the last PUT_KEEP_DAYS
+    days, newest first), bin, or all.
     Returns {view, groups: [{batch, source, from, from_name, came_at, items: [...]}], counts}."""
     if view not in ("waiting", "put", "bin", "all"):
         raise Refused("Choose waiting, put, bin or all.")
@@ -1038,6 +1039,7 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
         with contextlib.suppress(OSError, ValueError, Refused):
             tidy(root)
     now = _now()
+    put_since = now - timedelta(days=PUT_KEEP_DAYS)
     rows = [e for e in inbox_sorted.items(root) if _is_drop(e)]
     day = tickets.local_day()
     counts = {"waiting": 0, "bin": 0, "put_today": 0, "put_by_itself_today": 0}
@@ -1055,7 +1057,7 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
                 counts["put_by_itself_today"] += 1
         want = {
             "waiting": e.get("reason") in WAITING,
-            "put": on,
+            "put": on and (_at(e.get("at")) or now) >= put_since,
             "bin": in_bin,
             "all": e.get("reason") in WAITING or on or in_bin,
         }[view]
