@@ -1,7 +1,8 @@
 """The Usage page: a loopback HTTP server inside the background process (`orch usage run`), fenced by the shared
 UI origin checks. It only reads. Every change on the page is a click the dashboard runs as the person
 (`orch usage act <verb> --by <person> -- <target>`, see acts.py), so this server holds no session and no secret
-besides the start nonce it proves itself with (GET /ready)."""
+besides the start nonce it proves itself with (GET /ready). /api/ answers only when the dashboard vouches for a
+signed-in person (ORCH-4975); the page shell and its program files open without it."""
 
 from __future__ import annotations
 
@@ -39,6 +40,7 @@ PLAIN = "text/plain; charset=utf-8"
 NOT_READ = "Usage could not read its data. Try again in a moment."
 PREFIX = re.compile(r"/addon/[a-z][a-z0-9-]{1,31}")
 CSP = "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
+FROM_DASHBOARD = "Sign in to see the Usage page: open it from the orch dashboard."
 FRESH_SECONDS = 20  # the readers are asked at most this often; a click asks again at once (?fresh=1)
 
 
@@ -99,6 +101,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
+    def _signed_in(self) -> bool:
+        """The dashboard vouched for a signed-in person (orch.pagesession); without the core nobody is."""
+        try:
+            from orch.pagesession import vouched_for
+        except ImportError:
+            return False
+        return vouched_for(self.data.root, self.headers)
+
     def _fence(self, api: bool) -> str | None:
         try:
             from orch_ui.origin import check_request
@@ -116,6 +126,8 @@ class Handler(BaseHTTPRequestHandler):
         why = self._fence(path.startswith("/api/") or path == "/ready")
         if why:
             return self._send(403, why.encode())
+        if path.startswith("/api/") and not self._signed_in():
+            return self._send(403, FROM_DASHBOARD.encode())
         if path == "/ready" and self.nonce:
             challenge = query.partition("c=")[2]
             if not re.fullmatch(r"[0-9a-f]{32,64}", challenge):

@@ -126,7 +126,9 @@ def _tick(root: Path, mem: Memory | None, now: float | None, smp: sample.Sample 
     mem.spike_at = spikes.maybe_record(root, smp, st["owned"], now, mem.spike_at)
 
     folders = measure_folders(root, mem, now)
-    services = {s["name"]: targets.service_up(s, smp.procs) for s in cfg["services"]}
+    seen_programs = smp.procs if smp.procs_ok else None
+    ups = {s["name"]: targets.service_up(s, seen_programs) for s in cfg["services"]}
+    services = {name: up for name, up in ups.items() if up is not None}  # None: unknown this look, not down
     od = sample.orch_disk(root, smp.disks)
     computers, comp_bad = remote.load(root)
     if computers and not mem.board.looks:  # a loop that just started: what the last one saw
@@ -161,10 +163,13 @@ def _tick(root: Path, mem: Memory | None, now: float | None, smp: sample.Sample 
             continue
         if rule["state"] == "off":
             continue
+        if not smp.procs_ok and targets.needs_programs(rule):
+            continue  # its programs are unknown this look: neither cleared nor fired (ORCH-3811)
         for tg in targets.build(rule, ctx):
             key = f"{rule['id']}|{tg['key']}"
             seen_keys.add(key)
-            event, ep = judge.step(rule, tg["values"].get(rule["when"]["metric"]), episodes.get(key), now)
+            value, second = judge.readings(rule["when"], tg["values"])
+            event, ep = judge.step(rule, value, episodes.get(key), now, second)
             act.handle(root, rule, tg, event, ep, st, ctx, now)
             episodes[key] = ep
     # targets that went away (a program group whose programs ended): their episode and alert end too. Not when
@@ -365,7 +370,8 @@ def _forever(root: Path, mem: Memory, stop) -> None:
         try:
             tick(root, mem)
         except Exception as e:  # noqa: BLE001 - one bad look never ends the loop
-            errors.failed()
+            with contextlib.suppress(OSError):  # a full disk refuses the log line as well
+                errors.failed()
             with contextlib.suppress(Exception):  # `orch monitor doctor` shows it
                 st = store.state(root)
                 st["last_error"] = {"at": time.time(), "error": f"{type(e).__name__}: {e}"[:300]}

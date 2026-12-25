@@ -580,7 +580,7 @@ _CONN_SAYS = ((NOT_CHECKED, None), ("needs authentication", False), ("failed", F
 # what the row says for a connection nobody could test: plain, and never a warning (ORCH-3154)
 UNCHECKED_HOW = "Your helper tool did not test this connection this time. orch asks again at the next check."
 TRUST_MAX = 16 * 1024 * 1024  # a helper tool's settings file bigger than this is left alone
-TRUST_LOCK_OLD = 60  # seconds after which a left-over lock folder beside the settings file no longer counts
+TRUST_LOCK_OLD = adapters.TOOL_LOCK_OLD
 
 
 def _conn_name(name: str, taken: set[str]) -> str:
@@ -676,24 +676,8 @@ def trust_folder(folder: Path, spec: dict | None) -> bool:
         doc = read()
         if doc is None or marked(doc):
             return doc is not None
-        lock = path.with_name(path.name + ".lock")  # the tool's own lock for this file
-        try:
-            lock.mkdir()
-        except FileExistsError:
-            if time.time() - lock.stat().st_mtime < TRUST_LOCK_OLD:
-                return False  # the tool writes its settings right now: next check
-            # a lock left behind long ago: take it over the way the tool does (remove, then take it), never
-            # write without it; another writer that got it first wins and the mark waits for the next check
-            try:
-                lock.rmdir()
-                lock.mkdir()
-            except OSError:
-                return False
-        try:
-            raw = path.read_bytes() if path.is_file() and path.stat().st_size <= TRUST_MAX else None
-            doc = read()  # again, under the lock
-            if doc is None or raw is None:
-                return False
+
+        def mark(doc) -> bool:
             at = doc
             for k in keys[:-1]:
                 nxt = at.get(k)
@@ -703,25 +687,11 @@ def trust_folder(folder: Path, spec: dict | None) -> bool:
                     return False
                 at = nxt
             at[keys[-1]] = True
-            tmp = path.with_name(f".{path.name}.orch-{os.getpid()}.tmp")
-            try:
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-                    f.write(json.dumps(doc, indent=2, ensure_ascii=False))
-                with contextlib.suppress(OSError):
-                    os.chmod(tmp, path.stat().st_mode & 0o777)
-                if path.read_bytes() != raw:
-                    return (
-                        False  # written meanwhile without the lock: never clobber, the next check tries again
-                    )
-                os.replace(tmp, path)
-            finally:
-                with contextlib.suppress(OSError):
-                    tmp.unlink()
             return True
-        finally:
-            with contextlib.suppress(OSError):
-                lock.rmdir()
+
+        # the tool writes its settings right now: nothing is written, the next check tries again
+        with adapters.tool_lock(path, wait=0) as got:
+            return bool(got and read() is not None and adapters._change_json(path, mark, tries=1))
     except Exception:  # noqa: BLE001  the tool's settings are its own: when in doubt nothing is written
         return False
 
@@ -834,13 +804,19 @@ def _next_at(rows: list[dict], now: datetime) -> str:
     return _stamp(min(ends))
 
 
-def save(root: Path, rows: list[dict], now: datetime | None = None, notice: str | None = None) -> dict:
+def save(
+    root: Path,
+    rows: list[dict],
+    now: datetime | None = None,
+    notice: str | None = None,
+    still_due: bool = False,
+) -> dict:
     now = now or datetime.now(UTC)
     conn = [_parse(x.get("checked_at")) for x in rows if x.get("conn")]
     doc = {
         "schema": "orch.health/1",
         "checked_at": _stamp(now),
-        "next_at": _next_at(rows, now),
+        "next_at": _stamp(now) if still_due else _next_at(rows, now),
         **({"connections_at": _stamp(min(c for c in conn if c))} if any(conn) else {}),
         **({"notice": notice} if notice else {}),
         "items": rows,
@@ -884,10 +860,21 @@ def check(
     from orch import checkfiles
 
     now = now or datetime.now(UTC)
-    doc = save(root, overview(root, now, due_only=due_only, only=only), now, checkfiles.notice(root))
+    # one check on its own leaves the others as due as they were (a new workspace has no other row yet)
+    still_due = bool(only) and due(root, now.timestamp() if now else None)
+    rows = overview(root, now, due_only=due_only, only=only)
+    doc = save(root, rows, now, checkfiles.notice(root), still_due=still_due)
     if go_on:
         _go_on_after_signin(root)
+        from orch import toolhold
+
+        toolhold.release(root)  # ORCH-4729: the automatic starts that wait in line for the tool
     return doc
+
+
+def may_ask() -> bool:
+    """False in tests: the real tools of this computer are never asked."""
+    return not os.environ.get("ORCH_NO_HEALTH_CHECK")
 
 
 def _go_on_after_signin(root: Path) -> None:
@@ -895,9 +882,11 @@ def _go_on_after_signin(root: Path) -> None:
     they go on. Asked at every check, not only at the change, so a failed or missed go-on is tried again
     next time."""
     try:
-        from orch import renew
+        from orch import renew, toolhold
 
         if signed_out(root) or not any(renew.waits_for_signin(t) for t in tickets.list_all(root)):
+            return
+        if toolhold.state(root)["line"]:  # ORCH-4729: the tool itself is missing
             return
         renew.go_on(root, adapters.load(adapters.chosen(root), root)["adapter"])
     except Exception as e:  # noqa: BLE001  a check never fails on this; the next one tries again
@@ -975,11 +964,21 @@ def sign_in_command(helper: str) -> str | None:
     return r.get("sign_in") or (" ".join([r["command"][0], *renew]) if renew else None)
 
 
+def _never_asked(root: Path, agent: str) -> bool:
+    """This helper tool has a login check, and no result of it is saved here yet."""
+    helper = adapters.load(agent, root)["adapter"]
+    if not any(r["name"] == helper for r in helper_recipes()):
+        return False
+    rows = (last(root) or {}).get("items") or []
+    return not any(isinstance(r, dict) and r.get("name") == helper for r in rows)
+
+
 def refuse_signed_out(root: Path, agent: str, again: str) -> None:
     """ORCH-4887: a start somebody asked for on a helper tool that is signed out is refused with the waiting
     line and its next step (again: the start command). The saved result can be older than a sign-in just done
-    in a terminal, so this one login is asked again first (its status command, no AI call)."""
-    if not signed_out(root, agent):
+    in a terminal, so this one login is asked again first (its status command, no AI call). It is also asked
+    when nothing is saved about it yet: the first start right after orch init (ORCH-5285)."""
+    if not signed_out(root, agent) and not _never_asked(root, agent):
         return
     if not os.environ.get("ORCH_NO_HEALTH_CHECK"):  # tests: never the real tools
         with contextlib.suppress(Exception):  # a check that cannot run leaves the saved result

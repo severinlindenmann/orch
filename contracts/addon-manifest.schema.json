@@ -6,7 +6,7 @@
   "type": "object",
   "required": ["schema", "orch_api", "name", "version", "description", "run", "skill"],
   "additionalProperties": false,
-  "dependentSchemas": { "page": { "anyOf": [ { "required": ["background"], "properties": { "background": { "const": true } } }, { "properties": { "page": { "required": ["live_session"], "properties": { "live_session": { "const": true } } } } } ] } },
+  "dependentSchemas": { "before_start_required": { "required": ["before_start"], "properties": { "before_start": { "const": true } } }, "page": { "anyOf": [ { "required": ["background"], "properties": { "background": { "const": true } } }, { "properties": { "page": { "required": ["live_session"], "properties": { "live_session": { "const": true } } } } } ] } },
   "properties": {
     "schema": { "const": "orch.addon/1" },
     "orch_api": { "const": 1, "description": "Version of the add-on contract (CLI, view, ext rules) this add-on was written for." },
@@ -122,6 +122,20 @@
         }
       }
     },
+    "setup_check": {
+      "type": "array",
+      "maxItems": 2,
+      "description": "The add-on's own row in the setup check (`orch doctor workspace`, ORCH-4729): `orch <name> <args>` prints {\"ok\": bool, \"fact\": one sentence, \"next\": one step or null}, or {} for no row. Read only, answers within 8 seconds; it never holds work.",
+      "items": {
+        "type": "object",
+        "required": ["label", "args"],
+        "additionalProperties": false,
+        "properties": {
+          "label": { "$ref": "#/$defs/text", "maxLength": 40 },
+          "args": { "type": "array", "minItems": 1, "maxItems": 6, "items": { "type": "string", "pattern": "^([A-Za-z0-9][A-Za-z0-9_.-]{0,31}|--[a-z][a-z0-9-]{0,30})$" } }
+        }
+      }
+    },
     "setup": {
       "type": "array", "minItems": 1, "maxItems": 6,
       "description": "The command after `orch <name>` that orch runs once the add-on is turned on and after every update (a download it needs). A failure never fails the add or the update.",
@@ -180,7 +194,9 @@
         "else": { "not": { "required": ["line"] } }
       }
     },
+    "ticket_text": { "type": "boolean", "default": false, "description": "true = the add-on has `orch <name> ticket-text --json <ticket> [--again]`: text for the start of a run of that ticket (addon-manifest.md, Text for a ticket's run)." },
     "before_start": { "type": "boolean", "default": false, "description": "true = the add-on has `orch <name> before-start --json` (before-start.schema.json): the core asks it before every helper start which tool, model and account to use, or to wait." },
+    "before_start_required": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$", "description": "Needs before_start = true. The key of one of the add-on's own true/false settings (`[<name>] <key>` in .orch/config.toml). While it is true, an automatic start waits when the add-on does not answer before the start; false or not set: the start goes on as usual (ORCH-5454)." },
     "ticket_links": {
       "type": "array", "maxItems": 16,
       "description": "Reference types this add-on knows (ticket refs, workspace/src/orch/refs.py). While the add-on is on, `orch ref add` gives a matching address this kind, and its references show with label, icon and status; off, they show as known site or plain Reference. Kinds are unique; url, ticket, artifact and file are reserved.",

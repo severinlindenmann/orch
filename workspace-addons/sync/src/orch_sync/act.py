@@ -87,8 +87,15 @@ def _not_synced(root, state):
             out.append({"name": Path(path).name[:120], "why": WHY.get(reason, "stays on this computer")})
         else:
             out.append({"name": line[:120], "why": ""})
-    out += [{"name": Path(p).name[:120], "why": SECRET_WHY} for p in left_out_names(root)]
+    out += [{"name": Path(p).name[:120], "why": _left_why(root, p)} for p in left_out_names(root)]
     return out[:50]
+
+
+def _left_why(root, path):
+    """Why a file a person left out was asked about: it could not be checked, or it may hold a password."""
+    entry = cli.read(root, "left-out").get(path)
+    unread = isinstance(entry, dict) and entry.get("why") == "cannot-check"
+    return cli.WHY_ERROR["cannot-check"] if unread else SECRET_WHY
 
 
 def pending_public(root):
@@ -159,6 +166,7 @@ def status(root, settings):
         "folder_path": str(Path(root).resolve() / ".orch"),
         "counts": _counts(root),
         "history": history.read(root),
+        "copy": copy_card(root),
     }
 
 
@@ -307,8 +315,10 @@ def now(root, settings):
 
     loop.note(root, last_try=loop.iso(time.time()))
     result = run_once(root, "manual")
-    loop.note(root, last_error=None)
-    return {"last_error": result.get("last_error"), "last_ok": result.get("last_ok"), "text": "Synced."}
+    loop.note(root, last_error=loop.unsaved_error(root, result))
+    error = result.get("last_error")
+    text = f"Not synced: {problems.status_line(error) or error}" if error else "Synced."
+    return {"last_error": error, "last_ok": result.get("last_ok"), "text": text}
 
 
 def look_again(root, settings):
@@ -345,8 +355,78 @@ def _pair(target):
     return tid, addon
 
 
+def copy_card(root):
+    """The encrypted copy as its card shows it (part of status)."""
+    from . import safecopy, service
+
+    c = safecopy.status(root)
+    # waiting for its first copy counts as copying only while something runs that will make it
+    waits = c["on"] and safecopy.due(root) and service.running_pid(root) is not None
+    c["shown"] = (
+        "off"
+        if not c["on"]
+        else "copying"
+        if safecopy.copying(root) or waits
+        else "problem"
+        if c["last_error"]
+        else "copied"
+        if c["last_ok"]
+        else "never"
+    )
+    # its name was kept when it was chosen: looking at every disk on each status read could hang on a dead one
+    c["place"] = ((safecopy.settings(root) or {}).get("place") or c["folder"]) if c["on"] else None
+    return c
+
+
+PEOPLE = frozenset({"copy-on", "copy-off", "copy-code", "copy-written"})  # as in orch-addon.toml
+
+
+def person_only(verb, by):
+    """The manifest's who = "people", checked again on the parsed command: core looks at the word right after `act`,
+    so an option in front of the verb would pass it by."""
+    from orch import tickets
+
+    if tickets.agent_tool() or not tickets.current_actor(by).startswith("human:"):
+        raise repo.Refused(f"Only a person runs sync {verb}. Ask the user to do it on the dashboard page.")
+
+
+def copy_act(root, verb, target, by=None):
+    """The buttons of the encrypted copy's card. Only `copy-code` answers with the code: the manifest lets only a
+    person run it, and the dashboard asks for it through a route that keeps no answer (contracts/crypto.md §5)."""
+    from . import safecopy
+
+    if verb in PEOPLE:
+        person_only(verb, by)
+    if verb == "copy-places":
+        return {"places": safecopy.places(), "example": safecopy.example()}
+    if verb == "copy-code":
+        return {"value": safecopy.recovery_code(root, seen=False)}
+    if verb == "copy-on":
+        _, running = cli.copy_on(root, target)
+        if not running:
+            return {"copy": copy_card(root), "text": "On, but Backup is not running. Turn Backup off and on."}
+        return {"copy": copy_card(root), "text": "The encrypted copy is on."}
+    if verb == "copy-off":
+        cli.copy_off(root)
+        return {
+            "copy": copy_card(root),
+            "text": "The encrypted copy is off. What was copied stays in its folder.",
+        }
+    if verb == "copy-now":
+        safecopy.ask_now(root)
+        if not cli.copy_soon(root):
+            raise repo.Refused("Backup is not running. Turn Backup off and on, then try again.")
+        return {"copy": copy_card(root), "text": "Copying…"}
+    if verb == "copy-written":
+        safecopy.written_down(root)
+        return {"copy": copy_card(root), "text": "Good. Keep it safe."}
+    raise repo.Refused("That action is not available")
+
+
 def act(root, settings, args):
     verb, target = args.verb, args.target
+    if verb.startswith("copy-"):
+        return copy_act(root, verb, target, args.by)
     if verb == "status":
         return status(root, settings)
     if verb == "check":
@@ -367,6 +447,13 @@ def act(root, settings, args):
             "paused": bool(result.get("paused")),
             "text": "Kept your version." if verb == "keep-mine" else "Kept the other version.",
         }
+    if verb == "include":
+        from .pause import resolve, unchecked
+
+        if not unchecked(root, target):  # a password case or a two-sided change has its own choices
+            raise repo.Refused("This file is not waiting for a choice")
+        result = resolve(root, target, "mine", args)
+        return {"paused": bool(result.get("paused")), "text": "Included."}
     if verb == "leave-out":
         from .pause import leave_out
 

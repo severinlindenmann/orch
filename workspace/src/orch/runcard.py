@@ -141,9 +141,9 @@ CONFIG_OPS: dict[str, dict] = {
     "workflow.auto_reviewer": {"values": _ONOFF, "on": "New tickets start with “I review the result” off",
                                "off": "New tickets start with “I review the result” on"},
     "workflow.dispatcher": {"values": _ONOFF,  # ORCH-2964: an answer on the dashboard or phone turns it on
-                            "on": "orch starts Ready tickets by itself, as many helpers as the weekly budget "
+                            "on": "orch starts To do tickets by itself, as many helpers as the weekly budget "
                                   "and the computer allow",
-                            "off": "Ready tickets start only when someone starts them"},
+                            "off": "To do tickets start only when someone starts them"},
     "workflow.release_merge": {"values": _ONOFF,
                                "on": "Releases with every check green merge without your click",
                                "off": "Releases wait for your Merge click"},
@@ -158,6 +158,9 @@ def _refuse(msg: str):
 
 
 SLOT_MAX = 200  # characters of one {slot} value of an add-on's card command (a folder path)
+
+
+COMMAND_WORDS = 10  # an orch command a card takes is shorter: how far command_in looks into a question
 
 
 FOLDER_SLOT = "folder"  # a free slot with this name is a folder: the card shows its full path (ORCH-1911)
@@ -259,6 +262,21 @@ def _orch_op(argv: list[str], root: Path | None = None) -> dict | None:
         _refuse("Give the whole orch command, e.g. orch config get workspace.agent.")
     if any(a.split("=", 1)[0] in ("--b", "--by") for a in rest):  # --b: argparse takes a short form too
         _refuse("Leave --by out: orch notes the person who runs it by itself.")
+    return None
+
+
+def command_in(root: Path, text: str) -> str | None:
+    """The orch command a run card runs by a click, at the start of `text` (more words may follow it), or
+    None. Only a typed operation counts: when _orch_op names none for a command, it is not one."""
+    words = text.split()[:COMMAND_WORDS]
+    for n in range(len(words), 1, -1):
+        for tail in (".,;:!?)", ".,;:!?)\"'"):  # the sentence's own marks; a quote may be the command's
+            command = " ".join(words[:n]).rstrip(tail)
+            if "'" in command or any(c in _SHELL for c in command):
+                continue
+            with contextlib.suppress(Refused, ValueError):
+                if _orch_op(shlex.split(command), root):
+                    return command
     return None
 
 
@@ -1170,8 +1188,7 @@ def signin(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, wait
                                  SIGNIN_VIA)  # fmt: skip
         with contextlib.suppress(Refused, KeyError, StopIteration, OSError):
             q = next(x for x in tickets.load(root, tid)["questions"] if x["id"] == qid)
-            runs_live.pass_answer(root, tid, {"id": qid, "answer": q.get("answer"),
-                                              "decision": q.get("decision")}, by)  # fmt: skip
+            runs_live.pass_answer(root, tid, q, by)  # the stored question: it names who asked (ORCH-5659)
         say("\norch: " + words + " The card is answered.")
     if wait is not None:
         wait()
@@ -1531,8 +1548,7 @@ def termrun(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, ask
         rc = end(None, 0, secs, tail)
         with contextlib.suppress(Refused, KeyError, StopIteration, OSError):
             q = next(x for x in tickets.load(root, tid)["questions"] if x["id"] == qid)
-            runs_live.pass_answer(root, tid, {"id": qid, "answer": q.get("answer"),
-                                              "decision": q.get("decision")}, by)  # fmt: skip
+            runs_live.pass_answer(root, tid, q, by)  # the stored question: it names who asked (ORCH-5659)
         say("\norch: it ended well. The card is answered; what it printed is saved on the ticket.")
     if wait is not None:
         wait()

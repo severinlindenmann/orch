@@ -10,7 +10,7 @@ const helpers = require('../src/orch_dashboard/web/helpers.js');
 const DAY = 86400000;
 function context(items, hash = '#tickets', runs = {}) {
   const h = (tag, attrs, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null), addEventListener(){}, dataset:{}, classList:{add(){}}});
-  const c = vm.createContext({window:{DashHelpers:helpers}, localStorage:{getItem(){}}, location:{hash}, URLSearchParams, h,
+  const c = vm.createContext({Date, window:{DashHelpers:helpers}, localStorage:{getItem(){}}, location:{hash}, URLSearchParams, h,
     fragment:(...children) => h('fragment', {}, children), array:v => Array.isArray(v) ? v : [],
     tickets:() => items, ticketOf:id => items.find(t => t.id === id), questions:t => (t.questions || []).filter(q => q.answer == null),
     shown:t => t, clean:v => v, name:() => '', href:id => '#ticket/' + id, snapshot:true, iconEl:() => null, parentLine:() => null,
@@ -49,7 +49,9 @@ test('helpers: time and money words, totals, stuck lines, this week', () => {
   assert.equal(helpers.inThisWeek({done_at:new Date(2026, 10, 14).toISOString()}, 'done', wed), false);
 });
 
-test('tickets list: Due and Time · cost columns, stuck chip and line, This week and Stuck views with a total', () => {
+test('tickets list: Due and Time · cost columns, stuck chip and line, This week and Stuck views with a total', t => {
+  // the clock stands still at noon: over midnight "today" was yesterday by the time the page looked (ORCH-4837)
+  t.mock.timers.enable({apis:['Date'], now:new Date().setHours(12, 0, 0, 0)});
   const today = day(Date.now()), past = day(Date.now() - 3 * DAY), later = day(Date.now() + 40 * DAY);
   const items = [
     {id:'a', key:'D-1', title:'Late one', status:'active', due:past, stuck:'overdue', spend:{cost:3.1, seconds:6000}},

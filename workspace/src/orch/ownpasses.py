@@ -1,0 +1,223 @@
+"""ORCH-5761: a switch that is on works by itself. orch's two passes, the helper watcher (`orch run
+tend`, which runs the dispatcher) and the Reviewer (`orch review tend`), ran only where a person had set
+up a script repeat for each by hand; everywhere else "Start tickets by themselves" and the Reviewer were
+on and did nothing.
+
+Now the background service that keeps time in a workspace asks once a minute (`orch run own-passes --from
+<its name>`), and this file decides, without an AI call:
+
+- The watcher runs while `workflow.dispatcher` is on: every WATCHER_EVERY, and at the next minute when a
+  ticket can start that no pass tried in that time (a new To do ticket, a place that got free, the next
+  one in line: starts are paced, so one pass starts one helper). A ticket tried lately goes behind the
+  others, so one whose helper stops early never keeps the rest waiting.
+- The Reviewer runs while one of its switches is on (reviewer, auto_reviewer, away, reviewer_answers):
+  every REVIEWER_EVERY.
+- Nothing runs while automation is paused or the switch is off. The limits (helpers at once, budget,
+  load) stay where they are, in the pass itself (dispatcher.target, runs_live).
+- A pass a repeat of this workspace already runs (`--repeat watcher`) is left to that repeat.
+- Never two at once: a pass holds its lock while it works and one that cannot have it does nothing. A
+  pass ends after PASS_LIMIT, so one that hangs never keeps the next ones away.
+
+The state is `.orch/run/own-passes.json`: when the service last asked and who it is (runs() reads that,
+for the words next to the switches), and per pass when it last started."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import threading
+import time
+from pathlib import Path
+
+from orch import brake, config, procs, runs
+
+PASSES = ("watcher", "reviewer")
+WATCHER_EVERY = 5 * 60
+REVIEWER_EVERY = 15 * 60
+ASKED_FRESH = 10 * 60  # the service asks every minute; one long look of it is no reason to say it stopped
+PASS_LIMIT = 15 * 60
+OFF_WORDS = (
+    "Nothing happens by itself yet: automation is off here. "
+    "Turn it on: orch addon add automation, then: orch start"
+)
+STOPPED_WORDS = "Nothing happens by itself yet: automation is not running here. Start it: orch start"
+
+
+def _path(root: Path) -> Path:
+    return runs.run_dir(Path(root)) / "own-passes.json"
+
+
+def _read(root: Path) -> dict:
+    try:
+        data = json.loads(_path(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _at(row: object) -> float | None:
+    at = row.get("at") if isinstance(row, dict) else None
+    return float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else None
+
+
+def one(root: Path, name: str, wait: float = 0.0):
+    """The lock of one pass: yields False when another process is at that pass (after `wait` seconds)."""
+    return procs.file_lock(runs.run_dir(Path(root)) / f"own-{name}.lock", wait)
+
+
+def wanted(root: Path, name: str) -> bool:
+    """The switch of this pass is on."""
+    if name == "watcher":
+        return config.dispatcher_on(root)
+    from orch import autoreview
+
+    return config.reviewer_on(root) or config.reviewer_answers_on(root) or autoreview.active(root)
+
+
+def _startable(root: Path, now: float) -> list[str]:
+    """The tickets a watcher pass would start this moment; [] while a limit holds or no place is free."""
+    from orch import dispatcher
+
+    return [c["ticket"] for c in dispatcher.run(root, dry_run=True, now=now).get("would") or []]
+
+
+def _times(row: object) -> dict[str, float]:
+    tried = row.get("tried") if isinstance(row, dict) else None
+    tried = tried if isinstance(tried, dict) else {}
+    return {k: float(v) for k, v in tried.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+
+
+def tried_lately(root: Path, now: float | None = None) -> dict[str, float]:
+    """{ticket: when} the own watcher pass asked to start in the last WATCHER_EVERY seconds."""
+    now = time.time() if now is None else now
+    return {k: v for k, v in _times(_read(Path(root)).get("watcher")).items() if 0 <= now - v < WATCHER_EVERY}
+
+
+def _note_tried(root: Path, tids: list[str]) -> None:
+    """The pass is over: what it really tried, instead of what it was started for."""
+    with one(root, "passes", 5.0) as got:
+        state = _read(root)
+        row = state.get("watcher")
+        if not got or not isinstance(row, dict):  # turned off meanwhile
+            return
+        row.pop("would", None)
+        row["tried"] = {**tried_lately(root), **dict.fromkeys(tids, time.time())}
+        runs._atomic(_path(root), json.dumps(state, indent=1) + "\n")
+
+
+def ask(root: Path, source: str, repeats: tuple[str, ...] = (), now: float | None = None) -> dict:
+    """The service asks, once a minute: {"paused": bool, "started": [pass names]}. Starts each pass
+    that is due in the background and never waits for it. A start that is not possible now (the computer is
+    busy) is asked for again a minute later."""
+    root = Path(root)
+    now = time.time() if now is None else now
+    paused = brake.paused(root) is not None
+    started: list[str] = []
+    runs.run_dir(root).mkdir(parents=True, exist_ok=True)
+    with one(root, "passes", 5.0) as got:
+        if not got:  # another ask is at it
+            return {"paused": paused, "started": started}
+        state = _read(root)
+        state["asked"] = {"at": now, "from": source}
+        for name in PASSES:
+            if not wanted(root, name):
+                state.pop(name, None)  # turned on again: due at once
+                continue
+            if paused or name in repeats:
+                continue
+            last = _at(state.get(name))
+            age = None if last is None or last > now else now - last  # a time in the future is not believed
+            due = age is None or age >= (WATCHER_EVERY if name == "watcher" else REVIEWER_EVERY)
+            row: dict = {"at": now}
+            if name == "watcher":
+                # "would" stays only when the last pass ended before it could say what it tried: not again
+                # every minute then, but at the next full look
+                before = state.get(name) if isinstance(state.get(name), dict) else {}
+                left = before.get("would") if isinstance(before.get("would"), list) else []
+                row["tried"], row["would"] = tried_lately(root, now), _startable(root, now)
+                due = due or any(t not in row["tried"] and t not in left for t in row["would"])
+            if not due:
+                continue
+            with contextlib.suppress(OSError):  # a full disk, a link in place of the log: again in a minute
+                if _start(root, name):
+                    state[name] = row
+                    started.append(name)
+        runs._atomic(_path(root), json.dumps(state, indent=1) + "\n")
+    return {"paused": paused, "started": started}
+
+
+def _start(root: Path, name: str) -> bool:
+    with one(root, name) as free:
+        if not free:
+            return False  # the last one is still at work
+    from orch import resident
+
+    # the last pass's words only, so it never grows; a link in the folder or the file is refused (resident.py)
+    with resident._open_log(resident._made_dir(root) / "own-passes.log") as out:
+        return procs.background_start(
+            root,
+            procs.orch_python_argv("run", "own-passes", "--run", name, "--json"),
+            cwd=root,
+            env={**os.environ, "ORCH_ROOT": str(root)},
+            stdout=out,
+            stderr=out,
+            **procs.background_popen_kwargs(),
+        )
+
+
+def run(root: Path, name: str) -> dict:
+    """The background process of one pass. Everything is asked again here: the switch or the pause may have
+    changed since it was started."""
+    root = Path(root)
+    # a helper started here is no background work of orch's: its own commands must not count as such
+    os.environ.pop(procs.BG_DEPTH, None)
+    if brake.paused(root) is not None or not wanted(root, name):
+        return {"pass": name, "ran": False}
+    end = threading.Timer(PASS_LIMIT, os._exit, args=(124,))
+    end.daemon = True
+    end.start()
+    try:
+        with one(root, name) as got:
+            if not got:
+                return {"pass": name, "ran": False}
+            if name == "reviewer":
+                from orch import reviewer
+
+                return {"pass": name, "ran": True, "result": reviewer.run(root)}
+            from orch import runs_live, tend
+
+            res = tend.run(root, alone=True)
+            if res.get("busy"):
+                return {"pass": name, "ran": False}
+            with contextlib.suppress(OSError):
+                _note_tried(root, list((res.get("dispatcher") or {}).get("tried") or []))
+            with contextlib.suppress(Exception):  # as `orch run tend` does
+                runs_live.cleanup(root)
+            return {"pass": name, "ran": True, "result": res}
+    finally:
+        end.cancel()
+
+
+def runs_here(root: Path, now: float | None = None) -> bool:
+    """The service that starts these passes runs in this workspace: it asked lately and is still up."""
+    from orch import addons
+
+    asked = _read(Path(root)).get("asked")
+    at, now = _at(asked), time.time() if now is None else now
+    if at is None or not -ASKED_FRESH < now - at < ASKED_FRESH:
+        return False
+    try:
+        return asked.get("from") in addons._running_here(Path(root))
+    except Exception:  # noqa: BLE001 - the list of services cannot be read: the recent question counts
+        return True
+
+
+def missing(root: Path) -> str | None:
+    """What a person has to do before a switch that is on does anything, in one sentence; None = nothing."""
+    from orch import addons
+
+    if runs_here(root):
+        return None
+    source = (_read(Path(root)).get("asked") or {}).get("from")
+    return STOPPED_WORDS if source and source in addons.active(Path(root)) else OFF_WORDS

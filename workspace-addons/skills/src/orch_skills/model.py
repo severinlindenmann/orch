@@ -64,15 +64,12 @@ def _header(folder: Path) -> dict:
 
 
 def _home(account_home: Path | None) -> Path:
-    """The person's own home (the core's real_home: right under a test or a guarded orch home too)."""
+    """The person's own home (the core's personal_home: the account's, in a test instance the test's own)."""
     if account_home:
         return Path(account_home)
-    try:
-        from orch import addons
+    from orch.home import personal_home
 
-        return Path(addons.real_home())
-    except Exception:  # noqa: BLE001
-        return Path(os.path.expanduser("~"))
+    return Path(personal_home())
 
 
 def _tools(root: Path) -> dict[str, dict]:
@@ -583,6 +580,7 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
     check = signin.checker(tl)
     asker = check[1] if check else None
     orch_list, reach = _orch_list(root, list(tl))
+    own_out = _own_left_out(root)
     items = []
     for c in conns:
         if c.get("shadowed"):
@@ -607,6 +605,10 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
                 if not tom[n]["trusted"]:
                     limits.append(t)
         on = all(v == "on" for v in states.values())
+        # orch's own mark (ORCH-5364): off for every helper tool, also one that has no switch of its own
+        marked = listed is not None and listed.get("state") == "off"
+        on = on and not marked
+        can_mark = listed is not None and listed.get("state") in ("on", "off")
         it = {
             "id": item_id("service", WHERE_OF_SOURCE.get(c["source"], "workspace"), c["name"]),
             "kind": "service",
@@ -614,7 +616,7 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
             "server": c["name"],
             "where": WHERE_OF_SOURCE.get(c["source"], "workspace"),
             "on": on,
-            "switch": "tool" if states else None,
+            "switch": "tool" if states or can_mark else None,
             "description": "Program on this computer: " + c["command"]
             if c.get("command")
             else ("Web service at " + c["host"] if c.get("host") else "Connected service"),
@@ -622,6 +624,8 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
             "problems": ["Its login is not stored here"] if c.get("state") == "missing-key" and on else [],
             "looks": [_login_look()] if c.get("state") == "missing-key" and on else [],
         }
+        if marked:
+            it["off_for_all"] = True  # no "<tool> still sees it": the handover leaves it out for every tool
         if listed is not None:
             _orch_signin(root, it, listed, reach, on)
         elif c.get("profile"):
@@ -648,10 +652,14 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
             it["tool_limit"] = (
                 f"{t['label']} ignores this folder's own settings until you trust this folder in {t['label']}"
             )
-            if all(lb == t["label"] for lb in states):
+            if all(lb == t["label"] for lb in states) and not can_mark:  # orch's own mark needs no tool file
                 it["locked"] = it["tool_limit"]
         if hand:
             it["locked"] = _by_hand(hand[0])
+        if own_out and c.get("source") == "harness":
+            # a tool's own server: helper runs here get only orch's list, so the row is off, with the reason
+            it.update(on=False, switch=None, note=TOOL_OFF, problems=[], looks=[])
+            it.pop("locked", None)
         items.append(it)
     acc = _account_switch(root, list(tl))
     # the switch covers the account services of the tool it names (the check ran with that tool)
@@ -663,6 +671,19 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
 # ---- orch's own server list (ORCH-4405/4406/4407): one sign-in per server, handed to every tool -------------
 
 ACCOUNT_OFF = "Off for helpers here, like all account connectors"
+TOOL_OFF = "Off for helpers here: not a workspace service. orch mcp import"
+
+
+def _own_left_out(root: Path) -> bool:
+    """True while helper runs here get only orch's list (workspace.tool_mcp off), not the tools' own servers."""
+    try:
+        from orch import mcplist
+
+        return mcplist.tool_mcp(root) == "off"
+    except Exception:  # noqa: BLE001 - an older core: the rows show what the files say
+        return False
+
+
 REACH_WORDS = {
     "version": "if its version can",
     "no": "not supported yet",
@@ -682,6 +703,7 @@ def _orch_list(root: Path, tools: list[str]) -> tuple[dict, dict]:
 def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
     """One sign-in state per server (kept by orch, not per tool) and the tools that get it."""
     name = e["name"]
+    by_page = bool((e.get("server") or {}).get("url"))  # a program takes a key, not a sign-in in the browser
     try:
         from orch import mcpsignin
 
@@ -690,6 +712,9 @@ def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
         st = None
     if st == "signed-in":
         it["signin"], it["signin_state"] = "Signed in once with orch, for every helper tool", "connected"
+        who = mcpsignin.account(root, name)
+        if who:
+            it["signin"] = f"Signed in as {who}"
     elif st in ("again", "other-address"):
         it["signin"] = (
             "Sign in again: the address changed since the last sign-in"
@@ -698,16 +723,32 @@ def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
         )
         it["signin_state"] = "needs-sign-in"
         if on:
-            look = _look(it["signin"], "Its sign-in needs renewing.", f"In your terminal: orch mcp signin {name}.")
+            fix = "Press Sign in again." if by_page else f"In your terminal: orch mcp signin {name} --token."
+            look = _look(it["signin"], "Its sign-in needs renewing.", fix)
+            if by_page:
+                it["sign_in"] = "again"
             it["problems"].append(look["detail"])
             it["looks"].append(look)
     elif e.get("own_signin"):
         it["signin"], it["signin_state"] = "Signs in on this computer", "own"
     else:
-        it["signin"] = f"No sign-in kept by orch. If it needs one, sign in once: orch mcp signin {name}"
+        it["signin"] = (
+            "Not signed in. Some services need no sign-in."
+            if by_page
+            else f"No key kept by orch. If it needs one: orch mcp signin {name} --token"
+        )
+        if by_page and on and e.get("state") == "on":
+            it["sign_in"] = "first"
+    # ORCH-5410: the tools helpers do not get, as orch mcp list names them; a person's OK covers this list
+    blocked = ", ".join(e.get("blocked_tools") or [])
+    if blocked:
+        it["blocked"] = blocked
     if e.get("state") == "needs-ok":
+        off = f"Blocked tools: {blocked}. " if blocked else ""
         look = _look(
-            "Waits for a person's OK", "Helpers get it after a person's OK.", f"In your terminal: orch mcp ok {name}."
+            "Waits for a person's OK",
+            "Helpers get it after a person's OK.",
+            f"{off}In your terminal: orch mcp ok {name}.",
         )
         it["problems"].append(look["detail"])
         it["looks"].append(look)
@@ -715,6 +756,8 @@ def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
         look = _look(e.get("why") or "Not handed over", "Helpers do not get it yet.", "Fix it in .orch/mcp.json.")
         it["problems"].append(look["detail"])
         it["looks"].append(look)
+    if not on:  # off here: no helper tool gets it, so the row names none
+        return
     got = [t for t, r in reach.items() if r == "yes"]
     partly = [f"{t} ({REACH_WORDS[r]})" for t, r in reach.items() if r == "version"]
     if got or partly:
@@ -816,15 +859,20 @@ def _profiles(root: Path) -> dict:
     return {n: p for n, p in got.items() if isinstance(n, str) and isinstance(p, dict)}
 
 
-def logins(root: Path) -> list[dict]:
-    """One row per key profile (what helpers get: on = helpers may use it with any command, the switch of
-    `orch secret profile agents-enable|agents-disable`, kept per workspace), then keys no profile uses."""
+def _stored_keys(root: Path) -> list[dict]:
+    """The keys in the key store here (names, types and sources, never a value); none when it cannot be read."""
     try:
         from orch import inventory
 
-        keys = inventory.keys(root)
+        return inventory.keys(root)
     except Exception:  # noqa: BLE001
-        keys = []
+        return []
+
+
+def logins(root: Path) -> list[dict]:
+    """One row per key profile (what helpers get: on = helpers may use it with any command, the switch of
+    `orch secret profile agents-enable|agents-disable`, kept per workspace), then keys no profile uses."""
+    keys = _stored_keys(root)
     kind = {"token": "Key", "password": "Password", "key-file": "Key file", "json": "Key file"}
     used: set[str] = set()
     items = []
@@ -896,13 +944,14 @@ def build(root: Path, account_home: Path | None = None) -> dict:
         with contextlib.suppress(Exception), skill_bin.locked(root, wait=1.0):  # it is finished or undone
             skill_bin.recover(root, account_home)  # first; while another change runs, the next look does it
     lg = logins(root)
+    # `requires-logins` names a key; once a profile uses it, its row has the profile's name (google-sa-json), so
+    # the stored keys count by their own names too
+    known = {x["name"] for x in lg} | {k["name"] for k in _stored_keys(root)}
     data = {
         "schema": SCHEMA,
         "generated_at": now(),
         "tools": [t["label"] for t in _tools(root).values()],
-        "skills": skills(
-            root, account_home, {x["name"] for x in lg}, {x["name"] for x in lg if x.get("switch") == "key"}
-        ),
+        "skills": skills(root, account_home, known, {x["name"] for x in lg if x.get("switch") == "key"}),
         "instructions": instructions(root, account_home),
         "services": services(root, account_home),
         "services_checked_at": signin.read(root)["checked_at"],
@@ -921,7 +970,7 @@ def build(root: Path, account_home: Path | None = None) -> dict:
             it["can_off"] = it.get("switch") is not None and "locked" not in it
             seen = [t for t, s in it.get("tools", {}).items() if s == "on"]
             it["can_delete"] = it["kind"] == "skill" and it["where"] in ("workspace", "mine") and not it.get("link")
-            if not it["on"] and seen:
+            if not it["on"] and seen and "note" not in it and not it.get("off_for_all"):
                 it["note"] = " and ".join(seen) + (" still sees it" if len(seen) == 1 else " still see it")
             it.setdefault("actions", [])
     return data
@@ -1059,6 +1108,9 @@ def _turn_service(root: Path, tl: dict, it: dict, on: bool) -> bool:
     ones; a refusal puts back what was already changed, so a refused click changes nothing."""
     done: list[tuple[str, dict]] = []
     changed = False
+    marks = _on_orch_list(root, it)
+    if marks and on:  # on first: a refusal below leaves it off; off last: a refused click changes nothing
+        changed = _mark(root, it["server"], False)
     order = sorted(tl.items(), key=lambda nt: _fmt(nt[1]) != "toml")
     try:
         for n, t in order:
@@ -1082,8 +1134,31 @@ def _turn_service(root: Path, tl: dict, it: dict, on: bool) -> bool:
                 else:
                     spec = t["switches"]["service"]
                     jsonswitch.set_entry(root, n, t, "service", jsonswitch.render(spec, it["server"]), not on)
+        if marks and on and changed:
+            _mark(root, it["server"], True)
         raise
+    if marks and not on:
+        changed = _mark(root, it["server"], True) or changed
     return changed
+
+
+def _on_orch_list(root: Path, it: dict) -> bool:
+    """True for a server of orch's own list that helpers get or that is off here (not one that waits)."""
+    from orch import mcplist
+
+    source = {v: k for k, v in WHERE_OF_SOURCE.items()}.get(it.get("where"))
+    return any(
+        e["name"] == it["server"] and e["source"] == source and e["state"] in ("on", "off")
+        for e in mcplist.entries(root)
+    )
+
+
+def _mark(root: Path, server: str, off: bool) -> bool:
+    """orch's own "off here" mark for one server of its list (ORCH-5364): the handover leaves it out for every
+    helper tool, whatever switch the tool has itself."""
+    from orch import mcplist
+
+    return mcplist.set_off(root, server, off)
 
 
 def act(root: Path, verb: str, target: str, account_home: Path | None = None) -> dict:

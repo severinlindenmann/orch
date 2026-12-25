@@ -1,5 +1,5 @@
 """ORCH-4320: an add-on's Home card and ticket panel (`[[home_card]]`, `[[ticket_panel]]`): listed to the page,
-pulled with `orch <name> <args>`, and drawn from the place blocks only (stat, list, chart, chips)."""
+pulled with `orch <name> <args>`, and drawn from the place blocks only (views.PLACE_BLOCKS)."""
 
 import json
 import threading
@@ -69,7 +69,14 @@ def test_place_endpoint_runs_the_args_and_keeps_only_place_blocks(ws, fake_orch)
         out = json.loads(body)
         assert code == 200 and out["state"] == "ok", body
         assert asked.read_text() == "scheduler card --json"
-        assert [b["type"] for b in out["view"]["blocks"]] == ["stat", "stat", "stat", "list", "chips"]
+        assert [b["type"] for b in out["view"]["blocks"]] == [
+            "stat",
+            "stat",
+            "stat",
+            "list",
+            "table",
+            "chips",
+        ]
         code, body = _get(base + "/api/addon-place?addon=scheduler&place=ticket&i=0&ticket=t_abc123")
         assert code == 200 and json.loads(body)["state"] == "ok"
         assert asked.read_text() == "scheduler panel t_abc123 --json"
@@ -109,7 +116,7 @@ def test_a_place_drops_row_switches_and_buttons():
         "generated_at": "2026-12-17T08:00:00Z",
         "header": {"status": {"label": "x", "tone": "good"}},
         "blocks": [
-            {"type": "table", "columns": [], "rows": []},
+            {"type": "footnote", "text": "x"},
             {
                 "type": "list",
                 "title": "Jobs",
@@ -143,3 +150,24 @@ def test_the_same_card_is_one_read_whatever_way_its_number_is_written(ws, fake_o
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_a_place_shows_five_rows_of_a_board_without_buttons_and_never_an_own_piece():
+    """ORCH-4744: a card on Home stays short; an add-on's own page or piece is only on its page."""
+    from orch_dashboard.views import check_view, place_view
+
+    act = {"label": "Restart", "action": {"op": "addon.act", "args": {"verb": "restart", "target": "a"}}}
+    item = {"id": "a", "title": "A", "state": {"label": "Ready"}, "actions": [act]}
+    v = check_view(
+        {
+            "schema": "orch.addon-view/1",
+            "generated_at": "2026-12-23T08:00:00Z",
+            "own_page": "page.html",
+            "data": {"x": 1},
+            "blocks": [{"type": "own", "file": "page.html"}, {"type": "board", "items": [item] * 8}],
+        }
+    )
+    out = place_view(v)
+    (b,) = out["blocks"]
+    assert "own_page" not in out and "data" not in out
+    assert len(b["items"]) == 5 and b["more"] == 3 and not any("actions" in i for i in b["items"])

@@ -387,12 +387,83 @@ def standin_relay() -> fakes.Fake:
 
 
 PUBLISH, RELAY = standin_publish(), standin_relay()
+
+
+def standin_mcp() -> str:
+    """An MCP server that wants a sign-in, with its own sign-in server (ORCH-4619): https on 127.0.0.1 with a
+    https key pair made now, which only this run's orch trusts (SSL_CERT_FILE). The click-through plays the browser's
+    /authorize page. The code "anna" signs in anna@example.ch, any other code an account it does not name."""
+    import base64
+    import ssl
+    import urllib.parse
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    pem, key = D / "standin-mcp.pem", D / "standin-mcp.key"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=127.0.0.1",
+         "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", str(key), "-out", str(pem)],
+        check=True, capture_output=True, timeout=60,
+    )  # fmt: skip
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _json(self, doc, status=200, **headers):
+            body = json.dumps(doc).encode()
+            self.send_response(status)
+            for k, v in {"Content-Type": "application/json", **headers}.items():
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path == "/meta":
+                return self._json({"resource": base + "/mcp", "authorization_servers": [base]})
+            if self.path == "/.well-known/oauth-authorization-server":
+                return self._json(
+                    {
+                        "issuer": base,
+                        "authorization_endpoint": base + "/authorize",
+                        "token_endpoint": base + "/token",
+                        "registration_endpoint": base + "/register",
+                        "code_challenge_methods_supported": ["S256"],
+                    }
+                )
+            return self._json({}, 404)
+
+        def do_POST(self):
+            form = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+            if self.path == "/register":
+                return self._json({"client_id": "standin"}, 201)
+            if self.path == "/token":
+                out = {"access_token": "standin-access-token", "token_type": "Bearer", "expires_in": 3600}
+                if urllib.parse.parse_qs(form).get("code") == ["anna"]:
+                    who = base64.urlsafe_b64encode(b'{"email": "anna@example.ch"}').rstrip(b"=").decode()
+                    out["id_token"] = f"e30.{who}.x"
+                return self._json(out)
+            return self._json({}, 401, **{"WWW-Authenticate": f'Bearer resource_metadata="{base}/meta"'})
+
+    web = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(pem, key)
+    # the handshake runs in the thread of its connection: an idle one of the browser never holds up the others
+    web.socket = tls.wrap_socket(web.socket, server_side=True, do_handshake_on_connect=False)
+    base = f"https://127.0.0.1:{web.server_address[1]}"
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    os.environ["SSL_CERT_FILE"] = str(pem)  # nothing else in this demo speaks https
+    return base
+
+
+MCP = standin_mcp()
 (D / "standins.json").write_text(
     json.dumps(
         {
             "publish": {"url": PUBLISH.url, "workspace": fakes.WS, "token": PUBLISH.token},
             "relay": {"url": RELAY.url, "workspace": fakes.WS, "token": RELAY.token},
             "head": HEAD,
+            "mcp": MCP,
         }
     )
 )
@@ -433,6 +504,11 @@ def read_lines() -> None:
 
             updateinfo.forget()
             print("forgot update-info", flush=True)
+        elif (
+            line.strip() == "end-webhooks"
+        ):  # after each click-through: the stand-in relay has none, as at the start
+            RELAY.webhooks.clear()
+            print("ended webhooks", flush=True)
 
 
 threading.Thread(target=tokens, daemon=True).start()

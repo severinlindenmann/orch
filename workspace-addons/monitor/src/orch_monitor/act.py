@@ -319,6 +319,17 @@ def drop_proposals(root: Path, st: dict, now: float) -> list[str]:
     return gone
 
 
+def would_stop(rule: dict, target: dict, st: dict) -> list[dict]:
+    """The programs of one target a stop rule would stop now: the loop's go and `orch monitor dry-run` both ask
+    here, so a dry run and a try run tell the person the same thing."""
+    going = st.get("pending_stops", {})  # asked to stop already: never asked twice, and they do not count
+    left = [m for m in target.get("members") or [] if f"{m['pid']}:{m['start']}" not in going]
+    victims = pick(left, rule["then"].get("pick", "all"), rule["then"].get("keep", 0))
+    if not rule.get("wide"):
+        victims = [m for m in victims if m.get("ticket") or m.get("gone")]  # a launch record or a deleted copy
+    return victims
+
+
 def _what_stop(victims: list[dict]) -> dict:
     return {
         "names": sorted({m["name"] for m in victims}),
@@ -539,11 +550,7 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
             return _write(root, out)
     ep["tried_at"] = now
     if do == "stop":
-        going = st.get("pending_stops", {})  # asked to stop already: never asked twice, and they do not count
-        left = [m for m in target.get("members") or [] if f"{m['pid']}:{m['start']}" not in going]
-        victims = pick(left, rule["then"].get("pick", "all"), rule["then"].get("keep", 0))
-        if not rule.get("wide"):
-            victims = [m for m in victims if m.get("ticket") or m.get("gone")]  # a launch record or a deleted copy
+        victims = would_stop(rule, target, st)
         what = _what_stop(victims)
     else:
         cands = catalogue.find(rule["then"]["entry"], root, now=now, cwds=_cwds(ctx))

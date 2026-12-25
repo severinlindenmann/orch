@@ -8,12 +8,12 @@ Draft implementation, not owner-approved or merge-ready. Stacked on ui/addon-set
 
 Serve the repository root only during the manager's bounded preview. Open `workspace-addons/dashboard/mockup/publish/portal.html` and `workspace-addons/dashboard/mockup/relay/portal.html`. These load product HTML/JavaScript with in-memory API fixtures, rather than maintaining another screen implementation. No requests are forwarded to a real API. No server/browser was started by c305.
 
-Publish supports `?peer`, `?empty`, `?long`, and `?error`; Relay supports `?peer&pending`. Use hash routes after the query. Reload resets demo data. For sign-out, use any nonempty demo value to sign in again. Do not enter real keys. Mockup fixtures intentionally do not simulate encryption, file upload, or every destructive action; real behavior is checked on the manager's isolated local instances using preview-plan.md.
+Publish supports `?empty`, `?long`, and `?error`; Relay supports `?pending`. Use hash routes after the query. Reload resets demo data. For sign-out, use any nonempty demo value to sign in again. Do not enter real keys. Mockup fixtures intentionally do not simulate encryption, file upload, or every destructive action; real behavior is checked on the manager's isolated local instances using preview-plan.md.
 
 | Item | Choice | Click path and implementation | Remaining |
 |---|---|---|---|
 | P-003 | A, cheap parity only | Both sign-in forms: Access key; empty workspace name: inline error. Relay workspace panel has Cancel. Existing risk dividers retained. Editors remain in their original places. | Manager measures button heights and field/error/focus states. |
-| P-004 | A, conditional footer link | `?peer`: Open relay admin / Open publish admin in footer. Absent or unsafe address: hidden. No key in link. | **Partly:** deployment metadata hooks `relay-admin-url` / `publish-admin-url` are empty in shipped HTML. There is no existing server setting for the peer admin address. Manager must assign server configuration wiring before claiming configured product behavior. No guessing sibling hosts. |
+| P-004 | A, conditional footer link | Taken out again (ORCH-5655): no server knew the other admin page's address, so the link never showed. Neither page has the link or code for it. | None. |
 | P-024 | A | Publish Workspaces: description on its own line; facts as chips; internet-without-access-link fact uses warning style. | Visual/reflow review. PCX-01 wording inherited from b306. |
 | P-025 | A | Publish Workspaces → Edit → readonly Workspace ID → Copy. Footer API reference → Copy on each command example. Placeholder credentials only. | Real browser clipboard/fallback checks. Footer link stays. |
 | P-008 | accept | Relay Phones: Save access disabled/outlined until values change; saving establishes new baseline. Problems → Change receiver: same. Shared tools submit buttons and Download outlined. | Visual checks, keyboard and failure fixtures. |
