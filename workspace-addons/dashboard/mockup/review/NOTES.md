@@ -314,6 +314,9 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
   together" goes back). It is a row of its own in the list; the ticket's other cards stay one row with Open. Every number
   counts questions, so the menu badge, the sentence, the three numbers and the headings agree. Which questions join is
   a program's rule (`orch/jointcards.py`). Demo cards: j1 to j4 join, j5 and j6 are the ticket's other cards.
+- 25 Dec (ORCH-5893): finished work whose pull request is not merged yet says so in the strip ("Pull request #12 is not
+  merged yet") and **Later** wears Suggested; Close it stays, and its line says nobody looks after the merge then. Mark
+  Done by hand, on one ticket or many, asks once in the window it already had for open sub-tickets. Demo card: d11.
 
 ## One chat (ORCH-4701)
 

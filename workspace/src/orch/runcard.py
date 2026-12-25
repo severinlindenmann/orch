@@ -141,9 +141,9 @@ CONFIG_OPS: dict[str, dict] = {
     "workflow.auto_reviewer": {"values": _ONOFF, "on": "New tickets start with “I review the result” off",
                                "off": "New tickets start with “I review the result” on"},
     "workflow.dispatcher": {"values": _ONOFF,  # ORCH-2964: an answer on the dashboard or phone turns it on
-                            "on": "orch starts Ready tickets by itself, as many helpers as the weekly budget "
+                            "on": "orch starts To do tickets by itself, as many helpers as the weekly budget "
                                   "and the computer allow",
-                            "off": "Ready tickets start only when someone starts them"},
+                            "off": "To do tickets start only when someone starts them"},
     "workflow.watchdog": {"values": _ONOFF,
                           "on": "When something orch depends on fails, one ticket opens and a helper "
                                 "starts on it",
