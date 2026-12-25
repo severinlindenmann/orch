@@ -198,6 +198,8 @@ struct ConversationView: View {
     @State private var olderOnScreen = false
     /// Once a chat grew past `wholeListRows` it stays lazy while it is open: a flip back and forth would rebuild every row.
     @State private var lazyList = false
+    /// Which messages slide in (a plain box: noting them draws nothing again).
+    @State private var arrivals = Arrivals()
     @State private var loaded = false
     @State private var scrolledQuestion: String?
     @State private var seenIncoming: Set<String> = []
@@ -577,6 +579,7 @@ struct ConversationView: View {
         let language = LanguageLabel.conversationLanguage(items)
         let rows = rows(items)
         let waiting = Dictionary(model.outbox.items.compactMap { o in QueuedNote.text(for: o).map { (o.clientId, $0) } }, uniquingKeysWith: { a, _ in a })
+        arrivals.note(chat: "\(resolved)|\(historyDay ?? "")", rows: rows.map(\.id))
         return ScrollViewReader { proxy in
             ScrollView {
                 ConversationStack(lazy: lazyList || ConversationRules.laysOutLazily(rows: rows.count)) {
@@ -598,7 +601,7 @@ struct ConversationView: View {
                             case .item(let item, let index): self.row(item, index: index, items: items, language: language, waiting: waiting)
                             case .chip(let chip): chipView(chip)
                             }
-                        }.id(row.id)
+                        }.slideIn(row.id, arrivals).id(row.id)
                     }
                     // Only the place to scroll to. It does not say whether the list is at its end: a lazy row comes and
                     // goes with the layout, and the jump row below changes the layout (ORCH-2672).

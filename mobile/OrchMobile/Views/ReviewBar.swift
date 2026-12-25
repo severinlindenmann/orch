@@ -5,6 +5,7 @@ struct ReviewBar: View {
     let onAskChanges: () -> Void
     @Environment(AppModel.self) private var model
     @State private var accepting = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var pending: String? { model.pendingAnswers[question.id] ?? model.queuedAnswers[question.id] }
     private var busy: Bool { accepting || pending != nil }
@@ -22,10 +23,12 @@ struct ReviewBar: View {
                 }.foregroundStyle(Theme.brand).frame(maxWidth: .infinity, minHeight: 48)
                     .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
                     .accessibilityElement(children: .combine).accessibilityIdentifier("review-accepted")
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
             } else {
                 buttons
             }
-        }.background(Theme.bg)
+        }.animation(Motion.smooth(reduceMotion), value: accepting || pending == "accept")
+            .background(Theme.bg)
             .accessibilityElement(children: .contain).accessibilityIdentifier("review-bar")
     }
 

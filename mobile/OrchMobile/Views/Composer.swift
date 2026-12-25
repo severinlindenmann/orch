@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import AVFoundation
 
 struct ReplyPreview: Equatable {
@@ -44,6 +45,10 @@ struct Composer: View {
     @FocusState private var focused: Bool
     @State private var text = ""
     @State private var savedDraft: String?
+    /// The attach sheet waits for the keyboard to be gone.
+    @State private var attachWaiting = false
+    /// How far left the finger has slid while holding the microphone (0 ... -90, the point that cancels).
+    @State private var slide: CGFloat = 0
     @State private var error: String?
     @State private var micError = false
     @State private var attaching = false
@@ -110,7 +115,9 @@ struct Composer: View {
             ZStack(alignment: .bottomTrailing) {
                 if !isAnswering && (hasAudio || busy && !segments.isEmpty) { recordingRow } else { composeRow }
                 // Keep the gesture's view alive when the bar switches to recording.
-                mic.opacity(showMic ? 1 : 0).allowsHitTesting(showMic)
+                mic.opacity(showMic ? 1 : 0).scaleEffect(showMic || reduceMotion ? 1 : 0.5).allowsHitTesting(showMic)
+                    .animation(Motion.quick(reduceMotion), value: showMic)
+                    .offset(x: recording && !locked && !reduceMotion ? slide : 0)
                     .accessibilityHidden(!showMic)
                     .overlay(alignment: .top) {
                         if recording && !locked {
@@ -132,7 +139,7 @@ struct Composer: View {
             .accessibilityElement(children: .contain).accessibilityIdentifier("composer")
             .foregroundStyle(Theme.text).tint(Theme.brand)
             .onChange(of: cancellation) { _, _ in model.haptic(.warning) }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: hasAudio)
+            .animation(Motion.smooth(reduceMotion), value: hasAudio)
             .task { text = target.flatMap { model.drafts[draftKey($0)] } ?? ""; if autoFocus && target != nil { focused = true } }
             .onChange(of: reply?.answersId) { _, id in
                 if id != nil {
@@ -171,6 +178,7 @@ struct Composer: View {
             }
             .onChange(of: recorder?.error) { _, value in if let value { error = value; micError = true; collect() } }
             .onDisappear { holding = false; holdTask?.cancel(); hintTask?.cancel(); discard() }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in attachNow() }
             .sheet(isPresented: $attaching) {
                 MediaPicker { selection in Task { await sendMedia(selection) } }
                     .tint(Theme.brand)
@@ -190,9 +198,21 @@ struct Composer: View {
                             })
             }
     }
+    private var nothingTyped: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// No sheet while the keyboard is still closing: the two moving at once made the composer jump.
+    private func openAttach() {
+        guard focused else { attaching = true; return }
+        attachWaiting = true; focused = false
+        // A hardware keyboard closes nothing and says nothing: open anyway after a moment.
+        Task { try? await Task.sleep(for: .milliseconds(600)); attachNow() }
+    }
+    private func attachNow() {
+        guard attachWaiting else { return }
+        attachWaiting = false; attaching = true
+    }
     private var composeRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            control("plus", "Attach", "composer-attach") { focused = false; attaching = true }.disabled(target == nil || busy || isAnswering)
+            control("plus", "Attach", "composer-attach") { openAttach() }.disabled(target == nil || busy || isAnswering)
             TextField(target == nil ? unavailableText : (reply?.answering?.isReview == true ? "What should change?" : placeholder), text: $text, axis: .vertical)
                 .themeFont(17).lineLimit(1...5).padding(.horizontal, 12).padding(.vertical, 10)
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.xl - 8, style: .continuous))
@@ -200,8 +220,13 @@ struct Composer: View {
                 // ORCH-4236: never disabled while an answer sends (a disabled field drops focus and the keyboard closes and
                 // reopens); Send stays off until it is through.
                 .focused($focused).disabled(target == nil).accessibilityIdentifier(fieldId)
-            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { Color.clear.frame(width: 44, height: 44) }
-            else { control("arrow.up", "Send message", sendId, filled: true) { Task { await sendText() } }.disabled(busy || target == nil) }
+            ZStack {
+                if nothingTyped { Color.clear.frame(width: 44, height: 44) }
+                else {
+                    control("arrow.up", "Send message", sendId, filled: true) { Task { await sendText() } }.disabled(busy || target == nil)
+                        .transition(.scale(scale: 0.5).combined(with: .opacity))
+                }
+            }.animation(Motion.quick(reduceMotion), value: nothingTyped)
         }
         // a feed question answered in the browser, expired or taken back meanwhile: answering mode ends (as for the older card)
         .onChange(of: reply?.request.map { Self.isOpen($0, in: model) }) { _, open in
@@ -214,12 +239,14 @@ struct Composer: View {
             // ORCH-4236 (owner q2, 15 Dec): recording starts on the touch, no wait. A short tap keeps it going hands-free
             // (the recording row's Send, where the mic was, stops and sends it); a hold sends on release; slide left
             // cancels, slide up locks.
-            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+            // In screen coordinates: the button moves with the finger, its own coordinates would move along.
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global).onChanged { value in
                 guard target != nil, !busy else { return }
                 if !holding {
                     holding = true; cancelledHold = false; pressedAt = Date()
                     holdTask = Task { await startRecording(lock: false) }
                 }
+                slide = cancelledHold || locked ? 0 : max(-90, min(0, value.translation.width))
                 if value.translation.width < -90 && !cancelledHold { cancelledHold = true; holdTask?.cancel(); discard(); cancellation += 1 }
                 else if value.translation.height < -60, recording || starting { locked = true }
             }.onEnded { value in
@@ -229,6 +256,7 @@ struct Composer: View {
                     locked = true
                 }
                 holding = false; pressedAt = nil
+                withAnimation(Motion.quick(reduceMotion)) { slide = 0 }
                 if locked || cancelledHold { return }
                 if wasRecording { Task { await sendRecording() } }
             })
@@ -248,7 +276,10 @@ struct Composer: View {
                 Text(clock(duration)).themeFont(13).monospacedDigit()
                 if recording {
                     waveform
-                    if !locked { Text("‹ Slide to cancel").themeFont(13).foregroundStyle(Theme.muted) }
+                    if !locked {
+                        Text("‹ Slide to cancel").themeFont(13).foregroundStyle(Theme.muted)
+                            .offset(x: reduceMotion ? 0 : slide).opacity(1 + Double(slide) / 120)
+                    }
                 } else if !segments.isEmpty {
                     control(playing ? "pause.fill" : "play.fill", playing ? "Pause preview" : "Play preview", "rec-play") { togglePlayback() }
                     Slider(value: $playhead, in: 0...max(segments.first?.duration ?? 0, 0.01), onEditingChanged: { _ in player?.currentTime = playhead })
