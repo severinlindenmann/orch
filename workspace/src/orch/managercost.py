@@ -98,7 +98,7 @@ def _roll(root: Path) -> None:
     except (OSError, ValueError, AttributeError):
         return
     if day != tickets.local_day():
-        with contextlib.suppress(Refused), _change(root):
+        with contextlib.suppress(Refused, OSError), _change(root):
             pass
 
 
@@ -139,6 +139,15 @@ def follow(root: Path, tid: str, task: str, alone: bool | None = False, agent: s
         row["yes"] = bool(row.get("yes")) or alone is False  # a person's yes stands
         row["alone"] = not row["yes"] and (bool(row.get("alone")) or alone is True)
         row["most"], row["blind"] = most, blind
+
+
+def release(root: Path, tid: str) -> None:
+    """The action failed: hold no room for a helper that does not run."""
+    if runs.running(root, tid):
+        return
+    with contextlib.suppress(Refused, OSError), _change(root) as d:
+        if tid in d["helpers"]:
+            d["helpers"][tid]["most"] = 0.0
 
 
 def countable(root: Path, agent: str | None = None) -> bool:
@@ -202,8 +211,8 @@ def reserve(root: Path, task: str, most: float) -> bool:
     """Count a run at the most it can cost, before it starts; False when that does not fit under the limit."""
     top = limit(root)
     with _change(root) as d:
-        used = _today(root, d)["used"]
-        if not top or used + most > top:
+        now = _today(root, d)
+        if not top or now["used"] + now["held"] + most > top:
             return False
         d["runs"][task] = float(d["runs"].get(task) or 0) + most
         d["count"] = int(d.get("count") or 0) + 1
@@ -242,6 +251,12 @@ def no_room_for_helper(root: Path) -> bool:
     now = today(root)
     if not now["limit"] or not countable(root):
         return True
+    return above_limit(root, now)
+
+
+def above_limit(root: Path, now: dict | None = None) -> bool:
+    """A helper started now could take today above the limit."""
+    now = now or today(root)
     return now["used"] + now["held"] + _helper_most(root) > now["limit"]
 
 

@@ -5,7 +5,18 @@ import json
 
 import pytest
 
-from orch import adapters, config, managercost, managerrights, managerservice, runs, runs_live, tickets, usage
+from orch import (
+    adapters,
+    config,
+    managercost,
+    managerrights,
+    managerservice,
+    ownpasses,
+    runs,
+    runs_live,
+    tickets,
+    usage,
+)
 from orch.errors import Refused
 
 ME = "human:t"
@@ -273,3 +284,36 @@ def test_the_command_line_shows_and_sets_it(on, run):
     assert "limit of $5" in run("manager", "status")[1]
     assert json.loads(run("manager", "cost", "--json")[1])["state"] == "full"
     assert "Limit set to $5 a day by human:t" in run("manager", "record")[1]
+
+
+def test_a_run_leaves_the_room_held_for_helpers(on, costs, starts_ok):
+    managercost.set_limit(on, 5, ME)
+    tid = tickets.create(on, "Work", by=ME)["id"]
+    managercost.follow(on, tid, "low", alone=True)
+    assert managercost.reserve(on, "low", 2.5) is False  # 3 dollars are held for the helper
+    managercost.release(on, tid)
+    assert managercost.reserve(on, "low", 2.5) is True
+
+
+def test_the_limit_is_watched_with_the_manager_switched_off(on, costs, monkeypatch):
+    managercost.set_limit(on, 5, ME)
+    managerservice.switch(on, False, ME)
+    monkeypatch.setattr(managercost, "at_work", lambda root: True)
+    held = []
+    monkeypatch.setattr(managercost, "hold", lambda root: held.append(1))
+    assert ownpasses.wanted(on, "manager") is True
+    assert managerservice.wants_pass(on) is True
+    managerservice.run(on)
+    assert held
+
+
+def test_no_helper_starts_above_the_limit_with_the_money_line_off(on, costs, starts_ok, monkeypatch):
+    monkeypatch.setattr(managercost, "countable", lambda root, agent=None: True)
+    managerservice.TASKS.setdefault("low", managerservice.Task("low", "Low", 60, (), lambda root, now: []))
+    managercost.set_limit(on, 2, ME)  # less than one helper may cost
+    managerrights.set_level(on, "low", "alone", ME)
+    managerrights.set_always(on, "money", False, ME)
+    t = tickets.create(on, "Price list", ME, ready=True)
+    wish = {"action": "start", "ticket": t["key"], "why": "ready"}
+    assert managerrights.handle(on, "low", [wish], outside=False)[0]["how"] == "asked"
+    assert starts_ok == []

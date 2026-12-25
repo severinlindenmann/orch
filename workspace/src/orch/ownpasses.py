@@ -79,7 +79,11 @@ def wanted(root: Path, name: str) -> bool:
     if name == "watcher":
         return config.dispatcher_on(root)
     if name == "manager":
-        return config.manager_on(root)
+        if config.manager_on(root):
+            return True
+        from orch import managercost  # switched off: what it started still counts against the limit
+
+        return managercost.at_work(root)
     from orch import autoreview
 
     return config.reviewer_on(root) or config.reviewer_answers_on(root) or autoreview.active(root)
