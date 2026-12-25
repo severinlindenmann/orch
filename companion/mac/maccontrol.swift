@@ -707,6 +707,7 @@ final class MacControl: MacControlHandler {
                 let u = Array(String(ch).utf16)
                 for down in [true, false] {
                     guard let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { return "post_failed" }
+                    e.flags = []  // else ⌘ of the key pressed before still counts, and text becomes shortcuts
                     e.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u)
                     stamp(e, s)
                     e.post(tap: .cghidEventTap)
