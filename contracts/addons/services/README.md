@@ -89,7 +89,9 @@ SO_EXCLUSIVEADDRUSE on Windows) works. So a listener on 127.0.0.1 or on every ad
 holds the port, and one on another single address (a forwarder) does not. `--port N` must be in the range, not
 kept and free. The service runs `<this python> -I -m orch_services.share_server --dir <folder> --port N --mark M`
 on the ticket (record `port` and `share: {dir, mark}`, schema): it binds 127.0.0.1 only with the same exclusive
-bind, answers GET and HEAD with the folder's files (405 for anything else; 404 for a path, or the index page of a
+bind. When that fails and a connect to the port is
+refused, only closing connections of an ended server hold it: it then binds with SO_REUSEADDR (never on Windows).
+It answers GET and HEAD with the folder's files (405 for anything else; 404 for a path, or the index page of a
 folder, whose real location is outside the folder or private at any depth: every dot name (`.orch`, `.ssh`, `.git`,
 `.env*`, `.npmrc`, ...) and key-like files (`*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.kdbx`, `id_rsa*`, `id_ed25519*`, ...),
 any case; those are also left out of the folder list; files are opened by the real path that was checked) and adds `X-Orch-Share: M` to every answer. The link check asks `http://<share_check>:N/`

@@ -6,13 +6,15 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
+from pathlib import Path
 
 import jsonschema
 import pytest
 from conftest import CONTRACTS
 
-from orch import adapters, config, runs, runs_live, tickets
+from orch import adapters, config, procs, runs, runs_live, tickets
 
 TRUST_SCREEN = """ Accessing workspace:
  Quick safety check: Is this a project you created or one you trust?
@@ -176,6 +178,126 @@ def test_trust_never_clobbers_a_write_by_the_tool(proj, run, monkeypatch):
     monkeypatch.setattr(adapters.json, "dump", tool_writes_meanwhile)
     assert adapters.trust_folder("claude", proj) == "skipped"
     assert json.loads(f.read_text()) == {"n": 3}  # the tool's last write stands
+
+
+# ---------------------------------------------------------------- ORCH-5763: two starts at once
+
+_TRUST_MANY = """
+import json, sys, time
+from pathlib import Path
+from orch import adapters
+base, me, rounds = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3])
+said = []
+for i in range(rounds):
+    w = base / f"{me}{i}"
+    (w / ".orch" / "tickets").mkdir(parents=True)
+    (base / f"at-{me}{i}").touch()
+    end = time.monotonic() + 10
+    other = base / f"at-{'b' if me == 'a' else 'a'}{i}"
+    while not other.exists() and time.monotonic() < end:
+        pass
+    said.append(adapters.trust_folder("claude", w, {"CLAUDE_CONFIG_DIR": str(base)}))
+print(json.dumps(said))
+"""
+
+
+def test_two_starts_at_once_both_keep_their_trust_entry(tmp_path):
+    f = tmp_path / ".claude.json"
+    f.write_text(json.dumps({"projects": {f"/p{i}": {"x": "y" * 100} for i in range(400)}}))
+    rounds = 25
+    ps = [
+        subprocess.Popen(
+            [sys.executable, "-c", _TRUST_MANY, str(tmp_path), me, str(rounds)],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        for me in "ab"
+    ]
+    while any(p.poll() is None for p in ps):
+        json.loads(adapters._read_busy(f))  # a reader never sees a broken file
+        time.sleep(0.002)
+    said = [json.loads(p.communicate()[0]) for p in ps]
+    assert said == [["set"] * rounds] * 2
+    got = json.loads(f.read_text(encoding="utf-8"))["projects"]
+    want = {str((tmp_path / f"{me}{i}").resolve()) for me in "ab" for i in range(rounds)}
+    assert want <= set(got) and len(got) == 400 + 2 * rounds
+    assert not [p for p in tmp_path.iterdir() if p.name.endswith((".tmp", ".lock"))]
+
+
+def test_a_start_waits_out_a_file_another_start_replaces(tmp_path, monkeypatch):
+    """Windows refuses to open a file in the moment it is replaced: every read of it is tried again."""
+    f = tmp_path / ".claude.json"
+    f.write_text("{}")
+    w = tmp_path / "w"
+    (w / ".orch" / "tickets").mkdir(parents=True)
+    real, seen = Path.read_bytes, []
+
+    def busy(p):
+        if p == f:  # each read is refused once, then goes through
+            seen.append("no" if len(seen) % 2 == 0 else "yes")
+            if seen[-1] == "no":
+                raise PermissionError(13, "Permission denied", str(p))
+        return real(p)
+
+    monkeypatch.setattr(procs, "_FILE_BUSY", True)
+    monkeypatch.setattr(Path, "read_bytes", busy)
+    env = {"CLAUDE_CONFIG_DIR": str(tmp_path)}
+    assert adapters.trust_folder("claude", w, env) == "set"
+    assert seen == ["no", "yes"] * 3  # before the lock, under it, before the write
+    assert adapters.trust_folder("claude", w, env) == "already"
+    assert "claude: trust entry" in adapters.forget_folder("claude", w.resolve(), tmp_path, env)
+
+
+def test_two_threads_do_not_delete_each_others_file(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    f = tmp_path / ".claude.json"
+    f.write_text("{}")
+    dirs = [tmp_path / f"w{i}" for i in range(16)]
+    for d in dirs:
+        (d / ".orch" / "tickets").mkdir(parents=True)
+    env = {"CLAUDE_CONFIG_DIR": str(tmp_path)}
+    with ThreadPoolExecutor(4) as pool:
+        said = list(pool.map(lambda d: adapters.trust_folder("claude", d, env), dirs))
+    assert said == ["set"] * 16
+    assert set(json.loads(f.read_text())["projects"]) == {str(d.resolve()) for d in dirs}
+
+
+def test_nothing_is_written_while_the_tool_holds_its_lock(proj, run, monkeypatch):
+    run("init", "--yes")
+    f = _cfg(proj)
+    f.write_text("{}")
+    lock = f.with_name(".claude.json.lock")
+    lock.mkdir()
+    monkeypatch.setattr(adapters, "TOOL_LOCK_WAIT", 0.05)
+    assert adapters.trust_folder("claude", proj) == "skipped"
+    assert f.read_text() == "{}" and lock.is_dir()  # the tool's lock is not taken away
+    old = time.time() - 2 * adapters.TOOL_LOCK_OLD
+    os.utime(lock, (old, old))  # left behind long ago
+    assert adapters.trust_folder("claude", proj) == "set" and not lock.exists()
+
+
+def test_an_entry_that_is_there_needs_no_lock(proj, run):
+    run("init", "--yes")
+    assert adapters.trust_folder("claude", proj) == "skipped"  # no settings file yet
+    _cfg(proj).write_text("{}")
+    assert adapters.trust_folder("claude", proj) == "set"
+    _cfg(proj).with_name(".claude.json.lock").mkdir()  # the tool writes right now
+    assert adapters.trust_folder("claude", proj) == "already"
+
+
+def test_only_one_writer_takes_over_a_lock_left_behind(tmp_path):
+    f = tmp_path / ".claude.json"
+    lock = tmp_path / ".claude.json.lock"
+    lock.mkdir()
+    old = time.time() - 2 * adapters.TOOL_LOCK_OLD
+    os.utime(lock, (old, old))
+    with procs.file_lock(tmp_path / ".claude.json.orch-takeover"):  # another start is taking it over
+        with adapters.tool_lock(f, wait=0.05) as got:
+            assert not got and lock.is_dir()
+    with adapters.tool_lock(f, wait=0.05) as got:
+        assert got
+    assert not lock.exists()
 
 
 def test_a_tool_without_trust_data_is_left_alone(proj):
@@ -664,3 +786,16 @@ def test_a_live_start_is_not_judged_failed_before_the_windows_floor(monkeypatch)
     assert not runs._stuck(rec, t0 + 200) and runs._stuck(rec, t0 + 241)
     monkeypatch.setattr(runs, "LIVE_START_FLOOR_SECONDS", 0)
     assert runs._stuck(rec, t0 + 181)
+
+
+def test_the_start_line_is_whole_sentences():
+    """A live start said "Run r_x. in a live session See it: ..." (job e647): now two whole sentences."""
+    from orch import cli_run
+
+    r = {"resumed": False, "mode": "live", "agent": "claude", "run": "r_1", "log": "x.log"}
+    assert cli_run._started_line(r, "WS-2") == (
+        "Started fresh from the ticket (claude), in a live session. Run r_1. See it: orch run attach WS-2"
+    )
+    r = {**r, "resumed": True, "mode": "once"}
+    said = cli_run._started_line(r, "WS-2")
+    assert said == "Continued the earlier conversation (claude). Run r_1. Log: x.log"

@@ -568,8 +568,14 @@
     if (!setup) return card;
     const c = setup.companion, svc = setup.service;
     const turnOn = label => button(label, 'btn primary sm', () => meetAct('meet_companion', {}, () => 'orch Companion is on.'));
+    // ORCH-5635: orch Companion is a Mac app. A workspace on Windows or Linux says so and offers nothing to turn on.
+    if (setup.mac === false) {
+      card.append(recordRow('orch Companion', el('p', 'meta', 'Needs a Mac: orch Companion records calls on a Mac, and this workspace does not run on one.')));
+      return card;
+    }
     if (c === 'missing') card.append(recordRow('orch Companion', el('p', 'meta', 'Not set up. It asks before each call and records only after you say everyone agreed.'), turnOn('Add and turn on')));
     else if (c === 'off') card.append(recordRow('orch Companion', el('p', 'meta', 'Added, turned off.'), turnOn('Turn on')));
+    else if (c === 'changed') card.append(recordRow('orch Companion', el('p', 'meta', 'Stopped: it changed since you turned it on. Turn it on again if you made the change.'), turnOn('Turn on')));
     else if (setup.companion_seen) card.append(recordRow('orch Companion', el('p', 'meta', 'On: watching for calls on this Mac.')));
     else card.append(recordRow('orch Companion', el('p', 'meta', 'On, but orch Companion is not open on this Mac. Open it, or download it first.'), Object.assign(link(COMPANION_PAGE, 'btn primary sm', 'Download orch Companion'), {target: '_blank', rel: 'noopener noreferrer'})));
     const turnOff = button('Turn off', 'btn outline sm', () => meetAct('meet_service', {off: true}, () => 'The transcription service is off. Recordings stay on your Mac.'));

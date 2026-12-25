@@ -3,6 +3,9 @@
 - a ticket in Review whose pull request is open with every check passed, and no helper working on it
   (the helper left without merging);
 - a live helper idle at its prompt with nothing running for IDLE_MINUTES, on a ticket that is not finished;
+- a started ticket whose helper is gone with tasks still open, that asks and waits for nothing (ORCH-5709:
+  the helper ended by itself, ended with an error or was killed; the ticket stood in To do and no list named
+  it). Where the helper watcher runs it continues such a ticket by itself first (tend.py), then the row;
 - a stuck ticket (ORCH-426), listed whether or not the ticket needs a person's review: a helper waiting on a
   person's OK on its screen (a permission) for PERMISSION_MINUTES, a step whose last FAILED_RUNS recorded
   checks failed, and a ticket in Review the Reviewer left for the person (it was not sure). STUCK_KINDS; the
@@ -38,6 +41,9 @@ UNMERGED = "The pull request passed its checks but was not merged, and no helper
 # FX-04 (owner, 28 Nov): a pull request that only just passed its checks is still on its way in (the helper or
 # the queue merges it within this time on a normal day): no row and no card until it is older than this.
 UNMERGED_WAIT = 30 * 60  # seconds since its checks passed (a default, not a setting)
+# ORCH-5709: a helper that is gone this long with tasks open is said; shorter is a start on its way (orch ends
+# a session and starts it again, a wrapper takes one more turn)
+GONE_SECONDS = 30
 
 
 def _cache_path(root: Path) -> Path:
@@ -283,6 +289,85 @@ def _idle_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]:
     return rows
 
 
+def open_tasks(t: dict) -> int:
+    """How many of the ticket's tasks are neither done nor "won't do"."""
+    return sum(
+        1
+        for c in t.get("checklist") or []
+        if isinstance(c, dict) and not c.get("done") and not c.get("wont_do")
+    )
+
+
+def gone(root: Path, t: dict, now: float, limited=None) -> str | None:
+    """ORCH-5709: since when this ticket's helper is gone with work left, else None. A ticket a helper
+    started (`started`: a person moving it back by hand takes that off), in To do or still marked Working,
+    with a task open, no open question and no wait, and nothing that works on it or is about to: no helper
+    (a record of one that was killed counts as none), no session of its own, no place in the line, no
+    schedule of an add-on, no usage-limit stop that starts it again (limited: those tickets, read once by
+    the caller), and not stopped by a person (their Stop is their choice)."""
+    from orch import holders, limitstop, runs_live, tickets
+
+    if t.get("started") is not True or t.get("status") not in ("ready", "active"):
+        return None
+    if t.get("general") is True or tickets.is_hidden(t) or not open_tasks(t):
+        return None
+    if t.get("waiting_on") or _open_question(t) or addons.scheduled_by_addon(t):
+        return None
+    tid = t["id"]
+    rec = runs.read(root, tid)
+    if rec and runs.state(rec) != "dead":
+        return None
+    if t["status"] == "active" and not rec:
+        return None  # no helper ever held it or a start is on its way: `orch run status` settles that
+    since = t.get("updated_at")
+    try:
+        if now - runs._parse(since) < GONE_SECONDS:
+            return None
+    except (TypeError, ValueError):
+        return None
+    if tid in (limited if limited is not None else limitstop.read(root).get("tickets") or {}):
+        return None
+    if any(i.get("via") == "slots" and not i.get("delivered_at") for i in runs._pending_read(root, tid)):
+        return None
+    if runs_live.person_stopped(root, tid) or holders.working(root, tid, now):
+        return None
+    return since
+
+
+def _gone_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]:
+    from orch import limitstop, tend, tickets
+
+    rows, limited, state = [], None, None
+    for t in tickets_:
+        if t.get("started") is not True or t.get("status") not in ("ready", "active"):
+            continue  # nothing is read for every other ticket
+        if limited is None:
+            limited = limitstop.read(root).get("tickets") or {}
+        since = gone(root, t, now, limited)
+        if since is None:
+            continue
+        if now - runs._parse(since) < tend.ROW_WAIT:
+            if state is None:
+                state = tend.read_state(root)
+            if tend.continues(root, t, state, now):
+                continue  # where the helper watcher runs it continues it by itself first: no row before that
+        tid, left = t["id"], open_tasks(t)
+        rows.append(
+            {
+                "id": f"core:gone:{tid}",
+                "source": "core",
+                "kind": "helper:gone",
+                "ticket": tid,
+                "title": _title(t),
+                "text": f"{tickets.STOPPED_TEXT} {left} task{'' if left == 1 else 's'} open.",
+                "tone": "needs-you",
+                "since": since,
+                "cli": f"orch run start {t.get('key') or tid}",
+            }
+        )
+    return rows
+
+
 def _title(t: dict) -> str:
     return " ".join(str(t.get("title") or t["id"]).split())[:200] or t["id"]
 
@@ -393,7 +478,7 @@ def _failing_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]:
 def _unsure_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]:
     """A ticket in Review the Reviewer left for the person (reviewer.json `left`): it waits for their check.
     A ticket whose own question waits has that question as its row."""
-    from orch import reviewer
+    from orch import reviewer, tickets
 
     state = reviewer._read_state(root)
     rows = []
@@ -403,6 +488,11 @@ def _unsure_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]:
         if t.get("status") != "review" or not isinstance(why, str) or not why or _open_question(t):
             continue
         said = " ".join(why.split()).rstrip(".")
+        ask = (
+            "Wait for the merge: the ticket then closes or comes back by itself."
+            if tickets.unmerged_pulls(t)
+            else reviewer.ask_left(why)
+        )
         rows.append(
             {
                 "id": f"core:unsure:{t['id']}",
@@ -411,7 +501,7 @@ def _unsure_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]:
                 "ticket": t["id"],
                 "title": _title(t),
                 # ORCH-3457: why it waits for the person and what they are asked to do, never "not sure"
-                "text": _clip(f"{said[:1].upper()}{said[1:]}. {reviewer.ask_left(why)}"),
+                "text": _clip(f"{said[:1].upper()}{said[1:]}. {ask}"),
                 # ORCH-1717: Home shows this plain reason with a Check mark (phone and orch needs keep text)
                 "short": reviewer.plain_left(why),
                 "tone": "needs-you",
@@ -434,7 +524,7 @@ def _not_parked(tickets_: list[dict]) -> list[dict]:
 def _one_per_ticket(rows_: list[dict], tickets_: list[dict]) -> list[dict]:
     """ORCH-2431: one row per ticket at most. A ticket whose own question waits has that question as its
     row; of several rows of work that stopped the first stays (a helper waiting for an OK, a failing step,
-    the Reviewer not sure, a pull request left open, an idle helper)."""
+    the Reviewer not sure, a pull request left open, an idle helper, a helper that is gone)."""
     asked = {t.get("id") for t in tickets_ if isinstance(t, dict) and _open_question(t)}
     out, seen = [], set(asked)
     for r in rows_:
@@ -464,7 +554,7 @@ def rows(root: Path, tickets_: list[dict], now: float | None = None) -> list[dic
     now = time.time() if now is None else now
     tickets_ = _not_parked(tickets_)
     out: list[dict] = stuck_rows(root, tickets_, now)
-    for make in (_unmerged_rows, _idle_rows):
+    for make in (_unmerged_rows, _idle_rows, _gone_rows):
         try:
             out += make(root, tickets_, now)
         except Exception:  # noqa: BLE001, S112 - what waits for a person must always be listed
