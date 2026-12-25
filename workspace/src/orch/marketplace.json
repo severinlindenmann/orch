@@ -7,10 +7,6 @@
   "tier": "orch",
   "why": "Downloads a browser program"
  },
- "context": {
-  "tier": "orch",
-  "why": "Preview: not finished yet"
- },
  "dashboard": {
   "tier": "built-in",
   "why": "Draws every page and every add-on view"

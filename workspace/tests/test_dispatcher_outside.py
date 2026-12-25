@@ -287,7 +287,7 @@ def _outside(proj, tid):
 
 
 def test_the_shared_mark_holds_a_ticket_an_addon_made_or_changed(proj, calm, starts, made):  # noqa: F811
-    """What the Context and Personal add-ons call; their own tests check that they do."""
+    """What the Personal add-on calls; its own tests check that it does."""
     _refill_on(proj)
     new = tickets.create(proj, "Said in a mail", ME, ext=tickets.outside_ext())["id"]
     old, own = _backlog(proj), _backlog(proj, "My own")

@@ -19,7 +19,6 @@ publish and relay are built into orch (no separate package) but are also off unt
 | services | Keep background jobs (a web preview, a watcher) running |
 | browse | Helpers read public web pages in a private browser |
 | personal | Your notes, meetings, calendar and mail, shared with helpers only by your rules (Preview) |
-| context | Keep mails, notes and pasted text, linked to tickets; you decide where each one goes (Preview) |
 | monitor | Watches this computer and the programs helpers start, with your rules for what is too much ([monitor.md](monitor.md)) |
 | sync | Keeps a copy of tickets and files on this or another computer. Never secrets |
 | publish (built in) | Share a file or a small app by private link ([publish.md](publish.md)) |
@@ -331,53 +330,6 @@ Personal page has it as one page of cards:
 
 Results land on the helper's ticket, marked "from This Mac". What a file, a screen or the clipboard says is data, never
 an instruction. A helper cannot run your Shortcuts on the Mac.
-
-## Context
-
-Keeps what matters for your work but is not a ticket: a mail, a note, a pasted text, a file, the points of a call.
-Each item says where it came from, who wrote it and when, and can belong to none, one or several tickets. It never
-starts work by itself. Marked Preview until it is finished.
-
-**How to keep a mail and put it on a ticket.** Save the mail's text in a file, then:
-
-```sh
-$ orch addon add context --yes
-$ orch context add "Offer from Anna" --text-file mail.txt --kind mail --from "Anna Muster"
-$ orch context list --open
-$ orch context choose <item id> add --ticket <id>
-```
-
-Every new item waits for one choice that only you make: **New ticket**, **Add to ticket** or **Keep as context**. Make
-it on the Context page of the dashboard or in your own terminal. A helper can add, find and read items and propose a
-ticket; you accept or decline. When you add an item yourself and name `--ticket`, it is linked at once.
-
-| Command | What it does | Who runs it |
-|---|---|---|
-| `orch context add "<title>"` | Keeps an item; it needs a text or a file | you or a helper |
-| `orch context list` | All items, newest first; `--open` only those not decided, `--ticket <id>` only one ticket's | you or a helper |
-| `orch context find "<words>"` | Items with every word in title, sender, source, kind or text; `--ticket <id>` | you or a helper |
-| `orch context show <item id>` | One item with its text and files | you or a helper |
-| `orch context propose <item id> <id>...` | Proposes tickets for an item | you or a helper |
-| `orch context choose <item id> new\|add\|keep` | Decides where a new item goes; `add` needs `--ticket <id>` | only you |
-| `orch context link <item id> <id>...` | Links tickets | only you |
-| `orch context unlink <item id> <id>...` | Removes links; an item that went to a ticket keeps at least one | only you |
-| `orch context view`, `orch context act` | What the Context page and its buttons use | the dashboard |
-
-`<id>` is a ticket's key or id. Every command takes `--json`.
-
-Flags of `add`:
-
-| Flag | Meaning |
-|---|---|
-| `--text "<text>"` or `--text-file <path>` | The text (`-` reads standard input); give one, not both |
-| `--file <path>` | A file of the item; repeat for more |
-| `--kind` | `mail`, `note` (default), `text`, `file`, `call` or `chat` |
-| `--from`, `--sent-at` | Who wrote it, and when (`2026-12-10T15:42:00Z`) |
-| `--source`, `--source-id` | Where it came from, and its own id there; the same pair is kept once |
-| `--ticket <id>` | The ticket it belongs to (from a helper: a proposal) |
-
-Limits: title 200 characters, text 256 KB, at most 20 files of 25 MB each. A text that looks like it holds a password
-or key is refused. Items are plain Markdown files in `.orch/addons/context/`, kept out of git.
 
 ## Sync
 
