@@ -11,7 +11,8 @@ fn envelope(signed: &Value) -> Value {
 }
 
 fn cases() -> Vec<Value> {
-    let v: Value = serde_json::from_str(include_str!("../../contracts/vectors/push-copy-v1.json")).unwrap();
+    let v: Value =
+        serde_json::from_str(include_str!("../../contracts/vectors/push-copy-v1.json")).unwrap();
     v["cases"].as_array().unwrap().clone()
 }
 
