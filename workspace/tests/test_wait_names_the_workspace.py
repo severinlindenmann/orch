@@ -78,6 +78,27 @@ def test_without_their_ticket_key_yet_the_wait_still_names_them(proj, run, rel):
     want = f'orch wait {t["key"]} --on "external:Fernscout has it"'
     assert want in said
     assert run("wait", t["key"], "--on", "external:Fernscout has it", "--by", "agent:helper")[0] == 0
+    sent = next(m for m in rel.sent if m["type"] == "text" and m["to"] == PEER)
+    rel.inbox.append(msg("m_answ000000005822", "text", {"text": "Basil 3.50"}, reply_to=sent["id"]))
+    run("relay", "inbox")
+    assert [r["ticket"] for r in relay.pickups(proj, waiting=True)] == [t["id"]]
+
+
+def test_a_new_question_without_a_receipt_never_names_the_earlier_ticket(proj, run, rel):
+    _connect(run, rel)
+    t, _ = _ask_them(proj, run, rel)
+    assert run("relay", "send", PEER, "And which herbs?", "--ticket", t["id"], "--by", "agent:helper")[0] == 0
+    said = _refusal(proj, t)
+    assert "external:Fernscout has it" in said and "WZF-1" not in said
+
+
+def test_a_name_two_workspaces_share_is_replaced_by_the_id(proj, run, rel):
+    _connect(run, rel)
+    t, _ = _ask_them(proj, run, rel)
+    first = rel.snapshot["workspaces"]["workspaces"][0]
+    rel.snapshot["workspaces"]["workspaces"] = [first, {**first, "id": "ws_twin000000"}]
+    assert run("relay", "refresh")[0] == 0
+    assert f"--on ticket:WZF-1 --workspace {PEER}" in _refusal(proj, t)
 
 
 def test_nothing_is_offered_when_they_are_not_asked_or_answered(proj, run, rel):

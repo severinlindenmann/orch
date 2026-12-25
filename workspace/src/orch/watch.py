@@ -142,9 +142,16 @@ def _their_keys(root: Path, tid: str) -> list[tuple[str, str]]:
 
 def _label(root: Path, ws: str) -> str:
     """How a refusal names a workspace. A helper reads it and runs the command in it, and the name is the
-    relay's data: one plain word is used as it is, any other name is left out for the workspace's id."""
+    relay's data: one plain word that names only this workspace is used as it is, any other name is left out
+    for the workspace's id."""
+    from orch import relay
+
     name = _name(root, ws)
-    return name if re.fullmatch(r"[^\W_][\w-]{0,40}", name) else ws
+    if re.fullmatch(r"[^\W_][\w-]{0,40}", name):
+        with contextlib.suppress(Refused):  # two of that name: `--workspace` would refuse it
+            if relay.resolve(root, name) == ws:
+                return name
+    return ws
 
 
 def wait_command(root: Path, t: dict, ws: str, ref: str | None, event: str | None = None) -> str:
@@ -163,14 +170,20 @@ def waiting_hint(root: Path, t: dict) -> str:
     try:
         if not _relay_on(root):
             return ""
-        keys = dict(_their_keys(root, t["id"]))
-        asked = [w["id"] for w in relay._directory(root) if relay.open_asks(root, str(w.get("id")), t["id"])]
+        got = relay.receipts(root)["got"]
+        asked = {}  # workspace -> its ticket key for the open question, never that of an earlier one
+        for w in relay._directory(root):
+            ws = str(w.get("id"))  # only a workspace id is ever printed: no phone, nothing odd
+            if re.fullmatch(r"ws_[a-z0-9]{10}", ws):
+                for _, e in relay.open_asks(root, ws, t["id"]):
+                    rec = got.get(str(e.get("id")))
+                    asked[ws] = _key(rec.get("where")) if isinstance(rec, dict) else None
     except (Refused, OSError, ValueError, KeyError, TypeError):
         return ""  # the refusal itself must always come
     return "".join(
-        f"You asked {_label(root, ws)} and wait for the answer: {wait_command(root, t, ws, keys.get(ws))} "
+        f"You asked {_label(root, ws)} and wait for the answer: {wait_command(root, t, ws, ref)} "
         "(an answer starts you again). "
-        for ws in asked
+        for ws, ref in asked.items()
     )
 
 
