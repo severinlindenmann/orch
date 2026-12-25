@@ -52,9 +52,9 @@ BUILD="cd '$WT/mobile' && xcodebuild archive -scheme OrchMobile -destination 'ge
 explain() {
   parts=$(sed -n "s/.*No profiles for '\([^']*\)' were found.*/\1/p" "$D/archive.log" "$D/export.log" 2>/dev/null | sort -u | paste -sd ' ' -)
   if [ -n "$parts" ]; then
-    echo "${GITHUB_ACTIONS:+::error::}Apple has no signing profile for this part of the iPhone app: $parts. Nothing was uploaded. At developer.apple.com > Certificates, Identifiers & Profiles > Identifiers, check that each named App ID exists and that everything it uses is set up there (App Groups: the group is ticked), then run this again." >&2
+    echo "${GITHUB_ACTIONS:+::error::}Apple has no signing profile for these parts of the iPhone app (App IDs): $parts. Nothing was uploaded. At developer.apple.com > Certificates, Identifiers & Profiles > Identifiers, check that each named App ID exists and that everything it uses is set up there (App Groups: the group is ticked), then run this again." >&2
   else
-    echo "${GITHUB_ACTIONS:+::error::}The build stopped before the upload finished, see archive.log and export.log in $D" >&2
+    echo "${GITHUB_ACTIONS:+::error::}The build failed and nothing was uploaded, see archive.log and export.log in $D" >&2
   fi
 }
 # shellcheck disable=SC2086

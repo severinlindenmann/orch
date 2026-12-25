@@ -42,12 +42,12 @@ def test_a_part_without_a_profile_is_named(tmp_path):
     line = "x: error: No profiles for 'io.severin.orch.share' were found: Xcode couldn't find any (target 'OrchShare')\n"
     r = _run(tmp_path, line * 2)
     assert r.returncode == 1
-    assert "::error::Apple has no signing profile for this part of the iPhone app: io.severin.orch.share." in r.stderr
+    assert "::error::Apple has no signing profile for these parts of the iPhone app (App IDs): io.severin.orch.share." in r.stderr
 
 
 def test_two_parts_are_both_named(tmp_path):
     r = _run(tmp_path, "error: No profiles for 'b.two' were found\nerror: No profiles for 'a.one' were found\n")
-    assert "iPhone app: a.one b.two." in r.stderr
+    assert "(App IDs): a.one b.two." in r.stderr
 
 
 def test_another_failure_points_at_the_logs(tmp_path):
