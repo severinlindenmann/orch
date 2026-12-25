@@ -145,6 +145,39 @@
       a.onfinish = done; a.oncancel = done;
       return a;
     },
+    /* Tabs glide (ORCH-4506, owner picked draft A): the line under the picked tab slides to the new one while the old
+       page leaves and the new one comes from the side of the tab order, 24 px. Three steps around a repaint that keeps
+       the tabs' own nodes: const was = orch.tabsFrom(tabs, panel, oldTab); ...repaint and scroll...; orch.tabsGlide(was, tabs,
+       panel, host). The old page is only a picture in `host` (inert, no ids), under the tabs; the new one is in its
+       place already, so nothing waits. Reduced motion and a refresh: at once. The line is .tabs.glide's ::after. */
+    tabsFrom(tabs, panel, tab) {
+      if (!tabs || !tab || !panel || !tab.animate || reduce() || document.documentElement.dataset.refresh !== undefined) return null;
+      const all = [...tabs.querySelectorAll('[role=tab]')];
+      document.querySelectorAll('.tab-picture').forEach(x => x.remove());  // a fast second switch
+      panel.getAnimations?.().forEach(a => { if (a.id === 'orch-tabs') a.cancel(); });
+      const pic = panel.cloneNode(true);
+      pic.querySelectorAll('iframe,video,audio,script').forEach(x => x.remove());
+      for (const x of [pic, ...pic.querySelectorAll('[id],[data-key],[name]')]) for (const n of ['id', 'data-key', 'name']) x.removeAttribute(n);
+      pic.removeAttribute('role'); pic.inert = true; pic.setAttribute('aria-hidden', 'true'); pic.classList.add('tab-picture');
+      return {pic, rect:panel.getBoundingClientRect(), at:all.indexOf(tab), x:tab.offsetLeft, w:tab.offsetWidth};
+    },
+    tabsGlide(was, tabs, panel, host) {
+      const tab = tabs?.querySelector('[aria-selected=true]');
+      if (!was || !tab || !panel || !host) return;
+      const cs = getComputedStyle(document.documentElement), ms = n => parseFloat(cs.getPropertyValue(n)) || 0, ease = n => cs.getPropertyValue(n).trim() || 'ease-out';
+      const dir = Math.sign([...tabs.querySelectorAll('[role=tab]')].indexOf(tab) - was.at) || 1;
+      const go = (el, frames, o) => { const a = el.animate(frames, o); a.id = 'orch-tabs'; return a; };
+      go(tab, [{transform:`translateX(${was.x - tab.offsetLeft}px) scaleX(${was.w / Math.max(1, tab.offsetWidth)})`}, {transform:'none'}],
+        {duration:ms('--dur-slow'), easing:ease('--ease-move'), pseudoElement:'::after'});
+      host.dataset.gliding = '';
+      const box = host.getBoundingClientRect(), pic = was.pic;
+      Object.assign(pic.style, {left:was.rect.left - box.left - host.clientLeft + 'px', top:was.rect.top - box.top - host.clientTop + 'px', width:was.rect.width + 'px', height:was.rect.height + 'px'});
+      host.append(pic);
+      const out = go(pic, [{opacity:1, transform:'none'}, {opacity:0, transform:`translateX(${-24 * dir}px)`}], {duration:ms('--dur-fast'), easing:ease('--ease-enter'), fill:'forwards'});
+      out.onfinish = out.oncancel = () => pic.remove();
+      const come = go(panel, [{opacity:0, transform:`translateX(${24 * dir}px)`}, {opacity:1, transform:'none'}], {duration:ms('--dur-base'), delay:50, easing:ease('--ease-enter'), fill:'backwards'});
+      come.onfinish = () => { delete host.dataset.gliding; };
+    },
     async resolve(row, focusTarget) {
       row.style.setProperty('--row-height',`${row.getBoundingClientRect().height}px`);row.classList.add('row-out');focusTarget?.focus();await wait(reduce()?0:160);row.remove();
     }
