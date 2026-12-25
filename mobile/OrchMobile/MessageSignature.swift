@@ -453,10 +453,13 @@ enum MessageSignature {
     }
 
     /// ORCH-3183: a workspace's signed `orch.msg/2` item to its person (msgsig.md, Signed v2 messages; the relay's one
-    /// feed pushes these since the cut-over). Signed with purpose `msg` by a key the person accepted for `from`; the
+    /// feed pushes these since the cut-over, and the feed itself lists them). Signed with purpose `msg` by a key the person accepted for `from`; the
     /// signed object has `schema: "orch.msg/2"`, an `m_` id, that `from`, `to` = `person` or a chat (`c_` + 16), and a
     /// `created_at` no more than 5 minutes ahead and no older than 30 days. Returns the signed message.
-    static func receiverCheckV2(_ env: Any?, from: String, accepted: [String: [[UInt8]]], nowMs: Int64) throws -> [String: JSON] {
+    /// `anyAge` (the feed on screen, ORCH-5779): the chat's history is older than that and a question may stay open longer,
+    /// so the time is not a reason to refuse there; a push keeps the limits.
+    static func receiverCheckV2(_ env: Any?, from: String, accepted: [String: [[UInt8]]], nowMs: Int64,
+                                anyAge: Bool = false) throws -> [String: JSON] {
         let e = try readEnvelope(env)
         let cands = (accepted[from] ?? []).filter { keyId($0) == e.keyId }
         guard !cands.isEmpty else { throw Refused("unknown_key") }
@@ -469,6 +472,7 @@ enum MessageSignature {
         guard let at = m["created_at"]?.string, let date = ISO8601DateFormatter().date(from: at) else {
             throw Refused("bad_field", "created_at")
         }
+        if anyAge { return m }
         let created = Int64((date.timeIntervalSince1970 * 1000).rounded(.down))
         if created > nowMs + futureSkewMs { throw Refused("future") }
         if created < nowMs - maxAgeMs { throw Refused("too_old") }

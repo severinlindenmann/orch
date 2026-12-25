@@ -26,8 +26,8 @@ struct AcceptWorkspaceCard: View {
 
     var body: some View {
         let state = model.senderState(workspaceId)
-        let waiting = model.held[workspaceId]?.count ?? 0
-        let refused = model.notValid[workspaceId]?.count ?? 0
+        let waiting = model.waitingCount(workspaceId)
+        let refused = model.refusedCount(workspaceId)
         let heldBack = model.needsUpdate[workspaceId]?.count ?? 0
         let fingerprint = (state == .notAcceptedYet || state == .changed) ? model.fingerprint(of: workspaceId) : nil
         // Nothing to show adds no view at all: an empty stack is still an empty List row with its insets (gap above General).

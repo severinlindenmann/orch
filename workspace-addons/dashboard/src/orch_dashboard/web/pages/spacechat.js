@@ -259,7 +259,7 @@ async function scAnswer(b) {
 async function scStart(sid, s, btn) {
   if (btn) btn.disabled = true;
   const starter = window.UI?.startStarter;
-  const r = await (starter ? starter.start(s, [['run.start', {ticket:s}]]) : act('run.start', {ticket:s}));
+  const r = await (starter ? starter.start(s, [['run.start', {ticket:s}]], startSend) : act('run.start', {ticket:s}));
   if (btn) btn.disabled = false;
   if (r?.queued) window.orch.toast('The ticket waits in line for a free helper place.', 'info');
   else if (r && !r.ok && !r.again) window.orch.toast(r.text || 'The helper did not start. Try again.', 'error');

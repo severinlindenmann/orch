@@ -94,7 +94,7 @@ function startBuild(host) {
   // opts.started: what the page does after a start went through (the ticket page opens the session, ORCH-1663)
   const send = async (op, args) => { const r = await startSend(op, args); if (r?.ok && op === 'run.start' && typeof o.started === 'function') o.started(t); return r; };
   const btn = window.UI.startButton(host, {ticket:t.id, send, toast:(text, kind, again) => window.orch.toast(text, kind || 'ok', again), ...o, ...startFacts(t, o)});
-  return {btn, destroy() {}};
+  return {btn, destroy: () => btn.destroy()};  // ORCH-5752: a row that leaves the page gives its button back
 }
 function startMount(root) {
   if (!root || !window.UI?.startButton) return;
