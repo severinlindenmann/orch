@@ -41,7 +41,7 @@ RULES: dict[str, tuple[str, str, str]] = {
     "workflow.copy_setup": (PERSON, "the command that prepares a new copy", ""),
     "workflow.copies": (STRICTER, "how often tickets get their own copy", "copies"),
     "github.unblock": (STRICTER, "the Merge unblocker", "named"),
-    "github.unblock_merge": (STRICTER, "merging stuck pull requests with your GitHub login", "on"),
+    "github.unblock_merge": (STRICTER, "merging blocked pull requests with your GitHub login", "on"),
     "github.unblock_bases": (STRICTER, "the branches merged into with your GitHub login", "subset"),
     "github.dev_expert": (STRICTER, "the Development expert", "named"),
     "github.dev_expert_repo": (STRICTER, "the Development expert's repository", "named"),
