@@ -1185,6 +1185,7 @@ def test_stale_lock_is_claimed_by_one_waiter_only(proj, new_ticket):
 def test_builtin_add_asks_on_a_tty_and_shows_what_it_adds(proj, run, tmp_path, monkeypatch, uv_calls):
     """Bug A: `orch addon add dashboard` in a terminal shows the add-on and asks, instead of refusing."""
     monkeypatch.delenv("ORCH_REPO", raising=False)
+    monkeypatch.setattr(addons, "SHIPPED_ADDONS", ("hello", "other"))  # stand-ins for built-in names
     monkeypatch.setattr(addons, "_install_origin", lambda: {})
     folder = make_addon(tmp_path / "pv")
     seen = []
@@ -1852,3 +1853,21 @@ def test_a_people_act_reads_both_forms_of_by(proj, monkeypatch):
         with pytest.raises(Refused, match="Only a person"):
             addons._people_only("x", act, "on", argv)
     addons._people_only("x", act, "on", ["act", "on", "--by=human:anna"])
+
+
+@pytest.mark.parametrize("local", [False, True])
+@pytest.mark.parametrize("extra", [[], ["--yes"]])
+def test_an_unknown_add_on_name_is_refused_with_the_list(
+    proj, run, tmp_path, monkeypatch, uv_calls, local, extra
+):
+    if local:
+        make_addon(tmp_path / "repo" / "workspace-addons")
+        monkeypatch.setenv("ORCH_REPO", str(tmp_path / "repo"))
+    else:
+        monkeypatch.delenv("ORCH_REPO", raising=False)
+        monkeypatch.setattr(addons, "_install_origin", lambda: {})
+        monkeypatch.setattr(addons, "_source_catalog", lambda: None)
+    monkeypatch.setattr(addons, "_entry_points", lambda: {})
+    code, _, err = run("addon", "add", "nope", *extra)
+    assert code == 2 and not uv_calls
+    assert "There is no add-on 'nope'" in err and "orch addon list" in err and "--yes" not in err

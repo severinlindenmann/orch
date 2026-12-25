@@ -2977,6 +2977,10 @@ def _confirm(m: dict, local: bool, yes: bool, asked: list[str]) -> None:
         raise Refused("Not confirmed. Nothing was changed.")
 
 
+def _no_such_addon(name: str) -> Refused:
+    return Refused(f"There is no add-on '{name}'. See the add-ons: orch addon list")
+
+
 def preview_builtin(name: str) -> dict:
     """The manifest of a built-in add-on that is not installed yet, so the user sees what it adds before
     saying yes: its package alone (no dependencies) is fetched into a temp folder; nothing is installed."""
@@ -3264,10 +3268,12 @@ def add(
             base = Path(repo()) / "workspace-addons" / name if _is_local(repo()) else None
             if base is not None:
                 if not base.is_dir():
-                    raise Refused(f"There is no built-in add-on '{name}'.")
+                    raise _no_such_addon(name)
                 m = folder_manifest(base)
                 _check_requires(root, m)
                 _confirm(m, False, yes, asked)
+            elif SHIPPED_ADDONS and name not in SHIPPED_ADDONS and name not in (_source_catalog() or ()):
+                raise _no_such_addon(name)  # a newer orch may ship it: its catalog was asked first
             elif yes:
                 m = None
             elif not term.is_terminal(sys.stdin):
