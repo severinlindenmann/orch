@@ -231,9 +231,10 @@ def rows(root: Path) -> list[dict]:
 
 
 @contextlib.contextmanager
-def during(root: Path, name: str, say=None):
+def during(root: Path, name: str, say=None, busy: str | None = None):
     """Hold `name` while the block runs (a deploy). Only between helpers: a person goes straight on. A ticket
-    that held it before keeps it after. Trouble with the lock file never stops the work."""
+    that held it before keeps it after. `busy`: said instead of who holds it (a lock no one takes by hand).
+    Trouble with the lock file never stops the work."""
     if not is_helper():
         yield
         return
@@ -254,6 +255,10 @@ def during(root: Path, name: str, say=None):
     except (OSError, _FileBusy) as e:
         if say:
             say(f"orch: going on without the lock {name} ({getattr(e, 'strerror', None) or e})")
+    except Refused:
+        if busy:
+            raise Refused(busy) from None
+        raise
     try:
         yield
     finally:

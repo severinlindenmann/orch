@@ -622,7 +622,7 @@ def test_deploy_auth_precedence(tmp_path):
     (f / "app.toml").write_text('name = "my-app"\nstack = "static"\nauth = true\n')
     sent = {}
 
-    def fake_api(root, method, path, body=None):
+    def fake_api(root, method, path, body=None, **kw):
         sent["body"] = body
         return {"name": "x", "url": "https://h/a/x", "status": "running", "expires_at": None}
 

@@ -299,6 +299,8 @@ def _api(root: Path, method: str, path: str, body=None, timeout: float = 120, re
                 "back. Try again in a few minutes."
             )
             err.status = None
+            err.timed_out = getattr(e, "timed_out", False)
+            err.cut_off = getattr(e, "cut_off", False)
             raise err from None
         raise
 
@@ -2026,6 +2028,50 @@ def describe(a: dict) -> str:
     return f"{'private network' if private else 'public'}, {'needs link' if auth else 'open'}"
 
 
+# An app deploy is answered when the app is up. The server may build for 300 s, test for 120 s and wait 20 s
+# for the health check (publish/src/config.rs), after the upload (ORCH-6137).
+APP_WAIT = 900
+# The server takes one app deploy of a workspace at a time, so the helpers of this computer take turns too. A
+# name no app can have (`deploy:<app>` stays the lock of one app, which a helper may hold over several steps).
+APPS_TURN = "publish:apps"
+
+
+class _Bundle(bytes):
+    """The app archive. Its `size` has orch.net send it like a big file: an answer that comes before all of it
+    is sent ("another deploy is still running") is read, or over TLS at least noticed (ORCH-6137)."""
+
+    @property
+    def size(self) -> int:
+        return len(self)
+
+
+def _send_app(root: Path, path: str, bundle: bytes) -> dict:
+    busy = "Another app deploy of this workspace is still running. Try again when it is done."
+    with locks.during(root, APPS_TURN, say=lambda line: print(line, file=sys.stderr, flush=True), busy=busy):
+        try:
+            return _api(root, "PUT", path, _Bundle(bundle), timeout=APP_WAIT)
+        except Refused as e:
+            if getattr(e, "timed_out", False):
+                said = (
+                    "The app was sent, but publish did not answer in time. It may still be setting it up: "
+                    "look at the list of apps (orch publish list) in a few minutes, before you publish it "
+                    "again."
+                )
+            elif getattr(e, "cut_off", False):
+                # the server's words were lost. A small request brings out a refusal that stands (a token that
+                # was taken back) or that publish is down; only then is a running deploy the likely reason
+                _api(root, "GET", "/v1/whoami", timeout=30)
+                said = (
+                    "Publish stopped taking the app before all of it was sent. It may still be busy with "
+                    "another app deploy of this workspace: try again in a few minutes."
+                )
+            else:
+                raise
+            err = Refused(said)
+            err.status = None
+            raise err from None
+
+
 def deploy(
     root: Path,
     folder: Path,
@@ -2046,9 +2092,8 @@ def deploy(
                 f"The app's name changed from {name} to {m['name']} while waiting. Deploy it again."
             )
         _must_be_free(root, _tokens_path)  # before the server makes a link that could not be saved
-        res = _api(
+        res = _send_app(
             root,
-            "PUT",
             f"/v1/apps/{m['name']}" + (f"?{'&'.join(q)}" if q else ""),
             pack(folder, reach, auth, root, m["name"]),
         )

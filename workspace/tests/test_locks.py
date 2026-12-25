@@ -189,8 +189,8 @@ def app(ws, monkeypatch):
     (d / "index.html").write_text("<h1>hi</h1>")
     seen = []
 
-    def api(root, method, path, body=None):
-        seen.append(_names(ws))
+    def api(root, method, path, body=None, **kw):
+        seen.append([n for n in _names(ws) if n != publish.APPS_TURN])
         return {"name": "shop", "url": "https://h/a/shop", "status": "running", "expires_at": None}
 
     monkeypatch.setattr(publish, "_api", api)
