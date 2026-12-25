@@ -396,6 +396,10 @@ struct MessageBubble: View {
     /// "Try again later" next to the clock while the relay is throttling this message.
     var waitNote: String? = nil
     var hugsContent = false
+    /// An earlier day of General: nothing can be answered or sent again there.
+    var readOnly = false
+    /// The day the time stamp is written for ("14:05" today, "Yesterday" the day after): a new day draws the bubble again.
+    var day = Date.distantPast
     private var mine: Bool { item.side == .me }
     @State private var readerOpen = false
     @State private var gallery: GalleryStart?
@@ -445,7 +449,8 @@ struct MessageBubble: View {
                             }
                         } else { fileRowWithTime(attachment.name, mime: attachment.mime, size: attachment.size, isLast: isLastFile(attachment.id)) }
                     }
-                    if let pending = model.outbox.item(clientId: item.clientId ?? "") {
+                    // Only a message with files on the phone looks into the outbox: read here, every step of every send draws the bubble again.
+                    if !item.queuedFiles.isEmpty, let pending = model.outbox.item(clientId: item.clientId ?? "") {
                         let queuedPictures = item.queuedFiles.filter { $0.kind == .image }
                         if !queuedPictures.isEmpty {
                             PictureGrid(count: queuedPictures.count) { i in
@@ -495,7 +500,7 @@ struct MessageBubble: View {
                             Text("\(feedback.pins.count) comments").foregroundStyle(mine ? Theme.mineStamp : Theme.muted)
                         }.themeFont(15)
                     }
-                    if !chips.isEmpty { chipRow }
+                    if !chips.isEmpty { MessageChipRow(text: item.text, workspace: conversationId.workspace, attachments: attachments) }
                     if footerStamp {
                         if mine {
                             ReceiptView(receipt: item.receipt ?? .sent, time: ChatBuilder.timeText(item.at), note: waitNote, onRetry: onRetry, onDiscard: onDiscard,
@@ -552,30 +557,6 @@ struct MessageBubble: View {
                     .presentationBackground(Theme.bg)
             }
     }
-    /// Ticket keys and pull request numbers in the footer (message standard §9: on the phone they sit in the footer only).
-    private var chipRow: some View {
-        HStack(spacing: 6) {
-            ForEach(chips, id: \.self) { chip in
-                switch chip {
-                case .ticket(let key):
-                    chipLabel(key, symbol: "number").accessibilityIdentifier("chip-\(key)")
-                case .opensDirectly:
-                    chipLabel("Opens without sign-in", symbol: "key.fill", tint: Theme.brand).accessibilityIdentifier("chip-opens-directly")
-                        .accessibilityHint("Only your own phones get the whole link")
-                case .pullRequest(let n):
-                    if let url = MessageChips.pullRequestURL(n, in: item.text) {
-                        Link(destination: url) { chipLabel("PR \(n)", symbol: "arrow.triangle.branch") }.accessibilityIdentifier("chip-pr-\(n)")
-                    } else {
-                        chipLabel("PR \(n)", symbol: "arrow.triangle.branch").accessibilityIdentifier("chip-pr-\(n)")
-                    }
-                }
-            }
-        }
-    }
-    private func chipLabel(_ text: String, symbol: String, tint: Color = Theme.muted) -> some View {
-        Label(text, systemImage: symbol).labelStyle(.titleAndIcon).themeFont(12, .semibold).foregroundStyle(tint)
-            .padding(.horizontal, 8).padding(.vertical, 4).background(Theme.surface3, in: Capsule())
-    }
     /// The message text alone (the time is placed beside it, never padded into it); a mentioned file opens in the viewer.
     private var textView: some View {
         Group {
@@ -583,7 +564,7 @@ struct MessageBubble: View {
             else { messageText.themeFont(17).fixedSize(horizontal: false, vertical: true) }
         }.textSelection(.enabled)
             .environment(\.openURL, OpenURLAction { url in
-                guard let id = ArtifactMentions.attachmentId(from: url) else { return .systemAction }
+                guard let id = MessageLinks.viewerId(url) else { return .systemAction }
                 onOpenArtifact(id)
                 return .handled
             })
@@ -595,7 +576,7 @@ struct MessageBubble: View {
         item.attachments.isEmpty && item.queuedFiles.isEmpty && item.artifacts.isEmpty && item.location == nil && item.feedback == nil
     }
     private var failed: Bool { if case .failed? = item.receipt { true } else { false } }
-    /// Retry/Discard or a "Try again later" note need their own line; else the time and ticks sit inline.
+    /// Try again/Discard or a "Try again later" note need their own line; else the time and ticks sit inline.
     private var needsOwnLine: Bool { mine && (failed || (waitNote != nil && item.receipt == .queued)) }
     /// A photo or a map alone: no frame around it (a failed or waiting one keeps its frame for the line below).
     private var mediaOnly: Bool {
@@ -658,7 +639,18 @@ struct MessageBubble: View {
     }
 }
 
-/// VoiceOver custom actions shared by every bubble: Reply, Retry and Discard on a failed send, Listen where the text can be read aloud.
+/// ORCH-4238: a bubble is drawn again only when what it shows changed (`.equatable()` in the chat). The closures are left
+/// out: the chat makes new ones on every draw, and they do the same for the same message. Without this one new message,
+/// a read mark or a step of a send drew every bubble of the chat again (a chat of up to 150 rows is drawn whole).
+extension MessageBubble: Equatable {
+    nonisolated static func == (a: MessageBubble, b: MessageBubble) -> Bool {
+        a.item == b.item && a.conversationId == b.conversationId && a.conversationLanguage == b.conversationLanguage
+            && a.workspaceName == b.workspaceName && a.quotedText == b.quotedText && a.attachments == b.attachments
+            && a.waitNote == b.waitNote && a.hugsContent == b.hugsContent && a.readOnly == b.readOnly && a.day == b.day
+    }
+}
+
+/// VoiceOver custom actions shared by every bubble: Reply, Try again and Discard on a failed send, Listen where the text can be read aloud.
 struct BubbleActions: ViewModifier {
     @Environment(AppModel.self) private var model
     let item: ConvItem
@@ -672,7 +664,7 @@ struct BubbleActions: ViewModifier {
             .accessibilityActions {
                 if let onReply { Button("Reply", action: onReply) }
                 if failed {
-                    if let onRetry { Button("Retry", action: onRetry) }
+                    if let onRetry { Button("Try again", action: onRetry) }
                     if let onDiscard { Button("Discard", action: onDiscard) }
                 }
                 if item.incoming && item.canPlay { Button("Listen") { model.play(item, in: conversationId) } }

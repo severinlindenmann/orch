@@ -32,6 +32,7 @@ from .mobile import (
     MOBILE_STDIN_OPS,
     OWNER_ONLY_OPS,
     WEB_APP_OWNER_ONLY,
+    forget_webhooks,
 )
 
 _run = subprocess.run  # tests patch this name, never the global subprocess.run (other threads use that)
@@ -200,9 +201,14 @@ def _answer(a):
 
 
 def _discard(a):
-    """ORCH-3069: Discard on an open question card: `orch answer <ticket> <q> --discard` (the person only)."""
-    _only(a, ("ticket", "question"))
-    return ["answer", _tid(a.get("ticket")), _qid(a.get("question"))], ["--discard", "--via", "dashboard"], []
+    """ORCH-3069: Discard on an open question card: `orch answer <ticket> <q> --discard` (the person only).
+    ORCH-5522: with the digest of the question as the card showed it, as an answer has: one changed since is refused."""
+    _only(a, ("ticket", "question", "digest"))
+    return (
+        ["answer", _tid(a.get("ticket")), _qid(a.get("question"))],
+        ["--discard", "--via", "dashboard", "--question-digest", _question_digest(a)],
+        [],
+    )
 
 
 REVIEW_KEY = re.compile(r"review|q[0-9]{1,4}")
@@ -1095,6 +1101,18 @@ def _triage_start(a):
     return ["triage", "--start", "--no-run", "--json", "--lanes", ",".join(picked)], [], []
 
 
+def _triage_run(a):
+    """Tickets > Triage > Triage now: `orch triage` tidies by fixed rules, no helper (ORCH-4983)."""
+    _only(a, ())
+    return ["triage", "--json"], [], []
+
+
+def _triage_undo(a):
+    """Undo in the same menu: the last triage's changes go back."""
+    _only(a, ())
+    return ["triage", "--undo", "--json"], [], []
+
+
 def _copies_remove_orphaned(a):
     """Remove the copies of a project that is gone or moved (a person's click; changes are saved first when git
     can reach the project, else the copies stay). `ws8` is the 8-character folder name `copies_disk` lists."""
@@ -1639,20 +1657,25 @@ def _ticket_wait(a):
     """ORCH-4520, the Queue tab: start this ticket after another one (`orch wait <id> --on ticket:<ref> --event
     review|done`), or no longer wait (`--clear`: it is back in To do). The core refuses a loop, itself, a Dropped
     ticket and an event that already happened. workspace (its id) and also (keep the waits it has): Undo sets
-    every wait again as it was (ORCH-4846)."""
+    every wait again as it was (ORCH-4846). clear with on (and workspace) takes only that wait away; the ticket
+    keeps the others (ORCH-5474: Change what it waits for)."""
     _only(a, ("ticket", "on", "event", "clear", "workspace", "also"))
     tid = _tid(a.get("ticket"))
-    if _flag(a.get("clear")):
-        if any(a.get(k) is not None for k in ("on", "event", "workspace", "also")):
-            raise BadRequest("Clear goes alone.")
+    on, ws = a.get("on"), a.get("workspace")
+    clear = _flag(a.get("clear"))
+    if clear and (a.get("event") is not None or a.get("also") is not None or (on is None and ws is not None)):
+        raise BadRequest("Clear goes alone, or with the one ticket it no longer waits for.")
+    if clear and on is None:
         return ["wait", tid], ["--clear"], []
-    on, event = a.get("on"), a.get("event", "review")
     if not (isinstance(on, str) and TICKET_REF.fullmatch(on)):
         raise BadRequest("Pick the ticket it starts after.")
-    if event not in START_WHEN_EVENTS:
-        raise BadRequest("It starts when the other ticket is in Review or Done.")
-    flags = [f"--on=ticket:{on}", f"--event={event}"]
-    ws = a.get("workspace")
+    if clear:
+        flags = ["--clear", f"--on=ticket:{on}"]
+    else:
+        event = a.get("event", "review")
+        if event not in START_WHEN_EVENTS:
+            raise BadRequest("It starts when the other ticket is in Review or Done.")
+        flags = [f"--on=ticket:{on}", f"--event={event}"]
     if ws is not None:
         if not (isinstance(ws, str) and WORKSPACE_ID.fullmatch(ws)):
             raise BadRequest("That is not a workspace.")
@@ -1869,8 +1892,15 @@ def _session_unbind(a):
 
 
 def _addon_start(a):
-    _only(a, ())
-    return ["start"], ["--no-open"], []
+    """Start what runs in the background: the one add-on a button names (the others stay as they are, ORCH-5049), or
+    every stopped one ("Start them"). The core refuses a name that is not on here."""
+    _only(a, ("name",))
+    name = a.get("name")
+    if name is None:
+        return ["start"], ["--no-open"], []
+    if not (isinstance(name, str) and ADDON.fullmatch(name) and name not in RESERVED):
+        raise BadRequest("That is not an add-on.")
+    return ["start", name], ["--no-open"], []
 
 
 # Never in an add-on target: C0/C1 controls, line separators, bidi overrides, isolates and marks, zero-width
@@ -2381,6 +2411,10 @@ def _link_unpreview(a):
     return ["publish", "preview", *_link(a)[0][2:]], ["--off"], []
 
 
+# A published app's name; never a leading "-": the CLI would read it as an option (ORCH-4981)
+APP_NAME = re.compile(r"[a-z0-9][a-z0-9-]{1,39}")
+
+
 def _pin(kind, on):
     """Pin or unpin a shared file (by id) or an app (by name) on the Publish page (ORCH-3484). Local only."""
 
@@ -2388,9 +2422,7 @@ def _pin(kind, on):
         key = "id" if kind == "link" else "name"
         _only(a, (key,))
         v = a.get(key)
-        if not isinstance(v, str) or not re.fullmatch(
-            r"f_[a-z0-9]+" if kind == "link" else r"[a-z0-9-]{2,40}", v
-        ):
+        if not isinstance(v, str) or not re.fullmatch(r"f_[a-z0-9]+" if kind == "link" else APP_NAME, v):
             raise BadRequest(
                 "That is not a shared file id." if kind == "link" else "That is not an app name."
             )
@@ -2405,7 +2437,7 @@ def _app(verb):
     def build(a):
         _only(a, ("name",))
         name = a.get("name")
-        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]{2,40}", name):
+        if not isinstance(name, str) or not APP_NAME.fullmatch(name):
             raise BadRequest("That is not an app name.")
         return ["publish", verb, name], [], []
 
@@ -2416,7 +2448,7 @@ def _app_set(a):
     """New settings for a published app (`orch publish settings <name>`): reach, link, how long, a new link."""
     _only(a, ("name", "reach", "auth", "days", "permanent", "new_token"))
     name = a.get("name")
-    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]{2,40}", name):
+    if not isinstance(name, str) or not APP_NAME.fullmatch(name):
         raise BadRequest("That is not an app name.")
     flags = []
     if "reach" in a:
@@ -2453,7 +2485,7 @@ APP_ENV_VALUE_MAX = 8 * 1024  # the publish server's limit per value
 
 def _app_name_of(a) -> str:
     name = a.get("name")
-    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]{2,40}", name):
+    if not isinstance(name, str) or not APP_NAME.fullmatch(name):
         raise BadRequest("That is not an app name.")
     return name
 
@@ -2463,6 +2495,19 @@ def _app_var_of(a) -> str:
     if not isinstance(var, str) or not APP_ENV_NAME.fullmatch(var):
         raise BadRequest("A variable name has 1 to 64 characters: A-Z, 0-9 and _, not starting with a digit.")
     return var
+
+
+def app_env_not_started(out, name: str, var: str, removed: bool) -> str | None:
+    """The variable is saved (or removed), but the app did not come back with it (ORCH-5610): the sharing server
+    answers status "failed" when the restart does not pass its health check. The page then says so as an error,
+    never "restarted and uses it now". None when the app is fine."""
+    if not (isinstance(out, dict) and out.get("status") == "failed"):
+        return None
+    if removed:
+        did = f"{var} is removed, but {name} did not start without it and is not running now. Add it again"
+    else:
+        did = f"{var} is saved, but {name} did not start with it and is not running now. Check the value"
+    return f"{did}, then start {name} again. Its log shows when your helper deploys {name} again."
 
 
 def _app_env_unset(a):
@@ -2885,6 +2930,8 @@ OPS = {
     "copies.set": _copies_set,
     "copies.clean": _copies_clean,
     "triage.start": _triage_start,
+    "triage.run": _triage_run,
+    "triage.undo": _triage_undo,
     "copies.remove_orphaned": _copies_remove_orphaned,
     "copies.retry": _copies_retry,
     "copies.approve": _copies_approve,
@@ -3741,7 +3788,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         if row is not None and row.get("installed") is False:
             raise BadRequest("That add-on is not added yet, so there is nothing to turn off.")
     if op == "config.agent.test" and not _agent_exists(root, orch_bin, args["name"]):
-        raise BadRequest("That helper is not set up. Set it up in Settings > Helper first.")
+        raise BadRequest("That helper is not set up. Set it up in Settings > Your helper first.")
     if op == "config.agent.add" and _agent_exists(root, orch_bin, args["name"]):
         raise BadRequest(
             "A helper with that name is already set up. Pick another name (changing one is done in the terminal)."
@@ -3812,6 +3859,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     if r.returncode == 0:
         if op.startswith("look."):
             look_forget(root)
+        if op == "webhook.off":
+            forget_webhooks()
         if op in (
             "link.extend",
             "link.stop",
@@ -3850,6 +3899,10 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             "update.auto",
         ):
             _audit(root, op, args)
+        if op == "app.env.unset" and (
+            down := app_env_not_started(out, args["name"], args["var"], removed=True)
+        ):
+            return 422, down, None
         if op in ("copies.clean", "copies.remove_orphaned", "copies.retry"):
             from . import data as _data
 
@@ -4255,6 +4308,8 @@ def app_env_set(root: Path, orch_bin: str | None, args, session: bool) -> tuple[
         out = None
     if r.returncode == 0:
         _audit(root, "app.env.set", {"name": name, "var": var})
+        if down := app_env_not_started(out, name, var, removed=False):
+            return 422, down, None
         vars_ = out.get("vars") if isinstance(out, dict) else None
         return 200, "", {"name": name, "vars": vars_ if isinstance(vars_, list) else []}
     msg = out.get("error") if isinstance(out, dict) else None

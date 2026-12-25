@@ -97,6 +97,25 @@ def test_problems_on_the_head_wait_and_name_the_finding(keeper):
     assert held(keeper) == f"{secreview.QUEUE_WAIT}: it found problems in this commit ({line})"
 
 
+def test_problems_found_under_another_number_in_the_same_commit_wait_too(keeper):
+    """#5832 and #6160 ended in one commit: the OK of one let in what the review of the other found."""
+    _entry(keeper, 7, sha=HEAD)
+    _verdict(keeper, 7, sha=HEAD, verdict="ok", line="fine")
+    assert held(keeper) is None
+    _verdict(keeper, 6, sha=OLD, verdict="problems", line="Medium: another commit")
+    assert held(keeper) is None
+    _verdict(keeper, 6, sha=HEAD, verdict="problems", line="Medium: x")
+    assert (
+        held(keeper)
+        == f"{secreview.QUEUE_WAIT}: it found problems in this commit (reviewed as #6: Medium: x)"
+    )
+    _entry(keeper, 6, sha=HEAD, owner_ok=HEAD)
+    assert held(keeper) is None
+    _entry(keeper, 6, sha=HEAD)
+    _verdict(keeper, 6, sha=HEAD, verdict="problems", line="Medium: x", fixed_by=9)
+    assert held(keeper) is None
+
+
 def test_problems_with_a_linked_fix_let_it_in_the_release_still_waits_for_the_fix(keeper):
     _entry(keeper, 7, sha=HEAD)
     _verdict(keeper, 7, sha=HEAD, verdict="problems", line="High: x", fixed_by=8)
@@ -105,10 +124,13 @@ def test_problems_with_a_linked_fix_let_it_in_the_release_still_waits_for_the_fi
     assert held(keeper, n=8, files=PLAIN).startswith(secreview.QUEUE_WAIT)
 
 
-def test_a_running_review_is_named(keeper):
+def test_a_running_review_is_named(keeper, monkeypatch):
     tid = tickets.create(keeper, "Security review: pull request #7", "human:t", ready=True)["id"]
     key = tickets.load(keeper, tid)["key"]
     _entry(keeper, 7, sha=HEAD, tid=tid)
+    # ORCH-4786: open, but nobody works on it (its helper was stopped): it no longer says "is on it"
+    assert held(keeper) == f"{secreview.QUEUE_WAIT} ({key} is in line, no helper works on it right now)"
+    monkeypatch.setattr(runs, "held", lambda root, t: t == tid)
     assert held(keeper) == f"{secreview.QUEUE_WAIT} ({key} is on it)"
 
 
