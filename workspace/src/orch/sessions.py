@@ -26,7 +26,7 @@ import os
 import time
 from pathlib import Path
 
-from orch import adapters, manager, runs, runs_live, sessionmode, tickets
+from orch import adapters, manager, runs, runs_live, sessionmode, termserver, tickets
 from orch.errors import Refused
 
 KINDS = ("empty", "chat", "terminal", "manager")
@@ -180,7 +180,7 @@ def start_shell(root: Path, tid: str) -> bool:
         return True
     r = runs_live.tmux(
         root, "new-session", "-d", "-x", "200", "-y", "50", "-s", tid, "-c", str(root),
-        "-e", f"ORCH_ROOT={root}", "--", *shell_argv(),
+        "-e", f"ORCH_ROOT={root}", "--", *shell_argv(), server=termserver.ready(root),
     )  # fmt: skip
     return r.returncode == 0
 
@@ -234,7 +234,7 @@ def one(root: Path, kind: str, number: int = 1) -> dict | None:
         sh = is_open and shell_on(root, tid)
         out["shell"] = sh
         if sh:
-            out["tmux"] = {"socket": runs_live.socket_name(root), "session": tid}
+            out["tmux"] = {"socket": termserver.where(root, tid), "session": tid}
             if _signin_shown(root, tid):  # a sign-in card's window is in front (ORCH-865)
                 out["title"], out["signin"] = SIGNIN_TITLE, True
     if kind != "terminal":  # the model it starts on (or runs on): the New menu's Runs on row (ORCH-1660)
