@@ -11,11 +11,10 @@
   const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const css = n => getComputedStyle(document.body).getPropertyValue(n).trim();
   const ms = n => { const v = css(n); return v.endsWith('ms') ? parseFloat(v) : parseFloat(v) * 1000; };
-  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
   /* the overview page: fit each preview to its card */
   if (D === 'index') {
-    const fit = () => $$('.d-frame').forEach(f => f.style.setProperty('--z', String(f.clientWidth / 1280)));
+    const fit = () => $$('.d-frame').forEach(f => f.style.setProperty('--z', String(f.clientWidth / 1152)));
     addEventListener('resize', fit); fit();
     const say = m => $$('.d-frame iframe').forEach(f => f.contentWindow.postMessage(Object.assign({ d4506: 1 }, m), '*'));
     const tabs = $$('[data-all]');
@@ -70,9 +69,9 @@
   let take = [];                // what the last action played, for Replay
   const begin = () => { take = []; };
   function run(el, frames, dur, ease, o = {}) {
-    const end = () => {
+    const end = cut => {
       if (o.hold && --o.hold._n <= 0) { o.hold._n = 0; o.hold.classList.remove('d-morph'); }
-      if (o.temp) el.remove();
+      if (o.temp && !(cut && o.back)) el.remove();   // cut short: the same page may already be on its way back in
       if (o.done) o.done();
     };
     if (reduce() || !el.animate) { if (o.temp) el.remove(); if (o.done) o.done(); return Promise.resolve(); }
@@ -80,7 +79,7 @@
     if (o.start) o.start();
     const a = el.animate(frames, { duration: ms(dur), easing: css(ease), delay: o.delay || 0, fill: 'both', pseudoElement: o.pseudo });
     a.playbackRate = 1 / slow;
-    return a.finished.then(() => { a.cancel(); end(); }, () => { end(); });
+    return a.finished.then(() => { a.cancel(); end(); }, () => { end(true); });
   }
   function play(el, frames, dur, ease, o = {}) {
     if (o.rec !== false) take.push({ el, frames, dur, ease, o });
@@ -100,17 +99,17 @@
   /* per draft: how a panel or a page leaves and enters. dir: 1 = to the right in tab order or deeper, -1 = back */
   const MOTION = {
     a: { size: '--dur-slow', flip: '--dur-slow',
-      out: dir => [[{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateX(${-16 * dir}px)` }], '--dur-fast', '--ease-exit'],
-      in: dir => [[{ opacity: 0, transform: `translateX(${16 * dir}px)` }, { opacity: 1, transform: 'none' }], '--dur-base', '--ease-enter'],
+      out: dir => [[{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateX(${-24 * dir}px)` }], '--dur-fast', '--ease-enter'],
+      in: dir => [[{ opacity: 0, transform: `translateX(${24 * dir}px)` }, { opacity: 1, transform: 'none' }], '--dur-base', '--ease-enter'],
       enter: [{ opacity: 0, transform: 'translateX(-12px)' }, { opacity: 1, transform: 'none' }],
       leave: [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(16px)' }] },
     b: { size: '--dur-settle', flip: '--dur-settle', stagger: true,
-      out: () => [[{ opacity: 1 }, { opacity: 0 }], '--dur-fast', '--ease-exit'],
+      out: () => [[{ opacity: 1 }, { opacity: 0 }], '--dur-fast', '--ease-enter'],
       in: dir => [[{ opacity: 0, transform: `translateY(${4 * dir}px)` }, { opacity: 1, transform: 'none' }], '--dur-base', '--ease-enter'],
       enter: [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }],
       leave: [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-4px)' }] },
     c: { size: '--dur-slow', flip: '--dur-slow',
-      out: () => [[{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.985)' }], '--dur-fast', '--ease-exit'],
+      out: () => [[{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.985)' }], '--dur-fast', '--ease-enter'],
       in: () => [[{ opacity: 0, transform: 'scale(.985)' }, { opacity: 1, transform: 'none' }], '--dur-base', '--ease-enter'],
       enter: [{ opacity: 0, transform: 'scale(.97)' }, { opacity: 1, transform: 'none' }],
       leave: [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-8px) scale(.97)' }] },
@@ -135,10 +134,10 @@
     const h1 = host.getBoundingClientRect().height;
     if (kind !== 'page' && Math.abs(h1 - h0) > 1) play(host, [{ height: h0 + 'px' }, { height: h1 + 'px' }], M.size, '--ease-move', { hold: host });
     const o = M.out(kind === 'page' && D === 'b' ? -dir : dir), i = M.in(dir);
-    play(oldEl, o[0], o[1], o[2], { temp: host, hold: kind === 'page' ? null : host });
-    play(newEl, i[0], i[1], i[2], { delay: 70, hold: kind === 'page' ? null : host });
-    if (M.stagger) $$('[data-st]', newEl).filter(e => !e.closest('.d-out')).slice(0, 6).forEach((e, n) =>
-      play(e, [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], '--dur-fast', '--ease-enter', { delay: 70 + n * 14 }));
+    play(oldEl, o[0], o[1], o[2], { temp: host, back: true, hold: kind === 'page' ? null : host });
+    play(newEl, i[0], i[1], i[2], { delay: 50, hold: kind === 'page' ? null : host });
+    if (M.stagger) $$('[data-st]', newEl).filter(e => !e.closest('.d-out')).forEach((e, n) =>
+      play(e, [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], '--dur-fast', '--ease-enter', { delay: 50 + Math.min(n, 5) * 15 }));
   }
 
   /* FLIP: where everything marked data-flip was, and a move from there to where it is now */
@@ -149,8 +148,8 @@
       const a = e.getBoundingClientRect(), dx = b.left - a.left, dy = b.top - a.top;
       if (Math.abs(dx) < .5 && Math.abs(dy) < .5) return;
       const fly = e.dataset.flip === o.fly;
-      play(e, [{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }], fly ? '--dur-slow' : M.flip, '--ease-move',
-        fly ? { start: () => e.classList.add('d-fly'), done: () => e.classList.remove('d-fly') } : {});
+      play(e, [{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }], o.wait ? '--dur-base' : fly ? '--dur-slow' : M.flip, '--ease-move',
+        o.wait ? { delay: 90 } : fly ? { start: () => e.classList.add('d-fly'), done: () => e.classList.remove('d-fly') } : {});
       if (fly && D === 'c') {                      // Lift: a soft trail where the row came from
         const t = h('div', { class: 'd-trail', 'aria-hidden': 'true', style: `left:${b.left}px;top:${b.top}px;width:${b.width}px;height:${b.height}px` });
         document.body.append(t);
@@ -158,8 +157,8 @@
       }
     });
   }
-  function enter(el) {
-    play(el, M.enter, '--dur-base', '--ease-enter');
+  function enter(el, delay = 0) {
+    play(el, M.enter, '--dur-base', '--ease-enter', { delay });
     if (D === 'c' && el.classList.contains('plan-row')) {
       const g = h('span', { class: 'd-glow', 'aria-hidden': 'true' }); el.append(g);
       play(g, [{ opacity: .8 }, { opacity: 0 }], '--dur-slow', '--ease-move', { temp: el });
@@ -193,6 +192,7 @@
       inner.textContent = v;
       if (first || !el.isConnected) return;
       if (D === 'b') {
+        if (!el.closest('.space-head-prog,[role=tab]')) return;
         const y = up ? -70 : 70, g = h('span', { class: 'd-num-ghost', 'aria-hidden': 'true' }, old);
         el.append(g);
         play(g, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateY(${y}%)` }], '--dur-exit', '--ease-exit', { temp: el });
@@ -213,11 +213,12 @@
       ? h('span', { class: 'd-hl', 'aria-hidden': 'true' }, h('i', { class: 'd-hl-l' }), h('i', { class: 'd-hl-m' }), h('i', { class: 'd-hl-r' }))
       : h('span', { class: 'd-ink', 'aria-hidden': 'true' });
     list.append(ink);
+    const bar = pill ? h('div', { class: 'd-segbar' }, list) : list;
     const host = h('div', { class: 'd-host' }), stage = h('div', { class: 'd-stage' }, host);
     const btns = {}, panels = {}, order = tabs.map(t => t.id);
     let cur = null, at = null;
     tabs.forEach(t => {
-      btns[t.id] = h('button', { type: 'button', role: 'tab', id: `${key}-tab-${t.id}`, 'aria-selected': 'false', 'aria-controls': `${key}-panel-${t.id}`, tabindex: '-1', onclick: () => select(t.id) }, t.label, t.count);
+      btns[t.id] = h('button', { type: 'button', role: 'tab', id: `${key}-tab-${t.id}`, 'aria-selected': 'false', 'data-flip': `${key}-tab-${t.id}`, 'aria-controls': `${key}-panel-${t.id}`, tabindex: '-1', onclick: () => select(t.id) }, t.label, t.count);
       list.append(btns[t.id]);
     });
     function get(id) {
@@ -264,8 +265,8 @@
         const p = get(id); p.classList.remove('d-out'); p.inert = false;
         host.replaceChildren(p);
       } else {
-        const stuck = list.closest('.d-top') && D === 'b' ? list.closest('.d-top') : list;
-        const y0 = scrollY, over = Math.max(0, Math.round(stuck.getBoundingClientRect().bottom + parseFloat(css('--d-gap')) - host.getBoundingClientRect().top));
+        const stuck = D === 'b' ? list.closest('.d-top') : bar;
+        const y0 = scrollY, over = Math.max(0, Math.round(stuck.getBoundingClientRect().bottom + (pill ? 4 : parseFloat(css('--d-gap'))) - host.getBoundingClientRect().top));
         swap(host, panels[prev], get(id), dir, 'tab', over);
         if (over) scrollTo(0, y0 - over);
       }
@@ -279,7 +280,7 @@
       if (!to) return;
       e.preventDefault(); select(to); btns[to].focus();
     });
-    return { list, stage, host, btns, select, place: () => { at = null; mark(false); }, fit: () => mark(true), get cur() { return cur; } };
+    return { list, bar, stage, host, btns, select, place: () => { at = null; mark(false); }, fit: () => mark(true), get cur() { return cur; } };
   }
 
   /* ---------- the data (made up, from the owner's pictures of World Trip 2027) ---------- */
@@ -402,7 +403,13 @@
     if (cardsEl) $$('.qcard2', cardsEl).forEach((c, n) => $$('.d-acts .btn', c).forEach((b, m) => { b.className = 'btn sm ' + (n === 0 && m === 0 ? 'primary' : 'outline'); }));
   }
 
-  function relayout(mut, o = {}) { begin(); const before = rects(); mut(); sync(); flip(before, o); }
+  /* Lift: the card under everything grows and shrinks together with what moves on it */
+  const tall = () => spaceTabs.host.getBoundingClientRect().height;
+  function grow(h0, wait) {
+    const h1 = tall();
+    if (D === 'c' && Math.abs(h1 - h0) > 1) play(spaceTabs.host, [{ height: h0 + 'px' }, { height: h1 + 'px' }], wait ? '--dur-base' : M.size, '--ease-move', { hold: spaceTabs.host, delay: wait ? 90 : 0 });
+  }
+  function relayout(mut, o = {}) { begin(); const before = rects(), h0 = tall(); mut(); sync(); flip(before, o); grow(h0); }
   function moveTo(r, stage) {
     if (r.stage === stage) return;
     relayout(() => { r.stage = stage; place(r, { move: true }); }, { fly: 'row-' + r.id });
@@ -415,14 +422,14 @@
   function addTask(title, stage) {
     const r = { id: 'n' + (++S.seq), kind: 'todo', title, stage };
     relayout(() => { S.rows.push(r); place(r); });
-    enter(rowEls[r.id]);
+    enter(rowEls[r.id], 90);
   }
   function takeOut(r) {
     begin();
-    const before = rects();
+    const before = rects(), h0 = tall();
     leave(rowEls[r.id]); delete rowEls[r.id];
     S.rows.splice(S.rows.indexOf(r), 1);
-    sync(); flip(before);
+    sync(); flip(before, { wait: true }); grow(h0, true);
   }
 
   function spaceHead() {
@@ -474,7 +481,7 @@
     return h('article', { class: 'qcard2', 'data-flip': 'q-' + q.id, 'data-st': true, 'aria-label': q.q },
       h('p', { class: 'meta plan-row-sub' }, kindChip({ kind: 'ticket', key: q.key }), sep(), q.from),
       h('h3', {}, q.q), h('p', { class: 'd-soft' }, q.text),
-      h('div', { class: 'd-acts' }, q.opts.map(o => h('button', { type: 'button', class: 'btn sm outline', onclick: () => answer(q, o) }, o))));
+      h('div', { class: 'd-acts' }, q.opts.map(o => h('button', { type: 'button', class: 'btn sm outline', onclick: e => o === 'Show me the table first' ? openPreview(S.files.find(f => f.name === 'card-fees-compared.csv'), e.currentTarget) : answer(q, o) }, o))));
   }
   function upToDate() {
     return h('section', { class: 'card pad d-up', 'data-flip': 'q-none', 'aria-label': 'Nothing waits' }, h('strong', {}, 'You\'re up to date'),
@@ -499,15 +506,15 @@
   }
   function answer(q, text) {
     begin();
-    const before = rects();
+    const before = rects(), h0 = tall();
     leave($(`[data-flip="q-${q.id}"]`, cardsEl));
     S.questions.splice(S.questions.indexOf(q), 1);
     S.answered.unshift({ q, answer: text });
     const r = rowOf(q.row); if (r) { r.asks = false; r.state = 'Working'; if (rowEls[r.id]) place(r); }
     let none = null;
     if (!S.questions.length) { none = upToDate(); cardsEl.append(none); }
-    fillAnswered(); sync(); flip(before);
-    if (none) enter(none);
+    fillAnswered(); sync(); flip(before, { wait: true }); grow(h0, true);
+    if (none) enter(none, 90);
     const next = $('.qcard2 .btn', cardsEl) || $('.btn', cardsEl); if (next) next.focus({ preventScroll: true });
   }
   function reviewPanel() {
@@ -564,8 +571,8 @@
       boxes.forEach(([head, box]) => { let any = 0; [...box.children].forEach(x => { x.hidden = !x.dataset.find.toLowerCase().includes(q); x.style.display = x.hidden ? 'none' : ''; if (!x.hidden) any++; }); head.hidden = !any; n += any; });
       count.textContent = n + ' ' + (n === 1 ? one : tab); none.hidden = !!n;
     } });
-    return h('div', { class: 'stack' }, h('p', { class: 'meta d-say' }, say),
-      h('div', { class: 'list-tools space-list-tools' }, count, h('div', { class: 'space-list-find' }, find)),
+    return h('div', { class: 'stack' },
+      h('div', { class: 'list-tools space-list-tools' }, count, h('p', { class: 'meta d-say' }, say), h('div', { class: 'space-list-find' }, find)),
       h('section', { class: 'plan-group space-list', 'data-tab': tab, 'aria-label': tab === 'files' ? 'Files' : 'Links' },
         h('div', { class: 'files-head space-list-head space-list-grid', 'aria-hidden': 'true' }, h('span'), COLS[tab].map(c => h('span', {}, c)), h('span')), boxes.flat(), none));
   }
@@ -605,7 +612,7 @@
     else if (D === 'b') { frames = [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }]; dur = '--dur-settle'; }
     else {
       const r = (from.closest('.space-file') || from).getBoundingClientRect(), d = dlg.getBoundingClientRect();
-      frames = [{ opacity: 0, transform: `translate(${r.left + r.width / 2 - d.left - d.width / 2}px,${r.top + r.height / 2 - d.top - d.height / 2}px) scale(${r.width / d.width},${r.height / d.height})` }, { opacity: 1, transform: 'none' }];
+      frames = [{ opacity: 0, transform: `translate(${r.left + r.width / 2 - d.left - d.width / 2}px,${r.top + r.height / 2 - d.top - d.height / 2}px) scale(.6)` }, { opacity: 1, transform: 'none' }];
       ease = '--ease-move';
     }
     play(dlg, frames, dur, ease);
@@ -640,7 +647,7 @@
     const mini = D === 'b' ? h('div', { class: 'd-mini', 'aria-hidden': 'true' },
       h('span', { class: 'd-mini-l' }, h('span', { class: 'space-icon sm' }, '🌍'), h('strong', {}, 'World Trip 2027')),
       h('span', { class: 'meta d-mini-r' }, num('done'), ' of ', num('total'), ' done')) : null;
-    space = h('div', { class: 'd-view', 'data-view': 'space' }, h('div', { class: 'd-top' }, spaceHead(), spaceTabs.list, mini), spaceTabs.stage);
+    space = h('div', { class: 'd-view', 'data-view': 'space' }, h('div', { class: 'd-top' }, spaceHead(), spaceTabs.bar, mini), spaceTabs.stage);
     space._tabs = spaceTabs;
     workPanel0();
   }
@@ -680,22 +687,12 @@
     const mini = D === 'b' ? h('div', { class: 'd-mini', 'aria-hidden': 'true' },
       h('span', { class: 'd-mini-l' }, h('span', { class: 'space-icon sm' }, ic(r.kind === 'todo' ? 'check' : r.kind)), h('strong', {}, r.key || 'To-do')),
       all ? h('span', { class: 'meta d-mini-r' }, `${done} of ${all} steps`) : null) : null;
-    const v = h('div', { class: 'd-view', 'data-view': 'ticket' }, h('div', { class: 'd-top' }, head, tabs.list, mini), tabs.stage);
+    const v = h('div', { class: 'd-view', 'data-view': 'ticket' }, h('div', { class: 'd-top' }, head, tabs.bar, mini), tabs.stage);
     v._tabs = tabs; v._title = title; v._back = back;
     tabs.select('overview', { instant: true });
     return v;
   }
 
-  /* Lift: the title is one thing that travels between the row and the page head */
-  function shareTitle(fromRect, toEl) {
-    if (D !== 'c' || reduce() || !fromRect || !toEl) return;
-    const to = toEl.getBoundingClientRect(), g = toEl.cloneNode(true);
-    g.classList.add('d-ghost'); g.setAttribute('aria-hidden', 'true'); g.removeAttribute('data-row-t');
-    Object.assign(g.style, { left: to.left + 'px', top: to.top + 'px', width: to.width + 'px' });
-    const s = fromRect.height / to.height;
-    play(g, [{ transform: `translate(${fromRect.left - to.left}px,${fromRect.top - to.top}px) scale(${clamp(s, .5, 2)})` }, { transform: 'none' }], '--dur-slow', '--ease-move',
-      { temp: document.body, start: () => { document.body.append(g); toEl.style.visibility = 'hidden'; }, done: () => { toEl.style.visibility = ''; } });
-  }
   function go(from, to, dir, y) {
     const y0 = scrollY;
     swap(root, from, to, dir, 'page');
@@ -706,22 +703,19 @@
   function openTicket(r, titleEl) {
     if (ticket) return;
     begin();
-    const fromRect = titleEl && titleEl.isConnected ? titleEl.getBoundingClientRect() : null;
     savedScroll = scrollY; onTicket = r;
     ticket = ticketViews[r.id] = buildTicket(r);
     go(space, ticket, 1, 0);
-    shareTitle(fromRect, ticket._title);
     history.replaceState(null, '', '#ticket/' + r.id);
     ticket._back.focus({ preventScroll: true });
   }
   function openSpace() {
     if (!ticket) return;
     begin();
-    const fromRect = ticket._title.getBoundingClientRect(), old = ticket, r = onTicket;
+    const old = ticket, r = onTicket;
     ticket = null; onTicket = null;
     go(old, space, -1, savedScroll);
     const t = $(`[data-row-t="${r.id}"]`, space);
-    shareTitle(fromRect, t);
     history.replaceState(null, '', '#' + spaceTabs.cur);
     if (t) t.focus({ preventScroll: true });
   }
@@ -734,16 +728,14 @@
     const barH = tb && getComputedStyle(tb).position === 'sticky' ? tb.offsetHeight : 0;
     top.style.setProperty('--d-bar', barH + 'px');
     top.style.setProperty('--d-fold', tabs.offsetTop + 'px');
-    top.style.setProperty('--d-mini-w', (mini.offsetWidth + 16) + 'px');
+    top.style.setProperty('--d-mini-w', (mini.offsetWidth + (innerWidth > 720 ? 16 : 8)) + 'px');
     v._b = { top, barH, fold: tabs.offsetTop };
     onScroll();
   }
   function onScroll() {
     const v = view(); if (D !== 'b' || !v || !v._b) return;
     const stuck = v.getBoundingClientRect().top + scrollY - v._b.barH + v._b.fold;   // the scroll position where the bar is folded
-    let k = clamp((scrollY - (stuck - 40)) / 40, 0, 1);
-    if (reduce()) k = k >= 1 ? 1 : 0;
-    v._b.top.style.setProperty('--k', k.toFixed(3));
+    v._b.top.style.setProperty('--k', scrollY >= stuck - 1 && scrollY > 0 ? '1' : '0');
   }
 
   /* ---------- menus: one open at a time, Esc and a click outside close them, a short fade out ---------- */
