@@ -114,3 +114,49 @@ def test_a_ticket_made_elsewhere_does_not_wait_for_the_build_clicks_hold_back(ws
     cache._changed(None)  # nothing new: the copy stays, the pages are not told again
     assert cache.state is copy
     cache.close()
+
+
+def test_what_newly_waits_reaches_a_page_nobody_clicks_on_without_a_build(ws, monkeypatch):
+    """ORCH-5935: somebody watching Review without clicking counted as idle after five minutes, and a new question
+    or result waited for the slow idle build: they reloaded the page to see it. It is read into the copy at once;
+    every other change still waits for that build."""
+    from orch import tickets
+
+    root, orch_bin = ws
+    by = "human:t"
+    asked, result, busy = (tickets.create(root, t, by)["id"] for t in ("Team day", "Spring fair", "Cake"))
+    cache = state_cache.StateCache(root, orch_bin)
+    cache.get()
+    cache.sig = "s1"  # as with a watcher: the copy carries the files' look
+    monkeypatch.setattr(cache, "kick", lambda *a, **kw: None)  # the idle budget is spent: no build comes
+    monkeypatch.setattr(state_cache, "IDLE_AFTER", 0.0)
+    held = lambda: {t["id"]: t for t in cache.state["tickets"]}
+
+    tickets.edit(root, busy, "one", by)
+    copy = cache.state
+    cache._changed(busy)
+    assert cache.state is copy, "a change that asks nothing of the person waits for the build"
+
+    tickets.ask(root, asked, "Which day?", ["Monday", "Friday"], "Monday", "agent:claude")
+    cache._changed(asked)
+    assert [q["answer"] for q in held()[asked]["questions"]] == [None]
+    assert asked in [c.get("ticket") for c in cache.state["review"]["cards"]]
+
+    tickets.set_status(
+        root, result, "review", by
+    )  # the copy is stored as changed now: the next one still comes
+    cache._changed(result)
+    assert held()[result]["status"] == "review"
+
+    copy = cache.state
+    cache._changed(asked)
+    assert cache.state is copy, "a question the copy holds is not read again"
+
+    new = tickets.create(root, "Order the paper", by)[
+        "id"
+    ]  # several files in one look: no single ticket named
+    tickets.ask(root, new, "Which paper?", ["White", "Cream"], "White", "agent:claude")
+    cache.revisions = type("R", (), {"changed_tickets": [busy, new], "publish": lambda *a: None})()
+    cache._changed(None)
+    assert [q["text"] for q in held()[new]["questions"]] == ["Which paper?"]
+    cache.close()

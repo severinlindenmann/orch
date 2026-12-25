@@ -1216,10 +1216,12 @@ async function refresh() {
     const base = state?.rev && !wantFull ? served || state : null;
     const have = base?.rev ? '?have=' + encodeURIComponent(base.rev) : '';
     wantFull = false;
+    // ORCH-5935: the first read after the person came back says so, and the server treats it like a reload
+    const back = window.orchCameBack; window.orchCameBack = false;
     // ORCH-3569: the page's first read was started by session.js while the scripts loaded; taken once
     const early = !state && !have ? window.orchFirstState : null;
     window.orchFirstState = null;
-    const res = (early && await early.catch(() => null)) || await fetch('/api/state' + have, {cache:'no-store', headers:{'X-Orch-Poll':'1'}});
+    const res = (early && await early.catch(() => null)) || await fetch('/api/state' + have, {cache:'no-store', headers:{'X-Orch-Poll':'1', ...(back ? {'X-Orch-Back':'1'} : {})}});
     if (res.status === 401) { if (!signedOut) toSignIn(); return; }  // no sign-in: no shapes that never fill
     if (signedOut) return;  // the late check found no sign-in meanwhile: the sign-in covers the page
     // ORCH-3967: orch was updated and this server restarts; the page reloads into its "restarting" page
@@ -1894,7 +1896,10 @@ else {
     const whenShown = fn => () => { if (document.visibilityState !== 'hidden') fn(); };
     let poll = setInterval(whenShown(refresh), 3000), pending;
     const cadence = up => { clearInterval(poll); poll = setInterval(whenShown(refresh), up ? 20000 : 3000); };
-    document.addEventListener('visibilitychange', whenShown(refresh));
+    const comeBack = whenShown(() => { window.orchCameBack = true; refresh(); });
+    document.addEventListener('visibilitychange', comeBack);
+    // its window picked again without having been hidden (a second screen): the same, not twice in a row
+    window.addEventListener?.('focus', () => { if (Date.now() - lastFetch > 2000) comeBack(); });
     if (typeof EventSource !== 'undefined') {
       const onRev = () => { clearTimeout(pending); pending = setTimeout(whenShown(refresh), 50); };
       sharedEvents(window, onRev, cadence);

@@ -42,6 +42,7 @@ class Revisions:
         self.rev = ""  # what the event stream sends: the files' state, or the stored copy's mark
         self.seen = ""  # the files' state the watcher saw last
         self.ticket_files = {}
+        self.changed_tickets = []  # the tickets of the last change the watcher saw
         self.closed = False
         self.asked = time.monotonic()  # the last request for the state, or the last stream opened (ATTENTION)
         self.resting = False  # the watcher waits for the next request: its last look may be old
@@ -251,6 +252,10 @@ class Revisions:
             if changed is not None:
                 names = {key[1] for key in before.keys() | files.keys() if before.get(key) != files.get(key)}
                 name = next(iter(names)) if len(names) == 1 else ""
+                # several at once: the state cache still looks whether one of these now waits for the person
+                self.changed_tickets = sorted(
+                    n[:-5] for n in names if re.fullmatch(r"t_[a-z0-9]{6,16}\.json", n)
+                )
                 with contextlib.suppress(Exception):  # the watcher keeps running whatever the cache does
                     changed(name[:-5] if re.fullmatch(r"t_[a-z0-9]{6,16}\.json", name) else None)
             idle = False
