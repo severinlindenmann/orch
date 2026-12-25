@@ -3206,9 +3206,14 @@ def sync_requests(root: Path) -> list[str]:
     if not _paired(root) or not notify.questions_allowed(root):
         return []
     sent: list[str] = []
-    for t in tickets.list_all(root, ext="relay"):
-        if t.get("status") in tickets.CLOSED:
-            continue
+    for t in ticketindex.load_where(  # only the files of open relay tickets with an open question (ORCH-1622)
+        root,
+        lambda r: (
+            "relay" in (r.get("ext") or ())
+            and r.get("questions_open")
+            and r.get("status") not in tickets.CLOSED
+        ),
+    ):
         for q in t.get("questions") or []:
             if q.get("kind") not in REQUEST_KINDS or q.get("answer") is not None or q.get("taken_back"):
                 continue
