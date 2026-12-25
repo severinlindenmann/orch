@@ -329,7 +329,7 @@ test('a pull request put on the ticket and a merge show as quiet lines in the ch
   t.history = [
     {text: 'Added reference https://github.com/o/r/pull/12', by: 'agent:claude', at: '2026-11-19T14:22:00Z'},
     {text: 'Merged https://github.com/o/r/pull/12 with the group https://github.com/o/r/pull/30 on green checks.', by: 'agent:merge-queue', at: '2026-11-19T16:00:00Z'},
-    {text: 'Added reference https://example.org/doc', by: 'agent:claude', at: '2026-11-19T14:23:00Z'},
+    {text: 'Added link https://example.org/doc', by: 'agent:claude', at: '2026-11-19T14:23:00Z'},
   ];
   const lines = plain(C.liveChatModel(t, 'human:lume')).filter(r => r.w === 'e').map(r => r.text);
   assert.ok(lines.includes('Pull request 12 is on the ticket'));
