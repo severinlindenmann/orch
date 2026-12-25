@@ -278,6 +278,22 @@ def _line(sp: dict) -> list[dict]:
     return [x for x in sp.get("line") or [] if isinstance(x, dict)]
 
 
+def _picked(agent: str | None) -> dict:
+    """The tool a person picked, for runs.start and a line entry; nothing when none was."""
+    return {"agent": agent} if agent else {}
+
+
+def _entry(tid: str, by: str, model: str | None, agent: str | None) -> dict:
+    """One place in the line. `agent` only when the person picked a tool: an older orch does not know it."""
+    return {
+        "ticket": tid,
+        "by": by,
+        "model": model,
+        **_picked(agent),
+        "at": tickets.now(),
+    }
+
+
 def _put_in_line(root: Path, sid: str, entries: list[dict], by: str) -> None:
     """Add tickets to the space's line (after the ones there; one already in it keeps its place)."""
     if not entries:
@@ -418,19 +434,19 @@ def run_now(root: Path, ref, items, by: str, *, model: str | None = None, agent:
                 okey = _key(root, other)
                 try:
                     startwhen.check(root, tid, okey, startwhen.DEFAULT)
-                    tickets.wait(root, tid, None, f"ticket:{okey}", by, event=startwhen.DEFAULT)
+                    tickets.wait(root, tid, None, f"ticket:{okey}", by, event=startwhen.DEFAULT, agent=agent)
                     row.update(state="after", after=okey)
                     if model:  # the person's model for it, kept on the ticket for the start after the wait
                         with contextlib.suppress(Refused):
                             tickets.set_model(root, tid, model, by)
                 except Refused as e:  # cannot happen for a fresh chain; said in its row, never half silent
                     row.update(state="line", why=str(e))
-                    line.append({"ticket": tid, "by": by, "model": model, "at": tickets.now()})
+                    line.append(_entry(tid, by, model, agent))
                 out.append(row)
                 continue
             if not _has_room(root, sp):
                 row.update(state="line")
-                line.append({"ticket": tid, "by": by, "model": model, "at": tickets.now()})
+                line.append(_entry(tid, by, model, agent))
                 out.append(row)
                 continue
             try:
@@ -440,7 +456,7 @@ def run_now(root: Path, ref, items, by: str, *, model: str | None = None, agent:
                 row.update(state="line", why=str(e))
             except Refused as e:
                 row.update(state="line", why=str(e))
-                line.append({"ticket": tid, "by": by, "model": model, "at": tickets.now()})
+                line.append(_entry(tid, by, model, agent))
             out.append(row)
         _put_in_line(root, sp["id"], line, by)
     started = [r["key"] for r in out if r["state"] == "started"]
@@ -496,7 +512,7 @@ def _start_line_locked(root: Path, sid: str, out: list[dict]) -> None:
         _drop_from_line(root, sid, stale | {tid}, "agent:automation", None)
         stale = set()
         try:
-            runs.start(root, tid, e["by"], model=e.get("model"), addons_win=True)
+            runs.start(root, tid, e["by"], model=e.get("model"), agent=e.get("agent"), addons_win=True)
             out.append({"space": sid, "ticket": tid, "key": key, "done": True})
             line = f"Run now: started {key}, a helper was free"
         except runs.Busy as ex:  # the workspace's own line has it now and starts it from there
@@ -513,7 +529,24 @@ def _start_line_locked(root: Path, sid: str, out: list[dict]) -> None:
         _drop_from_line(root, sid, stale, "agent:automation", None)
 
 
-def start_or_line(root: Path, tid: str, by: str) -> str:
+def start_woken(root: Path, tid: str, by: str, w: dict) -> str:
+    """The start after a wait fired (the watcher's pass, an event from another workspace; ORCH-4850): within
+    the space's helper limit, on the tool kept with the wait. Returns how it went, for the history line."""
+    agent = w.get("agent") if isinstance(w.get("agent"), str) else None
+    try:
+        got = start_or_line(root, tid, by, agent)
+        if got == "line":
+            return f"it {FREE_WORDS} of its space"
+        if got == "started":
+            return "a helper of its space"
+        return f"run {runs.start(root, tid, by, **_picked(agent))['run']}"
+    except runs.Busy:
+        return "it waits in line for a free slot"
+    except Exception as e:  # noqa: BLE001 - the reason goes into the history
+        return f"it could not start: {e}"
+
+
+def start_or_line(root: Path, tid: str, by: str, agent: str | None = None) -> str:
     """A ticket of a space whose after-wait was just cleared (tend's wake): start it when its space has room,
     else it waits for a free helper of the space. Returns "started", "line" or "free" (no open space: the
     caller starts it as before). runs.start's Busy and Refused go to the caller."""
@@ -527,12 +560,14 @@ def start_or_line(root: Path, tid: str, by: str) -> str:
         return "free"
     if sp.get("finished_at"):
         return "free"
-    entry = [{"ticket": tid, "by": by, "model": None, "at": tickets.now()}]
+    entry = [_entry(tid, by, None, agent)]
     try:
         with send_lock(root, sid):
             sp = spaces.load(root, sid)
             if _has_room(root, sp):
-                runs.start(root, tid, by)  # under the lock: no other start of the space takes the place
+                runs.start(
+                    root, tid, by, **_picked(agent)
+                )  # under the lock: no other start of the space takes the place
                 return "started"
             _put_in_line(root, sid, entry, by)
             return "line"
