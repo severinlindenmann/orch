@@ -134,7 +134,7 @@ the first rows without any extra work.
   cheap test answers them.
 - **Could be automated, not in CI yet (run by hand when the change touches them):** A2 (tokens only), B2 (one filled
   button), C2 (URL per view), F4 (`role=status`), G1 (labels and `autocomplete`), H3 (keyboard run, Escape), H5 touch
-  44x44, H6 (axe-core, as in `e2e/full/web/stepper.mjs`), H7 (headings, landmarks), H9 200% text, J1, J3, J4, K1
+  44x44 on add-on pages (the dashboard pages, the menu, Search and New repeat: `e2e/dash_page_health.cjs`), H6 (axe-core, as in `e2e/full/web/stepper.mjs`), H7 (headings, landmarks), H9 200% text, J1, J3, J4, K1
   (Lighthouse or a DevTools trace), L5 (`UI.stamp` only). The automatic checks above run on the master gallery only;
   product pages and mockups are checked by these hand steps and the screenshots.
 
