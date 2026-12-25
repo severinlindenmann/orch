@@ -18,12 +18,16 @@ from __future__ import annotations
 import json
 import sys
 import time
+from pathlib import Path
 
 from . import ask, authority, autopilot, flow, handover, orchcli
 from .render import clean
 from .store import Refused, Store, clock
 
 INTERVAL = 20
+# While nothing was written a pass can only meet a time that came (a grant's end, a standstill): every third turn is
+# enough for that. Each pass reads all of Factory's tickets (ORCH-5790: 800 at 10,000 tickets, all day long).
+QUIET_TURNS = 3
 STATE = "watch.json"
 FINISHED = ("done", "failed", "dropped")
 
@@ -308,10 +312,41 @@ def start_stage(root, order, stage):
     return {"order": order, "why": why, "stage": stage, "crew": crew}
 
 
-def loop(root, sleep=time.sleep):
-    while True:
+def _written(root):
+    """Moves when a ticket, a run record, a queued input, Factory's journal or what this watcher keeps is written (a
+    start that failed is tried again): orch puts a new file in the old one's place, which moves the folder's time. None when that cannot be told: never quiet then."""
+    orch = Path(root) / ".orch"
+    out = []
+    for p in (
+        "tickets",
+        "run/tickets",
+        "run/pending",
+        "addons/factory/journal.jsonl",
+        f"addons/factory/{STATE}",
+    ):
         try:
-            for w in once(root):
+            st = (orch / p).stat()
+            out.append((st.st_mtime_ns, st.st_size))
+        except FileNotFoundError:
+            out.append(None)
+        except OSError:
+            return None
+    return out
+
+
+def loop(root, sleep=time.sleep):
+    seen, turns = None, 0
+    while True:
+        now = _written(root)  # before the pass: a write during it counts for the next turn
+        if now is not None and now == seen and turns < QUIET_TURNS - 1:
+            turns += 1
+            sleep(INTERVAL)
+            continue
+        seen, turns = None, 0
+        try:
+            woke = once(root)
+            seen = None if woke else now  # a pass that failed or started something is followed by a whole one
+            for w in woke:
                 print(f"{'started' if 'stage' in w else 'woke'} {w['order']}: {w['why']}", flush=True)
         except Exception as error:  # noqa: BLE001 - nothing a pass meets may end the watcher
             print(

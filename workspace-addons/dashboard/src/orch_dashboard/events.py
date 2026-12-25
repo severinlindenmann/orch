@@ -15,6 +15,9 @@ from pathlib import Path
 READER_CACHES = frozenset(
     {"last-seen.json", "ticket-index.json", "pull-checks.json", "usage-cache.json", "needs-cache"}
 )
+# Files in .orch/run that a background pass writes once a minute with the time of its look (ORCH-5790). The page shows
+# little of them, so that part counts and not the file (Revisions.notes_mark).
+MINUTE_NOTES = frozenset({"tend.json", "own-passes.json"})
 # Folders in .orch/run that hold no state of their own: output logs, messages waiting for a helper (.jsonl) and
 # the record of the lines this computer wrote (written only together with its ticket file, which is counted).
 # They are the big ones (13,000 of 13,500 files in one workspace), and a look listed every entry in them
@@ -53,6 +56,9 @@ class Revisions:
         self.asked = time.monotonic()  # the last request for the state, or the last stream opened (ATTENTION)
         self.resting = False  # the watcher waits for the next request: its last look may be old
         self._health = None  # the login check results file in the guarded home, once found
+        self._gone = (
+            None  # (tend.json's time and size, its part that counts): read again only when it changed
+        )
         self._running = None  # (the running file's time and size, its mark): read again only when it changed
         # set by the state cache: a file change starts its background build, and the pages are told by publish()
         # when the new copy is ready (told at the change itself, every page asked while the copy was old)
@@ -106,7 +112,9 @@ class Revisions:
                 dirs[:] = [d for d in dirs if d not in READER_CACHES and d not in NOT_STATE]
             folders.append(parent)
             for name in files:
-                if name.endswith(".json") and not (parent == str(run) and name in READER_CACHES):
+                if name.endswith(".json") and not (
+                    parent == str(run) and (name in READER_CACHES or name in MINUTE_NOTES)
+                ):
                     path = os.path.join(parent, name)
                     try:
                         st = os.stat(path, follow_symlinks=False)
@@ -124,6 +132,7 @@ class Revisions:
             except OSError:
                 pass
         rows.append(("running", repr(self.running_mark()), 0))
+        rows.append(("notes", repr(self.notes_mark()), 0))
         # add-ons made in this workspace (ORCH-4321): a helper makes or changes one while the page is open, and
         # its Made here row, banner and changed card show at once, not with the 120 s safety rebuild
         from .data import _own_files_mark
@@ -131,6 +140,27 @@ class Revisions:
         rows.append(("own-addons", repr(_own_files_mark(self.root)), 0))
         self.folders = folders
         return hashlib.sha256(repr(sorted(rows)).encode()).hexdigest()
+
+    def notes_mark(self):
+        """What the page shows of the MINUTE_NOTES: the tickets orch continued already (core tend.continues: their
+        row on Home), and whether the background service looks after this workspace (core ownpasses.runs_here)."""
+        gone = ()
+        with contextlib.suppress(Exception):
+            path = Path(self.root) / ".orch" / "run" / "tend.json"
+            st = os.stat(path)
+            key = (st.st_mtime_ns, st.st_size, st.st_ino)
+            if self._gone is None or self._gone[0] != key:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                self._gone = (
+                    key,
+                    tuple(sorted((k, repr(v)) for k, v in data.items() if k.startswith("gone:"))),
+                )
+            gone = self._gone[1]
+        with contextlib.suppress(Exception):
+            from orch import ownpasses
+
+            return gone, ownpasses.runs_here(self.root)
+        return gone, None
 
     def running_mark(self):
         """Which add-ons of this workspace run now, as (add-on, pid) pairs (ORCH-2149): one started again or

@@ -195,3 +195,33 @@ def test_a_file_changed_in_place_is_still_seen(tmp_path):
     finally:
         rev.leave()
         rev.close()
+
+
+def test_the_minute_notes_of_the_background_passes_are_no_change(tmp_path):
+    """ORCH-5790: the helper watcher and the background service write when they last looked, once a minute. Each write
+    started a build of the whole state, 5 to 8 processor seconds at 10,000 tickets, twice a minute with nothing going
+    on. What the page shows of these files still counts: which ticket was continued already."""
+    root = _ws(tmp_path)
+    rev = Revisions(root)
+    run = root / ".orch" / "run"
+    _touch(run / "tend.json", json.dumps({"t_aaaaaa": {"at": 1}}))
+    _touch(run / "own-passes.json", json.dumps({"asked": {"at": 1, "from": "automation"}}))
+    before = rev.fingerprint()
+    _touch(run / "tend.json", json.dumps({"t_aaaaaa": {"at": 2}, "looked": {"at": 2}}))
+    _touch(run / "own-passes.json", json.dumps({"asked": {"at": 2, "from": "automation"}}))
+    assert rev.fingerprint() == before
+    _touch(run / "tend.json", json.dumps({"gone:t_aaaaaa": {"done": 1}}))
+    assert rev.fingerprint() != before
+    _touch(run / "tend.json", "{broken")
+    assert rev.fingerprint() == before
+
+
+def test_the_background_service_that_starts_or_stops_looking_is_a_change(tmp_path, monkeypatch):
+    """Settings says whether a switch that is on does anything here (core ownpasses.runs_here)."""
+    from orch import ownpasses
+
+    rev = Revisions(_ws(tmp_path))
+    monkeypatch.setattr(ownpasses, "runs_here", lambda root: False)
+    before = rev.fingerprint()
+    monkeypatch.setattr(ownpasses, "runs_here", lambda root: True)
+    assert rev.fingerprint() != before

@@ -26,9 +26,10 @@ MAX_AGE = 2.0  # without a revision watcher the copy is this old at most
 # with a watcher: a poll that changed nothing costs no process; time-based values refresh this often
 SAFETY_AGE = 120.0
 # ... and on a big workspace less often: a refresh nobody asked for may take 1/SAFETY_COST of one processor at
-# most. A build of 30 s (10,000 tickets) comes every 10 minutes instead of every 2 (ORCH-2687); a build under
-# 6 s keeps the 120 s. A changed file or a click still builds at once.
-SAFETY_COST = 20
+# most. A build of 6 s (10,000 tickets) comes every 4 minutes instead of every 2 (ORCH-2687); a build under
+# 3 s keeps the 120 s. A changed file or a click still builds at once. 40, not 20 (ORCH-5790): with nothing going on
+# this refresh alone was half of what all of orch may use at rest.
+SAFETY_COST = 40
 # rest between two background builds: helpers that change files every second do not keep a build running
 # without a pause (one build is a dozen `orch` processes)
 MIN_GAP = 0.5
@@ -179,7 +180,7 @@ class StateCache:
         self.rebuild = threading.Lock()  # single flight for a synchronous rebuild after a change
         self.patching = threading.Lock()  # one quick copy at a time (see patch() and patch_click())
         self.waiting: list[_Click] = []  # the clicks on a ticket that wait for the next quick copy
-        self.took = 0.0  # seconds the last full build took (see SAFETY_COST)
+        self.took = 0.0  # seconds the last full build took, of the clock or the processor (see SAFETY_COST)
         self.gen = 0  # bumped by every put(): a rebuild started earlier never overwrites a newer copy
         self.dirty = False  # a change arrived: the background builder builds (once more)
         self.ended = 0.0  # when the last background build ended (MIN_GAP)
@@ -284,9 +285,9 @@ class StateCache:
         tickets: dict = {}
         sig = self._files_look(tickets)  # before the read: a change during the build makes the copy stale
         addons = _addons_mark(self.root)  # before the read too: see write_saved
-        began = time.monotonic()
+        began, cpu = time.monotonic(), time.process_time()
         state = load_state(self.root, orch_bin=self.orch_bin, with_settings=True)
-        self.took = time.monotonic() - began
+        self.took = max(time.monotonic() - began, time.process_time() - cpu)  # it reads side by side
         with self.lock:
             self.looks[sig] = tickets  # the ticket files this build saw (see _tickets_same)
             while len(self.looks) > 4:
