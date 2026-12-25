@@ -75,7 +75,7 @@ final class StatusRefsUITests: XCTestCase {
         shot(app, "5-reference-opened")
     }
 
-    /// Mobile mode off: no empty banner row. General sits right below the header (workspace screen) and the search field right
+    /// Mobile mode off: no empty banner row. The pinned row, then General sit right below the header (workspace screen) and the search field right
     /// below the title row (chats list).
     func testNoEmptyBannerGapWithMobileModeOff() {
         let app = launch("ws_pilatus001")
@@ -83,7 +83,10 @@ final class StatusRefsUITests: XCTestCase {
         XCTAssertTrue(general.waitForExistence(timeout: 20))
         XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'mobile-mode-banner-'")).firstMatch.exists)
         let nav = app.navigationBars.firstMatch
-        XCTAssertLessThan(general.frame.minY - nav.frame.maxY, 40, "General sits right below the header")
+        let pinned = el(app, "start-ws_pilatus001")   // ORCH-5922: the pinned pages sit between the header and General
+        XCTAssertTrue(pinned.exists, "the pinned row shows")
+        XCTAssertLessThan(pinned.frame.minY - nav.frame.maxY, 40, "the pinned row sits right below the header")
+        XCTAssertLessThan(general.frame.minY - pinned.frame.maxY, 40, "General sits right below the pinned row")
         shot(app, "7-workspace-no-gap")
         app.terminate()
 
