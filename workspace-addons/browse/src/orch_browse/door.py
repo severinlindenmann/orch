@@ -614,9 +614,9 @@ class Door:
     def claim(self, tid: str, ticket: str) -> None:
         """The tab is this ticket's from now on, and so is every tab it opened before anyone knew that."""
         self.owner[tid] = ticket
-        if tid in self.persons:  # a helper's tab that came late: never the person's, never on top of them
+        if self.theirs:  # a helper's tab that came late: never the person's, never left over their page
             self.persons.discard(tid)
-            self._spawn(self._person_in_front())
+            self._spawn(self._reject(tid))
         if tid in self.infos:
             self._log_host(tid, ticket)
         for c in list(self.clients):
@@ -685,6 +685,8 @@ class Door:
         await asyncio.gather(*(c.task for c in gone), return_exceptions=True)
         while self.opening and asyncio.get_running_loop().time() < deadline:
             await asyncio.sleep(0.05)
+        if self.opening:  # a helper's tab is still on its way: it could open over the person's page
+            raise TimeoutError
         self.theirs = True
 
     def release(self) -> None:
@@ -729,8 +731,10 @@ class Door:
         await self._person_in_front()
 
     async def _person_in_front(self) -> None:
-        for t in list(self.persons & self.infos.keys()):
-            if await self._shows(t):
+        mine = [t for t in self.infos if t in self.persons]
+        front = [t for t in mine if await self._shows(t)] or mine[-1:]  # none shows: the newest
+        for t in front:
+            with contextlib.suppress(Refuse):  # closed by itself meanwhile
                 await self.link.call("Target.activateTarget", {"targetId": t})
 
     async def close_persons(self) -> None:

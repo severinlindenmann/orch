@@ -65,3 +65,12 @@ Design note: `contracts/addons/browse/signin-design.md`.
 - While your own browser runs its live view uses the master's own words (`UI.browserView({own: true})`): "Your
   browser is open" with "Use this browser", then "You are using your browser. What you type goes to the site, not
   to orch." with Small view and Close browser. No helper is named and there is no Give back.
+
+## ticket-screen.html: the workspace's one browser, Watch or Control (ORCH-4536, the owner's pick A, Linux only)
+- On the ticket whose helper has a page there, full width above the steps, and on the Browser page as "The shared
+  browser". Drawn by the master's `UI.screenView`; the page only stands in for the connection.
+- `?state=`: `connecting`; `watching` ("You are watching. Nothing you press reaches the browser.", Watch | Control, Hide);
+  `asks` (the helper's words and Take control); `controlling` (fills the window: "You are in control. Helpers wait. …", Give back,
+  Stop browser; the bar sits at the bottom on a phone, with Keyboard on a touch screen); `other` (Control here);
+  `waits` (the page that had control was closed: Give back, Control again); `stopped`. Hide leaves one button, "Watch the browser".
+- A Mac keeps the browser's own window and the small live preview; it shows none of this.

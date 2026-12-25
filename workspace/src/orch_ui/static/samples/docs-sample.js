@@ -2133,6 +2133,84 @@ window.DOCS_SAMPLE = {
    "background": false
   },
   {
+   "id": "browse-shared",
+   "icon": "eye",
+   "title": "Shared browser: watch or control",
+   "one": "On Linux a workspace can keep one browser that stays signed in; you watch it in the dashboard, or take control.",
+   "steps": [
+    {
+     "who": "helper",
+     "text": "A helper opens a page in the workspace's one browser",
+     "detail": "All tickets share this browser and its sign-ins. It runs on a screen of its own that nothing outside this computer can reach."
+    },
+    {
+     "who": "orch",
+     "text": "Shows it live on that ticket and on the Browser page",
+     "detail": "The picture comes through the dashboard and its sign-in. It opens to watch: orch drops every key and click of a watcher. Only the owner sees it, and the view ends when they sign out."
+    },
+    {
+     "who": "you",
+     "text": "You press Control",
+     "detail": "For example to sign in to a site. One page controls at a time; Control here moves it from another page of yours."
+    },
+    {
+     "who": "orch",
+     "text": "Lets the helper's step finish, then keeps helpers out",
+     "detail": "A step under way gets up to 10 seconds. You get the page in a window of your own; the helpers' pages stay as they are."
+    },
+    {
+     "who": "you",
+     "text": "You use the browser, then press Give back",
+     "detail": "What you type goes to the site, not to orch. When your page closes or the connection drops, helpers go on waiting until you give back or stop the browser."
+    },
+    {
+     "who": "orch",
+     "text": "Closes your pages, lets helpers in and notes it on the ticket",
+     "detail": "Your sign-in stays, and helpers can use it. The ticket says who controlled the browser from when to when, never what was typed.",
+     "end": true
+    }
+   ],
+   "good": [
+    "On a Mac the browser is a window on that computer; watch and control in the dashboard work on Linux.",
+    "Files of the computer and the browser's settings pages do not open in it, for you or a helper.",
+    "No AI call in any of this: a program decides who has the browser."
+   ],
+   "related": [
+    "browse",
+    "safety"
+   ],
+   "tech": {
+    "cmds": [
+     [
+      "orch browse real status",
+      "whether the shared browser runs and can be shown"
+     ],
+     [
+      "orch browse real stop",
+      "close it; sign-ins stay"
+     ]
+    ],
+    "files": [
+     [
+      "<orch home>/browse/<workspace>/profile/",
+      "the shared browser's sign-ins, as sensitive as a password"
+     ],
+     [
+      "<orch home>/browse/<workspace>/state.json",
+      "open or closed, the tickets in it, who has control"
+     ]
+    ],
+    "live": [
+     "self"
+    ]
+   },
+   "group": "addon",
+   "addon": "browse",
+   "on": true,
+   "running": false,
+   "background": false
+  },
+  {
    "id": "context",
    "icon": "box",
    "title": "Context",

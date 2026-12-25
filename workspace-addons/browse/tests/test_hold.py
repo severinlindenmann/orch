@@ -164,6 +164,18 @@ def test_the_lease_ends_and_a_closed_browser_holds_nobody():
     run(test)
 
 
+def test_no_control_while_a_helpers_tab_is_still_on_its_way(monkeypatch):
+    async def go():
+        monkeypatch.setattr("orch_browse.door.FINISH_SECONDS", 0.1)
+        door = Door(lambda _k: None, None)
+        door.opening = 1
+        with pytest.raises(TimeoutError):
+            await door.hold()
+        assert not door.theirs
+
+    asyncio.run(go())
+
+
 def test_a_helpers_page_opens_nothing_over_the_person():
     """Its planted popup closes at once and is nobody's; the person's own popup (a sign-in window) stays theirs."""
 
@@ -199,7 +211,8 @@ def test_a_helpers_page_opens_nothing_over_the_person():
         assert door.persons == {"mine", "signin"} and door.tabs_of("t_1") == ["helper", "late"]
         await made("later")  # Chromium answered only now
         door.claim("later", "t_1")
-        assert door.persons == {"mine", "signin"}
+        await asyncio.gather(*door.tasks)
+        assert door.persons == {"mine", "signin"} and ("Target.closeTarget", "later") in calls
 
     asyncio.run(go())
 
