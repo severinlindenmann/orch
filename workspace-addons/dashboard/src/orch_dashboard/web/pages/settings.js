@@ -807,7 +807,9 @@ function syncCard(settings) {
   if (!syncUi.loading && !syncUi.timer) queueMicrotask(syncLoad);  // then every 15 s while Settings is open
   const cur = syncNow(), saved = syncSaved(card), changed = !!card && !syncSame(cur, saved), off = !card || syncUi.busy;
   const paused = card?.shown === 'paused', blocked = paused || !!card?.public;
-  const radios = SYNC_WHERE.map(([value, label, says]) => {
+  // ORCH-5101: another place is offered only when Backup can save it here; one already in use stays shown
+  const places = SYNC_WHERE.filter(([value]) => value !== 'remote' || card?.remote_allowed !== false || saved.where === 'remote');
+  const radios = places.map(([value, label, says]) => {
     const radio = h('input', {type:'radio', name:'sync-where', value, 'data-sync-where':value, 'data-key':'sync-where-' + value, disabled:off});
     radio.checked = !!card && cur.where === value;  // no choice is shown before the real status is read (ORCH-287)
     radio.addEventListener('change', () => { syncUi.draft = {...syncNow(), where:value}; render(); });
