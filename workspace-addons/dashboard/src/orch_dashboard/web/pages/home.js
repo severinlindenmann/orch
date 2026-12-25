@@ -682,8 +682,9 @@ function startHereCard(helper, fill) {
 const WORK_FIRST = 20;
 function workRows(failed, stopped) {
   const rows = [...failed.map(([t, sf]) => () => startFailedRow(t, sf)), ...stopped.map(g => () => stoppedRow(g.row))];
-  // the mark draws more only once seen: without an observer every row shows
-  const paged = typeof moreMark === 'function' && typeof capOf === 'function' && typeof IntersectionObserver === 'function';
+  // the mark draws more only once seen: without an observer every row shows. moreMark and capOf (pages/tickets.js) are
+  // always there when Home draws: asking for them by typeof here would cost the page one more file (server.py, bundles)
+  const paged = rows.length > WORK_FIRST && typeof IntersectionObserver === 'function';
   const cap = paged ? capOf('home-work', WORK_FIRST) : rows.length, hidden = Math.max(0, rows.length - cap);
   const more = hidden ? moreMark('home-work', hidden, null, WORK_FIRST) : null;
   more?.setAttribute('data-counts', String(hidden));

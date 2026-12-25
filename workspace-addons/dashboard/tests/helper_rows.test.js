@@ -178,7 +178,7 @@ test('a long Blocked now draws 20 rows first and the next ones when its end is s
   Object.assign(c, {render() { draws++; }, loadFinished() {}, startHost:() => null});
   const stopped = Array.from({length:45}, (_, i) => ({row:{...GONE, id:'core:gone:t_row' + i, ticket:'t_row' + i}}));
   const work = () => { c.stopped = stopped; return vm.runInContext('workRows([], stopped)', c); };
-  assert.equal(work().rows.length, 45, 'without the mark or an observer every row shows');
+  assert.equal(work().rows.length, 45, 'without an observer every row shows');
   const H = c.h;
   c.h = (...a) => { const n = H(...a); n.setAttribute = (k, v) => { n.attrs[k] = v; }; return n; };
   c.IntersectionObserver = class {};
