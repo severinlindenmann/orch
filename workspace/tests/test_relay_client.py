@@ -1851,20 +1851,28 @@ def test_workspace_reply_continues_the_ticket_we_wrote_from(proj, run, rel, new_
 
 
 def _flood_sent_log_with_phone_notes(proj, n=450):
+    """n phone notes in the sent log. One goes through record_sent; the others are copies of its line with their
+    own id, written at once. Each record_sent is a guarded private write (about 1,100 file lookups): 450 of them
+    took nearly all of this test's time, up to 180 s on a slow Windows runner."""
     from orch import relay_view
 
-    for i in range(n):
-        relay_view.record_sent(
-            proj,
-            {
-                "id": f"m_note{i:012d}",
-                "to": PHONE,
-                "type": "text",
-                "created_at": "2026-11-26T10:00:00Z",
-                "ticket": "t_other1",
-                "body": {"text": "Tasks: 1 of 2", "update": {"kind": "note"}},
-            },
-        )
+    relay_view.record_sent(
+        proj,
+        {
+            "id": "m_note000000000000",
+            "to": PHONE,
+            "type": "text",
+            "created_at": "2026-11-26T10:00:00Z",
+            "ticket": "t_other1",
+            "body": {"text": "Tasks: 1 of 2", "update": {"kind": "note"}},
+        },
+    )
+    path = relay_view._sent_path(proj)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    note = json.loads(lines[-1])
+    assert note["to"] == PHONE and note["update"] == "note"
+    lines += [json.dumps({**note, "id": f"m_note{i:012d}"}) for i in range(1, n)]
+    path.write_text("\n".join(relay_view._kept(lines)) + "\n", encoding="utf-8")
 
 
 @pytest.mark.parametrize("kind", ["result", "question", "failure", "stopped"])
