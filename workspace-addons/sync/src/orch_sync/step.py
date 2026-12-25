@@ -288,6 +288,39 @@ def validate_tree(root, tree):
         raise repo.Refused("Too much to sync")
 
 
+_CORE_CLEAN = {}  # {(path, blob id): True}: the core's check found nothing in it (per process, as _CLEAN)
+NAMED = 20  # this many files of one pass are named in its pause; the next pass names the next ones
+
+
+def check_unsent(root, tree, url, state):
+    """ORCH-5832: what this pass would send and the remote does not have yet also goes through the core's own check.
+    Pauses with every file it finds something in. What is there already is not asked about again: it has left, so a
+    workspace that syncs since before this check goes on."""
+    same = state.get("remote_url") == url  # another address has nothing of this yet
+    sent = entries(root, oid(root, "refs/remotes/origin/orch-state")) if same else {}
+    there = {e[1] for e in sent.values()}
+    todo = {}
+    for path, e in entries(root, tree).items():
+        if e[1] not in there and (path, e[1]) not in _CORE_CLEAN:
+            todo.setdefault(e[1], []).append(path)
+    found = []
+    for oid_, data in blobs(root, todo, sizes(root, todo)):
+        for path in todo[oid_]:
+            if not scan.core_finds(path, data):  # nothing at all: also true for another address
+                if len(_CORE_CLEAN) >= _CLEAN_MAX:
+                    _CORE_CLEAN.clear()
+                _CORE_CLEAN[(path, oid_)] = True
+            elif (
+                path not in sent
+                or not paths.TICKET.fullmatch(path)
+                or scan.core_finds(path, data, blob(root, sent[path]))
+            ):
+                found.append(path)
+    if found:
+        found = sorted(found)[:NAMED]
+        raise pause.Pause(f"Not synced: {found[0]}: secret", found)
+
+
 def deletions(old, new, root=None, *, allowed=frozenset()):
     """Pause when many files of tickets go. `allowed`: "path:blob" of removals a person allowed (pause.deletable):
     they count for nothing here."""
@@ -1138,6 +1171,8 @@ def _run(root, reason, now, remote_allowed):
                             head = pending["new"]
                         repo.safe(root, "run/sync/pending.json").unlink()
                     tree = stage(root, head, index, state, now)
+                    if network:
+                        check_unsent(root, tree, url, state)
                     if not head or tree != oid(root, head + "^{tree}"):
                         new = commit(root, tree, [head], now)
                         repo.git(root, "update-ref", "refs/heads/orch-state", new, head or "0" * 40)
