@@ -172,7 +172,8 @@ def _finished(root: Path, tid: str) -> bool:
 def today(root: Path) -> dict:
     """{"limit", "used", "held", "by_task": {task: dollars}, "runs", "blind", "state":
     off|ok|small|full}. off: no AI, no limit is set; small: over STEP_DOWN; full: the limit is reached (or the
-    numbers cannot be read); held: room kept for helpers at work; blind: it started one whose cost cannot be counted."""
+    numbers cannot be read); held: room kept for helpers at work; blind: the cost of one
+    cannot be counted."""
     root = Path(root)
     _roll(root)
     return _today(root, _read(root))
