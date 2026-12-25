@@ -165,7 +165,12 @@ and helpers: what is running, what waits for your answer, starting, reminding or
 It has the rights of a normal helper and starts a separate helper for real work on a ticket. It asks you before
 anything that cannot be undone, costs money, touches production or is visible outside.
 
-**Use it:** open the **Live** page, press **New** and choose **Manager**. Write in **Message the Manager**. It uses
+**Its page:** **Manager** in the dashboard's menu. Turn it on there. You see what needs you, what it did (with Undo),
+what it used today, and its tasks with what each may do by itself: Off, Tells me, Asks first or Alone. Under **Cost**
+you set the most it may use a day; without a limit it uses no AI and only tells you what it finds. While it is on,
+Home shows a short report.
+
+**Talk to it:** press **Talk to it** on its page (needs the Live page), or open **Live**, press **New** and choose **Manager**. Write in **Message the Manager**. It uses
 paid helper time, which counts under the Manager's limit for the day when you set one.
 
 Its session closes when it is quiet. The next one is a new conversation that starts with the Manager's memory page, so

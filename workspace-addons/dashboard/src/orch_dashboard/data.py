@@ -2440,6 +2440,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         agents_may_finish,
         auto_reviewer_on,
         away_on,
+        manager_on,
         copies_max,
         copies_mode,
         copy_setup,
@@ -2477,6 +2478,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "auto_reviewer_on": auto_reviewer_on(root),  # ORCH-424: new tickets start without human review
         "reviewer_kinds": reviewer_kinds(root),  # ORCH-645: the kinds it accepts by itself
         "away_on": away_on(root),  # ORCH-425: Away mode, the Review page's second switch
+        "manager_on": manager_on(root),  # ORCH-4697: the Manager looks after its tasks here
         "reviewer_propose_on": reviewer_mode(root) == "propose",  # owner 25 Nov: nothing closes by itself
         "decision_first_on": decision_first_on(root),  # ORCH-2182: Review cards lead with the decision
         "reviewer_on": reviewer_on(root),  # Settings: "Accept small finished work for me" (workflow.reviewer)

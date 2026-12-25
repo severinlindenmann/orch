@@ -753,6 +753,7 @@ function home() {
     working.length ? workingCard(working) : null,
     typeof homeAddonCards === 'function' ? homeAddonCards() : null,   // ORCH-4320: add-on cards ([[home_card]])
     doneTodayRow(all),
+    typeof managerReport === 'function' ? managerReport() : null,  // ORCH-4697
     alsoCard);
 }
 // ORCH-3401: {count, tickets}: the one Blocked count (the core's counts.blocked) and how many of it are blocked tickets

@@ -43,7 +43,7 @@ function liveEndWords(name, kind) {
   const who = String(name || '').trim() || (kind === 'terminal' ? 'the plain terminal' : 'this session');
   return kind === 'terminal'
     ? {ask:'End ' + who + '?', why:'The terminal closes. Its output is not kept.', done:'Plain terminal closed.'}
-    : {ask:'End ' + who + '?', why:'It stops now. Its conversation is kept: continue it later, or reopen it from History.',
+    : {ask:'End ' + who + '?', why:kind === 'manager' ? 'It stops now. What was said is in History; the next one starts new.' : 'It stops now. Its conversation is kept: continue it later, or reopen it from History.',
       done:who.charAt(0).toUpperCase() + who.slice(1) + ' ended. Its conversation is in History.'};
 }
 // ORCH-1362 (UX checklist D5): Stop is never greyed. Pressed while nothing runs, it says so and what to do instead.
@@ -200,7 +200,7 @@ if (typeof module === 'object' && module.exports) {
     } else if (what === 'restart' || what === 'start') {
       // Start again ends first; when the end worked and only the start failed, Try again only starts
       const r = what === 'start' ? {ok:true} : await liveEndRun(id, m.endOp), r2 = r.ok ? await liveEndRun(id, m.startOp) : r;
-      if (r2.ok) toast('Started again. It goes on with the same conversation.', 'ok');
+      if (r2.ok) toast(m.kind === 'manager' ? 'Started again, with a new conversation.' : 'Started again. It goes on with the same conversation.', 'ok');
       else window.liveFail(r2.text, r.ok ? 'Could not start it again.' : 'Could not end it to start it again.', again(r.ok ? 'start' : 'restart'));
     }
   }
