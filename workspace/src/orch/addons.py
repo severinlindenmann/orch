@@ -1178,6 +1178,14 @@ def _warm_uv_cache(args: list[str], plan: dict | None) -> None:
         shutil.rmtree(stage, ignore_errors=True)
 
 
+def _registry_bytes() -> bytes | None:
+    """The add-on list file as it is on disk now (None: no file, or unreadable)."""
+    try:
+        return registry_path().read_bytes()
+    except OSError:
+        return None
+
+
 def _install_tool(entries: list[dict], why: str = "") -> list[dict]:
     from orch import home as orch_home
 
@@ -1189,12 +1197,20 @@ def _install_tool(entries: list[dict], why: str = "") -> list[dict]:
     if winfinish.updating(home()):  # another reinstall runs: refuse before the long download, not after it
         raise Refused("orch is still updating. Try again in a moment.")
     first = _tool_args(entries)
+    listed = _registry_bytes()
     _warm_uv_cache(first, plan)  # the slow download, while orch still answers (ORCH-3398)
     with contextlib.ExitStack() as stack:
         try:
             stack.enter_context(winfinish.replacing(home(), why))
         except winfinish.Busy:  # an expected refusal (another reinstall runs), not a crash
             raise Refused("orch is still updating. Try again in a moment.") from None
+        if _registry_bytes() != listed:
+            # the download ran without the marker, so another add-on command finished meanwhile; `first`
+            # no longer holds what the list names and would take its package away again (ORCH-5526)
+            raise Refused(
+                "The add-on list changed while orch was downloading, so nothing was installed. "
+                "Run the command again."
+            )
         stack.enter_context(_pinned_tool_dir(Path(sys.prefix), plan is not None))
         kept = None
         if plan is not None:  # keep the old orch: uv removes it before it installs the new one
@@ -2449,6 +2465,20 @@ def _record_for(root: Path, name: str, wid: str, reg: list[dict] | None = None) 
     return rec
 
 
+def _said_here(e: dict, root: Path, wid: str | None, name: str) -> bool:
+    """A yes to `name` in this workspace. A duplicated folder has the same workspace id as the first one: each
+    has its own yes, so the duplicate never turns an add-on on or off there."""
+    if e.get("workspace_id") != wid or e.get("name") != name:
+        return False
+    other = e.get("workspace")
+    try:  # by identity: on macOS and Windows one folder has several spellings
+        if not isinstance(other, str) or os.path.samefile(other, root):
+            return True
+        return read_local_id(Path(other)) != wid
+    except (OSError, ValueError):
+        return True  # gone or not readable: never a yes that outlives a no
+
+
 def record_consent(root: Path, name: str, reg: list[dict] | None = None) -> None:
     """The user turned `name` on in this workspace, on THIS machine (not from a file that arrived by git).
     reg: the add-on list as it will be once a pending install is done (default: as it is now)."""
@@ -2460,16 +2490,14 @@ def record_consent(root: Path, name: str, reg: list[dict] | None = None) -> None
         for e in _consents_to_change()
         if isinstance(e.get("workspace"), str)
         and Path(e["workspace"]).is_dir()
-        and not (e.get("workspace_id") == wid and e.get("name") == name)
+        and not _said_here(e, root, wid, name)
     ]
     _write_consents([*keep, rec])
 
 
 def drop_consent(root: Path, name: str) -> None:
     wid = workspace_id(root)
-    _write_consents(
-        [e for e in _consents_to_change() if not (e.get("workspace_id") == wid and e.get("name") == name)]
-    )
+    _write_consents([e for e in _consents_to_change() if not _said_here(e, root, wid, name)])
 
 
 def _stale_consent(root: Path, name: str) -> bool:
@@ -2548,6 +2576,19 @@ def not_on_message(root: Path, name: str) -> str:
             "Settings, Add-ons, Made here, Turn on."
         )
     if name in listed(root):
+        from orch import home as orch_home
+
+        state, old = orch_home.binding_check(root)
+        if state == "moved":
+            return (
+                f"This folder was moved here from {old}, so its add-ons are off. Turn them on again: run "
+                f"{orch_home.MOVE_HERE} yourself in a terminal in this folder."
+            )
+        if state == "copy":
+            return (
+                f"This folder is a copy of {old}, so {name} is off here. Work in {old}, or turn it on here "
+                f"too: orch addon add {name}"
+            )
         here = f"Add-on {name} is listed for this workspace but not turned on here."
         bad = consent_problem(root)
         if bad and name not in bad["off"]:  # the record comes first: adding would be refused or not enough

@@ -199,7 +199,7 @@ def require_human(question: str, what: str, by: str | None = None) -> None:
         if sys.stdin.readline().strip().lower() in ("y", "yes"):
             return
         raise Refused(f"Not confirmed. {what} was not done.")
-    raise Refused(f"Only a human can do this ({what}). Ask the human to run it themselves.")
+    raise Refused(f"Only a person can do this ({what}). Ask the person to run it themselves.")
 
 
 def current_actor(explicit: str | None = None) -> str:
@@ -385,11 +385,12 @@ def next_key(root: Path) -> str:
         last = _counter_last(root)
         from orch import ticketindex
 
-        for t in ticketindex.rows(root):  # the keys from the index, not every ticket file (ORCH-521)
-            m = _KEY_RE.match(str(t.get("key") or ""))
-            if m:
-                last = max(last, int(m.group(2)))
-        last = max(last, _highest_in_unlisted(root))  # a broken file still holds its number (ORCH-3978)
+        with ticketindex.reuse():  # one look at the ticket files for both reads (ORCH-5826)
+            for t in ticketindex.rows(root):  # the keys from the index, not every ticket file (ORCH-521)
+                m = _KEY_RE.match(str(t.get("key") or ""))
+                if m:
+                    last = max(last, int(m.group(2)))
+            last = max(last, _highest_in_unlisted(root))  # a broken file still holds its number (ORCH-3978)
         n = last + 1
         tmp = p.with_name(f"{p.name}.{secrets.token_hex(4)}.tmp")
         try:
@@ -861,7 +862,7 @@ def _is_person(by: str) -> bool:
 SYSTEM = "system"
 
 
-CLOSED_AGENT = "This ticket is closed, so the agent can't change it."
+CLOSED_AGENT = "This ticket is closed, so the helper can't change it."
 
 
 class ClosedRefused(Refused):
@@ -1962,6 +1963,49 @@ def _check_can_finish(ticket: dict, root: Path | None = None) -> None:
         )
 
 
+def reads_a_pull(ticket: dict) -> bool:
+    """A review ticket orch made itself (a security review, the Reviewer's second look): the pull request it
+    links is the one it reads, never its own work."""
+    from orch import lookreview, secreview  # both import this module
+
+    return str(ticket.get("title") or "").startswith((secreview.TITLE.split("#")[0], lookreview.TITLE))
+
+
+def unmerged_pulls(ticket: dict) -> list[str]:
+    """ORCH-5893: the ticket's linked pull requests still to be merged, as orch last saw them: its
+    work has not arrived, so it is not Done yet. None for a review orch made itself (reads_a_pull): that merge
+    waits for the review. One GitHub does not find is nothing to wait for."""
+    if reads_a_pull(ticket):
+        return []
+    out: list[str] = []
+    for r in ticket.get("refs") or []:
+        if not isinstance(r, dict) or r.get("kind") != "github-pr":
+            continue
+        m = PR_WAIT_URL.match(str(r.get("url") or "").strip())
+        if m and r.get("status") not in (*PR_FINAL, "not found") and m.group(0) not in out:
+            out.append(m.group(0))
+    return out
+
+
+def unmerged_text(urls: list[str]) -> str:
+    """ "pull request #12 is not merged yet", or how many."""
+    if len(urls) == 1:
+        return f"pull request #{urls[0].rsplit('/', 1)[-1]} is not merged yet"
+    return f"{len(urls)} pull requests are not merged yet"
+
+
+def _check_merged(ticket: dict) -> None:
+    pulls = unmerged_pulls(ticket)
+    if not pulls:
+        return
+    key = ticket.get("key") or ticket.get("id") or "<ticket>"
+    raise Refused(
+        f"Not done: {unmerged_text(pulls)}. Wait for the merge: orch wait {key} --on pr:{pulls[0]}",
+        hint=f"orch wait {key} --on pr:{pulls[0]}\n"
+        f"Merged or closed already: orch ref set {key} <n> --status merged",
+    )
+
+
 def _open_questions(ticket: dict) -> list[str]:
     """Plain questions nobody answered yet (an add-on's own questions are its business). Ideas left for later
     (ORCH-2186, `left_from`) wait for the person without holding up the ticket."""
@@ -2185,6 +2229,8 @@ def _finish_target(root: Path, ticket: dict, status: str, by: str, person: bool 
             line = f"{by} finished the work and sent it to Review"
             add_history(ticket, by, line, moved=(ticket["status"], "review"))
             return "review", by
+        if ticket["status"] != "done":
+            _check_merged(ticket)  # ORCH-5893: only here it would really be Done
     return status, by
 
 
@@ -2211,7 +2257,7 @@ def _check_waits_on_something(root: Path, ticket: dict) -> None:
     )
 
 
-AGENT_FINISH_TEXT = "finished by the agent (agents may finish is on)"
+AGENT_FINISH_TEXT = "finished by the helper (helpers may finish is on)"
 
 
 def _note_agent_finish(ticket: dict, actor: str) -> None:
@@ -2372,7 +2418,7 @@ def answer_for_owner(root: Path, tid: str, qid: str, digest: str, why: str, away
                 raise Refused(f"{qid} waits for the owner: the words it quotes changed since.")
         rec = q.get("recommended")
         if not rec or rec not in q["options"]:
-            raise Refused(f"{qid} has no recommended answer.")
+            raise Refused(f"{qid} has no suggested answer.")
         answer = rec
         # Away mode, a choice card: the same decision a person's pick records
         if isinstance(q.get("card"), dict):
@@ -2768,12 +2814,12 @@ def wait_for_start(root: Path, tid: str, reason: str, by: str) -> None:
         if ticket["status"] != "active":
             return NO_WRITE
         ticket["status"] = "waiting"
-        ref = (reason.strip() or "The agent did not start")[:200]
+        ref = (reason.strip() or "The helper did not start")[:200]
         ticket["waiting_on"] = {"kind": "external", "ref": ref, "start": True}
         history.created("waits", ticket["waiting_on"])  # ORCH-5298: set on this computer (renew.go_on asks)
         if by.startswith("agent:") and by[6:].strip():  # ORCH-4159: the page names the helper that ran
             ticket["waiting_on"]["agent"] = by[6:].strip()[:60]
-        add_history(ticket, by, "Waiting: the agent is not up")
+        add_history(ticket, by, "Waiting: the helper is not up")
 
     try:
         apply_op(root, tid, op, by=SYSTEM)
@@ -2817,7 +2863,7 @@ def resume_after_start_wait(root: Path, tid: str, by: str) -> None:
             return NO_WRITE
         ticket["status"] = "active"
         ticket["waiting_on"] = None
-        add_history(ticket, by, "The agent is up")
+        add_history(ticket, by, "The helper is up")
 
     try:
         apply_op(root, tid, op, by=SYSTEM)
@@ -5334,12 +5380,12 @@ def ref_add(
             if all(result.get(k) == v for k, v in value.items()):
                 return NO_WRITE
             result.update(value)
-            verb = "Changed reference"
+            verb = "Changed link"
         else:
             result = {**value, "at": now(), "by": by}
             values.append(result)
             history.created("refs", result)  # the ref-add point: this exact object is core's
-            verb = "Added reference"
+            verb = "Added link"
         if value.get("local"):
             refs.write_local(root, ticket["id"], values)
             return NO_WRITE
@@ -5385,14 +5431,14 @@ def ref_remove(root: Path, tid: str, target: str, by: str) -> tuple[dict, dict]:
             None,
         )
         if result is None:
-            raise Refused(f"{ticket.get('key') or ticket['id']} has no reference {target}.")
+            raise Refused(f"{ticket.get('key') or ticket['id']} has no link {target}.")
         if result.get("local"):
             local = refs.local_refs_to_write(root, ticket["id"])
             local.remove(result)
             refs.write_local(root, ticket["id"], local)
             return NO_WRITE
         ticket["refs"].remove(result)
-        add_history(ticket, by, f"Removed reference {refs.target(result)}")
+        add_history(ticket, by, f"Removed link {refs.target(result)}")
         return result
 
     t, _ = apply_op(root, t["id"], op, by=by)
@@ -5435,9 +5481,9 @@ def ref_set(root: Path, tid: str, target: str, status: str, by: str) -> tuple[di
             None,
         )
         if result is None:
-            raise Refused(f"{key} has no reference {target}. See them: orch ref list {key}")
+            raise Refused(f"{key} has no link {target}. See them: orch ref list {key}")
         if "url" not in result or result.get("local"):
-            raise Refused("That reference is not a web address. Only web references have a state.")
+            raise Refused("That link is not a web address. Only web links have a state.")
         old = result.get("status") or ""
         if old == status:
             return NO_WRITE
@@ -5448,7 +5494,7 @@ def ref_set(root: Path, tid: str, target: str, status: str, by: str) -> tuple[di
             result.pop("status", None)
         result["seen_at"] = now()
         name = refs.ref_name(result, root)
-        add_history(ticket, by, f"Reference {name}: status {old or 'none'} -> {status or 'none'}")
+        add_history(ticket, by, f"Link {name}: status {old or 'none'} -> {status or 'none'}")
         return result
 
     t, _ = apply_op(root, t["id"], op, by=by)
@@ -5833,9 +5879,14 @@ def ask(
             raise Refused(f"A group is a short name (at most {GROUP_MAX} characters) on a card.")
     if links is not None and card is None:
         raise Refused("Links go with a card.")
+    if any(len(o) > OPTION_MAX for o in options):
+        raise Refused(
+            f"An option is at most {OPTION_MAX} characters. "
+            "Shorten it and put the details in the question or on the ticket."
+        )
     if recommended is not None and options and recommended not in options:
         raise Refused(
-            "The recommended answer must be one of the options. "
+            "The suggested answer must be one of the options. "
             "Pick one of the options you gave, or leave it out."
         )
     if because is not None:
@@ -6167,6 +6218,9 @@ def space_report(root: Path, ticket, event: str, qid: str | None = None) -> None
 
 GROUP_MAX = 80
 BECAUSE_MAX = 200
+# One option of a question (ORCH-4882). A plain option is picked by its whole text, so this is also the
+# longest answer the ticket page and a phone send; every page takes what `orch ask` took, no rule of its own.
+OPTION_MAX = 2000
 FACTS_MAX = 4
 IDEAS_MIN, IDEAS_MAX = 2, 12  # ORCH-2186: a list to sort, short enough to sort in one sitting
 

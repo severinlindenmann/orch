@@ -1056,17 +1056,28 @@ function offerStart(id) {
   if (!startButtonIn(start, ticketOf(id), look)) return;
   toastAction(toast, start);
 }
+/* ORCH-5893: the words about pull requests not merged yet, for one ticket or many; '' when there are none. */
+const unmergedOf = list => list.filter(t => t?.unmerged?.count > 0 && t.status !== 'done');
+function unmergedWords(list) {
+  const open = unmergedOf(list);
+  if (!open.length) return '';
+  const said = String(open[0].unmerged.text || '');
+  const what = list.length === 1 ? said[0].toUpperCase() + said.slice(1) + '. '
+    : (open.length === 1 ? '1 ticket has' : open.length + ' tickets have') + ' a pull request that is not merged yet: ' + open.slice(0, 3).map(t => t.key || clean(t.title)).join(', ') + (open.length > 3 ? ' and ' + (open.length - 3) + ' more' : '') + '. ';
+  return what + 'Nobody looks after the merge once the ticket is Done.';
+}
 /* ORCH-235: Done on a ticket whose sub-tickets are not all finished asks once (no typed word): "Mark Done anyway"
-   or Cancel. Resolves true to go on. */
-function confirmOpenKids(t, open) {
+   or Cancel. ORCH-5893: the same for a pull request not merged yet, in the same window. Resolves true to go on. */
+function confirmOpenKids(t, open, unmerged = '') {
   return new Promise(resolve => {
-    const {d, actions} = dialog('Mark Done with open sub-tickets?');
+    const {d, actions} = dialog(open.length ? 'Mark Done with open sub-tickets?' : 'Mark Done before the merge?');
     let yes = false;
     d.addEventListener('close', () => resolve(yes));
     const names = open.slice(0, 3).map(k => k.key || clean(k.title)).join(', ') + (open.length > 3 ? ' and ' + (open.length - 3) + ' more' : '');
     actions.append(button('Mark Done anyway', 'primary', () => { yes = true; window.orch.close(d); }));
     d.append(h('div', {className:'stack'}, h('p', {className:'meta'}, clean(t.title)),
-      h('p', {}, (open.length === 1 ? '1 sub-ticket is' : open.length + ' sub-tickets are') + ' not done yet: ' + names + '. ' + (open.length === 1 ? 'It stays open.' : 'They stay open.'))), actions);
+      open.length ? h('p', {}, (open.length === 1 ? '1 sub-ticket is' : open.length + ' sub-tickets are') + ' not done yet: ' + names + '. ' + (open.length === 1 ? 'It stays open.' : 'They stay open.')) : null,
+      unmerged ? h('p', {}, unmerged) : null), actions);
     d.showModal();
   });
 }
@@ -1081,7 +1092,8 @@ function toastAction(toast, button) {
 function moveTicket(id, status, undoing = false, extra = {}) {
   if (status === 'done' && !undoing && extra.quiet !== true && !extra.kids_ok) {
     const t = ticketOf(id), open = t && t.status !== 'done' && window.DashHelpers?.childrenOf ? window.DashHelpers.childrenOf(tickets(), t).filter(activeTicket) : [];
-    if (open.length && !snapshot) return confirmOpenKids(t, open).then(yes => yes ? moveTicket(id, status, false, {...extra, kids_ok:true}) : undefined);
+    const unmerged = t ? unmergedWords([t]) : '';
+    if ((open.length || unmerged) && !snapshot) return confirmOpenKids(t, open, unmerged).then(yes => yes ? moveTicket(id, status, false, {...extra, kids_ok:true}) : undefined);
   }
   if ('kids_ok' in extra) { extra = {...extra}; delete extra.kids_ok; }
   const quiet = extra.quiet === true;  // the caller shows one toast for a whole batch
@@ -1322,8 +1334,8 @@ async function bulkStatus(lane) {
   const list = [...picked].map(ticketOf).filter(t => t && !(t.status === status && (lane !== 'dropped' || !t.superseded_by)));
   if (!list.length) { window.orch.toast('Nothing to change: the selected tickets are in ' + word + ' already', 'ok'); return; }
   if (status === 'done' && window.DashHelpers?.childrenOf) {
-    const open = list.flatMap(t => window.DashHelpers.childrenOf(tickets(), t)).filter(k => activeTicket(k) && !picked.has(k.id));
-    if (open.length && !await confirmOpenKids({title:ticketsWord(list.length) + ' selected'}, [...new Map(open.map(k => [k.id, k])).values()])) return;
+    const open = list.flatMap(t => window.DashHelpers.childrenOf(tickets(), t)).filter(k => activeTicket(k) && !picked.has(k.id)), unmerged = unmergedWords(list);
+    if ((open.length || unmerged) && !await confirmOpenKids({title:ticketsWord(list.length) + ' selected'}, [...new Map(open.map(k => [k.id, k])).values()], unmerged)) return;
   }
   const was = new Map(list.map(t => [t.id, {status:t.status, data:t.status === 'waiting' && t.waiting_on ? {waiting_on:t.waiting_on} : t.status === 'dropped' && t.superseded_by ? {superseded_by:t.superseded_by} : {}}]));
   const ok = await bulkRun(list, async t => { await moveTicket(t.id, status, false, {quiet:true, data:lane === 'dropped' && !t.superseded_by ? {} : more}); return ticketOf(t.id)?.status === status; });
@@ -1421,8 +1433,11 @@ const calTone = t => overdue(t) ? 'late' : shown(t).status === 'done' ? 'done' :
 const calWasDue = t => 'Was due ' + CAL().dayShort(CAL().dayOf(t.due)) + (CAL().time(t.due) ? ', ' + CAL().time(t.due) : '');
 // ORCH-4346: a Waiting ticket without a due date sits on the day it waits until; its time reads "Until 09:00".
 const calWake = t => CAL().dayOf(t.due) ? '' : CAL().wake(t, shown(t).status);
-const calUntil = t => calWake(t) ? 'Until ' + CAL().time(calWake(t)) : '';
-const calLabel = t => [[typeof t.key === 'string' ? t.key : '', clean(t.title)].filter(Boolean).join(' '), calWord(t), name(t.owner), overdue(t) ? calWasDue(t) : calWake(t) ? 'Until ' + CAL().dayShort(CAL().dayOf(calWake(t))) + ', ' + CAL().time(calWake(t)) : dueText(t)].filter(Boolean).join(', ');
+// ORCH-5663: a wake time that has passed reads "Due now", as the wait line does (ORCH-2523), never "Until" a time that is gone
+const calDueNow = t => !!calWake(t) && CAL().wakeDue(t, shown(t).status);
+const calUntil = t => !calWake(t) ? '' : calDueNow(t) ? 'Due now' : 'Until ' + CAL().time(calWake(t));
+const calUntilDay = (t, time = true) => (calDueNow(t) ? 'Due now, set for ' : 'Until ') + CAL().dayShort(CAL().dayOf(calWake(t))) + (time ? ', ' + CAL().time(calWake(t)) : '');
+const calLabel = t => [[typeof t.key === 'string' ? t.key : '', clean(t.title)].filter(Boolean).join(' '), calWord(t), name(t.owner), overdue(t) ? calWasDue(t) : calWake(t) ? calUntilDay(t) : dueText(t)].filter(Boolean).join(', ');
 const calKey = t => window.DashHelpers.keyTag(t, h);
 // A ticket as one line on a day: status icon, key and title, then time and person (with the status word on the phone).
 function calChip(t, o = {}) {
@@ -1442,7 +1457,7 @@ function calCard(t) {
 // A row of a day's whole list and of the phone groups (the master short row).
 const calRow = (t, fact, side = null) => ({key:typeof t.key === 'string' ? t.key : '', title:clean(t.title), href:href(t.id), fact:[spaceWord(t), fact].filter(Boolean).join(' · '), side, dataKey:'cal-row-' + t.id});
 const calLateRow = t => calRow(t, [name(t.owner), calWord(t), calWasDue(t)].filter(Boolean).join(' · '), chip('Late', 'danger'));
-const calDueRow = t => calRow(t, [name(t.owner), calWord(t), calWake(t) ? 'Waits until ' + CAL().time(calWake(t)) : CAL().time(t.due) ? 'Due ' + CAL().time(t.due) : ''].filter(Boolean).join(' · '),
+const calDueRow = t => calRow(t, [name(t.owner), calWord(t), calWake(t) ? (calDueNow(t) ? 'Due now, set for ' : 'Waits until ') + CAL().time(calWake(t)) : CAL().time(t.due) ? 'Due ' + CAL().time(t.due) : ''].filter(Boolean).join(' · '),
   calTone(t) === 'today' ? chip('Today', 'warning') : null);
 const calMore = (day, n) => h('button', {type:'button', className:'btn ghost xs cal-more', 'data-action':'cal-day', 'data-day':day, 'data-key':'cal-more-' + day}, '+' + n + ' more');
 const calNumText = day => CAL().num(day) === 1 ? '1 ' + CAL().dayShort(day).split(' ')[2] : String(CAL().num(day));
@@ -1494,7 +1509,7 @@ function calPhone(plan) {
     const days = w.days.filter(d => d.items.length);
     if (w.when === 'past' && plan.mode === 'month') {
       const ts = days.flatMap(d => d.items);
-      if (ts.length) out.push(calGroup('w' + w.mon, w.name === w.range ? w.range : w.name + ', ' + w.range, ts.map(t => calRow(t, [name(t.owner), calWord(t), (calWake(t) ? 'Until ' : 'Due ') + CAL().dayShort(CAL().dayOf(calWake(t) || t.due))].filter(Boolean).join(' · '))), true, 'done'));
+      if (ts.length) out.push(calGroup('w' + w.mon, w.name === w.range ? w.range : w.name + ', ' + w.range, ts.map(t => calRow(t, [name(t.owner), calWord(t), calWake(t) ? calUntilDay(t, false) : 'Due ' + CAL().dayShort(CAL().dayOf(t.due))].filter(Boolean).join(' · '))), true, 'done'));
       continue;
     }
     out.push(h('div', {className:'cal-pwk', 'data-key':'cal-pwk-' + w.mon}, h('h3', {}, w.name), w.name === w.range ? null : h('span', {className:'meta'}, w.range)));
