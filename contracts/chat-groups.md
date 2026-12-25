@@ -56,7 +56,10 @@ no `ticket`) and its own History index by `day`; the workspace stays the source 
   and their phones are always in every group and are not listed. Members copy the latest list they got from the host;
   the host ignores lists from members. Receivers show the list as "per <host name>".
 - `seq` = **host only, group-wide messages only** (copies every member and the phones get): +1 each. **Targeted**
-  messages for one member (`delegate`, `question`, `shared_ticket`) carry **no** `seq`. Order = `seq` only;
+  messages for one member (`delegate`, `question`, `shared_ticket`) carry **no** `seq`. The host's own quiet
+  note for one member alone (a `text` with `update.kind: note`, `by` = the host, no `origin`, no `group_event`, no
+  `task`: "Finance is busy, try again in a minute", why a shared file was refused) may come without `seq` too; it
+  changes no state. Order = `seq` only;
   unsequenced (targeted) messages are ordered by receive time; `created_at` is display only. A member's view starts at its `member_added.from_seq`; a gap after that
   is shown ("a message is missing") but never waited on.
 
@@ -462,6 +465,7 @@ last-minute counts). `expect.group_text` = whether a phone text joins the group 
 | `invalid-group-event-from-member`, `invalid-group-id-not-host-ticket`, `invalid-member-fans-out` | G3, G1, G2 |
 | `invalid-question-without-kind` | G10 (F9) |
 | `invalid-targeted-with-seq` | seq rules (F10) |
+| `valid-host-note-to-one-member`, `invalid-groupwide-without-seq` | the host's own quiet note for one member needs no `seq`; a passed-on or loud text does |
 | `valid-own-seq-stub-to-sender`, `invalid-own-seq-to-other-member`, `invalid-member-sends-own-seq` | `own_seq` stub: only host → the origin's own workspace (§2) |
 | `invalid-left-member-text`, `invalid-too-many-members` | F12, limits |
 | `invalid-phones-copy-loud` | push set |

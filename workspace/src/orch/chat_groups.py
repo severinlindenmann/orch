@@ -165,6 +165,22 @@ def targeted(m: dict) -> bool:
     return m.get("type") in ("delegate", "question") or "shared_ticket" in (m.get("body") or {})
 
 
+def host_note(m: dict) -> bool:
+    """The host's own quiet note for one member alone ("Finance is busy, try again in a minute", why a shared
+    file was refused): a text with update.kind note, said by the host itself, nothing passed on (no origin)
+    and no group news. It may come without group.seq and then changes no state (chat-groups.md, Order)."""
+    b = m.get("body") or {}
+    g = b.get("group") if isinstance(b.get("group"), dict) else {}
+    u = b.get("update")
+    return (
+        m.get("type") == "text"
+        and isinstance(u, dict)
+        and u.get("kind") == "note"
+        and b.get("by") == g.get("host")
+        and not any(k in b for k in ("origin", "group_event", "task", "own_seq"))
+    )
+
+
 def quiet(m: dict) -> bool:
     """A copy to phones outside the push set (questions, approval_needed, closed, task done/failed,
     to_person)."""
@@ -222,7 +238,7 @@ def message_errors(m: dict, ctx: dict | None = None) -> list[str]:
             out.append("host message: group.id must be grp_ + the message's ticket (the host ticket)")
         if targeted(m) and "seq" in g:
             out.append("a targeted host message (delegate, question, shared_ticket) carries no group.seq")
-        if not targeted(m) and "seq" not in g:
+        if not targeted(m) and not host_note(m) and "seq" not in g:
             out.append("a group-wide host message needs group.seq")
         if m.get("type") == "question" and b.get("question_kind") != "info":
             out.append("a host question to a member must be question_kind info")
@@ -3303,8 +3319,9 @@ def _member_receive(root: Path, st: dict, m: dict) -> dict:
     if j["from_seq"] is None and seq is not None:
         j["from_seq"] = seq
     if seq is None:
-        # targeted (delegate, question, card) is fine; a group-wide message without seq changes no state
-        return _member_apply(st, j, m, me, late=not targeted(m))
+        # targeted (delegate, question, card) and the host's note for us alone are fine; a group-wide
+        # message without seq changes no state
+        return _member_apply(st, j, m, me, late=not (targeted(m) or host_note(m)))
     # group-wide: the stateful checks (closed, left, card) run in seq order (G12)
     if j.get("next_seq") is None:
         j["next_seq"] = (

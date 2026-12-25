@@ -75,6 +75,20 @@ def test_new_keys_default_and_reserved_names(tmp_path):
         assert n in addons.RESERVED
 
 
+def test_reserved_names_are_the_same_list_in_the_contract():
+    """addons.RESERVED says "same list as contracts/addon-manifest.schema.json": `counts` was reserved in the
+    code only, so a manifest named counts passed the contract check and was refused by orch."""
+    import json
+    from pathlib import Path
+
+    schema = json.loads(
+        (Path(__file__).resolve().parents[2] / "contracts" / "addon-manifest.schema.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert set(schema["properties"]["name"]["not"]["enum"]) == set(addons.RESERVED)
+
+
 def test_gitignore_added_on_add_removed_on_remove(proj, run, tmp_path, monkeypatch, uv_calls):  # noqa: F811
     import subprocess
 
