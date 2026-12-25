@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from conftest import T, add_ticket, calls, runs_started
 
 from orch_automation.loop import Scheduler
-from orch_automation.runner import load_state
+from orch_automation.runner import load_config, load_state
 
 
 def tk(ws, tid):
@@ -854,6 +854,60 @@ def test_with_sync_on_an_unknown_ticket_is_refused_but_the_chat_ticket_is_not(ws
     res = orchcli.run_start(ws, "t_other001", "hi")
     assert res["result"] == "failed" and "local approval" in res["reason"]
     assert orchcli.run_start(ws, "t_chat0001", "hi")["result"] == "started"
+
+
+# -- the watchdog (core setting workflow.watchdog, ORCH-4655) ------------------------------------------------------
+
+
+def watchdog_calls(ws):
+    return [c["args"] for c in calls(ws) if c["args"][:2] == ["doctor", "watchdog"]]
+
+
+def watchdog_on(ws):
+    (ws / ".orch" / "config.toml").write_text("[workflow]\nwatchdog = true\n")
+
+
+def test_the_watchdog_runs_only_with_the_setting_and_on_its_own_clock(ws):
+    s = Scheduler(ws)
+    s.cfg = load_config(ws)
+    s.watchdog(T(8))
+    assert watchdog_calls(ws) == []
+    watchdog_on(ws)
+    s.cfg = load_config(ws)
+    s.watchdog(T(8))
+    s.watchdog(T(8, 9))
+    assert len(watchdog_calls(ws)) == 1
+    s.watchdog(T(8, 10))
+    assert len(watchdog_calls(ws)) == 2
+
+
+def test_a_pass_that_crashes_is_told_to_the_watchdog(ws, monkeypatch):
+    watchdog_on(ws)
+    s = Scheduler(ws)
+
+    def boom(now):
+        s.cfg = load_config(ws)
+        raise ValueError("bad  state")
+
+    monkeypatch.setattr(s, "tick", boom)
+    s.run_forever(once=True)
+    assert watchdog_calls(ws)[0][2] == "--crashed=the automation round: ValueError: bad state"
+
+
+def test_a_crash_is_kept_until_core_took_it(ws, monkeypatch):
+    from orch_automation import orchcli
+
+    watchdog_on(ws)
+    s = Scheduler(ws)
+    s.cfg = load_config(ws)
+    answers = [None, {"skipped": "busy"}, {"problems": []}]
+    monkeypatch.setattr(orchcli, "call", lambda *a, **k: answers.pop(0))
+    s.note_crash("start-after waits", ValueError("x"))
+    s.watchdog(T(8))
+    s.watchdog(T(8, 10))
+    assert s.crashed
+    s.watchdog(T(8, 20))
+    assert s.crashed == {}
 
 
 # -- problem reports become tickets (core setting diag.report_tickets, ORCH-103) --------------------------------

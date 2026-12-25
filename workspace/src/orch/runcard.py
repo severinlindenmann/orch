@@ -144,6 +144,10 @@ CONFIG_OPS: dict[str, dict] = {
                             "on": "orch starts To do tickets by itself, as many helpers as the weekly budget "
                                   "and the computer allow",
                             "off": "To do tickets start only when someone starts them"},
+    "workflow.watchdog": {"values": _ONOFF,
+                          "on": "When something orch depends on fails, one ticket opens and a helper "
+                                "starts on it",
+                          "off": "A failure opens no ticket by itself"},
     "workflow.release_merge": {"values": _ONOFF,
                                "on": "Releases with every check green merge without your click",
                                "off": "Releases wait for your Merge click"},
