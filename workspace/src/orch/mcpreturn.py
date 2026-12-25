@@ -16,6 +16,7 @@ from orch.errors import Refused
 WORKSPACE, RELAY = "workspace", "relay"
 CLIENT_PATH = "/mcp/client/"
 RETURN_PATH = "/mcp/return/"
+QUERY_MAX = 8 * 1024
 _SERVER = re.compile(r"[0-9a-f]{32}")
 _WS = re.compile(r"ws_[a-z0-9]{10}")
 
@@ -44,6 +45,11 @@ def _prefix(root: Path, via: str) -> tuple[str, str]:
         return base, ""
     if via != RELAY:
         raise Refused("A sign-in comes back to the workspace's https address or through the relay.")
+    return relay_base(root)
+
+
+def relay_base(root: Path) -> tuple[str, str]:
+    """(the relay's https address, this workspace's part of the path); Refused without such a relay."""
     from orch import net, signin_relay
 
     cfg = net.load_service(root, "relay")
@@ -78,6 +84,18 @@ def document(root: Path, path: str) -> dict | None:
     if base is None:
         return None
     return {"client_id": base + path, **metadata(base + RETURN_PATH + server)}
+
+
+def answer_state(query: str) -> str | None:
+    """The `state` of a query that can be an answer: at most 8 KB, no name twice, a code or an error in it.
+    The relay reads it the same way (relay/src/mcpreturn.rs; both replay the contract's vectors)."""
+    if len(query.encode("utf-8", "replace")) > QUERY_MAX:
+        return None
+    pairs = urllib.parse.parse_qsl(query, keep_blank_values=True)
+    one = dict(pairs)
+    if len(one) != len(pairs) or not (one.get("code") or one.get("error")):
+        return None
+    return one.get("state") or None
 
 
 def reachable(url: str) -> bool:

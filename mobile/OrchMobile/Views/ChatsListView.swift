@@ -253,10 +253,14 @@ struct ChatsListView: View {
 
     /// "Mini GPS: App Store release: working…": the chat title bright, the line muted, "working…" in the brand colour.
     private func previewText(_ line: WorkspacesListRules.Preview, needsYou: Bool = false) -> Text {
-        var out = needsYou ? Text(WorkspacesListRules.needsYouPrefix).foregroundColor(Theme.warn) : Text("")
-        if let title = line.title { out = Text(title + ": ").foregroundColor(Theme.text) }
-        if line.working { return out + Text("working…").foregroundColor(Theme.brand) }
-        return out + Text(line.text).foregroundColor(Theme.muted)
+        WorkspacesListRules.parts(line, needsYou: needsYou).reduce(Text("")) { out, part in
+            switch part {
+            case .needsYou(let words): out + Text(words).foregroundColor(Theme.warn)
+            case .title(let words): out + Text(words).foregroundColor(Theme.text)
+            case .working(let words): out + Text(words).foregroundColor(Theme.brand)
+            case .line(let words): out + Text(words).foregroundColor(Theme.muted)
+            }
+        }
     }
 
     @ViewBuilder private func searchResults(_ result: ChatSearchResult) -> some View {
@@ -363,6 +367,17 @@ enum WorkspacesListRules {
     static let searchWait: Duration = .milliseconds(200)
     static func isBlank(_ query: String) -> Bool { query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     static let needsYouPrefix = "Needs your OK: "
+
+    /// One piece of a row's line, in the order it is shown; the view only picks the colour.
+    enum PreviewPart: Equatable { case needsYou(String), title(String), working(String), line(String) }
+    /// "Needs your OK: " comes first on a row that waits, also when the newest line is in a topic and its title
+    /// follows (ORCH-5517: the title used to replace the words).
+    static func parts(_ line: Preview, needsYou: Bool) -> [PreviewPart] {
+        var out: [PreviewPart] = needsYou ? [.needsYou(needsYouPrefix)] : []
+        if let title = line.title { out.append(.title(title + ": ")) }
+        out.append(line.working ? .working("working…") : .line(line.text))
+        return out
+    }
 
     static func filtered(_ summaries: [WorkspaceSummary], _ filter: WorkspaceFilter) -> [WorkspaceSummary] {
         switch filter {

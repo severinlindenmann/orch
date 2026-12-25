@@ -45,7 +45,7 @@ import os
 import re
 import secrets
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 SCHEMA = "orch.usage/1"
@@ -153,6 +153,19 @@ def local_text(at: str, tz=None) -> str:
         return to_time(at).astimezone(tz).strftime("%Y-%m-%d %H:%M %Z").strip()
     except (ValueError, TypeError):
         return str(at)[:16].replace("T", " ")
+
+
+def last_day(at, tz=None) -> str:
+    """The day a stored end names, as the person typed it ('YYYY-MM-DD'), in the workspace's zone `tz` (None:
+    this computer's). The end of a day is kept as the midnight after it: that is still the day before. Never
+    the first ten letters of the UTC time: at or west of UTC those are the day after."""
+    try:
+        t = to_time(str(at)).astimezone(tz)
+    except (ValueError, TypeError):
+        return str(at)[:10]
+    if (t.hour, t.minute) == (0, 0):
+        t -= timedelta(days=1)
+    return t.strftime("%Y-%m-%d")
 
 
 # The one rule for who did something is orch core's (orch.personid, ORCH-3473): agent:<tool> or human:<name or
@@ -381,9 +394,18 @@ def load(root: Path) -> dict:
     "damaged": bool}. A bad file or row is counted, never rewritten: "kept" holds the rows that could not be read,
     as they were, so a change writes them back untouched. "damaged": the file as a whole could not be read, so
     nothing of it can be written back (change_all refuses). "others": the accounts of other workspaces on this
-    computer (ORCH-2746), never shown, offered or changed here; written back untouched too."""
+    computer (ORCH-2746), never shown, offered or changed here; written back untouched too. "kept_together": the
+    limits over all accounts of a provider that could not be read, written back untouched as well."""
     p = ensure(root) / "accounts.json"
-    out = {"accounts": [], "together": [], "unreadable": 0, "kept": [], "others": [], "damaged": False}
+    out = {
+        "accounts": [],
+        "together": [],
+        "unreadable": 0,
+        "kept": [],
+        "others": [],
+        "kept_together": [],
+        "damaged": False,
+    }
     box = _DRY.get()
     if box is not None and box["data"] is not None:
         data = copy.deepcopy(box["data"])  # a dry run reads what it changed so far
@@ -426,7 +448,9 @@ def load(root: Path) -> dict:
             out["together"].append({"provider": t["provider"], "limit": t["limit"]})
         else:
             out["unreadable"] += 1
-    out["accounts"].sort(key=lambda a: (a["order"], a["label"].lower()))
+            if not _check_together(t):  # kept as it was found (a second limit of one provider is dropped)
+                out["kept_together"].append(t)
+    _renumber(out["accounts"])  # in memory only; written with the next change
     return out
 
 
@@ -473,15 +497,20 @@ def _lock(root: Path):
 
 
 def _write_accounts(
-    root: Path, accounts: list[dict], together: list[dict] | None = None, kept: list | None = None
+    root: Path,
+    accounts: list[dict],
+    together: list[dict] | None = None,
+    kept: list | None = None,
+    kept_together: list | None = None,
 ) -> None:
-    """`kept`: rows that could not be read, written back after the accounts exactly as they were found."""
+    """`kept`: rows that could not be read, written back after the accounts exactly as they were found;
+    `kept_together`: the same for the limits over all accounts of a provider."""
     from orch import statefile  # the core, imported when used (Usage starts fast)
 
     d = usage_dir(root)
     doc: dict = {"schema": SCHEMA, "accounts": accounts + list(kept or [])}
-    if together:
-        doc["together"] = together
+    if together or kept_together:
+        doc["together"] = list(together or []) + list(kept_together or [])
     box = _DRY.get()
     if box is not None:
         box["data"] = copy.deepcopy(doc)
@@ -504,6 +533,25 @@ def _append_history(root: Path, rows: list[dict]) -> None:
     from . import rulelines
 
     rulelines.record_rows(root, rows)  # the one rules log of this workspace (ORCH-4334); never raises
+
+
+# History lines that name their account themselves ("switched to anna")
+_NAMES_ITS_ACCOUNT = (
+    "switched to ",
+    "would switch to ",
+    "could not switch to ",
+    "another program switched to ",
+    "stopped switching: ",
+)
+
+
+def history_words(row: dict) -> str:
+    """One history line as a person reads it (page, `orch usage history`, the rules log): "anna: turned off", and
+    without the name in front when the line is about no single account or names it itself."""
+    what, label = str(row.get("what") or "").strip(), str(row.get("label") or "Usage")
+    if label == "Usage" or what.startswith(_NAMES_ITS_ACCOUNT):
+        return what[:1].upper() + what[1:]
+    return f"{label}: {what}"
 
 
 def _line(who: str, what: str, account: dict, before, after, at: datetime | None = None) -> dict:
@@ -533,7 +581,9 @@ def change_all(root: Path):
         # Refused only when a write would lose something: the whole file cannot be read, or (with no account to
         # show for it) a limit over all accounts cannot. A row that cannot be read is written back as it was, so
         # it never stops a change, also when this workspace sees no account of its own yet.
-        lost = d["damaged"] or (not d["accounts"] and d["unreadable"] > len(d["kept"]))
+        lost = d["damaged"] or (
+            not d["accounts"] and d["unreadable"] > len(d["kept"]) + len(d["kept_together"])
+        )
         if lost and (usage_dir(root) / "accounts.json").exists():
             raise Refused(
                 f"The Usage accounts file could not be read. Fix or move {usage_dir(root) / 'accounts.json'}, then try again."
@@ -544,12 +594,16 @@ def change_all(root: Path):
         yield doc, rows
         _renumber(doc["accounts"])
         if json.dumps(doc, sort_keys=True) != before or rows:
-            _write_accounts(root, doc["accounts"], doc["together"], d["others"] + d["kept"])
+            _write_accounts(
+                root, doc["accounts"], doc["together"], d["others"] + d["kept"], d["kept_together"]
+            )
             _append_history(root, rows)
 
 
 def _renumber(accounts: list[dict]) -> None:
-    accounts.sort(key=lambda a: (a["order"], a["label"].lower()))
+    """Places 1..n in the order kept. A removed account holds no place: it goes after the ones shown, so the
+    list has no gap and a move up or down never trades places with an account nobody sees."""
+    accounts.sort(key=lambda a: (bool(a.get("removed")), a["order"], a["label"].lower()))
     for i, a in enumerate(accounts, 1):
         a["order"] = i
 
@@ -571,7 +625,7 @@ def find(accounts: list[dict], ref: str) -> dict:
         if a["id"] == ref:
             return a
     hits = [a for a in accounts if a["label"].lower() == ref.lower()]
-    if not hits and ref.isdigit():  # the number `orch usage list` shows
+    if not hits and ref.isdecimal():  # the number `orch usage list` shows ("²" is a digit, and no number)
         hits = [a for a in accounts if a.get("order") == int(ref)]
     if not hits:
         hits = [a for a in accounts if a["label"].lower().startswith(ref.lower())] if ref else []
@@ -897,6 +951,11 @@ def allowed_periods(a: dict) -> tuple[str, ...]:
     return ("5h", "week") if a["type"] == "subscription" else ("week", "month", "until")
 
 
+def limit_noun(a: dict) -> str:
+    """docs/wording.md (owner, ORCH-4914): a percent of a subscription is its stop, dollars are a limit."""
+    return "stop" if a["type"] == "subscription" else "limit"
+
+
 def set_limit(
     a: dict,
     rows: list[dict],
@@ -907,15 +966,15 @@ def set_limit(
     until: str | None,
     end: str | None,
 ) -> None:
-    unit = unit or default_unit(a)
+    unit, noun = unit or default_unit(a), limit_noun(a)
     if a["type"] == "subscription" and unit != "%":
-        raise Refused("A subscription limit is a percent, for example 90%.")
+        raise Refused("A subscription's stop is a percent, for example 90%.")
     if a["type"] != "subscription" and unit != "$":
         raise Refused(f"{a['label']} counts dollars, for example $25.")
     if value is not None and not value > 0:
-        raise Refused("A limit is a number above 0. To take a limit away, write none.")
+        raise Refused(f"A {noun} is a number above 0. To take a {noun} away, write none.")
     if unit == "%" and value is not None and value > 100:
-        raise Refused("A percent limit is at most 100%.")
+        raise Refused(f"A {noun} in percent is at most 100%.")
     rule = copy.deepcopy(a["rule"])
     limits = rule["limits"]
     if period is None:
@@ -925,43 +984,49 @@ def set_limit(
             period = "week" if a["type"] == "subscription" else "month"
         else:
             raise Refused(
-                f"{a['label']} has two limits. Say which one: --period "
+                f"{a['label']} has two {noun}s. Say which one: --period "
                 + " or --period ".join(x["period"] for x in limits)
                 + "."
             )
     if period not in allowed_periods(a):
         raise Refused(
-            f"A limit of {a['label']} counts over "
+            f"A {limit_noun(a)} of {a['label']} counts over "
             + " or ".join(PERIOD_WORDS[p] for p in allowed_periods(a))
             + "."
         )
+    same = [x for x in limits if x["period"] == period]
     if period == "until" and value is not None and not until:
-        raise Refused("Say until when it counts: --until YYYY-MM-DD.")
+        if not same:
+            raise Refused("Say until when it counts: --until YYYY-MM-DD.")
+        until = same[0]["until"]  # a new number for the limit it has: the date stays
     if until and period != "until":
         raise Refused(
             "--until only goes with a limit that counts until a date. To make this limit temporary use --end <date>."
         )
-    same = [x for x in limits if x["period"] == period]
     if value is None:
         if not same:
-            raise Refused(f"{a['label']} has no {PERIOD_WORDS[period]} limit. Nothing changed.")
+            raise Refused(f"{a['label']} has no {PERIOD_WORDS[period]} {noun}. Nothing changed.")
         limits.remove(same[0])
-        what = f"limit removed ({PERIOD_WORDS[period]})"
+        what = f"{noun} removed ({PERIOD_WORDS[period]})"
     else:
         lim = {"value": value, "unit": unit, "period": period}
         if period == "until":
             lim["until"] = until
         if same:
-            if period == "month" and same[0].get("since"):
-                lim["since"] = same[0]["since"]  # a new number keeps the credit's reset day
+            if period in ("month", "until") and same[0].get("since"):
+                # a new number keeps the credit's reset day (month), or what the limit counted so far (until a
+                # date: `since` is when its count began)
+                lim["since"] = same[0]["since"]
             limits[limits.index(same[0])] = lim
         elif len(limits) >= MAX_LIMITS:
             raise Refused(
-                f"{a['label']} already has two limits. Change one of them or remove one with 'none'."
+                f"{a['label']} already has two {noun}s. Change one of them or remove one with 'none'."
             )
         else:
             limits.append(lim)
-        what = f"limit {fmt_value(value, unit)} ({PERIOD_WORDS[period]})"
+        what = (
+            f"{'stops at' if noun == 'stop' else 'limit'} {fmt_value(value, unit)} ({PERIOD_WORDS[period]})"
+        )
     limits.sort(key=lambda x: PERIODS.index(x["period"]))
     _rule_change(a, rows, who, what, rule, end)
 
@@ -989,30 +1054,34 @@ def set_period(
     limits = rule["limits"]
     if not limits:
         raise Refused(
-            f"{a['label']} has no limit yet. Set one first: orch usage limit {a['label']} <number>."
+            f"{a['label']} has no {limit_noun(a)} yet. Set one first: orch usage limit {a['label']} <number>."
         )
     if of is None:
         if len(limits) > 1:
             raise Refused(
-                f"{a['label']} has two limits. Say which one: --of "
+                f"{a['label']} has two {limit_noun(a)}s. Say which one: --of "
                 + " or --of ".join(x["period"] for x in limits)
                 + "."
             )
         of = limits[0]["period"]
     hit = [x for x in limits if x["period"] == of]
     if not hit:
-        raise Refused(f"{a['label']} has no {PERIOD_WORDS.get(of, of)} limit.")
+        raise Refused(f"{a['label']} has no {PERIOD_WORDS.get(of, of)} {limit_noun(a)}.")
     if new not in allowed_periods(a):
         raise Refused(
-            f"A limit of {a['label']} counts over "
+            f"A {limit_noun(a)} of {a['label']} counts over "
             + " or ".join(PERIOD_WORDS[p] for p in allowed_periods(a))
             + "."
         )
     if new != of and any(x["period"] == new for x in limits):
-        raise Refused(f"{a['label']} already has a {PERIOD_WORDS[new]} limit.")
+        raise Refused(f"{a['label']} already has a {PERIOD_WORDS[new]} {limit_noun(a)}.")
     if new == "until" and not until:
         raise Refused("Say until when it counts: --until YYYY-MM-DD.")
     lim = hit[0]
+    if new != of:
+        # `since` belongs to the period: a month's reset day, or when a limit until a date began to count. Kept
+        # across, a month's day (any day, also long ago) became the start of the new limit's count.
+        lim.pop("since", None)
     lim["period"] = new
     if new == "until":
         lim["until"] = until
@@ -1039,10 +1108,10 @@ def set_model_stop(
         if model not in stops:
             raise Refused(f"{a['label']} has no {model.capitalize()} stop. Nothing changed.")
         stops.pop(model)
-        what = f"{model.capitalize()} stop removed"
+        what = f"stop removed ({model.capitalize()} week)"
     else:
         stops[model] = value
-        what = f"{model.capitalize()} stops at {fmt_value(value, '%')}"
+        what = f"stops at {fmt_value(value, '%')} ({model.capitalize()} week)"
     if stops:
         rule["model_stops"] = {m: stops[m] for m in MODEL_FAMILIES if m in stops}
     else:
@@ -1050,40 +1119,58 @@ def set_model_stop(
     _rule_change(a, rows, who, what, rule, end)
 
 
-def limits_words(rule: dict | None) -> str:
-    """The limits of a rule in a few words: '90% per week, $100 per month', or 'no limits'."""
+def limits_words(rule: dict | None, subscription: bool = False, tz=None) -> str:
+    """Where a rule stops, in a few words (docs/wording.md, ORCH-4914): a subscription 'stops at 90% (5 hours,
+    default), 70% (week), 48% (Fable week)', an API credit or helper tool has a limit: '$100 per month' or 'no limit'.
+    The 5 hours without a stop of their own say the default that applies then (ORCH-4848)."""
+    if subscription:
+        from .switching import DEFAULT_EARLY
+
+        own = {lim["period"]: lim for lim in (rule or {}).get("limits") or []}
+        stops = []
+        for p in PERIODS:
+            early = DEFAULT_EARLY.get(p, 100.0)
+            if p in own:
+                stops.append(f"{fmt_value(own[p]['value'], own[p]['unit'])} ({PERIOD_WORDS[p]})")
+            elif early < 100.0:
+                stops.append(f"{fmt_value(early, '%')} ({PERIOD_WORDS[p]}, default)")
+        for m, v in ((rule or {}).get("model_stops") or {}).items():
+            stops.append(f"{fmt_value(v, '%')} ({m.capitalize()} week)")
+        return "stops at " + ", ".join(stops) if stops else "no stop"
     parts = []
     for lim in (rule or {}).get("limits") or []:
         v = fmt_value(lim["value"], lim["unit"])
         parts.append(
-            f"{v} until {str(lim.get('until'))[:10]}"
+            f"{v} until {last_day(lim.get('until'), tz)}"
             if lim["period"] == "until"
             else f"{v} per {PERIOD_WORDS[lim['period']]}"
         )
-    for m, v in ((rule or {}).get("model_stops") or {}).items():
-        parts.append(f"{m.capitalize()} {fmt_value(v, '%')} per week")
-    return ", ".join(parts) or "no limits"
+    return ", ".join(parts) or "no limit"
 
 
-def after_end(a: dict) -> str:
-    """What a temporary rule falls back to when it ends (expire), in words: 'then no limits' (ORCH-3852)."""
-    return f"then {limits_words(a.get('prev'))}"
+def after_end(a: dict, tz=None) -> str:
+    """What a temporary rule falls back to when it ends (expire), in words: 'then stops at 90% (week)' (ORCH-3852).
+    `tz`: the workspace's zone (when.zone), for the last day of a limit until a date."""
+    return f"then {limits_words(a.get('prev'), a['type'] == 'subscription', tz)}"
 
 
-def set_end(a: dict, rows: list[dict], who: str, end: str | None, said: str = "") -> None:
+def set_end(a: dict, rows: list[dict], who: str, end: str | None, said: str = "", tz=None) -> None:
     """End the current rule at a time; it then falls back to the rule before its last change (the history line says
-    to what: 'then no limits'; the owner kept this on ORCH-3852). None: no end.
+    to what; the owner kept this on ORCH-3852). None: no end.
     `said`: the end in the workspace's words for the history line ('2026-11-19 08:00')."""
     old = copy.deepcopy(a["rule"])
     if end is None:
         if not old.get("ends"):
             return
         a["rule"]["ends"] = None
+        # the place that was part of the temporary rule is the account's own now: left in the rule, a later
+        # rule with an end took the account back to it, and order by pace stayed off (it yields to `order`)
+        a["rule"].pop("order", None)
         rows.append(_line(who, "rule kept, no end", a, old, copy.deepcopy(a["rule"])))
         return
     a["rule"]["ends"] = end
     if a["rule"] != old:
-        what = f"rule ends {said or local_text(end)}, {after_end(a)}"
+        what = f"rule ends {said or local_text(end, tz)}, {after_end(a, tz)}"
         rows.append(_line(who, what, a, old, copy.deepcopy(a["rule"])))
 
 
@@ -1140,15 +1227,16 @@ def set_on(a: dict, rows: list[dict], who: str, on: bool) -> None:
 
 
 def set_order(
-    accounts: list[dict], a: dict, rows: list[dict], who: str, place: int, end: str | None = None
+    accounts: list[dict], a: dict, rows: list[dict], who: str, place: int, end: str | None = None, tz=None
 ) -> None:
     """Move an account to a place (1 = used first). With an end, or while its rule is temporary, the place is part
-    of that temporary rule: when the rule ends the account goes back to its place before (expire)."""
+    of that temporary rule: when the rule ends the account goes back to its place before (expire).
+    `tz`: the workspace's zone (when.zone), for the day the history line names."""
     _renumber(accounts)
-    if not 1 <= place <= len(accounts):
+    n = len(accounts) if a.get("removed") else sum(1 for x in accounts if not x.get("removed"))
+    if not 1 <= place <= n:
         raise Refused(
-            f"There {'is' if len(accounts) == 1 else 'are'} {len(accounts)} account"
-            f"{'' if len(accounts) == 1 else 's'}. Pick a place from 1 to {len(accounts)}."
+            f"There {'is' if n == 1 else 'are'} {n} account{'' if n == 1 else 's'}. Pick a place from 1 to {n}."
         )
     old = a["order"]
     temporary = bool(end or a["rule"].get("ends"))
@@ -1170,7 +1258,7 @@ def set_order(
         if end:
             rule["ends"] = end
         a["rule"] = rule
-        what += f" until {a['rule']['ends'][:10]}"
+        what += f" until {last_day(a['rule']['ends'], tz)}"
     accounts.remove(a)
     accounts.insert(place - 1, a)
     for i, x in enumerate(accounts, 1):
@@ -1296,7 +1384,13 @@ def add_account(
         )
     if any(a["label"].lower() == label.lower() for a in accounts):
         raise Refused(f"An account called '{label}' is already listed.")
-    if any(a.get("provider") == provider and a.get("source", {}).get("name") == name for a in accounts):
+    same = [a for a in accounts if a.get("provider") == provider and a.get("source", {}).get("name") == name]
+    if same and all(a.get("removed") for a in same):  # on no list: only bringing it back gets the person on
+        raise Refused(
+            f"'{same[0]['label']}', the account of {provider} with the name {name}, was removed. "
+            f'Bring it back: orch usage restore "{same[0]["label"]}".'
+        )
+    if same:
         raise Refused(f"An account of {provider} with the name {name} is already listed.")
     if tool is not None and not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", tool):
         raise Refused("A helper tool is named like it is in Settings, for example in small letters.")

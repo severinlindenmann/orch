@@ -16,7 +16,7 @@
                                         # feature, small_feature, draft = drafts/mockups/designs/look, other; small = a few
                                         # files, no new command or setting, no look or words); owner / due only where
                                         # their text says them (their title stays in the history)
-    orch ticket kind <id> <kind>          # change the kind later; a kind a person set only a person changes
+    orch ticket kind <id> <kind>          # change the kind later (your own wrong one too); a kind a person set only a person changes
     orch changes --since <date|tag>       # release notes: done tickets by kind, with their evidence links
     orch check add <id> "<step>"          # one per piece of the person's work, plain words (no ids, paths, commands);
                                         # BEFORE you start; 0 steps is wrong
@@ -38,7 +38,8 @@ Limits of `orch ticket found`:
 - At most 20 sources and 10 facts. Characters at most: name 120, link 500, lines 300, could_not_open 200, each fact 300.
 
 Started by hand (not by orch)? Tell orch which ticket you work on so nobody starts a second agent on it:
-`orch run claim <id> --session <your session id>`. Finishing a piece of work in a live session: `orch run done <id>`.
+`orch run claim <id> --session <your session id>`. Moving the ticket to Review ends that claim; when you stop before Review, end it yourself: `orch run done <id>`.
+Finishing a piece of work in a live session orch started: `orch run done <id>` too (the session stays).
 When you see `New input on orch ticket <id>` or `Your task for orch ticket <id> is ready` (at your prompt in a live session, or after a tool step in a one-step run), run `orch run input <id>` and act on what it prints (orch never types a person's words into your session).
 See what a run is doing with `orch run status <id>`; a person can send you a message with `orch run send <id> "<text>"`.
 New information for a running or idle helper always goes with `orch run send <id> "<text>"`; `orch run start <id> --text` is only the first brief of a new start.
