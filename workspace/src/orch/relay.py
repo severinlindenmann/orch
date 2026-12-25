@@ -4527,6 +4527,10 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
         # a re-run of a text that continued a ticket: only an ack that did not go out is still sent
         _ack_once(root, mid, frm, tid, general, "Got it")
         return f"added to {tid}", tid
+    if tid is not None and (st := _v3_state(root)) and mid in st["described"] and mid in st["acked"]:
+        # the listener made this ticket already (_take_texts): nothing twice, and a place the person gave the
+        # text meanwhile stays
+        return f"new ticket {tid}", tid
     if tid is None and general:
         tid = tickets.ensure_general(root, by)
         _continue(root, tid, mid, who, by, body, True, final, frm=frm)
@@ -4565,13 +4569,14 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
         said = str(body.get("text") or spoken or "")
         # ORCH-424: the person's Human review needed choice on the phone; no field = the workspace default
         review = body["human_review"] if isinstance(body.get("human_review"), bool) else None
+        # in the same write as the ticket: a stop in between never leaves one the next try would not find
+        ext = {"relay": {"origin": "phone", "from": frm, "message": mid}}
         t = (
-            tickets.create_from_input(root, said, by, human_review=review)
+            tickets.create_from_input(root, said, by, ext=ext, human_review=review)
             if said.strip()
-            else tickets.create(root, _phone_title(root, said, frm), by, human_review=review)
+            else tickets.create(root, _phone_title(root, said, frm), by, ext=ext, human_review=review)
         )
         tid = t["id"]
-        tickets.ext_set(root, tid, "relay", json.dumps({"origin": "phone", "from": frm, "message": mid}), by)
     if mid not in _v3_state(root)["described"]:
         # also the retry of a message whose files could not be fetched the first time (Transient)
         text = _describe(root, tid, mid, who, body, final)
@@ -7876,24 +7881,55 @@ def _answer_loads(root: Path, msgs: list[dict]) -> bool:
     return all(m["id"] in done for m in loads)
 
 
+def _is_words(m: dict) -> bool:
+    """A phone's text with words for a ticket or Chat: no opened ticket, Move, Inbox action or share."""
+    body = m.get("body")
+    phone = m.get("type") == "text" and str(m.get("from", "")).startswith("ph_")
+    return phone and isinstance(body, dict) and not any(k in body for k in ("load", "move", "inbox", "drop"))
+
+
+def _take_texts(root: Path, msgs: list[dict]) -> None:
+    """The phone texts of this pull, on their ticket and confirmed now (ORCH-5826): the next automation pass
+    can be half a minute away in a busy workspace. They stay not seen on purpose: the pass takes them again
+    (idempotent by message id, _phone_text) and starts the helper. What fails here is left to it too."""
+    for m in msgs:
+        if _is_words(m):
+            with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError), locked(root):
+                if m["id"] not in seen(root):
+                    _phone_text(root, m)
+
+
+def _texts_now(root: Path) -> bool:
+    """What a phone sent up to now, taken at once. False: the relay did not answer, so do not ask again."""
+    try:
+        got, _ = _pull(root, 0)
+    except (Refused, OSError):
+        return False
+    _answer_loads(root, got)
+    _take_texts(root, got)
+    return True
+
+
 def since(root: Path, seq: int, wait: int = 0) -> dict:
     """Every arrival after `seq`, seen or not: {"next", "items": [{seq, id, type, from, at, seen, applied,
     allowed}]}. Pulls (waiting up to `wait` s when nothing newer is journaled) but marks nothing seen,
-    except a ticket opened on a phone: that is answered here (_answer_loads).
+    except a ticket opened on a phone: that is answered here (_answer_loads). A phone's text is confirmed here
+    too, and stays not seen for the pass that starts its helper (_take_texts).
     The journal is a hint: the flags come from the saved message file and the local state."""
     warning = None
-    with contextlib.suppress(Refused):
-        apply_allow_answers(root)
-    with contextlib.suppress(Refused, OSError):
-        apply_request_answers(root)
-    sync_phone_views(root)
-    sync_groups(root)
+    phones = not no_phone(root)  # without one there is no text to look for between the steps
+    for step in (apply_allow_answers, apply_request_answers, sync_phone_views, sync_groups):
+        # each step can take seconds with many tickets: a phone's text never waits for all of them (ORCH-5826)
+        phones = phones and _texts_now(root)
+        with contextlib.suppress(Refused, OSError):
+            step(root)
     try:
         end = time.monotonic() + wait
         left = 0 if [e for e in _read_arrivals(root) if e["seq"] > seq] else wait
         while True:
             got, _ = _pull(root, left)
             only_loads = _answer_loads(root, got)
+            _take_texts(root, got)
             # a person opens one ticket after the other: listen on, without the seconds of work above again
             left = min(left, int(end - time.monotonic()))
             if not only_loads or left <= 0:
