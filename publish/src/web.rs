@@ -377,9 +377,10 @@ fn card_page(
     let mut r = (
         StatusCode::from_u16(status).unwrap(),
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        html,
+        html.clone(),
     )
         .into_response();
+    r.extensions_mut().insert(CardPage(html));
     let h = r.headers_mut();
     h.insert("x-frame-options", HeaderValue::from_static("DENY"));
     h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
@@ -388,6 +389,32 @@ fn card_page(
         "content-security-policy",
         HeaderValue::from_static(crate::files::CSP),
     );
+    r
+}
+
+/// Marks a card page, so `on_app_host` knows it from an app's own answer.
+#[derive(Clone)]
+struct CardPage(String);
+
+const SHEET_LINK: &str = "href=\"/_/style.css\"";
+
+/// A card page shown on an app's own host name: every path there belongs to the app, `/_/style.css` too, so the page
+/// takes its sheet from the publish address, and its CSP names that one file (ORCH-5025). Other answers pass as is.
+pub fn on_app_host(st: &State, mut r: Response) -> Response {
+    let Some(CardPage(html)) = r.extensions_mut().remove::<CardPage>() else {
+        return r;
+    };
+    let sheet = format!("{}/_/style.css", st.cfg.public_origin());
+    let csp = crate::files::CSP.replace("style-src 'self'", &format!("style-src {sheet}"));
+    let Ok(csp) = HeaderValue::from_str(&csp) else {
+        return r;
+    };
+    let h = r.headers_mut();
+    h.insert("content-security-policy", csp);
+    h.remove(header::CONTENT_LENGTH);
+    *r.body_mut() = html
+        .replacen(SHEET_LINK, &format!("href=\"{sheet}\""), 1)
+        .into();
     r
 }
 

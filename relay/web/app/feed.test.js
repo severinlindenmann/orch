@@ -78,3 +78,27 @@ test('opening the app clears an icon number the worker raised while it slept', a
   await new Promise((ok) => setImmediate(ok));
   assert.deepStrictEqual([icon.n, kept.badge], [0, 0]);
 });
+test("the chat list leaves a group's text out, as the open chat does (ORCH-5891)", () => {
+  const say = (id, at, body) => ({ message: { id, from: WS, to: 'phones', created_at: at, body } });
+  const D = { messages: [say('m_1', '2026-12-24T08:00:00Z', { text: 'The offer is ready.' }), say('m_2', '2026-12-24T09:00:00Z', { text: 'Monday works for me.', group: { id: 'grp_t_1' }, by: 'other' })] };
+  const deps = { D, v2Of: () => [], isDev: (x) => /^(ph|dashboard)/.test(x), isMine: () => false, SOMEONE: 'Someone' };
+  const wsLast = new Function(...Object.keys(deps), fnOf('screens.js', 'wsLast') + '\n  return wsLast;')(...Object.values(deps));
+  assert.strictEqual(wsLast(WS).text, 'The offer is ready.');
+  D.messages.shift();
+  assert.strictEqual(wsLast(WS), null, 'only a group text: the chat itself is still empty');
+});
+test('the card of a request says what is asked without a click (ORCH-5849)', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'cards-v2.js'), 'utf8');
+  const deps = { RANK: { open: 0 }, F: { busy: {} }, DKEY: 1, V: {}, QWORD: {}, itemState: () => ({ value: 'open' }), cardOpen: () => true, mayAct: () => true, tidOf: () => null, tById: () => null, wsOfItem: () => WS, settledLine: () => '',
+    esc: (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), rich: (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;') };
+  const requestCard = new Function(...Object.keys(deps), src + '\n  return requestCard;')(...Object.values(deps));
+  const card = (summary, details) => { const h = requestCard({ id: 'm_1', kind: 'request', subtype: 'question', summary, details, request: { options: [{ id: 'yes', label: 'Work on it' }] } }), i = h.indexOf('<details'); return i < 0 ? { shown: h, folded: '' } : { shown: h.slice(0, i), folded: h.slice(i, h.indexOf('</details>')) }; };
+  const c = card('New request from Marketing:', '"Please <b>check the autumn prices."\n\nIf you say Work on it, a helper here works on it.');
+  assert.match(c.shown, /"Please &lt;b>check the autumn prices\."/);
+  assert.match(c.folded, /If you say Work on it/);
+  assert.doesNotMatch(c.folded, /autumn/, 'said once');
+  assert.strictEqual(card('New request from Marketing:', '"Only this."').folded, '', 'nothing left: no empty Details');
+  const other = card('Plan ready. Start work?', 'Switch over on Friday.');
+  assert.doesNotMatch(other.shown, /Friday/, 'a summary that says it all keeps its details folded');
+  assert.match(other.folded, /Friday/);
+});

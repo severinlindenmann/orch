@@ -200,7 +200,9 @@ try {
   await waitFor(() => page.evaluate(async () => { const s = await (await fetch('/v1/phone/settings', { headers: { 'X-Orch-App': '1' }, credentials: 'same-origin' })).json(); return (s.group_mutes || []).some((x) => x.id === 'grp_t_launch1'); }), 'the group is muted on the relay');
   log('ok  muting a group reaches the relay');
   await shotAll('group-1280');
-  await narrow(); await shot('group-390'); await wide();
+  await narrow();
+  must(await page.locator('.b-thread-h h1').evaluate((h) => h.scrollWidth <= h.clientWidth), "at 390 the group's title is read in full beside the mute choice (ORCH-5006)");
+  await shot('group-390'); await wide();
 
   // ---- team chat: Add and @ ----
   await page.locator('.x-filter [data-tab=tickets]').click();
