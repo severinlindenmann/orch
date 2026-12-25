@@ -1,6 +1,6 @@
 // What the web app shows after an update, clicked through at 390 and 1280 on a local test relay (ORCH-5602, 5399, 5400,
 // 5459, 5462): a light ticket update keeps the tasks and files; a workspace the person got later shows its open question
-// without signing out; a text in a group shows once; another person's line is not shown as mine; the click that puts
+// in the same session; a text in a group shows once; another person's line is not shown as mine; the click that puts
 // something live says so; a text written in a group without a connection waits in the room. The icon count is in
 // install.mjs. Run it with run.sh next to it (ONLY=updates). Pictures go to OUT.
 import { createRequire } from 'module';
@@ -53,17 +53,13 @@ async function workspace(name, on = true) {
 }
 async function pairPhone(person, name) {
   const d = await admin('POST', '/admin/api/phones', { name, kind: 'phone', person: person.id });
-  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
-  const raw = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url');
-  const r = await fetch(PUB + '/v1/phone/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: /code=([^&]+)/.exec(d.link)[1], name, public_key: raw.toString('base64url') }) });
+  const r = await fetch(PUB + '/v1/phone/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: /code=([^&]+)/.exec(d.link)[1], name }) });
   const j = await r.json();
-  return { id: j.phone_id, token: j.token, sk: privateKey, kid: sha(Buffer.concat([Buffer.from('ed25519'), raw])).slice(0, 16) };
+  return { id: j.phone_id, token: j.token };
 }
 async function devNote(dev, ws, summary) {
   const m = { schema: 'orch.msg/2', id: rid('m_'), from: dev.id, to: ws.id, chat: 'c_' + sha(ws.id + '/general').slice(0, 16), created_at: nowZ(), kind: 'message', subtype: 'note', summary };
-  const bytes = Buffer.from(JSON.stringify(m)), z = Buffer.from([0]);
-  const sig = crypto.sign(null, Buffer.concat([Buffer.from('orch-sig-v1'), z, Buffer.from('msg'), z, bytes]), dev.sk);
-  const r = await fetch(PUB + '/v1/feed/messages', { method: 'POST', headers: { 'X-Orch-Phone': dev.id, Authorization: 'Bearer ' + dev.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ ...m, envelope: { sig_v: 1, key_id: dev.kid, signed: bytes.toString('base64url'), sig: sig.toString('base64url') } }) });
+  const r = await fetch(PUB + '/v1/phone/messages', { method: 'POST', headers: { 'X-Orch-Phone': dev.id, Authorization: 'Bearer ' + dev.token, 'Content-Type': 'application/json' }, body: JSON.stringify(m) });
   if (r.status >= 300) throw new Error('phone note ' + r.status + ' ' + (await r.text()));
 }
 
@@ -139,7 +135,7 @@ try {
     await give();
     await tab('needs');
     await page.locator('#b-list').getByText(words).waitFor({ timeout: 25000 }); // the list is read every 10 s
-    must(true, `${what}: its open question shows without signing out`);
+    must(true, `${what}: its open question shows in the same session`);
     must(/1/.test(await page.locator('[data-needs-count]').textContent()), `${what}: Needs you counts it`);
     await page.locator('#b-list').getByRole('button', { name: 'Yes' }).click();
     await waitFor(async () => (await inboxOf(ws)).some((m) => m.subtype === 'answer'), 'the answer reaches ' + ws.name);
@@ -179,7 +175,7 @@ try {
     const mine = await sent('Monday  works for me.');
     await copyOf(mine.id, me.id, 'Monday works for me.'); // the host cleans the words
     await copyOf(rid('m_'), benPhone.id, 'Ben says Tuesday.');
-    await page.getByText('Ben says Tuesday.').first().waitFor();
+    await lineOf('Ben says Tuesday.').waitFor().catch(() => { /* named below */ });
     const count = async () => (await page.locator('#b-thread .msg-row .thread-line-text').allTextContents()).filter((t) => /^Monday\s+works for me\.$/.test(t)).length;
     await both('group', async (w) => {
       must((await count()) === 1, `${w}: my group text shows once (${await count()})`);
