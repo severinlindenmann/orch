@@ -2480,6 +2480,12 @@ def view_for(root: Path, tid: str, full: bool = False) -> dict | None:
         ticket = tickets.load(root, tid)
     except (Refused, ValueError, KeyError, OSError):
         return None
+    if (
+        tickets.hidden_kind(ticket) == tickets.SPACE_LEAD
+    ):  # ORCH-4228: a Space's chat: its lines, never a file
+        from orch import phone_spaces
+
+        return phone_spaces.view(root, ticket)
     h = phone_results.value_hider(root)
     if h is None:
         return None
@@ -2551,7 +2557,8 @@ def sync_loads(root: Path, now: float | None = None) -> list[str]:
             taken.add(x.get("message"))  # refused: answered with nothing, never kept
             continue
         key = f"{tid} {ph}"
-        rev = _ticket_rev(root, tid)
+        lead = _space_chat(root, tid)  # its lines are not all on the ticket: never skipped as unchanged
+        rev = None if lead else _ticket_rev(root, tid)
         if _sent_lately(recent.get(key), now) and rev is not None and recent[key][1] == rev:
             # ORCH-3689: that phone got this page moments ago and the ticket has not changed since (every
             # other snapshot of it goes out on a change, so it is still the newest one on the relay): no
@@ -2570,6 +2577,10 @@ def sync_loads(root: Path, now: float | None = None) -> list[str]:
             continue
         taken.add(x.get("message"))
         sent.append(tid)
+        if lead:
+            from orch import phone_spaces
+
+            phone_spaces.opened(root, tid, ph, view)
         just_sent[key] = [now + (time.monotonic() - started), rev]  # from when it went
 
     def drop(st):  # only what was answered or refused here, and the old ones; a newer ask stays
@@ -2631,11 +2642,23 @@ def _send_load(root: Path, ph: str, tid: str, view: dict) -> None:
         relay.send_text(root, ph, NEW_TEXT, tid, "note", view=fresh)
 
 
+def _space_chat(root: Path, tid: str) -> bool:
+    """The chat of an open Space (ORCH-4228): the phone knows it from the Space list, not from a listing."""
+    from orch import phone_spaces
+
+    try:
+        return phone_spaces.lead_space(root, tickets.load(root, tid)) is not None
+    except (Refused, ValueError, KeyError, OSError):
+        return False
+
+
 def _loadable(root: Path, state: dict, tid: str, phone: str) -> bool:
     """A ticket this phone may get the page of: one this workspace already listed on it (sync_open, a
     result or question to the phones) or that the phones follow, never the hidden General one."""
     from orch import relay
 
+    if _space_chat(root, tid):
+        return True
     listed = tid in set((state.get("synced") or {}).get(phone) or []) or tid in (state.get("tickets") or {})
     if not listed or relay._is_general(root, tid):
         return False

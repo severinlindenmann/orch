@@ -151,8 +151,9 @@ elif args[:2] == ["run", "tend"]:  # ORCH-4298: the wakes pass; tend-wakes.json 
     p = root / "tend-wakes.json"
     print(p.read_text() if p.exists() else json.dumps({{"paused": False, "actions": [], "queue": []}}))
 elif args[:2] == ["chat", "id"]:
-    cf = root / "chat-ticket"
-    print(json.dumps({{"ticket": cf.read_text().strip(), "paused": (root / "chat-paused").exists()}} if cf.exists() else {{"ticket": None}}))
+    cf, lf = root / "chat-ticket", root / "space-leads"
+    out = {{"ticket": cf.read_text().strip(), "paused": (root / "chat-paused").exists()}} if cf.exists() else {{"ticket": None}}
+    print(json.dumps({{**out, "leads": json.loads(lf.read_text()) if lf.exists() else []}}))
 elif args[:2] == ["run", "status"]:
     d = {{"ticket": args[2], "running": not (root / ("ended-" + args[2])).exists()}}
     pq = root / ("pending-" + args[2])

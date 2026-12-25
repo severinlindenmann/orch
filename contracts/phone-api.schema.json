@@ -168,8 +168,32 @@
         "signing_key": { "oneOf": [{ "$ref": "workspaces.schema.json#/$defs/signing_key" }, { "type": "null" }], "description": "The workspace's registered key (ORCH-1204), a HINT only: the phone shows its fingerprint with Accept and trusts it only after the person accepted it" },
         "dashboard_url": { "oneOf": [{ "type": "string", "pattern": "^https://[^/?#@]+$" }, { "type": "null" }], "description": "ORCH-3542: the dashboard address the relay admin set (https origin, no path) or null. The Start tab opens it; the person signs in there the normal way. Absent from an older relay = none." },
         "pins": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/pin_item" }, "description": "ORCH-3542: what the workspace pinned in Publish (PUT /v1/me/pins), oldest first. Absent from an older relay = none." },
+        "spaces": { "type": "array", "maxItems": 30, "items": { "$ref": "#/$defs/space_item" }, "description": "ORCH-4228: the workspace's open Spaces (PUT /v1/me/spaces), oldest first. Absent from an older relay = none." },
         "hidden": { "type": "boolean", "description": "ORCH-4525: the phone's person hid this workspace from their list (Start tab: under Hidden). Display only: chats, questions and pushes are as before. Absent from an older relay = not hidden, and Hide is not offered." }
       }
+    },
+    "space_item": {
+      "type": "object", "required": ["id", "name", "open", "done", "working"], "additionalProperties": false,
+      "description": "ORCH-4228: one open Space on the phone: never a to-do, a note or a file (any other field is refused by the relay).",
+      "properties": {
+        "id": { "type": "string", "pattern": "^s_[a-z0-9]{6,16}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "icon": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "goal": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "ends": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "open": { "type": "integer", "minimum": 0, "maximum": 100000, "description": "open tickets and to-dos" },
+        "done": { "type": "integer", "minimum": 0, "maximum": 100000, "description": "finished tickets and to-dos" },
+        "working": { "type": "integer", "minimum": 0, "maximum": 100000, "description": "tickets a helper works on now" },
+        "chat": { "type": "string", "pattern": "^t_[a-z0-9]{6,16}$", "description": "The ticket id of the Space's chat: opened with Load on open, written to with a normal ticket text." }
+      }
+    },
+    "spaces_put_request": {
+      "type": "object", "required": ["items"], "additionalProperties": false,
+      "properties": { "items": { "type": "array", "maxItems": 30, "items": { "$ref": "#/$defs/space_item" } } }
+    },
+    "spaces_response": {
+      "type": "object", "required": ["items", "updated_at"],
+      "properties": { "items": { "type": "array", "maxItems": 30, "items": { "$ref": "#/$defs/space_item" } }, "updated_at": { "$ref": "#/$defs/time" } }
     },
     "pin_item": {
       "type": "object", "required": ["kind", "title", "url"], "additionalProperties": false,

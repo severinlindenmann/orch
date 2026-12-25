@@ -4717,6 +4717,14 @@ def _phone_text(root: Path, msg: dict, final: bool = False) -> tuple[str, str]:
         return _phone_text_checked(root, msg, final)
 
 
+def _finished_space(root: Path, tid: str) -> str | None:
+    """What the phone hears when this ticket is the chat of a Space that is finished or gone, else None."""
+    from orch import phone_spaces, spacelead
+
+    t = tickets.load(root, tid)
+    return phone_spaces.FINISHED if spacelead.is_lead(t) and not phone_spaces.lead_space(root, t) else None
+
+
 def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str, str]:
     """Act on a text from a phone (under relay.lock). General (body.general) goes to the hidden General
     ticket, a text naming a local ticket continues it, any other makes a new ticket. Every phone text gets
@@ -4766,6 +4774,11 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
             raise Transient("The new topic this take belongs to has no ticket here yet.")
     if tid is None and (joined or (msg.get("ticket") and _ticket_exists(root, msg["ticket"]))):
         tid = joined or msg["ticket"]
+        if (
+            closed := _finished_space(root, tid)
+        ) is not None:  # ORCH-4228: a Space's chat ends with the Space
+            _ack_once(root, mid, frm, tid, False, closed)
+            return "refused: the Space is finished", ""
         _continue(root, tid, mid, who, by, body, False, final, frm=frm, msg=msg)
         _working_add(root, mid, frm, tid, False, "item")
         _ack_once(root, mid, frm, tid, False, "Got it")
@@ -5405,6 +5418,11 @@ def sync_phone_views(root: Path, between=lambda: None) -> None:
         from orch import phone_pins
 
         phone_pins.sync(root)  # ORCH-3973: the Start tab's pins until the relay has the current list
+    with contextlib.suppress(Exception):
+        from orch import phone_spaces
+
+        phone_spaces.sync(root)  # ORCH-4228: the open Spaces, when the list changed
+        phone_spaces.sync_chats(root)  # and the Space chats a phone opened lately
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         from orch import phone_alerts
 

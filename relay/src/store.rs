@@ -106,6 +106,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     add_column(c, "skills", "head BLOB")?;
     crate::phonekeys::init(c)?;
     crate::pins::init(c)?;
+    crate::phonespaces::init(c)?;
     crate::phonegate::init(c)?;
     crate::groups::init(c)?;
     crate::subs::init(c)?;
