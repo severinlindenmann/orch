@@ -61,12 +61,14 @@ fn s<'a>(v: &'a Value, k: &str) -> &'a str {
 
 /// The person of a device, or the device itself when it belongs to nobody.
 fn owner_of(c: &Connection, pid: &str) -> rusqlite::Result<String> {
-    Ok(c.query_row("SELECT person_id FROM phones WHERE id=?1", [pid], |r| {
-        r.get::<_, Option<String>>(0)
-    })
-    .optional()?
-    .flatten()
-    .unwrap_or_else(|| pid.to_string()))
+    Ok(
+        c.query_row("SELECT person_id FROM phones WHERE id=?1", [pid], |r| {
+            r.get::<_, Option<String>>(0)
+        })
+        .optional()?
+        .flatten()
+        .unwrap_or_else(|| pid.to_string()),
+    )
 }
 
 /// The ticket id of a message in either format.
@@ -212,7 +214,12 @@ pub fn note(c: &Connection, m: &Value) -> rusqlite::Result<Vec<Value>> {
 
 /// The helper's chat lines at the end of the page that this person's row does not know yet, and the newest of them
 /// (id, time). It stops at a line of a person: what stands before it is older than what they wrote.
-fn new_lines(view: &Value, on_at: i64, line: &str, line_at: &str) -> (i64, Option<(String, String)>) {
+fn new_lines(
+    view: &Value,
+    on_at: i64,
+    line: &str,
+    line_at: &str,
+) -> (i64, Option<(String, String)>) {
     let (mut n, mut newest, mut after_person) = (0, None, false);
     let mut oldest = String::new();
     for h in view["history_tail"].as_array().into_iter().flatten().rev() {
@@ -236,12 +243,10 @@ fn new_lines(view: &Value, on_at: i64, line: &str, line_at: &str) -> (i64, Optio
     }
     // the first page after the news were turned on may be older than the person's own line
     if line.is_empty() && !after_person && n > 0 {
-        let when = time::OffsetDateTime::parse(
-            &oldest,
-            &time::format_description::well_known::Rfc3339,
-        )
-        .map(|x| x.unix_timestamp())
-        .unwrap_or(0);
+        let when =
+            time::OffsetDateTime::parse(&oldest, &time::format_description::well_known::Rfc3339)
+                .map(|x| x.unix_timestamp())
+                .unwrap_or(0);
         if when < on_at - CLOCK_SLACK {
             return (0, newest);
         }
@@ -340,7 +345,10 @@ fn seen(c: &Connection, owner: &str, ws: &str, ticket: &str) -> rusqlite::Result
 
 /// A ticket chat's id (message-standard.md §6.3).
 fn chat_id(ws: &str, ticket: &str) -> String {
-    format!("c_{}", &sha256_hex(format!("{ws}/{ticket}").as_bytes())[..16])
+    format!(
+        "c_{}",
+        &sha256_hex(format!("{ws}/{ticket}").as_bytes())[..16]
+    )
 }
 
 fn tickets_of_chat(

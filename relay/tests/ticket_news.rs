@@ -6,6 +6,10 @@ use orch_relay::{news, util};
 use rusqlite::params;
 use serde_json::{json, Value};
 
+fn uuid() -> String {
+    let h = format!("{:032x}", rand::random::<u128>());
+    format!("{}-{}-4{}-8{}-{}", &h[..8], &h[8..12], &h[13..16], &h[17..20], &h[20..32])
+}
 const TICKET: &str = "t_pots01";
 const KEY: &str = "PIL-12";
 
@@ -85,7 +89,7 @@ impl S {
 
     /// The phone writes: a text in the ticket, or (`None`) a text that starts a new one. Returns its id.
     async fn write(&self, ticket: Option<&str>) -> String {
-        let mut b = json!({"to": self.ws.id, "text": "Red ones, please.", "client_id": util::rand_id("cid", 12)});
+        let mut b = json!({"to": self.ws.id, "text": "Red ones, please.", "client_id": uuid()});
         if let Some(t) = ticket {
             b["ticket"] = t.into();
         }
@@ -149,7 +153,11 @@ async fn vector_what_rings() {
             )
             .unwrap();
         }
-        assert_eq!(Value::Bool(news::rings(&c, &pid, m)), case["push"], "{name}");
+        assert_eq!(
+            Value::Bool(news::rings(&c, &pid, m)),
+            case["push"],
+            "{name}"
+        );
     }
 }
 
@@ -207,7 +215,11 @@ async fn a_ticket_i_wrote_in_rings_and_ends_when_done_and_seen() {
     assert_eq!(sent.len(), 1, "Done of my ticket rings");
     assert_eq!(sent[0]["news"], 1);
     assert_eq!(sent[0]["aps"]["sound"], "default");
-    assert_eq!(x.list().await[0]["unseen"], 1, "unread until I have seen it");
+    assert_eq!(
+        x.list().await[0]["unseen"],
+        1,
+        "unread until I have seen it"
+    );
     let (s, v) = x.patch(json!({"seen": true})).await;
     assert_eq!((s, &v["ticket_news"]), (200, &json!([])), "done and seen");
     x.post(&result(&x.ws, "done")).await;
@@ -249,7 +261,10 @@ async fn the_helpers_new_lines_are_one_notification_that_sounds_once() {
     let sent = x.sent();
     assert_eq!(sent.len(), 2);
     assert_eq!(sent[1]["news"], 3, "three lines since I looked");
-    assert!(sent[1]["aps"]["sound"].is_null(), "it only replaces the first");
+    assert!(
+        sent[1]["aps"]["sound"].is_null(),
+        "it only replaces the first"
+    );
     assert_eq!(sent[1]["aps"]["interruption-level"], "passive");
     let id = orch_relay::push::collapse_id(&sent[0]);
     assert!(id.is_some());
@@ -261,7 +276,10 @@ async fn the_helpers_new_lines_are_one_notification_that_sounds_once() {
         .await;
     let sent = x.sent();
     assert_eq!(sent[2]["news"], 1);
-    assert_eq!(sent[2]["aps"]["sound"], "default", "seen: the next one sounds");
+    assert_eq!(
+        sent[2]["aps"]["sound"], "default",
+        "seen: the next one sounds"
+    );
 }
 
 #[tokio::test]
@@ -293,7 +311,10 @@ async fn a_ticket_i_started_rings_and_off_stays_off() {
     let (s, v) = x.patch(json!({"news": false})).await;
     assert_eq!((s, &v["ticket_news"]), (200, &json!([])));
     x.post(&ack("Got it again")).await;
-    assert!(x.list().await.is_empty(), "a later reply does not turn it on");
+    assert!(
+        x.list().await.is_empty(),
+        "a later reply does not turn it on"
+    );
     x.post(&result(&x.ws, "done")).await;
     assert!(x.sent().is_empty());
     x.write(Some(TICKET)).await;
@@ -303,7 +324,8 @@ async fn a_ticket_i_started_rings_and_off_stays_off() {
 #[tokio::test]
 async fn opening_a_ticket_turns_nothing_on() {
     let x = setup().await;
-    let open = json!({"to": x.ws.id, "ticket": TICKET, "load": true, "client_id": "cid-open-000001"});
+    let open =
+        json!({"to": x.ws.id, "ticket": TICKET, "load": true, "client_id": uuid()});
     let (s, v) =
         x.t.phone(&x.phone, "POST", "/v1/phone/send", Some(open))
             .await;
@@ -387,7 +409,8 @@ async fn it_is_the_persons_on_every_phone_and_nobody_elses() {
 async fn an_answer_turns_the_news_on_and_accept_does_not() {
     let x = setup().await;
     for (review, answer, on) in [(true, "accept", 0), (false, "Monday", 1)] {
-        let mut b = json!({"question_id": "q1", "text": "Which day?", "options": ["Friday", "Monday"]});
+        let mut b =
+            json!({"question_id": "q1", "text": "Which day?", "options": ["Friday", "Monday"]});
         if review {
             b = json!({"question_id": "review-1", "text": "Is this done?", "options": ["accept", "changes"],
                 "review": true, "title": "Pots"});

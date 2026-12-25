@@ -1024,7 +1024,13 @@ async fn answer(
             remember_client_id(&c, &pid, cid, &id)?;
         }
         let accepts = qb["review"] == true && text == "accept";
-        crate::news::kept(crate::news::own_answer(&c, &pid, &q.from, q.ticket.as_deref(), accepts));
+        crate::news::kept(crate::news::own_answer(
+            &c,
+            &pid,
+            &q.from,
+            q.ticket.as_deref(),
+            accepts,
+        ));
         // The workspace this answer goes to may read its voice and added files (GET /v1/blobs/<id>); they are used, not purged.
         for b in &named {
             c.execute(

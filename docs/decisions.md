@@ -580,3 +580,6 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   types in Chat to another workspace for no ticket is a chat line there (no ticket, no card, no helper; Move makes
   a ticket), or the answer to the one ticket that waits for it; an answer never makes a ticket. A helper's text, a
   file and a handed-over task stay requests with their card. No switch (`docs/relay.md`).
+- 2026-12-25 (ORCH-5921, owner): **the phone rings only for what needs the person, and for tickets they wrote in or
+  started on the phone.** Those stay unread until seen; news end when the ticket is done and seen, 7 days after the last
+  own line, or with one tap. Opening a ticket turns nothing on. Another finished ticket waits silently in the list.

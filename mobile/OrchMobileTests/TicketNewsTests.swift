@@ -84,8 +84,12 @@ final class TicketNewsModelTests: XCTestCase {
         XCTAssertEqual(m.unread(topic), 7, "scrolled up is not seen")
         m.markRead(topic)
         XCTAssertEqual(m.ticketNews(MockRelay.pilatus, ticket)?.unseen, 0)
-        for _ in 0..<100 where await mock.newsPatches.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
-        let told = await mock.newsPatches
+        var told = await mock.newsPatches
+        for _ in 0..<100 {
+            if !told.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(20))
+            told = await mock.newsPatches
+        }
         XCTAssertEqual(told, [.seen], "the relay hears it once")
 
         await m.setTicketNews(MockRelay.pilatus, ticket, on: false)

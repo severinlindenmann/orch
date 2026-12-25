@@ -1075,7 +1075,13 @@ fn settle(
     )?;
     if !is_cmd {
         let accepts = s(&item, "subtype") == "review" && s(&w["answer"], "option") == "accept";
-        crate::news::kept(crate::news::own_answer(&tx, pid, &owner, item["ticket"]["id"].as_str(), accepts));
+        crate::news::kept(crate::news::own_answer(
+            &tx,
+            pid,
+            &owner,
+            item["ticket"]["id"].as_str(),
+            accepts,
+        ));
     }
     // the relay's own state of the item, from its owner, labelled by the `relay` envelope field (§12.3)
     let mut state = json!({"of": rt});
