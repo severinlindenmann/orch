@@ -427,6 +427,10 @@ def _tags(v) -> list[str]:
     )
 
 
+def _ways(out, inbound) -> str:
+    return "both" if out and inbound else "out" if out else "in" if inbound else "none"
+
+
 def _cards(root: Path, got: list[dict], gave: list[dict]) -> dict:
     """ORCH-4229 (owner picked draft B on ORCH-4219): the workspaces this one can talk to as contact cards:
     icon, colour, description, tags, what each side may do; the paired phones in a row below. The messages
@@ -462,15 +466,14 @@ def _cards(root: Path, got: list[dict], gave: list[dict]) -> dict:
             continue
         pid = w["id"]
         cs, af = w.get("can_send") or {}, w.get("accepts_from") or {}
-        out_ok = bool(cs.get("text")) and bool(cs.get("files"))
-        in_ok = bool(af.get("text")) and bool(af.get("files"))
+        texts, files = (_ways(cs.get(k), af.get(k)) for k in ("text", "files"))
         card: dict = {
             "id": pid,
             "name": plain(w.get("name") or pid, 60),
             **_look(w.get("icon"), w.get("color")),
             "online": w.get("online") is True,
             "tags": _tags(w.get("tags")),
-            "messages": "both" if out_ok and in_ok else "out" if out_ok else "in" if in_ok else "none",
+            "messages": texts,
             "you": {
                 "tasks": _state(cs.get("delegate"), _yes(a["received"], pid, "delegate")),
                 "work": _state(cs.get("start"), _yes(a["received"], pid, "start")),
@@ -481,6 +484,8 @@ def _cards(root: Path, got: list[dict], gave: list[dict]) -> dict:
             },
             "link": f"app:chat/{pid}",
         }
+        if files != texts:  # ORCH-5368: texts may be allowed where files are not
+            card["files"] = files
         if w.get("description"):  # UNTRUSTED when the workspace wrote it: shown as plain text only
             card["description"] = plain(w["description"], 200)
         if not card["online"] and (seen := _stamp(w.get("last_seen"))):
