@@ -10,8 +10,11 @@ struct GroupRoomView: View {
     @State private var viewer: ArtifactItem?
     /// The "group-bottom" marker is on screen (new rows then follow to the bottom).
     @State private var atBottom = true
-    /// Message rows on screen now: read goes only up to the last of these while scrolled up.
-    @State private var visible: Set<String> = []
+    /// Message rows on screen now: read goes only up to the last of these while scrolled up. A plain box, not state: a
+    /// row scrolling in or out draws nothing again (ORCH-4238).
+    @State private var visible = VisibleRows()
+    /// iOS 18 scroll position: a jump to an edge or a row holds while lazy rows get their real heights, so one is enough.
+    @State private var position = ScrollPosition(idType: String.self)
     /// False until the room has scrolled to where it opens (an open approval card): the list starts at the bottom, and
     /// rows seen only in that first moment must not be marked read (P28 / P55).
     @State private var positioned = false
@@ -24,7 +27,6 @@ struct GroupRoomView: View {
         Group {
             if let group {
                 let rows = transcript(group)
-                ScrollViewReader { proxy in
                     VStack(spacing: 0) {
                         header(group)
                         ScrollView {
@@ -43,21 +45,22 @@ struct GroupRoomView: View {
                                             outgoingView(item, group: group)
                                         }
                                     }.id(row.id)
-                                    .onAppear { if let id = row.groupMessage?.id { visible.insert(id); markRead(group) } }
-                                    .onDisappear { if let id = row.groupMessage?.id { visible.remove(id) } }
+                                    .onAppear { if let id = row.groupMessage?.id { visible.ids.insert(id); markRead(group) } }
+                                    .onDisappear { if let id = row.groupMessage?.id { visible.ids.remove(id) } }
                                 }
                                 // Only the place to scroll to (ORCH-2599, as ORCH-2672 in ConversationView): its onAppear /
                                 // onDisappear set atBottom, the jump row below took its height from the list, and a card
                                 // that changed height made the two switch each other without end: the app stood still.
                                 Color.clear.frame(height: 1).id("group-bottom")
-                            }.padding(16)
+                            }.scrollTargetLayout().padding(16)
                         }
+                        .scrollPosition($position)
                         .defaultScrollAnchor(.bottom).defaultScrollAnchor(.top, for: .alignment)
                         .scrollDismissesKeyboard(.interactively)
                         .accessibilityIdentifier("group-messages")
                         .safeAreaInset(edge: .bottom, spacing: 0) {
                             if !atBottom {
-                                Button { scrollToBottom(proxy) } label: {
+                                Button { scrollToBottom() } label: {
                                     JumpToLatestButton(count: model.readState.unread(GroupRoomRules.readKey(group), in: GroupRoomRules.readItems(group)))
                                 }.buttonStyle(PressStyle()).frame(maxWidth: .infinity, alignment: .trailing).padding(12)
                             }
@@ -74,21 +77,21 @@ struct GroupRoomView: View {
                             // Follow new rows only when already at the bottom or the newest row is this phone's own:
                             // someone reading older messages is not pulled away.
                             let own = rows.last.map { $0.isOutgoing || $0.groupMessage?.sender == .you } ?? false
-                            if new > old, own || atBottom { scrollToBottom(proxy) }
+                            if new > old, own || atBottom { scrollToBottom() }
                         }
-                        // The bottom anchor alone lands short in a lazy list of rows with different heights: jump to the
-                        // end marker once the rows are laid out (twice, as lazy rows settle their real heights).
                         // The newest open approval card wins over the newest message: the card lands just above the composer.
                         .task(id: key) {
                             let answered = Set(model.answers.keys).union(model.pendingAnswers.keys).union(model.queuedAnswers.keys)
                             let card = GroupRoomRules.openRowID(group, questions: model.questions, answered: answered)
-                            if card == nil { positioned = true; markRead(group) }
-                            let target = card ?? "group-bottom"
-                            proxy.scrollTo(target, anchor: .bottom)
-                            try? await Task.sleep(for: .milliseconds(300))
-                            proxy.scrollTo(target, anchor: .bottom)
+                            if let card {
+                                position.scrollTo(id: card, anchor: .bottom)
+                            } else {
+                                positioned = true; markRead(group)
+                                position.scrollTo(edge: .bottom)
+                            }
                             if !positioned {
-                                await Task.yield()
+                                // nothing moves any more here; only the read mark waits until the rows on screen have reported
+                                try? await Task.sleep(for: .milliseconds(300))
                                 // Opened at a card above the newest messages: the bottom marker has not reported leaving yet,
                                 // so do not let a stale "at the bottom" mark the unseen messages read (P55). It reports itself
                                 // again if it is really on screen.
@@ -97,14 +100,13 @@ struct GroupRoomView: View {
                                     atBottom = false
                                     // Rows seen while the list passed over its bottom are not on screen any more: only
                                     // messages up to the card count as seen.
-                                    visible = visible.filter { id in (group.messages.firstIndex { $0.id == id } ?? 0) <= at }
+                                    visible.ids = visible.ids.filter { id in (group.messages.firstIndex { $0.id == id } ?? 0) <= at }
                                 }
                                 positioned = true; markRead(group)
                             }
                         }
-                        footer(group, onSent: { scrollToBottom(proxy) })
+                        footer(group, onSent: { scrollToBottom() })
                     }
-                }
                 .onAppear { markRead(group) }
                 .onChange(of: group.messages) { _, _ in markRead(group) }
                 .sheet(isPresented: $members, onDismiss: {
@@ -141,21 +143,9 @@ struct GroupRoomView: View {
                       waitNote: QueuedNote.text(for: item.clientId.flatMap { model.outbox.item(clientId: $0) }), hugsContent: true)
     }
 
-    /// Deferred: a scroll in the same update that adds the row runs before the lazy list has laid it out, and stops short
-    /// of the new bubble (e2e P4.8). Scroll on the next turn and once more after the row has its real height.
-    private func scrollToBottom(_ proxy: ScrollViewProxy) {
-        Task { @MainActor in
-            await Task.yield()
-            jump(proxy)
-            try? await Task.sleep(for: .milliseconds(300))
-            jump(proxy)
-        }
-    }
-
-    /// A jump, not an animated scroll: an animated scroll into lazy rows can re-aim without end (ORCH-3434, ConversationView.scroll).
-    private func jump(_ proxy: ScrollViewProxy) {
-        proxy.scrollTo("group-bottom", anchor: .bottom)
-    }
+    /// A jump, not an animated scroll (ORCH-3434, ConversationView.scroll). The bottom edge is held while the new row
+    /// gets its real height, so no second jump is needed (e2e P4.8).
+    private func scrollToBottom() { position.scrollTo(edge: .bottom) }
 
     private func header(_ group: PhoneGroup) -> some View {
         HStack(spacing: 16) {
@@ -283,7 +273,7 @@ struct GroupRoomView: View {
     }
     private func markRead(_ group: PhoneGroup) {
         guard positioned else { return }
-        let lastVisible = group.messages.last { visible.contains($0.id) }?.id
+        let lastVisible = group.messages.last { visible.ids.contains($0.id) }?.id
         model.markRead(GroupRoomRules.readKey(group), items: GroupRoomRules.readItems(group), atBottom: atBottom, lastVisibleId: lastVisible)
         if atBottom { model.sendGroupReadMark(group) }
     }
@@ -494,3 +484,5 @@ struct GroupMembersView: View {
         }
     }
 }
+
+private final class VisibleRows { var ids: Set<String> = [] }
