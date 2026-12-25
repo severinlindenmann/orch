@@ -11,7 +11,6 @@ never changed by an answer.
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import sys
@@ -96,7 +95,9 @@ def _clean(text: object, n: int) -> str:
 
 
 def _call(root: Path, name: str, m: dict, verb: str, req: dict, timeout: float) -> dict | None:
-    env = {**os.environ, "ORCH_ADDON": name, "ORCH_ROOT": str(root), "ORCH_BIN": addons.orch_bin()}
+    # UTF-8 both ways whatever the Windows code page: the request and the answer carry names a person typed
+    # (an account); in cp1252 a name outside it lost the answer, and with it a wait (ORCH-5619)
+    env = addons._child_env(root, name)
     try:
         r = subprocess.run(
             [sys.executable, "-P", "-m", m["run"], verb, "--json"],
@@ -105,6 +106,7 @@ def _call(root: Path, name: str, m: dict, verb: str, req: dict, timeout: float) 
             input=json.dumps(req),
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=timeout,
         )
         if r.returncode != 0 or len(r.stdout) > MAX_OUT:

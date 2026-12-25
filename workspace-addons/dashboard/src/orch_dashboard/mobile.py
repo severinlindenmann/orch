@@ -202,6 +202,21 @@ def workspace_name(root: Path, ws_id: str) -> str:
     return "" if name == ws_id else name
 
 
+def peer_file(root: Path, mid: str) -> tuple[str, bytes] | None:
+    """ORCH-5126: the file another workspace sent with message `mid`: (the name to save it under, its bytes),
+    or None when it cannot be had (not a file, gone from the relay, not what the message says). Core's one
+    fetch, the one behind `orch relay download`; nothing is written into the workspace for a click."""
+    try:
+        from orch import relay
+        from orch.errors import Refused
+    except ImportError:
+        return None
+    try:
+        return relay.received_file(root, mid)
+    except (Refused, OSError, ValueError, KeyError):
+        return None
+
+
 def web_app_detail(root: Path, name: str) -> dict | None:
     """Settings > Relay, the Web app row (ORCH-4190): what the relay last said, read from the saved answer (no
     network). None until the relay says the Web app is on here or this workspace turned it off: invisible otherwise."""

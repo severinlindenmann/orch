@@ -178,6 +178,13 @@ itself, then `to`, freshness and replay. Three things differ from a v1 `msg`:
   adds on delivery may come on top (`envelope`, `via`, `seq`, `relay`). What goes on is the signed message plus
   `via` and `seq`; `relay` is never taken from a signed message.
 
+**A phone that reads the feed** (ORCH-5779) checks every message, request and ticket page (`state` `ticket`) a workspace
+sent to `person` or a chat: envelope, key, signature, strict reading, `schema`, `id`, signed `from`. It shows the signed
+message (plus the relay's `seq` and `via`), never the relay's copy. From a workspace the person has not accepted yet it is
+held and counted, and read again after Accept. Any other message or request that fails is not shown and is named as changed
+(one without an envelope from a workspace not accepted yet is only not shown); a ticket page that fails is not used. Age is
+no reason to refuse here: the feed is the chat's history and a question may stay open longer than 30 days (a push keeps the freshness rule).
+
 A state the relay wrote itself (`relay`, no envelope) about another workspace's item is the relay's, not that
 workspace's unsigned message: it is never counted against that workspace. A held v2 command is dropped on Accept
 like a held `delegate` or `start`. Code: `msgtrust._check_v2`; tests: `workspace/tests/test_msgtrust.py`, e2e
