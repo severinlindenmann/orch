@@ -121,8 +121,12 @@ def _call(root: Path, method: str, path: str, body, timeout: float, limit: int |
     cfg = _cfg(root)
     more = {} if limit is None else {"limit": limit}
     try:
-        return net.call_json(method, cfg["url"] + path, _headers(root, cfg), body, timeout, **more)
+        got = net.call_json(method, cfg["url"] + path, _headers(root, cfg), body, timeout, **more)
+        _set_key_refused(root, None)  # the relay took the access key
+        return got
     except Refused as e:
+        if why := key_refusal(e):
+            _set_key_refused(root, why)
         if getattr(e, "status", 0) is None and not getattr(e, "blocked", False):  # no answer at all
             err = Refused("The relay can't be reached right now. Check your internet and try again.")
             err.status = None
@@ -1119,9 +1123,58 @@ def _shown_name(root: Path, ws_id: str, fallback: str) -> str:
 
 def _unreachable(e: Refused) -> bool:
     """No answer, a server error (5xx), too many requests (429) or a timeout (408): keep and retry.
-    Only a clear 4xx from the relay means it will never take this message."""
+    Only a clear 4xx from the relay means it will never take this message. `blocked`: something to fix
+    first (a certificate, an access key the relay no longer takes); the message is kept for after."""
     status = getattr(e, "status", None)
-    return status is None or status >= 500 or status in (408, 429)
+    return status is None or status >= 500 or status in (408, 429) or bool(getattr(e, "blocked", False))
+
+
+# ORCH-5605: the relay answered 401 to this workspace's own access key. It said nothing about the message, so
+# a waiting message is kept (it was deleted as "refused"), and the person is told what happened and what to
+# do instead of "Can't reach".
+UNLINKED = (
+    "The relay unlinked this workspace after a long time without contact. "
+    "Ask your admin for a new access key, then connect again."
+)
+KEY_REFUSED = (
+    "The relay no longer accepts this workspace's access key. "
+    "Ask your admin for a new one, then connect again."
+)
+
+
+def key_refusal(e: BaseException) -> str | None:
+    """The words for a 401 from the relay (unlinked for silence, or the key was replaced), else None."""
+    if getattr(e, "status", None) != 401:
+        return None
+    return UNLINKED if getattr(e, "code", None) == "unlinked" else KEY_REFUSED
+
+
+def _key_refused_path(root: Path) -> Path:
+    return _outbox(root) / ".key-refused"
+
+
+def key_refused(root: Path) -> str | None:
+    """What the relay last said to this workspace's access key when it refused it, else None. Kept until a
+    call goes through again, so `orch relay status` and the Relay page can say it without a call."""
+    p = _key_refused_path(root)
+    try:
+        return None if p.is_symlink() else (p.read_text(encoding="utf-8").strip() or None)
+    except OSError:
+        return None
+
+
+def _set_key_refused(root: Path, text: str | None) -> None:
+    """Bookkeeping: never fails the call it belongs to."""
+    p = _key_refused_path(root)
+    if (root / ".orch").is_symlink() or p.parent.is_symlink():  # never follow a link
+        return
+    with contextlib.suppress(OSError, Refused):
+        if text:
+            if key_refused(root) != text:
+                p.parent.mkdir(parents=True, exist_ok=True)
+                net.write_atomic(p, text.encode("utf-8"))  # replaces a planted link, never writes through it
+        elif p.is_file() or p.is_symlink():
+            p.unlink(missing_ok=True)
 
 
 POST_TIMEOUT = 15  # seconds; a message is small (files go as blobs) and stays in the outbox when cut
@@ -1133,7 +1186,16 @@ _post_timeout: contextvars.ContextVar[float] = contextvars.ContextVar("orch_rela
 def _post_message(root: Path, raw: bytes) -> None:
     cfg = _cfg(root)
     headers = {**net.auth_headers(cfg), "Content-Type": "application/json"}
-    net.call_json("POST", cfg["url"] + "/v1/messages", headers, raw, _post_timeout.get() or POST_TIMEOUT)
+    try:
+        net.call_json("POST", cfg["url"] + "/v1/messages", headers, raw, _post_timeout.get() or POST_TIMEOUT)
+    except Refused as e:
+        if not (why := key_refusal(e)):
+            raise
+        _set_key_refused(root, why)
+        err = Refused(why)  # not about this message: it stays in the outbox (ORCH-5605)
+        err.status, err.blocked = 401, True
+        raise err from None
+    _set_key_refused(root, None)
 
 
 def _outbox(root: Path) -> Path:
