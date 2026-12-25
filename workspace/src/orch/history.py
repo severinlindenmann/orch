@@ -686,7 +686,8 @@ def take_over(root: Path, tid) -> None:
     status and the waits it proves (_made_before), once; from then on they are recorded as they are made.
     Never raises; what cannot be read is not taken over (fail closed)."""
     try:
-        if sync_enabled(root) and (own := _own(root, tid)) is not None and not own[_TAKEN]:
+        # sync_enabled last: it looks through all tickets, and nearly no write has an old store (ORCH-5826)
+        if (own := _own(root, tid)) is not None and not own[_TAKEN] and sync_enabled(root):
             remember(root, tid, _made_before(root, tid))
     except Exception:  # noqa: BLE001
         pass
