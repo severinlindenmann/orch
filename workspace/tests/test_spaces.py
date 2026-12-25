@@ -516,3 +516,19 @@ def test_adding_a_ticket_again_keeps_its_stage(proj, run, new_ticket):
     assert space_file(proj, sp["id"])["stage"] == {t: "now"}
     ok(run, "space", "add", sp["id"], t, "--stage", "later")
     assert space_file(proj, sp["id"])["stage"] == {t: "later"}
+
+
+def test_a_full_todo_can_swap_one_file_for_another(proj):
+    """Found by reading (round 3): a to-do that holds the most files it may refused "take this file off, add
+    that one" in one change, though it holds no more files after it than before."""
+    sp = spaces.create(proj, "Swap", "human:tester")
+    for n in range(spaces.MAX_TODO_FILES + 1):
+        (proj / f"f{n}.txt").write_text(f"file {n}", encoding="utf-8")
+    full = [str(proj / f"f{n}.txt") for n in range(spaces.MAX_TODO_FILES)]
+    _, d = spaces.todo(proj, sp["id"], "human:tester", text="T", files=full)
+    new = str(proj / f"f{spaces.MAX_TODO_FILES}.txt")
+    _, d = spaces.todo(proj, sp["id"], "human:tester", item=d["id"], files=[new], drop=["f0.txt"])
+    assert len(d["files"]) == spaces.MAX_TODO_FILES
+    assert "f0.txt" not in d["files"] and f"f{spaces.MAX_TODO_FILES}.txt" in d["files"]
+    with pytest.raises(Refused, match="at most"):  # one more than it may hold is still refused
+        spaces.todo(proj, sp["id"], "human:tester", item=d["id"], files=[str(proj / "f0.txt")])

@@ -967,7 +967,8 @@ def todo(
             s["order"].append(d["id"])
         else:
             d = _todo(s, item)
-            if len(d.get("files") or []) + len(names) > MAX_TODO_FILES:
+            # counted without the files this change takes off: a full to-do can swap one file for another
+            if len([x for x in d.get("files") or [] if x not in drop]) + len(names) > MAX_TODO_FILES:
                 raise Refused(f"A to-do holds at most {MAX_TODO_FILES} files.")
             if clean:
                 d["text"] = clean
