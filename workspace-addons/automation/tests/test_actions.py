@@ -77,6 +77,7 @@ def test_stale_revision_is_refused(ws, monkeypatch):
     t = sched(ws)
     stale = {**t, "revision": 0}
     monkeypatch.setattr(orchcli, "tickets", lambda root: [stale])
+    monkeypatch.setattr(orchcli, "ticket", lambda root, tid: stale)
     with pytest.raises(Bad, match="Try again"):
         act(ws, "off", "t_rec00001")
     assert "paused" not in ext(ws, "t_rec00001")

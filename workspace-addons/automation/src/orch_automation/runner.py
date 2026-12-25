@@ -160,7 +160,10 @@ def update_state(root: Path, tid: str, **kw) -> None:
         if not got:
             raise RuntimeError("The automation state is busy in another process. Try again in a moment.")
         st = _read_for_update(d)
-        st.setdefault(tid, {}).update(kw)
+        mine = st.setdefault(tid, {})
+        if kw and all(k in mine and mine[k] == v for k, v in kw.items()):
+            return  # it says so already: the whole file was written again per ticket and pass (ORCH-5741)
+        mine.update(kw)
         save_state(root, st)
 
 
