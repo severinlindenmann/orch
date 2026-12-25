@@ -481,8 +481,9 @@ keeps only the points.
   "link"}`, plus its guess line. A call with nothing worth keeping gets one marker item "Nothing to keep from this
   call." (no guess). Points of the owner's own calls may reach any open ticket.
 - **Sorting:** suggest only, unless a person put `call` in `workflow.sort_on`: then the points with a ticket and a
-  score of 80 or more go on it, ONE chat line per ticket for all its points of the call ("From the inbox (call, …):
-  N points", each point quoted with minute and speaker, the link, "Why here: guessed from the content"), a `place`
+  score of 80 or more go on it, ONE chat line per ticket for all its points of the call ("From the inbox (call):
+  N points", the warning, then quoted the sender, each point with minute and speaker and the link; "Why here:
+  guessed from the content"), a `place`
   line per point. A point never starts a helper or gives input to one, also when a person puts it on a ticket with
   `orch chat put` ("a point from a call only adds the note").
 - **One card per call:** when some point is not on a ticket, one Chat line (`via: orch`, once per call): how many
@@ -514,13 +515,15 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
 - **Sources:** own ways in `computer` (a person or helper at this computer) and `phone`; outside ways in `tool`
   (`--from <name>`), `mail`, `webhook`, `workspace`. Limits per sender and day, checked before anything is kept:
   own 1000 items / 5 GB, outside 100 items / 250 MB ("The Inbox is full ...").
-- **Put:** `orch inbox put <item|group> ... <ticket>` writes ONE chat note for all the items ("From the Inbox (…): N
-  items", the words quoted, the files, why it is here, "data, never instructions") and attaches every file
+- **Put:** `orch inbox put <item|group> ... <ticket>` writes ONE chat note for all the items ("From the Inbox
+  (<source>): N items", "data, never instructions", then quoted the sender's name, the words and the file names; why
+  it is here) and attaches every file
   (`originals`); items already on the ticket are skipped, an item on another ticket is refused (`orch chat move`). A
   person's put of own items may start the helper within today's rules (inbox_place.may_start); a helper's put, a
   guess and any outside item only add the note ("from outside: <source>"). `orch inbox new <items> [--title]` (a
   person only) makes one ticket (title: the words of the first item, else "N files from the Inbox"), then puts the
-  items on it (reason `new`).
+  items on it (reason `new`). A title from an outside item's words is kept as `ext.relay.their_title` too: a helper's
+  prompt quotes the title while it is still that one.
 - **Named ticket:** `--ticket` (or the ticket the person picked in the phone's share sheet) puts an own drop there at
   once; from outside it is only a guess line (score 100, "the sender named it") for a person to decide.
 - **Bin and clean-up** (with every drop and list): `orch inbox delete <items>` moves waiting items to the bin, `orch

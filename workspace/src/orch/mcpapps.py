@@ -13,10 +13,10 @@ dashboard's mcpapps.py).
 first; an answer that cannot be shown is kept without them and says why (`problem`).
 
 `call` is the only way an app reaches its server. It checks, in this order: the app is kept, its server
-is still one helpers get here, the tool is one the server offers to apps, at most RATE calls a minute,
-and the person's yes for a tool that is not marked read-only. Every call, also a refused one, is one line
-in `.orch/local/mcp-calls.jsonl` (time, server, tool, outcome, sha256 of the arguments, and who said yes
-when a yes was needed), never what was in it.
+is still one helpers get here, the tool is one the server offers to apps and the workspace did not block, at
+most RATE calls a minute, and the person's yes for a tool that is not marked read-only. Every call, also a
+refused one, is one line in `.orch/local/mcp-calls.jsonl` (time, server, tool, outcome, sha256 of the
+arguments, and who said yes when a yes was needed), never what was in it.
 """
 
 from __future__ import annotations
@@ -342,11 +342,14 @@ def call(
         raise no("An app cannot ask for this.")
     if not isinstance(args, dict) or not sent or len(sent) > MAX_ARGS:
         raise no("What the app sent is not usable.")
-    if server not in mcplist.handed(root) or not _same_server(root, server, doc.get("at")):
+    handed = mcplist.handed(root)
+    if server not in handed or not _same_server(root, server, doc.get("at")):
         raise no("Its server is not connected here any more.")
     tool = doc["tools"].get(name) if method == "tools/call" else None
     if method == "tools/call" and tool is None:
         raise no("The server does not offer this tool to apps.")
+    if tool is not None and name in (handed[server].get("blocked_tools") or []):  # ORCH-5082: maybe since
+        raise no("This tool is blocked in this workspace.")
     if method == "resources/read" and not (name.startswith("ui://") and shown == name):
         raise no("An app reads only its own server's app pages.")
     if not _in_rate(root, app, time.monotonic() if now is None else now):

@@ -217,3 +217,17 @@ def test_the_log_starts_over_when_it_is_full(tmp_path, app, monkeypatch):
         mcpapps.call(tmp_path, app, "tools/call", "refresh", via=_via([]), now=i)
     assert (tmp_path / ".orch" / "local" / "mcp-calls.1.jsonl").is_file()
     assert 1 <= len(_log(tmp_path)) < 8
+
+
+def test_a_tool_the_workspace_blocked_is_refused_and_logged_before_any_question(tmp_path, app, monkeypatch):
+    """ORCH-5082: the app was kept before the tool was blocked; the person is not asked for it either."""
+    monkeypatch.setattr(mcplist, "handed", lambda root: {"weather": {"blocked_tools": ["book", "refresh"]}})
+    calls = []
+    for name, yes in (("book", False), ("book", True), ("refresh", False)):
+        with pytest.raises(mcpapps.Refused, match="blocked"):
+            mcpapps.call(tmp_path, app, "tools/call", name, yes=yes, via=_via(calls))
+    assert calls == [] and [(x["tool"], x["outcome"]) for x in _log(tmp_path)] == [
+        ("book", "refused"),
+        ("book", "refused"),
+        ("refresh", "refused"),
+    ]

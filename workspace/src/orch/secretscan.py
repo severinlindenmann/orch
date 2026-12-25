@@ -1016,6 +1016,24 @@ def _triple_end(s: str, q: str, pos: int = 0) -> int:
     return -1
 
 
+# ORCH-5870: Python's `lambda:` before a value was read as a nested key (_NESTED_KEY) or as prose
+_LAMBDA = re.compile(
+    r"lambda(?:[ \t]++[A-Za-z_]\w*+(?:[ \t]*+,[ \t]*+[A-Za-z_]\w*+)*+)?+[ \t]*+:[ \t]++(?=\S)"
+)
+
+
+def _lambda_value(t: str, start: int) -> bool:
+    """Does a lambda at t[start:] give a value: a quoted one, or a bare word that is no name or call?"""
+    m = _LAMBDA.match(t, start)
+    if m is None:
+        return False
+    body = t[m.end() :].strip()
+    if _quoted(body) is not None:
+        return _value_shape(body)
+    first = body.split(None, 1)[0]
+    return not _names_a_value(first.rstrip(",;`")) and _value_word(first)
+
+
 FENCED = "fenced"  # a line of a fenced code block in a text: read as code, a bare digit word a value
 
 
@@ -1051,6 +1069,8 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
             # (`foreign_keys=ON`, `&sid=abc`) only a random-looking piece counts, as before
             return _random_piece(inner) or (_strong_name(name) and _secret_text(_unquoted(inner), name, test))
         return _literal(t[start:], name=name, test=test, lenient=True)
+    if _lambda_value(t, start):
+        return True
     if sep == "=" and t.startswith("=", start) and _quoted_word_compare(t, start, before, code == FENCED):
         # `e.key === 'Escape'` quoted in a text or a ```js block: a comparison with a quoted literal, judged
         # as a code file judges it (after a password or token name the literal counts, ORCH-2597; ORCH-3206).
