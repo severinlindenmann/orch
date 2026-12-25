@@ -3,6 +3,7 @@ is done; before that Meetings says it is being transcribed (or the plain problem
 recorded, so Meetings does not ask again. With two workspaces (personal and work) on one Mac, Companion asks after
 the call which gets it; only the workspaces the person picked see it (owner, 22 Nov)."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -94,6 +95,59 @@ def test_a_transcribed_call_arrives_with_its_transcript_without_a_second_ask(cli
     assert saved["consent"]["words"] == meetings.CONSENT_WORDS
     tile = api._meetings_tile(ws, {}, [], api.Who(helper=False, by="human"))
     assert tile["status"] == "1 meeting" and tile["line"] == "Teams call"
+
+
+def test_a_recording_that_broke_off_says_where_in_meetings_and_on_the_ticket(cli, ws, companion_home):  # noqa: F811
+    """ORCH-5498: Companion writes cut_at into transcript.json (ORCH-3800); Meetings dropped it, so a part of a
+    meeting read as the whole one. A whole recording looks as before."""
+    write_now(companion_home, "idle")
+    cut_off = {"state": "done", "minutes": 62, "lines": LINES[:2], "cut_at": 602.4}
+    recording(companion_home, transcript=cut_off)
+    recording(companion_home, minutes=20, transcript={"state": "done", "minutes": 20, "lines": LINES[:2]})
+    on(cli, ws)
+    assert jrun(cli, "meetings", "pickup")[1]["taken"] == 2
+    rows = {m["minutes"]: m["id"] for m in jrun(cli, "meetings", "list")[1]["meetings"]}
+    words = (
+        "The recording breaks off at 10:02. "
+        "What comes after it could not be read, so it is not in this transcript."
+    )
+    cut = meetings.load(ws, rows[62])
+    assert cut["cut_at"] == "10:02" and meetings.cut_words(cut) == words
+    assert jrun(cli, "meetings", "show", rows[62])[1]["cut_words"] == words  # what the Meetings page shows
+    code, out, _ = cli("meetings", "show", rows[62])
+    assert code == 0 and words in out
+    for with_transcript in (True, False):  # the whole meeting on a ticket, and summary and steps only
+        assert f"\n_{words}_\n" in meetings.as_markdown(cut, with_transcript, "note")
+    whole = meetings.load(ws, rows[20])
+    assert "cut_at" not in whole and meetings.cut_words(whole) == ""
+    assert jrun(cli, "meetings", "show", rows[20])[1]["cut_words"] == ""
+    assert "breaks off" not in meetings.as_markdown(whole, True, "note")
+    code, out, _ = cli("meetings", "show", rows[20])
+    assert code == 0 and "Transcript (2 lines)" in out and "breaks off" not in out
+
+
+def test_only_a_real_break_off_time_changes_what_the_way_in_gives(tmp_path, monkeypatch):
+    """The rev of a whole recording stays what it was; a cut_at alone changes it, so a read that spans the
+    change starts over. A cut_at that is no time (true, text, negative, not finite) counts as none."""
+    import importlib.util
+    import io
+    import sys
+
+    template = Path(meetings.__file__).parent / "way_templates" / "companion"
+    monkeypatch.syspath_prepend(str(template))
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"action": "none"}'))
+    monkeypatch.setenv("HOME", str(tmp_path))  # the way in lists the recordings when it is loaded: none here
+    spec = importlib.util.spec_from_file_location("companion_meetings_way", template / "meetings.py")
+    way = importlib.util.module_from_spec(spec)
+    with contextlib.redirect_stdout(io.StringIO()):
+        spec.loader.exec_module(way)
+    whole = {"lines": LINES}
+    old_rev = hashlib.sha256(json.dumps(LINES, sort_keys=True).encode()).hexdigest()[:16]
+    assert way._rev(whole) == old_rev
+    assert way._rev({**whole, "cut_at": 602.4}) not in (old_rev, way._rev({**whole, "cut_at": 30}))
+    for bad in (True, "602", -1, float("nan"), float("inf"), None):
+        assert way._cut({"cut_at": bad}) is None and way._rev({**whole, "cut_at": bad}) == old_rev
+    assert way._cut({"cut_at": 0}) == 0.0
 
 
 def test_waiting_and_failed_calls_say_so_and_arrive_later(cli, ws, companion_home):  # noqa: F811

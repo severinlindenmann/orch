@@ -13,7 +13,7 @@ workspace's ticket, which the relay event wakes on arrival (core's watch.wake_no
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -83,22 +83,42 @@ def _age(at: object, now: datetime) -> float | None:
     return (now - then).total_seconds()
 
 
-def due(tickets: list[dict], now: datetime) -> list[str]:
-    """The ids of waiting tickets whose ticket or pull request wait looks over now."""
+def due(tickets: list[dict], now: datetime, states: Callable[[], list[dict]] | None = None) -> list[str]:
+    """The ids of waiting tickets whose ticket or pull request wait looks over now. `states`: how every ticket
+    stands (id, key, status), asked only when one is waited on that is not in `tickets` (a finished one)."""
     by_ref: dict[str, dict] = {}
-    for t in tickets:
-        for k in (t.get("id"), t.get("key")):
-            if isinstance(k, str) and k:
-                by_ref[k.upper()] = t
+
+    def know(rows: list[dict]) -> None:
+        for t in rows:
+            for k in (t.get("id"), t.get("key")):
+                if isinstance(k, str) and k:
+                    by_ref.setdefault(k.upper(), t)
+
+    know(tickets)
+    if states and any(ref not in by_ref for t in tickets for ref in _waited_on(t)):
+        know(states())
     out = []
     for t in tickets:
-        w = t.get("waiting_on")
-        if t.get("status") != "waiting" or not isinstance(w, dict) or w.get("kind") == "question":
-            continue
-        ws = t.get("waits") if isinstance(t.get("waits"), list) and t.get("waits") else [w]  # ORCH-4656
-        if any(isinstance(x, dict) and _over(t, x, by_ref, now) for x in ws):
+        if any(_over(t, x, by_ref, now) for x in _waits(t)):
             out.append(t["id"])
     return out
+
+
+def _waits(t: dict) -> list[dict]:
+    """What a waiting ticket waits on (ORCH-4656: several); a question is a person's."""
+    w = t.get("waiting_on")
+    if t.get("status") != "waiting" or not isinstance(w, dict) or w.get("kind") == "question":
+        return []
+    ws = t.get("waits") if isinstance(t.get("waits"), list) and t.get("waits") else [w]
+    return [x for x in ws if isinstance(x, dict)]
+
+
+def _waited_on(t: dict) -> list[str]:
+    return [
+        str(x.get("ref") or "").upper()
+        for x in _waits(t)
+        if x.get("kind") == "ticket" and not x.get("workspace")
+    ]
 
 
 def stopped(root: Path, tickets: list[dict], now: datetime) -> list[str]:

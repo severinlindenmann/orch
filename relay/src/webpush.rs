@@ -253,11 +253,15 @@ pub fn payload_from_apns(apns: &Value) -> Vec<u8> {
         "msg_type",
         "ticket",
         "key",
+        "news",
         "envelope",
     ] {
         if !apns[k].is_null() {
             p[k] = apns[k].clone();
         }
+    }
+    if !apns["news"].is_null() && apns["aps"]["sound"].is_null() {
+        p["silent"] = true.into();
     }
     let mut out = serde_json::to_vec(&p).unwrap_or_default();
     if out.len() > MAX_PLAIN {

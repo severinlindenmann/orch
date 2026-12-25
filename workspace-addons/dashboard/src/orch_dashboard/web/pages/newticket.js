@@ -386,6 +386,8 @@ function ticketForm(t, {host = null} = {}) {
     // a short list to pick from; one, or none: no box at all (ORCH-3743, R7.5: the page says "helper", the tool's
     // name is in Settings > Helper).
     helpers = ticketHelpers(typeof state !== 'undefined' && state ? state.settings : null);
+    // ORCH-5110: while config.toml cannot be read no helper starts and nothing is saved, whatever tools are installed
+    if (typeof state !== 'undefined' && state?.settings?.file_problem) helpers = [];
     noHelper = helpers.length === 0;
     const noHelperRow = helpers.length === 1;
     if (helpers.length && !noHelperRow) {
@@ -509,9 +511,13 @@ function ticketForm(t, {host = null} = {}) {
       if (sw) saveLine.textContent = sw.now ? who + ' begins at once. This uses paid helper time.' : 'Costs nothing now. When it starts it uses paid helper time.';
     };
     if (!startBtn) {
-      saveLine.textContent = 'Goes to Tickets. No helper is set up yet, so nothing starts. ';
-      const setup = el('a', 'new-ticket-link', 'Set up a helper'); setup.href = '#settings/helper';
-      saveLine.append(setup);
+      const bad = typeof state !== 'undefined' && state?.settings?.file_problem;
+      if (bad) saveLine.textContent = clean(bad.text) + ' ' + clean(bad.fix) + ' Until then a ticket cannot be saved.';  // ORCH-5110
+      else {
+        saveLine.textContent = 'Goes to Tickets. No helper is set up yet, so nothing starts. ';
+        const setup = el('a', 'new-ticket-link', 'Set up a helper'); setup.href = '#settings/helper';
+        saveLine.append(setup);
+      }
     }
     submit.addEventListener('click', () => { if (!created) startAfter = false; });  // a retry keeps the first choice
     submit.className = 'btn primary new-ticket-save-btn';

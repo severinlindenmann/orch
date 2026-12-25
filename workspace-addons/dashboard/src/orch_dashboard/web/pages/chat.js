@@ -288,7 +288,7 @@ function chatPresence() {
   if (blocked && chatHelperNever()) return {state:'stopped', text:'Not signed in yet'};
   if (blocked) return {state:'stopped', text:'Stopped · ' + blocked.replace(/\.$/, '')};
   // ORCH-2149 (2): no helper tool set up is not "Ready to answer"; the way on is the button in the conversation
-  if (typeof ticketNoHelperTool === 'function' && ticketNoHelperTool()) return {state:'off', text:'Not set up yet'};
+  if (typeof ticketNoHelperTool === 'function' && ticketNoHelperTool()) return {state:'off', text:typeof settingsFileProblem === 'function' && settingsFileProblem() ? 'Settings file cannot be read' : 'Not set up yet'};
   if (array(state?.services).some(x => x && x.running === false)) return {state:'off', text:'Not running', action:'start'};
   let rows = [];
   try { rows = array(window.DashHelpers?.helperRows?.(tickets(), state?.runs)).filter(r => r.state === 'working' && !r.finished); } catch { rows = []; }
@@ -697,6 +697,9 @@ const CHAT_PROMPTS = [['Plan something', 'Help me plan my week'], ['Compare opti
 function chatWelcome(earlier = null) {
   // ORCH-2149 (2): with no helper tool set up nobody answers here; the way on is to set one up (the words of the
   // ticket page's Two ways card), never three starters for a helper that is not there
+  const bad = typeof settingsFileProblem === 'function' && settingsFileProblem();  // ORCH-5110
+  if (bad) return h('article', {className:'thread-line chat-welcome', 'data-key':'welcome-settings-file'}, chatAvatar('Helper', true),
+    h('div', {className:'thread-line-body'}, h('div', {className:'thread-line-head'}, 'orch cannot read its settings file'), chatText('p', 'chat-muted', bad.text + ' ' + bad.fix)));
   if (typeof ticketNoHelperTool === 'function' && ticketNoHelperTool()) return h('article', {className:'thread-line chat-welcome', 'data-key':'welcome-no-helper'}, chatAvatar('Helper', true),
     h('div', {className:'thread-line-body'}, h('div', {className:'thread-line-head'}, 'No helper is set up yet'),
       chatText('p', 'chat-muted', 'Set it up once. After that you can talk things through here.'),
@@ -1332,7 +1335,7 @@ function chatDmContacts() {
       rows.push(group('A ticket', 'tickets', picks));
       if (found.more) rows.push(chatText('p', 'chat-muted', found.more + (found.more === 1 ? ' more ticket' : ' more tickets') + '. Search to find one.'));
     }
-    const contacts = (chatDm.loaded ? chatDm.contacts : []).filter(c => match(c.name)), places = [];
+    const contacts = (chatDm.loaded ? chatDm.contacts : []).filter(c => !c.gone && match(c.name)), places = [];
     for (const c of contacts) {
       const can = c.can || {}, allowed = can.chat || can.tasks || can.files;
       const row = h('button', {type:'button', className:'chat-contact', 'data-key':'pick-' + c.ws, disabled:!allowed}, chatText('strong', '', c.name),
@@ -1405,8 +1408,8 @@ function chatDmLine(m, prev, c, title, last, byId) {
   const grouped = before && before.name === who.name && Math.abs((Date.parse(at) || 0) - (Date.parse(prev.shown_at || prev.at) || 0)) < CHAT_GROUP_MS;
   const typed = m.by === 'you', status = m.status && typeof m.status.label === 'string' ? m.status : null, warn = status?.tone === 'warn';
   // ORCH-5122: a warning under a message can be a sentence ("Not sent: <why>"): it wraps beside its dot, not under it.
-  const state = typed && m.state === 'failed' ? h('p', {className:'msg-state failed chat-delivery'}, 'Not sent. Check the connection.', chatButton('Try again', 'retry-send', {className:'btn outline sm', 'data-id':m.id}))
-    : typed && m.state !== 'delivered' ? h('p', {className:'msg-state chat-delivery'}, 'Sending…')
+  const state = typed && m.state === 'failed' ? h('p', {className:'msg-state failed chat-delivery'}, c?.gone ? 'Not sent.' : 'Not sent. Check the connection.', c?.gone ? null : chatButton('Try again', 'retry-send', {className:'btn outline sm', 'data-id':m.id}))
+    : typed && m.state !== 'delivered' && !(warn && status.label === 'Not sent yet') ? h('p', {className:'msg-state chat-delivery'}, 'Sending…')
     : who.mine && status && !m.task && (warn || last || !['Sent', 'Delivered'].includes(status.label)) ? h('p', {className:'msg-state chat-delivery' + (warn ? ' saved' : '')}, warn ? h('span', {className:'grow'}, clean(status.label)) : clean(status.label),
       status.label === 'Answered' ? fragment(' · ', chatDmAnswerLink(chatUi.open, m)) : null)
     : typed && last ? h('p', {className:'msg-state chat-delivery'}, 'Delivered') : null;
@@ -1446,7 +1449,9 @@ function chatDmThread() {
       (chatDm.loaded ? chatEmpty('This workspace is not in your contacts', 'Go back to your chats and pick one from the list.') : chatSkeleton()) : null,
       c && !messages.length && !chatDm.error && chatDm.threads.has(ws) ? chatText('p', 'chat-empty', c.can?.chat ? 'No messages yet. Write the first one below.' : 'No messages yet.') : null,
       messages.map((m, i, all) => chatDmLine(m, messages[i - 1], c, title, i === messages.length - 1, chatDmById(all)))),
-    !snapshot && c?.can?.chat ? h('div', {className:'chat-composer-area', 'data-key':'composer-' + ws}, chatBox(ws, {label:'Message ' + title, attach:false, max:2000})) : null);
+    !snapshot && c?.can?.chat ? h('div', {className:'chat-composer-area', 'data-key':'composer-' + ws}, chatBox(ws, {label:'Message ' + title, attach:false, max:2000})) : null,
+    // ORCH-5123: the pair was taken away: the conversation stays, one sentence says why nobody writes here
+    c?.gone ? h('div', {className:'chat-composer-area', 'data-key':'gone-' + ws}, chatText('p', 'chat-muted', 'Nobody can write here now, because this workspace is no longer in your list: your admin chooses who you can write to.')) : null);
 }
 const chatPageWithoutDm = chatPage;
 chatPage = function () {

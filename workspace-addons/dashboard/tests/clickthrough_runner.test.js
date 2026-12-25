@@ -509,6 +509,28 @@ test('a click-through leaves no route on the context for the next one, also when
   }
 });
 
+// 25 Dec, group #6650: f-pinned-merge had passed, its stand-in still read an /api/state answer when the page and context
+// closed: "apiResponse.json: Response has been disposed" ended the whole runner, with no word on which one it was
+test('an error nobody waited for fails its own click-through by name, a page closed under a stand-in only says so', async () => {
+  const { runOne, lateError } = require('../clickthrough/run.cjs');
+  const page = { on() {}, close: async () => {} }, ctx = { newPage: async () => page, unrouteAll: async () => {} };
+  const start = (file, run = async () => {}) => runOne(ctx, { base: 'http://127.0.0.1:1', dir: '/tmp/x' }, { file, name: file, run }, {});
+  const error = (text, file) => Object.assign(new Error(text), { stack: `${text}\n    at /w/clickthrough/features/${file}:19:28` });
+  const DISPOSED = 'apiResponse.json: Response has been disposed', said = [], log = l => said.push(l);
+  const passed = await start('f-late.cjs'), other = await start('f-other.cjs');
+  lateError(error(DISPOSED, 'f-late.cjs'), log);
+  lateError(error('"route.fetch: Request context disposed.', 'f-late.cjs'), log);
+  assert.deepEqual(passed.problems, []);
+  assert.match(said.join(), /after f-late\.cjs: its page closed while a stand-in was at work \(at f-late\.cjs:19\)/);
+  lateError(error('its stand-in is broken', 'f-late.cjs'), log);
+  assert.match(passed.problems.join(), /nobody waited for: its stand-in is broken \(at f-late\.cjs:19\)/);
+  assert.match(said.at(-1), /^FAILED {2}f-late\.cjs: /);
+  const during = await start('f-during.cjs', async () => lateError(error(DISPOSED, 'f-during.cjs'), log));
+  assert.match(during.problems.join(), /Response has been disposed/, 'while it runs the same error counts');
+  assert.deepEqual(other.problems, []);
+  assert.throws(() => lateError(new Error('of the runner itself'), log), /of the runner itself/);
+});
+
 // 25 Dec, group #6555: a tab d-addon-own-kit left open when it failed took the one answer of z-update's update
 test('the next click-through of a lane starts on a new context: no tab, no page state of the one before', async () => {
   const { cleanContext } = require('../clickthrough/run.cjs');

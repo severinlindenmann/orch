@@ -34,6 +34,7 @@ workflow.away on`.
 
 from __future__ import annotations
 
+import functools
 import re
 import unicodedata
 from pathlib import Path
@@ -431,7 +432,15 @@ def away_answerable(ticket: dict, q: dict) -> tuple[bool, str]:
 
 def _away_hits(text: str) -> list[str]:
     text = GAPS.sub(" ", text)
-    return [k for k, rx in AWAY_RE.items() if rx.search(text) or (k == "money" and MONEY_MARK.search(text))]
+    return list(_away_found(text))
+
+
+@functools.lru_cache(maxsize=2048)
+def _away_found(text: str) -> tuple[str, ...]:
+    """Kept: the dashboard asks about the same few hundred texts on every state build (ORCH-5741)."""
+    return tuple(
+        k for k, rx in AWAY_RE.items() if rx.search(text) or (k == "money" and MONEY_MARK.search(text))
+    )
 
 
 def _strings(v, depth: int = 0) -> list[str]:

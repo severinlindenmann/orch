@@ -72,6 +72,12 @@ function line(text, updateTitle, key) {
   return cut.trim() ? cut : null;
 }
 
+// News of a ticket (ORCH-5921) whose words could not be checked: fixed words, a number and a key of the right form.
+function newsLine(n, key) {
+  if (!Number.isInteger(n) || n < 1 || typeof key !== 'string' || !/^[A-Z0-9]{2,4}-[1-9][0-9]{0,8}$/.test(key)) return null;
+  return n === 1 ? 'News in ' + key : n + ' new lines in ' + key;
+}
+
 // The envelope's message, when the workspace's key made its mark over exactly those bytes (msgsig.md, purpose msg).
 async function opened(env, pk) {
   try {
@@ -121,7 +127,7 @@ async function decide(p, st, now) {
   const ws = typeof p.workspace === 'string' ? p.workspace : '';
   const k = st && st.keys && ws ? st.keys[ws] : null;
   const name = (k && k.name) || String(typeof p.title === 'string' ? p.title : '').slice(0, MAX_NAME);
-  const plain = { title: name || 'orch', body: generic(name), checked: false };
+  const plain = { title: name || 'orch', body: newsLine(p.news, p.key) || generic(name), checked: false };
   const me = st && typeof st.me === 'string' ? st.me : '';
   if (!ws || !me || !k || !k.pk) return plain;
   let id, type;
@@ -155,7 +161,9 @@ async function onPush(data) {
   }
   await self.registration.showNotification(shown.title, {
     body: shown.body,
-    tag: p.message_id || p.text_id || undefined,
+    // news of one ticket are one notification: the newest takes the place of the last
+    tag: (Number.isInteger(p.news) && p.ticket ? 'news:' + p.workspace + ':' + p.ticket : p.message_id || p.text_id) || undefined,
+    silent: p.silent === true,
     icon: '/app/icon-192.png',
     data: { open: target(p) },
   });
@@ -174,4 +182,4 @@ self.addEventListener('notificationclick', (e) => {
 });
 
 // The tests run the check without a browser (node --test relay/web/sw.test.js).
-if (typeof module === 'object' && module.exports) module.exports = { decide, line, target, opened };
+if (typeof module === 'object' && module.exports) module.exports = { decide, line, newsLine, target, opened };

@@ -1617,7 +1617,38 @@ def _text_both_ways(row: dict) -> bool:
 
 def contacts(root: Path, by: str | None = None) -> list[dict]:
     _dm_person(by)
-    return _contacts_list(root)
+    listed = _contacts_list(root)
+    return listed + _dm_gone(root, {c["ws"] for c in listed})
+
+
+def _dm_gone(root: Path, listed: set[str]) -> list[dict]:
+    """ORCH-5123: a saved conversation with a workspace that is no longer in the list (the admin took the pair
+    away) stays readable: `gone`, with no rights, so dm_send refuses it. _contacts_list() (the helper's send,
+    pickers) never has them."""
+    out = []
+    for path in sorted((chat_dir(root) / "dm").glob("ws_*.json"))[:500]:
+        ws = path.stem
+        if ws in listed or not _DM_WS.fullmatch(ws):
+            continue
+        try:
+            count, last_at, unread = _dm_summary(root, ws)
+            if not count:
+                continue
+            name = _dm_read(root, ws).get("name")
+        except Refused:
+            continue
+        out.append(
+            {
+                "ws": ws,
+                "name": relay.clean_untrusted(name, 100) if name else "Another workspace",
+                "can": can_of(None),
+                "gone": True,
+                "count": count,
+                "last_at": last_at,
+                "unread": unread,
+            }
+        )
+    return out
 
 
 def _contacts_list(root: Path) -> list[dict]:
@@ -1771,6 +1802,12 @@ def _dm_read(root: Path, ws: str) -> dict:
         ),
         "schema": "orch.chat-dm/1",
         "ws": ws,
+        # ORCH-5123: their name when last listed: the conversation keeps it once the list no longer has them
+        **(
+            {"name": name[:100]}
+            if isinstance(name := data.get("name") if isinstance(data, dict) else None, str) and name
+            else {}
+        ),
         "messages": [m for m in rows if isinstance(m, dict)] if isinstance(rows, list) else [],
         # every inbox id ever imported: the 500-message cap never forgets it, so a cut message cannot come back
         "seen": [
@@ -1859,6 +1896,8 @@ def dm_send(
 
             relay_view.forget_not_sent(root, old.get("relay_id"))  # ORCH-5122: its line is gone, not doubled
         data["messages"].append(entry)
+        if contact["name"] != ws:
+            data["name"] = contact["name"]
         data["read"] = entry["id"]  # whoever writes has read what came before
         tell = _dm_tell_read(data)
         _dm_write(root, ws, data)
@@ -1985,7 +2024,7 @@ def dm_mark_read(root: Path, ws: str, by: str | None = None) -> dict:
     """The person opened the conversation with this workspace: its unread count starts again from here, and
     the other workspace hears once that its messages up to here were read (ORCH-3017)."""
     _dm_person(by)
-    _dm_contact(root, ws, by)
+    gone = _dm_contact(root, ws, by).get("gone")
     tell = None
     with tickets._locked(root, "chat"):
         data = _dm_read(root, ws)
@@ -1993,7 +2032,7 @@ def dm_mark_read(root: Path, ws: str, by: str | None = None) -> dict:
         moved = data.get("read") != last and bool(last or _dm_path(root, ws).exists())
         if moved:
             data["read"] = last
-        tell = _dm_tell_read(data)
+        tell = None if gone else _dm_tell_read(data)  # nobody to tell while they are not listed
         if moved or tell:
             _dm_write(root, ws, data)
     _dm_read_told(root, ws, tell)
@@ -2068,6 +2107,11 @@ def _dm_sync_contacts(root: Path, peers: list[dict], wait: float = 5.0) -> None:
             for ws, d in data.items()
         }
         changed = set()
+        for c in peers:
+            d = data.get(c["ws"])
+            if d and d["messages"] and not c.get("gone") and d.get("name") != c["name"] != c["ws"]:
+                d["name"] = c["name"]
+                changed.add(c["ws"])
         for msg in reversed(list(_dm_inbox(root))):  # oldest first: append order = arrival order
             if (
                 not isinstance(msg, dict)

@@ -289,7 +289,7 @@ def tend(root: Path, gh, take=None, wake_fn=None, clock=time.time, log=print, ro
     out: dict = {"on": is_on(root), "reran": [], "woke": [], "told": [], "broken": [], "skipped": []}
     if not out["on"]:
         return out
-    from orch import ghlimit, stuck, tickets
+    from orch import ghlimit, stuck, ticketindex
 
     from .runner import pr_key
 
@@ -298,7 +298,7 @@ def tend(root: Path, gh, take=None, wake_fn=None, clock=time.time, log=print, ro
     room = room or _room
     rooms: dict[str, tuple[bool, int | None]] = {}  # one count per repository and pass
     try:
-        all_tickets = tickets.list_all(root)
+        all_tickets = ticketindex.load_where(root, lambda r: r["status"] in ACTIVE)
     except Exception as e:  # noqa: BLE001 - unreadable tickets: do nothing this pass
         raise Refused(f"The tickets could not be read ({e.__class__.__name__}).") from None
     seen, now, keep = _read(root), clock(), set()
