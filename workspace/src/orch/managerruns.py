@@ -107,8 +107,8 @@ def save_memory(
 
 def _data(root: Path, text: str, most: int) -> str:
     """Text for between the <data> marks: no secret, nothing that closes them, cut."""
-    clean = re.sub(r"<\s*/?\s*data\b[^>]*>", "", runcard.masked(root, text), flags=re.I)
-    return clean[:most]
+    # no angle bracket at all: taking a mark out can leave a new one behind ("</da<data>ta>")
+    return runcard.masked(root, text).replace("<", "‹").replace(">", "›")[:most]
 
 
 def _lately(root: Path) -> list[str]:
