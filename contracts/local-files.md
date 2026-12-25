@@ -187,6 +187,13 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   line goes in (it is marked delivered then); any other tool reads it with `orch run input`. A live helper idle with
   open steps is sent on by its own session's wrapper (the same rules as `orch run tend`, at most 3 times a run, lock
   `.orch/run/tend.lock`), with no repeat set up.
+- **orch's own passes** (ORCH-5761): while `workflow.dispatcher` is on, `orch run tend` runs by itself (every 5 minutes,
+  within a minute for a new ticket that can start), and while a Reviewer switch is on, `orch review tend` does (every
+  15 minutes). The background service asks once a minute with `orch run own-passes --from <its name>`; `--repeat
+  watcher|reviewer` names a pass a script repeat of this workspace already runs, which is then left to that repeat.
+  `.orch/run/own-passes.json` (runtime state): `{"asked": {at, from}, "watcher": {at, tried, would},
+  "reviewer": {at}}`, times in seconds; `tried` is {ticket id: when a start was asked for} of the last 5 minutes, `would` the
+  tickets a pass was started for, only until it has said what it tried. One of each at a time (`.orch/run/own-<pass>.lock`), at most 15 minutes, none while automation is paused.
 - **Permissions**: the mode (ask | auto | full, default auto) is NOT in config.toml (a committed or agent-edited file could raise it; a `permissions` key there is ignored). It is kept per machine in the orch home, `permissions.json`, keyed by the workspace's real path, and set by `orch config set workspace.permissions <mode>`; an agent (`--by agent:*` or an agent tool in the environment) may lower it, never raise it. It is mapped to tool flags only by the adapter's `permissions` data (agents.json). Claude:
   ask = the tool's default mode (it asks), auto = `--permission-mode auto` when the installed tool's `--help` lists it, else
   `--permission-mode acceptEdits`, full = `--dangerously-skip-permissions`. The orch `--allowedTools` list stays in every mode.
@@ -312,6 +319,9 @@ Reject absolute paths, `..`, drive letters, and symlinks or hard links in archiv
    `ext.relay.peers` (at most 20): that sender counts as linked to the ticket, and its later message naming the same
    ticket of theirs lands there. `orch relay link <sent message> --ticket <id>` writes `ticket` and `linked_at` into
    that line of `.orch/run/relay/sent.jsonl` (only a line with no ticket, or the Chat's).
+   ORCH-5122: a message that never went out (the relay refused it, a secret was found, its phone is gone) leaves
+   `sent.jsonl`; its line is kept in `.orch/run/relay/not-sent.jsonl` (not tracked, the newest 100) with `not_sent`:
+   the reason, and the conversation and `orch ticket show` say "Not sent" with it.
    ORCH-4711: a ticket made from a workspace's plain message keeps `ext.relay.asks`: `[{from, message, result_sent?,
    results?, told?}]` (at most 10): the message its result answers, the id of the result sent, how many went, and a
    digest of the words and files told last. Each row of
@@ -487,7 +497,8 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
 
 - **Items and groups:** each file is one item and the words are one more, all with one `batch` (`b_…`) per drop; a
   group's parts can still be picked one by one. The item id is a content hash (`m_` + 16 hex of source, sender and
-  content), so a retry (also the phone's) stays one item, and a dropped item that is on a ticket stays there.
+  content), so a retry (also the phone's) stays one item, and a dropped item that is on a ticket stays there. A person's
+  own drop of something in the bin takes it out again, in the new group (ORCH-5453).
 - **Files** are kept byte for byte, with their metadata (owner 11 Dec, ORCH-3998), in
   `.orch/inbox/files/<item>/<name>` (under the gitignored `.orch/inbox/`); the words in `.orch/inbox/drops/<item>.json`
   (`type: "drop"`, `body: {batch, text}` or `{batch, name, size, mime}`; a folder of its own, so the relay's
@@ -496,7 +507,10 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
 - **List lines:** `reason: "drop"` (waits in the Inbox), `ticket: null`, `type: "drop"`, `batch`, `files: [{name, size,
   mime, sha256}]`, `secret`? (true: a secret was found; it is hidden in the words, a file is never shown inline). Then
   `place` lines: on a ticket (`put`, `guess`, `named`, `new`), `deleted` (the bin) or `expired`, or `drop` again
-  (restored). Delete, restore and expiry never count as a verdict on a guess.
+  (restored). Delete, restore and expiry never count as a verdict on a guess. A line that put files on a ticket has
+  `attached`? (ORCH-5453: the names they got there, e.g. `["a (2).txt"]`). `orch inbox back` takes exactly those off
+  the ticket again, also a closed one, except a file that a task, a card or the result names by now, or that was
+  changed since (`files_kept`); a line without `attached` leaves the ticket's files alone.
 - **Sources:** own ways in `computer` (a person or helper at this computer) and `phone`; outside ways in `tool`
   (`--from <name>`), `mail`, `webhook`, `workspace`. Limits per sender and day, checked before anything is kept:
   own 1000 items / 5 GB, outside 100 items / 250 MB ("The Inbox is full ...").

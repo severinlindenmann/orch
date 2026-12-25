@@ -126,3 +126,15 @@ test('many tickets that only wait for an answer never push the ticket a helper w
   assert.deepEqual(order.slice(0, 2), ['t_q', 't_a'], 'tickets with steps come first, the one that also needs you on top');
   assert.deepEqual(order.slice(2, 4), ['t_w0', 't_w1'], 'then the ones that only wait, the newest first');
 });
+
+test('a tap where marks lie over each other means the nearest one; a key press the one with the focus (ORCH-5731)', () => {
+  const c = load();
+  const marks = [100, 112, 160].map((mid, i) => ({id:'m' + i, getBoundingClientRect:() => ({left:mid - 22, width:44})}));
+  for (const m of marks) { m.parentElement = {querySelectorAll:() => marks}; m.closest = () => m; }
+  const tap = (on, x, detail = 1) => c.pulseMarkAt({target:marks[on], clientX:x, detail}).id;
+  assert.equal(tap(1, 101), 'm0', 'drawn under its neighbour, but nearer');
+  assert.equal(tap(1, 113), 'm1');
+  assert.equal(tap(2, 150), 'm2');
+  assert.equal(tap(1, 0, 0), 'm1', 'Enter on a mark has no place on the screen');
+  assert.equal(c.pulseMarkAt({target:{closest:() => null}, clientX:5, detail:1}), null, 'beside every mark the row opens or closes');
+});

@@ -140,6 +140,13 @@ def _new(data, args) -> str:
 def _triage(data, args) -> str:
     if (data or {}).get("ticket"):
         return f"watch it: orch run status {data['ticket']}"
+    if isinstance(data, dict) and isinstance(data.get("card"), dict):
+        c = data["card"]
+        return f"the person answers line by line: orch answer {c['key']} {c['question']} '1a 2c'"
+    if isinstance(data, dict) and data.get("moved"):
+        return "orch triage --undo  (puts them back)"
+    if isinstance(data, dict) and ("moved" in data or "undone" in data or "due" in data):
+        return "orch ticket list  (see your tickets)"
     if isinstance(data, dict) and "rows" in data and not data["rows"]:  # the read-only list came back empty
         return "orch ticket list  (see your tickets)"
     return "orch triage --start  (a helper goes through the list and tidies the tickets)"
@@ -659,6 +666,7 @@ HINTS = {
     "run stop": _on_ticket,
     "run history": lambda d, a: f"continue one: orch run start {_one(a)} --session <id>",
     "run tend": "orch run list",
+    "run own-passes": "orch run list",
     "run allowed": _on_ticket,
     "run allowed-list": "run one of them: orch run allowed <ticket> -- <command>",
     "agents": "choose one for this folder: orch config agent <name>",
