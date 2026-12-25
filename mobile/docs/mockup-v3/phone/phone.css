@@ -737,3 +737,4 @@ body.d2516a .w-need.w-holds{border:1px solid var(--warning)}
 body.d2516a .w-needfoot{display:flex;align-items:center;gap:20px;min-height:44px;font-size:15px;color:var(--muted)}
 body.d2516a .w-needfoot a{color:var(--brand)}
 body.d2516a .w-needfoot time{margin-left:auto;font-size:13px}
+body.d2516a .w-needfoot>*{display:block;line-height:44px;min-height:0;height:44px;margin-top:0;margin-bottom:0;padding:0}
