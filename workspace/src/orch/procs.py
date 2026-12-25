@@ -327,9 +327,10 @@ def _bg_lock(root: Path):
 
 
 def _workspace_gone(path: Path) -> bool:
-    """True when `path` lies below a workspace's `.orch` and that workspace folder is not there any more (moved
-    or deleted). A background process that still runs for the old place would else make the folder again with
-    its lock, and then the moved workspace counts as a copy of it and `orch workspace move-here` is refused."""
+    """True when `path` lies below a workspace's `.orch` and that workspace folder is not there any more
+    (moved or deleted). A background process that still runs for the old place would else make the folder
+    again with its lock, and then the moved workspace counts as a copy of it and `orch workspace move-here`
+    is refused."""
     orch = next((p for p in path.parents if p.name == ".orch"), None)
     return orch is not None and not orch.parent.exists()
 
