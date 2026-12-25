@@ -54,6 +54,12 @@ extension AppModel {
         ticketPins.contains { $0.workspace == workspaceId && $0.ticket == ticketId }
     }
 
+    /// The phone lets go of old finished tickets (ORCH-5789): the pin brings the short line back, and Load on open asks
+    /// the computer for the page.
+    func learnPin(_ p: PinnedTicket) {
+        learnFound(FoundTicket(workspace: p.workspace, ticket: p.ticket, key: p.key, title: p.title, status: "done", at: ""))
+    }
+
     /// The newest pin is the first one.
     func togglePin(_ workspaceId: String, _ ticketId: String) {
         if isPinned(workspaceId, ticketId) { ticketPins.removeAll { $0.workspace == workspaceId && $0.ticket == ticketId }; return }

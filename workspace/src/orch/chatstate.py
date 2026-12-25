@@ -127,9 +127,11 @@ def _declare(root: Path, st: dict, now: float) -> None:
     asks = who.get("phone_asks") if isinstance(who, dict) else None
     st.pop("asks_said", None)
     if isinstance(asks, list):  # an older relay has none: it would read the call as a profile edit
-        if asks != phone_find.ASKS:
-            relay._api(root, "PATCH", "/v1/me", {"phone_asks": phone_find.ASKS})
-        st["asks_said"] = [own, *phone_find.ASKS]
+        # a failure here is tried again in ASKS_EVERY and never holds back the `msg` declaration below
+        with contextlib.suppress(relay.Refused, OSError, ValueError, TimeoutError):
+            if asks != phone_find.ASKS:
+                relay._api(root, "PATCH", "/v1/me", {"phone_asks": phone_find.ASKS})
+            st["asks_said"] = [own, *phone_find.ASKS]
     if not caps_due:
         return
     have = who.get("msg") if isinstance(who, dict) else None

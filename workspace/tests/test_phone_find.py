@@ -249,6 +249,24 @@ def test_the_relay_is_told_once_and_an_older_relay_never(proj, served, monkeypat
     assert len(told) == 1
 
 
+def test_a_failed_word_about_searches_keeps_the_msg_declaration(proj, served, monkeypatch):
+    from orch import relay
+
+    told, who = [], {"msg": {"versions": []}, "phone_asks": []}
+
+    def api(root, method, path, body=None, **k):
+        if "phone_asks" in body:
+            raise Refused("no answer")
+        told.append(body)
+
+    monkeypatch.setattr(relay, "whoami", lambda root: who)
+    monkeypatch.setattr(relay, "_api", api)
+    st: dict = {}
+    chatstate._declare(proj, st, 1000.0)
+    assert told == [{"msg": chatstate.READS}]
+    assert "asks_said" not in st, "tried again later"
+
+
 def test_the_words_are_the_contract(proj):
     schema = json.loads(
         (Path(__file__).parents[2] / "contracts" / "message-v2.schema.json").read_text(encoding="utf-8")

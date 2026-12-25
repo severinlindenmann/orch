@@ -62,7 +62,8 @@ struct TicketsView: View {
             ForEach(pins) { pin in
                 // the live ticket where the phone still has it, else the title kept with the pin
                 let t = model.ticket(pin.workspace, pin.ticket)
-                row(pin.workspace, pin.ticket, title: t?.displayTitle ?? pin.title, key: t?.key ?? pin.key, state: t?.stateLine ?? "", section: "pinned")
+                row(pin.workspace, pin.ticket, title: t?.displayTitle ?? pin.title, key: t?.key ?? pin.key, state: t?.stateLine ?? "", section: "pinned",
+                    forgotten: t == nil ? pin : nil)
             }
         }
         if !recent.isEmpty {
@@ -90,9 +91,13 @@ struct TicketsView: View {
         }
     }
 
-    private func row(_ workspace: String, _ ticket: String, title: String, key: String?, state: String, section: String) -> some View {
+    private func row(_ workspace: String, _ ticket: String, title: String, key: String?, state: String, section: String, forgotten: PinnedTicket? = nil) -> some View {
         let pinned = model.isPinned(workspace, ticket)
-        return NavigationLink(value: ChatRoute.ticket(workspace: workspace, ticket: ticket)) {
+        return Button {
+            // a pinned ticket the phone let go of gets its short line back first, as a found one does
+            if let forgotten { model.learnPin(forgotten) }
+            path.append(.ticket(workspace: workspace, ticket: ticket))
+        } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).themeFont(16, .semibold).lineLimit(3)
