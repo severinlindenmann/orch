@@ -1433,10 +1433,7 @@ async fn stop_taken_proc(Taken(mut p): Taken) {
     // its last lines reach the log, and nothing is written after this (a delete removes the file next); a
     // helper process of the app that still holds the pipe does not hold the stop: what the app wrote is in the
     // pipe already, so a moment is enough to copy it
-    if tokio::time::timeout(PUMP_LIMIT, &mut p.pump)
-        .await
-        .is_err()
-    {
+    if tokio::time::timeout(PUMP_LIMIT, &mut p.pump).await.is_err() {
         p.pump.abort();
         let _ = p.pump.await;
     }
