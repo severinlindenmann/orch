@@ -11,7 +11,7 @@ Only lines inside ``` fences that start with `$ ` count. Rules:
   $ orch check reopen <id> c1  # refused   expected exit code 2 (a refusal the docs show). `# error` = any non-zero exit.
   $ orch relay inbox  # server       needs the local publish/relay servers; skipped with --fast
   $ orch run attach <id>  # skip     shown in the docs, not run (interactive, or needs a real service)
-  no comment                         must exit 0
+  no comment, or any other comment    must exit 0 (`# also while it is checked` is for the reader)
 
 The agent in the docs is called `my-agent`: a shim for e2e/fixtures/generic-agent/agent.py (the generic fake agent).
 """
@@ -60,10 +60,8 @@ def parse(path: Path) -> list[tuple[int, list[str], str]]:
         tag = ""
         if "#" in toks:
             i = toks.index("#")
-            tag = toks[i + 1] if i + 1 < len(toks) else ""
+            tag = toks[i + 1] if i + 1 < len(toks) and toks[i + 1] in TAGS else ""  # else words for the reader
             toks = toks[:i]
-            if tag not in TAGS:
-                raise SystemExit(f"{path.name}:{n}: unknown tag '# {tag}' (use one of {', '.join(TAGS)})")
         if toks and toks[0] == "orch":
             out.append((n, toks, tag))
     return out
@@ -231,7 +229,9 @@ def main() -> int:
     if not todo:
         print("no `$ orch` lines found")
         return 1
-    tmp = Path(tempfile.mkdtemp(prefix=".tf-docs-", dir=Path.home() / "orch-dev"))
+    base = Path.home() / ".orch-test"
+    base.mkdir(exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix="docs-", dir=base))
     env = Env(tmp)
     servers = None
     fails: list[str] = []

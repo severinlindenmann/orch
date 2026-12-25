@@ -70,6 +70,17 @@ def dev_change(r, files, msg="dev"):
     return sha
 
 
+def test_a_newer_commit_builds_on_the_older_one_only_when_git_says_so(repo, tmp_path):
+    cfg = rk.Cfg(None, keeper="ORCH-79", repo="x/y", clone=str(repo.path), run_dir=tmp_path)
+    w = rk.World(None, cfg)
+    bad = repo.commit({"relay/a.rs": "bad\n"})
+    fixed = repo.commit({"relay/a.rs": "good\n"})
+    repo.git("checkout", "-q", "-b", "again", "develop")
+    rewritten = repo.commit({"relay/a.rs": "other\n"})
+    assert w.builds_on(6, fixed, bad)
+    assert not w.builds_on(6, rewritten, bad) and not w.builds_on(6, fixed, "--all")
+
+
 def test_a_head_that_only_merges_develop_in_keeps_its_ok(repo):
     reviewed = repo.commit({"relay/a.rs": "1\n2\n"}, "own relay change")
     dev_change(repo, {"relay/b.rs": "dev\n", "workspace/src/orch/auth_x.py": "x\n"})
@@ -362,7 +373,9 @@ def test_the_hold_of_an_older_finding_ends_with_the_merged_fix_or_the_owners_ok(
         return any("waits for every security OK" in x for x in lines)
 
     assert holds(_moved_on(), _group_of((11, M1)))
-    assert not holds(_moved_on(), _group_of((11, M1), (10, M2)))  # #10's next commit, with its OK, is in too
+    both = _group_of((11, M1), (10, M2))  # #10's next commit, with its OK, is in too
+    assert not holds(_moved_on(), {**both, "builds_on": [[M2, M1]]})
+    assert holds(_moved_on(), both)  # a rewritten branch, not on top of the commit found bad: no fix
     owner = _group_of((11, M1))
     owner["state"]["security"]["prs"]["11"]["owner_ok"] = M1
     assert not holds(_moved_on(), owner)

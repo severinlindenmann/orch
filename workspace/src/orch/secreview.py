@@ -56,8 +56,8 @@ TITLE = "Security review: pull request #{n}"
 DONE_WHEN = "The pull request has a recorded security verdict (orch review security)"
 
 # Paths (fnmatch, lower case; * also crosses folders) whose change needs a security review: the two servers
-# and what they accept, sign-in and sessions, secrets, what leaves this computer, CI (it holds secrets), and the
-# security check itself.
+# and what they accept, sign-in and sessions, secrets, what leaves this computer, CI (it holds secrets), and
+# the security check itself.
 DEFAULT_PATHS = (
     "relay/*",
     "publish/*",
@@ -223,6 +223,12 @@ def _carry(cur: dict | None, rec: dict) -> dict:
     return {**rec, "found": found[-FOUND_KEEP:]} if found else rec
 
 
+def _was_bad(cur: dict | None, sha: str) -> bool:
+    """An earlier review of this pull request found problems in `sha`: only the review helper or a person
+    (verdict) replaces that, never a kept OK or a first look."""
+    return any(isinstance(x, dict) and x.get("sha") == sha for x in (cur or {}).get("found") or [])
+
+
 def _keeper_entry(root: Path, n: int) -> dict | None:
     return entries(root).get(str(n))
 
@@ -375,6 +381,8 @@ def keep(root: Path, n: int, rec: dict, expect: str | None) -> bool:
             return False
         if expect is None and cur and cur.get("sha") == rec.get("sha"):
             return False  # a verdict for this very commit exists: it stands
+        if _was_bad(cur, str(rec.get("sha"))):
+            return False
         data[str(n)] = _carry(cur, dict(rec))
         _write_verdicts(root, data)
     return True
@@ -410,7 +418,7 @@ def store_call_verdict(root: Path, n: int, sha: str, line: str, by: str) -> dict
     with _verdict_lock(root):
         data = read_verdicts(root)
         cur = data.get(str(n))
-        if cur and cur.get("sha") == sha:
+        if cur and cur.get("sha") == sha or _was_bad(cur, sha):
             return None
         data[str(n)] = _carry(cur, rec)
         _write_verdicts(root, data)
@@ -1054,16 +1062,18 @@ def _same_commit(verdicts: dict, prs: dict, n: int, sha: str) -> list[tuple[int,
     return sorted(out, key=lambda kx: kx[0])
 
 
-def _as_found(sec: dict, verdicts: dict, pr: dict, heads: dict[int, str]) -> dict:
-    """The verdict that counts for a merged pull request in whose commit another number's review found problems
-    (its row's "found"): a finding no merged fix with an OK fixed, else the first one. The fix is the linked one,
-    or the pull request that had the finding, merged here at a newer commit with an OK."""
+def _as_found(w, sec: dict, verdicts: dict, pr: dict, heads: dict[int, str]) -> dict:
+    """The verdict that counts for a merged pull request in whose commit another number's review found
+    problems (its row's "found"): a finding no merged fix with an OK fixed, else the first one. The fix is the
+    linked one, or the pull request that had the finding, merged here with an OK at a newer commit on top of
+    this one (a rewritten branch says nothing about it)."""
     n, head = str(pr["number"]), pr["headRefOid"]
     own = verdicts.get(n) or {}
     got = [own] if own.get("sha") == head and own.get("verdict") == "problems" else []
     for k, x in pr["found"]:
         line = f"reviewed as #{k}: {x.get('line') or ''}"
-        got.append({"sha": head, "verdict": "problems", "line": line, "fixed_by": x.get("fixed_by") or k})
+        fix = x.get("fixed_by") or (k if heads.get(k) and w.builds_on(k, heads[k], head) else 0)
+        got.append({"sha": head, "verdict": "problems", "line": line, "fixed_by": fix})
     return next((x for x in got if _fix(sec, verdicts, x, heads)[0] is None), got[0])
 
 
@@ -1157,10 +1167,9 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
     merged, holds = _merged_rows(w, pats, fixers, verdicts, sec["prs"])
     heads = {int(p["number"]): str(p.get("headRefOid") or "") for p in merged}
 
-    def with_found(vs: dict) -> dict:
-        return {**vs, **{str(p["number"]): _as_found(sec, vs, p, heads) for p in merged if p.get("found")}}
+    def with_found(vs: dict) -> dict:  # what counts for a merged row; a group's OK leans on its members' own
+        return {**vs, **{str(p["number"]): _as_found(w, sec, vs, p, heads) for p in merged if p.get("found")}}
 
-    verdicts = with_found(verdicts)
     rows = [(p, True) for p in merged]
     rows += [(p, False) for p in w.open_prs() if not p.get("isDraft")]
     open_numbers = {int(p["number"]) for p, m in rows if not m}
@@ -1192,7 +1201,7 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
                     holds.append(f"#{n} (waits for the security review of a group member)")
                 continue
             if what == "kept":
-                verdicts = with_found(w.security_verdicts())
+                verdicts = w.security_verdicts()
                 e = sec["prs"].get(str(n))
         elif e and e.get("kept") == "group" and not _members_ok(sec, e, verdicts, heads):
             w.withdraw_kept(n, str(head))  # a member lost its OK: the group's OK goes with it
@@ -1247,21 +1256,20 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
                 continue
         if _effective(e, verdicts.get(str(n))) is None and _open(w, e.get("tid")):
             lines += _unpark(w, n, e)
-        got = _effective(e, verdicts.get(str(n)))
+        counted = with_found(verdicts) if pr.get("found") else verdicts
+        got = _effective(e, counted.get(str(n)))
         fix, why_not = (
-            _fix(sec, verdicts, verdicts.get(str(n)), heads)
-            if got == "problems" and is_merged
-            else (None, "")
+            _fix(sec, counted, counted.get(str(n)), heads) if got == "problems" and is_merged else (None, "")
         )
         if fix:
             got = "fixed"  # counts like an OK, quietly
             fixed_now.add(n)
         if got == "problems" and (is_merged or e.get("card_sha") == e.get("sha")):
             # a line or card put there before for an open pull request still takes its answer
-            lines += _line(w, sec, role, n, e, verdicts.get(str(n)) or {})
-            got = _effective(e, verdicts.get(str(n)))
+            lines += _line(w, sec, role, n, e, counted.get(str(n)) or {})
+            got = _effective(e, counted.get(str(n)))
         elif got == "problems":
-            lines += _tell_ticket(w, n, e, verdicts.get(str(n)) or {}, by_pr)
+            lines += _tell_ticket(w, n, e, counted.get(str(n)) or {}, by_pr)
         if not is_merged:
             continue
         if e.get("sha") != head:
@@ -1278,7 +1286,7 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
             holds.append(f"#{n} (security review {e.get('key') or ''} {what})".replace("  ", " "))
     if waiting:
         lines += _limit_card(w, sec, role, window, cap, waiting)
-    lines += _end_lines(w, sec, role, verdicts, set(heads) | open_numbers, fixed_now)
+    lines += _end_lines(w, sec, role, with_found(verdicts), set(heads) | open_numbers, fixed_now)
     if len(sec["prs"]) > KEEP:  # only pull requests no longer in a release or open are let go
         live = {str(p["number"]) for p, _ in rows}
         old = sorted(

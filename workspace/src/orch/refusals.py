@@ -222,7 +222,7 @@ def count(root: Path | None, command: str, e: BaseException | None) -> None:
                 os.close(fd)
 
 
-# The secret check says the kind and the place it found, each in words of its own: one refusal, not one per wording
+# The secret check says the kind and the place it found, each in its own words: one refusal, not one a wording
 _SECRET_CHECK = re.compile(r"(?:The|…) .{0,120}?\bhas .+? (?:on|in) .*Remove it and (?:try|send) again\.")
 SECRET_CHECK = "The text or file has a secret in it. Remove it and try again."
 

@@ -132,7 +132,7 @@ def _records(root, n, sha, word, line, **e):
 
 
 def test_a_finding_stays_with_its_commit_when_its_pull_request_moves_on(keeper):
-    """ORCH-5890: only the newest verdict of #6 was kept, so its OK for a new commit let #7 in with the old one."""
+    """ORCH-5890: only the newest verdict of #6 was kept, so its OK for a new commit let #7 in."""
     _entry(keeper, 7, sha=HEAD)
     _verdict(keeper, 7, sha=HEAD, verdict="ok", line="fine")
     _records(keeper, 6, HEAD, "problems", "Medium: x")
@@ -156,6 +156,17 @@ def test_every_way_to_record_a_verdict_keeps_the_older_findings(keeper):
     assert held(keeper, n=6, head="c" * 40).startswith(secreview.QUEUE_WAIT)  # the kept OK is gone
 
 
+def test_a_kept_ok_or_a_first_look_never_clears_an_older_finding(keeper):
+    """The branch is put back to the commit found bad: only the review helper or a person clears that."""
+    _records(keeper, 6, HEAD, "problems", "Medium: x")
+    _records(keeper, 6, OLD, "ok", "fixed")
+    _entry(keeper, 6, sha=HEAD)
+    assert secreview.store_call_verdict(keeper, 6, HEAD, "fine", "agent:claude") is None
+    kept = {"sha": HEAD, "verdict": "ok", "line": "kept", "by": "k", "at": "2", "kept_from": OLD}
+    assert not secreview.keep(keeper, 6, kept, OLD) and not secreview.keep(keeper, 6, kept, None)
+    assert "reviewed as #6: Medium: x" in held(keeper)
+
+
 def test_an_older_finding_ends_with_its_own_ok_a_linked_fix_or_the_owners_ok(keeper):
     _entry(keeper, 7, sha=HEAD)
     _verdict(keeper, 7, sha=HEAD, verdict="ok", line="fine")
@@ -169,7 +180,7 @@ def test_an_older_finding_ends_with_its_own_ok_a_linked_fix_or_the_owners_ok(kee
     _verdict(keeper, 6, sha=OLD, verdict="ok", line="fixed", found=[{**old, "fixed_by": 9}])
     assert held(keeper) is None
     _verdict(keeper, 6, sha=OLD, verdict="ok", line="fixed", found=[old])
-    _records(keeper, 6, HEAD, "ok", "looked again: nothing")  # the same number, the same commit: the newest counts
+    _records(keeper, 6, HEAD, "ok", "looked again: nothing")  # the same commit: the newest counts
     assert held(keeper) is None
 
 

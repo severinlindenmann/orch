@@ -877,6 +877,14 @@ class World:
             return {"kind": "full", "why": "git could not get both commits"}
         return secdelta.keep_check(self._secgit, reviewed, head, pats, self._dev_tips())
 
+    def builds_on(self, n: int, head: str, sha: str) -> bool:
+        """Pull request #n's `head` has the commit `sha` in its history. Every doubt is a no."""
+        if self.sim is not None:
+            return [head, sha] in (self.sim.get("builds_on") or [])
+        if not self.cfg.clone or not self._fetch_head(n, head) or not secdelta.SHA.fullmatch(sha):
+            return False
+        return self._secgit("merge-base", "--is-ancestor", sha, head)[0] == 0
+
     def group_steps(self, n: int, head: str, pats: tuple[str, ...]) -> list | None:
         if self.sim is not None:
             g = (self.sim.get("groups") or {}).get(str(n))
