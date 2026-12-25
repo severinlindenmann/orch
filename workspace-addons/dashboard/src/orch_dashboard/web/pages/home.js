@@ -720,7 +720,7 @@ function home() {
   const also = [...logins.soon.map(loginSoonRow), ...other.map(g => noteRow(g.row)), ...changes.map(changeRow),
     ...(notices.length ? [notesLine(notices), ...(notesOpen ? notices.map(noteRow) : [])] : []), queueLine(queued),
     ...(parked.length ? [parkedLine(parked), ...(parkedOpen ? parked.map(parkedRow) : [])] : [])].filter(Boolean);
-  const banner = [lineBanner(), typeof reviewPausedLine === 'function' ? reviewPausedLine() : null, typeof browseAskBanner === 'function' ? browseAskBanner() : null, updateCheckCard(), autoUpdateNote()];
+  const banner = [typeof brokenFilesBanner === 'function' ? brokenFilesBanner() : null, lineBanner(), typeof reviewPausedLine === 'function' ? reviewPausedLine() : null, typeof browseAskBanner === 'function' ? browseAskBanner() : null, updateCheckCard(), autoUpdateNote()];
   const day = now().toLocaleDateString('en-GB', {weekday:'long', day:'numeric', month:'long'});
   const said = day + (needCount ? ' · ' + needCount + (needCount === 1 ? ' thing needs you' : ' things need you') : '');
   // ORCH-3904: the phone keeps the top bar with New ticket, so Home has no second one (it had, ORCH-1698)

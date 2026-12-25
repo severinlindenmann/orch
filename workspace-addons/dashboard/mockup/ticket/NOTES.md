@@ -381,6 +381,9 @@ status." and "That ticket is in Marketing, not in this one. Marketing tells this
 it.": no link, no status of a ticket here with the same key, no "not found", no summary promised. A board tile says
 "Waits for: ORCH-12 of Marketing". Product: `pages/ticket.js` ticketStartWhenAwayCard, `helpers.js` waitOf.
 
+ORCH-5105 (23 Dec): `?s=byhand` and `?s=ready` are the same card while no add-on here starts waiting tickets: it says
+that the ticket waits and to press Start now, then "This ticket can start now." New ticket: `new.html?after=ORCH-12&auto=off`.
+
 ## Drop place (ORCH-4281, owner picked draft A on 16 Dec)
 
 - ticket-working.html, ticket-idle.html, ticket-keys.html: the drop strip under the ticket's buttons (`.drop-strip`

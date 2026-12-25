@@ -412,7 +412,7 @@ const releaseOpen = g => h('a', {className:'meta group-action', href:href(g.rele
 function waitsLine(t, section = '') {
   if (!ticketWaitsOnly(t)) return null;
   if (t.held_by) return h('p', {className:'ticket-sub group-note is-warn', 'data-key':'waits-' + t.id}, 'Cannot start: ' + clean(t.held_by.key || t.held_by.title || 'the ticket it waits for') + ' is in Backlog');
-  const text = waitReason(t) === 'computer' ? (section === 'wait:computer' ? '' : 'Waits for the computer') : clean(window.DashHelpers.waitWords(t, tickets(), window.UI?.stamp));
+  const text = waitReason(t) === 'computer' ? (section === 'wait:computer' ? '' : 'Waits for the computer') : clean(window.DashHelpers.waitWords(t, tickets(), window.UI?.stamp, state?.starts_waits));
   return text ? h('p', {className:'meta ticket-sub', 'data-key':'waits-' + t.id}, text) : null;
 }
 // "Pull request #12 open · 3 of 3 tasks done" under a built ticket; what is wrong with it under one that needs work.
@@ -830,7 +830,7 @@ function boardSignal(t, lane, parts) {
     return h('button', {type:'button', className:'tile-sig tile-link', 'data-action':'board-pair', 'data-ticket':t.id, 'data-other':other?.id || '', title:'Waits for ' + clean(other?.key || t.waiting_on.ref || '') + ' ' + clean(other?.title || '')}, 'Waits for: ' + clean(other?.title || t.waiting_on.ref || 'another ticket'));
   }
   if (ticketWaitsOnly(t)) {
-    const text = clean(window.DashHelpers.waitWords(t, tickets(), window.UI?.stamp)).replace(/^Waits /, '').replace(/^until /, 'Until ');
+    const text = clean(window.DashHelpers.waitWords(t, tickets(), window.UI?.stamp, state?.starts_waits)).replace(/^Waits /, '').replace(/^until /, 'Until ');
     if (text) return h('span', {className:'tile-sig', title:text}, text);
   }
   if (ticketIsPaused(t) && ['open', 'ready'].includes(status) && !state.runs?.[t.id]?.running) return h('span', {className:'tile-sig'}, window.DashHelpers.changesAsked(t) ? 'Changes asked' : 'Paused');
@@ -1674,11 +1674,11 @@ function list() {
   syncTicketAddress();
   const visible = filteredTickets();
   // ORCH-1699: no ticket at all: no views, filters or search, only the first step
-  if (!tickets().length) return fragment(heading('Tickets'), ticketsEmpty());
+  if (!tickets().length) return fragment(heading('Tickets'), brokenFilesBanner(), ticketsEmpty());
   // the needs-you number shows only on the Review badge of the menu (ORCH-1616, owner: less noise)
   // ORCH-4520: the Queue tab is its own page under the same heading and tabs (no views, filters or layouts)
-  if (ticketShelf === 'queue' && typeof queuePage === 'function') return fragment(heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), shelfTabs(), queuePage());
-  const top = [heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), shelfTabs(), tickets().length ? viewToggle() : null, searchSaid(visible.length)];
+  if (ticketShelf === 'queue' && typeof queuePage === 'function') return fragment(heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), brokenFilesBanner(), shelfTabs(), queuePage());
+  const top = [heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), brokenFilesBanner(), shelfTabs(), tickets().length ? viewToggle() : null, searchSaid(visible.length)];
   // ORCH-2581: Ongoing with nothing in it says how a ticket gets there
   if (!visible.length && ticketShelf === 'ongoing' && !(ticketSearch || ticketMine || ticketPerson || ticketGroup || savedView())) return fragment(top, window.UI.state({kind:'empty', title:'Nothing ongoing',
     text:'Tickets that never finish land here: the ones that repeat by themselves, and the ones you keep open from a ticket’s ⋯ menu.', action:{label:'Show work', onClick:() => { location.hash = ticketAddress({shelf:''}); }}}));
@@ -1884,7 +1884,18 @@ async function startTriage(e) {
     : run.queued ? 'The Triage ticket is open and waits for a free helper.'
     : 'The Triage ticket is open, but the helper did not start: ' + run.text, run.ok || run.queued ? 'ok' : 'error');
 }
-function ticketNotFound() {
-  return fragment(h('section', {className:'not-found', 'data-key':'not-found'}, iconEl('search'), heading('This ticket is not here'),
+// ORCH-5108: the ticket files orch cannot read are in no list, so Home and Tickets say which ones and how to fix them
+// (the core's one sentence, the same as `orch ticket list`).
+function brokenFilesBanner() {
+  const files = snapshot ? [] : array(state?.broken_files).filter(f => f?.text), more = files.length - 3;
+  if (!files.length) return null;
+  return h('div', {className:'banner attn', role:'status', 'data-key':'broken-files'}, h('div', {className:'grow'},
+    h('strong', {}, files.length === 1 ? 'One ticket can’t be shown.' : files.length + ' tickets can’t be shown.'),
+    files.slice(0, 3).map(f => h('p', {}, f.text)),
+    more > 0 ? h('p', {}, 'And ' + more + ' more: orch doctor lists them all.') : null));
+}
+// broken: {text, sure} when a broken ticket file is the reason (ORCH-5108); not sure: the address may be wrong too.
+function ticketNotFound(broken) {
+  return fragment(h('section', {className:'not-found', 'data-key':'not-found'}, iconEl('search'), heading(broken?.sure ? 'This ticket can’t be read' : 'This ticket is not here', broken?.text || ''),
     h('a', {className:'btn primary', href:'#tickets'}, 'Go to Tickets')));
 }

@@ -642,6 +642,9 @@ def test_a_finished_ticket_wait_nobody_started_is_named(proj, run):
     code, out, _ = run("wait", waiting, "--on", f"ticket:{other}")
     assert code == 0 and "orch needs" in out and "orch run start" in out
     assert _rows(run) == []  # not over yet
+    # something here starts waiting tickets; with nothing that does it is listed at once (ORCH-5105,
+    # test_tickets_wait.py)
+    assert run("run", "tend", "--wakes")[0] == 0
     assert run("ticket", "status", other, "done", "--summary", "did it")[0] == 0
     assert not [r for r in _rows(run) if r["ticket"] == waiting]  # just over: a watcher may be about to
     p = proj / ".orch" / "tickets" / f"{other}.json"
