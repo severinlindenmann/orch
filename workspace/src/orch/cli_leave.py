@@ -119,6 +119,16 @@ def _launcher_row() -> dict:
     )
 
 
+def settings_checks(root: Path) -> list[dict]:
+    """One problem row when .orch/config.toml cannot be read, else one per value orch does not use."""
+    from orch import settingsfile
+
+    bad = settingsfile.problem(root)
+    if bad:
+        return [_row("settings file", False, bad["text"], bad["fix"])]
+    return [_row(f"setting {v['key']}", False, v["text"], v["fix"]) for v in settingsfile.ignored(root)]
+
+
 def install_checks(root: Path) -> list[dict]:
     rows = [_launcher_row()]
     if (root / ".git").exists():
@@ -160,7 +170,11 @@ def install_checks(root: Path) -> list[dict]:
             "Run: orch init",
         )
     )
-    agents = skills.detected_agents(root)
+    rows += settings_checks(root)
+    try:
+        agents = skills.detected_agents(root)
+    except (Refused, OSError):  # the settings file cannot be read (its own row): the other checks still run
+        agents = skills.detected_agents(None)
     if linked:  # ORCH-3309: every skill that is on reaches every agent kind, the workspace's own too
         try:
             missing = skills.missing_links(root, agents)
@@ -576,7 +590,10 @@ def doctor(root: Path) -> dict:
         from orch import init as init_mod
 
         # what orch init no longer prints (ORCH-4900); its label column becomes "Label: fact"
-        rows += [_row("setup", True, re.sub(r" {2,}", ": ", f)) for f in init_mod.setup_facts(root)]
+        try:
+            rows += [_row("setup", True, re.sub(r" {2,}", ": ", f)) for f in init_mod.setup_facts(root)]
+        except (Refused, OSError):
+            pass  # they come from the settings file, which has its own problem row (ORCH-5110)
         rows.append(_row("background work", True, procs.power_words(root)))  # ORCH-2407: the limits, in words
     mac = folder_row(root)  # report r-1119-1255-ws-6: launchd jobs die in Documents
     if mac:

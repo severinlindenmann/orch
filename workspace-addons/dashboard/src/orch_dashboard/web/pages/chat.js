@@ -288,7 +288,7 @@ function chatPresence() {
   if (blocked && chatHelperNever()) return {state:'stopped', text:'Not signed in yet'};
   if (blocked) return {state:'stopped', text:'Stopped · ' + blocked.replace(/\.$/, '')};
   // ORCH-2149 (2): no helper tool set up is not "Ready to answer"; the way on is the button in the conversation
-  if (typeof ticketNoHelperTool === 'function' && ticketNoHelperTool()) return {state:'off', text:'Not set up yet'};
+  if (typeof ticketNoHelperTool === 'function' && ticketNoHelperTool()) return {state:'off', text:typeof settingsFileProblem === 'function' && settingsFileProblem() ? 'Settings file cannot be read' : 'Not set up yet'};
   if (array(state?.services).some(x => x && x.running === false)) return {state:'off', text:'Not running', action:'start'};
   let rows = [];
   try { rows = array(window.DashHelpers?.helperRows?.(tickets(), state?.runs)).filter(r => r.state === 'working' && !r.finished); } catch { rows = []; }
@@ -697,6 +697,9 @@ const CHAT_PROMPTS = [['Plan something', 'Help me plan my week'], ['Compare opti
 function chatWelcome(earlier = null) {
   // ORCH-2149 (2): with no helper tool set up nobody answers here; the way on is to set one up (the words of the
   // ticket page's Two ways card), never three starters for a helper that is not there
+  const bad = typeof settingsFileProblem === 'function' && settingsFileProblem();  // ORCH-5110
+  if (bad) return h('article', {className:'thread-line chat-welcome', 'data-key':'welcome-settings-file'}, chatAvatar('Helper', true),
+    h('div', {className:'thread-line-body'}, h('div', {className:'thread-line-head'}, 'orch cannot read its settings file'), chatText('p', 'chat-muted', bad.text + ' ' + bad.fix)));
   if (typeof ticketNoHelperTool === 'function' && ticketNoHelperTool()) return h('article', {className:'thread-line chat-welcome', 'data-key':'welcome-no-helper'}, chatAvatar('Helper', true),
     h('div', {className:'thread-line-body'}, h('div', {className:'thread-line-head'}, 'No helper is set up yet'),
       chatText('p', 'chat-muted', 'Set it up once. After that you can talk things through here.'),

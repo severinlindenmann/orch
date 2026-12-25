@@ -2416,6 +2416,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         workspace_description,
         workspace_name,
     )
+    from orch.settingsfile import problem as file_problem
 
     try:  # read-only look: the entry `orch share on` writes (a link is never followed)
         f = root / "AGENTS.md"
@@ -2427,6 +2428,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
     except (OSError, ValueError):
         share = False
     return {
+        "file_problem": file_problem(root),  # ORCH-5110: config.toml cannot be read: no helper list, no saves
         "people_list": person_list(root),  # Settings, People: the workspace's person list (orch people)
         "agents_may_finish": agents_may_finish(root),
         "release_merge_on": release_merge_on(root),  # Settings: "Merge releases without my click"
