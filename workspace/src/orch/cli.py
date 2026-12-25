@@ -2166,7 +2166,7 @@ def run(args: argparse.Namespace) -> None:
         if not hint and who.startswith("agent:") and not closed:
             from orch import stuck
 
-            hint = stuck.finish_hint(t)  # its pull request is still open
+            hint = stuck.finish_hint(root, t)  # its pull request is still open
         if hint and t["status"] == "review":
             shown = {**shown, "next_step": hint}
         text = (

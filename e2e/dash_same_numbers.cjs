@@ -328,7 +328,8 @@ test('same numbers: every page shows the same count, date and state for the same
     const stopped = state.needs.filter(n => n.source === 'core' && /^(helper|reviewer):/.test(n.kind || '')).length;  // #2385
     const open = state.review.cards.length + stopped + state.tickets.filter(t => t.status === 'waiting' && t.waiting_on?.start === true && !(t.questions || []).some(q => q.answer == null)).length;
     if (needs.value !== open) problems.push(`needs you: the pages show ${needs.value}, the workspace has ${open} open questions, results and stopped work`);
-    if (state.counts.needs_you.stopped !== stopped) problems.push(`needs you: the core counts ${state.counts.needs_you.stopped} stopped, Home lists ${stopped}`);
+    const halted = state.needs.filter(n => n.source === 'core' && /^helper:/.test(n.kind || '')).length;  // ORCH-5711: a result the Reviewer left is a result
+    if (state.counts.needs_you.stopped !== halted) problems.push(`needs you: the core counts ${state.counts.needs_you.stopped} stopped, Home lists ${halted}`);
 
     // the same ticket: Tickets lane = ticket page state word; Tickets Due = ticket page Due
     // Being built lane: the ticket page says 'Working' while a helper runs, 'In progress' when none does (ORCH-415, owner approved)

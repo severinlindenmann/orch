@@ -797,17 +797,40 @@ async function runAll(todo, { first, fresh, between = async () => {}, maxRetries
   return { results, secondTry };
 }
 
+/** click-through file -> its latest run {problems, over}, for an error that nobody waited for (lateError) */
+const latest = new Map();
+/** what Playwright says to a page.route handler whose page or context was closed while it worked */
+const CLOSED = /(Response has been|Request context) disposed|has been closed|Route is already handled/;
+/** An error nobody waited for: a page.route handler that failed, a promise a click-through left behind. Node would
+ *  end the whole runner with no word on which one it was (group #6650), so it counts as a problem of the click-through
+ *  its stack names, also when that one had already passed. Only said, not counted: a click-through that was over, and
+ *  its page closed while a stand-in still read an answer (the page asks its server all the time). An error that names
+ *  no click-through still ends the run. */
+function lateError(e, log = console.log) {
+  const m = /\/features\/([\w.-]+\.cjs):\d+:\d+/.exec(String(e && e.stack || '').replace(/\\/g, '/'));
+  const its = m && latest.get(m[1]);
+  if (!its) throw e;
+  if (its.over && CLOSED.test(String(e.message))) {
+    log(`        after ${m[1]}: its page closed while a stand-in was at work${where(e)}`);
+    return;
+  }
+  its.problems.push(`an error nobody waited for: ${problemLine(e)}`);
+  log(`FAILED  ${m[1]}: ${its.problems.at(-1)}`);
+}
+
 /** One click-through on a new page of ctx: its problems, the features it did, its time. */
 async function runOne(ctx, srv, c, o) {
   const page = await ctx.newPage();
   const rec = recorder(page, srv.base);
-  const problems = [];
+  const problems = [], its = { problems, over: false };
+  latest.set(c.file, its);
   const t0 = Date.now();
   try {
     await withTimeout(c.run(tools(page, srv, rec, o.out ? path.join(o.out, c.file.replace(/\.cjs$/, '')) : null)), o.limit || STEP_LIMIT_MS, c.file);
   } catch (e) {
     problems.push(problemLine(e));
   }
+  its.over = true;
   if (o.out) await withTimeout(page.screenshot({ path: path.join(o.out, c.file.replace(/\.cjs$/, '.png')) }), 30000, 'the picture').catch(() => {});
   await withTimeout(page.close(), 30000, 'closing the page').catch(() => {});
   // The context goes on to the next click-through of the lane. A route left on it (s-home-start-here stops every
@@ -878,6 +901,7 @@ async function browse(all, picked, o, started) {
   if (o.out) fs.mkdirSync(o.out, { recursive: true });
   const nLanes = Math.max(1, Math.min(LANES, todo.length));
   await browserSlot();  // held until this process ends
+  process.on('unhandledRejection', e => lateError(e));
   const { chromium } = playwright();
   // a fake microphone that is always allowed (ORCH-422: the voice note click-through records with it)
   const browser = await chromium.launch({ args: ['--use-mock-keychain', '--password-store=basic', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
@@ -1001,6 +1025,6 @@ function verdict(results, features, unsteady = UNSTEADY) {
   return { failed, unsteady: shaky, missing, excused, code: failed.length || missing.length ? 1 : 0 };
 }
 
-module.exports = { cleanContext, homeFiles, restoreHome, args, lanesFor, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, runOne, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
+module.exports = { lateError, cleanContext, homeFiles, restoreHome, args, lanesFor, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, runOne, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
 
 if (require.main === module) main().then(c => process.exit(c), e => { console.error(e); process.exit(1); });
