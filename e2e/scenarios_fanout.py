@@ -394,7 +394,14 @@ class Fan:
         self.done.clear()
 
     def phone(self, name: str) -> Device:
+        """A phone of P for this scenario alone: a later one (MSG-F) checks what P says with no phone paired."""
         d = Device(self.e, [self.ids[self.P]], f"{self.tag} {name}")
+
+        def unpair():
+            self.e.rel.admin.call("DELETE", f"/admin/api/phones/{d.id}")
+            self.e.orch(self.P, "relay", "refresh")
+
+        self.done.append(unpair)
         self.accept_device(d.id)
         return d
 
