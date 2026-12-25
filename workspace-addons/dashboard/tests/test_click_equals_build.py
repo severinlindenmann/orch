@@ -94,16 +94,21 @@ def test_a_ticket_made_elsewhere_does_not_wait_for_the_build_clicks_hold_back(ws
     cache = state_cache.StateCache(root, orch_bin)
     builds, real = [], state_cache.load_state
     monkeypatch.setattr(state_cache, "load_state", lambda *a, **k: builds.append(1) or real(*a, **k))
-    monkeypatch.setattr(state_cache, "CLICK_ROW", 30.0)
+    monkeypatch.setattr(state_cache, "CLICK_ROW", 600.0)  # a slow computer never ends the row by itself
+    monkeypatch.setattr(state_cache, "CLICK_MOST", 600.0)
     cache.get()
-    for title in ("one", "two"):  # two clicks in a row: the build waits
+    # Two clicks in a row: the build waits. The second comes while the first is still being answered: after a click on
+    # its own the build may start at once, so with a gap between them it sometimes ran before the second one began.
+    with cache.clicking():
+        tickets.edit(root, tid, "one", "human:t")
+        cache.patch_click(tid)
         with cache.clicking():
-            tickets.edit(root, tid, title, "human:t")
+            tickets.edit(root, tid, "two", "human:t")
             cache.patch_click(tid)
     made = [tickets.create(root, t, "human:t")["id"] for t in ("Pick the greeting", "Print the greeting")]
     cache._changed(None)  # what the watcher says when it sees more than one new file
     held = {t["id"]: t for t in cache.state["tickets"]}
-    assert len(builds) == 1, "no full build ran"
+    assert len(builds) == 1, "a full build ran while the clicks held it back"
     assert [held[i]["revision"] for i in made] == [tickets.load(root, i)["revision"] for i in made]
     copy = cache.state
     cache._changed(None)  # nothing new: the copy stays, the pages are not told again
