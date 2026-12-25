@@ -453,6 +453,8 @@ def p12(e):
     env = {**e.pub.env, "ORCH_PUBLISH_DATA_DIR": str(pd), "ORCH_PUBLISH_LISTEN": f"127.0.0.1:{pp}",
            "ORCH_PUBLISH_ADMIN_LISTEN": f"127.0.0.1:{pa}", "ORCH_PUBLISH_PUBLIC_ORIGIN": url}
     mb = int(os.environ.get("E2E_SHARE_MB", "20"))  # 450 by hand: the biggest files, with the server's memory (ORCH-5204)
+    if os.environ.get("E2E_SHARE_FILE"):  # a real video by hand: how soon it starts and skips (ORCH-5321)
+        mb = -(-os.path.getsize(os.environ["E2E_SHARE_FILE"]) >> 20)
     if mb > 100:
         env["ORCH_PUBLISH_MAX_FILE_MB"] = "500"
     else:
@@ -482,7 +484,7 @@ def _p12(e, browser_half, mb):
 
     e.connect_publish("Deck")
     ws = e.ws("Deck")
-    video = os.environ.get("E2E_SHARE_FILE")  # a real video by hand: how soon it starts and skips (ORCH-5321)
+    video = os.environ.get("E2E_SHARE_FILE")
     data = Path(video).read_bytes() if video else os.urandom(1024) * (mb * 1024)
     f = e.tmp / f"p12-deck{Path(video).suffix if video else '.bin'}"
     f.write_bytes(data)
