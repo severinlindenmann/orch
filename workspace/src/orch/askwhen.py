@@ -70,7 +70,8 @@ def _load(root: Path) -> tuple[str | None, str]:
             return None, "it is not a file; remove it"
         if p.stat().st_size > MAX_BYTES:
             return None, f"it is over {MAX_BYTES // 1024} KB; make it shorter"
-        return p.read_text(encoding="utf-8-sig"), ""  # Notepad's byte order mark is not part of the first rule
+        # utf-8-sig: Notepad's byte order mark is not part of the first rule (ORCH-5150)
+        return p.read_text(encoding="utf-8-sig"), ""
     except UnicodeDecodeError:
         return None, "it is not saved as UTF-8 text; save it again as UTF-8"
     except OSError:
