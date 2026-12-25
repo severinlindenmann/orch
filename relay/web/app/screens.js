@@ -140,21 +140,21 @@
 
   // The lines of one conversation: a ticket (ws/ticket id) or a workspace's own chat.
   function lines(t, ws) {
-    const out = [];
+    const out = [], old = (l) => l.slice().reverse(); // the relay lists the newest first; lines of one second keep its order (ORCH-5844)
     if (t) {
       const wn = (wsById(t.ws) || {}).name;
       // a group's host sends each text of a person back to every device: my own stands here already (ORCH-5399)
       const byId = new Map(D.messages.map((it) => [it.message.id, it.message]));
       const echo = (id) => { const b = (byId.get(id) || {}).body; return b && b.group && b.by === 'you' && b.origin ? b.origin : null; };
-      for (const u of D.thread) {
+      for (const u of old(D.thread)) {
         const o = echo(u.id);
         if (o && byId.has(o.id)) continue;
         if (o) { out.push({ k: o.from === 'dashboard' || isMine(o.from) ? 'me' : 'other', at: u.at, text: u.text, id: u.id, who: SOMEONE, delivered: true }); continue; }
         out.push({ k: u.kind === 'ack' || u.kind === 'working' ? 'sys' : 'helper', at: u.at, text: u.text, id: u.id, result: u.kind === 'result', speak: R.canSpeak({ text: u.text, speak: u.speak }, speakSetting()), who: wn });
       }
-      for (const it of D.messages) { const m = it.message; if (isDev(m.from) && m.to === t.ws && m.ticket === t.ticket) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, id: m.id }); }
+      for (const it of old(D.messages)) { const m = it.message; if (isDev(m.from) && m.to === t.ws && m.ticket === t.ticket) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, id: m.id }); }
     } else {
-      for (const it of D.messages) {
+      for (const it of old(D.messages)) {
         const m = it.message;
         if (m.ticket) continue;
         if (m.body && m.body.group) continue; // a group's text stands in its own room
@@ -210,6 +210,7 @@
     items.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     let h = '';
     if (!reachable(w)) h += `<div class="banner attn x-banner" role="status"><div class="grow"><strong>${esc(w.name)} is not reachable right now</strong><p>The computer it runs on may be asleep. Your messages wait here and go out when it is back.</p></div></div>`;
+    h += olderRow();
     h += items.length ? linesHtml(items) : `<div class="empty-state"><span class="ico">${ic('chat', 20)}</span><strong>Nothing here yet</strong><p>Write here to start something new. A helper makes a ticket of it.</p></div>`;
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to chats">${ic('chevron-right', 18)}</button>${wsb(w)}
       <div class="grow"><h1 class="truncate">${esc(w.name)}</h1><span class="meta">${esc(presenceWord(w))}</span></div></header>
@@ -259,7 +260,7 @@
       chat.push({ k: x.role !== 'person' ? 'helper' : x.name ? 'other' : 'me', at: x.at, text: x.text, id: 'h_' + (x.id || x.at), who: x.name, typed: true, delivered: true });
     }
     chat.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-    h += `<section class="x-sec" aria-labelledby="tc-h"><h2 id="tc-h" class="x-h2">Ticket chat</h2><div class="x-log">${chat.length ? linesHtml(chat) : '<p class="meta">Nothing written here yet.</p>'}</div></section>`;
+    h += `<section class="x-sec" aria-labelledby="tc-h"><h2 id="tc-h" class="x-h2">Ticket chat</h2><div class="x-log">${olderRow()}${chat.length ? linesHtml(chat) : '<p class="meta">Nothing written here yet.</p>'}</div></section>`;
     const word = reviews.some((q) => !V.answered[q.message.id]) ? 'review' : st;
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to tickets">${ic('chevron-right', 18)}</button>
       <div class="grow"><h1 class="truncate">${esc(t.title)}</h1><span class="meta truncate">${t.key ? esc(t.key) + ' · ' : ''}${esc(w.name)}</span></div>${badge(word)}</header>
@@ -389,6 +390,7 @@
     // one filled button per screen: Send steps back while a card in the pane has its own main button
     const send = pane.querySelector('[data-composer] button[type=submit]');
     if (send) { const quiet = !!pane.querySelector('.b-scroll .btn.primary'); send.classList.toggle('primary', !quiet); send.classList.toggle('outline', quiet); }
+    if (ns) ns._top = ns.scrollTop; // where this drawing put it (loadOlder waits for the person's own scroll)
     if (pfocus) pfocus();
     if (V.kind === 'view') pinsPlace();
     mentionList(); playerRender(); settingsOnce();

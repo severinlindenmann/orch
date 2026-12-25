@@ -358,6 +358,12 @@ dashboard's forward, never back and never past the last line. The workspace list
 these three commands and their decisions as v2; every other kind reaches it as v1). Phones and relays that answer `422` (they read only
 v1) get no mark for an hour; the newest one goes after that.
 
+The workspace counts every chat line of the ticket, the relay only the ones that went to the person's devices, so a mark
+can be further than the relay's last `seq` (ORCH-5919). On that `422` (§12.6) the workspace sends the last `seq` it gave
+in the chat instead (all of it is read); with none given there is nothing to mark. A refusal about one chat (`422` beyond
+the last `seq`, `404` unknown chat, `403` not in it) never holds up the marks of the others, and that mark is sent again
+only when it grew or a message of the chat that waited in the outbox went out.
+
 **Acting is reading (ORCH-3018).** When the person answers a question or writes a line in a chat (phone, dashboard,
 CLI), their mark moves up to that point: up to the question (its `asked_at`) or up to and with their own line, never
 past it, so what came after stays unread. The workspace sends the grown mark as above; a phone marks its own copy at
@@ -770,7 +776,7 @@ chat (its General chat, its ticket chats), so it numbers them itself; the relay 
 - **Which items:** `message`, `request` and `command` items to `person`. `state` (read marks, item state, ticket
   snapshots) takes no `seq`: it is no line of the chat.
 - **The number (`ms_next_seq`):** one sequence per chat, kept by the workspace: the last `seq` it gave in that chat
-  plus one. In a ticket chat it is never below the ticket's chat lines at send time (§6.3: `seq` n = the n-th line),
+  plus one. In a ticket chat it is never below the ticket's chat lines at send time, an item that is itself a new line counted (§6.3: `seq` n = the n-th line),
   so a dashboard mark in lines names a `seq` the relay knows. A retry sends the same bytes with the same `seq`.
 - **Outside the envelope bytes:** the envelope (msgsig.md) covers the item without `seq`; `seq` is added on top,
   like `via` and `relay` (§3.2). Every receiver already compares the envelope bytes with the item minus those fields.
