@@ -77,7 +77,7 @@ server reads to know orch with this relay's return address (`mcp-return.md`). No
 | POST | `/v1/webhooks` | `{mode: "once"\|"permanent", ticket?, verify?: "github"\|"stripe", secret?, inbox?: true}` | `201 {id, url, verify?, secret?, inbox?}`; `url` = `https://relay.severin.io/webhook/<id>?token=whk_…` (shown once). `inbox: true` makes an Inbox address (see `/inbox/<id>` below): its `url` is `https://relay.severin.io/inbox/<id>?token=whk_…`; `inbox` that is not true or false, or together with `verify` → `422`; at most 20 Inbox addresses and 200 other webhooks that still take calls per workspace (more → `422`). `verify` makes a verified webhook (Message standard v2, Webhooks in): `github` without `secret` gets a `whs_…` secret made by the relay, returned once as `secret` (paste it into GitHub's Secret field); `stripe` needs the endpoint's secret from Stripe as `secret` (16 to 200 visible characters), never echoed. A `secret` without `verify` → `422` |
 | GET | `/v1/webhooks` | – | list of `{id, mode, ticket, created_at, last_call_at, verify, inbox}` (own only; `verify` null = plain; the secret is never listed) |
 | DELETE | `/v1/webhooks/<id>` | – | `204` |
-| GET | `/v1/subscribers` | – | `{items: [{id, name, kinds: {updates, questions, results, files}, created_at, mode: "push"\|"pull", state: "ok"\|"failing"\|"reading", fails_in_a_row, last_ok_at, last_at, deliveries: [{at, what, ok, status}]}], next: null}`: the subscribers whose **current** scope holds the calling workspace (read-only; see "Subscribers seen by a workspace") |
+| GET | `/v1/subscribers` | – | `{items: [{id, name, kinds: {updates, questions, results, files}, created_at, mode: "push"\|"pull", state: "ok"\|"failing"\|"reading", fails_in_a_row, stopped, last_ok_at, last_at, deliveries: [{at, what, ok, status}]}], next: null}`: the subscribers whose **current** scope holds the calling workspace (read-only; see "Subscribers seen by a workspace") |
 | POST | `/v1/transcribe` | Same as `/v1/phone/transcribe`, with workspace auth (agents transcribe audio files) | Same as `/v1/phone/transcribe` |
 | GET | `/v1/refresh` | – | Full snapshot of everything assigned to this workspace now: `{version, skills: [{name, version, files: {"<relative path>": "<base64>"}}], mcp: {"<name>": {…server config…}}, credentials: {"<NAME>": "<value>"} (the reserved `orch-transcription` is `{url, token}`, see below); a model gateway the admin shared with this workspace is `gateway-<name>`: `{kind, url, token, models, headers?}` with THIS workspace's own key only, see Model gateways below), workspaces: <workspaces.schema.json>}` (its `phones` = the paired phones that may reach this workspace). What is missing was unassigned and gets removed locally (local-files.md) |
 | DELETE | `/v1/phones/<ph_id>` | – | `204`. The calling workspace takes itself off that phone's list (ORCH-1162: the owner cut a lost phone or removed its person): the same as the phone dropping it (`DELETE /v1/phone/workspaces/<ws>`) or the admin unticking it, mutes included, and the workspace gets a refresh-hint. Every phone read is filtered by the list at read time, so the phone sees nothing of this workspace any more, old messages included, and can't send to it. It only takes access away: only the admin ticks the workspace again (while the workspace keeps the phone cut, its next refresh takes itself off again: the workspace's cut wins). An unknown phone, a phone without this workspace on its list and a second call all answer `404` (no phone id is confirmed) |
@@ -90,6 +90,14 @@ chat-groups.md section 1). The sending workspace's orch sets it; the relay passe
 nothing. It is a display hint and never a right: the receiver's Chat folds a long text a helper wrote (summary
 first, then Details) and shows a person's as written. A text without it, or with any other value, is treated as
 before (folded when long); an older receiver ignores the field. Example body: `{"text": "…", "via": "helper"}`.
+
+ORCH-5124 (additive, no new field): a receiver also reads `via: "dashboard"` on a
+text with no `ticket` and no `reply_to` as "a person typed this in Chat" and keeps it a line of the conversation
+(no ticket, no card, no helper, no `Passed on` receipt; `Read` follows as usual), or passes it to the one ticket
+of its own that waits for an answer from the sender (as a reply link to that ticket's question would). It never
+makes a new ticket, a card or a right: the only work it can continue is a ticket that itself asked the sender. A sender sets `dashboard` only for words a person wrote (the dashboard's Chat,
+`orch chat send`, a person's own `orch relay send`); a text without the field, or with `helper`, is handled as
+before on every receiver.
 
 ### Receipts between workspaces (ORCH-2348)
 
@@ -129,6 +137,8 @@ with `body.update.kind = "ack"` and `reply_to` = the id of the message it is abo
   any other update; a sender that hears nothing shows `Sent` as before.
 - A receipt is not an answer. The sender's orch asks its own person once (a ticket question, three options) when a
   text or file about an open ticket has had no answer from that workspace for 3 days.
+  Once that workspace has written on the ticket (or the message replies to one of its messages), only a message with
+  a question mark in its words is waited on: a closing thank-you never becomes a question (ORCH-5079).
 
 ### Result of a handed-over task (ORCH-2530)
 
@@ -461,8 +471,9 @@ rule at runtime (no one deletes anything by hand):
   (the relay remembers a removed phone's name for 90 days, `removed_devices`; the admin's Remove says "was removed in
   the relay admin").
 - **Workspace unlinked**: its token stops working (`401`), `unlinked_at` is set; name, rules and history stay. It is not
-  listed in any directory, and every message to it (workspace v1/v2, phone send) is refused `403 not_allowed`
-  (`<name> was unlinked from the relay …`). The admin's **Replace access key** (`POST /admin/api/workspaces/<id>/token`)
+  listed in any directory, and every message to it (workspace v1/v2, phone send, an answer to its question from a
+  workspace, a phone or a device) is refused `403 not_allowed` (`<name> was unlinked from the relay …`). A call to one
+  of its webhook or Inbox addresses is refused `403 not_allowed` too, without its name; nothing is stored. The admin's **Replace access key** (`POST /admin/api/workspaces/<id>/token`)
   links it again; the limit then counts from that moment.
 - **Fields** (admin `GET /admin/api/phones` and `/admin/api/workspaces` items, and the directory cards in
   `/v1/refresh` → `workspaces.workspaces[]` and `workspaces.phones[]`; workspaces.schema.json): `last_contact` (time or
@@ -622,7 +633,7 @@ that note (a bare `changes` is nothing to send: history line only). Attributed `
 
 **Relay rules** (`422` unless noted; every entry of vectors/proposal-result-v1.json `relay` is replayed against the relay itself): the schema shape and canonical `text` hold, and `type` is `text`; `to` is `phones` for made and a `ph_…` for refused/decided (a `to` workspace is refused); `reply_to` is a question this sender sent whose `body.proposal` is `make_ticket` (`404` for any message not sent by this sender, including unknown ids, so no id is confirmed; `403 not_allowed` for the sender's own message that is no proposal question); a `ph_…` target must be paired with the sender (else `403 not_allowed`) and, for refused and decided, must be the phone whose answer to that proposal the relay stored (the relay keeps only the first answer per question; a later one is `409 already_answered`; else `403 not_allowed`); at most one made-or-refused per `reply_to` (a second one with another id is `409 conflict`; the same message id again is the normal `200 duplicate`); `decided` is allowed after a made. A phone cannot send the field: `POST /v1/phone/send` has no such field, it is ignored, and the stored text never carries it. It is stored and listed like any text, but the relay never pushes it, it never uses the text push budget, and (phone rule, below) it is not an unread message.
 
-**Phone card.** `make` shows "Making ticket..." until the result arrives. After 2 minutes, or when the workspace is not live (mobile-mode heartbeat), it shows "Waiting for <workspace>..." and still accepts a late result. Results apply only to the proposal in `reply_to` (an unknown `reply_to` is ignored); for one `reply_to` a `made` is final: a later `refused` or `decided` never replaces it. `decided` with a key shows the ticket, without a key it closes the card. Results never count as unread or badge. An old phone keeps the old card and the plain line in the chat.
+**Phone card.** `make` shows "Making ticket..." until the result arrives. After 2 minutes, or when the workspace is not live, it shows "Waiting for <workspace>..." and still accepts a late result. Results apply only to the proposal in `reply_to` (an unknown `reply_to` is ignored); for one `reply_to` a `made` is final: a later `refused` or `decided` never replaces it. `decided` with a key shows the ticket, without a key it closes the card. Results never count as unread or badge. An old phone keeps the old card and the plain line in the chat.
 
 **Review cards on the phone** (Review stack; message.schema.json `$defs/question` `digest`/`card`/`card_files`, `$defs/review_card`,
 `$defs/verdict`, `$defs/review_result`; phone-api.schema.json `answer_request.verdict`; vectors/review-card-v1.json and the
@@ -766,7 +777,8 @@ why}`; `why` = `local` not meant for the phone (never read or uploaded), `kind` 
 check cannot read it, `secret` (the name is kept so the person knows which file to open on the computer; no content goes),
 `size` over the budget, `count` over 50), with `files_total`. The phone shows an `away` row as On the computer only and never
 downloads it; attachments download only when tapped (`GET /v1/phone/blobs/<id>`). Any other ticket (or a phone it does not
-list) gets no answer; the phone shows "Loading…" without a page and "Computer not reachable" after 30
+list) gets no answer. The workspace answers in the call that waits for the relay (`orch relay inbox --since`), not in its next
+automation pass; the phone shows "Loading…" without a page and "Computer not reachable" after 30
 seconds, and asks again at most once a minute per ticket.
 
 *Share into the Inbox (ORCH-4004; message.schema.json body `drop`, local-files.md The Inbox).* The phone's "Send to orch"
@@ -881,6 +893,7 @@ pushed as before, except a text with `body.proposal_result`, `body.review_result
 **Text push budget** (per sending workspace and phone, kept in the relay's memory): at most 1 text push per 10 s and 30 per hour
 window (the window starts with the first push after the last one ended) for each (workspace, phone) pair; a text over the budget is still stored and listed, only its push is skipped.
 Questions are not limited by it. The budget applies after the update-kind filter (quiet kinds never use it up).
+**One ticket in Review, one push:** a ticket that enters Review sends a `result` text ("Ready for your review: …") and then its review question (`body.review`). The question is not pushed to a phone that got the push of that ticket's `result` text in the 10 minutes before; a phone that did not (text budget) gets the push of the question. In the old format (`orch.msg/1`) the review question is never pushed. Stored and listed as usual.
 **Ticket key**: a message may carry `key` (the display key of its `ticket`, e.g. `DM1-12`, message.schema.json). A `key` that does not match `^[A-Z0-9]{2,4}-[1-9][0-9]{0,8}$` is dropped
 on intake (the message is kept, without a key). The relay keeps a valid key
 like any top-level field (so `/v1/phone/questions` and `/v1/phone/messages` show it in `message.key`), copies the question's
@@ -888,7 +901,7 @@ like any top-level field (so `/v1/phone/questions` and `/v1/phone/messages` show
 puts it first in the push body: `"DM1-12 · <body as above>"` (still max 120 chars). Pushes with a ticket also carry `"ticket"`
 and `"key"`. The phone only displays the key; `ticket` stays the reference.
 Pushes go to the phones the message is for: `phones` = every paired phone with the sender on its list, `ph_…` = that phone.
-**Muted:** no push to a phone while ANY of these is active (`"forever"` or a time in the future; a past time is off): its **mute all** (`mute_all_until`, every push of any kind, Mobile-mode pushes included), its mute of the **sending workspace** (`muted_until`), or its mute of the **group** named in the message's `body.group` or `body.group_ref` (`PATCH /v1/phone/groups/…`, matched on host AND id). The message is stored and listed as usual; only the push is skipped. The phone computes durations in local time and sends UTC ("1 hour", "Until tomorrow 8:00", "Until I turn it back on" = `"forever"`). A group mute also silences that group's approval questions (`group_ref`; the owner's mute choice, no exemption). Mute all covers every APNs push the relay sends (texts, questions, Mobile-mode pushes); refresh hints are not APNs pushes and are unaffected. When a workspace leaves a phone's list (phone `DELETE`, admin untick or delete) that phone's group mutes of that host are deleted (they free the cap and do not come back on a re-invitation); `muted_until: null` for such a host still answers `200`. Signout and phone removal delete mute all and all group mutes. vectors/mute-v1.json.
+**Muted:** no push to a phone while ANY of these is active (`"forever"` or a time in the future; a past time is off): its **mute all** (`mute_all_until`, every push of any kind), its mute of the **sending workspace** (`muted_until`), or its mute of the **group** named in the message's `body.group` or `body.group_ref` (`PATCH /v1/phone/groups/…`, matched on host AND id). The message is stored and listed as usual; only the push is skipped. The phone computes durations in local time and sends UTC ("1 hour", "Until tomorrow 8:00", "Until I turn it back on" = `"forever"`). A group mute also silences that group's approval questions (`group_ref`; the owner's mute choice, no exemption). Mute all covers every APNs push the relay sends (texts, questions); refresh hints are not APNs pushes and are unaffected. When a workspace leaves a phone's list (phone `DELETE`, admin untick or delete) that phone's group mutes of that host are deleted (they free the cap and do not come back on a re-invitation); `muted_until: null` for such a host still answers `200`. Signout and phone removal delete mute all and all group mutes. vectors/mute-v1.json.
 
 Admin prompt for a workspace (shown once): `orch addon add relay --yes` then `orch relay connect https://relay.severin.io --workspace ws_…`,
 which asks for the token `orn_…` (hidden typing) or reads it from standard input; the text gives the token on its own
@@ -992,11 +1005,14 @@ subscribers that listen to it, so its Webhooks page can show what goes out. List
 caller's **own** events of the last 3 days, newest first, at most 50 (`deliveries[].what` = the event label, e.g.
 `DM1-12 result`; `ok`; `status` = a class: `ok`, `http_4xx`, `http_5xx`, `http_other`, `refused`, `timeout`,
 `no_answer`, never the receiver's answer or error text). `state`, `fails_in_a_row`, `last_ok_at` and `last_at` are
-worked out from those rows only (`reading` for pull). Never shown: the token, the push address or secret, the
+worked out from those rows only (`reading` for pull). `fails_in_a_row` counts failed **tries** since the last delivery
+(three failed tries of one event = 3). `stopped` (added 24 Dec 2026, ORCH-5426; missing = false) is true when the relay
+gave up on one of the caller's own events after the last retry and the admin has not started the push again; when it
+stopped on another workspace's event, the caller is not told. Never shown: the token, the push address or secret, the
 subscriber's workspace and group lists, `can_answer`, `can_download`, `last_seen`, the activity log, or anything of
 another workspace's events. One delivery row per event and way (`push`, or `pull` for `/events` and streams); a retry or a
 re-read updates it. Only the rows of the way the subscriber uses now are shown. Rows go with the subscriber, the
-workspace and after 3 days. Example: `vectors/workspace-subscribers-v1.json`.
+workspace and after 3 days; only the row a receiver is stopped on stays until the push is started again. Example: `vectors/workspace-subscribers-v1.json`.
 
 ## Problems (shared problem reports)
 

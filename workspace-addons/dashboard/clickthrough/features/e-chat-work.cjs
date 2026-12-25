@@ -51,6 +51,7 @@ module.exports = {
     await act('chat.model', () => page.locator('.chat-page [data-key="cw-model"] [data-model="best"]').click());
     await reload();
     must((await bar.innerText()).includes('Working on'), 'the chat no longer works on the ticket after a reload');
+    await page.locator('.chat-page [data-key="cw-on-chip"]').waitFor({ timeout: 15000 }).catch(() => {});   // the first picture after a load can lack it
     must(await page.locator('.chat-page [data-key="cw-on-chip"]').count() === 1, 'the header has no chip of the ticket');
     must((await page.locator('.chat-page [data-key="cw-model"] > summary').innerText()).includes('Best'), 'the model is not Best after a reload');
     must((await text()).includes('Now working on'), 'the chat has no line that it works on the ticket');
