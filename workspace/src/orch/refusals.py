@@ -222,8 +222,18 @@ def count(root: Path | None, command: str, e: BaseException | None) -> None:
                 os.close(fd)
 
 
+# The secret check says the kind and the place it found, each in words of its own: one refusal, not one per wording
+_SECRET_CHECK = re.compile(r"(?:The|…) .{0,120}?\bhas .+? (?:on|in) .*Remove it and (?:try|send) again\.")
+SECRET_CHECK = "The text or file has a secret in it. Remove it and try again."
+
+
+def same(text: str) -> str:
+    """The words a refusal is counted and reported under: the same for every wording of it (ORCH-5892)."""
+    return SECRET_CHECK if _SECRET_CHECK.fullmatch(text) else text
+
+
 def _rows(days: int):
-    """The readable lines of the last days, oldest first."""
+    """The readable lines of the last days, oldest first, each refusal under its one wording (`same`)."""
     since = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     path = _path()
     for p in (path.with_name(FILE + ".1"), path):
@@ -238,7 +248,7 @@ def _rows(days: int):
             except (ValueError, KeyError, TypeError):
                 continue  # a broken line is skipped, the rest still counts
             if isinstance(at, str) and at >= since:
-                yield r
+                yield {**r, "text": same(r["text"])} if isinstance(r.get("text"), str) else r
 
 
 def here(root: Path, days: int) -> int:
@@ -288,7 +298,11 @@ def _told(path: Path) -> dict[str, int]:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return {k: v for k, v in data.items() if isinstance(v, int)} if isinstance(data, dict) else {}
+    out: dict[str, int] = {}
+    for k, v in data.items() if isinstance(data, dict) else ():
+        if isinstance(v, int):  # noted under an older wording: it still counts as told
+            out[same(k)] = max(v, out.get(same(k), 0))
+    return out
 
 
 def _save_told(path: Path, told: dict[str, int]) -> None:

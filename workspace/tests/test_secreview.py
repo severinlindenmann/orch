@@ -80,6 +80,14 @@ def entry(n=2, sha="h2", **kw):
         "workspace/src/orch/agents/login.json",
         "workspace/src/orch/renew.py",
         ".github/workflows/ci.yml",
+        # what decides what is held (ORCH-5592): the hold, the release that waits for it, the first look, what
+        # an OK is carried over to, and the merge queue that asks
+        "workspace/src/orch/secreview.py",
+        "workspace/src/orch/releasekeeper.py",
+        "workspace/src/orch/seccall.py",
+        "workspace/src/orch/secdelta.py",
+        "workspace-addons/pull-requests/src/orch_pull_requests/runner.py",
+        "workspace-addons/pull-requests/src/orch_pull_requests/github.py",
     ],
 )
 def test_the_hand_reviewed_files_of_17_nov_need_a_review(path):

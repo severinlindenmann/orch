@@ -64,6 +64,15 @@ def test_a_security_change_with_no_review_yet_waits_and_says_who_starts_it(keepe
     assert "none has started for this commit yet" in why and "release keeper" in why
 
 
+@pytest.mark.parametrize("name", ["secreview.py", "releasekeeper.py"])
+def test_a_change_of_the_hold_itself_is_held_until_it_has_an_ok(keeper, name):
+    files = [{"path": f"workspace/src/orch/{name}"}]
+    assert held(keeper, files=files).startswith(secreview.QUEUE_WAIT)
+    _entry(keeper, 7, sha=HEAD, tid=None)
+    _verdict(keeper, 7, sha=HEAD, verdict="ok", line="nothing found")
+    assert held(keeper, files=files) is None
+
+
 def test_an_unknown_or_cut_file_list_counts_as_a_security_change(keeper):
     assert held(keeper, files=None).startswith(secreview.QUEUE_WAIT)
     many = [{"path": f"docs/page{i}.md"} for i in range(secreview.TRUNCATED)]
@@ -113,6 +122,54 @@ def test_problems_found_under_another_number_in_the_same_commit_wait_too(keeper)
     assert held(keeper) is None
     _entry(keeper, 6, sha=HEAD)
     _verdict(keeper, 6, sha=HEAD, verdict="problems", line="Medium: x", fixed_by=9)
+    assert held(keeper) is None
+
+
+def _records(root, n, sha, word, line, **e):
+    """The keeper moved on to `sha` and the review of it records its verdict, as the command line does."""
+    _entry(root, n, sha=sha, **e)
+    return secreview.verdict(root, n, word, line, "agent:claude", sha=sha)
+
+
+def test_a_finding_stays_with_its_commit_when_its_pull_request_moves_on(keeper):
+    """ORCH-5890: only the newest verdict of #6 was kept, so its OK for a new commit let #7 in with the old one."""
+    _entry(keeper, 7, sha=HEAD)
+    _verdict(keeper, 7, sha=HEAD, verdict="ok", line="fine")
+    _records(keeper, 6, HEAD, "problems", "Medium: x")
+    assert "reviewed as #6: Medium: x" in held(keeper)
+    _records(keeper, 6, OLD, "ok", "fixed")
+    assert "reviewed as #6: Medium: x" in held(keeper)
+    assert held(keeper, n=6, head=OLD) is None  # its own new commit has an OK
+    _records(keeper, 6, "c" * 40, "ok", "fine too")
+    assert "reviewed as #6: Medium: x" in held(keeper)
+
+
+def test_every_way_to_record_a_verdict_keeps_the_older_findings(keeper):
+    _records(keeper, 6, HEAD, "problems", "Medium: x")
+    _entry(keeper, 6, sha=OLD)
+    assert secreview.store_call_verdict(keeper, 6, OLD, "fine", "agent:claude")
+    kept = {"sha": "c" * 40, "verdict": "ok", "line": "kept", "by": "k", "at": "2", "kept_from": OLD}
+    assert secreview.keep(keeper, 6, kept, OLD)
+    assert "reviewed as #6: Medium: x" in held(keeper)
+    assert secreview.withdraw(keeper, 6, "c" * 40)
+    assert "reviewed as #6: Medium: x" in held(keeper)
+    assert held(keeper, n=6, head="c" * 40).startswith(secreview.QUEUE_WAIT)  # the kept OK is gone
+
+
+def test_an_older_finding_ends_with_its_own_ok_a_linked_fix_or_the_owners_ok(keeper):
+    _entry(keeper, 7, sha=HEAD)
+    _verdict(keeper, 7, sha=HEAD, verdict="ok", line="fine")
+    old = {"sha": HEAD, "verdict": "problems", "line": "Medium: x"}
+    _entry(keeper, 6, sha=OLD)
+    _verdict(keeper, 6, sha=OLD, verdict="ok", line="fixed", found=[old])
+    assert held(keeper) is not None
+    _entry(keeper, 6, sha=OLD, owner_ok=HEAD)  # Release anyway was for that very commit
+    assert held(keeper) is None
+    _entry(keeper, 6, sha=OLD)
+    _verdict(keeper, 6, sha=OLD, verdict="ok", line="fixed", found=[{**old, "fixed_by": 9}])
+    assert held(keeper) is None
+    _verdict(keeper, 6, sha=OLD, verdict="ok", line="fixed", found=[old])
+    _records(keeper, 6, HEAD, "ok", "looked again: nothing")  # the same number, the same commit: the newest counts
     assert held(keeper) is None
 
 
