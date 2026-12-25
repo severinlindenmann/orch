@@ -1658,10 +1658,10 @@ def _check_places(m: dict) -> None:
     for c in cards:
         if (
             not isinstance(c, dict)
-            or set(c) - {"title", "args", "size", "refresh"}
+            or set(c) - {"title", "args", "size", "refresh", "optional"}
             or not {"title", "args"} <= set(c)
         ):
-            raise _bad("a [[home_card]] needs title and args (size and refresh are optional)")
+            raise _bad("a [[home_card]] needs title and args (size, refresh and optional may be left out)")
         if not _text_ok(c["title"], 40) or not c["title"].strip():
             raise _bad("home_card title is at most 40 plain characters")
         if not _args_ok(c["args"]):
@@ -1672,6 +1672,8 @@ def _check_places(m: dict) -> None:
         r = c.setdefault("refresh", 300)
         if isinstance(r, bool) or not isinstance(r, int) or not 30 <= r <= 86400:
             raise _bad("home_card refresh is 30 to 86400 seconds")
+        if not isinstance(c.setdefault("optional", False), bool):
+            raise _bad("home_card optional is true or false")
     panels = m.setdefault("ticket_panel", [])
     if not isinstance(panels, list) or len(panels) > 2:
         raise _bad("ticket_panel has at most 2 panels")
