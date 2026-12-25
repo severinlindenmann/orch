@@ -3265,6 +3265,13 @@ button.status-row-none{color:var(--text-muted)}
   .status-row-main>.tile-grid{grid-template-columns:1fr}
   /* the title's link covers its card: a tap anywhere on it opens the ticket; ⋯, a part or a wait lies above it (ORCH-5731) */
   .status-rows .tile-title .truncate>a:first-of-type::after{content:"";position:absolute;inset:0}
+  /* a long title is cut at its own link, so the link ends inside the card and never lies under ⋯ */
+  .status-rows .tile-title>.truncate{display:flex;align-items:baseline}
+  .status-rows .tile-title>.truncate>*{flex:none}
+  .status-rows .tile-title>.truncate>a{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  /* List, Board and Calendar share one row, also at 320 px */
+  .board-toolbar>.view-toggle{width:100%;flex-wrap:nowrap}
+  .board-toolbar>.view-toggle .btn{flex:1 1 auto;justify-content:center;padding-inline:var(--s2);gap:var(--s1);white-space:nowrap}
   .ticket-tile :is(button,.tile-part,details){position:relative}
   .tile-foot,.tile-link,.parts-bar,.tile-part,button.status-row-none{min-height:var(--touch)}
   .tile-icon{min-width:var(--touch);height:var(--touch)}
