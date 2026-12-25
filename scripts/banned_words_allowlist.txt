@@ -168,3 +168,4 @@ relay/src/connect.rs
 relay/tests/connect_code.rs
 workspace/tests/test_relay_connect_code.py
 relay/schema.txt  # the relay database's existing table and column names (sign_key), listed so a layout change is noticed (ORCH-5032)
+relay/tests/web-app-words.test.cjs  # reads the wire field of the msgsig envelope a sent text carries (ORCH-5839)

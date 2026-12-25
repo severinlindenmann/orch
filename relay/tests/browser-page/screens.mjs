@@ -226,7 +226,7 @@ function png(name) {
   await page.locator('[data-new] .pick-row', { hasText: 'Altyca office' }).click();
   await page.locator('[data-new] .segmented label', { hasText: 'The helper finishes by itself' }).click();
   await page.getByRole('button', { name: 'Start topic' }).click();
-  await page.getByText(/Sent to Altyca office/).waitFor();
+  await page.getByText('Sent. A helper starts once Altyca office has it.').waitFor();
   const topic = (await inboxOf(office)).find((m) => m.type === 'text' && m.body.text === 'Check the prices of three monitors for the office.');
   must(topic && !topic.ticket && topic.body.human_review === false, 'New topic: sent to the picked workspace, no ticket, the helper finishes by itself');
   await page.locator('#b-thread h1', { hasText: 'Altyca office' }).waitFor();

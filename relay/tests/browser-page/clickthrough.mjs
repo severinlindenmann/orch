@@ -231,10 +231,10 @@ async function oneFilledPerPage(browser, stage) {
   await page.route('**/v1/phone/send', async (r) => { if (!lost) return r.continue(); lost = false; await r.fetch(); await r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"The relay is busy. Try again."}' }); });
   await page.getByPlaceholder(/^Write /).fill('Only once please');
   await page.getByRole('button', { name: 'Send' }).click();
-  await page.waitForTimeout(800);
-  must((await page.locator('[data-composer] [name=text]').inputValue()) === 'Only once please', 'a send that failed keeps the text');
-  await page.getByRole('button', { name: 'Send' }).click();
-  await page.locator('.msg-row.mine .thread-line-text', { hasText: 'Only once please' }).first().waitFor();
+  await page.locator('.msg-row.mine', { hasText: 'Only once please' }).locator('[data-queued]', { hasText: 'Waits for the connection' }).waitFor();
+  must((await page.locator('[data-composer] [name=text]').inputValue()) === '', 'a send that failed waits in the chat, the box is free (ORCH-5839)');
+  await page.locator('.msg-row.mine', { hasText: 'Only once please' }).locator('.msg-state.saved', { hasText: 'Sent' }).waitFor({ timeout: 20000 });
+  must((await page.locator('.msg-row.mine .thread-line-text', { hasText: 'Only once please' }).count()) === 1, 'it goes out by itself and shows once');
   await page.unroute('**/v1/phone/send');
   const inbox2 = await wsCall(ws, 'GET', '/v1/inbox');
   const once = (inbox2.items || inbox2).map((x) => x.message || x).filter((m) => m.type === 'text' && m.body.text === 'Only once please');
@@ -247,15 +247,16 @@ async function oneFilledPerPage(browser, stage) {
   await page.getByText('Sign-out did not work').waitFor();
   must(await page.locator('#b-list').isVisible(), 'a failed sign-out keeps the browser signed in');
   await page.unroute('**/app/signout');
-  // While a message sends, its text box is locked: nothing typed meanwhile is lost or sent under the old id.
+  // While a message sends, the box is free for the next one: nothing typed meanwhile is lost or sent with it.
   await page.route('**/v1/phone/send', async (r) => { await new Promise((ok) => setTimeout(ok, 1500)); await r.continue().catch(() => {}); });
-  await page.getByPlaceholder(/^Write /).fill('Locked while sending');
+  await page.getByPlaceholder(/^Write /).fill('Slow to send');
   await page.getByRole('button', { name: 'Send' }).click();
   await page.waitForTimeout(300);
-  must(await page.locator('[data-composer] [name=text]').evaluate((e) => e.readOnly), 'the text box is locked while it sends');
-  await page.locator('.msg-row.mine .thread-line-text', { hasText: 'Locked while sending' }).first().waitFor();
-  await page.waitForTimeout(300);
-  must(!(await page.locator('[data-composer] [name=text]').evaluate((e) => e.readOnly)), 'the text box is open again after sending');
+  await page.getByPlaceholder(/^Write /).fill('The next thought');
+  must(await page.locator('.msg-row.mine', { hasText: 'Slow to send' }).locator('[data-queued]', { hasText: 'Waiting to send' }).count() === 1, 'the text on its way stands in the chat');
+  await page.locator('.msg-row.mine', { hasText: 'Slow to send' }).locator('.msg-state.saved', { hasText: 'Sent' }).waitFor({ timeout: 20000 });
+  must((await page.locator('[data-composer] [name=text]').inputValue()) === 'The next thought', 'words typed while it sends stay in the box');
+  await page.getByPlaceholder(/^Write /).fill('');
   await page.unroute('**/v1/phone/send');
   // ---- the one feed (ORCH-2832): its own browser, its own key, a workspace that speaks orch.msg/2 ----
   const c3 = await admin('POST', '/admin/api/workspaces', { name: 'Orch Dev', description: 'd', tags: ['x'] });

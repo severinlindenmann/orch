@@ -2937,7 +2937,7 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-seg label{min-height:var(--touch)}
 .device-app .x-staged{display:flex;flex-wrap:wrap;gap:var(--s2)}
 .device-app .x-chip{display:inline-flex;align-items:center;gap:var(--s1)}
-.device-app .x-rec{padding:var(--s2) var(--s3)}
+.device-app .x-rec{padding:var(--s2) var(--s3)}.device-app .x-rec>span.grow{white-space:normal} /* the way out is read in full at 390 */
 .device-app .x-set{padding-block:var(--s3);min-height:calc(var(--touch) + var(--s3))}
 .device-app .x-set .grow{flex:1 1 calc(var(--s9) * 2)}
 .device-app .x-select{width:auto;flex:none;max-width:60%}
