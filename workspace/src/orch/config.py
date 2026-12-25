@@ -404,12 +404,13 @@ def live_idle_minutes(root: Path | None) -> int:
     return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else DEFAULT_LIVE_IDLE_MINUTES
 
 
-LIVE_MAX_CHOICES = range(2, 11)  # Settings > Helper > Helpers at once: No limit, or 2 to 10
+HELPERS_MOST = 20  # the most a person can choose for both helper limits (owner, 22 Dec 2026, ORCH-4737)
+LIVE_MAX_CHOICES = range(2, HELPERS_MOST + 1)  # Settings > Limits > Helpers at once: No limit, or 2 to 20
 
 
 def live_max(root: Path | None) -> int | None:
     """[workspace] live_max: how many helpers may work at once in this workspace. None (the default, also 0 or
-    any value outside 2..10) is no limit; a number makes the next start wait in line until one closes."""
+    any value outside 2..20) is no limit; a number makes the next start wait in line until one closes."""
     if root is None:
         return None
     try:
@@ -420,7 +421,7 @@ def live_max(root: Path | None) -> int | None:
 
 
 AUTO_MAX_DEFAULT = 3  # Settings > Limits > Helpers working at once ([workspace] auto_max), ORCH-4530
-AUTO_MAX_CHOICES = range(1, 11)
+AUTO_MAX_CHOICES = range(1, HELPERS_MOST + 1)
 
 
 def _whole(v: object, choices: range) -> int | None:
@@ -1073,11 +1074,11 @@ def set_prepare_daily_limit(root: Path, value: str) -> int:
 
 
 DISPATCHER_HELPERS_DEFAULT = 3
-DISPATCHER_HELPERS_CHOICES = range(1, 11)
+DISPATCHER_HELPERS_CHOICES = AUTO_MAX_CHOICES
 
 
 def dispatcher_on(root: Path | None) -> bool:
-    """[workflow] dispatcher (default off): `orch run tend` starts Ready and Backlog tickets up to a target
+    """[workflow] dispatcher (default off): orch starts Ready tickets by itself (ownpasses) up to a target
     that follows the weekly budget pace and the machine load (orch.dispatcher). Only the owner turns it on."""
     if root is None:
         return False
@@ -1098,7 +1099,7 @@ def dispatcher_helpers(root: Path | None) -> int:
 def set_dispatcher_helpers(root: Path, value: str) -> int:
     v = value.strip()
     if not (v.isascii() and v.isdigit()) or int(v) not in DISPATCHER_HELPERS_CHOICES:
-        raise Refused("Give a number of helpers from 1 to 10.")
+        raise Refused(f"Give a number of helpers from 1 to {HELPERS_MOST}.")
     return set_auto_max(root, v)
 
 
@@ -1224,23 +1225,23 @@ def set_background_load(root: Path, value: str) -> float:
 
 
 def set_auto_max(root: Path, value: str) -> int:
-    """[workspace] auto_max: how many helpers orch starts by itself at once (1 to 10)."""
+    """[workspace] auto_max: how many helpers orch starts by itself at once (1 to 20)."""
     v = value.strip()
     if not (v.isascii() and v.isdigit()) or int(v) not in AUTO_MAX_CHOICES:
-        raise Refused(f"Give a whole number from 1 to 10 (the default is {AUTO_MAX_DEFAULT}).")
+        raise Refused(f"Give a whole number from 1 to {HELPERS_MOST} (the default is {AUTO_MAX_DEFAULT}).")
     set_key(root, "workspace", "auto_max", int(v))
     set_key(root, "workflow", "dispatcher_helpers", None)  # ORCH-4530: one number from now on
     return int(v)
 
 
 def set_live_max(root: Path, value: str) -> int | None:
-    """`none` (also off, 0) = no limit; 2 to 10 = that many helpers at once."""
+    """`none` (also off, 0) = no limit; 2 to 20 = that many helpers at once."""
     v = value.strip().lower()
     if v in ("none", "off", "0", "no limit", "unlimited"):
         set_key(root, "workspace", "live_max", None)  # no limit is the default: no line in the file
         return None
     if not v.isdigit() or int(v) not in LIVE_MAX_CHOICES:
-        raise Refused("Give none (no limit) or a number from 2 to 10.")
+        raise Refused(f"Give none (no limit) or a number from 2 to {HELPERS_MOST}.")
     set_key(root, "workspace", "live_max", int(v))
     return int(v)
 

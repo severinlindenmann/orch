@@ -213,6 +213,29 @@ def test_sidechain_and_meta_are_left_out(tmp_path):
     assert h["items"] == []
 
 
+def test_the_tools_own_interrupted_line_is_no_turn(tmp_path):
+    """A Stop: the step is there (failed), and the tool's "[Request interrupted by user ...]" line is not a
+    turn of the person in the Chat."""
+    h = _read(
+        tmp_path,
+        [
+            _use("c1", "Bash", {"command": "sleep 45"}),
+            _res("c1", "[Request interrupted by user for tool use]", err=True),
+            {
+                "type": "user",
+                "timestamp": "2026-12-06T10:00:02Z",
+                "message": {
+                    "role": "user",
+                    "content": [{"type": "text", "text": "[Request interrupted by user for tool use]"}],
+                },
+            },
+            {"type": "user", "message": {"role": "user", "content": "Try the short one"}},
+        ],
+    )
+    assert [i["text"] for i in h["items"] if i["t"] == "turn"] == ["Try the short one"]
+    assert [s["state"] for s in _steps(h)] == ["failed"]
+
+
 def test_codex_calls_and_outputs(tmp_path):
     d = tmp_path / "x" / "sessions" / "2026" / "12" / "06"
     d.mkdir(parents=True)

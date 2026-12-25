@@ -17,7 +17,7 @@ const ok = rev => ({status:200, ok:true, headers:{get:() => null}, json:async ()
 function appContext(early) {
   const calls = [];
   const ctx = {
-    state:null, snapshot:false, signedOut:false, fetching:false, writing:0, mutation:0, refreshAgain:false, wantFull:false,
+    state:null, snapshot:false, signedOut:false, fetching:false, writing:0, mutation:0, refreshAgain:false, served:null, saving:new Map(), savedOver:false, wantFull:false,
     lastFetch:0, lastOk:0, calls,
     main:{replaceChildren:() => {}},
     document:{getElementById:() => ({hidden:true, dataset:{}})},

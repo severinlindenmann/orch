@@ -4,6 +4,7 @@ pass when it is asked to stop (SIGTERM or `orch sync stop`): never in the middle
 
 Mode and interval come only from this machine's run/sync/settings.json (never synced, written by `orch sync set`)."""
 
+import os
 import re
 import threading
 import time
@@ -39,6 +40,36 @@ def wake_up(root, token=""):
     from .step import write
 
     write(root, f"{WAKES}/{token}" if token else WAKE, b"")
+
+
+def unsaved_error(root, result):
+    """The error of a pass that ended before it could save its state (step.run_once returns it and leaves
+    state.json alone), or None. Whoever ran the pass notes it in loop.json, so `orch sync status` and `orch sync
+    now` name it and never show the old state as if the pass had gone well (ORCH-5340). Not an error: another
+    pass was running, its own result is the one that counts."""
+    from . import cli, step
+
+    error = result.get("last_error") if isinstance(result, dict) else None
+    if not error or error == step.BUSY:
+        return None
+    try:
+        saved = cli.read(root, "state").get("last_error")
+    except (ValueError, RecursionError, OSError):
+        saved = None
+    return None if saved == error else error
+
+
+def at_home():
+    """Back into the loop's working folder when it is gone. An update deletes the add-on's folder and builds it
+    again; a loop left running through that sits in a folder that no longer exists, cannot name its own folder
+    and fails every pass from then on (ORCH-5340). The folder of the same name is there again after the update."""
+    try:
+        os.getcwd()
+    except OSError:
+        try:
+            os.chdir(orchcli.HOME)
+        except OSError:
+            pass  # still being rebuilt: this pass says why it failed, the next one gets here again
 
 
 def answered(info, token):
@@ -168,7 +199,10 @@ class Loop:
             self.wake.clear()
             tokens, self.tokens = self.tokens, []
             try:
+                at_home()
                 result, error = self.tick(), None
+                if error := unsaved_error(self.root, result):
+                    self.log(f"sync: this pass failed: {error}")
             except Exception as e:  # noqa: BLE001 - like the step's catch-all: a failing pass never ends the loop
                 result, error = None, f"Sync stopped: {type(e).__name__}"
                 self.log(f"sync: {error}", traceback.format_exc())

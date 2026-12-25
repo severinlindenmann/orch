@@ -76,6 +76,15 @@ test('linkParts: only https becomes a link, without the sentence around it', () 
   assert.strictEqual(R.linkParts('a https://x.example "q" <b>').map((p) => p.text).join(''), 'a https://x.example "q" <b>');
   assert.deepStrictEqual(links('<https://x.example> "https://y.example"'), ['https://x.example', 'https://y.example']);
 });
+// ORCH-5778: one message of each kind of address a helper sends, the same cases as the sender's test and the iPhone app.
+// Only https addresses are links here; an address that was cut ("…" at its end) opens nowhere and stays plain words.
+for (const c of require(path.join(__dirname, '../../../contracts/vectors/message-links-v1.json')).cases) {
+  test(`message links: ${c.name}`, () => {
+    const parts = R.linkParts(c.text);
+    assert.deepStrictEqual(parts.filter((p) => p.href).map((p) => p.href), c.links.filter((l) => l.startsWith('https:')));
+    assert.strictEqual(parts.map((p) => p.text).join(''), c.text, 'no word is lost');
+  });
+}
 // ORCH-4998: a long run of closing brackets after an address is cut in one pass (it took 18 s at 64 KiB before).
 test('linkParts: a 64 KiB run of closing brackets does not freeze the page', () => {
   for (const tail of [')'.repeat(65536), ')]}'.repeat(21845), '.)'.repeat(32768), '(' + ')'.repeat(65535)]) {
@@ -86,4 +95,21 @@ test('linkParts: a 64 KiB run of closing brackets does not freeze the page', () 
     assert.strictEqual(parts.map((p) => p.text).join(''), 'see https://x.ch/' + tail);
     assert.deepStrictEqual(parts.filter((p) => p.href).map((p) => p.href), [tail[0] === '(' ? 'https://x.ch/()' : 'https://x.ch/']);
   }
+});
+// ORCH-5400: the button that puts something live has one name, as on the Review page (review.js liveWord)
+test('reviewButtons: Merge, and a plain yes on a link card, say Put it live', () => {
+  const yes = (c) => R.reviewButtons(c)[0].label;
+  assert.strictEqual(yes({ kind: 'link', ok_label: 'Merge' }), 'Put it live');
+  assert.strictEqual(yes({ kind: 'draft', ok_label: 'Merge' }), 'Put it live');
+  assert.strictEqual(yes({ kind: 'link' }), 'Put it live');
+  assert.strictEqual(yes({ kind: 'link', ok_label: 'Send it' }), 'Send it');
+  assert.strictEqual(yes({ kind: 'draft', ok_label: 'Publish' }), 'Publish');
+});
+// ORCH-5399, ORCH-5459: the host's copies of a person's texts
+test('groupsOf: my devices are me, another person is not, a second copy is left out', () => {
+  const host = 'ws_aaaaaaaaaa', group = { id: 'grp_t_abc123', host, title: 'Launch', members: [{ ws: host, name: 'Alpha' }] };
+  const copy = (id, seq, origin) => ({ message: { id, from: host, to: 'phones', ticket: 't_abc123', created_at: '2026-12-15T10:0' + seq + ':00Z', body: { text: 'Text ' + seq, by: 'you', group: { ...group, seq }, origin } } });
+  const items = [copy('m1', 1, { id: 'o1', from: 'ph_browser' }), copy('m2', 2, { id: 'o2', from: 'ph_myphone' }), copy('m3', 3, { id: 'o3', from: 'ph_ben' }), copy('m4', 4, { id: 'o1', from: 'ph_browser' })];
+  const lines = R.groupsOf(items, { [host]: 'Alpha' }, ['ph_browser', 'ph_myphone'])[0].lines;
+  assert.deepStrictEqual(lines.map((l) => [l.sender, l.origin]), [['you', 'o1'], ['you', 'o2'], ['other', 'o3']]);
 });

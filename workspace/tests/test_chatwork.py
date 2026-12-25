@@ -240,6 +240,15 @@ def test_chat_model_is_kept_and_the_next_start_uses_it(proj, run, monkeypatch):
         chatlist.set_model(proj, first["chat"], "gpt", ME)
 
 
+def test_try_again_answers_on_the_model_of_its_own_chat(proj, run, monkeypatch):
+    monkeypatch.setattr(chat, "_takes_model", lambda root: True)
+    first = _say(run, "hi", "--new", "--model", "best")
+    _say(run, "hello", "--new", "--model", "haiku")
+    assert chatlist.next_model(proj) == "haiku"  # another chat asked last
+    assert run("chat", "again", first["id"], "--by", ME)[0] == 0
+    assert chatlist.next_model(proj) == "opus"
+
+
 def test_a_tool_without_models_keeps_its_own(proj, run, monkeypatch):
     monkeypatch.setattr(chat, "_takes_model", lambda root: False)
     assert _say(run, "hi", "--new")["model"] is None
