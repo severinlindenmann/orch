@@ -553,6 +553,7 @@
         "started": { "$ref": "#/$defs/time" },
         "ended": { "$ref": "#/$defs/time", "description": "Optional. When the run ended. Absent while it runs, or when it never said it ended (its process died)." },
         "minutes": { "type": "integer", "minimum": 0, "description": "Optional, with ended: the helper's working time in whole minutes, rounded (pauses left out; from started to ended where the agent tool keeps no conversation)." },
+        "failed": { "const": true, "description": "Optional, with ended: the run ended with an error (ORCH-5458). Absent when it ended well or was stopped by a person or by orch, and on records from before 24 Dec 2026." },
         "tasks": { "type": "array", "maxItems": 200, "items": { "type": "string", "pattern": "^c[0-9]{1,4}$" }, "description": "Optional. The checklist items this run finished (orch check done inside the run), in the order it finished them, each once." }
       }
     },

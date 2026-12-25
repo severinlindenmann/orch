@@ -2431,7 +2431,7 @@ function ticketStripModel(t, run, fresh) {
   // ORCH-2149 (4): a just-saved ticket says 'Not started' (Home's word for it, docs/wording.md), not the lane's
   // name 'Backlog', which read as jargon; the line under the title then does not say it a second time
   // ORCH-2388: with no helper tool there is no Start to press; the line says what is true
-  const begins = noTool ? 'No helper is set up yet.' : 'Your helper begins when you press ' + ticketStartWord(t) + '.';
+  const begins = typeof settingsFileProblem === 'function' && settingsFileProblem() ? 'No helper can start: orch cannot read its settings file.' : noTool ? 'No helper is set up yet.' : 'Your helper begins when you press ' + ticketStartWord(t) + '.';
   // ORCH-3735 (UX audit 10 Dec, finding 4): a ticket with a task done or in progress was started, whatever its lane
   // says: the line never says Not started next to "2 of 3 tasks done"
   const begun = array(t.checklist).some(c => c && !c.wont_do && (c.done || c.state === 'doing'));
@@ -2958,7 +2958,7 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
     // the way out instead: Set up a helper
     // ORCH-3735: a closed ticket (Done, Won't do) offers Reopen only; a start there would only reopen it with a cost
     if ((!run?.running || ticketPreparing(t)) && run?.state !== 'maybe-stale' && t.status !== 'review' && !closed) {
-      if (ticketNoHelperTool()) { if (!ticketTwoWaysShown(t, fresh)) main.push(h('a', {className:'btn outline sm', href:'#settings/helper', 'data-key':'ticket-setup-helper'}, 'Set up a helper')); }
+      if (ticketNoHelperTool()) { if (!settingsFileProblem() && !ticketTwoWaysShown(t, fresh)) main.push(h('a', {className:'btn outline sm', href:'#settings/helper', 'data-key':'ticket-setup-helper'}, 'Set up a helper')); }
       else {
         // ORCH-3735 (UX audit 10 Dec): the one filled button is the next step. With no helper on the ticket, no open
         // question and a helper that can start, that is the start (its cost line stays right under the title), not
@@ -3034,7 +3034,16 @@ const ticketBack = () => !snapshot && window.UI?.pageBack ? window.UI.pageBack({
 // ORCH-2140 W2: no helper tool is set up (the dashboard knows the list of tools). Unknown while settings load: false.
 // The Two ways card shows on a ticket nobody started that has no open question (the question card comes first).
 const ticketTwoWaysShown = (t, fresh) => !snapshot && !!fresh && !questions(t).length && ticketNoHelperTool();
-const ticketNoHelperTool = () => Array.isArray(state?.settings?.agents) && !!window.StartChoiceState?.tools && !window.StartChoiceState.tools(state.settings.agents).tools.length;
+const ticketNoHelperTool = () => !!settingsFileProblem() || Array.isArray(state?.settings?.agents) && !!window.StartChoiceState?.tools && !window.StartChoiceState.tools(state.settings.agents).tools.length;
+// ORCH-5110: .orch/config.toml cannot be read. The list of helpers is then empty too, but "No helper is set up yet" would be
+// false: the page names the file and the fix. It goes by itself when the file is right again (the watcher reads it).
+const settingsFileProblem = () => (!snapshot && state?.settings?.file_problem) || null;
+function settingsFileCard() {
+  const bad = settingsFileProblem();
+  return bad ? h('section', {className:'card next-step', 'data-key':'settings-file-problem'},
+    h('h2', {}, 'orch cannot read its settings file'), h('p', {}, clean(bad.text)),
+    h('p', {className:'muted'}, clean(bad.fix) + ' Until then no helper can start.')) : null;
+}
 // ORCH-2140 W2 (owner accepted B): a saved ticket no helper can start yet is no dead end. Two ways: set a helper up
 // here once, or paste one line into the AI tool the person already uses.
 function ticketTwoWays(t) {
@@ -3355,7 +3364,14 @@ function ticketMoveItems(t, prefix = 'ticket-move-') {
         h('span', {className:'dot ' + tone, 'aria-hidden':'true'}),
         h('span', {className:'grow'}, h('span', {}, label), hint ? h('span', {className:'meta'}, ' · ' + hint) : null),
         h('span', {className:'menu-tick', 'aria-hidden':'true'}, on ? iconEl('check') : null));
-      node.onclick = e => { if (on) return; e?.currentTarget?.closest?.('details')?.removeAttribute('open'); return lane === 'done' ? ticketDoneClick(ticketOf(t.id) || t) : moveToLane(t.id, lane); };
+      // ORCH-5708: the redraw keeps this node and its first handler, so where the ticket is now is read at the click
+      // (the lane it had when the page drew it could never be picked again)
+      node.onclick = e => {
+        const now = ticketOf(t.id) || t;
+        if (lane === window.DashHelpers.laneOf(now, now.status, questions(now).length > 0)) return;
+        e?.currentTarget?.closest?.('details')?.removeAttribute('open');
+        return lane === 'done' ? ticketDoneClick(now) : moveToLane(t.id, lane);
+      };
       return node;
     })));
 }
@@ -3449,7 +3465,8 @@ function detail(t) {
     typeof serverSigninNotices === 'function' ? serverSigninNotices(t) : null,
     ticketBringBackRow(t),
     ticketPreviewServices(t),
-    fresh && !openQuestions.length && ticketNoHelperTool() ? ticketTwoWays(t) : null,
+    t.status === 'done' ? null : settingsFileCard(),
+    fresh && !openQuestions.length && ticketNoHelperTool() && !settingsFileProblem() ? ticketTwoWays(t) : null,
     t.status !== 'done' && openQuestions.length ? (planQ ? ticketPlan(t, planQ, children) : ticketQuestion(t, openQuestions[0], true)) : null,
     t.status !== 'done' ? openQuestions.slice(1).map(q => ticketQuestion(t, q)) : null,
     t.waiting_on?.workspace ? ticketStartWhenAwayCard(t) : ticketStartWhenCard(t),
@@ -4157,12 +4174,14 @@ function embedSaveRequest(e) {
   return {...shown, id:data.id, target:data.target, revision:data.revision, text:data.text, clicked:personClicked()};
 }
 // A Save of several changes at once (Usage, ORCH-83): how many were saved, and why the next one was not. Plain
-// numbers and one capped line only; nothing else of the add-on's answer reaches the page.
+// numbers and capped lines only (hints, ORCH-5411: at most three, what a saved change tells the person on top); nothing
+// else of the add-on's answer reaches the page.
 function embedSaveCount(a) {
   const n = x => Number.isInteger(x) && x >= 0 && x <= 1000;
   if (!n(a.saved) || !n(a.of)) return {};
   const r = a.refused && typeof a.refused === 'object' && n(a.refused.index) ? {index:a.refused.index, error:String(a.refused.error || '').slice(0, 300)} : null;
-  return {saved:a.saved, of:a.of, refused:r};
+  const hints = (Array.isArray(a.hints) ? a.hints : []).filter(x => typeof x === 'string' && x).slice(0, 3).map(x => x.slice(0, 300));
+  return {saved:a.saved, of:a.of, refused:r, ...(hints.length ? {hints} : {})};
 }
 let embedSaveBusy = false;
 async function runEmbedSave(req) {
