@@ -108,6 +108,27 @@ visible to people outside this workspace and its connected workspaces; everythin
 list, write your own in `.orch/ask-when.md` (plain lines, one case each); the agent reads it before it asks and it
 replaces the default. While a question waits, the agent keeps working on the steps that do not need the answer.
 
+## Rules of this workspace
+
+What every helper here must know about the services, people and style of this workspace is one plain file,
+`.orch/workspace-rules.md`, with one line per rule and the day it was last checked. Helpers read it first; its lines
+win over orch's general rules, and your own `AGENTS.md` wins over them. Write what `AGENTS.md` does not say.
+
+```sh
+$ orch rules add services "Calendar: use the Microsoft connection"
+$ orch rules add style "Mails: short, in German"
+$ orch rules show
+$ orch rules keep "Microsoft connection"
+$ orch rules change "short, in German" "Mails: short, in English"
+$ orch rules old
+$ orch rules remove "in English"
+```
+
+You can also edit the file by hand; the next helper that starts reads the new text (at most 2 KB of it, the rest stays
+in the file). Once a week `orch work-check`, which helpers run before they finish, lists the lines nobody checked for 4
+weeks. The helper looks each one up and keeps, changes or removes it; nobody asks you. A line without a day counts from
+the file's last change. The file is personal like your tickets: git ignores it, so another computer has its own.
+
 ## Review stack
 
 Things that wait for your yes (a draft, a Test results card, a plan, a link before it goes public, a question with
@@ -141,7 +162,7 @@ Every change is written to the ticket's history with who did it and where (`via`
 
 ## Separate copies
 
-When two agents work in the same project at once, orch gives each ticket its own copy of the project (a git worktree under `~/.orch-work/<workspace>/<ticket>`, next to orch's own folder `~/.orch-tool`, so an agent in a copy can read its instructions and skills but never orch's keys), so they do not edit the same files. Settings: Off, When agents work together (default), Every time.
+When two agents work in the same project at once, orch gives each ticket its own copy of the project (a git worktree under `~/.orch-work/<workspace>/<ticket>`, next to orch's own folder `~/.orch-tool`, so an agent in a copy can read its instructions and skills but never orch's keys), so they do not edit the same files. Settings: Off, When helpers work together (default), Every time.
 
 A copy is removed when its ticket is Done, closed or cancelled and no agent is working in it any more, and a start also checks for copies nobody needs. Before a copy goes, everything in it that git tracks or sees as new is saved on the branch `orch/<ticket>` of your project; the branch is deleted once it is merged, or after 14 days when it is not (counted from its last change). What is not kept: files git ignores (such as `.env` or build folders), and the inside of nested repositories and submodules (only the link is saved). Large new files are saved to the branch like any other. A removed copy waits a day in a trash folder first, and stays there for you to look at if something wrote into it after it was saved. If a copy cannot be saved (git is missing, the copy is on another branch, git was interrupted) it is kept and the dashboard says why; "Try again" or `orch copy retry <ticket>` clears an old lock left by an interrupted git.
 
@@ -176,6 +197,7 @@ questions and answers, history. Relay and publish ship in the same package as bu
 | `orch ref add\|list\|rm`, `orch ticket set`, `orch log`, `orch ext set\|unset` | References (URLs, tickets, artifacts and files; kind from the active add-ons, else the known-sites table, else Reference), add-on fields, history, add-on data (`ext.<addon>`; `ext unset <id> <addon>[.<key>] [--if-revision N]` removes it) |
 | `orch agents`, `orch config`, `orch run ...` | Agents and runs: [agents.md](agents.md) |
 | `orch doctor` | Shows what is wrong with orch here (read-only): PATH, git, uv, this folder's skill link, instruction file and reminder, plus the run checks of `orch diag inspect`. Each problem names the next step; ends with "Nothing wrong." or "N things to fix." |
+| `orch doctor workspace` | The setup check: is this workspace ready for its helpers? One row per part that is on (helper tool, first run, sign-in, folder, relay, publish, phones, and each add-on's own row). Read only, no AI call. It only informs: work nobody started by hand waits for one thing alone, a helper tool that is missing or signed out, and goes on by itself after that |
 | `orch doctor setup <file>\|--off`, `orch doctor pass [--dry-run]`, `orch doctor soon` | The scheduled health checks and clean-up of this computer (no AI call): every 15 minutes, started by the automation loop and the pages, never by a ticket or a repeat. The setup (JSON, kept in the orch home, never in the project; changing it is a person's step; addresses without name, password or query, and a ticket shows only the host) names the disk limits, load limit, addresses, processes (a command line to count, or `addon`: an add-on's background part runs for this workspace) and launch agents to watch and the folders to clean. Every pass also opens a ticket for a repeat that stopped (its next planned run more than `repeats.late_min`, default 30, or one interval, at most a day, in the past) and, with `accounts.command` (a command that prints JSON, e.g. `["cswap", "list", "--json"]`), when every account is at `accounts.cap_pct` (default 95) % or more of its week. One pass cleans up by exact path, opens one ticket per problem (none while that one is open, none when all is fine), notes on the ticket when a problem went away, and pauses automatic starts on a full disk (resumed only when the pass paused them). `orch doctor` says when the passes stopped |
 | `orch doctor clean [--apply]`, `orch doctor remove-temp <path>...`, `orch doctor stop-pids <pid>...` | Clean-up by hand: finished copies (clean, merged, idle, no process in them; `git worktree remove` without force), old build output and test folders; temp folders your own mktemp made; exactly these processes (TERM, then KILL after 5 s; exit 1 when one is refused or survives) |
 | `orch uninstall` | Takes orch out of this folder: add-ons, background processes, skills and links, orch's lines in `CLAUDE.local.md` / `.claude/settings.local.json` / `.git/info/exclude`, this folder's entries in the orch home (its rows in `ports.json` and `running.json`, its dashboard login sessions in `keys/<id>/`), `.orch/harness`, `.orch/run`. Keeps `.orch/tickets`, `.orch/config.toml`, `.orch/secrets`. Safe to run twice; removing orch itself: `uv tool uninstall orch-workspace`. Its last line names the orch home that stays (every workspace on the computer shares it) and the one command that removes it once no workspace uses orch; orch never deletes it on its own |
@@ -183,7 +205,7 @@ questions and answers, history. Relay and publish ship in the same package as bu
 | `orch addon add\|list\|remove\|uninstall`, `orch start\|stop\|status`, `orch update` | Add-ons: [addons.md](addons.md) |
 | `orch pause [--reason "<why>"]` / `orch resume` | The runaway brake: pause stops all automation in this workspace (nothing starts on its own), resume turns it back on |
 
-All commands accept `--json` for agents. A refused command that has one prints the command that works as one more
+Almost every command accepts `--json` for agents (a few, such as `orch dashboard serve` and `orch pull-requests queue remove`, do not). A refused command that has one prints the command that works as one more
 line, `Next: <command>`, with the ticket and task you typed filled in (`hint` with `--json`). Every refusal adds one
 line to `refusals.jsonl` in the orch home, with every value (title, name, path, number) replaced by `…`;
 `orch diag refusals [--days 30] [--limit 10]` counts them over every workspace on this computer, and

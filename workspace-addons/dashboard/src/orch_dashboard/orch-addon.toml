@@ -10,4 +10,5 @@ docs = "docs.json"                         # its pages on the Documentation page
 run = "orch_dashboard"
 skill = "skills/orch-dashboard"
 agents_block = "skills/orch-dashboard/AGENTS-block.md"
+setup_check = [{ label = "Other devices", args = ["setup-check"] }]  # its row in orch doctor workspace (ORCH-4729)
 background = true                          # `orch dashboard start|stop|status`: serves in the background (orch start)

@@ -1,5 +1,6 @@
 """The watcher's runtime files in .orch/run/factory/ and how a running watcher is found again (R1.6, R8.4)."""
 
+import json
 import os
 import subprocess
 import sys
@@ -31,6 +32,47 @@ def test_watcher_in_a_folder_with_spaces_and_umlauts_is_found_again(odd_ws):
     finally:
         assert service.stop(odd_ws) == "stopped"
     assert service.running_pid(odd_ws, clean=False) is None
+
+
+def test_a_watcher_that_is_still_alive_after_the_stop_is_not_called_stopped(ws, monkeypatch, capsys):
+    """ORCH-5542: the stop signal was refused, the watcher lives: stop says so, exits 1 and keeps the record,
+    so status still shows it and the next stop ends it."""
+    from orch_factory import cli
+
+    pid = service.start(ws)
+    record = ws / ".orch" / "run" / "factory" / service.RECORD
+    try:
+        with monkeypatch.context() as m:
+            m.setattr(service, "STOP_WAIT", 0.3)
+            m.setattr(service, "_end", lambda root, rec, pid: None)  # what a refused os.kill leaves behind
+            with pytest.raises(service.StillRunning, match=f"pid {pid}.*still running"):
+                service.stop(ws)
+            assert service.alive(pid) and record.exists()
+            assert service.running_pid(ws) == pid
+            assert cli.main(["--dir", str(ws), "stop", "--json"]) == 1
+            out = json.loads(capsys.readouterr().out.splitlines()[-1])
+            assert out["stopped"] is False and "still running" in out["error"]
+            assert record.exists()
+    finally:
+        assert service.stop(ws) == "stopped"
+    assert not service.alive(pid) and not record.exists()
+
+
+def test_a_stop_the_core_could_not_carry_out_keeps_the_record(ws, monkeypatch):
+    """ORCH-5542: Windows refused to end the process (the core's stop raises): never 'stopped', record kept."""
+
+    def refused(root, rec, pid):
+        raise RuntimeError("The service could not be stopped. Try again in a moment.")
+
+    pid = service.start(ws)
+    try:
+        with monkeypatch.context() as m:
+            m.setattr(service, "_end", refused)
+            with pytest.raises(service.StillRunning, match="could not be stopped. Try again in a moment."):
+                service.stop(ws)
+            assert service.running_pid(ws) == pid
+    finally:
+        assert service.stop(ws) == "stopped"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="ps and the command line check are POSIX only")

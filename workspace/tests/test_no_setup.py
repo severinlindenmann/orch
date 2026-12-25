@@ -60,3 +60,40 @@ def test_a_folder_with_agents_inside_a_workspace_uses_that_workspace(proj, run, 
     assert not (sub / ".orch").exists()
     monkeypatch.chdir(proj)
     assert "From the inner folder" in run("ticket", "list")[1]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("agent", "add", "fake", "--command", "python3 agent.py {prompt}"),
+        ("agent", "claude"),
+        ("set", "workspace.name", "Shop"),
+        ("set", "workflow.agents_may_finish", "off"),
+        ("ask-when", "set", "--", "it costs money"),
+        ("ask-when", "reset"),
+    ],
+)
+def test_a_writing_config_line_without_setup_is_refused_and_writes_nothing(proj, run, args):
+    """ORCH-5341: `orch config agent add` made .orch/config.toml and nothing else, half a workspace."""
+    code, out, err = run("config", *args)
+    assert code == 2 and out == ""
+    assert "run: orch init" in err and len(err.strip().splitlines()) == 1
+    assert list(proj.iterdir()) == []
+
+
+def test_a_writing_config_line_without_setup_says_so_in_json(proj, run):
+    code, out, _ = run("config", "agent", "add", "fake", "--command", "x {prompt}", "--json")
+    assert code == 2 and "run: orch init" in json.loads(out)["error"]
+    assert not (proj / ".orch").exists()
+
+
+@pytest.mark.parametrize("args", [("get",), ("get", "workspace.agent"), ("ask-when",), ("changes",)])
+def test_a_reading_config_line_without_setup_still_answers_and_writes_nothing(proj, run, args):
+    assert run("config", *args)[0] == 0
+    assert not (proj / ".orch").exists()
+
+
+def test_config_agent_add_works_after_init(proj, run):
+    assert run("init", "--yes")[0] == 0
+    code, out, _ = run("config", "agent", "add", "fake", "--command", "python3 agent.py {prompt}")
+    assert code == 0 and "Added fake" in out

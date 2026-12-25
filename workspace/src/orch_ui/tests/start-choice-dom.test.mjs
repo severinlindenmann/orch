@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
 const require = createRequire(import.meta.url);
 
 class N {
@@ -378,6 +379,38 @@ test('ORCH-3732: o.fix puts the page\'s Sign in under a greyed start, and nothin
   const ok = mount({fix});
   assert.equal(ok.main().disabled, false);
   assert.equal(ok.q(n => n.className === 'start-fix').hidden, true);
+});
+
+// ORCH-4885: Usage's "why" label (.start-row .start-why) put its colon behind every greyed Start's reason ("first.:").
+test('no style adds words behind the reason line of a greyed Start', () => {
+  for (const f of ['widgets.css', 'components.css']) {
+    const css = readFileSync(new URL('../static/' + f, import.meta.url), 'utf8');
+    for (const [sel] of css.matchAll(/[^{},]*\.start-why::?(?:after|before)/g)) assert.match(sel.trim(), /^\.start-row /, f + ': ' + sel.trim());
+  }
+});
+
+// ORCH-4886: the Live panel shows the choice itself (inline), with no main button: Sign in follows the reason there, once.
+test('ORCH-4886: the inline choice shows the Sign in under its greyed start, once, also when the ticket waits for the person', () => {
+  const reason = 'Your helper is not signed in yet. Helpers start no new work until you sign in.';
+  const fix = r => { if (r !== reason) return null; const b = new N('button'); b.textContent = 'Sign in'; return b; };
+  const fixes = m => m.host.all(n => n.className === 'start-fix' && !n.hidden && n.children.length);
+  const both = {claude: reason, codex: reason};
+  const fresh = mount({inline: true, unavailable: both, fix});
+  const row = fresh.q(n => n.dataset.key === 'start-fresh'), kids = row.children[0].children;
+  assert.equal(fresh.q(n => n.dataset.start === 'fresh').disabled, true);
+  assert.equal(kids.at(-2).textContent, reason);
+  assert.equal(kids.at(-1).className, 'start-fix', 'right after the reason');
+  assert.equal(fixes(fresh).length, 1);
+  const sessions = {sessions: [{id: 's1', title: 'Draft', reopenable: true, agent: 'claude', turns: 4, last_used: '2026-11-17T10:00:00Z'}]};
+  const cont = mount({inline: true, unavailable: both, fix, sessions});
+  assert.equal(cont.q(n => n.dataset.start === 'continue').disabled, true);
+  assert.equal(fixes(cont).length, 1, 'Continue and Fresh start share the one Sign in');
+  const waits = mount({inline: true, unavailable: both, fix, sessions, why: {review: {text: 'Waits for your review'}, href: '#x'}});
+  assert.equal(fixes(waits).length, 1);
+  cont.btn.update({unavailable: {}});
+  assert.equal(fixes(cont).length, 0, 'signed in: it goes');
+  assert.equal(cont.q(n => n.dataset.start === 'continue').disabled, false);
+  assert.equal(fixes(mount({inline: true, holdReason: 'Answer the question first.', fix})).length, 0, 'no way out for another reason');
 });
 
 // e2e r12 #5: a ticket that waits for an answer starts nothing; the button is greyed and says why, so no toast lies.
