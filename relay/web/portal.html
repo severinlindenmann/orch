@@ -135,7 +135,7 @@ async function api(path,method='GET',body,raw=false){
  if(!r.ok){const er=Error(r.status>=500?'Something went wrong on our side. Try again in a moment.':(data?.message||'Something went wrong. Try again.'));er.status=r.status;throw er}
  if(requestToken!==token)throw new DOMException('Session changed','AbortError');return data;
 }
-async function all(path){let items=[],next=null;const seen=new Set();do{const r=await api(path+(next?(path.includes('?')?'&':'?')+'after='+enc(next):''));items.push(...(r.items||[]));next=r.next;if(next&&seen.has(next))throw Error('The relay repeated a page. Try again.');seen.add(next)}while(next);return items}
+async function all(path,each){let items=[],next=null;const seen=new Set();do{const r=await api(path+(next?(path.includes('?')?'&':'?')+'after='+enc(next):''));items.push(...(r.items||[]));if(each)each(r);next=r.next;if(next&&seen.has(next))throw Error('The relay repeated a page. Try again.');seen.add(next)}while(next);return items}
 function wsData(f){return {name:f.elements.name.value.trim(),description:f.elements.description.value.trim(),tags:f.elements.tags.value.split(',').map(t=>t.trim().toLowerCase()).filter(Boolean)}}
 function wsFields(w={}){return [field('Workspace name',chk(input('name',w.name||'',{maxLength:100,placeholder:'e.g. Studio',autocomplete:'off'}),needs('Enter a workspace name.'))),field('Description (optional)',el('textarea',{name:'description',value:w.description||'',maxLength:280})),field('Tags',input('tags',(w.tags||[]).join(', ')))]}
 function checkName(f){if(!f.elements.name.value.trim())throw new FieldError('Enter a workspace name.','name')}
@@ -223,7 +223,7 @@ function updateNote(){if(!verInfo?.newer)return null;return el('section',{class:
 // Try again, never its empty text. A refresh in the background throws instead, so the page keeps what it shows.
 const orFailed=p=>p.catch(e=>{if(refreshDraft||e.status===401||e.name==='AbortError')throw e;return {failed:e}});
 async function overview(v){
- const [recent,r,pr,ppl,top]=await Promise.all([api('/messages?limit=40&progress=hide'),api('/rules'),orFailed(api('/problems')),api('/people?limit=1').catch(()=>null),orFailed(api('/messages/busiest')),api('/old-browser-links').then(r=>{oldLinks=r}).catch(()=>{})]);if(v!==epoch)return;
+ const [recent,r,pr,ppl,top]=await Promise.all([api('/messages?limit=40&progress=hide'),api('/rules'),orFailed(all('/problems').then(items=>({items}))),api('/people?limit=1').catch(()=>null),orFailed(api('/messages/busiest')),api('/old-browser-links').then(r=>{oldLinks=r}).catch(()=>{})]);if(v!==epoch)return;
  networkRules=r.rules||[];problemsError=pr.failed||null;const fresh=(pr.items||[]).filter(p=>p.status==='new');newProblems=fresh.length;newestProblem=fresh.sort((a,b)=>String(b.shared_at).localeCompare(String(a.shared_at)))[0]?.note||'';peopleCount=ppl?.counts?.all||0;
  const feed=[];for(const m of (recent.items||[]).filter(m=>!noise(m)&&isKnown(m.from)&&isKnown(m.to))){const k=readable(m).split('\n')[0]+'|'+m.from+'|'+m.to+'|'+m.type,p=feed[feed.length-1];if(p&&p.k===k){p.n++;continue}if(feed.length<5)feed.push({m,k,n:1});else break}
  if(!reviewSheet)reviewNotes={};
@@ -1021,7 +1021,7 @@ function receiverLine(readers,onSaved){
 // ORCH-3440 (lists A): New, Taken, Done and All with counts, search, the compact table and Show more; a row opens the report.
 async function problemsPage(v){
  let items=[],readers=[];
- async function load(){const r=await api('/problems');items=r.items||[];readers=r.readers||[]}
+ async function load(){items=await all('/problems',r=>{readers=r.readers||[]})}
  await load();if(v!==epoch)return;
  const host=el('div');
  const lv=listView({label:'Problem reports',search:'problemSearch',find:'Find a report or workspace',filters:PROBLEM_FILTERS.map(([k,l])=>[k,l]),more:12,noun:['report','reports'],

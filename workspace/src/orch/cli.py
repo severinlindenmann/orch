@@ -2409,27 +2409,23 @@ def run(args: argparse.Namespace) -> None:
                 ". If no helper starts it when that is over, `orch needs` lists it; start it with: "
                 f"orch run start {t.get('key') or t['id']}"
             )
-        _out(
-            args,
-            t,
-            (
-                _wait_said(root, t, args)
-                if args.clear or len(tickets.waits_of(t)) > 1
-                else f"{t.get('key') or t['id']} is waiting"
-                + (
-                    f" until {net.when(t['waiting_on']['until'])} (local time)"
-                    if args.until
-                    else f" {tickets.wait_words(t['waiting_on'], root)}"
-                )
-                + (f". {t['watch_note']}" if t.get("watch_note") else "")
-                + (
-                    f". Note: this replaced the wait {t['replaced_wait']}; to keep it too, add --also"
-                    if t.get("replaced_wait")
-                    else ""
-                )
+        said = (
+            _wait_said(root, t, args)
+            if args.clear or len(tickets.waits_of(t)) > 1
+            else f"{t.get('key') or t['id']} is waiting"
+            + (
+                f" until {net.when(t['waiting_on']['until'])} (local time)"
+                if args.until
+                else f" {tickets.wait_words(t['waiting_on'], root)}"
             )
-            + later,
+            + (f". {t['watch_note']}" if t.get("watch_note") else "")
+            + (
+                f". Note: this replaced the wait {t['replaced_wait']}; to keep it too, add --also"
+                if t.get("replaced_wait")
+                else ""
+            )
         )
+        _out(args, t, said.rstrip(".") + later if later else said)  # `later` starts with its own full stop
     elif cmd == "check" and sub == "add":
         t, c = tickets.check_add(root, args.id, args.text, by(), args.covers)
         c = history.shown_item(root, t, "checklist", c)

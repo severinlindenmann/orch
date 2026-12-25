@@ -363,3 +363,54 @@ async fn proxied_app_on_its_own_host_keeps_its_cookies_and_service_worker() {
     // the backend sees the path without any prefix
     assert!(h.get("host").is_some());
 }
+
+/// ORCH-5025: `/_/style.css` on an app's host belongs to the app (404 here), so publish's own notice pages take the
+/// sheet from the publish address, and their CSP names that one file.
+#[tokio::test]
+async fn notice_pages_on_an_apps_host_take_the_style_from_the_publish_address() {
+    let (t, ws) = with_host("site").await;
+    let sheet = format!("{}/_/style.css", t.st.cfg.public_origin());
+    let styled = |r: &Resp, status: u16| {
+        assert_eq!(r.status, status, "{}", r.text());
+        assert!(
+            r.text()
+                .contains(&format!("rel=\"stylesheet\" href=\"{sheet}\"")),
+            "{}",
+            r.text()
+        );
+        let c = csp(r);
+        assert_eq!(c.len(), 1);
+        assert!(c[0].contains(&format!("style-src {sheet};")), "{c:?}");
+        assert!(c[0].contains("script-src 'self';"), "{c:?}");
+    };
+    // no app there yet, then a private one, then a paused one
+    styled(&on_host(&t, "GET", "/", &[]).await, 404);
+    let r = deploy(
+        &t,
+        &ws,
+        "site",
+        &[("app.toml", STATIC_TOML), ("index.html", "x")],
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let private = on_host(&t, "GET", "/", &[]).await;
+    styled(&private, 401);
+    assert_eq!(private.headers["cache-control"], "private, no-store");
+    assert_eq!(private.headers["x-frame-options"], "DENY");
+    // the host itself still answers nothing of publish, and the sheet is there on the publish address
+    assert_ne!(
+        on_host(&t, "GET", "/_/style.css", &[]).await.headers["content-type"],
+        "text/css; charset=utf-8"
+    );
+    assert_eq!(
+        call(&t.public, "GET", "/_/style.css", &[], vec![])
+            .await
+            .status,
+        200
+    );
+    // on the publish address the page keeps its own relative link and CSP
+    let r = call(&t.public, "GET", "/a/nothing/", &[], vec![]).await;
+    assert!(r.text().contains("href=\"/_/style.css\""));
+    assert!(csp(&r)[0].contains("style-src 'self';"));
+}

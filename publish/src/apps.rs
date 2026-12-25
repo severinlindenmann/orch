@@ -2043,14 +2043,8 @@ fn sanitize_own_host(resp: &mut Response) {
     }
 }
 
-pub(crate) fn not_here() -> Response {
-    crate::web::notice(
-        404,
-        "link",
-        "This app isn\u{2019}t available",
-        "Check the link or ask the sender for a new one.",
-        false,
-    )
+pub(crate) fn not_here(st: &State) -> Response {
+    crate::web::on_app_host(st, notice_gone())
 }
 
 /// A request on an app's own host name: the whole path belongs to the app. Its own origin, so no
@@ -2073,11 +2067,12 @@ pub async fn serve_host(
         .flatten()
         .filter(|a| a.workspace == ah.workspace && a.reach == reach);
     let Some(app) = app else {
-        return not_here();
+        return not_here(&st);
     };
     let query = req.uri().query().unwrap_or("").to_string();
     let rest = req.uri().path().trim_start_matches('/').to_string();
-    let mut resp = host_inner(&st, &app, &ah.host, rest, query, req).await;
+    let resp = host_inner(&st, &app, &ah.host, rest, query, req).await;
+    let mut resp = crate::web::on_app_host(&st, resp);
     if !app.public {
         resp.headers_mut()
             .insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
