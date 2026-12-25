@@ -689,6 +689,18 @@ def test_only_the_person_sets_the_service_and_only_https_or_the_private_network(
     assert json.loads(f.read_text()) == {"off": True}  # the key is gone; off stays off (ORCH-2903)
 
 
+def test_an_address_typed_with_capital_letters_is_really_set(cli, ws):
+    """"HTTPS://..." was answered with set: true, but the saved address then read as not in the agreed form:
+    Meetings showed no service and orch Companion got none."""
+    from orch_personal import meetings_live
+
+    r = meetings_live.set_service(ws, "HTTPS://T.example:8104/", TOKEN)
+    assert r == {"set": True, "url": "https://T.example:8104"}
+    assert meetings_live.service(ws) == {"url": "https://T.example:8104", "token": TOKEN}
+    assert jrun(cli, "meetings", "service")[1]["set"] is True
+    assert meetings_live.check_service_url("HTTP://127.0.0.1:8104") == "http://127.0.0.1:8104"
+
+
 @pytest.mark.skipif(
     "faketime" in os.environ.get("LD_PRELOAD", ""), reason="the way in sees the real clock, not libfaketime's"
 )
