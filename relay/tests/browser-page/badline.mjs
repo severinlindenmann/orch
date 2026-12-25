@@ -121,14 +121,26 @@ try {
   await until(async () => (await ws.read()).filter((x) => x.startsWith('Slow')).length >= 5, 45000, 250); Object.assign(line, { delay: 0, breaks: 0, only: null });
   must(line.broken > before, `slow line: ${line.broken - before} calls broke`); await arrived('Slow', slow, 'slow line that breaks');
 
-  // 5. a dead line: the send is taken and never answered
-  Object.assign(line, { mode: 'silent', only: '/v1/phone/send' }); await send('Dead: keep these words'); await sleep(6000);
+  // 5. words typed and not sent stay in the box of their chat: after another chat, after a reload
+  await box.fill('Draft: not sent yet'); await page.locator('[data-back]').first().click(); await chat(other);
+  must((await box.inputValue()) === '', 'words typed in one chat are not in another');
+  await page.locator('[data-back]').first().click(); await chat(ws); must((await box.inputValue()) === 'Draft: not sent yet', 'typed words are in the box again after Back');
+  await page.reload(); await page.locator('body[data-state=app]').waitFor(); await chat(ws);
+  must((await box.inputValue()) === 'Draft: not sent yet', 'typed words are in the box again after a reload'); await box.fill('');
+
+  // 6. a dead line: the send is taken and never answered
+  Object.assign(line, { mode: 'silent', only: '/v1/phone/send' }); await send('Dead: keep these words');
+  must(await until(async () => (await waiting()) === 1, 2000), 'a send that hangs shows in the chat at once');
   await page.screenshot({ path: OUT + '/badline-3-dead-390.png' });
   await page.locator('[data-back]').first().click().catch(() => {}); await page.locator(`.x-chat[data-open-chat="${other.id}"]`).click({ timeout: 3000 }).catch(() => {});
-  known(await until(async () => (await page.locator('#b-thread h1').first().innerText({ timeout: 500 }).catch(() => '')) === 'Front desk', 2000), 'ORCH-5839', 'while a send hangs, another chat still opens');
+  must(await until(async () => (await page.locator('#b-thread h1').first().innerText({ timeout: 500 }).catch(() => '')) === 'Front desk', 2000), 'while a send hangs, another chat still opens');
+  await box.fill('and can be written in'); await box.fill(''); await page.locator('[data-back]').first().click(); await chat(ws);
+  must(await until(async () => (await page.locator('[data-queued]', { hasText: 'Waits for the connection' }).count()) === 1, 16000), 'after 15 seconds without an answer the text says that it waits');
+  await page.screenshot({ path: OUT + '/badline-4-waits-390.png' });
   Object.assign(line, { mode: 'ok', only: null }); await page.reload(); await page.locator('body[data-state=app]').waitFor(); await chat(ws); await sleep(1500);
   const kept = (await box.inputValue()).startsWith('Dead') || (await shown('Dead')).length === 1;
-  known(kept, 'ORCH-5839', 'a text whose send hung is still there after the page is loaded again');
+  must(kept, 'a text whose send hung is still there after the page is loaded again');
+  await arrived('Dead', ['Dead: keep these words'], 'a send that hung');
   must((await ws.read()).filter((x) => x.startsWith('Dead')).length <= 1, 'a hung send: never twice at the workspace');
 } catch (x) { console.error('FAIL: ' + (x && x.message || x)); code = 1; } finally {
   if (browser) await browser.close().catch(() => {});
