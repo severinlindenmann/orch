@@ -10,7 +10,7 @@ import sys
 import pytest
 from test_addons import install, make_addon, uv_calls  # noqa: F401  (fixture)
 
-from orch import addons, services, skills
+from orch import addons, cli_status, services, skills
 
 NO_WIN_LINKS = pytest.mark.skipif(os.name == "nt", reason="file symlinks need admin rights on Windows")
 
@@ -312,6 +312,8 @@ def test_restart_outside_a_workspace_is_refused(proj, run, tmp_path, monkeypatch
 )
 def test_only_local_urls_are_printed_or_opened(svc, proj, run, monkeypatch, url):
     (proj / "bad.json").write_text(json.dumps({"url": url}), encoding="utf-8")
+    # on a Linux server start also names the page about staying on after a restart (ORCH-4979)
+    monkeypatch.setattr(cli_status, "restart_hint", lambda **_: None)
     opened = []
     monkeypatch.setattr("webbrowser.open", lambda u: opened.append(u))
     code, out, _ = run("start")
