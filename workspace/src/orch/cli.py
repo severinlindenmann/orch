@@ -1750,6 +1750,7 @@ def run(args: argparse.Namespace) -> None:
         new = init_mod.is_new(root)  # before anything is written
         warns: list[str] = []
         lines = init_mod.init(root, args.code, new, warns)  # local tickets work from here on
+        first = init_mod.first_run(root, new)  # also the run after a first one that was stopped at a question
         text = [init_mod.READY, *warns]  # the other facts: --json and orch doctor
 
         def shown() -> None:  # a person in a terminal reads what is in place before the next question
@@ -1764,12 +1765,13 @@ def run(args: argparse.Namespace) -> None:
             args._signin_first = init_mod.picked_signed_out(root)
             more: list[str] = []
             start = None
-            if new and (asking if args.starter is None else args.starter):
+            if first and (asking if args.starter is None else args.starter):
                 t = init_mod.starter(root, by())
                 start = t["key"]
                 more.append(
                     f'Starter task {start} "{t["title"]}": your helper fills in the workspace profile'
                 )
+            init_mod.first_run_over(root)  # the starter task is decided: a later init adds none
             text += [agent, init_mod.tickets_line(root), *more]
             on = []
             if args.recommended:
@@ -1817,7 +1819,8 @@ def run(args: argparse.Namespace) -> None:
     elif cmd == "tokens":
         from orch import usage
 
-        data = usage.workspace_usage(root, max(args.days, 1))
+        # ORCH-5152: a number no calendar holds (--days 99999999999) ended in a traceback: 100 years is all
+        data = usage.workspace_usage(root, min(max(args.days, 1), 36500))
         _out(args, data, usage.text(data))
     elif cmd == "changes":
         from orch import changes
@@ -3127,6 +3130,8 @@ _TICKET_ARGS = {
     *{(c, "id") for c in ("ticket", "check", "log", "ask", "answer", "ref", "ext", "wait")},
     ("ticket", "parent"),
     ("ticket", "ids"),  # orch ticket order <lane> <id> ...
+    ("copy", "ticket"),  # ORCH-5152: `orch copy update TP-1`, as the skill tells a helper to run it
+    ("people", "ticket"),  # orch people may-start <ticket>
     ("run", "ticket"),
     ("relay", "ticket"),
     ("diag", "ticket"),
