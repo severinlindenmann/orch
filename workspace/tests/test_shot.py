@@ -547,3 +547,15 @@ def test_waits_for_a_busy_sandboxed_iframe(tmp_path, monkeypatch):
     # started again by orch shot itself, so this test needs no retry of its own.
     png = cli_shot.shoot(str(f), [390], tmp_path, "s", 200, 15)[0].read_bytes()
     assert _bar_width(png) == 100
+
+
+def test_pages_of_an_html_file_are_taken_one_by_one(tmp_path, monkeypatch):
+    # ORCH-6123: a mockup is one HTML file with its screens after #
+    page = tmp_path / "index.html"
+    page.write_text("<p>x</p>")
+    seen = []
+    monkeypatch.setattr(cli_shot, "find_browser", lambda: "browser")
+    monkeypatch.setattr(cli_shot, "_launch", lambda cmd: (None, None))
+    monkeypatch.setattr(cli_shot, "capture", lambda pipe, url, *a: seen.append(url) or b"png")
+    cli_shot.shoot(str(page), [390], tmp_path, "m", None, 1, pages=[("home", "/"), ("needs", "/needs")])
+    assert seen == [page.as_uri() + "#/", page.as_uri() + "#/needs"]
