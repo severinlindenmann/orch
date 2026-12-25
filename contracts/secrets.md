@@ -299,6 +299,13 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   only what closes a format string may follow the conversion up to the next blank (`n_ctx=%d\n");`,
   `api_key=%s&page=%d`): `password=%s-<more>` and `token=%s;<more>` stay refused (ORCH-3084). A compiled
   program is still scanned byte for byte: a real token or `password=<value>` inside it refuses the send.
+- ORCH-5183: three more shapes are no secret for every scan, each only as the whole value: an ssh setting with one
+  of its fixed words (`-o StrictHostKeyChecking=accept-new`, `PasswordAuthentication=no`), a keyboard shortcut after
+  the bare label `key` (`key: Ctrl+Shift+P`), and where a key file is, also as a Windows path
+  (`ssh key: C:\Users\<name>\.ssh\id_ed25519`) or, after the bare label `key`, a home path to a key file by its
+  ending (`key: /home/<name>/keys/a.pem`), never with a random-looking piece in it.
+- ORCH-5870: a value behind Python's `lambda:` after a secret name (`api_key = lambda: <value>`) is judged as a value;
+  a name, call or index there is code.
 - Sends, ticket writes and evidence (relay texts and files, publish uploads, ticket notes, `orch check done --file`)
   read a `name=value` secret by the **value's shape** (ORCH-2499, ORCH-2511): a reference (`${API_TOKEN}`, `$X`,
   `%X%`, `/run/secrets/x`; a `${X:-default}` by its default), a placeholder (`changeme`, `<your-token>`, `xxxx`), a

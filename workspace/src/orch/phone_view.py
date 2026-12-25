@@ -199,14 +199,33 @@ _FILE_WORDS = frozenset(
 )
 
 
+# ORCH-5183: the same path as Windows writes it (`C:\Users\Jörg Müller\.ssh\id_ed25519`; a folder may hold
+# a blank, the file at its end may not), and after the bare label `key` a path to a file whose ending says it
+# holds a key (`key: /home/x/keys/a.pem`). Never with a random-looking piece in the path.
+_WIN_HOME_PATH = re.compile(
+    r"(?P<q>[\"']?)[A-Za-z]:\\{1,2}Users\\{1,2}"
+    rf"(?:{_PATH_PART}(?: {_PATH_PART})*+\\{{1,2}})++{_PATH_PART}(?P=q)"
+    r"[ \t\r]*+\Z"
+)
+_KEY_FILE_END = re.compile(r"(?i)\.(?:pem|ppk|p8|p12|pfx|key|pub|crt|cer)[\"']?[ \t\r]*+\Z")
+_SSH_FOLDER = re.compile(r"[\\/]\.ssh[\\/]")
+
+
 def _names_key_file(name: str, text: str, pos: int, end: int) -> bool:
     """Is the value text[pos:end] of label `name` only where a key file is (see _HOME_PATH)?"""
-    if _HOME_PATH.match(text, pos, end) is None:
+    value = text[pos:end]
+    home = _HOME_PATH.match(text, pos, end) is not None
+    if not home and _WIN_HOME_PATH.match(text, pos, end) is None:
+        return False
+    plain = not any(secretscan._looks_secret(p) for p in re.split(r"[\\/\"']", value))
+    if not home and not plain:
         return False
     words = re.split(r"[_.-]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower())  # keyFile: key, file
     if not _NOT_KEY_FILE.isdisjoint(words):
         return False
-    return words[-1] in _FILE_WORDS or "/.ssh/" in text[pos:end]
+    if words[-1] in _FILE_WORDS or _SSH_FOLDER.search(value) is not None:
+        return True
+    return words == ["key"] and plain and _KEY_FILE_END.search(value) is not None
 
 
 # A value that cannot be a secret, whatever the label's rules above say (ORCH-2710, ORCH-2806). Each is the
@@ -356,6 +375,37 @@ def _dom_end(text: str, head, first) -> int | None:
     return None if secretscan._looks_secret(_DOM_NEXT.match(text, pos).group(1)) else pos
 
 
+# ORCH-5183: an ssh setting has "key" or "authentication" in its name and one of a few fixed words as its
+# value (`-o StrictHostKeyChecking=accept-new`); a keyboard shortcut after the bare label `key`
+# (`key: Ctrl+Shift+P`) is modifier keys and one more key. Neither can hold a secret: the whole value is one of these words.
+_SSH_SETTING = re.compile(
+    r"(?i)(?:-o)?(?:StrictHostKeyChecking|UpdateHostKeys|VerifyHostKeyDNS|AddKeysToAgent"
+    r"|(?:Password|Pubkey|Hostbased|KbdInteractive|ChallengeResponse|GSSAPI)Authentication)"
+)
+_SSH_VALUE = re.compile(r"(?i)(?:yes|no|ask|off|confirm|accept-new)(?=[\"'`]?+[.,;)]*+(?:\s|\Z))")
+_SHORTCUT = re.compile(
+    r"(?i)[\"'`]?+(?:(?:Ctrl|Control|Cmd|Command|Alt|Option|Shift|Meta|Super|Win)[ \t]*+\+[ \t]*+){1,4}+"
+    r"(?:F[0-9]{1,2}|Enter|Return|Tab|Space|Esc|Escape|Delete|Backspace|Up|Down|Left|Right|[^\W_])"
+    r"(?=[\"'`]?+[.,;)]*+(?:\s|\Z))"
+)
+_AFTER_FIXED = re.compile(r"[\"'`.,;) \t\r]*+")
+
+
+def _fixed_words(text: str, head) -> int | None:
+    """Where the value ends when it is an ssh setting's word or a keyboard shortcut, else None. After `:` the
+    value is the rest of the line: nothing else may stand there."""
+    name, pos = head.group(1), head.end()
+    if _SSH_SETTING.fullmatch(name) is not None:
+        m = _SSH_VALUE.match(text, pos)
+    else:
+        m = _SHORTCUT.match(text, pos) if name.casefold() == "key" else None
+    if m is None:
+        return None
+    if head.group("sep") == ":" and _AFTER_FIXED.fullmatch(text, m.end(), _line_end(text, pos)) is None:
+        return None
+    return m.end()
+
+
 def _no_secret_shape(text: str, head) -> int | None:
     """Where the scan goes on when the value at head.end() is a printf conversion, a list of ticket ids, one
     letter of arithmetic (see _PRINTF) or the name of a page's element (_dom_name), else None. Reads at most
@@ -363,6 +413,8 @@ def _no_secret_shape(text: str, head) -> int | None:
     of a longer line does not apply."""
     if (named := _dom_name(text, head)) is not None:
         return named
+    if (fixed := _fixed_words(text, head)) is not None:
+        return fixed
     pos = head.end()
     nl = text.find("\n", pos, pos + _SHAPE_REST + 1)
     end = nl if nl != -1 else min(len(text), pos + _SHAPE_REST)
