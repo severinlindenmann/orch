@@ -109,10 +109,14 @@ def test_a_section_written_as_a_key_is_refused_in_plain_words(ws, run, line, arg
     """A hand edit that writes a section name as a key: every command says which line to fix, none crashes."""
     cfg = ws / ".orch" / "config.toml"
     cfg.write_text(line, encoding="utf-8")
-    code, _, err = run(*argv)  # on develop: AttributeError ('str' object has no attribute 'get')
+    code, out, err = run(*argv)  # on develop: AttributeError ('str' object has no attribute 'get')
     name = line.split(" ")[0]
-    assert code == 2 and err.startswith("Refused: "), err
-    assert f"[{name}]" in err and "config.toml" in err
+    if argv == ("doctor",):  # the health check does not refuse: it names the problem (ORCH-5110)
+        assert code == 0, err
+        assert "problem" in out and f"[{name}]" in out and "config.toml" in out, out
+    else:
+        assert code == 2 and err.startswith("Refused: "), err
+        assert f"[{name}]" in err and "config.toml" in err
     assert cfg.read_text(encoding="utf-8") == line  # the person's file is never rewritten
 
 
