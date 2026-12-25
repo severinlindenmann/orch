@@ -171,3 +171,21 @@ def test_a_pass_that_changes_nothing_writes_no_state(ws, monkeypatch):
     assert writes == []
     update_state(ws, "t_quiet001", queued_started=["i1"])
     assert writes == [1]
+
+
+def test_a_ticket_that_only_waits_in_line_is_not_asked_about_on_every_pass(ws, monkeypatch):
+    """ORCH-5790: its one waiting input is the queued start itself, no message of a person: 26 of the 30 processor
+    seconds the loop took in five quiet minutes were these questions."""
+    add_ticket(ws, "t_line0001", status="ready")
+    said = {"running": False, "pending": 1, "human_pending_ids": [], "line": {"at": 1, "of": 1}}
+    asked = []
+    monkeypatch.setattr(orchcli, "run_status", lambda root, tid: asked.append(tid) or dict(said))
+    s = Scheduler(ws)
+    for _ in range(3):
+        assert s.queued_input(T(9)) == []
+    assert asked == ["t_line0001"]
+    pending = ws / ".orch" / "run" / "pending"
+    pending.mkdir(parents=True)
+    (pending / "t_line0001.jsonl").write_text('{"id": "i1"}\n')  # a person wrote: asked again
+    said.update(pending=2, human_pending_ids=["i1"])
+    assert s.queued_input(T(9)) == ["t_line0001"]

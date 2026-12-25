@@ -3381,6 +3381,42 @@ def _slot_items(root: Path, tid: str, f: os.DirEntry, now: float) -> list[dict]:
     return items
 
 
+# pending folder -> (its own stat, when it was looked through, [(ticket id, file, its queued starts)])
+_QUEUED: dict[str, tuple[tuple, float, list[tuple[str, str, list[dict]]]]] = {}
+QUEUED_SECONDS = 30.0  # a folder that never moves is looked through again after this long all the same
+
+
+def _queued(root: Path) -> list[tuple[str, str, list[dict]]]:
+    """(ticket id, pending file, its undelivered starts that wait for a slot) of every ticket that has one.
+    ORCH-5790: every pending file is written as a new one put in the old one's place (runs._atomic), so the
+    folder's own time moves with each write. While it stands still for SETTLED_SECONDS the answer is the last one:
+    at rest the time and size of 4,500 files were taken once per waiting ticket and per page request. Windows
+    looks through the files each time, as before."""
+    folder, now = os.fspath(runs.run_dir(root) / "pending"), time.time()
+    sig = None
+    if os.name != "nt":
+        with contextlib.suppress(OSError):
+            st = os.stat(folder)
+            if now - st.st_mtime_ns / 1e9 > SETTLED_SECONDS:
+                sig = (st.st_ino, st.st_mtime_ns)
+    hit = _QUEUED.get(folder)
+    if sig is not None and hit is not None and hit[0] == sig and 0 <= now - hit[1] < QUEUED_SECONDS:
+        return hit[2]
+    files = _pending_files(root)
+    if len(_SLOT_ITEMS) > 4 * len(files) + 1000:  # files that went away (another workspace, pruned runs)
+        _SLOT_ITEMS.clear()
+    out = []
+    for f in files:
+        tid = f.name[: -len(".jsonl")]
+        if items := _slot_items(root, tid, f, now):
+            out.append((tid, f.path, items))
+    if sig is None:
+        _QUEUED.pop(folder, None)
+    else:
+        _QUEUED[folder] = (sig, now, out)  # the stat from before the look: a write during it is seen next time
+    return out
+
+
 def _pending_files(root: Path) -> list[os.DirEntry]:
     """The workspace's input files by name, from one listing (ORCH-5741: a path object and a pattern match per
     file were most of this look, asked on every dashboard state request while a ticket waits in line)."""
@@ -3399,14 +3435,8 @@ def waiting_line(root: Path, closed: list[str] | None = None) -> list[tuple[str,
     then the oldest first. [(ticket id, priority)]. A Done or Dropped ticket is never in it; `closed`
     collects those."""
     waiting = []
-    files = _pending_files(root)
-    now = time.time()
-    if len(_SLOT_ITEMS) > 4 * len(files) + 1000:  # files that went away (another workspace, pruned runs)
-        _SLOT_ITEMS.clear()
-    for f in files:
-        tid = f.name[: -len(".jsonl")]
-        items = _slot_items(root, tid, f, now)
-        if not items or runs.held(root, tid):
+    for tid, path, items in _queued(root):
+        if runs.held(root, tid):
             continue
         if _status(root, tid) in ("done", "dropped"):
             # ORCH-2295: a closed ticket never starts by itself (ORCH-247), so it holds no place in line
@@ -3423,7 +3453,7 @@ def waiting_line(root: Path, closed: list[str] | None = None) -> list[tuple[str,
                     _own_rank(root, tid),
                     items[0]["at"],
                     items[0].get("seq", 0),
-                    os.stat(f.path).st_mtime_ns,
+                    os.stat(path).st_mtime_ns,
                     tid,
                 )
             )

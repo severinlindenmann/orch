@@ -159,15 +159,22 @@ def save(root: Path, data: dict) -> None:
 SKIPPED = "Could not read the ticket list; kept the last read."
 
 
+def _in_core(root: Path) -> bool:
+    """ORCH_BIN is this very orch, so its core can be asked in this process."""
+    from orch import procs, reads
+
+    cmd = _orch_cmd()
+    name = cmd[0] if os.path.dirname(cmd[0]) else shutil.which(cmd[0])
+    return cmd == procs.orch_python_argv() or reads.same_orch(name)
+
+
 def _here(root: Path, args: tuple):
     """(exit code, JSON) of a read the core answers in this process (orch.reads.call) when ORCH_BIN is this very
     orch, or None to start the command (ORCH-5741: the watcher started an orch every minute to list the tickets)."""
     try:
-        from orch import procs, reads
+        from orch import reads
 
-        cmd = _orch_cmd()
-        name = cmd[0] if os.path.dirname(cmd[0]) else shutil.which(cmd[0])
-        if cmd != procs.orch_python_argv() and not reads.same_orch(name):
+        if not _in_core(root):
             return None
         return reads.call(Path(root), [*args, "--json"], timeout=60.0)
     except Exception:  # noqa: BLE001 - whatever went wrong, the command gets its chance
@@ -222,6 +229,33 @@ def tickets(root: Path) -> list[dict] | None:
     return _listed(root, "--all")
 
 
+def _part(t: dict) -> dict:
+    """What a pass reads of a ticket."""
+    ext = (t.get("ext") or {}).get(EXT)
+    return {
+        **{k: t.get(k) for k in ("id", "key", "title", "status", "refs")},
+        "ext": {} if ext is None else {EXT: ext},
+    }
+
+
+_kept: dict[str, object] = {}  # workspace -> the core's ticketindex.Kept of this process
+
+
+def _changed_only(root: Path, look: set[str]) -> dict[str, dict] | None:
+    """{id: _part} of the tickets a pass is about, by the core in this process: only files that changed since the
+    last pass are read (ORCH-5790). None: the lists are asked as before (another orch, an older core)."""
+    try:
+        from orch import ticketindex
+
+        if not _in_core(root):
+            return None
+        kept = _kept.setdefault(str(root), ticketindex.Kept(_part))
+        rows = kept.read(root, lambda r: open_ticket(r) or EXT in (r.get("ext") or ()) or r["id"] in look)
+    except Exception:  # noqa: BLE001 - whatever went wrong, the lists get their chance
+        return None
+    return {t["id"]: t for t in rows}
+
+
 def watched(root: Path, data: dict) -> list[dict] | None:
     """The tickets a pass is about: those not finished, the finished ones with this add-on's data, and by name
     (data["look"], kept by the last pass) a ticket that was open then and one finished before its pull request
@@ -229,10 +263,12 @@ def watched(root: Path, data: dict) -> list[dict] | None:
     look = data.get("look")
     if not isinstance(look, list):
         return tickets(root)
-    rows, own = _listed(root), _listed(root, "--all", "--ext", EXT)
-    if rows is None or own is None:
-        return None
-    out = {t["id"]: t for t in [*own, *rows]}
+    out = _changed_only(root, {x for x in look if isinstance(x, str)})
+    if out is None:
+        rows, own = _listed(root), _listed(root, "--all", "--ext", EXT)
+        if rows is None or own is None:
+            return None
+        out = {t["id"]: t for t in [*own, *rows]}
     for tid in look:
         if not isinstance(tid, str) or not ID_RE.match(tid) or tid in out:
             continue

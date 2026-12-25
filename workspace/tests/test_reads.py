@@ -303,3 +303,50 @@ def test_every_waiting_card_of_a_ticket_is_in_the_dashboard_read(proj, run):
     assert here == cli
     cards = here["cards"] if isinstance(here, dict) else here
     assert len([c for c in cards if c.get("ticket") == tid]) >= 4
+
+
+def test_a_read_in_the_worker_looks_at_the_ticket_files_once(proj, run, monkeypatch):
+    """ORCH-5790: is sync on, which tickets are hidden, which rows: each part of one read looked at all files."""
+    from orch import cli, readworker, ticketindex
+
+    run("init")
+    looks, real = [], ticketindex._look
+    monkeypatch.setattr(ticketindex, "_look", lambda root: looks.append(1) or real(root))
+
+    def command(argv):
+        ticketindex.rows(proj)
+        ticketindex.rows(proj)
+        return 0
+
+    monkeypatch.setattr(cli, "main", command)
+    monkeypatch.setattr(os, "dup2", lambda *a: None)
+    monkeypatch.setenv("ORCH_ROOT", str(proj))
+    monkeypatch.chdir(proj)
+    readworker._answer({"argv": ["review", "list", "--accepted", "--json"], "root": str(proj)})
+    assert len(looks) == 1
+    readworker._answer({"argv": ["relay", "inbox", "--json"], "root": str(proj)})  # it may save something
+    assert len(looks) == 3
+
+
+def test_only_one_worker_stays_for_a_quiet_time(monkeypatch):
+    """ORCH-5790: at rest up to three workers per environment each held 60 to 100 MB."""
+    from orch import readworker
+
+    class Worker:
+        def __init__(self, used):
+            self.used, self.stopped = time.monotonic() - used, False
+
+        def alive(self):
+            return True
+
+        def idle_too_long(self):
+            return time.monotonic() - self.used > readworker.IDLE_SECONDS
+
+        def stop(self):
+            self.stopped = True
+
+    old, newer, last, other = Worker(300), Worker(10), Worker(200), Worker(300)
+    monkeypatch.setattr(readworker, "_IDLE", {("a",): [old, newer, last], ("b",): [other]})
+    readworker.end_idle()
+    assert readworker._IDLE == {("a",): [newer, last], ("b",): [other]}
+    assert old.stopped and not (newer.stopped or last.stopped or other.stopped)

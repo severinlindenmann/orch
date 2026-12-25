@@ -425,6 +425,37 @@ def load_where(root: Path, keep, include_hidden: bool = False) -> list[dict]:
     return out
 
 
+class Kept:
+    """For a loop that needs a few fields of the same tickets again and again (ORCH-5790: the pull requests watcher
+    parsed every open ticket with its history each minute, also when nothing changed). `shape(ticket)` gives the
+    fields; it is kept while the ticket's file stays as it was and asked again when it changed. One thread only;
+    the caller does not change what it gets."""
+
+    def __init__(self, shape):
+        self.shape, self.have = shape, {}
+
+    def read(self, root: Path, keep) -> list[dict]:
+        """The shaped tickets whose index row passes `keep(row)`, hidden ones left out, by creation time."""
+        from orch import tickets
+        from orch.errors import Refused
+
+        have, out = {}, []
+        for tid, f in _fresh(root).items():
+            row = f.get("row")
+            if not isinstance(row, dict) or row.get("hidden") or not keep(row):
+                continue
+            was = self.have.get(tid)
+            if was is None or was[0] != f["sig"]:
+                try:
+                    was = (f["sig"], self.shape(tickets.load(root, tid)))
+                except (Refused, OSError, ValueError):
+                    continue  # not readable now: left out, as in a list, and read again next time
+            have[tid] = was
+            out.append((str(row.get("created_at") or ""), tid, was[1]))
+        self.have = have
+        return [t for _, _, t in sorted(out, key=lambda x: x[:2])]
+
+
 def any_shows_sync(root: Path) -> bool:
     """history.tickets_show_sync from the index: some ticket file carries sync's own traces."""
     return any(f.get("traced") for f in _fresh(root).values())

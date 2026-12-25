@@ -710,3 +710,26 @@ def test_sub_tickets_of_many_cards_come_from_one_pass_over_the_rows(proj, run, m
             assert [r["id"] for r in ticketindex.children(proj, epic)] == [kid]
         assert ticketindex.children(proj, kid) == []
     assert passes == [1]
+
+
+def test_what_a_loop_keeps_of_a_ticket_is_read_again_only_when_its_file_changed(proj, run, monkeypatch):
+    """ORCH-5790: the pull requests watcher parsed every open ticket with its history once a minute."""
+    run("init")
+    a, b, done = (_new(run, x) for x in ("Invoice export", "Monthly report", "Old one"))
+    assert run("ticket", "status", done, "dropped")[0] == 0
+    read, real = [], tickets.load
+    monkeypatch.setattr(tickets, "load", lambda root, tid: read.append(tid) or real(root, tid))
+    kept = ticketindex.Kept(lambda t: {"id": t["id"], "title": t["title"]})
+
+    def look():
+        read.clear()
+        return [t["title"] for t in kept.read(proj, lambda r: r["status"] != "dropped")]
+
+    assert look() == ["Invoice export", "Monthly report"] and sorted(read) == sorted([a, b])
+    assert look() == ["Invoice export", "Monthly report"] and read == []
+    time.sleep(_TICK)
+    p = proj / ".orch" / "tickets" / f"{b}.json"
+    p.write_text(p.read_text().replace("Monthly report", "Weekly report"))  # by hand, in place
+    assert look() == ["Invoice export", "Weekly report"] and read == [b]
+    p.unlink()
+    assert look() == ["Invoice export"] and read == [] and list(kept.have) == [a]

@@ -877,7 +877,9 @@ class Scheduler:
             st = orchcli.run_status(self.root, tid)
             if not st or st.get("running") is not False:
                 continue
-            if st.get("pending") == 0 and not st.get("claim"):
+            # nothing waits, or only its own start in the line for a free helper place (ORCH-5790)
+            only_line = st.get("pending") == 1 and isinstance(st.get("line"), dict)
+            if (st.get("pending") == 0 or only_line) and not st.get("claim"):
                 self._no_input[tid] = files  # looked at again when one of its files changes
             held = st.get("stop_held_ids")  # a person stopped the run while these waited: no restart
             held = [i for i in held if isinstance(i, str)] if isinstance(held, list) else []  # else: no hold

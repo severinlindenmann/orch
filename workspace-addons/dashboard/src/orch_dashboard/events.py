@@ -28,6 +28,11 @@ NOT_STATE = frozenset({"logs", "pending", "own-lines"})
 REST_FACTOR = 16
 QUIET_FACTOR = 24
 QUIET_LOOKS = 3
+# ORCH-5790: orch writes a file by putting a new one in the old one's place, which moves the folder's own time. A quiet
+# watcher therefore looks at the few folders each time, and at every file only when a folder moved or FULL_FACTOR times
+# a full look has passed (at most FULL_MOST seconds): that finds a file somebody changed in place, by hand.
+FULL_FACTOR = 100
+FULL_MOST = 15.0
 # Nobody asked for the state this long (a hidden tab keeps its stream open but does not poll, a shown one asks
 # every 20 s): the watcher stops looking and no build starts, until the next request (ORCH-2507: a forgotten tab
 # on a busy workspace kept one processor at 100% for hours, one full build after the other for nobody).
@@ -44,6 +49,7 @@ class Revisions:
         self.seen = ""  # the files' state the watcher saw last
         self.ticket_files = {}
         self.closed = False
+        self.folders = []  # the folders the last full look went through (_folders_mark)
         self.asked = time.monotonic()  # the last request for the state, or the last stream opened (ATTENTION)
         self.resting = False  # the watcher waits for the next request: its last look may be old
         self._health = None  # the login check results file in the guarded home, once found
@@ -56,13 +62,27 @@ class Revisions:
         # seconds, and looks at REST_FACTOR alone were a tenth of a processor for a tab nobody used.
         self.idle = None
 
-    def fingerprint(self, ticket_files=None):
+    def _folders_mark(self):
+        """The times of the folders the last full look went through and of the settings files: a few dozen stats."""
         rows = []
+        for path in [*self.folders, *self.settings_files()]:
+            try:
+                st = os.stat(path, follow_symlinks=False)
+                rows.append((str(path), st.st_mtime_ns, st.st_size, st.st_ino))
+            except OSError:
+                rows.append((str(path), None))
+        from .data import _own_files_mark
+
+        return rows, self.running_mark(), _own_files_mark(self.root)
+
+    def fingerprint(self, ticket_files=None):
+        rows, folders = [], []
         # one level of .json files (ticket artifacts are not state): one scandir pass, a few dozen ms at 10,000
         # tickets where a walk with a stat per path took a quarter second (ORCH-522)
         # checks: the workspace's own login checks (`orch logins add|remove`), shown on Home and Settings > Helper
         # chat/dm: the conversations with other workspaces (the state's dm_mark, ORCH-5724)
         for name in ("tickets", "chat", "chat/dm", "inbox", "checks"):
+            folders.append(str(self.root / ".orch" / name))
             try:
                 with os.scandir(self.root / ".orch" / name) as it:
                     for e in it:
@@ -84,6 +104,7 @@ class Revisions:
             dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(parent, d))]
             if parent == str(run):
                 dirs[:] = [d for d in dirs if d not in READER_CACHES and d not in NOT_STATE]
+            folders.append(parent)
             for name in files:
                 if name.endswith(".json") and not (parent == str(run) and name in READER_CACHES):
                     path = os.path.join(parent, name)
@@ -108,6 +129,7 @@ class Revisions:
         from .data import _own_files_mark
 
         rows.append(("own-addons", repr(_own_files_mark(self.root)), 0))
+        self.folders = folders
         return hashlib.sha256(repr(sorted(rows)).encode()).hexdigest()
 
     def running_mark(self):
@@ -230,11 +252,16 @@ class Revisions:
 
     def watch(self):
         quiet = 0  # looks in a row that found nothing new
+        mark, full, took = None, 0.0, 0.0  # the folders before the last full look, when it began, its seconds
         while True:
             began = time.monotonic()
             files = {}
-            rev = self.fingerprint(files)  # the folder walk happens outside the lock; the lock only publishes
-            took = time.monotonic() - began
+            now = self._folders_mark()  # before the look at the files: a write during it moves a folder after this
+            if quiet >= QUIET_LOOKS and now == mark and began - full < min(FULL_MOST, FULL_FACTOR * took):
+                rev, files = self.seen, self.ticket_files
+            else:
+                rev = self.fingerprint(files)  # the folder walk happens outside the lock; it only publishes
+                mark, full, took = now, began, time.monotonic() - began
             changed = None
             with self.condition:
                 if not self.clients or self.closed:

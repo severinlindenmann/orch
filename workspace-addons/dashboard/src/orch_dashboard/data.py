@@ -665,10 +665,13 @@ def _read_many(root: Path, ids: list[str]) -> list[dict]:
     out = []
     for tid in ids:
         try:
-            out.append(visible(root, core.load(root, tid)))
+            t = visible(root, core.load(root, tid))
         except (Refused, OSError, ValueError, KeyError, TypeError):
             continue
-    return json.loads(json.dumps(history.shown_json(root, out), ensure_ascii=False))
+        # one at a time (ORCH-5790): all of them at once were held as read, as text and as copies, three times 4,000
+        # tickets, and the process kept that memory
+        out.append(json.loads(json.dumps(history.shown_json(root, t), ensure_ascii=False)))
+    return out
 
 
 def _show_here(root: Path, tid: str):
