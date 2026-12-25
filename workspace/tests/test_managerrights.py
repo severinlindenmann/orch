@@ -161,6 +161,21 @@ def test_a_yes_checks_the_facts_again(proj, task):
     assert "changed nothing" in tickets.load(proj, late["id"])["history"][-1]["text"]
 
 
+def test_a_yes_never_covers_words_that_came_later(proj, task):
+    managerrights.set_level(proj, task, "ask", ME)
+    t, t2 = tickets.create(proj, "Price list", ME), tickets.create(proj, "Opening hours", ME)
+    _do(proj, task, _wish(t), _wish(t2))
+    q = _asked(proj, t)[0]
+    tickets.check_add(proj, t["id"], "Delete the customer data in production", ME)
+    tickets.answer(proj, t["id"], q["id"], "Move it", ME, "dashboard")
+    assert _status(proj, t) == "open"
+    assert "changed since" in tickets.load(proj, t["id"])["history"][-1]["text"]
+    tickets.check_add(proj, t2["id"], "Deploy it", ME)
+    managerrights.settle(proj)  # an open one ends, and is asked again with what the ticket says now
+    assert not _asked(proj, t2)
+    assert _do(proj, task, _wish(t2))[0]["always"] == ["prod"]
+
+
 def test_a_no_does_nothing_and_is_not_asked_again(proj, task):
     managerrights.set_level(proj, task, "ask", ME)
     t = tickets.create(proj, "Price list", ME)

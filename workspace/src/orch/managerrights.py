@@ -9,7 +9,8 @@ A task of the Manager hands in what it wants (a list of wishes); it never acts i
   deleting, sending out, its own rights. Only the owner takes a line off.
 - Never more than the workspace allows helpers: with "Start tickets by themselves" off, a start is asked.
 - A run that read words from outside asks at most, and never moves or starts a ticket that carries them.
-- The facts are checked when a wish comes in, before it is done, and again on the person's yes.
+- The facts are checked when a wish comes in and again on the person's yes, which counts only while the ticket
+  says what it said when the person was asked.
 - A question is an ordinary ticket question (action {"manager": ...}); it does not move the ticket. It ends by
   itself when its facts no longer hold, its task may no longer ask, or the Manager is turned off. A no holds
   for NO_HOLDS.
@@ -19,6 +20,7 @@ The levels and the list are in [manager] of .orch/config.toml: task_<id> = "ask"
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import re
 import secrets
 from collections.abc import Callable
@@ -293,6 +295,11 @@ def _words(t: dict | None, wish: dict) -> str:
     return "\n".join(parts)
 
 
+def _seen(t: dict | None, wish: dict) -> str:
+    """Which words the person was asked about: a yes counts only while the ticket still says the same."""
+    return hashlib.sha256(_words(t, wish).encode("utf-8", "replace")).hexdigest()[:16]
+
+
 def _holds(root: Path, act: Action, t: dict | None, wish: dict) -> list[str]:
     """The lines of the always-asks list this wish is under."""
     text = _words(t, wish)
@@ -389,6 +396,7 @@ def is_ours(q: object) -> bool:
 
 
 def _ask(root: Path, task: str, act: Action, t: dict | None, wish: dict, wid: str, held: list[str]) -> bool:
+    seen = _seen(t if act.needs_ticket else None, wish)
     if t is None:  # about no ticket: on the Manager's own, which its page and Home show
         t = tickets.load(root, tickets.ensure_manager(root, BY))
     about = {"task": task, "action": act.id, "say": wish["say"]}
@@ -408,7 +416,8 @@ def _ask(root: Path, task: str, act: Action, t: dict | None, wish: dict, wid: st
         root, t["id"], text, [act.yes, act.no], act.yes, BY, kind=KIND,
         because=wish["why"] or None,
         facts=[f"Always asks: {ALWAYS[k]}" for k in held] or None,
-        manager={**about, "wish": wid, "outside": bool(wish["outside"]), "why": wish["why"]},
+        manager={**about, "wish": wid, "seen": seen, "held": held, "why": wish["why"],
+                 "outside": bool(wish["outside"])},
     )  # fmt: skip
     return True
 
@@ -436,7 +445,12 @@ def _why_over(root: Path, t: dict, q: dict) -> str | None:
     if level(root, q["action"]["manager"].get("task")) in ("off", "tell"):
         return "this task no longer asks"
     act, wish = _of(q)
-    return act.blocked(root, _without_ours(t) if act.needs_ticket else None, wish)
+    about, m = (_without_ours(t) if act.needs_ticket else None), q["action"]["manager"]
+    if _seen(about, wish) != m.get("seen"):
+        return "the ticket changed since it was asked"
+    if set(_holds(root, act, about, wish)) - set(m.get("held") or []):
+        return "it now falls under what always asks you first"
+    return act.blocked(root, about, wish)
 
 
 def after_answer(root: Path, tid: str, q: dict, by: str) -> None:
