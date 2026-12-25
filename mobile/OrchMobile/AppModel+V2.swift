@@ -295,16 +295,15 @@ extension AppModel {
         guard v2Pending[card.id] == nil, card.isOpen, let phone = phoneId else { return }
         setV2Pending(card.id, choice); haptic(.light)
         let key = card.id + "|" + choice + "|" + (scope?.rawValue ?? "")
-        let cid = v2ClientIds[key] ?? UUID().uuidString.lowercased()
-        v2ClientIds[key] = cid
-        UserDefaults.standard.set(v2ClientIds, forKey: "v2ClientIds")   // the same choice keeps its id after a restart (§3.1)
-        let msg = V2Build.decision(card, choice: choice, scope: scope, phone: phone, clientId: cid)
+        let msg = choiceMessage(key) { V2Build.decision(card, choice: choice, scope: scope, phone: phone, clientId: $0) }
         do {
             try await sendDevice(msg)
+            forgetChoice(key)
             announceV2(choice == "no" ? "Not allowed. \(senderName(card.target)) is told." : "Allowed. \(senderName(card.target)) is told.")
             await loadItems()
         } catch {
             setV2Pending(card.id, nil); haptic(.error)
+            if !Self.isRetryable(error) { forgetChoice(key) }
             showProblem(Self.v2Problem(error, workspace: senderName(card.target)))
             if case RelayError.api(409, _, _) = error { await loadItems() }   // shows where it was settled
         }
@@ -318,23 +317,38 @@ extension AppModel {
         setV2Answer(card.id, accepted: .some(nil), failed: .some(nil))
         setV2Pending(card.id, option.id); haptic(.light)
         let key = "answer|" + card.id + "|" + option.id
-        let cid = v2ClientIds[key] ?? UUID().uuidString.lowercased()
-        v2ClientIds[key] = cid
-        UserDefaults.standard.set(v2ClientIds, forKey: "v2ClientIds")
+        let msg = choiceMessage(key) { V2Build.answer(card, option: option, phone: phone, clientId: $0) }
         do {
-            try await sendDevice(V2Build.answer(card, option: option, phone: phone, clientId: cid))
+            try await sendDevice(msg)
+            forgetChoice(key)
             setV2Answer(card.id, accepted: .some(option.id))
             announceV2("Answered. \(senderName(card.owner)) is told.")
             await loadItems()
         } catch {
             // ORCH-3999: the chosen answer stays in sight as "Not sent" with Try again (it used to vanish without a word)
             setV2Pending(card.id, nil); haptic(.error)
+            if !Self.isRetryable(error) { forgetChoice(key) }
             // answered elsewhere first (409): the card's own state says so, never a "Not sent" that cannot be sent again
             if case RelayError.api(409, _, _) = error {} else { setV2Answer(card.id, failed: .some(option.id)) }
             showProblem(Self.v2Problem(error, workspace: senderName(card.owner)))
             if case RelayError.api(409, _, _) = error { await loadItems() }
         }
     }
+
+    /// The message of one choice (§3.1, ORCH-5612): built once and kept, so every retry of the same choice is the same
+    /// message (same id, time, grant and client_id) and the relay gives the first result again. A reply lost on the way
+    /// used to bring a new message under the old client_id: 409, "already decided somewhere else" for this phone's own tap.
+    private func choiceMessage(_ key: String, build: (String) -> JSONValue) -> JSONValue {
+        if let kept = v2Choices[key] { return kept }
+        let cid = v2ClientIds[key] ?? UUID().uuidString.lowercased()
+        v2ClientIds[key] = cid
+        UserDefaults.standard.set(v2ClientIds, forKey: "v2ClientIds")   // the same choice keeps its id after a restart (§3.1)
+        let msg = build(cid)
+        v2Choices[key] = msg
+        return msg
+    }
+    /// The relay gave its word on this choice (taken or refused): nothing is sent again, so nothing is kept.
+    private func forgetChoice(_ key: String) { if v2Choices[key] != nil { v2Choices[key] = nil } }
 
     /// Take back an Always from the phone (ORCH-2622): the workspace takes it back and tells every place.
     func takeBack(_ grant: GrantItem) async {

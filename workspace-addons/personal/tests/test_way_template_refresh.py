@@ -100,3 +100,22 @@ def test_refresh_runs_once_per_process_and_workspace(ws, monkeypatch):
     ways.reset_template_refresh()
     ways.found(ws)
     assert len(calls) > first
+
+
+def test_refresh_keeps_a_way_in_on_that_an_older_orch_turned_on_beside_a_finder_file(ws, monkeypatch):
+    """ORCH-5064: an older orch counted Finder's .DS_Store in the hash it kept at "on". The shipped copy is still
+    recognized without that file, so the refresh must carry "on" over to the new files, not stop the way in."""
+    name = "companion"
+    ways.add_template(ws, name)
+    dest = ways.folder(ws) / name
+    (dest / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
+    as_kept_before = ways.fingerprint(dest, os_files=True)
+    ways._update(ws, name, on=True, fingerprint=as_kept_before)
+    files = ways._template_files(name)
+    files["new.py"] = b"print('updated')\n"
+    original = ways._template_files
+    monkeypatch.setattr(ways, "_template_files", lambda n: files if n == name else original(n))
+    ways.reset_template_refresh()
+    row = next(r for r in ways.status(ws) if r["way"] == name)
+    assert (dest / "new.py").is_file() and (dest / ".DS_Store").is_file()
+    assert row["on"] and not row["changed"], row

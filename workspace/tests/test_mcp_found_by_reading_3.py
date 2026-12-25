@@ -173,11 +173,12 @@ def test_an_empty_list_of_turned_off_tools_is_no_limit(proj, person):
     limit it cannot keep and refused to move the server."""
     got = mcpimport.plan(proj, "notes", {"command": "npx", "args": ["notes-mcp"], "disabled_tools": []}, {})
     assert got["why"] is None and got["entry"] == {"command": ["npx", "notes-mcp"]}
-    # a real limit still stops the move
+    # a tool turned off moves with the server as a blocked tool (ORCH-5410)
     got = mcpimport.plan(
         proj, "notes", {"command": "npx", "args": ["notes-mcp"], "disabled_tools": ["rm"]}, {}
     )
-    assert got["entry"] is None and "limits" in got["why"]
+    assert got["entry"] == {"command": ["npx", "notes-mcp"], "blocked_tools": ["rm"]}
+    # a list of the allowed tools is a limit orch cannot keep
     got = mcpimport.plan(proj, "notes", {"command": "npx", "args": ["notes-mcp"], "enabled_tools": []}, {})
     assert got["entry"] is None and "limits" in got["why"]
 
