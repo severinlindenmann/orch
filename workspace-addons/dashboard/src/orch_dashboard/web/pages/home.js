@@ -217,11 +217,12 @@ function homeNeeds(rows) {
   }
   return out;
 }
-// ORCH-1741: results whose pull request waits in the merge queue need nobody: one quiet line, no card, not counted.
-// They come back as a result to check if the queue gives up on the pull request.
+// ORCH-1741: results whose pull request is on its way in (in the merge queue, or its checks only just passed) need
+// nobody: one quiet line, no card, not counted. They come back as a result to check if it is not merged after all.
+// ORCH-5734: the same words as on Review (DashHelpers.mergingWords).
 function queueLine(queued) {
   const n = array(queued).length;
-  return n ? h('div', {className:'card-row', 'data-key':'needs-queue'}, h('span', {className:'meta'}, n + ' in the merge queue, nothing to do')) : null;
+  return n ? h('div', {className:'card-row', 'data-key':'needs-queue'}, h('span', {className:'meta'}, window.DashHelpers.mergingWords(n))) : null;
 }
 // ORCH-4922: a warning with no button that must be seen (`own_line`, e.g. a computer that does not answer): its own line
 // with since when and a link to its add-on's page, never folded into "nothing to do" and never counted.

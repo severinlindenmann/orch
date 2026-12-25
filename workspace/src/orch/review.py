@@ -1975,6 +1975,12 @@ def _merge_first(root: Path, tid: str, q: dict, d: dict, by: str, via: str) -> N
     )
     import contextlib
 
+    # ORCH-5734: the ticket's own reference says merged now, as `orch ref merge` records it. Else the ticket
+    # counted as "pull request left open, checks only just passed" and its Check card stayed away until the
+    # next look at GitHub. The reference can be on the ticket of the helper that asked (from_ticket).
+    for ref_tid in dict.fromkeys((tid, q.get("from_ticket") or tid)):
+        with contextlib.suppress(Refused, OSError):  # no such reference on it: nothing to record
+            tickets.ref_set(root, ref_tid, url, "merged", by)
     with contextlib.suppress(Refused, OSError):  # merged; the answer itself is written next
         tickets.note_history(root, tid, by, line, via)
 
