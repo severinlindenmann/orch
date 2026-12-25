@@ -293,7 +293,17 @@ ROUTINE = (
 
 
 @pytest.mark.parametrize("switch", ["away", "reviewer_answers"])
-def test_a_question_that_came_through_sync_is_not_answered_for_the_owner(synced, monkeypatch, switch):
+@pytest.mark.parametrize(
+    "planted",
+    [
+        {"id": "q99"},  # the same question under another id: this computer never asked that one
+        {"recommended": "five seconds"},  # asked here, but sync changed which answer is suggested
+        {"because": "the other computer says so"},  # or what the person is shown with it
+    ],
+)
+def test_a_question_sync_brought_or_changed_is_not_answered_for_the_owner(
+    synced, monkeypatch, switch, planted
+):
     monkeypatch.setattr(reviewer, "ROUTINE_WAIT", -60)
     config.set_key(synced, "workflow", switch, True)
     ids = {}
@@ -301,8 +311,7 @@ def test_a_question_that_came_through_sync_is_not_answered_for_the_owner(synced,
         ids[name] = tid = tickets.create(synced, "Tune the retry", "human:tester")["id"]
         tickets.set_human_review(synced, tid, False, "human:tester")
         tickets.ask(synced, tid, *ROUTINE, "agent:claude")
-    # the same question under another id: this computer never asked that one
-    _plant(synced, ids["came"], lambda d: d["questions"][0].update(id="q99"))
+    _plant(synced, ids["came"], lambda d: d["questions"][0].update(planted))
     rows = {a["ticket"]: a for a in reviewer.run(synced)["answers"]}
     assert rows[ids["here"]]["done"] is True, rows
     assert (rows[ids["came"]]["routine"], rows[ids["came"]]["done"]) == (False, False)

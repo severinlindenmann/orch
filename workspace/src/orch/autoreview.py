@@ -478,7 +478,7 @@ def answer_away(root: Path, dry_run: bool = False) -> list[dict]:
             ok, why = away_answerable(t, q)
             if ok and reviewer.quote_stale(root, t, q):
                 ok, why = False, reviewer.QUOTE_STALE
-            if ok and not history.asked_here(root, t, q):
+            if ok and not history.shown_here(root, t, q):
                 ok, why = False, reviewer.NOT_ASKED_HERE
             row = {
                 "ticket": t["id"],

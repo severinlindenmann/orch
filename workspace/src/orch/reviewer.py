@@ -1171,7 +1171,7 @@ def routine(root: Path, ticket: dict, q: dict, now: float | None = None) -> tupl
 
 
 QUOTE_STALE = "the person's words it quotes changed since: they answer it themselves"
-NOT_ASKED_HERE = "it was not asked on this computer"  # ORCH-5310: it came through sync
+NOT_ASKED_HERE = "it was not asked like this on this computer"  # ORCH-5310: it came through sync
 
 
 def quote_stale(root: Path, ticket: dict, q: dict) -> bool:
@@ -1195,7 +1195,7 @@ def answer_routine(root: Path, dry_run: bool = False, now: float | None = None) 
             ok, why = routine(root, t, q, now)
             if ok and quote_stale(root, t, q):
                 ok, why = False, QUOTE_STALE
-            if ok and not history.asked_here(root, t, q):
+            if ok and not history.shown_here(root, t, q):
                 ok, why = False, NOT_ASKED_HERE
             row = {"ticket": t["id"], "key": t.get("key") or t["id"], "question": q["id"], "routine": ok,
                    "why": why, "answer": q.get("recommended") if ok else None, "done": False}  # fmt: skip
