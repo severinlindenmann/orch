@@ -90,11 +90,11 @@ def dispatch(args, root: Path) -> bool:
         d = manager.status(root)
         service = managerservice.status(root)
         session = (
-            "No Manager yet for chatting. Open its session: orch manager start"
+            "No Manager yet for chatting. Start it: orch manager start"
             if d["ticket"] is None
             else f"Its chat session is open. Join it in a terminal: {d['attach']}"
             if d["running"]
-            else "Its chat session is not open. Open it: orch manager start"
+            else "Its chat session is not open. Start it: orch manager start"
         )
         _out(args, {**d, "service": service}, f"{service['words']}\n{session}")
     return True
