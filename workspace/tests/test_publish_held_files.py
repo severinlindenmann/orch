@@ -257,3 +257,26 @@ def test_a_new_app_link_is_still_given_when_it_cannot_be_saved(proj, monkeypatch
     assert "could not be saved" in capsys.readouterr().err
     monkeypatch.undo()
     assert json.loads(path.read_text(encoding="utf-8")) == {"app-one": "t1"}
+
+
+def test_a_list_still_answers_when_the_record_cannot_be_saved(proj, monkeypatch):
+    """A full disk: `orch publish list` only reads, so it shows the server's list instead of 'could not save
+    this'; the record on this computer stays as it was."""
+    import errno
+
+    old = seed(proj)
+    monkeypatch.setattr(
+        publish, "_all_files", lambda *a, **k: [{"id": "f_old2", "size": 1, "expires_at": None}]
+    )
+    monkeypatch.setattr(publish, "_api", lambda *a, **k: {"items": []})
+
+    def full(*a, **k):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(publish.net, "write_atomic", full)
+    got = publish.list_all(proj)
+    monkeypatch.undo()
+    assert [f["id"] for f in got["files"]] == ["f_old2"]
+    assert got["files"][0]["name"] == "two.pdf"
+    assert not got.get("unreachable")
+    assert {n: stored(proj, n) for n in old} == old
