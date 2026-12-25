@@ -612,7 +612,10 @@ def receiver_check(
         ok = to == me or (to == "phones" and me.startswith("ph_"))
     if not ok:
         raise SigError("wrong_to")
-    if m["created_ms"] > now_ms + FUTURE_SKEW_MS:
+    # a phone's own text or answer has no hour that runs out, so its clock decides nothing (ORCH-5840):
+    # refused here it was lost while the phone said Delivered. The replay list keeps its id long enough.
+    phones_words = frm.startswith("ph_") and "expires_ms" not in m
+    if m["created_ms"] > now_ms + FUTURE_SKEW_MS and not phones_words:
         raise SigError("future")
     if "expires_ms" in m:
         if now_ms >= m["expires_ms"]:
