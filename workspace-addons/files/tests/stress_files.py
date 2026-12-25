@@ -151,12 +151,15 @@ def make(root: Path, scale: float = 1.0, seed: int = 11) -> dict:
     return n
 
 
+VOUCH: dict = {}  # the dashboard's word for a signed-in reader; measure() sets it
+
+
 def _get(port: int, path: str) -> tuple[float, int, int]:
     import urllib.request
 
     req = urllib.request.Request(
         f"http://127.0.0.1:{port}{path}",
-        headers={"Accept": "application/json", "Sec-Fetch-Site": "same-origin"},
+        headers={"Accept": "application/json", "Sec-Fetch-Site": "same-origin", **VOUCH},
     )
     t = time.perf_counter()
     with urllib.request.urlopen(req, timeout=60) as r:
@@ -168,8 +171,12 @@ def _get(port: int, path: str) -> tuple[float, int, int]:
 def measure(root: Path) -> dict:
     import threading
 
+    from orch import pagesession
+
     from orch_files.server import make_server
 
+    pagesession.vouch_key(root, create=True)
+    VOUCH[pagesession.READ_VOUCH_HEADER] = pagesession.read_vouch_key(root) or ""
     t0 = time.monotonic()
     first = index.refresh(root)
     out: dict = {"files": first.total, "first_build_s": round(time.monotonic() - t0, 1)}

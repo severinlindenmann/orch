@@ -123,6 +123,72 @@ test('ORCH-3013: Report ready says when the added pictures stayed on this comput
   assert.match(said({shared:{to:'relay.example.test'}, stayed:['a.png', 'b.png']}), /Without the 2 added pictures: they stayed on this computer\.$/);
 });
 
+test('ORCH-5600: a text file that is not UTF-8 (a Windows log) gets the tick like a picture, and is never called a picture', async () => {
+  const utf16 = Uint8Array.from([0xff, 0xfe, 0x68, 0x00, 0x69, 0x00]);  // printf '\xff\xfeh\x00i\x00' > log.txt (PowerShell 5's '>')
+  const cp1252 = Uint8Array.from([0x47, 0x72, 0xfc, 0x65, 0x7a, 0x69]);  // "Grüezi" saved as Windows-1252
+  const utf8 = new TextEncoder().encode('Grüezi, plain UTF-8\n');
+  const pdf = new TextEncoder().encode('\n %PDF-1.7');
+  const file = (name, type, bytes) => ({name, type, size:bytes.length, arrayBuffer:async () => bytes.buffer});
+  const open = () => {
+    const nodes = new Map(); const made = {};
+    const h = (tag, attrs = {}, ...children) => {
+      const on = {};
+      const n = {tag, checked:false, ...attrs, value:'', children:children.flat().filter(Boolean), style:{setProperty(){}}, isConnected:true,
+        addEventListener(name, fn){on[name] = fn;}, fire(name, event = {}){on[name]?.(event);}, focus(){}, append(...c){this.children.push(...c);},
+        replaceChildren(...c){this.children=c;}, querySelectorAll(){return [];}};
+      Object.defineProperty(n, 'firstChild', {get(){return this.children[0];}});
+      if (attrs['data-key']) nodes.set(attrs['data-key'], n);
+      return n;
+    };
+    const d = h('dialog');
+    const ctx = {h, snapshot:false, state:{settings:{addons:[{name:'relay',active:true,detail:{connected:true,address:'https://relay.example.test'}}]}},
+      array:x=>x||[], clean:String, route:()=>({kind:'home'}), ready:null, TextDecoder, Uint8Array,
+      dialog:()=>({d,actions:h('div')}), button:(label, cls, fn)=>{if(label==='Create report')made.submit=fn;return h('button');},
+      FileReader:function () { this.readAsDataURL = () => { this.result = 'data:text/plain;base64,QQ=='; this.onload(); }; },
+      window:{orch:{open(){}}}, fetch:async(url, opts)=>{made.payload=JSON.parse(opts.body);return {ok:true,json:async()=>({ref:'demo'})};}};
+    vm.createContext(ctx);
+    vm.runInContext(read('pages/report.js') + '\nreportPageSnapshot=()=>"demo page"; reportReady=(d, actions, body, result)=>{ready=result;}; reportOpen();', ctx);
+    return {d, nodes, made, ctx};
+  };
+  const settle = () => new Promise(resolve => setImmediate(resolve));  // the dialog reads the added file's bytes
+  for (const [name, type, bytes, held] of [['log.txt', 'text/plain', utf16, true], ['export.csv', 'text/csv', cp1252, true],
+    ['notes.txt', 'text/plain', utf8, false], ['scan.txt', 'text/plain', pdf, true], ['README', '', utf8, false]]) {
+    const {d, nodes, made} = open();
+    const row = nodes.get('report-looked-row'), looked = nodes.get('report-looked'), stay = nodes.get('report-pictures-stay');
+    d.fire('drop', {dataTransfer:{files:[file(name, type, bytes)]}, preventDefault(){}});
+    await settle();
+    assert.equal(row.hidden, !held, name + ': the box shows exactly when the server would keep the file back');
+    if (!held) continue;
+    assert.equal(stay.hidden, false, name);
+    for (const said of [row.children[1].textContent, stay.textContent]) { assert.match(said, /the added files\b/, name); assert.doesNotMatch(said, /picture/, name); }
+    looked.checked = true; looked.fire('change');
+    await made.submit();
+    assert.equal(made.payload.looked, true, name + ': with the tick the file is sent');
+    assert.equal(made.payload.files[0].name, name);
+  }
+  // a picture beside the log: both words; a picture alone keeps the old words
+  const {d, nodes} = open();
+  d.fire('drop', {dataTransfer:{files:[file('shot.png', 'image/png', Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0]))]}, preventDefault(){}});
+  await settle();
+  assert.equal(nodes.get('report-looked-row').children[1].textContent, ' Send the added pictures too: I checked that no password or key is visible in them');
+  d.fire('drop', {dataTransfer:{files:[file('log.txt', 'text/plain', utf16)]}, preventDefault(){}});
+  await settle();
+  assert.match(nodes.get('report-pictures-stay').textContent, /without the added pictures and files\. They stay on this computer\.$/);
+});
+
+test('ORCH-5600: Report ready does not call a text file that stayed a picture', () => {
+  const text = n => typeof n === 'string' ? n : (n.children || []).map(text).join('');
+  const h = (tag, attrs = {}, ...children) => ({tag, ...attrs, children:children.flat().filter(Boolean)});
+  const ctx = {h, array:x=>x||[], clean:String};
+  vm.createContext(ctx);
+  vm.runInContext(read('pages/report.js'), ctx);
+  const said = stayed => text(ctx.reportShared({shared:{to:'relay.example.test'}, stayed}));
+  assert.equal(said(['log.txt']), ' Sent to the admin of relay.example.test. Without the added file: it stayed on this computer.');
+  assert.match(said(['a.log', 'b.csv']), /Without the 2 added files: they stayed on this computer\.$/);
+  assert.match(said(['Screenshot 06-44.PNG', 'b.csv']), /Without the 2 added pictures and files: they stayed on this computer\.$/);
+  assert.match(said(['Screenshot 06-44.png']), /Without the added picture: it stayed on this computer\.$/);
+});
+
 test('the report says what the window drew: a blank tab panel reads as no size, with what is on top (ORCH-2580)', () => {
   const report = read('pages/report.js');
   const snap = between(report, 'function reportPageSnapshot()', '\n}\n');

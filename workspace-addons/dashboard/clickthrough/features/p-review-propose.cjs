@@ -13,19 +13,20 @@ module.exports = {
     // Asks first sends two steps (propose mode, then the Reviewer on): wait for both before the reload
     await act('auto_reviewer.set', () => act('reviewer_mode.set', () => ask.click()));
     await reload();
-    must((await page.locator('[data-key="rule-accept-ask"]').getAttribute('aria-pressed')) === 'true',
-      'Asks first did not stay after a reload');
+    // a reloaded page draws its last copy first: wait for the new state instead of reading once (ORCH-4802)
+    const shows = (selector, why) => page.locator(selector).waitFor({ timeout: 15000 })
+      .catch(e => must(false, why + ' (' + e.message.split('\n')[0] + ')'));
+    await shows('[data-key="rule-accept-ask"][aria-pressed="true"]', 'Asks first did not stay after a reload');
     must(mode() === 'propose', `the workspace is not on propose: ${mode()}`);
 
     await open('#review');
     await page.locator('[data-key="review-auto-btn"]').click();  // ORCH-4564: the switches open from the small button
     const sw = page.locator('[data-key="review-switch-propose"]');
-    await sw.waitFor();
-    must((await sw.getAttribute('aria-checked')) === 'true', 'the Review card does not show Nothing closes by itself on');
+    await shows('[data-key="review-switch-propose"][aria-checked="true"]', 'the Review card does not show Nothing closes by itself on');
     await act('reviewer_mode.set', () => sw.click());
     await act('auto_reviewer.set', () => page.locator('[data-key="review-switch-auto"]').click());
     await reload();
-    must((await page.locator('[data-key="review-auto-btn"]').innerText()).includes('Auto Review: Off'), 'the Auto Review button does not say Off with every switch off');
+    await shows('[data-key="review-auto-btn"]:has-text("Auto Review: Off")', 'the Auto Review button does not say Off with every switch off');
     must(mode() === 'accept', `the workspace is not back on accept: ${mode()}`);
   },
 };

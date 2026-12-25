@@ -51,6 +51,10 @@ ALLOW = {
     ): "shown ticket (_read_many -> history.shown_json); cuts the history to its tail",
     (
         "workspace-addons/dashboard/src/orch_dashboard/data.py",
+        "mark_made_here",
+    ): "takes a stored made_here mark off shown lines, no author; the core sets its own (ORCH-4701)",
+    (
+        "workspace-addons/dashboard/src/orch_dashboard/data.py",
         "_mark_missing_proofs",
     ): "file marks, no author",
     ("workspace-addons/dashboard/src/orch_dashboard/data.py", "add_artifact_marks"): "links, no author",
@@ -70,6 +74,11 @@ ALLOW = {
 # (file, function) -> why it may read a step/ref/plan `by` or another person field (answered_by, wont_by,
 # person, description_by) raw. History reads stay under ALLOW.
 PERSON_OK = {
+    ("workspace/src/orch/tickets.py", "itself_open"): "only asks if the answer is still orch's own (agent:)",
+    (
+        "workspace/src/orch/tickets.py",
+        "standing_answer",
+    ): "reads history.shown_ticket (its first line): an unproven name is no person (ORCH-4722)",
     (
         "workspace/src/orch/chatpick.py",
         "_phones_of",
@@ -126,6 +135,10 @@ PERSON_OK = {
         "workspace-addons/dashboard/src/orch_dashboard/server.py",
         "_activity_viewer",
     ): "a sign-in session record's person (ORCH-4231, orch.signin), not a ticket",
+    (
+        "workspace-addons/dashboard/src/orch_dashboard/server.py",
+        "_act_caller",
+    ): "a sign-in session record's person (ORCH-4981: two people are two callers), not a ticket",
     (
         "workspace/src/orch/signin_relay.py",
         "_recheck",
@@ -188,6 +201,10 @@ PERSON_OK = {
         "list_get",
     ): "a session record's picked profile for Settings > Sign-in, not a ticket",
     (
+        "workspace-addons/dashboard/src/orch_dashboard/tokenlogin.py",
+        "_shown_sessions",
+    ): "a session record's person, to show only their own browsers (ORCH-4980), not a ticket",
+    (
         "workspace/src/orch/tickets.py",
         "_reviewer_answer_stored",
     ): "writer guard: does the stored question still hold the Reviewer's answer (ORCH-425 undo)",
@@ -195,6 +212,11 @@ PERSON_OK = {
 # (file, function) -> readers that take the shown ticket at their entry (history.shown_ticket / shown_json /
 # shown_item, checked below) and read person fields of THAT: the reason says which.
 SHOWN = {
+    ("workspace/src/orch/reviewer.py", "_itself_rows"): "shown = history.shown_ticket(root, t) first",
+    (
+        "workspace-addons/usage/src/orch_usage/sentence.py",
+        "_undo_pass",
+    ): "q from history.shown_ticket(root, raw); `raw` only for the proof (history.answer_proven)",
     (
         "workspace/src/orch/webhookcheck.py",
         "settle",
