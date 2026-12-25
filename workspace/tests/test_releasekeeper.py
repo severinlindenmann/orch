@@ -2,6 +2,7 @@
 read and write of a pass simulated. The pass-level tests are the script's 52 tests, carried over."""
 
 import json
+import re
 import subprocess
 from datetime import timedelta
 from pathlib import Path
@@ -824,7 +825,7 @@ def test_heads_reads_the_pr_title_from_the_merge_body(monkeypatch, tmp_path):
 
 # ---- deploy preparation (ORCH-178): fetched and checked before the card; production only on the owner's go
 BUILT = {"relay": {"databaseId": 777, "headSha": "b" * 40}}
-FETCHED = {"relay": {"path": "/st/relay-r31/orch-relay", "sha256": "a" * 64, "linux": True}}
+FETCHED = {"relay": {"path": "/st/relay-r31/orch-relay", "sha256": "a" * 64, "linux": True, "commit": True}}
 
 
 def test_deploy_card_comes_with_the_prepared_server(tmp_path, capsys):
@@ -879,6 +880,151 @@ def test_a_build_not_for_linux_is_not_prepared(tmp_path, capsys):
     p = out["state"]["deploy"]["prep"]["relay"]
     assert not p["ready"] and "not for Linux" in p["why"] and "deploy-card:relay" in out["did"]
     assert "not prepared" in rk.prep_line("relay", p)
+
+
+def test_a_program_that_does_not_name_its_runs_commit_is_not_prepared(tmp_path, capsys):
+    bad = {"relay": dict(FETCHED["relay"], commit=False)}
+    out = go(
+        tmp_path,
+        capsys,
+        state={"release": gate(phase="card")},
+        open_release=None,
+        prs=pr("MERGED"),
+        changed=["relay/src/main.rs"],
+        built=BUILT,
+        fetched=bad,
+    )
+    p = out["state"]["deploy"]["prep"]["relay"]
+    assert not p["ready"] and "does not name the commit of its run" in p["why"]
+    assert "path" not in p and "not prepared" in rk.helper_steps({"relay": p})
+
+
+# ORCH-5166: which ci run's program is the release's. A real git clone, GitHub's answers scripted.
+def _commit(clone, files: dict, msg="c"):
+    for name, text in files.items():
+        f = clone / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text, encoding="utf-8")
+    _git(clone, "add", "-A")
+    _git(clone, "commit", "-q", "-m", msg)
+    return _git(clone, "rev-parse", "HEAD")
+
+
+def build_world(tmp_path, runs):
+    """A keeper on a real clone whose GitHub knows `runs`; every run has a green relay job and its program."""
+    w = rk.World(None, cfg(tmp_path), None, known=KNOWN)
+
+    def gh_json(args):
+        if args[:2] == ["run", "list"]:
+            want = {k: args[args.index(f"--{k}") + 1] for k in ("event", "branch") if f"--{k}" in args}
+            return [
+                r
+                for r in runs
+                if want.get("event", r["event"]) == r["event"]
+                and want.get("branch", r["headBranch"]) == r["headBranch"]
+            ]
+        return {"artifacts": [{"name": "orch-relay-linux-x86_64", "expired": False}]}
+
+    w._gh_json = gh_json
+    w.jobs = lambda run_id, strict=False: [{"name": "relay / test", "conclusion": "success"}]
+    return w
+
+
+def run_row(n, sha, branch="develop", event="push"):
+    return {
+        "databaseId": n,
+        "headSha": sha,
+        "headBranch": branch,
+        "event": event,
+        "createdAt": f"2026-12-23T00:00:{n:02d}Z",
+    }
+
+
+@pytest.fixture
+def clone(tmp_path):
+    c = tmp_path / "clone"
+    c.mkdir()
+    _git(c, "init", "-q", "-b", "develop")
+    _git(c, "config", "user.email", "t@example.com")
+    _git(c, "config", "user.name", "t")
+    _commit(c, {"relay/src/main.rs": "fn main() {}\n", "contracts/message.schema.json": "{}\n"})
+    return c
+
+
+def test_a_run_on_the_release_commit_or_one_before_with_the_same_program_files_is_taken(tmp_path, clone):
+    before = _git(clone, "rev-parse", "HEAD")
+    rel = _commit(clone, {"docs/x.md": "words\n"})  # nothing the relay program is built from
+    w = build_world(tmp_path, [run_row(1, before)])
+    assert w.built_run("relay", rel)["databaseId"] == 1
+    own = run_row(2, rel, f"release-test/31-{rel[:8]}", "workflow_dispatch")
+    assert build_world(tmp_path, [run_row(1, before), own]).built_run("relay", rel)["databaseId"] == 2
+
+
+def test_a_run_started_by_hand_on_a_side_branch_is_never_the_releases_program(tmp_path, clone):
+    rel = _git(clone, "rev-parse", "HEAD")
+    _git(clone, "checkout", "-q", "-b", "side")
+    side = _commit(clone, {"docs/x.md": "relay/ untouched\n"})
+    rows = [
+        run_row(1, side, "side", "workflow_dispatch"),
+        run_row(2, rel, "side", "workflow_dispatch"),  # even on the release commit: not the keeper's run
+        run_row(3, side, f"release-test/31-{rel[:8]}", "workflow_dispatch"),  # the name alone is not enough
+        run_row(4, side, "develop", "push"),  # says develop, but the commit is not before the release
+        run_row(5, rel, "develop", "pull_request"),
+    ]
+    w = build_world(tmp_path, rows)
+    assert w.built_run("relay", rel) is None
+    assert rk.prepare(w, "relay", 31, rel, rel)["why"] == "no green relay build of this tree yet"
+
+
+@pytest.mark.parametrize(
+    "changed",
+    ["contracts/message.schema.json", "workspace/src/orch_ui/static/widgets.css", ".github/workflows/ci.yml"]
+    + [".github/actions/setup-uv/action.yml"],
+)
+def test_a_run_with_another_file_the_program_is_built_from_is_not_taken(tmp_path, clone, changed):
+    before = _git(clone, "rev-parse", "HEAD")
+    rel = _commit(clone, {changed: "changed\n"})  # relay/ itself is the same in both
+    w = build_world(tmp_path, [run_row(1, before)])
+    assert w.built_run("relay", rel) is None
+    assert rk.prepare(w, "relay", 31, rel, rel)["why"] == "no green relay build of this tree yet"
+
+
+def test_the_fetched_program_must_name_its_runs_commit(tmp_path):
+    w = rk.World(None, cfg(tmp_path), None, known=KNOWN)
+    elf = b"\x7fELF\x02\x01\x01" + b"\0" * 11 + b"\x3e\x00" + b"\0" * 8 + b"orch-relay\0abcd1234\0"
+
+    def gh(argv, **k):
+        dest = Path(argv[argv.index("-D") + 1])
+        (dest / "orch-relay").write_bytes(elf)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    w._run = gh
+    assert w.fetch_built("relay", 7, tmp_path / "st", "abcd1234" + "0" * 32)["commit"] is True
+    other = w.fetch_built("relay", 7, tmp_path / "st", "e" * 40)
+    assert other["linux"] and other["commit"] is False
+    assert w.fetch_built("relay", 7, tmp_path / "st")["commit"] is False  # no commit to compare with
+
+
+def test_every_file_a_server_program_holds_is_compared():
+    """include_str!/include_bytes! of a file outside the server's folder: it must be in built_from."""
+    repo = Path(__file__).resolve().parents[2]
+    for part in ("relay", "publish"):
+        src = repo / part / "src"
+        if not src.is_dir():
+            pytest.skip("not the monorepo")
+        held = set()
+        for f in src.rglob("*.rs"):
+            for m in re.finditer(
+                r'include_(?:str|bytes)!\(\s*"((?:\.\./)+[^"]+)"', f.read_text(encoding="utf-8")
+            ):
+                held.add((f.parent / m[1]).resolve().relative_to(repo).as_posix())
+        outside = {h for h in held if not h.startswith(f"{part}/")}
+        assert outside, part
+        paths = rk.built_from(part)
+        missing = [
+            h for h in outside if not any(h == x or (x.endswith("/") and h.startswith(x)) for x in paths)
+        ]
+        assert not missing, f"{part} holds {missing}: add them to releasekeeper.BUILT_FROM"
 
 
 def test_deploy_card_says_when_production_could_not_be_read(tmp_path, capsys):

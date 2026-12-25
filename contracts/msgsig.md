@@ -73,7 +73,8 @@ relay; a receiver reads nothing from a mix). Shared examples: `whole_numbers` an
 **Signed only by default** (ORCH-2764, the owner, 2 Dec 2026: signing is not an option). A workspace refuses an
 unsigned message from another workspace unless a person on that computer let them in
 (`orch relay contacts unsigned allow`); every workspace makes and registers its key by itself when it connects. An
-old peer's unsigned message is refused and counted on its contact as "needs an orch update", never as Not valid;
+old peer's unsigned message is refused and counted on its contact as "needs an orch update", never as Not valid
+(the count ends when a signed message of it verifies or a person accepts its key, ORCH-5613);
 a workspace whose key was accepted and that sends unsigned is Not valid (the signature may have been stripped).
 Phones are let in unsigned by default for now (a phone has a key only after pairing again, and it cannot sign
 `orch.msg/2` yet); `orch relay contacts unsigned refuse` refuses them too.
@@ -176,6 +177,13 @@ itself, then `to`, freshness and replay. Three things differ from a v1 `msg`:
 - The delivered message must equal the signed one in every field and type (`signed_mismatch`); only what the relay
   adds on delivery may come on top (`envelope`, `via`, `seq`, `relay`). What goes on is the signed message plus
   `via` and `seq`; `relay` is never taken from a signed message.
+
+**A phone that reads the feed** (ORCH-5779) checks every message, request and ticket page (`state` `ticket`) a workspace
+sent to `person` or a chat: envelope, key, signature, strict reading, `schema`, `id`, signed `from`. It shows the signed
+message (plus the relay's `seq` and `via`), never the relay's copy. From a workspace the person has not accepted yet it is
+held and counted, and read again after Accept. Any other message or request that fails is not shown and is named as changed
+(one without an envelope from a workspace not accepted yet is only not shown); a ticket page that fails is not used. Age is
+no reason to refuse here: the feed is the chat's history and a question may stay open longer than 30 days (a push keeps the freshness rule).
 
 A state the relay wrote itself (`relay`, no envelope) about another workspace's item is the relay's, not that
 workspace's unsigned message: it is never counted against that workspace. A held v2 command is dropped on Accept

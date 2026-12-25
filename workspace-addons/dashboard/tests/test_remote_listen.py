@@ -17,7 +17,7 @@ pytest.importorskip("orch")
 from orch import addons, pagelaunch, pagesession
 
 from orch_dashboard import actions, cli, data, remote
-from orch_dashboard.server import make_server
+from orch_dashboard.server import Handler, make_server
 
 NAME = "dash.example.org"
 ANS = {"ticket": "t_abc123", "question": "q1", "digest": "a" * 64, "answer": "x"}
@@ -605,3 +605,119 @@ def test_150_connections_to_the_remote_port_are_taken_while_its_loop_is_held(liv
             p.wait()
     assert p.returncode == 0, err
     assert out.split(" ", 2)[:2] == ["150", "0"], out  # before: 128-131 answered
+
+
+def test_the_mcp_client_description_needs_no_sign_in_and_an_https_name(live):
+    """ORCH-4620: a sign-in server reads it, whatever host it says it asked."""
+    root, port, rport = live
+    vec = json.loads(
+        (Path(__file__).parents[3] / "contracts" / "vectors" / "mcp-return-v1.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    v = vec["workspace"][0]
+    ask = {"Host": "evil.example"}
+    assert req(rport, "GET", v["path"], ask)[0] == 404
+    (root / ".orch" / "config.toml").write_text(
+        f'[dashboard]\nlisten = "127.0.0.1"\nlisten_port = 8791\nlisten_url = "{v["base"]}"\n'
+    )
+    for at in (port, rport):
+        st, cookie, body = req(at, "GET", v["path"], ask)
+        assert st == 200 and cookie is None and json.loads(body) == v["document"]
+        for path in vec["workspace_404"]:
+            assert req(at, "GET", path, ask)[0] != 200, path
+
+
+def test_the_mcp_way_back_needs_no_sign_in_and_shows_nothing_of_the_address(live, monkeypatch):
+    """ORCH-4621: the browser comes from the provider without our cookie (SameSite=Strict)."""
+    from orch import mcpback
+
+    _root, port, rport = live
+    took = []
+
+    def arrive(root, server, query):
+        took.append((server, query))
+        if "boom" in query:
+            raise RuntimeError(query)
+        return "good" in query
+
+    monkeypatch.setattr(mcpback, "arrive", arrive)
+    at = "/mcp/return/" + "0a" * 16
+    for where in (port, rport):
+        c = http.client.HTTPConnection("127.0.0.1", where, timeout=20)
+        for query, want in (
+            ("code=SECRET&state=good", 200),
+            ("code=SECRET&state=x", 410),
+            ("SECRET=boom", 410),
+        ):
+            c.request(
+                "GET",
+                f"{at}?{query}",
+                headers={"Host": "ws-orch.example.org", "Sec-Fetch-Site": "cross-site"},
+            )
+            r = c.getresponse()
+            text = r.read().decode()
+            assert r.status == want and took.pop() == ("0a" * 16, query)
+            assert "SECRET" not in text and "<script" not in text
+            assert ("Go back to orch</h1>" in text) is (want == 200)
+            assert r.headers["Referrer-Policy"] == "no-referrer" and r.headers["Cache-Control"] == "no-store"
+            assert "default-src 'none'" in r.headers["Content-Security-Policy"]
+            assert r.headers["Set-Cookie"] is None and r.headers["Location"] is None
+        c.close()
+        for method, path in (
+            ("HEAD", at),
+            ("POST", at),
+            ("GET", at + "/"),
+            ("GET", at[:-1]),
+            ("GET", at.upper()),
+        ):
+            assert req(where, method, path + "?code=c&state=good", {})[0] not in (200, 410), (method, path)
+    assert took == []
+
+
+def test_the_browser_tag_differs_per_browser_and_is_no_cookie(tmp_path):
+    from types import SimpleNamespace
+
+    from orch import dashlogin
+
+    name = dashlogin.cookie_name(tmp_path)
+
+    def tag(cookie):
+        me = SimpleNamespace(session=None, root=tmp_path, headers={"Cookie": cookie})
+        return Handler._browser_tag(me)
+
+    one = tag(f"{name}=aaa; other=1")
+    assert one == tag(f"other=2; {name}=aaa") != tag(f"{name}=bbb") and "aaa" not in one and len(one) == 32
+    assert tag("other=1") == tag("") == ""
+
+
+@pytest.mark.parametrize("order", ["keep then remote on", "remote on then keep"])
+def test_the_kept_port_and_the_port_for_other_computers_must_differ_in_both_orders(ws, capsys, order):
+    """ORCH-5601: behind a gateway both sockets sit on 127.0.0.1, so one port for both left other computers
+    out after the next start. Each way of saving the second one is refused, and nothing of it is saved."""
+    from orch import config
+
+    from orch_dashboard import service
+
+    def keep():  # what `orch dashboard start --port 28513` saves
+        return service.keep_port(ws, 28513)
+
+    on = ["--dir", str(ws), "remote", "on", "--url", "https://gw.example.com", "--port", "28513"]
+    if order == "keep then remote on":
+        assert keep() == 28513
+        assert cli.main(on) == 2
+        err = capsys.readouterr().err
+        # one sentence that names both ways out: another port, or let the dashboard give its port up
+        assert "Port 28513" in err and "--port <number>" in err and "orch dashboard start --port auto" in err
+        assert remote.settings(ws) is None
+        assert config.read(ws)["dashboard"] == {"port": 28513}
+        # the second way out works: forget the kept port, then the same line is taken
+        assert service.keep_port(ws, "auto") is None and cli.main(on) == 0
+    else:
+        assert cli.main(on) == 0
+        before = config.read(ws)["dashboard"]
+        with pytest.raises(remote.Invalid, match="other computers use"):
+            keep()
+        assert service.kept_port(ws) is None and config.read(ws)["dashboard"] == before
+    table = config.read(ws)["dashboard"]
+    assert table.get("port") is None and table["listen_port"] == 28513

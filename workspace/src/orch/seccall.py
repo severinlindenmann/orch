@@ -277,16 +277,23 @@ def _finish_ok(root: Path, tid: str, n: int, sha: str, name: str, v: dict, repor
     from orch import secreview
 
     by = f"{secreview.BY} (first look: {name})"
-    if secreview.store_call_verdict(root, n, sha, v["line"] or worst(v), by) is None:
+    rec = secreview.store_call_verdict(root, n, sha, v["line"] or worst(v), by)
+    if rec is None:
         return False
-    with contextlib.suppress(Refused, OSError, ValueError):
+    said = f"First look by one call: ok. {rec['line']}"[:200].strip()  # the recorded line: no secret in it
+    try:
         t = tickets.load(root, tid)
-        cid = next((c.get("id") for c in t.get("checks") or [] if not c.get("done")), None)
+        cid = next((c.get("id") for c in t.get("checklist") or [] if not c.get("done")), None)
         if cid:
-            ev = {"type": "note", "ref": f"First look by {name}: ok. Report: {report.name}",
-                  "summary": f"First look by one call: ok. {v['line']}"[:200]}  # fmt: skip
+            ref = f"First look by {name}: ok. Report: {report.name}"
+            ev = {"type": "note", "ref": ref, "summary": said}
             tickets.check_done(root, tid, cid, [json.dumps(ev)], secreview.BY)
+        tickets.set_summary(root, tid, said, secreview.BY)  # an agent's Done is refused without one
         tickets.set_status(root, tid, "done", secreview.BY)
+    except (Refused, OSError, ValueError) as ex:  # ORCH-4838: said on the ticket, never swallowed
+        why = " ".join(str(ex).split())[:300]
+        with contextlib.suppress(Refused, OSError, ValueError):
+            tickets.log(root, tid, f"The OK is recorded, but this ticket was not closed: {why}", secreview.BY)
     return True
 
 
@@ -326,7 +333,7 @@ def main(root: Path, tid: str, n: int, sha: str, since: str | None) -> int:
         return end(
             "helper", "First look not made (the change is too big for one call): the helper reviews.", True
         )
-    if secretscan.find(diff, root):
+    if secretscan.find_in_diff(diff, root):  # each file as a file scan reads it (ORCH-5039)
         return end(
             "helper",
             "First look not made (the change looks like it holds a secret): the helper reviews.",

@@ -33,9 +33,9 @@ module.exports = {
     must(/While 1 helper works/.test(orch('config', 'set', 'workspace.auto_max', '--', '1')), 'a helper could not lower Helpers working at once');
     // (a change at the terminal reaches an open page with the next full refresh: config.toml is no ticket file)
     const auto = k('set-num-workspace.auto_max');
-    await act('setting.set', () => auto.selectOption('4'));
+    await act('setting.set', () => auto.selectOption('20'));
     await reload();
-    must((await auto.inputValue()) === '4', 'the person could not raise Helpers working at once');
+    must((await auto.inputValue()) === '20', 'the person could not raise Helpers working at once to 20');
     await act('setting.set', () => auto.selectOption('3'));
     await reload();
     must((await auto.inputValue()) === '3', 'Helpers working at once did not go back to 3');
@@ -46,20 +46,33 @@ module.exports = {
     await act('setting.set', () => disp.click());
     await reload();
     must(await checked('set-switch-workflow.dispatcher'), 'Start waiting tickets by budget did not stay on');
+    // ORCH-5761: Automation does not run in this workspace, so the switch says so with the way to start it; off = nothing said
+    must(/Nothing starts by itself until Automation runs/.test(await k('set-idle-workflow.dispatcher').innerText()), 'the switch is on and does not say that nothing starts');
     must(!(await k('set-num-workflow.dispatcher_helpers').count()), 'the budget start still has a number of its own');
     await act('setting.set', () => disp.click());
     await reload();
     must(!(await checked('set-switch-workflow.dispatcher')), 'Start waiting tickets by budget did not go back off');
+    must(!(await k('set-idle-workflow.dispatcher').count()), 'the notice stays after the switch is off');
 
-    // Safety rules: Protected machines as a list, Only you
+    // Safety rules (ORCH-4899): one closed line For software projects holds both rules; a reload closes it again
+    const unfold = async () => {
+      await k('settings-safety-software').waitFor();
+      must(!(await k('set-row-workspace.protected_machines').isVisible()), 'For software projects is not closed at first');
+      await k('settings-safety-software').click();
+      await k('set-row-workspace.protected_machines').waitFor();
+    };
     await open('#settings/safety');
-    await k('set-row-workspace.protected_machines').waitFor();
+    await unfold();
+    // Protected machines as a list, Only you
     must(/Only you/.test(await k('set-who-workspace.protected_machines').innerText()), 'Protected machines does not say Only you');
     must(await k('set-machines-none').isVisible(), 'Protected machines does not start empty');
     await k('set-machines-open').click();
     await k('set-machines-text').fill('shop.example.com\nbooks.example.com');
     await act('setting.set', () => k('set-machines-save').click());
+    must(await k('set-machines-list').isVisible(), 'saving a machine closed For software projects');
     await reload();
+    must(/2 protected machines/.test(await k('settings-safety-software').innerText()), 'the closed line does not say how many machines are protected');
+    await unfold();
     const list = await k('set-machines-list').innerText();
     must(/shop\.example\.com/.test(list) && /books\.example\.com/.test(list), 'the protected machines did not stay after a reload');
     // a helper cannot change them
@@ -70,6 +83,7 @@ module.exports = {
     await k('set-machines-text').fill('');
     await act('setting.set', () => k('set-machines-save').click());
     await reload();
+    await unfold();
     must(await k('set-machines-none').isVisible(), 'the protected machines were not cleared');
 
     // iPhone app builds: Build server only, then back
@@ -78,6 +92,7 @@ module.exports = {
     await act('setting.set', () => ios.selectOption(other));
     await reload();
     must((await ios.inputValue()) === other, 'iPhone app builds did not stay after a reload');
+    await unfold();
     await act('setting.set', () => ios.selectOption(was));
     await reload();
     must((await ios.inputValue()) === was, 'iPhone app builds did not go back');
