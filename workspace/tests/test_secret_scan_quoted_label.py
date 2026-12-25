@@ -25,7 +25,7 @@ STILL_SECRET = [
     f'"password=" "{PW}"',
     f'echo "Password: " "{PW}"',
     f"`password:` `{WORD}`",
-    f"`pin:` '{PW}' for the gate",
+    f"`pin:` '{PW}' for the front door",
     '`secret:` "correct horse battery"',
     f"**`password:`** `{PW}`",
 ]
