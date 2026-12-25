@@ -467,7 +467,8 @@ def finish(root: Path, ref, by: str) -> dict:
     the ticket list; a finished space can be opened again."""
     from orch import (
         runs,
-        spaces_work,  # spaces_work imports this module
+        spacelead,  # spacelead and spaces_work import this module
+        spaces_work,
     )
 
     sp = resolve(root, ref)
@@ -501,7 +502,10 @@ def finish(root: Path, ref, by: str) -> dict:
 
     with spaces_work.send_lock(root, sp["id"]):  # no send or hold between the look and the finish
         sp = update(root, sp["id"], fn, by, "Finished the space")
-    spaces_work.release(root, sp["id"], [], by)  # the lead lets go of its tickets once it is finished
+    # the lead lets go of its tickets once it is finished, and its session ends: a finished space has no lead.
+    # Release first: the lead may run this command itself, and stopping it ends this process.
+    spaces_work.release(root, sp["id"], [], by)
+    spacelead.stop(root, sp["id"], by)
     return sp
 
 

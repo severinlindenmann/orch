@@ -1291,20 +1291,10 @@ def _parent_line(ticket: dict, root: Path | None) -> str:
     return _clip(f"Part of: {name}", 300) if name else ""
 
 
-# A dot that ends no sentence, with the space and the character after it: "order no. 4711", "e.g. Inter".
-_ABBR = re.compile(
-    r"(?<!\w)(?:(?:e\.\s?g|i\.\s?e|z\.\s?B|d\.\s?h|u\.\s?a|bzw|vs|ca|approx|Dr|Mr|Mrs|Ms|Prof|St)\.\s."
-    r"|(?:no|nos|nr|art|fig|p|pp|vol|ch)\.\s\d)$",
-    re.I,
-)
-
-
 def _short(text: str, limit: int) -> str:
     """The first sentence of a text, at most `limit` characters."""
     text = " ".join(text.split())
-    ends = (m for m in re.finditer(r"(?<=[.!?])\s", text) if not _ABBR.search(text[: m.end() + 1]))
-    end = next(ends, None)
-    return _clip(text[: end.start()] if end else text, limit)
+    return _clip(next(iter(tickets.sentences(text)), text), limit)
 
 
 def _checks_chips(ticket: dict) -> list[dict]:

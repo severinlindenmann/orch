@@ -2838,11 +2838,15 @@ def test_cards_show_look_messages_and_what_each_side_may_do(proj, run, rel):
         lambda a: (
             a["received"].append({"token": "ora_" + "B" * 22, "peer": PEER, "kind": "delegate", "key": None}),
             a["received"].append({"peer": other, "kind": "start", "mode": "once"}),
-            a["given"].append({"peer": PEER, "kind": "delegate", "mode": "permanent"}),
+            a["given"].append(
+                {"peer": PEER, "kind": "delegate", "mode": "permanent", "token": "ora_" + "C" * 22}
+            ),
         ),
     )
     cards = relay_view._cards(proj, [], [])
     assert cards["type"] == "workspaces" and cards["title"] == "Workspaces you can talk to"
+    [tasks_id] = {c["id"]: c for c in cards["items"]}[PEER]["always"]["tasks"]  # the card's Take back
+    assert tasks_id.startswith("g_")
     first, second = {c["id"]: c for c in cards["items"]}[PEER], {c["id"]: c for c in cards["items"]}[other]
     assert first["icon"] == look.ICON_IDS[0] and first["color"] == look.COLOR_IDS[0]
     assert first["tags"] == ["finance"] and first["online"] is True

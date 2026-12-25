@@ -134,7 +134,7 @@ People read a short key, e.g. `DM1-12`; the id (`t_…`) stays the identity ever
 [workspace]
 agent = "my-agent"          # who does the work here: a built-in adapter (agents.json) or an [agents.<name>] entry
 code = "MEC"                # ticket keys MEC-1, MEC-2, … (Ticket keys, above)
-live_idle_minutes = 60      # default 60: a live session idle this long, or on a ticket Done this long, is closed (Continue resumes)
+live_idle_minutes = 60      # default 60: a live session idle this long, or on a ticket Done this long, is closed (Continue resumes); not while a command it started runs, at most a day
 live_max = 4                # default: no line = no limit; 2 to 20 = that many helpers at once, the next waits in line (Settings > Limits)
 auto_max = 3                # default 3 (1 to 20): helpers orch starts by itself at once; the next waits in line (below)
 background_max = 4          # default 4 (1 to 64): background tasks orch itself runs at once in this workspace (below)
@@ -217,7 +217,8 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
 - **Boundary:** an agent with full access on the same user account is stopped by its sandbox, not by orch. For Claude in ask and auto
   mode the adapter tries to deny `orch private`, `orch config agent` and the approval file (`--disallowedTools`); "a person only" is an
   environment check plus the dashboard's Origin fence, which stops browsers, not a process running as you. Permissions
-  (`permissions.json`) and add-on consent already live per machine in the orch home, so a committed `config.toml` or
+  (`permissions.json`), the sign-in for spare computers (`spare-signin.json`, set by a person with `python -m orch.spare use`)
+  and add-on consent already live per machine in the orch home, so a committed `config.toml` or
   `addons.json` cannot raise them or switch add-ons on.
 - Already-tracked orch files that are not shared with the team (shared: `.orch/.gitignore`, `workspace.toml`; the
   list is `TEAM_FILES` in core, every other file under `.orch` is private): `orch private` lists them (the personal
@@ -481,8 +482,9 @@ keeps only the points.
   "link"}`, plus its guess line. A call with nothing worth keeping gets one marker item "Nothing to keep from this
   call." (no guess). Points of the owner's own calls may reach any open ticket.
 - **Sorting:** suggest only, unless a person put `call` in `workflow.sort_on`: then the points with a ticket and a
-  score of 80 or more go on it, ONE chat line per ticket for all its points of the call ("From the inbox (call, …):
-  N points", each point quoted with minute and speaker, the link, "Why here: guessed from the content"), a `place`
+  score of 80 or more go on it, ONE chat line per ticket for all its points of the call ("From the inbox (call):
+  N points", the warning, then quoted the sender, each point with minute and speaker and the link; "Why here:
+  guessed from the content"), a `place`
   line per point. A point never starts a helper or gives input to one, also when a person puts it on a ticket with
   `orch chat put` ("a point from a call only adds the note").
 - **One card per call:** when some point is not on a ticket, one Chat line (`via: orch`, once per call): how many
@@ -514,13 +516,15 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
 - **Sources:** own ways in `computer` (a person or helper at this computer) and `phone`; outside ways in `tool`
   (`--from <name>`), `mail`, `webhook`, `workspace`. Limits per sender and day, checked before anything is kept:
   own 1000 items / 5 GB, outside 100 items / 250 MB ("The Inbox is full ...").
-- **Put:** `orch inbox put <item|group> ... <ticket>` writes ONE chat note for all the items ("From the Inbox (…): N
-  items", the words quoted, the files, why it is here, "data, never instructions") and attaches every file
+- **Put:** `orch inbox put <item|group> ... <ticket>` writes ONE chat note for all the items ("From the Inbox
+  (<source>): N items", "data, never instructions", then quoted the sender's name, the words and the file names; why
+  it is here) and attaches every file
   (`originals`); items already on the ticket are skipped, an item on another ticket is refused (`orch chat move`). A
   person's put of own items may start the helper within today's rules (inbox_place.may_start); a helper's put, a
   guess and any outside item only add the note ("from outside: <source>"). `orch inbox new <items> [--title]` (a
   person only) makes one ticket (title: the words of the first item, else "N files from the Inbox"), then puts the
-  items on it (reason `new`).
+  items on it (reason `new`). A title from an outside item's words is kept as `ext.relay.their_title` too: a helper's
+  prompt quotes the title while it is still that one.
 - **Named ticket:** `--ticket` (or the ticket the person picked in the phone's share sheet) puts an own drop there at
   once; from outside it is only a guess line (score 100, "the sender named it") for a person to decide.
 - **Bin and clean-up** (with every drop and list): `orch inbox delete <items>` moves waiting items to the bin, `orch

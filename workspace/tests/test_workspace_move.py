@@ -279,14 +279,22 @@ def test_windows_spellings_of_the_old_folder_still_move_permissions_and_ports(tm
     new = "D:\\work\\ws"
     (tmp_path / "permissions.json").write_text(json.dumps({_h(kept_as): "full", "other": "ask"}))
     (tmp_path / "copies.json").write_text(json.dumps({_h(kept_as): {"n": 1}}))
+    (tmp_path / "spare-signin.json").write_text(json.dumps({_h(kept_as): {"n": 1}}))
     (tmp_path / "ports.json").write_text(
         json.dumps({f"{kept_as}\tdashboard": 8790, "E:\\x\tdashboard": 8791})
     )
     (tmp_path / "consent.json").write_text(json.dumps([{"workspace_id": "w1", "workspace": kept_as}]))
     done, failed = workspace_move.move_records(tmp_path, old, new, "w1")
-    assert failed == [] and set(done) == {"permissions.json", "copies.json", "ports.json", "consent.json"}
+    assert failed == [] and set(done) == {
+        "permissions.json",
+        "copies.json",
+        "spare-signin.json",
+        "ports.json",
+        "consent.json",
+    }
     assert json.loads((tmp_path / "permissions.json").read_text()) == {_h(new): "full", "other": "ask"}
     assert json.loads((tmp_path / "copies.json").read_text()) == {_h(new): {"n": 1}}
+    assert json.loads((tmp_path / "spare-signin.json").read_text()) == {_h(new): {"n": 1}}
     assert json.loads((tmp_path / "ports.json").read_text()) == {
         f"{new}\tdashboard": 8790,
         "E:\\x\tdashboard": 8791,

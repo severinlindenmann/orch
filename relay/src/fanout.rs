@@ -16,7 +16,8 @@ const RUN: [&str; 3] = ["started", "finished", "failed"];
 /// What this relay serves beyond the base API (relay-api.md "What the relay serves"): §12 fan-out, sent in
 /// `GET /v1/whoami` and `GET /v1/refresh`. Always on since the cut-over (ORCH-2836): there is no switch.
 /// `chat_seq` (ORCH-3186, §12.11): an item to `person` may carry the host's `seq` on top of its signed bytes.
-pub const SERVES: [&str; 2] = ["fanout", "chat_seq"];
+/// `push_copy` (ORCH-5809): `POST /v1/messages` may carry `push_envelope`, the signed words of the push.
+pub const SERVES: [&str; 3] = ["fanout", "chat_seq", "push_copy"];
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")

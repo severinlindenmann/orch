@@ -276,14 +276,14 @@ async fn app_host_route(
     }
     // a name below the frame address (also a workspace's own domain set before the frame address) answers nothing
     if st.cfg.is_near_frame_host(host) {
-        return apps::not_here();
+        return apps::not_here(&st);
     }
     if let Some(ah) = st.cfg.app_host(host).cloned() {
         return apps::serve_host(st, ah, Listener::Public, req).await;
     }
     match domains::route(&st, host) {
         domains::Route::App(ah) => apps::serve_host(st, ah, Listener::Public, req).await,
-        domains::Route::Closed => apps::not_here(),
+        domains::Route::Closed => apps::not_here(&st),
         domains::Route::Publish => next.run(req).await,
     }
 }

@@ -15,6 +15,7 @@ lock; the status hook runs after the ticket lock is released and never takes a s
 from __future__ import annotations
 
 import contextlib
+import re
 from pathlib import Path
 
 from orch import config, runs, spaces, statefile, tickets
@@ -120,10 +121,27 @@ def _not_taken(root: Path, sp: dict, t: dict) -> None:
     raise Refused(f'A helper already works on {k}. Give it more work with: orch run send {k} "<text>"')
 
 
-def _todo_to_ticket(root: Path, sp: dict, item: str, by: str) -> str:
+_LEFT_OVER = re.compile(r"^Files left over from [^:]+: ")
+
+
+def _left_over(d: dict, key: str, kept: list[tuple[str, str]]) -> None:
+    """The to-do whose files could not all go on its ticket: it stays, with exactly those files, and says so
+    in its text and note."""
+    d["files"] = [n for n, _ in kept]
+    text = f"Files left over from {key}: {_LEFT_OVER.sub('', d['text'])}"  # sent again: one prefix only
+    if len(text) <= spaces.MAX_TODO:  # never cut the person's own words to fit ours
+        d["text"] = text
+    why = "; ".join(f"{n} ({w})" for n, w in kept)
+    say = f"The work is on ticket {key}. Not on the ticket, kept here: {why}"
+    note = f"{say}\n\n{d.get('note') or ''}".strip()
+    if len(note) <= spaces.MAX_TODO_NOTE:
+        d["note"] = note
+
+
+def _todo_to_ticket(root: Path, sp: dict, item: str, by: str) -> tuple[str, list[str]]:
     """A to-do becomes a ticket of the space in its place (same stage and spot, its files attached, its note
     as the ticket's note); the to-do goes. A text longer than a title goes whole into the note, before the
-    to-do's own. Returns the ticket id."""
+    to-do's own. Returns the ticket id and the names of the files that could not go on it."""
     d = spaces._todo(sp, item)
     if d["done"]:
         raise Refused(
@@ -135,22 +153,32 @@ def _todo_to_ticket(root: Path, sp: dict, item: str, by: str) -> str:
     fields = {"note": note[:2000]} if note.strip() else None  # a ticket's note holds 2000 characters
     t = tickets.create(root, d["text"][:200], by, fields=fields, space=sp["id"])
     tid = t["id"]
+    kept: list[tuple[str, str]] = []  # (name, why): not on the ticket, so never deleted from the space
     for name in d.get("files") or []:
         f = spaces._file(root, sp["id"], name)
         if f is None or not f.is_file():
+            kept.append((name, "It is not there."))
             continue
-        with contextlib.suppress(Refused, OSError):
+        try:
             tickets.attach(root, tid, name, f.read_bytes(), by, originals=True)
+        except (Refused, OSError) as e:
+            kept.append((name, str(e) if isinstance(e, Refused) else "It could not be read."))
+    key = _key(root, tid)
     gone: dict = {}
 
     def fn(s):
         cur = spaces._todo(s, item)
-        gone.update(cur)
-        s["todos"].remove(cur)
+        gone["files"] = [n for n in cur.get("files") or [] if n not in {k for k, _ in kept}]
         s["stage"][tid] = cur["stage"]
         s["order"] = [tid if x == item else x for x in s["order"]]
         if tid not in s["order"]:
             s["order"].append(tid)
+        if kept:  # right after its ticket
+            _left_over(cur, key, kept)
+            s["order"] = [x for x in s["order"] if x != item]
+            s["order"].insert(s["order"].index(tid) + 1, item)
+        else:
+            s["todos"].remove(cur)
 
     try:
         spaces.update(root, sp["id"], fn, by, f"Made the to-do {item} into the ticket {t.get('key') or tid}")
@@ -158,13 +186,25 @@ def _todo_to_ticket(root: Path, sp: dict, item: str, by: str) -> str:
         raise Refused(f"{e} The ticket {t.get('key') or tid} was made; the to-do {item} stays.") from None
     for name in gone.get("files") or []:
         spaces._drop_file(root, sp["id"], name)
-    return tid
+    if kept:
+        with contextlib.suppress(Exception):  # the helper reads it on its ticket
+            why = "; ".join(f"{n} ({w})" for n, w in kept)
+            tickets.log(root, tid, f"Not on this ticket, still on the space's to-do {item}: {why}"[:900], by)
+    return tid, [n for n, _ in kept]
+
+
+def kept_words(item: str, kept: list[str]) -> str:
+    """ "" or what the person is told about files that stayed on the to-do."""
+    if not kept:
+        return ""
+    return f" Not on the ticket, still on the to-do {item}: {', '.join(kept)}."
 
 
 def send(root: Path, ref, item: str, by: str, *, model: str | None = None, agent: str | None = None) -> dict:
     """Send a helper off on a ticket or a to-do (d1, ...) of the space: a normal ticket run, so its steps,
     questions and evidence stay on its own ticket. A to-do becomes a ticket first. Returns
-    {"ticket", "key", "made": bool, "start": runs.start's result}."""
+    {"ticket", "key", "made": bool, "kept": files that could not go on a made ticket, "start": runs.start's
+    result}."""
     from orch import modelpick
 
     if model is not None and model not in modelpick.MODELS:
@@ -181,9 +221,9 @@ def send(root: Path, ref, item: str, by: str, *, model: str | None = None, agent
         else:
             _not_taken(root, sp, _member(root, sp, item))
         _room(root, sp)
-        made = False
+        made, kept = False, []
         if is_todo:
-            tid, made = _todo_to_ticket(root, sp, item, by), True
+            (tid, kept), made = _todo_to_ticket(root, sp, item, by), True
         else:
             tid = _member(root, sp, item)["id"]
         key = _key(root, tid)
@@ -191,14 +231,18 @@ def send(root: Path, ref, item: str, by: str, *, model: str | None = None, agent
             r = runs.start(root, tid, by, model=model, agent=agent, addons_win=True)
         except runs.Busy as e:
             # it waits in line (a start at the workspace's limit, a start no person made): said as it is
-            raise Refused(str(e) + (f" The to-do is now the ticket {key}." if made else "")) from None
+            raise Refused(
+                str(e) + (f" The to-do is now the ticket {key}.{kept_words(item, kept)}" if made else "")
+            ) from None
         except Refused as e:
             if made:
-                raise Refused(f"{e} The to-do is now the ticket {key}; send it again later.") from None
+                raise Refused(
+                    f"{e} The to-do is now the ticket {key}; send it again later.{kept_words(item, kept)}"
+                ) from None
             raise
     with contextlib.suppress(Exception):
         spaces.update(root, sp["id"], lambda s: None, by, f"Sent a helper off on {key}")
-    return {"ticket": tid, "key": key, "made": made, "start": r}
+    return {"ticket": tid, "key": key, "made": made, "kept": kept, "start": r}
 
 
 def hold(root: Path, ref, items: list[str], by: str, agent: str, *, claimant=None) -> dict:
@@ -397,10 +441,12 @@ def run_now(root: Path, ref, items, by: str, *, model: str | None = None, agent:
                 f"Nothing started: at most {spaces.MAX_LINE} tickets can wait for a free helper in one space."
             )
         tids: dict[str, str] = {}
+        left: dict[str, list[str]] = {}
         for x in want:
             f = found[x["item"]]
             if "todo" in f:
-                tids[x["item"].casefold()] = _todo_to_ticket(root, sp, f["todo"], by)
+                tid, left[x["item"].casefold()] = _todo_to_ticket(root, sp, f["todo"], by)
+                tids[x["item"].casefold()] = tid
             else:
                 tids[x["item"].casefold()] = f["ticket"]["id"]
         sp = spaces.load(root, sp["id"])
@@ -413,6 +459,8 @@ def run_now(root: Path, ref, items, by: str, *, model: str | None = None, agent:
                 "key": _key(root, tid),
                 "made": "todo" in found[x["item"]],
             }
+            if left.get(x["item"].casefold()):
+                row["kept"] = left[x["item"].casefold()]
             if x["after"] is not None:
                 other = tids[x["after"].casefold()]
                 okey = _key(root, other)

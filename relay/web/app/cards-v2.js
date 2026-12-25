@@ -21,6 +21,14 @@
     return d.choice === 'no' ? 'No' : '';
   }
   const detailsFold = (m) => (m.details ? `<details class="x-details" data-fold="${esc(m.id)}"><summary class="meta">Details</summary><p class="x-pre">${rich(m.details)}</p></details>` : '');
+  // A summary that ends in ":" only announces what is asked ("New request from Marketing:"): the next paragraph of the
+  // details then stands on the card, the rest stays behind Details (ORCH-5849).
+  function askedSplit(m) {
+    const d = String(m.details || '').trim();
+    if (!/:\s*$/.test(m.summary || '') || !d) return ['', m.details];
+    const [asked, ...rest] = d.split(/\n\s*\n/);
+    return [asked, rest.join('\n\n')];
+  }
   function cardFoot(m, open) {
     if (!open) return '';
     if (F.busy[m.id]) return `<p class="qstatus pending" role="status"><span class="spinner x-spin" aria-hidden="true"></span> Sending…</p>`;
@@ -34,7 +42,8 @@
     const buttons = open ? `<div class="qoptions x-qoptions">${opts.map((o) => `<button type="button" class="btn qoption${o.recommended ? ' suggested' : ''}" data-v2-answer="${esc(o.id)}" data-item="${esc(m.id)}"${dis}><span>${esc(optWord(m, o.label))}</span>${o.recommended ? '<span class="suggested-label">Suggested</span>' : ''}</button>`).join('')}</div>` : '';
     const waits = RANK[st.value] < 2 && !mayAct(m) ? '<p class="meta">Someone else answers this.</p>' : '';
     // what a finished ticket came to is one line: it stands on the card, not behind Details
-    const result = m.subtype === 'review' && m.details ? `<p class="muted">${rich(m.details)}</p>` : detailsFold(m);
+    const [asked, more] = askedSplit(m);
+    const result = m.subtype === 'review' && m.details ? `<p class="muted">${rich(m.details)}</p>` : (asked ? `<p class="x-pre">${rich(asked)}</p>` : '') + detailsFold({ id: m.id, details: more });
     const t = tidOf(m) && tById(wsOfItem(m) + '/' + tidOf(m)), here = t && V.kind === 'ticket' && V.id === t.id;
     const link = t && !here ? `<div class="row"><button type="button" class="btn ghost sm" data-open-ticket="${esc(t.id)}">Open ticket</button></div>` : '';
     return `<section class="qcard" aria-label="Question" data-item="${esc(m.id)}"${open ? '' : ' data-phase="sent"'}><p class="qmeta meta">${open ? '<span class="badge needs">Needs you</span> ' : ''}Question</p><h3>${rich(m.summary)}</h3>${result}${buttons}${cardFoot(m, open)}${waits}${settledLine(m)}${link}</section>`;
