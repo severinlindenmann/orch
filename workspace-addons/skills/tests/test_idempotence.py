@@ -1,6 +1,7 @@
 """Skills add-on: every turn, remove, restore, delete and new is safe to repeat (a second click, a retry, a helper
 that runs the command twice) and leaves the files as the first one did."""
 
+import contextlib
 import json
 import os
 import sys
@@ -105,17 +106,20 @@ def test_the_cli_repeats_turn_off_and_on_with_the_same_exit_code(ws, capsys):
             assert json.loads(capsys.readouterr().out)["changed"] is want
 
 
-@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="a read-only folder holds its files here")
-def test_a_remove_that_cannot_delete_every_file_says_why_and_the_next_remove_finishes_it(ws, capsys):
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="a folder's mode holds its files here")
+@pytest.mark.parametrize("mode", [0o500, 0o000])  # 000: rmtree fails at os.open, which takes more than a path
+def test_a_remove_that_cannot_delete_every_file_says_why_and_the_next_remove_finishes_it(ws, capsys, monkeypatch, mode):
     from orch_skills import shared
 
     _offer(ws, github=2)
     stuck = ws / ".agents/skills/github/scripts"
     stuck.mkdir()
     (stuck / "run.sh").write_text("echo hi\n")
-    stuck.chmod(0o500)  # its file cannot be deleted, like a file another program holds open on Windows
+    stuck.chmod(mode)  # its file cannot be deleted, like a file another program holds open on Windows
     try:
-        assert cli.main(["--dir", str(ws), "act", "remove", "--by", "human:Anna", "--", "skill:admin:github"]) == 2
+        with monkeypatch.context() as m:
+            m.setattr(os, "chmod", lambda *a, **k: None)  # and orch cannot open the folder up either
+            assert cli.main(["--dir", str(ws), "act", "remove", "--by", "human:Anna", "--", "skill:admin:github"]) == 2
         err = capsys.readouterr().err
         assert "Traceback" not in err and "Close the program that uses them, then remove github again" in err
         assert (ws / ".agents/skills/github/.orch-shared").is_file()  # the mark stays, so a retry still knows it
@@ -129,3 +133,24 @@ def test_a_remove_that_cannot_delete_every_file_says_why_and_the_next_remove_fin
     assert not (ws / ".agents/skills/github").exists()
     assert json.loads((ws / ".orch/skills-removed.json").read_text())["skills"] == {"github": 2}
     assert shared.remove(ws, "github") is False
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="a folder's mode holds its files here")
+@pytest.mark.parametrize("mode", [0o500, 0o000])
+def test_a_remove_opens_sub_folders_that_are_read_only_or_cannot_be_read(ws, mode):
+    """ORCH-5495: for a folder that cannot be read rmtree hands its error handler os.open; calling that again with
+    the path alone was a TypeError, after the name was already on the removed list."""
+    _offer(ws, github=2)
+    deep = ws / ".agents/skills/github/scripts/deep"
+    deep.mkdir(parents=True)
+    (deep / "run.sh").write_text("echo hi\n")
+    deep.chmod(mode)
+    deep.parent.chmod(mode)
+    try:
+        assert model.act(ws, "remove", "skill:admin:github")["changed"] is True
+    finally:
+        with contextlib.suppress(OSError):
+            deep.parent.chmod(0o700)
+            deep.chmod(0o700)
+    assert not (ws / ".agents/skills/github").exists()
+    assert not os.path.lexists(ws / ".claude/skills/github")

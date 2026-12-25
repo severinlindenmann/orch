@@ -250,6 +250,100 @@ def test_a_ticket_page_needs_the_sign_in_or_its_key_never_forged_headers(live):
     assert call(port, "GET", where, {**h, "Cookie": ck})[0] == 200
 
 
+def _browser(root, port):
+    """One more signed-in browser: the headers it acts with (its cookie and its page key)."""
+    host = f"127.0.0.1:{port}"
+    h = {"Host": host, "Origin": f"http://{host}", "Content-Type": "application/json"}
+    st, ck, body = call(
+        port, "POST", "/session", h, {"token": pagelaunch.write_launch_token(root, "dashboard")}
+    )
+    assert st == 200, body
+    return {**h, "Cookie": ck.split(";")[0], "X-Orch-Page": json.loads(body)["secret"]}
+
+
+def _page_address(port, browser, name="index.html"):
+    """Where a signed-in browser is sent on to when it opens the ticket's page: the address with the key."""
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    c.request("GET", f"/view/t_abcdef/artifacts/{name}", headers=browser)
+    r = c.getresponse()
+    r.read()
+    assert r.status == 302
+    return r.getheader("Location")
+
+
+def _ticket_page(root):
+    d = root / ".orch" / "tickets" / "t_abcdef" / "artifacts"
+    d.mkdir(parents=True)
+    (d / "index.html").write_text('<link rel="stylesheet" href="style.css">')
+    (d / "p.html").write_text("<p>private</p>")
+    (d / "p.htm").write_text("<p>private</p>")
+    (d / "style.css").write_text("body{color:red}")
+    (d / "a b.css").write_text("i{color:red}")
+    (d / "app.js").write_text("1")
+    (d / "pic.png").write_bytes(b"\x89PNG")
+
+
+def test_a_sign_out_of_one_browser_ends_the_ticket_page_keys_it_was_given(live):
+    """ORCH-4976: the key belongs to the browser it was given to, not to the server's one shared session."""
+    root, port = live
+    _ticket_page(root)
+    first, second = _browser(root, port), _browser(root, port)
+    gone, stays = (_page_address(port, b).rsplit("/", 1)[0] + "/style.css" for b in (first, second))
+    assert gone != stays
+    bare = {"Host": f"127.0.0.1:{port}"}
+    assert call(port, "GET", gone, bare)[0] == call(port, "GET", stays, bare)[0] == 200
+    sid = json.loads(call(port, "GET", "/session/me", first)[2])["sid"]
+    st, _, body = call(port, "POST", "/session/end", second, {"sid": sid})
+    assert st == 200, body
+    assert call(port, "GET", gone, bare)[0] == 401
+    assert call(port, "GET", gone, second)[0] == 404  # nor with another browser's sign-in
+    st, _, body = call(port, "GET", stays, bare)
+    assert st == 200 and body == b"body{color:red}"
+    assert call(port, "GET", _page_address(port, second), second)[0] == 200
+    # Sign out everywhere ends the rest
+    assert call(port, "POST", "/session/end", second, {"all": True})[0] == 200
+    assert call(port, "GET", stays, bare)[0] == 401
+
+
+def test_a_ticket_page_still_loads_its_stylesheet_script_and_picture_by_the_key(live):
+    """The page opens for the signed-in browser; its own files come from the sandboxed frame without a cookie."""
+    root, port = live
+    _ticket_page(root)
+    me = _browser(root, port)
+    page = _page_address(port, me)
+    assert call(port, "GET", page, me)[0] == 200
+    frame = {"Host": f"127.0.0.1:{port}", "Sec-Fetch-Site": "cross-site"}
+    for dest, name, want in (
+        ("style", "style.css", b"body{color:red}"),
+        ("script", "app.js", b"1"),
+        ("image", "pic.png", b"\x89PNG"),
+    ):
+        st, _, body = call(
+            port, "GET", page.rsplit("/", 1)[0] + "/" + name, {**frame, "Sec-Fetch-Dest": dest}
+        )
+        assert (st, body) == (200, want), name
+
+
+@pytest.mark.parametrize("name", ["p%2Ehtml", "p.%68tml", "P%2EHTM", "p%2ehtm", "p.htm%6C"])
+def test_an_encoded_page_name_needs_the_sign_in_like_the_plain_one(live, name):
+    """ORCH-4976: the name is decoded once, before the checks, so no spelling of .html gets past the sign-in."""
+    root, port = live
+    _ticket_page(root)
+    me = _browser(root, port)
+    base = _page_address(port, me).rsplit("/", 1)[0] + "/"
+    bare = {"Host": f"127.0.0.1:{port}"}
+    plain = call(port, "GET", base + "p.html", bare)
+    assert plain[0] == 401
+    assert call(port, "GET", base + name, bare) == plain
+    # nor as something a sandboxed page loads next to itself, also for a signed-in browser
+    asset = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Dest": "style"}
+    assert call(port, "GET", base + name, {**me, **asset})[0] == 403
+    if not name.startswith("P"):  # signed in it opens as before
+        assert call(port, "GET", base + name, me)[0] == 200
+    # an encoded name of a plain file still loads
+    assert call(port, "GET", base + "a%20b.css", bare)[0] == 200
+
+
 def test_the_key_of_a_ticket_page_follows_the_sign_in_and_stays_out_of_the_log():
     from orch_dashboard import ticketfiles
     from orch_dashboard.server import _hide_keys

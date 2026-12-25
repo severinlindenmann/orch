@@ -160,3 +160,8 @@ test('ORCH-3941: a notebook opens as cells; markdown, code, outputs and pictures
   assert.equal(pics[0].src, 'data:image/png;base64,iVBORw0KGgo=');
   assert.match(V.renderNotebook({}).textContent, /no cells/);
 });
+
+
+test('ORCH-4981: a shown file is noted with a POST, never with a read request', () => {
+  assert.match(source, /fetch\('\/api\/file-opened\?[^\n]*\{method:'POST'/);
+});

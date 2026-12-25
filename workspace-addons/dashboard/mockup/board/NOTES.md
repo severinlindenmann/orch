@@ -127,6 +127,10 @@ Save ticket (then "Save without starting") shows "Saving…" on the button at on
   says so in a notice.
 - Owner 17 Nov (more compact, draft B picked): count and Start triage on one line, the lanes as tick boxes in two columns, one short line under (master `.menu-pop-wide`).
 - Owner 18 Nov (ORCH-1096): Start triage turns into the kit's busy button (spinner + "Starting…") and the menu stays open while orch opens the ticket (about a second); then the new Triage ticket opens at once and the helper starts there ("Getting started…"), as with New ticket. No more grey button and a 30-second wait.
+- Owner 22 Dec (ORCH-4963 option A, built in ORCH-4983): the menu shows what the fixed rules found before the click, one line per rule with what happens under it, and one button, Triage now (`orch triage`, no helper). Built and only the merge left: waits for its pull request; every step ticked and merged: Review; a day that has passed: To do. Waits for a Backlog ticket, closed parent, no change for 14 days and look-alike titles are one card on Review, each line with its own answers. "Undo the last triage" shows while something can go back. Nothing found: "Nothing to triage". An open card: "Answer the card on Review". Start triage with a helper is one fold below. The automation add-on runs the rules every night.
+- 22 Dec (ORCH-4959): the menu is a kit `menu-layer`, so on a phone it stays inside the screen.
+- `queue.html` (ORCH-4959): a ticket others wait for that is not in line shows by its title, once, with all that wait for it under it.
+- `queue.html` (ORCH-4982, owner picked A on ORCH-4962, 22 Dec): every open ticket has one place. The sentence counts them all; Built, waits for the merge is folded; Next in line shows 8 rows and At a set time 3, then Show N more; one Waiting card has a line and a number per reason, and a chain that cannot start stands open with its reason and Move to To do.
 
 
 ## Manager view (ORCH-189, owner approved 17 Nov)
@@ -195,6 +199,7 @@ open the Prepare states of the ticket page (`../ticket/ticket-prepared.html`, `.
 
 - Each row has a checkbox in a first column; the box in the header picks every shown row (mixed when only some are).
 - While rows are picked, the bar from the master (`UI.bulkBar`) stays at the foot of the screen: "3 selected", Status, Priority, Epic (menus that open upwards), Clear. One click sets it for all of them; one notice with Undo.
+- By keyboard (ORCH-5117): the next Tab stop after a ticked box is "Change 2 tickets" (seen only while it has the focus); Enter goes to the bar. Escape unticks all and the focus is back on the row.
 - Status offers Backlog, To do, Working, Review, Done and Won't do. Waiting and Superseded ask something per ticket and stay on each ticket's Move to.
 - Wide screens only: the phone list has no checkboxes. Open `list.html?pick=2` to see two rows picked.
 

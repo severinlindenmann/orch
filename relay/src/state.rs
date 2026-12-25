@@ -134,6 +134,10 @@ pub struct App {
     pub key: Key,
     pub db: Db,
     pub notify: Notify,
+    /// ORCH-5032: turns true when the process is asked to stop (`serve`); long waits and streams end then.
+    pub stop: tokio::sync::watch::Sender<bool>,
+    /// Pushes that run on their own task (`phone::push_soon`); a stop waits for them.
+    pub pushes_out: std::sync::atomic::AtomicUsize,
     pub pusher: Arc<dyn Pusher>,
     /// Web Push to the web app's browsers (ORCH-4142); tests put a fake in.
     pub web_send: Mutex<Arc<dyn crate::webpush::WebSend>>,
@@ -187,6 +191,9 @@ pub struct App {
     pub inbox_store_max: std::sync::atomic::AtomicU64,
     /// "workspace|phone" -> text-push budget state
     pub push_budget: Mutex<HashMap<String, PushBudget>>,
+    /// "workspace|phone|ticket" -> when a result text of that ticket was last pushed to it: the review question
+    /// that follows is then silent there (phone::push_message). Dropped after `RESULT_PUSH_HOLDS`.
+    pub result_pushes: Mutex<HashMap<String, i64>>,
     /// Subscribers: open streams, rate limits, push rounds (subs.rs).
     pub subs: crate::subs::Live,
     /// device id -> open `/v1/feed/live` streams (feed.rs)
@@ -253,18 +260,45 @@ pub enum WebhookLimit {
     Bytes(i64),
 }
 
+/// Counts one push that runs on its own task until it is dropped.
+pub struct PushOut(AppState);
+
+impl Drop for PushOut {
+    fn drop(&mut self) {
+        self.0
+            .pushes_out
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 impl App {
+    /// Ends when the process was asked to stop; at once when that already happened.
+    pub fn stopping(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let mut rx = self.stop.subscribe();
+        async move {
+            let _ = rx.wait_for(|stop| *stop).await;
+        }
+    }
+
+    /// Hold the answer while a push is on its way: a stop waits until it is dropped.
+    pub fn push_out(self: &Arc<Self>) -> PushOut {
+        self.pushes_out
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        PushOut(self.clone())
+    }
+
     pub fn new(cfg: Config, key: Key, pusher: Arc<dyn Pusher>) -> Result<AppState, String> {
         std::fs::create_dir_all(cfg.data_dir.join("blobs")).map_err(|e| e.to_string())?;
         let mut conn =
             Connection::open(cfg.data_dir.join("relay.db")).map_err(|e| e.to_string())?;
         crate::signin::register_fold(&conn).map_err(|e| e.to_string())?;
-        crate::store::init(&conn).map_err(|e| e.to_string())?;
+        crate::store::check_schema(&conn)?;
+        crate::store::init(&conn).map_err(crate::store::start_error)?;
         // ORCH-3383: the relay's own keys, made once; lost keys are reported, never silently replaced
         crate::relaycard::ensure(&mut conn, &key, &cfg.public_url).map_err(|e| e.to_string())?;
-        crate::partners::init(&conn).map_err(|e| e.to_string())?;
-        crate::fed::init(&conn).map_err(|e| e.to_string())?;
-        crate::fedlinks::init(&conn).map_err(|e| e.to_string())?;
+        crate::partners::init(&conn).map_err(crate::store::start_error)?;
+        crate::fed::init(&conn).map_err(crate::store::start_error)?;
+        crate::fedlinks::init(&conn).map_err(crate::store::start_error)?;
         if let Ok(Some(crate::relaycard::KeyState::Lost)) = crate::relaycard::load(&conn, &key) {
             tracing::warn!("this relay's keys are lost: no relay card is served; run `orch-relay admin keys new --confirm-lost`");
         }
@@ -284,12 +318,15 @@ impl App {
                 "could not bring the web devices' workspace lists in line at start: {e}"
             );
         }
+        crate::store::write_schema(&conn).map_err(crate::store::start_error)?;
         let limits = upload_limits_from_env();
         Ok(Arc::new(App {
             cfg,
             key,
             db: Db(Mutex::new(conn)),
             notify: Notify::new(),
+            stop: tokio::sync::watch::Sender::new(false),
+            pushes_out: Default::default(),
             pusher,
             web_send: Mutex::new(
                 crate::webpush::test_sender().unwrap_or_else(|| Arc::new(crate::webpush::Https)),
@@ -321,6 +358,7 @@ impl App {
             message_bytes: Mutex::new(HashMap::new()),
             downloads: Mutex::new(HashMap::new()),
             push_budget: Mutex::new(HashMap::new()),
+            result_pushes: Mutex::new(HashMap::new()),
             webhook_rate: Mutex::new(HashMap::new()),
             webhook_bytes: Mutex::new(HashMap::new()),
             webhook_calls_per_minute: WEBHOOK_CALLS_PER_MINUTE.into(),

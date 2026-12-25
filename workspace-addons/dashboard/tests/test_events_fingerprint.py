@@ -131,3 +131,15 @@ def test_an_add_on_made_here_changes_the_revision(tmp_path):
     assert made != before
     _touch(folder / "main.py", "print(2)\n")
     assert rev.fingerprint() != made
+
+
+def test_an_ask_list_saved_by_hand_changes_the_revision(tmp_path):
+    """ORCH-5451: Settings showed the old list (or orch's default) for up to 120 s after a save in an editor."""
+    root = _ws(tmp_path)
+    rev = Revisions(root)
+    before = rev.fingerprint()
+    (root / ".orch" / "ask-when.md").write_bytes("- Prüfe zuerst\n".encode("cp1252"))
+    written = rev.fingerprint()
+    assert written != before
+    (root / ".orch" / "ask-when.md").unlink()
+    assert rev.fingerprint() == before

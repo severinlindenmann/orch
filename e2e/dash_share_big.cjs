@@ -1,12 +1,13 @@
 // P12 browser half: shares a big file from the dashboard's "Share a file" window for 30 days with a note, opens the link
 // like the person who got it, and looks at Extend. Run it as `e2e/run.sh P12` (scenarios_pub.py).
-// usage: PW_DIR=<node_modules holding playwright> node dash_share_big.cjs <dashboard url> <sign-in link> <file> <note> [shots dir]
+// usage: PW_DIR=<node_modules holding playwright> node dash_share_big.cjs <dashboard url> <sign-in link> <file> <note> [shots dir] [most ms for the upload]
 // Prints one JSON line: {link, status, note, choices, extend, errors, hscroll}; exits 1 on a failed step.
 const path = require('path');
 const { chromium } = require(path.join(process.env.PW_DIR, 'playwright'));
 const headless = require('./headless.cjs'); // the keychain options (ORCH-615)
 const { signIn } = require('./signin.cjs');
-const [base, launch, file, note, shots] = process.argv.slice(2);
+const [base, launch, file, note, shots, wait] = process.argv.slice(2);
+const SLOW = Number(wait || 60000); // a 450 MB file needs longer (ORCH-5204)
 const SIZES = [[1280, 900], [1920, 1080], [390, 844]];
 
 (async () => {
@@ -39,7 +40,7 @@ const SIZES = [[1280, 900], [1920, 1080], [390, 844]];
     await d.getByLabel('Note').fill(note);
     await shot(p, 'share');
     await d.getByRole('button', { name: 'Create link' }).click();
-    await d.getByText(/Your link is ready/).waitFor({ timeout: 60000 });
+    await d.getByText(/Your link is ready/).waitFor({ timeout: SLOW });
     out.status = await d.getByText(/Your link is ready/).innerText();
     out.link = await d.getByLabel('Link', { exact: true }).inputValue();
     await shot(p, 'ready');
@@ -48,7 +49,7 @@ const SIZES = [[1280, 900], [1920, 1080], [390, 844]];
     const guest = await (await b.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
     guest.on('pageerror', e => out.errors.push('file page: ' + e.message));
     await guest.goto(out.link);
-    out.note = await guest.getByText(note).first().waitFor({ timeout: 60000 }).then(() => true, () => false);
+    out.note = await guest.getByText(note).first().waitFor({ timeout: SLOW }).then(() => true, () => false);
     await shot(guest, 'file-page');
 
     await p.getByRole('button', { name: 'More for ' + path.basename(file), exact: true }).first().click();

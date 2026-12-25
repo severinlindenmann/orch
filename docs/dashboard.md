@@ -114,7 +114,8 @@ name (password or relay) works on tickets; the owner runs the computer.
   updates and every setting.
 - The page greys what they may not do, and the server refuses it with "Only the owner can …". The owner is the person
   with the sign-in link, or the owner on their own password or relay sign-in; the people list, the Web app switch and
-  an add-on from a link need the sign-in link.
+  an add-on from a link need the sign-in link. An add-on made in this workspace does not: the owner turns it on with
+  any sign-in of theirs (ORCH-5304).
 - One rule, not a table of rights: `EVERYONE_OPS` in `orch_dashboard/actions.py` lists what everyone may do; an action
   that is not on it is the owner's.
 
@@ -157,9 +158,9 @@ The board has six columns: Backlog, Ready, Working, Waiting, Review, and Done. D
 
 Settings ends with **Let helpers finish tickets**, off by default. Browser actions are recorded as a person, including when an agent started the dashboard.
 
-**References** holds tickets, web addresses, project files, and artifacts. Project text and image previews use stored references and the core's safe file reader. Files outside the project say **On this computer only** and remain text. Shared snapshots keep references but do not open files or artifacts.
+**Links** holds tickets, web addresses, project files, and artifacts. Project text and image previews use stored links and the core's safe file reader. Files outside the project say **On this computer only** and remain text. Shared snapshots keep links but do not open files or artifacts.
 
-The live dashboard listens on `/api/events` for changes, with a 20-second fallback refresh while connected and a 3-second refresh while disconnected. Shared snapshots make no requests.
+The live dashboard listens on `/api/events` for changes, with a 20-second fallback refresh while connected and a 3-second refresh while disconnected. Shared snapshots make no requests. A long list an add-on keeps in pages (Lessons) goes along with its first 20 pages when the snapshot has add-ons; the list says so when it has more.
 
 ## The helper's terminal in the page
 
@@ -188,7 +189,7 @@ Settings > General > **Workspace look** holds the icon and colour of this worksp
 the picker: group chips (Recent, Suggested, then the ten groups of 100 icons), 12 colours plus Automatic (the colour comes from the
 name), and a preview (dashboard, phone, browser tab; dark and light). Save applies it at once: the dashboard, the browser tab
 (favicon and title "<name> · orch"), the phone, the relay and publish show it. An agent may pick a look too until a person has;
-a person's pick is never replaced by an agent. **Description**: Edit sends a proposal; it shows "Waiting for approval" until the owner approves it
+a person's pick is never replaced by an agent. **Description**: Edit sends a proposal; it shows "Waiting for the Relay owner’s OK" until the owner approves it
 in the relay (or publish) admin page. **Show workspace name and icon on shared pages** is on by default and only a person can change it.
 The workspace box in the sidebar is a switcher: it lists the workspaces `orch status` knows on this computer (the ones running), with
 their badges; another one opens its dashboard in this tab. The dashboard only calls `orch look show|set|shared-pages|link-previews`,
