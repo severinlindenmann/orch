@@ -40,7 +40,9 @@
       const pr = await proofFor(method, path, bytes);
       if (pr) h['X-Orch-Proof'] = pr;
     }
-    const r = await fetch(path, { method, headers: h, body: b, credentials: web ? 'same-origin' : 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+    // no way through: the page's own words, never the browser's ("Failed to fetch", "Load failed"); still a TypeError (isNetErr)
+    const r = await fetch(path, { method, headers: h, body: b, credentials: web ? 'same-origin' : 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' })
+      .catch(() => { throw new TypeError('The relay could not be reached. Check the connection and try again.'); });
     if (r.status === 401) throw new Cut();
     if (!r.ok) {
       let e = {}; try { e = await r.json(); } catch (_) { /* no body */ }

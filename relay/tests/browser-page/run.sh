@@ -50,6 +50,8 @@ node --test "$here/../web-app-page.test.cjs"
 node --test "$here/../../web/app/rules.test.js"
 # the feed's folding against the contract's own cases (ORCH-5602)
 node --test "$here/../../web/app/feed.test.js"
+# the page's own script against a stand-in page, no browser: sign-out, read aloud, the microphone, waiting texts
+node --test "$here/../web-app-page-more.test.cjs"
 # the worker's push check (ORCH-4142): plain cases, no browser
 node --test "$here/../../web/sw.test.js"
 for s in ${ONLY:-webapp clickthrough screens install more walk places continue history chat updates stop badline}; do node "$here/$s.mjs"; done
