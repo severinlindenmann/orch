@@ -262,14 +262,16 @@ UI.helperList=(rows,o)=>{o=o||{};rows=rows||[];const box=el('section','card help
 /* Status icon: UI.statusIcon('needs') -> <svg class="st needs"> (todo | working | needs | check | done) */
 UI.statusIcon=name=>svg('st '+(ST[name]?name:'todo'),ST[name]||ST.todo);
 /* Phone bottom bar (ORCH-73): UI.tabbar(items) -> <nav class="tabbar">. items: {label, href | onClick, current, count,
-   countLabel, icon (an svg node or markup from icon()), testid}. A count shows only when it is above 0. A button item (no href) is a toggle:
+   countLabel, dot, icon (an svg node or markup from icon()), testid}. A count shows only when it is above 0. dot (words, e.g. 'Chat: New answer')
+   puts a small dot on the tab and says the words in its name: something new waits behind it (More, ORCH-5724). A button item (no href) is a toggle:
    o.expanded sets aria-expanded, o.controls its aria-controls. Same item keys update in place via UI.tabbar.update(nav, items). */
 const tabItem=it=>{const n=it.href!=null?el('a'):el('button');if(it.href!=null)n.href=it.href;else{n.type='button';if(it.controls)n.setAttribute('aria-controls',it.controls)}
  n.dataset.tab=it.key||it.label;if(it.testid)n.dataset.testid=it.testid;fillTab(n,it);if(it.onClick)n.addEventListener('click',it.onClick);return n};
 const fillTab=(n,it)=>{const kids=[];if(it.icon){const i=el('span','tab-ic');i.setAttribute('aria-hidden','true');if(typeof it.icon==='string')i.innerHTML=it.icon;else i.append(it.icon);kids.push(i)}
  kids.push(el('span','tab-label',it.label));const c=Number(it.count)||0;
  if(c>0){const b=el('span','count',String(c));kids.push(b)}
- n.replaceChildren(...kids);n.setAttribute('aria-label',c>0?it.label+', '+(it.countLabel||String(c)):it.label);
+ if(it.dot){const d=el('span','dot');d.setAttribute('aria-hidden','true');kids.push(d)}
+ n.replaceChildren(...kids);n.setAttribute('aria-label',[it.label,c>0?it.countLabel||String(c):'',it.dot?String(it.dot):''].filter(Boolean).join(', '));
  if(it.href!=null){if(it.current)n.setAttribute('aria-current','page');else n.removeAttribute('aria-current')}
  else{n.setAttribute('aria-expanded',String(!!it.expanded));if(it.current)n.dataset.current='page';else delete n.dataset.current}};
 UI.tabbar=(items,o)=>{o=o||{};const nav=el('nav','tabbar'+(o.sample?' tabbar-sample':''));nav.setAttribute('aria-label',o.label||'Main');if(o.id)nav.id=o.id;
@@ -277,10 +279,11 @@ UI.tabbar=(items,o)=>{o=o||{};const nav=el('nav','tabbar'+(o.sample?' tabbar-sam
 UI.tabbar.update=(nav,items)=>{(items||[]).forEach(it=>{const n=[...nav.children].find(x=>x.dataset.tab===(it.key||it.label));if(n)fillTab(n,it)})};
 /* Short rows (ORCH-73): UI.shortGroup({title, icon:'needs'|'working'|..., count, folded, onToggle, rows, more, key}) -> <section class="card short-group">.
    rows: {key (the ticket number), title, href, fact, side (a node: pill, chip or button), child, icon (an icon name or node:
-   the round lead, ORCH-3902), tone ('attn'|'info'|'ok'), wrap (on a phone the side goes under the words)}. more: {label, onClick}. */
+   the round lead, ORCH-3902), tone ('attn'|'info'|'ok'), wrap (on a phone the side goes under the words),
+   factWrap (the fact shows whole on more lines, never cut: a ticket that waits for two things, ORCH-5705)}. more: {label, onClick}. */
 UI.shortRow=r=>{const row=el('div','short-row'+(r.child?' child':'')+(r.wrap?' short-wrap':''));if(r.icon){const i=el('span','short-ic');i.setAttribute('aria-hidden','true');if(r.tone)i.dataset.tone=r.tone;if(typeof r.icon!=='string')i.append(r.icon);else if(typeof window.icon==='function')i.innerHTML=window.icon(r.icon,16);row.append(i)}const g=el('span','grow');const t=r.href?el('a','short-title'):el('span','short-title');
  if(r.href)t.href=r.href;t.title=(r.key?r.key+' ':'')+(r.title||'');if(r.key){const k=el('span','key',r.key);t.append(k,document.createTextNode(' '))}t.append(document.createTextNode(r.title||''));g.append(t);
- if(r.fact)g.append(el('span','short-fact',r.fact));row.append(g);if(r.side){const s=el('span','short-side');s.append(r.side);row.append(s)}
+ if(r.fact)g.append(el('span','short-fact'+(r.factWrap?' wrap':''),r.fact));row.append(g);if(r.side){const s=el('span','short-side');s.append(r.side);row.append(s)}
  if(r.dataKey)row.dataset.key=r.dataKey;return row};
 UI.shortGroup=o=>{o=o||{};const sec=el('section','card short-group');if(o.key)sec.dataset.key=o.key;const h=el('header','card-h');const b=el('button');b.type='button';
  b.setAttribute('aria-expanded',String(!o.folded));if(o.icon)b.append(UI.statusIcon(o.icon));b.append(el('span','',o.title||''));
@@ -527,7 +530,10 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  Object.assign(pins,o.pins);Object.entries(o.answered||{}).forEach(([id,a])=>{const it=items.find(x=>x.id===id);if(it)ans[id]={verdict:a.verdict,note:a.note||null,item:it}});
  const weigh=xs=>xs.reduce((n,it)=>n+(it&&Array.isArray(it.joint)?it.joint.length:isList(it)?it.rows.length:1),0);/* a joint card counts as its questions (ORCH-5197), the list of results as its tickets (ORCH-4902) */
  host.classList.add('swipe','swipe-'+mode);host.tabIndex=0;host.addEventListener('blur',()=>host.classList.remove('quiet-focus'));
- const focusHost=()=>{host.classList.add('quiet-focus');host.focus({preventScroll:true})};host.setAttribute('role','region');host.setAttribute('aria-label','Review, one item at a time');
+ const focusHost=()=>{host.classList.add('quiet-focus');host.focus({preventScroll:true})};
+ /* ORCH-5119: an answer by a button: the button goes with its card or stands for the next one, so the deck takes the focus and its keys (undo first) work */
+ const holdsFocus=()=>{const a=document.activeElement;return !!a&&a!==host&&typeof host.contains==='function'&&host.contains(a)};
+ host.setAttribute('role','region');host.setAttribute('aria-label','Review, one item at a time');
  const btn=(cls,children,label)=>{const b=el('button',cls);b.type='button';children.forEach(c=>b.append(c));if(label)b.setAttribute('aria-label',label);return b};
  /* top: progress words, All, Undo */
  const top=el('div','swipe-top'),count=el('span'),bar=el('div','progress'),fill=el('span');bar.append(fill);
@@ -567,7 +573,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  laterSum.append(el('kbd','','↑'));laterSum.setAttribute('aria-haspopup','menu');laterSum.dataset.key='later';laterMenu.setAttribute('role','menu');laterPick.append(laterSum,laterMenu);
  laterPick.addEventListener('pointerdown',e=>e.stopPropagation());laterPick.addEventListener('keydown',e=>{if(e.key==='Escape'&&laterPick.open){e.stopPropagation();laterPick.open=false;laterSum.focus()}else if(e.key===' '||e.key==='Enter')e.stopPropagation()});/* Space and Enter open it and pick in it, never the deck's keys */
  const laterDaysOf=it=>{const d=it&&typeof o.laterDays==='function'?o.laterDays(it):null;return Array.isArray(d)?d.filter(x=>x&&x.label&&typeof x.onPick==='function'):[]};
- const laterItem=(label,key,fn)=>{const b=el('button','menu-item',label);b.type='button';b.setAttribute('role','menuitem');b.dataset.key=key;b.onclick=e=>{e.stopPropagation();laterPick.open=false;fn()};return b};
+ const laterItem=(label,key,fn)=>{const b=el('button','menu-item',label);b.type='button';b.setAttribute('role','menuitem');b.dataset.key=key;b.onclick=e=>{e.stopPropagation();laterPick.open=false;laterSum.focus();fn()};return b};
  const syncLater=it=>{const days=laterDaysOf(it);laterPick.hidden=!days.length;laterBtn.hidden=!!days.length;if(!days.length){laterPick.open=false;return}
   laterMenu.replaceChildren(laterItem('Later today','later-today',()=>fly('later')),...days.map((d,i)=>laterItem(d.label,'later-day-'+i,()=>{const x=items[idx];if(x!==it)return;d.onPick(it);if(!d.keep)fly('later')})))};
  const ownRow=el('div','swipe-own');ownRow.hidden=true;
@@ -836,7 +842,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
    row.append(el('p','swipe-idea-t',idea),seg);b.append(row)});
   b.append(el('p','meta swipe-idea-left',it.ideaWords?'Lines you do not answer stay as they are.':'Ideas you do not sort stay here for later.'));return b};
  const moreMenu=row=>{const items=[...row.children].filter(x=>x.matches('a'));if(!items.length)return;
-  const d=el('details','dropdown swipe-more'),s=el('summary','btn ghost sm','More'),mn=el('div','menu');s.setAttribute('aria-haspopup','menu');mn.setAttribute('role','menu');
+  const d=el('details','menu menu-layer swipe-more'),s=el('summary','btn ghost sm','More'),mn=el('div','menu-pop');s.setAttribute('aria-haspopup','menu');mn.setAttribute('role','menu');
   items.forEach(a=>{a.className='menu-item';a.setAttribute('role','menuitem');a.addEventListener('click',()=>{d.open=false});mn.append(a)});
   d.addEventListener('pointerdown',e=>e.stopPropagation());d.addEventListener('keydown',e=>{if(e.key==='Escape'&&d.open){e.stopPropagation();d.open=false;s.focus()}});
   d.append(s,mn);row.append(d)};/* R6 A: a result shows its pictures first */
@@ -944,10 +950,10 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   box.append(head,panes);return box};
  const step=d=>{const w=waiting(),at=w.indexOf(idx),to=w[at+d];if(to!=null)jump(to)};
  const syncJump=pr=>{const w=waiting(),at=w.indexOf(idx);jPos.textContent=pr?'2 side by side':w.length?(weigh(w.slice(0,Math.max(at,0)).map(i=>items[i]))+1)+' of '+weigh(w.map(i=>items[i])):'';jPrev.hidden=jNext.hidden=!!pr||w.length<2;jPrev.disabled=at<=0;jNext.disabled=at<0||at>=w.length-1};
- const TALLY=[['answered','comment','answered','answered'],['good','check','looks good','look good'],['back','undo','sent back for changes','sent back for changes'],['keep','play','keep working','keep working'],['not','x','not done','not done'],['gone','minus','discarded','discarded']];
+ const TALLY=[['answered','comment','answered','answered'],['good','check','looks good','look good'],['closed','check','closed','closed'],['back','undo','sent back for changes','sent back for changes'],['keep','play','keep working','keep working'],['not','x','not done','not done'],['gone','minus','discarded','discarded']];
  const tallyOf=a=>{const v=a&&a.verdict,it=a&&a.item||{};if(!v||v==='later')return '';if(v==='discard')return 'gone';
   if(it.kind==='choice'||((isOpt(it)||ownAnswers(it))&&v!=='talk'))return 'answered';/* a question: any answer to it is an answer */
-  if(it.kind==='check'&&v!=='ok')return 'keep';return v==='ok'?'good':v==='talk'?'back':'not'};
+  if(it.kind==='check'&&v!=='ok')return 'keep';if(v==='ok'&&(it.kind==='check'||isList(it)))return 'closed';/* ORCH-5634: Close it closes the ticket: the card's own word, never "looks good" */return v==='ok'?'good':v==='talk'?'back':'not'};
  const summary=()=>{const d=el('div','swipe-done');d.append(UI.statusIcon('done'),el('h3','',"You've answered everything in this review."));
   /* ORCH-3775: counted by what each answer was, no yes-word of L2; a question you answered is answered; no zero lines */
   const t=el('div','tally'),n={};Object.values(ans).forEach(a=>{const k=tallyOf(a);if(k)n[k]=(n[k]||0)+weigh([a.item])});
@@ -990,13 +996,13 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(verdict==='talk'||(verdict==='no'&&sendsBack(it)))return openComment(it);
   if(verdict==='ok'&&!pick&&isOpt(it)){if(!picked[it.id]){live.textContent='Tap the option you want first.';if(!o.quiet)say('Tap the option you want first.');return}pick=picked[it.id]}
   commit(verdict,pick?{picked:pick}:null,it)};
- const defer=it=>{const at=items.indexOf(it);later.add(it.id);{const move={item:it,verdict:'later',idx:at,laterOnly:true};done.push(move);setTimeout(()=>{move.over=true;syncTop()},UNDO_MS)}if(!pairNow()){const w=waiting();idx=w.find(i=>!later.has(items[i].id))??w[0]??items.length}
-  live.textContent='Later: '+it.title;render();if(!o.quiet)say('Moved to the end: '+shortName(it))};
- const commit=(verdict,note,item)=>{const it=item||items[idx],at=items.indexOf(it);done.push({item:it,verdict,note,idx:at,prev:ans[it.id],prevPick:ans[it.id]&&ans[it.id].note?ans[it.id].note.picked:undefined});ans[it.id]={verdict,note,item:it};later.delete(it.id);
+ const defer=it=>{const at=items.indexOf(it);later.add(it.id);const held=holdsFocus();{const move={item:it,verdict:'later',idx:at,laterOnly:true};done.push(move);setTimeout(()=>{move.over=true;syncTop()},UNDO_MS)}if(!pairNow()){const w=waiting();idx=w.find(i=>!later.has(items[i].id))??w[0]??items.length}
+  live.textContent='Later: '+it.title;render();if(held)focusHost();if(!o.quiet)say('Moved to the end: '+shortName(it))};
+ const commit=(verdict,note,item)=>{const it=item||items[idx],at=items.indexOf(it),held=holdsFocus();done.push({item:it,verdict,note,idx:at,prev:ans[it.id],prevPick:ans[it.id]&&ans[it.id].note?ans[it.id].note.picked:undefined});ans[it.id]={verdict,note,item:it};later.delete(it.id);
   /* answered on one side of Compare: the other side stays ticked and shows as the card */
   ticked=ticked.filter(r=>parseRef(r));const rest=ticked.length?parseRef(ticked[0]):null;
   if(rest)idx=items.indexOf(rest.it);else{const from=at;idx=nextIdx(from)===from?items.length:nextIdx(from);if(idx===from)idx=items.length}
-  const word=(it.oneTap===true&&verdict==='ok'&&note&&note.picked&&!note.changes?'Answered ':'')+ansWord(ans[it.id]);const did=isList(it)?word:word+': '+it.title;live.textContent=did;o.onDecide&&o.onDecide(it,verdict,note);render();shownAt=performance.now();
+  const word=(it.oneTap===true&&verdict==='ok'&&note&&note.picked&&!note.changes?'Answered ':'')+ansWord(ans[it.id]);const did=isList(it)?word:word+': '+it.title;live.textContent=did;o.onDecide&&o.onDecide(it,verdict,note);render();if(held)focusHost();shownAt=performance.now();
   if(!o.quiet)say(isList(it)?word:word+': '+shortName(it))};
  const discardIt=it=>{if(!cur||overlay||busy||items[idx]!==it)return;const c=cur;busy=true;c.classList.add('leaving');setTimeout(()=>{busy=false;commit('discard',null,it)},120)};
  const undo=()=>{if(!undoable())return;const last=done.pop();if(last.laterOnly)later.delete(last.item.id);else if(last.prev){ans[last.item.id]=last.prev;if(last.prevPick)picked[last.item.id]=last.prevPick}else delete ans[last.item.id];
@@ -1006,6 +1012,11 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const openOverlay=(node,focusEl)=>{overlay=node;[top,stage,acts,laterRow].forEach(n=>n.inert=true);host.append(node);(focusEl||node.querySelector('button,[href],input,textarea'))?.focus()};
  /* closing gives focus back to what opened it (the list's opener on a phone), else to the deck */
  const closeOverlay=quiet=>{if(!overlay)return;overlay.remove();overlay=null;[top,stage,acts,laterRow].forEach(n=>n.inert=false);const back=overlayBack;overlayBack=null;if(!quiet&&back&&back.isConnected!==false&&typeof back.focus==='function')back.focus();else focusHost()};
+ /* ORCH-5119 (WCAG 2.4.11): before Tab moves on, the card's controls learn how much of the window's foot the pinned answer
+    bar takes (beyond what the page keeps clear itself), so the browser scrolls the next one clear of it (widgets.css) */
+ const barRoom=()=>{if(acts.hidden||typeof getComputedStyle!=='function')return 0;const a=getComputedStyle(acts);if(a.position!=='sticky')return 0;
+  return Math.max(0,Math.ceil(acts.offsetHeight+(parseFloat(a.bottom)||0)-(parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom)||0)))};
+ host.addEventListener('keydown',e=>{if(e.key==='Tab'&&!overlay)host.style.setProperty('--swipe-bar-room',barRoom()+'px')});
  host.addEventListener('keydown',e=>{if(e.key!=='Tab'||!overlay)return;const f=[...overlay.querySelectorAll('button:not([disabled]),[href],input,textarea,[tabindex="0"]')].filter(x=>x.offsetParent!==null);if(!f.length)return;
   const a=f[0],z=f[f.length-1];if(e.shiftKey&&document.activeElement===a){e.preventDefault();z.focus()}else if(!e.shiftKey&&document.activeElement===z){e.preventDefault();a.focus()}});
  /* ---- the "All cards" list (ORCH-477 round 2): a row goes to its card (title up to two lines, the deadline under it);

@@ -144,6 +144,7 @@
   "ticket_fields_section": null,
   "ticket_links": [],
   "ticket_panel": [],
+  "ticket_text": false,
   "ticket_view": [
    {
     "field": "cron",
@@ -351,6 +352,7 @@
   "ticket_fields_section": null,
   "ticket_links": [],
   "ticket_panel": [],
+  "ticket_text": false,
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -452,6 +454,7 @@
   "ticket_fields_section": null,
   "ticket_links": [],
   "ticket_panel": [],
+  "ticket_text": false,
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -550,6 +553,7 @@
   "ticket_fields_section": null,
   "ticket_links": [],
   "ticket_panel": [],
+  "ticket_text": false,
   "ticket_view": [],
   "version": "0.2.0"
  },
@@ -694,6 +698,7 @@
   "ticket_fields_section": null,
   "ticket_links": [],
   "ticket_panel": [],
+  "ticket_text": false,
   "ticket_view": [
    {
     "field": "stage",
@@ -825,6 +830,7 @@
   "ticket_fields_section": null,
   "ticket_links": [],
   "ticket_panel": [],
+  "ticket_text": false,
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -850,7 +856,10 @@
   "docs": "docs.json",
   "docs_pages": [
    {
-    "good": [],
+    "good": [
+     "The chat follows the page you open; Pin or words you have not sent keep it.",
+     "A message you send in Live goes to the helper only: your phone's ticket chat does not show it."
+    ],
     "icon": "target",
     "id": "focus",
     "one": "Watch one helper live, answer its questions, send it a message.",
@@ -937,6 +946,7 @@
   "ticket_fields_section": null,
   "ticket_links": [],
   "ticket_panel": [],
+  "ticket_text": false,
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -1048,6 +1058,7 @@
   "ticket_fields_section": null,
   "ticket_links": [],
   "ticket_panel": [],
+  "ticket_text": false,
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -1057,7 +1068,13 @@
    "group": "helper",
    "until": "Helpers start without earlier lessons"
   },
-  "acts": {},
+  "acts": {
+   "use": {
+    "summary": "Add a suggested change to the rules or readme it belongs to",
+    "who": "people",
+    "writes": []
+   }
+  },
   "agents_block": "skills/orch-lessons/AGENTS-block.md",
   "background": false,
   "before_start": false,
@@ -1083,7 +1100,7 @@
   "docs_pages": [
    {
     "good": [
-     "Past 3 KB helpers only see the newest lines. Helpers read lessons as information, not orders."
+     "You find, edit and delete lessons in Settings, Add-ons, Lessons. Lessons that fit no ticket for a long time leave the list by themselves."
     ],
     "icon": "note",
     "id": "lessons",
@@ -1091,44 +1108,59 @@
     "related": [],
     "steps": [
      {
+      "detail": "After a send-back or the same refusal twice, orch asks it to.",
       "text": "Learns something the next one would get wrong",
       "who": "helper"
      },
      {
-      "detail": "Keys are refused, the same line is kept once.",
-      "text": "Writes one line",
+      "detail": "Keys are refused. Nearly the same line is kept once and counted.",
+      "text": "Writes one line and says where it belongs",
       "who": "helper"
      },
      {
-      "text": "Every new helper reads the newest lines when it starts",
+      "text": "A new helper gets the lessons that fit its ticket",
       "who": "orch"
      },
      {
+      "detail": "Only where this workspace already shares problem reports.",
+      "text": "Lessons about orch go to the people who build it",
+      "who": "orch"
+     },
+     {
+      "detail": "The line goes into the rules or readme it belongs to, and the lesson is done. Nothing waits for you.",
       "end": true,
-      "text": "You edit or delete them in Settings, Add-ons, Lessons",
+      "text": "If you like, press Use it on a suggested change",
       "who": "you"
      }
     ],
     "tech": {
      "cmds": [
       [
-       "orch lessons add \"<text>\" --ticket <id>",
-       "one line for the next helper"
+       "orch lessons add \"<text>\" --ticket <id> --target orch|rules|<file.md>",
+       "one line, and where it belongs"
+      ],
+      [
+       "orch lessons for <ticket>",
+       "the lessons that fit a ticket"
       ],
       [
        "orch lessons list",
-       "all lessons, with their date; outdated ones are flagged"
+       "all lessons"
       ],
       [
-       "orch lessons review <id>",
-       "mark one as still true"
+       "orch lessons fixed <id>",
+       "its place was changed: it leaves the list"
       ],
       [
-       "orch lessons rm <id>",
-       "delete one"
+       "orch lessons restore <id>",
+       "back from the archive"
       ]
      ],
      "files": [
+      [
+       ".orch/addons/lessons/",
+       "the lessons, the archive and the log"
+      ],
       [
        ".orch/harness/AGENTS.orch.md",
        "where helpers read them"
@@ -1162,6 +1194,7 @@
   "ticket_fields_section": null,
   "ticket_links": [],
   "ticket_panel": [],
+  "ticket_text": true,
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -1329,6 +1362,7 @@
   "ticket_fields_section": null,
   "ticket_links": [],
   "ticket_panel": [],
+  "ticket_text": false,
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -1480,6 +1514,7 @@
   "ticket_fields_section": null,
   "ticket_links": [],
   "ticket_panel": [],
+  "ticket_text": false,
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -1787,6 +1822,7 @@
    }
   ],
   "ticket_panel": [],
+  "ticket_text": false,
   "ticket_view": [],
   "version": "0.2.0"
  },
@@ -1891,6 +1927,7 @@
   "ticket_fields_section": null,
   "ticket_links": [],
   "ticket_panel": [],
+  "ticket_text": false,
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -2110,6 +2147,7 @@
   "ticket_fields_section": null,
   "ticket_links": [],
   "ticket_panel": [],
+  "ticket_text": false,
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -2237,6 +2275,7 @@
   "ticket_fields_section": null,
   "ticket_links": [],
   "ticket_panel": [],
+  "ticket_text": false,
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -2485,6 +2524,7 @@
   "ticket_fields_section": null,
   "ticket_links": [],
   "ticket_panel": [],
+  "ticket_text": false,
   "ticket_view": [],
   "version": "0.1.0"
  }
