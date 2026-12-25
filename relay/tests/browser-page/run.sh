@@ -4,7 +4,8 @@
 # Web app switch, sign-out), clickthrough.mjs (the page itself), screens.mjs, install.mjs and more.mjs (step 4: read
 # aloud, groups, team chat, Start, the viewer with comment pins, location) walk.mjs (the release walk: an Android
 # phone, a desktop, a shared computer; ORCH-4144) places.mjs (Your workspaces, ORCH-4249) and history.mjs
-# (earlier chats after a new sign-in, ORCH-4940), updates.mjs (what shows after an update, ORCH-5602). ONLY=webapp runs one of them.
+# (earlier chats after a new sign-in, ORCH-4940), updates.mjs (what shows after an update, ORCH-5602) and badline.mjs
+# (a bad line and a killed relay, with its own relay). ONLY=webapp runs one of them.
 #
 #   relay/tests/browser-page/run.sh [path/to/orch-relay]     default: relay/target/debug/orch-relay
 #
@@ -26,6 +27,7 @@ export WEBPUSH_PORT="$(port)"
 export SPEECH_PORT="$(port)"
 head -c 32 /dev/urandom > "$tmp/master.key"
 export ADMIN_TOKEN="ct-$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+export RELAY_BIN="$bin"
 export PUB="http://127.0.0.1:$rp" ADM="http://127.0.0.1:$ra"
 ORCH_RELAY_DATA_DIR="$tmp/data" ORCH_RELAY_MASTER_KEY_FILE="$tmp/master.key" \
   ORCH_RELAY_LISTEN="127.0.0.1:$rp" ORCH_RELAY_ADMIN_LISTEN="127.0.0.1:$ra" \
@@ -48,4 +50,4 @@ node --test "$here/../../web/app/rules.test.js"
 node --test "$here/../../web/app/feed.test.js"
 # the worker's push check (ORCH-4142): plain cases, no browser
 node --test "$here/../../web/sw.test.js"
-for s in ${ONLY:-webapp clickthrough screens install more walk places continue history chat updates}; do node "$here/$s.mjs"; done
+for s in ${ONLY:-webapp clickthrough screens install more walk places continue history chat updates badline}; do node "$here/$s.mjs"; done
