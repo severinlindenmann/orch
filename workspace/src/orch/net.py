@@ -57,12 +57,12 @@ def server_time():
         _SERVER_TIME.reset(tok)
 
 
-def _note_time(headers) -> None:
+def _note_time(answer) -> None:
     got = _SERVER_TIME.get()
     if got is None:
         return
-    with contextlib.suppress(TypeError, ValueError, OverflowError):
-        got.append(int(email.utils.parsedate_to_datetime(headers.get("Date")).timestamp() * 1000))
+    with contextlib.suppress(AttributeError, TypeError, ValueError, OverflowError):
+        got.append(int(email.utils.parsedate_to_datetime(answer.headers.get("Date")).timestamp() * 1000))
 
 
 @functools.cache
@@ -188,7 +188,7 @@ def _send(req, timeout, limit=None, redirects: bool = True, retry: bool = True):
             time.sleep(delays.pop(0))
             continue
         with r:
-            _note_time(r.headers)
+            _note_time(r)
             if limit is None:
                 return r.status, r.read()
             raw = r.read(limit + 1)  # never buffers more than limit + 1 bytes
