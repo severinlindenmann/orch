@@ -1183,6 +1183,7 @@ async fn send(
             "feedback",
             "move",
             "load",
+            "load_file",
             "join",
             "drop",
             "inbox",

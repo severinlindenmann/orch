@@ -236,7 +236,7 @@
 
   // ---- a ticket: the review card, steps, results and the ticket chat ----
   function ticketPane(t, w) {
-    const v = t.view || {}, st = status(t);
+    const v = withFiles(t), st = status(t);
     const qs = D.questions.filter((q) => q.message.from === t.ws && q.message.ticket === t.ticket);
     for (const q of Object.values(V.answeredQ)) if (q.message.from === t.ws && q.message.ticket === t.ticket && !qs.some((x) => x.message.id === q.message.id)) qs.push(q);
     const reviews = qs.filter(isReviewQ), asks = qs.filter((q) => !isReviewQ(q));
@@ -249,8 +249,9 @@
     }
     const files = Array.isArray(v.attachments) ? v.attachments : [];
     if (files.length) {
-      h += `<section class="x-sec" aria-labelledby="rs-h"><h2 id="rs-h" class="x-h2">Results</h2><div class="result-grid">${files.slice(0, 12).map((a, i) => resultCard(a, t, i)).join('')}</div>${v.files_total > files.length ? `<p class="meta">${v.files_total - files.length} more on the computer.</p>` : ''}</section>`;
+      h += `<section class="x-sec" aria-labelledby="rs-h"><h2 id="rs-h" class="x-h2">Results</h2><div class="result-grid">${files.map((a, i) => resultCard(a, t, i)).join('')}</div></section>`;
     }
+    h += awayHtml(v, t);
     // open cards stand at the top; once settled they are lines of the ticket chat
     const chat = lines(t, t.ws).filter((x) => !(x.k === 'v2' && isCard(x.m) && cardOpen(x.m)));
     for (const x of Array.isArray(v.history_tail) ? v.history_tail : []) {
@@ -370,7 +371,7 @@
     const typed = firstDraw ? null : keepTyped(pane);
     V.shown = key;
     const t = V.kind === 'ticket' ? tById(V.id) : null, w = V.kind === 'chat' ? wsById(V.id) : t ? wsById(t.ws) : null;
-    if (V.kind === 'view') { if (firstDraw || !pane.querySelector('[data-frame]')) pane.innerHTML = viewPane(); else viewRefresh(); }
+    if (V.kind === 'view') { if (firstDraw || !pane.querySelector('[data-frame], video, audio')) pane.innerHTML = viewPane(); else viewRefresh(); }
     else if (V.kind === 'group' && groupByKey(V.id)) pane.innerHTML = groupPane(groupByKey(V.id));
     else if (V.kind === 'chat' && w) pane.innerHTML = chatPane(w);
     else if (V.kind === 'ticket' && t && w) pane.innerHTML = ticketPane(t, w);

@@ -72,6 +72,37 @@
     return out;
   }
 
+  // The files of a ticket page (ORCH-5924). Only the page that answers an opened ticket names all of them (`files_total`);
+  // the next page of a result or a chat line keeps them, as on the phone (Models.swift keepingLoadedFiles).
+  function keepFiles(old, view) {
+    if (!old || !view || view.light === true || old.files_total === undefined || view.files_total !== undefined) return view;
+    const own = Array.isArray(view.attachments) ? view.attachments : [], ids = new Set(own.map((a) => a.id));
+    const more = (Array.isArray(old.attachments) ? old.attachments : []).filter((a) => a.id && !ids.has(a.id));
+    return { ...view, attachments: own.concat(more).slice(0, 50), away: old.away, files_total: old.files_total };
+  }
+  // The answer to a tap on the name of a file on the computer: {file} it came, {why} it may not come, null = not
+  // answered yet (this page may be the answer to an earlier ask). `had` = the ids that were on the page at the tap.
+  function askedFile(view, row, had) {
+    const v = view || {}, same = (x) => x.name === row.name && (!row.at || x.at === row.at);
+    const came = (v.attachments || []).filter((a) => a.blob_id && a.name === row.name && !had.includes(a.id));
+    if (came.length) return { file: came.find(same) || came[0] };
+    const now = (v.away || []).find(same);
+    return now && now.why !== row.why && ['secret', 'size', 'unreadable'].includes(now.why) ? { why: now.why } : null;
+  }
+  // Still no file some seconds after a newer page came: what the page itself says about it.
+  function askedLast(view, row) {
+    const now = ((view && view.away) || []).find((x) => x.name === row.name && (!row.at || x.at === row.at));
+    return !now ? 'gone' : now.why === 'size' ? 'size' : 'old';
+  }
+  const FILE_WHY = {
+    secret: 'It may hold a password or key, so it stays on the computer.', size: 'It is too big to send. Open it on the computer.',
+    unreadable: 'This kind of file stays on the computer.', old: 'This computer needs a newer orch to send it.',
+    gone: 'This file is no longer on the ticket.', silent: 'Computer not reachable. Try again.',
+  };
+  // What the browser plays itself: [kind, type] by the file's name.
+  const MEDIA = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav' };
+  function mediaOf(name) { const type = MEDIA[String(name || '').split('.').pop().toLowerCase()]; return type ? [type.split('/')[0], type] : null; }
+
   // One name for the click that puts something live, as on the Review page (review.js liveWord, ORCH-4896). Only the
   // word that shows: the answer that is sent keeps the card's own label.
   const liveWord = (w, link) => (/^merge$/i.test(w) || (link && /^(looks good|publish)$/i.test(w)) ? 'Put it live' : w);
@@ -385,7 +416,7 @@
     return out;
   }
 
-  const api = { linkParts, ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, liveWord, reviewButtons, presence, initials, FRESH_MS,
+  const api = { keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, liveWord, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
     feedbackText, locationOf, mapLink, canSpeak };

@@ -789,21 +789,32 @@ before it sends (the answers' Undo, ORCH-3434), and sends at once when it leaves
 Titles first: the phone gets a light row per open ticket (`ticket_view.light`: title, status, last line); the full page and
 its files come when the person opens the ticket. Phone → workspace: `POST /v1/phone/send` with `{to, client_id, ticket,
 load: true}` and nothing else (no text, files, voice, location, feedback, general, reply_to, team, human_review or move;
-`422 invalid` otherwise). The relay copies `{load}` (and `client_id`) into the body, signed by the phone like every send; a
+`422 invalid` otherwise; `load_file` may stand beside it, below). The relay copies `{load}` (and `client_id`) into the body, signed by the phone like every send; a
 workspace message with `load` → `422 invalid`. Never a bubble, never pushed. The workspace answers at most 5 loads per pull
 (one per ticket and phone, oldest first; one older than 2 minutes is dropped), only for a ticket it already listed on that
 phone or that the phones follow, with the ticket's full `ticket_view` as a quiet `note` (the same ticket to the same phone
 again within 30 seconds, the ticket unchanged, is answered with nothing: that page was just sent; ORCH-3689)
 to that phone, which with §12 is the ticket's newest snapshot for all of the person's devices (Newest ticket snapshot
-only). The full page lists every file of the ticket. Only the files meant for the phone can go (proof with role `result`
+only). The full page lists every file of the ticket. Only the files meant for the phone go unasked (proof with role `result`
 or `check`, artifacts the ticket's text names; the rule of every snapshot), as attachments when they pass the secret check
-(a PNG, a plain JPEG photo given as proof (a JPEG artifact stays `unreadable`, as in every snapshot; ORCH-3689) as it is,
-with its metadata such as Exif, XMP and location, text and html; uploaded once, cached 30 days;
+(pictures as they are, with metadata such as Exif, XMP and location, text and html; uploaded once, cached 30 days;
 proof and artifacts together at most 50 files and 20 MB). Every other file is only named in `away` (`{name, size?, at?,
-why}`; `why` = `local` not meant for the phone (never read or uploaded), `kind` PDF/Office/zip, `unreadable` the secret
-check cannot read it, `secret` (the name is kept so the person knows which file to open on the computer; no content goes),
-`size` over the budget, `count` over 50), with `files_total`. The phone shows an `away` row as On the computer only and never
-downloads it; attachments download only when tapped (`GET /v1/phone/blobs/<id>`). Any other ticket (or a phone it does not
+why}`; `why` = `local` not meant for the phone (not read or uploaded before a tap), `unreadable` no kind the phone may get,
+`secret` (the name is kept so the person knows which file to open on the computer; no content goes), `size` over the budget,
+`count` over 50, `kind` a PDF/Office/zip file of an older workspace), newest first, with `files_total`. Attachments download
+only when tapped (`GET /v1/phone/blobs/<id>`).
+**PDF, video, sound, Office and zip files, and pictures the check cannot read whole (ORCH-5925, owner 25 Dec):** the inside of
+these cannot be checked for passwords; what is readable in them is (the check of a file sent directly, also inside a zip).
+They are on a `ticket_view` only when it goes to the person's own signed-in devices: to one `ph_…` of the workspace, or through
+a relay that serves §12 (`person`). Never on a page a group, another workspace or a subscriber gets. Over 8 MB they go only on a
+tap.
+**A tap on a name (ORCH-5924):** the phone sends the same load with `load_file: {name, at?}`, the row's own values. The
+workspace looks among the ticket's own files for that name (never a path), and answers with the full page, quiet as every
+load: the file is its first attachment, or an `away` row says why it may not go (`secret`, `size` over 25 MB, `unreadable`).
+It stays on the ticket's page from then on (the 20 newest per ticket). `load_file` without `load` → `422 invalid`.
+**Versions:** an older relay answers a `load_file` with `422 invalid`, an older workspace with the plain page where the row is
+still `local`; the phone says which of the two needs the update. An older phone never sends it and lists the names as before.
+Any other ticket (or a phone it does not
 list) gets no answer. The workspace answers in the call that waits for the relay (`orch relay inbox --since`), not in its next
 automation pass; the phone shows "Loading…" without a page and "Computer not reachable" after 30
 seconds, and asks again at most once a minute per ticket.
