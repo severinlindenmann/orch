@@ -228,7 +228,7 @@ function activity(t, where = '') {
   const text = full;
   const note = where === 'row' ? '' : activityNote(t);  // in a row the chip sits on the Move to line, the note goes under the title
   const open = live?.state === 'attention' ? liveLinkFor(t) : null;
-  return h('div', {className:'activity', 'data-key':'activity-' + t.id}, Object.assign(helper ? (window.UI?.helperPill ? window.UI.helperPill(helper.state, helper.word) : chip(text, busy ? 'active' : '')) : chip(text, busy && (text === 'Getting started…' || text.endsWith(' is working')) ? 'active activity-pulse' : 'attn'), text === window.DashHelpers.statusWord('review') ? {title:'Ready for you to review'} : text === 'Needs you' ? {title:'The agent asked you something'} : {}),
+  return h('div', {className:'activity', 'data-key':'activity-' + t.id}, Object.assign(helper ? (window.UI?.helperPill ? window.UI.helperPill(helper.state, helper.word) : chip(text, busy ? 'active' : '')) : chip(text, busy && (text === 'Getting started…' || text.endsWith(' is working')) ? 'active activity-pulse' : 'attn'), text === window.DashHelpers.statusWord('review') ? {title:'Ready for you to review'} : text === 'Needs you' ? {title:'The helper asked you something'} : {}),
     note ? h('p', {className:'meta'}, note) : null,
     open ? h('a', {className:'btn outline xs', href:open.url, 'data-key':'activity-open-' + t.id}, 'Open the live session') : null);
 }
@@ -728,6 +728,8 @@ function render(arrived = new Set()) {
   const pageName = r.kind === 'settings' ? 'Settings' : (r.kind === 'addon' || r.kind === 'page' || r.kind === 'live') ? addonLabel(addons().find(a => a.name === r.id)) : r.kind === 'ticket' ? 'Ticket' : r.kind === 'browser' ? 'Browser' : r.kind === 'chat' ? 'Chat' : r.kind === 'tickets' ? 'Tickets' : r.kind === 'review' ? 'Review' : r.kind === 'inbox' ? 'Inbox' : r.kind === 'webhooks' ? 'Webhooks' : r.kind === 'pulse' ? PULSE_NAME : r.kind === 'spaces' || r.kind === 'space' ? 'Spaces' : r.kind === 'rules' ? RULES_PAGE_NAME : r.kind === 'new' ? 'New ticket' : r.kind === 'docs' ? 'Documentation' : r.kind === 'addons' ? 'Add-ons' : r.kind === 'notfound' ? (offAddonName(r.hash) ? offAddonLabel(r.hash) : 'Page not found') : 'Home';
   // ORCH-2176 (messenger draft, option A): the top bar's Chat button is not on the Chat page, which is the chat already
   document.getElementById('open-agent').hidden = snapshot || r.kind === 'chat';
+  // on a phone the button stands in the slim top bar only where the page has a chat of its own (ORCH-4701, draft C)
+  document.getElementById('open-agent').classList?.toggle?.('menu-open-only', !(typeof chatFollowPage === 'function' && liveLayerPage() && chatFollowPage()));
   document.getElementById('workspace-name').textContent = clean(state.settings?.ws_name || state.workspace || 'Workspace');
   document.getElementById('workspace-mode').textContent = window.DashHelpers.footerState(state, snapshot);
   const crumb = document.getElementById('crumb');
@@ -752,7 +754,8 @@ function render(arrived = new Set()) {
     crumb.replaceChildren(h('a', {href:'#spaces'}, pageName), ' › ', title);
   } else if (r.kind === 'new') crumb.replaceChildren(h('a', {href:'#tickets'}, 'Tickets'), ' › ', pageName);
   else crumb.textContent = pageName;
-  document.title = title + ' · orch';
+  // a helper's answer nobody opened yet: a dot in front, on every page (ORCH-5724)
+  document.title = (typeof chatTitleMark === 'function' ? chatTitleMark() : '') + title + ' · orch';
   paintUpdated();
   paintSlowNote();  // a page's own slow word stays with that page
   // On a narrow screen the header is one row: workspace icon, page name, New ticket, "Menu · N".
@@ -803,7 +806,7 @@ function render(arrived = new Set()) {
   reconcile(document.getElementById('side-settings'), fragment(!snapshot && state.settings ? h('a', {className:'nav-item nav-icon-only', href:'#settings', 'aria-label':'Settings', title:'Settings', 'aria-current':here === '#settings' ? 'page' : null}, navIcon('settings')) : null,
     snapshot ? null : h('a', {className:'nav-item nav-icon-only', href:'#docs', 'aria-label':'Documentation', title:'Documentation', 'aria-current':here === '#docs' ? 'page' : null}, navIcon('book'))));
   if (changed) {
-    for (const [host, mounted] of mounts) { if (main.contains(host)) { mounted.destroy(); mounts.delete(host); } }
+    for (const [host, mounted] of mounts) { if (main.contains(host)) leaveMount(host, mounted); }
     main.replaceChildren();
   }
   // ORCH-576: where the board tiles are now, so they glide to their new place after this render
@@ -818,7 +821,7 @@ function render(arrived = new Set()) {
     throw err;
   }
   if (tileRects) boardGlide(main, tileRects);
-  for (const [host, mounted] of mounts) if (!host.isConnected) { mounted.destroy(); mounts.delete(host); }
+  for (const [host, mounted] of mounts) if (!host.isConnected) leaveMount(host, mounted);
   if (typeof armLoadMore === 'function') armLoadMore(main);  // lists draw more rows as their end scrolls into view (ORCH-523)
   if (typeof liveDockSync === 'function') liveDockSync();  // the layer of the live page, outside main
   if (typeof liveOpenFromAddress === 'function') liveOpenFromAddress(r);  // a ticket's address opens its session (ORCH-465)
@@ -828,6 +831,7 @@ function render(arrived = new Set()) {
   if (r.kind === 'chat' && typeof mountChatBoxes === 'function') mountChatBoxes(main);
   if (r.kind === 'space' && typeof mountSpaceChat === 'function') mountSpaceChat(main);  // the Chat tab's panes (pages/spacechat.js, ORCH-4227)
   if (r.kind === 'ticket' && typeof mountTicketDrops === 'function') mountTicketDrops(main);  // the drop place (pages/ticket.js, ORCH-4281)  // the Chat message box (pages/chat.js)
+  if (typeof mountOneChat === 'function') mountOneChat(main);  // the one chat of the Chat page and Review (pages/onechat.js, ORCH-4701)
   if (typeof mountLiveBrowse === 'function') mountLiveBrowse(main);
   if (r.kind === 'new') mountNewTicket(main);
   if (typeof startMount === 'function') startMount(main);  // every Start button (pages/start.js)
@@ -845,7 +849,7 @@ function render(arrived = new Set()) {
   const shown = shownAddon();
   if (shown) {
     if (activeAddon !== shown) startAddon(shown);
-    else if (!document.getElementById('addon-body')?.childNodes.length) paintAddon(shown);
+    else if (!document.getElementById('addon-body')?.childNodes.length || addonStoppedWas !== !!stoppedNotice(shown, true)) paintAddon(shown);
   } else {
     clearInterval(addonTimer); activeAddon = null;
   }
@@ -944,6 +948,7 @@ async function addonSet(name, on, tries = 24, pause = 1500, settle = true, again
   const result = await act('addon.set', {name, on}, {check:false});  // the server restarts: its click ids are gone
   if (snapshot || (!result.ok && result.status !== 0)) return result;
   if (result.ok && !settle) return result;
+  if (result.ok && on && typeof addonPeek === 'function') addonPeek(name);  // its page shows now, not after the wait
   return addonWait(name, async () => {
     const next = await afterRestart(boot, tries, pause);
     if (result.ok || !next) return result;
@@ -1041,7 +1046,7 @@ async function act(op, args, opts = {}) {
     } catch (err) {
       // No answer, or a cut one (ERR_CONTENT_LENGTH_MISMATCH): did the click go through?
       if (opts.check === false) throw err;
-      const lost = await actLost(id, boot);
+      const lost = await actLost(id, boot, opts.long);
       if (!lost.ok) return lost;
       succeeded = true;
       if (before) startedAt.set(args.ticket, Date.now());
@@ -1099,7 +1104,9 @@ function noteBoot(res) {
 }
 // The answer was lost: ask whether this id went through (a few tries, the server may still be at it). `boot`: the
 // run of the dashboard the click was sent to; "unknown" from another run (restarted meanwhile) cannot tell.
-async function actLost(id, boot, tries = 20, pause = 1500) {
+// `long`: a step that may run for an hour (a big file on its way out), longer than some browsers keep a call open: it is
+// looked at for as long as it runs (ORCH-5204).
+async function actLost(id, boot, long = false, tries = 20, pause = 1500) {
   for (let i = 0; i < tries; i++) {
     if (i) await new Promise(done => setTimeout(done, pause));
     let st = null;
@@ -1107,6 +1114,7 @@ async function actLost(id, boot, tries = 20, pause = 1500) {
       const res = await fetch('/api/act/status?id=' + encodeURIComponent(id), {cache:'no-store'});
       if (res.ok) st = await res.json();
     } catch (_) { /* not reachable yet */ }
+    if (long && st?.state === 'running') i = 0;
     if (!st || st.state === 'running') continue;
     if (st.state !== 'done') {
       if (!boot || st.boot !== boot) return {ok:false, status:0, text:LOST_UNKNOWN, lost:'unknown'};
@@ -1257,6 +1265,7 @@ function shortcutFor(e, typing, windowOpen) {
   return e.key === '/' ? 'search' : e.key === 'n' ? 'new' : '';
 }
 document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !e.defaultPrevented && route().kind === 'tickets' && bulkEscape(e.target)) { e.preventDefault(); return; }  // ORCH-5117
   const t = e.target, typing = !!(t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '')));
   const what = shortcutFor(e, typing, !!document.querySelector('dialog[open]'));
   if (!what || snapshot) return;
@@ -1276,7 +1285,8 @@ try {
   html.style.setProperty('--scrollbar-w', room + 'px');
 } catch (_) { /* no layout (a test page): the top bar keeps its own padding */ }
 document.getElementById('open-agent').hidden = snapshot;
-document.getElementById('open-agent').addEventListener('click', () => chatOpenAgent());
+// on a phone: the chat of what the page shows, over the whole screen (ORCH-4701, chatfollow.js); else the Chat page
+document.getElementById('open-agent').addEventListener('click', () => { if (!liveLayerPhone() || !chatFollowPhone()) chatOpenAgent(); });
 document.getElementById('report-problem').hidden = snapshot;
 document.getElementById('report-problem').addEventListener('click', () => reportOpen());
 const toggle = document.getElementById('menu-toggle');
@@ -1334,11 +1344,14 @@ function paintTabbar(here, needCount, needsWords) {
   const open = document.querySelector('.sidebar')?.dataset.open === 'true';
   const live = snapshot ? null : window.LiveBar?.tab?.(here) || null;
   const mark = window.DashHelpers.phoneTabMarks(here, open, live);  // E2E r12 #24: one marked tab
+  // ORCH-5724: Chat sits behind More; while its menu entry has a number or the New answer dot, More carries a dot
+  const chatMark = (state?.chat || state?.general) && typeof chatBadge === 'function' ? chatBadge() : null;
+  const moreMark = chatMark ? 'Chat: ' + (chatMark.getAttribute?.('aria-label') || 'something new') : '';
   const items = [{key:'home', label:'Home', href:'#home', current:mark.home}, {key:'tickets', label:'Tickets', href:'#tickets', current:mark.tickets},
     // ORCH-4002 (look M): Inbox is a tab of its own on the phone, between Tickets and Review
     !snapshot && state?.inbox ? {key:'inbox', label:'Inbox', href:'#inbox', current:mark.inbox, count:state.inbox.waiting || 0, countLabel:inboxWaitingWords()} : null,
     snapshot ? null : {key:'review', label:'Review', href:'#review', current:mark.review, count:needCount, countLabel:needsWords}, live ? {...live, current:mark.live, expanded:mark.live && live.expanded} : null,
-    {key:'more', label:'More', expanded:open, current:mark.more && !open, controls:'side-menu', testid:'tabbar-more', onClick:() => setMenu(document.querySelector('.sidebar').dataset.open !== 'true')}].filter(Boolean);
+    {key:'more', label:'More', expanded:open, current:mark.more && !open, dot:moreMark, controls:'side-menu', testid:'tabbar-more', onClick:() => setMenu(document.querySelector('.sidebar').dataset.open !== 'true')}].filter(Boolean);
   let bar = document.getElementById('tabbar');
   if (!bar || [...bar.children].map(c => c.dataset.tab).join() !== items.map(it => it.key).join()) {
     bar?.remove();
@@ -1615,6 +1628,7 @@ main.addEventListener('click', async event => {
       window.orch.toast(result.ok ? 'Removed.' : result.text, result.ok ? 'ok' : 'error');
       if (result.ok) { settingsBack = null; location.hash = '#settings/addons'; }
       render();
+      addonCatchUp();
     };
     settingsConfirm('Remove ' + addonRowLabel(addon) + '?', 'It is turned off and removed. Your tickets stay as they are. You can add it again any time.', '', 'Remove', send);
     return;
@@ -1635,7 +1649,8 @@ main.addEventListener('click', async event => {
   if (action === 'status-set') { await moveToLane(control.dataset.ticket, control.dataset.status, control); return; }
   if (action === 'keep-open') { control.closest('details')?.removeAttribute('open'); await keepOpen(control.dataset.ticket, control.dataset.on === '1'); return; }  // ORCH-2581
   if (action === 'bulk-set') { await bulkAction(control); return; }  // ORCH-2034: pick several (pages/tickets.js)
-  if (action === 'bulk-clear') { picked.clear(); render(); return; }
+  if (action === 'bulk-go') { bulkGo(control.dataset.ticket); return; }
+  if (action === 'bulk-clear') { bulkClear(event.detail === 0); return; }  // a mouse click never scrolls the page
   if (action === 'lane-up' || action === 'lane-down') { control.closest('details')?.removeAttribute('open'); await laneStep(control.dataset.ticket, control.dataset.lane, action === 'lane-up' ? -1 : 1); return; }
   if (action === 'view') {
     ticketView = ['board', 'calendar'].includes(control.dataset.view) ? control.dataset.view : 'list';
@@ -1698,13 +1713,14 @@ main.addEventListener('click', async event => {
     control.disabled = true;
     control.setAttribute('aria-busy', 'true');
     control.textContent = 'Starting…';
-    const result = await act('addon.start', {});
+    const result = await act('addon.start', control.dataset.name ? {name:control.dataset.name} : {});
     if (!result.ok) window.orch.toast(result.text, 'error');
     locks.delete('background');
     control.disabled = false;
     control.removeAttribute('aria-busy');
     control.textContent = was;
     render();
+    if (result.ok && shownAddon()) loadAddon(shownAddon());  // its view was read while it was stopped
   }
 });
 window.addEventListener('hashchange', async event => {

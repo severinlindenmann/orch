@@ -333,7 +333,7 @@ def main(root: Path, tid: str, n: int, sha: str, since: str | None) -> int:
         return end(
             "helper", "First look not made (the change is too big for one call): the helper reviews.", True
         )
-    if secretscan.find(diff, root):
+    if secretscan.find_in_diff(diff, root):  # each file as a file scan reads it (ORCH-5039)
         return end(
             "helper",
             "First look not made (the change looks like it holds a secret): the helper reviews.",

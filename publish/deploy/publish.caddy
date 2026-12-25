@@ -17,11 +17,11 @@
 # }
 __PUBLIC_ORIGIN__ {
 	header Strict-Transport-Security "max-age=31536000"
-	# one plain file may be 200 MB (ORCH-5069); everything else stays at 100 MB
-	@plain path /v1/files/raw
-	@rest not path /v1/files/raw
-	request_body @plain {
-		max_size 210MB
+	# shared files may be as big as ORCH_PUBLISH_MAX_FILE_MB, here up to 500 MB (ORCH-5204); apps and the rest 100 MB
+	@files path /v1/files /v1/files/*
+	@rest not path /v1/files /v1/files/*
+	request_body @files {
+		max_size 525MB
 	}
 	request_body @rest {
 		max_size 110MB

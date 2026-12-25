@@ -16,6 +16,7 @@ WF = ROOT / ".github" / "workflows"
 CI = (WF / "ci.yml").read_text(encoding="utf-8")
 W2W = (WF / "e2e-w2w.yml").read_text(encoding="utf-8")
 FLOWS = ["MSG-A", "MSG-B", "MSG-C", "MSG-D", "MSG-E", "MSG-F", "MSG-G", "MSG-H"]  # H: the new format to phones
+CHAT = ["MSG-CHAT"]  # ORCH-5124: a chat between two workspaces stays a chat (no browser; the two with one run nightly)
 # ORCH-2835: relay fan-out flows with no browser (e2e/scenarios_fanout.py); MSG-N: ORCH-2872
 FANOUT = ["MSG-K", "MSG-L", "MSG-N"]
 
@@ -119,7 +120,7 @@ def test_the_workflow_is_one_read_only_job_with_no_secrets_and_no_phone_walk():
     job = _job(W2W, "flows")
     assert "runs-on: ubuntu-latest" in job and "macos" not in W2W and "mobile.yml" not in W2W
     assert re.search(r"^    timeout-minutes: \d+", job, re.MULTILINE)
-    assert f"run: e2e/run.sh {','.join(FLOWS + FANOUT)} --mode local\n" in job
+    assert f"run: e2e/run.sh {','.join(FLOWS + FANOUT + CHAT)} --mode local\n" in job
     # the servers' build comes from the cache; only a run on develop writes it
     assert re.search(r"uses: Swatinem/rust-cache@[0-9a-f]{40}\s+#", job)
     assert "shared-key: e2e-w2w" in job
@@ -128,7 +129,7 @@ def test_the_workflow_is_one_read_only_job_with_no_secrets_and_no_phone_walk():
 
 def test_the_flows_exist_and_run_sh_builds_the_relay_for_them():
     text = (ROOT / "e2e" / "scenarios_w2w.py").read_text(encoding="utf-8")
-    for s in FLOWS:
+    for s in FLOWS + CHAT:
         assert f'@scenario("{s}", local_only=True)' in text, s
     fan = (ROOT / "e2e" / "scenarios_fanout.py").read_text(encoding="utf-8")
     for s in FANOUT:
