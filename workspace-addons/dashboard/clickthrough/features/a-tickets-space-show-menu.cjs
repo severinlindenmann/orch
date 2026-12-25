@@ -84,6 +84,15 @@ module.exports = {
       const t = await tick.boundingBox();
       must(t.x >= 0 && t.x + t.width <= width, `at ${width} px the tick Space tickets is off the screen: ${Math.round(t.x)} px`);
       await shot('show-menu-phone-' + width);
+      // it moves with its button when the page is scrolled
+      await page.setViewportSize({ width, height: 420 });
+      await page.evaluate(() => window.scrollBy(0, 60));
+      const moved = await page.evaluate(() => {
+        const at = sel => document.querySelector(sel).getBoundingClientRect();
+        return { y: window.scrollY, gap: at('.show-menu > .show-pop').top - at('[data-key="show-menu-btn"]').bottom };
+      });
+      must(moved.y > 0, `at ${width} px the page does not scroll, so the menu's place is not checked`);
+      must(moved.gap >= -1 && moved.gap <= 16, `at ${width} px the Show menu stays behind when the page scrolls: ${Math.round(moved.gap)} px from its button`);
       await page.keyboard.press('Escape');
       must(!(await tick.isVisible()), `at ${width} px Escape does not close the Show menu`);
     }
