@@ -150,8 +150,12 @@ def locked(
             fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY | _NOFOLLOW, 0o600)
             try:
                 os.write(fd, token)
-            finally:
+            except OSError:  # a full disk: no lock without a name stays behind
                 os.close(fd)
+                with contextlib.suppress(OSError):
+                    procs.unlink(lock)
+                raise
+            os.close(fd)
             break
         except PermissionError:
             # Windows: a lock another holder is deleting right now ("delete pending") refuses with EACCES
