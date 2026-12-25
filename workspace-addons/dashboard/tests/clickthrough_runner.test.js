@@ -547,6 +547,7 @@ test('after a click-through every file of the demo home is as seeded, except wha
 });
 
 test('turning an add-on on does not stop the clock of the other lane', { skip: process.platform === 'win32' }, async () => {
+  const { tools } = require('../clickthrough/run.cjs');
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-addon-'));
   try {
