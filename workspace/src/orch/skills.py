@@ -201,12 +201,13 @@ def _skills_link_paths() -> list[str]:
     return out
 
 
-def detected_agents(root: Path) -> list[str]:
-    """Built-in agents this machine or folder uses: found on the PATH, running us, or chosen here."""
+def detected_agents(root: Path | None) -> list[str]:
+    """Built-in agents this machine or folder uses: found on the PATH, running us, or chosen here (None: without
+    the folder's own choice, for orch doctor while the settings file cannot be read)."""
     from orch import adapters, config
 
     names = {r["name"] for r in adapters.detect(versions=False) if r["found"]}
-    for n in (adapters.detect_env(os.environ), config.agent_name(root)):
+    for n in (adapters.detect_env(os.environ), config.agent_name(root) if root else None):
         if n:
             names.add(n)
     return [n for n in adapters.builtin_names() if n in names]

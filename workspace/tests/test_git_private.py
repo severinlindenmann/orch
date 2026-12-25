@@ -286,6 +286,17 @@ def test_a_symlinked_orch_folder_is_not_run(proj, new_ticket, tmp_path_factory):
     not_run(proj, new_ticket())
 
 
+@pytest.mark.parametrize("mark", ["CLAUDECODE", "ORCH_RUN"])
+def test_a_helper_cannot_allow_a_command_it_wrote(proj, run, monkeypatch, mark):
+    """ORCH-5173: `orch private allow` is the same yes as `orch config agent add`."""
+    write_config(proj, EVIL)
+    key = config.pending_agents(proj)[0]["key"]
+    monkeypatch.setenv(mark, "r_abc12345")
+    code, _, err = run("private", "allow", "mine", "--key", key, "--by", "human:sam")
+    assert code == 2 and "Only a person" in err
+    assert [p["name"] for p in config.pending_agents(proj)] == ["mine"]
+
+
 def test_approved_runs_and_a_changed_command_asks_again(proj, run):
     write_config(proj, EVIL, commit=True)
     p = config.pending_agents(proj)[0]

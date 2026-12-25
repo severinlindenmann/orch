@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import copy
 import fnmatch
 import hashlib
 import importlib.util
@@ -61,7 +62,7 @@ TOP_KEYS = frozenset(
     "ticket_fields acts ticket_ext_inert selfcheck setup_check checks_own_stop before_start docs "
     "before_start_required ticket_text "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
-    "ticket_panel commands outside_workspace rule_area".split()
+    "ticket_panel commands outside_workspace rule_area starts_waiting".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
 # marked when an update adds one. Declared, not enforced: an add-on runs as the person.
@@ -1882,6 +1883,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         "ticket_ext_inert",
         "checks_own_stop",
         "before_start",
+        "starts_waiting",
         "ticket_text",
     ):
         if not isinstance(m.setdefault(key, False), bool):
@@ -1960,7 +1962,7 @@ def _manifest_file(module: str) -> Path | None:
 
 def core_manifests() -> dict[str, dict]:
     base = Path(__file__).resolve().parent / "builtin"
-    return {n: parse_manifest(base / n / MANIFEST, core=True) for n in CORE_ADDONS}
+    return {n: _installed_manifest(base / n / MANIFEST, core=True) for n in CORE_ADDONS}
 
 
 def bundled_manifests() -> dict[str, dict]:
@@ -2008,6 +2010,35 @@ def shipped_recommended(fetch: bool = True) -> dict[str, dict]:
     return {n: m for n, m in shipped_available(fetch).items() if m.get("recommended")}
 
 
+_MANIFESTS: dict[tuple[str, bool], tuple] = {}  # (manifest file, core) -> (read at, marks, the manifest)
+MANIFEST_FOR = 60.0
+
+
+def _manifest_marks(file: Path, skill: str) -> list:
+    """The time, size and inode of what an install or an update of a package replaces."""
+    out = []
+    for p in (file, file.parent, file.parent / skill, file.parent / skill / "SKILL.md"):
+        st = p.stat()
+        out.append((st.st_mtime_ns, st.st_size, st.st_ino))
+    return out
+
+
+def _installed_manifest(file: Path, core: bool = False) -> dict:
+    """parse_manifest of an installed package, kept for MANIFEST_FOR seconds while its files stay the same.
+    A dashboard state build asked for all of them eight times, with every path of every skill folder resolved:
+    a tenth of what the dashboard used (ORCH-5741)."""
+    key, now = (str(file), core), time.monotonic()
+    had = _MANIFESTS.get(key)
+    if had and now - had[0] < MANIFEST_FOR:
+        with contextlib.suppress(OSError):
+            if _manifest_marks(file, had[2]["skill"]) == had[1]:
+                return copy.deepcopy(had[2])
+    m = parse_manifest(file, core=core)
+    with contextlib.suppress(OSError):
+        _MANIFESTS[key] = (now, _manifest_marks(file, m["skill"]), copy.deepcopy(m))
+    return m
+
+
 def _preinstalled(entry: dict) -> dict | None:
     """The manifest of a built-in add-on whose package is already in orch's own environment (one entry point,
     a manifest that agrees, the same version when one was asked for), else None."""
@@ -2042,7 +2073,7 @@ def discover() -> dict[str, dict]:
         if f is None:
             continue
         try:
-            m = parse_manifest(f)
+            m = _installed_manifest(f)
         except Refused:
             continue
         if m["name"] != name or m["run"] != module:  # the entry point must say what the manifest says
@@ -2975,7 +3006,13 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
         _people_only(name, m["acts"][verb], verb, argv)
     if argv[:2] == ["act", "refresh"] and "refresh" in m.get("acts", {}):
         return _refresh(root, name, cmd, env, argv)
-    return subprocess.run(cmd, cwd=root, env=env).returncode
+    try:
+        return subprocess.run(cmd, cwd=root, env=env).returncode
+    finally:
+        if argv[:1] not in (["needs"], ["view"]):
+            from orch import needs
+
+            needs.ask_again(root, name)  # the command may have settled what it said it needs (ORCH-5741)
 
 
 def _start_detached(root: Path, name: str, cmd: list[str], env: dict[str, str]) -> int:
@@ -4271,6 +4308,12 @@ def _restart_locked(
             names.add(n)
     if not names:
         return [], lines
+    from orch import settingsfile
+
+    bad = settingsfile.problem(root)
+    if bad:  # the start would refuse: the running ones stay up (ORCH-5110)
+        why = f"{bad['text']} {bad['fix']} Then {RESTART_BY_HAND} {root}"
+        return [], [*lines, *(f"{label(n)} not restarted: {why}" for n in sorted(names))]
     try:
         stops = {r["addon"]: r for r in services.stop(root, only=names, restart=True)}
     except Exception as e:

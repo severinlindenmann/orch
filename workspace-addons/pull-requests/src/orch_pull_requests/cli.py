@@ -574,7 +574,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Taken out of the merge queue: {args.url}")
                 return 0
             raise Refused(f"{args.url} does not wait in the merge queue.")
-        from .runner import _release_fix, admit
+        from .runner import _release_fix, admit, move_clicked_up
 
         url = store.canonical(args.url)
         ticket = _ticket(root, args.ticket, url)
@@ -586,6 +586,7 @@ def main(argv: list[str] | None = None) -> int:
             first and old and old.get("state") == store.WAITING and not old.get("first")
         )  # --first on an entry already in line moves it to the front (ORCH-391)
         row, new = store.add(root, url, ticket, _actor(), first=first, **seen)
+        move_clicked_up(root, _github())  # a person said Merge on it already: it goes next (ORCH-6107)
         start_runner(root)
         if not args.wait:
             ahead = _ahead(store.read(root), url)
