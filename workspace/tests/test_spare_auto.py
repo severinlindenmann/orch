@@ -259,4 +259,8 @@ def test_files_that_steer_a_helper_are_held(tmp_path, path):
     git(tmp_path, "add", "-f", ".")
     git(tmp_path, *me)
 
+    (tmp_path / " ").write_text("a name that is only a space must not shift the list")
+    git(tmp_path, "add", "-f", ".")
+    git(tmp_path, *me, "--amend")
+
     assert spare_ticket.runs_itself(tmp_path, "HEAD~1..HEAD") == ([] if path == "a.mcp.json" else [path])

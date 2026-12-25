@@ -23,6 +23,7 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -145,18 +146,9 @@ def own_copy(root: Path, tid: str, project: str | None) -> Path:
 def from_base(folder: Path, base: str) -> None:
     """The copy starts from the newest commit of `base` on origin: the person's own folder may be days behind.
     A copy with work of its own keeps it as it is."""
-    if not spare.HOST_RE.match(base.replace("/", "-")):
-        raise Refused(f"{base} is not a branch name.")
-    try:
-        r = subprocess.run(
-            ["git", "fetch", "-q", "--no-tags", "origin", f"+refs/heads/{base}:refs/remotes/origin/{base}"],
-            cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
-            timeout=PUSH_S,
-        )  # fmt: skip
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise Refused(f"The newest {base} could not be fetched ({e}).") from None
-    if r.returncode != 0:
-        raise Refused(f"The newest {base} could not be fetched ({r.stderr.strip()[-200:]}).")
+    rc, err = safegit.origin("fetch", base, folder)
+    if rc != 0:
+        raise Refused(f"The newest {base} could not be fetched ({err[-200:]}).")
     if _git(folder, "rev-list", "--count", f"origin/{base}..HEAD").strip() != "0":
         return
     rc, _, err = safegit.run(["merge", "-q", "--ff-only", f"origin/{base}"], folder)
@@ -194,9 +186,15 @@ def runs_itself(folder: Path, *commits: str) -> list[str]:
     the folder, links and nested projects. commits: git's words for which commits, every one of them, not only
     the end result."""
     out = _git(folder, "log", "--raw", "-z", "--no-renames", "--format=", *commits)
-    parts = [p.lstrip("\n") for p in out.split("\0") if p.strip()]
+    # one record per change: ":<modes, ids, letter>" NUL "<path>" NUL; an empty line may stand before a record
+    parts = out.split("\0")
+    if parts.pop().strip() or len(parts) % 2:
+        raise Refused("git's list of the changed files could not be read.")
     held = []
-    for meta, path in zip(parts[0::2], parts[1::2], strict=False):
+    for raw, path in zip(parts[0::2], parts[1::2], strict=True):
+        meta = raw.lstrip("\n")
+        if not re.match(r":[0-7]{6} [0-7]{6} ", meta) or not path:
+            raise Refused("git's list of the changed files could not be read.")
         mode, low = meta.split()[1], path.casefold()  # the new mode: 120000 a link, 160000 a nested project
         if (
             mode in ("120000", "160000")
@@ -253,8 +251,7 @@ def pull_request(folder: Path, out: Path | None, base: str | None) -> str | None
             return 127, str(e)
         return r.returncode, (r.stdout if r.returncode == 0 else r.stderr).strip()
 
-    # no hooks: a pre-push hook could run the code that just came back
-    rc, text = call("git", "push", "-q", "--no-verify", "-u", "origin", branch)
+    rc, text = safegit.origin("push", branch, folder)
     if rc != 0:
         say(f"the push did not work: {text[-200:]}")
         return None
@@ -332,7 +329,7 @@ def start(root: Path, job: Job, began: Callable[[], None] | None = None) -> int:
     was = tickets.load(root, tid).get("status")
     rec, _ = runs.claim_routed(root, tid, BY, agent, "oneshot", pid=os.getpid())
     got: dict = {}
-    stay = False  # Working stays: the work is to be held and the question could not be asked
+    looked = False  # what came back was looked at; until then no helper may start in that folder
     try:
         # it works elsewhere: it takes none of the helper places here (runs_live.oneshot_alive)
         runs.set_process(root, tid, rec["run"], os.getpid(), spare=True)
@@ -353,11 +350,10 @@ def start(root: Path, job: Job, began: Callable[[], None] | None = None) -> int:
         # with a push: all it would add to origin, also commits an earlier run left in this copy
         which = ("HEAD", "--not", "--remotes=origin") if job.push else (f"{before}..HEAD",)
         held = runs_itself(folder, *which) if made else []
-        if held or (got.get("kept") and (made or _git(folder, "status", "--porcelain").strip())):
-            stay = True
+        if held or got.get("kept"):
             _hold(root, tid, folder, held)
-            stay = False
-        elif made and job.push and "out" in got:  # only when all of its work arrived
+        looked = True
+        if made and not held and job.push and "out" in got:  # only when all of its work arrived
             url = pull_request(folder, got.get("out"), job.base)
         record(root, tid, got.get("out"), url, rc)
         ended = f"Helper on a spare computer ended with code {rc}; " + (
@@ -368,7 +364,7 @@ def start(root: Path, job: Job, began: Callable[[], None] | None = None) -> int:
     finally:
         with contextlib.suppress(Refused, OSError):
             runs.release(root, tid, rec["run"])
-        if not stay:
+        if looked or not got.get("began"):  # else Working stays, which nothing starts by itself
             with contextlib.suppress(Refused, OSError, ValueError):
                 _back_in_line(root, tid, "ready" if got.get("began") else was)
 

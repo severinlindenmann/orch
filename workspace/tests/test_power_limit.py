@@ -389,6 +389,12 @@ OWN_RULE = {
     ("addons.py", "_restart_later"): "one restart of the services after a person's add-on command",
     ("pagesession.py", "start_detached"): "a page session a person opened",
     ("readworker.py", "__init__"): "a worker this process owns, reads and stops (not detached)",
+    (
+        "spare_auto.py",
+        "offer",
+    ): "one ticket to a spare computer, offered only by a dispatcher pass, the next at "
+    "the earliest STARTING_S later; it works elsewhere (a busy computer here is the reason for it), a ticket "
+    "goes once, and it never runs a dispatcher pass",
     ("seccall.py", "spawn"): "a worker this process owns and waits for (not detached)",
     ("walkcall.py", "spawn"): "one release walk script per walk of a release, started once by the release "
     "keeper (its call goes waiting -> started, never back), one at a time, stopped after WALK_TIMEOUT; it "
