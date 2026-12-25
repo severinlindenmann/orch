@@ -121,7 +121,11 @@ try {
   must((await shown('Off')).length === 0 && await page.locator('[data-older]').isVisible(), 'older ones are behind Earlier messages');
   const pane = page.locator('#b-thread .b-scroll'), top = () => pane.evaluate((el) => el.scrollTop);
   must(await until(async () => (await top()) > 1000), 'the chat opens at its end');
+  Object.assign(line, { delay: 1500, only: '/v1/phone/messages' });
   await pane.evaluate((el) => { el.scrollTop = 0; });
+  must(await until(async () => (await page.locator('[data-older]').innerText()) === 'Loading earlier messages…', 1400), 'the row says that it loads');
+  for (const [w, h] of [[1920, 1080], [1280, 800], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); await pane.evaluate((el) => { el.scrollTop = 0; }); await page.screenshot({ path: OUT + `/badline-2b-loading-${w}.png` }); }
+  Object.assign(line, { delay: 0, only: null });
   must(await until(async () => (await shown('Off')).join('|') === off.join('|')), 'scrolling up brings the older ones back, in order');
   const flood = await shown('Flood'); must(flood.length === 130 && flood[0] === 'Flood 1' && flood[129] === 'Flood 130', 'and nothing between is missing or out of order');
   must((await top()) > 300, 'what the person was reading stays in view');

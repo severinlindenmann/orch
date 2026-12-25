@@ -372,10 +372,10 @@
     if (typed) typed();
     growBox();
     if (ns && keep == null && (V.kind === 'chat' || V.kind === 'group')) ns.scrollTop = ns.scrollHeight;
-    if (ns) ns._top = ns.scrollTop; // where this drawing put it (loadOlder waits for the person's own scroll)
     // one filled button per screen: Send steps back while a card in the pane has its own main button
     const send = pane.querySelector('[data-composer] button[type=submit]');
     if (send) { const quiet = !!pane.querySelector('.b-scroll .btn.primary'); send.classList.toggle('primary', !quiet); send.classList.toggle('outline', quiet); }
+    if (ns) ns._top = ns.scrollTop; // where this drawing put it (loadOlder waits for the person's own scroll)
     if (pfocus) pfocus();
     if (V.kind === 'view') pinsPlace();
     mentionList(); playerRender(); settingsOnce();
