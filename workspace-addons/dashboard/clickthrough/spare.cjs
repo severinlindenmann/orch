@@ -29,23 +29,41 @@ async function send(words, out, { big = false, run = spareMac.run, log = console
   return code;
 }
 
-/** On the spare Mac, before the run: the pinned Playwright with its browser, and a git folder (the copy has none, and
- *  the update click-through asks git which commit this is). Returns the folder for the pictures: the one the call
- *  names is on the asking computer. */
-function prepare(repo = spareMac.REPO) {
+/** Is every folder `playwright install --dry-run` names already there? Then there is nothing to install. */
+function browserThere(plan, exists = fs.existsSync) {
+  const folders = [...plan.matchAll(/^\s*Install location:\s*(.+?)\s*$/gm)].map(m => m[1]);
+  return folders.length > 0 && folders.every(f => exists(f));
+}
+
+/** The pinned Playwright with its browser, in a folder that stays between runs. Returns its node_modules (PW_DIR). */
+function playwright(repo = spareMac.REPO) {
   const version = pinned(repo);
   const dir = path.join(repo, 'node_modules', '.playwright', version);   // ignored by git: kept between runs
   const quiet = { cwd: dir, stdio: ['ignore', 'ignore', 'inherit'] };
   fs.mkdirSync(dir, { recursive: true });
   if (!fs.existsSync(path.join(dir, 'node_modules', 'playwright', 'package.json'))) {
-    console.log(`installing Playwright ${version}`);
+    console.error(`installing Playwright ${version}`);
     fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"clickthrough","private":true}');
     execFileSync('npm', ['install', '--no-audit', '--no-fund', `playwright@${version}`], quiet);
   }
-  execFileSync('node', [path.join('node_modules', 'playwright', 'cli.js'), 'install', 'chromium'], quiet);   // there already: nothing to do
-  process.env.PW_DIR = path.join(dir, 'node_modules');
+  // The browser is the spare Mac admin's (its folder is not ours to write): `install` then stops at its lock file
+  // although the browser is there (ORCH-5343). So ask first, and install only what is missing.
+  const cli = path.join('node_modules', 'playwright', 'cli.js');
+  const plan = execFileSync('node', [cli, 'install', '--dry-run', 'chromium'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+  if (!browserThere(plan)) execFileSync('node', [cli, 'install', 'chromium'], quiet);
+  return path.join(dir, 'node_modules');
+}
+
+/** On the spare Mac, before the run: the pinned Playwright with its browser, and a git folder (the copy has none, and
+ *  the update click-through asks git which commit this is). Returns the folder for the pictures: the one the call
+ *  names is on the asking computer. */
+function prepare(repo = spareMac.REPO) {
+  process.env.PW_DIR = playwright(repo);
   spareMac.gitFolder(repo);
   return path.join(repo, PICTURES);
 }
 
-module.exports = { PICTURES, pinned, prepare, send };
+module.exports = { PICTURES, browserThere, pinned, playwright, prepare, send };
+
+// node spare.cjs: for another browser run on a spare Mac (the story run, e2e/scenarios_story.py): the folder for PW_DIR
+if (require.main === module) console.log(playwright());
