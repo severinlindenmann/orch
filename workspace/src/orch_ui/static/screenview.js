@@ -110,7 +110,11 @@
       try { kit = await o.load(); } catch (e) { if (here()) ended({why: 'The live view did not load. Try again.'}, next); return; }
       if (!here()) return;
       channel = {binaryType: 'arraybuffer', protocol: '', readyState: 'open', onopen: null, onmessage: null, onerror: null, onclose: null,
-        send: d => { if (here() && link) link.send(d instanceof Uint8Array ? d.slice() : new Uint8Array(d.slice(0))); }, close() { this.readyState = 'closed'; }};
+        send: d => { if (here() && link) link.send(d instanceof Uint8Array ? d.slice() : new Uint8Array(d.slice(0))); }, close() {
+          if (this.readyState === 'closed') return;
+          this.readyState = 'closed';
+          Promise.resolve().then(() => { if (this.onclose) this.onclose({code: 1000, reason: '', wasClean: true}); });  // noVNC waits for it
+        }};
       const mineChannel = channel;
       link = o.connect(next, !!move, {
         data: bytes => {
@@ -154,7 +158,11 @@
     }
     const keys = ch => { const n = ch.codePointAt(0); return n < 32 ? 0 : n < 256 ? n : 0x01000000 | n; };
     el.addEventListener('keydown', e => {
-      if (!driving()) return;
+      if (!driving()) {
+        // a letter typed on the watched picture is meant for the site: it must not run one of the page's own shortcuts
+        if (pic.contains(e.target) && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) e.stopImmediatePropagation();
+        return;
+      }
       if (e.key === 'F6') { e.preventDefault(); e.stopImmediatePropagation(); const first = acts.querySelector('button'); if (first) first.focus(); return; }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'v') e.stopImmediatePropagation();  // the paste itself comes next
     }, true);

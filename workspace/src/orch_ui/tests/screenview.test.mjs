@@ -15,6 +15,7 @@ class Node_ {
   addEventListener(t, f) { (this.l[t] ||= []).push(f); }
   emit(t, e) { for (const f of this.l[t] || []) f(e); }
   querySelector(tag) { return this.children.find(c => c.tag === tag) || null; }
+  contains(n) { return n === this || this.children.some(c => typeof c !== 'string' && c.contains(n)); }
   focus() { this.focused = true; }
 }
 globalThis.window = {};
@@ -30,7 +31,7 @@ const settle = async () => { for (let i = 0; i < 6; i += 1) await Promise.resolv
 function setup() {
   const links = [], keys = [], shown = [];
   class RFB {
-    constructor(_el, ch) { this.l = {}; shown.push(this); ch.onmessage = () => {}; }
+    constructor(_el, ch) { this.l = {}; this.ch = ch; shown.push(this); ch.onmessage = () => {}; }
     addEventListener(t, f) { this.l[t] = f; }
     sendKey(...k) { keys.push(k); }
     focus() {} disconnect() {}
@@ -50,10 +51,14 @@ test('it opens to watch, without input; Control opens a second view that types a
   assert.equal(links[0].mode, 'watch');
   assert.equal(shown[0].viewOnly, true);
   assert.match(v.el.textContent, /You are watching\. Nothing you press reaches the browser\./);
+  let told = 0;
+  shown[0].ch.onclose = () => { told += 1; };
+  shown[0].ch.close(); shown[0].ch.close();
   press(v, 'Control');
   assert.equal(links[0].closed, true);
   await live({state: 'person', epoch: 3, mine: true});
   assert.deepEqual([links[1].mode, links[1].move, shown[1].viewOnly, v.el.dataset.full], ['control', false, false, 'true']);
+  assert.equal(told, 1, 'noVNC hears once that its channel closed');
   assert.match(v.el.textContent, /Your sign-in stays, and helpers can use it\./);
   press(v, 'Give back');
   assert.deepEqual(links[1].acts, [['give', 3]]);
@@ -103,6 +108,12 @@ test('in control: F6 leaves, a paste is typed without Ctrl, while watching no ke
   const paste = {preventDefault() {}, clipboardData: {getData: () => 'pä€\n'}};
   v.el.emit('paste', paste);
   assert.deepEqual(keys, []);
+  let kept = 0;
+  const pic = v.el.children[1].children[0], letter = (target, more) => v.el.emit('keydown', {key: 'n', target, stopImmediatePropagation() { kept += 1; }, ...more});
+  letter(pic);
+  assert.equal(kept, 1, 'a letter on the picture runs no shortcut of the page');
+  letter(v.el.children[0]); letter(pic, {ctrlKey: true});
+  assert.equal(kept, 1, 'the page keeps its own keys everywhere else');
   press(v, 'Control');
   await live({state: 'person', epoch: 2, mine: true});
   let stopped = 0;

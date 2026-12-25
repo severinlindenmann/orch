@@ -83,7 +83,7 @@ function screenHide(ticket, on) { if (on) liveScreen.hidden.add(ticket); else li
 // The view's place in the ticket, above its steps; after Hide one quiet button.
 function screenHost(id) {
   if (!screenHere(id)) return null;
-  if (liveScreen.hidden.has(id)) return h('div', {'data-key':'screen-off-' + id}, h('button', {type:'button', className:'btn ghost sm', onClick:() => screenHide(id, false)}, 'Watch the browser'));
+  if (liveScreen.hidden.has(id)) return h('div', {'data-key':'screen-off-' + id}, h('button', {type:'button', className:'btn ghost sm', 'data-screen-show':id}, 'Watch the browser'));
   return h('div', {className:'bview-host', 'data-live-screen':id, 'data-key':'screen-' + id});
 }
 function screenSection() {
@@ -106,4 +106,5 @@ function mountLiveScreen() {
   if (s.ui.el.parentNode !== host) host.replaceChildren(s.ui.el);
   if (typeof mounts === 'object' && !mounts.has(host)) mounts.set(host, {destroy() {}});
 }
+if (typeof document === 'object') document.addEventListener('click', e => { const b = e.target.closest?.('[data-screen-show]'); if (b) screenHide(b.dataset.screenShow, false); });
 if (typeof module === 'object' && module.exports) module.exports = {liveScreen, screenParts, screenConnect, screenHere, screenHost, screenSection, screenHide, mountLiveScreen, SCREEN_RENEW_EVERY};

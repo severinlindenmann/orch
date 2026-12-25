@@ -185,6 +185,10 @@ def test_a_helpers_page_opens_nothing_over_the_person():
         await made("helper")
         door.claim("helper", "t_1")
         door.free.clear()
+        await made("late")  # a helper's last command still finishing: its tab has no opener
+        assert not door.persons
+        door.claim("late", "t_1")
+        door.theirs = True
         await made("mine")
         await made("signin", "mine")
         assert door.persons == {"mine", "signin"} and not calls
@@ -192,7 +196,10 @@ def test_a_helpers_page_opens_nothing_over_the_person():
         await made("planted2", "planted")
         closed = [t for m, t in calls if m == "Target.closeTarget"]
         assert closed == ["planted", "planted2"] and ("Target.activateTarget", "mine") in calls
-        assert door.persons == {"mine", "signin"} and door.tabs_of("t_1") == ["helper"]
+        assert door.persons == {"mine", "signin"} and door.tabs_of("t_1") == ["helper", "late"]
+        await made("later")  # Chromium answered only now
+        door.claim("later", "t_1")
+        assert door.persons == {"mine", "signin"}
 
     asyncio.run(go())
 

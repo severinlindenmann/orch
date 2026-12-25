@@ -487,6 +487,7 @@ class Door:
         self.context = ""
         self.opening = 0
         self.persons: set[str] = set()  # pages of the person's time in control, also closed ones
+        self.theirs = False  # what opens now is the person's: every helper's command is over
 
     # ------------------------------------------------------------------ the browser's side
 
@@ -551,13 +552,13 @@ class Door:
             if not ticket:
                 opener = info.get("openerId") or ""
                 new = method == "Target.targetCreated"
-                if new and self.held and opener and opener not in self.persons:
+                if new and self.theirs and opener and opener not in self.persons:
                     # a helper's page opened it over the person's: never where they type a password. What it opens
                     # itself has an opener that is not the person's either, so it closes too.
                     self._spawn(self._reject(tid))
-                elif new and (self.held or opener in self.persons):
+                elif new and (self.theirs or opener in self.persons):
                     self.persons.add(tid)
-                    if not self.held:  # opened by a page that was just closed
+                    if not self.theirs:  # opened by a page that was just closed
                         self._spawn(self._close(tid))
                 elif tid not in self.persons and self.owner.get(opener):
                     self.claim(tid, self.owner[opener])
@@ -613,6 +614,9 @@ class Door:
     def claim(self, tid: str, ticket: str) -> None:
         """The tab is this ticket's from now on, and so is every tab it opened before anyone knew that."""
         self.owner[tid] = ticket
+        if tid in self.persons:  # a helper's tab that came late: never the person's, never on top of them
+            self.persons.discard(tid)
+            self._spawn(self._person_in_front())
         if tid in self.infos:
             self._log_host(tid, ticket)
         for c in list(self.clients):
@@ -633,6 +637,13 @@ class Door:
             raise Refuse(
                 f"The browser has {MAX_TABS} tabs open, the most it may have. Close one you no longer need."
             )
+        # to its end also when the helper goes meanwhile: a tab nobody claimed would look like the person's own
+        made = asyncio.ensure_future(self._make_tab(ticket, params))
+        self.tasks.add(made)
+        made.add_done_callback(self._done)
+        return await asyncio.shield(made)
+
+    async def _make_tab(self, ticket: str, params: dict) -> str:
         allowed = ("url", "width", "height", "newWindow", "background")
         self.opening += 1
         try:
@@ -643,9 +654,9 @@ class Door:
             if tid not in self.infos:
                 info = (await self.link.call("Target.getTargetInfo", {"targetId": tid}))["targetInfo"]
                 self.infos.setdefault(tid, info)
+            self.claim(tid, ticket)
         finally:
             self.opening -= 1
-        self.claim(tid, ticket)
         return tid
 
     # ------------------------------------------------------------------ a person has the browser (hold.py)
@@ -658,7 +669,7 @@ class Door:
         """No helper reaches the browser when this returns. What a helper has under way gets a moment to finish."""
         self.free.clear()
         self.waited = {c.ticket for c in self.clients}
-        self.persons = set()
+        self.persons, self.theirs = set(), False
         deadline = asyncio.get_running_loop().time() + FINISH_SECONDS
         while any(c.link and c.link.waiting for c in self.clients) and (
             asyncio.get_running_loop().time() < deadline
@@ -672,8 +683,12 @@ class Door:
         for c in gone:
             c.task.cancel()
         await asyncio.gather(*(c.task for c in gone), return_exceptions=True)
+        while self.opening and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.05)
+        self.theirs = True
 
     def release(self) -> None:
+        self.theirs = False
         self.free.set()
 
     async def persons_window(self) -> None:
@@ -711,6 +726,9 @@ class Door:
 
     async def _reject(self, tid: str) -> None:
         await self._close(tid)
+        await self._person_in_front()
+
+    async def _person_in_front(self) -> None:
         for t in list(self.persons & self.infos.keys()):
             if await self._shows(t):
                 await self.link.call("Target.activateTarget", {"targetId": t})

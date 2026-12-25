@@ -12,6 +12,7 @@ global.browseOn = () => true;
 global.browseList = {doc: {screen: {tickets: ['t_abc123'], control: 'helper'}}};
 global.h = (tag, props, ...kids) => ({tag, props: props || {}, kids});
 let painted = 0;
+global.document = {addEventListener: (_t, f) => { global.clicked = f; }};
 global.render = () => { painted += 1; };
 global.setInterval = (f, ms) => { global.renew = {f, ms}; return 1; };
 global.clearInterval = () => {};
@@ -86,7 +87,8 @@ test('it shows on the ticket whose helper has a page there; Hide leaves one butt
   ls.screenHide('t_abc123', true);
   const b = ls.screenHost('t_abc123').kids[0];
   assert.equal(b.kids[0], 'Watch the browser');
-  b.props.onClick();
+  assert.ok(!Object.keys(b.props).some(k => /^on/i.test(k)), 'h() would make it an inline handler, which the page refuses');
+  global.clicked({target:{closest:() => ({dataset:{screenShow:b.props['data-screen-show']}})}});
   assert.equal(ls.screenHost('t_abc123').props['data-live-screen'], 't_abc123');
   assert.equal(painted, 2);
 });
