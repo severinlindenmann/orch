@@ -8,7 +8,9 @@ minutes of scenarios without these two). `all` stays the whole set in one go for
 
 from __future__ import annotations
 
-LONG = ("A24", "QUEUE-1")  # minutes each: they run together as their own part
+# minutes each: they run together as their own part. MSG-STORY (about 5 minutes, ORCH-5736) is here because `rest`
+# already took 42 of its 60 minutes and `long` 20 (nightly of 24 Dec 2026, run 51499579465).
+LONG = ("A24", "QUEUE-1", "MSG-STORY")
 PARTS = ("rest", "long")  # together: exactly `all`
 ALONE = "V3-SIM"  # a long-lived harness, only by name
 HARNESSES = (ALONE, "MSG-SIM")  # every harness that never ends by itself (MSG-SIM: the W2W phone run, ORCH-2530)
