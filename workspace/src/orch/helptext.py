@@ -429,7 +429,7 @@ NEXT = {
     "publish invite": "open the folder in your helper; it is connected to publish.",
     "relay invite": "open the folder in your helper, or run the printed lines on the other computer.",
     "addon check": "fix what it lists, then: orch addon add <name>",
-    "addon new": "write its commands in main.py, then: orch addon check ./.orch/own-addons/<name>",
+    "addon new": "fill in main.py and orch-addon.toml, then: orch addon check ./.orch/own-addons/<name>",
     "config get": "change one: orch config set <key> <value>",
     "ticket status": "orch ticket list",
     "ticket show": 'orch check add <ticket> "<step>"  (one task per step)',
