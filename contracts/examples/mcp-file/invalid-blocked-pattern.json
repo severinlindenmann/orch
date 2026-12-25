@@ -1,0 +1,11 @@
+{
+ "schema": "orch.mcp/1",
+ "servers": {
+  "crm": {
+   "url": "https://mcp.crm.example/sse",
+   "blocked_tools": [
+    "delete_*"
+   ]
+  }
+ }
+}

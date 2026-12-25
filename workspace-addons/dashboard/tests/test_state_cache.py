@@ -338,7 +338,7 @@ def _titles(state):
     return {t.get("title") for t in state["tickets"]}
 
 
-def test_first_request_after_the_warm_build_holds_a_ticket_made_since(ws, counted):
+def test_first_request_after_the_warm_build_holds_a_ticket_made_since(ws, monkeypatch):
     """ORCH-3504 (Windows walk R75): `orch init --recommended` started the dashboard, its warm build ran before the
     first ticket existed, and the first page request got that old copy (No tickets yet for 3-5 s). The first
     request waits for one build when the files changed since the warm copy."""
@@ -348,12 +348,17 @@ def test_first_request_after_the_warm_build_holds_a_ticket_made_since(ws, counte
     cache = state_cache.StateCache(ws, None, revisions)
     try:
         cache.get(request=False)  # the start's warm build (server.warm)
+        real, patched = state_cache.load_state, []
+        real_patch = state_cache.patch_ticket
+        monkeypatch.setattr(state_cache, "load_state", lambda *a, **kw: (time.sleep(2), real(*a, **kw))[1])
+        monkeypatch.setattr(state_cache, "patch_ticket", lambda *a: patched.append(a[-1]) or real_patch(*a))
         _new_ticket(ws, "t_madelater1", "Made after init")
+        began = time.monotonic()
         state, _age = cache.get()
-        assert "Made after init" in _titles(state)
-        n = len(counted)
-        cache.get()  # a second request at once: served from the copy, no build waited for
-        assert len(counted) == n
+        again, _age = cache.get()  # a second request at once
+        assert "Made after init" in _titles(state) and "Made after init" in _titles(again)
+        # neither waited for a whole build, and the ticket was read once (ORCH-4802)
+        assert time.monotonic() - began < 1.5 and patched == ["t_madelater1"]
     finally:
         revisions.close()
         cache.close()
@@ -400,11 +405,57 @@ def test_a_slow_build_after_a_rest_is_waited_for_at_most_rest_wait(ws, monkeypat
         real = state_cache.load_state
         monkeypatch.setattr(state_cache, "load_state", lambda *a, **kw: (time.sleep(2), real(*a, **kw))[1])
         monkeypatch.setattr(state_cache, "REST_WAIT", 0.2)
-        _new_ticket(ws, "t_madelater3", "Slow")
+        for n in range(state_cache.REST_PATCH + 1):  # too many to read into the copy: the whole build
+            _new_ticket(ws, f"t_madeslow{n}", "Slow")
         began = time.monotonic()
         state, _age = cache.get()
         assert time.monotonic() - began < 1.5, "the old copy after REST_WAIT, not the whole build"
         assert "Slow" not in _titles(state)
+    finally:
+        revisions.close()
+        cache.close()
+
+
+def test_a_few_changed_tickets_after_a_rest_are_on_the_first_page_without_a_whole_build(ws, monkeypatch):
+    """ORCH-4802: the first page after a rest waited for a whole build (10-18 s on a big, busy computer). The
+    few tickets that changed are read into the copy instead; the whole build follows on the event stream."""
+    from orch_dashboard import events
+
+    revisions = events.Revisions(ws)
+    cache = state_cache.StateCache(ws, None, revisions)
+    try:
+        cache.get(request=False)
+        real, built = state_cache.load_state, threading.Event()
+        monkeypatch.setattr(
+            state_cache, "load_state", lambda *a, **kw: (time.sleep(2), real(*a, **kw), built.set())[1]
+        )
+        _new_ticket(ws, "t_madelater6", "Made while away")
+        src = ws / ".orch" / "tickets" / "t_7k3f9q.json"
+        doc = json.loads(src.read_text())
+        doc["title"] = "Renamed while away"
+        src.write_text(json.dumps(doc))
+        began = time.monotonic()
+        state, _age = cache.get()
+        assert time.monotonic() - began < 1.5 and not built.is_set()
+        assert {"Made while away", "Renamed while away"} <= _titles(state)
+        assert built.wait(10), "the whole build follows"
+    finally:
+        revisions.close()
+        cache.close()
+
+
+def test_a_changed_chat_after_a_rest_still_waits_for_the_whole_build(ws):
+    from orch_dashboard import events
+
+    revisions = events.Revisions(ws)
+    cache = state_cache.StateCache(ws, None, revisions)
+    try:
+        cache.get(request=False)
+        src = json.loads((ws / ".orch" / "tickets" / "t_7k3f9q.json").read_text())
+        src.update(id="t_chatchat", title="Chat", general=True)
+        (ws / ".orch" / "tickets" / "t_chatchat.json").write_text(json.dumps(src))
+        state, _age = cache.get()
+        assert "Chat" not in _titles(state)
     finally:
         revisions.close()
         cache.close()
@@ -604,6 +655,31 @@ def test_a_copy_kept_before_an_add_on_was_added_or_removed_is_never_served(ws):
     assert state_cache.read_saved(ws)["state"]["rev"] == "new"
 
 
+@pytest.mark.parametrize("in_background", [False, True])
+def test_a_copy_built_before_an_add_on_was_added_is_never_served(ws, monkeypatch, in_background):
+    """`orch addon add dashboard` starts the dashboard, and `orch addon add automation` comes while its first build
+    runs or before the copy is written: the copy has the old tabs, so it carries the add-ons of its build (e2e A8)."""
+    on = ws / ".orch" / "addons.json"
+    on.write_text(json.dumps({"active": {"dashboard": {}}}), encoding="utf-8")
+
+    def build(root, **k):
+        on.write_text(json.dumps({"active": {"dashboard": {}, "automation": {}}}), encoding="utf-8")
+        return {"tickets": [], "rev": "old", "addons": []}
+
+    monkeypatch.setattr(state_cache, "load_state", build)
+    cache = state_cache.StateCache(ws, "orch")
+    if in_background:
+        cache.kick()  # the builder's own way to store a build (_store_build)
+    else:
+        cache.get(request=False)
+    until = time.monotonic() + 5
+    while (cache.saving or not state_cache._saved_path(ws).is_file()) and time.monotonic() < until:
+        time.sleep(0.01)
+    assert state_cache._saved_path(ws).is_file()
+    assert state_cache.read_saved(ws) is None
+    cache.close()
+
+
 def test_without_a_kept_copy_the_first_page_waits_for_the_warm_build(ws, monkeypatch):
     release, began = _held_build(monkeypatch, ws)
     cache = state_cache.StateCache(ws, "orch")
@@ -630,7 +706,9 @@ def test_the_copy_is_kept_at_most_once_a_minute_and_never_looks_like_a_change(ws
     from orch_dashboard import events
 
     writes = []
-    monkeypatch.setattr(state_cache, "write_saved", lambda root, state: writes.append(state["rev"]))
+    monkeypatch.setattr(
+        state_cache, "write_saved", lambda root, state, addons=None: writes.append(state["rev"])
+    )
     cache = state_cache.StateCache(ws, "orch")
     state = load_state(ws)
     cache._store(state, "a", began=time.monotonic())
@@ -785,3 +863,47 @@ def test_page_scripts_include_the_speed_chip(server):
     page = web_file("index.html").decode()
     assert page.index('src="session.js"') < page.index('src="speed.js"') < page.index('src="kit/icons.js"')
     assert 'id="speed-chip"' in page and page.index('id="topbar-build"') < page.index('id="speed-chip"')
+
+
+def test_after_a_rest_the_open_page_is_told_when_the_whole_state_is_there(ws, monkeypatch):
+    """ORCH-4802: the first view holds the changed ticket; what else changed (a run, say) comes with the whole
+    build, which the event stream announces without anybody doing anything."""
+    from orch_dashboard import events
+    from orch_dashboard.server import make_server
+
+    srv = make_server(ws, 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    server, cache = f"http://127.0.0.1:{srv.server_address[1]}", srv.state_cache
+
+    def get():
+        return _get(server + "/api/state")[0]
+
+    get()
+    real = state_cache.load_state
+    hold = threading.Event()
+
+    def slow(*a, **kw):
+        hold.wait(10)
+        state = real(*a, **kw)
+        return {**state, "rev": state["rev"] + "-whole", "whole": True}
+
+    monkeypatch.setattr(state_cache, "load_state", slow)
+    with urllib.request.urlopen(server + "/api/events", timeout=15) as stream:
+
+        def next_rev():
+            while True:
+                line = stream.readline()
+                if line.startswith(b"data: "):
+                    return line[6:].strip().decode()
+
+        next_rev()
+        cache.requested -= events.ATTENTION + 1
+        _new_ticket(ws, "t_madelater8", "Made while away")
+        first = get()
+        assert "Made while away" in _titles(first) and not first.get("whole")
+        hold.set()
+        deadline = time.monotonic() + 10
+        while not get().get("whole"):
+            assert next_rev() and time.monotonic() < deadline
+    srv.shutdown()
+    srv.server_close()

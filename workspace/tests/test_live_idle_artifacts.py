@@ -77,15 +77,10 @@ def test_a_ticket_done_for_an_hour_keeps_its_recently_used_session(proj, run, cl
 
 
 @pytest.mark.parametrize("status", ["done", "dropped"])
-@pytest.mark.parametrize("open_before,shut", [(3, False), (4, True)])
-def test_a_closed_ticket_session_makes_room_only_at_about_five_open(
-    proj, run, closed, status, open_before, shut
-):
-    """ORCH-3974: idle 30 min on a closed ticket stays with four open; closes once five are open."""
-    assert runs_live.CROWDED_AT == 5
-    for _ in range(open_before):
-        _live(proj, run, "working", 1)
-    tid = _live(proj, run, "idle", 30)
+@pytest.mark.parametrize("age,shut", [(9, False), (11, True)])
+def test_a_closed_ticket_session_ends_after_ten_minutes(proj, run, closed, status, age, shut):
+    """ORCH-4721: however many sessions are open."""
+    tid = _live(proj, run, "idle", age)
     tickets.set_status(proj, tid, status, "human:t")
     assert runs_live.cleanup(proj) == ([tid] if shut else [])
 
@@ -191,11 +186,11 @@ def test_the_start_prompt_and_skill_point_at_the_folder(proj, run):
     assert "orch ticket artifacts-dir" in text and "unless the person" in text
 
 
-def test_init_prints_the_permission_mode_in_one_line(proj, run):
-    code, out, _ = run("init", "--yes")
+def test_init_json_says_the_permission_mode_in_one_line(proj, run):
+    code, out, _ = run("init", "--yes", "--json")  # people read it in orch doctor (ORCH-4900)
     assert code == 0
-    assert [ln for ln in out.splitlines() if ln.startswith("Permissions")] == [
-        "Permissions auto: agents work on their own and the tool checks risky steps "
+    assert [ln for ln in json.loads(out)["details"] if ln.startswith("Permissions")] == [
+        "Permissions auto: helpers work on their own and the tool checks risky steps "
         "(change: orch config set workspace.permissions ask|auto|full)"
     ]
 
@@ -243,11 +238,11 @@ def test_review_session_closes_after_ten_minutes_when_sessions_are_full(
     assert runs_live.cleanup(proj) == ([tid] if shut else [])
 
 
-def test_review_session_stays_warm_the_hour_when_there_is_room(proj, run, closed):
-    """fb4: Continue on a Review ticket keeps its session an hour, unless the sessions are full."""
-    tid = _live(proj, run, "idle", 30)
+def test_review_session_ends_also_when_there_is_room(proj, run, closed):
+    """ORCH-4721: ten quiet minutes for a quick word, then a session ends at Review."""
+    tid = _live(proj, run, "idle", 11)
     tickets.set_status(proj, tid, "review", "human:t")
-    assert runs_live.cleanup(proj) == []
+    assert runs_live.cleanup(proj) == [tid]
 
 
 def test_a_working_session_on_a_review_ticket_still_counts(proj, run):
@@ -286,13 +281,13 @@ def test_a_set_limit_queues_the_start_and_names_where_to_change_it(proj, run):
             proj, tid, "human:t", "claude", fresh=False, take_over=False, busy_text="start it"
         )
     msg = str(e.value)
-    assert "Settings > Helper > Helpers at once" in msg and "orch run stop" not in msg
+    assert "Settings > Limits > Helpers at once" in msg and "orch run stop" not in msg
     assert msg.startswith("2 helpers are working at once") and runs_live.ref(proj, tid) in msg
     assert [i["via"] for i in runs.undelivered(proj, tid)] == ["slots"]  # waits in line for a slot
 
 
 @pytest.mark.parametrize(
-    "value,want", [("3", 3), ("10", 10), ("2", 2), ("none", None), ("off", None), ("0", None)]
+    "value,want", [("3", 3), ("10", 10), ("20", 20), ("2", 2), ("none", None), ("off", None), ("0", None)]
 )
 def test_live_max_setting_values(proj, value, want):
     config.set_live_max(proj, "5")
@@ -302,7 +297,7 @@ def test_live_max_setting_values(proj, value, want):
         assert "live_max" not in config.path(proj).read_text(encoding="utf-8")  # no limit = no line
 
 
-@pytest.mark.parametrize("value", ["1", "11", "-2", "many", ""])
+@pytest.mark.parametrize("value", ["1", "21", "-2", "many", ""])
 def test_live_max_refuses_other_values(proj, value):
     from orch.errors import Refused
 

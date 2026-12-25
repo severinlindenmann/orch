@@ -201,6 +201,76 @@ def test_the_waiting_line_skips_a_held_ticket(proj, new_ticket, outside, monkeyp
     assert starts == []
 
 
+def _queued_start(proj, tid):
+    return next(i["start"] for i in runs.undelivered(proj, tid) if i.get("via") == "slots")
+
+
+def _line_starts(monkeypatch):
+    """The starts the line makes, recorded; each is refused as the real start would refuse it."""
+    calls = []
+
+    def fake(root, tid, by, **kw):
+        runs.refuse_if_held(root, tid, kw.get("take_over", False))
+        calls.append((tid, kw))
+        return {"run": "r_fresh0001", "mode": kw.get("mode"), "resumed": False, "notes": []}
+
+    monkeypatch.setattr(runs, "start", fake)
+    return calls
+
+
+def test_a_take_over_that_waits_in_line_starts_when_a_place_is_free(proj, new_ticket, outside, monkeypatch):
+    """ORCH-5661: the queued start lost its take-over, so the line skipped the ticket for as long as the
+    outside session lived, and Home gave no reason."""
+    tid = new_ticket()
+    _note(proj, tid)
+    _person(monkeypatch)
+    monkeypatch.setattr(runs_live, "_full", lambda root: 2)  # the helper limit is reached
+    with pytest.raises(runs.Busy):
+        runs.start(proj, tid, "human:tester", take_over=True, mode="oneshot", agent="claude")
+    assert _queued_start(proj, tid) == {"mode": "oneshot", "agent": "claude", "take_over": True}
+    assert holders.holder(proj, tid) is not None  # the outside session is still there
+    monkeypatch.setattr(runs_live, "_full", lambda root: None)  # a place is free
+    calls = _line_starts(monkeypatch)
+    assert runs_live.start_waiting(proj) == [tid]
+    assert calls == [(tid, {"mode": "oneshot", "agent": "claude", "take_over": True})]
+
+
+def test_a_session_handing_its_own_ticket_on_keeps_its_place_in_line(proj, new_ticket, outside, monkeypatch):
+    """ORCH-5661: the session's own `orch run start` is a hand-over (#3538); the process that looks at the
+    line is another one, and must not take that session for a holder."""
+    tid = new_ticket()
+    _note(proj, tid)
+    assert holders.holder(proj, tid) is None  # the caller is the session itself
+    monkeypatch.setattr(runs_live, "_full", lambda root: 2)
+    with pytest.raises(runs.Busy):
+        runs.start(proj, tid, "human:tester", mode="oneshot", agent="claude")
+    assert _queued_start(proj, tid).get("take_over") is True
+    _person(monkeypatch)  # the dashboard looks at the line
+    monkeypatch.setattr(runs_live, "_full", lambda root: None)
+    calls = _line_starts(monkeypatch)
+    assert runs_live.start_waiting(proj) == [tid] and calls[0][1]["take_over"] is True
+
+
+def test_a_queued_start_skipped_for_an_outside_session_says_why(proj, new_ticket, outside, monkeypatch):
+    """ORCH-5661: without a take-over the start keeps waiting (ORCH-2510), and Home says for what."""
+    tid = new_ticket()
+    monkeypatch.setattr(runs_live, "_full", lambda root: 2)
+    _person(monkeypatch)
+    with pytest.raises(runs.Busy):
+        runs.start(proj, tid, "human:tester", mode="oneshot", agent="claude")
+    assert "take_over" not in _queued_start(proj, tid)
+    monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
+    _note(proj, tid)  # the outside session takes the ticket up while the start waits
+    _person(monkeypatch)
+    monkeypatch.setattr(runs_live, "_full", lambda root: None)
+    calls = _line_starts(monkeypatch)
+    assert runs_live.start_waiting(proj) == [] and calls == []
+    why = runs_live.line_status(proj)["why"]
+    assert why.startswith("agent:copilot works on this ticket in its own session")
+    assert why.endswith("it starts when that session ends")
+    assert runs_live.line_hold(proj, tid) == why  # `orch run status` says the same
+
+
 # ---------------------------------------------------------------- ORCH-2509: the answer goes to the asker
 
 

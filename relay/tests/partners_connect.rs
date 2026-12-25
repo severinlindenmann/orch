@@ -1022,6 +1022,106 @@ async fn a_remove_their_relay_missed_is_sent_again_when_it_is_back() {
     assert_eq!(due, 0);
 }
 
+/// Accepts and state notes this relay still has to send.
+fn due(r: &Relay) -> i64 {
+    r.app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(pending_note) + COUNT(accept_due_at) FROM partners",
+            [],
+            |x| x.get(0),
+        )
+        .unwrap()
+}
+
+/// Every change of a partner row fails on this relay (it answers 5xx) until `works_again`.
+fn fails(r: &Relay) {
+    r.sql("CREATE TRIGGER broken BEFORE UPDATE ON partners BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+}
+
+fn works_again(r: &Relay) {
+    r.sql("DROP TRIGGER broken");
+}
+
+/// ORCH-5026: a pause or resume their relay failed on is sent again until it arrives; only the newest one counts.
+#[tokio::test]
+async fn a_pause_or_resume_their_relay_missed_is_sent_again() {
+    let (a, b) = (relay().await, relay().await);
+    let (ia, _) = connect(&a, &b).await;
+    assert_eq!(due(&a) + due(&b), 0, "delivered accepts are not due");
+    for (action, shown) in [("pause", "paused_them"), ("resume", "connected")] {
+        let before = b.only().await["shown"].clone();
+        fails(&b);
+        assert_eq!(a.act(&ia, action).await["told"], false);
+        assert_eq!(due(&a), 1);
+        orch_relay::partners::retry_notes(&a.app).await;
+        assert_eq!(due(&a), 1, "still failing: it stays due");
+        works_again(&b);
+        assert_eq!(b.only().await["shown"], before);
+        orch_relay::partners::retry_notes(&a.app).await;
+        assert_eq!(b.only().await["shown"], shown);
+        assert_eq!(due(&a), 0);
+        assert!(a.only().await["last_fail"].is_null());
+    }
+    // paused and resumed while they are down: they get the resume, never the older pause
+    b.down().await;
+    a.act(&ia, "pause").await;
+    a.act(&ia, "resume").await;
+    b.up().await;
+    orch_relay::partners::retry_notes(&a.app).await;
+    assert_eq!(b.only().await["shown"], "connected");
+    assert_eq!(
+        (a.only().await["shown"].as_str(), due(&a)),
+        (Some("connected"), 0)
+    );
+    // past its time it is not sent any more
+    b.down().await;
+    a.act(&ia, "pause").await;
+    b.up().await;
+    a.sql("UPDATE partners SET note_due_at=note_due_at-8*86400");
+    orch_relay::partners::retry_notes(&a.app).await;
+    assert_eq!(b.only().await["shown"], "connected");
+}
+
+/// ORCH-5026: an accept their relay failed on is sent again, so it does not wait (and drop us after 24 h) while we
+/// are connected; a pause pressed in between arrives after it.
+#[tokio::test]
+async fn an_accept_their_relay_missed_is_sent_again_before_a_later_pause() {
+    let (a, b) = (relay().await, relay().await);
+    let (ia, ib) = invite_and_accept(&a, &b).await;
+    b.act(&ib, "confirm").await;
+    fails(&b);
+    let v = a.act(&ia, "confirm").await;
+    assert_eq!(
+        (v["state"].as_str(), v["told"].as_bool()),
+        (Some("active"), Some(false))
+    );
+    works_again(&b);
+    assert_eq!(b.only().await["state"], "waiting");
+    // they refuse the pause as long as they wait for our accept
+    assert_eq!(a.act(&ia, "pause").await["told"], false);
+    assert_eq!(due(&a), 2);
+    orch_relay::partners::retry_notes(&a.app).await;
+    let pb = b.only().await;
+    assert_eq!(
+        (pb["state"].as_str(), pb["shown"].as_str()),
+        (Some("active"), Some("paused_them"))
+    );
+    assert_eq!(due(&a), 0);
+}
+
+/// ORCH-5026: when they no longer hold us as a partner, that answer is final: nothing is sent again.
+#[tokio::test]
+async fn a_note_to_a_relay_that_dropped_us_is_not_sent_again() {
+    let (a, b) = (relay().await, relay().await);
+    let (ia, _) = connect(&a, &b).await;
+    b.sql("UPDATE partners SET state='removed'");
+    a.act(&ia, "pause").await;
+    assert_eq!(due(&a), 0);
+}
+
 /// ORCH-3988: the Remove note is due from the moment of the Remove, so a restart during the send or our own keys
 /// missing at that time still leave it for `retry_notes`; a Block of a live partner too.
 #[tokio::test]
