@@ -21,6 +21,7 @@ import json
 import os
 import re
 import shlex
+import sys
 import types
 from collections import Counter
 from datetime import UTC, datetime, timedelta
@@ -143,7 +144,9 @@ def _pieces(e: BaseException):
             for s in _strings(f.f_code):
                 yield s, 4
             g = f.f_globals
-            for mod in (g, *(vars(m) for m in list(g.values()) if _ours(m))):
+            # also what the function imports itself (ORCH-6082): proofcheck built the text and has returned
+            local = [sys.modules.get(f"orch.{n}") for n in f.f_code.co_names]
+            for mod in (g, *(vars(m) for m in [*g.values(), *local] if _ours(m))):
                 if id(mod) not in seen:
                     seen.add(id(mod))
                     for s in _module_strings(mod):
