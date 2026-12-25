@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import state_delta
-from .data import catch_up, load_paused, load_state, patch_ticket, patch_tickets, start_line
+from .data import addon_record, catch_up, load_paused, load_state, patch_ticket, patch_tickets, start_line
 
 MAX_AGE = 2.0  # without a revision watcher the copy is this old at most
 # with a watcher: a poll that changed nothing costs no process; time-based values refresh this often
@@ -410,6 +410,12 @@ class StateCache:
                 out["paused"] = paused
                 mark = hashlib.sha1(repr(paused).encode()).hexdigest()[:8]
                 out["rev"] = f"{out.get('rev', state.get('rev', ''))}-p{mark}"
+        if "addon_record" in state and state.get("settings") is not None:  # in the orch home too (ORCH-5696)
+            record = addon_record(self.root)
+            if record != state["addon_record"]:
+                out["addon_record"] = record
+                mark = hashlib.sha1(repr(record).encode()).hexdigest()[:8]
+                out["rev"] = f"{out.get('rev', state.get('rev', ''))}-a{mark}"
         if state.get("start_line"):  # why the line does not move changes with the load, not with a file
             line = start_line(self.root)
             if line != state["start_line"]:

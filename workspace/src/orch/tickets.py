@@ -1914,6 +1914,12 @@ def _git_head(root: Path) -> str | None:
     return out if rc == 0 and re.fullmatch(r"[0-9a-f]{40,64}", out or "") else None
 
 
+def called(ticket: dict) -> str:
+    """The ticket as a person names it (WS-1), for a sentence they read; its inside id only when it has no
+    short name (ORCH-5693)."""
+    return ticket.get("key") or ticket["id"]
+
+
 def evidence_hints(root: Path | None, ticket: dict, cids: list[str]) -> list[str]:
     """One ready-to-run `orch check done` line per step that is done without evidence (R2.2, R2.7). The ref is
     a suggestion only: the pull request linked on the ticket, else the last commit here, else a note to fill
@@ -2390,7 +2396,8 @@ def answer_for_owner(root: Path, tid: str, qid: str, digest: str, why: str, away
         q = next((x for x in ticket["questions"] if x["id"] == qid), None)
         if q is None:
             raise Refused(
-                f"Ticket {tid} has no question {qid}. See its questions with: orch ticket show {tid}"
+                f"Ticket {called(ticket)} has no question {qid}. "
+                f"See its questions with: orch ticket show {called(ticket)}"
             )
         refuse_if_taken_back(q)
         if q["answer"] is not None:
@@ -2504,7 +2511,8 @@ def undo_reviewer_answer(root: Path, tid: str, qid: str, by: str) -> dict:
         q = next((x for x in ticket["questions"] if x["id"] == qid), None)
         if q is None:
             raise Refused(
-                f"Ticket {tid} has no question {qid}. Look at the ticket again to see its questions."
+                f"Ticket {called(ticket)} has no question {qid}. "
+                f"Look at the ticket again to see its questions."
             )
         if not _reviewer_answer_stored(q):
             raise Refused(f"{qid} was not answered by the Reviewer, so there is nothing to undo.")
@@ -2581,7 +2589,10 @@ def take_back_itself(root: Path, tid: str, qid: str, by: str) -> dict:
     def op(ticket):
         q = next((x for x in ticket["questions"] if x["id"] == qid), None)
         if q is None:
-            raise Refused(f"Ticket {tid} has no question {qid}. See it with: orch ticket show {tid}")
+            raise Refused(
+                f"Ticket {called(ticket)} has no question {qid}. "
+                f"See it with: orch ticket show {called(ticket)}"
+            )
         if not itself_open(q):
             why = (q.get("itself") or {}).get("why") if isinstance(q.get("itself"), dict) else None
             why = why or (f"the answer is {q['answer']}" if q.get("answer") else None)
@@ -2627,7 +2638,8 @@ def merged_for_owner(root: Path, tid: str, qid: str, url: str, head: str, line: 
         q = next((x for x in ticket["questions"] if x["id"] == qid), None)
         if q is None:
             raise Refused(
-                f"Ticket {tid} has no question {qid}. See its questions with: orch ticket show {tid}"
+                f"Ticket {called(ticket)} has no question {qid}. "
+                f"See its questions with: orch ticket show {called(ticket)}"
             )
         refuse_if_taken_back(q)
         if q["answer"] is not None:
@@ -4607,8 +4619,8 @@ def _item(ticket: dict, cid: str) -> dict:
     if item is None:
         have = f" This ticket has {ids[0]}..{ids[-1]}." if ids else " This ticket has no checks yet."
         raise Refused(
-            f"Ticket {ticket['id']} has no check {cid}. Checks are named c1, c2, ...{have} "
-            f"Run `orch ticket show {ticket['id']}` to see them."
+            f"Ticket {called(ticket)} has no check {cid}. Checks are named c1, c2, ...{have} "
+            f"Run `orch ticket show {called(ticket)}` to see them."
         )
     return item
 
@@ -6475,7 +6487,7 @@ def take_back(
     def op(ticket):
         q = next((x for x in ticket["questions"] if x["id"] == qid), None)
         if q is None:
-            raise Refused(f"Ticket {tid} has no question {qid}. See the open ones: orch needs.")
+            raise Refused(f"Ticket {called(ticket)} has no question {qid}. See the open ones: orch needs.")
         if (old := q.get("taken_back")) is not None:
             if isinstance(old, dict) and old.get("reason") == reason:
                 return NO_WRITE
@@ -6575,10 +6587,12 @@ def answered_in_conversation(root: Path, tid: str, qid: str, words: str, by: str
     def op(ticket):
         q = next((x for x in ticket["questions"] if x["id"] == qid), None)
         if q is None:
-            raise Refused(f"Ticket {tid} has no question {qid}. See the open ones: orch needs.")
+            raise Refused(f"Ticket {called(ticket)} has no question {qid}. See the open ones: orch needs.")
         refuse_if_taken_back(q)
         if q["answer"] is not None:
-            raise Refused(f"{qid} is already answered. See the ticket for the answer: orch ticket show {tid}")
+            raise Refused(
+                f"{qid} is already answered. See the ticket for the answer: orch ticket show {called(ticket)}"
+            )
         if q.get("action") or q.get("kind") not in (None, "plain"):
             raise Refused(f"{qid} does something when it is answered: the person answers it on the card.")
         ownerpick.refuse_card(q, False)  # ORCH-5011: a draft is the person's own pick, as in `answer`
@@ -6672,7 +6686,8 @@ def answer(
         q = next((x for x in ticket["questions"] if x["id"] == qid), None)
         if q is None:
             raise Refused(
-                f"Ticket {tid} has no question {qid}. See its questions with: orch ticket show {tid}"
+                f"Ticket {called(ticket)} has no question {qid}. "
+                f"See its questions with: orch ticket show {called(ticket)}"
             )
         refuse_if_taken_back(q)
         if q["answer"] is not None:

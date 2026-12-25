@@ -277,6 +277,10 @@ def _retire(root: Path, stopped: list[str] | None = None) -> list[str]:
     root = root.resolve()
     keep, lines = _services(root), []
     on = set(addons.active(root))
+    bad = addons.consent_problem(root)  # "off" may be only a lost entry: no process is stopped for it
+    if bad and not bad["off"]:  # which ones went off is not known (ORCH-5696)
+        return lines
+    keep = {*keep, *(bad["off"] if bad else ())}
     entries = running()
     gone: set[int] = set()
     for e in entries:

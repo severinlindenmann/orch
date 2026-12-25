@@ -3392,6 +3392,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "signins": signins,
         # Home: tickets waiting in line for a helper and why none starts now (ORCH-266); live page only
         "start_line": start_line(root) if with_settings else None,
+        # Home: the computer's record of the add-ons that are on is damaged (ORCH-5696); live page only
+        "addon_record": addon_record(root) if with_settings else None,
     }
     add_warmth(root, tickets, state["runs"])
     if (
@@ -3499,6 +3501,17 @@ def start_line(root: Path) -> dict | None:
         return runs_live.line_status(root)
     except Exception:  # noqa: BLE001 - an older orch or an unreadable line: Home simply shows no line
         return None
+
+
+def addon_record(root: Path) -> dict | None:
+    """{"kind": closed | damaged | repaired, "off": [add-ons that went off here]}, or None when all is well."""
+    try:
+        from orch import addons
+
+        bad = addons.consent_problem(root)
+    except Exception:  # noqa: BLE001 - an older orch: Home simply shows no line
+        return None
+    return {"kind": bad["kind"], "off": bad["off"]} if bad else None
 
 
 _STARTED = time.time()  # this process: the live server imports data.py when it starts
