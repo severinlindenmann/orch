@@ -32,7 +32,7 @@ final class PhoneSpeedRestTests: XCTestCase {
     }
 
     func testKeptLinksFollowTheTicketsFiles() {
-        let text = "Read plan-\(UUID().uuidString.prefix(6)).md first"
+        let text = "Read plan-\(UUID().uuidString.prefix(6)).pdf first"
         let name = String(text.split(separator: " ")[1])
         let file = TicketSnapshot.Attachment(kind: "file", blobId: "blob_1", name: name)
         XCTAssertFalse(MarkdownBlocks.inline(text).runs.contains { $0.link != nil })
@@ -54,7 +54,7 @@ final class PhoneSpeedRestTests: XCTestCase {
     }
 
     func testAMovedLastContactShowsOnlineWithoutAListChange() async throws {
-        let seen = Words("2026-12-25T08:00:00Z")
+        let seen = Words("2026-12-01T08:00:00Z")
         let dir = folder(), m = try live(dir) { path in
             path == "/v1/phone/workspaces"
                 ? (200, Data(#"{"items":[{"id":"ws_a","name":"Marketing","tags":[],"online":false,"last_seen":"\#(seen.value)","open_questions":0}]}"#.utf8)) : nil
