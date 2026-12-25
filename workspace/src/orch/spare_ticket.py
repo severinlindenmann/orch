@@ -1,0 +1,293 @@
+"""One ticket's helper on a spare computer, the ticket kept here (ORCH-5363).
+
+    python -m orch.spare_ticket <ticket> [--env VAR]... [--project P] [--base B] [--push] -- <command...>
+
+What happens, by program (no AI call of orch's own):
+1. The ticket is claimed like any helper start, so a ticket with a helper is left alone, and gets its own copy
+   of the project (never your own folder).
+2. The helper's brief is fixed rules for a computer without orch, the ticket's text and your words from input.
+3. `orch.spare` runs the command there and brings the commits and `.spare-out/` files back.
+4. With `--push`: push the copy's branch and open a draft pull request. Not when the commits touch files that
+   run by themselves (CI, git hooks) or add links: those stay here for a person to read.
+5. What the session says it did goes on the ticket, marked as its own word: checks always, a task is done only
+   with a pull request, Review only when every task is. Then the claim ends.
+
+What comes back is data: the helper that wrote it ran with full rights on another computer.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from orch import adapters, procs, runs, safegit, secretscan, spare, tickets, worktrees
+from orch.errors import Refused
+
+BY = "agent:spare"
+SAID = "Reported by the helper on a spare computer, not checked here"
+PUSH_S = 300
+LINES_MOST = 10
+# folders and files that run by themselves once pushed or checked out
+RUNS_ITSELF = (".github/", ".githooks/", ".husky/", ".circleci/", ".buildkite/")
+RUNS_ITSELF_FILES = (
+    ".gitlab-ci.yml",
+    "azure-pipelines.yml",
+    "Jenkinsfile",
+    ".gitmodules",
+    ".pre-commit-config.yaml",
+)
+
+BRIEF = """You work alone on one orch ticket; nobody answers questions in this session.
+You run on a spare computer, not the one the ticket lives on. Your folder holds the project's last commit,
+without history. Read the project's instruction files first (AGENTS.md, CLAUDE.md); they bind you.
+There is no orch, no ticket store, no GitHub sign-in and no way back: do not try them. Stop every program you
+started. Never print, write or commit a key.
+
+Commit your work (`git add`, `git commit`). Home gets your commits and the files in `.spare-out/`:
+- pr-title.txt: one line; only when your commits should become a pull request
+- pr-body.md: what, why, and the tests you ran with their results
+- checks.tsv: tests you really ran, one per line: exit code, tab, command
+- steps.tsv: tasks you truly finished, one per line: task id, tab, what came out
+- ticket-summary.txt: one line, at most 150 characters
+You push nothing and mark nothing done yourself. Report honestly, name what failed or was skipped.
+"""
+
+
+def say(text: str) -> None:
+    spare.say(text)
+
+
+def _root() -> Path:
+    from orch import cli
+
+    return cli._find_root()  # noqa: SLF001 - the one way orch finds its workspace
+
+
+def _orch(root: Path, *words: str) -> tuple[int, str]:
+    r = subprocess.run(
+        procs.orch_python_argv(*words),
+        cwd=root,
+        env={**os.environ, "ORCH_ROOT": str(root)},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=PUSH_S,
+    )
+    return r.returncode, (r.stdout + r.stderr).strip()
+
+
+def _git(folder: Path, *args: str) -> str:
+    rc, out, err = safegit.run(list(args), folder, read_only=True, strip=False)
+    if rc != 0:
+        raise Refused(f"git {args[0]} did not work in {folder} ({err.strip()[-200:]}).")
+    return out
+
+
+def own_copy(root: Path, tid: str, project: str | None) -> Path:
+    """The ticket's copy of the project: the session's commits never land in the person's own folder."""
+    names = worktrees.several_projects(root)
+    if names:
+        if not project:
+            raise Refused(f"This workspace holds several projects. Name one: --project {' | '.join(names)}")
+        return worktrees.make_project_copy(root, tid, project)[0]
+    entry = worktrees.create(root, tid)
+    if entry is None:
+        raise Refused(
+            "orch cannot make a separate copy of this folder (it needs a git project with a commit)."
+        )
+    return worktrees.work_dir(entry)
+
+
+def brief(root: Path, tid: str, words: str, values: list[str]) -> str:
+    rc, shown = _orch(root, "ticket", "show", tid)
+    if rc != 0:
+        raise Refused(f"The ticket could not be read ({shown[-200:]}).")
+    text = f"{BRIEF}\n## The ticket\n\n{shown}\n" + (f"\n## The job\n\n{words}\n" if words.strip() else "")
+    if any(v in text for v in values if len(v) >= spare.NEEDLE_MIN) or secretscan.find(text):
+        raise Refused(
+            "The ticket or the job text holds what looks like a key. Take it out, then start again."
+        )
+    return text
+
+
+def runs_itself(folder: Path, before: str) -> list[str]:
+    """The changed paths that keep a push here: files that run by themselves, links and nested projects."""
+    # every commit that would be pushed, not only the end result
+    out = _git(folder, "log", "--raw", "-z", "--no-renames", "--format=", f"{before}..HEAD")
+    parts = [p.lstrip("\n") for p in out.split("\0") if p.strip()]
+    held = []
+    for meta, path in zip(parts[0::2], parts[1::2], strict=False):
+        mode = meta.split()[1]  # the new mode: 120000 a link, 160000 a nested project
+        if (
+            mode in ("120000", "160000")
+            or path.startswith(RUNS_ITSELF)
+            or path.rsplit("/", 1)[-1] in RUNS_ITSELF_FILES
+        ):
+            held.append(path)
+    return held
+
+
+def _read(out: Path | None, name: str, limit: int = 20000) -> str:
+    """One `.spare-out` file as text ("" when it is not a plain file)."""
+    if out is None:
+        return ""
+    p = out / name
+    if p.is_symlink() or not p.is_file():
+        return ""
+    with p.open("rb") as f:
+        return f.read(limit).decode("utf-8", "replace").strip()
+
+
+def _rows(out: Path | None, name: str) -> list[tuple[str, str]]:
+    rows = [line.split("\t", 1) for line in _read(out, name).splitlines() if "\t" in line]
+    return [(a.strip(), " ".join(b.split())) for a, b in rows if b.strip()][:LINES_MOST]
+
+
+def pull_request(folder: Path, out: Path | None, base: str | None) -> str | None:
+    """Push the copy's branch and open a draft pull request (or find the one it has): its address."""
+    title = _read(out, "pr-title.txt").splitlines()
+    if not title:
+        say("the session named no pull request title, so nothing was pushed.")
+        return None
+    branch = _git(folder, "rev-parse", "--abbrev-ref", "HEAD").strip()
+
+    def call(*argv: str) -> tuple[int, str]:
+        try:
+            r = subprocess.run(
+                list(argv), cwd=folder, stdin=subprocess.DEVNULL, capture_output=True,
+                encoding="utf-8", errors="replace", timeout=PUSH_S,
+            )  # fmt: skip
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return 127, str(e)
+        return r.returncode, (r.stdout if r.returncode == 0 else r.stderr).strip()
+
+    # no hooks: a pre-push hook could run the code that just came back
+    rc, text = call("git", "push", "-q", "--no-verify", "-u", "origin", branch)
+    if rc != 0:
+        say(f"the push did not work: {text[-200:]}")
+        return None
+    body = _read(out, "pr-body.md") or title[0]
+    body += "\n\nWritten by a helper on a spare computer; orch pushed it and opened this draft."
+    new = ["gh", "pr", "create", "--draft", "--head", branch, "--title", title[0][:200], "--body", body]
+    rc, text = call(*new, *(["--base", base] if base else []))
+    if rc != 0:
+        rc, text = call("gh", "pr", "view", branch, "--json", "url", "--jq", ".url")
+    urls = [w for w in text.split() if w.startswith("https://")]
+    if rc != 0 or not urls:
+        say(f"the branch is pushed, but no pull request could be opened: {text[-200:]}")
+        return None
+    return urls[-1]
+
+
+def record(root: Path, tid: str, out: Path | None, url: str | None, rc: int) -> None:
+    """What the session says, on the ticket, marked as its own word. A part orch refuses is said and left."""
+
+    def tried(what: str, fn) -> None:
+        try:
+            fn()
+        except (Refused, ValueError) as e:
+            say(f"not on the ticket ({what}): {e}")
+
+    open_ids = [c["id"] for c in tickets.load(root, tid).get("checklist", []) if not c.get("done")]
+    if open_ids:
+        for code, cmd in _rows(out, "checks.tsv"):
+            if code.isdigit():
+                tried(
+                    "a check",
+                    lambda cmd=cmd, code=code: tickets.check_record(
+                        root, tid, open_ids[0], cmd[:300], int(code), None, BY
+                    ),
+                )
+    if _rows(out, "checks.tsv"):
+        tried("a note", lambda: tickets.log(root, tid, f"{SAID}: the checks of this run.", BY))
+    if url:
+        tried("the pull request", lambda: tickets.ref_add(root, tid, url, BY))
+    for cid, text in _rows(out, "steps.tsv"):
+        if cid not in open_ids:
+            continue
+        if url and rc == 0:
+            evidence = [json.dumps({"type": "pr", "ref": url})]
+            tried("a task", lambda cid=cid, ev=evidence: tickets.check_done(root, tid, cid, ev, BY))
+        tried("a note", lambda cid=cid, text=text: tickets.log(root, tid, f"{SAID}, {cid}: {text[:300]}", BY))
+    summary = _read(out, "ticket-summary.txt").splitlines()
+    if summary:
+        tried(
+            "the summary",
+            lambda: tickets.set_summary(root, tid, f"Spare computer says: {summary[0]}"[:200], BY),
+        )
+    left = [c for c in tickets.load(root, tid).get("checklist", []) if not c.get("done")]
+    if url and rc == 0 and not left:
+        code, text = _orch(root, "ticket", "status", tid, "review", "--by", BY)
+        if code != 0:
+            say(f"the ticket was not moved to Review: {text[-300:]}")
+
+
+def start(root: Path, args, command: list[str], words: str) -> int:
+    tid = tickets.resolve(root, args.ticket)
+    values = [os.environ.get(v, "") for v in args.env]
+    try:
+        agent = adapters.chosen(root)
+    except Refused:  # none found here; the command says what runs there (R1.5)
+        agent = "generic"
+    rec, _ = runs.claim_routed(root, tid, BY, agent, "oneshot", pid=os.getpid())
+    try:
+        folder = own_copy(root, tid, args.project)
+        prompt = brief(root, tid, words, values)
+        before = _git(folder, "rev-parse", "HEAD").strip()
+        got: dict = {}
+        key = str(tickets.load(root, tid).get("key") or tid)
+        rc = spare.run(folder, command, prompt.encode(), args.env, key, got=got)
+        made = _git(folder, "rev-parse", "HEAD").strip() != before
+        url = None
+        if made and args.push:
+            held = runs_itself(folder, before)
+            if held:
+                say(
+                    f"not pushed: the commits change files that run by themselves ({', '.join(held[:5])}). "
+                    f"Read them in {folder}, then push yourself."
+                )
+            else:
+                url = pull_request(folder, got.get("out"), args.base)
+        record(root, tid, got.get("out"), url, rc)
+        ended = f"Helper on a spare computer ended with code {rc}; " + (
+            url or (f"its commits are in {folder}" if made else "it made no commits")
+        )
+        tickets.log(root, tid, ended, BY)
+        return rc
+    finally:
+        with contextlib.suppress(Refused, OSError):
+            runs.release(root, tid, rec["run"])
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    cut = argv.index("--") if "--" in argv else len(argv)
+    ap = argparse.ArgumentParser(
+        prog="python -m orch.spare_ticket", description="One ticket's helper on a spare computer."
+    )
+    ap.add_argument("ticket")
+    ap.add_argument("--env", action="append", default=[], metavar="VAR", help="a variable the session gets")
+    ap.add_argument("--project", help="which project, in a workspace of several")
+    ap.add_argument("--base", help="the branch the pull request goes into (default: the project's own)")
+    ap.add_argument("--push", action="store_true", help="push and open a draft pull request")
+    args = ap.parse_args(argv[:cut])
+    command = argv[cut + 1 :]
+    try:
+        if not command:
+            raise Refused("Give the helper's command after --.")
+        root = _root()
+        words = spare._stdin_bytes().decode("utf-8", "replace")
+        return start(root, args, command, words)
+    except (Refused, ValueError) as e:
+        say(str(e))
+        return spare.RC_HOLD
+
+
+if __name__ == "__main__":
+    sys.exit(main())

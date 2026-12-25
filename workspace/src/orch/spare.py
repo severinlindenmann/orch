@@ -584,7 +584,15 @@ def _stdin_bytes() -> bytes:
         return b""
 
 
-def run(cwd: Path, command: list[str], prompt: bytes, env_names: list[str], name: str | None) -> int:
+def run(
+    cwd: Path,
+    command: list[str],
+    prompt: bytes,
+    env_names: list[str],
+    name: str | None,
+    got: dict | None = None,
+) -> int:
+    """The session's exit code. `got["out"]` gets the folder with its `.spare-out` files, when it left any."""
     top = _top(cwd)
     own = name or (re.sub(r"[^A-Za-z0-9._-]+", "-", top.name).strip("-.")[:39] or "job")
     job = f"{own}-{secrets.token_hex(4)}"
@@ -647,6 +655,8 @@ def run(cwd: Path, command: list[str], prompt: bytes, env_names: list[str], name
             )
             try:
                 made, out = fetch(c, job, top, work, _needles(values))
+                if got is not None:
+                    got["out"] = out
             except Leaked as e:
                 say(f"{e}. All of the session's work was thrown away, also on {c['name']}.")
                 say("Next: Replace that key, then start the job again.")
