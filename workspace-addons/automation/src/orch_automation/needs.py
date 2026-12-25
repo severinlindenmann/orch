@@ -20,27 +20,40 @@ def _failed_runs(root: Path) -> list[dict]:
         lines = (root / ".orch" / "addons" / "automation" / "runs.jsonl").read_text().splitlines()
     except OSError:
         return []
+    newest: dict[tuple, str] = {}  # when the ticket (each script of a group) ran last: a later run settles it
     out = []
     for ln in lines[-200:]:
         try:
             r = json.loads(ln)
         except ValueError:
             continue
-        if isinstance(r, dict) and r.get("exit") not in (0, None) and isinstance(r.get("at"), str):
+        if not isinstance(r, dict) or not isinstance(r.get("at"), str) or r.get("skipped"):
+            continue
+        key = (r.get("ticket"), r.get("script"))
+        newest[key] = max(newest.get(key, ""), r["at"])
+        if r.get("exit") not in (0, None):
             out.append(r)
-    return out
+    return [r for r in out if r["at"] == newest[r.get("ticket"), r.get("script")]]
 
 
 def rows(root: Path, now: datetime | None = None) -> list[dict]:
     now = now or datetime.now(UTC)
     today = now.astimezone().date()  # the person's day on this computer, as the Automation page counts it
     day_ago = fmt(now - timedelta(days=1))
-    tickets = {t["id"]: t for t in orchcli.tickets(root)}
     state = load_state(root)
     out: list[dict] = []
+    known: dict[str, dict | None] = {}
+
+    def ticket(
+        tid,
+    ) -> dict | None:  # only the few tickets a row can be about, never the whole list (ORCH-5741)
+        if tid not in known:
+            known[tid] = orchcli.ticket(root, tid)
+        return known[tid]
+
     for r in _failed_runs(root):
-        t = tickets.get(r.get("ticket"))
-        if t is None or t["status"] not in OPEN or r["at"] < day_ago:
+        t = ticket(r.get("ticket")) if r["at"] >= day_ago else None
+        if t is None or t["status"] not in OPEN:
             continue
         if any(
             q.get("kind") in KINDS and (q.get("answer") is None or str(q.get("asked_at") or "") >= r["at"])
@@ -61,18 +74,20 @@ def rows(root: Path, now: datetime | None = None) -> list[dict]:
                 "cli": f"orch run start {t['id']}",
             }
         )
-    for tid, t in tickets.items():
-        if t["status"] not in OPEN:
+    for tid, st in state.items():
+        starts = [
+            s
+            for s in ((st.get("starts") if isinstance(st, dict) else None) or [])
+            if isinstance(s, str) and (at := parse(s)) and at.astimezone().date() == today
+        ]
+        t = ticket(tid) if len(starts) >= LOOP_WARN else None
+        if t is None or t["status"] not in OPEN:
             continue
         human = max(
             (h.get("at", "") for h in t.get("history") or [] if str(h.get("by", "")).startswith("human:")),
             default="",
         )
-        starts = [
-            s
-            for s in (state.get(tid, {}).get("starts") or [])
-            if isinstance(s, str) and s > human and (at := parse(s)) and at.astimezone().date() == today
-        ]
+        starts = [s for s in starts if s > human]
         if len(starts) >= LOOP_WARN:
             out.append(
                 {

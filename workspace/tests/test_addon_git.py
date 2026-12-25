@@ -533,3 +533,18 @@ def test_places_get_their_defaults(tmp_path):
     assert m["ticket_panel"] == [
         {"title": "Print jobs", "args": ["panel", "{ticket}", "--json"], "when": "ext"}
     ]
+
+
+@pytest.mark.parametrize("marker", ["CLAUDECODE", "ORCH_RUN"])
+def test_a_helper_cannot_install_or_update_from_a_link(tmp_path, monkeypatch, run, marker):
+    """ORCH-5172: refused before anything is fetched, so neither git nor uv is needed."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".orch").mkdir()
+    monkeypatch.setattr(addongit, "fetched", lambda *a, **k: pytest.fail("fetched the link"))
+    monkeypatch.setenv(marker, "1")
+    with pytest.raises(Refused, match="Only a person adds, updates or rolls back"):
+        addongit.add(tmp_path, "https://example.invalid/repo.git", yes=True)
+    with pytest.raises(Refused, match="Only a person"):
+        addongit.add(tmp_path, "https://example.invalid/repo.git", yes=True, update=True)
+    with pytest.raises(Refused, match="Only a person"):
+        addongit.back(tmp_path, "printer", yes=True)

@@ -257,7 +257,15 @@ def test_under_systemd_the_restart_stops_no_unit_and_signals_no_group(
     monkeypatch.setenv("PATH", f"{fake}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("INVOCATION_ID", "0123456789abcdef0123456789abcdef")  # what systemd sets in a unit
     groups = []
-    monkeypatch.setattr(os, "killpg", lambda *a: groups.append(a))
+    real_killpg = os.killpg
+
+    def killpg(*a):
+        # orch's safe git always ends the group of its own git command (ORCH-5597): that is no restart
+        if sys._getframe(1).f_globals.get("__name__") == "orch.safegit":
+            return real_killpg(*a)
+        groups.append(a)
+
+    monkeypatch.setattr(os, "killpg", killpg)
     code, out, err = run("start")
     assert code == 0, (out, err)
     old = int((proj / "svc.pid").read_text())

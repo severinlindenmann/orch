@@ -481,7 +481,9 @@ def main(argv: list[str] | None = None) -> int:
     gt.add_argument("--last", type=int, default=20, help="local groups counted (default 20)")
     gt.add_argument("--hours", type=float, help="only the last so many hours (default: everything written)")
     gt.add_argument("--json", action="store_true")
-    rm = q.add_parser("remove", help="take a waiting pull request out of the queue")
+    rm = q.add_parser(
+        "remove", help="take a pull request out of the queue (one being checked ends its group)"
+    )
     rm.add_argument("url")
     q.add_parser(
         "check", help="exit 1 when pull requests wait and no runner is alive (the check after an update)"
@@ -607,10 +609,18 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.sub == "remove":
             if store.remove(root, args.url, _actor()):
+                row = store.find(store.read(root), store.canonical(args.url)) or {}
+                if row.get("leave"):
+                    print(
+                        f"Noted: {args.url} is being checked with its group. The group ends within about a minute, "
+                        "it leaves the merge queue, and the others are checked again. If the group merges at this "
+                        "very moment, it is merged with it."
+                    )
+                    return 0
                 print(f"Taken out of the merge queue: {args.url}")
                 return 0
             raise Refused(f"{args.url} does not wait in the merge queue.")
-        from .runner import _release_fix, admit
+        from .runner import _release_fix, admit, move_clicked_up
 
         url = store.canonical(args.url)
         ticket = _ticket(root, args.ticket, url)
@@ -622,6 +632,7 @@ def main(argv: list[str] | None = None) -> int:
             first and old and old.get("state") == store.WAITING and not old.get("first")
         )  # --first on an entry already in line moves it to the front (ORCH-391)
         row, new = store.add(root, url, ticket, _actor(), first=first, **seen)
+        move_clicked_up(root, _github())  # a person said Merge on it already: it goes next (ORCH-6107)
         start_runner(root)
         if not args.wait:
             ahead = _ahead(store.read(root), url)

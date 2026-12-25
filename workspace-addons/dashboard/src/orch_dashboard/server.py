@@ -1873,7 +1873,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if (
             m_ticket
         ):  # one whole ticket (ORCH-522): a cut-short live row or a finished ticket not in the live state
-            from .data import read_ticket, ticket_id
+            from .data import broken_ticket, read_ticket, ticket_id
 
             ref = m_ticket.group(1)
             held = getattr(self.server, "state_cache", None)
@@ -1893,7 +1893,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if t is None:
                 # 200 with no ticket, not 404: a 404 is a console error in the page, and a bad address on the
                 # ticket page is an ordinary "not found" there, not a failure
-                return self._send(200, b'{"ticket":null}', "application/json", {"Cache-Control": "no-store"})
+                # (ORCH-5108: with the reason when its file is broken)
+                why = broken_ticket(self.root, ref)
+                gone = json.dumps({"ticket": None, **({"broken": why} if why else {})}, separators=(",", ":"))
+                return self._send(200, gone.encode(), "application/json", {"Cache-Control": "no-store"})
             body = json.dumps({"ticket": t}).encode()
             hdr = {"Cache-Control": "no-store"}
             if len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
@@ -1911,6 +1914,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             st = self.server.act_ids.status(act_id, self._act_caller(self._can_act()))
             return self._send(200, json.dumps(st).encode(), "application/json")
         if path == "/api/state":
+            self.puller.page_seen = time.monotonic()  # a page is open (relaypull.py)
             fresh = "fresh=1" in query.split(
                 "&"
             )  # the question card: the ticket as it is now, not a cached copy
@@ -2008,6 +2012,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
+        m = re.fullmatch(r"/api/chat/file/(m_[a-z0-9]{10,64})", path)
+        if m:  # ORCH-5126: the file another workspace sent in a conversation, saved with one click
+            return self._chat_peer_file(m.group(1))
         m = re.fullmatch(r"/api/inbox/file/(m_[a-z0-9]{16})/([^/]{1,200})", path)
         if m:  # one item's file: pictures inline, everything else only as a download (safe previews)
             return self._inbox_file(m.group(1), unquote(m.group(2)))
@@ -2089,10 +2096,15 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             )
         m = re.fullmatch(r"/api/mcp-app/([0-9a-f]{64})", path)
         if m:  # ORCH-4671: an MCP server's app page, only inside the Chat page's sandboxed frame (mcpapps.py)
-            if not mcpapps.frame_request_ok(self.headers):
+            if not mcpapps.frame_request_ok(self.headers) or not mcpapps.browser_ok(self.headers):
                 return self._send(403, b"forbidden", "text/plain")
             code, body, ctype, extra, csp = mcpapps.page(self.root, m.group(1))
             return self._send(code, body, ctype, extra, csp=csp or "default-src 'none'; sandbox")
+        m = re.fullmatch(r"/api/chat/app/(t_[a-z0-9]{6,16})/([0-9]{20}-[0-9a-f]{8})", path)
+        if m:  # ORCH-4673: what one app in Chat starts with, only after the person's yes
+            code, doc = mcpapps.answer(self.root, m.group(1), m.group(2), self.headers)
+            body = json.dumps(doc, ensure_ascii=False).encode()
+            return self._send(code, body, "application/json", {"Cache-Control": "no-store"})
         m = re.fullmatch(r"/api/own-page/([a-z][a-z0-9-]{1,31})/([a-z0-9][a-z0-9_-]{0,40}\.html)", path)
         if m:  # ORCH-4744: an own page or piece of an add-on made in this workspace, in the same locked frame
             if not mcpapps.frame_request_ok(self.headers):
@@ -2366,7 +2378,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|chatat|onechat|chatfollow|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|chatappcard|chatat|onechat|chatfollow|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -3141,6 +3153,24 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             "Cache-Control": "private, no-store",
         }
         return self._send(200, raw, mime if inline else "application/octet-stream", hdr)
+
+    def _chat_peer_file(self, mid: str):
+        """ORCH-5126: the file another workspace sent with a message of a conversation, for the chip in Chat.
+        Always a download, never shown or run on the page: it is data from outside."""
+        from .mobile import peer_file
+
+        got = peer_file(self.root, mid)
+        if got is None:
+            gone = "This file can no longer be fetched. Ask the workspace to send it again."
+            return self._send(404, gone.encode(), "text/plain; charset=utf-8", {"Cache-Control": "no-store"})
+        name, raw = got
+        hdr = {
+            "Content-Disposition": ticketfiles.download_disposition(name),
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+            "Cache-Control": "private, no-store",
+        }
+        return self._send(200, raw, "application/octet-stream", hdr)
 
     def _space_file(self, sid: str, name: str, download: bool = False):
         """ORCH-4224: a to-do's file in its space's folder, byte for byte. Only a picture is shown inline (sandboxed,
@@ -3966,4 +3996,7 @@ def make_server(
         from . import update
 
         update.start_ticker(root, orch_bin, lambda: actions.human_env(root, orch_bin))
+        from . import relaypull
+
+        relaypull.start(root, orch_bin, lambda: puller.page_seen, puller.forget)
     return srv

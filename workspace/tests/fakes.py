@@ -109,6 +109,7 @@ def make_publish() -> Fake:
         {
             "rights": {"files": True, "apps": True, "permanent": False, "public": False, "raw": False},
             "max_file_mb": 100,
+            "file_formats": ["OPF1", "OPF2"],
             "raw_max_mb": 200,
             "raw_max_hours": 168,
             "default_days": 7,
@@ -393,16 +394,16 @@ def make_relay() -> Fake:
         req = json.loads(body)
         if set(req) != {"off"} or not isinstance(req["off"], bool):
             return 422, {"error": "invalid", "message": "Send off: true or false."}
-        on = not req["off"]
-        return 200, {
-            "web_app": {
-                "on": on,
-                "by": "admin",
-                "at": "2026-12-14T09:30:00Z",
-                "off_here": req["off"],
-                "url": f.url + "/app",
-            }
+        web_app = {
+            "on": not req["off"],
+            "by": "admin",
+            "at": "2026-12-14T09:30:00Z",
+            "off_here": req["off"],
+            "url": f.url + "/app",
         }
+        if hasattr(f, "me"):  # like the real relay: whoami says the same from now on
+            f.me["web_app"] = web_app
+        return 200, {"web_app": web_app}
 
     f.route("PUT", "/v1/me/web-app", put_web_app)
 

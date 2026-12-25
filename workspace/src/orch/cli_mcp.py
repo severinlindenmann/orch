@@ -116,7 +116,8 @@ def _where(server: dict | None) -> str:
     cmd = s.get("command")
     parts = cmd if isinstance(cmd, list) else [cmd or "", *(s.get("args") or [])]
     # quoted as a shell would read it, control characters shown escaped: the person sees exactly what runs
-    return mcplist.CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", shlex.join(str(p) for p in parts if p))
+    shown = mcplist.CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", shlex.join(str(p) for p in parts if p))
+    return shown.encode("utf-8", "backslashreplace").decode()  # half a character (mcplist.UNREADABLE) too
 
 
 SIGNIN_WORDS = {

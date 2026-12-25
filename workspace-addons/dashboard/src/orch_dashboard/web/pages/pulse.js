@@ -232,7 +232,7 @@ function pulseSince(list, from, need, now = Date.now()) {
 // scope: '' = outside Spaces (the rows of the card), a space id = what waits in that Space's own Review (ORCH-4412)
 function pulseNeedsItems(scope = '') {
   if (typeof needsToday !== 'function') return [];
-  return array(needsToday(scope).askedItems).filter(i => i.question || (!i.start && !i.stopped));
+  return array(needsToday(scope).askedItems).filter(i => i.question || (!i.start && !window.DashHelpers.workStopped(i)));
 }
 // ORCH-5456: the Spaces that wait ([{space, n}], pages/home.js): one row each under the card's own rows, as on Home,
 // so the card never says "Nothing needs you now." while questions wait in a Space.

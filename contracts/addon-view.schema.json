@@ -333,6 +333,7 @@
       "description": "The workspaces this one can talk to as contact cards (added 16 Dec 2026, ORCH-4229): this workspace's own card (what the others see), then one card per workspace with its icon and colour, description, tags, whether messages and files go both ways, what you may do there and what it may do here (give tasks, start work), and Open in Chat; a tag filter above the cards; the paired phones in a row below. The dashboard says every word for the states itself. Descriptions are plain text, never markup.",
       "properties": {
         "type": { "const": "workspaces" }, "column": { "$ref": "#/$defs/column" },
+        "unreachable": { "type": "boolean", "description": "The server that says who is online cannot be reached: no card or phone says online or offline (ORCH-5125)." },
         "title": { "$ref": "#/$defs/text", "maxLength": 60 },
         "own": { "type": "object", "required": ["name"], "additionalProperties": false, "properties": {
           "name": { "$ref": "#/$defs/text", "maxLength": 60 },
@@ -350,7 +351,8 @@
             "seen": { "$ref": "#/$defs/text", "maxLength": 40, "description": "When it was last seen, in words; only when not online." },
             "description": { "$ref": "#/$defs/text", "description": "UNTRUSTED when the workspace wrote it: plain text only." },
             "tags": { "type": "array", "maxItems": 8, "items": { "type": "string", "pattern": "^[a-z0-9-]{1,24}$" } },
-            "messages": { "enum": ["both", "out", "in", "none"], "description": "Messages and files: both ways, only from here to it (out), only from it to here (in), or none." },
+            "messages": { "enum": ["both", "out", "in", "none"], "description": "Messages: both ways, only from here to it (out), only from it to here (in), or none. Without `files`, files go the same way." },
+            "files": { "enum": ["both", "out", "in", "none"], "description": "Which way files go; only when that differs from `messages`." },
             "you": { "$ref": "#/$defs/rights", "description": "What this workspace may do there." },
             "they": { "$ref": "#/$defs/rights", "description": "What it may do here." },
             "link": { "$ref": "#/$defs/link", "description": "app:chat/<workspace id>: its conversation in Chat." },

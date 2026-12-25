@@ -398,7 +398,8 @@ def _summary(ticket, d, root=None, held=None, watcher=True, stuck=False, workspa
         "stage": stage,
         "line": line,
         "budget": {"used": used, "cap": cap, "warn": cap > 0 and used * 5 >= cap * 4},
-        "eta": _eta(d, proposal),
+        # when it is ready is only true for a run that waits for its Start or runs (ORCH-5112)
+        "eta": _eta(d, proposal) if phase in ("proposed", "started") else None,
         "due": (proposal or {}).get("due"),
         "open": open_,
         "owner_min": ((proposal or {}).get("time") or {}).get("owner_min"),
@@ -629,11 +630,11 @@ def _grants(store, tickets, journal):
     ]
 
 
-def _all(root, own=False):
-    """(summaries, ok decided question ids, store, tickets, journal): one pass over every order. `own`: read
-    only the tickets with Factory's data (orders, crew), enough for orders, crew and grants (ORCH-603)."""
+def _all(root):
+    """(summaries, ok decided question ids, store, tickets, journal): one pass over every order,
+    from the tickets with Factory's data alone (orders, crew; ORCH-603)."""
     store = Store(root)
-    tickets = orchcli.own_tickets(root) if own else orchcli.tickets(root)
+    tickets = orchcli.own_tickets(root)
     journal = store.journal_read()
     summaries, ok = [], set()
     held, on, stuck = watch.held(store), _watcher_on(root), watch.stuck(store)
@@ -680,7 +681,7 @@ def _day_limit(root, store, tickets, journal):
 
 def home(root):
     # orders, crew and grants read only Factory's own tickets (ORCH-1621: the full list took 2 s at 10,000)
-    summaries, ok, store, tickets, journal = _all(root, own=True)
+    summaries, ok, store, tickets, journal = _all(root)
     grants = _grants(store, tickets, journal)
     on = _watcher_on(root)
     auto = None
@@ -711,7 +712,7 @@ def needs(root):
     """`orch factory needs`: one row per draft that waits for you, and one per stage review that waits for the person's Looks good (contracts/needs.schema.json),
     the same review the Factory page shows (ORCH-419). In a terminal the person answers it with core's own commands:
     Looks good = each built task to done (`cli`), a change = words to the helper on the order."""
-    summaries, _ok, store, tickets, _journal = _all(root, own=True)  # fast at 10,000 tickets (ORCH-603)
+    summaries, _ok, store, tickets, _journal = _all(root)  # fast at 10,000 tickets (ORCH-603)
     changed = {t["id"]: t.get("updated_at") for t in tickets}
     closed = {t["id"] for t in tickets if authority.closed(t)}
     now = _iso(clock())
@@ -777,7 +778,7 @@ def needs(root):
 
 
 def autopilot_view(root):
-    _, ok, store, tickets, journal = _all(root, own=True)
+    _, ok, store, tickets, journal = _all(root)
     return {"grants": _grants(store, tickets, journal), "decisions": _decisions(journal, ok)}
 
 
@@ -929,7 +930,7 @@ def order(root, order_id):
     if not ORDER_ID.fullmatch(order_id):
         return None
     store = Store(root)
-    tickets = orchcli.tickets(root)
+    tickets = orchcli.own_tickets(root)
     ticket = next((t for t in _order_tickets(tickets) if t["id"] == order_id), None)
     if ticket is None:
         return None
@@ -1011,7 +1012,7 @@ def result_file(root, order_id, ticket_id, name):
     ):
         return None
     try:
-        tickets = orchcli.tickets(root)
+        tickets = orchcli.own_tickets(root)
     except Refused:
         return None
     crew = next(
