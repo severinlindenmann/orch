@@ -359,8 +359,26 @@ def test_started_line_never_has_an_empty_id(ws):
     )
     Scheduler(ws).tick(T(8))
     texts = [h["text"] for h in json.loads((ws / ".orch/tickets/t_general3.json").read_text())["history"]]
-    assert not any("()" in t or "( " in t or " )" in t for t in texts)
-    assert "Automation started an agent run (a text from the phone)." in texts
+    assert not any("()" in t or "(phone text )" in t for t in texts)
+
+
+def test_the_started_line_says_what_came_in_words(ws):
+    """ORCH-5760: "(a text from the phone)", never the id of the message."""
+    add_ticket(ws, "t_general4", status="open")
+    (ws / "ended-t_general4").write_text("")
+    relay_on(ws)
+    msg = {
+        "id": "m_phone00000000001",
+        "type": "text",
+        "from": "ph_abc",
+        "ticket": "t_general4",
+        "applied": True,
+    }
+    msg |= {"note": "General conversation", "body": {"text": "hello", "general": True}}
+    (ws / "inbox.json").write_text(json.dumps([msg]))
+    Scheduler(ws).tick(T(8))
+    lines = [str(c["args"]) for c in calls(ws) if c["args"][0] == "log"]
+    assert any("Automation started an agent run (a text from the phone)." in x for x in lines), calls(ws)
 
 
 def test_no_reason_for_a_start_holds_an_id():

@@ -8660,7 +8660,8 @@ def _peer_ticket(msg: dict) -> tuple[str, str | None] | None:
 
 
 def _linked_copy(root: Path, msg: dict) -> dict | None:
-    """An open ticket here that already is the copy of the sender's ticket named by this delegate."""
+    """An open ticket here that already is the copy of the sender's ticket named by this delegate. A request
+    made from a plain message about that ticket is none: nothing was handed over with it (ORCH-5760)."""
     pt = _peer_ticket(msg)
     if pt is None:
         return None
@@ -8669,6 +8670,7 @@ def _linked_copy(root: Path, msg: dict) -> dict | None:
         if (
             r.get("peer_ticket") == pt[0]
             and r.get("from") == msg["from"]
+            and (r.get("message") or not r.get("request_message"))
             and t.get("status") in ("open", "active", "waiting")
         ):
             return t

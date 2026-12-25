@@ -187,6 +187,36 @@ def test_a_second_message_of_the_workspace_that_handed_it_over_keeps_the_result(
     assert [m["type"] for m in _results(rel)] == ["file", "text"]
 
 
+# ------------------------------------------------------------------ ORCH-5760
+
+
+def test_a_first_hand_over_is_no_second_one_because_they_wrote_about_the_ticket_before(proj, run, rel):
+    """A plain message about their ticket made a new-request ticket here: that is no copy of the task."""
+    _listed(rel)
+    connect(run, rel)
+    _text(rel, "m_asks000000000001", "Please look at this list")
+    run("relay", "inbox")
+    (asked,) = [t for t in tickets.list_all(proj) if t["ext"].get("relay", {}).get("request_message")]
+    before = asked["checklist"], asked["title"]
+    theirs = asked["ext"]["relay"]["peer_ticket"]
+
+    def hand_over(mid):
+        body = {"title": "Sort the list", "text": "x", "checklist": ["Sort it"]}
+        rel.inbox.append(msg(mid, "delegate", body, ticket=theirs))
+        run("relay", "inbox")
+        run("relay", "allow", mid, "--once")
+        return tickets.load(proj, json.loads(run("relay", "done", mid, "--json")[1])["ticket"])
+
+    task = hand_over("m_deleg00000000021")
+    assert task["id"] != asked["id"] and task["ext"]["relay"]["message"] == "m_deleg00000000021"
+    assert task["title"].endswith("Sort the list") and task["checklist"][0]["text"].endswith("Sort it")
+    asked = tickets.load(proj, asked["id"])
+    assert (asked["checklist"], asked["title"]) == before and asked["status"] == "waiting"
+    assert hand_over("m_deleg00000000022")["id"] == task["id"], (
+        "the second one joins the task, not the request"
+    )
+
+
 # ------------------------------------------------------------------ ORCH-5760, ORCH-5860
 
 
