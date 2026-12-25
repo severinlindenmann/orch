@@ -7,11 +7,12 @@ import pytest
 from orch_factory import cli
 
 
-def test_a_full_disk_goes_on_to_the_start_file(tmp_path, monkeypatch):
+@pytest.mark.parametrize("code", [errno.ENOSPC, errno.EDQUOT])  # a used up quota is a full disk too
+def test_a_full_disk_goes_on_to_the_start_file(tmp_path, monkeypatch, code):
     (tmp_path / ".orch").mkdir()
 
     def full(*a, **k):
-        raise OSError(errno.ENOSPC, "No space left on device", "x.json")
+        raise OSError(code, "No space left on device", "x.json")
 
     monkeypatch.setattr(cli.commands, "listing", full)
     with pytest.raises(OSError, match="No space left"):

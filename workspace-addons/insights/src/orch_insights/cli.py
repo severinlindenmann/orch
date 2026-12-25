@@ -194,8 +194,11 @@ def main(argv=None):
     try:
         return _serve(args, root) if args.cmd == "serve" else _manage(args, root)
     except (RuntimeError, OSError) as error:
-        if getattr(error, "errno", None) == errno.ENOSPC:
-            raise  # a full disk: the start file answers it (ORCH-5423)
+        if isinstance(error, OSError):  # a full disk or quota: the start file answers it (ORCH-5423)
+            from orch.errors import disk_full
+
+            if disk_full(error):
+                raise
         if getattr(args, "json", False):
             print(json.dumps({"error": str(error)}))
         else:

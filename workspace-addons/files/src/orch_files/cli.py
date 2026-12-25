@@ -226,11 +226,16 @@ def main(argv=None) -> int:
             return _index(args, root)
         return _serve(args, root) if args.cmd == "serve" else _manage(args, root)
     except (RuntimeError, OSError, sqlite3.OperationalError) as error:
-        if getattr(error, "errno", None) == errno.ENOSPC:
-            raise  # a full disk: the start file answers it (ORCH-5423)
+        if isinstance(error, OSError):  # a full disk or quota: the start file answers it (ORCH-5423)
+            from orch.errors import disk_full
+
+            if disk_full(error):
+                raise
         said = str(error)
-        if isinstance(error, sqlite3.OperationalError):  # SQLite's own words for a full disk are these two
-            if said not in ("disk I/O error", "database or disk is full"):
+        if said == "database or disk is full":  # SQLite's own error: the start file answers it too
+            raise OSError(errno.ENOSPC, said) from None
+        if isinstance(error, sqlite3.OperationalError):  # a full disk can end in this one too
+            if said != "disk I/O error":
                 raise
             said = (
                 "Files could not write its search list: the disk is probably full. Free some disk space (empty "
