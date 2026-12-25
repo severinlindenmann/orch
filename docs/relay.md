@@ -509,13 +509,15 @@ Each workspace is in one group (Private, Work, ...). A group's defaults say whic
 every member, including items you took away from one of them before; turning it off takes nothing away. A new version of
 an item you took away from a workspace does not give it back. Details: `contracts/relay-api.md` (Groups).
 
-To keep two workspaces of one group apart, limit that pair (`orch-relay admin workspaces list` shows the ids):
+To stop two workspaces of one group from writing to each other directly, limit that pair
+(`orch-relay admin workspaces list` shows the ids):
 
 ```sh
 $ orch-relay admin groups limit ws_aaaaaaaaaa ws_bbbbbbbbbb  # skip
 ```
 
-`groups unlimit` lifts it. A pair rule you gave these two still counts.
+`groups unlimit` lifts it. A pair rule you gave these two still counts. The limit is for direct messages and files: a third
+workspace that may talk with both can still host a chat with both in it.
 
 ## Message feeds (reference)
 The code and the interface call a message feed a subscriber.
