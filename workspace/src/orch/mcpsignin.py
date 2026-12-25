@@ -128,17 +128,27 @@ def forget(root: Path, name: str, *, source: str | None = None) -> bool:
     d = _dir(root, create=False)
     if d is None:
         return False
+    from orch import mcplist, mcpwaits, mcpweb
+
     gone = False
-    with lock(root, name):  # never while a refresh writes: a signed-out server does not come back
-        for suffix in (".json", ".pending.json"):
-            p = _path(d, name, suffix)
-            if source is not None:
-                with contextlib.suppress(Refused):
-                    if (_read_file(p) or {}).get("source", source) != source:
-                        continue
-            with contextlib.suppress(FileNotFoundError):
-                p.unlink()
-                gone = gone or suffix == ".json"
+    # the admin's server hides a workspace one of its name: a running sign-in and a waiting helper are the admin's
+    hidden = source == "workspace" and name in mcplist.admin_servers(root)
+    try:
+        if not hidden:
+            mcpweb.forget(root, name)  # first: a sign-in that waits for a yes cannot be kept after this
+    finally:  # the kept sign-in goes whatever happens to the rest
+        with lock(root, name):  # never while a refresh writes: a signed-out server does not come back
+            for suffix in (".json", ".pending.json"):
+                p = _path(d, name, suffix)
+                if source is not None:
+                    with contextlib.suppress(Refused):
+                        if (_read_file(p) or {}).get("source", source) != source:
+                            continue
+                with contextlib.suppress(FileNotFoundError):
+                    p.unlink()
+                    gone = gone or suffix == ".json"
+    if not hidden:
+        mcpwaits.clear(root, name)
     return gone
 
 
@@ -162,9 +172,12 @@ def pending_write(root: Path, name: str, doc: dict) -> None:
     _write_file(_path(_dir(root, create=True), name, ".pending.json"), doc)
 
 
-def pending_drop(root: Path, name: str) -> None:
+def pending_drop(root: Path, name: str, state: str | None = None) -> None:
+    """state: only the sign-in with this state; a newer one that took its place stays."""
     d = _dir(root, create=False)
     if d is not None:
+        if state is not None and (pending_read(root, name) or {}).get("state") != state:
+            return
         with contextlib.suppress(FileNotFoundError):
             _path(d, name, ".pending.json").unlink()
 
@@ -205,6 +218,8 @@ def target(root: Path, name: str) -> dict:
         e = found[0]
         if e["state"] == "waits":
             raise Refused(f"{name} cannot get a sign-in: {e['why']}.")
+        if e["state"] == "off":
+            raise Refused(f"{name} is off here: turn it on first (Skills page, Connected services).")
         raise Refused(
             f"{name} is not on the list helpers get yet ({e.get('why') or 'not used'}). "
             f"Give it its OK first: orch mcp ok {name}"
@@ -328,10 +343,13 @@ def save_token(
     }
 
 
-def save_oauth(root: Path, t: dict, tokens: dict, oauth: dict) -> None:
+def save_oauth(root: Path, t: dict, tokens: dict, oauth: dict, account: str | None = None) -> None:
     """Keep the outcome of orch's sign-in flow (mcpoauth.finish) for target t."""
     with lock(root, t["name"]):
-        _save_oauth(root, t, tokens, oauth)
+        _save_oauth(root, t, tokens, oauth, account)
+    from orch import mcpwaits
+
+    mcpwaits.clear(root, t["name"])  # every helper that waits for it goes on, and the notices go
 
 
 def _lasts(expires_at) -> int | None:
@@ -339,7 +357,7 @@ def _lasts(expires_at) -> int | None:
     return max(0, int(expires_at - time.time())) if isinstance(expires_at, (int, float)) else None
 
 
-def _save_oauth(root: Path, t: dict, tokens: dict, oauth: dict) -> None:
+def _save_oauth(root: Path, t: dict, tokens: dict, oauth: dict, account: str | None) -> None:
     _save(
         root,
         {
@@ -355,6 +373,7 @@ def _save_oauth(root: Path, t: dict, tokens: dict, oauth: dict) -> None:
             "expires_at": tokens.get("expires_at"),
             "lasts": _lasts(tokens.get("expires_at")),
             "oauth": oauth,
+            "account": account,
         },
     )
 
@@ -375,6 +394,12 @@ def _all(root: Path) -> list[dict]:
             if doc:
                 out.append(doc)
     return out
+
+
+def account(root: Path, name: str) -> str | None:
+    """Whose account the kept sign-in is, as its service names it (None: it did not say)."""
+    who = (read(root, name) or {}).get("account")
+    return who if isinstance(who, str) and who else None
 
 
 def state(root: Path, name: str, source: str, server: dict | None) -> str | None:
@@ -400,7 +425,13 @@ def needles(root: Path) -> dict[str, str]:
     """Every sign-in value, for output hiding (keystore.all_needles)."""
     out: dict[str, str] = {}
     with contextlib.suppress(Refused, OSError):
-        for rec in _all(root):
+        from orch import mcpweb
+
+        waiting = [  # signed in on the page, not confirmed by the person yet
+            {"name": f"held-{i}", "oauth": h.get("oauth"), **(h.get("tokens") or {})}
+            for i, h in enumerate(mcpweb.held(root))
+        ]
+        for rec in [*_all(root), *waiting]:
             for k in ("access_token", "refresh_token"):
                 if isinstance(rec.get(k), str) and len(rec[k]) >= 8:
                     out[f"mcp-{rec['name']}-{k}"] = rec[k]
@@ -443,7 +474,7 @@ def _good(rec: dict, name: str, refused: str | None) -> tuple[dict | None, str |
     if rec.get("state") == AGAIN or not rec.get("access_token"):
         return None, f"{name} needs a new sign-in: orch mcp signin {name}"
     if refused is not None and rec["access_token"] == refused:
-        if rec.get("kind") != "oauth" or not rec.get("refresh_token"):
+        if rec.get("kind") != "oauth":
             return None, f"{name} refused its sign-in: orch mcp signin {name}"
         return None, None
     exp = rec.get("expires_at")

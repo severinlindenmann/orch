@@ -81,7 +81,9 @@ def call(root: Path, *args: str, by: bool | str = True, stdin: str | None = None
     cmd = [*_orch_cmd(), *head, "--json"] + (["--by", actor] if by else []) + tail
     try:
         extra = {"input": stdin} if stdin is not None else {}
-        p = _run(cmd, cwd=root, capture_output=True, text=True, timeout=120, **extra)
+        # orch reads and prints UTF-8; without this Windows uses its own code page both ways (ORCH-5450)
+        extra |= {"text": True, "encoding": "utf-8", "errors": "replace"}
+        p = _run(cmd, cwd=root, capture_output=True, timeout=120, **extra)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if p.returncode != 0:
@@ -298,7 +300,8 @@ def run_start(
 ) -> dict:
     """`orch run start <tid> --by agent:automation`: all of resume / fresh / busy is decided inside core.
     mode None lets core choose (a live session the person can open when the machine can).
-    Returns {"result": "started", "run", "log"} | {"result": "pending"} (ticket busy, text queued)
+    Returns {"result": "started", "run", "log"} | {"result": "pending"} (ticket busy, text queued;
+    "line": True when it waits in line for a free place)
     | {"result": "failed", "reason": plain words}."""
     refused = sync_refusal(root, tid)
     if refused:
@@ -321,7 +324,8 @@ def run_start(
     if p.returncode == 0 and isinstance(data, dict):
         return {"result": "started", "run": data.get("run"), "log": data.get("log")}
     if isinstance(data, dict) and data.get("pending") is True:
-        return {"result": "pending"}
+        # held or limit: no helper works on it, core starts it from the line by itself later
+        return {"result": "pending", **({"line": True} if data.get("held") or data.get("limit") else {})}
     reason = (
         str(data.get("error"))
         if isinstance(data, dict) and data.get("error")

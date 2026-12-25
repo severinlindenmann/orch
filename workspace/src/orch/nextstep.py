@@ -77,6 +77,8 @@ def work_on(t: dict | None, fallback: str = "<ticket>", root=None) -> str:
     if not t:
         return f"orch ticket show {fallback}"
     n = _name(t, fallback)
+    if tickets.waits_for_kids(t):  # ORCH-4855: it moves to Review by itself; asking again changes nothing
+        return f"nothing until its sub-tickets are finished; see them: orch ticket tree {n}"
     if t.get("status") in ("done", "dropped"):
         return "orch ticket list"
     if t.get("status") == "review":
@@ -138,6 +140,13 @@ def _new(data, args) -> str:
 def _triage(data, args) -> str:
     if (data or {}).get("ticket"):
         return f"watch it: orch run status {data['ticket']}"
+    if isinstance(data, dict) and isinstance(data.get("card"), dict):
+        c = data["card"]
+        return f"the person answers line by line: orch answer {c['key']} {c['question']} '1a 2c'"
+    if isinstance(data, dict) and data.get("moved"):
+        return "orch triage --undo  (puts them back)"
+    if isinstance(data, dict) and ("moved" in data or "undone" in data or "due" in data):
+        return "orch ticket list  (see your tickets)"
     if isinstance(data, dict) and "rows" in data and not data["rows"]:  # the read-only list came back empty
         return "orch ticket list  (see your tickets)"
     return "orch triage --start  (a helper goes through the list and tidies the tickets)"
@@ -658,6 +667,7 @@ HINTS = {
     "run stop": _on_ticket,
     "run history": lambda d, a: f"continue one: orch run start {_one(a)} --session <id>",
     "run tend": "orch run list",
+    "run own-passes": "orch run list",
     "run allowed": _on_ticket,
     "run allowed-list": "run one of them: orch run allowed <ticket> -- <command>",
     "agents": "choose one for this folder: orch config agent <name>",
@@ -708,6 +718,7 @@ HINTS = {
     "doctor": _doctor,
     "doctor pass": "orch ticket list",  # the problems it found are tickets now
     "doctor soon": "orch ticket list",
+    "doctor workspace": 'do what a "to do" row says, then run orch doctor workspace again',
     "doctor setup": "orch doctor pass --dry-run",
     "doctor clean": "orch doctor",
     "doctor remove-temp": "orch ticket list",
@@ -888,7 +899,7 @@ HINTS = {
     "relay group list": "orch relay inbox",
     "relay group *": "orch relay group list",
     "relay webhook new": "give the address to the sender now; it is shown only once.",
-    "relay webhook list": "orch relay webhook new",
+    "relay webhook list": "orch relay webhook new --ticket <ticket> --once  (or --permanent)",
     "relay webhook view": "orch relay webhook list",
     "relay webhook delete": "orch relay webhook list",
     "relay webhook check": "orch relay webhook released",
@@ -904,6 +915,12 @@ HINTS = {
     ),
     "relay problem done": "orch relay problem list",
     "relay problem back": "orch relay problem list",
+    "rules show": 'orch rules add services|people|style "<line>"  (what every helper here must know)',
+    "rules add": "keep working; later: orch rules show",
+    "rules keep": "the other old lines: orch rules old",
+    "rules change": "the other old lines: orch rules old",
+    "rules remove": "the other old lines: orch rules old",
+    "rules old": 'still true: orch rules keep "<words>"; else: orch rules change "<words>" "<new line>"',
     "mcp list": "add a server once for every helper tool: orch mcp add <name> -- <program> [args]",
     "mcp add": "see it and whether it waits for a person's OK: orch mcp list",
     "mcp import": lambda d, a: (

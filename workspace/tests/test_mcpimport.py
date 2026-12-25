@@ -438,6 +438,52 @@ def test_moving_a_server_in_again_keeps_its_blocked_tools(proj, person):
     assert mcplist.handed(proj)["drive"]["blocked_tools"] == ["create_file"]
 
 
+def test_tools_turned_off_in_the_tool_move_as_blocked_tools(proj, person, capsys):
+    """ORCH-5410: a tool's `disabled_tools` of exact names is the limit orch keeps as blocked_tools."""
+    _codex(
+        '[mcp_servers.drive]\nurl = "https://d.example/mcp"\ndisabled_tools = ["create_file", "files.delete"]'
+    )
+    row = mcpimport.public(_row(proj, "drive"))
+    assert row["state"] == "can" and row["why"] is None
+    assert cli.main(["mcp", "import", "drive"]) == 0
+    assert "Blocked tools: create_file, files.delete" in capsys.readouterr().out
+    assert _listed(proj)["drive"] == {
+        "url": "https://d.example/mcp",
+        "blocked_tools": ["create_file", "files.delete"],
+    }
+    assert mcplist.handed(proj)["drive"]["blocked_tools"] == ["create_file", "files.delete"]
+    assert mcpimport.public(_row(proj, "drive"))["state"] == "there"
+
+
+@pytest.mark.parametrize(
+    "off", [["delete_*"], ["a b"], "create_file", [1], [f"t{i}" for i in range(mcplist.MAX_BLOCKED + 1)]]
+)
+def test_turned_off_tools_orch_cannot_keep_are_still_refused(proj, person, off):
+    """A pattern or an odd list is not a list of exact names: moved without it, helpers would get more."""
+    _claude({"drive": {"url": "https://d.example/mcp", "disabled_tools": off}})
+    row = mcpimport.public(_row(proj, "drive"))
+    assert row["state"] == "cannot" and "exact tool names" in row["why"]
+    assert cli.main(["mcp", "import", "drive"]) != 0 and "drive" not in mcplist.workspace_servers(proj)
+
+
+def test_a_move_adds_the_tools_turned_off_to_the_ones_blocked_here(proj, person):
+    """Neither side's limit is lost: the list a person set here and the one in the tool's entry."""
+    mcplist.add(proj, "drive", url="https://d.example/mcp", block=["create_file"])
+    _claude({"drive": {"url": "https://d.example/mcp", "disabled_tools": ["mv", "create_file"]}})
+    assert mcpimport.public(_row(proj, "drive"))["state"] == "there"
+    assert cli.main(["mcp", "import", "drive"]) == 0
+    assert _listed(proj)["drive"]["blocked_tools"] == ["create_file", "mv"]
+
+
+def test_one_server_with_other_turned_off_tools_in_two_tools_is_asked_which(proj, person):
+    _claude({"drive": {"url": "https://d.example/mcp", "disabled_tools": ["mv"]}})
+    _codex('[mcp_servers.drive]\nurl = "https://d.example/mcp"\n')
+    with pytest.raises(Refused, match="set up differently in more than one tool"):
+        mcpimport.move(proj, ["drive"])
+    mcpimport.move(proj, ["drive"], tool="claude")
+    assert _listed(proj)["drive"]["blocked_tools"] == ["mv"]
+
+
 def test_a_list_changed_since_the_ok_is_asked_again(proj, person, capsys):
     """A helper takes the blocked tools out of the file: moving the server in again does not OK that."""
     entry = {"url": "https://d.example/mcp"}

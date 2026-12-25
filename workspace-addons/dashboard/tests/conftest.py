@@ -134,7 +134,8 @@ elif a[1:] == ["view", "--json"]:
     else: print((d / "view.json").read_text())
 elif a[1:3] == ["view", "--json"] and a[3:4] == ["--page"]:  # ORCH-3614: one page of a long list
     (d / "asked.txt").write_text(a[4])
-    print((d / "view.json").read_text())
+    own = d / ("view-" + a[4] + ".json")  # ORCH-5505: a page with its own answer
+    print((own if own.exists() else d / "view.json").read_text())
 elif a[1:2] in (["card"], ["panel"]):  # ORCH-4320: a Home card or a ticket panel
     (d / "asked.txt").write_text(" ".join(a))
     print((d / "view.json").read_text())

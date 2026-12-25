@@ -8,7 +8,7 @@ import pytest
 from orch import procs
 from test_edit import _item, _names, _save
 
-from orch_skills import edit, runfiles
+from orch_skills import changes, edit, runfiles
 
 
 @pytest.fixture
@@ -52,3 +52,25 @@ def test_run_file_gives_up_and_leaves_no_temp_file(tmp_path, held):
     with pytest.raises(PermissionError):
         runfiles.write_json(tmp_path / "pid.json", {"pid": 7})
     assert list(tmp_path.iterdir()) == []
+
+
+def _seen(ws):
+    return json.loads((ws / changes.SEEN).read_text(encoding="utf-8"))
+
+
+def test_the_seen_list_waits_for_a_reader(ws, held):
+    """ORCH-5495: the seen list of shared skills is written like the other state files of this add-on."""
+    changes._write(ws, {"seen": {"github": 1}, "logged": {"github": 1}, "since": None})
+    held["left"] = 5
+    changes._write(ws, {"seen": {"github": 2}, "logged": {"github": 2}, "since": None})
+    assert _seen(ws)["seen"] == {"github": 2}
+    assert [f.name for f in (ws / changes.SEEN).parent.iterdir()] == ["seen.json"]
+
+
+def test_the_seen_list_gives_up_and_leaves_no_temp_file(ws, held):
+    changes._write(ws, {"seen": {"github": 1}, "logged": {"github": 1}, "since": None})
+    held["left"] = 10**9
+    with pytest.raises(PermissionError):
+        changes._write(ws, {"seen": {"github": 2}, "logged": {"github": 2}, "since": None})
+    assert _seen(ws)["seen"] == {"github": 1}
+    assert [f.name for f in (ws / changes.SEEN).parent.iterdir()] == ["seen.json"]

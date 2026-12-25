@@ -33,6 +33,7 @@ CONNECT = 15  # seconds to reach a server
 READ = 900  # seconds a server may stay silent within one answer
 MAX_LINE = 64 * 1024 * 1024
 MAX_SESSIONS = 8  # programs of one server at once in one run
+WAIT_LOOK = 1  # seconds between two looks whether the person signed in
 FORCE_EVERY = 60  # seconds between two renewals of a sign-in that has not run out but was refused
 END_WAIT = 2.0
 BACKLOG = 200
@@ -77,6 +78,9 @@ class Upstream:
         self._lock = threading.RLock()
         self._renewing = threading.Lock()
         self._why: str | None = None
+        self._until: float | None = None  # a call waits for the person until then
+        self._waiting = 0  # calls that wait now
+        self._gave_up = False  # nobody signed in in time: later calls of this run do not wait again
         self._used: frozenset[str] = frozenset()  # every sign-in of this run, also the renewed ones
         self.tools: dict[str, dict] = {}  # name -> its tools/list entry, as the server last gave it
         self._whole = False  # `tools` is the server's whole list
@@ -127,6 +131,7 @@ class Upstream:
         if rec is not None:
             with self._lock:
                 self._used |= {rec["access_token"]}
+                self._gave_up = False  # signed in: when it runs out again, a call waits again
         return rec
 
     def hide(self, text: str) -> str:
@@ -152,11 +157,89 @@ class Upstream:
         except RecursionError as e:
             raise mcpdoor.BadMessage("not JSON") from e
 
-    def call(self, method: str, url: str, headers: dict, body: bytes | None = None):
-        """One request to the server with the sign-in added; a refused sign-in is renewed once. The open
-        answer (any status except 401 and redirects). Refused in plain words."""
+    def ran_out(self) -> bool:
+        from orch import mcpsignin
+
+        got = mcpsignin.state(self.door.root, self.name, self.source, self.server) == mcpsignin.AGAIN
+        self._gave_up = self._gave_up and got
+        return got
+
+    def wait_signin(self, beat) -> dict | None:
+        """The sign-in ran out and only a person can sign in again: hold this call until they did, at most
+        mcpwaits.WAIT seconds, and show it on Home, the ticket, Chat and the phone. The new sign-in, or None
+        when nobody did. Calls of one run wait together. beat: tells the helper's tool to wait on."""
+        from orch import mcpwaits
+
+        door, who = self.door, (self.door.root, self.door.run, self.name, self.door.tid)
+        with self._lock:
+            if self._gave_up:
+                return None
+            fresh = self._until is None or self._until <= time.time()
+            if fresh:
+                self._until = time.time() + mcpwaits.WAIT
+            until, first = self._until, not self._waiting
+            self._waiting += 1
+        rec = None
+        try:
+            if (
+                first
+            ):  # also a helper whose tool hung up and asks again: the same wait goes on, no second push
+                mcpwaits.begin(*who, until)
+            if fresh:
+                door.say(f"{self.name} needs a new sign-in. The helper waits for it.")
+                threading.Thread(target=self._tell_phone, args=(until,), daemon=True).start()
+            rec = self._look_until(until, beat)
+        finally:  # beat() raises when the helper went away
+            with self._lock:
+                self._waiting -= 1
+                last = not self._waiting
+                if rec is not None:
+                    self._until = None
+                elif time.time() >= until:
+                    self._gave_up = True
+            if rec is not None:
+                mcpwaits.clear(door.root, self.name)
+            elif last and self.ran_out():
+                mcpwaits.left(*who, min(until, time.time()))
+                door.say(f"Nobody signed in to {self.name} in time. The helper goes on without it.")
+        return self._use(rec)
+
+    def _look_until(self, until: float, beat) -> dict | None:
+        from orch import mcpsignin
+
+        door, beaten = self.door, time.monotonic()
+        while time.time() < until and not door.closed:
+            time.sleep(WAIT_LOOK)
+            st = mcpsignin.state(door.root, self.name, self.source, self.server)
+            if st in (None, "other-address"):  # signed out, or another address: nothing to wait for
+                return None
+            if st != mcpsignin.AGAIN:
+                rec, _why = mcpsignin.usable(door.root, self.name, self.target)
+                if rec is not None:
+                    return rec
+            if time.monotonic() - beaten >= mcpdoor.KEEPALIVE:
+                beat()
+                beaten = time.monotonic()
+        return None
+
+    def _tell_phone(self, until: float) -> None:
+        from orch import mcpwaits
+
+        with contextlib.suppress(Exception):  # no phone, no relay: the dashboard shows it anyway
+            mcpwaits.tell_phone(self.door.root, self.name, self.door.tid, until)
+
+    def call(self, method: str, url: str, headers: dict, body: bytes | None = None, beat=None):
+        """One request to the server with the sign-in added; a refused sign-in is renewed once. With beat (a
+        helper's tool call) a sign-in that ran out waits for the person once. The open answer (any status
+        except 401 and redirects). Refused in plain words."""
         rec = self.signin()
-        for last in (False, True):
+        waited = beat is None
+        if rec is None and not waited and self.ran_out():
+            rec, waited = self.wait_signin(beat), True
+            if rec is None:
+                raise Refused(self.nobody())
+        renewed = False
+        while True:
             add = {}
             if rec is not None:
                 prefix = rec.get("prefix") if isinstance(rec.get("prefix"), str) else "Bearer "
@@ -172,15 +255,28 @@ class Upstream:
                 return r
             r.close()
             why = self.again()
-            if last or rec is None:
+            if rec is None:
                 break
-            try:
-                rec = self.renewed(rec["access_token"])
-            except Refused as e:
-                why = str(e)
+            if not renewed:
+                renewed = True
+                try:
+                    rec = self.renewed(rec["access_token"])
+                    continue
+                except Refused as e:
+                    why = str(e)
+            if waited or not self.ran_out():
                 break
+            rec, waited = self.wait_signin(beat), True
+            if rec is None:
+                raise Refused(self.nobody())
         self.door.say(why)
         raise Refused(f"{why}. Ask for a new sign-in with orch ask when trying again does not help.")
+
+    def nobody(self) -> str:
+        return (
+            f"{self.name} needs a person to sign in again, and nobody did yet. They see a Sign in again "
+            "button: do not ask for it. Go on without this server, or call the tool again later."
+        )
 
     # the tools, and the small apps that come with them (ORCH-4670)
 
@@ -237,7 +333,18 @@ class Upstream:
                 self._whole = self._changes == before
             return True
 
-    def for_helpers(self, lane, tool: str) -> bool:
+    def _look_up(self, lane, beat) -> bool:
+        """list_tools for a helper's tool call: a sign-in that ran out waits for the person here too."""
+        try:
+            return self.list_tools(lane)
+        except Refused:
+            if beat is None or not self.ran_out():
+                raise
+        if self.wait_signin(beat) is None:
+            raise Refused(self.nobody())
+        return self.list_tools(lane)
+
+    def for_helpers(self, lane, tool: str, beat=None) -> bool:
         """May the helper call this tool? One orch has not seen in a list yet is looked up first; when that
         fails it raises, and the call is not made."""
         for _ in range(3):
@@ -245,7 +352,7 @@ class Upstream:
                 entry, whole = self.tools.get(tool), self._whole
             if entry is not None:
                 return mcpapps.visible_to(entry, "model")
-            if whole or not self.list_tools(lane):
+            if whole or not self._look_up(lane, beat):
                 return True  # the server lists no such tool: it says so itself
         raise Refused(f"{self.name} keeps changing its tools. Try again.")
 
@@ -434,8 +541,9 @@ class Remote(Upstream):
         }
 
     def post(self, h, msg: dict, call) -> None:
+        beat = h.beat if call is not None and mcpdoor.is_request(msg) else None
         with contextlib.closing(
-            self.call("POST", self.server["url"], self._up_headers(h, msg), mcpdoor.dump(msg))
+            self.call("POST", self.server["url"], self._up_headers(h, msg), mcpdoor.dump(msg), beat)
         ) as r:
             self._answer(h, r, msg, call)
 

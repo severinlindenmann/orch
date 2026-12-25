@@ -1,6 +1,7 @@
 /* ORCH-4520: the Queue tab of the Tickets page, as the product draws it (pages/queue.js; owner approved draft B3 on
    ORCH-4507). Made-up data from queue-data.js; every switch, number and menu item only moves this page and says what
-   it did in a toast with Undo. ?state=loaded|loading|empty|error picks the page state (Preview pill).
+   it did in a toast with Undo. ?state=loaded|loading|empty|error|stopped picks the page state (Preview pill).
+   ORCH-4982 (owner picked A on ORCH-4962): every open ticket has one place, long lists are short.
    Kit: .queue-*, .chain*, .num-step (widgets.css). */
 (() => {
   const D = window.QMOCK, root = document.getElementById('queue');
@@ -12,11 +13,12 @@
   const toast = (m, undo) => { if (window.UI && UI.toast) UI.toast(m, undo); };
   const name = k => D.tickets[k] || k, q = k => `“${name(k)}”`;
   const TICKET = '../ticket/ticket-working.html', QUESTION = '../ticket/ticket-question.html';
-  let M = JSON.parse(JSON.stringify({ s: D.settings, running: D.running, line: D.line, after: D.after, timed: D.timed, skipped: D.skipped }));
-  if (state === 'empty') { M.running = []; M.line = []; M.after = []; M.timed = []; M.skipped = []; M.s.auto = false; }
-  const ui = { chain: null, wont: false };
+  let M = JSON.parse(JSON.stringify({ s: D.settings, running: D.running, line: D.line, after: D.after, timed: D.timed, skipped: D.skipped, built: D.built, waits: D.waits }));
+  if (state === 'empty') { M.running = []; M.line = []; M.after = []; M.timed = []; M.skipped = []; M.built = []; M.waits = []; M.s.auto = false; }
+  let idle = state === 'stopped';  // ORCH-5761: the switch is on, but Automation does not run here
+  const ui = { chain: null, open: {} };
 
-  const limit = () => (M.s.limit > 10 ? Infinity : M.s.limit);
+  const limit = () => (M.s.limit > 20 ? Infinity : M.s.limit);
   const aim = () => Math.min(limit(), M.s.target);
   const full = () => M.running.length >= limit();
   const plan = () => D.schedule(M, limit(), aim());
@@ -24,8 +26,8 @@
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   const kids = k => M.after.filter(a => a.on === k);
   const below = k => kids(k).reduce((all, a) => all.concat(a.key, below(a.key)), []);
-  const find = key => { for (const kind of ['running', 'line', 'after', 'timed', 'skipped']) { const x = M[kind].find(y => y.key === key); if (x) return { kind, x }; } return null; };
-  const isEmpty = () => !(M.running.length + M.line.length + M.after.length + M.timed.length + M.skipped.length);
+  const find = key => { for (const kind of ['running', 'line', 'after', 'timed', 'skipped', 'built', 'waits']) { const x = M[kind].find(y => y.key === key); if (x) return { kind, x }; } return null; };
+  const isEmpty = () => !(M.running.length + M.line.length + M.after.length + M.timed.length + M.skipped.length + M.built.length + M.waits.length);
   function settle() {  // a ticket that may start right now starts
     const P = plan(), started = [];
     ['line', 'after'].forEach(kind => { M[kind] = M[kind].filter(x => { if (P[x.key].at !== 0) return true; M.running.push({ key: x.key, signal: 'working', left: null }); started.push(x.key); return false; }); });
@@ -36,7 +38,8 @@
   const link = k => `<a class="queue-t" href="${TICKET}" title="${esc(name(k))}">${esc(name(k))}</a>`;
   const row = (k, o) => `<div class="queue-row">${o.n ? `<span class="queue-n" aria-label="Place ${o.n} in line">${o.n}</span>` : ''}<div class="queue-main">${link(k)}<span class="queue-st${o.warn ? ' is-warn' : ''}">${esc(o.st || '')}</span></div>${o.end || ''}</div>`;
   const runSays = r => (r.signal === 'quiet' ? r.says.replace(/^Quiet/, 'no progress') : r.left != null ? `about ${dur(r.left)} left` : 'working');
-  const lineSays = (x, P) => (P[x.key].off ? 'waits while Start tickets by themselves is off' : P[x.key].at != null ? `starts in about ${dur(P[x.key].at)}` : '');
+  const lineSays = (x, P) => { const when = lineWhen(x, P); return x.trouble ? x.trouble + (when ? ` · ${when}` : '') : when; };
+  const lineWhen = (x, P) => (idle ? 'waits until Automation runs' : P[x.key].off ? 'waits while Start tickets by themselves is off' : P[x.key].at != null ? `starts in about ${dur(P[x.key].at)}` : '');
   const timedSays = t => (t.repeat ? t.repeat.replace(/^E/, 'e').replace(/ (\d\d:\d\d)$/, ' at $1') : `starts by itself ${t.at.replace(/^Today /, 'today ')}`);
   const mi = (act, k, label, cls) => `<button type="button" class="menu-item${cls ? ` ${cls}` : ''}" role="menuitem" data-act="${act}" data-key="${k}">${label}</button>`;
   const radio = (k, p, on) => `<button type="button" class="menu-item" role="menuitemradio" aria-checked="${on}" data-act="prio" data-arg="${p}" data-key="${k}">${p[0].toUpperCase() + p.slice(1)}<span class="grow"></span>${on ? ic('check') : ''}</button>`;
@@ -58,33 +61,58 @@
   }
 
   /* ---------- settings ---------- */
-  const SET = { target: [1, 10, 1], share: [50, 100, 5], limit: [2, 11, 1] };
+  const SET = { target: [1, 20, 1], share: [50, 100, 5], limit: [2, 21, 1] };
   const step = (id, label, words, less, more) => { const v = M.s[id], [lo, hi] = SET[id];
     return `<span class="num-step" role="group" aria-label="${label}"><button type="button" class="btn outline icon sm" data-step="${id}" data-d="-1" aria-label="${less}" aria-disabled="${v <= lo}">${ic('minus')}</button><output class="num-step-v">${words}</output><button type="button" class="btn outline icon sm" data-step="${id}" data-d="1" aria-label="${more}" aria-disabled="${v >= hi}">${ic('plus')}</button></span>`; };
   const sw = (id, label) => `<button type="button" class="switch" role="switch" aria-label="${label}" aria-checked="${!!M.s[id]}" data-set="${id}"></button>`;
   function settings() {
     const item = (l, c) => `<div class="queue-set-item"><span class="queue-set-l">${l}</span>${c}</div>`, prow = (l, c) => `<div class="queue-pop-row"><strong>${l}</strong>${c}</div>`;
-    return `<section class="card queue-set" aria-label="Settings"><div class="queue-set-row">${item('Start tickets by themselves', sw('auto', 'Start tickets by themselves'))}${item('Helpers at once', step('target', 'Helpers at once', M.s.target, 'Fewer helpers at once', 'More helpers at once'))}<span class="grow"></span><details class="menu menu-layer queue-more"${ui.more ? ' open' : ''} data-more><summary class="btn ghost sm">More settings</summary><div class="menu-pop menu-pop-wide queue-pop" role="dialog" aria-label="More settings">${prow('Never more than', step('limit', 'Never more than', M.s.limit > 10 ? 'No limit' : M.s.limit, 'Lower the helper limit', 'Raise the helper limit'))}${prow('Use of the weekly budget', step('share', 'Use of the weekly budget', `up to ${M.s.share} %`, 'Use less of the weekly budget', 'Use more of the weekly budget'))}${prow('Prepare new tickets right away', sw('prepare', 'Prepare new tickets right away'))}<div class="queue-pop-foot"><p class="meta muted">${D.budget.used} % of this week used · resets ${D.budget.reset}</p><div class="progress queue-budget" role="progressbar" aria-label="This week’s budget" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${D.budget.used}"><span style="width:${D.budget.used}%"></span></div><button type="button" class="btn ghost sm" data-info>How orch picks the next ticket</button></div></div></details></div></section>`;
+    return `<section class="card queue-set" aria-label="Settings"><div class="queue-set-row">${item('Start tickets by themselves', sw('auto', 'Start tickets by themselves'))}${item('Helpers at once', step('target', 'Helpers at once', M.s.target, 'Fewer helpers at once', 'More helpers at once'))}<span class="grow"></span><details class="menu menu-layer queue-more"${ui.more ? ' open' : ''} data-more><summary class="btn ghost sm">More settings</summary><div class="menu-pop menu-pop-wide queue-pop" role="dialog" aria-label="More settings">${prow('Never more than', step('limit', 'Never more than', M.s.limit > 20 ? 'No limit' : M.s.limit, 'Lower the helper limit', 'Raise the helper limit'))}${prow('Use of the weekly budget', step('share', 'Use of the weekly budget', `up to ${M.s.share} %`, 'Use less of the weekly budget', 'Use more of the weekly budget'))}${prow('Prepare new tickets right away', sw('prepare', 'Prepare new tickets right away'))}<div class="queue-pop-foot"><p class="meta muted">${D.budget.used} % of this week used · resets ${D.budget.reset}</p><div class="progress queue-budget" role="progressbar" aria-label="This week’s budget" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${D.budget.used}"><span style="width:${D.budget.used}%"></span></div><button type="button" class="btn ghost sm" data-info>How orch picks the next ticket</button></div></div></details></div></section>`;
   }
 
   /* ---------- the page ---------- */
+  const WAITS = [['computer', 'The computer is busy', 'they start by themselves when it has room'], ['ticket', 'For another ticket'], ['tickets', 'For its sub-tickets'], ['pr', 'For a pull request'], ['review', 'For a review'], ['other', 'For something else']];
+  const fol = list => list.reduce((n, x) => n + below(x.key).length, 0);
+  /* a ticket that others wait for but that is not in line stands with them on the Waiting card (ORCH-4959) */
+  const heads = () => M.skipped.filter(x => x.why !== 'answer' && kids(x.key).length);
+  const groups = () => WAITS.map(([id, label, note]) => { const rows = id === 'ticket' ? heads() : M.waits.filter(x => x.reason === id); return { id, label, note, rows, n: (id === 'ticket' ? 0 : rows.length) + fol(rows) }; }).filter(g => g.n);
+  function first(id, list, n, draw) {  // the first rows of a long list, then one button for the rest
+    const all = ui.open[id] || list.length <= n;
+    return (all ? list : list.slice(0, n)).map(draw).join('') + (all ? '' : `</div><div class="queue-rest"><button type="button" class="btn ghost sm" data-rest="${id}">Show ${list.length - n} more</button>`);
+  }
+  const fold = (id, title, note, html) => `<details class="card queue-wont" data-fold="${id}"${ui.open[id] ? ' open' : ''}><summary>${title}${note ? `<span class="queue-st">${note}</span>` : ''}<span class="chev" aria-hidden="true"></span></summary>${html}</details>`;
   function body() {
-    const P = plan(), fol = list => list.reduce((n, x) => n + below(x.key).length, 0);
+    const P = plan();
     const asking = M.skipped.filter(x => x.why === 'answer'), stuck = M.running.filter(r => r.signal === 'quiet');
-    const need = asking.map(x => row(x.key, { st: 'orch has a question', end: `<a class="btn primary sm" href="${QUESTION}" aria-label="Answer: ${esc(name(x.key))}">Answer</a>` }))
+    const need = asking.map(x => chain(x.key, row(x.key, { st: 'orch has a question', end: `<a class="btn primary sm" href="${QUESTION}" aria-label="Answer: ${esc(name(x.key))}">Answer</a>` }), P))
       .concat(stuck.map(r => row(r.key, { st: runSays(r), warn: true, end: `<a class="btn outline sm" href="${TICKET}" aria-label="Open ${esc(name(r.key))}">Open</a>` })));
     const WONT = { hold: ['paused by you', 'back', 'Resume'], stopped: ['stopped by you', 'back', 'Resume'], backlog: ['in Backlog', 'todo', 'Move to To do'] };
-    const wont = M.skipped.filter(x => x.why !== 'answer');
-    const timed = M.timed.length ? `<div class="queue-group"><h3 class="eyebrow">At a set time</h3><div role="list">${M.timed.map(t => chain(t.key, row(t.key, { st: timedSays(t), end: t.repeat ? '' : menu(t.key, 'timed') }), P)).join('')}</div></div>` : '';
+    const wontRow = x => row(x.key, { st: WONT[x.why][0], end: `<button type="button" class="btn outline sm" data-act="${WONT[x.why][1]}" data-key="${x.key}">${WONT[x.why][2]}</button>` });
+    const stuckRow = x => { const n = below(x.key).length; return row(x.key, { st: `${x.why === 'backlog' ? 'is in Backlog' : WONT[x.why][0]} · ${n === 1 ? '1 ticket waits' : `${n} tickets wait`} for it and cannot start`, warn: true, end: `<button type="button" class="btn outline sm" data-act="${WONT[x.why][1]}" data-key="${x.key}">${WONT[x.why][2]}</button>` }); };
+    const hs = heads(), wont = M.skipped.filter(x => x.why !== 'answer' && !hs.includes(x)), gs = groups();
+    const reason = g => {
+      const id = `wait-${g.id}`, on = !!ui.open[id], chains = g.id === 'ticket', sub = html => `<div class="queue-sub" role="list">${html}</div>`;
+      const says = plural(g.n, 'ticket', 'tickets') + (chains ? ` in ${plural(g.rows.length, 'chain', 'chains')}` : g.note ? ` · ${g.note}` : '');
+      return `<div class="chain" role="listitem"><div class="queue-row"><div class="queue-main"><span class="queue-t">${g.label}</span><span class="queue-st">${says}</span></div>${chains ? '' : `<button type="button" class="btn outline sm" data-show="${id}" aria-expanded="${on}" aria-label="${on ? 'Hide' : 'Show'}: ${g.label}">${on ? 'Hide' : 'Show'}</button>`}</div>${chains ? sub(g.rows.map(x => chain(x.key, stuckRow(x), P)).join('')) : on ? sub(g.rows.map(x => chain(x.key, row(x.key, { st: x.says }), P)).join('')) : ''}</div>`;
+    };
+    const timed = M.timed.length ? `<div class="queue-group"><h3 class="eyebrow">At a set time</h3><div role="list">${first('timed', M.timed, 3, t => chain(t.key, row(t.key, { st: timedSays(t), end: t.repeat ? '' : menu(t.key, 'timed') }), P))}</div></div>` : '';
     return `<div class="queue-body">${need.length ? card('need', 'Needs you', need.length, 0, need.join(''), '', true) : ''}`
       + card('run', 'Working now', M.running.length, fol(M.running), M.running.map(r => chain(r.key, row(r.key, { st: runSays(r), warn: r.signal === 'quiet' }), P)).join(''))
-      + card('next', 'Next in line', M.line.length, fol(M.line), M.line.map((x, i) => chain(x.key, row(x.key, { n: i + 1, st: lineSays(x, P), end: menu(x.key, 'line') }), P, true)).join(''), timed)
-      + (wont.length ? `<details class="card queue-wont" data-wont${ui.wont ? ' open' : ''}><summary>Won’t start by itself (${wont.length})<span class="chev" aria-hidden="true"></span></summary><div role="list">${wont.map(x => row(x.key, { st: WONT[x.why][0], end: `<button type="button" class="btn outline sm" data-act="${WONT[x.why][1]}" data-key="${x.key}">${WONT[x.why][2]}</button>` })).join('')}</div></details>` : '')
+      + (M.built.length ? fold('built', `Built, waits for the merge (${M.built.length})`, 'nothing to do: the merge queue takes them', `<div role="list">${M.built.map(x => chain(x.key, row(x.key, {}), P)).join('')}</div>`) : '')
+      + card('next', 'Next in line', M.line.length, fol(M.line), first('line', M.line, 8, x => chain(x.key, row(x.key, { n: M.line.indexOf(x) + 1, st: lineSays(x, P), warn: !!x.trouble, end: menu(x.key, 'line') }), P, true)), timed)
+      + (gs.length ? card('wait', 'Waiting', gs.reduce((n, g) => n + g.n, 0), 0, gs.map(reason).join('')) : '')
+      + (wont.length ? fold('wont', `Won’t start by itself (${wont.length})`, '', `<div role="list">${wont.map(x => wontRow(x)).join('')}</div>`) : '')
       + '</div>';
   }
   function headline() {
     const P = plan(), next = Object.keys(P).filter(k => P[k].at != null).sort((a, b) => P[a].at - P[b].at)[0];
-    return `<strong>${plural(M.running.length, 'helper is', 'helpers are')} working, ${plural(M.line.length, 'ticket is', 'tickets are')} in line.</strong>${next ? ` Next to start: <a href="${TICKET}">${esc(name(next))}</a>, in about ${dur(Math.max(1, P[next].at))}.` : ''}`;
+    const gs = groups(), waiting = gs.reduce((n, g) => n + g.n, 0), busy = (gs.find(g => g.id === 'computer') || { n: 0 }).n;
+    const follow = fol([...M.running, ...M.built, ...M.line, ...M.timed, ...M.skipped.filter(x => x.why === 'answer')]);
+    const rest = [M.built.length && `${plural(M.built.length, 'is built and waits', 'are built and wait')} for the merge.`,
+      waiting && `${plural(waiting, 'waits', 'wait')}${busy ? `, ${busy} of them for the computer` : ''}.`,
+      M.timed.length && `${plural(M.timed.length, 'starts', 'start')} at a set time.`,
+      follow && `${follow} more ${follow === 1 ? 'follows' : 'follow'} one of these.`].filter(Boolean).join(' ');
+    return `<strong>${plural(M.running.length, 'helper is', 'helpers are')} working, ${plural(M.line.length, 'ticket is', 'tickets are')} in line.</strong> ${rest}${next ? ` Next to start: <a href="${TICKET}">${esc(name(next))}</a>, in about ${dur(Math.max(1, P[next].at))}.` : ''}`;
   }
   function render() {
     if (state === 'loading') { root.innerHTML = `<div class="skeleton-page" aria-busy="true" aria-label="Loading"><span class="skeleton line short"></span>${[5, 4].map(n => `<div class="card" aria-hidden="true"><div class="card-h"><span class="skeleton line short"></span></div>${Array.from({ length: n }, (_, i) => `<div class="list-row"><span class="skeleton line${i % 2 ? ' short' : ''}"></span></div>`).join('')}</div>`).join('')}</div>`; return; }
@@ -93,6 +121,7 @@
     root.innerHTML = (empty ? '' : `<p class="queue-say" role="status">${headline()}</p>`)
       + (M.after.length ? '<p class="meta muted queue-legend"><span aria-hidden="true">↳</span> starts by itself when the ticket above is in Review or Done</p>' : '')
       + settings()
+      + (idle ? '<div class="banner page-notice attn" role="status"><p class="grow"><strong>Nothing starts by itself until Automation runs.</strong> It is stopped here.</p><button type="button" class="btn primary sm" data-act="auto-start">Start Automation</button></div>' : '')
       + (empty ? `<section class="card page-empty"><h2>Nothing is working and nothing is waiting.</h2><p>${M.s.auto ? 'orch starts the next To do ticket by itself.' : 'orch does not start tickets by itself right now. Turn it on, or press Start on a ticket.'}</p><div class="page-empty-step">${M.s.auto ? '<a class="btn outline" href="new.html">New ticket</a>' : '<button type="button" class="btn primary" data-act="auto-on">Start tickets by themselves</button>'}</div></section>` : body());
     const sup = document.getElementById('queue-count'); if (sup) { sup.textContent = M.line.length || ''; sup.hidden = !M.line.length; }
   }
@@ -116,6 +145,7 @@
     todo(k) { toLine(k); return `${q(k)} is in To do now.`; },
     wait(k, on) { const a = M.after.find(y => y.key === k); if (a) { if (a.on === on) return ''; a.on = on; } else { pull(k); M.after.push({ key: k, on, when: 'review' }); } return `${q(k)} now starts after ${q(on)}.`; },
     rewhen(k, w) { const a = M.after.find(y => y.key === k); if (!a || a.when === w) return ''; a.when = w; return `${q(k)} now starts when the other ticket ${w === 'done' ? 'is Done' : 'is in Review'}.`; },
+    'auto-start'() { idle = false; return 'Automation runs. orch now starts tickets by itself.'; },
     'auto-on'() { M.s.auto = true; return `orch now starts tickets by itself, up to ${plural(M.s.target, 'helper', 'helpers')} at once.`; }
   };
   const SAID = {
@@ -123,7 +153,7 @@
     prepare: v => (v ? 'New tickets are prepared right away when you save them.' : 'New tickets stay as you wrote them until you press Start.'),
     target: v => `orch now starts no more helpers by itself while ${plural(v, 'helper works', 'helpers work')}.`,
     share: v => `orch now aims to use up to ${v} % of this week’s budget.`,
-    limit: v => (v > 10 ? 'No helper limit: as many helpers as needed may work at once.' : `Never more than ${plural(v, 'helper', 'helpers')} at once.`)
+    limit: v => (v > 20 ? 'No helper limit: as many helpers as needed may work at once.' : `Never more than ${plural(v, 'helper', 'helpers')} at once.`)
   };
   function openWait(k) {
     const a = M.after.find(y => y.key === k) || null, no = new Set([k].concat(below(k)));
@@ -141,18 +171,20 @@
   }
 
   document.addEventListener('click', e => {
-    const b = e.target.closest('[data-act],[data-step],[data-set],[data-info],[data-wait]');
+    const b = e.target.closest('[data-act],[data-step],[data-set],[data-info],[data-wait],[data-rest],[data-show]');
     if (!b) { const c = e.target.closest('.chain.has-kids'); if (c && !e.target.closest('a,button,details')) { ui.chain = ui.chain === c.dataset.chain ? null : c.dataset.chain; render(); } return; }
     if (b.getAttribute('aria-disabled') === 'true') return;
     const m = b.closest('details.menu'); if (m && !b.dataset.step && !b.dataset.set) m.open = false;
     const dlg = b.closest('dialog'); if (dlg && b.dataset.act) dlg.close();
     ui.more = !!document.querySelector('[data-more][open]');
     if (b.dataset.wait) { openWait(b.dataset.wait); return; }
+    if (b.dataset.rest) { ui.open[b.dataset.rest] = true; render(); return; }
+    if (b.dataset.show) { ui.open[b.dataset.show] = !ui.open[b.dataset.show]; render(); root.querySelector(`[data-show="${b.dataset.show}"]`).focus(); return; }
     if (b.hasAttribute('data-info')) { openInfo(); return; }
     if (b.dataset.set) { const id = b.dataset.set; change(() => { M.s[id] = !M.s[id]; return SAID[id](M.s[id]); }); return; }
     if (b.dataset.step) { const id = b.dataset.step, [lo, hi, st] = SET[id], v = Math.max(lo, Math.min(hi, M.s[id] + Number(b.dataset.d) * st)); if (v !== M.s[id]) change(() => { M.s[id] = v; return SAID[id](v); }); return; }
     const fn = ACT[b.dataset.act]; if (fn) change(() => fn(b.dataset.key, b.dataset.arg));
   });
-  document.addEventListener('toggle', e => { if (e.target.matches && e.target.matches('[data-wont]')) ui.wont = e.target.open; }, true);
+  document.addEventListener('toggle', e => { if (e.target.matches && e.target.matches('[data-fold]')) ui.open[e.target.dataset.fold] = e.target.open; }, true);
   render();
 })();
