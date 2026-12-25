@@ -19,7 +19,7 @@ function page({on = false, settings = {}} = {}) {
   const said = [];
   const c = vm.createContext({h, snapshot:false, state:{needs:[], settings:{addons:[ADDON], ...settings}}, iconEl:() => null, fragment:(...k) => h('f', {}, ...k),
     window:{DashHelpers:require(path.join(WEB, 'helpers.js')), orch:{toast:t => said.push(t)}}, addons:() => on ? [{name:'automation', dashboard:{panel:'repeats'}}] : [],
-    array:v => Array.isArray(v) ? v : [], settingsBusy:new Set(), settingsPending:new Map(), settingsSaving:() => null, pageNotice, href:id => id, document:{visibilityState:'hidden'},
+    array:v => Array.isArray(v) ? v : [], settingsBusy:new Set(), settingsPending:new Map(), settingsSaving:() => null, neverMoreRow:() => null, pageNotice, href:id => id, document:{visibilityState:'hidden'},
     addonSettingsPlace:n => '#settings/addons/' + n, settingsText:(tag, a, t) => h(tag, a, t), render:() => {}, act:async () => ({ok:true}), said});
   vm.runInContext(read('queue.js') + '\nqueueFollow = () => {}; queueLoad = () => {};', c);
   vm.runInContext(read('settings-limits.js'), c);
