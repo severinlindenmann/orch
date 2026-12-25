@@ -24,7 +24,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 SIG_TAG = b"orch-sig-v1"
-PURPOSES = ("msg", "report", "key-rotate", "key-withdraw")
+PURPOSES = ("msg", "push", "report", "key-rotate", "key-withdraw")
 MAX_SIGNED_BYTES = 262144
 MAX_DEPTH = 32
 MAX_SAFE_INT = 2**53 - 1

@@ -315,9 +315,10 @@ A relay without the field serves none of them. Words so far:
 | Word | Meaning | A workspace then |
 |---|---|---|
 | `fanout` | message-standard.md §12: `POST /v1/messages` takes `to` = `person` or the chat, stores once and fans out | sends every item for the person's devices once, as `orch.msg/2` to `person` (§12.8), never to `phones` or `ph_…`; re-checks device answers and decisions (§12.3) |
+| `push_copy` | msgsig.md "Push copy" (ORCH-5809): `POST /v1/messages` with `orch.msg/2` may carry `push_envelope`, the signed words of the push | adds `push_envelope` to its `message` and `request` items |
 | `chat_seq` | message-standard.md §12.11: an item to `person` may carry the host's `seq` on top of its signed bytes; the relay keeps it as the chat's line | numbers its `message`, `request` and `command` items to `person` per chat (`ms_next_seq`) and adds `seq` outside the signed bytes |
 
-Since the cut-over (§12.9, ORCH-2836 part 1) every relay serves `fanout`: `serves` is always `["fanout"]`, and since ORCH-3186 `["fanout", "chat_seq"]`. The
+Since the cut-over (§12.9, ORCH-2836 part 1) every relay serves `fanout`: `serves` is always `["fanout"]`, since ORCH-3186 `["fanout", "chat_seq"]`, and since ORCH-5809 `["fanout", "chat_seq", "push_copy"]`. The
 admin cut-over switch (`GET|PUT /admin/api/fanout`, ORCH-2835) is removed (`404`). A workspace of an older version
 that checks the word finds it and takes the one send path.
 
@@ -1464,7 +1465,9 @@ a `state` is never pushed (§6.1); new chat lines in a `ticket` state can ring a
 The push carries the workspace's `envelope` (signed push, ORCH-1296) only when the message holds nothing beyond its
 summary that a push may not carry (ORCH-3183), read as an allowlist: only the routing fields, `summary`, a question's
 `request` and the body fields `update`, `by`, `group`, `group_ref`, `question_id`, `general`, `speak`; so never with
-`details`, `links`, `attachments` or a ticket page. It is still left out above 4096 bytes. The phone checks a v2 envelope itself (signed `schema: "orch.msg/2"`, `id` and `from` as
+`details`, `links`, `attachments` or a ticket page. Then the workspace's signed copy of the words alone
+(`push_envelope`, msgsig.md "Push copy", `serves` `push_copy`) rides as the push's `envelope` instead (ORCH-5809).
+It is still left out above 4096 bytes. The phone checks a v2 envelope itself (signed `schema: "orch.msg/2"`, `id` and `from` as
 pushed, `to` = `person` or a chat, `kind` = `request` for a question push, `message` for a text push) and then shows
 `<key> · <summary>` (or `<update title>: <summary>`); otherwise "New message from <workspace>", and the tap still
 opens the chat the item is in.

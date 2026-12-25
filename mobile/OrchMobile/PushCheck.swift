@@ -52,6 +52,11 @@ enum PushCheck {
            let text = v2Text(env, workspace: ws, id: id, type: type, key: userInfo["key"] as? String, accepted: accepted, nowMs: nowMs) {
             return Shown(title: name, body: text, verified: true)
         }
+        // ORCH-5809: a message with more than its summary rides as the workspace's signed copy of those words only.
+        if let env = userInfo["envelope"] as? [String: Any],
+           let text = copyText(env, workspace: ws, id: id, type: type, key: userInfo["key"] as? String, accepted: accepted, nowMs: nowMs) {
+            return Shown(title: name, body: text, verified: true)
+        }
         // Not accepted yet (held) counts as not checked: the push never shows it, the app holds it until Accept.
         let (verdict, s) = SignedCheck.run(envelope: userInfo["envelope"] as? [String: Any], from: ws, id: id, type: type,
                                            me: me, accepted: accepted, hints: [:], nowMs: nowMs)
@@ -77,6 +82,16 @@ enum PushCheck {
         guard type == "question" ? kind == "request" : kind == "message" else { return nil }
         if type != "question", ["answer", "decision", "receipt"].contains(s["subtype"]?.string ?? "") { return nil }
         return line(summary, updateTitle: s["body"]?.object?["update"]?.object?["title"]?.string, key: key)
+    }
+
+    /// The words of a push copy (`orch.push/1`, signed for `push`, contracts/msgsig.md): the same id, the pushing
+    /// workspace and the kind the push claims. nil = not checked.
+    static func copyText(_ env: [String: Any], workspace: String, id: String, type: String, key: String?,
+                         accepted: [String: [[UInt8]]], nowMs: Int64) -> String? {
+        guard let s = try? MessageSignature.receiverCheckPush(env, from: workspace, accepted: accepted, nowMs: nowMs),
+              s["id"]?.string == id, let summary = s["summary"]?.string,
+              s["kind"]?.string == (type == "question" ? "request" : "message") else { return nil }
+        return line(summary, updateTitle: s["update_title"]?.string, key: key)
     }
 
     /// "<key> · <update title>: <first line>" or "<key> · <text>", cut to 120 characters; nil when empty.
