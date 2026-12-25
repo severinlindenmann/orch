@@ -960,6 +960,31 @@ def test_phone_free_text_answer_to_a_question_with_options_is_applied(proj, run,
     assert t["status"] == "ready" and t["waiting_on"] is None
 
 
+@pytest.mark.parametrize("option", ["Pay by transfer " + "x" * 205, "-10 % for everyone", "y" * 2000])
+def test_a_long_option_is_answered_from_the_phone(proj, run, new_ticket, conn, option):
+    """ORCH-4882: the phone answers a plain question with the option's whole text; it arrives uncut."""
+    tid = new_ticket()
+    run("ask", tid, "How do we pay?", f"--option={option}", "--option", "Ask finance first", "--phone")
+    q = conn.sent[0]
+    assert q["body"]["options"][0] == option and "digest" not in q["body"]
+    conn.inbox.append(
+        {
+            "schema": "orch.msg/1",
+            "id": "m_answer0000004882",
+            "from": PHONE,
+            "to": WS,
+            "type": "answer",
+            "created_at": "2026-11-06T10:00:00Z",
+            "ticket": tid,
+            "reply_to": q["id"],
+            "body": {"question_id": "q1", "answer": option, "answered_by": "human:severin"},
+        }
+    )
+    code, out, err = run("relay", "inbox")
+    assert code == 0 and "answered q1" in out, (out, err)
+    assert json.loads(run("ticket", "show", tid, "--json")[1])["questions"][0]["answer"] == option
+
+
 def test_a_share_into_the_inbox_waits_and_reaches_no_helper(proj, run, conn):
     """ORCH-4001: body.drop: the words and files become Inbox items (one group), never a text in Chat: no
     ticket, no General, no queued input; the phone hears "In the Inbox". A retry stays one group."""

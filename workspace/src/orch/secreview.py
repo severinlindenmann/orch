@@ -451,7 +451,7 @@ def _held_line(w, tid: str | None) -> str | None:
         return None
 
 
-BACKLOG_LINE = "sits in Backlog, where nothing starts it: set it to Ready"
+BACKLOG_LINE = "sits in Backlog, where nothing starts it: set it to To do"
 
 
 def _unpark(w, n: int, e: dict) -> list[str]:
@@ -477,11 +477,11 @@ def _unpark(w, n: int, e: dict) -> list[str]:
 
     r = w.act(f"review-ready:#{n} {tid}", go)
     if not r:  # dry run
-        return [f"#{n}: would move the security review {key} from Backlog to Ready"]
+        return [f"#{n}: would move the security review {key} from Backlog to To do"]
     if r.get("err"):
         w.did[-1] = f"review-ready:#{n} {tid} failed"
         return [f"#{n}: the security review {key} {BACKLOG_LINE} ({r['err']})"]
-    return [f"#{n}: the security review {key} was in Backlog; moved to Ready so it starts by itself"]
+    return [f"#{n}: the security review {key} was in Backlog; moved to To do so it starts by itself"]
 
 
 def _open(w, tid: str | None) -> bool:
@@ -1007,13 +1007,27 @@ def _fix_hits(files: list[str], of: int) -> list[str]:
     return [f for f in files if not _TEST.search(f)] or [f"the fix of the security finding of #{of}"]
 
 
+def _same_commit(verdicts: dict, n: int, sha: str) -> list[int]:
+    """The other pull requests whose review found problems in this very commit. Two pull requests can end in
+    the same commit (one took the other's branch in), and then each has its own review: an OK under one number
+    never hides what the review under the other one found (#5832 and #6160)."""
+    out = []
+    for k, v in verdicts.items():
+        with contextlib.suppress(TypeError, ValueError):
+            if isinstance(v, dict) and v.get("verdict") == "problems" and sha and v.get("sha") == sha:
+                if int(k) != n:
+                    out.append(int(k))
+    return sorted(out)
+
+
 def _merged_rows(
-    w, pats: tuple[str, ...], fixers: dict[int, int] | None = None
+    w, pats: tuple[str, ...], fixers: dict[int, int] | None = None, verdicts: dict | None = None
 ) -> tuple[list[dict], list[str]]:
     """What is really in the next release: every first-parent change on develop since main, its full file
     list (renames as both names) and its pull request. A matched change no pull request can be found for, or
     whose merged head is unknown, holds the release. A pull request linked as the fix of a "problems" verdict
-    (fixers) counts as matched, also as a member of a merge queue group (#1568)."""
+    (fixers) counts as matched, also as a member of a merge queue group (#1568). A pull request whose review
+    found problems in a commit merged here under another number is in the release as well (_same_commit)."""
     from orch.releasekeeper import queue_merge
 
     prs: dict[int, dict] = {}
@@ -1048,6 +1062,15 @@ def _merged_rows(
         row = prs.setdefault(int(n), {"number": int(n), "title": c.get("title"), "url": c.get("url")})
         row["headRefOid"] = head
         row["hits"] = sorted(set(row.get("hits") or []) | set(hits))
+    if any(isinstance(v, dict) and v.get("verdict") == "problems" for v in (verdicts or {}).values()):
+        for n, row in list(prs.items()):
+            head = str(row.get("headRefOid") or "")
+            inside = [(n, head)] + [(m, str(mh)) for m, mh, _ in w.group_steps(n, head, pats) or []]
+            for m, mh in inside:
+                for k in _same_commit(verdicts or {}, m, mh):
+                    url = f"https://github.com/{w.cfg.repo}/pull/{k}"
+                    twin = {"number": k, "title": f"the same commit as #{m}", "url": url, "headRefOid": mh}
+                    prs.setdefault(k, {**twin, "hits": row["hits"]})
     return list(prs.values()), holds
 
 
@@ -1066,7 +1089,7 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
     lines: list[str] = _limit_answered(w, sec, role, window)
     waiting: dict[str, str] = {}  # merged pull requests the limit holds back: {number: merged head}
     fixers = _fixers(verdicts)
-    merged, holds = _merged_rows(w, pats, fixers)
+    merged, holds = _merged_rows(w, pats, fixers, verdicts)
     heads = {int(p["number"]): str(p.get("headRefOid") or "") for p in merged}
     rows = [(p, True) for p in merged]
     rows += [(p, False) for p in w.open_prs() if not p.get("isDraft")]
@@ -1306,6 +1329,11 @@ def queue_hold(root: Path, repo: str, base: str, number: int, head: str, files) 
     v = verdicts.get(str(n)) or {}
     if str(e.get("owner_ok") or "").lower() == head:
         return None
+    for k in _same_commit(verdicts, n, head):  # the same commit, found bad under another number
+        other = entries(root).get(str(k)) or {}
+        if int(verdicts[str(k)].get("fixed_by") or 0) <= 0 and other.get("owner_ok") != head:
+            line = " ".join(str(verdicts[str(k)].get("line") or "").split())[:160]
+            return QUEUE_PROBLEMS + f" (reviewed as #{k}: {line})"
     if str(v.get("sha") or "").lower() == head:
         if v.get("verdict") == "ok":
             return None

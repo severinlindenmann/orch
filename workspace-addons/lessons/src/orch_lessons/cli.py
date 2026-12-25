@@ -1,4 +1,4 @@
-"""orch lessons add|list|edit|rm|review|act|view (contract: contracts/addons/lessons/README.md)."""
+"""orch lessons add|list|for|edit|rm|review|fixed|restore|act|view (contract: contracts/addons/lessons/README.md)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import store
+from . import flow, store
 from .store import Refused
 
 SAVED = "Saved. Helpers read it from their next start."
@@ -78,11 +78,6 @@ def _secrets(root: Path, text: str) -> None:
         raise Refused(secretscan.refusal(found, root))
 
 
-def _next(root: Path, base: str, d: dict | None = None) -> str:
-    d = d or store.load(root)
-    return f"{base} {store.OVER_CAP}" if d["bytes"] > store.CAP else base
-
-
 def _emit(args, data: dict, text: str) -> int:
     print(json.dumps(data, ensure_ascii=False) if args.json else text)
     return 0
@@ -104,17 +99,25 @@ def run(args) -> int:
         args.id, args.text = args.target, args.value
     if cmd == "add":
         _secrets(root, store.clean_text(args.text))
-        row, added, data = store.add_loaded(root, args.text, _actor(args.by), _ticket(root, args.ticket))
-        if added:
-            nxt = _next(root, SAVED, data)
-            return _emit(args, {"lesson": row, "added": True, "next": nxt}, nxt)
-        nxt = "Already saved. Nothing changed."
-        return _emit(args, {"lesson": row, "added": False, "next": nxt}, nxt)
+        target = flow.clean_target(root, args.target)
+        row, added, data = store.add_loaded(
+            root, args.text, _actor(args.by), _ticket(root, args.ticket), target
+        )
+        nxt = SAVED if added else f'Already saved as {row["id"]}: "{row["text"]}". Counted once more.'
+        flow.send_refusals(root)
+        if flow.send_waiting(root, data["lessons"]) and row.get("target") == "orch":
+            nxt += " Reported to the people who build orch."
+        elif flow.is_suggestion(row):
+            nxt += (
+                f" It belongs in {flow.target_name(root, row['target'])}: when your ticket works on that file, "
+                f"change it now and run orch lessons fixed {row['id']}. Else the person finds it on the Lessons page."
+            )
+        return _emit(args, {"lesson": row, "added": added, "next": nxt}, nxt)
     if cmd == "edit":
         text = store.clean_text(args.text or "")
         _secrets(root, text)
         row = store.edit(root, args.id, text, _actor(args.by))
-        nxt = _next(root, SAVED)
+        nxt = SAVED
         return _emit(args, {"lesson": row, "next": nxt}, nxt)
     if cmd == "rm":
         store.remove(root, args.id)
@@ -124,6 +127,26 @@ def run(args) -> int:
         row = store.review(root, args.id, _actor(args.by))
         nxt = "Marked as still true. Edit or remove the others flagged outdated: orch lessons list"
         return _emit(args, {"lesson": row, "next": nxt}, nxt)
+    if cmd == "use":
+        out, name = flow.use(root, args.id, _actor(args.by))
+        nxt = f"Added to {name}. The lesson is done and left the list."
+        return _emit(args, {"used": out, "file": name, "next": nxt}, nxt)
+    if cmd == "fixed":
+        out = store.fixed(root, args.id, _actor(args.by))
+        nxt = f"Done, it left the list. Bring it back: orch lessons restore {args.id}"
+        return _emit(args, {"fixed": out, "next": nxt}, nxt)
+    if cmd == "restore":
+        row = store.restore(root, args.id)
+        nxt = "Back in the list. Helpers read it from their next start."
+        return _emit(args, {"lesson": row, "next": nxt}, nxt)
+    if cmd == "for":
+        rows, _ = flow.fitting(root, _ticket(root, args.ticket))
+        text = "\n".join([f"{r['id']}  {r['text']}" for r in rows] or ["No lesson fits this ticket."])
+        nxt = 'Next: do the work; learned something new: orch lessons add "<one line>"'
+        return _emit(args, {"lessons": [store._public(r) for r in rows]}, f"{text}\n{nxt}")
+    if cmd == "ticket-text":  # the core asks before a run starts (contracts/addon-manifest.md)
+        print(json.dumps({"text": flow.ticket_text(root, _ticket(root, args.ticket) or "", args.again)}))
+        return 0
     if cmd == "list":
         d = store.load(root)
         if args.json:
@@ -168,8 +191,19 @@ def main(argv=None) -> int:
     s = p("add", epilog=LIMITS, formatter_class=argparse.RawDescriptionHelpFormatter)
     s.add_argument("text", help="the lesson: one plain line")
     s.add_argument("--ticket")
+    s.add_argument("--target", help="where it belongs: orch, rules, or a skill or readme file (.md)")
     s.add_argument("--by")
     p("list")
+    s = p("for", help="the lessons that fit a ticket")
+    s.add_argument("ticket")
+    s = p("ticket-text")
+    s.add_argument("ticket")
+    s.add_argument("--again", action="store_true")
+    s = p("fixed", help="you changed the place it belongs to: the lesson leaves the list")
+    s.add_argument("id")
+    s.add_argument("--by")
+    s = p("restore", help="bring a lesson back from the archive")
+    s.add_argument("id")
     s = p("edit", epilog=LIMITS, formatter_class=argparse.RawDescriptionHelpFormatter)
     s.add_argument("id")
     s.add_argument("text", help="the new text: one plain line")
@@ -183,7 +217,7 @@ def main(argv=None) -> int:
     # ORCH-3614: one page of 50 per view (the dashboard asks for page k); 1,000+ lessons never go out at once
     s.add_argument("--page", type=int, default=1)
     s = p("act")
-    s.add_argument("verb", choices=("edit", "rm"))
+    s.add_argument("verb", choices=("edit", "rm", "use"))
     s.add_argument("target")
     s.add_argument("--value")
     s.add_argument("--by")

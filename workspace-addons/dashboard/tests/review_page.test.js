@@ -137,6 +137,37 @@ test('O-05: cards that wait for one cause are one row with Open (their cards und
   assert.equal(text(group('cause:helper:unmerged')), '2 · Pull request not mergedClose'); assert.equal(group('cause:helper:unmerged').attrs['aria-expanded'], 'true');
   assert.deepEqual(buttons(queue).map(text).filter(t => /merge all|answer all/i.test(t)), [], 'every decision stays its own');
 });
+test('ORCH-5058: waiting cards asked with one --group name are one row under that name; a card alone in its set is listed as before', () => {
+  const c = ctx({}), queue = h('div');
+  const items = [{id:'a', kind:'choice', title:'Settings: four groups', group:'Settings', raw:{}}, {id:'x', kind:'choice', title:'Which colour?', group:'', raw:{}},
+    {id:'b', kind:'choice', title:'Terminal-only settings', group:' settings ', raw:{}}, {id:'lone', kind:'choice', title:'Which colour?', group:'Home look', raw:{}},
+    {id:'d', kind:'choice', title:'Limits: one name', group:'Settings', raw:{}}];
+  const deck = listDeck(0, {items, index:4}), rows = () => nodes(queue).filter(n => n.attrs?.['data-review-row']).map(n => n.attrs['data-review-row']);
+  c.document.querySelector = () => queue;
+  c.reviewDrawSide(queue, deck);
+  const group = key => buttons(queue).find(b => b.attrs['data-review-group'] === key);
+  assert.equal(text(group('set:settings')), '3 · SettingsOpen');
+  assert.match(group('set:settings').attrs.className, /is-now/, 'the card on screen is in the set');
+  assert.equal(group('set:home look'), undefined, 'one card is no set');
+  assert.equal(text(group('title:choice:which colour?')), '2 · Which colour?Open', 'it still folds by its own words');
+  assert.match(text(queue), /5 waiting/, 'every card counts');
+  group('set:settings').onclick();
+  assert.deepEqual(rows(), ['a', 'b', 'd'], 'the cards of the set stand together');
+  nodes(queue).find(n => n.attrs?.['data-review-row'] === 'b').onclick(); assert.deepEqual(deck.jumps, [2], 'each card is opened and answered by itself');
+  deck.answers = {a:{verdict:'ok'}, b:{verdict:'ok'}}; c.reviewDrawSide(queue, deck);
+  assert.equal(group('set:settings'), undefined); assert.ok(rows().includes('d'), 'the last card of a set is a row of its own');
+});
+test('ORCH-5058: a set comes before the fold of one ticket, and never crosses the headings', () => {
+  const c = ctx({}), queue = h('div');
+  const card = (id, ticketId, group, waits) => ({id, ticketId, group, kind:'choice', title:'Question ' + id, ticketTitle:'Ticket ' + ticketId, raw:{waits:{group:waits}}});
+  const items = [card('a', 't1', 'Settings', 'work'), card('b', 't2', 'Settings', 'work'), card('c', 't1', '', 'work'), card('d', 't1', '', 'work'), card('e', 't3', 'Settings', 'can_wait')];
+  c.document.querySelector = () => queue;
+  c.reviewDrawSide(queue, listDeck(0, {items, index:0}));
+  const groups = buttons(queue).filter(b => b.attrs['data-review-group']);
+  assert.deepEqual(groups.map(b => b.attrs['data-review-group']), ['work|set:settings', 'work|ticket:t1'], 'the set and the rest of the ticket are two rows');
+  assert.equal(text(groups[0]), '2 · SettingsOpen');
+  assert.ok(nodes(queue).some(n => n.attrs?.['data-review-row'] === 'e'), 'the one card of the set under another heading is a plain row');
+});
 test('ORCH-3597: two result cards the Reviewer marked ready are two rows named by their tickets, never one folded group', () => {
   const c = ctx({}), queue = h('div');
   const ready = 'Ready for you to accept: Close it if it looks right, or press Keep working.';
@@ -232,7 +263,7 @@ test('ORCH-2182: the page passes the decision-first switch to the deck, read fro
 // ---- Home and ticket ----
 function home(state, tickets = [], rows = []) {
   const c = ctx(state, {tickets:() => tickets, ticketOf:id => tickets.find(t => t.id === id), href:id => '#ticket/' + id, needsList:() => rows});
-  vm.runInContext(read('pages/ticket.js'), c); vm.runInContext(read('pages/home.js'), c);
+  vm.runInContext(read('pages/ticket.js'), c); vm.runInContext(read('pages/start.js'), c); vm.runInContext(read('pages/home.js'), c);
   vm.runInContext(read('pages/tickets.js').match(/function isStuck\(t\) \{[\s\S]*?\n\}/)[0], c); // Home's "stuck" number (O-16) asks the list's own rule
   return c;
 }
@@ -290,6 +321,8 @@ test('Review answers on a ticket: only those with a card answer, newest first', 
   const list = vm.runInContext('ticketReviewAnswers', c)(t);
   assert.deepEqual(list.map(e => e.id), ['core:q:t_abcdef:q3', 'core:q:t_abcdef:q1'], 'an answer without a decision is not one');
   assert.equal(vm.runInContext('ticketReviewAnswers', c)({id:'t_abcdef', questions:[{id:'q4', answer:'x'}]}).length, 0);
+  // ORCH-5102: an ideas list says so, so the record can tell words on it (changes) from an answer in own words
+  assert.deepEqual([...vm.runInContext('ticketReviewAnswers', c)({id:'t_abcdef', questions:[answered('q5', '2026-11-15T11:00:00Z', {card:undefined, ideas:['A', 'B']})]})[0].ideas], ['A', 'B']);
 });
 
 test('ORCH-420: the subtitle never says nothing waits above cards (a card put off on Home is still a card here)', () => {
@@ -573,6 +606,22 @@ test('ORCH-1108: "Helper started" stays with the stop it was pressed on; a later
   assert.equal(later.card.why, undefined, 'the earlier press is not shown on the new stop');
   assert.notEqual(later.digest, card.digest);
 });
+test('ORCH-5709: a helper that is gone with tasks open is a Work stopped card whose Continue starts the helper', async () => {
+  const row = STUCK('helper:gone', 't_aaaa02');
+  const c = home({settings:{}, runs:{}, services:[], review:{cards:[], answered:[]}}, [{id:'t_aaaa02', key:'DT-2', title:'Docs', status:'ready', questions:[],
+    checklist:[{id:'c1', text:'Collect the steps', done:true}, {id:'c2', text:'Write the guide'}]}], [row]);
+  const calls = []; c.act = async (op, args) => { calls.push([op, args]); return {ok:true, status:200}; };
+  const api = c.reviewApi(), [card] = await api.stack();
+  assert.equal(card.cause, 'helper:gone');
+  assert.deepEqual(Array.from(card.answers, a => a.label), ['Continue', 'Start fresh']);
+  assert.match(card.card.hint, /^Continue starts a helper that goes on where the last one left off \(cost not known\)\./);
+  assert.match(card.card.why, /Stopped at: Write the guide · 1 of 2 tasks done\./);
+  assert.deepEqual({...await api.answer({id:card.id, digest:card.digest, verdict:'ok', picked:'start'})}, {ok:true});
+  assert.deepEqual(calls.map(x => x[0]), ['run.start'], 'one start, no message to a helper that is not there');
+  assert.equal(calls[0][1].ticket, 't_aaaa02'); assert.equal(calls[0][1].fresh, undefined);
+  assert.match((await api.stack())[0].card.why, /^Helper started /);
+  assert.equal((await api.answer({id:card.id, digest:(await api.stack())[0].digest, verdict:'ok', picked:'nudge'})).error.code, 'refused');
+});
 test('ORCH-1108: two presses at once on a stuck card run its action once', async () => {
   let release; const hold = new Promise(r => { release = r; });
   const c = home({settings:{}, runs:{t_aaaa03:{running:true}}, services:[], review:{cards:[], answered:[]}}, [{id:'t_aaaa03', key:'DT-3', title:'Booking', status:'active', questions:[]}], [STUCK('helper:failing', 't_aaaa03')]);
@@ -703,15 +752,11 @@ test('ORCH-2185: off, the panel is as before; on, three tabs and the address kee
   assert.equal(panelCtx('#review?ticket=t_abcdef&tab=helper&term=t_term01').reviewTicketHref(''), '#review', 'Close drops the ticket, its tab and terminal');
   assert.equal(panelCtx('#review?ticket=t_abcdef&tab=evil').reviewPanelTab(), 'ticket', 'only the three tabs');
 });
-test('ORCH-2185: the Chat tab shows the chat lines, open questions as plain lines and the message box; closed: no box', () => {
-  const items = [{kind:'line', key:'h1', at:'2026-11-26T09:00:00Z', e:{by:'human:me', text:'Keep it short'}}, {kind:'question', key:'q-q1', at:'2026-11-26T10:00:00Z', q:{id:'q1', text:'Send it today?'}}];
-  const p = panelOf(panelCtx('#review?ticket=t_abcdef&tab=chat', undefined, {items}));
-  assert.match(text(p), /line Keep it short/);
-  assert.match(text(p), /Send it today\?/);
-  assert.ok(nodes(p).some(n => n.attrs?.['data-review-chat-box'] === 't_abcdef'), 'the message box host');
-  const closed = panelOf(panelCtx('#review?ticket=t_abcdef&tab=chat', undefined, {status:'done'}));
-  assert.ok(!nodes(closed).some(n => n.attrs?.['data-review-chat-box']), 'a closed ticket takes no reply');
-  assert.match(text(closed), /No messages yet/);
+test('ORCH-4701: the Chat tab is the one chat (pages/onechat.js): its host, with the ticket of the card', () => {
+  const made = [];
+  const p = panelOf(panelCtx('#review?ticket=t_abcdef&tab=chat', undefined, {extra:{oneChat:(t, place) => { made.push([t.id, place]); return h('div', {'data-one-chat':t.id}); }}}));
+  assert.ok(nodes(p).some(n => n.attrs?.['data-one-chat'] === 't_abcdef'), 'the host of the ticket\'s conversation');
+  jeq(made, [['t_abcdef', 'review']]);
 });
 test('ORCH-2185: the helper tab: the live screen, the plain terminal Run it started, or a plain empty state', () => {
   const live = panelOf(panelCtx('#review?ticket=t_abcdef&tab=helper', undefined, {runs:{t_abcdef:{running:true, claim:{mode:'tmux'}}}}));
@@ -731,11 +776,10 @@ test('ORCH-2185: More gets Ask about this (and Watch the helper with a live help
   jeq(items.map(i => i.label), ['Ask about this', 'Watch the helper']);
   jeq(items.map(i => i.href), ['#review?ticket=t_abcdef&tab=chat', '#review?ticket=t_abcdef&tab=helper']);
   jeq(panelCtx('#review').reviewMoreItems({ticketId:'t_abcdef'}).map(i => i.label), ['Ask about this'], 'no live helper: no Watch');
+  const asked = [];
+  c.oneChatAsk = (id, words) => asked.push([id, words]);
   items[0].onClick();
-  assert.equal(vm.runInContext('reviewChatDrafts', c).get('t_abcdef'), 'About: Send the newsletter today?\n');
-  vm.runInContext('reviewChatDrafts', c).set('t_abcdef', 'my own words');
-  items[0].onClick();
-  assert.equal(vm.runInContext('reviewChatDrafts', c).get('t_abcdef'), 'my own words', 'never over words already typed');
+  jeq(asked, [['t_abcdef', 'About: Send the newsletter today?\n']], 'the ticket\'s one message box starts with the decision');
 });
 test('ORCH-2185: the panel keeps its tab when it follows the card; Run it opens the terminal in the panel', () => {
   const moved = [];

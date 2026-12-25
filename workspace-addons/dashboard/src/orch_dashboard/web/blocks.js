@@ -641,7 +641,8 @@ const OrchBlocks = (() => {
         const card = el('article', 'card wsc-card'); card.setAttribute('aria-label', w.name); card.dataset.tags = arr(w.tags).join(' ');
         const c = wscColor(w); if (c) card.dataset.c = c;
         const hd = el('header', 'wsc-card-h'), nm = el('div', 'grow');
-        nm.append(el('h3', '', w.name), wscOnline(w.online, w.seen));
+        nm.append(el('h3', '', w.name));
+        if (!b.unreachable) nm.append(wscOnline(w.online, w.seen));
         hd.append(wscBadge(w, 46, 'wsc-tile'), nm);
         const body = el('div', 'wsc-card-b');
         body.append(el('p', w.description ? 'wsc-desc' : 'wsc-desc muted', w.description || 'No description yet. The admin sets it.'));
@@ -688,7 +689,8 @@ const OrchBlocks = (() => {
       for (const p of phones) {
         const card = el('article', 'card pad wsc-phone'); card.setAttribute('aria-label', p.name);
         const badge = el('span', 'wsb s46'); badge.setAttribute('aria-hidden', 'true'); badge.append(icon(p.kind === 'browser' ? 'monitor' : 'phone'));
-        const g = el('div', 'grow'); g.append(el('h3', '', p.name), wscOnline(p.online, p.seen, p.kind === 'browser' ? 'A browser' : 'Phone'));
+        const g = el('div', 'grow'); g.append(el('h3', '', p.name));
+        if (!b.unreachable) g.append(wscOnline(p.online, p.seen, p.kind === 'browser' ? 'A browser' : 'Phone'));
         if (Number.isInteger(p.days_left)) g.append(el('p', 'meta', p.days_left === 1 ? 'Ends in 1 day unless used' : 'Ends in ' + p.days_left + ' days unless used'));
         card.append(badge, g, linked('btn outline sm', 'app:chat', [icon('chat'), 'Open in Chat']));
         pg.append(card);
@@ -1249,6 +1251,10 @@ const OrchBlocks = (() => {
     });
     return b;
   }
+  // What each row's menu is about now, by the key on its "…" button. A redraw keeps the row nodes on screen and gives them
+  // new texts and attributes, also when the order changed, but never new handlers: a handler asks here by the button's
+  // key of now, so "More for A" never opens the menu of the row that stood there before (ORCH-5476).
+  const menuItems = new Map();
   function menuRow(it, menuFor) {
     const acts = arr(it.actions), pinA = acts.find(isPin), first = acts.find(a => !isPin(a));
     const li = el('li', 'mrow' + (pinA && /unpin$/.test(pinA.action.op) ? ' is-pinned' : ''));
@@ -1274,11 +1280,13 @@ const OrchBlocks = (() => {
     const more = el('button', 'btn ghost icon sm mrow-more'); more.type = 'button';
     const mi = iconNode('more'); if (mi) more.append(mi); else more.textContent = '…';
     more.setAttribute('aria-haspopup', 'dialog'); more.setAttribute('aria-label', 'More for ' + it.title); more.title = 'More';
-    more.dataset.fkey = 'more:' + (pin ? pin.dataset.fkey.slice(4) : String(it.title));
-    more.onclick = () => menuFor(it, more);
+    more.dataset.fkey = 'more:' + (pin ? pin.dataset.fkey.slice(4) : vis && keyOf(vis, '') !== ':' ? keyOf(vis, '') : String(it.title));
+    menuItems.set(more.dataset.fkey, it);
+    const openMenu = () => menuFor(menuItems.get(more.dataset.fkey) || it, more);
+    more.onclick = openMenu;
     box.append(more); li.append(box);
     // a narrow page: a tap on the row (not on a button) opens its menu, the thumb's way in
-    li.onclick = e => { if (tight() && !e.target.closest('button,a,select,input')) menuFor(it, more); };
+    li.onclick = e => { if (tight() && !e.target.closest('button,a,select,input')) openMenu(); };
     return li;
   }
   // The row menu: a modal dialog (focus goes in, Esc and a click beside it close, focus goes back to "…").
@@ -1507,18 +1515,21 @@ const OrchBlocks = (() => {
   };
   function serverPagedList(b, p) {
     const shown = arr(b.items).length;
+    // ORCH-5505: a shared copy holds pages 1 to `pagesHeld` and asks nobody: Next ends there, and a line says so
+    const held = Number.isInteger(opts.pagesHeld) && opts.pagesHeld >= 1 && opts.pagesHeld < p.of ? opts.pagesHeld : null, last = held || p.of;
     const s = draw.list({...b, at: p.from});
     s.dataset.listPage = String(p.at);
     const nav = el('nav', 'row blk-pager'); nav.setAttribute('aria-label', b.title + ': pages');
     const go = (label, to) => {
       const btn = el('button', 'btn outline sm', label); btn.type = 'button'; btn.dataset.addonPage = String(to);
-      if (to < 1 || to > p.of) { btn.disabled = true; btn.setAttribute('aria-disabled', 'true'); }
+      if (to < 1 || to > last) { btn.disabled = true; btn.setAttribute('aria-disabled', 'true'); }
       return btn;
     };
     const total = Number.isInteger(b.count) && b.count >= p.from + shown ? b.count : p.from + shown;
     const where = el('span', 'meta', `${shown ? p.from + 1 : p.from}\u2013${p.from + shown} of ${total} \u00b7 page ${p.at} of ${p.of}`); where.setAttribute('role', 'status');
     nav.append(go('Previous page', p.at - 1), go('Next page', p.at + 1), where);
     s.append(nav);
+    if (held) { const note = el('p', 'meta', `This shared copy holds ${held > 1 ? 'pages 1 to ' + held : 'page 1'} of ${p.of}.`); note.dataset.key = 'pages-held'; s.append(note); }
     return s;
   }
   // A pager button was pressed (the page binds the click): remember the page; the page then draws the view again.

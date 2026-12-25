@@ -1561,8 +1561,13 @@ pub async fn run_step(cmd: &str, dir: &Path, ctx: &StepCtx<'_>) -> (bool, String
 mod tests {
     use super::*;
 
+    /// Held by a test that sets `ORCH_PUBLISH_SANDBOX` and by one that starts apps: the variable counts for the
+    /// whole test program, and an app started meanwhile would go to `systemd-run` (ORCH-5032).
+    static SANDBOX_ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     #[tokio::test]
     async fn stop_all_ends_every_app_at_once_even_when_they_ignore_sigterm() {
+        let _env = SANDBOX_ENV.lock().await;
         // ORCH-3189: a server stop must not wait for apps that ignore SIGTERM (PID 1 in a container)
         let d = std::env::temp_dir().join(format!("orch-stopall-{}", crate::util::rand_id(6)));
         std::fs::create_dir_all(&d).unwrap();
@@ -1704,6 +1709,7 @@ mod tests {
 
     #[test]
     fn sandbox_env_builds_a_systemd_run_command() {
+        let _env = SANDBOX_ENV.blocking_lock();
         let d = std::env::temp_dir().join(format!("orch-runner-test-{}", std::process::id()));
         let dir = d.join("apps/demo/v1");
         let data = d.join("apps/demo/data");
