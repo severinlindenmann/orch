@@ -71,7 +71,7 @@ final class PhoneSpeedRestTests: XCTestCase {
         XCTAssertEqual(m.workspaceSummaries.first?.presence.isOnline, true)
         m.dropSummaryMemoForTests()
         XCTAssertEqual(m.workspaceSummaries.first?.presence.isOnline, true, "also when the list is built anew")
-        m.persistSnapshotNow()
+        m.persistForBackground()
         let kept = LocalSnapshotStore.load(from: LocalSnapshotStore.url(besideOutbox: dir), phoneId: "ph_speedrest1")
         XCTAssertEqual(kept?.workspaces.first?.lastSeen, seen.value, "leaving the app keeps the newest one")
     }

@@ -371,9 +371,8 @@ final class AppModel {
     /// Hands the current lists to the background writer now.
     func persistSnapshotNow() {
         snapshotTask?.cancel(); snapshotTask = nil
-        // a last contact that moved alone is written when the app leaves the screen, not every minute
-        guard let phone = credentials?.phoneId, revision != snapshotRevision || contactsUnsaved else { return }
-        snapshotRevision = revision; contactsUnsaved = false
+        guard let phone = credentials?.phoneId, revision != snapshotRevision else { return }
+        snapshotRevision = revision
         let cut = messages.count > LocalSnapshot.messageLimit
         let kept = Array(messages.prefix(LocalSnapshot.messageLimit))
         LocalSnapshotStore.save(LocalSnapshot(phoneId: phone, savedAt: lastUpdated ?? Date(), workspaces: workspaces.map(current), questions: questions,
@@ -397,6 +396,8 @@ final class AppModel {
     /// The app is leaving the foreground (inactive/background, or being swiped away): hands the lists to the writers now and waits
     /// until the snapshot and the outbox index are on disk, inside a background task so iOS does not suspend the process first.
     func persistForBackground() {
+        // ORCH-4238: a last contact that moved alone is written here, not every minute
+        if contactsUnsaved { contactsUnsaved = false; snapshotRevision = -1 }
         persistSnapshotNow()
         let url = snapshotURL
         #if canImport(UIKit)
