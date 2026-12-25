@@ -237,7 +237,8 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
   await p3.unroute('**/app/signin/finish');
   await webSignIn(p3, anna);
   must((await admin('PATCH', '/admin/api/people/' + anna.id, { devices: false })).s === 200, 'the admin turned her Phones and browsers off');
-  await p3.reload();
+  // no reload here: the open page hears of the switch by itself and says so once; a reload after that shows the plain
+  // sign-in, so a test that reloads waits for a notice that may already be gone
   await p3.getByRole('heading', { name: 'This browser was signed out' }).waitFor({ timeout: 20000 });
   await webSignIn(p3, anna, { land: false });
   await refused.waitFor({ timeout: 20000 });
