@@ -76,7 +76,10 @@ const wsSend = async (ws, msg) => {
 
     // the box takes several lines
     const box = page.locator('#b-thread [data-composer] textarea[name=text]');
-    const height = () => box.evaluate((el) => el.getBoundingClientRect().height);
+    // read in one go: the chat is drawn again when something new comes, and a box found a moment earlier, then
+    // replaced, measures 0 px (ORCH-5839)
+    const boxNow = () => page.evaluate(() => { const el = document.querySelector('#b-thread [data-composer] textarea[name=text]'); return { value: el.value, height: el.getBoundingClientRect().height }; });
+    const height = async () => (await boxNow()).height;
     const one = await height();
     await box.click();
     await page.keyboard.type('Compare with https://example.com/competitor first.');
@@ -110,7 +113,8 @@ const wsSend = async (ws, msg) => {
     must((await mine.locator('.thread-line-text').innerText()).includes('first.\nSecond line.'), `${width}: the line break is in the sent message${phone ? '' : ' (Enter sent it)'}`);
     // the bubble can arrive over the live connection a moment before the send's own answer empties the box
     await page.waitForFunction(() => document.querySelector('#b-thread [data-composer] [name=text]').value === '', null, { timeout: 20000 });
-    must((await box.inputValue()) === '' && Math.abs((await height()) - one) < 2, `${width}: the box is empty and small again`);
+    const after = await boxNow();
+    must(after.value === '' && Math.abs(after.height - one) < 2, `${width}: the box is empty and small again: ${JSON.stringify(after)}, before ${one} px`);
     must((await mine.locator('.thread-line-text a').getAttribute('href')) === 'https://example.com/competitor', `${width}: my own address is a link too`);
 
     // the picture: a preview that opens large, with Download
