@@ -834,7 +834,7 @@ _AMOUNT = re.compile(
 _CODE_FILE = re.compile(r"(?i)[\w-]\.(?:py|js|ts|rs|swift|go|sh|css|html|md)\Z")
 _LINE_REF = re.compile(r"\d{1,5}+(?:[-–]\d{1,5}+)?+(?=[`'\")\],.;*]*+(?:\s|\Z))")
 _SPAN_WORDS = frozenset(
-    "label labels prefix field parameter line lines pattern rule shape heading and or are after before".split()
+    "label prefix field parameter line lines pattern rule shape heading and or are after before".split()
 )
 _AFTER_SPAN = re.compile(r"`[ \t),.;:*]*+")
 _PLAIN_WORD = re.compile(r"[a-z]++[,.;:)]*+")
