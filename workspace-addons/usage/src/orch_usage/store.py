@@ -579,8 +579,8 @@ def change_all(root: Path):
     with _lock(root):
         d = load(root)
         # Refused only when a write would lose something: the whole file cannot be read, or (with no account to
-        # show for it) a limit over all accounts cannot. A row that cannot be read is written back as it was, so
-        # it never stops a change, also when this workspace sees no account of its own yet.
+        # show for it) something counted unreadable is not kept (a second limit of one provider). A row that
+        # cannot be read is written back as it was, so it never stops a change.
         lost = d["damaged"] or (
             not d["accounts"] and d["unreadable"] > len(d["kept"]) + len(d["kept_together"])
         )
