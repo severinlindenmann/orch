@@ -76,6 +76,8 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
     tickets/<ticket id>.json      the claim of the one agent run on that ticket (run.schema.json); <ticket id>.lock = O_EXCL lock file
     pending/<ticket id>.jsonl     input waiting for a busy run, one line each (run-pending.schema.json)
     logs/<ticket id>-<run>.log    output of a oneshot run
+    logs/<run>-start.log          what the terminal of a live start that died at once showed last (private, redacted)
+    terminal-server.json          {current, older}: numbers of this folder's tmux servers; only after tmux was updated under a running one
     workspace-rules-<year>-W<nn>  empty: this week's list of old rules was shown (`orch work-check`); one file, past weeks are deleted
     hooks-<run>.json              tool hook settings written for one live run ({orch_hooks_file} in agent-adapter.schema.json)
     own-lines/<ticket id>.json    only once sync is enabled: digests of the history lines, evidence, refs, waits, open
