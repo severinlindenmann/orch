@@ -40,7 +40,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const readline = require('node:readline');
-const { spawn, execFileSync } = require('node:child_process');
+const { spawn, execFile, execFileSync } = require('node:child_process');
 const catalogue = require('./catalogue.cjs');
 const spareMac = require('../../../scripts/spare_mac.cjs');
 const spare = require('./spare.cjs');
@@ -119,7 +119,7 @@ async function serve() {
   child.stderr.on('data', d => { log = (log + d).slice(-4000); });
   child.stdin.on('error', () => {});   // a write to a server that just exited (EPIPE): its exit already says why
   const lines = readline.createInterface({ input: child.stdout });
-  const waiting = [], forgetting = [];
+  const waiting = [], forgetting = [], ending = [];
   let ready;
   const started = new Promise((ok, no) => {
     ready = ok;
@@ -127,7 +127,7 @@ async function serve() {
       no(new Error(`click-through server exited (${c}): ${log.slice(-800)}`));
       // a token asked of a server that is gone never comes: say so instead of waiting (ORCH-3515)
       for (const w of waiting.splice(0)) w.no(new Error(`click-through server exited (${c}) before it gave a sign-in token`));
-      for (const w of forgetting.splice(0)) w();   // nothing to forget in a server that is gone
+      for (const w of [...forgetting.splice(0), ...ending.splice(0)]) w();   // nothing to forget in a server that is gone
     });
     setTimeout(() => no(new Error(`click-through server did not start in 4 minutes: ${log.slice(-800)}`)), 240000);
   });
@@ -135,6 +135,7 @@ async function serve() {
     if (l.startsWith('ready ')) { const [, base, ...rest] = l.split(' '); ready({ base, ids: JSON.parse(rest.join(' ')) }); }
     else if (l.startsWith('token ') && waiting.length) waiting.shift().ok(l.slice(6).trim());
     else if (l === 'forgot update-info' && forgetting.length) forgetting.shift()();
+    else if (l === 'ended webhooks' && ending.length) ending.shift()();
   });
   const stop = () => {
     // first the workspace's own services (dashboard, add-on pages): they keep writing into .orch while it is removed
@@ -165,7 +166,8 @@ async function serve() {
     const { base, ids } = await started;
     const token = () => new Promise((ok, no) => { waiting.push({ ok, no }); child.stdin.write('token\n'); });
     const forgetUpdateInfo = () => new Promise(ok => { forgetting.push(ok); child.stdin.write('forget-update-info\n'); });
-    return { base, ids, dir, token, forgetUpdateInfo, stop, log: () => log };
+    const endWebhooks = () => new Promise(ok => { ending.push(ok); child.stdin.write('end-webhooks\n'); });
+    return { base, ids, dir, token, forgetUpdateInfo, endWebhooks, stop, log: () => log };
   } catch (e) { stop(); throw e; }
 }
 
@@ -199,6 +201,17 @@ async function stayLoggedIn(ctx, base, again, file = '') {
   await ctx.close().catch(() => {});
   console.log(`        after ${file || 'a click-through'}: the browser was logged out, logged in again for the next ones`);
   return again();
+}
+
+/** A new context for the next click-through of a lane, signed in as the lane is (`savedLogin`: its storageState right after
+ *  the sign-in; no new token, a few milliseconds). The old one goes with all it still holds: tabs, routes, what pages
+ *  kept in localStorage. A tab d-addon-own-kit left open when it failed read the answer of z-update's update, which the
+ *  server gives only once, and z-update failed too (group #6555). */
+async function cleanContext(browser, old, savedLogin, file = '', log = console.log) {
+  const left = old.pages().length;
+  await withTimeout(old.close(), 30000, 'closing the browser context').catch(() => {});
+  if (left) log(`        after ${file || 'a click-through'}: closed ${left} tab${left > 1 ? 's' : ''} it left open`);
+  return browser.newContext({ viewport: SIZE, storageState: savedLogin });
 }
 
 /** Record what the page does: ops sent (with their answer) and the router kinds it showed. */
@@ -390,11 +403,19 @@ function tools(page, srv, rec, shots = null) {
     },
     /** the page server checks for a newer orch at most every 10 minutes: forget its last answer */
     forgetUpdateInfo: () => srv.forgetUpdateInfo(),
-    /** turn on an add-on of this checkout that server.py installed (a person's consent here, then on) */
-    addonOn(name) {
+    /** turn on an add-on of this checkout that server.py installed (a person's consent here, then on). Await it: its
+     *  setup can take half a minute (browse), and a command that blocks the runner that long stops the clock of the other
+     *  lane too: its waits ran out although its page was ready (m-setup-link-door beside n-browser-places) */
+    async addonOn(name) {
       t.python('import sys; from pathlib import Path; from orch import addons; addons.record_consent(Path(sys.argv[1]), sys.argv[2])',
         path.join(srv.dir, 'Pilatus'), name);
-      return t.orchAsPerson('addon', 'add', name, '--project-only');
+      const words = ['addon', 'add', name, '--project-only'];
+      return new Promise((done, no) => {
+        const child = execFile('env', [...envArgs(runEnv(srv.dir)), ...UV_RUN, 'python', '-I', '-c', AT_TERMINAL, ...words],
+          { cwd: path.join(srv.dir, 'Pilatus'), encoding: 'utf8', timeout: 120000 }, (e, out) => (e ? no(e) : done(out)));
+        child.stdin.end();
+        child.stderr.pipe(process.stderr, { end: false });
+      });
     },
     /** turn an add-on off again (as the person) and wait until the page's state no longer lists it; the page may still
      *  ask once for that add-on's view in the meantime (its state lags a poll), and that 404 is not counted as an error */
@@ -492,6 +513,10 @@ function problemLine(e) {
  *  was asked) and open Spaces (New ticket on Automatic put b-answer's and new-ticket's ticket into a Space an earlier
  *  one left open, and the Tickets list hides tickets of a Space). And helpers still running: with three of them Save
  *  ticket's own helper start is refused (422) in the next one.
+ *  Also every other file of the throw-away home (homeFiles, group #6555): tickets (a second lunch ticket: two rows for
+ *  e-chat-work), an add-on left on (a-middle-width's relay named in c-settings-setup-check), accounts at their limit
+ *  (f-usage-one-box: no helper for new-ticket-space), webhooks (a-middle-width's was a third row in m-webhooks-page's
+ *  list of two; the webhooks themselves are on the stand-in relay, see endWebhooks).
  *  seedState reads them right after the server started; restoreSeed puts them back after each click-through of the
  *  first round and names what it put back, so a click-through never depends on which ones ran before it on its lane
  *  (each passes alone on a fresh server: that is the second try). */
@@ -501,7 +526,52 @@ function seedState(srv) {
   const chat = path.join(srv.dir, 'Pilatus', '.orch', 'chat');
   return { git: fs.existsSync(path.join(srv.dir, 'Pilatus', '.git')), copies, copiesText: read(copies), read,
     chat, chatDays: chatDays(chat), files: SEED_FILES.map(([what, ...at]) => ({ what, file: path.join(srv.dir, ...at), was: read(path.join(srv.dir, ...at)) })),
-    spaces: openSpaces(srv) };
+    spaces: openSpaces(srv), home: homeFiles(srv.dir) };
+}
+
+/** Not put back file by file: what the running server and its helpers own (sessions, run records, the page's kept
+ *  state, logs, locks), and what restoreSeed puts back in its own way (git, Chat, Spaces). Paths in the home, `/` between. */
+const NOT_SEED = [/^orch\/keys\//, /^Pilatus\/\.git\//, /^Pilatus\/\.orch\/(diag|chat|spaces)\//,
+  /^Pilatus\/\.orch\/run\/(bg|dashboard|tickets)\//, /(^|\/)\.cache\//, /\.(lock|log|jsonl|sock|pid)$/, /^Pilatus\/\.orch\/run\/ticket-index\.json$/];
+
+/** The files of the throw-away home that are put back: path in it -> {size, at, mode, text} (text only with `read`). */
+function homeFiles(dir, read = true) {
+  const out = new Map();
+  const walk = rel => {
+    let list = [];
+    try { list = fs.readdirSync(path.join(dir, rel), { withFileTypes: true }); } catch (_) { return; }
+    for (const e of list) {
+      const at = rel ? `${rel}/${e.name}` : e.name;
+      if (NOT_SEED.some(x => x.test(e.isDirectory() ? at + '/' : at))) continue;
+      if (e.isDirectory()) { walk(at); continue; }
+      if (!e.isFile()) continue;
+      try {
+        const st = fs.statSync(path.join(dir, at));
+        out.set(at, { size: st.size, at: st.mtimeMs, mode: st.mode, text: read ? fs.readFileSync(path.join(dir, at)) : null });
+      } catch (_) { /* gone meanwhile */ }
+    }
+  };
+  walk('');
+  return out;
+}
+
+/** Put the files of the home back as `was` (homeFiles right after the start) has them; returns the paths. */
+function restoreHome(dir, was) {
+  const put = [], now = homeFiles(dir, false);
+  for (const at of now.keys()) if (!was.has(at)) { fs.rmSync(path.join(dir, at), { force: true }); put.push(at); }
+  for (const [at, f] of was) {
+    const is = now.get(at), file = path.join(dir, at);
+    if (is && is.size === f.size && is.at === f.at) continue;
+    if (!is || !fs.readFileSync(file).equals(f.text)) {
+      // beside it and renamed, so the server never reads half a file
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file + '.seed.lock', f.text, { mode: f.mode });
+      fs.renameSync(file + '.seed.lock', file);
+      put.push(at);
+    }
+    f.at = fs.statSync(file).mtimeMs;
+  }
+  return put;
 }
 
 /** small files put back whole after each click-through: [what the log calls it, path in the throw-away home] */
@@ -610,6 +680,9 @@ function restoreSeed(srv, seed, file, log = console.log, tidy = tidyUp) {
       log(`        after ${file}: helpers or Spaces it left could not be ended: ${String(e.stderr || e.message).trim().split('\n').pop()}`);
     }
   }
+  // last: a helper that was stopped just now still wrote on its ticket
+  const files = restoreHome(srv.dir, seed.home);
+  if (files.length) put.push(`put ${files.length} file${files.length > 1 ? 's' : ''} back`);
   if (put.length) log(`        after ${file}: ${put.join(', ')}`);
   return put;
 }
@@ -817,6 +890,7 @@ async function browse(all, picked, o, started) {
   if (broken) { for (const one of servers) one.stop(); await browser.close(); throw broken.reason; }
   console.log(`ready after ${Math.round((Date.now() - started) / 1000)}s`);
   let run;
+  const savedLogins = await Promise.all(ctxs.map(x => x.storageState()));   // each lane's sign-in, for its next contexts
   const spent = [];   // the fresh servers of the second tries, stopped at the end
   try {
     const seeds = servers.map(seedState);
@@ -825,8 +899,14 @@ async function browse(all, picked, o, started) {
       lanes: nLanes,
       first: async (c, k) => {
         const r = await runOne(ctxs[k], servers[k], c, o);
+        await withTimeout(servers[k].endWebhooks(), 10000, 'ending the webhooks').catch(() => {});
         const put = restoreSeed(servers[k], seeds[k], c.file);
-        ctxs[k] = await stayLoggedIn(ctxs[k], servers[k].base, () => signIn(browser, servers[k]), c.file);
+        ctxs[k] = await cleanContext(browser, ctxs[k], savedLogins[k], c.file);
+        ctxs[k] = await stayLoggedIn(ctxs[k], servers[k].base, async () => {
+          const again = await signIn(browser, servers[k]);
+          savedLogins[k] = await again.storageState();
+          return again;
+        }, c.file);
         // the server reads what was put back now, not in its next background build under the next click-through
         if (put.length) await ctxs[k].request.get(`${servers[k].base}/api/state?fresh=1`).catch(() => {});
         return r;
@@ -921,6 +1001,6 @@ function verdict(results, features, unsteady = UNSTEADY) {
   return { failed, unsteady: shaky, missing, excused, code: failed.length || missing.length ? 1 : 0 };
 }
 
-module.exports = { args, lanesFor, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, runOne, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
+module.exports = { cleanContext, homeFiles, restoreHome, args, lanesFor, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, runOne, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
 
 if (require.main === module) main().then(c => process.exit(c), e => { console.error(e); process.exit(1); });
