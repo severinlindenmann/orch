@@ -16,7 +16,7 @@ function load(snapshot = false) {
     window: {DashHelpers: {}, UI: {docBox: p => ({tag: 'doc', attrs: {}, kids: p.rows.map(r => r.title)})}},
   };
   vm.createContext(ctx);
-  vm.runInContext([/function ticketEyeline\([\s\S]*?\n\}/, /function ticketQuestion\([\s\S]*?\n\}/, /function ticketIdeasShown\([\s\S]*?\n\}/,
+  vm.runInContext([/function ticketEyeline\([\s\S]*?\n\}/, /function ticketQuestion\([\s\S]*?\n\}/, /function ticketQuestionFacts\([\s\S]*?\n\}/, /function ticketIdeasShown\([\s\S]*?\n\}/,
     /const ticketCardLink = .*\n/].map(part).join('\n') + '\nthis.ticketQuestion = ticketQuestion;', ctx);
   return ctx.ticketQuestion;
 }

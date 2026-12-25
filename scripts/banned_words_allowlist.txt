@@ -53,6 +53,8 @@ mobile/OrchMobile/MessageSigner.swift
 mobile/OrchMobileTests/PhoneSigningTests.swift
 mobile/OrchMobile/IncomingCheck.swift
 mobile/OrchMobileTests/IncomingCheckTests.swift
+mobile/OrchMobile/FeedCheck.swift            # the same check for what comes through the feed (ORCH-5779)
+mobile/OrchMobileTests/FeedCheckTests.swift
 mobile/OrchMobile/Views/AcceptWorkspaceCard.swift
 # Relay partners (owner asked for relay-to-relay signing, ORCH-3382, accepted 7 Dec 2026; built ORCH-3383 to 3386):
 contracts/relay-partners.md
@@ -165,3 +167,4 @@ relay/tests/mac_companion.rs  # the Mac part end to end: signs each call with th
 relay/src/connect.rs
 relay/tests/connect_code.rs
 workspace/tests/test_relay_connect_code.py
+relay/schema.txt  # the relay database's existing table and column names (sign_key), listed so a layout change is noticed (ORCH-5032)
