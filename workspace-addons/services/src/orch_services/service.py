@@ -41,6 +41,28 @@ def log_path(root: Path) -> Path:
     return store.base_dir(root) / "checker.log"
 
 
+def _alive_file(root: Path) -> Path:
+    return root / ".orch" / "run" / "services" / "alive"
+
+
+def _touch_alive(root: Path) -> None:
+    """The core counts Services as running while this file is fresh: `orch services start` is not in its list of
+    what `orch start` started. Never makes `.orch` itself (a removed workspace stays removed)."""
+    p = _alive_file(root)
+    with contextlib.suppress(OSError):
+        for d in (p.parent.parent, p.parent):
+            if d.is_symlink():
+                return
+            d.mkdir(mode=0o700, exist_ok=True)
+        p.touch()
+
+
+def _drop_alive(root: Path) -> None:
+    """The check ends: not running at once, not only after the core's wait."""
+    with contextlib.suppress(OSError):
+        _alive_file(root).unlink()
+
+
 def _holder(lock: Path) -> str:
     try:
         return (lock / "owner").read_text(encoding="utf-8")
@@ -176,7 +198,10 @@ def stop(root: Path) -> bool:
     pid = running_pid(root)
     if pid is None:
         return False
-    return procs.stop_tree(pid, verified=lambda: _holder(lock) == holder and not procs.owner_dead(holder))
+    stopped = procs.stop_tree(pid, verified=lambda: _holder(lock) == holder and not procs.owner_dead(holder))
+    if stopped:
+        _drop_alive(root)  # a stopped process does not always get to its own clean-up
+    return stopped
 
 
 def watch(
@@ -198,6 +223,7 @@ def watch(
         n = 0
         while (rounds is None or n < rounds) and (root / ".orch").is_dir() and still_on(root):
             n += 1
+            _touch_alive(root)
             try:
                 with check_pass(root, wait=0):
                     check()
@@ -205,8 +231,10 @@ def watch(
                 pass  # a person's check runs right now: this round is theirs
             except Exception as e:  # noqa: BLE001 - one bad round never ends the checker
                 log(f"Check: {e.__class__.__name__}: {str(e)[:200]}")
+            _touch_alive(root)  # again after a slow pass: the wait below starts now
             if rounds is None or n < rounds:
                 sleep(EVERY_SECS)
         return 0
     finally:
+        _drop_alive(root)
         _drop_lock(lock)
