@@ -47,8 +47,18 @@ AUTH="-allowProvisioningUpdates -authenticationKeyPath $KP -authenticationKeyID 
 cd "$WT/mobile" || { echo "no mobile/ in $SHA" >&2; exit 1; }
 xcodegen generate -q
 BUILD="cd '$WT/mobile' && xcodebuild archive -scheme OrchMobile -destination 'generic/platform=iOS' -archivePath $D/orch.xcarchive CURRENT_PROJECT_VERSION=$BN $AUTH > $D/archive.log 2>&1 && xcodebuild -exportArchive -archivePath $D/orch.xcarchive -exportOptionsPlist $D/export.plist -exportPath $D/out $AUTH > $D/export.log 2>&1"
+# The build's output goes to the logs only, so say in plain words why it stopped. Apple's answer for a part of the app
+# without a signing profile comes before compiling (e.g. its app group is not set up on the App ID).
+explain() {
+  parts=$(sed -n "s/.*No profiles for '\([^']*\)' were found.*/\1/p" "$D/archive.log" "$D/export.log" 2>/dev/null | sort -u | paste -sd ' ' -)
+  if [ -n "$parts" ]; then
+    echo "${GITHUB_ACTIONS:+::error::}Apple has no signing profile for this part of the iPhone app: $parts. Nothing was uploaded. At developer.apple.com > Certificates, Identifiers & Profiles > Identifiers, check that each named App ID exists and that everything it uses is set up there (App Groups: the group is ticked), then run this again." >&2
+  else
+    echo "${GITHUB_ACTIONS:+::error::}The build stopped before the upload finished, see archive.log and export.log in $D" >&2
+  fi
+}
 # shellcheck disable=SC2086
-$HEAVY sh -c "$BUILD"
+$HEAVY sh -c "$BUILD" || { explain; exit 1; }
 tail -3 "$D/export.log"
 uv run --quiet --with pyjwt --with cryptography python "$HERE/testflight_asc.py" "$BN" "$WTT"
 echo "done: build $BN, work dir $D, worktree $WT"
