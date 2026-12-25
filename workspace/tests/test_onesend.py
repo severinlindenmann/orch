@@ -367,8 +367,34 @@ def test_the_same_answer_from_both_sides_needs_no_reason(proj, run, conn, new_ti
     assert conn.sent[-1]["state"]["value"] == "answered" and "reason" not in conn.sent[-1]["state"]
 
 
-def test_a_long_answer_that_counts_fits_the_reason():
-    said = onesend.counts("Take the blue ones\n" + "x" * 5000)
+def test_a_person_who_may_not_answer_is_not_told_the_answer(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    tickets.answer(proj, tid, _qstate(proj, tid)["id"], "No", "human:tester", "cli")
+
+    def refuse(*a, **k):
+        raise people.PhoneRefused("Lea may not decide here")
+
+    monkeypatch.setattr(people, "who_sent", refuse)
+    chatstate.apply(proj, _sign(key, _answer(req, "yes")))
+    assert conn.sent[-1]["state"]["value"] == "answered" and "reason" not in conn.sent[-1]["state"]
+
+
+def test_a_password_in_the_answer_that_counts_is_hidden_and_the_state_goes(proj, run, conn, new_ticket):  # noqa: F811
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    token = "ghp_" + "a1B2c3D4e5F6g7H8i9J0" * 2
+    tickets.answer(proj, tid, _qstate(proj, tid)["id"], "x " * 80 + token[:36], "human:tester", "cli")
+    chatstate.apply(proj, _sign(key, _answer(req, "yes")))
+    st = conn.sent[-1]["state"]
+    assert st["value"] == "answered" and st["where"] == "workspace"
+    assert st["reason"].startswith("The answer that counts: ") and "ghp_" not in st["reason"]
+
+
+def test_a_long_answer_that_counts_fits_the_reason(proj):
+    said = onesend.counts(proj, "Take the blue ones\n" + "x" * 5000)
     assert said.startswith("The answer that counts: Take the blue ones xxx") and said.endswith("…")
     assert len(said) == 200
 

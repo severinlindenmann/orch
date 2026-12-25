@@ -400,6 +400,16 @@ async function oneFilledPerPage(browser, stage) {
   await TAB(pv, 'tickets');
   must(await pv.locator('.short-group[aria-label=Working] .short-row', { hasText: 'Second server test' }).isVisible(), 'the answered ticket moved from Needs you to Working in the list');
   await pv.setViewportSize({ width: 1280, height: 800 });
+  // a tie (ORCH-5371): the relay took this browser's Yes, the computer's answer stands: the card names that one only
+  await openT(pv, 'Second server test');
+  const rq3 = await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, seq: ++seqB, kind: 'request', subtype: 'question', summary: 'Which colour?', request: { options: [{ id: 'red', label: 'Red' }, { id: 'blue', label: 'Blue' }], respondents: ['human:owner'], question_id: 'q3' } });
+  const card3 = pv.locator(`.qcard[data-item="${rq3.id}"]`);
+  await card3.getByRole('button', { name: 'Red' }).click();
+  await card3.locator('[data-chosen]', { hasText: 'Red' }).waitFor();
+  await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, reply_to: rq3.id, kind: 'state', subtype: 'item', state: { of: rq3.id, value: 'answered', where: 'workspace', by: 'orch', rev: 2, at: nowZ(), reason: 'The answer that counts: Blue' } });
+  await card3.getByText('The answer that counts: Blue').waitFor();
+  must((await card3.locator('[data-settled]').innerText()) === 'Answered in the workspace' && (await card3.locator('[data-chosen]').count()) === 0, 'a tie: the card names the answer that counts, no longer this browser\'s own');
+  await pv.screenshot({ path: OUT + '/tie-1280.png' });
   // sign out: the stream closes, the key is gone
   await pv.locator('.b-me > summary').click();
   await pv.locator('[data-signout]').click();
