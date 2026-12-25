@@ -884,6 +884,19 @@ def _rights_ok(r):
     return _keys_only(r, ("tasks", "work")) and r.get("tasks") in _RIGHT and r.get("work") in _RIGHT
 
 
+_GRANT = re.compile(r"g_[a-z0-9]{16}")
+
+
+def _always_ok(a):
+    """The card's live Always by right (ORCH-4462): grant ids only, what Take back sends."""
+    return _keys_only(a, ("tasks", "work")) and all(
+        isinstance(ids, list)
+        and len(ids) <= 8
+        and all(isinstance(i, str) and _GRANT.fullmatch(i) for i in ids)
+        for ids in a.values()
+    )
+
+
 def _ws_card_ok(w):
     return (
         _keys_only(
@@ -903,6 +916,7 @@ def _ws_card_ok(w):
                 "they",
                 "link",
                 "last",
+                "always",
             ),
         )
         and isinstance(w.get("id"), str)
@@ -919,6 +933,7 @@ def _ws_card_ok(w):
         and _rights_ok(w.get("they"))
         and _opt(w, "link", _link)
         and _opt_text(w, "last", 40)
+        and _opt(w, "always", _always_ok)
     )
 
 

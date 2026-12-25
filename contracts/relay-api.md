@@ -1118,6 +1118,7 @@ Auth: `X-Orch-Admin: <admin token>` (file `/etc/orch-relay/admin-token`); the po
 | GET / POST | `/admin/api/groups` | POST: `{name, colour?, defaults?: {skills?, mcp?, credentials?}, talk?}` | `{items: [group]}` by name / `201 group`. group = `{id: "grp_…", name, colour, defaults: {skills, mcp, credentials}, talk, members: [ws…], gives: {skills, mcp, credentials}}`. `name`: one line of plain text (description rule), 1–40 characters, unique ignoring case (else `409 conflict`). `colour`: one of `teal, violet, amber, blue, pink`; left out = the one used least. `defaults` (each `true` when left out) = the kinds of shared tools members get; `talk` (default `true`) = members may send each other messages and files. `gives` = how many shared items of each kind a member gets now |
 | PATCH | `/admin/api/groups/<id>` | `{name?, colour?, defaults?: {…}, talk?}` | `200 group`. A default kind turned on is given to the current members at once: turning a default on grants all items of that kind, including any the admin took away from a member before; turned off takes nothing away. `404` unknown group |
 | DELETE | `/admin/api/groups/<id>` | – | `204`. Members stay, keep their tools and are in no group |
+| GET / PUT | `/admin/api/talk-limits` | PUT: `{a: ws, b: ws, talk: bool}` | `{items: [{a, b}]}` / `200 {a, b, talk}`. `talk: false` stops group talk for this one pair, both ways, in whatever group they share; `true` lifts it. Pair rules are not touched; without one, a message between the two answers `404` as for any workspace that is not connected. Messages accepted before stay. Two different, existing workspaces (else `422` / `404`). A change raises `version` and sends both a `refresh-hint`. Removing a workspace removes its limits (added ORCH-4462) |
 | POST | `/admin/api/workspaces/<id>/profile/approve` | `{rev}`: the `rev` of the proposal the owner looked at | `200` the workspace card. The pending description/tags become live (marked `workspace`), the version is raised and refresh-hints go out. `404` when nothing is pending, `409 conflict` ("This change was replaced, review again.") when `rev` no longer matches |
 | POST | `/admin/api/workspaces/<id>/profile/reject` | `{rev}` | `204`. The pending change is dropped, old values stay. `404` / `409` as for approve |
 | POST | `/admin/api/workspaces/<id>/token` | – | `200 {token, prompt}`. Also drops a pending profile change |
@@ -1166,6 +1167,7 @@ they are:
   of each group whose `defaults` include that kind. Replacing an existing item changes no assignment.
 - Single items can still be taken away from one workspace with `/admin/api/shared/assign/<ws>`.
 - **`talk`**: two members of the same group with `talk` on count as having a pair rule with `text` and `files` both
+  A pair the admin limited (`/admin/api/talk-limits`) does not count through the group.
   ways (added to any pair rule they have; `delegate` and `start` still come only from the rules). They show in each
   other's directory, and messages and files between them pass rule 2 (Pair rule) above. `/admin/api/rules`
   lists only the rules the owner set.

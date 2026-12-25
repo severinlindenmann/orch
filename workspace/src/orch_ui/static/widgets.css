@@ -5045,6 +5045,7 @@ a.plan-ask:hover{text-decoration:underline}
 .wsc-rights h4{margin:0;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wsc-rights ul{display:grid;gap:var(--s3);margin:0;padding:0;list-style:none}
 .wsc-right{display:flex;flex-direction:column;gap:var(--s1)}
+.wsc-right>.btn{align-self:flex-start}  /* Always allow / Take back under the state (ORCH-4462) */
 .wsc-right-l{display:flex;align-items:center;gap:var(--s2);font-size:13px;line-height:18px;color:var(--text);white-space:nowrap}
 .wsc-right-l .ic{width:16px;height:16px;flex:none;color:var(--text-muted)}
 .wsc-rights .wsc-st{padding-inline:6px;gap:var(--space-0)}

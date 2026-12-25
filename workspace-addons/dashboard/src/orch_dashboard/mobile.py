@@ -177,6 +177,20 @@ def _contact_take_back(a):
     return ["relay", "always", "take-back"], [], [gid]
 
 
+# the two rights of a workspace card on the Relay page, as actions of the Always list
+ALWAYS_ACTIONS = ("make_ticket", "start_ticket")
+
+
+def _contact_give_always(a):
+    """Relay page, what a workspace may do here (ORCH-4462): `orch relay always add <ws> <action>` for one
+    workspace and one of the card's two rights. A signed-in person's click only (PERSON_GRANT_OPS)."""
+    _actions()._only(a, ("peer", "action"))
+    action = a.get("action")
+    if not (isinstance(action, str) and action in ALWAYS_ACTIONS):
+        raise _bad("Choose what to allow.")
+    return ["relay", "always", "add"], [], [_contact_peer(a.get("peer")), action]
+
+
 def _contact_withdraw(a):
     """Contacts (ORCH-1203): Stop trusting a contact at once; its messages wait again."""
     _actions()._only(a, ("peer",))
@@ -341,6 +355,7 @@ MOBILE_OPS = {
     "contact.accept": _contact_accept,  # the Contacts block (ORCH-1203)
     "contact.withdraw": _contact_withdraw,
     "contact.take_back": _contact_take_back,  # chat info: Take back an Always (ORCH-2538)
+    "contact.give_always": _contact_give_always,  # the Relay page's Always allow (ORCH-4462)
 }
 
 
