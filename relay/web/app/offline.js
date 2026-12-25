@@ -201,8 +201,9 @@
   // The lines of texts on their way in one chat; one that went out stays as Sent until the relay's list shows it.
   function outLines(to, ticket) {
     const here = (o) => o.to === to && (o.ticket || null) === (ticket || null);
+    const there = (o) => D.messages.some((m) => m.client_id === o.cid); // the relay has it, only its answer was lost: its own list shows it
     const line = (o) => ({ k: 'me', at: new Date(Math.min(o.at + SKEW, relayNow())).toISOString(), text: o.text, files: o.req && o.req.attachments, location: o.req && o.req.location });
-    return [...P.sent.filter(here).map((o) => ({ ...line(o), id: o.id })), ...P.out.filter(here).map((o) => ({ ...line(o), id: 'out:' + o.cid, queued: true, waits: o.waits }))];
+    return [...P.sent.filter(here).map((o) => ({ ...line(o), id: o.id })), ...P.out.filter((o) => here(o) && !there(o)).map((o) => ({ ...line(o), id: 'out:' + o.cid, queued: true, waits: o.waits }))];
   }
   const isNetErr = (x) => !x.status && (x instanceof TypeError || (typeof navigator.onLine === 'boolean' && !navigator.onLine));
   async function outboxFlush() {

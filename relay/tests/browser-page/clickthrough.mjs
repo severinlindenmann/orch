@@ -227,14 +227,19 @@ async function oneFilledPerPage(browser, stage) {
   must((await page.locator('.b-thread-h h1').innerText()) === 'Price list 2027' && (await page.locator('.b-thread .msg-row .thread-line-text', { hasText: 'I read your notes' }).count()) === 0, 'a late answer for another ticket is dropped, not shown under Price list 2027');
   await page.unroute(/\/v1\/phone\/updates\?workspace=.*ticket=t_aaaaaa/);
   // A send whose answer is lost is sent again with the same id: the workspace gets it once (outside review 7).
-  let lost = true;
-  await page.route('**/v1/phone/send', async (r) => { if (!lost) return r.continue(); lost = false; await r.fetch(); await r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"The relay is busy. Try again."}' }); });
+  let lost = true, tries = 0;
+  await page.route('**/v1/phone/send', async (r) => { tries += 1; if (!lost) return r.continue(); lost = false; await r.fetch(); await r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"The relay is busy. Try again."}' }); });
   await page.getByPlaceholder(/^Write /).fill('Only once please');
   await page.getByRole('button', { name: 'Send' }).click();
-  await page.locator('.msg-row.mine', { hasText: 'Only once please' }).locator('[data-queued]', { hasText: 'Waits for the connection' }).waitFor();
-  must((await page.locator('[data-composer] [name=text]').inputValue()) === '', 'a send that failed waits in the chat, the box is free (ORCH-5839)');
+  // it waits until the page reads the relay's list, which has the text already and shows it as Sent
+  await page.locator('.msg-row.mine', { hasText: 'Only once please' }).waitFor();
+  must((await page.locator('[data-composer] [name=text]').inputValue()) === '', 'a send that failed stands in the chat, the box is free (ORCH-5839)');
   await page.locator('.msg-row.mine', { hasText: 'Only once please' }).locator('.msg-state.saved', { hasText: 'Sent' }).waitFor({ timeout: 20000 });
-  must((await page.locator('.msg-row.mine .thread-line-text', { hasText: 'Only once please' }).count()) === 1, 'it goes out by itself and shows once');
+  must((await page.locator('.msg-row.mine .thread-line-text', { hasText: 'Only once please' }).count()) === 1, 'the relay has it, its answer was lost: it shows once');
+  for (let i = 0; i < 100 && tries < 2; i += 1) await page.waitForTimeout(200);
+  must(tries === 2, 'it goes out again by itself');
+  await page.waitForTimeout(500);
+  must((await page.locator('.msg-row.mine .thread-line-text', { hasText: 'Only once please' }).count()) === 1, 'and still shows once');
   await page.unroute('**/v1/phone/send');
   const inbox2 = await wsCall(ws, 'GET', '/v1/inbox');
   const once = (inbox2.items || inbox2).map((x) => x.message || x).filter((m) => m.type === 'text' && m.body.text === 'Only once please');

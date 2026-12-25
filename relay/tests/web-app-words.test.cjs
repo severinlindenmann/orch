@@ -136,6 +136,24 @@ test('a send that is never answered: the text waits, other chats open and it goe
   assert.match(page.app.bubble(mine()[0]), />Sent</);
 });
 
+test('the relay took the text but its answer was lost: the chat shows it once, before and after the second try', async () => {
+  let lost = true;
+  const list = [], r = relay({ send: (b, json) => {
+    if (!list.length) list.push({ message: { id: 'm_9', from: ME.device, to: b.to, type: 'text', created_at: new Date().toISOString(), body: { text: b.text } }, client_id: b.client_id });
+    return lost ? json(503, { error: 'The relay is busy. Try again.' }) : json(200, { id: 'm_9' });
+  } });
+  const net = async (p, o) => { const a = await r.net(p, o); return p.startsWith('/v1/phone/messages') ? { ...a, json: async () => ({ items: list }) } : a; };
+  const page = await start({ net }), app = page.app;
+  await write(page, 'ws_a', 'only once please');
+  const mine = () => app.lines(null, 'ws_a').filter((x) => x.text === 'only once please');
+  await settle(() => app.P.out[0] && app.P.out[0].waits, 'the lost answer');
+  assert.strictEqual(mine().length, 1, 'it waits');
+  await app.refresh(); await settle(() => app.D.messages.length, "the relay's list");
+  assert.strictEqual(mine().length, 1, 'the relay has it, the outbox still holds it');
+  lost = false; await app.outboxFlush(); await settle(() => !app.P.out.length, 'the second try');
+  assert.strictEqual(mine().length, 1, 'sent');
+});
+
 test('a page loaded again sends the text that hung, also one an older page kept', async () => {
   const old = { cid: 'c1', dev: 'ph_web1', at: Date.now() - 1000, t: 1, to: 'ws_a', ticket: null, text: 'from before', body: JSON.stringify({ to: 'ws_a', client_id: 'c1', text: 'from before', envelope: { sig: 'old' } }), proof: '1.x' };
   const kept = { 'orch.relay.outbox': new Map([['c1', old]]) }, r = relay();
