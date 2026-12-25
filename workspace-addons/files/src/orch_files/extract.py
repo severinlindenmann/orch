@@ -117,8 +117,16 @@ def word_of(name: str, kind: str) -> str:
     return EXT_WORDS.get(ext_of(name)) or WORDS.get(kind, "Other file")
 
 
+UTF16_MARKS = (b"\xff\xfe", b"\xfe\xff")  # what Windows PowerShell's `>` and Excel's "Unicode text" write
+
+
 def looks_text(data: bytes) -> bool:
     head = data[:8192]
+    if head[:2] in UTF16_MARKS:
+        try:
+            return "\x00" not in head[: len(head) & ~1].decode("utf-16")
+        except UnicodeDecodeError as e:
+            return e.start > len(head) - 4 and b"\x00\x00" not in head  # a pair cut at the end of the window
     if b"\x00" in head:
         return False
     try:
@@ -131,11 +139,40 @@ def looks_text(data: bytes) -> bool:
 def decode(data: bytes) -> str:
     if data.startswith(b"\xef\xbb\xbf"):
         data = data[3:]
+    elif data[:2] in UTF16_MARKS:
+        return data.decode(
+            "utf-16", "replace"
+        )  # the mark says which byte comes first and is not part of the text
     return data.decode("utf-8", "replace")
 
 
 class _HTMLText(HTMLParser):
     SKIP = frozenset({"script", "style", "noscript", "template"})
+    # a new line before and after each of these, so the words of two blocks are never glued into one
+    BLOCKS = frozenset(
+        {
+            "p",
+            "div",
+            "br",
+            "li",
+            "ul",
+            "ol",
+            "dl",
+            "dt",
+            "dd",
+            "tr",
+            "table",
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "h5",
+            "h6",
+        }
+        | {"section", "article", "header", "footer", "main", "nav", "aside", "blockquote", "pre", "figure"}
+        | {"figcaption"}
+    )
+    CELLS = frozenset({"td", "th"})
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -143,24 +180,35 @@ class _HTMLText(HTMLParser):
         self.skip = 0
         self.title: list[str] = []
         self.in_title = False
+        self.titles = (
+            0  # <title> elements seen: the first is the page's, later ones name its drawings (icons)
+        )
 
     def handle_starttag(self, tag, attrs):
         if tag in self.SKIP:
             self.skip += 1
         elif tag == "title":
             self.in_title = True
-        elif tag in ("p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "section", "article"):
+            self.titles += 1
+        elif tag in self.BLOCKS:
             self.out.append("\n")
+        elif tag in self.CELLS:
+            self.out.append(" ")
 
     def handle_endtag(self, tag):
         if tag in self.SKIP and self.skip:
             self.skip -= 1
         elif tag == "title":
             self.in_title = False
+        elif tag in self.BLOCKS:
+            self.out.append("\n")
+        elif tag in self.CELLS:
+            self.out.append(" ")
 
     def handle_data(self, data):
         if self.in_title:
-            self.title.append(data)
+            if self.titles == 1:
+                self.title.append(data)
         elif not self.skip:
             self.out.append(data)
 
