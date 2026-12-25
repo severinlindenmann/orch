@@ -9,6 +9,7 @@ import ssl
 import sys
 import threading
 import time
+import urllib.request
 
 import pytest
 from test_net_tls import _self_signed
@@ -17,6 +18,7 @@ from orch import locks, net, publish
 from orch.errors import Refused
 
 BUSY = "Another app deploy of this workspace is still running. Try again when it is done."
+DENIED = "This token was taken back."
 
 
 @pytest.fixture
@@ -31,19 +33,29 @@ def ws(proj, run, monkeypatch):
 class _Server(http.server.BaseHTTPRequestHandler):
     mode = "busy"
 
+    def _say(self, status, body):
+        said = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(said)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(said)
+        self.close_connection = True
+
+    def do_GET(self):
+        if self.mode == "denied":
+            return self._say(401, {"error": "unauthorized", "message": DENIED})
+        self._say(200, {})
+
     def do_PUT(self):
         if self.mode == "slow":  # reads the whole app, answers after the client has left
             self.rfile.read(int(self.headers["Content-Length"]))
             time.sleep(1.5)
             return
         # as publish/src/api.rs apps_put: the refusal comes before the body is read, then the connection ends
-        said = json.dumps({"error": "rate_limited", "message": BUSY}).encode()
-        self.send_response(429)
-        self.send_header("Content-Length", str(len(said)))
-        self.send_header("Connection", "close")
-        self.end_headers()
-        self.wfile.write(said)
-        self.close_connection = True
+        if self.mode == "denied":
+            return self._say(401, {"error": "unauthorized", "message": DENIED})
+        self._say(429, {"error": "rate_limited", "message": BUSY})
 
     def log_message(self, *a):
         pass
@@ -80,9 +92,10 @@ def test_a_busy_server_is_heard_while_the_app_is_still_being_sent(ws, server, mo
     assert str(e.value) == BUSY and e.value.status == 429
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows checks certificates itself (truststore)")
-def test_a_busy_https_server_is_not_called_unreachable(ws, tmp_path, monkeypatch):
-    """Over TLS the server's words are lost when it hangs up mid-upload: orch still says what happened."""
+@pytest.fixture
+def https_server(tmp_path, monkeypatch):
+    if sys.platform == "win32":
+        pytest.skip("Windows checks certificates itself (truststore)")
     crt, key = _self_signed(tmp_path)
     s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Server)
     s.handle_error = lambda *a: None
@@ -93,15 +106,27 @@ def test_a_busy_https_server_is_not_called_unreachable(ws, tmp_path, monkeypatch
     cfg = {"url": f"https://127.0.0.1:{s.server_port}", "workspace": "w", "token": "orp_testtoken1"}
     monkeypatch.setattr(publish, "_cfg", lambda root: cfg)
     monkeypatch.setenv("SSL_CERT_FILE", str(crt))
-    monkeypatch.setattr(_Server, "mode", "busy")
-    try:
-        with pytest.raises(Refused) as e:
-            _deploy(ws, _app(ws, 8 * 1024 * 1024))
-    finally:
-        s.shutdown()
-        s.server_close()
+    monkeypatch.setattr(urllib.request, "_opener", None)  # urlopen keeps the first one it made, and its CAs
+    yield _Server
+    s.shutdown()
+    s.server_close()
+
+
+def test_a_busy_https_server_is_not_called_unreachable(ws, https_server, monkeypatch):
+    """Over TLS the server's words are lost when it hangs up mid-upload: orch still says what happened.
+    Some systems do let them be read, so both sentences are right."""
+    monkeypatch.setattr(https_server, "mode", "busy")
+    with pytest.raises(Refused) as e:
+        _deploy(ws, _app(ws, 8 * 1024 * 1024))
     said = str(e.value)
-    assert said == BUSY or "another app deploy of this workspace is still running" in said
+    assert said == BUSY or "busy with another app deploy" in said
+
+
+def test_a_refused_token_is_not_taken_for_a_running_deploy(ws, https_server, monkeypatch):
+    monkeypatch.setattr(https_server, "mode", "denied")
+    with pytest.raises(Refused) as e:
+        _deploy(ws, _app(ws, 8 * 1024 * 1024))
+    assert str(e.value) == DENIED and e.value.status == 401
 
 
 def test_a_slow_deploy_is_not_called_unreachable(ws, server, monkeypatch):

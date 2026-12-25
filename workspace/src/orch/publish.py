@@ -2029,7 +2029,7 @@ def describe(a: dict) -> str:
 
 
 # An app deploy is answered when the app is up. The server may build for 300 s, test for 120 s and wait 20 s
-# for the health check (publish/src/config.rs), after the upload and a running deploy of the name (ORCH-6137).
+# for the health check (publish/src/config.rs), after the upload (ORCH-6137).
 APP_WAIT = 900
 # The server takes one app deploy of a workspace at a time, so the helpers of this computer take turns too. A
 # name no app can have (`deploy:<app>` stays the lock of one app, which a helper may hold over several steps).
@@ -2058,9 +2058,12 @@ def _send_app(root: Path, path: str, bundle: bytes) -> dict:
                     "again."
                 )
             elif getattr(e, "cut_off", False):
+                # the server's words were lost. A small request brings out a refusal that stands (a token that
+                # was taken back) or that publish is down; only then is a running deploy the likely reason
+                _api(root, "GET", "/v1/whoami", timeout=30)
                 said = (
-                    "Publish stopped taking the app before all of it was sent. Most often another app deploy "
-                    "of this workspace is still running: try again in a few minutes."
+                    "Publish stopped taking the app before all of it was sent. It may still be busy with "
+                    "another app deploy of this workspace: try again in a few minutes."
                 )
             else:
                 raise
