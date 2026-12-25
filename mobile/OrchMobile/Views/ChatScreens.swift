@@ -696,6 +696,7 @@ struct ConversationView: View {
         if found == nil, let a = ticket?.view?.attachments.first(where: { $0.id == id || $0.blobId == id || $0.artifactId == id }) {
             found = ArtifactItem(a, in: resolved)
         }
+        if found == nil, let f = ticket?.view?.away.first(where: { $0.id == id && $0.canFetch }) { found = ArtifactItem(f, in: resolved) }
         if found == nil, let a = model.tickets.compactMap({ $0.view?.attachments.first { $0.id == id } }).first {
             found = ArtifactItem(a, in: resolved)
         }
@@ -707,7 +708,7 @@ struct ConversationView: View {
             keyless.url = keyed; found = keyless
         }
         guard let item = found ?? MessageLinks.sharedPage(id) else { return }
-        if item.kind == ArtifactItem.Kind.link { if let url = item.safeLinkURL { openURL(url) } } else { viewing = item }
+        if let url = item.webPage { openURL(url) } else if item.kind != ArtifactItem.Kind.link { viewing = item }
     }
     /// General today, once earlier days exist: "Today · fresh start"; a tap says what the helper forgets.
     @ViewBuilder private func dayDivider(_ row: Row) -> some View {
@@ -787,7 +788,7 @@ struct ConversationView: View {
                 } else {
                     MessageBubble(item: item, conversationId: resolved, conversationLanguage: language, workspaceName: workspaceName,
                                   quotedText: item.replyTo.flatMap { key in items.first { $0.id == key }?.preview },
-                                  onRetry: historyDay == nil ? retry : nil, onDiscard: historyDay == nil ? discard : nil, onOpenArtifact: openArtifact, attachments: ticket?.view?.attachments ?? [], onReply: canReply ? replyHere : nil, waitNote: wait,
+                                  onRetry: historyDay == nil ? retry : nil, onDiscard: historyDay == nil ? discard : nil, onOpenArtifact: openArtifact, attachments: ticket?.view?.tappable ?? [], onReply: canReply ? replyHere : nil, waitNote: wait,
                                   hugsContent: MessageBubble.hugs(item), readOnly: historyDay != nil,
                                   day: Calendar.current.startOfDay(for: Date()))
                         .steady()
