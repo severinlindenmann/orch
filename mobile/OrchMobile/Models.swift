@@ -1288,6 +1288,22 @@ struct SendRequest: Codable, Sendable, Equatable {
         }
     }
 }
+extension SendRequest.LoadFile {
+    /// Only `name` and `at`, nothing else (contract vector load-file-with-a-path): a path is refused, not dropped.
+    init(from decoder: Decoder) throws {
+        struct AnyKey: CodingKey {
+            let stringValue: String; var intValue: Int? { nil }
+            init?(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { nil }
+        }
+        let known: Set<String> = ["name", "at"]
+        if let extra = try decoder.container(keyedBy: AnyKey.self).allKeys.first(where: { !known.contains($0.stringValue) }) {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath + [extra], debugDescription: "load_file takes only name and at"))
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(name: try c.decode(String.self, forKey: .name), at: try c.decodeIfPresent(String.self, forKey: .at))
+    }
+}
 /// `POST /v1/phone/answer`.
 struct AnswerRequest: Codable, Sendable, Equatable {
     let questionMessageId: String; let answer: String; let clientId: String
