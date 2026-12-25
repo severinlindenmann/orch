@@ -61,12 +61,27 @@
     return 'chats';
   }
 
+  // A ticket page after one more update (ORCH-5602): a light one (ticket_view.light) changes only these fields of the
+  // last full page (message-standard.md §6.6), so the tasks and files stay; a full one replaces it.
+  const LIGHT_FIELDS = ['title', 'status', 'started', 'running', 'summary', 'agent', 'updated_at'];
+  function ticketView(old, view) {
+    if (!view) return old || null;
+    if (!old || view.light !== true) return view;
+    const out = { ...old };
+    for (const k of LIGHT_FIELDS) if (k in view) out[k] = view[k];
+    return out;
+  }
+
+  // One name for the click that puts something live, as on the Review page (review.js liveWord, ORCH-4896). Only the
+  // word that shows: the answer that is sent keeps the card's own label.
+  const liveWord = (w, link) => (/^merge$/i.test(w) || (link && /^(looks good|publish)$/i.test(w)) ? 'Put it live' : w);
+
   // A review card's buttons (review_card kinds, message.schema.json): the yes word the workspace gave, "Ask for
   // changes" (with a comment) and, on a run card, its own fixed no word. A plain review question (Is this done?)
   // has Looks good and Ask for changes.
   function reviewButtons(card) {
     const c = card || {};
-    const out = [{ verdict: 'ok', label: c.ok_label || 'Looks good', primary: true }];
+    const out = [{ verdict: 'ok', label: liveWord(c.ok_label || 'Looks good', c.kind === 'link'), primary: true }];
     if (c.kind === 'run') out.push({ verdict: 'no', label: c.no_label || 'Not now' });
     out.push({ verdict: 'talk', label: 'Ask for changes', note: true });
     return out;
@@ -118,14 +133,18 @@
 
   // The groups of a list of phone texts (newest or oldest first, any order): kept messages per group in seq order
   // (texts without seq by time, after the seq they follow), its newest copy's title and members, closed or not.
-  // workspaces: {ws id: name} of this browser's list. own: this device's id (its own texts are "you").
+  // workspaces: {ws id: name} of this browser's list. own: this device's id, or the ids of all devices of its person
+  // (their texts are "you"; any other device is someone else, chat-groups.md G4). origin: the id of the text a line is
+  // the host's copy of; a second copy of the same text is left out (G7).
   function groupsOf(items, workspaces, own) {
-    const by = new Map(), seen = new Set();
+    const by = new Map(), seen = new Set(), origins = new Set(), mine = new Set([].concat(own || []));
     for (const it of items || []) {
       const m = it && it.message, b = m && m.body, g = b && b.group;
       if (!g || seen.has(m.id) || groupDrop(it, workspaces)) continue;
       seen.add(m.id);
-      const k = g.host + '/' + g.id;
+      const k = g.host + '/' + g.id, from = b.origin && b.origin.id ? k + '/' + b.origin.id : null;
+      if (from && origins.has(from)) continue;
+      if (from) origins.add(from);
       if (!by.has(k)) by.set(k, { key: k, host: g.host, id: g.id, ticket: m.ticket, msgs: [] });
       by.get(k).msgs.push(m);
     }
@@ -147,11 +166,11 @@
       const closed = x.msgs.some((m) => m.body.group_event && m.body.group_event.kind === 'closed');
       const lines = x.msgs.map((m) => {
         const b = m.body, by = b.by;
-        const sender = by === 'you' ? ((b.origin && (b.origin.from === own || b.origin.from === 'dashboard')) ? 'you' : 'other') : by && by !== x.host ? 'member:' + by : 'host:' + x.host;
-        return { id: m.id, at: m.created_at, seq: b.group.seq == null ? null : b.group.seq, sender, text: b.text || '', event: b.group_event || null, task: b.task || null, quiet: !!(b.update && ['ack', 'working', 'note'].includes(b.update.kind)), to: m.to, from: m.from };
+        const sender = by === 'you' ? ((b.origin && (mine.has(b.origin.from) || b.origin.from === 'dashboard')) ? 'you' : 'other') : by && by !== x.host ? 'member:' + by : 'host:' + x.host;
+        return { id: m.id, at: m.created_at, seq: b.group.seq == null ? null : b.group.seq, sender, text: b.text || '', ...(b.origin && b.origin.id ? { origin: b.origin.id } : {}), event: b.group_event || null, task: b.task || null, quiet: !!(b.update && ['ack', 'working', 'note'].includes(b.update.kind)), to: m.to, from: m.from };
       });
       const lastText = [...lines].reverse().find((l) => !l.quiet && !l.event && l.text);
-      const who = (l) => (l.sender === 'you' ? 'You' : l.sender === 'other' ? 'Other device' : names[l.sender.split(':')[1]] || 'Workspace');
+      const who = (l) => (l.sender === 'you' ? 'You' : l.sender === 'other' ? 'Someone else' : names[l.sender.split(':')[1]] || 'Workspace');
       out.push({ key: x.key, host: x.host, id: x.id, ticket: x.ticket, title: cleanName(g.title).slice(0, 120), members: g.members.map((mb) => ({ ws: mb.ws, name: names[mb.ws], added_by: mb.added_by || null, joined_at: mb.joined_at || null })), hostName, names, externals, closed, lines, last: lastText ? { at: lastText.at, text: who(lastText) + ': ' + String(lastText.text).split('\n')[0] } : null, at: lines.length ? lines[lines.length - 1].at : null });
     }
     return out.sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
@@ -366,7 +385,7 @@
     return out;
   }
 
-  const api = { linkParts, ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, reviewButtons, presence, initials, FRESH_MS,
+  const api = { linkParts, ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, liveWord, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
     feedbackText, locationOf, mapLink, canSpeak };
