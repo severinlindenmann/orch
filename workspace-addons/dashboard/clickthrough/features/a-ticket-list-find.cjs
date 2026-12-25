@@ -1,5 +1,5 @@
-// Tickets list: find a ticket like a person (ORCH-891). Search by a word with an umlaut and by the ticket key, the search
-// stays in the address and after a reload; a search with no hit says so and Show all clears it; a view chip; the
+// Tickets list: find a ticket like a person (ORCH-891). Search by a word with an umlaut, by the ticket key and by
+// its result; the search stays in the address and after a reload; a search with no hit says so and Show all clears it; a view chip; the
 // Part of filter shows only an epic's tickets; the Board's Done row starts folded and opens and folds again.
 const idOf = out => (/\[(t_[A-Za-z0-9]+)\]/.exec(out) || [])[1];
 
@@ -35,6 +35,16 @@ module.exports = {
     await search.fill(key);
     await page.waitForTimeout(300);
     must((await text()).includes('Renew the shop domain'), `the search for the key ${key} does not find its ticket`);
+
+    // ORCH-5782: what came out finds a ticket too: a finished one's result, on the list and on the Board
+    orch('ticket', 'summary', complaint, 'The report is ready: two new customers.');
+    orchAsPerson('ticket', 'status', complaint, 'done');
+    await search.fill('two new customers');
+    await page.getByText('Answer the Müller complaint').first().waitFor({ timeout: 15000 });
+    must(!(await text()).includes('Renew the shop domain'), 'the search for a result still shows other tickets');
+    await page.getByRole('button', { name: 'Board' }).first().click();
+    await page.getByText('Answer the Müller complaint').first().waitFor({ timeout: 15000 });
+    await page.getByRole('button', { name: 'List' }).first().click();
 
     // no hit: the empty state says so, Show all clears the search
     await search.fill('zzqqxx nothing like this');

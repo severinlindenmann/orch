@@ -16,7 +16,10 @@ ORCH_HOME_STRICT=1, PW_DIR the folder holding node_modules/playwright. <base> mu
 - an idle minute on Home: bytes over the wire, and the share of one processor the dashboard process (with its
   child processes) used during it; and its share during one more minute with no page open, after the last page
   measurement (ORCH-2507; in between, that minute made the state copy old enough for the 120 s safety rebuild,
-  which then ran during the page loads after it and made them look a third slower).
+  which then ran during the page loads after it and made them look a third slower);
+- what the browser still holds on Home after five visits of the Tickets list and a forced clean-up (ORCH-5752):
+  at most `kept_times` the nodes and listeners it held before them. A page that never gives its rows back passes
+  every time above and still fills the browser's memory in a tab left open for a day.
 Prints a table, adds it to the GitHub job summary when there is one, writes <base>/out/limits.json and exits 1 when
 a limit is passed (each one named with its number and limit). A miss is measured once more and the better number
 of the two counts (ORCH-2289): a busy runner is not a slow orch, and a slow orch is slow both times.
@@ -51,6 +54,9 @@ REGRESSION = 1.3
 FLOOR_SECONDS = 0.2
 FLOOR_BYTES = 20 * 1024
 DASH_SAMPLES = 3
+# ORCH-5752: a fresh Home is small (813 nodes), so parts the page rightly keeps reach 1.7 times. One Tickets list
+# kept by mistake is 9,000 nodes and 900 listeners: only more than this on top counts.
+KEPT_FLOOR = {"nodes": 2000, "listeners": 300}
 
 
 def turn_on(ws: Path, orch: str, names: tuple[str, ...] = PAGES_ADDONS) -> None:
@@ -106,6 +112,34 @@ def check(lim: dict, cmds: dict[str, float], dash: dict | None) -> tuple[list[st
             if r.get("err") or ms is None or ms > limit * 1000:
                 why = f": {r['err']}" if r.get("err") else slowest(r)
                 bad.append(f"{r['page']} was usable after {shown} (limit {limit} s){why}")
+        kept_lines, kept_bad = check_kept(dash.get("kept"), lim.get("kept_times"))
+        lines += kept_lines
+        bad += kept_bad
+    return lines, bad
+
+
+def _kept(kept: dict | None) -> dict[str, float] | None:
+    """{what: how many times as many the page holds after the visits}, None when not measured or failed."""
+    if not kept or kept.get("err"):
+        return None
+    return {k: kept["after"][k] / max(1, kept["before"][k]) for k in ("nodes", "listeners")}
+
+
+def check_kept(kept: dict | None, most: float | None) -> tuple[list[str], list[str]]:
+    """(table lines, the passed limits) of what the page kept after the Tickets visits (ORCH-5752)."""
+    if not kept or most is None:  # not measured (an older script) or no limit set
+        return [], []
+    what = f"after {kept['visits']} visits of Tickets"
+    times = _kept(kept)
+    if times is None:
+        why = f"Kept {what} could not be measured: {kept['err']}"
+        return [f"| Kept {what} | fails | {most:.0f} times |"], [why]
+    lines, bad = [], []
+    for k, v in times.items():
+        lines.append(f"| {k.capitalize()} the page holds {what} | {v:.1f} times | {most:.0f} times |")
+        if v > most and kept["after"][k] - kept["before"][k] > KEPT_FLOOR[k]:
+            bad.append(f"The page holds {v:.1f} times the {k} {what}: {kept['before'][k]} before, "
+                       f"{kept['after'][k]} after (limit {most:.0f} times)")  # fmt: skip
     return lines, bad
 
 
@@ -165,7 +199,9 @@ def better(cmds: dict[str, float], dash: dict | None, cmds2: dict[str, float], d
                 if r.get("err") or r.get("ms") is None or o["ms"] < r["ms"]:
                     r = o
         rows.append(r)
-    return out, {**dash, "rows": rows}
+    tries = [k for k in (dash.get("kept"), dash2.get("kept")) if _kept(k)]
+    kept = min(tries, key=lambda k: max(_kept(k).values())) if tries else dash.get("kept")
+    return out, {**dash, "rows": rows, "kept": kept}
 
 
 def middle(runs: list[dict]) -> dict:

@@ -378,8 +378,8 @@ def test_a_message_to_a_helper_answers_from_the_cached_state(act_server, act_orc
     def boom(*a, **k):
         raise AssertionError("a message must not wait for the ticket to be read again")
 
-    monkeypatch.setattr(data, "patch_ticket", boom)
-    monkeypatch.setattr(server_mod, "patch_ticket", boom)
+    monkeypatch.setattr(data, "patch_tickets", boom)
+    monkeypatch.setattr(server_mod.StateCache, "patch_click", boom)
     monkeypatch.setattr(server_mod, "load_state", boom)
     kicks = []
     srv_cache = server_mod.StateCache.kick
@@ -442,6 +442,21 @@ def test_inbox_list_and_files_are_read_only_and_previews_are_safe(ws, orch, monk
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_a_line_from_another_workspace_changes_the_state(tmp_path):
+    """ORCH-5724: a chat line makes no ticket and no card (ORCH-5124): the mark is what tells an open page to look."""
+    from orch_dashboard.data import _dm_mark
+
+    assert _dm_mark(tmp_path) == ""  # no conversation yet
+    dm = tmp_path / ".orch" / "chat" / "dm"
+    dm.mkdir(parents=True)
+    (dm / "ws_abcdefghij.json").write_text('{"messages": []}')
+    (dm / "ws_abcdefghij.json.lock").write_text("")
+    first = _dm_mark(tmp_path)
+    assert first and first == _dm_mark(tmp_path)
+    (dm / "ws_abcdefghij.json").write_text('{"messages": [{"id": "m_1"}]}')
+    assert _dm_mark(tmp_path) != first
 
 
 @pytest.mark.parametrize("core", ["missing", "older"])

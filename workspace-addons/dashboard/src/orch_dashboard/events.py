@@ -61,7 +61,8 @@ class Revisions:
         # one level of .json files (ticket artifacts are not state): one scandir pass, a few dozen ms at 10,000
         # tickets where a walk with a stat per path took a quarter second (ORCH-522)
         # checks: the workspace's own login checks (`orch logins add|remove`), shown on Home and Settings > Helper
-        for name in ("tickets", "chat", "inbox", "checks"):
+        # chat/dm: the conversations with other workspaces (the state's dm_mark, ORCH-5724)
+        for name in ("tickets", "chat", "chat/dm", "inbox", "checks"):
             try:
                 with os.scandir(self.root / ".orch" / name) as it:
                     for e in it:

@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 const WS = 'ws_abcdefghij';
-function context() {
+function context(more = {}) {
   const h = (tag, attrs = {}, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null),
     style:{}, classList:{add(){}}, append(...nodes){this.children.push(...nodes);}, prepend(...nodes){this.children.unshift(...nodes);},
     addEventListener(){}, querySelector(){return null;}, get textContent(){return JSON.stringify(this.children);}});
@@ -16,7 +16,7 @@ function context() {
     MutationObserver:class {observe(){}}, document:{documentElement:{}, querySelector:() => null},
     window:{addEventListener:(name, fn) => events[name] = fn, orch:{open(){}, close:async () => {}, toast(){}}},
     fetch:async url => ({ok:true, json:async () => url.endsWith('contacts') ? [{ws:WS,name:'Home',can:{chat:true,files:true}}] : {ws:WS,messages:[]}}),
-    dialog:() => ({d:h('dialog'), actions:h('div')})});
+    dialog:() => ({d:h('dialog'), actions:h('div')}), ...more});
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/chat.js'), 'utf8'), c);
   vm.runInContext(`chatDm.contacts = [{ws:'${WS}',name:'Home',can:{chat:true,files:true}}]; chatUi.open = '${WS}';`, c);
   return c;
@@ -417,6 +417,89 @@ test('ORCH-3017: our message shows Read, then Answered with a link to the reply;
   assert.match(view, /Answers your message: Can you check the numbers\?/);
   assert.match(view, /message-m_them000000000001-answers/);
   assert.doesNotMatch(view, /message-m_them000000000002-answers/);  // a reply to something unknown says nothing
+});
+
+// ORCH-5724: on a phone Back inside a conversation changed the address to #chat and the screen kept the conversation.
+test('ORCH-5724: Back from an open conversation to #chat shows the list of chats; going there on purpose does not', () => {
+  const c = context();
+  vm.runInContext('chatUi.listOpen = false', c);
+  c.location.hash = '#chat';
+  c.chatBackToList({oldURL:'http://x/#chat/' + WS});
+  assert.equal(vm.runInContext('chatUi.listOpen', c), true, 'Back shows the list');
+  // a conversation opened again from its address is on screen again
+  c.location.hash = '#chat/m_abcdefghij0000';
+  c.chatBackToList({oldURL:'http://x/#chat'});
+  assert.equal(vm.runInContext('chatUi.listOpen', c), false);
+  // New chat and "your helper's chat" go to #chat on purpose: the conversation stays on screen
+  c.chatGoTop();
+  assert.equal(c.location.hash, '#chat');
+  c.chatBackToList({oldURL:'http://x/#chat/m_abcdefghij0000'});
+  assert.equal(vm.runInContext('chatUi.listOpen', c), false);
+  // from another page nothing changes
+  c.location.hash = '#chat';
+  c.chatBackToList({oldURL:'http://x/#home'});
+  assert.equal(vm.runInContext('chatUi.listOpen', c), false);
+});
+test('ORCH-5724: a half-written text to another workspace is still there after a reload, and gone once sent', () => {
+  const kept = {};
+  const storage = {getItem:k => kept[k] ?? null, setItem:(k, v) => { kept[k] = String(v); }};
+  const first = context({localStorage:storage});
+  vm.runInContext(`chatUi.drafts['${WS}'] = 'Can you send the list by'; chatUi.drafts.chat = 'for my helper';`, first);
+  const again = context({localStorage:storage});  // the page loads again
+  assert.equal(vm.runInContext(`chatUi.drafts['${WS}']`, again), 'Can you send the list by');
+  assert.equal(vm.runInContext('chatUi.drafts.chat', again) || '', '', 'a helper chat keeps its own text per chat (helperchats.js)');
+  vm.runInContext(`chatUi.drafts['${WS}'] = '';`, again);
+  assert.equal(vm.runInContext(`chatUi.drafts['${WS}']`, context({localStorage:storage})) || '', '');
+});
+// ORCH-5724 with ORCH-5124: a line a person typed in another workspace makes no ticket and no card here, so the Chat
+// number (menu, and the dot on the phone's More) is all that shows it on Home and every other page.
+function onHome(answers) {
+  const looks = [], drawn = [];
+  const c = context({route:() => ({kind:'home'}), render:() => drawn.push(1), document:{documentElement:{}, querySelector:() => null, hidden:false},
+    fetch:async url => {
+      looks.push(url);
+      const a = answers.length > 1 ? answers.shift() : answers[0];
+      if (a === 'lost') throw new Error('offline');
+      return a === 'off' ? {ok:false} : {ok:true, json:async () => a};
+    }});
+  vm.runInContext("chatUi.open = 'chat'", c);
+  const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
+  return {c, looks, drawn, settle};
+}
+const kitchen = (unread, at) => [{ws:WS, name:'Kitchen', can:{chat:true}, count:unread, unread, last_at:at}];
+test('ORCH-5724: a line from another workspace shows at Chat on Home at once, not with the next minute', async () => {
+  const {c, looks, drawn, settle} = onHome([kitchen(0, ''), kitchen(1, '2026-12-24T10:00:00Z')]);
+  c.state.dm_mark = 'one';
+  assert.equal(c.chatBadge(), null); await settle();
+  c.chatBadge(); await settle();
+  assert.equal(looks.length, 1, 'the same mark within the minute: no second look');
+  c.state.dm_mark = 'two';                       // the line came
+  c.chatBadge(); await settle();
+  assert.equal(looks.length, 2);
+  assert.equal(drawn.length, 1, 'the page is drawn again');
+  assert.equal(c.chatBadge().attrs['aria-label'], '1 unread');
+});
+test('ORCH-5724: a line in the conversation you just left counts on the next page', async () => {
+  const {c, settle} = onHome([kitchen(1, '2026-12-24T10:00:00Z')]);
+  vm.runInContext(`chatUi.open = '${WS}'`, c);   // you wrote to them, then went Home
+  c.state.dm_mark = 'one'; c.chatBadge(); await settle();
+  assert.equal(c.chatBadge().children[0], 1);
+  c.route = () => ({kind:'chat'});               // back in it: it is on screen, no number
+  assert.equal(c.chatBadge(), null);
+});
+test('ORCH-5724: no contacts yet, a lost connection or a look under way never lose a line', async () => {
+  for (const first of [[], 'off', 'lost']) {
+    const {c, settle} = onHome([first, kitchen(1, '2026-12-24T10:00:00Z')]);
+    c.state.dm_mark = 'one'; c.chatBadge(); await settle();
+    c.state.dm_mark = 'two'; c.chatBadge(); await settle();
+    assert.equal(c.chatBadge()?.children[0], 1, 'after ' + JSON.stringify(first));
+  }
+  const {c, looks, settle} = onHome([kitchen(0, ''), kitchen(1, '2026-12-24T10:00:00Z')]);
+  c.state.dm_mark = 'one'; c.chatBadge();
+  c.state.dm_mark = 'two';                       // while the first look runs, and nothing draws the page again
+  await settle();
+  assert.equal(looks.length, 2);
+  assert.equal(c.chatBadge().children[0], 1);
 });
 test('ORCH-5723: a Chat number that shows is looked at again every 5 s, so a read on another page takes it away here', async () => {
   const c = context(), looks = [], timers = [];

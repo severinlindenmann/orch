@@ -120,6 +120,35 @@ def review_answered(root: Path) -> list[dict]:
     return _answered(root)
 
 
+def review_again(root: Path, held: dict, tid: str) -> dict:
+    """`held` ({cards, answered, accepted} as the lists print them) after a click on ticket `tid`: only what
+    that ticket holds is read again and put in its place (ORCH-5740). The full lists read every waiting
+    ticket: 0.4 s on a quiet computer with 60 cards, 6 s and more on a busy one, and each click waited."""
+    from orch import reviewer
+    from orch.cli_review import _answered
+
+    with ticketindex.reuse():
+        cards = _plain(root, review.stack(root, only=tid))
+        done = _plain(root, _answered(root, only=tid))
+        accepted = _plain(root, reviewer.accepted(root, reviewer.since_time("today"), only=tid))
+    others = {k: [r for r in held.get(k) or [] if r.get("ticket") != tid] for k in ("answered", "accepted")}
+    return {
+        "cards": review.restack(held.get("cards") or [], tid, cards),
+        "answered": sorted(
+            others["answered"] + done, key=lambda e: (e.get("at") or "", e["id"]), reverse=True
+        ),
+        "accepted": sorted(others["accepted"] + accepted, key=lambda r: str(r.get("at")), reverse=True),
+    }
+
+
+def needs_again(root: Path, held: list[dict], tid: str) -> list[dict]:
+    """`held` (an earlier `orch needs --json`) after a click on ticket `tid` (needs.again)."""
+    from orch import needs
+
+    with ticketindex.reuse():
+        return json.loads(json.dumps(needs.again(root, held, tid), ensure_ascii=False))
+
+
 def _record_args(argv: list[str]):
     """argv (`record query ...`, without --json) parsed by the command's own parser, or NotHere."""
     from orch import cli_record

@@ -18,8 +18,19 @@ async function toggleTask(id, cid) {
   const t = ticketOf(id), task = array(t?.checklist).find(c => c.id === cid), lock = 'task-' + id + '-' + cid;
   if (!task || locks.has(lock)) return;
   locks.add(lock);
-  const result = task.wont_do ? await act('check.reopen', {ticket:t.id, check:cid}) : await act('check.set', {ticket:t.id, check:cid, done:!window.DashHelpers.resolved(task)});
+  // ORCH-5740: the tick shows at once, its answer follows; a refused one goes back
+  const show = task => {
+    const put = x => ({...x, checklist:array(x.checklist).map(c => c.id === cid ? task : c)});
+    state.tickets = state.tickets.map(x => x.id === t.id ? put(x) : x);
+    if (fullTickets.has(t.id)) fullTickets.set(t.id, put(fullTickets.get(t.id)));
+  };
+  const done = !window.DashHelpers.resolved(task);
+  const saved = task.wont_do ? act('check.reopen', {ticket:t.id, check:cid}) : act('check.set', {ticket:t.id, check:cid, done});
+  show({...task, done, wont_do:undefined});
+  render();
+  const result = await saved;
   locks.delete(lock);
+  if (!result.ok) show(task);
   render();
   if (!result.ok) window.orch.toast(result.text, 'error');
 }
@@ -1937,7 +1948,7 @@ async function ticketTalkSend(tid, message) {
 }
 function ticketStartAfterSend(tid) {
   const starter = window.UI?.startStarter;
-  const going = starter ? starter.start(tid, [['run.start', {ticket:tid}]]) : act('run.start', {ticket:tid});
+  const going = starter ? starter.start(tid, [['run.start', {ticket:tid}]], startSend) : act('run.start', {ticket:tid});
   return Promise.resolve(going).then(r => {
     if (r?.queued) window.orch?.toast?.('The ticket waits in line for a free helper place; the helper reads your message first.', 'info');
     else if (!r?.ok && !r?.again) window.orch?.toast?.('Saved on the ticket. Start the helper to go on.', 'info');
@@ -3232,9 +3243,11 @@ function ticketStartWhenCard(t) {
   }
   if (['done', 'dropped'].includes(t.status)) return waits;
   // ORCH-5470: a wait on another workspace's ticket with the same key is not a wait on this one
-  const next = tickets().filter(o => o && o.status === 'waiting' && o.waiting_on?.kind === 'ticket' && !o.waiting_on.workspace && (startWhenSame(t, o.waiting_on.ref)));
+  // ORCH-5705: any of its waits, not only the one shown as waiting_on
+  const onThis = o => window.DashHelpers.waitsOf(o).find(w => w.kind === 'ticket' && !w.workspace && startWhenSame(t, w.ref));
+  const next = tickets().filter(o => o && onThis(o));
   if (!next.length) return waits;
-  const words = [...new Set(next.map(o => startWhenEvent(o.waiting_on).replace(/^is /, '')))].join(' or ');
+  const words = [...new Set(next.map(o => startWhenEvent(onThis(o)).replace(/^is /, '')))].join(' or ');
   const links = next.flatMap((o, i) => [i ? ', ' : null, startWhenLink(o)]);
   const nextCard = h('section', {className:'wait-card next', 'aria-label':'Next', 'data-key':'start-when-next-' + t.id},
     h('p', {}, 'Next: ', ...links, (next.length > 1 ? ' start' : ' starts') + ' when this is ' + words + '.'));
@@ -3321,7 +3334,7 @@ function ticketActionsMenu(t, run) {
     // (Esc or Close gives the keyboard back to the Actions button, the item itself is folded away by then)
     ticketMenuItem('cards', 'Properties', e => railToggle(t, railOpen.id !== t.id, e?.currentTarget?.closest?.('details')?.querySelector('summary')), 'props-open-' + t.id,
       {className:'menu-item narrow-only', 'aria-haspopup':'dialog', 'aria-expanded':String(railOpen.id === t.id), 'aria-controls':'ticket-rail-' + t.id}, n ? h('span', {className:'chip'}, String(n)) : null)].filter(Boolean);
-  return h('details', {className:'menu ticket-actions', 'data-key':'ticket-menu-' + t.id},
+  return h('details', {className:'menu menu-layer ticket-actions', 'data-key':'ticket-menu-' + t.id},
     h('summary', {className:'btn outline sm', 'aria-haspopup':'menu', 'data-key':'ticket-actions-' + t.id}, 'Actions', iconEl('chevron-down')),
     h('div', {className:'menu-pop menu-pop-wide ticket-actions-pop', role:'menu', 'aria-label':'Ticket actions'},
       h('div', {className:'grid-2'},

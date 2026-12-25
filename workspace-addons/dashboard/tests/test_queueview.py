@@ -183,6 +183,8 @@ def test_gather_names_a_ticket_in_review_that_another_one_waits_for(ws):
     core.wait(ws, second["id"], None, f"ticket:{first['id']}", "human:Test", event="done")
     out = queueview.load_queue(ws)
     assert [(a["on"], a["on_title"]) for a in out["after"]] == [(first["id"], "Write the text")]
+    # Move to To do on it needs its revision, also before the page's state lists the ticket
+    assert out["after"][0]["on_revision"] == core.load(ws, first["id"])["revision"]
 
 
 def test_changing_one_wait_the_way_the_page_does_keeps_the_other_waits(ws):

@@ -16,6 +16,7 @@
   "work_mb": 2048,
   "rest_cpu": 10
  },
+ "kept_times": 2,
  "page_cold_seconds": 3.0,
  "page_warm_seconds": 1.0
 }

@@ -295,6 +295,31 @@ def test_a_group_whose_members_have_their_ok_needs_no_review_and_releases(tmp_pa
     assert not any("waits for every security OK" in ln for ln in out["lines"]), out["lines"]
 
 
+def test_a_finding_under_another_number_in_the_same_commit_holds_the_release(tmp_path):
+    """#5832 and #6160 ended in one commit. The queue group named only #6160 (OK), so the finding of #5832's
+    review held nothing and releases were cut with it."""
+    merge = "9" * 40
+    world = dict(
+        changes=[
+            {"sha": merge, "files": ["relay/src/a.rs"], "pr": 40, "head": G, "title": "Merge", "url": "u"}
+        ],
+        pr_for_commit={merge: {"pr": 40, "head": G, "url": "u"}},
+        groups={"40": [[11, M1, ["relay/src/a.rs"]]]},
+        state={
+            "security": {"prs": {"11": {"sha": M1, "tid": "t_sec11"}, "10": {"sha": M1, "tid": "t_sec10"}}}
+        },
+    )
+    bad = {**ok(M1), "verdict": "problems", "line": "Medium: x"}
+    out = go(tmp_path, security_verdicts={"11": ok(M1), "10": bad}, **world)
+    assert any("waits for every security OK: #10 (security review found problems)" in x for x in out["lines"])
+    # another commit of it is not in this release; the owner's "Release anyway" counts as before
+    out = go(tmp_path, security_verdicts={"11": ok(M1), "10": {**bad, "sha": M2}}, **world)
+    assert not any("waits for every security OK" in x for x in out["lines"]), out["lines"]
+    world["state"]["security"]["prs"]["10"]["owner_ok"] = M1
+    out = go(tmp_path, security_verdicts={"11": ok(M1), "10": bad}, **world)
+    assert not any("waits for every security OK" in x for x in out["lines"]), out["lines"]
+
+
 def test_a_group_waits_for_a_member_that_is_still_open(tmp_path):
     out = go(
         tmp_path,
