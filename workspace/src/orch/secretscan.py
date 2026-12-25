@@ -1744,7 +1744,7 @@ def find_in_diff(diff: str, root: Path | None = None, *, whole: bool = False) ->
                 text,
                 shape=True,
                 code=code,
-                program=code,
+                program=is_code(name),
                 test=test,
                 markup=is_markup(name),
                 style=is_style(name),

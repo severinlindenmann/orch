@@ -178,3 +178,11 @@ def test_code_reading_without_a_file_name_stays_strict(line):
 def test_the_file_name_decides_for_a_file(name, hit):
     data = f'args: ["{PW_OPT}", swordfish]\n'.encode()
     assert bool(secretscan.scan_file(data, name=name)[0]) is hit
+
+
+@pytest.mark.parametrize(("name", "hit"), [("app.py", False), ("page.html", True)])
+def test_in_a_diff_only_a_code_file_name_loosens(name, hit):
+    # a page's tag attributes are read in code mode, but a page is not program code
+    added = f"<a data-run='[\"{PW_OPT}\", swordfish]'>"
+    diff = f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -0,0 +1 @@\n+{added}\n"
+    assert bool(secretscan.find_in_diff(diff, whole=True)) is hit
