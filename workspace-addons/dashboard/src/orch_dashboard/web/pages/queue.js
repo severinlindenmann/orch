@@ -308,7 +308,7 @@ async function queueStart(args, said) {
   if (r.told) { queueLoad(true); return null; }
   return tell(r);
 }
-const qRev = id => ticketOf(id)?.revision ?? queueFind(qUi.data || {}, id)?.revision;
+const qRev = id => ticketOf(id)?.revision ?? queueFind(qUi.data || {}, id)?.revision ?? qArr(qUi.data?.after).find(a => a.on === id)?.on_revision;
 const qPatch = (id, data) => actRetry('ticket.patch', () => ({ticket:id, data, if_revision:qRev(id)}), () => !!ticketOf(id));
 const qPrio = (id, p) => actRetry('ticket.edit', () => ({ticket:id, priority:p, if_revision:qRev(id)}), () => !!ticketOf(id));
 async function queueSet(id, value) {

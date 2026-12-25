@@ -133,3 +133,11 @@ test('another ticket to wait for replaces only the wait shown: the other waits s
   assert.deepEqual(await change(after('b', 'run', {more:0}), {waitTo:'K-new'}), [{ticket:'t_b', on:'K-new', event:'review'}]);
   assert.deepEqual(await change(after('b', 'new', {more:1}), {waitTo:'K-new'}), [], 'the ticket it waits for already: nothing is sent, nothing is cleared');
 });
+test('Move to To do on a followed ticket the state does not list yet sends the revision the Queue read (ORCH-5740)', async () => {
+  const sent = [];
+  const c = {h, snapshot:false, window:{DashHelpers:helpers}, ticketOf:() => null, actRetry:async (op, args) => { sent.push([op, args()]); return {ok:true}; }};
+  vm.createContext(c); vm.runInContext(fs.readFileSync(path.join(WEB, 'pages/queue.js'), 'utf8'), c);
+  vm.runInContext('qUi.data = ' + JSON.stringify({after:[after('b', 'a', {on_revision:3})]}), c);
+  await vm.runInContext("qPatch('t_a', {status:'ready'})", c);
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [['ticket.patch', {ticket:'t_a', data:{status:'ready'}, if_revision:3}]]);
+});

@@ -79,7 +79,7 @@ def test_counts_says_ready_tickets_wait_while_the_dispatcher_is_off(proj, run):
     assert run("ticket", "status", tid, "ready")[0] == 0
     out = run("counts")[1]
     assert (
-        "Not started: 2 (1 in Ready; the dispatcher is off: tickets start only when someone starts them, "
+        "Not started: 2 (1 in To do; the dispatcher is off: tickets start only when someone starts them, "
         "or turn it on: orch config set workflow.dispatcher on)" in out
     )
     config.set_dispatcher(proj, True, "human:test")

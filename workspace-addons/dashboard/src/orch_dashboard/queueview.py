@@ -457,6 +457,7 @@ def build(f: dict) -> dict:
             a["on"] = on if on in named else id_of.get(on.lower())
         t = named.get(a["on"]) or {}
         a["on_backlog"] = t.get("status") == "open"  # nothing starts it, so nothing after it starts either
+        a["on_revision"] = t.get("revision")  # for its Move to To do, also before the state lists it
         key = str(t.get("key") or "")
         a["on_ticket"] = None if not key or ID.fullmatch(key) else key  # the key a person knows, never the id
         a["on_title"] = t.get("title") or a["on_ticket"] or ("" if ID.fullmatch(on) else on)

@@ -31,6 +31,27 @@ final class ConversationUITests: XCTestCase {
         XCTAssertFalse((field.value as? String ?? "").contains("totals"), "the field is empty again")
     }
 
+    /// ORCH-4238: iOS (or the person) ends the app in the middle of a text; it is in the field after the next start.
+    func testATypedTextIsStillThereAfterTheAppWasKilled() {
+        let app = launch(["-openChat", "ws_pilatus001"])
+        let field = el(app, "composer-field")
+        must(app, field, "composer-field")
+        field.tap(); field.typeText("Half a thought about the totals")
+        Thread.sleep(forTimeInterval: 2)   // written half a second after the last letter; a busy CI Mac is slower
+        app.terminate()
+
+        let again = XCUIApplication()
+        again.launchArguments += ["-relayMode", "mock", "-seedPaired", "YES", "-fakeVoice", "YES", "-openChat", "ws_pilatus001"]
+        again.launch()
+        let general = again.buttons["general-ws_pilatus001"]
+        if general.waitForExistence(timeout: 15) { general.tap() }
+        let kept = el(again, "composer-field")
+        must(again, kept, "composer-field after the restart")
+        let there = expectation(for: NSPredicate(format: "value CONTAINS 'Half a thought about the totals'"), evaluatedWith: kept)
+        wait(for: [there], timeout: 10)
+        XCTAssertTrue(el(again, "composer-send").exists, "and can be sent")
+    }
+
     func testHeaderUsesWorkspaceNameAndRoundIconActions() {
         let app = launch(["-openChat", "ws_pilatus001"])
         let title = el(app, "chat-title")

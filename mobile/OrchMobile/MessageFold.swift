@@ -18,7 +18,9 @@ enum MessageFold {
     static let wholeLines = 5
 
     /// nil = show the text as it is (short, plain).
-    static func fold(_ text: String, summary: String? = nil) -> Folded? {
+    static func fold(_ text: String, summary: String? = nil) -> Folded? { kept.value([text, summary]) { foldNow(text, summary: summary) } }
+    private static let kept = TextMemo<[String?], Folded?>()
+    private static func foldNow(_ text: String, summary: String?) -> Folded? {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let s = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
             return body.isEmpty || body == s ? nil : Folded(summary: s, details: body, fromFirstLine: false)
@@ -83,7 +85,9 @@ enum MessageChips {
     /// without sign-in; it gets the key mark (ORCH-3550).
     enum Chip: Hashable { case ticket(String), pullRequest(Int), opensDirectly }
 
-    static func find(_ text: String, limit: Int = 4) -> [Chip] {
+    static func find(_ text: String, limit: Int = 4) -> [Chip] { Array(kept.value(text) { findNow(text) }.prefix(limit)) }
+    private static let kept = TextMemo<String, [Chip]>()
+    private static func findNow(_ text: String) -> [Chip] {
         var out: [Chip] = []
         let ns = text as NSString
         if hasWholeLink(text) { out.append(.opensDirectly) }
@@ -95,7 +99,7 @@ enum MessageChips {
             guard let r = (1..<m.numberOfRanges).map({ m.range(at: $0) }).first(where: { $0.location != NSNotFound }) else { continue }
             if let n = Int(ns.substring(with: r)), !out.contains(.pullRequest(n)) { out.append(.pullRequest(n)) }
         }
-        return Array(out.prefix(limit))
+        return out
     }
 
     /// "ORCH-2537", "FERN-20": capitals, a dash, digits; not part of a longer word or path.
