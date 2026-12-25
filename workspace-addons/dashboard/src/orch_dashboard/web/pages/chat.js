@@ -629,7 +629,7 @@ async function chatMove(id, to, label) {
   let r = null;
   try { r = await window.orchAct('chat.move', {id, to}); } catch { r = null; }
   chatUi.pending.delete('move-' + id);
-  if (!r?.ok) { window.orch.toast('Could not move it. Try again.', 'error'); render(); return; }
+  if (!r?.ok) { window.orch.toast(clean(r?.text || '') || 'Could not move it. Try again.', 'error'); render(); return; }
   const said = to === 'chat' ? 'Kept in Chat' : to === 'new' ? 'Made a new ticket' : 'Moved to ' + (label || 'the ticket');
   const back = before.kind === 'ticket' ? before.id : 'chat', backLabel = chatPlace(before);
   window.orch.toast(said, 'ok', back !== to ? () => chatMove(id, back, backLabel) : undefined);

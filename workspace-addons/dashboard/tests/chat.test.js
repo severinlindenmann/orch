@@ -374,6 +374,19 @@ test('a sorted item shows where it went and why, best guess only for a guess, an
   assert.doesNotMatch(plain.textContent, /best guess|read it/);
   assert.equal(nodes(c.chatSorted(m, true), n => n.attrs?.['data-chat-action'] === 'move-pick').length, 0, 'a shared copy has no Move');
 });
+test('ORCH-5528: a refused Move says why in orch\'s own words; no words gives the plain line', async () => {
+  const c = context(), said = [];
+  c.window.orch = {toast:(...a) => said.push(a)};
+  c.window.orchAct = async () => ({ok:false, status:409, text:'TC-1 is closed. Open it again first, or pick another ticket: orch ticket list'});
+  await c.chatMove('m_a', 't_lunch', 'Team lunch');
+  c.window.orchAct = async () => ({ok:false});
+  await c.chatMove('m_a', 't_lunch', 'Team lunch');
+  c.window.orchAct = async () => { throw new Error('gone'); };
+  await c.chatMove('m_a', 't_lunch', 'Team lunch');
+  assert.deepEqual(said.map(a => [a[0], a[1]]), [
+    ['TC-1 is closed. Open it again first, or pick another ticket: orch ticket list', 'error'],
+    ['Could not move it. Try again.', 'error'], ['Could not move it. Try again.', 'error']]);
+});
 test('an unsure item gets one card with up to three tickets, New ticket and Keep in Chat, and the needs-you chip', () => {
   const c = context();
   const opts = [1, 2, 3, 4].map(n => ({kind:'ticket', id:'t_' + n, key:'PIL-' + n, title:'Ticket ' + n}));
