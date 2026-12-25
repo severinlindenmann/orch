@@ -539,6 +539,17 @@ def _usable(
     return usable, policy, only
 
 
+def _turns(root: Path, usable: list[dict], subs: _Subs, at: datetime) -> list[dict]:
+    """ORCH-5933: while behind pace, helper starts take turns on the subscriptions (evenpace.split)."""
+    if sum(a["type"] == "subscription" for a in usable) < 2:
+        return usable
+    from . import evenpace
+
+    if subs.found is None:
+        subs.found = subs._read()
+    return evenpace.split(root, usable, subs.found, route.last_starts(root), at)
+
+
 def next_start(root: Path, found: list | None, at: datetime | None = None) -> dict | None:
     """ORCH-4911: with one account per helper, where the next helper (an ordinary ticket) would start: the same
     accounts, order and judgement as decide(), but nothing is written, switched or asked over the network.
@@ -557,6 +568,7 @@ def next_start(root: Path, found: list | None, at: datetime | None = None) -> di
     subs = _Subs(root, at)
     subs.found = list(found or [])
     subs.starts = route.recent(root, at)
+    usable = _turns(root, usable, subs, at)
     checks = gateway.last_checks(root)
     first, rooms, wakes = None, 0, []
     for a in usable:
@@ -635,6 +647,7 @@ def decide(
     with _choosing(root, per) as locked:
         if locked:
             subs.starts = route.recent(root, at)
+            usable = _turns(root, usable, subs, at)
         for i, a in enumerate(usable):
             said = subs.said_empty(a) if a["type"] != "subscription" else None
             if said:

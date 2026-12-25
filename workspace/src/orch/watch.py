@@ -34,7 +34,7 @@ import re
 import time
 from pathlib import Path
 
-from orch import net, tickets
+from orch import net, tickets, worklimits
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -351,6 +351,8 @@ def wake_now(root: Path, tid: str) -> str | None:
         with contextlib.suppress(Exception):
             startwhen.ask(root, t, w, row["why"], row["other"], BY)
         return None
+    if not worklimits.may_build(root, t)[0]:
+        return None  # ORCH-5932: the watcher's pass starts it once the merge queue is shorter
     if not tickets.wake_wait(root, tid, w, BY):
         return None  # another pass or a click cleared it first and starts it: never twice
     runs.pending_add(root, tid, BY, "event", wake_text(row), "start-when")

@@ -1639,8 +1639,10 @@ def create(
     waiting_on: dict | None = None,
     ready: bool = False,
     space: str | None = None,
+    found_on: str | None = None,
 ) -> dict:
-    """`space` (ORCH-4222): the space it goes in (an id or a name); a sub-ticket is always in its parent's
+    """`found_on` (ORCH-5931): the ticket whose helper made this one on the side (worklimits.finding_of).
+    `space` (ORCH-4222): the space it goes in (an id or a name); a sub-ticket is always in its parent's
     space, so it inherits that one and a different one is refused.
     `ready` (ORCH-4073): made Ready (To do) in the same write, so the dispatcher starts it when its own
     start could not (a ticket in Backlog is never started by automation, ORCH-2502).
@@ -1699,6 +1701,8 @@ def create(
     add_history(ticket, by, "Created" + under, at=t)
     if parent is not None:
         ticket["parent"] = parent
+    if found_on is not None:
+        ticket["found_on"] = found_on
     if space_id:
         ticket["space"] = space_id
     if space_fit:

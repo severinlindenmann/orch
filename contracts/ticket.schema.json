@@ -13,6 +13,7 @@
     "status": { "enum": ["open", "active", "waiting", "ready", "review", "done", "dropped"] },
     "superseded_by": { "type": "string", "pattern": "^t_[a-z0-9]{6,16}$", "description": "Optional, only on a dropped ticket. The ticket that replaces this one: the board shows it under Superseded instead of Won't do. Set with orch ticket status <id> dropped --superseded-by <ticket> or a patch; any other status clears it." },
     "started": { "type": "boolean", "description": "The ticket was started by an agent at least once; cleared only when a person moves it to open or ready." },
+    "found_on": { "type": "string", "pattern": "^t_[a-z0-9]{6,16}$", "description": "Optional (ORCH-5931). The ticket whose helper made this one beside its own work: a finding. Counts for workflow.findings_per_job and workflow.findings_unstarted. Set once at creation." },
     "created_at": { "$ref": "#/$defs/time" },
     "updated_at": { "$ref": "#/$defs/time" },
     "checklist": { "type": "array", "items": { "$ref": "#/$defs/check" } },

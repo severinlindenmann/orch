@@ -160,10 +160,17 @@ def recent(root: Path, at: datetime) -> list[dict]:
     return out
 
 
+def last_starts(root: Path) -> dict[str, str]:
+    """Subscription key -> when a helper was last sent there, however long ago (ORCH-5933: they take turns)."""
+    last = switching._read(_starts_path(root)).get("last")
+    return {k: v for k, v in last.items() if store.is_time(v)} if isinstance(last, dict) else {}
+
+
 def note_start(root: Path, key: str, at: datetime) -> None:
     rows = recent(root, at)[-200:]
     rows.append({"key": key, "at": switching._iso(at)})
-    switching._write(_starts_path(root), {"starts": rows})
+    last = {**last_starts(root), key: switching._iso(at)}
+    switching._write(_starts_path(root), {"starts": rows, "last": last})
 
 
 def inflight(found, starts: list[dict]):

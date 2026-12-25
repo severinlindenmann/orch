@@ -1982,6 +1982,13 @@ def run(args: argparse.Namespace) -> None:
         elif long_text:  # ORCH-4312: the long text is checked with the other texts, before anything is made
             short = {k: fields[k] for k in ("note", "done_when") if k in fields}
             tickets.no_secret(root, {"title": title, **short, tickets.LONG_TEXT_FIELD: long_text}, "ticket")
+        found_on = None
+        if tickets._agent_actor(by()):  # ORCH-5931: a ticket a helper makes beside its own work is a finding
+            from orch import worklimits
+
+            found_on = worklimits.finding_of(root, _asking_ticket(root), args.parent)
+            if found_on is not None:
+                worklimits.refuse_finding(root, found_on)
         t = tickets.create(
             root,
             title,
@@ -1996,6 +2003,7 @@ def run(args: argparse.Namespace) -> None:
             human_review=None if args.human_review is None else args.human_review == "yes",
             waiting_on=start_when,
             space=args.space,
+            found_on=found_on,
         )
         if kept is not None:
             keepkey.store(root, args.keep_key, kept, t, by())
@@ -2595,6 +2603,10 @@ def run(args: argparse.Namespace) -> None:
             raise Refused("--release goes with --merge.")
         if not args.kind and not args.action:  # an add-on's or orch's own question words itself
             cardkinds.refuse_bad_question(args.text or "", list(args.option or []), bool(card))
+            if tickets._agent_actor(by()):  # ORCH-5931: Review never fills up without end
+                from orch import worklimits
+
+                worklimits.refuse_card(root, tickets.resolve(root, args.id), args.text or "")
         if card:  # the card goes where every question goes; a phone shows it from the stack
             t, q = cli_review.ask_card(
                 args,
