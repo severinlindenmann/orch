@@ -32,7 +32,7 @@ function kit({embedded = true} = {}) {
   win.parent = win;
   const doc = {documentElement: {dataset: {prefix: '/a/factory'}}, getElementById: () => new Node_('div'), createElement: t => new Node_(t), createTextNode: t => t};
   const head = js.slice(js.indexOf("'use strict';") + 13, js.indexOf('  function stopPage('));
-  const make = new Function('window', 'document', 'location', 'setTimeout', head + '\nreturn {lookCards, shipWords};');
+  const make = new Function('window', 'document', 'location', 'setTimeout', head + '\nreturn {lookCards, shipWords, waitWords};');
   return {...make(win, doc, {origin: 'http://x', hash: ''}, () => 0), posted, opened};
 }
 
@@ -147,4 +147,12 @@ test('the Put it live page says what Ship it does and how to undo it, other paus
   assert.equal(box.words(), 'What putting it live does Merges the reviewed page into develop. Undo: A revert task.');
   assert.deepEqual(shipWords(order, {stage: 'build'}), []);
   assert.deepEqual(shipWords({id: ORDER, proposal: null}, {stage: 'ship'}), []);
+});
+
+test('a paused run says so in plain words, never a restart soon or a command (ORCH-5113)', () => {
+  const {waitWords} = kit();
+  const paused = waitWords({waiting: {kind: 'paused'}});
+  assert.equal(paused, 'Automation is paused, so nothing moves on right now. The run goes on by itself when automation is turned on again.');
+  assert.equal(waitWords({waiting: {kind: 'you', paused: true, task: 'Form'}}), 'Nothing moves on until you answer · Form and automation is turned on again.');
+  assert.match(waitWords({waiting: {kind: 'you'}}), /Your answer moves it on\.$/);
 });

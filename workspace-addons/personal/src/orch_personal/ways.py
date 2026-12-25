@@ -148,11 +148,26 @@ CHANGED = "It changed since you turned it on. Turn it on again if you made the c
 MAX_FILES = 500
 
 
-def fingerprint(where: Path) -> str | None:
+# Files the computer itself leaves in a folder a person only looked at (Finder, Windows Explorer), by name and
+# by how such a file starts. They are no script and no change the person made, so they are not part of the hash;
+# a file that only has the name (text a script could run or load) is hashed like any other.
+OS_FILES = {".ds_store": b"\x00\x00\x00\x01Bud1", "thumbs.db": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"}
+
+
+def _os_file(f: Path) -> bool:
+    start = OS_FILES.get(f.name.lower())
+    if start is None:
+        return False
+    with f.open("rb") as stream:
+        return stream.read(len(start)) == start
+
+
+def fingerprint(where: Path, os_files: bool = False) -> str | None:
     """One hash over every file in the way's folder (names and contents). Turning a way in on stores it; any change
     afterwards (way.toml, a script, a skill file) stops the way in until the person turns it on again, so "on" always
     means the scripts the person saw. None (cannot be turned on): a link inside the folder (its target could change
-    unseen), more than MAX_FILES files, or a file that cannot be read."""
+    unseen), more than MAX_FILES files, or a file that cannot be read. The computer's own files (OS_FILES) are
+    left out; os_files=True counts them too (the hash as it was kept before they were left out)."""
     if where.is_symlink() or not where.is_dir():
         return None
     h, n = hashlib.sha256(), 0
@@ -160,7 +175,7 @@ def fingerprint(where: Path) -> str | None:
         for f in sorted(where.rglob("*")):
             if f.is_symlink():
                 return None
-            if not f.is_file():
+            if not f.is_file() or (not os_files and _os_file(f)):
                 continue
             n += 1
             if n > MAX_FILES:
@@ -175,7 +190,10 @@ def _changed(s: dict, where: Path | None) -> bool:
     if not s.get("on"):
         return False
     fp = fingerprint(where) if where is not None else None
-    return fp is None or s.get("fingerprint") != fp
+    if fp is None or s.get("fingerprint") == fp:
+        return fp is None
+    # turned on by an older orch while such a file was there: that hash counted it, and nothing changed since
+    return s.get("fingerprint") != fingerprint(where, os_files=True)
 
 
 # --- saved state ---------------------------------------------------------------------------------------------
@@ -483,7 +501,8 @@ def ask(root: Path, slug: str, action: str, values: dict | None = None, secrets:
                 checked=store.now(),
             )
         raise
-    _update(root, slug, status="works", problem=None, reason=None, last_worked=store.now())
+    # fails=0: the fix ticket is for self-checks that failed in a row, and this answer came in between
+    _update(root, slug, status="works", problem=None, reason=None, last_worked=store.now(), fails=0)
     return {"way": slug, "name": w["name"], "action": action, "text": text}
 
 
@@ -620,6 +639,7 @@ def _install_template(root: Path, name: str, known: list[str], *, create: bool) 
         data = saved(root)
         row = data.get(name, {})
         before = fingerprint(dest)
+        kept = {before, fingerprint(dest, os_files=True)}  # the second: as an older orch kept it at "on"
         if dest.exists() or dest.is_symlink():
             if before is None or before not in [row.get("template_fingerprint"), *known]:
                 # Bootstrap an untracked copy only if it equals the current shipped files byte for byte.
@@ -639,11 +659,11 @@ def _install_template(root: Path, name: str, known: list[str], *, create: bool) 
                     target.chmod(0o755)
         # The entire folder matched a shipped version: only obsolete shipped files can remain.
         for f in dest.iterdir():
-            if f.is_file() and f.name not in files:
+            if f.is_file() and f.name not in files and not _os_file(f):
                 f.unlink()
         after = fingerprint(dest)
         updated = {**row, "template_fingerprint": after}
-        if before is not None and row.get("fingerprint") == before:
+        if before is not None and row.get("fingerprint") in kept:
             updated["fingerprint"] = after
         if updated != row:
             data[name] = updated

@@ -27,6 +27,7 @@ from orch import (
     history,
     mcplist,
     nextstep,
+    ownpasses,
     ownskills,
     procs,
     releasekeeper,
@@ -74,6 +75,8 @@ KEYS = (
     "workflow.dispatcher",
     "workflow.dispatcher_helpers",
     "workflow.budget_cap_percent",
+    "workflow.ready_low",
+    "workflow.ready_fill",
     "spaces.max_helpers",
     "workflow.copies",
     "workflow.copies_max",
@@ -360,10 +363,15 @@ def _ask_when(args, root: Path) -> None:
         )
     lines = "\n".join(f"- {ln}" for ln in now["lines"])
     head = "Your list:" if now["own"] else "orch's default list:"
+    if now.get("unreadable"):  # ORCH-5451: never shown as the default list, helpers read the file themselves
+        head = f"Your own list is there, but orch cannot read .orch/{askwhen.FILE}: {now['unreadable']}."
+        lines = "orch's default list does not count while that file is there."
     _out(args, {**now, "changed": changed}, (text + "\n" if text else "") + head + "\n" + lines)
 
 
 def _points(d: dict) -> str:
+    if d.get("unreadable"):
+        return "a list orch could not read"
     n = len(d.get("lines") or [])
     return f"{n} point{'' if n == 1 else 's'}" + ("" if d.get("own") else " (orch's own list)")
 
@@ -428,6 +436,12 @@ def _rule_value(root: Path, key: str):
         }[key](root)
     except Exception:  # noqa: BLE001 - an unreadable value is recorded as not set
         return None
+
+
+def _nobody_runs_it(root: Path, on: bool) -> str:
+    """ORCH-5761: a Reviewer switch was turned on, but nothing here runs its pass yet: the next step."""
+    why = ownpasses.missing(root) if on else None
+    return f" {why}" if why else ""
 
 
 def _config(args, root: Path) -> None:
@@ -501,6 +515,8 @@ def _config_rest(args, root: Path) -> None:
             "workflow.dispatcher": lambda: config.dispatcher_on(root),
             "workflow.dispatcher_helpers": lambda: config.dispatcher_helpers(root),
             "workflow.budget_cap_percent": lambda: config.budget_cap_percent(root),
+            "workflow.ready_low": lambda: config.ready_low(root),
+            "workflow.ready_fill": lambda: config.ready_fill(root),
             "spaces.max_helpers": lambda: config.space_max_helpers(root),
             "workflow.copies": lambda: config.copies_mode(root),
             "workflow.copies_max": lambda: config.copies_max(root),
@@ -650,7 +666,7 @@ def _config_rest(args, root: Path) -> None:
         _out(
             args,
             {"workflow.reviewer": value},
-            f"The Reviewer accepts small finished work for you: {args.value}.",
+            f"The Reviewer accepts small finished work for you: {args.value}." + _nobody_runs_it(root, value),
         )
     elif args.sub == "set" and args.key == "workflow.reviewer_answers":
         if args.value not in ("on", "off"):
@@ -765,6 +781,8 @@ def _config_rest(args, root: Path) -> None:
         # ORCH-3063: sure guesses go on the ticket by themselves for these sources. Only a person adds a
         # source (it moves items); anyone may take one away (back to suggest only).
         who = _actor(args)
+        from orch import inbox_drop
+
         want = config._parse_sort_on(args.value)
         if set(want) - set(config.sort_on(root)) and not who.startswith("human:"):
             raise Refused("Only a person turns sorting on: orch config set in their own terminal.")
@@ -778,6 +796,8 @@ def _config_rest(args, root: Path) -> None:
             )
             if config.sort_mode(root) != "suggest":
                 text += " It works once guessing is on: orch config set workflow.sort suggest"
+            if set(value) & set(inbox_drop.OUTSIDE):  # ORCH-4547: the same note as Settings > Inbox
+                text += "\n" + inbox_drop.OUTSIDE_NOTE
         _out(args, {"workflow.sort_on": value}, text)
     elif args.sub == "set" and args.key == "workflow.sort_sure":
         # ORCH-4001: how sure a guess must be to go on its ticket by itself, per source (default 80). Only a
@@ -842,7 +862,8 @@ def _config_rest(args, root: Path) -> None:
             args,
             {"workflow.auto_reviewer": value},
             "Saved: new tickets start with “I review the result” "
-            + ("off (the Auto Reviewer checks them)." if value else "on."),
+            + ("off (the Auto Reviewer checks them)." if value else "on.")
+            + _nobody_runs_it(root, value),
         )
     elif args.sub == "set" and args.key == "workflow.dispatcher":
         if args.value not in ("on", "off"):
@@ -861,7 +882,7 @@ def _config_rest(args, root: Path) -> None:
             (
                 f"The dispatcher keeps up to {config.auto_max(root)} helpers working (Helpers working at "
                 "once), fewer while the weekly budget runs ahead of pace or the computer is busy. "
-                "It works in each orch run tend pass."
+                + (ownpasses.missing(root) or "It looks for the next ticket every minute.")
             )
             if value
             else "The dispatcher is off: tickets start only when someone starts them.",
@@ -869,7 +890,7 @@ def _config_rest(args, root: Path) -> None:
     elif args.sub == "set" and args.key == "workflow.dispatcher_helpers":
         v = args.value.strip()
         if not (v.isascii() and v.isdigit()):
-            raise Refused("Give a number of helpers from 1 to 10.")
+            raise Refused(f"Give a number of helpers from 1 to {config.HELPERS_MOST}.")
         # more helpers spend more: raising is the owner's choice
         if int(v) > config.dispatcher_helpers(root) and not _actor(args).startswith("human:"):
             raise Refused(
@@ -910,6 +931,24 @@ def _config_rest(args, root: Path) -> None:
             args,
             {"workflow.budget_cap_percent": n},
             f"Saved: the dispatcher aims to use {n} % of the weekly budget by each reset.",
+        )
+    elif args.sub == "set" and args.key in ("workflow.ready_low", "workflow.ready_fill"):
+        # who may raise it: settingrules.guard
+        if args.key == "workflow.ready_low":
+            n = config.set_ready_low(root, args.value)
+        else:
+            n = config.set_ready_fill(root, args.value)
+        low, fill = config.ready_low(root), config.ready_fill(root)
+        _out(
+            args,
+            {args.key: n},
+            (
+                f"Saved: with fewer than {low} tickets ready to start, the dispatcher moves up to {fill} "
+                "from Backlog to Ready in each pass."
+                + ("" if config.dispatcher_on(root) else " It does nothing while the dispatcher is off.")
+            )
+            if low
+            else "Saved: filling Ready from Backlog is off (workflow.ready_low is 0).",
         )
     elif args.sub == "set" and args.key == "workflow.away":
         if args.value not in ("on", "off"):
@@ -1094,10 +1133,14 @@ def _config_rest(args, root: Path) -> None:
     elif args.sub == "set" and args.key == "workspace.permissions":
         who = _actor(args)
         mode = config.set_permissions(root, args.value, who)
+        from orch import init as init_mod
+
+        reach = init_mod.reach_note(root)  # ORCH-4460: "auto" can mean no network for the helper chosen here
         _out(
             args,
-            {"workspace.permissions": mode},
-            f"Saved: workspace.permissions = {mode}. It applies to the next agent start.",
+            {"workspace.permissions": mode, **({"note": reach} if reach else {})},
+            f"Saved: workspace.permissions = {mode}. It applies to the next agent start."
+            + (f"\n{reach}" if reach else ""),
         )
     elif args.sub == "set" and args.key == "workspace.live_max":
         n = config.set_live_max(root, args.value)

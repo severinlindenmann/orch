@@ -598,14 +598,7 @@ def checks(cfg: dict, p: Probes, mem: dict) -> list[dict]:
         lines = p.procs() if any("match" in pr for pr in cfg["processes"]) else []
         for pr in cfg["processes"]:
             if "addon" in pr:
-                if not p.addon_runs(pr["addon"]):
-                    add(
-                        f"proc-{pr['name']}",
-                        f"{pr['label']} is not running",
-                        f"The add-on {pr['addon']} has no background part running in this workspace. "
-                        "Start it with: orch start",
-                    )
-                continue
+                continue  # an add-on's background part: with the other background parts below
             n = sum(1 for line in lines if pr["match"] in line)
             if n != pr["count"]:
                 state = "is not running" if n == 0 else f"runs {n} times"
@@ -617,15 +610,29 @@ def checks(cfg: dict, p: Probes, mem: dict) -> list[dict]:
                     "the extra one by its own process number (orch doctor stop-pids).",
                 )
 
-    # ORCH-3281: every background part runs, with or without a line in the setup; two passes in a row
-    named = {pr["addon"] for pr in cfg.get("processes") or [] if "addon" in pr}
+    # ORCH-3281: every background part runs, with or without a line in the setup; two passes in a row.
+    # ORCH-5617: an add-on named in the setup gets the same answer (orch's list or the add-on's own
+    # heartbeat, off on purpose left out) and the same two passes; it only keeps its own label.
+    named = {pr["addon"]: pr for pr in cfg.get("processes") or [] if "addon" in pr}
+    rows = {r.get("addon"): r for r in p.background()}
     down = [
-        r["addon"]
-        for r in p.background()
-        if not r.get("running") and not r.get("idle") and r.get("addon") not in named
+        name
+        for name in [*named, *(n for n in rows if n not in named)]
+        if not (rows.get(name) or {}).get("running")
+        and not (rows.get(name) or {}).get("idle")
+        and not (name in named and p.addon_runs(name))
     ]
     for name in down:
-        if name in (mem.get("background_down") or []):
+        if name not in (mem.get("background_down") or []):
+            continue  # once: a restart (an update), or a list of running add-ons that was busy for a moment
+        if name in named:
+            add(
+                f"proc-{named[name]['name']}",
+                f"{named[name]['label']} is not running",
+                f"The add-on {name} had no background part running in this workspace on two checks in a "
+                "row. Start it with: orch start",
+            )
+        else:
             add(
                 f"bg-{name}",
                 f"The {name} add-on is not running",
@@ -984,7 +991,7 @@ def _hold(root: Path, cfg: dict, free: float, mem: dict) -> str | None:
     if free >= d["resume_gb"] and mem.get("paused"):
         mem["paused"] = False
         if rec and rec.get("by") == BY:
-            brake.resume(root)
+            brake.resume(root, BY)
             return "resumed"
     return None
 

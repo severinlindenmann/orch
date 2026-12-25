@@ -52,6 +52,15 @@ module.exports = {
     must((await card.textContent()).includes(`starts by itself when ${otherKey} · Pricing page for the spring sale is in Review`), 'the waiting card does not say after which ticket it starts');
     must((await text()).includes(`Starts when ${otherKey} is in Review`), 'the status line does not say when it starts');
     await shoot('ticket-waiting');
+    // ORCH-5104: a third ticket after this one: this one only waits, so its line says Waiting, never Needs you
+    const third = JSON.parse(orch('ticket', 'new', 'Print the sale flyer', '--start-when', made.id, '--json'));
+    await open('#ticket/' + third.id);
+    await reload();
+    const chain = page.locator('.wait-card').first();
+    await chain.waitFor();
+    must((await chain.textContent()).includes(`${made.key || made.id} is Waiting now.`), 'the chain card does not say the other ticket is Waiting: ' + await chain.textContent());
+    await shoot('ticket-chain');
+    orch('ticket', 'status', third.id, 'dropped');
     await open('#ticket/' + other.id);
     const next = page.locator('.wait-card.next');
     await next.waitFor();
@@ -71,7 +80,7 @@ module.exports = {
     orch('run', 'tend');
     await open('#ticket/' + waits.id);
     await page.getByRole('button', { name: 'Start anyway' }).waitFor({ timeout: 15000 });
-    must((await text()).includes('was dropped'), 'the waiting ticket does not say the other ticket was dropped');
+    await page.locator('main').getByText('was dropped').first().waitFor({ timeout: 15000 });   // the waiting ticket says why it asks
     must(await page.getByRole('button', { name: 'Drop it too' }).isVisible(), 'Drop it too is not offered');
     must(!(await page.locator('.wait-card').count()), 'the waiting card shows beside the question');
     await shoot('ticket-dropped');

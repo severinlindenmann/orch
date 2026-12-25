@@ -11,6 +11,7 @@
   "no_page": 5,
   "one_page": 15
  },
+ "kept_times": 2,
  "page_cold_seconds": 3.0,
  "page_warm_seconds": 1.0
 }

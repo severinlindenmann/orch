@@ -27,7 +27,7 @@
                                           (ORCH-1695): a button with these words and attributes; run(state) on click
        handle.el                          the element to put in the page
        handle.tools                       the typing icon (keyboard), Copy and Turn typing on
-       handle.hello({typing_allowed})     the bridge's first word: may this workspace type at all
+       handle.hello({typing_allowed, owner_only})  the bridge's first word: may this workspace type at all; owner_only: not this person
        handle.typingBy('you'|'other'|'none')  who types into this session now; 'other' stops typing here
        handle.screen({cols, rows, data})  the whole screen (data: base64 terminal bytes), first and after a gap
        handle.write(b64)                  more bytes the program wrote
@@ -141,6 +141,7 @@
     type: 'Typing into the helper · Esc twice or a click outside stops',
     typePlain: 'Typing into this terminal · Esc twice or a click outside stops',
     off: 'Watch only · typing is off in Settings',
+    ownerOnly: 'Watch only · only the owner can type here',  // ORCH-4980
     offLink: 'Watch only',  // ORCH-1600: with the Turn typing on link beside it, the line says it once
     taken: 'Another page is typing here',
     loading: 'Connecting to the helper’s screen…',
@@ -226,7 +227,8 @@
     if (go && typeof nx.run === 'function') go.addEventListener('click', () => nx.run(state));
     const root = el('div', {className: 'term', 'data-typing': 'off', 'data-state': 'loading'}, bar, screen, loading, note, go);
 
-    let state = 'loading', live = false, typing = false, allowed = false, canType = true, taken = false, escAt = 0, escTimer = null;
+    let pressed = false;  // a press outside that stopped typing, the button still down
+    let state = 'loading', live = false, typing = false, allowed = false, ownerOnly = false, canType = true, taken = false, escAt = 0, escTimer = null;
     let stick = true, autoTop = -1, followAsked = false;
     let out = '', timer = null, chain = Promise.resolve(), gen = 0, sizeTimer = null, sent = '', lastFocus = null;
     let xt = null, fit = null, tried = false, cols = 80, rows = 24, watcher = null, baseFont = 13;
@@ -334,14 +336,14 @@
     }
     function words() {
       const w = !live ? WORDS[state] || WORDS.none : typing ? (o.plain ? WORDS.typePlain : WORDS.type)
-        : allowed && canType ? (taken ? WORDS.taken : WORDS.watch) : turnOn && !allowed ? WORDS.offLink : WORDS.off;
+        : allowed && canType ? (taken ? WORDS.taken : WORDS.watch) : ownerOnly ? WORDS.ownerOnly : turnOn && !allowed ? WORDS.offLink : WORDS.off;
       // no explaining line (owner pick H a): only a state worth a word (watch only, another page types, reconnecting)
       const shown = live ? (taken || !(allowed && canType) ? w : '') : (state === 'loading' || state === 'error') && xt ? w : '';
       if (say.textContent !== shown) say.textContent = shown;
       say.hidden = !shown;
-      sw.hidden = !(live && allowed && canType && typing);  // lit only while your keys go there (owner pick B a)
+      sw.hidden = !(live && allowed && canType && (typing || pressed));  // lit only while your keys go there (owner pick B a)
       sw.setAttribute('title', w);
-      if (turnOn) turnOn.hidden = !(live && !allowed);
+      if (turnOn) turnOn.hidden = !(live && !allowed && !ownerOnly);
       sw.setAttribute('aria-pressed', String(typing));
       root.dataset.typing = typing ? 'on' : 'off';
       root.dataset.state = live ? 'live' : state;
@@ -361,7 +363,7 @@
       copy.hidden = !live;
       copyWord();
     }
-    function hello(h) { allowed = !!(h && h.typing_allowed === true); taken = false; fresh = true; sizeNo = false; sent = '';  // a new stream: the size goes out again (W-002)
+    function hello(h) { allowed = !!(h && h.typing_allowed === true); ownerOnly = !!(h && h.owner_only === true); taken = false; fresh = true; sizeNo = false; sent = '';  // a new stream: the size goes out again (W-002)
       if (typing && !allowed) setTyping(false); words(); }
     /* who types into this session now: another page took it, so this one goes back to watching (ORCH-883) */
     function typingBy(by) {
@@ -497,8 +499,14 @@
       setTyping(true);
     });
     /* a click anywhere outside the screen (and its tools) stops typing */
-    const outside = e => { if (typing && !root.contains(e.target) && !tools.contains(e.target)) setTyping(false); };
-    if (typeof document === 'object' && typeof document.addEventListener === 'function') document.addEventListener('pointerdown', outside, true);
+    const outside = e => {
+      if (!typing || root.contains(e.target) || tools.contains(e.target)) return;
+      pressed = true;  // the icon keeps its place until the click is done: the buttons beside it do not move under the mouse
+      setTyping(false);
+    };
+    const released = () => { if (pressed) setTimeout(() => { pressed = false; words(); }, 60); };
+    const OUTSIDE = [['pointerdown', outside], ['pointerup', released], ['pointercancel', released]];
+    if (typeof document === 'object' && typeof document.addEventListener === 'function') OUTSIDE.forEach(([t, f]) => document.addEventListener(t, f, true));
     sw.addEventListener('click', e => { e.preventDefault(); setTyping(!typing); });
     /* Copy says what it copies (ORCH-2199): the selection when there is one, else all of the screen's text */
     const COPY_SEL = 'Copy selection', COPY_ALL = 'Copy all';
@@ -643,7 +651,7 @@
       dispose() {
         setTyping(false);
         clearTimeout(lateTimer); lateTimer = null;
-        if (typeof document === 'object' && typeof document.removeEventListener === 'function') document.removeEventListener('pointerdown', outside, true);
+        if (typeof document === 'object' && typeof document.removeEventListener === 'function') OUTSIDE.forEach(([t, f]) => document.removeEventListener(t, f, true));
         if (watcher) watcher.disconnect();
         if (typeof window === 'object' && typeof window.removeEventListener === 'function') window.removeEventListener('focus', seen);
         if (typeof document === 'object' && typeof document.removeEventListener === 'function') document.removeEventListener('visibilitychange', seen);
