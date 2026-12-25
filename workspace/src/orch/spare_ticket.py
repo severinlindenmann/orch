@@ -38,26 +38,16 @@ BY = "agent:spare"
 SAID = "Reported by the helper on a spare computer, not checked here"
 PUSH_S = 300
 LINES_MOST = 10
-# folders and files that run by themselves once pushed or checked out
-RUNS_ITSELF = (
-    ".github/",
-    ".githooks/",
-    ".husky/",
-    ".circleci/",
-    ".buildkite/",
-    ".gitlab/",
-    ".vscode/",
-    ".devcontainer/",
-)
-RUNS_ITSELF_FILES = (
+# what a build service runs once it is pushed, on top of worktrees.CONTROL_NAMES
+RUNS_WHEN_PUSHED = {
+    ".circleci",
+    ".buildkite",
+    ".gitlab",
     ".gitlab-ci.yml",
+    ".travis.yml",
     "azure-pipelines.yml",
     "jenkinsfile",
-    ".travis.yml",
-    ".envrc",
-    ".gitmodules",
-    ".pre-commit-config.yaml",
-)
+}
 
 # no name from there in it: a text orch refuses must not cost the question
 ASK_HELD = (
@@ -197,12 +187,11 @@ def runs_itself(folder: Path, *commits: str) -> list[str]:
         meta = raw.lstrip("\n")
         if not re.match(r":[0-7]{6} [0-7]{6} ", meta) or not path:
             raise Refused("git's list of the changed files could not be read.")
-        mode, low = meta.split()[1], path.casefold()  # the new mode: 120000 a link, 160000 a nested project
+        mode = meta.split()[1]  # the new mode: 120000 a link, 160000 a nested project
         if (
             mode in ("120000", "160000")
-            or low.startswith(RUNS_ITSELF)
-            or low.rsplit("/", 1)[-1] in RUNS_ITSELF_FILES
-            or adapters.STEERING_NAMES & set(low.split("/"))
+            or worktrees.control_path(path)
+            or RUNS_WHEN_PUSHED & set(path.casefold().split("/"))
         ):
             held.append(path)
     return held
@@ -219,13 +208,14 @@ def keylike(root: Path, folder: Path, out: Path | None, *commits: str) -> bool:
 
 
 def _hold(root: Path, tid: str, folder: Path, what: str, held: list[str]) -> None:
-    """A question that keeps every helper off this folder until a person answered. Refused: the caller
+    """A question that keeps every helper off this folder until a person answered; no program answers it.
+    Refused: the caller
     makes the ticket wait for a person, which nothing ends by itself."""
     say(f"not pushed; look at it in {folder} first: {', '.join(held[:10]) or what}")
     with contextlib.suppress(Refused, ValueError):  # names from there: orch may refuse them
         tickets.log(root, tid, f"Held in {folder}: {', '.join(held[:5]) or what}"[:400], BY)
     yes = "Yes, check it and go on"
-    tickets.ask(root, tid, ASK_HELD.format(what=what), [yes, "No, leave it to me"], yes, BY)
+    tickets.ask(root, tid, ASK_HELD.format(what=what), [yes, "No, leave it to me"], yes, BY, owner_only=True)
 
 
 def _read(out: Path | None, name: str, limit: int = 20000) -> str:

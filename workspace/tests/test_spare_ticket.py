@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from test_spare import SSH
 
-from orch import dispatcher, runs, spare, spare_ticket, tickets, worktrees
+from orch import autoreview, config, dispatcher, reviewer, runs, spare, spare_ticket, tickets, worktrees
 from orch.errors import Refused
 
 pytestmark = pytest.mark.skipif(
@@ -130,6 +130,34 @@ def test_what_looks_like_a_key_is_never_pushed_also_when_a_later_commit_takes_it
     (q,) = tickets.load(proj, tid)["questions"]
     assert spare_ticket.KEYLIKE in q["text"] and t_status(proj, tid) == "waiting"
     assert git(origin, "for-each-ref", "refs/heads/orch") == "" and not (fake / "gh.log").exists()
+
+
+@pytest.mark.parametrize("what", [spare_ticket.RISKY, spare_ticket.PARTLY, spare_ticket.KEYLIKE])
+def test_only_a_person_answers_the_hold(world, what):
+    _, proj, _, tid = world
+    config.set_reviewer_answers(proj, True, "human:tester")
+    config.set_key(proj, "workflow", "away", True)
+    t = tickets.load(proj, tid)
+    t["title"], t["human_review"] = "Fix the slow export", False
+    tickets.save(proj, t)
+
+    spare_ticket._hold(proj, tid, proj, what, ["a.txt"])
+
+    t = tickets.load(proj, tid)
+    (q,) = t["questions"]
+    assert reviewer.routine(proj, t, q, now=time.time() + 86400) == (False, "only you answer it")
+    assert autoreview.away_answerable(t, q) == (False, "only you answer it")
+    digest = tickets.question_digest(q)
+    for away in (False, True):
+        with pytest.raises(Refused):
+            tickets.answer_for_owner(proj, tid, q["id"], digest, "routine", away=away)
+    with pytest.raises(Refused, match="only a person"):
+        tickets.answer(proj, tid, q["id"], q["recommended"], "agent:claude", "cli")
+    assert t_status(proj, tid) == "waiting"
+
+    tickets.answer(proj, tid, q["id"], q["recommended"], "human:tester", "dashboard")
+
+    assert t_status(proj, tid) != "waiting"
 
 
 def test_work_that_arrived_in_part_is_held_too(world, monkeypatch):

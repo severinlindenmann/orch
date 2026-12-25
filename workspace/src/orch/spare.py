@@ -866,7 +866,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "add":
             from orch import msgtrust
 
-            msgtrust.require_person("add a spare computer")  # sign-ins go there
+            msgtrust.require_person("add a spare computer")  # the keys go there
             c = add({"name": args.name, "ssh": args.ssh, "sessions": args.sessions})
             print(f"Added {c['name']} ({c['ssh']}, {c['sessions']} sessions at once).")
             print("Next: python -m orch.spare list")

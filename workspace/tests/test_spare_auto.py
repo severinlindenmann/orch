@@ -276,6 +276,10 @@ def test_a_helper_cannot_ask_for_it_and_only_a_token_is_a_sign_in(setup, monkeyp
         ".GitHub/workflows/x.yml",
         ".agents/skills/x/SKILL.md",
         "docs/AGENTS.md",
+        "docs/.vscode/tasks.json",
+        ".npmrc",
+        ".env.local",
+        ".circleci/config.yml",
         ".github/workflows/x.yml",
         "a.mcp.json",
     ],
@@ -304,4 +308,5 @@ def test_files_that_steer_a_helper_are_held(tmp_path, path):
     git(tmp_path, "add", "-f", ".")
     git(tmp_path, *me, "--amend")
 
-    assert spare_ticket.runs_itself(tmp_path, "HEAD~1..HEAD") == ([] if path == "a.mcp.json" else [path])
+    held = spare_ticket.runs_itself(tmp_path, "HEAD~1..HEAD")  # an oddly spelled name is held itself
+    assert sorted(held) == ([" "] if path == "a.mcp.json" else [" ", path])
