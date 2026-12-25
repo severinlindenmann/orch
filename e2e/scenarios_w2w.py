@@ -407,6 +407,10 @@ def flow_c(e):
     wf = e.orchj(F, "ticket", "new", "C: which pot for the fern")
     e.orch(F, "relay", "send", i[P], "C5 which pot does the fern get?", "--ticket", wf["id"], by="agent:e2e")
     e.orch(F, "wait", wf["id"], "--on", "external:Personal's answer", by="agent:e2e")
+    # Personal reads the question here and says No to it: the scenarios share these workspaces, and a message left
+    # unread would become a new ticket at Personal in the middle of MSG-CHAT
+    n.tick(P)
+    _work_on_it(n, P, "No")
     before = {x["id"] for x in n.tickets(F)}
     ans = e.orchj(P, "relay", "send", i[F], "C5 the blue pot", "--no-ticket", by="agent:e2e")["id"]
     n.tick(F)
