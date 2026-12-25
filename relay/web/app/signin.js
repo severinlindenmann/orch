@@ -19,8 +19,11 @@
     img.removeAttribute('src'); img.alt = ''; dlg.querySelector('h2').textContent = '';
     get.dataset.download = ''; delete get.dataset.name;
   }
+  // A cut keeps the web mark until the next sign-in: the open page often notices it first, while nobody looks, and
+  // the page loaded again must still say why (ORCH-5839).
   function endSession(state) {
-    webMark(false); feedReset(); feedForget(); dropDev(); keysDrop(); blobsDrop(); offlineForget();
+    if (state !== 'cut') webMark(false);
+    feedReset(); feedForget(); dropDev(); keysDrop(); blobsDrop(); offlineForget();
     DEV = null; DKEY = null; MEMKEY = null; clearInterval(timer);
     Object.assign(D, { ws: [], tickets: [], questions: [], messages: [], thread: [], loaded: false });
     for (const id of ['b-list', 'b-thread']) { const el = document.getElementById(id); if (el) el.innerHTML = ''; }
