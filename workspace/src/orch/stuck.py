@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 
 from orch import addons, ghmerge, mergecards, mergequeue, procs, runs, runwatch, ticketindex
+from orch.errors import Refused
 
 IDLE_MINUTES = 10
 PERMISSION_MINUTES = 2  # a permission prompt this long with nobody answering it: stuck
@@ -77,18 +78,36 @@ def open_pulls(ticket: dict) -> list[str]:
     return out
 
 
-def finish_hint(ticket: dict) -> str | None:
+def finish_hint(root: Path, ticket: dict) -> str | None:
     """The next step for a helper that sends a ticket to Review while its pull request is not recorded as
-    merged or closed. A hint only: the move itself always works."""
+    merged or closed. A hint only: the move itself always works. With the merge queue on it never names
+    `orch ref wait --merge` for the queue's base branches, where that is refused (ORCH-5737)."""
     pulls = open_pulls(ticket) if ticket.get("status") == "review" else []
     # the recorded state can be old: ask GitHub, and say nothing for a pull request it does not call open
-    pulls = [u for u in pulls if (ghmerge.checks(u) or {}).get("state") == "OPEN"]
-    if not pulls:
+    looks = {u: got for u in pulls if (got := ghmerge.checks(u) or {}).get("state") == "OPEN"}
+    if not looks:
         return None
     key = ticket.get("key") or ticket["id"]
+    queue = mergequeue.Queue(root)
+    try:
+        bases, waiting = queue.snapshot["bases"], queue.waiting
+    except Refused:
+        return None  # a queue is on but did not answer: no guess that could lead past it
+    left = [u for u in looks if u.lower() not in waiting]
+    if not left:
+        return f"nothing is left to do on this ticket: {', '.join(looks)} is in the merge queue"
+    for url in left:
+        base = looks[url].get("base")
+        if bases and (not base or base in bases):  # as `orch ref wait --merge` decides it
+            ready = "mark it ready, then " if looks[url].get("draft") else ""
+            return (
+                f"the pull request is still open and not in the merge queue ({url}). If the ticket says to "
+                f"merge it, {ready}put it in the queue: orch {' '.join(queue.add_args(url, key))}"
+            )
+    only = f" {left[0]}" if len(left) < len(looks) else ""  # the others are the queue's to merge
     return (
-        f"the pull request is still open ({pulls[0]}). If the ticket says to merge it once its checks pass, "
-        f"wait for them and merge it: orch ref wait {key} --merge"
+        f"the pull request is still open ({left[0]}). If the ticket says to merge it once its checks pass, "
+        f"wait for them and merge it: orch ref wait {key}{only} --merge"
     )
 
 
@@ -512,11 +531,13 @@ def _unsure_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]:
     return rows
 
 
-def _not_parked(tickets_: list[dict]) -> list[dict]:
+def _not_parked(root: Path, tickets_: list[dict]) -> list[dict]:
+    """ORCH-5657: the ticket a wait is on is found in the ticket index, not only in this list (the callers
+    pass the tickets that can be stuck, never a finished one)."""
     from orch import parked
 
     try:
-        return parked.without(tickets_)
+        return parked.without(tickets_, root=root)
     except Exception:  # noqa: BLE001 - what waits for a person must always be listed
         return tickets_
 
@@ -538,7 +559,7 @@ def stuck_rows(root: Path, tickets_: list[dict], now: float | None = None) -> li
     """Only the stuck tickets (STUCK_KINDS), for the phone. Never raises. A parked ticket (parked.py) gives
     no row (ORCH-2431)."""
     now = time.time() if now is None else now
-    tickets_ = _not_parked(tickets_)
+    tickets_ = _not_parked(root, tickets_)
     out: list[dict] = []
     for make in (_permission_rows, _failing_rows, _unsure_rows):
         try:
@@ -552,7 +573,7 @@ def stuck_rows(root: Path, tickets_: list[dict], now: float | None = None) -> li
 def rows(root: Path, tickets_: list[dict], now: float | None = None) -> list[dict]:
     """The rows for `orch needs`. A broken run record or cache never breaks the list."""
     now = time.time() if now is None else now
-    tickets_ = _not_parked(tickets_)
+    tickets_ = _not_parked(root, tickets_)
     out: list[dict] = stuck_rows(root, tickets_, now)
     for make in (_unmerged_rows, _idle_rows, _gone_rows):
         try:
