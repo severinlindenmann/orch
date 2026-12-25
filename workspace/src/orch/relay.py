@@ -4516,8 +4516,6 @@ def _chat_answers(root: Path, tid: str, frm: str, msg: dict) -> dict | None:
     (it may be held back for quiet hours); the ticket's only open one, or the one the text replies to; from a
     person who may answer. A text that asks something back, comments on a file, adds a workspace or holds a
     key answers nothing."""
-    from orch import secretscan
-
     body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
     voice = body.get("voice") if isinstance(body.get("voice"), dict) else {}
     words = clean_untrusted(str(body.get("text") or voice.get("transcript") or ""), 2000).strip()
