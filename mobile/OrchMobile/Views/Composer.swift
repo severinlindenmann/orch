@@ -179,6 +179,8 @@ struct Composer: View {
             .onChange(of: recorder?.error) { _, value in if let value { error = value; micError = true; collect() } }
             .onDisappear { holding = false; holdTask?.cancel(); hintTask?.cancel(); discard() }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in attachNow() }
+            // back in the text field before the keyboard was gone: the sheet is not wanted any more
+            .onChange(of: focused) { _, now in if now { attachWaiting = false } }
             .sheet(isPresented: $attaching) {
                 MediaPicker { selection in Task { await sendMedia(selection) } }
                     .tint(Theme.brand)
