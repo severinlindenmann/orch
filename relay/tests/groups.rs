@@ -531,7 +531,9 @@ async fn talk_can_be_limited_for_one_pair_of_a_group() {
     // either order stores one limit
     for (x, y) in [(&b, &a), (&a, &b)] {
         let body = json!({"a": x.id, "b": y.id, "talk": false});
-        let (s, v) = t.admin_json("PUT", "/admin/api/talk-limits", Some(body)).await;
+        let (s, v) = t
+            .admin_json("PUT", "/admin/api/talk-limits", Some(body))
+            .await;
         assert_eq!(s, 200, "{v}");
     }
     let (_, v) = t.admin_json("GET", "/admin/api/talk-limits", None).await;
@@ -544,7 +546,7 @@ async fn talk_can_be_limited_for_one_pair_of_a_group() {
             "body": {"text": "hello"}, "created_at": "2026-12-25T10:00:00Z"})
     };
     let (s, v) = t.call(&a, "POST", "/v1/messages", Some(msg(&b))).await;
-    assert_eq!(s, 403, "{v}");
+    assert_eq!(s, 404, "{v}"); // like a workspace it has no rule with: not even its name is revealed
 
     // a pair rule still counts: the limit is about the group only
     let rules = json!({"rules": [{"from": a.id, "to": b.id, "text": true, "files": false,
@@ -553,22 +555,32 @@ async fn talk_can_be_limited_for_one_pair_of_a_group() {
     assert_eq!(s, 200, "{v}");
     let (s, v) = t.call(&a, "POST", "/v1/messages", Some(msg(&b))).await;
     assert_eq!(s, 201, "{v}");
-    let (s, v) = t.admin_json("PUT", "/admin/api/rules", Some(json!({"rules": []}))).await;
+    let (s, v) = t
+        .admin_json("PUT", "/admin/api/rules", Some(json!({"rules": []})))
+        .await;
     assert_eq!(s, 200, "{v}");
 
     let body = json!({"a": a.id, "b": b.id, "talk": true});
-    let (s, v) = t.admin_json("PUT", "/admin/api/talk-limits", Some(body)).await;
+    let (s, v) = t
+        .admin_json("PUT", "/admin/api/talk-limits", Some(body))
+        .await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(peers(snap(&t, &a).await), ["Development", "Fernscout"]);
 
-    for (x, y, want) in [(a.id.as_str(), a.id.as_str(), 422), (a.id.as_str(), "ws_nobodynone", 404)] {
+    for (x, y, want) in [
+        (a.id.as_str(), a.id.as_str(), 422),
+        (a.id.as_str(), "ws_nobodynone", 404),
+    ] {
         let body = json!({"a": x, "b": y, "talk": false});
-        let (s, v) = t.admin_json("PUT", "/admin/api/talk-limits", Some(body)).await;
+        let (s, v) = t
+            .admin_json("PUT", "/admin/api/talk-limits", Some(body))
+            .await;
         assert_eq!(s, want, "{v}");
     }
     // a removed workspace takes its limits with it
     let body = json!({"a": a.id, "b": b.id, "talk": false});
-    t.admin_json("PUT", "/admin/api/talk-limits", Some(body)).await;
+    t.admin_json("PUT", "/admin/api/talk-limits", Some(body))
+        .await;
     let (s, _) = t
         .admin_json("DELETE", &format!("/admin/api/workspaces/{}", b.id), None)
         .await;

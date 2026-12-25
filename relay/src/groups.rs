@@ -46,7 +46,9 @@ pub fn talk_limits(c: &Connection) -> rusqlite::Result<Value> {
 pub fn set_talk_limit(c: &Connection, v: &Value) -> Res<(Value, Vec<String>)> {
     let (Some(a), Some(b), Some(talk)) = (v["a"].as_str(), v["b"].as_str(), v["talk"].as_bool())
     else {
-        return Err(invalid("Give two workspaces (a, b) and talk: true or false."));
+        return Err(invalid(
+            "Give two workspaces (a, b) and talk: true or false.",
+        ));
     };
     if a == b {
         return Err(invalid("Choose two different workspaces."));
@@ -60,7 +62,10 @@ pub fn set_talk_limit(c: &Connection, v: &Value) -> Res<(Value, Vec<String>)> {
     let changed = if talk {
         c.execute("DELETE FROM talk_limits WHERE a=?1 AND b=?2", [a, b])?
     } else {
-        c.execute("INSERT OR IGNORE INTO talk_limits(a,b) VALUES(?1,?2)", [a, b])?
+        c.execute(
+            "INSERT OR IGNORE INTO talk_limits(a,b) VALUES(?1,?2)",
+            [a, b],
+        )?
     };
     let affected = if changed > 0 {
         vec![a.to_string(), b.to_string()]

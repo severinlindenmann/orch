@@ -159,7 +159,10 @@ pub fn router(app: AppState) -> Router {
             "/admin/api/groups/:id",
             axum::routing::patch(edit_group).delete(del_group),
         )
-        .route("/admin/api/talk-limits", get(talk_limits).put(put_talk_limit))
+        .route(
+            "/admin/api/talk-limits",
+            get(talk_limits).put(put_talk_limit),
+        )
         .route("/admin/api/rules", get(get_rules).put(put_rules))
         .route("/admin/api/messages", get(messages))
         .route("/admin/api/messages/busiest", get(busiest))
