@@ -1,6 +1,6 @@
 ---
 name: orch-skills
-description: Use when the person asks which skills, instruction files, connected services (MCP servers) or logins the helpers get here, wants to add an MCP server once or sign in to one once, why a helper does not see a skill, whether a connected service needs a sign-in, or asks to turn one off or on here to remove a skill the admin shares, to run a health check of the skills, or when your ticket is "Workspace health check". Off is for this workspace only. Not for writing or editing a skill (do that in its files) and not for how often each is used (that is the Work tab of Usage).
+description: Use when the person asks which skills, instruction files, connected services (MCP servers) or logins the helpers get here, wants to add or sign in to an MCP server once, why a helper does not see a skill, to turn one off or on here, to remove a skill the admin shares, for a health check of the skills, or when your ticket is "Workspace health check". Off is for this workspace only. Not for writing or editing a skill (do that in its files) or how often each is used (the Work tab of Usage).
 metadata:
   owner: "orch"
   status: "active"

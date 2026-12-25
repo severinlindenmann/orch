@@ -1,6 +1,6 @@
 ---
 name: orch-usage
-description: Use when the person asks what the helpers did (tickets done in the last 7 days, helper time and cost by person, which skills, connections or keys were used, fail or were never used, why it says "Not measured yet"), how far a subscription or API credit is used, which account is in use, whether Usage switches by itself, or asks to change an account's limit, period, order, on/off or a temporary rule, one limit over several accounts, which model a kind of work may use, to add or remove an API credit or helper tool, or to set what is left on one. Usage keeps only labels, names, numbers, rules and a history, never a login or key. Not for buying or topping up credit.
+description: Use when the person asks what the helpers did (tickets done, helper time and cost by person, skills, connections or keys used, failing or never used, "Not measured yet"), how far a subscription or API credit is used, which account is in use, or asks to change an account's limit, period, order, on/off, a temporary rule or its models, to add or remove an API credit or helper tool, or to set what is left on one. Usage never keeps a login or key. Not for buying or topping up credit.
 metadata:
   owner: "orch"
   status: "active"
