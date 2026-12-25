@@ -43,6 +43,7 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | stop all automation | Pause automation / Paused | `orch pause`, `orch resume` | Stop all, Kill switch, Disable |
 | outside item | its tool's name + its own word ("GitHub issue", "Jira issue") | web reference | "Issue" alone |
 | the add-on that turns an idea into finished work, step by step (owner D3 B, 26 Nov, ORCH-2284) | Factory (menu, page, Home, Settings) | `orch factory` | Projects |
+| a lesson's line for a rule or readme, waiting on the Lessons page | Suggested change (button: Use it) | `orch lessons act use` | Proposal, Draft, Target |
 | something a helper learned here | Lesson (list: Lessons) | `orch lessons`, `l_...` | Memory, Tip |
 | a tool's way in that a helper needs (owner, ORCH-43) | Login / Connection / Key (caption under each name) | - | Token, Credential |
 | the add-on for messages between workspaces and phones (owner, ORCH-2166, RP8 B) | Relay | `orch relay` | Contacts, Phone link |

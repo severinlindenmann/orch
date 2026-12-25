@@ -1,6 +1,6 @@
 /* ORCH-4520: the Queue tab of the Tickets page, as the product draws it (pages/queue.js; owner approved draft B3 on
    ORCH-4507). Made-up data from queue-data.js; every switch, number and menu item only moves this page and says what
-   it did in a toast with Undo. ?state=loaded|loading|empty|error picks the page state (Preview pill).
+   it did in a toast with Undo. ?state=loaded|loading|empty|error|stopped picks the page state (Preview pill).
    ORCH-4982 (owner picked A on ORCH-4962): every open ticket has one place, long lists are short.
    Kit: .queue-*, .chain*, .num-step (widgets.css). */
 (() => {
@@ -15,6 +15,7 @@
   const TICKET = '../ticket/ticket-working.html', QUESTION = '../ticket/ticket-question.html';
   let M = JSON.parse(JSON.stringify({ s: D.settings, running: D.running, line: D.line, after: D.after, timed: D.timed, skipped: D.skipped, built: D.built, waits: D.waits }));
   if (state === 'empty') { M.running = []; M.line = []; M.after = []; M.timed = []; M.skipped = []; M.built = []; M.waits = []; M.s.auto = false; }
+  let idle = state === 'stopped';  // ORCH-5761: the switch is on, but Automation does not run here
   const ui = { chain: null, open: {} };
 
   const limit = () => (M.s.limit > 20 ? Infinity : M.s.limit);
@@ -38,7 +39,7 @@
   const row = (k, o) => `<div class="queue-row">${o.n ? `<span class="queue-n" aria-label="Place ${o.n} in line">${o.n}</span>` : ''}<div class="queue-main">${link(k)}<span class="queue-st${o.warn ? ' is-warn' : ''}">${esc(o.st || '')}</span></div>${o.end || ''}</div>`;
   const runSays = r => (r.signal === 'quiet' ? r.says.replace(/^Quiet/, 'no progress') : r.left != null ? `about ${dur(r.left)} left` : 'working');
   const lineSays = (x, P) => { const when = lineWhen(x, P); return x.trouble ? x.trouble + (when ? ` · ${when}` : '') : when; };
-  const lineWhen = (x, P) => (P[x.key].off ? 'waits while Start tickets by themselves is off' : P[x.key].at != null ? `starts in about ${dur(P[x.key].at)}` : '');
+  const lineWhen = (x, P) => (idle ? 'waits until Automation runs' : P[x.key].off ? 'waits while Start tickets by themselves is off' : P[x.key].at != null ? `starts in about ${dur(P[x.key].at)}` : '');
   const timedSays = t => (t.repeat ? t.repeat.replace(/^E/, 'e').replace(/ (\d\d:\d\d)$/, ' at $1') : `starts by itself ${t.at.replace(/^Today /, 'today ')}`);
   const mi = (act, k, label, cls) => `<button type="button" class="menu-item${cls ? ` ${cls}` : ''}" role="menuitem" data-act="${act}" data-key="${k}">${label}</button>`;
   const radio = (k, p, on) => `<button type="button" class="menu-item" role="menuitemradio" aria-checked="${on}" data-act="prio" data-arg="${p}" data-key="${k}">${p[0].toUpperCase() + p.slice(1)}<span class="grow"></span>${on ? ic('check') : ''}</button>`;
@@ -120,6 +121,7 @@
     root.innerHTML = (empty ? '' : `<p class="queue-say" role="status">${headline()}</p>`)
       + (M.after.length ? '<p class="meta muted queue-legend"><span aria-hidden="true">↳</span> starts by itself when the ticket above is in Review or Done</p>' : '')
       + settings()
+      + (idle ? '<div class="banner page-notice attn" role="status"><p class="grow"><strong>Nothing starts by itself until Automation runs.</strong> It is stopped here.</p><button type="button" class="btn primary sm" data-act="auto-start">Start Automation</button></div>' : '')
       + (empty ? `<section class="card page-empty"><h2>Nothing is working and nothing is waiting.</h2><p>${M.s.auto ? 'orch starts the next To do ticket by itself.' : 'orch does not start tickets by itself right now. Turn it on, or press Start on a ticket.'}</p><div class="page-empty-step">${M.s.auto ? '<a class="btn outline" href="new.html">New ticket</a>' : '<button type="button" class="btn primary" data-act="auto-on">Start tickets by themselves</button>'}</div></section>` : body());
     const sup = document.getElementById('queue-count'); if (sup) { sup.textContent = M.line.length || ''; sup.hidden = !M.line.length; }
   }
@@ -143,6 +145,7 @@
     todo(k) { toLine(k); return `${q(k)} is in To do now.`; },
     wait(k, on) { const a = M.after.find(y => y.key === k); if (a) { if (a.on === on) return ''; a.on = on; } else { pull(k); M.after.push({ key: k, on, when: 'review' }); } return `${q(k)} now starts after ${q(on)}.`; },
     rewhen(k, w) { const a = M.after.find(y => y.key === k); if (!a || a.when === w) return ''; a.when = w; return `${q(k)} now starts when the other ticket ${w === 'done' ? 'is Done' : 'is in Review'}.`; },
+    'auto-start'() { idle = false; return 'Automation runs. orch now starts tickets by itself.'; },
     'auto-on'() { M.s.auto = true; return `orch now starts tickets by itself, up to ${plural(M.s.target, 'helper', 'helpers')} at once.`; }
   };
   const SAID = {

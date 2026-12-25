@@ -831,6 +831,26 @@ def test_a_full_disk_still_cuts_the_log(env, monkeypatch):
     assert log.stat().st_size == 0
 
 
+def test_a_full_disk_never_ends_the_loop(env, monkeypatch):
+    """A look fails and its lines cannot be written to the log either (the same full disk): the loop ended there
+    and stayed ended after there was space again."""
+    looks = []
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    def look(*a, **k):
+        looks.append(1)
+        full()
+
+    monkeypatch.setattr(loop, "tick", look)
+    monkeypatch.setattr(loop.ErrorLog, "failed", full)
+    monkeypatch.setattr(loop, "leash", lambda root: None)  # its wait counts real seconds
+    monkeypatch.setattr(loop.time, "sleep", lambda s: None)
+    loop.run_forever(env["root"], stop=lambda: len(looks) >= 3)
+    assert len(looks) == 3
+
+
 def test_a_worse_rule_speaks_once_more_not_on_every_tick(env):
     """ORCH-3809: b-disk-low fires at 19 GB free; at 14 GB it speaks once more, then stays quiet while it stays."""
     root = env["root"]
