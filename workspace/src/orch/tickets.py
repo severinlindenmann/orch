@@ -2771,7 +2771,7 @@ def agent_stopped(
         left = waits_of(ticket)
         if left:  # ORCH-4656: one of several waits woke it; the run ended, it waits on the others again
             ticket["status"], ticket["waiting_on"] = "waiting", wait_head(left)
-            add_history(ticket, by, "Waiting again " + "; ".join(wait_words(w) for w in left))
+            add_history(ticket, by, "Waiting again " + "; ".join(wait_words(w, root) for w in left))
             return True
         if ticket.get("checklist") and children_wait(root, ticket):
             # ORCH-4615: its own steps are done and only its sub-tickets are open: it waits for them. As Ready
@@ -6304,10 +6304,10 @@ def _release_wait(root: Path, tid: str, ticket: dict, qid: str) -> None:
             if ticket["status"] == "waiting":  # Working only while an agent runs; else Ready to go on
                 chat = hidden_kind(ticket) is not None  # the Chat and Manager tickets are never Working
                 ticket["status"] = "ready" if chat or not runs.running(root, tid) else "active"
-                _keep_waits_after_question(ticket, qid)
+                _keep_waits_after_question(ticket, qid, root)
 
 
-def _keep_waits_after_question(ticket: dict, qid: str) -> None:
+def _keep_waits_after_question(ticket: dict, qid: str, root: Path) -> None:
     """ORCH-5473: the settled question woke the ticket like any one of its waits (wake_wait): the other
     waits stay, said in the history, and count again when the run ends. A start-when question was about
     its own wait on the other ticket: that one ends with the answer, as it always did."""
@@ -6323,7 +6323,8 @@ def _keep_waits_after_question(ticket: dict, qid: str) -> None:
         ticket.pop("waits", None)
         return
     ticket["waits"], ticket[AFTER_RUN] = left, True
-    add_history(ticket, SYSTEM, f"{qid} is settled; it still waits {'; '.join(wait_words(w) for w in left)}")
+    still = "; ".join(wait_words(w, root) for w in left)
+    add_history(ticket, SYSTEM, f"{qid} is settled; it still waits {still}")
 
 
 def _start_when_again(ticket: dict, q: dict) -> str | None:
@@ -7049,7 +7050,7 @@ def wait(
             ticket["waits"] = ws
             ticket["waiting_on"] = wait_head(ws)
             ticket["status"] = "waiting"
-            line = note + (f", and {'; '.join(wait_words(x) for x in keep)}" if keep else "")
+            line = note + (f", and {'; '.join(wait_words(x, root) for x in keep)}" if keep else "")
             if gone:
                 replaced["words"] = "; ".join(wait_words(x, root) for x in gone)
                 line += f" (it replaced the wait {replaced['words']}: a ticket keeps one time)"
@@ -7149,7 +7150,7 @@ def _clear_one(
     if not any(match(x) for x in ws):
         raise Refused(
             f"{t.get('key') or t['id']} does not wait on that. It waits "
-            + ("; ".join(wait_words(x) for x in ws) if ws else "on nothing")
+            + ("; ".join(wait_words(x, root) for x in ws) if ws else "on nothing")
             + "."
         )
 
@@ -7176,8 +7177,8 @@ def _clear_one(
         add_history(
             ticket,
             by,
-            f"Wait {'; '.join(wait_words(x) for x in gone)} removed; it still waits "
-            + "; ".join(wait_words(x) for x in (left or [cur])),
+            f"Wait {'; '.join(wait_words(x, root) for x in gone)} removed; it still waits "
+            + "; ".join(wait_words(x, root) for x in (left or [cur])),
         )
 
     return apply_op(root, tid, op, by=by)[0]
@@ -7292,9 +7293,8 @@ def clear_wait_if(root: Path, tid: str, expected: dict, by: str, line: str = "Wa
             ticket.pop("waits", None)
         ticket["waiting_on"] = None
         ticket["status"] = back
-        add_history(
-            ticket, by, line + (f" (it still waits {'; '.join(wait_words(x) for x in left)})" if left else "")
-        )
+        still = "; ".join(wait_words(x, root) for x in left)
+        add_history(ticket, by, line + (f" (it still waits {still})" if left else ""))
         return True
 
     return apply_op(root, tid, op, by=by)[1] is True
