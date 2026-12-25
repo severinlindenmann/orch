@@ -2,6 +2,7 @@ import Foundation
 import Observation
 #if canImport(UIKit)
 import UIKit
+import UserNotifications
 #endif
 
 enum Tab: Hashable { case chats, settings }
@@ -1953,6 +1954,31 @@ final class AppModel {
         errorTick += 1; announcement = message
     }
 
+    #if DEBUG
+    /// Picture hook (PushWordsUITests, ORCH-5809): the Simulator starts no notification extension for a test push, so
+    /// the app runs the extension's own check (PushCheck) on the payload and shows the result as a notification.
+    private static func showPush(_ raw: String) {
+        guard let info = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
+              let alert = (info["aps"] as? [String: Any])?["alert"] as? [String: String] else { return }
+        let store = TrustStore.appKeychain
+        let shown = PushCheck.decide(info, title: alert["title"] ?? "", body: alert["body"] ?? "", me: TrustStore.phoneId(),
+                                     accepted: store.accepted(), names: store.names(),
+                                     nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+        let content = UNMutableNotificationContent()
+        content.title = shown.title
+        content.body = shown.body
+        Task {
+            let center = UNUserNotificationCenter.current()
+            for _ in 0..<60 {   // until the person (the test) allows notifications
+                if await center.notificationSettings().authorizationStatus == .authorized { break }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 4, repeats: false)
+            try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: trigger))
+        }
+    }
+    #endif
+
     /// Test and screenshot hook: `-seedPaired YES` skips onboarding against the mock.
     func seedIfRequested() async {
         let d = UserDefaults.standard
@@ -1965,6 +1991,7 @@ final class AppModel {
             TrustStore.appKeychain.accept(String(t[..<i]), key: String(t[t.index(after: i)...]), name: "Pilatus Workspace")
             TrustStore.savePhoneId(d.string(forKey: "seedPushPhone"))
         }
+        if let raw = ProcessInfo.processInfo.environment["ORCH_SHOW_PUSH"] { Self.showPush(raw) }
         #endif
         if d.bool(forKey: "seedPaired"), credentials == nil, useMock {
             openSampleInvite(); await connect(phoneName: "Severin's iPhone"); await finishSetup(allowNotifications: false)

@@ -1,0 +1,110 @@
+{
+ "about": "ORCH-5809: the signed copy of a push's words (contracts/msgsig.md 'Push copy'). copy is what the workspace signs for message, and the only thing the relay lets ride for it. Replayed by relay/tests/push_copy.rs and workspace/tests/test_push_copy.py.",
+ "cases": [
+  {
+   "name": "question with details",
+   "message": {
+    "schema": "orch.msg/2",
+    "from": "ws_abcdefghij",
+    "to": "person",
+    "created_at": "2026-12-25T10:00:00Z",
+    "id": "m_aaaaaaaaaaaaaaaa",
+    "kind": "request",
+    "subtype": "question",
+    "summary": "Deploy to staging?",
+    "details": "Nothing changes until you answer.",
+    "body": {
+     "question_id": "q1"
+    }
+   },
+   "copy": {
+    "schema": "orch.push/1",
+    "id": "m_aaaaaaaaaaaaaaaa",
+    "from": "ws_abcdefghij",
+    "created_at": "2026-12-25T10:00:00Z",
+    "kind": "request",
+    "summary": "Deploy to staging?"
+   }
+  },
+  {
+   "name": "card with its decision lines",
+   "message": {
+    "schema": "orch.msg/2",
+    "from": "ws_abcdefghij",
+    "to": "person",
+    "created_at": "2026-12-25T10:00:00Z",
+    "id": "m_bbbbbbbbbbbbbbbb",
+    "kind": "request",
+    "subtype": "question",
+    "summary": "Which layout for the Home page?",
+    "details": "If you wait: the old page stays\n- two drafts",
+    "body": {
+     "question_id": "q2"
+    }
+   },
+   "copy": {
+    "schema": "orch.push/1",
+    "id": "m_bbbbbbbbbbbbbbbb",
+    "from": "ws_abcdefghij",
+    "created_at": "2026-12-25T10:00:00Z",
+    "kind": "request",
+    "summary": "Which layout for the Home page?"
+   }
+  },
+  {
+   "name": "review question",
+   "message": {
+    "schema": "orch.msg/2",
+    "from": "ws_abcdefghij",
+    "to": "person",
+    "created_at": "2026-12-25T10:00:00Z",
+    "id": "m_cccccccccccccccc",
+    "kind": "request",
+    "subtype": "review",
+    "summary": "Is this done? Faster export",
+    "details": "Result: the export takes 2 s.",
+    "body": {
+     "review": true,
+     "question_id": "q3"
+    }
+   },
+   "copy": {
+    "schema": "orch.push/1",
+    "id": "m_cccccccccccccccc",
+    "from": "ws_abcdefghij",
+    "created_at": "2026-12-25T10:00:00Z",
+    "kind": "request",
+    "summary": "Is this done? Faster export"
+   }
+  },
+  {
+   "name": "Done text with a second line",
+   "message": {
+    "schema": "orch.msg/2",
+    "from": "ws_abcdefghij",
+    "to": "person",
+    "created_at": "2026-12-25T10:00:00Z",
+    "id": "m_dddddddddddddddd",
+    "kind": "message",
+    "subtype": "text",
+    "summary": "Done: Faster export",
+    "details": "The export takes 2 s instead of 30.",
+    "body": {
+     "update": {
+      "kind": "result",
+      "title": "Done"
+     }
+    }
+   },
+   "copy": {
+    "schema": "orch.push/1",
+    "id": "m_dddddddddddddddd",
+    "from": "ws_abcdefghij",
+    "created_at": "2026-12-25T10:00:00Z",
+    "kind": "message",
+    "summary": "Done: Faster export",
+    "update_title": "Done"
+   }
+  }
+ ]
+}

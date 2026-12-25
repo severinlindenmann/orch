@@ -27,7 +27,7 @@ of the list).
   fingerprint from its own key, never from the relay.
 
 **What is signed.** The sender writes the message once as UTF-8 JSON bytes (the *signed bytes*) and signs
-`"orch-sig-v1" 0x00 <purpose> 0x00 <signed bytes>`, purpose one of `msg`, `report`, `key-rotate`,
+`"orch-sig-v1" 0x00 <purpose> 0x00 <signed bytes>`, purpose one of `msg`, `push`, `report`, `key-rotate`,
 `key-withdraw`, and `seal-key` (ORCH-4450, version 2 below). Nothing is put into a canonical form: the receiver checks the exact bytes and then reads only them.
 Bodies for `report`, `key-rotate` and `key-withdraw` are defined with their tickets. They use the same envelope
 and strict reading rules.
@@ -163,6 +163,17 @@ without it. A v1 signed object never passes as v2 (it has no `schema`) and v2 si
 (`schema` is an unknown v1 field). A message that cannot be written in the strict form goes unsigned and is
 refused wherever "signed only" is on. Code: `msgtrust.seal_v2`, `relay.post_v2`, `relay/src/msgsig.rs`
 `relay_check_v2`, `signgate::check_v2`; tests: `relay/tests/signed_v2.rs`.
+
+**Push copy** (ORCH-5809). The phone shows a push's words only when the workspace signed them, and a message with
+details, links or a ticket page may not go through Apple. So a workspace also signs those words alone:
+`{"schema": "orch.push/1", "id", "from", "created_at", "kind", "summary"}` plus `update_title` when the message has
+`body.update.title`, signed with purpose `push` (never `msg`, so it can never pass as a message). It goes with
+`POST /v1/messages` as `push_envelope`, only to a relay that `serves` `push_copy`, and is built at each post, never
+saved. The relay takes it out before its checks, never stores it, and puts it into the push as `envelope` only when
+the message itself may not ride and the signed object says exactly what the message says (compared as parsed JSON).
+The phone checks key, signature, `schema`, `id`, `from`, `kind` against the push and the age, as for a message.
+Code: `msgtrust.push_copy`, `msgv2::add_push_copy`, `PushCheck.copyText`; tests: `relay/tests/push_copy.rs`,
+`workspace/tests/test_push_copy.py`, `mobile/OrchMobileTests/SignedPushAndListsTests.swift`.
 
 **A workspace that receives one** (ORCH-2872) runs the receiver's column of the table above on it, in the same
 order and with the same codes and the same key rules (accepted, first contact, changed, withdrawn): envelope, key,

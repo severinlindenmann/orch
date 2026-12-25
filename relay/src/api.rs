@@ -717,6 +717,8 @@ async fn post_message_v2(
         if msg["from"].as_str() != Some(&me) {
             return Err(forbidden("`from` must be the authenticated workspace."));
         }
+        // ORCH-5809: the signed words of the push ride beside the message, never part of it
+        let copy = msg.as_object_mut().and_then(|o| o.remove("push_envelope"));
         // with an envelope: checked like v1 and handed on (ORCH-2743, msgsig.md); with "envelopes only" on,
         // a message without one is refused as for v1
         let chk = crate::signgate::check_v2(&c, &me, &mut msg)?;
@@ -750,7 +752,10 @@ async fn post_message_v2(
             // Only a line the sender's devices show: a member's own line in a group chat goes to the host first
             // (fanout::reach) and is in no feed until the host sends it on.
             match crate::msgv2::push_form(&m).filter(|_| crate::feed::on_devices_of(&c, &id, &me)) {
-                Some(q) => (q, true),
+                Some(mut q) => {
+                    crate::msgv2::add_push_copy(&mut q, &m, copy.as_ref());
+                    (q, true)
+                }
                 None => (m, false),
             }
         } else {
@@ -769,7 +774,10 @@ async fn post_message_v2(
                     }
                     // to phones that read v2: pushed with its summary only (§4.6); state is never pushed (§6.1)
                     match crate::msgv2::push_form(&m) {
-                        Some(q) => (q, true),
+                        Some(mut q) => {
+                            crate::msgv2::add_push_copy(&mut q, &m, copy.as_ref());
+                            (q, true)
+                        }
                         None => (m, false),
                     }
                 }

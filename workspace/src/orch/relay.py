@@ -1241,7 +1241,23 @@ POST_TIMEOUT = 15  # seconds; a message is small (files go as blobs) and stays i
 _post_timeout: contextvars.ContextVar[float] = contextvars.ContextVar("orch_relay_post_timeout", default=0)
 
 
+def _with_push_copy(root: Path, raw: bytes) -> bytes:
+    """`raw` with `push_envelope` (ORCH-5809) for a relay that takes it. Built at each post, never saved: the
+    outbox keeps the message as it was sealed."""
+    from orch import msgtrust, onesend
+
+    if not onesend.serves(root, onesend.PUSH_COPY):
+        return raw
+    try:
+        msg = json.loads(raw)
+    except ValueError:
+        return raw
+    env = msgtrust.push_copy(root, msg) if isinstance(msg, dict) else None
+    return raw if env is None else json.dumps({**msg, "push_envelope": env}).encode("utf-8")
+
+
 def _post_message(root: Path, raw: bytes) -> None:
+    raw = _with_push_copy(root, raw)
     cfg = _cfg(root)
     headers = {**net.auth_headers(cfg), "Content-Type": "application/json"}
     try:

@@ -536,6 +536,35 @@ def seal_v2(root: Path, msg: dict) -> dict:
     return {**msg, "envelope": env}
 
 
+PUSH_SCHEMA = "orch.push/1"
+
+
+def push_copy(root: Path, msg: dict) -> dict | None:
+    """The envelope over what a push may show of a sealed `orch.msg/2` message (ORCH-5809, contracts/msgsig.md
+    "Push copy"): the summary and an update's title, nothing else, signed for the purpose `push` so it can never
+    pass as a message. None when the message is not one the relay pushes or is not signed. The relay takes it
+    when the message itself may not ride in a push (details, links, a ticket page)."""
+    from orch import signkey
+
+    if msg.get("schema") != V2_SCHEMA or msg.get("kind") not in ("message", "request") or "envelope" not in msg:
+        return None
+    copy = {"schema": PUSH_SCHEMA, **{k: msg.get(k) for k in ("id", "from", "created_at", "kind", "summary")}}
+    body = msg.get("body")
+    upd = body.get("update") if isinstance(body, dict) else None
+    if isinstance(upd, dict) and isinstance(upd.get("title"), str):
+        copy["update_title"] = upd["title"]
+    try:
+        pub = signkey.public_key(root)
+        if pub is None:
+            return None
+        data = json.dumps(copy, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        msgsig.read_strict_json(data)
+        sig = signkey.sign_bytes(root, msgsig.signature_input("push", data))
+    except (Refused, ValueError, UnicodeEncodeError, msgsig.SigError):
+        return None  # no words on the phone, the message itself still goes
+    return {"sig_v": 1, "key_id": msgsig.key_id(pub), "signed": msgsig.b64url(data), "sig": msgsig.b64url(sig)}
+
+
 # ---------------------------------------------------------------- receiving: the gate
 
 
