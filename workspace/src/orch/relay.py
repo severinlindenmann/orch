@@ -6503,7 +6503,35 @@ def _apply_receipt(root: Path, m: dict, e: dict) -> str:
                 lambda t: tickets.add_history(t, RECEIPT_BY, f"Message to {who}: {label}", "relay"),
                 by=tickets.SYSTEM,
             )
+        if state == "declined":
+            with contextlib.suppress(Refused, OSError, ValueError, KeyError):
+                _hand_back_declined(root, m, e)
     return f"{who}: {label}"
+
+
+def _hand_back_declined(root: Path, m: dict, e: dict) -> None:
+    """Under relay.lock (ORCH-5722): the task we handed over was declined there, so the ticket that asked
+    gets it back: one line for its helper and a pickup, so the next pass starts that helper with the news,
+    as for Not started. Before, the ticket kept waiting and nobody was told. The title is our own (the sent
+    log's); of them only the id stands in a line a helper reads as orch's."""
+    tid = e["ticket"]
+    if tickets.load(root, tid).get("status") in ("done", "dropped"):
+        return
+    title = _line(str(e.get("preview") or "the task"), 120)
+    runs.pending_add(
+        root,
+        tid,
+        RECEIPT_BY,
+        "message",
+        f"Declined: {title}\n"
+        f"The person at the other workspace ({e['to']}) declined the task you handed over (message "
+        f"{e['id']}). Nobody works on it there: do not wait for its result. Go on without it, or ask your "
+        "person what to do instead.",
+        "relay",
+        "p_" + m["id"][2:],
+    )
+    rec = {"from": m["from"], "ticket": tid, "general": False, "at": tickets.now(), "rule": "reply"}
+    _pickups_edit(root, lambda data: data.setdefault(m["id"], {**rec, "receipt": True}))
 
 
 NOT_CONFIRMED = "Not confirmed"  # the relay knows only that no receipt of it arrived
@@ -6604,7 +6632,7 @@ def _answered(root: Path, e: dict, picked: list[dict]) -> bool:
     """A message from that workspace came after ours and reached the same ticket, or names ours as the one
     it answers. A receipt is not an answer."""
     for p in picked:
-        if p.get("from") != e["to"] or not _later(p.get("at"), e.get("at")):
+        if p.get("receipt") or p.get("from") != e["to"] or not _later(p.get("at"), e.get("at")):
             continue
         if p.get("ticket") == e.get("ticket"):
             return True

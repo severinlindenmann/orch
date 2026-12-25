@@ -174,7 +174,12 @@ def skipped(root: Path) -> list[str]:
         files = sorted(folder(root).glob("*.json"))
     except OSError:
         return []
-    return [plain_name(f.name) for f in files if not health._NAME.fullmatch(f.stem) and f.is_file()][:20]
+    return [
+        plain_name(f.name)
+        for f in files
+        # orch's own template is no check and no mistake of the person's (ORCH-5152)
+        if f.name != TEMPLATE_FILE and not health._NAME.fullmatch(f.stem) and f.is_file()
+    ][:20]
 
 
 def plain_name(name: str) -> str:

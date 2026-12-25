@@ -119,7 +119,7 @@
       await api('POST', '/app/shared', { on });
     } catch (x) { if (x instanceof Cut) return cut(); toast(x.message, true); return render(); }
     SHARED = on;
-    if (on) { MEMKEY = DKEY; webMark(false); clearTimeout(F.saveT); F.saveT = null; await feedForget(); await keysDrop(); await offlineForget(); try { localStorage.removeItem(INSTALL_NO); } catch (_) { /* nothing kept */ } toast('Nothing is kept on this computer now. You are signed out when the browser closes.'); }
+    if (on) { const me = P.me; MEMKEY = DKEY; webMark(false); clearTimeout(F.saveT); F.saveT = null; await feedForget(); await keysDrop(); await offlineForget(); P.me = me; /* still signed in: notifications can be turned on again once this is off */ try { localStorage.removeItem(INSTALL_NO); } catch (_) { /* nothing kept */ } toast('Nothing is kept on this computer now. You are signed out when the browser closes.'); }
     else { webMark(true); if (DKEY && await keyPut(DEV.id, DKEY).then(() => true, () => false)) MEMKEY = null; feedSave(); await swStart(); toast('This browser keeps your messages again, so the next start is quick.'); }
     render();
   }
@@ -290,6 +290,8 @@
       if (how === 'queued') { V.sending = false; toast(QUEUED_WORDS); render(); }
       V.staged = V.staged.filter((x) => !staged.includes(x));
       const box = V.kind + ':' + V.id === convo ? $('[data-composer] [name=text]') : null; if (box) { box.value = ''; box.readOnly = false; growBox(); }
+      // what I sent shows: a high message box had pushed the end of the chat out of view (or I was reading further up)
+      const sc = box && $('#b-thread .b-scroll'); if (sc) sc.scrollTop = sc.scrollHeight;
       V.sending = false;
       await refresh();
       const inp = $('[data-composer] [name=text]'); if (inp) inp.focus();

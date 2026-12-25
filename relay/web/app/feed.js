@@ -62,7 +62,9 @@
       if (!(v in RANK)) continue;
       if (m.relay) { if (RANK[cur.value] >= 2 || RANK[v] <= RANK[cur.value]) { ignored += 1; continue; } }
       else if (RANK[v] < RANK[cur.value] || (RANK[v] === RANK[cur.value] && !SETTLED.has(v) && v !== cur.value)) { ignored += 1; continue; }
-      cur = { value: v, rev: s.rev || cur.rev, where: s.where, by: s.by, at: s.at, reason: s.reason, relay: !!m.relay };
+      // orch confirms an answer as "orch": who gave it stays the person the relay named
+      const by = s.by === 'orch' && cur.by && v === cur.value && s.where === cur.where ? cur.by : s.by;
+      cur = { value: v, rev: s.rev || cur.rev, where: s.where, by, at: s.at, reason: s.reason, relay: !!m.relay };
     }
     return { ...cur, ignored, gap };
   }

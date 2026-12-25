@@ -661,8 +661,10 @@ def _home_keys(root: Path) -> list[str]:
     except Refused:
         return []
     done = []
+    from orch.workspace_move import FOLDER_KEYED
+
     key = config._perm_key(root)
-    for fn in ("permissions.json", "copies.json"):
+    for fn in FOLDER_KEYED:
         if adapters._drop_json_key(home / fn, [], key):
             done.append(fn)
     ports = home / "ports.json"
