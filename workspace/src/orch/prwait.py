@@ -182,7 +182,7 @@ def signed_out(gh: str) -> bool:
     again" or "fix it, push" would send the person the wrong way."""
     got = _run([gh, "auth", "status", "--hostname", "github.com"])
     said = f"{got.stdout or ''}\n{got.stderr or ''}".lower()
-    # only "not logged in": with GitHub unreachable gh calls a stored sign-in invalid and says "gh auth login" too
+    # only "not logged in": with GitHub unreachable gh calls a stored login invalid and names it too
     return got.returncode != 0 and "not logged in" in said
 
 
