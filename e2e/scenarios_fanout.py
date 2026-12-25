@@ -102,6 +102,21 @@ class Device:
         env = {"sig_v": 1, "key_id": self.key_id, "signed": _b64(data), "sig": _b64(sig)}
         return self.call("POST", "/v1/feed/messages", {**m, "envelope": env})
 
+    def text(self, to: str, words: str, clock: int = 0):
+        """A chat text the way the iPhone app sends it (MessageSigner.swift): its own envelope with the phone's time
+        in it. `clock`: how many seconds the phone's clock is off. Gives (the relay's answer, the message's id)."""
+        body = {"client_id": str(uuid.uuid4()), "text": words}
+        m = {"v": 1, "id": _mid(), "from": self.id, "to": to, "type": "text", "created_ms": int((time.time() + clock) * 1000),
+             "origin": "person", "body": body}
+        data = json.dumps(m, separators=(",", ":"), ensure_ascii=False).encode()
+        env = {"sig_v": 1, "key_id": self.key_id, "signed": _b64(data), "sig": _b64(self.sk.sign(b"orch-sig-v1\x00msg\x00" + data))}
+        return self.call("POST", "/v1/phone/send", {"to": to, **body, "envelope": env}), m["id"]
+
+    def delivered(self, mid: str) -> bool:
+        """The phone shows Delivered under its own text `mid`."""
+        j = self.call("GET", "/v1/phone/messages?limit=100").json()
+        return any(x["message"]["id"] == mid and x.get("delivered_at") for x in j["items"])
+
     def answer(self, item: dict, option: str, label: str, to: str):
         m = {"schema": "orch.msg/2", "id": _mid(), "from": self.id, "to": to, "chat": item.get("chat"),
              "created_at": _now(), "kind": "message", "subtype": "answer", "reply_to": item["id"], "summary": label,
