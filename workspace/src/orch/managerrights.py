@@ -1,0 +1,509 @@
+"""What the Manager may do (ORCH-4695): set per task by the workspace's owner, and kept by orch.
+
+A task of the Manager hands in what it wants (a list of wishes); it never acts itself. `handle` decides:
+
+- The level of the task: off (nothing), tell (noted on record), ask (one question on the ticket) or alone
+  (done, and on record). A new task is on tell. A broken value never gives more than tell.
+- Only the actions in ACTIONS are known. Anything else becomes a question, whose yes makes a ticket.
+- ALWAYS, the "always asks you first" list, holds on every level: spending above the limit, production,
+  deleting, sending out, its own rights. Only the owner takes a line off.
+- Never more than the workspace allows helpers: with "Start tickets by themselves" off, a start is asked.
+- A run that read words from outside asks at most, and never moves or starts a ticket that carries them.
+- The facts are checked when a wish comes in, before it is done, and again on the person's yes.
+- A question is an ordinary ticket question (action {"manager": ...}); it does not move the ticket. It ends by
+  itself when its facts no longer hold, its task may no longer ask, or the Manager is turned off. A no holds
+  for NO_HOLDS.
+
+The levels and the list are in [manager] of .orch/config.toml: task_<id> = "ask", always = "money,del"."""
+
+from __future__ import annotations
+
+import contextlib
+import re
+import secrets
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from orch import brake, config, dispatcher, history, people, runs, runs_live, tickets
+from orch.errors import Refused
+from orch.managerservice import BY
+
+LEVELS = {"off": "Off", "tell": "Tells me", "ask": "Asks first", "alone": "Alone"}
+ALWAYS = {
+    "money": "Spend more than the limit",
+    "prod": "Change something in production",
+    "del": "Delete real data",
+    "out": "Send something outside this workspace",
+    "self": "Change its own rights or limit",
+}
+KIND = "manager:ask"
+WISHES_MAX = 5  # of one run
+NO_HOLDS = 7 * 24 * 3600
+TEXT_MAX = 160
+OWNER_ONLY = (
+    "Only the owner of this workspace changes what the Manager may do. Ask them to do it on its page."
+)
+MAKE = "Make a ticket"
+
+# What a ticket is about, by its words. A hit only ever makes the Manager ask, so a word too many is safe.
+_ABOUT = {
+    "prod": r"production|produktion|\bprod\b|deploy|releas|roll\s?-?out|go(es|ing)?\s?-?live|put\s+live",
+    "del": r"delet|eras(e|ing)|wip(e|ing)\b|purg|destroy|truncat|drop(s|ping)?\s+(the\s+|a\s+)?"
+    r"(table|database|data)|remov\w*\s+(\w+\s+){0,3}(data|records?|customers?|accounts?|files?|backups?)|lösch",
+    "out": r"\bsend|\bsent\b|publish|\bpost(s|ed|ing)?\b|e-?mail|newsletter|invit|announc|tweet|veröffentlich"
+    r"|versend|verschick|einlad",
+    "self": r"manager\W+(\w+\W+){0,3}(rights?|limit|permission|may)"
+    r"|(rights?|limit|permission)\W+(\w+\W+){0,3}manager",
+}
+_ABOUT_RE = {k: re.compile(v, re.I) for k, v in _ABOUT.items()}
+
+
+# ---- the settings -----------------------------------------------------------------------------------------
+
+
+def _table(root: Path) -> dict:
+    try:
+        d = config.read(root).get("manager")
+    except Refused:
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def level(root: Path, task: str) -> str:
+    from orch import managerservice
+
+    known = managerservice.TASKS.get(task)
+    v = _table(root).get(f"task_{task}")
+    if v is None:
+        return known.may if known else "tell"
+    return v if isinstance(v, str) and v in LEVELS else "tell"
+
+
+def always(root: Path) -> set[str]:
+    """The lines of the list that are on; all of them unless the setting can be read."""
+    v = _table(root).get("always")
+    if not isinstance(v, str):
+        return set(ALWAYS)
+    named = [x for x in v.replace(" ", "").split(",") if x]
+    return set(named) if all(x in ALWAYS for x in named) else set(ALWAYS)
+
+
+def owner_only(root: Path, by: str) -> None:
+    """Only the owner, whatever --by says: never a helper, another person of the list or their phone."""
+    if not brake.is_person(by):
+        raise Refused(OWNER_ONLY)
+    try:
+        doc = people.load(root)
+    except people.Broken:
+        raise Refused(OWNER_ONLY) from None
+    if doc is None:
+        return
+    try:
+        people._guard(by)
+        people._owner_only(doc, by)
+    except Refused:
+        raise Refused(OWNER_ONLY) from None
+
+
+def set_level(root: Path, task: str, value: str, by: str) -> list[str]:
+    """Set one task, or `all` (tasks that are off stay off). Returns the tasks that changed."""
+    from orch import managerservice
+
+    owner_only(root, by)
+    if value not in LEVELS:
+        raise Refused(f"Pick one of: {', '.join(LEVELS)}.")
+    if task != "all" and task not in managerservice.TASKS:
+        raise Refused(f"The Manager has no task {task}. See them with: orch manager tasks")
+    ids = [t for t in managerservice.TASKS if level(root, t) != "off"] if task == "all" else [task]
+    changed = [t for t in ids if level(root, t) != value]
+    for t in changed:
+        config.set_key(root, "manager", f"task_{t}", value)
+    if changed:
+        managerservice.note(root, {"why": "you", "may": value, "tasks": changed, "by": by})
+        settle(root)
+    return changed
+
+
+def set_always(root: Path, line: str, on: bool, by: str) -> bool:
+    from orch import managerservice
+
+    owner_only(root, by)
+    if line not in ALWAYS:
+        raise Refused(f"Pick one of: {', '.join(ALWAYS)}.")
+    now = always(root)
+    want = now | {line} if on else now - {line}
+    if want == now:
+        return False
+    config.set_key(root, "manager", "always", ",".join(k for k in ALWAYS if k in want))
+    managerservice.note(root, {"why": "you", "always": line, "on": on, "by": by})
+    return True
+
+
+# ---- the actions ------------------------------------------------------------------------------------------
+
+
+def from_outside(root: Path, t: dict) -> bool:
+    try:
+        return dispatcher._from_outside(t, dispatcher._own_items(root))
+    except Exception:  # noqa: BLE001 - nobody knows: it counts as from outside
+        return True
+
+
+def _without_ours(t: dict) -> dict:
+    """The ticket as it is without the Manager's own open question on it."""
+    qs = [q for q in t.get("questions") or [] if not (is_ours(q) and q.get("answer") is None)]
+    return {**t, "questions": qs}
+
+
+def _put_back(root: Path, t: dict) -> bool:
+    return any(h.get("by") == BY and "Moved to To do" in str(h.get("text")) for h in history.lines(root, t))
+
+
+def _ready_no(root: Path, t: dict, wish: dict) -> str | None:
+    if t.get("status") != "open":
+        return "it is no longer in Backlog"
+    if _put_back(root, t):
+        return "it was moved once already and put back"
+    every = {x["id"]: x for x in tickets.list_all(root)} | {t["id"]: t}
+    queued = {tid for tid, _ in runs_live.waiting_line(root)}
+    ok = dispatcher._may_move(root, t, every, queued, dispatcher._own_items(root))
+    return None if ok else "it stays in Backlog: a person, a plan or a wait holds it"
+
+
+def _ready_do(root: Path, t: dict, wish: dict) -> str:
+    def op(tk):
+        if tk.get("status") != "open":
+            raise Refused("The ticket is no longer in Backlog.")
+        tk["status"] = "ready"
+        tk.pop("waits", None)
+        history.created("status", tk)
+        tickets.add_history(tk, BY, "Status open -> ready")
+        tickets.add_history(tk, BY, "Moved to To do by the Manager.")
+
+    tickets.apply_op(root, t["id"], op, by=BY)
+    return "Moved to To do"
+
+
+def _start_no(root: Path, t: dict, wish: dict) -> str | None:
+    if from_outside(root, t):
+        return "someone outside asked for it: a person starts it"
+    return dispatcher.why_not(root, t)
+
+
+def _start_do(root: Path, t: dict, wish: dict) -> str:
+    try:
+        runs.start(root, t["id"], runs_live.AUTOMATION_BY)
+    except runs.Busy:
+        return "Helper waits in line for a free place"
+    tickets.log(root, t["id"], "Helper started by the Manager.", BY)
+    return "Helper started"
+
+
+def _remind_no(root: Path, t: dict, wish: dict) -> str | None:
+    if t.get("status") != "active" or not runs.running(root, t["id"]):
+        return "no helper works on it now"
+    return None
+
+
+def _remind_do(root: Path, t: dict, wish: dict) -> str:
+    from orch import tend
+
+    runs_live.send(root, t["id"], BY, tend.nudge_text(root, t, None, None), kind="event")
+    return "Helper reminded"
+
+
+def _make_no(root: Path, t: dict | None, wish: dict) -> str | None:
+    title = _say(wish)
+    if not title:
+        return "it does not say what to do"
+    same = title.casefold()
+    if any(
+        x["title"].casefold() == same for x in tickets.list_all(root) if x["status"] not in tickets.CLOSED
+    ):
+        return "there is a ticket for it already"
+    return None
+
+
+def _make_do(root: Path, t: dict | None, wish: dict) -> str:
+    new = tickets.create(root, _say(wish), BY)
+    if wish.get("outside"):
+        tickets.mark_outside(root, new["id"])
+    wish["made"] = new["id"]
+    return f"Ticket {new.get('key') or new['id']} made"
+
+
+@dataclass(frozen=True)
+class Action:
+    id: str
+    what: str  # what it does, as the question and the Manager's own list say it
+    yes: str
+    no: str
+    blocked: Callable[[Path, dict | None, dict], str | None]  # why it cannot be done now, or None
+    do: Callable[[Path, dict | None, dict], str]
+    needs_ticket: bool = True
+    spends: bool = False
+    most: Callable[[Path], str] = lambda root: "alone"  # what the workspace allows helpers
+
+
+def _starts_most(root: Path) -> str:
+    return "alone" if config.dispatcher_on(root) else "ask"
+
+
+ACTIONS = {
+    a.id: a
+    for a in (
+        Action("ready", "Move this ticket from Backlog to To do", "Move it", "Not now", _ready_no, _ready_do),
+        Action(
+            "start", "Start the helper of this ticket", "Start the helper", "Not now", _start_no, _start_do,
+            spends=True, most=_starts_most,
+        ),
+        Action(
+            "remind", "Remind the helper of this ticket", "Remind it", "Not now", _remind_no, _remind_do,
+            spends=True,
+        ),
+        Action("ticket", "Make a new ticket", MAKE, "Not now", _make_no, _make_do, needs_ticket=False),
+    )
+}  # fmt: skip
+OTHER = Action("other", "Do something else", MAKE, "Leave it", _make_no, _make_do, needs_ticket=False)
+
+
+def over_limit(root: Path) -> bool:
+    """No limit is set and nothing is counted yet, so any spending is above the limit: it asks."""
+    return True
+
+
+# ---- deciding ---------------------------------------------------------------------------------------------
+
+
+def _line(text: object, n: int = TEXT_MAX) -> str:
+    return " ".join("".join(c if c.isprintable() else " " for c in str(text or "")).split())[:n]
+
+
+def _say(wish: dict) -> str:
+    return _line(wish.get("say"))
+
+
+def _words(t: dict | None, wish: dict) -> str:
+    parts = [_say(wish)]
+    if t:
+        parts += [str(t.get(k) or "") for k in ("title", "description", "note", "summary", "done_when")]
+        parts += [str(c.get("text") or "") for c in t.get("checklist") or [] if isinstance(c, dict)]
+    return "\n".join(parts)
+
+
+def _holds(root: Path, act: Action, t: dict | None, wish: dict) -> list[str]:
+    """The lines of the always-asks list this wish is under."""
+    text = _words(t, wish)
+    hit = {k for k, r in _ABOUT_RE.items() if r.search(text)}
+    if act.spends and over_limit(root):
+        hit.add("money")
+    on = always(root)
+    return [k for k in ALWAYS if k in hit and k in on]
+
+
+def _may(root: Path, task: str, act: Action, held: list[str], outside: bool) -> str:
+    lvl = level(root, task)
+    if lvl == "alone" and (held or outside or act is OTHER or act.most(root) != "alone"):
+        return "ask"
+    return lvl
+
+
+def _find(root: Path, ref: object) -> dict | None:
+    if not isinstance(ref, str) or not ref.strip():
+        return None
+    try:
+        t = tickets.load(root, tickets.resolve(root, ref.strip()))
+    except (Refused, OSError, ValueError):
+        return None
+    return None if tickets.is_hidden(t) else t
+
+
+def handle(root: Path, task: str, wishes: list, outside: bool = False) -> list[dict]:
+    """What came of each wish: [{id, task, action, how: told|asked|alone|failed, ticket, key, text, why}]. A
+    wish whose facts do not hold, or that is asked or was refused already, leaves no line."""
+    from orch import managerservice
+
+    root, out = Path(root), []
+    for raw in list(wishes or [])[:WISHES_MAX]:
+        if brake.paused(root) is not None or not managerservice.is_on(root):
+            break
+        if level(root, task) == "off" or not isinstance(raw, dict):
+            continue
+        act = ACTIONS.get(raw.get("action"), OTHER) if isinstance(raw.get("action"), str) else OTHER
+        t = _find(root, raw.get("ticket"))
+        if act.needs_ticket and t is None:
+            continue
+        wish = {"say": _say(raw), "why": _line(raw.get("why")), "outside": outside}
+        if t is not None and from_outside(root, t):
+            wish["outside"] = True
+        if act.blocked(root, t, wish) is not None:
+            continue
+        held = _holds(root, act, t, wish)
+        how = _may(root, task, act, held, wish["outside"])
+        row = _row(task, act, t, wish, held)
+        if how == "tell":
+            row["how"] = "told"
+        elif how == "ask":
+            if not _ask(root, task, act, t, wish, row["id"], held):
+                continue
+            row["how"] = "asked"
+        else:
+            _act(root, act, t, wish, row, "alone")
+        out.append(row)
+    return out
+
+
+def _row(task: str, act: Action, t: dict | None, wish: dict, held: list[str]) -> dict:
+    row = {"id": "m_" + secrets.token_hex(4), "task": task, "action": act.id, "why": wish["why"]}
+    if t is not None:
+        row |= {"ticket": t["id"], "key": t.get("key") or t["id"], "title": t.get("title") or ""}
+    row["text"] = f"{act.what}: {wish['say']}" if not act.needs_ticket else act.what
+    if held:
+        row["always"] = held
+    return row
+
+
+def _act(root: Path, act: Action, t: dict | None, wish: dict, row: dict, how: str) -> None:
+    try:
+        row["text"], row["how"] = act.do(root, t, wish), how
+        if "made" in wish:
+            made = tickets.load(root, wish["made"])
+            row |= {"ticket": made["id"], "key": made.get("key") or made["id"], "title": made["title"]}
+        if act.id in ("ready", "ticket", "other"):
+            row["undo"] = True
+    except Exception as e:  # noqa: BLE001 - it goes on record with the reason
+        row["how"], row["error"] = "failed", _line(e, 300)
+
+
+# ---- the question -----------------------------------------------------------------------------------------
+
+
+def is_ours(q: object) -> bool:
+    return (
+        isinstance(q, dict)
+        and q.get("kind") == KIND
+        and isinstance((q.get("action") or {}).get("manager"), dict)
+    )
+
+
+def _ask(root: Path, task: str, act: Action, t: dict | None, wish: dict, wid: str, held: list[str]) -> bool:
+    if t is None:  # about no ticket: on the Manager's own, which its page and Home show
+        t = tickets.load(root, tickets.ensure_manager(root, BY))
+    about = {"task": task, "action": act.id, "say": wish["say"]}
+    for q in t.get("questions") or []:
+        if not is_ours(q) or {k: q["action"]["manager"].get(k) for k in about} != about:
+            continue
+        if q.get("answer") is None:
+            return False
+        if not q.get("taken_back") and q["answer"] == act.no and _age(q.get("answered_at")) < NO_HOLDS:
+            return False
+    title = f"“{_line(t['title'], 80)}”" if not tickets.is_hidden(t) else ""
+    if act is OTHER or act.id == "ticket":
+        text = f"The Manager suggests: {wish['say']}."
+    else:
+        text = f"{act.what}: {title}?"
+    tickets.ask(
+        root, t["id"], text, [act.yes, act.no], act.yes, BY, kind=KIND,
+        because=wish["why"] or None,
+        facts=[f"Always asks: {ALWAYS[k]}" for k in held] or None,
+        manager={**about, "wish": wid, "outside": bool(wish["outside"]), "why": wish["why"]},
+    )  # fmt: skip
+    return True
+
+
+def _age(at: object) -> float:
+    try:
+        then = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+        return (datetime.now(UTC) - then).total_seconds()
+    except (ValueError, TypeError):
+        return 0.0
+
+
+def _of(q: dict) -> tuple[Action, dict]:
+    m = q["action"]["manager"]
+    wish = {"say": _line(m.get("say")), "why": _line(m.get("why")), "outside": m.get("outside") is not False}
+    return ACTIONS.get(m.get("action"), OTHER), wish
+
+
+def _why_over(root: Path, t: dict, q: dict) -> str | None:
+    """Why the question no longer stands, or None."""
+    from orch import managerservice
+
+    if not managerservice.is_on(root):
+        return "the Manager is off"
+    if level(root, q["action"]["manager"].get("task")) in ("off", "tell"):
+        return "this task no longer asks"
+    act, wish = _of(q)
+    return act.blocked(root, _without_ours(t) if act.needs_ticket else None, wish)
+
+
+def after_answer(root: Path, tid: str, q: dict, by: str) -> None:
+    """The person's answer (tickets.answer, only a person's click). On a yes the facts are checked again."""
+    from orch import managerservice
+
+    if not is_ours(q):
+        return
+    act, wish = _of(q)
+    if q.get("answer") != act.yes:
+        return
+    t = tickets.load(root, tid)
+    why = _why_over(root, t, q)
+    if why is None and not people.person_may(root, by, "start"):
+        why = "you may not start work in this workspace"
+    if why is not None:
+        tickets.log(root, tid, f"Your yes changed nothing: {why}.", BY)
+        return
+    row = _row(q["action"]["manager"].get("task"), act, t if act.needs_ticket else None, wish, [])
+    _act(root, act, _without_ours(t) if act.needs_ticket else None, wish, row, "yes")
+    if row["how"] == "failed":
+        tickets.log(root, tid, f"The Manager could not do it: {row['error']}", BY)
+    managerservice.note(root, {"why": "yes", "task": row["task"], "did": [row], "by": by})
+
+
+def questions(root: Path) -> list[tuple[dict, dict]]:
+    """[(ticket, question)] of the Manager that wait for the person, the oldest first."""
+    rows = tickets.list_all(root)
+    with contextlib.suppress(Refused, OSError, ValueError):
+        if (mid := tickets.manager_id(root)) is not None:
+            rows = [*rows, tickets.load(root, mid)]
+    out = [(t, q) for t in rows for q in t.get("questions") or [] if is_ours(q) and q.get("answer") is None]
+    return sorted(out, key=lambda x: str(x[1].get("asked_at") or ""))
+
+
+def settle(root: Path) -> int:
+    """End the Manager's open questions that no longer stand."""
+    n = 0
+    for t, q in questions(root):
+        why = _why_over(root, t, q)
+        if why is None:
+            continue
+        with contextlib.suppress(Refused, OSError):  # answered in this moment: nothing to end
+            tickets.take_back(root, t["id"], q["id"], why[:1].upper() + why[1:] + ".", BY)
+            n += 1
+    return n
+
+
+# ---- undo -------------------------------------------------------------------------------------------------
+
+
+def undo(root: Path, did: str, by: str) -> dict:
+    """Take back something the Manager did, while nothing went on from it. Only a person."""
+    from orch import managerservice
+
+    if not brake.is_person(by):
+        raise Refused("Only a person undoes what the Manager did.")
+    rows = managerservice.record(root)
+    row = next((d for r in rows for d in r.get("did") or [] if d.get("id") == did and d.get("undo")), None)
+    if row is None:
+        raise Refused("There is nothing to undo there. See what it did: orch manager record")
+    if any(r.get("undone") == did for r in rows):
+        raise Refused("This is already undone.")
+    t = tickets.load(root, row["ticket"])
+    was, back = ("ready", "open") if row["action"] == "ready" else ("open", "dropped")
+    if t.get("status") != was or runs.running(root, t["id"]):
+        raise Refused("The ticket went on since, so orch leaves it. Change it on the ticket itself.")
+    tickets.set_status(root, t["id"], back, by)
+    managerservice.note(root, {"why": "you", "undone": did, "text": row["text"], "by": by})
+    return row

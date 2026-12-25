@@ -45,6 +45,8 @@ def _open_questions(root: Path, now: float) -> list[tuple[str, str]]:
         for q in t.get("questions") or []:
             if not isinstance(q, dict) or q.get("answer") is not None or q.get("taken_back"):
                 continue
+            if q.get("asked_by") == BY:
+                continue  # its own question is not news to it
             text = " ".join(str(q.get("text") or "").split())[:120]
             out.append(
                 (f"{t['id']}:{q.get('id')}", f"{t.get('key') or t['id']} waits for your answer: {text}")
@@ -59,6 +61,9 @@ class Task:
     every: int  # minutes between two looks by the clock
     on: tuple[str, ...]  # event kinds of the activity stream (feed.KINDS) that bring a look sooner
     check: Callable[[Path, float], list[tuple[str, str]]]  # [(key of the thing, one line about it)]
+    # what it wants done about what it found, as wishes orch decides on (managerrights.handle)
+    want: Callable[[Path, float, list[tuple[str, str]]], list[dict]] | None = None
+    may: str = "tell"  # its level until the owner sets one (managerrights.LEVELS)
 
 
 TASKS = {t.id: t for t in (Task("questions", "Questions that wait", 60, ("question",), _open_questions),)}
@@ -152,6 +157,12 @@ def _write(root: Path, row: dict) -> None:
     runs._atomic(path, "\n".join(lines[-KEEP_LINES:]) + "\n")
 
 
+def note(root: Path, row: dict, now: float | None = None) -> None:
+    """One more line on record, now."""
+    with _change(root):
+        _write(root, {"at": _iso(time.time() if now is None else now), **row})
+
+
 # ---- the switch -------------------------------------------------------------------------------------------
 
 
@@ -188,6 +199,10 @@ def switch(root: Path, value: bool, by: str, now: float | None = None) -> dict:
                     "by": by,
                 },
             )
+        if not value:
+            from orch import managerrights
+
+            managerrights.settle(root)  # nothing it asked stands any more
     return {"on": value, "changed": value != was, "session_stopped": session}
 
 
@@ -214,6 +229,26 @@ def _events(root: Path, task: Task, row: dict, on_since: float, now: float) -> l
     return [e["id"] for e in found if e["kind"] in task.on and e["id"] not in seen]
 
 
+def _on_tasks(root: Path) -> list[Task]:
+    from orch import managerrights
+
+    return [t for t in TASKS.values() if managerrights.level(root, t.id) != "off"]
+
+
+def _outside(root: Path, found: list[tuple[str, str]]) -> bool:
+    """A ticket the look read (its id is the start of the key) carries words from outside."""
+    from orch import managerrights
+
+    for tid in {str(k).split(":")[0] for k, _ in found}:
+        if tid.startswith("t_"):
+            try:
+                if managerrights.from_outside(root, tickets.load(root, tid)):
+                    return True
+            except (tickets.Refused, OSError, ValueError):
+                return True
+    return False
+
+
 def due(root: Path, now: float | None = None) -> list[tuple[str, str]]:
     """[(task id, "clock" | "event")] that want a look now, the one looked at longest ago first."""
     root = Path(root)
@@ -223,7 +258,7 @@ def due(root: Path, now: float | None = None) -> list[tuple[str, str]]:
     state = _state(root)
     on_since = _since(root, state, now)
     out = []
-    for task in TASKS.values():
+    for task in _on_tasks(root):
         row = (state.get("tasks") or {}).get(task.id) or {}
         looked = _num(row.get("looked"))
         if not looked or looked > now or now - looked >= task.every * 60:  # a future time is not believed
@@ -269,6 +304,9 @@ def look(root: Path, tid: str, why: str, now: float | None = None) -> dict | Non
                 f"{type(error).__name__}: {' '.join(str(error).split())}"[:300],
             )
             found = None
+        if found is not None:
+            entry["outside"] = _outside(root, found)
+            _want(root, task, found, entry, now)
         with _change(root) as state:
             row = _task_row(state, tid)
             row.pop("running", None)
@@ -281,6 +319,18 @@ def look(root: Path, tid: str, why: str, now: float | None = None) -> dict | Non
                 entry["count"] = len(found)
             _write(root, entry)
         return entry
+
+
+def _want(root: Path, task: Task, found: list[tuple[str, str]], entry: dict, now: float) -> None:
+    """Hand in what the task wants done; orch decides (managerrights). A failure goes on record."""
+    from orch import managerrights
+
+    if task.want is None or not found or managerrights.level(root, task.id) == "off":
+        return
+    try:
+        entry["did"] = managerrights.handle(root, task.id, task.want(root, now, found), entry["outside"])
+    except Exception as error:  # noqa: BLE001 - the look itself worked
+        entry["error"] = f"{type(error).__name__}: {' '.join(str(error).split())}"[:300]
 
 
 def _note_dead(root: Path, tid: str) -> None:
@@ -308,7 +358,11 @@ def _note_dead(root: Path, tid: str) -> None:
 def run(root: Path, now: float | None = None) -> dict:
     """The Manager's own pass: every due task, one after the other. The switch and the pause are asked again
     before each."""
+    from orch import managerrights
+
     looks = []
+    if is_on(root) and brake.paused(root) is None:
+        managerrights.settle(root)
     for tid, why in due(root, now):
         if brake.paused(root) is not None:
             break
@@ -358,7 +412,7 @@ def status(root: Path, now: float | None = None) -> dict:
     if heard:  # the service asks: is every task looked at in time?
         resumed = brake.resumed(root, now) or {}
         base = max(on_since, _num(state.get("back_at")), _epoch(resumed.get("at")))
-        for task in TASKS.values():
+        for task in _on_tasks(root):
             row = (state.get("tasks") or {}).get(task.id) or {}
             done = _num(row.get("ok_at"))
             if now - max(done, base) > task.every * 60 + LATE:
