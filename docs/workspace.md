@@ -232,7 +232,8 @@ of the day adds one history line to the ticket. Person starts are never counted.
   and write tickets there, but it cannot claim or start work, use keys, start sessions, change settings, add-ons or
   services, or turn automation back on there. It cannot send, share or change anything there through relay or
   publish either: only their status and lists work (`orch relay status`, `orch relay always`,
-  `orch publish view` and the like), and a look there sends none of its waiting messages. `orch pause` works
+  `orch publish view` and the like), a look there sends none of its waiting messages, and its lists carry no
+  private links. `orch pause` works
   from anywhere: it is the brake.
 - **While helpers work** in any workspace orch knows on this computer, `orch update`, `orch addon add` and
   `orch addon remove` from a helper are refused. A helper's `orch uninstall` is refused while helpers work here.

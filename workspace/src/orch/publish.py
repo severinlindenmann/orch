@@ -520,10 +520,19 @@ def _is_past(iso) -> bool:
     return (t if t.tzinfo else t.replace(tzinfo=dt.UTC)) <= dt.datetime.now(dt.UTC)
 
 
+def _link_secrets(root: Path, path: Path) -> dict:
+    """The saved file keys or view tokens, for the links a list shows. None for a helper run of another
+    workspace: it may see what is shared there, not open it (ORCH-5873)."""
+    from orch import service_guard
+
+    return {} if service_guard.visiting(root) else net.read_json(path, {})
+
+
 def local_files(root: Path) -> list:
     """The shared files this computer knows of, without asking the server: the record, plus files only the key
     file knows (shared before the record existed). Ended links are left out."""
-    led, keys = _ledger(root), net.read_json(_keys_path(root), {})
+    led, keys = _ledger(root), net.read_json(_keys_path(root), {})  # which files there are
+    shown = _link_secrets(root, _keys_path(root))
     names = net.read_json(_names_path(root), {})
     out = []
     for ident in [*led["files"], *[k for k in keys if k not in led["files"]]]:
@@ -537,8 +546,8 @@ def local_files(root: Path) -> list:
         for k in ("note", "ticket", "shared_at", "raw"):
             if row.get(k):
                 f[k] = row[k]
-        if ident in keys:
-            f["key"] = keys[ident]
+        if ident in shown:
+            f["key"] = shown[ident]
         out.append(f)
     return out
 
@@ -1087,7 +1096,7 @@ def list_all(root: Path, timeout: float = 120, quick: bool = False) -> dict:
                 "as_of": led["synced_at"] or max(seen, default=None),
             },
         )
-    keys = net.read_json(_keys_path(root), {})
+    keys = _link_secrets(root, _keys_path(root))
     names = net.read_json(_names_path(root), {})
     _sync_ledger(root, files, apps)
     mine = _ledger(root)["files"]
@@ -1106,7 +1115,7 @@ def _app_links(root: Path, apps: list) -> list:
     """An app that needs its private link gets it ("link", with the view token saved on this computer). An
     open private-network app gets its stable address (ORCH-2638): phones and scripts reach it there, the
     plain one only redirects a page visit."""
-    tokens = net.read_json(_tokens_path(root), {})
+    tokens = _link_secrets(root, _tokens_path(root))
     for a in apps:
         if a.get("stable_url"):
             a["link"] = a["stable_url"]

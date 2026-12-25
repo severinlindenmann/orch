@@ -407,6 +407,48 @@ def test_run_of_another_workspace_may_still_look_at_relay_and_publish(two, how, 
     assert used == ["resend", "key"]
 
 
+def test_a_look_from_elsewhere_sends_nothing_and_refreshes_nothing(two, monkeypatch):
+    """ORCH-5873: the Relay page's view sends what waits and picks up new settings; not for a visitor."""
+    from orch import net, relay
+
+    monkeypatch.setattr(addons, "_registered_workspaces", lambda root: {two.a.resolve(), two.b.resolve()})
+    done = []
+    monkeypatch.setattr(net, "load_service", lambda root, name: {})
+    monkeypatch.setattr(relay, "outbox_list", lambda root: [{"id": "m_1"}])
+    monkeypatch.setattr(relay, "resend_outbox", lambda root, t=None: done.append("send") or {"waiting": 0})
+    monkeypatch.setattr(relay, "refresh", lambda root: done.append("refresh"))
+    monkeypatch.setattr(relay, "_hint_applied", lambda root, m: False)
+    inbox = two.b / ".orch" / "inbox"
+    inbox.mkdir(parents=True, exist_ok=True)
+    (inbox / "m_hint.json").write_text(json.dumps({"id": "m_hint", "type": "refresh-hint"}))
+    relay.send_waiting(two.b)
+    assert relay.auto_refresh(two.b) is False
+    assert done == []
+    monkeypatch.delenv("ORCH_RUN")  # the person there
+    relay.send_waiting(two.b)
+    assert relay.auto_refresh(two.b) is True
+    assert done == ["send", "refresh"]
+
+
+def test_a_list_from_elsewhere_carries_no_file_key_and_no_view_token(two, monkeypatch):
+    """ORCH-5873: the list of what is shared stays open, the private links of it do not."""
+    from orch import publish
+
+    monkeypatch.setattr(addons, "_registered_workspaces", lambda root: {two.a.resolve(), two.b.resolve()})
+    for path, data in (
+        (publish._keys_path(two.b), {"f_abc": "KEY"}),
+        (publish._tokens_path(two.b), {"demo": "TOK"}),
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data))
+    app = lambda: [{"name": "demo", "url": "https://demo.example", "auth": True}]  # noqa: E731
+    seen = json.dumps([publish.local_files(two.b), publish._app_links(two.b, app())])
+    assert "f_abc" in seen and "KEY" not in seen and "TOK" not in seen
+    monkeypatch.delenv("ORCH_RUN")
+    seen = json.dumps([publish.local_files(two.b), publish._app_links(two.b, app())])
+    assert "KEY" in seen and "TOK" in seen
+
+
 @pytest.mark.parametrize("how", ["ORCH_ROOT", "cd"])
 def test_no_claim_and_no_start_reaches_another_workspace_below_the_commands(two, how, monkeypatch):
     """ORCH-5296: the claim and the start themselves refuse, so a command no list names (the next
