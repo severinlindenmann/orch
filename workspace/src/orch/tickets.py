@@ -6602,6 +6602,9 @@ def answer(
             if opt.casefold() == ans.casefold():
                 ans = opt
                 break
+        if q.get("kind") == "update:request" and ans not in q["options"]:
+            # orch acts on this answer by itself: other words would be read as a no (ORCH-5608)
+            raise Refused(f"{qid} takes one of its answers only. Answer with: {' / '.join(q['options'])}")
         q["answer"], q["answered_by"], q["via"] = ans, by, via
         q["answered_at"] = now()  # when, whatever `via` says (a page shows "Answered on your phone 12:34")
         q.pop("device", None)
