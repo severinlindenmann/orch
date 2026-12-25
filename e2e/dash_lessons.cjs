@@ -43,7 +43,7 @@ test('Lessons: no nav entry, row in Settings, list page, Edit dialog, Delete', {
         const body = route.request().postDataJSON(); calls.push(body);
         const a = body.args || {};
         if (a.addon === 'lessons' && a.verb === 'edit' && refuse) { refuse = false; return route.fulfill({status: 400, contentType: 'application/json', body: JSON.stringify({error: 'Write between 1 and 200 characters.'})}); }
-        if (a.addon === 'lessons' && a.verb === 'rm') view.blocks[0].items = view.blocks[0].items.filter(i => !JSON.stringify(i).includes(a.target));
+        if (a.addon === 'lessons' && ['rm', 'use'].includes(a.verb)) for (const b of view.blocks) if (b.items) { b.items = b.items.filter(i => !JSON.stringify(i).includes(a.target)); b.count = b.items.length; }
         return json(state);
       }
       if (url.pathname === '/api/events') return route.fulfill({status: 204, body: ''});
@@ -74,6 +74,17 @@ test('Lessons: no nav entry, row in Settings, list page, Edit dialog, Delete', {
     // the page that is open always shows in the menu, marked, even under a closed More (D2 A)
     assert.equal(await page.locator('#side-addons a[aria-current="page"]').filter({hasText: 'Lessons'}).count(), 1, 'the open Lessons page is not marked in the menu');
     await page.screenshot({path: path.join(OUT, 'lessons-page.png')});
+    // ORCH-4728: a suggested change waits on top with one button; the counts are one quiet line at the end
+    for (const [w, h] of [[1920, 1080], [390, 844], [1280, 800]]) {
+      await page.setViewportSize({width: w, height: h});
+      await page.waitForTimeout(250);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `the page scrolls sideways at ${w}`);
+      await page.screenshot({path: path.join(OUT, `lessons-suggested-${w}.png`), fullPage: true});
+    }
+    await page.getByText('Last 7 days: 3 new').waitFor();
+    await page.getByRole('button', {name: 'Use it'}).click();
+    await page.getByText('Offers go out with the logo').waitFor({state: 'detached'});
+    assert.deepEqual(calls.at(-1), {op: 'addon.act', args: {addon: 'lessons', verb: 'use', target: 'l_s4t5u6'}});
     // only the row with a source ticket opens (the ticket link sits inside); a plain row shows Edit and Delete (#863)
     assert.equal(await page.locator('.acc summary').count(), 1, 'one row opens: the one with a ticket');
     assert.equal(await page.locator('.row-acts').count(), 1, 'the plain row shows its buttons');

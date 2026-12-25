@@ -20,7 +20,7 @@ function context(list) {
     iconEl:() => null, location:{hash:''}, render(){}, setTimeout:() => 0, name:v => String(v || ''), date:v => v, time:() => '',
     fetch:url => { fetched.push(url); return Promise.resolve({ok:true, json:() => Promise.resolve(list)}); },
     window:{addEventListener(){}, DashHelpers, UI:{msgMedia:(items, o) => { made.push({items, o}); return {tag:'media', items}; }}}});
-  for (const f of ['chat.js', 'ticketchat.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages', f), 'utf8'), c);
+  for (const f of ['chat.js', 'ticketchat.js', 'livepinned.js', 'livechat.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages', f), 'utf8'), c);
   return {c, made, fetched};
 }
 const LIST = {available:true, files:[{name:'Screenshot 21-09.png', size:348160, mtime:'2026-12-10T08:00:00Z'}, {name:'stand-plan.pdf', size:98304, mtime:''},
@@ -81,10 +81,11 @@ test('the helper names a ticket file: its words name it plainly and the file sho
 
 test('the line draws the words and the kit\'s media part; the click is one handler for the whole page', async () => {
   const {c, made} = context(LIST);
-  const item = {kind:'line', key:'h-1', at:'2026-12-10T08:00:00Z', e:{by:'phone', via:'phone', at:'2026-12-10T08:00:00Z', text:`From iPhone: hi\nPhoto: .orch/tickets/${TID}/files/photo-1.jpg`}};
-  c.tcLine(item, null, null, ticket);
+  const item = {kind:'line', key:'h-1', at:'2026-12-10T08:00:00Z', e:{by:'agent:relay from ph_iphone0001', via:'phone', at:'2026-12-10T08:00:00Z', text:`From iPhone: hi\nPhoto: .orch/tickets/${TID}/files/photo-1.jpg`}};
+  const draw = () => c.liveLineRow({w:'y', who:'Your phone', at:item.at, e:item.e, media:c.tcMedia(ticket, item.e, c.tcWho(item.e))}, TID, '08:00');  // ORCH-4701: one chat, drawn by the Live engine
+  draw();
   await new Promise(r => setImmediate(r));
-  c.tcLine(item, null, null, ticket);
+  draw();
   const last = made[made.length - 1];
   assert.equal(last.o.scope, true, 'a page that repaints in place opens pictures through its own click handler');
   assert.equal(last.items[0].name, 'photo-1.jpg');
@@ -130,4 +131,15 @@ test('Chat info lists the chat\'s pictures and files', async () => {
   await new Promise(r => setImmediate(r));
   const all = JSON.parse(JSON.stringify(c.tcChatMedia(t)));
   assert.deepEqual(all.map(x => [x.name, x.picture]), [['photo-1.jpg', true], ['menu.pdf', false], ['Screenshot 21-09.png', true]]);
+});
+
+test('ORCH-5078: Chat info opens an http link in a new tab; a page of the workspace\'s own computer is words, not a link', () => {
+  const {c} = context(LIST);
+  c.resultsItems = () => [
+    {type:'link', key:'a', name:'preview.example.com', meta:'preview.example.com', href:'http://preview.example.com/'},
+    {type:'link', key:'b', name:'127.0.0.1:8765/draft', meta:'Runs on the workspace\'s computer', plain:true}];
+  vm.runInContext("chatUi.infoTab = 'links'", c);
+  const rows = [], walk = n => { if (!n || typeof n !== 'object') return; if (n.attrs?.className === 'info-row') rows.push(n); (n.children || []).forEach(walk); };
+  walk(c.tcSharedBlock(ticket));
+  assert.deepEqual(rows.map(r => [r.tag, r.attrs.href, r.attrs.target]), [['a', 'http://preview.example.com/', '_blank'], ['div', null, null]]);
 });

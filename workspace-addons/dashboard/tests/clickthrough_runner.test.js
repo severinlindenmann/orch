@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
-const { recorder, where } = require('../clickthrough/run.cjs');
+const { recorder, where, runEnv } = require('../clickthrough/run.cjs');
 
 const BASE = 'http://127.0.0.1:1';
 function fakePage() {
@@ -37,6 +37,19 @@ test('a 404 of another add-on or another address is still an error', () => {
   page.consoleError(NOT_FOUND);
   assert.equal(rec.errors.length, 2);
   assert.match(rec.errors[0], /404 GET \/api\/addon\/automation/);
+});
+
+test('a preparation put off on a busy computer (422) is no error; a refused Start still is (ORCH-4837)', () => {
+  const page = fakePage(), rec = recorder(page, BASE);
+  const refused = args => {
+    page.emit('response', { status: () => 422, url: () => BASE + '/api/act', text: async () => 'busy',
+      request: () => ({ method: () => 'POST', headers: () => ({}), postData: () => JSON.stringify({ op: 'run.start', args }) }) });
+    page.consoleError('Failed to load resource: the server responded with a status of 422 (Unprocessable Content)');
+  };
+  refused({ ticket: 't_1', prepare: true });
+  assert.deepEqual(rec.errors, []);
+  refused({ ticket: 't_1' });
+  assert.equal(rec.errors.length, 1);
 });
 
 test('a failed step names the line of the click-through it waited on', () => {
@@ -88,6 +101,26 @@ test('more failures than the limit are a real break: none is tried again', async
   assert.equal(fresh, 0);
   assert.equal(results.filter(r => r.problems.length).length, 3);
   assert.match(log.join('\n'), /3 click-throughs failed: more than 2/);
+});
+
+test('five failures get a second try, one that fails twice stays red; nine are a real break (ORCH-4837)', async () => {
+  const { verdict } = require('../clickthrough/run.cjs');
+  const todo = n => Array.from({ length: n }, (_, i) => ct(`w${i}.cjs`));
+  const run = async (n, broken) => {
+    const tried = [];
+    const { results, secondTry } = await runAll(todo(n), { first: async c => fail(c), log: () => {},
+      fresh: async c => { tried.push(c.file); return broken.includes(c.file) ? fail(c) : pass(c); } });
+    return { tried, secondTry, v: verdict(results, null) };
+  };
+  const chance = await run(5, []);
+  assert.equal(chance.tried.length, 5, 'all five are tried again');
+  assert.equal(chance.v.code, 0);
+  const real = await run(5, ['w2.cjs']);
+  assert.equal(real.secondTry.length, 4);
+  assert.equal(real.v.code, 1, 'the run is red');
+  assert.deepEqual(real.v.failed.map(r => r.c.file), ['w2.cjs']);
+  const broken = await run(9, []);
+  assert.deepEqual([broken.tried.length, broken.v.code], [0, 1]);
 });
 
 test('a known unsteady failure does not count toward the limit and is not tried again (ORCH-1629, ORCH-1652)', async () => {
@@ -206,6 +239,15 @@ test('more lanes than click-throughs start only as many as needed', async () => 
   assert.deepEqual([...lanesUsed], [0]);
 });
 
+test("GitHub's 4-processor Linux runs three lanes, everything else two, the variable wins", () => {
+  const { lanesFor } = require('../clickthrough/run.cjs');
+  assert.equal(lanesFor({ GITHUB_ACTIONS: 'true' }, 4, 'linux'), 3);
+  assert.equal(lanesFor({ GITHUB_ACTIONS: 'true' }, 2, 'linux'), 2);
+  assert.equal(lanesFor({ GITHUB_ACTIONS: 'true' }, 10, 'darwin'), 2);
+  assert.equal(lanesFor({}, 16, 'linux'), 2);
+  assert.equal(lanesFor({ CLICKTHROUGH_LANES: '1', GITHUB_ACTIONS: 'true' }, 4, 'linux'), 1);
+});
+
 // ORCH-1652: d-private left a git folder with no commit in the shared lane workspace, so k-copies-cleanup made no copy
 // whenever both landed on the same lane. After each click-through the lane gets its seeded git folder and settings back.
 test('after a click-through the lane workspace gets its seeded git folder and settings of this computer back', () => {
@@ -251,6 +293,41 @@ test('after a click-through the lane workspace gets its seeded git folder and se
     fs.rmSync(chat, { recursive: true, force: true });
     restoreSeed(srv, withChat, 'z.cjs', () => {});
     assert.equal(fs.readFileSync(path.join(chat, '2026-11-20.json'), 'utf8'), '{"messages": []}', 'a removed Chat folder comes back');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ORCH-4758: a Space left open took in later click-throughs' new tickets (Automatic), Away mode stayed on, and the person
+// stayed Anna: b-answer, new-ticket, p-review-propose and e-chat-work were red only when the whole part ran.
+test('after a click-through the settings, the person, helpers and open Spaces are as seeded', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { seedState, restoreSeed } = require('../clickthrough/run.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-left-'));
+  try {
+    const orch = path.join(dir, 'Pilatus', '.orch'), space = id => path.join(orch, 'spaces', id + '.json');
+    fs.mkdirSync(path.join(orch, 'spaces'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'orch'), { recursive: true });
+    fs.writeFileSync(path.join(orch, 'config.toml'), '[workspace]\n');
+    fs.writeFileSync(space('s_seeded'), '{}');
+    const runs = path.join(orch, 'run', 'tickets');
+    fs.mkdirSync(runs, { recursive: true });
+    fs.writeFileSync(path.join(runs, 't_gone.json'), '{"run": "r1", "pid": 99999999}');
+    const srv = { dir }, seed = seedState(srv), finished = [];
+    const restore = file => restoreSeed(srv, seed, file, () => {}, (_, ids) => finished.push(...ids));
+    assert.deepEqual(restore('quiet.cjs'), [], 'nothing changed: nothing put back');
+    fs.writeFileSync(path.join(orch, 'config.toml'), '[workspace]\n[workflow]\naway = true\n');
+    fs.writeFileSync(path.join(dir, 'orch', 'people.json'), '{"x": "Anna"}');
+    fs.writeFileSync(space('s_left'), '{}');
+    fs.writeFileSync(space('s_done'), '{"finished_at": "2026-12-22T12:00:00Z"}');
+    assert.deepEqual(restore('f-rules-page.cjs'), ['put the workspace settings back', 'put who the person is back', 'finished 1 Space it left open']);
+    assert.equal(fs.readFileSync(path.join(orch, 'config.toml'), 'utf8'), '[workspace]\n');
+    assert.ok(!fs.existsSync(path.join(dir, 'orch', 'people.json')), 'nobody is chosen again');
+    assert.deepEqual(finished, ['s_left'], 'not the seeded one, not one that is finished already');
+    fs.rmSync(space('s_left'));
+    fs.writeFileSync(path.join(runs, 't_live.json'), JSON.stringify({ run: 'r2', pid: process.pid }));
+    assert.deepEqual(restore('a.cjs'), ['stopped 1 helper it left running'], 'the ended one is not counted');
+    const said = [];
+    assert.deepEqual(restoreSeed(srv, seed, 'b.cjs', l => said.push(l), () => { throw new Error('no'); }), []);
+    assert.match(said.join(), /after b\.cjs: helpers or Spaces it left could not be ended: no/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -392,4 +469,128 @@ test('browserSlot waits for the holder child to say "held", and never runs on Gi
   assert.equal(await browserSlot({ spawnIt: () => { throw new Error('must not start'); }, env: { RUNNER_ENVIRONMENT: 'github-hosted' } }), null);
   const failing = await browserSlot({ spawnIt: () => { throw new Error('no python3'); }, log: () => {}, env: {} });
   assert.equal(failing, null, 'no python3: the run goes on without a slot');
+});
+
+test('the demo workspace never holds a start back because the computer is busy (ORCH-4802)', () => {
+  assert.equal(runEnv(path.join('x', 'y')).ORCH_NO_LOAD_HOLD, '1');
+});
+
+test('a start that may be refused is forgiven once, and only for that reason (ORCH-4802)', async () => {
+  const REFUSED = 'Failed to load resource: the server responded with a status of 422 (Unprocessable Content)';
+  const page = fakePage(), rec = recorder(page, BASE);
+  const refuse = text => {
+    page.emit('response', { status: () => 422, url: () => BASE + '/api/act', text: async () => text,
+      request: () => ({ method: () => 'POST', headers: () => ({ 'x-orch-op': 'run.start' }), postData: () => '' }) });
+    page.consoleError(REFUSED);
+  };
+  rec.mayRefuse.set('run.start', /is prepared when a helper is free/);
+  refuse('PIL-5 is prepared when a helper is free: the disk is almost full');
+  await new Promise(setImmediate);
+  assert.deepEqual(rec.errors, []);
+  refuse('PIL-5 is prepared when a helper is free: the disk is almost full');  // a second one counts
+  assert.equal(rec.errors.length, 1);
+  rec.mayRefuse.set('run.start', /is prepared when a helper is free/);
+  refuse('No helper is set yet');
+  await new Promise(setImmediate);
+  assert.match(rec.errors.at(-1), /refused for another reason: No helper/);
+});
+
+// 24 Dec: s-home-start-here left a route on the lane's context, and the sign-in of s-server-signin never came back
+test('a click-through leaves no route on the context for the next one, also when it failed', async () => {
+  const { runOne } = require('../clickthrough/run.cjs');
+  const srv = { base: 'http://127.0.0.1:1', dir: '/tmp/x' };
+  for (const [run, problems] of [[async () => {}, []], [async () => { throw new Error('broken'); }, ['broken']]]) {
+    const did = [];
+    const page = { on() {}, close: async () => { did.push('page closed'); } };
+    const ctx = { newPage: async () => page, unrouteAll: async () => { did.push('routes off'); } };
+    const r = await runOne(ctx, srv, { file: 'x.cjs', name: 'x', run }, {});
+    assert.deepEqual(r.problems.map(p => p.split(' (at')[0]), problems);
+    assert.deepEqual(did, ['page closed', 'routes off']);
+  }
+});
+
+// 25 Dec, group #6650: f-pinned-merge had passed, its stand-in still read an /api/state answer when the page and context
+// closed: "apiResponse.json: Response has been disposed" ended the whole runner, with no word on which one it was
+test('an error nobody waited for fails its own click-through by name, a page closed under a stand-in only says so', async () => {
+  const { runOne, lateError } = require('../clickthrough/run.cjs');
+  const page = { on() {}, close: async () => {} }, ctx = { newPage: async () => page, unrouteAll: async () => {} };
+  const start = (file, run = async () => {}) => runOne(ctx, { base: 'http://127.0.0.1:1', dir: '/tmp/x' }, { file, name: file, run }, {});
+  const error = (text, file) => Object.assign(new Error(text), { stack: `${text}\n    at /w/clickthrough/features/${file}:19:28` });
+  const DISPOSED = 'apiResponse.json: Response has been disposed', said = [], log = l => said.push(l);
+  const passed = await start('f-late.cjs'), other = await start('f-other.cjs');
+  lateError(error(DISPOSED, 'f-late.cjs'), log);
+  lateError(error('"route.fetch: Request context disposed.', 'f-late.cjs'), log);
+  assert.deepEqual(passed.problems, []);
+  assert.match(said.join(), /after f-late\.cjs: its page closed while a stand-in was at work \(at f-late\.cjs:19\)/);
+  lateError(error('its stand-in is broken', 'f-late.cjs'), log);
+  assert.match(passed.problems.join(), /nobody waited for: its stand-in is broken \(at f-late\.cjs:19\)/);
+  assert.match(said.at(-1), /^FAILED {2}f-late\.cjs: /);
+  const during = await start('f-during.cjs', async () => lateError(error(DISPOSED, 'f-during.cjs'), log));
+  assert.match(during.problems.join(), /Response has been disposed/, 'while it runs the same error counts');
+  assert.deepEqual(other.problems, []);
+  assert.throws(() => lateError(new Error('of the runner itself'), log), /of the runner itself/);
+});
+
+// 25 Dec, group #6555: a tab d-addon-own-kit left open when it failed took the one answer of z-update's update
+test('the next click-through of a lane starts on a new context: no tab, no page state of the one before', async () => {
+  const { cleanContext } = require('../clickthrough/run.cjs');
+  const did = [], login = { cookies: [], origins: [] }, next = {};
+  const browser = { newContext: async o => { did.push(['new', o.storageState]); return next; } };
+  const old = tabs => ({ pages: () => Array(tabs).fill({}), close: async () => { did.push(['closed']); } });
+  const said = [];
+  assert.equal(await cleanContext(browser, old(1), login, 'd-addon-own-kit.cjs', l => said.push(l)), next);
+  assert.deepEqual(did, [['closed'], ['new', login]], 'the old one is closed first, the new one keeps the login');
+  assert.match(said.join(), /after d-addon-own-kit\.cjs: closed 1 tab it left open/);
+  await cleanContext(browser, old(0), login, 'quiet.cjs', l => said.push(l));
+  assert.equal(said.length, 1, 'nothing left open: nothing said');
+});
+
+test('after a click-through every file of the demo home is as seeded, except what the running server owns', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { seedState, restoreSeed } = require('../clickthrough/run.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-home-'));
+  const at = f => path.join(dir, ...f.split('/'));
+  const write = (f, text) => { fs.mkdirSync(path.dirname(at(f)), { recursive: true }); fs.writeFileSync(at(f), text); };
+  const read = f => (fs.existsSync(at(f)) ? fs.readFileSync(at(f), 'utf8') : null);
+  try {
+    const ticket = 'Pilatus/.orch/tickets/t_lunch1.json';
+    write(ticket, '{"title": "Plan the team lunch"}');
+    write('Pilatus/.orch/ticket-counter.json', '{"next": 5}');
+    write('orch/keys/k/dashboard-sessions.json', 'old');
+    const srv = { dir }, seed = seedState(srv), log = [];
+    const restore = () => restoreSeed(srv, seed, 'a-middle-width.cjs', l => log.push(l), () => {});
+    assert.deepEqual(restore(), [], 'nothing changed: nothing put back');
+    write(ticket, '{"title": "Plan the team lunch", "status": "done"}');
+    fs.rmSync(at('Pilatus/.orch/ticket-counter.json'));
+    write('Pilatus/.orch/tickets/t_lunch2.json', '{"title": "Plan the team lunch on Friday"}');
+    write('Pilatus/.orch/run/relay/webhook-log.json', '{"m_mid": {}}');
+    const server = ['orch/keys/k/dashboard-sessions.json', 'Pilatus/.orch/run/bg/service.json', 'Pilatus/.orch/run/dashboard/last-state.gz', 'fake-agent.log'];
+    for (const f of server) write(f, 'new');
+    assert.deepEqual(restore(), ['put 4 files back']);
+    assert.match(log.join(), /after a-middle-width\.cjs: put 4 files back/);
+    assert.equal(read(ticket), '{"title": "Plan the team lunch"}');
+    assert.equal(read('Pilatus/.orch/ticket-counter.json'), '{"next": 5}', 'a removed file comes back');
+    assert.equal(read('Pilatus/.orch/tickets/t_lunch2.json'), null, 'a ticket it made is gone');
+    assert.equal(read('Pilatus/.orch/run/relay/webhook-log.json'), null, 'the calls of its webhook are gone');
+    for (const f of server) assert.equal(read(f), 'new', f + ' is the running server\'s own');
+    assert.deepEqual(restore(), [], 'as seeded again');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('turning an add-on on does not stop the clock of the other lane', { skip: process.platform === 'win32' }, async () => {
+  const { tools } = require('../clickthrough/run.cjs');
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-addon-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'Pilatus'));
+    fs.mkdirSync(path.join(dir, 'bin'));
+    // a stand-in uv: only the add-on's own setup is slow
+    fs.writeFileSync(path.join(dir, 'bin', 'uv'), '#!/bin/sh\ncase " $* " in *" addon add browse "*) sleep 1; echo ready ;; *" addon add broken "*) exit 3 ;; esac\n', { mode: 0o755 });
+    const t = tools({}, { dir, base: 'http://127.0.0.1:1', ids: {} }, {});
+    let ticks = 0;
+    const turning = t.addonOn('browse'), clock = setInterval(() => { ticks++; }, 50);
+    try { assert.equal((await turning).trim(), 'ready'); } finally { clearInterval(clock); }
+    assert.ok(ticks >= 5, `the other lane's clock went on meanwhile: ${ticks} ticks`);
+    await assert.rejects(t.addonOn('broken'), 'an add-on that does not turn on still fails the click-through');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

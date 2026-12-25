@@ -295,6 +295,31 @@ def test_a_group_whose_members_have_their_ok_needs_no_review_and_releases(tmp_pa
     assert not any("waits for every security OK" in ln for ln in out["lines"]), out["lines"]
 
 
+def test_a_finding_under_another_number_in_the_same_commit_holds_the_release(tmp_path):
+    """#5832 and #6160 ended in one commit. The queue group named only #6160 (OK), so the finding of #5832's
+    review held nothing and releases were cut with it."""
+    merge = "9" * 40
+    world = dict(
+        changes=[
+            {"sha": merge, "files": ["relay/src/a.rs"], "pr": 40, "head": G, "title": "Merge", "url": "u"}
+        ],
+        pr_for_commit={merge: {"pr": 40, "head": G, "url": "u"}},
+        groups={"40": [[11, M1, ["relay/src/a.rs"]]]},
+        state={
+            "security": {"prs": {"11": {"sha": M1, "tid": "t_sec11"}, "10": {"sha": M1, "tid": "t_sec10"}}}
+        },
+    )
+    bad = {**ok(M1), "verdict": "problems", "line": "Medium: x"}
+    out = go(tmp_path, security_verdicts={"11": ok(M1), "10": bad}, **world)
+    assert any("waits for every security OK: #10 (security review found problems)" in x for x in out["lines"])
+    # another commit of it is not in this release; the owner's "Release anyway" counts as before
+    out = go(tmp_path, security_verdicts={"11": ok(M1), "10": {**bad, "sha": M2}}, **world)
+    assert not any("waits for every security OK" in x for x in out["lines"]), out["lines"]
+    world["state"]["security"]["prs"]["10"]["owner_ok"] = M1
+    out = go(tmp_path, security_verdicts={"11": ok(M1), "10": bad}, **world)
+    assert not any("waits for every security OK" in x for x in out["lines"]), out["lines"]
+
+
 def test_a_group_waits_for_a_member_that_is_still_open(tmp_path):
     out = go(
         tmp_path,
@@ -483,8 +508,9 @@ def _call_world(tmp_path, monkeypatch, answer_body):
     monkeypatch.setattr(seccall, "_diff", lambda r, n, sha, since: ("+relay change", ["relay/a.rs"], ""))
     monkeypatch.setattr(tickets, "artifacts_dir", lambda r, t: tmp_path)
     monkeypatch.setattr(tickets, "log", lambda r, t, text, by: did.append(("log", text)) or {})
-    monkeypatch.setattr(tickets, "load", lambda r, t: {"id": t, "checks": [{"id": "c1", "done": False}]})
+    monkeypatch.setattr(tickets, "load", lambda r, t: {"id": t, "checklist": [{"id": "c1", "done": False}]})
     monkeypatch.setattr(tickets, "check_done", lambda r, t, c, ev, by, **k: did.append(("done", c)))
+    monkeypatch.setattr(tickets, "set_summary", lambda r, t, text, by: {})
     monkeypatch.setattr(tickets, "set_status", lambda r, t, s, by, **k: did.append(("status", s)))
     monkeypatch.setattr(runs, "start", lambda r, t, by, **k: did.append(("helper", t)))
     return root, did
@@ -499,6 +525,56 @@ def test_a_call_with_nothing_high_or_medium_records_ok_and_finishes(tmp_path, mo
     assert ("done", "c1") in did and ("status", "done") in did and not any(d[0] == "helper" for d in did)
     assert seccall.state(root, 2)["state"] == "ok"
     assert "Verdict: ok" in (tmp_path / "security-review.md").read_text()
+
+
+def _review_ticket(root):
+    """A review ticket on disk, made the way secreview._start makes it."""
+    from orch import tickets
+
+    (root / ".orch" / "tickets").mkdir(parents=True, exist_ok=True)
+    note = secreview.review_note(2, "https://github.com/o/r/pull/2", H, ["relay/a.rs"])
+    fields = {"note": note, "done_when": secreview.DONE_WHEN}
+    title = secreview.TITLE.format(n=2) + " a change"
+    tid = tickets.create(root, title, secreview.BY, fields=fields, ready=True)["id"]
+    tickets.check_add(root, tid, "Review the change and record the verdict", secreview.BY)
+    _keeper_state(root, reviewed(sha=H, call=True, tid=tid))
+    report = tickets.artifacts_dir(root, tid) / "security-review.md"
+    report.write_text("Verdict: ok\n", encoding="utf-8")
+    return tid, report
+
+
+OK_LOOK = {"verdict": "ok", "line": "nothing found", "findings": []}
+
+
+@pytest.mark.parametrize(("may_finish", "ends"), [(True, "done"), (False, "review")])
+def test_a_first_look_ok_ticks_the_task_and_closes_the_real_ticket(tmp_path, may_finish, ends):
+    """ORCH-4838: the task was looked for under the wrong name and Done was refused without a summary, so the
+    ticket stayed in To do. Where agents may not finish, an agent's Done goes to Review as everywhere."""
+    from orch import config, tickets
+
+    root = tmp_path / "ws"
+    tid, report = _review_ticket(root)
+    config.set_agents_may_finish(root, may_finish)
+    assert tickets.load(root, tid)["status"] == "ready"
+    assert seccall._finish_ok(root, tid, 2, H, "reviewer", OK_LOOK, report)
+    t = tickets.load(root, tid)
+    assert t["status"] == ends and "nothing found" in t["summary"]
+    assert [c["done"] for c in t["checklist"]] == [True]
+    assert "security-review.md" in t["checklist"][0]["evidence"][0]["ref"]
+    assert not any("not closed" in h["text"] for h in t["history"])
+
+
+def test_a_refused_close_is_written_on_the_ticket(tmp_path):
+    from orch import tickets
+
+    root = tmp_path / "ws"
+    tid, report = _review_ticket(root)
+    tickets.check_add(root, tid, "One more task", secreview.BY)  # still open: Done is refused
+    assert seccall._finish_ok(root, tid, 2, H, "reviewer", OK_LOOK, report)
+    t = tickets.load(root, tid)
+    assert t["status"] == "ready" and secreview.read_verdicts(root)["2"]["verdict"] == "ok"
+    lines = [h["text"] for h in t["history"] if "not closed" in h["text"]]
+    assert len(lines) == 1 and "The OK is recorded" in lines[0]
 
 
 @POSIX
@@ -522,6 +598,89 @@ def test_a_call_with_no_answer_or_a_secret_in_the_diff_hands_it_to_the_helper(tm
     monkeypatch.setattr(seccall, "_diff", lambda r, n, sha, since: ("+key=ghp_" + "A1b2C3d4" * 5, [], ""))
     seccall.main(root, "t_sec2", 2, H, None)
     assert ("helper", "t_sec2") in did and "2" not in secreview.read_verdicts(root)
+
+
+def _file_diff(name: str, *added: str) -> str:
+    body = "".join(f"+{ln}\n" for ln in added)
+    return (
+        f"diff --git a/{name} b/{name}\nindex 1111111..2222222 100644\n--- a/{name}\n+++ b/{name}\n"
+        f"@@ -1,2 +1,{1 + len(added)} @@\n unchanged\n-gone\n{body}"
+    )
+
+
+ORDINARY = (
+    _file_diff("web/app.js", "  const key = e.key;", "  const localKey = keyOf(row, 'id');")
+    + _file_diff("src/a.py", "    key = row.get(name)", "    token = make_token(user)")
+    + _file_diff("web/page.html", '<div class="menu" data-key="start-line"><p class="k">Hi</p></div>')
+    + _file_diff("docs/api.md", "Call `/webhook/<id>?token=…` or `/inbox/<id>?token=whk_…&name=…`.")
+    + _file_diff("tests/test_a.py", 'PASSWORD = "hunter2-Xk9vQ4"')
+)
+FAKE_TOKEN = "ghp_" + "A1b2C3d4" * 5
+
+
+@POSIX
+def test_ordinary_program_code_gets_the_first_look(tmp_path, monkeypatch):
+    # ORCH-5039: the diff was scanned as one plain text, so `const key = ...` started a full helper
+    from orch import secretscan
+
+    assert secretscan.find(ORDINARY) and secretscan.find_in_diff(ORDINARY) == []
+    root, did = _call_world(tmp_path, monkeypatch, 'echo \'{"verdict": "ok", "line": "fine"}\'\n')
+    monkeypatch.setattr(seccall, "_diff", lambda r, n, sha, since: (ORDINARY, [], ""))
+    seccall.main(root, "t_sec2", 2, H, None)
+    assert secreview.read_verdicts(root)["2"]["verdict"] == "ok" and not any(d[0] == "helper" for d in did)
+
+
+@POSIX
+def test_a_token_in_the_diff_of_a_code_file_still_gets_no_call(tmp_path, monkeypatch):
+    root, did = _call_world(tmp_path, monkeypatch, f'touch {tmp_path}/called\necho \'{{"verdict": "ok"}}\'\n')
+    diff = ORDINARY + _file_diff("src/b.py", f'    key = "{FAKE_TOKEN}"')
+    monkeypatch.setattr(seccall, "_diff", lambda r, n, sha, since: (diff, [], ""))
+    seccall.main(root, "t_sec2", 2, H, None)
+    assert ("helper", "t_sec2") in did and not (tmp_path / "called").exists()
+
+
+@pytest.mark.parametrize(
+    "diff",
+    [
+        _file_diff("tests/test_a.py", f'T = "{FAKE_TOKEN}"'),  # a whole token counts in a test file too
+        _file_diff("src/a.py", "x = 1").replace("-gone", f'-T = "{FAKE_TOKEN}"'),  # and on a removed line
+        _file_diff("src/a.py", "x = 1").replace(" unchanged", f' T = "{FAKE_TOKEN}"'),
+        _file_diff("src/a.py", 'password = "hunter2-Xk9vQ4mZ7"'),
+        _file_diff("src/a.py", "password = (", '    "hunter2-Xk9vQ4mZ7"', ")"),  # value on the next line
+        _file_diff("deploy/app.env", "DB_PASSWORD=hunter2Xk9vQ4mZ7"),
+        _file_diff("web/page.html", '<input data-password="hunter2-Xk9vQ4mZ7">'),
+        _file_diff("web/page.html", "<p>password: hunter2Xk9vQ4mZ7</p>"),
+        _file_diff("web/page.html", '<input alt="a > b" data-password="hunter2-Xk9vQ4mZ7">'),
+        _file_diff("web/page.html", "if (a <b) password = 'hunter2-Xk9vQ4mZ7'; c > d"),
+        _file_diff("tests/fixtures/app.env", "DB_PASSWORD=hunter2Xk9vQ4mZ7"),  # no program code
+        _file_diff("src/a.py", "x = 1").replace("-gone", '-password = "hunter2-Xk9vQ4mZ7"'),
+        # a settings file: removed and unchanged lines too, also when the whole file goes
+        _file_diff("deploy/app.env", "A=1").replace("-gone", "-DB_PASSWORD=hunter2Xk9vQ4mZ7"),
+        _file_diff("deploy/app.env", "A=1").replace(" unchanged", " DB_PASSWORD=hunter2Xk9vQ4mZ7"),
+        "--- a/app.yaml\n+++ /dev/null\n@@ -1 +0,0 @@\n-password: hunter2Xk9vQ4mZ7\n",
+        # an added line that looks like a file header does not rename the file after it
+        _file_diff("deploy/app.env", "++ b/tests/test_a.py", "DB_PASSWORD=hunter2Xk9vQ4mZ7"),
+        "password: hunter2Xk9vQ4mZ7\n",  # no diff at all: read as text
+    ],
+)
+def test_a_secret_in_a_diff_is_found(diff):
+    from orch import secretscan
+
+    assert secretscan.find_in_diff(diff)
+
+
+def test_a_stored_key_in_a_diff_is_found_and_unreadable_keys_stop_it(tmp_path, monkeypatch):
+    from orch import phone_results, secretscan
+
+    class Hider:
+        def hide_text(self, t):
+            return t.replace("plainstoredvalue", "[hidden]")
+
+    diff = _file_diff("tests/test_a.py", "x = 'plainstoredvalue'")
+    monkeypatch.setattr(phone_results, "value_hider", lambda r: Hider())
+    assert [h["kind"] for h in secretscan.find_in_diff(diff, tmp_path)] == ["stored-key"]
+    monkeypatch.setattr(phone_results, "value_hider", lambda r: None)
+    assert [h["kind"] for h in secretscan.find_in_diff(diff, tmp_path)] == ["keys-unreadable"]
 
 
 @POSIX

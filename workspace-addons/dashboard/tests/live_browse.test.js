@@ -58,7 +58,7 @@ test('served as a page module, loaded after the kit view, and the route is #brow
   const web = path.join(__dirname, '../src/orch_dashboard/web');
   const html = fs.readFileSync(path.join(web, 'index.html'), 'utf8');
   assert.ok(html.indexOf('kit/browser.js') < html.indexOf('pages/livebrowse.js'));
-  assert.ok(html.indexOf('pages/livebrowse.js') < html.indexOf('app.js'));
+  assert.ok(html.indexOf('pages/livebrowse.js') < html.indexOf('src="app.js"'));
   const server = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/server.py'), 'utf8');
   assert.match(server, /livebrowse\|liveterm\)\\\.js/);
   assert.match(fs.readFileSync(path.join(web, 'app.js'), 'utf8'), /#browser\\\/t_\[a-z0-9\]\{4,32\}\$/);

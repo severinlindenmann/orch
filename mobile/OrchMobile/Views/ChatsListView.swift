@@ -212,51 +212,15 @@ struct ChatsListView: View {
             .accessibilityIdentifier("workspace-filter-empty")
     }
 
+    /// The row's values are worked out here; the row itself is built again only when one of them changed.
     private func workspaceRow(_ summary: WorkspaceSummary, slim: Bool = false) -> some View {
-        let name = WorkspaceAlias.name(for: summary.workspace)
         let now = MinuteClock.shared.now   // one shared clock, not one TimelineView per row (perf step 4)
-        let line = WorkspacesListRules.preview(summary)
-        let unreachable = WorkspacesListRules.unreachable(summary.presence, now: now)
-        let muted = model.notificationsMuted(workspace: summary.id, now: now)
-        return NavigationLink(value: ChatRoute.workspace(summary.id)) {
-            HStack(alignment: .top, spacing: 14) {
-                WorkspaceBadge(name: name, icon: summary.workspace.icon, color: summary.workspace.color, size: slim ? 40 : 52, lastSeen: .some(summary.workspace.lastSeen), id: summary.id)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(name).themeFont(17, .semibold).lineLimit(ChatsRowRules.titleLines(typeSize.isAccessibilitySize))
-                        if muted { MutedIcon() }
-                        Spacer(minLength: 4)
-                        Text(ShellTime.short(summary.lastAt)).themeFont(13)
-                            .foregroundStyle(summary.unread > 0 ? Theme.brand : Theme.muted).lineLimit(1).minimumScaleFactor(0.8)
-                    }
-                    HStack(alignment: .top, spacing: 8) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            if unreachable {
-                                Label("Computer not reachable", systemImage: "wifi.slash").themeFont(15).foregroundStyle(Theme.warn)
-                                    .labelStyle(.titleAndIcon).accessibilityElement(children: .combine).accessibilityIdentifier("unreachable-\(summary.id)")
-                            }
-                            previewText(line, needsYou: slim && summary.openQuestions > 0)
-                                .lineLimit(unreachable || slim ? 1 : ChatsRowRules.detailLines(typeSize.isAccessibilitySize, 2))
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                        ShellBadge(count: summary.unread, muted: muted).padding(.top, 2)
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
-            }.padding(.vertical, slim ? 8 : 12).contentShape(Rectangle())
-        }.buttonStyle(PressStyle()).foregroundStyle(Theme.text).accessibilityIdentifier("room-\(summary.id)")
-            .contextMenu {
-                MuteMenu(muted: summary.workspace.isMuted(now: now)) { mute in
-                    Task { await model.setMute(summary.id, mute) }
-                }
-            }
-            .accessibilityValue(slim && summary.openQuestions > 0 ? (ChatsRowRules.needsYouSpoken(summary.openQuestions) ?? "") : "")
-    }
-
-    /// "Mini GPS: App Store release: working…": the chat title bright, the line muted, "working…" in the brand colour.
-    private func previewText(_ line: WorkspacesListRules.Preview, needsYou: Bool = false) -> Text {
-        var out = needsYou ? Text(WorkspacesListRules.needsYouPrefix).foregroundColor(Theme.warn) : Text("")
-        if let title = line.title { out = Text(title + ": ").foregroundColor(Theme.text) }
-        if line.working { return out + Text("working…").foregroundColor(Theme.brand) }
-        return out + Text(line.text).foregroundColor(Theme.muted)
+        return WorkspaceListRow(summary: summary, slim: slim, name: WorkspaceAlias.name(for: summary.workspace),
+                                time: ShellTime.short(summary.lastAt),
+                                unreachable: WorkspacesListRules.unreachable(model.presence(of: summary.id, now: now), now: now),
+                                muted: model.notificationsMuted(workspace: summary.id, now: now),
+                                menuMuted: summary.workspace.isMuted(now: now))
+            .steady()
     }
 
     @ViewBuilder private func searchResults(_ result: ChatSearchResult) -> some View {
@@ -363,6 +327,17 @@ enum WorkspacesListRules {
     static let searchWait: Duration = .milliseconds(200)
     static func isBlank(_ query: String) -> Bool { query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     static let needsYouPrefix = "Needs your OK: "
+
+    /// One piece of a row's line, in the order it is shown; the view only picks the colour.
+    enum PreviewPart: Equatable { case needsYou(String), title(String), working(String), line(String) }
+    /// "Needs your OK: " comes first on a row that waits, also when the newest line is in a topic and its title
+    /// follows (ORCH-5517: the title used to replace the words).
+    static func parts(_ line: Preview, needsYou: Bool) -> [PreviewPart] {
+        var out: [PreviewPart] = needsYou ? [.needsYou(needsYouPrefix)] : []
+        if let title = line.title { out.append(.title(title + ": ")) }
+        out.append(line.working ? .working("working…") : .line(line.text))
+        return out
+    }
 
     static func filtered(_ summaries: [WorkspaceSummary], _ filter: WorkspaceFilter) -> [WorkspaceSummary] {
         switch filter {

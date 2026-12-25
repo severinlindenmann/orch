@@ -667,11 +667,12 @@ def meetings_tickets(root: Path, who: Who, mid: str, numbers: list[int] | None) 
                 note = f"From the meeting “{m['title']}” ({m.get('started', '')[:10]})."
                 if s.get("who"):
                     note += f" Said by {s['who']}."
-                tid = _new_ticket(root, s["text"], note, s.get("due") or "", who.by)
+                tid = _new_ticket(root, s["text"], note, s.get("due") or "", who.by, True)
                 save_step(
                     s["n"], ticket=tid, attached=False
                 )  # saved at once: a failure later never makes it twice
                 ticketed.add(s["n"])
+            _mark_outside(root, tid)  # also a ticket made on an earlier try
             attached = _attach(root, tid, f"{m['title']}.md", body, who.by)
             store.mark_used(root, tid, SUMMARY_ONLY, mid, who.by, attached)
             save_step(s["n"], attached=True)
@@ -688,8 +689,23 @@ def meetings_tickets(root: Path, who: Who, mid: str, numbers: list[int] | None) 
 CLAIM_SECONDS = 300
 
 
-def _new_ticket(root: Path, title: str, note: str, due: str, by: str) -> str:
+def _mark_outside(root: Path, ticket: str) -> None:
+    """Before other people's words (a mail, a chat, a call) go on a ticket: no helper starts it by itself."""
+    from orch import errors, tickets
+
+    try:
+        tickets.mark_outside(root, ticket)
+    except (errors.Refused, OSError, ValueError) as e:  # not marked: the words do not go on it
+        raise Refused(str(e) or "The ticket could not be changed. Try again.") from None
+
+
+def _new_ticket(root: Path, title: str, note: str, due: str, by: str, outside: bool = False) -> str:
+    """outside: the title is someone else's words, marked in the ticket's first write."""
     opts = ["--texts-stdin", "--json"]
+    if outside:
+        from orch import tickets
+
+        opts += [x for k, v in tickets.outside_ext().items() for x in ("--ext", f"{k}={json.dumps(v)}")]
     if by:
         opts += ["--by", by]
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", due):
@@ -1117,6 +1133,7 @@ def _use_inbox(root: Path, who: Who, ticket: str, part: str, iid: str) -> dict:
     m = inbox_mod.show(root, part, src, ref)
     body = inbox_mod.as_markdown(part, m, INBOX_NOTE[part])
     _no_secret(root, body)
+    _mark_outside(root, ticket)
     attached = _attach(root, ticket, f"{m['title'][:80]}.md", body, who.by)
     store.mark_used(root, ticket, part, m["id"], who.by, attached)
     return {
@@ -1136,8 +1153,8 @@ def to_orch_inbox(root: Path, who: Who, iid: str) -> dict:
     """ORCH-4006: Send to Inbox. The person copies one mail into the workspace's Inbox (from outside, source
     mail): the mail as a file (from, to, cc, date, subject, text) and its subject as the words. Read only: the
     mail source is only read (`show`), nothing is sent or changed there. A mail waits in the Inbox until a
-    person puts it on a ticket (it is never matched by itself: a From line can be forged) and never starts a
-    helper. The same mail again stays one item."""
+    person puts it on a ticket, or by itself when mail sorting is on and it names a clear booking code
+    (ORCH-4499: a From line can be forged, so nothing else counts), and never starts a helper. The same mail again stays one item."""
     need_person(who, "send a mail to the Inbox")
     try:
         from orch import inbox_drop
@@ -1457,6 +1474,7 @@ def wa_use(
     body = _wa_markdown(c, part, left_out)
     _no_secret(root, body)  # the whole file once more, as it goes out
     name = f"WhatsApp {_wa_label(c['name'])} {out['first']} to {out['last']}.md"
+    _mark_outside(root, ticket)
     attached = _attach(root, ticket, name, body, who.by)
     store.mark_used(root, ticket, "messages", c["id"], who.by, attached)
     # what was done, never the chat's name or words
@@ -1869,16 +1887,22 @@ def meetings_service(
 ) -> dict:
     """Where orch Companion sends recordings: our transcription service (address and key), or the one the relay
     admin gives this workspace (relay). Only the person sets it."""
+    if url is None and not relay and not off:
+        return meetings_live.service_status(root)
     if relay:
         need_person(who, "use the transcription service from the relay")
-        return meetings_live.use_relay(root)
-    if off:
+        ans = meetings_live.use_relay(root)
+    elif off:
         need_person(who, "turn the transcription service off")
-        return meetings_live.remove_service(root)
-    if url is None:
-        return meetings_live.service_status(root)
-    need_person(who, "set where call recordings are sent")
-    return meetings_live.set_service(root, url, token or "")
+        ans = meetings_live.remove_service(root)
+    else:
+        need_person(who, "set where call recordings are sent")
+        ans = meetings_live.set_service(root, url, token or "")
+    # Companion hears of the change at once (the wanted file is renewed), not at the next look: a service that
+    # was turned off must not stay in that file, where the self-check would keep it.
+    with contextlib.suppress(Refused, OSError):
+        meetings_live.look(root)
+    return ans
 
 
 def meetings_now(root: Path, who: Who) -> dict:
@@ -1980,6 +2004,7 @@ def _use_meeting(root: Path, who: Who, ticket: str, mid: str) -> dict:
     m = meetings_mod.load(root, mid)
     body = meetings_mod.as_markdown(m, True, MEETING_NOTE)
     _no_secret(root, body)
+    _mark_outside(root, ticket)
     attached = _attach(root, ticket, f"{m['title']}.md", body, who.by)
     store.mark_used(root, ticket, "meetings", mid, who.by, attached)
     return {
@@ -2058,9 +2083,11 @@ def _get(v: notes_mod.Vault, ref: str):
 
 def _get_allowed(v: notes_mod.Vault, ref: str, allowed: set[str]):
     """Resolve a name only among the notes this helper may read, so a refusal never names other notes."""
-    hits = [i for i in allowed if i == ref] or [
-        i for i in allowed if notes_mod._fold(i.rsplit("/", 1)[-1]) == notes_mod._fold(ref)
-    ]
+    hits = (
+        [i for i in allowed if i == ref]  # the exact path first: two spellings of one name can both be there
+        or [i for i in allowed if notes_mod._nfc(i) == notes_mod._nfc(ref)]
+        or [i for i in allowed if notes_mod._fold(i.rsplit("/", 1)[-1]) == notes_mod._fold(ref)]
+    )
     if len(hits) != 1:
         raise Refused(
             f"“{ref}” is not attached to your ticket. The person attaches it with Use in a ticket."

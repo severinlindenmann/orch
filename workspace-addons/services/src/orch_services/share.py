@@ -267,17 +267,32 @@ def cmd_share(args, root: Path) -> int:
     wid = cli._workspace_id(root)
 
     old = _existing(root, folder)
+    moved: dict | None = None
     if old is not None:
         spec = cli._spec(root, old, wid, strict=False)
         mark = old["share"].get("mark", "")
-        if drv.status(spec).running:
+        st = drv.status(spec)
+        if st.running:
             ok, _ = check_link(cfg["check"], old["port"], mark, seconds=3)
             if ok:
                 return _done(args, cli, root, drv, wid, old, cfg, again=True)
-        raise Refused(
-            f"This folder already has a share, {old['id']}, but its link does not answer. "
-            f"Start it (orch services start {old['id']}) or remove it (orch services remove {old['id']})."
-        )
+        ours = st.running and watch.owns_port(st.pid, old["port"]) is not False
+        # a program that answers there, not a port that is only still closing after the share's own stop
+        if ours or not watch.port_answers(old["port"]):
+            raise Refused(
+                f"This folder already has a share, {old['id']}, but its link does not answer. "
+                f"Start it (orch services start {old['id']}) or remove it (orch services remove {old['id']})."
+            )
+        # ORCH-5305: another program took its port, so starting it can never work: move it to a free port
+        moved = {"port": old["port"], "holder": watch.port_holder(old["port"])}
+        try:
+            drv.stop(spec)
+            drv.uninstall(spec)
+        except (Refused, OSError):
+            raise Refused(
+                f"Port {old['port']} of the share {old['id']} is taken by another program, and the share could "
+                f"not be stopped to move it. Remove it (orch services remove {old['id']}), then share again."
+            ) from None
 
     tried: set[int] = set()
     last = ""
@@ -296,18 +311,27 @@ def cmd_share(args, root: Path) -> int:
                 )
         tried.add(port)
         mark = secrets.token_hex(16)
-        sid = cli._free_id(root, args.id, f"share-{folder.name}")
-        rec: dict = {
-            "schema": store.SCHEMA,
-            "id": sid,
-            "name": store.clean_name(f"Share {folder.name}"[:80]),
-            "command": _argv(folder, port, mark, root),
-            "cwd": ".",
-            "auto": False,
-            "created_at": store.now(),
-            "port": port,
-            "share": {"dir": str(folder), "mark": mark},
-        }
+        if old is not None:  # the same service (id, name, what relies on it) on its new port
+            sid = old["id"]
+            rec: dict = {
+                **old,
+                "command": _argv(folder, port, mark, root),
+                "port": port,
+                "share": {"dir": str(folder), "mark": mark},
+            }
+        else:
+            sid = cli._free_id(root, args.id, f"share-{folder.name}")
+            rec = {
+                "schema": store.SCHEMA,
+                "id": sid,
+                "name": store.clean_name(f"Share {folder.name}"[:80]),
+                "command": _argv(folder, port, mark, root),
+                "cwd": ".",
+                "auto": False,
+                "created_at": store.now(),
+                "port": port,
+                "share": {"dir": str(folder), "mark": mark},
+            }
         if ticket:
             rec["made_by"] = {"ticket": ticket}
         cli._no_secret(root, rec)
@@ -334,20 +358,28 @@ def cmd_share(args, root: Path) -> int:
                 ) from e
             raise
         if ok:
-            return _done(args, cli, root, drv, wid, rec, cfg)
+            return _done(args, cli, root, drv, wid, rec, cfg, moved=moved)
         if not _drop(root, drv, spec, sid):
             raise _undo_failed(sid)
     where = f"{cfg['check']}:{max(tried)}" if tried else cfg["check"]
+    gone = f" The share {old['id']} on the taken port {moved['port']} was removed." if old and moved else ""
     raise Refused(
-        f"The link did not work: on {where} {last}. Nothing was left running. Try again, or pick --port."
+        f"The link did not work: on {where} {last}. Nothing was left running.{gone} Try again, or pick --port."
     )
 
 
-def _done(args, cli, root: Path, drv, wid: str, rec: dict, cfg: dict, again: bool = False) -> int:
+def _done(
+    args, cli, root: Path, drv, wid: str, rec: dict, cfg: dict, again: bool = False, moved: dict | None = None
+) -> int:
     url = f"http://{cfg['name']}:{rec['port']}/"
     row = cli._state(root, drv, rec, wid)
     checked = "through " + cfg["check"] if cfg["check_set"] else "on this computer only (no share_check set)"
     first = "Already shared" if again else "Shared"
+    if moved:
+        first = (
+            f"{watch.taken_text({**(moved['holder'] or {}), 'port': moved['port']}, 'the old port')}, so the "
+            f"share moved to port {rec['port']}. The old link no longer works; this is the new one.\nShared"
+        )
     text = (
         f"{first} {rec['share']['dir']}\n{url}\n"
         f"Link checked {checked}. Stop it when done: orch services remove {rec['id']}"
@@ -359,6 +391,7 @@ def _done(args, cli, root: Path, drv, wid: str, rec: dict, cfg: dict, again: boo
         "checked": cfg["check"],
         "checked_outside": cfg["check_set"],
         "again": again,
+        "moved_from": moved["port"] if moved else None,
         "service": row,
         "next": f"Give the link. Stop it when done: orch services remove {rec['id']}",
     }
