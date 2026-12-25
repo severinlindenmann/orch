@@ -320,6 +320,12 @@ workspace takes the path of `orch answer <ticket> q3 --discard` and sends the it
 `free_text` is on, so an older workspace never gets one; an older device ignores `free_text` and shows the options as
 before. `body.previews` (`{option label: attachment id}`) names the picture of an option, as in v1.
 
+**Words typed in the ticket's chat (ORCH-5780).** A text or voice message from a phone into a ticket's chat answers
+the ticket's one open plain question (with several open: only the one it replies to), as own words do. The workspace
+decides this, so nothing changes on the wire: it writes the answer and closes the card with `taken_back`, reason
+"Answered in the workspace". A text with a question mark, one written before the question went to the phones, one with
+a key or password, feedback on a file, an Add of a workspace, a card, and a person who may not decide leave the question open; the helper gets the text anyway.
+
 Views show:
 
 | value | Label |

@@ -1447,6 +1447,9 @@ def _record_posted(root: Path, mid: str) -> None:
         with tickets._locked(root, "relay-posted"):
             ids = [x for x in posted_ids(root) if x != mid]
             net.write_json(p, (ids + [mid])[-5000:], True)
+    with contextlib.suppress(Exception):  # a question that waited in the outbox is on its way only now
+        if mid in net.read_json(_asked_path(root), {}):
+            _set_asked(root, mid, sent_at=tickets.now())
 
 
 def _problem_path(root: Path) -> Path:
@@ -2507,6 +2510,8 @@ def send_question(
         "to": "phones",
         "question_digest": tickets.question_digest(q),  # the question as the phones were shown it
     }
+    if msg.get("sent"):  # a chat text written before this never answers it (_chat_answers); a queued one
+        rec["sent_at"] = tickets.now()  # gets its time when the relay takes it (_record_posted)
     if wire["options"] != q["options"]:
         rec["options"] = wire["options"]  # as the phone shows them: its pick is read back (_real_option)
     if sha := _SIGNED_QUESTIONS.pop(str(msg.get("id")), None):
@@ -2855,6 +2860,8 @@ def _close_reason(rec: dict, qmid: str, t: dict | None, reviews: dict) -> str | 
             return None
         return _one_line(q["taken_back"].get("reason"), TAKEN_BACK_REASON_MAX)
     if q.get("answer") is not None:
+        if rec.get("chat_answer"):  # typed in the ticket's chat (ORCH-5780): the relay saw a text, no answer
+            return REASON_ANSWERED
         return None if q.get("via") in _NOT_ON_RELAY else REASON_ANSWERED
     if t.get("status") == "dropped":
         return REASON_DROPPED
@@ -4560,6 +4567,60 @@ def _chat_record(root: Path, mid: str, body: dict, frm: str | None = None, final
         log_send_failure(root, f"Chat message {mid} could not be saved", exc)
 
 
+def _chat_answers(root: Path, tid: str, frm: str, msg: dict) -> dict | None:
+    """ORCH-5780: words the person typed (or said) in a ticket's chat on the phone answer its open question,
+    as "Write your own" on the card does. Before, the question stayed open and orch refused Review. Returns
+    the question it answered, else None (the text is then only a text).
+    Only when it is clear: a plain question that went to the phones as it is now, before the text was written
+    (it may be held back for quiet hours); the ticket's only open one, or the one the text replies to; from a
+    person who may answer. A text that asks something back, comments on a file, adds a workspace or holds a
+    key answers nothing."""
+    body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
+    voice = body.get("voice") if isinstance(body.get("voice"), dict) else {}
+    words = clean_untrusted(str(body.get("text") or voice.get("transcript") or ""), 2000).strip()
+    if not words or "?" in words or "feedback" in body or "team" in body or secretscan.find(words, root):
+        return None
+    phone = _paired_phone(root, frm)
+    if phone is None or msg_group(msg):
+        return None
+    ticket = tickets.load(root, tid)
+    open_ = tickets._open_questions(ticket)  # noqa: SLF001 - the ones that hold Review back
+    asked = net.read_json(_asked_path(root), {})
+    if reply_to := msg.get("reply_to"):
+        rec = asked.get(str(reply_to))
+        qid = rec.get("question_id") if isinstance(rec, dict) and rec.get("ticket") == tid else None
+        if qid not in open_:
+            return None
+    elif len(open_) == 1:
+        qid = open_[0]
+    else:
+        return None
+    q = next(x for x in ticket["questions"] if x["id"] == qid)
+    digest = tickets.question_digest(q)
+    sends = [mid for mid in _taken_back_asked(root, tid, qid) if asked[mid].get("question_digest") == digest]
+    written = _epoch(msg.get("created_at"))
+    if not any(0 < _epoch(asked[mid].get("sent_at")) < written for mid in sends):
+        return None
+    if q.get("card") is not None or q.get("action") is not None:  # these are answered on the card
+        return None
+    by = _phone_by(phone, frm)
+    try:
+        people.who_sent(root, frm, "answer")
+        for mid in sends:  # the relay got a text, no answer: the workspace closes the card (sync_closed)
+            _set_asked(root, mid, chat_answer=True)  # first: a crash after the answer still closes it
+        with tickets.answered_on(_device_name(root, msg)):
+            _, q = tickets.answer(root, tid, qid, words, by, "phone", expected_question_digest=digest)
+    except LockBusy:
+        raise  # only busy: the text waits for the next pull, as an answer does
+    except Refused:  # also a person who may write but not decide
+        return None
+    from orch import runs_live
+
+    if runs_live.answer_target(root, tid, q) != tid:  # asked by a helper of another ticket (ORCH-2509)
+        _to_waiting_agent(root, tid, q, by)
+    return q
+
+
 def _continue(
     root: Path,
     tid: str,
@@ -4571,9 +4632,10 @@ def _continue(
     final: bool = False,
     *,
     frm: str | None = None,
+    msg: dict | None = None,
 ) -> None:
     """A phone text into an existing ticket (or the General ticket): queue it for the running agent, then
-    record it. Same message id twice = once."""
+    record it. Same message id twice = once. msg: the whole text; it may answer the open question."""
     if mid in _relay_ext(root, tid).get("messages", []):
         return
     text = plain = _describe(
@@ -4589,6 +4651,8 @@ def _continue(
             "close or delete anything.)"
         )
         _chat_record(root, mid, body, frm, final=final)
+    elif frm and msg and (q := _chat_answers(root, tid, frm, msg)):
+        text += f"\n(This answers your question {q['id']}: {_line(q['text'], 300)})"
     runs.pending_add(root, tid, who, "message", text, "phone", "p_" + mid[2:], phone=frm)
 
     def op(t):
@@ -4668,7 +4732,7 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
             raise Transient("The new topic this take belongs to has no ticket here yet.")
     if tid is None and (joined or (msg.get("ticket") and _ticket_exists(root, msg["ticket"]))):
         tid = joined or msg["ticket"]
-        _continue(root, tid, mid, who, by, body, False, final, frm=frm)
+        _continue(root, tid, mid, who, by, body, False, final, frm=frm, msg=msg)
         _working_add(root, mid, frm, tid, False, "item")
         _ack_once(root, mid, frm, tid, False, "Got it")
         _sorted(root, msg, tid, "named", who)
