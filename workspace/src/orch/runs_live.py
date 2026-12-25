@@ -3115,8 +3115,6 @@ def cleanup(root: Path) -> list[str]:
                 continue
         if st != "alive" or live.get("state") not in ("idle", "attention") or runs.undelivered(root, tid):
             continue
-        if tickets.is_manager(root, tid):
-            continue  # ORCH-147: the Manager is always on; only the person stops it or starts it fresh
         try:
             idle = time.time() - runs._parse(live["since"])
         except (KeyError, ValueError):

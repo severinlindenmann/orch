@@ -980,8 +980,8 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "helper",
-     "text": "One manager helper per workspace is always there",
-     "detail": "It keeps its conversation across stops and never waits its turn.",
+     "text": "One Manager per workspace is there to talk to",
+     "detail": "It keeps a memory page, closes when it is quiet and never waits its turn.",
      "end": true
     }
    ],
