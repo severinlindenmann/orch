@@ -72,7 +72,8 @@ try {
   await page.locator('.b-me summary').click();
   await page.getByRole('button', { name: 'Settings' }).click();
   await page.getByRole('button', { name: 'Sign out all browsers' }).waitFor();
-  await page.getByRole('button', { name: 'Sign out all browsers' }).scrollIntoViewIfNeeded();
+  // in one step: a redraw between finding the button and scrolling to it takes it off the page (ORCH-5006)
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Sign out all browsers').scrollIntoView({ block: 'nearest' }));
   await page.screenshot({ path: `${OUT}/settings-signout-all-1280.png` });
   await page.getByRole('button', { name: 'Sign out all browsers' }).click();
   await page.getByRole('heading', { name: 'Sign out on every browser?' }).waitFor();

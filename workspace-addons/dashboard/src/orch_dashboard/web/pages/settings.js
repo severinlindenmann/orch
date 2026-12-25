@@ -605,7 +605,7 @@ const SYNC_WHERE = [['off', 'Off', 'No copy is kept.'],
   ['remote', 'Another computer or your own storage', 'A copy in a private place you own, such as a GitHub repository. You give its address next.']];
 const SYNC_EVERY = [['5', '5 min'], ['15', '15 min'], ['60', '1 hour']];
 const SYNC_PUBLIC = 'This sync address is public. Anyone can read your tickets.';
-const SYNC_STATUS = {synced:['ok', 'Last synced'], never:['', 'Not synced yet'], offline:['', 'Offline, will sync when connected'], syncing:['live', 'Syncing…'], paused:['you', 'Paused, review below'], problem:['you', 'Not synced, see below']};
+const SYNC_STATUS = {synced:['ok', 'Last synced'], never:['', 'Not synced yet'], offline:['', 'No connection. Backup goes on by itself.'], syncing:['live', 'Syncing…'], paused:['you', 'Paused, review below'], problem:['you', 'Not synced, see below']};
 // card = the add-on's last status answer; draft = the person's unsaved choice (the review line shows while it differs)
 const syncUi = {card:null, loading:false, failed:false, draft:null, check:null, note:'', busy:false, nowBusy:false, details:false, wasOff:false, timer:null};
 const syncSaved = card => ({where:card?.mode === 'remote' ? 'remote' : card?.mode === 'local' ? 'local' : 'off', addr:card?.mode === 'remote' ? card.remote || '' : '', every:String(card?.interval && card.mode === 'remote' ? card.interval : 15)});
@@ -617,11 +617,11 @@ const syncEveryLabel = every => (SYNC_EVERY.find(([v]) => v === String(every)) |
 const syncAddrOk = addr => { const t = String(addr || '').trim(); return !/\s/.test(t) && (/^(https|ssh):\/\/[^/\s:@]+/i.test(t) || /^git@[A-Za-z0-9.-]+:\S+$/.test(t) || /^(\/|file:)/.test(t)); };
 const SYNC_BAD_ADDR = 'This is not a valid sync address. Use one that starts with https:// or ssh://, or looks like git@host:name.';
 function syncReviewText(s) {
-  if (s.where === 'off') return 'Sync will stop. Your tickets stay on this computer as they are.';
-  if (s.where === 'local') return 'Sync will keep a copy on this computer only.';
+  if (s.where === 'off') return 'Backup will stop. Your tickets stay on this computer as they are.';
+  if (s.where === 'local') return 'Backup will keep a copy on this computer only.';
   if (!s.addr.trim()) return 'Enter a sync address first.';
   if (!syncAddrOk(s.addr)) return SYNC_BAD_ADDR;
-  return 'Sync will copy tickets to ' + syncHost(s.addr) + ' every ' + syncEveryLabel(s.every) + '.';
+  return 'Backup will copy tickets to ' + syncHost(s.addr) + ' every ' + syncEveryLabel(s.every) + '.';
 }
 // One click on the sync add-on's own verb; its answer comes back as state.act_answer.
 async function syncAct(verb, target, extra = {}) {
@@ -700,7 +700,7 @@ function syncLastError(card) {
 // Paused: what is wrong in one plain line, and the one button that goes to the place where the person decides.
 function syncPausedHelp(card) {
   const m = /^Not synced: .+: (secret|path|cannot-check)$/.exec(String(card.last_error || ''));
-  const what = m ? 'Sync stopped: ' + SYNC_STOP[m[1]] + '.' : 'Sync stopped: something needs your decision.';
+  const what = m ? 'Backup stopped: ' + SYNC_STOP[m[1]] + '.' : 'Backup stopped: something needs your decision.';
   const go = h('a', {className:'btn primary sm', href:'#home', 'data-key':'sync-paused-button'}, 'Review it now');
   go.addEventListener('click', event => { event.preventDefault(); location.hash = '#home'; requestAnimationFrame(() => { const n = document.getElementById('needs-you'); if (n) { n.scrollIntoView({block:'start'}); n.focus({preventScroll:true}); } }); });
   return h('div', {className:'sync-warn sync-paused', 'data-key':'sync-paused-help'}, h('p', {}, what), h('div', {className:'row'}, go));
@@ -756,7 +756,7 @@ function syncInfo(card) {
   const box = (key, title, ...body) => h('section', {className:'card', 'data-key':key}, h('header', {className:'card-h'}, h('h3', {}, title)), h('div', {className:'card-row sync-info-body'}, h('div', {className:'stack'}, ...body)));
   const failed = card.shown === 'offline' || (card.last_error && card.shown !== 'paused' && card.shown !== 'syncing');
   const banner = failed ? h('div', {className:'banner error', role:'alert', 'data-key':'sync-error'},
-    h('div', {className:'grow'}, h('strong', {}, 'The last sync did not finish.'),
+    h('div', {className:'grow'}, h('strong', {}, 'The last copy was not finished.'),
       h('p', {}, card.problem ? card.problem + '.' : card.shown === 'offline' || card.last_error === 'offline' ? 'orch could not reach your storage. Check the address or your internet connection.' : 'orch will try again by itself, or you can try now.')),
     (() => { const b = button('Try again', 'primary sm', syncNowClick); b.dataset.key = 'sync-error-retry'; return b; })()) : null;
   const history = array(card.history).slice(0, 5);
@@ -771,8 +771,8 @@ function syncInfo(card) {
         h('p', {className:'meta'}, 'Saved locally: ' + c.tickets + (c.tickets === 1 ? ' ticket · ' : ' tickets · ') + c.files + (c.files === 1 ? ' file · ' : ' files · ') + syncSize(c.bytes)),
         h('p', {className:'meta'}, 'Other workspace files, settings, passwords and keys are not included.' + (array(card.not_synced).length ? ' Skipped files are listed below.' : ''))),
       box('sync-when-info', 'When', h('strong', {}, 'Every ' + (card.interval || (card.mode === 'local' ? 5 : 15)) + ' minutes while running'),
-        h('p', {className:'meta'}, 'Last successful sync: ' + (syncWhen(card.last_ok) || 'not yet')),
-        h('p', {className:'meta', 'data-key':'sync-service'}, card.shown === 'paused' ? 'Paused. Review what needs you below.' : !card.running ? 'Sync is stopped. Turn backup off and on to restart.' : card.shown === 'offline' ? 'Waiting for a connection. Sync retries automatically.' : 'Next: ' + (syncWhen(card.next_run) || 'waiting for the first run')))),
+        h('p', {className:'meta'}, 'Last copy: ' + (syncWhen(card.last_ok) || 'not yet')),
+        h('p', {className:'meta', 'data-key':'sync-service'}, card.shown === 'paused' ? 'Paused. Review what needs you below.' : !card.running ? 'Backup is stopped. Turn it off and on to start it again.' : card.shown === 'offline' ? 'Waiting for a connection. Backup goes on by itself.' : 'Next: ' + (syncWhen(card.next_run) || 'waiting for the first run')))),
     history.length ? h('section', {className:'card', 'data-key':'sync-history'}, h('header', {className:'card-h'}, h('h3', {}, 'Last ' + history.length + (history.length === 1 ? ' sync' : ' syncs'))),
       history.map(e => h('div', {className:'card-row', 'data-key':'sync-history-row'}, h('span', {className:'dot ' + (e.ok ? 'ok' : 'bad'), 'aria-hidden':'true'}), h('span', {className:'meta'}, syncWhen(e.at)), h('span', {className:'grow'}, capitalise(e.text || ''))))) : null);
 }
@@ -1208,7 +1208,7 @@ function addonDetailRows(addon, connection = true) {
   settingsRows.push(...settingsRows.splice(1, 1));
   // Remove is the list's last row, with one line about what stays; a part of orch says it cannot be removed.
   if (!snapshot && addon.name !== 'dashboard') settingsRows.push(addon.removable === false
-    ? item('Remove ' + label, label + ' is part of orch. You can turn it off, but not remove it.', null, 'addon-detail-core')
+    ? item('Stays installed', label + ' is part of orch. You can turn it off, but not remove it.', null, 'addon-detail-core')
     : item('Remove ' + label, 'Your tickets stay as they are. You can add it again any time.', h('button', {type:'button', className:'btn outline sm', 'data-action':'addon-remove', 'data-name':addon.name, 'data-key':'addon-detail-remove', disabled:settingsBusy.has('addon-' + addon.name)}, 'Remove'), 'addon-detail-remove-row'));
   return settingsRows.filter(Boolean);
 }

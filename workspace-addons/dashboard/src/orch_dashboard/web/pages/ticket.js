@@ -1335,7 +1335,7 @@ function ticketTasksPanel(t) {
   const list = array(t.checklist), p = window.DashHelpers.progressOf(state?.counts, t), total = p.total, skipped = p.wont_do, done = p.done;
   const canAdd = !snapshot && t.status !== 'done';
   return [h('div', {className:'tab-head', 'data-key':'tasks-head'}, total ? ticketTaskBar(list) : null,
-    h('strong', {}, total ? done + ' of ' + (total - skipped) + ' tasks done' : 'No tasks yet.'), skipped ? h('span', {className:'meta'}, skipped + ' ' + window.DashHelpers.WONT_DO.toLowerCase()) : null,
+    h('strong', {}, total ? done + ' of ' + (total - skipped) + (total - skipped === 1 ? ' task done' : ' tasks done') : 'No tasks yet.'), skipped ? h('span', {className:'meta'}, skipped + ' ' + window.DashHelpers.WONT_DO.toLowerCase()) : null,
     !snapshot && list.length > 1 ? h('span', {className:'meta task-hint'}, 'Drag a task to move it · click its text to change it') : null),
   total ? taskList(t) : null,
   canAdd ? addTaskRow(t, 'tasks') : null];
@@ -3339,7 +3339,7 @@ function ticketStartWhenAwayCard(t) {
 function ticketPlanFirstLine(t, planShown) {
   if (!t.plan_first || planShown || ['done', 'dropped'].includes(t.status)) return null;
   const planned = array(t.questions).some(q => String(q.text || '').startsWith('Plan ready') && q.answer != null);
-  return h('p', {className:'meta ticket-plan-first', 'data-key':'plan-first-' + t.id}, planned ? 'You asked to see the plan first. You have approved it.' : 'You asked to see the plan first. The helper waits for your OK before work starts.');
+  return h('p', {className:'meta ticket-plan-first', 'data-key':'plan-first-' + t.id}, planned ? 'You asked to see the plan first. You said yes to it.' : 'You asked to see the plan first. The helper waits for your OK before work starts.');
 }
 // W-029 (owner accepted, 28 Nov): Done from the Actions menu and from the state word go the same way as the command
 // line: with "I review the result" on and a result nobody accepted yet, the person sees the result with Looks good

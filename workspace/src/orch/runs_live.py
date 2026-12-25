@@ -15,9 +15,9 @@ once (workspace.live_max) sets a limit; then a start waits in line for a slot. A
 waiting for a person) for an hour (workspace.live_idle_minutes: the tool's prompt cache is gone then; 10
 minutes once the ticket is in Review, Done or Dropped, ORCH-4721; such a session does not count toward the
 limit, nor does one idle while it only waits for pull request checks) is closed on the next `orch run` call
-(there is no daemon), but never while it runs a wait on pull request checks (that wait merges on green,
-ORCH-221) unless it was idle for a day; its session id stays on the ticket, so the next start continues it,
-unless the ticket was finished or a day passed (ORCH-4721).
+(there is no daemon), but never while a command it started still runs (ORCH-221, ORCH-5918) unless it was
+idle for a day (the ticket then names what was stopped); its session id stays on the ticket, so the next
+start continues it, unless the ticket was finished or a day passed (ORCH-4721).
 Nothing here reads the screen to decide anything, with one exception: a run still "starting" (no hook has
 fired) is checked against the adapter's live.screens (a screen the tool shows before it is up). The run's
 own wrapper passes the harmless first-run ones (theme, notes, trust of the `orch init` folder) with the
@@ -386,15 +386,16 @@ def _waits_on_time_or_work(root: Path, rec: dict) -> bool:
     return False
 
 
-def _runs_check_wait(rec: dict) -> bool:
-    """The agent runs a wait on pull request checks (orch ref wait, orch github wait) right now. The tool
-    says idle once it put the wait in the background and ended its turn, but the wait still merges on green
-    and wakes it: such a session is not closed for being idle (ORCH-221). The wait ends by its own timeout."""
+def _running_commands(rec: dict) -> list[str]:
+    """Short names of the commands the agent runs through its shell tool right now (a render, a test run, a
+    wait on pull request checks). The tool says idle once it put one in the background and ended its turn,
+    but closing the session would kill it and lose its work (ORCH-221, ORCH-5918). Empty on Windows, where
+    orch cannot list processes."""
     from orch import runwatch  # runwatch imports this module
 
     with contextlib.suppress(Exception):
-        return runwatch.runs_check_wait(rec.get("agent_pid"))
-    return False
+        return [c["label"] for c in runwatch.tool_commands(rec.get("agent_pid"))]
+    return []
 
 
 def _keeps_busy(root: Path, rec: dict) -> bool:
@@ -434,6 +435,7 @@ def oneshot_alive(root: Path, live: list[dict] | None = None) -> list[dict]:
     for r in records(root):
         if (
             r.get("mode") == "live"
+            or r.get("spare")  # it works on a spare computer (ORCH-5363)
             or runs.state(r) != "alive"
             or tickets.is_general(root, r["ticket"])
             or tickets.is_manager(root, r["ticket"])
@@ -810,6 +812,17 @@ def again(
     return out
 
 
+def refuse_closed(root: Path, tid: str) -> None:
+    """No helper starts on a Done or Won't do ticket (ORCH-4787, ORCH-5698): said with the way to open it."""
+    status = _status(root, tid)
+    if status in tickets.CLOSED:
+        n = ref(root, tid)
+        raise Refused(
+            f"No helper started: {n} is closed ({tickets.STATUS_WORDS[status]}). "
+            f"To work on it again, open it first: orch ticket status {n} ready"
+        )
+
+
 def _queue_for_slot(
     root: Path,
     tid: str,
@@ -824,13 +837,7 @@ def _queue_for_slot(
     the work (a person's Start always wins over Prepare).
     start: how it starts (again()); queued again, the newer choices are added to the kept ones.
     A closed ticket never starts from the line (waiting_line), so it is refused in plain words (ORCH-4787)."""
-    status = _status(root, tid)
-    if status in tickets.CLOSED:
-        n = ref(root, tid)
-        raise Refused(
-            f"No helper started: {n} is closed ({tickets.STATUS_WORDS[status]}). "
-            f"To work on it again, open it first: orch ticket status {n} ready"
-        )
+    refuse_closed(root, tid)
     with runs.locked(root, tid):
         items = runs._pending_read(root, tid)
         mine = [i for i in items if i.get("via") == "slots" and not i.get("delivered_at")]
@@ -3112,7 +3119,8 @@ def cleanup(root: Path) -> list[str]:
     sessions whose claim is gone (no daemon: this runs on every `orch run` call). The limit is [workspace]
     live_idle_minutes, an hour by default (the tool's prompt cache is gone by then), and FINISHED_IDLE_SECONDS
     once the ticket is in Review, Done or Dropped (ORCH-4721). The session id stays on the ticket: Continue
-    resumes it, unless the ticket was finished or it was idle for a day (runs._session_over)."""
+    resumes it, unless the ticket was finished or it was idle for a day (runs._session_over). A session with
+    a command still running, or helpers of its own, stays open until that ends, at most a day."""
     drop_unread_env_files(root)
     limit = idle_seconds(root)
     closed = []
@@ -3147,8 +3155,9 @@ def cleanup(root: Path) -> list[str]:
         if not idle > lim:
             continue  # not due: the costly looks below (its transcript, up to 16 MB) wait (ORCH-3723)
         over = idle > max(limit, runs.SESSION_IDLE_MAX)  # ORCH-4721: idle a day ends it whatever still runs
-        if not over and _runs_check_wait(rec):
-            continue  # it waits for pull request checks on purpose: a close would kill the merge (ORCH-221)
+        running = _running_commands(rec)
+        if not over and running:
+            continue  # a command it started still runs: a close would kill it (ORCH-221, ORCH-5918)
         if not over and _keeps_busy(root, rec):
             continue  # its own helpers still run in the background, or a person talks to it (ORCH-267)
         if _claim_close(root, rec, short and idle <= limit):
@@ -3158,6 +3167,10 @@ def cleanup(root: Path) -> list[str]:
                 _unclaim_close(root, rec)
                 continue
             closed.append(tid)
+            if running:  # only after the day limit: say what was stopped with it
+                with contextlib.suppress(Exception):
+                    text = f"Helper ended after a day idle. Stopped with it: {', '.join(running)}"
+                    tickets.log(root, tid, text, "orch")
     start_waiting(root)  # a ticket that moved to Review/Done/Dropped may have freed a slot
     return closed
 

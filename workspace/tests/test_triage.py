@@ -263,3 +263,12 @@ def test_note_fits_and_names_the_commands(proj, started):
     assert len(note) <= 2000
     for cmd in ("--superseded-by", "ticket edit ID --parent", "--epic", "orch log ID"):
         assert cmd in note, cmd
+
+
+def test_one_step_is_said_in_the_singular(proj):
+    one = _mk(proj, "One step", description="x", checklist=[{"id": "c1", "text": "a", "done": True}])
+    two = _mk(proj, "Two of them", description="y",
+              checklist=[{"id": f"c{i}", "text": "a", "done": True} for i in (1, 2)])  # fmt: skip
+    text = triage.list_text(triage.collect(proj, T))
+    assert f"{one['key']}: 1 step is done but it is still open" in text
+    assert f"{two['key']}: all 2 steps are done but it is still open" in text

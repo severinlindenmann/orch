@@ -42,6 +42,9 @@ helper can run on) keeps budget_hold from holding every start while one of them 
 reading says otherwise, so starts resume by themselves at the reset even when the numbers lag.
 A file older than BUDGET_FRESH_SECONDS counts as unknown. Every start is a line in the ticket's history.
 
+A build ticket that waits because every place here is taken goes to a spare computer when the person set one
+up (run, spare_auto; ORCH-5363).
+
 While every account is at its weekly or 5-hour limit, no helper starts by itself at all (budget_hold,
 runs_live._held): starts wait in line and go by themselves after the first reset. A person's own start is not
 held (R8.6). The Usage add-on says it once on the dashboard and the phone (its all-at-limit card).
@@ -575,6 +578,20 @@ def _said(root: Path, tid: str, line: str) -> bool:
 
 
 def run(root: Path, dry_run: bool = False, now: float | None = None, load=None) -> dict:
+    """One pass (_pass), then a build ticket that still waits because this computer has no place for it goes
+    to a spare computer (spare_auto, ORCH-5363; off until the person sets it up): res["spare"]."""
+    res = _pass(root, dry_run, now, load)
+    if not res.get("on") or dry_run or res["target"] < res["most"]:  # fewer by budget: nothing more starts
+        return res
+    if res["held"] or res["running"] + len(res["started"]) >= res["target"]:
+        from orch import spare_auto
+
+        with contextlib.suppress(Exception):  # an extra: it never breaks the pass
+            res["spare"] = spare_auto.offer(root, {c["ticket"] for c in res["started"]})
+    return res
+
+
+def _pass(root: Path, dry_run: bool, now: float | None, load) -> dict:
     """One pass: {"on", "running", "target", ..., "started": [{"ticket", "key", "rank"}], "would": [...],
     "promoted": [{"ticket", "key"}], "tried": [ticket ids]} (promoted: moved from Backlog to Ready, refill;
     tried: every start asked for, also a refused one)."""
@@ -645,6 +662,8 @@ def text(res: dict, dry_run: bool = False) -> str:
     if res.get("promoted"):
         verb = "would move to To do: " if dry_run else "moved to To do: "
         head += f"; {verb}" + ", ".join(c["key"] for c in res["promoted"])
+    if res.get("spare"):
+        head += f"; offered to a spare computer: {res['spare']['key']}"
     if res["held"]:
         return f"{head}; no new helper: {res['held']}."
     picked = res["would"] if dry_run else res["started"]

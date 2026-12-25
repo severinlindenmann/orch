@@ -49,6 +49,7 @@
           "may": { "enum": ["own", "wider", "tell"], "description": "What rules may do there. Other computers: tell (step 3 only reads)." },
           "state": { "enum": ["up", "down", "stopped", "unknown"], "description": "down: did not answer (its other alerts are quiet); stopped: a VM Monitor never starts." },
           "checked_at": { "$ref": "#/$defs/time" },
+          "down_since": { "$ref": "#/$defs/time", "description": "state down only: the first look without an answer (ORCH-4922)." },
           "problem": { "type": "string", "maxLength": 200, "description": "Why there are no numbers, in plain words." },
           "four": {
             "type": "object",
@@ -98,6 +99,7 @@
           "target": { "type": "string", "description": "computer:this, disk:<id>, folders:<entry>, programs:<rule>[:<ticket>], service:<name>; other computers: computer:<name>, disk:<name>/<id>." },
           "label": { "type": "string" },
           "do": { "enum": ["tell", "suggest", "hold_starts", "stop", "clean"] },
+          "metric": { "type": "string", "description": "What the rule watches (ORCH-4922), e.g. down, free_gb." },
           "value": { "$ref": "#/$defs/num" },
           "since": { "$ref": "#/$defs/time" },
           "ticket": { "type": ["string", "null"] },

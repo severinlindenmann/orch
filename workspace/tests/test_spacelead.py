@@ -354,3 +354,13 @@ def test_a_fresh_lead_run_starts_with_the_leads_own_text(proj, space):
     tid = spacelead.ensure(proj, space["id"], H)
     p = runs.plan(proj, tid, agent="claude", mode="oneshot")["prompt"]
     assert 'lead helper of the space "World Trip"' in p and "--propose" in p
+
+
+@pytest.mark.parametrize("status", ["review", "done"])
+def test_a_ticket_finished_with_patch_reports_once(proj, space, run, status):
+    """ORCH-5449: orch ticket patch (and the Board) moved it without telling the lead."""
+    tid = in_space(run, space)
+    for _ in range(2):  # the second time it is finished already: nothing new
+        rev = tickets.load(proj, tid)["revision"]
+        ok(run, "ticket", "patch", tid, "--if-revision", str(rev), json.dumps({"status": status}))
+    assert [h["report"]["event"] for h in lead_lines(proj, space["id"])] == ["finished"]
