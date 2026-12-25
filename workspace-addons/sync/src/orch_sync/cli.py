@@ -94,7 +94,7 @@ def copy_line(c):
         line += f" Left out: {c['left_out']} links or files named like a key."
     if c["last_error"]:
         line += f" Problem: {c['last_error']}"
-    if not c["code_seen"]:
+    if not c["code_seen"] and not c.get("key_damaged"):
         line += " Write down your recovery code, without it nobody can read the copy: orch sync copy code"
     return line
 
