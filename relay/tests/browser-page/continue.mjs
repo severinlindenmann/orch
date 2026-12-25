@@ -74,7 +74,7 @@ try {
   const loaded = page.waitForResponse((r) => r.url().endsWith('/v1/phone/settings') && r.request().method() === 'GET');
   await page.getByRole('button', { name: 'Settings' }).click();
   await loaded;
-  await page.locator('.switch[disabled]').first().waitFor({ state: 'detached' });
+  await page.locator('.switch[data-set="mute_all"]:not([disabled])').waitFor();
   await page.getByRole('button', { name: 'Sign out all browsers' }).waitFor();
   await page.getByRole('button', { name: 'Sign out all browsers' }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${OUT}/settings-signout-all-1280.png` });
