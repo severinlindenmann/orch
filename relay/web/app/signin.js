@@ -10,7 +10,10 @@
   // "this browser had a web sign-in": a session gone on the next start means the admin or the relay ended it
   const WEBMARK = 'orch.app.web';
   const webMark = (on) => { try { if (on) localStorage.setItem(WEBMARK, '1'); else localStorage.removeItem(WEBMARK); } catch (_) { /* private window */ } };
-  const hadWeb = () => { try { return localStorage.getItem(WEBMARK) === '1'; } catch (_) { return false; } };
+  const hadWeb = () => { try { return !!localStorage.getItem(WEBMARK); } catch (_) { return false; } };
+  // a cut browser keeps a mark that says why, but never opens kept data offline, also when a wipe did not finish
+  const keptWeb = () => { try { return localStorage.getItem(WEBMARK) === '1'; } catch (_) { return false; } };
+  const markCut = () => { try { if (hadWeb()) localStorage.setItem(WEBMARK, 'cut'); } catch (_) { /* private window */ } };
   // signed out or cut: the keys, the kept feed, the pictures and what the page shows all go
   // the large view of a sent picture keeps nothing once it is closed or the person is signed out
   function pictureClear() {
@@ -19,8 +22,11 @@
     img.removeAttribute('src'); img.alt = ''; dlg.querySelector('h2').textContent = '';
     get.dataset.download = ''; delete get.dataset.name;
   }
+  // A cut keeps a web mark until the next sign-in: the open page often notices it first, while nobody looks, and
+  // the page loaded again must still say why (ORCH-5839).
   function endSession(state) {
-    webMark(false); feedReset(); feedForget(); dropDev(); keysDrop(); blobsDrop(); offlineForget();
+    if (state === 'cut') markCut(); else webMark(false);
+    feedReset(); feedForget(); dropDev(); keysDrop(); blobsDrop(); offlineForget();
     DEV = null; DKEY = null; MEMKEY = null; clearInterval(timer);
     Object.assign(D, { ws: [], tickets: [], questions: [], messages: [], thread: [], loaded: false });
     for (const id of ['b-list', 'b-thread']) { const el = document.getElementById(id); if (el) el.innerHTML = ''; }
@@ -32,14 +38,29 @@
   function cut() { endSession('cut'); }
 
   let timer = null, busy = false;
-  async function refresh(withThread) {
+  // ifNew: draw only when something new was read, so a page somebody is using is not drawn again for nothing
+  async function refresh(withThread, ifNew) {
     if (busy || !DEV) return;
     busy = true;
     try {
       if (F.conn !== 'live' && !F.filling) await feedCatchUp().catch((e) => { if (e instanceof Cut) throw e; }); // the stream is down: read the feed here
-      await loadAll(); if (withThread !== false) await loadThread(); render();
-      snapSave(); pushStateSave(); if (P.out.length) outboxFlush();
+      const was = ifNew ? D.sig + JSON.stringify(D.thread) : '';
+      await loadAll(); if (withThread !== false) await loadThread();
+      if (!ifNew || was !== D.sig + JSON.stringify(D.thread)) render();
+      badgeAgain(); snapSave(); pushStateSave(); if (P.out.length) outboxFlush();
     } catch (e) { if (e instanceof Cut) cut(); } finally { busy = false; }
+  }
+  // The live stream says something came in the old format (ORCH-4939): read it now, at most once a second; a read
+  // that is already running may have missed it, so another one follows it.
+  let soon = null, lastSoon = 0;
+  function refreshSoon() {
+    if (soon) return;
+    soon = setTimeout(() => {
+      soon = null;
+      if (!DEV || document.hidden) return; // a hidden page reads again when it is shown
+      if (busy || !D.loaded) return refreshSoon();
+      lastSoon = Date.now(); refresh(true, true);
+    }, Math.max(100, lastSoon + 1000 - Date.now()));
   }
   async function startApp(welcome) {
     setState('app');
@@ -105,7 +126,11 @@
     setState('joining');
     try {
       const r = await fetch('/app/signin/finish', { method: 'POST', headers: webHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ code, state, code_verifier: p.verifier, shared: p.shared }), credentials: 'same-origin', cache: 'no-store' });
-      if (!r.ok) return signinError('Sign-in did not work. Press Sign in again.');
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        // switched off by the admin: trying again cannot help, so the relay's sentence says who can (ORCH-5287)
+        return signinError((j.error === 'devices_off' && j.message) || 'Sign-in did not work. Press Sign in again.');
+      }
       const me = await meWeb();
       if (!me || me.kind !== 'web') return signinError('Sign-in did not work. Press Sign in again.');
       if (DEV && !DEV.web) { dropDev(); keysDrop(); } // the old browser link on this browser is no longer needed
@@ -113,7 +138,7 @@
     } catch (_) { return signinError('Sign-in did not work. Check the connection and press Sign in again.'); }
   }
   async function startWeb(me, welcome) {
-    DEV = { id: me.device, name: me.person ? me.person + ' · ' + me.name : me.name, web: true };
+    DEV = { id: me.device, name: me.person ? me.person + ' · ' + me.name : me.name, web: true, own: me.devices || [] };
     SHARED = !!me.shared;
     webMark(!SHARED);
     if (SHARED) { await feedForget(); await keysDrop(); await offlineForget(); }
@@ -125,7 +150,7 @@
     await startApp(false);
     if (welcome) toast('You are signed in' + (SHARED ? '. Nothing is kept on this computer.' : '.'));
   }
-  // A fresh authenticator code for Always, a command approval, Merge, or a new key (resolves true when accepted).
+  // A fresh authenticator code for Always, a command approval, Put it live, or a new key (resolves true when accepted).
   function stepUp() {
     return new Promise((ok) => {
       const d = $('#stepup'), f = d.querySelector('form'), err = d.querySelector('[data-stepup-error]');

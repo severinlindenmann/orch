@@ -14,7 +14,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from orch import modelpick, runs, runs_live, tickets
+from orch import modelpick, runs, runs_live, ticketindex, tickets
 
 SCREEN_LINES = 40
 SCREEN_MAX_LINES = 500
@@ -672,6 +672,7 @@ def line(info: dict) -> str:
     return ""
 
 
+@ticketindex.reuse()  # every helper asks for its sub-tickets: one look at the ticket files for all of them
 def list_runs(root: Path) -> list[dict]:
     """Every run this workspace knows (alive or ended without finishing), newest first."""
     records = runs_live.records(root)
@@ -785,7 +786,7 @@ def screen(root: Path, tid: str, lines: int = SCREEN_LINES) -> dict:
     name = runs_live.ref(root, tid)
     if rec and rec.get("mode") != "live":
         if not rec.get("log"):
-            raise Refused(f"The agent on {name} works one step at a time, so there is no screen to show.")
+            raise Refused(f"The helper on {name} works one step at a time, so there is no screen to show.")
         rows = log_tail(root, rec, lines)
         return {
             "ticket": tid,

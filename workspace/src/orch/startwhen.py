@@ -8,7 +8,9 @@ The wait is the existing one, `waiting_on {kind: ticket, ref}`, with two more fi
 Dropped is never a hit for a wait with `on`: the waiting ticket stays Waiting and gets one question with
 "Start anyway" and "Drop it too" (kind QUESTION_KIND). An unknown ref gives the same question after a day,
 with "Start anyway" and "Remove the wait". Once asked, the ticket waits on that question, so the watcher
-never asks twice. The answer is acted on here (after_answer), never by a helper.
+never asks twice. The answer is acted on here (after_answer), never by a helper. An answer in the person's own
+words (none of the answers) does nothing: the ticket keeps waiting and the same question is asked again, with
+one line that says so (ORCH-5397).
 
 Setting a wait refuses: waiting on itself, on a Dropped ticket, a loop (the other ticket already waits on
 this one, directly or through others), and a wait whose event already happened (nothing to wait for).
@@ -205,6 +207,19 @@ def question(t: dict, why: str, other: str) -> tuple[str, list[str]]:
     return f"{other} is not found. Start {key} anyway, or remove the wait?", [START, REMOVE]
 
 
+NOTHING_STARTED = "Nothing was started"
+
+
+def nothing_started(t: dict, q: dict) -> str:
+    """ORCH-5397: the line for an answer that is none of the question's answers (tickets.answer asks the
+    same question again as `q`): what happened, and which answers do something."""
+    a, b = q["options"]
+    return (
+        f"{NOTHING_STARTED}: {_key(t)} still waits. "
+        f'Only "{a}" or "{b}" do something; asked again as {q["id"]}.'
+    )
+
+
 def ask(root: Path, t: dict, w: dict, why: str, other: str, by: str) -> bool:
     """Put the one question on the waiting ticket, under its lock only if it still waits on the same ref.
     Returns True when asked."""
@@ -224,29 +239,21 @@ def ask(root: Path, t: dict, w: dict, why: str, other: str, by: str) -> bool:
     return True
 
 
-def _forget(root: Path, tid: str, ref: str, by: str, again: bool = False) -> dict:
-    """ORCH-4850: one of several waits (kept through the question) is settled by the answer: only it goes.
-    again: nothing starts now, so the ticket waits on the others at once, not only after a run."""
+def _wait_again(root: Path, tid: str, by: str) -> bool:
+    """ORCH-4850: the wait the question was about is gone and nothing starts now, so the ticket waits on its
+    other waits at once, not only after a run (tickets._keep_waits_after_question). False: it has none."""
     from orch import tickets
 
     def op(ticket):
-        ws = tickets.waits_of(ticket) if "waits" in ticket else []
-        left = [w for w in ws if not (w.get("kind") == "ticket" and w.get("ref") == ref)]
-        if len(left) == len(ws):
+        left = tickets.waits_of(ticket) if "waits" in ticket else []
+        if not left or ticket.get("status") != "ready":
             return tickets.NO_WRITE
-        if left:
-            ticket["waits"] = left
-        else:
-            ticket.pop("waits", None)
-        words = "; ".join(tickets.wait_words(w) for w in left)
-        if left and again and ticket.get("status") == "ready":
-            ticket["status"], ticket["waiting_on"] = "waiting", tickets.wait_head(left)
-        tickets.add_history(
-            ticket, by, f"No longer waits on ticket {ref}" + (f"; it still waits {words}" if left else "")
-        )
-        return None
+        ticket["status"], ticket["waiting_on"] = "waiting", tickets.wait_head(left)
+        words = "; ".join(tickets.wait_words(w, root) for w in left)
+        tickets.add_history(ticket, by, f"Waiting again {words}")
+        return True
 
-    return tickets.apply_op(root, tid, op, by=by)[0]
+    return tickets.apply_op(root, tid, op, by=by)[1] is True
 
 
 def after_answer(root: Path, tid: str, q: dict, by: str) -> str | None:
@@ -269,15 +276,15 @@ def after_answer(root: Path, tid: str, q: dict, by: str) -> str | None:
         tickets.set_status(root, tid, "dropped", by)
         return None
     if ans == REMOVE:
-        t = _forget(root, tid, ref, by, again=True)
-        if tickets.active_waits(t):
-            return None  # it waits on its other waits again
+        if _wait_again(root, tid, by):
+            return None
+        t = tickets.load(root, tid)
         if t.get("status") == "waiting":
             tickets.wait(root, tid, None, None, by, clear=True)
         return None
     if ans != START:
         return None
-    t = _forget(root, tid, ref, by)
+    t = tickets.load(root, tid)
     if t.get("status") == "waiting":
         tickets.wait(root, tid, None, None, by, clear=True)
     word = "was dropped" if sw.get("why") == "dropped" else "is not found"

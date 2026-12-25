@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark">
+<title>Review by keyboard · orch master fixture</title>
+<!-- ORCH-5119: the real master scripts and styles, nothing page-local. Used by tests/review_keyboard.cjs. The Review
+     deck in the shell: a one-tap question, a pick-then-use question, a draft with links, each longer than a small window. -->
+<link rel="stylesheet" href="../../static/tokens.css"><link rel="stylesheet" href="../../static/components.css"><link rel="stylesheet" href="../../static/motion.css"><link rel="stylesheet" href="../../static/widgets.css"><link rel="stylesheet" href="../../static/interaction.css">
+<script src="../../static/icons.js"></script><script src="../../static/motion.js"></script><script src="../../static/overlay.js"></script><script src="../../static/components.js"></script><script src="../../static/widgets.js"></script>
+</head><body class="has-shell">
+<div class="shell">
+  <nav class="sidebar" aria-label="Side menu"><a href="#home">Home</a></nav>
+  <div class="shell-body">
+    <header class="topbar"><span class="meta breadcrumb">Review</span></header>
+    <main class="page" id="main"><h1>Review</h1><section id="deck"></section></main>
+  </div>
+</div>
+<div class="lbar" id="live-bar"><strong>Focus</strong></div>
+<nav class="tabbar" aria-label="Main pages"><a href="#home">Home</a><a href="#review">Review</a><a href="#tickets">Tickets</a></nav>
+<script>
+const opts = names => ({ type: 'options', options: names.map((title, i) => ({ id: title, title, suggested: !i, text: 'Room for 14 people, a quiet corner and a menu for everyone.', why: i ? '' : 'it is close to the office' })) });
+const cards = [
+  { id: 'one', kind: 'choice', kindLabel: 'Choose', ticket: 'PIL-1', ticketId: 't1', ticketTitle: 'Team lunch', oneTap: true, title: 'Where do we book the team lunch?', then: 'The helper books the table.', preview: opts(['Seehaus', 'Pilatus Stube', 'Bahnhof Buffet', 'Alte Post']) },
+  { id: 'two', kind: 'choice', kindLabel: 'Choose', ticket: 'PIL-2', ticketId: 't2', ticketTitle: 'Export button', title: 'Which name for the export?', then: 'The helper uses the name you pick.', preview: opts(['Export', 'Download', 'Save a copy']) },
+  { id: 'three', kind: 'draft', kindLabel: 'Draft', ticket: 'PIL-3', ticketId: 't3', ticketTitle: 'Newsletter', title: 'Words for the newsletter', then: 'The helper sends it to the printer.', preview: { type: 'doc', heading: 'Spring', paras: ['One.', 'Two.', 'Three.'] } },
+  { id: 'four', kind: 'draft', kindLabel: 'Draft', ticket: 'PIL-4', ticketId: 't4', ticketTitle: 'Invitation', title: 'Words for the invitation', preview: { type: 'doc', heading: 'Invitation', paras: ['Come by.'] } },
+];
+window.decided = [];
+window.deck = UI.swipeDeck(document.getElementById('deck'), cards, { mode: 'desk', decisionFirst: true, canDiscard: () => true, ticketLink: () => '#ticket',
+  start: +new URLSearchParams(location.search).get('start') || 0, onDecide: (it, verdict) => window.decided.push(it.id + ':' + verdict) });
+</script>
+</body></html>

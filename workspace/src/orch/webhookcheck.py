@@ -423,8 +423,9 @@ def check_call(root: Path, mid: str, wid: str, tid: str, raw: str, by: str) -> d
 
 
 def _hold(root: Path, wid: str, tid: str, raw: str, reasons: list[str], by: str) -> dict:
-    """The card for a held call (or a dropped one past OPEN_MAX). The ticket keeps waiting on its webhook:
-    asking would make it wait on the card instead, and a later call would then wake nothing."""
+    """The card for a held call (or a dropped one past OPEN_MAX). The ticket keeps waiting on what it waited
+    on (its webhook, a time): asking would make it wait on the card instead, and a later call or the time
+    would then wake nothing."""
     t = tickets.load(root, tid)
     if _open_cards(t) >= OPEN_MAX:
         tickets.apply_op(
@@ -436,9 +437,7 @@ def _hold(root: Path, wid: str, tid: str, raw: str, reasons: list[str], by: str)
             by=tickets.SYSTEM,
         )
         return {"state": "dropped"}
-    # every wait it has, when one of them is outside: `waiting_on` alone may show another one (the time)
-    waits = tickets.active_waits(t)
-    outside = any(w.get("kind") == "external" for w in waits)
+    wait = t.get("waiting_on") if isinstance(t.get("waiting_on"), dict) else None
     shown = shown_text(raw)
     cut = len(clean_untrusted(str(raw), SHOWN_MAX + 1)) > SHOWN_MAX
     show = not tickets._asks_for_secret(shown)
@@ -450,11 +449,11 @@ def _hold(root: Path, wid: str, tid: str, raw: str, reasons: list[str], by: str)
         _, q = tickets.ask(
             root, tid, _card_text(wid, shown, cut, reasons, False), [RELEASE, DROP], DROP, by, kind=KIND
         )
-    if outside:
+    if tickets.plain_wait(wait):  # ORCH-5473: a time or any other wait it set, not only its webhook
 
         def back(tk):
             if tk.get("status") == "waiting":
-                tk["waiting_on"] = tickets.wait_head(tickets.waits_of(tk) or waits)
+                tk["waiting_on"] = wait
 
         tickets.apply_op(root, tid, back, by=tickets.SYSTEM)
     return {"state": "held", "question": q["id"], "text": shown}

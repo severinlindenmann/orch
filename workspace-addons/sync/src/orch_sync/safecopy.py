@@ -33,11 +33,15 @@ INDEX = (
     "run/sync/copy-index.json"  # what each file looked like at the last copy, so unchanged ones are not read
 )
 LOCK = "run/sync/copy.lock"
+ASKED = "run/sync/copy-asked"  # there = the person pressed Copy now; the next copy takes it away
 KEY = "sync-copy.json"  # in .orch/secrets/: {id, code, seen}
 # own-lines: which history lines this computer's person wrote (orch.history), so they read the same after a restore
 TOPS = ("tickets", "evidence", "chat", "run/own-lines")
 COUNTER = "ticket-counter.json"
 PART = 8 * 1024 * 1024  # a file is read and encrypted in parts of this size, never whole
+ICLOUD = "Library/Mobile Documents/com~apple~CloudDocs"
+_USER = os.environ.get("USER") or "-"
+DISKS = ("/Volumes", f"/media/{_USER}", f"/run/media/{_USER}")  # where macOS and Linux show a plugged-in disk
 KEEP = 14  # how many daily copies stay
 EVERY = 24 * 3600
 RETRY = 3600  # after a failed try
@@ -55,8 +59,30 @@ Nobody can read it without the recovery code.
 
 Get it back on a new computer: install orch, set up an empty workspace, turn on Backup, then run
   orch sync copy restore "<this folder>"
-and type the recovery code. Do not rename or change the files in here.
+and type the recovery code. Settings, logins and keys are not in here: you set those again.
+Do not rename or change the files in here.
 """
+
+
+class NotThere(repo.Refused):
+    """The copy's folder is gone. `plain` says it for a page, where no command helps."""
+
+    def __init__(self, text, plain):
+        super().__init__(text)
+        self.plain = plain
+
+
+class KeyDamaged(repo.Refused):
+    """The key's file is there, but what is in it is not a key (ORCH-5508). Trying again never helps: the way on is
+    a new copy with a new key, which only a chosen folder starts (turn_on). `plain` says it for a page."""
+
+    def __init__(self):
+        way = "start a new copy with a new recovery code. The copies made so far still open with the code you wrote down."
+        super().__init__(
+            f"The key of the encrypted copy is damaged (.orch/secrets/{KEY}), so no new copy can be made. "
+            f"Run orch sync copy on <folder> to {way}"
+        )
+        self.plain = f"The key of the encrypted copy is damaged, so no new copy can be made. Choose the folder again to {way}"
 
 
 class Stopped(Exception):
@@ -128,19 +154,36 @@ class Box:
             return None
 
 
-def _key(root, create=False):
+def _key(root, create=False, renew=False):
+    """The key, or None when there is none yet. renew: a damaged key's file is set aside under a new name (never
+    deleted: it may still hold the old code) and a new key is made; only turn_on asks for that."""
     repo.safe(root, f"secrets/{KEY}")  # no link on the way
     p = net.secrets_dir(Path(root)) / KEY
     if p.exists():
-        rec = net.read_json(p, None)
+        try:
+            text = p.read_text(encoding="utf-8")
+        except OSError:  # held by another program right now (antivirus, a sync app): the key itself is fine
+            raise repo.Refused(
+                f"The key of the encrypted copy can't be read right now: .orch/secrets/{KEY}. Try again."
+            ) from None
+        except ValueError:
+            text = ""
+        try:
+            rec = json.loads(text)
+        except ValueError:
+            rec = None
         if (
             isinstance(rec, dict)
             and isinstance(rec.get("code"), str)
             and re.fullmatch(r"[0-9a-f]{8}", str(rec.get("id")))
         ):
             return rec
-        # never replaced by a new one: the copies in the folder need the old code
-        raise repo.Refused(f"The key of the encrypted copy can't be read: .orch/secrets/{KEY}")
+        # never replaced by itself: the copies in the folder need the old code
+        if not (create and renew):
+            raise KeyDamaged
+        procs.replace(
+            p, p.with_name(f"sync-copy.damaged-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}.json")
+        )
     if not create:
         return None
     raw = base64.b32encode(os.urandom(CODE_BYTES)).decode()
@@ -153,14 +196,88 @@ def _key(root, create=False):
     return rec
 
 
-def recovery_code(root):
-    """The code for the person's own eyes; remembers that it was shown (until then Needs reminds them)."""
+def recovery_code(root, seen=True):
+    """The code for the person's own eyes; remembers that it was shown (until then Needs reminds them). The page
+    asks with seen=False and says it once the person pressed "I wrote it down" (written_down)."""
     rec = _key(root)
     if not rec:
         raise repo.Refused("There is no encrypted copy yet. Turn it on: orch sync copy on <folder>")
-    if not rec.get("seen"):
+    if seen and not rec.get("seen"):
         net.write_json(net.secrets_dir(Path(root)) / KEY, {**rec, "seen": True}, private=True)
     return rec["code"]
+
+
+def written_down(root):
+    recovery_code(root)
+    return status(root)
+
+
+# ------------------------------------------------------------------ places a person can pick
+
+
+def _writable(p):
+    try:
+        return p.is_dir() and os.access(p, os.W_OK)
+    except OSError:
+        return False
+
+
+def _inside(folder):
+    """The folders in `folder`, by name; none when it is not there or may not be read."""
+    try:
+        return sorted(p for p in Path(folder).iterdir() if not p.name.startswith(".") and p.is_dir())
+    except OSError:
+        return []
+
+
+def _cloud_name(name):
+    """ "OneDrive-Personal" -> "OneDrive (Personal)", "GoogleDrive-me@x.ch" -> "Google Drive (me@x.ch)"."""
+    kind, _, account = name.partition("-")
+    kind = {"GoogleDrive": "Google Drive"}.get(kind, kind)
+    return f"{kind} ({account})" if account else kind
+
+
+def places():
+    """[{name, folder, kind}]: cloud drives and disks found here that orch can write to. Looks at names only."""
+    home, out = Path.home(), []
+
+    def add(name, folder, kind):
+        if _writable(folder) and all(o["folder"] != str(folder) for o in out):
+            out.append({"name": name, "folder": str(folder), "kind": kind})
+
+    add("iCloud Drive", home / ICLOUD, "cloud")
+    for p in _inside(home / "Library/CloudStorage"):
+        # Google Drive's own top folder takes no files; its "My Drive" (in the computer's language) does
+        add(_cloud_name(p.name), p if _writable(p) else next(filter(_writable, _inside(p)), p), "cloud")
+    if not any(o["name"].startswith("OneDrive") for o in out):
+        for var in ("OneDriveCommercial", "OneDriveConsumer", "OneDrive"):  # Windows sets these
+            if os.environ.get(var):
+                add("OneDrive", Path(os.environ[var]), "cloud")
+    if not any(o["name"].startswith("Dropbox") for o in out):
+        add("Dropbox", home / "Dropbox", "cloud")
+    for base in DISKS:
+        for p in _inside(base):
+            if not p.is_symlink() and p.is_mount():
+                add(p.name, p, "disk")
+    return out[:20]
+
+
+def example():
+    """How a whole path looks on this computer, for the field where the person types one."""
+    return str(Path.home() / "Documents" / "Copies")
+
+
+def place_name(folder):
+    """The folder as a person knows it: "iCloud Drive", "iCloud Drive, Backup", else its path."""
+    chosen = Path(folder)
+    for o in places():
+        base = Path(o["folder"]).resolve()
+        name = f"Disk “{o['name']}”" if o["kind"] == "disk" else o["name"]
+        if chosen == base:
+            return name
+        if base in chosen.parents:
+            return f"{name}, {chosen.relative_to(base).as_posix()}"
+    return str(folder)
 
 
 # ------------------------------------------------------------------ settings
@@ -195,7 +312,11 @@ def turn_on(root, folder, now=None):
         raise repo.Refused(
             "Pick a folder outside this workspace, so the copy survives when the workspace is lost."
         )
-    rec = _key(root, create=True)
+    try:
+        rec, renewed = _key(root, create=True), False
+    except KeyDamaged:
+        # the person chose a folder: the way on from a damaged key. Its file stays beside the new one.
+        rec, renewed = _key(root, create=True, renew=True), True
     target = _target(root, chosen, rec)
     try:
         target.mkdir(exist_ok=True)
@@ -203,31 +324,61 @@ def turn_on(root, folder, now=None):
     except OSError as e:
         raise repo.Refused(f"orch can't write in {chosen} ({e.strerror}). Pick another folder.") from None
     old = settings(root)
-    if not old or old["folder"] != str(chosen):
-        _save(root, SETTINGS, {"folder": str(chosen), "since": _iso(now or time.time())})
-        _save(root, STATE, {})  # a new place: the first copy there is due now
+    if renewed or not old or old["folder"] != str(chosen):
+        _save(
+            root,
+            SETTINGS,
+            {"folder": str(chosen), "since": _iso(now or time.time()), "place": place_name(chosen)},
+        )
+        _save(root, STATE, {})  # a new place or a new key: the first copy there is due now
     return status(root)
 
 
 def turn_off(root):
     """Stops the daily copy. The folder and the key stay, so what was copied can still be read."""
     repo.safe(root, SETTINGS).unlink(missing_ok=True)
+    repo.safe(root, ASKED).unlink(missing_ok=True)
     return status(root)
+
+
+def ask_now(root):
+    """Copy now, by the background loop: a copy can take longer than a click may wait."""
+    if not is_on(root):
+        raise repo.Refused("The encrypted copy is off. Turn it on first.")
+    repo.local_dir(root)
+    repo.safe(root, ASKED).touch()
+
+
+def asked(root):
+    return repo.safe(root, ASKED).is_file()
+
+
+def copying(root):
+    """A copy is being made right now (its lock has a living owner)."""
+    p = repo.safe(root, LOCK)
+    try:
+        return p.is_file() and not procs.owner_dead(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
 
 
 def status(root):
     s, state = settings(root), _read(root, STATE)
+    damaged = False
     try:
-        rec, problem = _key(root), None
+        rec, error, problem = _key(root), None, None
     except (repo.Refused, OSError) as e:
-        rec, problem = None, str(e)
+        rec, error, problem, damaged = None, str(e), getattr(e, "plain", None), isinstance(e, KeyDamaged)
     return {
         "on": bool(s),
         "folder": s["folder"] if s else None,
         "since": s.get("since") if s else None,
         **{k: state.get(k) for k in ("last_ok", "last_try", "files", "bytes", "left_out")},
-        "last_error": problem or state.get("last_error"),
+        "last_error": error or state.get("last_error"),
+        # the same without a command
+        "problem": problem or error or state.get("problem") or state.get("last_error"),
         "code_seen": bool(rec and rec.get("seen")),
+        "key_damaged": damaged,  # no code to write down and nothing to try again: a new copy is the way on
     }
 
 
@@ -240,6 +391,8 @@ def late(root, now=None):
 def due(root, now=None):
     if not is_on(root):
         return False
+    if asked(root):
+        return True
     now, state = now or time.time(), _read(root, STATE)
     ok, tried = _ts(state.get("last_ok")), _ts(state.get("last_try"))
     # a time in the future (the clock was set back) never holds the copy up
@@ -399,9 +552,12 @@ def _copy(root, now, stop):
     target = _target(root, folder, rec)
     # never made again by itself: a disk that is not plugged in leaves an empty folder where the copy was
     if not target.is_dir():
-        raise repo.Refused(
+        raise NotThere(
             f"The copy's folder is not there: {target}. Is the disk or cloud drive connected? "
-            f"To start again there: orch sync copy on {folder}"
+            f"To start again there: orch sync copy on {folder}",
+            "The copy is no longer in its folder. Press Change and choose the folder again to start a new one."
+            if folder.is_dir()
+            else "The folder is not there. Connect the disk or the cloud drive, then try again.",
         )
     for part in ("parts", "days"):
         (target / part).mkdir(exist_ok=True)
@@ -447,13 +603,17 @@ def run(root, now=None, stop=lambda: False):
     repo.local_dir(root)
     busy = "The encrypted copy is already being made."
     with statefile.locked(repo.safe(root, LOCK), wait=0.5, busy=busy, error=repo.Refused):
-        before = _read(root, STATE)
+        before, was_asked = _read(root, STATE), asked(root)
+        repo.safe(root, ASKED).unlink(missing_ok=True)
         try:
             result = _copy(root, now, stop)
         except Stopped:
+            if was_asked:
+                repo.safe(root, ASKED).touch()  # the next start makes it
             raise
         except Exception as e:
-            _save(root, STATE, {**before, "last_try": _iso(now), "last_error": _why(e)})
+            why = {"last_error": _why(e), "problem": getattr(e, "plain", None)}
+            _save(root, STATE, {**before, "last_try": _iso(now), **why})
             raise
         _save(root, STATE, {**result, "last_ok": _iso(now), "last_try": _iso(now), "last_error": None})
     return status(root)
@@ -518,13 +678,68 @@ def _fetch(box, target, size, ids, out):
     return done == size
 
 
+NOT_EMPTY = (
+    "This workspace already has tickets. Restore into a new, empty one: make a new folder, run "
+    "orch init --no-starter there, turn on Backup, then restore."
+)
+
+
+def _tickets_here(base):
+    return sorted(base.glob("tickets/t_*.json"))
+
+
+def _unused_starter(base):
+    """The only ticket here is the starter task `orch init` added and nobody touched: its file, else None."""
+    from orch import init
+
+    found = _tickets_here(base)
+    if len(found) != 1 or repo.is_link(found[0]):
+        return None
+    try:
+        t = statefile.read_json(found[0])
+        lines = [str(h.get("text", "")) for h in t.get("history") or []]
+        steps = [c.get("text") for c in t.get("checklist") or []]
+        done = any(c.get("done") or c.get("evidence") or c.get("state") for c in t.get("checklist") or [])
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None  # not readable as the starter task: it stays
+    files = base / "tickets" / found[0].stem
+    untouched = (
+        t.get("title") == init.STARTER_TITLE
+        and t.get("note") == init.STARTER_NOTE
+        and t.get("status") == "open"
+        and not (t.get("questions") or t.get("refs"))
+        and steps == list(init.STARTER_STEPS)
+        and not done
+        and all(x == "Created" or x.startswith("Added check ") for x in lines)
+        and not any(p.is_file() or repo.is_link(p) for p in files.rglob("*"))
+    )
+    return found[0] if untouched else None
+
+
+def _old_code(root, moved):
+    """The ticket code most restored tickets use (ABC of ABC-7), or None. It is printed inside a command the person
+    may copy, so only a real ticket code counts."""
+    from orch import config
+
+    codes = []
+    for rel in moved:
+        if paths.TICKET.fullmatch(rel):
+            t = _read(root, rel)
+            key = str(t.get("key") or "") if isinstance(t, dict) else ""
+            code, dash, number = key.rpartition("-")
+            if dash and number.isdecimal() and config.CODE_RE.fullmatch(code):
+                codes.append(code)
+    return max(sorted(set(codes)), key=codes.count) if codes else None
+
+
 def restore(root, folder, code, day=None):
-    """Bring a copy back into a workspace that has no tickets. Everything is read and checked in a folder of its own
-    first; only then the files move to their places."""
+    """Bring a copy back into a workspace that has no tickets (the unused starter task of `orch init` does not
+    count and makes way). Everything is read and checked in a folder of its own first; only then the files move to
+    their places."""
     root = Path(root)
     base = repo.safe(root, "")
-    if any(base.glob("tickets/t_*.json")):
-        raise repo.Refused("This workspace already has tickets. Restore into a new, empty workspace.")
+    if _tickets_here(base) and not _unused_starter(base):
+        raise repo.Refused(NOT_EMPTY)
     box, target = Box(code), _find(folder)
     days = [d for d in _days(target) if day is None or d.name.startswith(day + "T")]
     if not days:
@@ -558,11 +773,19 @@ def restore(root, folder, code, day=None):
                 failed.append(rel)
         # the tickets themselves last: a ticket never shows up before its files
         ready.sort(key=lambda r: (r[0] == COUNTER, bool(paths.TICKET.fullmatch(r[0]))))
-        if any(base.glob("tickets/t_*.json")):
-            raise repo.Refused("A ticket was made here meanwhile. Restore into a new, empty workspace.")
-        if doc.get("synced") is not False:
-            # before any ticket is here: another computer's lines never turn into this person's own
+        starter = _unused_starter(base)
+        if _tickets_here(base) and not starter:
+            raise repo.Refused("A ticket was made or changed here meanwhile. " + NOT_EMPTY)
+        synced = doc.get("synced") is not False
+        if synced:
+            # before any restored ticket is here: another computer's lines never turn into this person's own
             history.enable_sync(root, adopt=False)
+        # only when the copy brings tickets to take its place (its counter and its key would clash with theirs)
+        starter_removed = bool(starter) and any(paths.TICKET.fullmatch(rel) for rel, _ in ready)
+        if starter_removed:
+            starter.unlink()
+            repo.safe(root, f"run/own-lines/{starter.stem}.json").unlink(missing_ok=True)
+            shutil.rmtree(starter.with_suffix(""), ignore_errors=True)  # only empty folders: checked above
         for rel, tmp in ready:
             try:
                 place = repo.safe(root, rel)
@@ -582,4 +805,7 @@ def restore(root, folder, code, day=None):
         "tickets": sum(bool(paths.TICKET.fullmatch(r)) for r in moved),
         "failed": failed,
         "kept": kept,
+        "synced": synced,
+        "starter_removed": starter_removed,
+        "code": _old_code(root, moved),
     }
