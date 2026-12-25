@@ -29,12 +29,22 @@ WORDS = {
 }
 
 # key: (rule, plain name used in a refusal, kind) where kind says what "wider" means for a stricter rule:
-# "on" = turning it on, "more" = a larger number, "none-more" = a larger number or no limit at all.
+# "on" = turning it on, "more" = a larger number, "none-more" = a larger number or no limit at all,
+# "copies" = copies made more often, "named" = naming a ticket or repository (off is the only narrower value).
 RULES: dict[str, tuple[str, str, str]] = {
     # Safety rules
     "workspace.protected_machines": (PERSON, "the protected machines", ""),
     "workspace.ios_builds": (PERSON, "where iPhone apps are built", ""),
     "github.accounts": (PERSON, "which GitHub login merges for you", ""),
+    # What orch runs or does with your own rights, also after the helper that set it is gone (ORCH-5172)
+    "workflow.copy_setup": (PERSON, "the command that prepares a new copy", ""),
+    "workflow.copies": (STRICTER, "how often tickets get their own copy", "copies"),
+    "github.unblock": (STRICTER, "the Merge unblocker", "named"),
+    "github.unblock_merge": (STRICTER, "merging stuck pull requests with your GitHub login", "on"),
+    "github.dev_expert": (STRICTER, "the Development expert", "named"),
+    "github.dev_expert_repo": (STRICTER, "the Development expert's repository", "named"),
+    "workflow.agents_may_finish": (STRICTER, "helpers marking tickets Done", "on"),
+    "workflow.reviewer": (STRICTER, "the Reviewer accepting finished work", "on"),
     # Limits
     "workspace.live_max": (STRICTER, "helpers at once", "none-more"),
     "workspace.auto_max": (STRICTER, "helpers working at once", "more"),
@@ -84,7 +94,7 @@ CHECKED_BEFORE = frozenset(
 
 def _current(root: Path, key: str):
     """The value in force now (defaults included), as the reader of that setting sees it."""
-    from orch import ghlimit, procs, report_tickets
+    from orch import devexpert, ghlimit, procs, report_tickets, unblock
 
     readers: dict[str, Callable[[], object]] = {
         "workspace.live_max": lambda: config.live_max(root),
@@ -105,6 +115,14 @@ def _current(root: Path, key: str):
         "diag.report_tickets": lambda: report_tickets.enabled(root),
         "workspace.protected_machines": lambda: config.protected_machines(root),
         "workspace.ios_builds": lambda: config.ios_builds(root),
+        "workflow.copy_setup": lambda: config.copy_setup(root),
+        "workflow.copies": lambda: config.copies_mode(root),
+        "github.unblock": lambda: unblock.role(root),
+        "github.unblock_merge": lambda: unblock.merge_on(root),
+        "github.dev_expert": lambda: devexpert.role(root),
+        "github.dev_expert_repo": lambda: devexpert.repo(root),
+        "workflow.agents_may_finish": lambda: config.agents_may_finish(root),
+        "workflow.reviewer": lambda: config.reviewer_on(root),
     }
     if key.startswith("models."):
         return config.model_rule(root, key.split(".", 1)[1])
@@ -139,6 +157,11 @@ def wider(root: Path, key: str, value: str) -> bool:
     v = str(value).strip().lower()
     if kind == "on":
         return v != "off" and not _current(root, key)
+    if kind == "copies":
+        order = config.COPIES_MODES  # off < together < always
+        return v not in order or order.index(v) > order.index(_current(root, key))
+    if kind == "named":  # the value in force is kept as it is, or switched off
+        return v not in ("off", "none", "") and v != str(_current(root, key) or "").lower()
     old = _current(root, key)
     new = _number(v)
     if kind == "none-more" and old is None:  # no limit now: any number is stricter
@@ -160,7 +183,7 @@ def guard(root: Path, key: str, value: str, who: str) -> None:
     if rule == PERSON:
         raise Refused(f"Only a person changes {name}. Ask the owner on your ticket with orch ask.")
     if rule == STRICTER and wider(root, key, value):
-        verb = "turns on" if kind == "on" else "raises"
+        verb = {"on": "turns on", "named": "sets"}.get(kind, "raises")
         raise Refused(
             f"Only a person {verb} {name}; making it stricter is fine. Ask with a card they apply in one "
             f'click: orch ask <ticket> "Change {name}?" --run '

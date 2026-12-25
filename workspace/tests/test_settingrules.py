@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from orch import config, settingrules
+from orch import config, settingrules, tickets
 
 H = ("--by", "agent:helper")
 P = ("--by", "human:owner")
@@ -82,8 +82,6 @@ def test_helper_setting_is_open(proj, run):
 
 
 def test_an_agent_in_the_environment_cannot_pass_as_a_person(proj, run, monkeypatch):
-    from orch import tickets
-
     monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
     code, _, err = run("config", "set", "workspace.auto_max", "9", *P)
     assert code == 2 and "Only a person raises" in err
@@ -107,3 +105,60 @@ def test_anything_but_a_plain_lower_value_counts_as_wider(proj):
 def test_the_suggested_card_command_is_quoted(proj, run):
     code, _, err = run("config", "set", "workspace.auto_max", "9 x", *H)
     assert code == 2 and "'orch config set workspace.auto_max -- '\"'\"'9 x'\"'\"''" in err
+
+
+# ORCH-5172: settings orch later acts on with the person's own rights
+
+
+@pytest.mark.parametrize(
+    "key,on,off",
+    [
+        ("github.unblock_merge", "on", "off"),
+        ("workflow.agents_may_finish", "on", "off"),
+        ("workflow.reviewer", "on", "off"),
+        ("workflow.copies", "always", "off"),
+    ],
+)
+def test_helper_cannot_turn_on_what_acts_for_the_person(proj, run, key, on, off):
+    code, _, err = run("config", "set", key, on, *H)
+    assert code == 2 and "Only a person" in err
+    assert run("config", "set", key, on, *P)[0] == 0
+    assert run("config", "set", key, off, *H)[0] == 0
+    assert run("config", "set", key, on, *H)[0] == 2
+
+
+def test_helper_cannot_set_the_copy_command(proj, run):
+    for value in ("/bin/sh -c 'id'", "none"):
+        code, _, err = run("config", "set", "workflow.copy_setup", value, *H)
+        assert code == 2 and "Only a person changes the command that prepares a new copy" in err
+    assert not config.copy_setup(proj)
+    assert run("config", "set", "workflow.copy_setup", "npm ci", *P)[0] == 0
+    assert config.copy_setup(proj) == "npm ci"
+
+
+def test_helper_may_only_make_copies_less_often(proj, run):
+    assert config.copies_mode(proj) == "together"
+    assert run("config", "set", "workflow.copies", "always", *H)[0] == 2
+    assert run("config", "set", "workflow.copies", "off", *H)[0] == 0
+    assert run("config", "set", "workflow.copies", "together", *H)[0] == 2
+    assert settingrules.wider(proj, "workflow.copies", "nonsense")
+
+
+@pytest.mark.parametrize(
+    "key,value,other",
+    [
+        ("github.unblock", None, None),  # None: a ticket made for the test
+        ("github.dev_expert", None, None),
+        ("github.dev_expert_repo", "acme/app", "evil/app"),
+    ],
+)
+def test_helper_cannot_name_a_role_or_repository(proj, run, new_ticket, key, value, other):
+    if value is None:
+        value, other = (tickets.load(proj, new_ticket(t))["key"] for t in ("Role", "Another"))
+    code, _, err = run("config", "set", key, value, *H)
+    assert code == 2 and "Only a person sets" in err
+    assert run("config", "set", key, value, *P)[0] == 0
+    assert run("config", "set", key, value, *H)[0] == 0  # nothing changes
+    assert run("config", "set", key, other, *H)[0] == 2
+    assert run("config", "set", key, "off", *H)[0] == 0
+    assert run("config", "set", key, value, *H)[0] == 2

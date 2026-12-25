@@ -147,10 +147,10 @@ def test_marking_done_from_a_plain_terminal(proj, run, new_ticket):
 
 def test_an_agent_changes_a_setting_and_is_recorded(proj, run, monkeypatch):
     monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
-    code, out, err = run("config", "set", "workflow.agents_may_finish", "on")
+    code, out, err = run("config", "set", "workflow.decision_first", "on")  # a helper setting
     assert code == 0, out + err
     _plain(out, err)
-    assert config.agents_may_finish(proj) is True
+    assert config.decision_first_on(proj) is True
 
 
 def test_old_files_with_a_mac_still_load(proj, run):

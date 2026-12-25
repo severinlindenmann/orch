@@ -163,11 +163,11 @@ def test_actor_from_environment_and_explicit_override(proj, run, new_ticket, mon
     assert tickets.load(proj, tid)["status"] == "done"
 
 
-def test_the_switch_is_a_plain_setting(proj, run, monkeypatch):
-    monkeypatch.setattr(tickets, "agent_tool", lambda: "generic")
+def test_a_person_turns_the_switch_on_and_a_helper_may_turn_it_off(proj, run, monkeypatch):
     code, out, err = run("config", "set", "workflow.agents_may_finish", "on", "--by", "human:tester")
     assert code == 0, out + err
     assert config.agents_may_finish(proj) is True
+    monkeypatch.setattr(tickets, "agent_tool", lambda: "generic")
     assert run("config", "set", "workflow.agents_may_finish", "off")[0] == 0
     assert not config.agents_may_finish(proj)
 

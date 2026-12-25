@@ -799,6 +799,13 @@ def add(
 ) -> dict:
     """Fetch, read, show the card and on yes install and turn the add-on on in this workspace. `commit`:
     exactly that version (the one a card showed); the link's branch or tag stays the one updates follow."""
+    from orch import addonown
+
+    if addonown.helper_here():  # ORCH-5172: code from a link runs as the person, on the whole computer
+        raise Refused(
+            "Only a person adds or updates an add-on from a link. Ask them: Settings, Add-ons "
+            "(or put a card on your ticket with orch ask)."
+        )
     where = parse(link_spec)
     with fetched(where["link"], where["ref"], _pinned(commit)) as (repo, commit):
         folder = find_addon(repo, where["name"])
