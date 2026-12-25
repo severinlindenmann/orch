@@ -481,6 +481,15 @@ test('ORCH-4701: a chat reads slowly while nothing moves, and fast for a minute 
   assert.equal(every(200000), 4000, 'it stopped: its last words come at once');
   assert.equal(every(300000), 60000);
 });
+test('ORCH-4701: a resting helper stays quiet when only how long it rests changes', () => {
+  let row = {id: 't_abc123', status: 'idle', lines: ['one'], detail: 'Nothing running for 5 min'};
+  const page = pageOf({state: {runs: {t_abc123: {running: true}}}, window: {LiveSessions: {get: () => row}}});
+  assert.equal(page.liveReadEvery('t_abc123'), 60000);
+  row = {...row, detail: 'Nothing running for 7 min'};
+  assert.equal(page.liveReadEvery('t_abc123'), 60000, 'a counter in words is no change');
+  row = {...row, detail: 'Running pytest'};
+  assert.equal(page.liveReadEvery('t_abc123'), 4000, 'it works again');
+});
 test('ORCH-4701: the sessions list that arrives after the page is no move', () => {
   const live = {ready: false, get: () => null};
   const page = pageOf({state: {runs: {t_abc123: {running: true}}}, window: {LiveSessions: live}});

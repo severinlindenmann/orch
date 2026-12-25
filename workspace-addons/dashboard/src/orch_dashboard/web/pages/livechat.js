@@ -401,6 +401,7 @@ const liveMoveSig = new Map();   // ticket id -> what its session and ticket loo
 function liveMoveLook(id) {
   const st = typeof state === 'object' && state ? state : {}, run = st.runs?.[id] || null;
   const {idle_seconds, closes_in_seconds, open_seconds, ...sess} = (typeof window === 'object' && window.LiveSessions?.get?.(id)) || {};  // the counters move by themselves
+  if (/^Nothing running/.test(sess.detail || '')) delete sess.detail;  // a counter too: "Nothing running for 5 min"
   const t = (Array.isArray(st.tickets) ? st.tickets : []).find(x => x?.id === id);
   return JSON.stringify([sess, run && [run.running, run.live?.state], t?.updated_at]);
 }
