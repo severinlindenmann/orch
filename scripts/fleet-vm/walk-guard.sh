@@ -74,3 +74,21 @@ t "relay and publish answer again on their own ports" "$up" 200200
 t "Caddy runs again" "$(systemctl is-active caddy)" active
 t "a workspace user is refused at Caddy's admin address" "$(asks walk-a http://127.0.0.1:2019/config/)" 000
 for p in $(ss -Hltnp "sport = :9999" | grep -o 'pid=[0-9]*' | cut -d= -f2); do kill "$p"; done
+
+# 4. Kiri's web routers pass a request on to any running app by its Host name (security review ORCH-5960): with an app
+# running, root gets the app's own page there and a workspace user gets no answer
+image=$(/opt/orch/fleet/current/venv/bin/python -P -c 'from orch_fleet import checks; print(checks.PROBE_IMAGE)')
+app=walk-router-app
+kiri run -d --rm --pull never --name $app --network orch-fleet-probe-b -p 127.0.0.1:18766:8000 "$image" \
+  python -m http.server 8000 >/dev/null || echo "FAIL guard: the test's own app did not start"
+router() { runuser -u "$1" -- curl -gsk -o /dev/null -m 5 -w '%{http_code}' -H "Host: $3" "$2"; }
+for _ in $(seq 1 30); do
+  [ "$(router root http://127.0.0.1:8490/ $app.kiri.localhost)" = 200 ] && break; sleep 1
+done
+t "root reaches the app through Kiri's router" "$(router root http://127.0.0.1:8490/ $app.kiri.localhost)" 200
+for url in http://127.0.0.1:8490/ 'http://[::1]:8490/' https://127.0.0.1:8491/ 'https://[::1]:8491/'; do
+  for host in $app.kiri.localhost localhost; do
+    t "a workspace user is refused at Kiri's router $url as $host" "$(router walk-a "$url" "$host")" 000
+  done
+done
+kiri rm -f $app >/dev/null 2>&1

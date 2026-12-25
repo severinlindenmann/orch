@@ -191,7 +191,7 @@ def save_keys(ff: FleetFile, role: str, store, paths: Paths) -> int:
 
 KIRI_SOCKET = "/run/kiri/docker.sock"
 APPARMOR_ON = "/sys/module/apparmor/parameters/enabled"
-KIRI_ROUTER_PORTS = (8490, 8491)  # Kiri's own web routers (http, https), on loopback; 80 and 443 are Caddy's
+KIRI_ROUTER_PORTS = guard.KIRI_ROUTER_PORTS  # 80 and 443 are Caddy's; the port protection covers these two
 
 
 def kiri(ff: FleetFile, sysm, steps: Steps, cache: Path, paths: Paths | None = None) -> str:

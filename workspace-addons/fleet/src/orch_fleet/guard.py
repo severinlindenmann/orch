@@ -8,7 +8,7 @@ What it holds:
   real service is down gets no connection: no request, no token. Works for every way a process can start
   (ssh, cron, user services), unlike systemd's SocketBindDeny, which Debian 12 and Ubuntu 24.04 build without.
 - connecting: the admin ports, Caddy's admin address, the cloud metadata address and the apps' own network are for
-  root and the services; workspace users are refused.
+  root and the services, Kiri's web routers for root alone; workspace users are refused.
 - apps never reach the host or anything private; nobody reaches the ports above from the public side.
 
 SSH can never be cut here: packets from the private network, from the server itself and SSH from the public side are
@@ -56,6 +56,9 @@ ExecStopPost=-/usr/sbin/nft -f {RULES}
 CADDY_ADMIN = (
     2019  # Caddy's admin address on 127.0.0.1 has no sign-in: whoever reaches it owns the web server
 )
+# Kiri's own web routers (http, https) on loopback (serversetup.kiri_routers puts them here). They have no sign-in and
+# pass a request on to any running app by its Host name, as root, so past the rule for the apps' network.
+KIRI_ROUTER_PORTS = (8490, 8491)
 LISTENERS = {  # port -> the user whose program listens there (always covered, also while a role is not installed)
     8103: "orch-relay", 8412: "orch-relay",
     8102: "orch-publish", 8411: "orch-publish", 8410: "orch-publish",
@@ -104,6 +107,7 @@ table inet {TABLE} {{
     ip6 daddr {METADATA["ip6"]} jump metadata
     tcp dport {{ {", ".join(map(str, sorted(ADMIN)))} }} meta skuid != {services} reject with tcp reset
     oifname "lo" tcp dport {CADDY_ADMIN} meta skuid != {caddy} reject with tcp reset
+    oifname "lo" tcp dport {{ {", ".join(map(str, KIRI_ROUTER_PORTS))} }} meta skuid != 0 reject with tcp reset
     ip daddr {APP_NET} ct state new meta skuid != {publish} reject
     oifname "lo" tcp dport {APP_PORTS} meta skuid {publish} ct mark set {MARK}
   }}

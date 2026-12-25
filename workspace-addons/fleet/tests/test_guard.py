@@ -62,6 +62,15 @@ def test_workspace_users_reach_no_admin_port_metadata_or_app():
     assert meta[0] == "meta skuid 0 accept" and meta[-1] == "reject"  # root only: the first sign-in is there
 
 
+def test_only_root_reaches_kiris_web_routers():
+    """Kiri's routers have no sign-in and pass a request on to any running app by its Host name, as root: a workspace
+    user there would open another workspace's private app (security review ORCH-5960)."""
+    out = _chain(_table(), "output")
+    assert 'oifname "lo" tcp dport { 8490, 8491 } meta skuid != 0 reject with tcp reset' in out
+    assert serversetup.KIRI_ROUTER_PORTS == (8490, 8491)  # where server setup puts them
+    assert not any("accept" in ln for ln in out[1:])  # nothing before it lets a user through
+
+
 def test_no_rule_can_ever_cut_ssh():
     """This table has no rollback, so nothing in it may drop SSH from the private network or the public side."""
     kiri = 'iifname "kiri0" tcp dport != { 80, 443 } fib daddr . iif type != local drop'

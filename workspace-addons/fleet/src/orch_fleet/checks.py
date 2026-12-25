@@ -4,7 +4,8 @@ isolation  a probe container on a fresh app network tries what an app must never
            through the gateway), the private network, the cloud metadata address, the host's SSH and admin ports;
            every connect must fail, and the probe has no global or ULA IPv6 address.
 admin      the admin ports listen on the private address only; the public listeners do not serve the admin API.
-users      the port protection (guard.py) stands; a workspace user cannot reach the admin ports or the metadata address, nor read another user's home.
+users      the port protection (guard.py) stands; a workspace user cannot reach the admin ports, Kiri's web
+           routers (they lead into every app) or the metadata address, nor read another user's home.
 
 Each check returns lines {check, ok, line}. It also runs before publish starts (a systemd drop-in) and every day (a
 timer); the last result is in check.json in the state folder for `orch fleet check`.
@@ -175,6 +176,7 @@ def users(ff: FleetFile, sysm, private_ip: str | None, paths=None) -> list[dict]
     for u in names:
         others = [f"/home/{o}" for o in names if o != u]
         want = {"connect": [[firewall.METADATA["4"], 80], [firewall.METADATA["6"], 80], ["127.0.0.1", guard.CADDY_ADMIN]]
+                + [[lo, p] for lo in ("127.0.0.1", "::1") for p in guard.KIRI_ROUTER_PORTS]
                 + ([[private_ip, p] for p in ports] if private_ip else []),
                 "shut": others}  # fmt: skip
         # the system's python, isolated (-I: no user site, no PYTHON* settings; -S: no site), a bare environment,
@@ -188,7 +190,7 @@ def users(ff: FleetFile, sysm, private_ip: str | None, paths=None) -> list[dict]
             continue
         bad = got["open"] + got["readable"]
         out.append(_line(f"users: {u} kept out", not bad,
-                         "admin ports, metadata and other homes shut" if not bad else "reaches: " + ", ".join(bad)))  # fmt: skip
+                         "admin ports, app routers, metadata and other homes shut" if not bad else "reaches: " + ", ".join(bad)))  # fmt: skip
     return out
 
 
