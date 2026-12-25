@@ -114,7 +114,8 @@ def _where(server: dict | None) -> str:
     if s.get("url"):
         return s["url"]
     cmd = s.get("command")
-    parts = cmd if isinstance(cmd, list) else [cmd or "", *(s.get("args") or [])]
+    args = s.get("args")  # an entry written by hand may hold anything: the list still shows it
+    parts = cmd if isinstance(cmd, list) else [cmd or "", *(args if isinstance(args, list) else [])]
     # quoted as a shell would read it, control characters shown escaped: the person sees exactly what runs
     shown = mcplist.CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", shlex.join(str(p) for p in parts if p))
     return shown.encode("utf-8", "backslashreplace").decode()  # half a character (mcplist.UNREADABLE) too
