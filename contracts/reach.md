@@ -15,7 +15,7 @@ changes, and a side that does not know `reach` sends and gets none.
 | Per customer | A computer belongs to one customer and one workspace. Its switch is off after install |
 | Per ticket | A person allows reach for one ticket and one customer. It ends with the ticket or after 7 days, whichever is first. There is no "always" |
 | Off by default | Three switches, each off at first: the add-on in the workspace, the switch on the customer's computer, the ticket |
-| Logged | Three logs with the same request id (§6) |
+| Logged | Three logs with the same request id (§7) |
 | Never with shared computing power | A computer does one job: it shares computing power **or** gives network reach, never both (§5) |
 
 ## 2. The written ok (kept by the workspace, never sent as a file)
@@ -23,9 +23,10 @@ changes, and a side that does not know `reach` sends and gets none.
 Reach for a customer cannot be turned on without the customer's letter or mail. The workspace keeps the file, who at the
 customer gave it, its date, the addresses it names, its end date, and the name of the person who turned reach on. orch
 does not judge the file; that person does. The end date is at most 12 months after the ok's date. A renewal is a new ok.
-The ok stops counting at the end of its end date, UTC, or when a person marks it as taken back by the customer. orch
-checks the 12 months when the ok is entered. From then on it builds no `reach.run` under that ok, and it sends
-`reach.end` for every ticket that has reach under it. It also builds none that names an address the ok does not name.
+orch checks the 12 months when the ok is entered, and never builds a `reach.run` with an address the ok does not name.
+
+The ok stops counting at the end of its end date, UTC, or when a person marks it as taken back by the customer. Once it
+has stopped, orch builds no `reach.run` under it and sends `reach.end` for every ticket that has reach under it.
 
 **An address** is `host:port`: a host name, an IPv4 address or an IPv6 address in brackets, and one port. No wildcards,
 no ranges, no address without a port. An ok names 1 to 50. An address has **one spelling**, and the ok, the computer's
@@ -68,7 +69,9 @@ most `created_ms + 120000`: a computer that has not taken the request by then ne
 with the same suite, shapes and size limits, and its **own `info` label**, so a `mac` body never opens as `reach`:
 `"orch-reach-seal-v1" 0x00 <"req" or "res"> 0x00 <message id> 0x00 <from> 0x00 <to> 0x00 <action>`. For a result the id
 is its own `ra_…` and `action` is that of the request in `reply_to`, as in `mac.md` §1.1.
-The relay sees who, which action, when and how big. It never sees the command, the addresses or the result.
+
+The relay sees who, which action, when, how big, and a result's `status` and `reason` (§6). It never sees the command, the
+ticket, the addresses, the output or the files.
 
 ### 4.2 Sealed plaintext of `reach.run`
 
@@ -88,8 +91,8 @@ The relay sees who, which action, when and how big. It never sees the command, t
 - `args.command`: one command for the sandbox's shell, at most 8 KB. `timeout_s`: 1 to 900.
 - `args.addresses`: the addresses this command may connect to, 1 to 20. Each must be on the ok (§2, checked by orch)
   and on the computer's own list (checked there, else `not_listed`). The request can only narrow, never widen.
-- `args.logins` (optional): **names** of logins (passwords) the customer's person stored on their computer. The sandbox gets
-  each as an environment variable of that name. A value is never in a message.
+- `args.logins` (optional): **names** of logins (passwords) the customer's person stored on their computer. The
+  command gets each as an environment variable of that name. A value is never in a message.
 - `args.files` (optional): names of files to send back, relative to the sandbox's work folder; no `..`, no absolute path,
   no link that leaves the folder.
 
@@ -110,14 +113,18 @@ Before every `reach.run`, in this order; the first that fails answers `refused` 
 | `no_login` | a name in `args.logins` is not stored there |
 | `busy` | a command of this ticket is still running |
 
+A `reach.end` needs only the first row: it is carried out also when the switch is off or a date is past, and it answers
+`done` also when there is nothing left to end.
+
 The list of addresses, the end date and the switch live **on the computer** and are set by the customer's person. The
 end date is at most 12 months from the day it is set. No message changes any of them. The workspace can ask, never
 widen.
 
 **The sandbox** belongs to one ticket and is never reused for another. While a command runs, it can connect to the
 request's `addresses` only (address and port); everything else is blocked. It has no name lookup of its own: Companion
-looks up the listed host names itself and hands the sandbox those and no other, so a lookup cannot carry data out. The computer deletes it on `reach.end`, at `allow.ends_ms` even when it hears nothing, when
-the switch goes off, and at its end date. Switching off stops a running command at once.
+looks up the request's host names itself and hands the sandbox those and no other, so a lookup cannot carry data out.
+The computer deletes the sandbox on `reach.end`, at `allow.ends_ms` even when it hears nothing, when the switch goes off,
+and at its end date or `ok.until`. Each of these stops a running command at once.
 
 A command sees **only its sandbox**: a file system of its own with no folder of the computer in it, no administrator
 rights, none of Companion's keys or stored logins except those `args.logins` names, and fixed limits of processor,
@@ -141,7 +148,7 @@ Signed bytes (exactly these fields; `reason` and `sealed` as below):
 | `done` | the command ran to its end, whatever its exit code; or the reach was ended | – | yes for `reach.run`, no for `reach.end` |
 | `refused` | a check of §5 failed; nothing ran | a §5 word | no |
 | `failed` | it was allowed and went wrong | `timeout`, `no_sandbox`, `too_big`, `interrupted`, `upload_failed` | when there is output to show |
-| `cancelled` | stopped by `reach.end`, the switch or the end date | `ended`, `off` | no |
+| `cancelled` | stopped by `reach.end`, the switch, the end of the allow or an end date | `ended`, `off` | no |
 
 **Sealed plaintext** = the framing of `mac.md` §1.1: 4-byte length, strict JSON, then the bytes of standard output,
 of the error output and of each file, in that order, with nothing between.
@@ -154,19 +161,18 @@ of the error output and of each file, in that order, with nothing between.
 
 - `exit` is `null` when the command was stopped before it gave one.
 - Standard output and error output are each at most 1 MB; a longer one keeps its start and sets `cut`. Both and all
-  files together are at most 25 MB, else
-  `failed` `too_big`. A file that is not there is left out of `files`.
+  files together are at most 25 MB, else `failed` `too_big`. A file that is not there is left out of `files`.
 - `reached` is what the sandbox's network rule saw, blocked tries too (`allowed: false`), at most 50.
 - Before sealing, the computer replaces the exact value of each named login in both outputs with `[hidden]` and leaves
   out a file that holds one. This catches accidents, not a command written to get around it: the customer limits what
   their login may do.
 - **Once only.** The computer keeps every seen request id for 24 hours. A request never runs twice; after a crash it
   answers `failed` `interrupted`. It keeps a finished result and sends those same bytes until the relay has taken them.
-  It remembers a `reach.end` of a ticket for 7 days. The workspace resends the same bytes only, and a helper does not send a command again
-  on its own when the answer is missing. The relay's unsigned `not_delivered` is a hint, as in `mac.md` §2.4.
+  It remembers a `reach.end` of a ticket for 7 days. The workspace resends the same bytes only, and a helper does not
+  send a command again on its own when the answer is missing. The relay's unsigned `not_delivered` is a hint, as in `mac.md` §2.4.
 - The workspace takes one result per open request, only with a signature of the checked computer key, `from` that
-  computer and `reply_to` that request. It keeps a request open for `timeout_s` plus 10 minutes; then it says that there was no answer and that it is not
-  known whether the command ran.
+  computer and `reply_to` that request. It keeps a request open for `timeout_s` plus 10 minutes; then it says that there
+  was no answer and that it is not known whether the command ran.
 
 ## 7. Logs
 
