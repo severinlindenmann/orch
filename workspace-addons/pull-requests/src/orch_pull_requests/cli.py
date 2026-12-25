@@ -449,7 +449,9 @@ def main(argv: list[str] | None = None) -> int:
     gt.add_argument("--last", type=int, default=20, help="local groups counted (default 20)")
     gt.add_argument("--hours", type=float, help="only the last so many hours (default: everything written)")
     gt.add_argument("--json", action="store_true")
-    rm = q.add_parser("remove", help="take a pull request out of the queue (one being checked ends its group)")
+    rm = q.add_parser(
+        "remove", help="take a pull request out of the queue (one being checked ends its group)"
+    )
     rm.add_argument("url")
     q.add_parser(
         "check", help="exit 1 when pull requests wait and no runner is alive (the check after an update)"

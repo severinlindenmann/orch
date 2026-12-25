@@ -280,7 +280,9 @@ def remove(root: Path, url: str, by: str) -> bool:
         old = find(rows, url)
         if old is None or old.get("state") in FINISHED:
             return False
-        if old.get("state") == RUNNING and not old.get("split"):  # one waiting for its part of a split goes now
+        if old.get("state") == RUNNING and not old.get(
+            "split"
+        ):  # split: it waits for its part, so it goes now
             old["leave"] = by
             return True
         old.update(state=OUT, why=f"taken out by {by}", ended=now())

@@ -89,7 +89,8 @@ def test_a_new_commit_on_a_member_ends_the_group_and_the_others_go_on(ws, lost, 
     logs: list[str] = []
     add(ws, 1, 2, 3)
     make(ws, lost, logs).run()
-    assert members(lost)[:2] == [[1, 2, 3], [1, 3]], logs  # 2 pauses, the others are checked at once
+    # 2 pauses, the others are checked at once; 2 is never merged on its own light checks after that either
+    assert members(lost) == [[1, 2, 3], [1, 3], [2]], logs
     assert lost.cancelled == [next(iter(lost.groups.values()))["head"]]  # its checks give their machines back
     assert states(ws) == {1: "merged", 2: "merged", 3: "merged"} and no_tries(ws)
     assert any("#2" in x and "new commit" in x for x in logs), logs
@@ -268,5 +269,3 @@ def test_a_group_whose_failed_jobs_ran_again_already_gets_no_second_rerun(ws):
     o = prwait.Outcome(g, False, "checks failed", "NOT green", v)
     assert settings.only_flaky(ws, {"addons / dashboard"})
     assert r.flaky_rerun(tq.REPO, g, o, []) is False and gh.reruns == []
-
-

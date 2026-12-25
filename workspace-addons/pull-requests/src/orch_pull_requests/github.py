@@ -336,8 +336,11 @@ class GitHub:
         rows = self.pr_runs(repo, head)
         if rows is None:
             return False
-        ids = [x["id"] for x in rows if x["status"] != "completed"]
-        return all([self._run("run", "cancel", str(i), "--repo", repo).returncode == 0 for i in ids])
+        ok = True
+        for x in rows:
+            if x["status"] != "completed":  # one refused: the others are cancelled all the same
+                ok = self._run("run", "cancel", str(x["id"]), "--repo", repo).returncode == 0 and ok
+        return ok
 
     def job_log(self, repo: str, job: int) -> str:
         """The log of one GitHub Actions job (failed steps only when gh can tell them), '' when unreadable."""
