@@ -827,28 +827,35 @@ _AMOUNT = re.compile(
     r"[~≈<>]?(?:\d{1,3}(?:[., '’]\d{3}){1,3}|\d{1,5}(?:[.,]\d{1,2})?) ?(?:k|m|mio|bn)?(?=[\s*|,;)/]|\Z)", re.I
 )
 # ORCH-6067: two shapes of review notes that were refused. A place in a program file (`secretrun.py:412`,
-# `mcpoauth.py:120-188`): a file name with a code extension, the number right after the colon, nothing but closing
+# `mcpoauth.py:120-188`): a file name with a code extension, the number right after the colon, only closing
 # punctuation behind it. And a label quoted alone (`password:` label): the code span closes right after the
-# separator, and what follows is a word about it from a short list, with no mixed letters and digits close behind.
+# separator, a word about the label follows (_SPAN_WORDS), then another plain word or nothing, and nowhere on
+# the rest of the line is anything that could be a value.
 _CODE_FILE = re.compile(r"(?i)[\w-]\.(?:py|js|ts|rs|swift|go|sh|css|html|md)\Z")
 _LINE_REF = re.compile(r"\d{1,5}+(?:[-–]\d{1,5}+)?+(?=[`'\")\],.;*]*+(?:\s|\Z))")
 _SPAN_WORDS = frozenset(
-    "label labels prefix field parameter value name line lines pattern rule shape heading a an the and or are"
-    " in on to with from after before".split()
+    "label labels prefix field parameter line lines pattern rule shape heading and or are after before".split()
 )
 _AFTER_SPAN = re.compile(r"`[ \t),.;:*]*+")
-_MIXED_WORD = re.compile(r"(?<!\w)(?=\w*?\d)(?=\w*?[A-Za-z])\w{4,}+")
+_PLAIN_WORD = re.compile(r"[a-z]++[,.;:)]*+")
+_VALUE_LIKE = re.compile(r"(?<!\w)(?=\w*?\d)(?=\w*?[A-Za-z])\w{4,}+|\d{4,}+")
 
 
 def _quoted_label(t: str, start: int, before: str) -> bool:
-    """Is the hit a label quoted alone in a code span, followed by words about it (_SPAN_WORDS)?"""
+    """Is the hit a label quoted alone in a code span, followed by words about it and no value?"""
     if before.count("`") % 2 == 0 or t[start - 1 : start] not in (":", "="):
         return False
     if (m := _AFTER_SPAN.match(t, start)) is None:
         return False
     rest = t[m.end() :]
-    words = rest.split()[:4]
-    return not words or (words[0].rstrip(",.;:)") in _SPAN_WORDS and _MIXED_WORD.search(" ".join(words)) is None)
+    words = rest.split()
+    if not words:
+        return True
+    if words[0].rstrip(",.;:)") not in _SPAN_WORDS or not all(_PLAIN_WORD.fullmatch(w) for w in words[:2]):
+        return False
+    if _VALUE_LIKE.search(rest) is not None or _random_piece(rest):
+        return False
+    return not any(_SYMBOL_INSIDE.search(w) for w in words)
 
 
 # `var KEY = 'orch-theme'` quoted in a text: a named constant of a program, read as the code file would be

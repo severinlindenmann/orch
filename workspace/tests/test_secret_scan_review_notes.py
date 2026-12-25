@@ -20,7 +20,7 @@ NOTES = [
     "still refused were a `password:` label and more",
     "still refused were a `password:` after",
     "both `://` and `token=` are refused by the old rule.",
-    "the answer mentions a `?token=` parameter. A later line",
+    "the answer mentions a `?token=` parameter. a later line",
     "cannot be mixed up (the `sid:` prefix; a shared session",
 ]
 
@@ -38,6 +38,14 @@ STILL_SECRET = [
     "password: 412",
     "db_password:12345",
     "secretrun.py:412x",
+    # the security review of this change: a word about the label must not let a value behind it through
+    "`password:` value Sunshine",
+    "`password:` the Sunshine",
+    "`password:` label Sunshine",
+    "`password:` label 482913",
+    "`password:` label is Zq!vP$wmeTr",
+    f"`password:` label is in the vault as {PW}",
+    f"`token=` are refused, this one is {PW}",
 ]
 
 

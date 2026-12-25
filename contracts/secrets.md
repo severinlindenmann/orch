@@ -341,7 +341,8 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   ORCH-6067: two shapes of review notes are no value: a line of a program file (`secretrun.py:412`,
   `mcpoauth.py:120-188`: a code extension, up to 5 digits right after the colon, only closing punctuation behind)
   and a label quoted alone in a code span with words about it (`password:` label, `token=` are refused): the word
-  after the span comes from a short list and the next four words mix no letters and digits.
+  after the span comes from a short list, the next one is a plain word or missing, and the rest of the line holds
+  no digits of 4 or more, no mixed letters and digits, no symbol inside a word and no random-looking piece.
   In program code only a literal counts. A text that quotes program code
   is read as the code file would be, in four narrow places: the parameters of a named function on its line
   (`fn mac(secret: &[u8])`), a value that is a type (`&[u8]`, `Option<String>`, `[u8; 32]`, `auth::Token`), a call
