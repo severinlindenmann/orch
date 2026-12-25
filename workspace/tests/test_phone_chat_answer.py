@@ -168,3 +168,21 @@ def test_a_person_who_may_write_but_not_decide_leaves_it_open(proj, run, conn, m
     monkeypatch.setattr(people, "who_sent", who_sent)
     _say(run, conn, tid, WORDS)
     assert _question(proj, tid)["answer"] is None and len(runs.undelivered(proj, tid)) == 1
+
+
+def test_a_question_held_back_is_not_answered_by_a_text_written_before_it_went_out(proj, run, conn):  # noqa: F811
+    """Quiet hours: asked an hour ago, on the phone since now. The text is from in between."""
+    tid = _ticket(run)
+    _ask(run, tid)
+    hour_ago = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    tickets.apply_op(proj, tid, lambda t: t["questions"][0].__setitem__("asked_at", hour_ago), by="agent:x")
+    _say(run, conn, tid, WORDS, seconds=-1800)
+    assert _question(proj, tid)["answer"] is None and _closed(conn) == []
+
+
+def test_a_text_with_a_key_is_no_answer(proj, run, conn):  # noqa: F811
+    tid = _ticket(run)
+    _ask(run, tid)
+    key = "gh" + "p_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    _say(run, conn, tid, f"Use this: {key}")
+    assert _question(proj, tid)["answer"] is None and _closed(conn) == []

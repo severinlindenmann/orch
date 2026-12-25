@@ -2447,6 +2447,7 @@ def send_question(
         "question_id": q["id"],
         "to": "phones",
         "question_digest": tickets.question_digest(q),  # the question as the phones were shown it
+        "sent_at": tickets.now(),  # a chat text written before this send never answers it (_chat_answers)
     }
     if wire["options"] != q["options"]:
         rec["options"] = wire["options"]  # as the phone shows them: its pick is read back (_real_option)
@@ -4505,15 +4506,18 @@ def _chat_record(root: Path, mid: str, body: dict, frm: str | None = None, final
 
 def _chat_answers(root: Path, tid: str, frm: str, msg: dict) -> dict | None:
     """ORCH-5780: words the person typed (or said) in a ticket's chat on the phone answer its open question,
-    as "Write your own" on the card does. Before, the question stayed open and orch refused Review. Returns the
-    question it answered, else None (the text is then only a text).
-    Only when it is clear: a plain question that went to the phones as it is now, asked before the text was
-    written; the ticket's only open one, or the one the text replies to; from a person who may answer. A text
-    that asks something back, comments on a file or adds a workspace answers nothing."""
+    as "Write your own" on the card does. Before, the question stayed open and orch refused Review. Returns
+    the question it answered, else None (the text is then only a text).
+    Only when it is clear: a plain question that went to the phones as it is now, before the text was written
+    (it may be held back for quiet hours); the ticket's only open one, or the one the text replies to; from a
+    person who may answer. A text that asks something back, comments on a file, adds a workspace or holds a
+    key answers nothing."""
+    from orch import secretscan
+
     body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
     voice = body.get("voice") if isinstance(body.get("voice"), dict) else {}
     words = clean_untrusted(str(body.get("text") or voice.get("transcript") or ""), 2000).strip()
-    if not words or "?" in words or "feedback" in body or "team" in body:
+    if not words or "?" in words or "feedback" in body or "team" in body or secretscan.find(words, root):
         return None
     phone = _paired_phone(root, frm)
     if phone is None or msg_group(msg):
@@ -4533,12 +4537,10 @@ def _chat_answers(root: Path, tid: str, frm: str, msg: dict) -> dict | None:
     q = next(x for x in ticket["questions"] if x["id"] == qid)
     digest = tickets.question_digest(q)
     sends = [mid for mid in _taken_back_asked(root, tid, qid) if asked[mid].get("question_digest") == digest]
-    if (
-        not sends
-        or q.get("card") is not None  # a card is answered on the card
-        or q.get("action") is not None
-        or _epoch(msg.get("created_at")) <= _epoch(q.get("asked_at"))
-    ):
+    written = _epoch(msg.get("created_at"))
+    if not any(0 < _epoch(asked[mid].get("sent_at")) < written for mid in sends):
+        return None
+    if q.get("card") is not None or q.get("action") is not None:  # these are answered on the card
         return None
     by = _phone_by(phone, frm)
     try:
