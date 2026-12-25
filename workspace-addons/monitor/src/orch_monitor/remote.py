@@ -97,7 +97,10 @@ def load(root: Path) -> tuple[list[dict], list[str]]:
     """(the computers, problems in plain words). A broken entry is skipped, never a crash."""
     data = store.read_json(path(root), {}) or {}
     out, bad, seen = [], [], set()
-    for raw in data.get("computers", []) if isinstance(data, dict) else []:
+    listed = data.get("computers") if isinstance(data, dict) else None
+    if listed is not None and not isinstance(listed, list):
+        bad.append('computers.json: "computers" is a list of computers.')
+    for raw in listed if isinstance(listed, list) else []:
         try:
             c = clean_entry(raw)
         except ValueError as e:
