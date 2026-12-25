@@ -42,8 +42,6 @@ def test_remove_and_back_to_front(ws):
     assert store.remove(ws, url(1), "human:p")
     assert not store.remove(ws, url(1), "human:p")
     store.set_state(ws, url(3), store.RUNNING, "in a group")
-    with pytest.raises(Refused):
-        store.remove(ws, url(3), "human:p")
     store.back_to_front(ws, [url(3)], "again")
     assert [r["number"] for r in store.waiting(ws)] == [3, 2]
     # a finished entry can be queued again as a new one

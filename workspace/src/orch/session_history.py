@@ -22,7 +22,17 @@ from orch.session_ids import valid_session_id
 MAX_TURNS = 400  # turns returned for one session
 MAX_TEXT = 4000  # characters kept of one turn
 MAX_BYTES = 20 * 1024 * 1024  # a larger file is not read
-_SKIP_START = ("<system-reminder", "<command-", "<local-command", "Caveat:", "<user-prompt-submit-hook")
+# A "user" line the tool wrote itself, never the person: its own wrappers, and the line it adds when a step
+# or a turn was stopped ("[Request interrupted by user]", "... for tool use]"). Shown as the person's words,
+# a Stop put a "You" message nobody wrote into the chat and named the session after it in History.
+_SKIP_START = (
+    "<system-reminder",
+    "<command-",
+    "<local-command",
+    "Caveat:",
+    "<user-prompt-submit-hook",
+    "[Request interrupted by user",
+)
 # what orch types (or the tool writes) as a "user" line by itself: its notices, the task text of a start, the
 # summary after the conversation was compacted. Never a person's words, so never a session's title.
 ORCH_TYPED = (
