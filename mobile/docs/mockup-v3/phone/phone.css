@@ -738,3 +738,13 @@ body.d2516a .w-needfoot{display:flex;align-items:center;gap:20px;min-height:44px
 body.d2516a .w-needfoot a{color:var(--brand)}
 body.d2516a .w-needfoot time{margin-left:auto;font-size:13px}
 body.d2516a .w-needfoot>*{display:block;line-height:44px;min-height:0;height:44px;margin-top:0;margin-bottom:0;padding:0}
+
+/* ORCH-4228: Spaces on top of their workspace; one Space with its goal and its two parts */
+body.d2516a .w-av.w-spav{border-radius:14px;font-size:24px;background:var(--surface-3)}
+body.d2516a .w-av.w-spav.sm{border-radius:10px;font-size:18px}
+body.d2516a .w-nm.w-from{color:var(--text-muted);font-weight:550}
+body.d2516a .w-spgoal{background:var(--surface);padding:8px 16px 4px;display:flex;flex-direction:column;gap:2px;flex-shrink:0;font-size:13px;color:var(--text-muted)}
+body.d2516a .w-spgoal b{font-size:15px;font-weight:500;color:var(--text)}
+body.d2516a .w-spparts{background:var(--surface);border-bottom:1px solid var(--w-line);padding:8px 12px;display:flex;flex-shrink:0}
+body.d2516a .w-spparts .w-seg{margin:0}
+body.d2516a .w-spparts .w-seg a{min-height:44px}
