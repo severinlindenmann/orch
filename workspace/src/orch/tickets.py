@@ -5905,7 +5905,8 @@ def ask(
     owner_only (ORCH-5363): only a person answers it, never the Reviewer, Away mode or a helper; written with
     the question itself, so there is no moment without it.
     instead_of (ORCH-4722, only mergecards.renew): (question id, its digest, why): that open question is taken
-    back in the same write, so the person always has exactly one of the two; refused when it changed.
+    back in the same write, so the person always has exactly one of the two; refused when it changed, or
+    when it was not asked on this computer (history.asked_here): the new one would count as asked here.
     check: the step the question belongs to; several only for the one won't-do question about all of them.
     start_when (ORCH-4060): only from startwhen.ask (the watcher's own question); a caller's --action
     can never carry it, so a person's Drop it too never drops a ticket under other words.
@@ -6042,6 +6043,8 @@ def ask(
             qid, digest, why = instead_of
             old = next((x for x in ticket["questions"] if x["id"] == qid), None)
             if old is None or old["answer"] is not None or question_digest(old) != digest:
+                raise Refused(QUESTION_CHANGED.format(qid=qid))
+            if not history.asked_here(root, ticket, old):
                 raise Refused(QUESTION_CHANGED.format(qid=qid))
             _settle_taken_back(ticket, old, why, by, None)
         for old in ticket["questions"]:  # the same open question is not asked twice
