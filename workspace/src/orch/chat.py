@@ -300,8 +300,13 @@ def record(
     summary: str | None = None,
     chat: str | None = None,
     follow: list[str] | None = None,
+    outside: bool = False,
+    continues: str | None = None,
 ) -> dict:
     """Add one Chat text to its day's file (once per message id). by: "you" or the workspace id.
+    continues: the chat this new one goes on from (Start a fresh chat); a chat started here by itself after a
+    ticket was made names it too, so words from outside in the older chat still count (_outside_before).
+    outside: orch wrote the line but it holds words from outside (a call): a ticket made from it is marked.
     files: [{name, size}] attached to the Chat ticket with this message (chat_files checked them).
     chat (ORCH-4585): the chat it belongs to; None = chatlist.chat_for_record decides (a new conversation
     starts one, an answer goes where the person wrote). follow: up to 3 short follow-up questions of an answer."""
@@ -310,6 +315,8 @@ def record(
     entry: dict = {"id": mid, "at": at, "by": by, "via": via, "text": str(text)[:MAX_TEXT], "day": day}
     if convo_start:
         entry["convo_start"] = True
+    if outside:
+        entry["outside"] = True
     if short := tickets.clean_summary(summary):
         entry["summary"] = short  # the helper's own short line of a long answer (O-19)
     if files:
@@ -328,6 +335,8 @@ def record(
     uniq = list({json.dumps(c, sort_keys=True): c for c in cards}.values())
     if uniq:
         entry["refs"] = uniq[:10]
+    from orch import chatlist
+
     with tickets._locked(root, "chat"):
         d = _read_day(root, day)
         if any(m.get("id") == mid for m in d["messages"]):  # kept once; the caller sees it was there
@@ -338,8 +347,9 @@ def record(
             previous = previous_messages[-1] if previous_messages else None
             if previous and previous.get("moved_to"):
                 entry["convo_start"] = True
-        from orch import chatlist
-
+                continues = continues or chatlist.chat_of(root, previous.get("id"))
+        if continues:
+            entry["continues"] = continues
         entry["chat"] = chat or chatlist.chat_for_record(
             root, mid, by, via, bool(entry.get("convo_start")), reply_to
         )
@@ -569,7 +579,9 @@ def say(
             return {"id": mid, "ticket": gid, "day": seen["day"], "sent": False, "chat": seen.get("chat")}
     mid = mid or relay.new_id()
     waiting = _unanswered_elsewhere(root, chat, bool(new))
-    entry = record(root, mid, "you", tickets.PERSON_VIA, text, convo_start=new, files=kept, chat=chat)
+    entry = record(
+        root, mid, "you", tickets.PERSON_VIA, text, convo_start=new, files=kept, chat=chat, continues=fresh
+    )
     if entry.get(
         "existing"
     ):  # the same send at the same moment (two tabs, a retry): the first one tells the helper
@@ -675,7 +687,7 @@ def _unanswered_elsewhere(root: Path, chat: str | None, new: bool) -> dict | Non
     from orch import chatlist
 
     try:
-        msgs = chatlist.group(chatlist._all(root, 7))
+        msgs = chatlist.group(chatlist._all(root))
     except (OSError, ValueError, Refused):
         return None
     i = next((n for n in range(len(msgs) - 1, -1, -1) if chatlist.is_person(msgs[n])), None)
@@ -852,6 +864,14 @@ def ticket_hint(key: str) -> str:
     return f'This message was written in the ticket\'s chat. Answer there: orch chat reply --ticket {key} "<your answer>"'
 
 
+def input_id(mid: str) -> str:
+    """The id of the queued input that carries the chat line `mid` (p_ and the same 16 characters), so a view
+    that reads both (the ticket's lines, and what was sent to the helper) shows the message once (ORCH-4701).
+    A message sent only to the helper (`orch run send`: Live, a Space) stays with its run on this computer
+    (runs.human_sent) and is never copied into the ticket file: that file goes to sync, copies and exports."""
+    return "p_" + mid.removeprefix("m_")
+
+
 def say_ticket(root: Path, ref: str, text: str, by: str | None = None, by_name: str | None = None) -> dict:
     """A person writes in a ticket's chat (the dashboard Chats page): one chat line on the ticket (theirs, via
     dashboard, with the name they typed if any) and the same words handed to the ticket's helper, as Send to
@@ -877,7 +897,7 @@ def say_ticket(root: Path, ref: str, text: str, by: str | None = None, by_name: 
 
     ticketchats.mark_acted(root, t["id"], line_id=mid)
     runs.pending_add(root, t["id"], "orch", "event", ticket_hint(t.get("key") or t["id"]), "chat")
-    sent = runs_live.send(root, t["id"], who, text)
+    sent = runs_live.send(root, t["id"], who, text, pid=input_id(mid))
     return {"id": mid, "ticket": t["id"], "key": t.get("key") or t["id"], "send": sent}
 
 
@@ -929,6 +949,34 @@ def make_ticket(root: Path, mid: str, title: str | None = None, by: str | None =
 def _from_workspace(m: dict) -> bool:
     """A Chat line another workspace wrote (relay._chat_record: by = its id, via "workspace")."""
     return m.get("via") == "workspace" and bool(re.fullmatch(r"ws_[a-z0-9]{10}", str(m.get("by") or "")))
+
+
+def _outside_words(m: dict) -> bool:
+    """A Chat line with words from outside: another workspace's, or orch's card of a call (record's `outside`)."""
+    return _from_workspace(m) or m.get("outside") is True
+
+
+def _outside_before(root: Path, mid: str) -> bool:
+    """Could the helper's proposal `mid` repeat words from outside? Looks at all it answers from, not only at the
+    exchange the ticket copies: every chat since the person last started one, the chats those go on from
+    (`continues`), each as a whole, however old. A call's card often comes before the person's "make a ticket
+    for that"."""
+    from orch import chatlist
+
+    rows = chatlist.group(chatlist._all(root))
+    end = next((i for i, m in enumerate(rows) if m["id"] == mid), None)
+    if end is None:
+        return True  # not in the record any more: nobody can tell
+    i = end
+    while i > 0 and not (rows[i].get("convo_start") and not rows[i].get("continues")):
+        i -= 1
+    chats = {m["chat"] for m in rows[i : end + 1]}
+    more = True
+    while more:
+        older = {m["continues"] for m in rows if m["chat"] in chats and isinstance(m.get("continues"), str)}
+        more = not older <= chats
+        chats |= older
+    return any(m["chat"] in chats and _outside_words(m) for m in rows[: end + 1])
 
 
 def _asks(m: dict) -> bool:
@@ -1003,6 +1051,8 @@ def _make_ticket(root: Path, mid: str, title: str | None = None, by: str | None 
                 i -= 1
             conversation = entries[max(i, start) : end + 1]
             making = {"id": tickets.new_id(root), "messages": [m["id"] for m in conversation]}
+            if _outside_before(root, mid):
+                making["outside"] = True  # kept: a second try after a crash marks it the same
             message["making"] = making
             proposal_document = next(d for d in documents if any(m is message for m in d["messages"]))
             net.write_json(_day_path(root, proposal_document["day"]), proposal_document, True)
@@ -1027,6 +1077,9 @@ def _make_ticket(root: Path, mid: str, title: str | None = None, by: str | None 
                 tickets.placeholder_title(title if title is not None else proposals[0]["title"]),
                 who,
                 fields={"note": note[:2000]},
+                ext=tickets.outside_ext()
+                if making.get("outside") or any(map(_outside_words, conversation))
+                else None,
                 tid=making["id"],
                 title_auto=title is None,
             )
@@ -1187,7 +1240,7 @@ def _with_chats(root: Path, msgs: list[dict]) -> list[dict]:
         rated = {}
     if not all(m.get("chat") for m in msgs):
         try:
-            of = {m["id"]: m["chat"] for m in chatlist.group(chatlist._all(root, 7))}
+            of = {m["id"]: m["chat"] for m in chatlist.group(chatlist._all(root))}
         except (OSError, ValueError, Refused):
             of = {}
         msgs = [m if m.get("chat") or m.get("id") not in of else {**m, "chat": of[m["id"]]} for m in msgs]
@@ -1357,7 +1410,7 @@ HELPER_COMMANDS = {
     ("run", "argv"): ("run", {"ticket", "agent", "session"}, ("ticket",)),
     ("run", "event"): ("run", {"ticket", "kind", "run", "session_id"}, ("ticket",)),
 }
-_NO_DEST = {"cmd", "sub", "json", "wsub", "func"}
+_NO_DEST = {"cmd", "sub", "sub_dest", "json", "wsub", "func"}  # sub_dest: set by cli's parser, never typed
 _PHONE_TARGET = re.compile(r"phones|ph_[a-z0-9]{10}")
 
 
@@ -1805,7 +1858,9 @@ def dm_send(
         tell = _dm_tell_read(data)
         _dm_write(root, ws, data)
     try:
-        sent = relay.send_text(root, ws, text)
+        # ORCH-5124: a person wrote it (checked above), also when the dashboard runs this command for them
+        # with no terminal: the text says so (body.via), and the other side keeps it a chat line
+        sent = relay.send_text(root, ws, text, via=tickets.PERSON_VIA)
         entry["relay_id"] = sent["id"]
         if sent.get("sent") is True:
             entry["state"] = "delivered"

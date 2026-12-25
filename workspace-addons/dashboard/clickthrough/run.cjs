@@ -203,7 +203,7 @@ async function stayLoggedIn(ctx, base, again, file = '') {
 
 /** Record what the page does: ops sent (with their answer) and the router kinds it showed. */
 function recorder(page, base) {
-  const rec = { ops: [], pages: new Set(), errors: [], refusedOk: new Set(), failed: [], offAddons: new Set(), offViews404: 0, slowOk: new Set(), slow503: 0, failOk: new Set(), fail5xx: 0, signedOut: false };
+  const rec = { ops: [], pages: new Set(), errors: [], refusedOk: new Set(), failed: [], offAddons: new Set(), offViews404: 0, slowOk: new Set(), slow503: 0, failOk: new Set(), fail5xx: 0, mayRefuse: new Map(), refused422: 0, signedOut: false };
   page.on('response', r => {
     if (r.status() < 400) return;
     const line = `${r.status()} ${r.request().method()} ${r.url().replace(base, '')}`;
@@ -239,6 +239,7 @@ function recorder(page, base) {
     // and a wrong token it types on the login screen on purpose is refused (ORCH-1851)
     if (/status of 403/.test(t) && rec.signedOut && rec.failed.at(-1) === '403 POST /session') return;
     if (/Failed to load resource: the server responded with a status of 404/.test(t) && rec.offViews404 > 0) { rec.offViews404--; return; }
+    if (/Failed to load resource: the server responded with a status of 422/.test(t) && rec.refused422 > 0) { rec.refused422--; return; }
     if (/Failed to load resource: the server responded with a status of 503/.test(t) && rec.slow503 > 0) { rec.slow503--; return; }
     if (/Failed to load resource: the server responded with a status of 5\d\d/.test(t) && rec.fail5xx > 0) { rec.fail5xx--; return; }
     // what the browser itself refused a page that tries to break out on purpose (blockedOk, ORCH-4671)
@@ -254,7 +255,10 @@ function recorder(page, base) {
     const op = req.headers()['x-orch-op'] || body.op;
     const hit = { op, status: r.status(), text: '', prepare: op === 'run.start' && body.args?.prepare === true };
     rec.ops.push(hit);  // before any await: the console line of a 4xx comes right after the answer
+    const why = r.status() === 422 ? rec.mayRefuse.get(op) : undefined;
+    if (why) { rec.mayRefuse.delete(op); rec.refused422++; }
     if (!ok(r.status())) try { hit.text = (await r.text()).slice(0, 200); } catch (e) { /* gone */ }
+    if (why && !why.test(hit.text)) rec.errors.push(`${op} was refused for another reason: ${hit.text}`);
   });
   return rec;
 }
@@ -349,6 +353,9 @@ function tools(page, srv, rec, shots = null) {
     /** on a ticket's page: wait until the page holds the ticket as its server has it now, before a change that follows
      *  a helper's write at once (see caughtUp above; act() does it itself after every change) */
     caughtUp,
+    /** the server may refuse the next `op` with a reason matching `why`, and the click-through goes on either way:
+     *  that one 422 is no error */
+    mayRefuse(op, why) { rec.mayRefuse.set(op, why); },
     /** run fn and wait for the action `op` it sends; returns {status, text}. `refused: true` = a 4xx is the expected answer */
     async act(op, fn, { refused = false, timeout = 60000 } = {}) {
       if (refused) rec.refusedOk.add(op);
@@ -395,6 +402,18 @@ function tools(page, srv, rec, shots = null) {
       rec.offAddons.add(name);
       t.orchAsPerson('addon', 'remove', name);
       return t.until(s => !(s.addons || []).some(a => a.name === name), `${name} off again`);
+    },
+    /** wait until the server's view of the add-on page `name` lists a row titled `title`. After a change made by a
+     *  command the server still serves its kept view and the open page asks again only every 15 s, so a row can
+     *  come later than a wait on the page allows (ORCH-4802); open the page after this */
+    async viewHas(name, title) {
+      for (let i = 0; i < 60; i++) {
+        const r = await page.request.get(`${srv.base}/api/addon/${name}`).catch(() => null);
+        const got = r && r.ok() ? await r.json().catch(() => null) : null;
+        if ((got?.view?.blocks || []).some(x => (x.items || []).some(it => it.title === title))) return;
+        await page.waitForTimeout(500);
+      }
+      throw new Error(`the ${name} page's view never listed "${title}"`);
     },
     /** from here on the browser's own refusals (its policy and sandbox lines, a 403) are no errors: a page of this
      *  click-through tries on purpose what it must not do */
@@ -715,6 +734,9 @@ async function runOne(ctx, srv, c, o) {
   }
   if (o.out) await withTimeout(page.screenshot({ path: path.join(o.out, c.file.replace(/\.cjs$/, '.png')) }), 30000, 'the picture').catch(() => {});
   await withTimeout(page.close(), 30000, 'closing the page').catch(() => {});
+  // The context goes on to the next click-through of the lane. A route left on it (s-home-start-here stops every
+  // address but the dashboard's) stopped the browser's way back in s-server-signin, in every first try.
+  await withTimeout(ctx.unrouteAll({ behavior: 'ignoreErrors' }), 30000, 'taking the routes off').catch(() => {});
   problems.push(...new Set(rec.errors));
   const did = new Set([...rec.ops.filter(x => ok(x.status) || rec.refusedOk.has(x.op)).map(x => x.op), ...rec.pages]);
   const claimedNotDone = (c.covers || []).filter(k => !did.has(k));
@@ -758,9 +780,14 @@ async function main() {
   const picked = pick(all, o);
   if (o.only && picked.length !== o.only.size) throw new Error(`no such click-through: ${[...o.only].filter(n => !all.some(c => c.file === n + '.cjs')).join(', ')}`);
   if (o.quarantined && !picked.length) { console.log('No click-through is quarantined.'); return 0; }
-  if (o.spareMac) return spare.send(o.words, o.out);
+  const big = !o.only;   // the whole suite, or a part of it, goes to a spare Mac by itself (ORCH-4863)
+  const where = spareMac.place({ big, asked: o.spareMac });
+  if (where === 'left') return spareMac.left();
+  if (where === 'there') return spare.send(o.words, o.out, { big });
   if (!spareMac.onSpareMac()) return browse(all, picked, o, started);
-  o.out = spare.prepare();
+  const pictures = spare.prepare();
+  if (!o.out) return browse(all, picked, o, started);   // inside the light check: nobody asked for pictures
+  o.out = pictures;
   // also after a crash: its pictures are the ones to look at
   try { return await browse(all, picked, o, started); } finally {
     spareMac.sendFiles(o.out);
@@ -891,6 +918,6 @@ function verdict(results, features, unsteady = UNSTEADY) {
   return { failed, unsteady: shaky, missing, excused, code: failed.length || missing.length ? 1 : 0 };
 }
 
-module.exports = { args, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
+module.exports = { args, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, runOne, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
 
 if (require.main === module) main().then(c => process.exit(c), e => { console.error(e); process.exit(1); });

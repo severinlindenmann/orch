@@ -132,3 +132,18 @@ def test_a_drop_says_not_saved_when_the_inbox_list_is_busy(proj):
     r = inbox_drop.drop(proj, [], text="Counter is 3.20 m", source="computer", by="human:Me")
     assert [i["new"] for i in r["items"]] == [True]
     assert inbox_drop.listing(proj)["counts"]["waiting"] == 1
+
+
+@pytest.mark.slow
+def test_dropping_a_binned_item_again_says_not_saved_when_the_inbox_list_is_busy(proj):
+    def drop():
+        return inbox_drop.drop(proj, [], text="Counter is 3.20 m", source="computer", by="human:Me")
+
+    (mid,) = [i["id"] for i in drop()["items"]]
+    inbox_sorted.place(proj, inbox_drop._rows(proj)[mid], None, next(iter(inbox_drop.BIN)), by="human:Me")
+    lock = inbox_sorted._dir(proj) / ".lock"
+    with procs.file_lock(lock, wait=5.0) as got, pytest.raises(LockBusy, match="not saved"):
+        assert got
+        drop()
+    assert [i["new"] for i in drop()["items"]] == [True]
+    assert inbox_drop.listing(proj)["counts"]["waiting"] == 1

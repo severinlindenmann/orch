@@ -45,7 +45,15 @@ function tcRow(r) {
 const tcFinished = r => ['done', 'dropped'].includes(ticketOf(r.id)?.status || r.status);
 const tcListed = r => !tcFinished(r) || chatUi.open === r.id || !!chatUi.search.trim();
 const tcMoreWithoutTickets = chatMoreRows;
-chatMoreRows = () => [...tcMoreWithoutTickets(), ...tcRows().filter(tcListed).map(r => ({at:Date.parse(r.last_at) || 0, row:tcRow(r)}))];
+// ORCH-5723: the open chat always has its row. The list (`orch chat list`) holds no row for a ticket with no chat line
+// and no open question: one opened from its ticket before anything was written, or whose only question was just
+// answered in this chat. Its row is then made from the ticket and leaves again when another chat is opened.
+function tcOpenRow() {
+  const t = tcOpen();
+  if (!t || tcRows().some(r => r.id === t.id)) return [];
+  return [{id:t.id, key:t.key, title:t.title, status:t.status, last_at:t.updated_at || t.created_at || '', last:null, unread:0, open_questions:0}];
+}
+chatMoreRows = () => [...tcMoreWithoutTickets(), ...[...tcRows(), ...tcOpenRow()].filter(tcListed).map(r => ({at:Date.parse(r.last_at) || 0, row:tcRow(r)}))];
 // An open ticket chat is the current row, not your helper (chat.js marks the helper when no workspace or group is open).
 const tcListWithoutTickets = chatList;
 chatList = function () {
@@ -70,7 +78,7 @@ function tcItems(t) {
   const asks = array(t.questions).filter(q => q && typeof q.text === 'string' && (q.kind == null || ['plain', 'relay:request', 'relay:allow', 'relay:webhook-hold'].includes(q.kind)));
   const asked = asks.map(q => ({kind:'question', at:q.asked_at || t.updated_at, key:'q-' + q.id, q, e:{by:'helper', at:q.asked_at}}));
   const answers = asks.filter(q => q.answer != null && !q.taken_back)
-    .map(q => ({kind:'answer', at:q.answered_at || q.asked_at || t.updated_at, key:'a-' + q.id, q, e:{by:q.answered_by, at:q.answered_at}}));
+    .map(q => ({kind:'answer', at:q.answered_at || q.asked_at || t.updated_at, key:'a-' + q.id, q, e:{by:q.answered_by, at:q.answered_at, via:q.via}}));
   // a question that no longer matters (taken back, the ticket moved on): one plain line, never an open card. A take-back
   // also writes "Taken back: <reason>" as the answer (ORCH-4616: that answer hid this line and kept the card)
   const gone = asks.filter(q => q.taken_back && typeof q.taken_back === 'object')
@@ -85,34 +93,10 @@ function tcWho(e, g = null) {
   const person = /^human:/.test(String(e.by || '')), own = tcShared(g) ? chatWorkspace() : '';
   if (person) return {mine:true, name:'You', typed:clean(e.by_name || ''), ws:own};
   const label = name(e.by);
-  if (/^(relay|phone|ph_)/.test(label)) return {mine:false, name:'Your phone', typed:'', ws:''};
+  if (window.DashHelpers.fromPhone(e)) return {mine:false, name:'Your phone', typed:'', ws:''};
   const member = g ? chatObjects(g.members).find(m => !m.host && clean(m.name) === label) : null;
   if (member) return {mine:false, name:tcHelperName(member.name), typed:'', ws:clean(member.name), member, helper:true};
   return {mine:false, name:own ? tcHelperName(own) : CHAT_HELPER, typed:'', ws:own, helper:true};
-}
-// One line of the thread (the master's .thread-line): avatar, name (with its workspace when other workspaces are in
-// the chat) and time, then the text. A line within five minutes of one by the same writer drops its name row.
-const TC_GROUP_MS = 5 * 60 * 1000;
-function tcLineShell(item, previous, g, ...body) {
-  const e = item.e, who = tcWho(e, g), prev = previous && previous.e ? tcWho(previous.e, g) : null;
-  const near = previous && Math.abs((Date.parse(item.at) || 0) - (Date.parse(previous.at) || 0)) < TC_GROUP_MS;
-  const grouped = prev && near && prev.mine === who.mine && prev.name === who.name && prev.typed === who.typed && previous.kind !== 'question' && previous.kind !== 'event' && item.kind !== 'answer';
-  const label = who.mine ? (who.typed ? who.typed + ' (not signed in)' : 'You') : who.name;
-  // draft A: a bubble; your own on the right without a name (a typed name still shows), others with their name
-  const named = !grouped && (!who.mine || who.typed);
-  return h('article', {className:'thread-line msg-row' + (who.mine ? ' mine' : '') + (grouped ? ' cont' : ''), 'data-key':'message-' + item.key, 'data-message-id':e.id || null, tabindex:'-1'},
-    chatAvatar(who.mine ? (who.typed || 'You') : who.member || (who.name === CHAT_HELPER ? 'Helper' : who.name), !!who.helper),
-    h('div', {className:'msg-bubble' + (item.kind === 'question' && body.some(b => b?.attrs?.['data-question'] || b?.dataset?.question) ? ' is-card' : '')},
-      named ? h('div', {className:'thread-line-head msg-from', 'data-key':'who-' + item.key}, label, who.ws ? chatText('span', 'chat-ws-label meta', who.ws) : null) : null,
-      ...body,
-      chatText('span', 'msg-time', [e.via === 'phone' ? 'from your phone' : '', tcWhen(e.at, true)].filter(Boolean).join(' · '))));
-}
-function tcLine(item, previous, g = null, t = null) {
-  // O-19 (owner, 28 Nov; chat.js chatBody): a helper's long line is a short entry with Open message, a person's stays as written
-  const who = tcWho(item.e, g), media = t ? tcMedia(t, item.e, who) : null, text = media ? media.text : tcPlain(item.e.text);
-  return tcLineShell(item, previous, g,
-    text.trim() ? chatBody(text, {helper:!!who.helper, summary:item.e.summary, who:who.name, when:tcWhen(item.e.at, true), key:'message-' + item.key}) : null,
-    media?.items.length ? window.UI.msgMedia(media.items, {scope:true}) : null);
 }
 // ---- Pictures and files in a message (ORCH-3603; the owner picked draft A on ORCH-3413): what the phone sent, what
 // you added here and the ticket files the helper names show in the bubble through the kit's UI.msgMedia; a picture
@@ -173,7 +157,7 @@ const TC_ADDED = /(^|\n\n)I added (?:a file|\d+ files) to this ticket: ([^\n]+?)
 function tcMedia(t, e, who) {
   if (snapshot || !window.UI?.msgMedia || !/^t_[a-z0-9]{6,16}$/.test(String(t?.id))) return null;
   const text = tcPlain(e.text), folder = '.orch/tickets/' + t.id + '/';
-  if (who.name === 'Your phone' || e.via === 'phone') {  // From <phone>: words, then Photo: / File: lines (relay _describe)
+  if (who.name === 'Your phone' || (who.mine && e.via === 'phone')) {  // From <phone>: words, then Photo: / File: lines (relay _describe)
     const p = window.DashHelpers.phoneParts(text, t.id);
     if (!p || !p.parts.some(x => x.type === 'photo' || x.type === 'file' || x.type === 'sound')) return null;
     const list = tcFileList(t);
@@ -219,29 +203,11 @@ function tcChatMedia(t) {
 // A picture in a chat opens large among every picture of that chat, in order (kit UI.msgMediaOpen).
 if (typeof document === 'object') document.addEventListener?.('click', event => {
   const b = event.target?.closest?.('.msg-pic');
-  const scope = b?.closest?.('.chat-log, .review-panel-log, [data-key="ticket-chat-shared"]');
+  const scope = b?.closest?.('.chat-log, .live-chat, [data-key="ticket-chat-shared"]');
   if (!scope || !window.UI?.msgMediaOpen) return;
   event.preventDefault();
   window.UI.msgMediaOpen(b, scope);
 });
-function tcQuestion(t, item, previous, g = null) {
-  const q = item.q;
-  if (q.answer != null || snapshot) return tcLineShell(item, previous, g, chatText('div', 'thread-line-text', q.text));
-  // the kit's question card, mounted by the page after drawing (app.js mounts every [data-question] host); a
-  // device's answer the relay settled before this workspace checked it says so (message-standard.md §12.4)
-  return tcLineShell(item, previous, g, h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
-    q.settled_label ? chatText('p', 'meta', String(q.settled_label)) : null);
-}
-// Where a question was answered (message-standard.md §6.2): the same words on the phone and here.
-function tcAnsweredWhere(q) {
-  const via = String(q?.via || '');
-  return via === 'phone' ? 'Answered on the phone' : via === 'relay' ? 'Answered in another workspace' : 'Answered in the workspace';
-}
-function tcAnswer(item, previous, g = null) {
-  const q = item.q;
-  return tcLineShell(item, previous, g, chatText('div', 'thread-line-text', q.answer),
-    chatText('p', 'meta', tcAnsweredWhere(q) + ' · ' + clean(q.text)));
-}
 function tcHeader(t) {
   const g = tcGroupOf(t), others = tcOthers(g).length;
   const who = !others ? 'You and your helper' : others === 1 ? 'You and one other workspace' : 'You and ' + others + ' other workspaces';
@@ -256,25 +222,10 @@ function tcHeader(t) {
       tcCanAdd(t) ? h('button', {type:'button', className:'btn ghost icon sm', 'data-chat-action':'ticket-add', 'data-key':'ticket-chat-add', 'aria-label':'Add a workspace to this chat', title:'Add a workspace to this chat', 'aria-haspopup':'dialog'}, iconEl('plus')) : null,
       h('a', {className:'btn ghost icon sm', href:href(t.id), 'data-key':'ticket-chat-open-ticket', 'aria-label':'Open the ticket', title:'Open the ticket'}, iconEl('external'))));
 }
-function tcComposer(t) {
-  if (snapshot) return chatText('p', 'chat-readonly', 'This is a shared copy.');
-  if (['done', 'dropped'].includes(t.status)) return chatText('div', 'chat-archive-banner', 'This ticket is closed · you can read, not reply');
-  const shared = tcShared(tcGroupOf(t));
-  // the one message box (option A); into a group no files (they go through the ticket page)
-  const names = shared ? tcOthers(tcGroupOf(t)).map(m => '@' + clean(m.name)).filter(n => n.length > 1) : [];
-  return h('div', {className:'chat-composer-area', 'data-key':'composer-' + t.id},
-    // draft A: one row (Attach, the words, Send), not a tall box
-    chatBox(t.id, {label:shared ? 'Message everyone in this chat' : 'Message your helper about this ticket', attach:!shared, max:2000, layout:'row'}),
-    names.length ? chatText('p', 'meta', 'Type ' + names.join(' or ') + ' to ask that workspace\'s helper.') : null);
-}
+// The conversation, what waits and the message box are the one chat (pages/onechat.js, ORCH-4701).
 function tcThread(t) {
-  const items = tcItems(t), g = tcGroupOf(t);
-  return h('div', {className:'chat-main', 'data-key':'ticket-chat-' + t.id}, tcHeader(t),
-    h('div', {className:'chat-log', 'data-key':'log-' + t.id, role:'log', 'aria-live':'polite', 'aria-label':'Ticket chat'},
-      items.length ? items.map((item, i) => fragment(item.at && (!items[i - 1]?.at || chatDayWord(items[i - 1].at) !== chatDayWord(item.at)) ? chatDayLine(chatDayWord(item.at), item.key) : null, item.kind === 'line' ? tcLine(item, items[i - 1], g, t) : item.kind === 'answer' ? tcAnswer(item, items[i - 1], g) : item.kind === 'event' ? chatText('div', 'chat-system sys-line', item.text) : tcQuestion(t, item, items[i - 1], g)))
-        : chatText('p', 'chat-empty', 'No messages yet. Write to your helper below.')),
-    typeof browsePeekHost === 'function' ? browsePeekHost(t.id, 'chat') : null,  // the helper's browser, small and live (ORCH-1494)
-    tcComposer(t));
+  return h('div', {className:'chat-main', 'data-key':'ticket-chat-' + t.id}, tcHeader(t), oneChat(t, 'chat'),
+    typeof browsePeekHost === 'function' ? browsePeekHost(t.id, 'chat') : null);  // the helper's browser, small and live (ORCH-1494)
 }
 
 // Chat info (approved draft A, ORCH-2538; message-standard.md §9): the chat's title and state, its media, files and
@@ -298,8 +249,8 @@ function tcSharedBlock(t) {
   return h('section', {'data-key':'ticket-chat-shared'}, h('h3', {className:'info-label'}, 'Media, links and files · ' + total),
     h('div', {className:'segmented info-tabs', role:'group', 'aria-label':'Media, links and files'}, ['media', 'files', 'links'].map(k =>
       h('button', {type:'button', className:'btn sm', 'aria-pressed':String(k === tab), 'data-chat-action':'info-tab', 'data-tab':k, 'data-key':'info-tab-' + k}, words[k][0]))),
-    list.length ? h('div', {className:'info-card'}, list.slice(0, 12).map(it => h('a', {className:'info-row', href:it.href || it.download || href(t.id),
-      target:it.href && /^https:/.test(it.href) ? '_blank' : null, rel:it.href && /^https:/.test(it.href) ? 'noopener noreferrer' : null, 'data-key':'shared-' + it.key},
+    list.length ? h('div', {className:'info-card'}, list.slice(0, 12).map(it => h(it.plain ? 'div' : 'a', {className:'info-row', href:it.plain ? null : it.href || it.download || href(t.id),
+      target:/^https?:/i.test(it.href || '') ? '_blank' : null, rel:/^https?:/i.test(it.href || '') ? 'noopener noreferrer' : null, 'data-key':'shared-' + it.key},
       h('span', {className:'info-tile', 'aria-hidden':'true'}, iconEl(it.type === 'link' || it.type === 'pr' ? 'link' : it.type === 'picture' ? 'image' : 'file')),
       h('span', {className:'grow'}, clean(it.title || it.name), it.meta ? chatText('span', 'meta', it.meta) : null))))
       : fromChat ? null : chatText('p', 'meta', words[tab][1]), fromChat);
@@ -400,8 +351,10 @@ chatPage = function () {
 async function tcMarkRead(id) {
   if (snapshot || !tcId(id)) return;
   const row = tcRows().find(r => r.id === id);
-  if (row && (!chatCount(row.unread) || tcReadNow.get(id) === row.last_at)) return;  // nothing new, or sent: no write
-  if (row) tcReadNow.set(id, row.last_at);
+  // no row (ORCH-5723): the ticket has no chat line and no open question, so nothing is unread and nothing is written.
+  // It used to write every time: the answer is a new state, the open chat marks on every state, about 5 writes a second
+  if (!row || !chatCount(row.unread) || tcReadNow.get(id) === row.last_at) return;  // nothing new, or sent: no write
+  tcReadNow.set(id, row.last_at);
   try { await act('chat.read', {ticket:id}, {quiet:true}); } catch { /* the count comes back on the next build */ }
 }
 function tcSelect(id) {
@@ -424,22 +377,7 @@ chatClick = async function (event) {
   return tcClickWithoutTickets(event);
 };
 
-// Send: a chat line on the ticket, handed to its helper (orch chat say --ticket). Nothing works on the ticket: the
-// one starter starts a helper that reads it first, as Add to this ticket does (pages/ticket.js ticketTalkSend).
-const tcSendWithoutTickets = chatSend;
-chatSend = async function () {
-  const t = tcOpen();
-  if (!t) return tcSendWithoutTickets();
-  const id = t.id, typed = (chatUi.drafts[id] || '').trim(), files = array(chatUi.outFiles);
-  if (snapshot || (!typed && !files.length) || chatUi.sending.has(id) || ['done', 'dropped'].includes(t.status)) return {ok:false, text:''};
-  const original = chatUi.drafts[id];
-  chatUi.sending.add(id); render();
-  const r = await tcSay(t, typed, files);
-  chatUi.sending.delete(id);
-  if (r.ok && chatUi.drafts[id] === original) chatUi.drafts[id] = '';
-  render(); return r;
-};
-// The one send of a ticket chat line ({ok, text}), for the Chats page and Review's side panel (ORCH-2185): into a
+// The one send of a ticket chat line ({ok, text}), for the one chat of the Chat page and Review (pages/onechat.js): into a
 // shared chat everyone gets it (orch relay group say --dashboard, a line on the ticket too, no files); else files go
 // onto the ticket first (ticket.attach), the words name them, and a helper starts when none was there to read it.
 // @ in a shared chat (chat-groups v2 §6, message-standard.md §5.9): "@Kitchen" (or "@Kitchen helper") asks that
@@ -482,7 +420,7 @@ async function tcSay(t, typed, files = []) {
       window.orch.toast(ok ? 'Sent. A helper starts and reads it first.' : 'Saved in the chat. Start the helper to go on.', ok ? 'ok' : 'info');
     });
   }
-  return {ok:true, text:''};
+  return {ok:true, text:'', said:text};
 }
 
 // #chat/<ticket id> opens that ticket's chat (the ticket page's Open chat, a shared link).
@@ -638,6 +576,7 @@ function tcAddDialog(t) {
   actions.append(add);
   d.append(h('div', {className:'stack'},
     h('p', {'data-key':'ticket-chat-share-notice'}, 'They see this ticket and the earlier messages in this chat, including places, voice notes and file names.'),
+    h('p', {className:'meta', 'data-key':'ticket-chat-add-only-helper'}, 'Messages you wrote only to your helper, in Live, in a Space or in the chat at the side, stay here.'),
     h('p', {className:'eyebrow'}, 'Workspaces'),
     rows.length ? h('div', {className:'stack', role:'group', 'aria-label':'Workspaces'}, rows)
       : h('p', {className:'meta', 'data-key':'ticket-chat-add-none'}, 'No other workspace can be added. Only workspaces the admin lets talk with this one show here.'),

@@ -1,5 +1,5 @@
 """The Factory page server: loopback only, GET only, fenced like the Insights page (Host/Origin checks, no
-cookies, no key, no writes). It runs as a daemon thread inside the watcher process. Every JSON answer is built
+cookies, no writes); /api/ answers only when the dashboard vouches for a signed-in person (ORCH-4975). It runs as a daemon thread inside the watcher process. Every JSON answer is built
 by pageapi through flow.derive; a slow orch call returns the last good answer with "stale": true."""
 
 from __future__ import annotations
@@ -46,6 +46,7 @@ TYPES = {
 }
 PREFIX = re.compile(r"/addon/[a-z][a-z0-9-]{1,31}")
 CSP = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"
+FROM_DASHBOARD = "Sign in to see the Factory page: open it from the orch dashboard."
 ORDER_PATH = re.compile(r"/api/order/(t_[a-z0-9]{6,16})(?:/(draft|file)/(.+))?")
 RESULT_PATH = re.compile(r"/api/order/(t_[a-z0-9]{6,16})/result/(t_[a-z0-9]{6,16})/([A-Za-z0-9._-]{1,80})")
 SCAN_PATH = re.compile(r"/api/order/(t_[a-z0-9]{6,16})/stop/([1-9][0-9]{0,3})/scan")
@@ -194,6 +195,14 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, data, code=200):
         self._send(code, json.dumps(data).encode(), "application/json")
 
+    def _signed_in(self) -> bool:
+        """The dashboard vouched for a signed-in person (orch.pagesession); without the core nobody is."""
+        try:
+            from orch.pagesession import vouched_for
+        except ImportError:
+            return False
+        return vouched_for(self.root, self.headers)
+
     def _fence(self, method, api):
         return check_request(method, self.headers, self.server.server_address[1], api=api)
 
@@ -210,6 +219,8 @@ class Handler(BaseHTTPRequestHandler):
         why = self._fence("GET", path.startswith("/api/"))
         if why:
             return self._send(403, why.encode())
+        if path.startswith("/api/") and not self._signed_in():
+            return self._send(403, FROM_DASHBOARD.encode())
         root = self.root
         if path == "/api/home":
             return self._built("home", lambda: pageapi.home(root))

@@ -389,8 +389,9 @@ chatSend = async function () {
     chatUi.drafts.chat = ''; hcDrafts[hcDraftKey()] = ''; hcSaveDrafts(); render();
     return {ok:true, text:''};
   }
+  const key = hcDraftKey();  // the chat it is sent in: the person may open another one while it goes out
   const r = await hcSendWithoutChats();
-  if (r?.ok !== false) { hcDrafts[hcDraftKey()] = ''; hcSaveDrafts(); hcAfterNew(); }
+  if (r?.ok !== false) { hcDrafts[key] = ''; hcSaveDrafts(); hcAfterNew(); }
   return r;
 };
 // A new chat gets its place in the list from its first message: open it there.
@@ -541,7 +542,7 @@ async function hcClick(event) {
     const i = hcQueue.findIndex(q => q.id === id);
     if (i < 0) return;
     const [q] = hcQueue.splice(i, 1); hcSaveQueue();
-    if (a === 'wait-edit') { const f = hcUi.box?.composer?.field; if (f) { hcPutPicks(array(q.mentions)); f.value = q.text; f.dispatchEvent(new Event('input', {bubbles:true})); f.focus(); } }
+    if (a === 'wait-edit') { const f = hcUi.box?.composer?.field; if (f) { hcPutPicks(array(q.mentions)); f.value = f.value.trim() ? q.text + '\n\n' + f.value : q.text; f.dispatchEvent(new Event('input', {bubbles:true})); f.focus(); } }
     render();
   }
 }

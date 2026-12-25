@@ -290,7 +290,7 @@ def find_binary(binary: str | None) -> str | None:
     if found or os.path.basename(binary) != binary:
         return found
     home = Path.home()
-    folders = [home / ".local" / "bin", home / ".npm-global" / "bin", home / ".bun" / "bin"]
+    folders = [home / ".local" / "bin", *launchenv.npm_dirs(home), home / ".bun" / "bin"]
     nvm = Path(os.environ.get("NVM_DIR") or home / ".nvm") / "versions" / "node"
     with contextlib.suppress(OSError):
         folders += [d / "bin" for d in sorted(nvm.iterdir(), reverse=True) if d.is_dir()]
@@ -1049,14 +1049,22 @@ RUN_ENV = ("ORCH_AGENT", "ORCH_RUN", "ORCH_TICKET", "ORCH_VIA")
 def human_environ(environ: Mapping[str, str]) -> dict:
     """environ without anything that says "an agent is running": every tool's detect variables and the run's
     ORCH_AGENT/RUN/TICKET/VIA. Used for what a person (a page click) or orch itself (a restart) starts, so
-    orch never counts it as the agent's. Add-ons call this one helper (no copies that drift apart)."""
-    names, prefixes = set(RUN_ENV), []
-    for a in _registry().values():
-        d = a.get("detect") or {}
+    orch never counts it as the agent's. Add-ons call this one helper (no copies that drift apart).
+    A tool's `env_settings` stay only when nothing says that tool is running: inside it they may be the run's
+    own (its key), so its whole prefix goes (ORCH-5286)."""
+    names, detects = set(RUN_ENV), [a.get("detect") or {} for a in _registry().values()]
+    for d in detects:
         names.update(d.get("env_any") or [])
-        if d.get("env_prefix"):
-            prefixes.append(d["env_prefix"])
-    return {k: v for k, v in environ.items() if k not in names and not k.startswith(tuple(prefixes))}
+    running = tuple(d["env_prefix"] for d in detects if any(_prefix_says_running(d, k) for k in environ))
+    return {k: v for k, v in environ.items() if k not in names and not k.startswith(running)}
+
+
+def _prefix_says_running(d: dict, name: str) -> bool:
+    """Whether a variable of this name says the tool (its `detect`) is running, by env_prefix. The settings a
+    person puts in their own shell (`env_settings`, such as a config folder) do not; any other name under the
+    prefix does, so a marker a newer version of the tool adds still counts (ORCH-5286)."""
+    prefix = d.get("env_prefix")
+    return bool(prefix) and name.startswith(prefix) and name not in (d.get("env_settings") or [])
 
 
 def detect_env(environ: Mapping[str, str]) -> str | None:
@@ -1067,8 +1075,7 @@ def detect_env(environ: Mapping[str, str]) -> str | None:
         d = a.get("detect") or {}
         if any(environ.get(k) for k in d.get("env_any") or []):
             return name
-        prefix = d.get("env_prefix")
-        if prefix and any(k.startswith(prefix) for k in environ):
+        if any(_prefix_says_running(d, k) for k in environ):
             return name
     return None
 
