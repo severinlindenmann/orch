@@ -148,17 +148,18 @@ extension AppModel {
     }
 
     /// The live stream while the app is open (relay-api.md: the phone may use push plus `/v1/feed`; the stream makes
-    /// a decision in the browser show here at once). One stream at a time (the shell runs it once per active scene),
-    /// at most 5 reconnects with a growing pause, then the 10 s pull alone until the app opens again.
+    /// a decision in the browser show here at once). One stream at a time (the shell runs it once per active scene).
+    /// ORCH-4238: it comes back by itself, however often it failed, with a pause that grows to a minute (after 5
+    /// failures it used to stay away until the app was opened again); the 10 s pull runs while it is down.
     func followFeedLive() async {
         guard !useMock || watchInMock else { return }
         var failures = 0
         let generation = dataGeneration
         defer { liveUp = false }
-        while !Task.isCancelled, failures < 5, generation == dataGeneration {
+        while !Task.isCancelled, generation == dataGeneration {
             if feedState == false { return }   // an older relay: push and the pull only
             guard feedState == true else {
-                try? await Task.sleep(for: .seconds(10)); failures += 1; continue   // the first pull decides
+                try? await Task.sleep(for: liveWait); continue   // the first pull decides
             }
             // ORCH-3535 (issue 4459): a pull still running sets the cursor at its end; the stream goes on from there
             // instead of reading the same rows a second time
@@ -178,11 +179,14 @@ extension AppModel {
                 flushLive()
                 failures = Self.liveFailures(failures, cleanEndAfter: Date().timeIntervalSince(opened))
             } catch RelayError.unauthorized { liveUp = false; flushLive(); return }
-            catch RelayError.api(let status, _, _) where status == 404 || status == 429 { flushLive(); return }
+            catch RelayError.api(let status, _, _) where status == 404 || status == 429 { flushLive(); failures = max(failures + 1, 5) }   // asked to wait: the long pause
             catch { liveUp = false; flushLive(); failures += 1 }
-            try? await Task.sleep(for: .seconds(2 << min(failures, 4)))
+            try? await Task.sleep(for: livePause(failures))
         }
     }
+
+    /// The pause before the live stream is opened again: 2, 4, 8, 16, 32, then every 60 seconds.
+    nonisolated static func livePause(after failures: Int) -> Duration { .seconds(min(60, 2 << min(max(failures, 0), 5))) }
 
     /// The failure count after a stream that ended without an error (ORCH-3698): one that stayed open a while (a network
     /// change, a proxy closing an idle line) was fine and starts the count again; only one that ended at once counts.

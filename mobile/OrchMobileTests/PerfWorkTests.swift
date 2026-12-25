@@ -64,14 +64,14 @@ final class PerfWorkTests: XCTestCase {
         }
     }
 
-    private func sealedMessage(_ n: Int, workspace: Int, ticket: String, minutesAgo: Int) throws -> PhoneMessage {
-        let ws = wsId(workspace)
+    private func sealedMessage(_ n: Int, workspace: Int, ticket: String, minutesAgo: Int, words: String? = nil) throws -> PhoneMessage {
+        let ws = wsId(workspace), words = words ?? text(n)
         let created = MessageSigner.nowMs() - Int64(minutesAgo) * 60_000
-        let d = MessageSigner.Draft(from: ws, to: "phones", createdMs: created, body: ["text": text(n)], ticket: ticket)
+        let d = MessageSigner.Draft(from: ws, to: "phones", createdMs: created, body: ["text": words], ticket: ticket)
         let e = try MessageSigner.envelope(d, key: keys[ws]!)
         let outer: [String: Any] = ["message": ["id": d.id, "from": ws, "to": "phones", "type": "text",
                                                 "created_at": SignedCheck.iso(created), "ticket": ticket, "key": "PW-\(n % 90)",
-                                                "body": ["text": text(n)], "envelope": e],
+                                                "body": ["text": words], "envelope": e],
                                     "workspace_name": "Perf workspace \(workspace)"]
         return try JSONCoding.decoder.decode(PhoneMessage.self, from: JSONSerialization.data(withJSONObject: outer))
     }
@@ -300,14 +300,11 @@ final class PerfWorkTests: XCTestCase {
         }
         XCTAssertGreaterThanOrEqual(opened["bubble_bodies"] ?? 0, 120, "the whole chat is drawn")
 
-        workspaces = workspaces.map {
-            Workspace(id: $0.id, name: $0.name, description: nil, tags: [], online: true,
-                      lastSeen: SignedCheck.iso(MessageSigner.nowMs() + 60_000), openQuestions: 3, signingKey: $0.signingKey)
-        }
-        workspaceList!.data = try JSONCoding.encoder.encode(Page(items: workspaces, next: nil))
+        try moveLastContact(by: 60_000)
         let moved = try await work("l_poll_last_contact_moved_120_open") { await m.refresh(retry: false, quiet: true); try await settle() }
         XCTAssertEqual(moved["bubble_bodies"], 0, "no message changed: no bubble is drawn again")
-        XCTAssertEqual(m.workspaces.first?.lastSeen, workspaces.first?.lastSeen, "the poll brought the new last contact")
+        XCTAssertEqual(moved["cache_drops"], 0, "a moved last contact empties no prepared data")
+        XCTAssertEqual(m.lastSeen(of: wsId(0)), workspaces.first?.lastSeen, "the poll brought the new last contact")
 
         box!.insert(try newMessage(3))
         let arrived = try await work("m_new_message_120_open") { await m.refresh(retry: false, quiet: true); try await settle() }
@@ -321,9 +318,75 @@ final class PerfWorkTests: XCTestCase {
         XCTAssertLessThanOrEqual(sent["bubble_bodies"] ?? 0, 10, "each step of a send draws the sent bubble, not the whole chat")
         XCTAssertEqual(m.conversationItems(chat).last?.text, "Thanks, please go on")
 
+        // The same chat closed and opened again: nothing in it changed.
+        window?.isHidden = true; window = nil
+        let reopened = try await work("o_reopen_120_message_chat") { open(chat, m); try await drawn() }
+
+        XCTAssertGreaterThanOrEqual(reopened["bubble_bodies"] ?? 0, 120, "the whole chat is drawn again")
+        XCTAssertEqual(reopened["markdown_parses"], 0, "but no text is parsed a second time")
+
+        // The once-a-minute read with the workspace list and the chat both read after it, as on the phone.
+        _ = m.workspaceSummaries
+        try moveLastContact(by: 120_000)
+        let listed = try await work("p_last_contact_moved_list_and_chat_read") {
+            await m.refresh(retry: false, quiet: true)
+            _ = m.workspaceSummaries; _ = m.tickets; _ = m.conversationItems(chat)
+            try await settle()
+        }
+        // The clock goes on by a minute and nothing else happens.
+        let now = Date()
+        m.clock = { now }
+        _ = m.workspaceSummaries; _ = m.tickets; _ = m.conversationItems(chat); _ = m.archivedCount
+        m.clock = { now.addingTimeInterval(61) }
+        let minute = try await work("q_a_minute_passes_list_and_chat_read") {
+            _ = m.workspaceSummaries; _ = m.tickets; _ = m.conversationItems(chat); _ = m.archivedCount
+        }
+        XCTAssertEqual(listed["cache_drops"], 0, "a moved last contact empties no prepared data")
+        XCTAssertEqual(minute["cache_drops"], 0, "a passing minute empties no prepared data")
+        XCTAssertLessThanOrEqual(minute["derived_builds"] ?? 9, 2, "only who is online and what archives itself is looked at again")
+
         let a = XCTAttachment(string: lines.joined(separator: "\n"))
         a.name = "perf-work-long-chat"; a.lifetime = .keepAlways
         add(a)
+    }
+
+    /// ORCH-4238: twenty longer helper texts (a list, bold words, an address, a ticket key), opened, then opened again.
+    func testCountedWorkOfLongHelperTexts() async throws {
+        let m = try await loadedModel(total: 0)
+        let ticket = "t_pworklong0"
+        for n in 0..<20 {
+            box!.insert(try sealedMessage(20_000 + n, workspace: 0, ticket: ticket, minutesAgo: 20 - n, words: """
+            Part \(n) is **ready** for you:
+            - The totals of file \(n) are checked
+            - The report is at https://example.com/report/\(n)
+            - See ORCH-\(100 + n)
+            """))
+        }
+        await m.refresh(retry: false)
+        let chat = ConversationID.topic(workspace: wsId(0), ticket: ticket)
+        XCTAssertEqual(m.conversationItems(chat).filter { $0.kind == .message }.count, 20)
+        let long = try await work("r_open_20_long_texts") { open(chat, m); try await drawn() }
+        window?.isHidden = true; window = nil
+        let again = try await work("s_reopen_20_long_texts") { open(chat, m); try await drawn() }
+        XCTAssertGreaterThan(long["markdown_parses"] ?? 0, 0)
+        XCTAssertEqual(again["markdown_parses"], 0, "each text is parsed once and kept")
+    }
+
+    private func open(_ chat: ConversationID, _ m: AppModel) {
+        let w = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        w.rootViewController = UIHostingController(rootView: NavigationStack { ConversationView(id: chat) }
+            .environment(m).environment(HiddenQuestions()))
+        w.makeKeyAndVisible()
+        window = w
+    }
+
+    /// The relay's list says every workspace was heard from later; nothing else in it changed.
+    private func moveLastContact(by ms: Int64) throws {
+        workspaces = workspaces.map {
+            Workspace(id: $0.id, name: $0.name, description: nil, tags: [], online: true,
+                      lastSeen: SignedCheck.iso(MessageSigner.nowMs() + ms), openQuestions: 3, signingKey: $0.signingKey)
+        }
+        workspaceList!.data = try JSONCoding.encoder.encode(Page(items: workspaces, next: nil))
     }
 
     /// ORCH-4238: what makes a bubble draw again: anything it shows, never the closures the chat makes new on every draw.

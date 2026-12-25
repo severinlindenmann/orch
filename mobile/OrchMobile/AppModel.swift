@@ -39,6 +39,21 @@ final class AppModel {
     func dropSummaryMemoForTests() { summaryMemo = [:]; summaryKeys = WorkspaceSummaryKey.Memo(); ticketsMemo.drop(); revision &+= 1 }
     #endif
     private(set) var workspaces: [Workspace] = [] { didSet { revision &+= 1; rebuildGroups() } }
+    /// Workspace id -> when it was last heard from (ORCH-4238). It moves with every read of the list, so it is kept apart
+    /// from `workspaces`: there it emptied all prepared data and redrew every screen once a minute. Read `lastSeen(of:)`;
+    /// the `lastSeen` inside `workspaces` is the one from its last other change.
+    private(set) var contacts: [String: String] = [:]
+    func lastSeen(of workspaceId: String) -> String? { contacts[workspaceId] ?? workspace(workspaceId)?.lastSeen }
+    /// The workspace with its newest last contact.
+    func current(_ w: Workspace) -> Workspace { var w = w; w.lastSeen = contacts[w.id] ?? w.lastSeen; return w }
+    /// A new list: only what changed is set, and a moved last contact alone is no change of the list.
+    private func setWorkspaces(_ new: [Workspace]) {
+        let seen = Dictionary(new.compactMap { w in w.lastSeen.map { (w.id, $0) } }, uniquingKeysWith: { a, _ in a })
+        let same = workspaces.count == new.count && zip(workspaces, new).allSatisfy { $0.sameExceptContact($1) }
+        if contacts != seen { contacts = seen; contactsUnsaved = true }
+        if !same { workspaces = new }
+    }
+    @ObservationIgnored private var contactsUnsaved = false
     private(set) var questions: [Question] = [] { didSet { revision &+= 1 } }
     /// Texts between this phone and its workspaces, newest first.
     private(set) var messages: [PhoneMessage] = [] { didSet { revision &+= 1; if skipGroupRebuild { skipGroupRebuild = false } else { rebuildGroups() } } }
@@ -150,6 +165,11 @@ final class AppModel {
     @ObservationIgnored var dataGeneration = 0
     /// The live stream is connected now: it brings new items within a moment, so nothing needs to poll for them.
     @ObservationIgnored var liveUp = false
+    /// The pause before the stream is tried again, and between two looks whether the relay has one (tests shorten them).
+    @ObservationIgnored var livePause: (Int) -> Duration = { AppModel.livePause(after: $0) }
+    @ObservationIgnored var liveWait: Duration = .seconds(10)
+    /// Texts typed but not sent yet, one per chat, kept over a restart (DraftStore.swift).
+    @ObservationIgnored let drafts: DraftStore
     /// When the last refresh ended (a return to the app refreshes when this is older than a moment).
     @ObservationIgnored var lastRefreshAt: Date?
     func setV2Pending(_ id: String, _ v: String?) { v2Pending[id] = v }
@@ -251,6 +271,7 @@ final class AppModel {
         self.session = session
         self.voiceMode = voiceMode
         self.outboxDirectory = outboxDirectory
+        self.drafts = DraftStore(besideOutbox: outboxDirectory)
         self.defaults = defaults
         self.signedOnly = AppModel.signedOnlyAtStart(defaults, useMock: useMock)
         self.credentialStore = credentialStore
@@ -285,7 +306,7 @@ final class AppModel {
             credentialsUnavailable = true; message = AppModel.credentialsUnavailableMessage
             if !owner.isEmpty { phase = .ready; restoreSnapshot(phoneId: owner) }
         case .missing:
-            box.wipe()
+            box.wipe(); drafts.wipe()
             if defaults.object(forKey: "pairedPhoneId") != nil {
                 message = AppModel.pairAgainMessage
                 defaults.removeObject(forKey: "pairedPhoneId")
@@ -293,7 +314,9 @@ final class AppModel {
             LocalSnapshotStore.delete(at: snapshotURL)
         }
         memoryWarning = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification,
-                                                               object: nil, queue: nil) { [bytes = blobCache] _ in bytes.empty() }
+                                                               object: nil, queue: nil) { [bytes = blobCache] _ in
+            bytes.empty(); NotificationCenter.default.post(name: .orchTextMemoEmpty, object: nil)
+        }
     }
 
     /// Reads the credentials again after an unavailable read (refresh, back in the app). Found: carry on with the same
@@ -373,7 +396,7 @@ final class AppModel {
         snapshotRevision = revision
         let cut = messages.count > LocalSnapshot.messageLimit
         let kept = Array(messages.prefix(LocalSnapshot.messageLimit))
-        LocalSnapshotStore.save(LocalSnapshot(phoneId: phone, savedAt: lastUpdated ?? Date(), workspaces: workspaces, questions: questions,
+        LocalSnapshotStore.save(LocalSnapshot(phoneId: phone, savedAt: lastUpdated ?? Date(), workspaces: workspaces.map(current), questions: questions,
             questionLog: questionLog, messages: kept, updates: updates, answers: answers,
             messagesNext: cut ? nil : messagesNext, feed: feedCursor.map { KeptFeed(cursor: $0, fold: v2) },
             verdicts: verdicts.saved(messages: kept, questions: questions)), to: snapshotURL)
@@ -394,6 +417,8 @@ final class AppModel {
     /// The app is leaving the foreground (inactive/background, or being swiped away): hands the lists to the writers now and waits
     /// until the snapshot and the outbox index are on disk, inside a background task so iOS does not suspend the process first.
     func persistForBackground() {
+        // ORCH-4238: a last contact that moved alone is written here, not every minute
+        if contactsUnsaved { contactsUnsaved = false; snapshotRevision = -1 }
         persistSnapshotNow()
         let url = snapshotURL
         #if canImport(UIKit)
@@ -401,10 +426,10 @@ final class AppModel {
         let holder = BackgroundTaskHolder()
         holder.id = app.beginBackgroundTask(withName: "orch-persist") { MainActor.assumeIsolated { holder.end() } }
         #endif
-        outbox.submitCurrentIndex()
+        outbox.submitCurrentIndex(); drafts.saveNow()
         DispatchQueue.global(qos: .userInitiated).async {
             LocalSnapshotStore.flush(at: url)
-            Outbox.flushAllWrites()
+            Outbox.flushAllWrites(); DraftStore.flush()
             #if canImport(UIKit)
             DispatchQueue.main.async { MainActor.assumeIsolated { holder.end() } }
             #endif
@@ -476,7 +501,9 @@ final class AppModel {
     @ObservationIgnored private var v2Requests = InputMemo<[String: RequestCard], [RequestCard]> { Array($0.values) }
     @ObservationIgnored private var v2Notes = InputMemo<[String: V2Message], [V2Message]> { Array($0.values) }
 
-    /// Cached derived data: valid while `revision`, the outbox items and the clock minute are unchanged.
+    /// The time the prepared data is built for (tests set it).
+    @ObservationIgnored var clock: () -> Date = { Date() }
+    /// Cached derived data: valid while `revision` and the outbox items are unchanged (the two parts that move with the clock: also the minute).
     private struct DerivedCache {
         var revision = -1
         var outbox: [OutboxItem] = []
@@ -513,10 +540,13 @@ final class AppModel {
         return v
     }
     private func validateCache() {
-        let rev = revision, items = outbox.items, minute = Int(Date().timeIntervalSince1970 / 60)
-        if derivedCache.revision != rev || derivedCache.minute != minute || derivedCache.outbox != items {
+        let rev = revision, items = outbox.items, minute = Int(clock().timeIntervalSince1970 / 60)
+        if derivedCache.revision != rev || derivedCache.outbox != items {
             PerfCount.add(.cacheDrop)
             derivedCache = DerivedCache(revision: rev, outbox: items, minute: minute, rebuilds: derivedCache.rebuilds)
+        } else if derivedCache.minute != minute {
+            // ORCH-4238: only these two move with the clock (who is online, what archives itself); the rest stays
+            derivedCache.minute = minute; derivedCache.summaries = nil; derivedCache.archivedCount = nil
         }
     }
 
@@ -736,7 +766,7 @@ final class AppModel {
             credentials = c; credentialsUnavailable = false
             if !useMock { TrustStore.savePhoneId(c.phoneId) }   // the notification extension checks "for this phone"
             defaults.set(c.phoneId, forKey: "pairedPhoneId")
-            if outbox.phone != c.phoneId { LocalSnapshotStore.delete(at: snapshotURL); outbox.wipe(); SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil); outbox = Outbox(directory: outboxDirectory, phone: c.phoneId) }
+            if outbox.phone != c.phoneId { LocalSnapshotStore.delete(at: snapshotURL); outbox.wipe(); drafts.wipe(); SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil); outbox = Outbox(directory: outboxDirectory, phone: c.phoneId) }
             pairedWorkspaces = r.workspaces
             inviteState = .none
             phase = .notifyStep
@@ -864,7 +894,7 @@ final class AppModel {
                 }
             }
             let oldHints = keyHints
-            if workspaces != newWorkspaces { workspaces = newWorkspaces }
+            setWorkspaces(newWorkspaces)
             // another listed key decides again what waits or was refused in the feed (ORCH-5779)
             let hints = keyHints
             for ws in Set((v2.waiting ?? [:]).keys).union((v2.refused ?? [:]).keys) where oldHints[ws] != hints[ws] { feedReread = true }
@@ -1069,7 +1099,7 @@ final class AppModel {
     }
 
     #if DEBUG
-    func testSetWorkspaces(_ w: [Workspace]) { workspaces = w }
+    func testSetWorkspaces(_ w: [Workspace]) { contacts = [:]; workspaces = w }
     func testMerge(_ items: [PhoneMessage]) { merge(items) }
     func testCheckQuestions(_ items: [Question]) -> [Question] { checkedQuestions(items) }
     #endif
@@ -1379,13 +1409,13 @@ final class AppModel {
         var memo: [String: (key: WorkspaceSummaryKey, summary: WorkspaceSummary)] = [:]
         var built = 0
         let out = d.workspaces.map { w -> WorkspaceSummary in
-            let key = keys[w.id] ?? WorkspaceSummaryKey(workspace: w)
+            let key = keys[w.id] ?? WorkspaceSummaryKey(workspace: w), presence = Presence.of(lastSeen: contacts[w.id] ?? w.lastSeen, now: clock())
             if let old = summaryMemo[w.id], old.key == key {
-                let s = old.summary.at(w.presence(now: d.now))
+                let s = old.summary.at(presence)
                 memo[w.id] = (key, s); return s
             }
             built += 1
-            let s = ConversationBuilder.summary(of: w, d, read: read, preparedInputs)
+            let s = ConversationBuilder.summary(of: w, d, read: read, preparedInputs).at(presence)
             memo[w.id] = (key, s); return s
         }
         summaryMemo = memo
@@ -1400,9 +1430,8 @@ final class AppModel {
     }
     /// A "starting" conversation becomes its topic once the workspace acked it; others are returned unchanged.
     func resolve(_ id: ConversationID) -> ConversationID { cached(\.resolved, id) { ConversationBuilder.resolve(id, conversationInputs) } }
-    func presence(of workspaceId: String, now: Date = Date()) -> Presence { workspace(workspaceId)?.presence(now: now) ?? .unknown }
+    func presence(of workspaceId: String, now: Date = Date()) -> Presence { Presence.of(lastSeen: lastSeen(of: workspaceId), now: now) }
     func status(of workspaceId: String, now: Date = Date()) -> WorkspaceStatus { WorkspaceStatus.of(connection: connection, presence: presence(of: workspaceId, now: now)) }
-    func status(lastSeen: String?, now: Date = Date()) -> WorkspaceStatus { WorkspaceStatus.of(connection: connection, presence: Presence.of(lastSeen: lastSeen, now: now)) }
 
     func unread(_ id: ConversationID) -> Int { readState.unread(ReadState.key(id), in: conversationItems(id)) }
     // Archive, delete, auto-archive (phone-local)
@@ -1852,7 +1881,8 @@ final class AppModel {
         defaults.removeObject(forKey: "pairedPhoneId")
         for t in undoTimers.values { t.cancel() }
         undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; chosenAnswers = [:]; moves = [:]; moveTimers.values.forEach { $0.cancel() }; moveTimers = [:]; sendingAnswers = []; reconcileTask?.cancel(); reconcileTask = nil; summaryMemo = [:]
-        outbox.wipe(); speech.reset(); settings = PhoneSettings(); messagesNext = nil; olderFailed = false
+        outbox.wipe(); drafts.wipe(); contacts = [:]; contactsUnsaved = false; NotificationCenter.default.post(name: .orchTextMemoEmpty, object: nil)
+        speech.reset(); settings = PhoneSettings(); messagesNext = nil; olderFailed = false
         SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil)   // shared drops of this pairing never go up under the next one (ORCH-4003)
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; feedReread = false; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ChosenTimers.values.forEach { $0.cancel() }; v2ChosenTimers = [:]; v2Chosen = [:]; v2OwnWords = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
