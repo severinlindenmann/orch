@@ -959,7 +959,7 @@ def needs(root: Path, now: dt.datetime | None = None) -> list[dict]:
                     "kind": "relay:workspace-key",
                     "ticket": None,
                     "title": f"Check {name} in Contacts",
-                    "text": f"{wait}: its signing key changed. "
+                    "text": f"{wait}: its key changed. "
                     "If it moved to another computer, open Relay, Contacts to accept it.",
                     "tone": "warn",
                     "since": c.get("accepted_at") or now.strftime("%Y-%m-%dT%H:%M:%SZ"),

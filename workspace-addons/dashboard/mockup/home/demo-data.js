@@ -36,7 +36,7 @@ if(location.pathname.endsWith('ticket-done.html')){const story=document.querySel
 const RELAY_ROWS = {
   'device-key': 'Browser paired again and cannot answer yet. Open Relay, Contacts to accept it.',
   'relay-refused': 'The relay no longer accepts this workspace\'s access key. Ask your admin for a new one, then connect again. It may have moved to another computer. To use it here, open Settings, Relay.',
-  'workspace-key': '2 messages from Shop wait: its signing key changed. If it moved to another computer, open Relay, Contacts to accept it.',
+  'workspace-key': '2 messages from Shop wait: its key changed. If it moved to another computer, open Relay, Contacts to accept it.',
 };
 for (const [name, text] of Object.entries(RELAY_ROWS)) {
   if (!new URLSearchParams(location.search).has(name)) continue;
