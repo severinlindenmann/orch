@@ -7,6 +7,9 @@ final class TicketFindTests: XCTestCase {
     private let cid = "5a0c7f52-3b1e-4c6d-9f20-7a1b2c3d4e5f"
     private let now = ISO8601DateFormatter().date(from: "2026-12-25T10:00:00Z")!
 
+    override func setUp() async throws { Keychain.delete() }
+    override func tearDown() async throws { Keychain.delete() }
+
     private func vector() throws -> [String: Any] {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let data = try Data(contentsOf: root.appendingPathComponent("contracts/vectors/phone-find-v1.json"))
@@ -156,9 +159,10 @@ final class TicketFindTests: XCTestCase {
             UserDefaults.standard.removeObject(forKey: "mockFind")
             try? FileManager.default.removeItem(at: dir.deletingLastPathComponent())
         }
-        let m = AppModel(useMock: true, session: StubProtocol.session(), voiceMode: .scripted, outboxDirectory: dir,
+        let m = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir,
                          speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
-        await m.refresh()
+        m.openSampleInvite(); await m.connect(phoneName: "T"); await m.finishSetup(allowNotifications: false)
+        XCTAssertFalse(m.workspaces.isEmpty, "a phone that is not paired has nobody to ask")
         return (m, try XCTUnwrap(m.relayClient as? MockRelay))
     }
 
@@ -175,7 +179,7 @@ final class TicketFindTests: XCTestCase {
         XCTAssertEqual(m.path, [.ticket(workspace: MockRelay.pilatus, ticket: "t_flower8")])
         let t = try XCTUnwrap(m.ticket(MockRelay.pilatus, "t_flower8"))
         XCTAssertEqual(t.displayTitle, "Flower order 2025, which supplier"); XCTAssertEqual(t.key, "PIL-8")
-        await m.loadTicket(workspace: MockRelay.pilatus, ticket: "t_flower8")
+        await m.loadTicket(workspace: MockRelay.pilatus, ticket: "t_flower8", wait: .milliseconds(50))
         let loads = await mock.requests.filter { $0.load == true }.map(\.ticket)
         XCTAssertEqual(loads, ["t_flower8"], "opening it asks the computer for the page")
         XCTAssertNotNil(m.ticket(MockRelay.pilatus, "t_flower8"))
@@ -186,7 +190,8 @@ final class TicketFindTests: XCTestCase {
         let (m, mock) = try await model()
         await mock.setFindSilent([MockRelay.pilatus])
         let ask = Task { await m.findOnComputers("flower") }
-        while m.ticketFind?.places[MockRelay.pilatus] != .asking { await Task.yield() }
+        for _ in 0..<200 where m.ticketFind?.places[MockRelay.pilatus] != .asking { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(m.ticketFind?.places[MockRelay.pilatus], .asking)
         ask.cancel(); await ask.value
         XCTAssertEqual(m.ticketFind?.places[MockRelay.pilatus], .asking)
         await mock.setFindSilent([])
