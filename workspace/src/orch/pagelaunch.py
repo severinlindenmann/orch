@@ -421,9 +421,18 @@ def write_update_status(
             )
 
 
+def _runner_gone(data: dict) -> bool:
+    """A "running" status older than the runner lets an install take (UPDATE_TIMEOUT, then it stops it and
+    writes "failed"): the runner itself is gone. A time in the future (the clock went back) counts as old."""
+    at = data.get("at")
+    if not isinstance(at, (int, float)) or isinstance(at, bool):
+        return True
+    return not -60 <= time.time() - at <= UPDATE_TIMEOUT + 120
+
+
 def take_update_status(root: Path) -> dict | None:
     """The detached update's result for the page. A finished or failed result is read ONCE (then cleared); a
-    running one stays."""
+    running one stays while its runner can still be at work (_runner_gone: then it is a failed one)."""
     try:
         d = orch_home.key_dir(root, create=False)
         with orch_home._key_lock(d):
@@ -440,6 +449,11 @@ def take_update_status(root: Path) -> dict | None:
                     "state": "finished" if ok else "failed",
                     "reason": "" if ok else winfinish.fail_reason_since(home, data["finish_offset"]),
                 }
+            elif isinstance(data, dict) and data.get("state") == "running" and _runner_gone(data):
+                # the runner ended without a result (the computer restarted, it was stopped): say so once,
+                # or the page waits for ever and Settings never offers Update again
+                # (the page puts "The update did not finish: " in front of the reason)
+                data = {"state": "failed", "reason": "the computer restarted or the update was stopped"}
             if isinstance(data, dict) and data.get("state") in ("finished", "failed"):
                 with contextlib.suppress(OSError):
                     f.unlink()

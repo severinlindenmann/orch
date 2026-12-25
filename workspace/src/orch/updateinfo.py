@@ -384,6 +384,16 @@ def _commit_at(ref: str, at: int) -> str | None:
     return None
 
 
+def _resolve_release(sha: str) -> None:
+    """The install source told the commit of an update but not its history, so the commit was saved without
+    its release number: look the number up now (a commit's history is kept, so this asks GitHub once). No
+    answer, or no release in that history (a development build): the record stays as it is."""
+    msgs = _fetch_messages("at", sha)
+    rel = release_in(msgs) if msgs else None
+    if rel is not None:
+        addons._save_installed(sha, rel)
+
+
 def resolve_pending() -> None:
     """An update GitHub did not answer recorded only the ref and time it installed: look up that commit and
     its release number now, and save them (orch then shows the right release again)."""
@@ -393,8 +403,13 @@ def resolve_pending() -> None:
         return
     if not isinstance(d, dict):
         return
+    have = addons._sha_or_none(d.get("sha"))
+    if have:
+        if as_version(d.get("release"), stored=True) is None:
+            _resolve_release(have)
+        return
     p = d.get("pending")
-    if addons._sha_or_none(d.get("sha")) or not isinstance(p, dict):
+    if not isinstance(p, dict):
         return
     ref, at = p.get("ref"), p.get("at")
     if not isinstance(ref, str) or not isinstance(at, int) or isinstance(at, bool):
