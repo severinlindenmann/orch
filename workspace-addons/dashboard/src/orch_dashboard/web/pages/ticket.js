@@ -37,7 +37,7 @@ function addonLink(addon, path, label, startLabel = addon) {
   // the live-session add-on's page is drawn by this dashboard (the live page): it has no server of its own to wait for
   const base = addonUrl(addon) || addons().some(a => a.name === addon && a.page?.live_session === true);
   return base ? h('a', {className:'chip outline', href: pageHash(addon, path)}, label)
-    : snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-action':'start'}, 'Start ' + startLabel);
+    : snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-action':'start', 'data-name':addon}, 'Start ' + startLabel);
 }
 function ticketLinks(t) {
   const links = array(t.refs).map(link => {
@@ -1866,7 +1866,7 @@ function ticketPhone(q) {
 }
 // ORCH-238 (owner, 17 Nov): what a person adds to a ticket (words, screenshots, files) reaches the helper in one path:
 // the files go on the ticket (`ticket.attach`), then the helper is told (`run.send`, and `run.start` when no helper is
-// on it; `ticket.changes` for a ticket in Review). Ticket chat, Review and the session panes send through it (O-07, 28 Nov:
+// on it; also in Review, ORCH-4701). Ticket chat, Review and the session panes send through it (O-07, 28 Nov:
 // the write box left the ticket's Overview).
 const TALK_SEND_MAX = 2000;  // run.send's limit (actions.MAX_TEXT)
 const TALK_TYPED_MAX = 1500;  // longer words go whole as a file (ORCH-4280, as New ticket's note.md): the message stays short
@@ -1921,10 +1921,7 @@ async function ticketTalkSend(tid, message) {
   if (!kept.ok) return kept;
   const text = ticketTalkText(message.text, kept.names);
   const partial = r => ({ok:false, dropFiles:files.length > 0, text:(files.length ? 'The files are on the ticket, but the helper was not told: ' : '') + talkFailed(r)});
-  if (t.status === 'review') {  // the same call as Send back: Ready, the note queued, a helper starts from it
-    const back = await act('ticket.changes', {ticket:tid, text});
-    return back.ok ? {ok:true, said:text, text:'Sent back to the helper with your note.'} : partial(back);
-  }
+  // ORCH-4701: also in Review a message is a message. Send back is its own button; the chat never moves the ticket.
   const sent = await act('run.send', {ticket:tid, text});
   if (!sent.ok) return partial(sent);
   const r = sent.state?.send_result;
@@ -2593,7 +2590,7 @@ function ticketSelectedTab(t) {
 // shape of the kit's answer record. They show under the ticket's questions, not on a tab of their own.
 function ticketReviewAnswers(t) {
   return array(t.questions).filter(q => q.answer != null && q.decision && typeof q.decision === 'object')
-    .map(q => ({id:'core:q:' + t.id + ':' + q.id, ticket:t.id, key:q.id, text:q.text, by:(window.DashHelpers.listedName && window.DashHelpers.listedName(q.answered_by)) || q.answered_by, via:q.via, device:q.device, at:q.at, card:q.card || {}, shown:q.shown, decision:q.decision}))
+    .map(q => ({id:'core:q:' + t.id + ':' + q.id, ticket:t.id, key:q.id, text:q.text, by:(window.DashHelpers.listedName && window.DashHelpers.listedName(q.answered_by)) || q.answered_by, via:q.via, device:q.device, at:q.at, card:q.card || {}, ideas:q.ideas, shown:q.shown, decision:q.decision}))
     .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
 }
 const ticketTabList = t => [['overview', 'Overview', null], ['conversation', 'Conversation', conversationCount(t)], ['tasks', 'Tasks', array(t.checklist).length], ['files', 'Files', ticketFileCount(t)], ['activity', 'Activity', activityRows(t, 'All').length]];
@@ -3234,13 +3231,39 @@ function ticketStartWhenCard(t) {
         ticketButton('Remove the wait', 'sm ghost', () => clear(false), {'data-action':'start-when-remove'})));
   }
   if (['done', 'dropped'].includes(t.status)) return waits;
-  const next = tickets().filter(o => o && o.status === 'waiting' && o.waiting_on?.kind === 'ticket' && (startWhenSame(t, o.waiting_on.ref)));
+  // ORCH-5470: a wait on another workspace's ticket with the same key is not a wait on this one
+  const next = tickets().filter(o => o && o.status === 'waiting' && o.waiting_on?.kind === 'ticket' && !o.waiting_on.workspace && (startWhenSame(t, o.waiting_on.ref)));
   if (!next.length) return waits;
   const words = [...new Set(next.map(o => startWhenEvent(o.waiting_on).replace(/^is /, '')))].join(' or ');
   const links = next.flatMap((o, i) => [i ? ', ' : null, startWhenLink(o)]);
   const nextCard = h('section', {className:'wait-card next', 'aria-label':'Next', 'data-key':'start-when-next-' + t.id},
     h('p', {}, 'Next: ', ...links, (next.length > 1 ? ' start' : ' starts') + ' when this is ' + words + '.'));
   return waits ? [waits, nextCard] : nextCard;
+}
+// ORCH-5470: the wait is on a ticket of another workspace (waiting_on.workspace, ORCH-4062). That ticket is not here:
+// a ticket here with the same key is a different one, so nothing is looked up, linked or said about its status, and
+// "not found here" would be wrong too. Only its title and status ever come over (contracts/relay-api.md, Watching a
+// ticket of another workspace), so no summary is promised. Same card, same two buttons as ticketStartWhenCard.
+function ticketStartWhenAwayCard(t) {
+  const w = t.waiting_on || {}, next = ticketStartWhenCard({...t, waiting_on:null});  // what waits on this one, as ever
+  if (t.status !== 'waiting' || w.kind !== 'ticket' || !w.ref || questions(t).length) return next;
+  const settings = typeof state !== 'undefined' ? state?.settings : null, owner = /^agent:(.+)$/.exec(t.owner || '');
+  const who = window.DashHelpers.agentLabel(settings, owner ? {agent:owner[1]} : {});
+  const away = clean(t.wait_workspace || '');
+  const clear = async (start) => {
+    const r = await act('ticket.patch', {ticket:t.id, data:{status:'ready'}, if_revision:t.revision});
+    if (!r?.ok) return;
+    if (!start) { window.orch.toast('The wait is removed. The ticket is in To do.', 'ok'); return; }
+    const run = await act('run.start', {ticket:t.id}, {quiet:true});
+    if (!run?.ok) window.orch.toast('The wait is removed, but the helper did not start: ' + (run?.text || 'try Start helper') + '.', 'error');
+  };
+  const waits = h('section', {className:'wait-card', 'aria-label':'Starts by itself', 'data-key':'start-when-' + t.id},
+    h('p', {}, (who === 'Helper' ? 'The helper' : who) + ' starts by itself when ' + clean(window.DashHelpers.waitOf(t)) + ' ' + startWhenEvent(w) + '. It gets that ticket’s title and status.'),
+    h('p', {className:'meta'}, 'That ticket is in ' + (away || 'another workspace') + ', not in this one. ' + (away || 'The other workspace') + ' tells this workspace only when its person allowed it.'),
+    h('div', {className:'actions'},
+      ticketButton('Start now', 'sm outline', () => clear(true), {'data-action':'start-when-now'}),
+      ticketButton('Remove the wait', 'sm ghost', () => clear(false), {'data-action':'start-when-remove'})));
+  return next ? [waits, ...[next].flat()] : waits;
 }
 function ticketPlanFirstLine(t, planShown) {
   if (!t.plan_first || planShown || ['done', 'dropped'].includes(t.status)) return null;
@@ -3375,7 +3398,7 @@ function detail(t) {
     fresh && !openQuestions.length && ticketNoHelperTool() ? ticketTwoWays(t) : null,
     t.status !== 'done' && openQuestions.length ? (planQ ? ticketPlan(t, planQ, children) : ticketQuestion(t, openQuestions[0], true)) : null,
     t.status !== 'done' ? openQuestions.slice(1).map(q => ticketQuestion(t, q)) : null,
-    ticketStartWhenCard(t),
+    t.waiting_on?.workspace ? ticketStartWhenAwayCard(t) : ticketStartWhenCard(t),
     ticketPlanFirstLine(t, !!planQ),
     ticketReleaseLine(t),
     review ? ticketReviewCard(t) : null,
@@ -3728,6 +3751,18 @@ function flushPending() {
 }
 addEventListener('pagehide', flushPending);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushPending(); });
+// The same when the person goes on to another page inside the dashboard: the card leaves, its answer still goes out.
+// It is sent after the paint; nobody sees the card any more, so an answer that did not get through is said in a toast.
+function leaveMount(host, mounted) {
+  const send = sends.get(mounted);
+  window.DashHelpers.flushPending([{state:mounted.state, send:send && (answer => setTimeout(async () => {
+    const out = await send(answer);
+    if (out.status === 409) window.orch.toast('Already answered: ' + window.QuestionCardState.otherLine(out.other), 'ok');
+    else if (out.status !== 200 && !out.said) window.orch.toast(out.message || 'Your answer was not sent. Try again.', 'error');
+  }, 0))}]);
+  mounted.destroy();
+  mounts.delete(host);
+}
 function mountQuestion(host, q, context = {}) {
   // ORCH-5315: a merge card takes no typed answer; wherever its question would get a box, it gets the way to its card
   const raw = array(ticketOf(q.ticket)?.questions).find(x => x && x.id === q.id);
@@ -3790,7 +3825,7 @@ function mountQuestion(host, q, context = {}) {
         // Keep the mounted card and any open dialog intact while accepting the refresh.
         const fresh = await readAgain(result);
         // ORCH-4616: taken back meanwhile: no answer is wanted any more, the card goes and the reason is said once
-        if (takenBack()) { setTimeout(async () => { window.orch.toast(result.text || 'This question was taken back.', 'ok'); await release(lock); refresh(); }, 0); return {status:0, message:result.text}; }
+        if (takenBack()) { setTimeout(async () => { window.orch.toast(result.text || 'This question was taken back.', 'ok'); await release(lock); refresh(); }, 0); return {status:0, message:result.text, said:true}; }
         const win = window.DashHelpers.winningAnswer(fresh?.tickets, q.ticket, q.id);
         if (lock && !context.dialog) locks.delete(lock);
         if (win !== null) return {status:409, other:{text:win.text, who:name(win.who), via:win.via}};
@@ -3839,7 +3874,8 @@ async function openNeed(row, trigger) {
   if (action.kind === 'start') {  // a background add-on stopped: one press starts it (no dialog to read first)
     if (trigger.disabled) return;
     trigger.disabled = true;
-    const result = await act('addon.start', {});
+    const down = /^core:down:(.+)$/.exec(row.id || '');  // the add-on this row is about; the others stay as they are
+    const result = await act('addon.start', down ? {name:down[1]} : {});
     trigger.disabled = false;
     window.orch.toast(result.ok ? 'Started' : result.text, result.ok ? 'ok' : 'error');
     return;

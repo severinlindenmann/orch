@@ -20,6 +20,7 @@ import sys
 import time
 
 from . import ask, authority, autopilot, flow, handover, orchcli
+from .render import clean
 from .store import Refused, Store, clock
 
 INTERVAL = 20
@@ -76,7 +77,7 @@ def _reasons(root, store, ticket, tickets, entry, granted, decided, d=None):
     for e in d["pending"]:
         q = e["q"]
         if authority.human(q) and q["id"] not in woken:
-            why.append(f"{authority.who(q).split(':', 1)[1]} answered {e['row']['kind'].split(':')[1]}")
+            why.append(f"{authority.who(q).split(':', 1)[1]} said {clean(q['answer'], 80)}")
             ids.append(q["id"])
             plain = plain and e["row"]["kind"] == "factory:stop"
     crew = {t["ext"]["factory"]["task"]: t.get("status") for t in d["crew"].values()}

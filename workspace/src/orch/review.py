@@ -17,7 +17,7 @@ import os
 import re
 from pathlib import Path
 
-from orch import cardkinds, history, ownerpick, pictures, proofcheck, safefile, tickets
+from orch import cardkinds, history, ownerpick, pictures, proofcheck, safefile, ticketindex, tickets
 from orch.tickets import Refused
 
 KINDS = ("draft", "check", "link", "choice", "plan", "run")
@@ -789,9 +789,7 @@ def _note(note) -> dict:
             words.setdefault("text", text)
             note["words"] = words
         elif not note.get("words"):
-            note["words"] = {"text": text}
-        if not note.get("changes"):
-            note["changes"] = [text]
+            note["words"] = {"text": text}  # the words are the change (_what_changes), up to their own limit
     if len(_canon(note).encode("utf-8")) > MAX_NOTE_BYTES:
         raise BadVerdict("A note is at most 8 KB.")
     changes = note.get("changes") or []
@@ -1075,10 +1073,20 @@ def _decision(q: dict, card: dict, verdict: str, picked, note) -> dict:
         "replaced_by": None,
     }
     d["summary"] = summary(d, card)
-    if action == "send_back" and card.get("kind") == "choice":
-        # own words on a question (as on Home's "Write your own"): the words are the answer
-        d["summary"] = _clip("; ".join(changes), 400)
+    if own_words(q, d):  # as on Home's "Write your own": the words are the answer, whole (ORCH-5102)
+        d["summary"] = "; ".join(changes)
     return d
+
+
+def own_words(q: dict, d: dict) -> bool:
+    """The person answered a question in their own words (ORCH-246, ORCH-5102): that is the answer, nothing
+    was sent back. True for a question with options and a plain one without a card. Words on a draft, link,
+    plan or result card, or on a list of ideas, ask for changes. review.js (ownWords) has the same rule."""
+    if d.get("action") != "send_back":
+        return False
+    card = q.get("card")
+    kind = card.get("kind") if isinstance(card, dict) else None
+    return kind == "choice" if kind else not isinstance(q.get("ideas"), list)
 
 
 def _plain_answer(q: dict, d: dict) -> str:
@@ -1283,11 +1291,20 @@ def _parent_line(ticket: dict, root: Path | None) -> str:
     return _clip(f"Part of: {name}", 300) if name else ""
 
 
+# A dot that ends no sentence, with the space and the character after it: "order no. 4711", "e.g. Inter".
+_ABBR = re.compile(
+    r"(?<!\w)(?:(?:e\.\s?g|i\.\s?e|z\.\s?B|d\.\s?h|u\.\s?a|bzw|vs|ca|approx|Dr|Mr|Mrs|Ms|Prof|St)\.\s."
+    r"|(?:no|nos|nr|art|fig|p|pp|vol|ch)\.\s\d)$",
+    re.I,
+)
+
+
 def _short(text: str, limit: int) -> str:
     """The first sentence of a text, at most `limit` characters."""
     text = " ".join(text.split())
-    first = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0]
-    return _clip(first, limit)
+    ends = (m for m in re.finditer(r"(?<=[.!?])\s", text) if not _ABBR.search(text[: m.end() + 1]))
+    end = next(ends, None)
+    return _clip(text[: end.start()] if end else text, limit)
 
 
 def _checks_chips(ticket: dict) -> list[dict]:
@@ -2250,7 +2267,8 @@ def change(
     d["replaces"] = qid
     entry = {
         k: old[k]
-        for k in ("text", "options", "recommended", "kind", "action", "check", "card", "shown")
+        # from_ticket (ORCH-5659): the changed answer goes to the helper that asked, as the first one did
+        for k in ("text", "options", "recommended", "kind", "action", "check", "card", "shown", "from_ticket")
         if old.get(k) is not None or k in ("options", "recommended")
     }
     entry["answer"] = _plain_answer(old, d)
@@ -2274,8 +2292,6 @@ def _stack_tickets(root: Path) -> list[dict]:
     from orch import needs, parked
 
     try:
-        from orch import ticketindex
-
         rows = ticketindex.rows(root)  # hidden tickets left out, as list_all
     except Exception:  # noqa: BLE001 - no index (or a broken one): every ticket, as before
         return parked.without(tickets.list_all(root))
@@ -2294,8 +2310,6 @@ def _waiting_rows(root: Path, stored: list[dict]) -> list[dict]:
     """Every ticket's id, key, status and wait, to tell which tickets wait on a card's ticket (ORCH-5059):
     the index rows; without the index the tickets that hold a card."""
     try:
-        from orch import ticketindex
-
         return ticketindex.rows(root)
     except Exception:  # noqa: BLE001 - no index (or a broken one): the tickets already read
         return [t for t in stored if isinstance(t, dict)]
@@ -2305,8 +2319,6 @@ def _plan_rows(root: Path) -> list[dict]:
     """Every ticket's parent, title, key and creation time for the steps on a "Plan ready" card: the index
     rows (ORCH-1621, ORCH-1622: every ticket file was read); without the index every ticket."""
     try:
-        from orch import ticketindex
-
         return ticketindex.rows(root)
     except Exception:  # noqa: BLE001 - no index (or a broken one): every ticket, as before
         return history.shown_json(root, tickets.list_all(root))
@@ -2353,6 +2365,7 @@ def _path_title_card(root: Path, tid: str, q: dict, card: dict) -> dict:
     return {**card, "title": cli_review.plain_title(q.get("text"), card["title"]), "preview": pv}
 
 
+@ticketindex.reuse()  # each result card asks for its sub-tickets: one look at the ticket files for all
 def stack(root: Path) -> list[dict]:
     """Everything waiting for a person's swipe: card questions, plain open questions (as options cards) and
     tickets in Review (as Check cards), grouped by ticket (the round whose oldest card waited longest first),
@@ -2550,6 +2563,16 @@ def _option_title(card: dict, picked: str | None) -> str:
     return ""
 
 
+def _lets_answer_them(q: dict) -> bool:
+    """A person said yes on the card of another workspace's request (Work on it, Always start theirs) or task
+    (Allow this task, Always allow): that card says the helper may answer them or send the result back."""
+    from orch import relay
+
+    if q.get("kind") == "relay:request":
+        return q.get("answer") in relay.REQUEST_GO
+    return q.get("kind") == "relay:allow" and relay.allow_choice(q.get("answer")) in ("once", "always")
+
+
 def applies_now_block(ticket: dict, root: Path | None = None) -> str:
     """Plain text for helpers: what applies now (the current instruction first). The answers themselves are
     listed under the ticket's questions. "" when nothing was decided
@@ -2578,6 +2601,7 @@ def applies_now_block(ticket: dict, root: Path | None = None) -> str:
             else f"option {picked}"
         )
         n = len(d.get("changes") or [])
+        own = own_words(cur, d)
         head = {
             "approve": f"{card.get('ok_label') or 'Approved'}.",
             "use": f"Use {opt}.",
@@ -2587,6 +2611,8 @@ def applies_now_block(ticket: dict, root: Path | None = None) -> str:
             "none_of_these": "None of the options.",
         }.get(d.get("action"), d.get("summary", ""))
         then = card.get("then")
+        if own:
+            head, then = f"Answered in their own words ({cur['id']}: {cur.get('text', '')}).", None
         if d.get("action") == "send_back" and card.get("kind") == "check":
             then = "The helper makes a new version."  # not the card's "The ticket is done."
         lines.append(
@@ -2599,8 +2625,16 @@ def applies_now_block(ticket: dict, root: Path | None = None) -> str:
         words = (d.get("words") or {}).get("text")
         if words and not d.get("changes"):
             lines.append(f"  In their words: {words}")
-        if card.get("kind") == "link" and d.get("action") == "approve":
+        if own:
+            pass  # an answer to a question: the words say what they allow, as with `orch answer`
+        elif card.get("kind") == "link" and d.get("action") == "approve":
             lines.append(f"Not allowed by this answer: anything outside {label}.")
+        elif _lets_answer_them(cur):
+            # ORCH-5124: the card said the helper may answer that workspace: this line must not take it back
+            lines.append(
+                f"Not allowed by this answer: publishing, anything outside {label}. Answering the workspace "
+                "that asked, and sending it the result, is allowed."
+            )
         else:
             lines.append(f"Not allowed by this answer: publishing, sending, anything outside {label}.")
     return "\n".join(lines) + "\n"

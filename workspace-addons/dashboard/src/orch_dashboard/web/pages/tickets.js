@@ -293,9 +293,10 @@ function ticketParents(items) {  // boardParent for every ticket, with maps (ORC
 // ORCH-1687: a ticket whose helper could not start needs the person (Try again): it is in Needs you, as Home counts it
 // Report r-1130-1253-ws: a parked ticket (ORCH-2431: it waits on a time, a ticket or the outside) asks nothing now, even
 // with a question open: it waits, as Home, Review and the one Needs you number (state.counts) say.
+// ORCH-5633: a ticket in Backlog is parked too (parked.py): its question gives no Needs you filter row, lane or word.
 const countedNeeds = () => { const ids = state?.counts?.needs_you?.tickets; return Array.isArray(ids) ? new Set(ids) : null; };
 const PARK_KINDS = ['time', 'ticket', 'external'], FINISHED = ['done', 'dropped', 'superseded'];  // finished asks nothing (counts.OPEN_DONE)
-const parkedAsk = t => { const ids = countedNeeds(), w = t.waiting_on; return !!ids && !ids.has(t.id) && window.DashHelpers.columnOf(shown(t).status) === 'waiting' && PARK_KINDS.includes(w?.kind) && w?.start !== true; };
+const parkedAsk = t => { const ids = countedNeeds(), w = t.waiting_on, col = window.DashHelpers.columnOf(shown(t).status); return !!ids && !ids.has(t.id) && (col === 'open' || (col === 'waiting' && PARK_KINDS.includes(w?.kind) && w?.start !== true)); };
 const ticketWaitsOnly = t => window.DashHelpers.columnOf(shown(t).status) === 'waiting' && (!questions(t).length || parkedAsk(t)) && t.waiting_on?.start !== true;
 function ticketGroupOf(t) { return ticketWaitsOnly(t) ? 'blocked' : ticketColumn(t); }
 function ticketGroups(items) {
@@ -561,7 +562,7 @@ function ticketMenuStart(t, scope) {
 }
 // Status badge of a table row: icon + the shared word (Backlog, To do, Working, Needs you, Waiting, Check, Done, ...).
 const STATUS_BADGE = {open:['○', 'todo'], ready:['○', 'todo'], active:['◉', 'working'], waiting:['!', 'needs'], blocked:['◷', 'todo'], review:['◇', 'review'], done:['✓', 'done'], dropped:['–', 'todo'], superseded:['→', 'todo'], repeating:['↻', 'todo'], kept:['◎', 'todo']};
-function ticketColumn(t) { const status = shown(t).status; return questions(t).length && status !== 'done' ? 'waiting' : window.DashHelpers.columnOf(status); }
+function ticketColumn(t) { const status = shown(t).status; return questions(t).length && !FINISHED.includes(status) && !parkedAsk(t) ? 'waiting' : window.DashHelpers.columnOf(status); }
 // ORCH-62: the group says the status; a row carries a chip only when its helper is Idle or Stuck.
 function helperChip(t) {
   const run = state?.runs?.[t.id], st = window.DashHelpers.helperState(run, t);
@@ -721,7 +722,7 @@ function boardFactsIcon(t) {
 function boardSignal(t, lane, parts) {
   const status = shown(t).status;
   // O-15 C / O-16 C: a card has no button; its state is the word here and the icon in its top right corner
-  if (questions(t).length && status !== 'done' && !parkedAsk(t)) return h('span', {className:'tile-sig warn'}, 'Question');
+  if (questions(t).length && !FINISHED.includes(status) && !parkedAsk(t)) return h('span', {className:'tile-sig warn'}, 'Question');
   if (status === 'review') return h('span', {className:'tile-sig'}, 'Result');
   if (isOngoingLane(lane)) { const line = window.DashHelpers.ongoingLine(t); if (line) return h('span', {className:'tile-sig'}, line); }  // ORCH-2581
   if (t.due && overdue(t)) return h('span', {className:'tile-sig warn'}, dueText(t));
@@ -733,6 +734,8 @@ function boardSignal(t, lane, parts) {
     return h('button', {type:'button', className:'tile-sig tile-link', 'data-action':'board-pair', 'data-ticket':t.id, 'data-other':other?.id || '', title:'Replaced by ' + clean(other?.key || '') + ' ' + clean(other?.title || '')}, 'Replaced by: ' + clean(other?.title || 'another ticket'));
   }
   if (status === 'done') { const at = window.DashHelpers.doneAt(t); return at ? h('span', {className:'tile-sig'}, 'Finished ' + localDay(at)) : null; }
+  // ORCH-5470: a ticket of another workspace is not on this board: named with its workspace, no pair to show
+  if (t.waiting_on?.kind === 'ticket' && t.waiting_on.workspace) { const text = 'Waits for: ' + clean(window.DashHelpers.waitOf(t)); return h('span', {className:'tile-sig', title:text}, text); }
   if (t.waiting_on?.kind === 'ticket') {
     const other = ticketOf(t.waiting_on.ref);
     return h('button', {type:'button', className:'tile-sig tile-link', 'data-action':'board-pair', 'data-ticket':t.id, 'data-other':other?.id || '', title:'Waits for ' + clean(other?.key || t.waiting_on.ref || '') + ' ' + clean(other?.title || '')}, 'Waits for: ' + clean(other?.title || t.waiting_on.ref || 'another ticket'));
@@ -1217,14 +1220,38 @@ function pickBox(id, on, label, mixed = false) {
   box.indeterminate = mixed;
   return h('label', {className:'row-pick'}, box);
 }
-function pickCell(t) { return picking() ? h('td', {className:'pick-cell'}, pickBox(t.id, picked.has(t.id), 'Select ' + clean(t.title))) : null; }
+// ORCH-5117: the bar stands after the whole table, so a ticked row has its own short way there: the next Tab stop
+// (.row-go, seen only while it holds the keyboard) moves the keyboard to the bar.
+function pickCell(t) {
+  if (!picking()) return null;
+  const on = picked.has(t.id);
+  return h('td', {className:'pick-cell'}, pickBox(t.id, on, 'Select ' + clean(t.title)),
+    on ? h('button', {type:'button', className:'btn outline sm row-go', 'data-action':'bulk-go', 'data-ticket':t.id, 'data-key':'bulk-go-' + t.id}, 'Change ' + ticketsWord(picked.size)) : null);
+}
 function pickAll(visible) {
   if (!picking()) return null;
   const ids = shownIds(visible), n = [...picked].filter(id => ids.has(id)).length;
   return h('th', {scope:'col', className:'pick-cell'}, pickBox('*', n > 0 && n === ids.size, 'Select all shown tickets', n > 0 && n < ids.size));
 }
+let pickedAt = '';  // the row the keyboard goes back to when the bar leaves: the last one ticked, or the one it came from
+function bulkGo(id) { pickedAt = id; document.querySelector('[data-key="ticket-bulk"] summary')?.focus(); }
+// Clear and Escape: nothing is ticked any more. A keyboard that stood in the bar goes back to its row, never to <body>.
+function bulkClear(scroll = true) {
+  picked.clear(); render();
+  if (typeof document !== 'object' || (document.activeElement && document.activeElement !== document.body)) return;
+  [...document.querySelectorAll('input[data-pick]')].find(x => x.dataset.pick === pickedAt)?.focus({preventScroll:!scroll});
+}
+// Escape on the page clears the ticks; a text field, an open window and a running save keep their own Escape.
+function bulkEscape(at) {
+  if (!picked.size || bulkSaving || !document.querySelector('[data-key="ticket-bulk"]') || document.querySelector('dialog[open]')) return false;
+  if (at !== document.body && !at?.closest?.('main')) return false;
+  if (at.closest('input:not([type="checkbox"]),textarea,select,[contenteditable]')) return false;
+  bulkClear();
+  return true;
+}
 // A tick in the list (app.js sends every change of a [data-pick] box here). '*' = every shown ticket.
 function pickTicket(id, on) {
+  pickedAt = id;
   if (id === '*') { const ids = shownIds(filteredTickets()); if (on) ids.forEach(x => picked.add(x)); else picked.clear(); }
   else if (on) picked.add(id); else picked.delete(id);
   render();
@@ -1503,8 +1530,12 @@ function calendarAction(action, control) {
   else if (action === 'cal-day') { calOpenDay(control.dataset.day); return true; }
   else return false;
   writeTicketAddress(); render();
+  // ORCH-5117: the week button goes with the month; the keyboard moves on to Week, the pressed button of the new view
+  if (action === 'cal-week' && typeof document === 'object' && (!document.activeElement || document.activeElement === document.body)) document.querySelector('[data-key="cal-mode-week"]')?.focus();
   return true;
 }
+// A search says how many tickets it found to a screen reader too (ORCH-5117); empty while nothing is searched.
+const searchSaid = n => h('p', {className:'sr-only', role:'status', 'data-key':'ticket-search-said'}, !String(ticketSearch).trim() ? '' : n ? searchHead(n) : 'No tickets match');
 function list() {
   syncTicketAddress();
   const visible = filteredTickets();
@@ -1513,7 +1544,7 @@ function list() {
   // the needs-you number shows only on the Review badge of the menu (ORCH-1616, owner: less noise)
   // ORCH-4520: the Queue tab is its own page under the same heading and tabs (no views, filters or layouts)
   if (ticketShelf === 'queue' && typeof queuePage === 'function') return fragment(heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), shelfTabs(), queuePage());
-  const top = [heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), shelfTabs(), tickets().length ? viewToggle() : null];
+  const top = [heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), shelfTabs(), tickets().length ? viewToggle() : null, searchSaid(visible.length)];
   // ORCH-2581: Ongoing with nothing in it says how a ticket gets there
   if (!visible.length && ticketShelf === 'ongoing' && !(ticketSearch || ticketMine || ticketPerson || ticketGroup || savedView())) return fragment(top, window.UI.state({kind:'empty', title:'Nothing ongoing',
     text:'Tickets that never finish land here: the ones that repeat by themselves, and the ones you keep open from a ticket’s ⋯ menu.', action:{label:'Show work', onClick:() => { location.hash = ticketAddress({shelf:''}); }}}));

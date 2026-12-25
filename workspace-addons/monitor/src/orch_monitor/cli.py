@@ -926,11 +926,12 @@ def _restart_loop(root: Path, now: float) -> None:
 
         if service.stopped_on_purpose(root):  # a person (or orch stop) stopped it: it stays stopped
             return
-        d = runfiles.run_dir(root, "monitor")
-        with open(d / "restart.lock", "a+", encoding="utf-8") as lk:
-            import fcntl
+        from orch.procs import file_lock  # the core's lock: Windows too (fcntl is POSIX only)
 
-            fcntl.flock(lk.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # two starts at once: only one tries
+        d = runfiles.run_dir(root, "monitor")
+        with file_lock(d / "restart.lock", 0) as got:
+            if not got:  # two starts at once: only one tries
+                return
             mark = d / "restart-tried"
             with contextlib.suppress(OSError, ValueError):
                 if 0 <= now - float(mark.read_text(encoding="utf-8").strip()) < RESTART_EVERY_S:

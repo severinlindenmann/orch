@@ -130,6 +130,10 @@ final class AppModel {
     private(set) var v2Pending: [String: String] = [:] { didSet { revision &+= 1 } }
     /// A decision keeps its client_id on every retry of the same choice (§3.1).
     var v2ClientIds: [String: String] = UserDefaults.standard.dictionary(forKey: "v2ClientIds") as? [String: String] ?? [:]
+    /// The message of a choice whose reply did not come, kept so a retry sends the very same one (§3.1, ORCH-5612).
+    var v2Choices: [String: JSONValue] = (UserDefaults.standard.data(forKey: "v2Choices")).flatMap { try? JSONDecoder().decode([String: JSONValue].self, from: $0) } ?? [:] {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(v2Choices), forKey: "v2Choices") }
+    }
     /// The read mark (chat lines) last sent per ticket chat key, so the same mark is not sent twice.
     var v2ReadSent: [String: Int] = UserDefaults.standard.dictionary(forKey: "v2ReadSent") as? [String: Int] ?? [:]
     /// Read marks from the workspaces already applied here, per chat id.
@@ -186,6 +190,10 @@ final class AppModel {
     private(set) var held: [String: [PhoneMessage]] = [:]
     /// Ids of messages refused per workspace (a wrong, missing or changed signature, or the relay's copy differs).
     private(set) var notValid: [String: Set<String>] = [:]
+    /// Ids of messages per workspace that only "Accepted workspaces only" holds back (ORCH-5621): no envelope, from a
+    /// workspace the person has not accepted (an older orch). Nothing was changed, so they are counted apart from
+    /// `notValid`, and turning the switch off empties the count.
+    private(set) var needsUpdate: [String: Set<String>] = [:]
     /// "Accepted workspaces only" (Settings, ORCH-2517; contracts/msgsig.md): this phone's own switch, kept on this
     /// phone. On: a message without an envelope is not shown, from any workspace. No relay and no message can change
     /// it, only the person.
@@ -938,7 +946,7 @@ final class AppModel {
                 if !(held[m.workspaceId]?.contains { $0.id == m.id } ?? false) { held[m.workspaceId, default: []].append(s) }
                 return nil
             default:
-                notValid[m.workspaceId, default: []].insert(m.id)
+                countNotShown(m.id, in: m.workspaceId, heldBackOnly: m.message.envelope == nil && accepted[m.message.from] == nil)
                 return nil
             }
         }
@@ -956,9 +964,21 @@ final class AppModel {
             case (.ok, let s?), (.unsigned, let s?): return Question(message: s, workspaceName: q.workspaceName)
             case (.held, _): return nil
             default:
-                notValid[q.message.from, default: []].insert(q.id)
+                countNotShown(q.id, in: q.message.from, heldBackOnly: q.message.envelope == nil && accepted[q.message.from] == nil)
                 return nil
             }
+        }
+    }
+
+    /// Counts a message that is not shown (ORCH-5621). `heldBackOnly`: it has no envelope and its workspace is not
+    /// accepted, so only the switch holds it back (without the switch it would show) and it is not "changed".
+    /// Everything else (a wrong or changed envelope, or none from an accepted workspace) is not valid.
+    private func countNotShown(_ id: String, in workspaceId: String, heldBackOnly: Bool) {
+        if heldBackOnly {
+            needsUpdate[workspaceId, default: []].insert(id)
+        } else {
+            notValid[workspaceId, default: []].insert(id)
+            if needsUpdate[workspaceId]?.remove(id) != nil, needsUpdate[workspaceId]?.isEmpty == true { needsUpdate[workspaceId] = nil }
         }
     }
 
@@ -981,6 +1001,8 @@ final class AppModel {
             messages = messages.filter { $0.fromPhone || $0.message.envelope != nil }
             questions = questions.filter { $0.message.envelope != nil }
             questionLog = questionLog.filter { $0.value.message.envelope != nil }
+        } else {
+            needsUpdate = [:]   // the switch alone held these back: they show with the refresh below
         }
         revision &+= 1
         Task { await refresh() }
@@ -1130,8 +1152,8 @@ final class AppModel {
     /// `files`: voice recordings, pictures and files the person added to a talk (ORCH-444); the Outbox copies them.
     func submitVerdict(_ item: ReviewItem, _ verdict: ReviewVerdict, files: [DraftFile] = []) async throws {
         let summary = ReviewStackRules.summary(item, verdict: verdict, files: files.count)
-        if verdictItem(for: item.id) != nil { try outbox.changeVerdict(question: item.question, answer: summary, verdict: verdict, files: files) }
-        else { try outbox.enqueueAnswer(question: item.question, answer: summary, verdict: verdict, files: files) }
+        if verdictItem(for: item.id) != nil { try outbox.changeVerdict(question: item.question, answer: summary, verdict: verdict, files: files, known: messages) }
+        else { try outbox.enqueueAnswer(question: item.question, answer: summary, verdict: verdict, files: files, known: messages) }
         markAnswered(item.question)
         await flushAnswers()
     }
@@ -1213,7 +1235,7 @@ final class AppModel {
     /// Only the "Got it" lines, for the sent screen.
     func refreshUpdates() async {
         if let u = try? await client.updates() {
-            updates = u
+            if updates != u { updates = u }   // the same list again must not empty every prepared list (ORCH-4238)
             for qid in QuestionClosing.closedByTicket(questions: questions, updates: u, answers: answers, pending: Set(pendingAnswers.keys)) {
                 answers[qid] = ""; markAnsweredElsewhere(qid)
             }
@@ -1799,14 +1821,14 @@ final class AppModel {
         outbox.wipe(); speech.reset(); settings = PhoneSettings(); messagesNext = nil; olderFailed = false
         SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil)   // shared drops of this pairing never go up under the next one (ORCH-4003)
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
-        v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ClientIds = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
+        v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
         UserDefaults.standard.removeObject(forKey: "v2KeptCommands")
         UserDefaults.standard.removeObject(forKey: "chatOutbox"); UserDefaults.standard.removeObject(forKey: "chatRead")
         readState = ReadState(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)
         UserDefaults.standard.removeObject(forKey: HiddenQuestions.defaultsKey); NotificationCenter.default.post(name: .orchPhoneReset, object: nil)
-        held = [:]; notValid = [:]; verdicts.clear(); credentials = nil; invite = nil; inviteState = .none; incomingInvite = nil; inviteNeedsReplacement = false; workspaces = []; questions = []; questionLog = [:]; path = []; messages = []; updates = []; answers = [:]; answerSentAt = [:]; answeredElsewhere = []; answeredElsewhereAt = [:]; takenBackRefused = []; hasLoaded = false
+        held = [:]; notValid = [:]; needsUpdate = [:]; verdicts.clear(); credentials = nil; invite = nil; inviteState = .none; incomingInvite = nil; inviteNeedsReplacement = false; workspaces = []; questions = []; questionLog = [:]; path = []; messages = []; updates = []; answers = [:]; answerSentAt = [:]; answeredElsewhere = []; answeredElsewhereAt = [:]; takenBackRefused = []; hasLoaded = false
         pairedWorkspaces = []; lastUpdated = nil; message = nil; transportDown = false; tab = .chats; phase = .onboarding
         forgetWaiting()
     }
