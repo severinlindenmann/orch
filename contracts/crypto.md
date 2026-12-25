@@ -140,6 +140,9 @@ and the workspace's folder name. Code: `workspace-addons/sync/src/orch_sync/safe
 
 - Recovery code: 20 random bytes as base32, 8 groups of 4. The workspace keeps it in `.orch/secrets/sync-copy.json`; the
   person writes it down. Lost code and lost workspace = the copy can't be read. No rotation in the prototype.
+  A key file that is there but damaged is never replaced by itself: status says `key_damaged` and names the way on.
+  Only choosing the folder again (`copy on`) starts a new copy with a new code, in a folder of its own; the damaged
+  file stays as `.orch/secrets/sync-copy.damaged-<time>.json` and the old copies still open with the old code (ORCH-5508).
 - The dashboard shows the code only to the owner's own session (`POST /api/copy-code`, never stored, cached or logged;
   ORCH-5201). `orch sync act copy-code`, `copy-on`, `copy-off` and `copy-written` refuse a helper.
 - Keys: HKDF-SHA256(code bytes, no salt, info `orch-sync-copy-v1`, 64 bytes). First 32: AES-256-GCM. Last 32: names.

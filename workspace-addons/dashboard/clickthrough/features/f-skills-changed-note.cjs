@@ -8,7 +8,7 @@ module.exports = {
   name: 'Home names the shared skills that are new or changed since you last looked; Got it clears the note',
   covers: ['page:home', 'addon.act', 'addon.start'],
   async run({ page, open, reload, act, must, orch, workspace, until, addonOn, addonOff, shot }) {
-    addonOn('skills');
+    await addonOn('skills');
     const relay = taken => {
       const dir = path.join(workspace, '.orch', 'secrets');
       fs.mkdirSync(dir, { recursive: true });

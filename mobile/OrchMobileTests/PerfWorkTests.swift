@@ -27,6 +27,19 @@ final class PerfWorkTests: XCTestCase {
     private var window: UIWindow?
     private var stateDirs: [URL] = []
     private var lines: [String] = []
+    private var workspaces: [Workspace] = []
+    private var workspaceList: ListBox?
+
+    /// One list answer of the stub relay the test can change (set on the main thread, read on the URL loading thread).
+    private final class ListBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var kept: Data
+        init(_ d: Data) { kept = d }
+        var data: Data {
+            get { lock.lock(); defer { lock.unlock() }; return kept }
+            set { lock.lock(); kept = newValue; lock.unlock() }
+        }
+    }
 
     override func tearDown() async throws {
         window?.isHidden = true; window = nil
@@ -51,14 +64,14 @@ final class PerfWorkTests: XCTestCase {
         }
     }
 
-    private func sealedMessage(_ n: Int, workspace: Int, ticket: String, minutesAgo: Int) throws -> PhoneMessage {
-        let ws = wsId(workspace)
+    private func sealedMessage(_ n: Int, workspace: Int, ticket: String, minutesAgo: Int, words: String? = nil) throws -> PhoneMessage {
+        let ws = wsId(workspace), words = words ?? text(n)
         let created = MessageSigner.nowMs() - Int64(minutesAgo) * 60_000
-        let d = MessageSigner.Draft(from: ws, to: "phones", createdMs: created, body: ["text": text(n)], ticket: ticket)
+        let d = MessageSigner.Draft(from: ws, to: "phones", createdMs: created, body: ["text": words], ticket: ticket)
         let e = try MessageSigner.envelope(d, key: keys[ws]!)
         let outer: [String: Any] = ["message": ["id": d.id, "from": ws, "to": "phones", "type": "text",
                                                 "created_at": SignedCheck.iso(created), "ticket": ticket, "key": "PW-\(n % 90)",
-                                                "body": ["text": text(n)], "envelope": e],
+                                                "body": ["text": words], "envelope": e],
                                     "workspace_name": "Perf workspace \(workspace)"]
         return try JSONCoding.decoder.decode(PhoneMessage.self, from: JSONSerialization.data(withJSONObject: outer))
     }
@@ -79,7 +92,7 @@ final class PerfWorkTests: XCTestCase {
 
     /// Six workspaces, each with its own key, all accepted on this phone; 600 messages with envelopes (300 in one ticket
     /// chat) and 20 such questions behind a stub relay that pages like the real one.
-    private func loadedModel() async throws -> AppModel {
+    private func loadedModel(total: Int = PerfWorkTests.bigChat + PerfWorkTests.spread) async throws -> AppModel {
         let c = Credentials(relay: URL(string: "https://relay.test")!, phoneId: phone, token: "orn_perfwork", phoneName: "Test")
         Keychain.save(c)
         var workspaces: [Workspace] = []
@@ -92,7 +105,6 @@ final class PerfWorkTests: XCTestCase {
                                                                  keyId: MessageSignature.keyId(raw))))
         }
         var msgs: [PhoneMessage] = []
-        let total = Self.bigChat + Self.spread
         for n in 0..<total {
             if n % 2 == 0, n / 2 < Self.bigChat {
                 msgs.append(try sealedMessage(n, workspace: 0, ticket: bigTicket, minutesAgo: total - n))
@@ -103,17 +115,20 @@ final class PerfWorkTests: XCTestCase {
         }
         let qs = try (0..<Self.questionCount).map(sealedQuestion)
         let enc = JSONCoding.encoder
-        let wsJSON = try enc.encode(Page(items: workspaces, next: nil))
+        let lists = ListBox(try enc.encode(Page(items: workspaces, next: nil)))
+        workspaceList = lists
+        self.workspaces = workspaces
         let qJSON = try enc.encode(Page(items: qs, next: nil))
         let emptyJSON = Data(#"{"items":[]}"#.utf8)
         let b = MessageBox(msgs.sorted { $0.message.createdAt > $1.message.createdAt })
         box = b
         StubProtocol.handler = { req in
             switch req.url?.path {
-            case "/v1/phone/workspaces": return (200, wsJSON)
+            case "/v1/phone/workspaces": return (200, lists.data)
             case "/v1/phone/questions": return (200, qJSON)
             case "/v1/phone/messages": return (200, b.page(for: req))
             case "/v1/phone/settings": return (200, try! enc.encode(PhoneSettings()))
+            case "/v1/phone/send": return (200, Data(#"{"id":"msg_perfworksent1"}"#.utf8))
             default: return (200, emptyJSON)
             }
         }
@@ -158,16 +173,24 @@ final class PerfWorkTests: XCTestCase {
     @discardableResult
     private func work(_ name: String, _ body: () async throws -> Void) async rethrows -> [String: Int] {
         PerfCount.reset()
-        let t0 = ContinuousClock.now
+        let t0 = ContinuousClock.now, cpu0 = mainThreadCPU()
         try await body()
-        let d = ContinuousClock.now - t0
+        let d = ContinuousClock.now - t0, cpu = mainThreadCPU() - cpu0
         let ms = Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
         let c = PerfCount.snapshot()
         let parts = PerfCount.Kind.allCases.map { "\($0.rawValue)=\(c[$0.rawValue] ?? 0)" }.joined(separator: " ")
-        let line = "PERFWORK \(name) \(parts) ms=\(Int(ms.rounded()))"
+        let line = "PERFWORK \(name) \(parts) main_cpu_ms=\(Int(cpu.rounded())) ms=\(Int(ms.rounded()))"
         print(line)
         lines.append(line)
         return c
+    }
+
+    /// CPU time the main thread has used so far, in ms: waiting is not in it, so it says how long a moment keeps the thread
+    /// that draws the frames busy. Called on the main thread (this class is on the main actor).
+    private func mainThreadCPU() -> Double {
+        var t = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)
+        return Double(t.tv_sec) * 1000 + Double(t.tv_nsec) / 1e6
     }
 
     /// Lets SwiftUI draw what changed (the main run loop turns while the test waits).
@@ -246,6 +269,7 @@ final class PerfWorkTests: XCTestCase {
         let restart = try await work("j_cold_start_from_snapshot") {
             let again = AppModel(useMock: false, session: StubProtocol.session(), outboxDirectory: dir,
                                  speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
+            await again.restored()
             XCTAssertEqual(again.messages.count, m.messages.count, "every kept message is shown at once")
             XCTAssertEqual(again.questions.count, Self.questionCount, "every kept question is shown at once")
         }
@@ -256,6 +280,281 @@ final class PerfWorkTests: XCTestCase {
         let a = XCTAttachment(string: report)
         a.name = "perf-work-report"; a.lifetime = .keepAlways
         add(a)
+    }
+
+    // MARK: ORCH-5789: 3,300 tickets, as the owner's phone had on 24 Dec 2026
+
+    /// What an older app kept: 100 open tickets and 3,200 finished ones over the last 40 days, one in five with its full
+    /// page (it was opened), each with one note.
+    private func foldOf3300() throws -> V2Fold {
+        let ws = wsId(0), now = Date()
+        func add(_ o: [String: Any], to f: inout V2Fold) throws {
+            let raw = try JSONDecoder().decode(JSONValue.self, from: JSONSerialization.data(withJSONObject: o))
+            f.apply(try XCTUnwrap(V2Message(PhoneItem(message: raw, workspaceName: "Perf workspace 0"))))
+        }
+        var fold = V2Fold()
+        for n in 0..<3300 {
+            let open = n < 100, t = "t_feed\(n)", at = SharedISO.iso.string(from: now.addingTimeInterval(-Double(n) / 3300 * 40 * 86_400))
+            var view: [String: Any] = ["title": "Ticket \(n) with a title of a usual length", "status": open ? "ready" : "done", "running": false]
+            if n % 5 != 0 { view["light"] = true } else {
+                view["summary"] = String(repeating: "What was done and what is next. ", count: 6)
+                view["checklist"] = (0..<6).map { ["text": "Step \($0) of the work on this ticket", "done": true] }
+                view["history_tail"] = (0..<10).map { ["id": "m_h\(n)x\($0)", "at": at, "who": "Claude", "role": "agent", "chat": true, "text": text($0)] }
+            }
+            let base: [String: Any] = ["schema": "orch.msg/2", "from": ws, "to": "person", "chat": V2.chatId(workspace: ws, ticket: t),
+                                       "created_at": at, "ticket": ["id": t, "key": "PW-\(n)", "owner": ws]]
+            try add(base.merging(["id": "m_p\(n)", "kind": "state", "subtype": "ticket",
+                                  "state": ["ticket_view": view, "rev": 1, "at": at]]) { $1 }, to: &fold)
+            try add(base.merging(["id": "m_n\(n)", "kind": "message", "subtype": "update", "summary": text(n),
+                                  "body": ["update": ["kind": open ? "note" : "result", "title": "Done"]]]) { $1 }, to: &fold)
+        }
+        return fold
+    }
+
+    private func mainCPU() -> Double {
+        var t = timespec(); clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)
+        return Double(t.tv_sec) * 1000 + Double(t.tv_nsec) / 1e6
+    }
+    private func mainMsNow(_ name: String, since c0: Double) -> Double {
+        let ms = mainCPU() - c0
+        print("PERF3300 \(name) main_cpu_ms=\(Int(ms.rounded()))")
+        return ms
+    }
+
+    /// CPU time of the main thread for one moment, in ms (waiting is not in it).
+    private func mainMs(_ name: String, _ body: () async throws -> Void) async rethrows -> Double {
+        let c0 = mainCPU(), t0 = ContinuousClock.now
+        try await body()
+        let ms = mainCPU() - c0, d = ContinuousClock.now - t0
+        print("PERF3300 \(name) main_cpu_ms=\(Int(ms.rounded())) wall_ms=\(Int(d / .milliseconds(1)))")
+        return ms
+    }
+
+    /// The start, the first list and one new message with 3,300 tickets kept by an older app.
+    func testStartAndOneMessageWith3300Tickets() async throws {
+        let m = try await loadedModel()
+        await m.refresh(retry: false)
+        m.setV2(try foldOf3300()); m.feedCursor = "c1"
+        m.persistSnapshotNow()
+        let dir = try XCTUnwrap(stateDirs.last), url = LocalSnapshotStore.url(besideOutbox: dir)
+        LocalSnapshotStore.flush(at: url)
+        print("PERF3300 file_kb=\(((try? Data(contentsOf: url))?.count ?? 0) / 1024)")
+
+        // The start now waits for a read off the main thread, and meanwhile the app that hosts the tests may still be drawing
+        // its own first screens there: begin when the main thread is quiet, so only this start is measured.
+        var idle = 0.0
+        for _ in 0..<60 {
+            idle = try await mainMs("idle_500_ms") { try await Task.sleep(for: .milliseconds(500)) }
+            if idle < 10 { break }
+        }
+        XCTAssertLessThan(idle, 10, "the main thread never got quiet: the numbers below hold other work too")
+        var kept: AppModel?
+        let start = await mainMs("start") {
+            let cpu0 = mainCPU()
+            kept = AppModel(useMock: false, session: StubProtocol.session(), outboxDirectory: dir,
+                            speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
+            _ = mainMsNow("start_before_the_first_picture", since: cpu0)
+            await kept!.restored()
+        }
+        let again = try XCTUnwrap(kept)
+        let first = await mainMs("first_list") { _ = again.workspaceSummaries }
+        let at = V2.now()
+        let plain = try JSONDecoder().decode(JSONValue.self, from: JSONSerialization.data(withJSONObject: [
+            "schema": "orch.msg/2", "id": "m_live000000000001", "from": wsId(0), "to": "person", "chat": V2.chatId(workspace: wsId(0), ticket: "t_feed3"),
+            "created_at": at, "kind": "message", "subtype": "update", "ticket": ["id": "t_feed3", "key": "PW-3", "owner": wsId(0)],
+            "summary": "One new message", "body": ["update": ["kind": "note", "title": "Note"]]] as [String: Any]))
+        let raw = try FeedSign.body(plain, key: XCTUnwrap(keys[wsId(0)]))   // its workspace is accepted: only signed words show (ORCH-5779)
+        let one = await mainMs("one_message") {
+            again.queueLive(PhoneItem(message: raw, workspaceName: "Perf workspace 0")); again.flushLive(); _ = again.workspaceSummaries
+        }
+        XCTAssertNotNil(again.v2.notes["m_live000000000001"])
+        again.persistSnapshotNow(); LocalSnapshotStore.flush(at: url)
+        print("PERF3300 tickets_kept=\(again.v2.tickets.count) lines=\(again.v2.old?.count ?? 0) file_kb=\(((try? Data(contentsOf: url))?.count ?? 0) / 1024)")
+        // every start after that one reads the small file
+        var later: AppModel?
+        let next = await mainMs("next_start") {
+            later = AppModel(useMock: false, session: StubProtocol.session(), outboxDirectory: dir,
+                             speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
+            await later!.restored()
+        }
+        XCTAssertEqual(later?.v2.tickets.count, 200); XCTAssertEqual(later?.v2.old?.count, 3100)
+        XCTAssertNotNil(later?.v2.notes["m_live000000000001"])
+        XCTAssertLessThan(next, 400, "next start")
+        XCTAssertEqual(again.v2.tickets.count, 200, "the 100 open tickets and the newest 100 finished ones")
+        XCTAssertEqual(again.v2.old?.count, 3100, "a line of every other one, for search and open")
+        // CPU time of the main thread, about three times what the CI Macs needed (numbers in the pull request)
+        XCTAssertLessThan(start, 400, "start"); XCTAssertLessThan(first, 400, "first list"); XCTAssertLessThan(one, 400, "one message")
+    }
+
+    /// ORCH-4238: a ticket chat of 120 messages, which is drawn whole (ConversationRules.wholeListRows). What one new
+    /// message, a poll where only a workspace's last contact moved, and sending a text cost while it is open.
+    func testCountedWorkWhileALongChatIsOpen() async throws {
+        let m = try await loadedModel(total: 240)
+        m.pageSize = 240
+        await m.refresh(retry: false)
+        XCTAssertEqual(m.messages.count, 240)
+        let chat = ConversationID.topic(workspace: wsId(0), ticket: bigTicket)
+        XCTAssertEqual(m.conversationItems(chat).filter { $0.kind == .message }.count, 120)
+        let opened = try await work("k_open_120_message_chat") {
+            let w = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+            w.rootViewController = UIHostingController(rootView: NavigationStack { ConversationView(id: chat) }
+                .environment(m).environment(HiddenQuestions()))
+            w.makeKeyAndVisible()
+            window = w
+            try await drawn()
+        }
+        XCTAssertGreaterThanOrEqual(opened["bubble_bodies"] ?? 0, 120, "the whole chat is drawn")
+
+        try moveLastContact(by: 60_000)
+        let moved = try await work("l_poll_last_contact_moved_120_open") { await m.refresh(retry: false, quiet: true); try await settle() }
+        XCTAssertEqual(moved["bubble_bodies"], 0, "no message changed: no bubble is drawn again")
+        XCTAssertEqual(moved["cache_drops"], 0, "a moved last contact empties no prepared data")
+        XCTAssertEqual(m.lastSeen(of: wsId(0)), workspaces.first?.lastSeen, "the poll brought the new last contact")
+
+        box!.insert(try newMessage(3))
+        let arrived = try await work("m_new_message_120_open") { await m.refresh(retry: false, quiet: true); try await settle() }
+        XCTAssertLessThanOrEqual(arrived["bubble_bodies"] ?? 0, 5, "one new message draws its own bubble, not the whole chat")
+        XCTAssertEqual(m.conversationItems(chat).filter { $0.kind == .message }.count, 121)
+
+        let sent = try await work("n_send_a_text_120_open") {
+            _ = try await m.send(MessageDraft(text: "Thanks, please go on"), to: .topic(workspace: wsId(0), ticket: bigTicket))
+            try await settle()
+        }
+        XCTAssertLessThanOrEqual(sent["bubble_bodies"] ?? 0, 10, "each step of a send draws the sent bubble, not the whole chat")
+        XCTAssertEqual(m.conversationItems(chat).last?.text, "Thanks, please go on")
+
+        // The same chat closed and opened again: nothing in it changed.
+        window?.isHidden = true; window = nil
+        let reopened = try await work("o_reopen_120_message_chat") { open(chat, m); try await drawn() }
+
+        XCTAssertGreaterThanOrEqual(reopened["bubble_bodies"] ?? 0, 120, "the whole chat is drawn again")
+        XCTAssertEqual(reopened["markdown_parses"], 0, "but no text is parsed a second time")
+
+        // The once-a-minute read with the workspace list and the chat both read after it, as on the phone.
+        _ = m.workspaceSummaries
+        try moveLastContact(by: 120_000)
+        let listed = try await work("p_last_contact_moved_list_and_chat_read") {
+            await m.refresh(retry: false, quiet: true)
+            _ = m.workspaceSummaries; _ = m.tickets; _ = m.conversationItems(chat)
+            try await settle()
+        }
+        // The clock goes on by a minute and nothing else happens.
+        let now = Date()
+        m.clock = { now }
+        _ = m.workspaceSummaries; _ = m.tickets; _ = m.conversationItems(chat); _ = m.archivedCount
+        m.clock = { now.addingTimeInterval(61) }
+        let minute = try await work("q_a_minute_passes_list_and_chat_read") {
+            _ = m.workspaceSummaries; _ = m.tickets; _ = m.conversationItems(chat); _ = m.archivedCount
+        }
+        XCTAssertEqual(listed["cache_drops"], 0, "a moved last contact empties no prepared data")
+        XCTAssertEqual(minute["cache_drops"], 0, "a passing minute empties no prepared data")
+        XCTAssertLessThanOrEqual(minute["derived_builds"] ?? 9, 2, "only who is online and what archives itself is looked at again")
+
+        let a = XCTAttachment(string: lines.joined(separator: "\n"))
+        a.name = "perf-work-long-chat"; a.lifetime = .keepAlways
+        add(a)
+    }
+
+    /// ORCH-4238: twenty longer helper texts (a list, bold words, an address, a ticket key), opened, then opened again.
+    func testCountedWorkOfLongHelperTexts() async throws {
+        let m = try await loadedModel(total: 0)
+        let ticket = "t_pworklong0"
+        for n in 0..<20 {
+            box!.insert(try sealedMessage(20_000 + n, workspace: 0, ticket: ticket, minutesAgo: 20 - n, words: """
+            Part \(n) is **ready** for you:
+            - The totals of file \(n) are checked
+            - The report is at https://example.com/report/\(n)
+            - See ORCH-\(100 + n)
+            """))
+        }
+        await m.refresh(retry: false)
+        let chat = ConversationID.topic(workspace: wsId(0), ticket: ticket)
+        XCTAssertEqual(m.conversationItems(chat).filter { $0.kind == .message }.count, 20)
+        let long = try await work("r_open_20_long_texts") { open(chat, m); try await drawn() }
+        window?.isHidden = true; window = nil
+        let again = try await work("s_reopen_20_long_texts") { open(chat, m); try await drawn() }
+        XCTAssertGreaterThan(long["markdown_parses"] ?? 0, 0)
+        XCTAssertEqual(again["markdown_parses"], 0, "each text is parsed once and kept")
+    }
+
+    /// ORCH-4238: a read mark or a new message redraws only what it changed, with a chat or the Chats list on screen.
+    func testCountedRedrawsOfAReadMarkAndANewMessage() async throws {
+        let m = try await loadedModel(total: 240)
+        m.pageSize = 240
+        await m.refresh(retry: false)
+        let chat = ConversationID.topic(workspace: wsId(0), ticket: bigTicket)
+        _ = m.workspaceSummaries
+
+        open(chat, m); try await drawn()
+        let elsewhere = try await work("t_read_mark_elsewhere_chat_open") {
+            m.markRead(.topic(workspace: wsId(1), ticket: "t_pwork1x1")); try await settle()
+        }
+        // The first chat after a start: in the first list SwiftUI did not ask the rows' own == (Steady.swift).
+        box!.insert(try newMessage(5))
+        let inChat = try await work("w_new_message_first_chat_open") { await m.refresh(retry: false, quiet: true); try await settle() }
+        window?.isHidden = true; window = nil
+
+        let w = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        w.rootViewController = UIHostingController(rootView: ChatsListView().environment(m).environment(HiddenQuestions()))
+        w.makeKeyAndVisible(); window = w
+        for _ in 0..<50 where PerfCount.value(.listRow) == 0 { try await Task.sleep(for: .milliseconds(100)) }
+        // The first list of a fresh app is drawn in more than one go: count only once a whole second drew no row.
+        var rows = -1
+        for _ in 0..<10 where rows != PerfCount.value(.listRow) { rows = PerfCount.value(.listRow); try await Task.sleep(for: .seconds(1)) }
+        let listRead = try await work("u_read_mark_list_open") {
+            m.markRead(.topic(workspace: wsId(3), ticket: "t_pwork3x3")); try await settle()
+        }
+        // A chat with a ticket (its question made one): the list shows only those, the big chat above has none.
+        let words = "The new line of the first workspace"
+        box!.insert(try sealedMessage(10_004, workspace: 0, ticket: "t_pwork0x0", minutesAgo: 0, words: words))
+        let listNew = try await work("v_new_message_list_open") { await m.refresh(retry: false, quiet: true); try await settle() }
+        let shown = try XCTUnwrap(m.workspaceSummaries.first { $0.id == wsId(0) })
+        XCTAssertEqual(WorkspacesListRules.preview(shown).text, words, "the row has something new to show")
+
+        XCTAssertEqual(elsewhere["chat_bodies"], 0, "a read mark in another chat does not redraw the open one")
+        XCTAssertEqual(elsewhere["bubble_bodies"], 0)
+        XCTAssertEqual(inChat["bubble_bodies"], 1, "a new message draws its own bubble only")
+        XCTAssertLessThanOrEqual(listRead["list_rows"] ?? 99, 1, "a read mark redraws its own row only")
+        XCTAssertLessThanOrEqual(listNew["list_rows"] ?? 99, 1, "a new message redraws its own row only")
+        XCTAssertGreaterThan(listNew["list_rows"] ?? 0, 0, "and that row is drawn")
+
+        let a = XCTAttachment(string: lines.joined(separator: "\n"))
+        a.name = "perf-work-redraws"; a.lifetime = .keepAlways
+        add(a)
+    }
+
+    private func open(_ chat: ConversationID, _ m: AppModel) {
+        let w = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        w.rootViewController = UIHostingController(rootView: NavigationStack { ConversationView(id: chat) }
+            .environment(m).environment(HiddenQuestions()))
+        w.makeKeyAndVisible()
+        window = w
+    }
+
+    /// The relay's list says every workspace was heard from later; nothing else in it changed.
+    private func moveLastContact(by ms: Int64) throws {
+        workspaces = workspaces.map {
+            Workspace(id: $0.id, name: $0.name, description: nil, tags: [], online: true,
+                      lastSeen: SignedCheck.iso(MessageSigner.nowMs() + ms), openQuestions: 3, signingKey: $0.signingKey)
+        }
+        workspaceList!.data = try JSONCoding.encoder.encode(Page(items: workspaces, next: nil))
+    }
+
+    /// ORCH-4238: what makes a bubble draw again: anything it shows, never the closures the chat makes new on every draw.
+    func testABubbleIsDrawnAgainOnlyWhenWhatItShowsChanged() {
+        func bubble(_ text: String = "Hello", receipt: Receipt? = .sent, quoted: String? = nil, wait: String? = nil,
+                    readOnly: Bool = false, day: Date = .distantPast) -> MessageBubble {
+            MessageBubble(item: ConvItem(id: "msg_1", at: "2026-12-24T10:00:00Z", side: .me, text: text, receipt: receipt),
+                          conversationId: .topic(workspace: "ws_a", ticket: "t_1"), conversationLanguage: "en", workspaceName: "Marketing",
+                          quotedText: quoted, onRetry: {}, onDiscard: {}, waitNote: wait, readOnly: readOnly, day: day)
+        }
+        XCTAssertTrue(bubble() == bubble(), "new closures alone draw nothing again")
+        XCTAssertFalse(bubble() == bubble("Hello again"))
+        XCTAssertFalse(bubble() == bubble(receipt: .delivered), "the ticks change")
+        XCTAssertFalse(bubble() == bubble(quoted: "Earlier"))
+        XCTAssertFalse(bubble() == bubble(wait: "Try again later"))
+        XCTAssertFalse(bubble() == bubble(readOnly: true))
+        XCTAssertFalse(bubble() == bubble(day: Date(timeIntervalSince1970: 1_790_000_000)), "14:05 becomes Yesterday")
     }
 
     // MARK: the logger's own rules (no device needed)

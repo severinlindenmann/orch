@@ -349,7 +349,8 @@ Turn one on with `orch addon add <name>`, off with `orch addon remove <name>`. `
    orch needs                   # what waits for you
    ```
 4. **Optional, relay and phone**: your admin clicks **Add workspace** on the relay admin page and gives you a short
-   text: paste it to your agent. For your iPhone, the admin clicks **Add phone**; open the invitation on the phone.
+   text: paste it to your agent. For your iPhone, the admin adds you under **People**, then clicks **New phone code**
+   (**Phones and browsers**) and picks you; scan the code with the orch app.
    Are you your own admin? Set up your relay server first: [docs/relay.md, Deploy](docs/relay.md#deploy).
 
 <details>

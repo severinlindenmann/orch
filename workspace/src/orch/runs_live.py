@@ -70,7 +70,7 @@ STORM_AT = 20  # this many copies of one command at once are named in the reason
 DISK_STOP_GB = 5.0  # ... or while less than this much disk is free
 PACE_SECONDS = 30  # with no limit set: at most one new helper in this time, the rest wait in line
 HARD_EXTRA = 4  # most sessions over a set limit that finished tickets or check waiters may keep open
-WHERE_TO_CHANGE = "Settings > Helper > Helpers at once"
+WHERE_TO_CHANGE = "Settings > Limits > Helpers at once"
 FINISHED = ("review", "done", "dropped")
 PASTE_DELAY = 0.3
 # Windows: a tool loading MCP servers, plugins and a long resumed session, with every process start scanned,
@@ -827,8 +827,8 @@ def _queue_for_slot(
     if status in tickets.CLOSED:
         n = ref(root, tid)
         raise Refused(
-            f"No helper started: {n} is closed ({status.capitalize()}). To work on it again, open it first: "
-            f"orch ticket status {n} ready"
+            f"No helper started: {n} is closed ({tickets.STATUS_WORDS[status]}). "
+            f"To work on it again, open it first: orch ticket status {n} ready"
         )
     with runs.locked(root, tid):
         items = runs._pending_read(root, tid)
@@ -1044,12 +1044,12 @@ def input_text(items: list[dict]) -> str:
 
 COPY_MODE_CANCEL_SECONDS = 30.0  # a pane scrolled up (copy mode) this long: orch leaves copy mode itself
 HOLD_WORDS = {
-    "scrolled": "Waiting: the agent's window is scrolled up.",
-    "dialog": "Waiting: the agent's window shows a question for a person.",
-    "text": "Waiting: clear the text in the agent's window.",
-    "unreadable": "Waiting: the agent's window cannot be read right now.",
-    "nobox": "Waiting: the agent's input box isn't visible.",
-    "unsure": "Waiting: the agent's window is in a state orch cannot judge.",
+    "scrolled": "Waiting: the helper's window is scrolled up.",
+    "dialog": "Waiting: the helper's window shows a question for a person.",
+    "text": "Waiting: clear the text in the helper's window.",
+    "unreadable": "Waiting: the helper's window cannot be read right now.",
+    "nobox": "Waiting: the helper's input box isn't visible.",
+    "unsure": "Waiting: the helper's window is in a state orch cannot judge.",
 }
 _PROMPT_GLYPH = re.compile(r"^\s*[>\u276f\u203a]\s?")
 _ANSI = re.compile(r"\x1b\[([0-9;:?]*)([A-Za-z])")
@@ -1347,8 +1347,12 @@ def switch_model(root: Path, tid: str, model: str, by: str, up: bool = True) -> 
     """The ticket moved up (or a person chose another model, up=False) while a live session runs: at its
     next turn end orch types the adapter's fixed model line, then the notice for one fixed message saying so
     (the reason stays in the history only: no caller's words go into the session). True when a live session
-    will switch; False when none runs or its tool cannot switch (then the next start uses the new model)."""
+    will switch; False when none runs or its tool cannot switch (then the next start uses the new model).
+    A one-step run cannot switch in the middle of its turn: after a move-up its wrapper takes the next turn
+    on the new model (runs.switch_next_turn, ORCH-5710); the answer here stays False."""
     if model not in modelpick.MODELS:
+        return False
+    if up and runs.switch_next_turn(root, tid, model):
         return False
     with runs.locked(root, tid):
         rec = runs.read(root, tid)
@@ -1664,10 +1668,12 @@ def _check_submit(root: Path, tid: str, run: str, t: float, end, stop) -> str | 
             root,
             tid,
             f"{label} did not take the new input in its live session, so the session was closed. "
-            "The input is kept; orch starts the agent again now, one step at a time.",
+            "The input is kept; orch starts the helper again now, one step at a time.",
             f"agent:{rec['agent']}",
         )
-    _log_submit(root, tid, run, "gave up: the agent did not take the notice; input queued for a one-step run")
+    _log_submit(
+        root, tid, run, "gave up: the helper did not take the notice; input queued for a one-step run"
+    )
     if end is not None:
         end()
     return "gave_up"
@@ -1772,7 +1778,7 @@ def retry_deliver(root: Path, tid: str, run: str, memo: dict, now: float | None 
             root,
             tid,
             f"{label}'s live session could not take the new input for 3 minutes, so it was closed. "
-            "The input is kept; orch starts the agent again now, one step at a time.",
+            "The input is kept; orch starts the helper again now, one step at a time.",
             f"agent:{rec['agent']}",
         )
     _log_submit(root, tid, run, "gave up: the notice was kept back (dialog or no start) for 3 minutes")
@@ -2648,7 +2654,16 @@ def resume_after_answer(root: Path, tid: str, q: dict, by: str) -> dict | None:
     return _start_for_answer(root, tid, by, prepare=_goes_on_preparing(root, tid, q))
 
 
-def send(root: Path, tid: str, by: str, text: str, kind: str = "message", *, starts: bool = True) -> dict:
+def send(
+    root: Path,
+    tid: str,
+    by: str,
+    text: str,
+    kind: str = "message",
+    *,
+    pid: str | None = None,
+    starts: bool = True,
+) -> dict:
     """Queue a message for the agent. The words are always put into the ticket's pending input first and never
     typed into the session: only the fixed notice line is, and only when the tool is up and idle at its prompt
     (deliver). Starting up, first-run screens, a busy or waiting session: it stays queued and goes in at
@@ -2657,7 +2672,7 @@ def send(root: Path, tid: str, by: str, text: str, kind: str = "message", *, sta
     tickets.load(root, tid)
     if kind == "answer":
         text = _fit_answer(text, tid)
-    item = runs.pending_add(root, tid, by, kind, text, starts=starts)
+    item = runs.pending_add(root, tid, by, kind, text, pid=pid, starts=starts)
     rec = runs.read(root, tid)
     if not rec or runs.state(rec) != "alive":
         return {"id": item["id"], "delivered": 0, "queued": True, "state": "none"}
@@ -2696,7 +2711,7 @@ def send_text(result: dict, tid: str) -> str:
         return "Sent."
     if result["state"] == "none":
         return f"Queued. Nothing is working on {tid} now; it goes in when you start it: orch run start {tid}"
-    return "Queued. It goes in when the agent is ready for it (after this step)."
+    return "Queued. It goes in when the helper is ready for it (after this step)."
 
 
 # ---------------------------------------------------------------- attach, stop, cleanup
@@ -2713,7 +2728,7 @@ def attach(root: Path, tid: str, watch: bool) -> None:
             else f"See what it does: orch run status {tid}."
         )
         raise Refused(
-            f"The agent on {tid} works one step at a time, so there is no live session to open. "
+            f"The helper on {tid} works one step at a time, so there is no live session to open. "
             f"{watch_it}{log}"
         )
     if not rec or rec.get("mode") != "live" or not session_exists(root, tid):
@@ -2826,15 +2841,16 @@ def stop_held(root: Path, tid: str, pending: list[str]) -> list[str]:
     return [i for i in held if i in pending]
 
 
-def _write_held(root: Path, tid: str, ids: list[str]) -> None:
-    """Hold these ids (none: remove the hold). Best effort: a hold that can not be written never breaks a
-    stop. Called under the ticket's run lock."""
+def _write_held(root: Path, tid: str, ids: list[str], stopped: bool = False) -> None:
+    """Hold these ids (none: remove the hold; stopped: keep the file with no ids, the mark that a person
+    stopped this helper, ORCH-5709). Best effort: a hold that can not be written never breaks a stop.
+    Called under the ticket's run lock."""
     path = _held_path(root, tid)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         if not _held_dir_ok(path):
             return
-        if ids:
+        if ids or stopped:
             runs._atomic(path, json.dumps({"ids": ids}) + "\n")
         else:
             path.unlink(missing_ok=True)
@@ -2850,15 +2866,49 @@ def clear_held(root: Path, tid: str) -> None:
             path.unlink(missing_ok=True)
 
 
+def _held_mark(root: Path, tid: str) -> dict | None:
+    """The stop-held file of a ticket: None when there is none, {} when it cannot be read."""
+    path = _held_path(root, tid)
+    if not (_held_dir_ok(path) and os.path.lexists(path)):
+        return None
+    try:
+        if not path.is_symlink() and path.is_file() and path.stat().st_size <= 100_000:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def person_stopped(root: Path, tid: str) -> bool:
+    """ORCH-5709: a person stopped this ticket's helper and no run began since."""
+    mark = _held_mark(root, tid)
+    return mark is not None and mark.get("ran") is not True
+
+
+def note_ran(root: Path, tid: str) -> None:
+    """ORCH-5709: a run that begins, however it was started, ends a person's earlier Stop: else a helper
+    that is gone after it would be hidden for good. The held input stays held (stop_held). Called under
+    the ticket's run lock."""
+    mark = _held_mark(root, tid)
+    if mark:
+        with contextlib.suppress(OSError):
+            runs._atomic(_held_path(root, tid), json.dumps({**mark, "ran": True}) + "\n")
+
+
 def stop(root: Path, tid: str, hold: bool = False) -> bool:
     """Stop the run on `tid`. `hold`: a person stopped it (`orch run stop`, also `--by focus`): the person's
-    input waiting now does not restart the ticket by itself (stop_held). Every other stop holds nothing."""
+    input waiting now does not restart the ticket by itself (stop_held). ORCH-5709: the hold file is kept
+    also when no input waits (no ids): it is the mark that a person stopped this helper, so nothing continues
+    the ticket by itself and no list names it as work that stopped, until a person starts it (clear_held).
+    Every other stop holds nothing."""
     with runs.locked(root, tid):  # the run we stop is the one that holds the claim now
         rec = runs.read(root, tid)
         if rec:
             if hold:
                 try:
-                    _write_held(root, tid, [i["id"] for i in runs.human_waiting(root, tid)])
+                    _write_held(root, tid, [i["id"] for i in runs.human_waiting(root, tid)], stopped=True)
                 except Exception:  # a corrupt queue never stops the stop
                     pass
             rec["stop_requested"] = tickets.now()
@@ -2893,7 +2943,10 @@ def interrupt(root: Path, tid: str) -> bool:
 def stop_hidden(root: Path) -> list[str]:
     """`orch stop`: also end the live sessions a person can not see in the ticket list: the hidden Chat
     (General) ticket's and those of tickets with waiting input (run/pending). Only an exact session name of
-    such a ticket, on this workspace's own socket. Best effort: returns the ids stopped."""
+    such a ticket, on this workspace's own socket. Best effort: returns the ids stopped.
+    ORCH-5709: waiting input is input no helper took yet. An input file stays for good once a ticket was
+    ever sent something, so going by the file alone ended every such ticket's working helper on each
+    `orch stop` and `orch restart`."""
     if tmux_bin() is None:
         return []
     ids: list[str] = []
@@ -2906,7 +2959,9 @@ def stop_hidden(root: Path) -> list[str]:
         ids += [t["id"] for t in tickets.sessions_of(root, "empty")]
     d = runs.run_dir(root) / "pending"
     with contextlib.suppress(OSError):
-        ids += [f.stem for f in sorted(d.glob("t_*.jsonl")) if f.is_file() and not f.is_symlink()]
+        for f in sorted(d.glob("t_*.jsonl")):
+            if f.is_file() and not f.is_symlink() and _input_waits(root, f.stem):
+                ids.append(f.stem)
     done = []
     for tid in dict.fromkeys(ids):
         try:
@@ -2915,6 +2970,14 @@ def stop_hidden(root: Path) -> list[str]:
         except Exception:  # noqa: BLE001 - one stuck session never keeps the others running
             continue
     return done
+
+
+def _input_waits(root: Path, tid: str) -> bool:
+    """Input for this ticket that no helper took yet. What cannot be read counts as waiting (as before)."""
+    try:
+        return bool(runs.undelivered(root, tid))
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def stop_all(root: Path) -> list[str]:
@@ -3277,7 +3340,7 @@ def restart_after_give_up(root: Path, tid: str, name: str) -> dict | None:
             return None  # it waits in line (ORCH-2502) and starts by itself: nothing for a person to press
         with contextlib.suppress(Exception):
             tickets.log(
-                root, tid, f"The agent could not be started again by itself: {e}. Press Continue.",
+                root, tid, f"The helper could not be started again by itself: {e}. Press Continue.",
                 f"agent:{name}",
             )  # fmt: skip
         return None

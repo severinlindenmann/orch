@@ -17,6 +17,7 @@ from orch import (
     history,
     net,
     nextstep,
+    ownpasses,
     runs,
     runs_live,
     runwatch,
@@ -32,7 +33,7 @@ RUN_ID = re.compile(r"r_[a-z0-9_]{6,32}")
 # No idle cleanup before these: a hook must stay quiet, and the reads answer what is saved. The cleanup looks
 # at every run and starts tickets waiting in line (seconds on a busy computer); the dashboard reads `run
 # history` per ticket through its three read workers, so a slow one held up every page (r-1127-0535-ws).
-NO_CLEANUP = ("event", "history", "session", "jobs", "allowed-list", "here-window")
+NO_CLEANUP = ("event", "history", "session", "jobs", "allowed-list", "here-window", "own-passes")
 SUBCOMMANDS = (
     "claim",
     "release",
@@ -64,6 +65,7 @@ SUBCOMMANDS = (
     "list",
     "screen",
     "tend",
+    "own-passes",
     *cli_screen.SUBCOMMANDS,
 )
 
@@ -101,6 +103,11 @@ def add_parsers(sub, common) -> None:
             continue
         if name == "allow-remove":  # an entry of the list, by its id; no ticket
             x.add_argument("entry", help="the entry's id (orch run allowed-list --json shows it)")
+            continue
+        if name == "own-passes":  # the background service's question, once a minute; no ticket (ORCH-5761)
+            x.add_argument("--from", dest="source", default="", help="who asks")
+            x.add_argument("--repeat", action="append", choices=ownpasses.PASSES, default=[])
+            x.add_argument("--run", dest="own_pass", choices=ownpasses.PASSES)
             continue
         if name == "tend":  # every live run; no ticket
             x.add_argument("--dry-run", action="store_true", help="only say what it would do")
@@ -737,6 +744,14 @@ def dispatch(args, root: Path) -> bool:
         )  # tickets waiting for a free helper place (ORCH-1026: invisible during the move)
         _out(args, {"runs": rows, "line": line}, runwatch.list_text(rows, line))
         return True
+    if sub == "own-passes":  # orch's own passes, while their switches are on (ORCH-5761)
+        if args.own_pass:
+            res = ownpasses.run(root, args.own_pass)
+            _out(args, res, "The pass ran." if res["ran"] else "Nothing to do now.")
+            return True
+        res = ownpasses.ask(root, args.source, tuple(args.repeat))
+        _out(args, res, "Started: " + ", ".join(res["started"]) if res["started"] else "Nothing is due.")
+        return True
     if sub == "tend":  # the helper watcher's pass (ORCH-78): end, remind, start fresh, start the line
         # the watcher first, so a session at the idle limit gets its history line (or its fresh start)
         # before the plain cleanup closes it silently (ORCH-149)
@@ -916,7 +931,7 @@ def dispatch(args, root: Path) -> bool:
         rec = runs.read(root, tid)
         if rec and not run_id and isinstance(rec.get("pid"), int) and runs.state(rec) == "alive":
             raise Refused(
-                f"An agent process is working on {tid}. Only that run can release it (--run {rec['run']})."
+                f"A helper process is working on {tid}. Only that run can release it (--run {rec['run']})."
             )
         res = runs.release(root, tid, run_id)
         _out(args, res, "Released." if res["released"] else "Nothing to release.")
@@ -990,15 +1005,16 @@ def dispatch(args, root: Path) -> bool:
         )
         for note in r["notes"]:
             print(note, file=sys.stderr)
-        how = "Continued the earlier conversation" if r["resumed"] else "Started fresh from the ticket"
-        where = "in a live session" if r["mode"] == "live" else f"Log: {r['log']}"
-        _out(
-            args,
-            r,
-            f"{how} ({r['agent']}). Run {r['run']}. {where}"
-            + (f" See it: orch run attach {runs_live.ref(root, tid)}" if r["mode"] == "live" else ""),
-        )
+        _out(args, r, _started_line(r, runs_live.ref(root, tid)))
     return True
+
+
+def _started_line(r: dict, name: str) -> str:
+    """What `orch run start` says after a start: whole sentences, and where to see the helper."""
+    how = "Continued the earlier conversation" if r["resumed"] else "Started fresh from the ticket"
+    if r["mode"] == "live":
+        return f"{how} ({r['agent']}), in a live session. Run {r['run']}. See it: orch run attach {name}"
+    return f"{how} ({r['agent']}). Run {r['run']}. Log: {r['log']}"
 
 
 def _credit(args) -> dict | None:
