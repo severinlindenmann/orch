@@ -7419,8 +7419,14 @@ def patch(root: Path, tid: str, if_revision: int, data: str, by: str, *, person:
         add_history(ticket, actor, "Patched " + ", ".join(sorted(obj)) + note)
         if status == "done" and old != "done":
             _note_agent_finish(ticket, actor)
+        if status in ("review", "done") and old not in ("review", "done"):
+            moved["finished"] = True
 
-    return apply_op(root, tid, op, if_revision=if_revision, by=by)[0]
+    moved: dict = {}
+    t = apply_op(root, tid, op, if_revision=if_revision, by=by)[0]
+    if moved:  # as set_status does: the space's lead hears of a finish, however it was made
+        space_report(root, t, "finished")
+    return t
 
 
 # ---------------------------------------------------------------- agent sessions (used by the run lane)
