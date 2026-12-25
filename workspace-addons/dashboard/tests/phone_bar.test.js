@@ -171,3 +171,20 @@ test('E2E r12 #24: a workspace thread header wraps its description above the tag
   const chatCss = fs.readFileSync(path.join(WEB, 'pages', 'chat.css'), 'utf8');
   assert.match(chatCss, /@media\(max-width:899px\)\{[\s\S]*\.chat-page \.chat-head-meta\{flex-direction:column;align-items:flex-start;white-space:normal\}/);
 });
+
+// ORCH-5724: Chat sits behind More on a phone; More says so with a dot while Chat has a number or a new answer.
+test('UI.tabbar: a dot on More while something behind it is new, said in its name, gone when it is read', () => {
+  const UI = kit(), bar = UI.tabbar(items(1));
+  assert.ok(!all(bar.children[3]).some(n => n.className === 'dot'));
+  UI.tabbar.update(bar, [{key:'more', label:'More', expanded:false, dot:'Chat: New answer'}]);
+  assert.equal(all(bar.children[3]).filter(n => n.className === 'dot').length, 1);
+  assert.equal(bar.children[3].attrs['aria-label'], 'More, Chat: New answer');
+  UI.tabbar.update(bar, [{key:'more', label:'More', expanded:false, dot:''}]);
+  assert.ok(!all(bar.children[3]).some(n => n.className === 'dot'));
+  assert.equal(bar.children[3].attrs['aria-label'], 'More');
+});
+test('ORCH-5724: the phone bar gives More the mark of the menu\'s Chat entry, and the tab title carries the answer dot', () => {
+  assert.match(appSrc, /key:'more'[^\n]*dot:moreMark/);
+  assert.match(appSrc, /document\.title = [^\n]*chatTitleMark\(\)/);
+  assert.match(widgetsCss, /\.tabbar \.dot\{/);
+});
