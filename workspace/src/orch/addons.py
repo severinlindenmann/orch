@@ -59,7 +59,7 @@ TOP_KEYS = frozenset(
     "schema orch_api name version description run skill agents_block ticket_ext background dashboard "
     "ticket_view recommended gitignore runs_agents requires needs leave page ticket_links "
     "ticket_fields acts ticket_ext_inert selfcheck setup_check checks_own_stop before_start docs "
-    "before_start_required "
+    "before_start_required ticket_text "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
     "ticket_panel rule_area".split()
 )
@@ -917,6 +917,9 @@ def _which_uv() -> str | None:
             install_dirs.append(Path(value))
     install_dirs = [p.resolve() for p in install_dirs]
     cwd = Path.cwd().resolve()
+    # The home folder, or a folder above it, is no project: the person's own tools (winget, scoop, mise, nix,
+    # ~/bin) all live below it, so the planted-uv check is for a project folder only (ORCH-5637).
+    in_project = not home.resolve().is_relative_to(cwd)
     for entry in os.get_exec_path():
         folder = Path(entry)
         # Relative PATH entries must never choose a program from the project.
@@ -927,7 +930,7 @@ def _which_uv() -> str | None:
         if not found:
             continue
         resolved = Path(found).resolve()
-        if resolved.is_relative_to(cwd) and resolved.parent not in install_dirs:
+        if in_project and resolved.is_relative_to(cwd) and resolved.parent not in install_dirs:
             continue
         return found
     return None
@@ -1833,6 +1836,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         "ticket_ext_inert",
         "checks_own_stop",
         "before_start",
+        "ticket_text",
     ):
         if not isinstance(m.setdefault(key, False), bool):
             raise _bad(f"{key} is true or false")
@@ -2309,6 +2313,20 @@ def _record_for(root: Path, name: str, wid: str, reg: list[dict] | None = None) 
     return rec
 
 
+def _said_here(e: dict, root: Path, wid: str | None, name: str) -> bool:
+    """A yes to `name` in this workspace. A duplicated folder has the same workspace id as the first one: each
+    has its own yes, so the duplicate never turns an add-on on or off there."""
+    if e.get("workspace_id") != wid or e.get("name") != name:
+        return False
+    other = e.get("workspace")
+    try:  # by identity: on macOS and Windows one folder has several spellings
+        if not isinstance(other, str) or os.path.samefile(other, root):
+            return True
+        return read_local_id(Path(other)) != wid
+    except (OSError, ValueError):
+        return True  # gone or not readable: never a yes that outlives a no
+
+
 def record_consent(root: Path, name: str, reg: list[dict] | None = None) -> None:
     """The user turned `name` on in this workspace, on THIS machine (not from a file that arrived by git).
     reg: the add-on list as it will be once a pending install is done (default: as it is now)."""
@@ -2320,14 +2338,14 @@ def record_consent(root: Path, name: str, reg: list[dict] | None = None) -> None
         for e in _consents()
         if isinstance(e.get("workspace"), str)
         and Path(e["workspace"]).is_dir()
-        and not (e.get("workspace_id") == wid and e.get("name") == name)
+        and not _said_here(e, root, wid, name)
     ]
     _write_consents([*keep, rec])
 
 
 def drop_consent(root: Path, name: str) -> None:
     wid = workspace_id(root)
-    _write_consents([e for e in _consents() if not (e.get("workspace_id") == wid and e.get("name") == name)])
+    _write_consents([e for e in _consents() if not _said_here(e, root, wid, name)])
 
 
 def _stale_consent(root: Path, name: str) -> bool:
@@ -2406,6 +2424,19 @@ def not_on_message(root: Path, name: str) -> str:
             "Settings, Add-ons, Made here, Turn on."
         )
     if name in listed(root):
+        from orch import home as orch_home
+
+        state, old = orch_home.binding_check(root)
+        if state == "moved":
+            return (
+                f"This folder was moved here from {old}, so its add-ons are off. Turn them on again: run "
+                f"{orch_home.MOVE_HERE} yourself in a terminal in this folder."
+            )
+        if state == "copy":
+            return (
+                f"This folder is a copy of {old}, so {name} is off here. Work in {old}, or turn it on here "
+                f"too: orch addon add {name}"
+            )
         return (
             f"Add-on {name} is listed for this workspace but not turned on here. "
             f"Turn it on: orch addon add {name}"
@@ -3394,8 +3425,9 @@ def _remove_skill_folders(root: Path, name: str) -> None:
 
 
 def _run_leave(root: Path, name: str, m: dict) -> tuple[int, str] | None:
-    """`orch <name> leave --json` in its own process: (exit code, stdout), None when it could not run."""
-    env = addon_env(m, {**os.environ, "ORCH_ADDON": name, "ORCH_ROOT": str(root), "ORCH_BIN": orch_bin()})
+    """`orch <name> leave --json` in its own process: (exit code, stdout), None when it could not run. Its
+    output is UTF-8 whatever the code page (_child_env): the line names what it removed (ORCH-5619)."""
+    env = addon_env(m, _child_env(root, name))
     try:
         r = subprocess.run(
             command(m, "leave", "--json"),

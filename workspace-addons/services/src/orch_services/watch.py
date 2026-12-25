@@ -958,6 +958,14 @@ def _ask(root: Path, rec: dict, w: dict, now: float) -> str:
     return f"Asked about {rec['name']} on {ticket}."
 
 
+def drop_question(root: Path, rec: dict) -> None:
+    """The service is being removed: its open question goes with it. The check looks only at services that still
+    exist, so nobody would take it back later (ORCH-5049). Call it before the record is deleted."""
+    w = _watch(read_state(root, rec["id"]))
+    if w["question"] and w["question"].get("open"):
+        _take_back(root, w, f"{rec['name']} was removed.")
+
+
 def _take_back(root: Path, w: dict, why: str) -> None:
     q = w["question"]
     try:

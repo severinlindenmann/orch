@@ -230,6 +230,13 @@ def status_line(s):
     )
 
 
+def needs_text(rows):
+    """What `orch sync needs` says to a person: one line per choice, with the command that answers it."""
+    if not rows:
+        return "Nothing waits for you in sync."
+    return "\n".join(f"{r['title']}: {r['text']}\n  {r['cli']}" for r in rows)
+
+
 def save_settings(root, settings):
     target = repo.safe(root, "run/sync/settings.json")
     # Windows: a reader holding the file open is waited out
@@ -385,7 +392,7 @@ class PublicAddress(repo.Refused):
     def __init__(self, address):
         super().__init__(
             "This sync address is public. Anyone can read your tickets. Choose it in the dashboard "
-            "(Settings, General, Sync), or add --public"
+            "(Settings, Add-ons, Backup), or add --public"
         )
         self.address = address
 
@@ -799,6 +806,9 @@ def main(argv=None):
             from .needs import rows
 
             result = rows(root)
+            if not args.json:
+                print(needs_text(result))
+                return 0
         elif args.cmd == "view":
             from .view import build
 

@@ -497,9 +497,11 @@ def cmd_dry_run(args, root: Path) -> int:
         history=store.series(root, targets.TREND_WINDOW_S),
         orch_disk=od.id if od else None,
     )
-    from .judge import met_all, pick, readings
+    from .judge import met_all, readings
 
     out = []
+    stops: dict[str, dict] = {}  # over all hit targets of the named rule: the programs it would stop
+    cleans: dict | None = None  # ... or the folders it would remove
     all_rules, _ = store.all_rules(root)
     for r in all_rules:
         if args.id and r["id"] != args.id:
@@ -510,14 +512,16 @@ def cmd_dry_run(args, root: Path) -> int:
             would = None
             if hit:
                 if r["then"]["do"] == "stop":
-                    vs = pick(tg.get("members") or [], r["then"].get("pick", "all"), r["then"].get("keep", 0))
+                    vs = act.would_stop(r, tg, st)  # the same programs as a go of the loop
                     would = {"stop": [{"pid": m["pid"], "name": m["name"], "ticket": m.get("ticket")} for m in vs]}
+                    stops.update({f"{m['pid']}:{m.get('start')}": m for m in vs})
                 elif r["then"]["do"] == "clean":
                     cands = catalogue.find(r["then"]["entry"], root, now=smp.t, cwds=catalogue.process_dirs())
                     would = {
                         "clean": [c.path for c in cands][:50],
                         "gb": round(sum(c.size_bytes for c in cands) / catalogue.GB, 2),
                     }
+                    cleans = act._what_clean(r["then"]["entry"], cands)
                 else:
                     would = {r["then"]["do"]: True}
             out.append(
@@ -526,7 +530,16 @@ def cmd_dry_run(args, root: Path) -> int:
     if args.id and not any(r["id"] == args.id for r in all_rules):
         raise Refused(f"There is no rule {args.id}. See the rules: orch monitor rules")
     r_named = next((r for r in all_rules if r["id"] == args.id), None)
-    if args.id and r_named and any(x["hit"] for x in out):
+    # What the try-run card tells the person (trycard._would) comes from here: the same names, number and memory (or
+    # folders and size) as a try run of the loop, and no try run when nothing would be stopped or removed (ORCH-5537).
+    do = r_named["then"]["do"] if r_named else None
+    if do == "stop":
+        tried = act._what_stop(list(stops.values()))
+    elif do == "clean":
+        tried = cleans or {"count": 0}
+    else:
+        tried = {"count": sum(1 for x in out if x["hit"])}
+    if args.id and r_named and tried["count"]:
         # a dry run someone looked at counts as the rule's try run (the only thing this command writes)
         with _state_locked(root):
             st2 = store.state(root)
@@ -534,14 +547,18 @@ def cmd_dry_run(args, root: Path) -> int:
             from . import trycard
 
             trycard.count_try(rs, r_named, smp.t)
-            rs["last_try"] = {"at": smp.t, "count": sum(1 for x in out if x["hit"]), "dry_run": True}
+            rs["last_try"] = {"at": smp.t, **tried, "dry_run": True}
             store.save_state(root, st2)
     lines = []
     for x in out:
         if x["hit"]:
             w = x["would"]
             what = (
-                f"stop {len(w['stop'])}: " + ", ".join(m["name"] for m in w["stop"][:5])
+                (
+                    f"stop {len(w['stop'])}: " + ", ".join(m["name"] for m in w["stop"][:5])
+                    if w["stop"]
+                    else "stop nothing"
+                )
                 if "stop" in w
                 else f"clean {len(w['clean'])} ({w['gb']} GB)"
                 if "clean" in w
@@ -909,11 +926,12 @@ def _restart_loop(root: Path, now: float) -> None:
 
         if service.stopped_on_purpose(root):  # a person (or orch stop) stopped it: it stays stopped
             return
-        d = runfiles.run_dir(root, "monitor")
-        with open(d / "restart.lock", "a+", encoding="utf-8") as lk:
-            import fcntl
+        from orch.procs import file_lock  # the core's lock: Windows too (fcntl is POSIX only)
 
-            fcntl.flock(lk.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # two starts at once: only one tries
+        d = runfiles.run_dir(root, "monitor")
+        with file_lock(d / "restart.lock", 0) as got:
+            if not got:  # two starts at once: only one tries
+                return
             mark = d / "restart-tried"
             with contextlib.suppress(OSError, ValueError):
                 if 0 <= now - float(mark.read_text(encoding="utf-8").strip()) < RESTART_EVERY_S:

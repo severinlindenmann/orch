@@ -108,7 +108,8 @@ transcript through `orch workspace companion send` once (`sent.json`). A failed 
 30 min, then an hour before the next try.
 A new ticket orch made is kept in `ticket.json` at once, so a later try after a failed delivery puts the transcript
 on it and never makes a second one; the reason of a failed delivery is kept in `delivery-problem.json` and shown in
-Recordings ("Not on Pilatus yet: …") until a try goes through (ORCH-3432). A call picked for several workspaces
+Recordings ("Not on Pilatus yet: …") until a try goes through (ORCH-3432). A transcript that goes to a workspace
+on another computer does the same with `send-problem.json` ("Not sent to develop Mac yet: …", ORCH-5635). A call picked for several workspaces
 waits while one of them is not running, rather than going to another one's transcription service.
 `--deliver-once` runs one such round and prints each meeting (tests and support).
 

@@ -63,7 +63,8 @@ def test_the_ci_nightly_starts_the_other_nightlies_without_a_cron():
 
 def test_the_ignored_real_engine_and_companion_tests_run_in_the_nightly():
     # ORCH-5030: they were skipped without a word everywhere; every ignored Rust test of publish and relay runs here,
-    # but for the two that need an outside account (a Deepgram key, an S3 store); those stop with an error without it
+    # but for the two that need an outside account (a Deepgram key, an S3 store; those stop with an error without it)
+    # and the delivery time measurement, which prints numbers and checks nothing (ORCH-5031)
     start = CI.index("\n  real-parts:\n") + 1
     job = CI[start : start + re.search(r"\n  [a-z-]+:\n", CI[start:]).start()]
     assert "uses: ./.github/workflows/real-parts.yml" in job
@@ -76,7 +77,7 @@ def test_the_ignored_real_engine_and_companion_tests_run_in_the_nightly():
         "publish/tests/container.rs": "cargo test --test container -- --ignored",
         "relay/tests/mac_companion.rs": "cargo test --test mac_companion -- --ignored",
     }
-    by_hand = {"relay/tests/speech.rs", "publish/tests/bigfiles.rs"}
+    by_hand = {"relay/tests/speech.rs", "publish/tests/bigfiles.rs", "relay/tests/delivery_time.rs"}
     found = {
         p.relative_to(ROOT).as_posix()
         for part in ("publish", "relay")

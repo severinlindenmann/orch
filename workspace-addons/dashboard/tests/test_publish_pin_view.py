@@ -142,3 +142,12 @@ def test_pin_ops_run_orch_publish_pin_and_unpin_and_check_their_target():
     ]:
         with pytest.raises(actions.BadRequest):
             actions.build_argv(op, args)
+
+
+@pytest.mark.parametrize("op", ["app.stop", "app.restart", "app.delete", "app.pin", "app.unpin", "app.set"])
+def test_an_app_name_never_starts_with_a_dash(op, monkeypatch):
+    """ORCH-4981: the CLI would read such a name as an option."""
+    monkeypatch.setattr(actions, "_run", lambda *a, **k: pytest.fail("the CLI was called"))
+    args = {"name": "--json", **({"reach": "private"} if op == "app.set" else {})}
+    with pytest.raises(actions.BadRequest, match="not an app name"):
+        actions.run_op(None, "orch", op, args, session=True)
