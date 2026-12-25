@@ -59,3 +59,14 @@ def test_a_long_row_text_ends_at_a_whole_word(prws):
     store.set_state(prws, PR.format(3), store.WAITING, "waits again: " + "somewhere " * 40)
     why = table(view.build(prws, running=True, queue_alive=True))["rows"][0]["cells"]["why"]
     assert len(why) <= 200 and why.endswith("somewhere…")
+
+
+def test_a_sent_back_pull_request_only_the_queue_knows_the_ticket_of_names_it(prws):
+    add_ticket(prws, "t_aaaaa1")
+    fake = FakeGitHub({"acme/app": [gql_pr(3)]})
+    poll.read(prws, {"acme/app": []}, data := poll.load(prws), fetch=fake)
+    poll.save(prws, data)
+    store.add(prws, PR.format(3), "t_aaaaa1", "test")
+    store.set_state(prws, PR.format(3), store.OUT, WHY.format(PR.format(3)), red_head=f"{3:040x}")
+    cells = table(view.build(prws, running=True, queue_alive=True))["rows"][0]["cells"]
+    assert cells["ticket"] == "DM-1" and "make a ticket" not in cells["why"]

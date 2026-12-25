@@ -570,7 +570,8 @@ def build(
     now = time.time() if now is None else now
     entries = _entries(root)
     qrows = _queue_rows(entries)
-    owner, ids, keys = _tickets(root, data, qrows)
+    sent_back = [e for e in entries if e.get("red_head")]
+    owner, ids, keys = _tickets(root, data, qrows + sent_back)
     repos = sorted(data["repos"].items(), key=lambda kv: kv[0].lower())
     every: list[dict] = []
     for repo, rec in repos:
@@ -605,6 +606,8 @@ def build(
             if r.get("status") != "draft":  # the queue's verdict, also before GitHub is read again
                 back = store.red_for(entries, r["url"], r.get("head_sha") or "")
             if back:
+                if tk is None and (tid := ids.get(str(back.get("ticket") or ""))):
+                    tk = {"id": tid, "key": keys.get(tid, tid)}
                 order, state = NEEDS, "Checks failed"
                 note = f"{_clean(back.get('why'))} {repair(tk)}"
             else:
