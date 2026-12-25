@@ -152,7 +152,9 @@ def dispatch(args, root: Path) -> bool:
         _out(
             args,
             d,
-            "Stopped the Manager." if d["stopped"] else "The Manager is not on.",
+            "Stopped the Manager. What was said is kept to read. The next one starts new."
+            if d["stopped"]
+            else "The Manager is not on.",
         )
     else:
         d = manager.status(root)
