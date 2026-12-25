@@ -70,6 +70,15 @@ def test_pins_carry_the_file_key_and_the_app_address(ws, calls):
     assert calls[-1][2] == {"items": [{"kind": "app", "title": "board", "url": f"{PUB}/a/board"}]}
 
 
+def test_a_plain_link_is_pinned_without_a_key(ws, calls):
+    """ORCH-5069."""
+    relay_on(ws)
+    publish._remember(ws, "f_plain01", name="Buch 1.pdf", raw=True, expires_at=iso(1))
+    publish.pin(ws, "f_plain01")
+    url = f"{PUB}/d/f_plain01/Buch%201.pdf"
+    assert calls[-1][2] == {"items": [{"kind": "file", "title": "Buch 1.pdf", "url": url}]}
+
+
 def test_ended_unknown_and_tokened_pins_are_left_out(ws, calls):
     relay_on(ws)
     publish.pin(ws, "f_gone001")  # ended

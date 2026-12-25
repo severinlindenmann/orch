@@ -39,6 +39,9 @@ class Spec:
     # entry and never writes, moves or renames it.
     external: str | None = None
     external_path: Path | None = None
+    closes_itself: bool = (
+        False  # a stop tells only its main program, which ends the ones it started (ORCH-4534)
+    )
 
 
 @dataclass
