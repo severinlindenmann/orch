@@ -181,7 +181,7 @@ def test_judgement_lines_and_stable_fingerprint():
         "merge": {"count": 3, "median_h": 7.5, "max_h": 9},
     }
     lines = de.judgement(s)
-    assert lines[0] == "PR 1 open 30 h (draft)"  # a title written by a person is never copied
+    assert lines[0] == "open over a day: PR 1 (30 h, draft)"  # a title written by a person is never copied
     assert any("PR 4 conflicts with develop" in x for x in lines)
     assert any("A-1 and A-2 wait on each other" in x for x in lines)
     assert any("open-to-merge took 7.5 h" in x for x in lines)
@@ -334,7 +334,7 @@ def test_review_ticket_once_a_day_on_the_small_model(proj, role, starts):
     assert (
         modelpick.pick(tickets.load(proj, rv["id"]))[0] == "sonnet"
     )  # findings ("flaky?") stay out of the note
-    assert any("PR 1 open" in x for x in _notes(proj, rv["id"]))
+    assert any("open over a day: PR 1 (" in x for x in _notes(proj, rv["id"]))
     # a new finding the same day: a line on the open review ticket, no second ticket
     gh.prs_.append({"number": 2, "createdAt": "2026-11-15T10:00:00Z", "title": "older"})
     _pass(proj, gh, "2026-11-17T12:00:00Z")
@@ -483,6 +483,32 @@ def test_hourly_live_check_with_one_slot_a_day_is_no_late_nightly():
     assert de.missed_nightlies(sparse, B, now) == []
     old = [_night("2026-12-01T02:22:51Z", 0, wf="live-check")]  # no run for 26 h is not looked at either
     assert de.missed_nightlies(old, B, now) == []
+
+
+def test_a_nightly_started_twice_within_12_hours_is_still_checked():
+    # ORCH-5658: a second hand start of "ci (nightly)" 8 h after the first (a second look after a red night)
+    # read as "scheduled more than once a day" and turned the whole check off for that workflow
+    now = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
+
+    def hand(at, rid, concl="success", status="completed"):
+        run = ghrun("ci", "workflow_dispatch", concl, at, rid, status=status)
+        return {**run, "displayTitle": "ci (nightly)"}
+
+    def causes(runs_, t=now):
+        return [m["cause"] for m in de.missed_nightlies(runs_, B, t)]
+
+    again = hand("2026-12-20T09:00:00Z", 3)
+    old = [hand("2026-12-19T01:00:00Z", 1), hand("2026-12-20T01:00:00Z", 2)]
+    assert causes(old) == ["missing"]
+    assert causes([*old, again]) == ["missing"]
+    newer = [*old, hand("2026-12-23T01:00:00Z", 4), hand("2026-12-24T01:00:00Z", 5, concl="cancelled")]
+    assert causes(newer) == ["cancelled"]
+    assert causes([*newer, again]) == ["cancelled"]
+    stuck = [*old, again, hand("2026-12-24T01:00:00Z", 5, concl=None, status="in_progress")]
+    assert causes(stuck) == ["stuck"]
+    # the second start itself is not "8 h late", and neither is a later run of that workflow
+    assert causes([*old, again, hand("2026-12-24T09:00:00Z", 5)]) == []
+    assert causes([*old, again], datetime(2026, 12, 20, 12, 0, tzinfo=UTC)) == []
 
 
 def test_a_missed_nightly_opens_one_top_ticket_and_each_new_night_is_a_line(proj, role, starts):
@@ -668,8 +694,8 @@ def test_overlap_one_line_per_cluster_and_skips_shared_files():
         11: ["workspace/src/orch/tickets.py", "workspace-addons/dashboard/src/orch_dashboard/actions.py"],
         12: ["workspace-addons/dashboard/src/orch_dashboard/actions.py"],
         13: ["workspace/src/orch/tickets.py"],
-        20: ["contracts/relay-api.md"],
-        21: ["contracts/relay-api.md", "DESIGN.md"],
+        20: ["relay/src/main.rs"],
+        21: ["relay/src/main.rs", "DESIGN.md"],
         30: ["workspace/src/orch_ui/static/gallery.html", "a/DESIGN.md", "b/SKILL.md"],
         31: ["workspace-addons/dashboard/src/orch_dashboard/static/app.js", "x/data.py", "b/SKILL.md"],
         32: ["workspace-addons/dashboard/src/orch_dashboard/static/app.js", "x/data.py"],
@@ -684,7 +710,7 @@ def test_overlap_one_line_per_cluster_and_skips_shared_files():
             ],
             "count": 2,
         },
-        {"prs": [20, 21], "files": ["contracts/relay-api.md"], "count": 1},
+        {"prs": [20, 21], "files": ["relay/src/main.rs"], "count": 1},
     ]
     s = {"stale_prs": [], "overlaps": ov, "conflicting": [], "reruns": [], "duplicates": [], "waiting": [],
          "cancel_streaks": [], "branch": "develop", "merge": None}  # fmt: skip
@@ -692,5 +718,204 @@ def test_overlap_one_line_per_cluster_and_skips_shared_files():
     assert lines == [
         "PRs 10, 11, 12 and 13 overlap in 2 file(s), e.g. workspace/src/orch/tickets.py, "
         "workspace-addons/dashboard/src/orch_dashboard/actions.py: bundle them or merge in order",
-        "PRs 20 and 21 overlap in 1 file(s), e.g. contracts/relay-api.md: bundle them or merge in order",
+        "PRs 20 and 21 overlap in 1 file(s), e.g. relay/src/main.rs: bundle them or merge in order",
     ]
+
+
+# ---------------------------------------------------------------- fewer false findings (ORCH-4523)
+
+
+def _pr(n, at="2026-11-17T08:00:00Z", **kw):
+    return {"number": n, "createdAt": at, "headRefName": f"feat/{n}", "mergeable": "MERGEABLE", **kw}
+
+
+class Line:
+    """The merge queue as the pass reads it (mergequeue.Queue)."""
+
+    def __init__(self, *numbers):
+        self.waiting = {f"https://github.com/acme/app/pull/{n}" for n in numbers}
+
+
+OLD = "2026-11-15T09:00:00Z"
+
+
+def test_overlap_ignores_files_everybody_touches():
+    shared = ["workspace/src/orch/cli.py", "x/samples/docs-sample.js", "docs/decisions.md", "contracts/a.md"]
+    assert de.overlaps({1: shared, 2: shared}) == []
+    # a file four pull requests change links none of them; the pair that shares its own file stays
+    files = {1: ["hub.py", "own.py"], 2: ["hub.py", "own.py"], 3: ["hub.py"], 4: ["hub.py"]}
+    assert de.overlaps(files) == [{"prs": [1, 2], "files": ["own.py"], "count": 1}]
+
+
+def test_pull_requests_in_the_merge_queue_are_no_finding():
+    gh = FakeGH()
+    gh.prs_ = [
+        _pr(1, OLD, mergeable="CONFLICTING"),
+        _pr(2, OLD),
+        _pr(3, OLD, headRefName="orch-queue/g1", mergeable="CONFLICTING"),
+    ]
+    gh.files = {1: ["a.py"], 2: ["a.py"], 3: ["a.py"]}
+    s = de.survey(gh, [], 0, T, Line(1))
+    assert de.judgement(s) == ["open over a day: PR 2 (48 h)"]
+    assert s["queued"] == [1] and s["open_prs"] == 3
+    assert "3 open PR(s), 1 of them in the merge queue" in de.note_text(s, [], [], T)
+
+
+def test_a_merge_queue_that_cannot_be_read_is_a_note_line():
+    class Broken:
+        @property
+        def waiting(self):
+            raise Refused("The merge queue could not be read.")
+
+    gh = FakeGH()
+    gh.prs_ = [_pr(1, OLD)]
+    s = de.survey(gh, [], 0, T, Broken())
+    assert s["errors"] == ["The merge queue could not be read."] and len(s["stale_prs"]) == 1
+
+
+def test_sub_tickets_of_one_parent_are_no_duplicates():
+    title = "Make the %s page reopen under one second on GitHub machines"
+    rows = [
+        {"key": "A-1", "title": title % "Insights", "status": "open", "parent": "t_p"},
+        {"key": "A-2", "title": title % "Factory", "status": "open", "parent": "t_p"},
+        {"key": "A-3", "title": title % "Personal", "status": "open"},
+        {"key": "A-4", "title": title % "Personal", "status": "open"},
+    ]
+    pairs = [d["tickets"] for d in de.duplicates(rows)]
+    assert ["A-1", "A-2"] not in pairs and ["A-3", "A-4"] in pairs
+
+
+def test_a_closed_ticket_with_an_open_pull_request_is_one_finding(proj, role, starts, new_ticket):
+    url = "https://github.com/acme/app/pull/"
+    lost, dropped, held, helped = (new_ticket(x) for x in ("Lost", "Dropped", "Held", "Helped"))
+    for tid, n in ((lost, 1), (dropped, 2), (held, 3), (held, 4), (helped, 4), (lost, 5)):
+        tickets.ref_add(proj, tid, f"{url}{n}{'/files' if n == 2 else ''}", "human:t")
+    for tid, status in ((lost, "done"), (dropped, "dropped"), (held, "done")):
+        t = tickets.load(proj, tid)
+        t["status"] = status
+        (proj / ".orch" / "tickets" / f"{tid}.json").write_text(json.dumps(t), encoding="utf-8")
+    gh = FakeGH()
+    gh.prs_ = [_pr(1, OLD, mergeable="CONFLICTING"), _pr(2), _pr(4), _pr(5), _pr(6)]
+    gh.files = {1: ["a.py"], 4: ["a.py"]}
+    s = de.survey(gh, de._rows(proj), 0, T, Line(5))
+    k = {x: tickets.load(proj, x)["key"] for x in (lost, dropped)}
+    # 4 has an open ticket too, 5 waits in the merge queue, 6 has no ticket: no finding; 1 is said once
+    assert de.judgement(s) == [
+        f"PR 1 is still open but {k[lost]} is closed, and it conflicts with develop: merge it or close it",
+        f"PR 2 is still open but {k[dropped]} is closed: merge it or close it",
+    ]
+
+
+def test_a_burst_of_waiting_jobs_older_than_a_day_is_no_finding():
+    old, new = {"n": 38, "at": "2026-11-16T02:00:00+00:00"}, {"n": 25, "at": "2026-11-17T02:00:00+00:00"}
+    assert de.recent_peak({"2026-11-16": old, "2026-11-17": new}, T) == new
+    assert de.recent_peak({"2026-11-16": old}, T) is None
+
+
+# ---------------------------------------------------------------- branch not read, refused starts (ORCH-5041)
+
+
+class NoBranch(FakeGH):
+    """GitHub answers everything but the name of the default branch (while down)."""
+
+    def __init__(self):
+        super().__init__()
+        self.asked, self.down = [], True
+
+    def branch(self):
+        if self.down:
+            raise Refused("operation timed out")
+        return B
+
+    def runs(self, branch):
+        self.asked.append(branch)
+        return super().runs(branch)
+
+
+def test_a_branch_that_cannot_be_read_is_the_one_of_the_last_good_pass(proj, role, starts):
+    gh = NoBranch()
+    gh.down = False
+    _pass(proj, gh)
+    gh.down = True
+    gh.runs_ = [
+        ghrun("ci", "push", "failure", "2026-11-17T11:00:00Z", 42),
+        ghrun("e2e", "push", "failure", "2026-11-17T11:00:00Z", 43, branch="main"),
+    ]
+    gh.prs_ = [_pr(1, mergeable="CONFLICTING")]
+    res = _pass(proj, gh, "2026-11-17T12:00:00Z")
+    assert gh.asked == [B, B] and res["survey"]["branch"] == B
+    assert "Branch ci run is red on develop" in [t["title"] for t in _made(proj)]
+    assert "the default branch could not be read, develop of the last good pass was checked" in res["note"]
+    assert "red runs on develop: ci branch" in res["note"] and "PR 1 conflicts with develop" in res["note"]
+    assert "main" not in res["note"]
+    # a failed read never replaces the stored name, and another repository's name is not used
+    assert de.read_state(proj)["default_branch"] == {"repo": "acme/app", "name": B}
+    gh.repo = "acme/other"
+    assert _pass(proj, gh, "2026-11-17T15:00:00Z")["survey"]["branch"] is None
+
+
+def test_no_branch_finding_when_the_default_branch_was_never_read(proj, role, starts):
+    gh = NoBranch()
+    gh.runs_ = [
+        ghrun("ci", "push", "failure", "2026-11-17T07:00:00Z", 42, branch="main"),
+        ghrun("ci", "push", "failure", "2026-11-17T07:00:00Z", 43, branch=None),
+        ghrun("ci", "pull_request", "success", "2026-11-17T08:00:00Z", 7, branch="feat/a", attempt=2),
+    ]
+    gh.prs_ = [_pr(1, mergeable="CONFLICTING")]
+    res = _pass(proj, gh)
+    assert gh.asked == [None] and res["survey"]["red"] == [] and res["survey"]["conflicting"] == []
+    assert [x.split("?")[0] for x in res["findings"]] == ["passed only on a later attempt, flaky"]
+    assert (
+        "the default branch could not be read, so no branch was checked: operation timed out" in res["note"]
+    )
+    assert "red runs on" not in res["note"] and "main" not in res["note"] and "None" not in res["note"]
+    assert "default_branch" not in de.read_state(proj)
+
+
+def test_github_reads_no_branch_without_a_name(monkeypatch):
+    gh, asked = de.GitHub("acme/app"), []
+    monkeypatch.setattr(gh, "_json", lambda args, repo_flag=True: asked.append(args) or [])
+    gh.runs(None)
+    assert len(asked) == 1 and "--branch" not in asked[0]
+    with pytest.raises(Refused):  # an answer without a name is no "main"
+        gh.branch()
+
+
+def test_a_ticket_whose_start_is_refused_is_in_to_do(proj, role, monkeypatch):
+    def refuse(*a, **kw):
+        raise Refused("Monitor: the computer is busy")
+
+    monkeypatch.setattr(runs, "start", refuse)
+    gh = FakeGH()
+    gh.runs_ = [
+        ghrun("ci", "push", "failure", "2026-11-17T07:46:00Z", 42),
+        _night("2026-11-15T01:05:00Z", 1, wf="e2e"),
+    ]
+    gh.prs_ = [_pr(1, OLD)]
+    res = _pass(proj, gh)
+    assert {t["title"]: t["status"] for t in _made(proj)} == {
+        "Branch ci run is red on develop": "ready",
+        "Nightly runs did not run on develop": "ready",
+        "Development expert review 2026-11-17": "ready",
+    }
+    assert sum("not started" in x for x in res["changed"]) == 3
+
+
+def test_only_new_findings_go_on_the_open_review_ticket(proj, role, starts):
+    gh = FakeGH()
+    gh.prs_ = [_pr(1, OLD), _pr(2, mergeable="CONFLICTING")]
+    _pass(proj, gh)
+    rv = _made(proj)[0]["id"]
+    gh.prs_.append(_pr(3))
+    gh.files = {2: ["a.py"], 3: ["a.py"]}
+    res = _pass(proj, gh, "2026-11-17T12:00:00Z")  # PR 1 is 3 h older: still the same finding
+    new = "PRs 2 and 3 overlap in 1 file(s), e.g. a.py: bundle them or merge in order"
+    assert _notes(proj, rv)[-1] == f"New findings:\n- {new}"
+    assert any("added 1 new finding(s) to the open review ticket" in x for x in res["changed"])
+    # a finding that went away and came back is not new
+    before = _notes(proj, rv)
+    gh.files = {}
+    assert _pass(proj, gh, "2026-11-17T13:00:00Z")["changed"] == []
+    gh.files = {2: ["a.py"], 3: ["a.py"]}
+    assert _pass(proj, gh, "2026-11-17T14:00:00Z")["changed"] == []
+    assert _notes(proj, rv) == before

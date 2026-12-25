@@ -110,17 +110,6 @@ def check_line(text) -> str:
     return s
 
 
-def _no_secret(root: Path, text: str) -> None:
-    from orch import secretscan
-
-    try:
-        found = secretscan.find(text, root)
-    except Exception:  # noqa: BLE001  fail closed: a line the scan could not read does not run
-        found = [{"kind": "unchecked"}]
-    if found:
-        raise Refused("The command looks like it holds a secret. Keep secrets out of the chat.")
-
-
 def _shell(line: str) -> list[str]:
     if os.name == "nt":
         ps = shutil.which("pwsh") or shutil.which("powershell") or "powershell"
@@ -205,7 +194,6 @@ def start(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
         raise Refused(PERSON_REFUSAL)
     t = tickets.load(root, tid)
     line = check_line(text)
-    _no_secret(root, line)
     with _admit(root, tid):  # one start at a time per ticket: the limit holds for clicks at the same moment
         return _start(root, t, by, line)
 
@@ -397,7 +385,7 @@ def _signal(pgid, sig) -> None:
 
 def _tell(root: Path, tid: str, rec: dict, d: Path) -> None:
     """The ticket's history line, and the record for the helper's next start (marked as command output)."""
-    from orch import runs, tickets
+    from orch import phone_results, runs, tickets
 
     word = {"done": f"exit {rec.get('exit')}", "stopped": "stopped", "failed": "did not finish"}[rec["state"]]
     if rec.get("kind") in ("once", "allowed"):
@@ -406,9 +394,8 @@ def _tell(root: Path, tid: str, rec: dict, d: Path) -> None:
         runonce.ended(root, tid, rec, word, _masked(root, _tail(d, TAIL_LINES)[0]))
         return
     with contextlib.suppress(Exception):
-        tickets.note_history(
-            root, tid, rec["by"], f"You ran on this computer: {rec['command'][:200]} · {word}"
-        )
+        shown = phone_results.cut_hidden(root, rec["command"], 200)
+        tickets.note_history(root, tid, rec["by"], f"You ran on this computer: {shown} · {word}")
     tail, _ = _tail(d, TAIL_LINES)
     body = "\n".join(x[:300] for x in _masked(root, tail)) or "(no output)"
     body = re.sub(r"(?i)<(/?)command-output", r"<\1command output", body)  # the output cannot close the frame

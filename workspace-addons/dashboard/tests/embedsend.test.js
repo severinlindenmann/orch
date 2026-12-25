@@ -53,7 +53,7 @@ test("the click sends the person's message with the dashboard's own run.send, th
   const {ctx, calls, frameWindow} = setup();
   await ctx.sendEmbedMessage(ctx.embedSendRequest(msg(frameWindow)));
   assert.deepEqual(plain(calls.acts), [['run.send', {ticket:'t_order01', text:'Now plan the run.'}], ['run.start', {ticket:'t_order01'}]]);
-  assert.deepEqual(plain(calls.posts), [[{type:'orch.send.done', ticket:'t_order01', delivered:false, queued:true, started:true, id:'abcdefgh1234'}, '*']]);  // the frame is sandboxed (opaque origin): sent to that frame only
+  assert.deepEqual(plain(calls.posts), [[{type:'orch.send.done', ticket:'t_order01', delivered:false, queued:true, started:true, busy:false, id:'abcdefgh1234'}, '*']]);  // the frame is sandboxed (opaque origin): sent to that frame only
 });
 
 test('an agent already working gets the message without a second start', async () => {
@@ -93,8 +93,17 @@ test('"Sent" needs orch to say delivered or queued: a bare 200 is an error and s
 test('delivered into the idle live session: done with delivered, no second start while Working', async () => {
   const {ctx, calls, frameWindow} = setup({status:'active', results:{'run.send':{ok:true, status:200, state:{send_result:{id:'i_2', delivered:1, state:'idle'}}}}});
   await ctx.sendEmbedMessage(ctx.embedSendRequest(msg(frameWindow)));
-  assert.deepEqual(plain(calls.posts[0][0]), {type:'orch.send.done', ticket:'t_order01', delivered:true, queued:true, started:false, id:'abcdefgh1234'});
+  assert.deepEqual(plain(calls.posts[0][0]), {type:'orch.send.done', ticket:'t_order01', delivered:true, queued:true, started:false, busy:true, id:'abcdefgh1234'});
   assert.deepEqual(calls.acts.map(a => a[0]), ['run.send']);
+});
+
+test('a start that waits in line says a helper is busy; a refused start does not (ORCH-5116)', async () => {
+  for (const queued of [true, false]) {
+    const {ctx, calls, frameWindow} = setup({results:{'run.start':{ok:false, status:422, text:'x', queued}}});
+    await ctx.sendEmbedMessage(ctx.embedSendRequest(msg(frameWindow)));
+    assert.equal(calls.posts[0][0].started, false);
+    assert.equal(calls.posts[0][0].busy, queued);
+  }
 });
 
 test('no extra run.start when a live session holds the words (only state "none" starts one)', async () => {

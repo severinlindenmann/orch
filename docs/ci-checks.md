@@ -20,13 +20,20 @@ steps are marked `continue-on-error`, so its check stays green and only a warnin
   ends on its own first and is not run again (ORCH-2670): on 30 Nov, cancelling it and running it again with the
   failed jobs put a whole group run (about 25 jobs) back in GitHub's line at once, three times in 13 minutes, next
   to the next group's full run, and 29 jobs waited for a machine (orch's limit is 20, `orch/cibusy.py`).
+- The wait for a group's checks ends without a verdict after an hour and the group is built again. Not while
+  nothing failed and every unfinished check still waits for a machine at GitHub (state `QUEUED`): then the wait
+  goes on, at most 90 minutes more (`orch/prwait.py`, `MACHINE_WAIT_SECS`, ORCH-5099). On 23 Dec GitHub's five macOS
+  machines were held by 40-minute phone test jobs of pull requests made ready in one wave; the macOS CLI smoke of
+  two groups got no machine within the hour, each group was closed with every other check green, and the next
+  one stood at the end of the same line: nothing merged for two hours.
 - `main` has no required check on GitHub; the owner merges a release after its pull request into `main` is green.
 
 ## Light on a pull request, full once per queue group (ORCH-545)
 
 A pull request into develop on its own runs one **light** job (`scripts/ci_light.py`, about 5 minutes): words and
 style, ruff, the workspace tests that import the modules it changed (or a quarter of the suite as a sample when it
-changes what all tests share, a module no test imports, or more than a quarter of the suite), the rule tests that
+changes what all tests share, a module no test imports, or more than a quarter of the suite; the test files it changed
+run by name next to that sample, unless they alone are more than a quarter: ORCH-4834), the rule tests that
 read the whole tree (`RULE_TESTS` plus every file named `test_no_*`, `test_*_lint`, `test_*_seams`, `test_*_scan_doors`,
 `test_*names*` or `test_spawn_argv`, and the node ids in `RULE_NODES`; about 25 s; they made most red queue groups on
 18-19 Nov), the suites of the add-ons it changed, the click-throughs it changed. A new rule test runs on every pull request by its file name alone.
@@ -51,6 +58,9 @@ a copy has a branch name of its own, so it escapes the one-run-per-branch group 
 request run of the same commit. Start the full run on the pull request's own branch
 (`gh workflow run ci.yml --ref <branch>`); it waits for the light run there and needs no copy.
 
+**The light set by hand (ORCH-4863).** `node scripts/spare_mac.cjs light --base origin/develop` runs the same steps on
+one of the owner's spare Macs; with none on it runs nothing (exit 75) and GitHub's light job is the check.
+
 **Quick set on a ready pull request (ORCH-1118 q6, owner 24 Nov).** Next to light and banned-words a pull request into
 develop runs only what R3.4 asks for: the e2e smoke (the fake-agent F1/F2 scenarios) when it touches `workspace/`,
 `workspace-addons/`, `e2e/` or `install.sh`, and the Windows + macOS CLI smoke when it touches `workspace/`,
@@ -66,9 +76,11 @@ Simulator stays nightly and by hand (`w2w-phone.yml`). With `group_check = local
 (`W2W` in `scripts/ci_light.py`). The heavy jobs run once in the queue group only: the workspace parts (Linux, and Windows for file,
 process or path code), the page smoke, the add-on suites and click-throughs, clock, relay, publish and transcription.
 
-Before a group is pushed the merge queue runs `python scripts/ci_light.py --rules` (the whole-tree checks above that
-take seconds) on the group's merged tree on this computer (setting `[pull_requests] precheck = "uv run --project
-workspace python scripts/ci_light.py --rules"`, about 35 s). Red: the base alone first (red there too = a broken
+The merge queue can run `python scripts/ci_light.py --rules` (the whole-tree checks above that take seconds) on a
+group's merged tree on this computer before it pushes the group. It is **off** in the orch workspace (22 Dec: its
+`.orch/config.toml` has no `precheck` line): the light job runs the same checks on every pull request that touches
+`workspace/` or `workspace-addons/`. Setting `[pull_requests] precheck = "uv run --project workspace python
+scripts/ci_light.py --rules"` (about 35 s a group) turns it on. Red then: the base alone first (red there too = a broken
 setting, nobody blamed), then each member on its own; a member red alone leaves the queue at once with the failing
 lines, instead of after a 16 minute group run. The full set runs **once per merge queue group** (`orch-queue/…`) on top of develop, whatever
 files the group touches. A push to develop whose files equal a green queue group (`scripts/ci_proven.py`: a merge
@@ -392,15 +404,27 @@ The same `route` job decides (`scripts/edge_route.py`), with the Mac's rules:
   public, GitHub's machines cost nothing). `orch-edge-manual` sends only manual runs (Actions > CI > Run workflow).
 - **Offline = GitHub by itself**: the route reads the runner list with the same secret `MAC_RUNNER_STATUS_TOKEN`.
   No secret, no answer or no online runner with the label `orch-edge`: GitHub's machines.
-- **Queue capacity (`EDGE_RUNNER=orch-edge-queue`)**: route only the add-on Python suites, the Linux workspace
-  shards and lightweight rules and contract checks to edge (brand stays on GitHub: its tests run the runner's
-  own hooks; the workspace shards are back on edge since ORCH-2329 made their four timing tests steady, with a
-  30-minute limit per shard there) on develop pushes and same-repository
+- **Queue groups run on GitHub's machines; orch edge is their fall back** (ORCH-4821). Measured 19 to 22 Dec, the
+  8 jobs this setting moved then (three of them the workspace shards), minutes from the start of the run until all
+  8 are done, waiting included (first attempts with all 8 green, so fewer than the groups named):
+
+  | Where | Runs | Median | Longest |
+  |---|---|---|---|
+  | GitHub's machines (manual runs, nearly all release tests) | 30 | 10.0 | 13.4 |
+  | orch edge, the 34 groups before | 32 | 16.2 | 29.6 |
+  | orch edge, the last 10 groups (its disk overloaded) | 3 | 38.6 | 52.0 |
+
+  The longest run on GitHub's machines was shorter than the median on orch edge. Turn the setting below on only
+  while GitHub's machines are backed up, and off again after.
+- **Queue capacity (`EDGE_RUNNER=orch-edge-queue`)**: route only the add-on Python suites and the
+  lightweight rules and contract checks to edge (brand stays on GitHub: its tests run the runner's own hooks; the
+  three Linux workspace shards always run on GitHub's machines, so one group never fills every runner: ORCH-4835)
+  on develop pushes and same-repository
   `orch-queue/` PRs into develop. This does not turn on the extra builds above. The hosted lookup checks the
-  runner list before scheduling; if none is online or the list is unavailable the jobs use `ubuntu-latest`.
-  Busy online runners accept queued work; GitHub cannot move a job already assigned labels if the pool then
-  disappears. The runner watch handles that by itself (ORCH-1932, `scripts/runner_watch.py`): when a run's jobs
-  wait for our own runners and none that could take them has been online for 10 minutes in a row, the `runner-watch`
+  runner list before scheduling and picks orch edge only when every orch edge runner is online and none is busy;
+  if one is offline or busy, there is none, or the list is unavailable, the jobs use `ubuntu-latest`. The lookup sees one moment: runs picked at the same time, or jobs that still wait for a runner,
+  can share orch edge. GitHub cannot move a job already assigned labels if the pool then disappears. The runner
+  watch handles that by itself (ORCH-1932, `scripts/runner_watch.py`): when a run's jobs wait for our own runners and none that could take them has been online for 10 minutes in a row, the `runner-watch`
   job starts `runner-fallback.yml` for that run (only then, never per finished ci run: ORCH-2730) and cancels the run;
   the fallback waits until the run has stopped and starts it again as a whole, so the route reads the runner list again
   and sends the jobs to GitHub's machines (at most twice per run; no other job depends on the watch). The watch
@@ -408,6 +432,26 @@ The same `route` job decides (`scripts/edge_route.py`), with the Mac's rules:
   must not make the monitor itself cancel the run. Jobs still waiting after that keep their normal scheduling
   and results, but no longer have automatic offline fallback for that run. Install the updated job-started hook before enabling
   this mode. To check routing without a queue group, dispatch `rules.yml` on a `copilot/` branch.
+- **Why orch edge was slow on 22 Dec, and what it can take** (ORCH-4957). Its root disk was mounted with ext4 online
+  discard (`rw,discard` in `/etc/fstab`). Every runner round deletes a lot (the loop's fresh runner folder is a copy
+  of the 459 MB template), and every write that must be safe on disk waited behind the discards. It was not memory
+  (pressure 0-1, over 3.6 GB free). `setup.sh` now turns online discard off (the weekly `fstrim.timer` still gives
+  the free space back) and warns when the root journal is under 256 MB (this host: 64M). Measured on the host with
+  the `workspace.yml` test command, one of 3 shards:
+
+  | Run | Minutes per shard | Disk pressure (io some) |
+  |---|---|---|
+  | 3 at once plus the rounds' clean-up, discard on | 19.8-20.5 | 41 |
+  | the same, discard off, two clean runs | 7.3-8.8 | 9-10 |
+  | 2 at once, 3 workers each, clean-up, discard off | 6.4-6.7 | |
+  | 1 alone, 4 workers, clean-up, discard off | 4.0 | |
+  | GitHub's machines | 5.0-6.2 | |
+
+  With discard on, a small synced write waited up to 12.2 s, and the disk got 273 025 discards over 1.5 TB in 21
+  minutes. With it off, three runs right after the switch still had a stall of some minutes each (10-12 minutes per
+  shard); shorter ones can still happen, cause not proven. **Capacity at GitHub speed: ONE workspace shard at a
+  time** (4 workers, 4.0 minutes); two at once are about 10 % slower than GitHub, three at once 25-45 % slower.
+  Never turn a runner off to get there: the queue setting above picks orch edge only when EVERY runner is online and free.
 - **Several runners, a develop push only when all are idle**: orch edge runs 3 runners side by side (each one job at
   a time), so one run's 12 jobs share them. A develop push goes to orch edge only when EVERY runner there is idle;
   one busy runner means an earlier run is still there and the push goes to GitHub's machines, which run its jobs

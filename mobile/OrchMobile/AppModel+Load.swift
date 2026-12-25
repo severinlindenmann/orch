@@ -51,15 +51,30 @@ extension AppModel {
     }
 
     /// Opening a ticket: ask its workspace for the full page (once per `TicketLoad.again`), then wait for it up to
-    /// `TicketLoad.wait`. One load per ticket at a time; a cancelled task (the screen closed) stops waiting, and a page
+    /// `wait`. One load per ticket at a time; a cancelled task (the screen closed) stops waiting, and a page
     /// that comes later still folds in through the feed.
-    func loadTicket(workspace: String, ticket: String, now: Date = Date()) async {
+    /// ORCH-5504: an ask whose wait was cut off (the person left before the page came) keeps its base revision and
+    /// time. Opening the ticket again within `TicketLoad.again` measures against that base: the page that came
+    /// meanwhile is the answer (the computer sends nothing for a second ask within 30 seconds, relay-api.md "Load
+    /// on open"), so there is nothing to ask or wait for; when it has not come yet, the phone asks again and any
+    /// page newer than that base ends the wait.
+    func loadTicket(workspace: String, ticket: String, now: Date = Date(), wait limit: Duration = TicketLoad.wait) async {
         rememberOpenTicket(workspace: workspace, ticket: ticket)   // the share sheet offers it first (ORCH-4004)
+        await restored()
+        keepOpened(workspace: workspace, ticket: ticket)
         let key = Self.loadKey(workspace: workspace, ticket: ticket)
         if ticketLoads[key]?.phase == .loading { return }
         if let asked = ticketLoadAsked[key], now.timeIntervalSince(asked) < TicketLoad.again, ticketLoads[key] == nil { return }
+        let cut = ticketLoadCut[key].flatMap { (0..<TicketLoad.again).contains(now.timeIntervalSince($0.at)) ? $0 : nil }
+        ticketLoadCut[key] = nil
+        if let c = cut, let rev = v2.fullRev(key), rev > (c.base ?? Int.min) {
+            ticketLoadAsked[key] = c.at; ticketLoads[key] = nil   // the cut-off ask was answered meanwhile
+            return
+        }
         ticketLoadAsked[key] = now
-        let base = v2.fullRev(key)
+        let base = cut.map(\.base) ?? v2.fullRev(key)
+        /// The screen closed while the page was awaited: remembered from the first ask, so the time never slides.
+        func leftEarly() { ticketLoadAsked[key] = nil; ticketLoadCut[key] = (base, cut?.at ?? now) }
         ticketLoads[key] = TicketLoad(phase: .loading, startedAt: now, baseRev: base)
         // whatever way this ends (cancelled, thrown, timed out), a load never stays "loading"
         defer { if ticketLoads[key]?.phase == .loading { ticketLoads[key] = nil } }
@@ -72,14 +87,15 @@ extension AppModel {
         } catch {
             if !Task.isCancelled { ticketLoads[key]?.phase = .failed }
             ticketLoadAsked[key] = nil   // the next open asks again (the defer clears a cancelled one)
+            if let cut { ticketLoadCut[key] = cut }   // the earlier ask may still be answered
             return
         }
         if useMock { ticketLoads[key] = nil; return }   // the demo relay's tickets already carry their full pages
         // ORCH-4237: wait for the answer to arrive (the live stream, or a push that refreshes) instead of pulling on a
         // 1.5 s grid; a pull only when nothing came in the wait (every 5 s with the stream up, 1.5 s without it).
-        let clock = ContinuousClock(), end = clock.now.advanced(by: TicketLoad.wait)
+        let clock = ContinuousClock(), end = clock.now.advanced(by: limit)
         while clock.now < end {
-            if Task.isCancelled { ticketLoadAsked[key] = nil; return }
+            if Task.isCancelled { leftEarly(); return }
             if let rev = v2.fullRev(key), rev > (base ?? Int.min) { ticketLoads[key] = nil; return }
             let wait = min(liveUp ? TicketLoad.fallback : TicketLoad.poll, end - clock.now)
             if await v2Changed.wait(upTo: wait) { continue }   // something came: look again at once

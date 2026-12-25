@@ -22,8 +22,9 @@ module.exports = {
     await box.press('End');
     await box.type('lunch');
     const pick = page.locator('.chat-page [data-key="cw-pick"]');
-    await pick.locator('[role=option]').first().waitFor();
-    must((await pick.innerText()).includes('Plan the team lunch'), 'the @ list does not show the lunch ticket');
+    // the list of the bare "@" (the two newest tickets) shows first; the one for "lunch" takes its place
+    await pick.locator('[role=option]', { hasText: 'Plan the team lunch' }).waitFor({ timeout: 15000 })
+      .catch(async e => { throw new Error('the @ list does not show the lunch ticket: ' + e.message.split('\n')[0] + '\n' + (await pick.allInnerTexts()).join('\n')); });
     await box.press('Enter');
     must((await page.locator('.chat-page [data-key="cw-ment"]').innerText()).includes('The helper gets the context of'), 'the pick does not say what it does');
     await box.press('End');
@@ -38,7 +39,7 @@ module.exports = {
     must(await page.locator('.chat-page .msg-bubble .chat-mchip').count() === 1, 'the sent message shows no chip for the mention');
 
     await box.fill('#table');
-    await pick.locator('[role=option]').first().waitFor();
+    await pick.locator('[role=option][aria-selected=true]', { hasText: 'Book a table for Friday' }).waitFor();
     await box.press('Enter');
     const ask = page.locator('.chat-page [data-key="cw-ask-own"]');
     must((await ask.innerText()).includes('This is Anna\u2019s ticket. Work on it anyway?'), 'someone else\u2019s ticket was not asked about');
@@ -50,6 +51,7 @@ module.exports = {
     await act('chat.model', () => page.locator('.chat-page [data-key="cw-model"] [data-model="best"]').click());
     await reload();
     must((await bar.innerText()).includes('Working on'), 'the chat no longer works on the ticket after a reload');
+    await page.locator('.chat-page [data-key="cw-on-chip"]').waitFor({ timeout: 15000 }).catch(() => {});   // the first picture after a load can lack it
     must(await page.locator('.chat-page [data-key="cw-on-chip"]').count() === 1, 'the header has no chip of the ticket');
     must((await page.locator('.chat-page [data-key="cw-model"] > summary').innerText()).includes('Best'), 'the model is not Best after a reload');
     must((await text()).includes('Now working on'), 'the chat has no line that it works on the ticket');

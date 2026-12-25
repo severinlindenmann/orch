@@ -22,7 +22,7 @@ def sdir(root: Path) -> Path:
     for p in (root / ".orch", root / ".orch" / "addons", d):
         if p.is_symlink():
             raise RuntimeError(
-                f"{p} is a symbolic link; the scheduler does not use it. Remove it and try again."
+                f"{p} is a symbolic link; automation does not use it. Remove it and try again."
             )
     d.mkdir(parents=True, exist_ok=True)
     gi = d / ".gitignore"
@@ -182,5 +182,12 @@ def history(
         **({"run": run} if run else {}),
         **({"script": script} if script else {}),
     }
-    with runfiles.open_append(sdir(root) / "runs.jsonl") as f:
+    append_run(root, line)
+
+
+def append_run(root: Path, line: dict) -> None:
+    """Add one line to runs.jsonl, under the lock roles.trim_runs holds while it writes the file again: a run that
+    ends at that moment is not lost. A lock that cannot be had never costs the line."""
+    d = sdir(root)
+    with file_lock(d / "state.lock"), runfiles.open_append(d / "runs.jsonl") as f:
         f.write(json.dumps(line) + "\n")

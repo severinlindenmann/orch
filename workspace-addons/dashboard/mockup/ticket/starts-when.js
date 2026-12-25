@@ -6,7 +6,8 @@ const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],P=n
 if(!document.body.querySelector('.ticket-page'))return;
 const mk=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n};
 const TICKETS={'ORCH-12':{key:'ORCH-12',title:'Pricing page for the spring sale',status:'Working'},'ORCH-15':{key:'ORCH-15',title:'Check the supplier price list',status:'Review'},
-  'ORCH-18':{key:'ORCH-18',title:'Translate the catalogue to French',status:'To do'},'ORCH-21':{key:'ORCH-21',title:'Photos for the new chairs',status:'Needs you'}};
+  'ORCH-18':{key:'ORCH-18',title:'Translate the catalogue to French',status:'To do'},'ORCH-21':{key:'ORCH-21',title:'Photos for the new chairs',status:'Needs you'},
+  'ORCH-24':{key:'ORCH-24',title:'Newsletter pictures',status:'Waiting'}};  // ORCH-5104: ?ref=ORCH-24, a ticket that itself only waits
 const EVENTS={review:'is in Review',done:'is Done'};
 const s=['waiting','other','dropped'].includes(P.get('s'))?P.get('s'):'waiting';
 const ref=TICKETS[P.get('ref')]||TICKETS['ORCH-12'],on=EVENTS[P.get('on')]?P.get('on'):'review';
@@ -34,6 +35,13 @@ if(s==='other'){
   card=mk('section','wait-card next');card.setAttribute('aria-label','Next');
   const p=mk('p');p.append(document.createTextNode('Next: '),link(me,'?s=waiting'),document.createTextNode(' starts when this is in Review.'));card.append(p);
   const prog=$('.story-section .muted');if(prog)prog.textContent='Claude is working on it.';
+}
+if(s==='waiting'&&P.get('away')){  // ORCH-5470 (?s=waiting&away=1): the other ticket is in another workspace: named with it, no link, no status, no summary promised
+  const where='ORCH-12 of Marketing',ps=card.querySelectorAll('p');
+  heading(me.key,me.title,'○ Waiting','Starts when '+where+' '+EVENTS[on]+'.');
+  ps[0].textContent='Claude starts by itself when '+where+' '+EVENTS[on]+'. It gets that ticket’s title and status.';
+  ps[1].textContent='That ticket is in Marketing, not in this one. Marketing tells this workspace only when its person allowed it.';
+  const act=$('.activity-list span');if(act)act.textContent='Waiting on ticket '+where+': starts when it is '+EVENTS[on].replace(/^is /,'')+'.';
 }
 if(s==='dropped'){
   heading(me.key,me.title,'! Needs you','Waiting for your answer.');

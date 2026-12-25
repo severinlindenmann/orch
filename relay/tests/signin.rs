@@ -692,6 +692,58 @@ async fn exchange_burns_the_code_on_any_problem() {
     assert_eq!(tv["aud"], w.id.as_str());
 }
 
+/// A code the way authenticator apps show it: "123 456".
+fn spaced(code: &str) -> String {
+    format!("{} {}", &code[..3], &code[3..])
+}
+
+#[tokio::test]
+async fn a_code_typed_with_a_space_is_taken_at_setup_and_sign_in() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    // setup
+    let (id, token) = add_person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let r = post_json(
+        &t,
+        "/signin/setup/start",
+        json!({"token": token}),
+        Some(ORIGIN),
+    )
+    .await;
+    let v: Value = r.json().await.unwrap();
+    let secret = b32dec(v["key"].as_str().unwrap());
+    let r = post_json(
+        &t,
+        "/signin/setup/finish",
+        json!({"token": token, "password": PW, "code": spaced(&setup_code(&secret).await)}),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 200, "{}", r.text().await.unwrap());
+    let anna = Person {
+        id,
+        name: "Anna".into(),
+        secret,
+        recovery: vec![],
+        link_cookie: String::new(),
+    };
+    // sign-in: with the space and without it
+    for with_space in [true, false] {
+        let f = start_flow(&t, &w).await;
+        let ck = password(&t, &f, &anna.name, PW).await;
+        let c = fresh_code(&t, &anna);
+        let typed = if with_space { spaced(&c) } else { c };
+        code(&t, &f, &ck, &typed).await;
+    }
+    // the setup page lets the space be typed or pasted
+    let page = page_get(&t, "/signin/setup", None)
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(page.contains("id=\"su-code\"") && !page.contains("maxlength=\"6\""));
+}
+
 #[tokio::test]
 async fn a_used_authenticator_code_never_works_again_and_recovery_codes_work_once() {
     let t = start().await;
@@ -2348,7 +2400,7 @@ async fn places_lists_the_persons_workspaces_only_for_a_live_sign_in_on_the_aski
 }
 
 #[tokio::test]
-async fn a_hand_over_ends_after_thirty_days_and_when_the_person_is_removed() {
+async fn a_hand_over_lasts_as_long_as_a_dashboard_session_and_ends_when_the_person_is_removed() {
     let t = start().await;
     let w = t.add_ws("Studio").await;
     let anna = person(&t, "Anna", json!({ &w.id: "owner" })).await;
@@ -2370,20 +2422,28 @@ async fn a_hand_over_ends_after_thirty_days_and_when_the_person_is_removed() {
     assert_eq!(places(&t, &w, &ids[1]).await.0, 403, "pushed out");
     assert_eq!(places(&t, &w, more.last().unwrap()).await.0, 200);
     ids[1] = more.pop().unwrap();
-    // the first is older than 30 days
-    t.app
-        .db
-        .lock()
-        .unwrap()
-        .execute(
-            "UPDATE signin_handovers SET created_at=created_at-?1 WHERE hash=?2",
+    // a dashboard session lives up to 180 days (CAP_DAYS in workspace/src/orch/dashlogin.py) while it is used:
+    // the hand-over works, and survives the purge, until then (ORCH-5435)
+    let old = more.pop().unwrap(); // a live one (the first sign-in's was pushed out above)
+    let aged = |days: i64, less: i64| {
+        let c = t.app.db.lock().unwrap();
+        c.execute(
+            "UPDATE signin_handovers SET created_at=?1 WHERE hash=?2",
             rusqlite::params![
-                orch_relay::places::HANDOVER_SECS,
-                orch_relay::util::token_hash(&ids[0])
+                now() - days * 86400 + less,
+                orch_relay::util::token_hash(&old)
             ],
         )
         .unwrap();
-    assert_eq!(places(&t, &w, &ids[0]).await.0, 403);
+        orch_relay::places::purge(&c, now());
+    };
+    aged(31, 0);
+    assert_eq!(places(&t, &w, &old).await.0, 200, "day 31");
+    aged(180, 600);
+    assert_eq!(places(&t, &w, &old).await.0, 200, "just under 180 days");
+    aged(180, 0);
+    let (s, v) = places(&t, &w, &old).await;
+    assert_eq!((s, v["error"].as_str()), (403, Some("handover_ended")));
     assert_eq!(places(&t, &w, &ids[1]).await.0, 200);
     orch_relay::places::purge(&t.app.db.lock().unwrap(), now());
     let (s, _) = t
@@ -2391,4 +2451,75 @@ async fn a_hand_over_ends_after_thirty_days_and_when_the_person_is_removed() {
         .await;
     assert_eq!(s, 204);
     assert_eq!(places(&t, &w, &ids[1]).await.0, 403);
+}
+
+// ---------- Hide workspaces (ORCH-4525) ----------
+
+#[tokio::test]
+async fn hide_from_a_dashboard_needs_the_persons_live_sign_in_there() {
+    let t = start().await;
+    let (w, w2, w3) = (
+        t.add_ws("Studio").await,
+        t.add_ws("Archive").await,
+        t.add_ws("Not hers").await,
+    );
+    let anna = person(&t, "Anna", json!({ &w.id: "owner", &w2.id: "member" })).await;
+    let (f, code) = sign_in(&t, &w, &anna).await;
+    let (s, v) = exchange(&t, &w, &code, &f.verifier).await;
+    assert_eq!(s, 200, "{v}");
+    let hid = v["handover"].as_str().unwrap().to_string();
+    let path = "/v1/signin/places/hidden";
+    let body = |ws: &str, hidden: bool| json!({"handover": hid, "workspace": ws, "hidden": hidden});
+    let hidden_of = |v: &Value| -> Vec<bool> {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["hidden"].as_bool().unwrap())
+            .collect()
+    };
+
+    // another workspace of hers, from the dashboard she is signed in to
+    let (s, v) = t.call(&w, "POST", path, Some(body(&w2.id, true))).await;
+    assert_eq!((s, v), (200, json!({"id": w2.id, "hidden": true})));
+    let (_, v) = places(&t, &w, &hid).await;
+    assert_eq!(hidden_of(&v), vec![true, false], "Archive, Studio");
+
+    // not with another workspace's token, a made-up hand-over, no token, or for a workspace she has no right on
+    let (s, v) = t.call(&w2, "POST", path, Some(body(&w2.id, false))).await;
+    assert_eq!((s, v["error"].as_str()), (403, Some("handover_ended")));
+    let (s, _) = t
+        .call(
+            &w,
+            "POST",
+            path,
+            Some(json!({"handover": "sh_madeupmadeupmadeup", "workspace": w2.id, "hidden": false})),
+        )
+        .await;
+    assert_eq!(s, 403);
+    let r = http()
+        .post(format!("{}{path}", t.base))
+        .json(&body(&w2.id, false))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    let (s, _) = t.call(&w, "POST", path, Some(body(&w3.id, true))).await;
+    assert_eq!(s, 404);
+    let (s, _) = t
+        .call(
+            &w,
+            "POST",
+            path,
+            Some(json!({"handover": hid, "workspace": w2.id})),
+        )
+        .await;
+    assert_eq!(s, 422);
+    let (_, v) = places(&t, &w, &hid).await;
+    assert_eq!(hidden_of(&v), vec![true, false], "nothing changed");
+
+    // her right on the dashboard's workspace ends: its hand-over sets nothing any more
+    t.set_rights(&anna.id, &[&w2.id]).await;
+    let (s, v) = t.call(&w, "POST", path, Some(body(&w2.id, false))).await;
+    assert_eq!((s, v["error"].as_str()), (403, Some("handover_ended")));
 }
