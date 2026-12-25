@@ -8,7 +8,14 @@ use serde_json::{json, Value};
 
 fn uuid() -> String {
     let h = format!("{:032x}", rand::random::<u128>());
-    format!("{}-{}-4{}-8{}-{}", &h[..8], &h[8..12], &h[13..16], &h[17..20], &h[20..32])
+    format!(
+        "{}-{}-4{}-8{}-{}",
+        &h[..8],
+        &h[8..12],
+        &h[13..16],
+        &h[17..20],
+        &h[20..32]
+    )
 }
 const TICKET: &str = "t_pots01";
 const KEY: &str = "PIL-12";
@@ -231,12 +238,12 @@ async fn the_helpers_new_lines_are_one_notification_that_sounds_once() {
     let x = setup().await;
     let t0 = util::now();
     x.write(Some(TICKET)).await;
-    let mine = line("person", "m_mine000000001", t0);
-    let old = line("agent", "m_old0000000001", t0 - 900);
+    let mine = line("person", "m_mine000000000001", t0);
+    let old = line("agent", "m_old0000000000001", t0 - 900);
     x.post(&snapshot(&x.ws, 1, "active", json!([old, mine])))
         .await;
     assert!(x.sent().is_empty(), "my own line is no news");
-    let a = line("agent", "m_aaa0000000001", t0 + 1);
+    let a = line("agent", "m_aaa0000000000001", t0 + 1);
     x.post(&snapshot(&x.ws, 2, "active", json!([old, mine, a])))
         .await;
     x.post(&snapshot(&x.ws, 3, "active", json!([old, mine, a])))
@@ -253,8 +260,8 @@ async fn the_helpers_new_lines_are_one_notification_that_sounds_once() {
     );
     x.t.app.push_budget.lock().unwrap().clear(); // ten seconds later
     let (b, c) = (
-        line("agent", "m_bbb0000000001", t0 + 2),
-        line("agent", "m_ccc0000000001", t0 + 3),
+        line("agent", "m_bbb0000000000001", t0 + 2),
+        line("agent", "m_ccc0000000000001", t0 + 3),
     );
     x.post(&snapshot(&x.ws, 4, "active", json!([old, mine, a, b, c])))
         .await;
@@ -271,7 +278,7 @@ async fn the_helpers_new_lines_are_one_notification_that_sounds_once() {
     assert_eq!(id, orch_relay::push::collapse_id(&sent[1]));
     assert_eq!(x.patch(json!({"seen": true})).await.0, 200);
     x.t.app.push_budget.lock().unwrap().clear();
-    let d = line("agent", "m_ddd0000000001", t0 + 4);
+    let d = line("agent", "m_ddd0000000000001", t0 + 4);
     x.post(&snapshot(&x.ws, 5, "active", json!([mine, a, b, c, d])))
         .await;
     let sent = x.sent();
@@ -287,7 +294,7 @@ async fn an_older_page_after_my_line_is_no_news() {
     let x = setup().await;
     x.write(Some(TICKET)).await;
     // the computer had not read my line yet when it wrote this page
-    let old = line("agent", "m_old0000000001", util::now() - 900);
+    let old = line("agent", "m_old0000000000001", util::now() - 900);
     x.post(&snapshot(&x.ws, 1, "active", json!([old]))).await;
     assert!(x.sent().is_empty(), "{:?}", x.sent());
 }
@@ -324,8 +331,7 @@ async fn a_ticket_i_started_rings_and_off_stays_off() {
 #[tokio::test]
 async fn opening_a_ticket_turns_nothing_on() {
     let x = setup().await;
-    let open =
-        json!({"to": x.ws.id, "ticket": TICKET, "load": true, "client_id": uuid()});
+    let open = json!({"to": x.ws.id, "ticket": TICKET, "load": true, "client_id": uuid()});
     let (s, v) =
         x.t.phone(&x.phone, "POST", "/v1/phone/send", Some(open))
             .await;
@@ -362,11 +368,11 @@ async fn a_line_in_a_done_ticket_waits_for_its_answer() {
     let x = setup().await;
     x.write(Some(TICKET)).await;
     let t0 = util::now();
-    let mine = line("person", "m_mine000000001", t0);
+    let mine = line("person", "m_mine000000000001", t0);
     x.post(&snapshot(&x.ws, 1, "done", json!([mine]))).await;
     assert_eq!(x.patch(json!({"seen": true})).await.0, 200);
     assert_eq!(x.list().await.len(), 1, "nothing new was there to see");
-    let a = line("agent", "m_aaa0000000001", t0 + 1);
+    let a = line("agent", "m_aaa0000000000001", t0 + 1);
     x.post(&snapshot(&x.ws, 2, "done", json!([mine, a]))).await;
     assert_eq!(x.sent().len(), 1);
     assert_eq!(x.patch(json!({"seen": true})).await.0, 200);

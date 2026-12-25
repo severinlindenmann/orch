@@ -37,7 +37,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
 /// Rows whose seven days are over (also the ones turned off before).
 pub fn purge(c: &Connection) -> rusqlite::Result<usize> {
     c.execute(
-        "DELETE FROM ticket_news WHERE at<?1 AND until<=?2",
+        "DELETE FROM ticket_news WHERE at<=?1 AND until<=?2",
         [now() - NEWS_FOR, now()],
     )
 }
