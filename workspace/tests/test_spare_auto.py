@@ -3,6 +3,7 @@ the account and room limits, the sign-in from the key store, what is left goes o
 
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 import time
@@ -15,6 +16,7 @@ from orch import (
     config,
     dispatcher,
     keystore,
+    msgtrust,
     runs,
     runs_live,
     spare,
@@ -41,16 +43,19 @@ def budget(root, week=10.0, short=5.0, label="second"):
     (d / "budget.json").write_text(json.dumps({"schema": "orch.budget/1", "at": at, "accounts": [row]}))
 
 
+def chosen(root, **choice):
+    spare_auto._file().write_text(json.dumps({config._perm_key(root): choice}))
+
+
 @pytest.fixture
 def setup(world, monkeypatch):  # noqa: F811
     fake, proj, origin, tid = world
     config.set_key(proj, "workspace", "agent", "generic")
-    with config.path(proj).open("a") as f:
-        f.write('\n[spare]\nkey = "spare-key"\naccount = "second"\nbase = "main"\n')
     budget(proj)
     keystore.add(proj, "spare-key", "token", KEY)
     keystore.add(proj, "a-password", "password", "pw-0123456789abcdef")
     monkeypatch.setattr(tickets, "agent_tool", lambda *a, **kw: None)  # as in orch's own service
+    chosen(proj, key="spare-key", account="second", base="main")
     from orch import adapters
 
     real = adapters.load
@@ -96,9 +101,46 @@ def test_off_without_a_sign_in_or_a_computer(setup, monkeypatch):
     assert spare_auto.next_ticket(proj) is None
     spare.add({"name": "one", "ssh": "one"})
     assert spare_auto.next_ticket(proj) is not None
-    text = config.path(proj).read_text()
-    config.path(proj).write_text(text.replace('key = "spare-key"', ""))
+    spare_auto.choose(proj, None)
     assert spare_auto.settings(proj) is None and spare_auto.next_ticket(proj) is None
+
+
+def test_the_workspace_s_own_file_cannot_choose_the_key(setup, capsys):
+    fake, proj, _, tid = setup
+    keystore.add(proj, "other", "token", "another-made-up-value-0123")
+    with config.path(proj).open("a") as f:
+        f.write('\n[spare]\nkey = "other"\naccount = "second"\nbase = "main"\n')
+    assert spare_auto.settings(proj)["key"] == "spare-key"
+
+    spare_auto.choose(proj, None)
+
+    assert spare_auto.next_ticket(proj) is None and spare_auto.offer(proj) is None
+    assert spare_auto.main([str(proj), tid]) == spare.RC_HOLD and not (fake / "brief").exists()
+
+
+def test_only_a_person_at_a_terminal_chooses(setup, monkeypatch, capsys):
+    _, proj, _, _ = setup
+    spare_auto.choose(proj, None)
+    monkeypatch.chdir(proj)
+    monkeypatch.setenv("ORCH_ROOT", str(proj))
+    use = ["use", "spare-key", "second", "--base", "main"]
+
+    assert spare.main(use) == spare.RC_HOLD and spare.main(["add", "two", "two"]) == spare.RC_HOLD
+    monkeypatch.setattr(msgtrust, "_is_tty", lambda: True)
+    with monkeypatch.context() as m:
+        m.setattr(tickets, "agent_tool", lambda *a, **kw: "some tool")
+        assert spare.main(use) == spare.RC_HOLD and spare.main(["add", "two", "two"]) == spare.RC_HOLD
+    monkeypatch.setattr("sys.stdin", io.StringIO("n\n"))
+    assert spare.main(use) == spare.RC_HOLD
+    monkeypatch.setattr("sys.stdin", io.StringIO("y\n"))
+    assert spare.main(["use", "a-password", "second"]) == spare.RC_HOLD
+    assert spare_auto.settings(proj) is None and [c["name"] for c in spare.load()[0]] == ["one"]
+
+    assert spare.main(use) == 0
+    want = {"key": "spare-key", "account": "second", "project": None, "base": "main"}
+    assert spare_auto.settings(proj) == want
+    assert "without asking first" in capsys.readouterr().err
+    assert spare.main(["use", "--off"]) == 0 and spare_auto.settings(proj) is None
 
 
 @pytest.mark.parametrize(
@@ -221,8 +263,7 @@ def test_a_helper_cannot_ask_for_it_and_only_a_token_is_a_sign_in(setup, monkeyp
         with pytest.raises(Refused):
             spare_auto.offer(proj)
 
-    p = config.path(proj)
-    p.write_text(p.read_text().replace('"spare-key"', '"a-password"'))
+    chosen(proj, key="a-password", account="second", base="main")
     assert spare_auto.main([str(proj), tid]) == spare.RC_HOLD
     assert "no token named" in capsys.readouterr().err
     assert not (fake / "brief").exists()

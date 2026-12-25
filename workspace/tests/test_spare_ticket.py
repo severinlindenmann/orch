@@ -30,8 +30,10 @@ echo {PR}
 AGENT = """#!/bin/sh
 cat > "$1"
 echo work > work.txt
+[ "$2" = key ] && echo "ghp_$(printf 'aB3%.0s' 1 2 3 4 5 6 7 8 9 10 11 12)" > note.txt
 [ "$2" = ci ] && mkdir -p .github/workflows && echo "on: push" > .github/workflows/x.yml
 git add -A && git commit -qm "The work" || exit 90
+[ "$2" = key ] && git rm -q note.txt && git commit -qm "Out again"
 printf 'A title\\n' > .spare-out/pr-title.txt
 printf '0\\tpytest -q\\n' > .spare-out/checks.tsv
 printf 'c1\\tthe file is there\\n' > .spare-out/steps.tsv
@@ -118,6 +120,16 @@ def test_held_work_never_goes_back_in_line_without_its_question(world, monkeypat
     assert t_status(proj, tid) == "waiting" and runs.read(proj, tid) is None
     assert not runs.settle_orphan(proj, tid, time.time() + 86400)
     assert dispatcher.candidates(proj) == [] and t_status(proj, tid) == "waiting"
+
+
+def test_what_looks_like_a_key_is_never_pushed_also_when_a_later_commit_takes_it_out(world, monkeypatch):
+    fake, proj, origin, tid = world
+
+    start(world, monkeypatch, "--push", "--base", "main", how="key")
+
+    (q,) = tickets.load(proj, tid)["questions"]
+    assert spare_ticket.KEYLIKE in q["text"] and t_status(proj, tid) == "waiting"
+    assert git(origin, "for-each-ref", "refs/heads/orch") == "" and not (fake / "gh.log").exists()
 
 
 def test_work_that_arrived_in_part_is_held_too(world, monkeypatch):

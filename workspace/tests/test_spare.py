@@ -387,3 +387,20 @@ def test_old_job_folders_go_and_a_live_one_stays(world):
 
 def test_the_memory_of_this_computer_is_known():
     assert (spare.home_mem_gb() or 0) > 0
+
+
+def test_a_compressed_answer_is_refused_and_no_login_is_lent(tmp_path):
+    import tarfile
+
+    (tmp_path / "f").write_text("x")
+    for mode, ok in (("w", True), ("w:gz", False)):
+        with tarfile.open(tmp_path / "t.tar", mode) as tar:
+            tar.add(tmp_path / "f", "f")
+        if ok:
+            with spare._plain_tar(tmp_path / "t.tar") as tar:
+                assert tar.getnames() == ["f"]
+        else:
+            with pytest.raises(tarfile.ReadError):
+                spare._plain_tar(tmp_path / "t.tar")
+    argv = spare.ssh_argv("one", "true")
+    assert "ForwardAgent=no" in argv and "ClearAllForwardings=yes" in argv

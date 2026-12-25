@@ -217,7 +217,8 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
 - **Boundary:** an agent with full access on the same user account is stopped by its sandbox, not by orch. For Claude in ask and auto
   mode the adapter tries to deny `orch private`, `orch config agent` and the approval file (`--disallowedTools`); "a person only" is an
   environment check plus the dashboard's Origin fence, which stops browsers, not a process running as you. Permissions
-  (`permissions.json`) and add-on consent already live per machine in the orch home, so a committed `config.toml` or
+  (`permissions.json`), the sign-in for spare computers (`spare-signin.json`, set by a person with `python -m orch.spare use`)
+  and add-on consent already live per machine in the orch home, so a committed `config.toml` or
   `addons.json` cannot raise them or switch add-ons on.
 - Already-tracked orch files that are not shared with the team (shared: `.orch/.gitignore`, `workspace.toml`; the
   list is `TEAM_FILES` in core, every other file under `.orch` is private): `orch private` lists them (the personal

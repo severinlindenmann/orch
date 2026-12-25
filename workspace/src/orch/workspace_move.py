@@ -1,7 +1,8 @@
 """`orch workspace move-here`: after a person moved a workspace folder, its saved keys and the per-folder
 records in the orch home still name the old path (ORCH-853). This re-binds the key folder (home.move_here: a
-copy is refused) and moves the old path's entries: permissions.json and copies.json (keyed by a hash of the
-real path), ports.json ("<path>\\t<add-on>"), consent.json and running.json (a "workspace" field).
+copy is refused) and moves the old path's entries: permissions.json, copies.json and spare-signin.json
+(keyed by a hash of the real path), ports.json ("<path>\\t<add-on>"), consent.json and running.json (a
+"workspace" field).
 
 Only a person, at a terminal, outside any helper run: a helper that could re-bind a key folder could point a
 forged workspace id at another workspace's keys (N17).
@@ -162,6 +163,7 @@ def move_records(home: Path, old: str, new: str, wid: str) -> tuple[list[str], l
     for name, change in (
         ("permissions.json", _rename_key([_hash_key(f) for f in _forms(old)], _hash_key(new))),
         ("copies.json", _rename_key([_hash_key(f) for f in _forms(old)], _hash_key(new))),
+        ("spare-signin.json", _rename_key([_hash_key(f) for f in _forms(old)], _hash_key(new))),
         ("ports.json", _rename_prefix(old, new)),
         ("consent.json", _rename_field(old, new, wid)),
     ):

@@ -185,6 +185,9 @@ def ssh_argv(host: str, script: str, *words: str) -> list[str]:
         "-o", "StrictHostKeyChecking=yes",
         "-o", "ServerAliveInterval=30",
         "-o", "LogLevel=ERROR",
+        "-o", "ForwardAgent=no",  # whatever the person's file says: the session must not use their logins
+        "-o", "ForwardX11=no",
+        "-o", "ClearAllForwardings=yes",
         "-T",
         "--",
         host,
@@ -440,6 +443,11 @@ def pack(top: Path, to) -> int:
     return n
 
 
+def _plain_tar(file: Path) -> tarfile.TarFile:
+    """Never a compressed one: the size limit and the look for passed keys read the bytes as they came."""
+    return tarfile.open(file, mode="r:")
+
+
 def _extract(tar: tarfile.TarFile, dest: Path) -> list[str]:
     """Every member written below `dest`; the names. Regular files, folders and links that stay inside only
     (tarfile's data filter), and our own name check on top."""
@@ -448,7 +456,7 @@ def _extract(tar: tarfile.TarFile, dest: Path) -> list[str]:
     names = []
     for m in tar:
         rel = _safe_rel(m.name)
-        if not (m.isfile() or m.isdir() or m.issym()):
+        if not (m.isfile() or m.isdir() or m.issym()) or m.issparse():
             raise ValueError(m.name)
         at = dest / rel
         if any(p.is_symlink() for p in at.parents if p != dest and dest in p.parents):
@@ -480,7 +488,7 @@ def replay(top: Path, back: Path) -> int:
     done = 0
     commits = sorted(p for p in back.iterdir() if p.is_dir())
     for d in commits:  # every name of every commit first: a bad one means nothing at all is written
-        with tarfile.open(d / "files.tar") as tar:
+        with _plain_tar(d / "files.tar") as tar:
             for m in tar:
                 _safe_rel(m.name)
         for x in (d / "deleted").read_text(encoding="utf-8").split("\0"):
@@ -492,7 +500,7 @@ def replay(top: Path, back: Path) -> int:
             rc, _, err = _git(["rm", "-q", "-r", "--ignore-unmatch", "--", *map(_literal, part)], top)
             if rc != 0:
                 raise Refused(f"git rm did not work here ({err.strip()[-200:]})")
-        with tarfile.open(d / "files.tar") as tar:
+        with _plain_tar(d / "files.tar") as tar:
             names = _extract(tar, top)
         for part in _chunks(names):
             rc, _, err = _git(["add", "-f", "--", *map(_literal, part)], top)
@@ -594,7 +602,7 @@ def fetch(
         raise Leaked("what came back holds a key that was passed to the session")
     got = work / "back"
     got.mkdir()
-    with tarfile.open(raw) as tar:
+    with _plain_tar(raw) as tar:
         _extract(tar, got)
     n = replay(top, got / "home") if (got / "home").is_dir() else 0
     out = got / OUT
@@ -830,6 +838,14 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("ssh", help="the host as `ssh <host>` reaches it without a password prompt")
     a.add_argument("--sessions", type=int, default=SESSIONS_DEFAULT, help="sessions at once there")
     sub.add_parser("remove", help="take a spare computer off the list").add_argument("name")
+    u = sub.add_parser(
+        "use", help="which sign-in this workspace's helpers get there (a person, at a terminal)"
+    )
+    u.add_argument("key", nargs="?", help="its name in this workspace's key store")
+    u.add_argument("account", nargs="?", help="its label in Usage; its limit is checked before each start")
+    u.add_argument("--project", help="which project, in a workspace of several")
+    u.add_argument("--base", help="the branch the work starts from and goes into")
+    u.add_argument("--off", action="store_true", help="send nothing by itself any more")
     sub.add_parser("list", help="each spare computer and its room now")
     r = sub.add_parser("run", help="run a helper's command there, from this folder's last commit")
     r.add_argument("--name", help="the job's name (default: this folder's name)")
@@ -838,7 +854,19 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     stop_on_term()
     try:
+        if args.cmd == "use":
+            from orch import cli, spare_auto
+
+            root = cli._find_root()
+            choice = {k: getattr(args, k) for k in ("key", "account", "project", "base")}
+            spare_auto.choose(root, None if args.off else choice)
+            print("Off: orch sends nothing by itself." if args.off else "Saved.")
+            print("Next: python -m orch.spare list")
+            return 0
         if args.cmd == "add":
+            from orch import msgtrust
+
+            msgtrust.require_person("add a spare computer")  # sign-ins go there
             c = add({"name": args.name, "ssh": args.ssh, "sessions": args.sessions})
             print(f"Added {c['name']} ({c['ssh']}, {c['sessions']} sessions at once).")
             print("Next: python -m orch.spare list")

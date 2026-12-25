@@ -8,7 +8,8 @@ What happens, by program (no AI call of orch's own):
 2. The helper's brief is fixed rules for a computer without orch, the ticket's text and your words from input.
 3. `orch.spare` runs the command there and brings the commits and `.spare-out/` files back.
 4. With `--push`: push the copy's branch and open a draft pull request. Not when the commits touch files that
-   run by themselves (CI, git hooks), that steer a helper tool (its settings and guide files) or add links:
+   run by themselves (CI, git hooks), that steer a helper tool (its settings and guide files), add
+   links or hold what looks like a key:
    those stay here, and a question on the ticket holds every helper off until a person answered.
 5. What the session says it did goes on the ticket, marked as its own word: checks always, a task is done only
    with a pull request, Review only when every task is; otherwise the ticket is Ready again and the rest is
@@ -65,6 +66,7 @@ ASK_HELD = (
 )
 RISKY = "files that can run or steer things by themselves"
 PARTLY = "only a part of it arrived"
+KEYLIKE = "text that looks like a key or password"
 
 BRIEF = """You work alone on one orch ticket; nobody answers questions in this session.
 You run on a spare computer, not the one the ticket lives on. Your folder holds the project's last commit,
@@ -174,7 +176,7 @@ def brief(root: Path, tid: str, words: str, values: list[str]) -> str:
     if rc != 0:
         raise Refused(f"The ticket could not be read ({shown[-200:]}).")
     text = f"{BRIEF}\n## The ticket\n\n{shown}\n" + (f"\n## The job\n\n{words}\n" if words.strip() else "")
-    if any(v in text for v in values if len(v) >= spare.NEEDLE_MIN) or secretscan.find(text):
+    if any(v in text for v in values if len(v) >= spare.NEEDLE_MIN) or secretscan.find(text, root):
         raise Refused(
             "The ticket or the job text holds what looks like a key. Take it out, then start again."
         )
@@ -206,14 +208,23 @@ def runs_itself(folder: Path, *commits: str) -> list[str]:
     return held
 
 
-def _hold(root: Path, tid: str, folder: Path, held: list[str]) -> None:
+def keylike(root: Path, folder: Path, out: Path | None, *commits: str) -> bool:
+    """A push would show others what looks like a key: in the pull request's text or in any commit (its text,
+    its files, also one a later commit takes out again)."""
+    words = f"{_read(out, 'pr-title.txt')}\n{_read(out, 'pr-body.md')}"
+    if secretscan.find(words, root, shape=True):
+        return True
+    diff = _git(folder, "log", "-p", "-m", "-a", *commits)  # -a: a file called binary is read too
+    return bool(secretscan.find_in_diff(diff, root))
+
+
+def _hold(root: Path, tid: str, folder: Path, what: str, held: list[str]) -> None:
     """A question that keeps every helper off this folder until a person answered. Refused: the caller
     makes the ticket wait for a person, which nothing ends by itself."""
-    say(f"not pushed; look at it in {folder} first: {', '.join(held[:10]) or PARTLY}")
+    say(f"not pushed; look at it in {folder} first: {', '.join(held[:10]) or what}")
     with contextlib.suppress(Refused, ValueError):  # names from there: orch may refuse them
-        tickets.log(root, tid, f"Held in {folder}: {', '.join(held[:5]) or PARTLY}"[:400], BY)
+        tickets.log(root, tid, f"Held in {folder}: {', '.join(held[:5]) or what}"[:400], BY)
     yes = "Yes, check it and go on"
-    what = RISKY if held else PARTLY
     tickets.ask(root, tid, ASK_HELD.format(what=what), [yes, "No, leave it to me"], yes, BY)
 
 
@@ -350,10 +361,14 @@ def start(root: Path, job: Job, began: Callable[[], None] | None = None) -> int:
         # with a push: all it would add to origin, also commits an earlier run left in this copy
         which = ("HEAD", "--not", "--remotes=origin") if job.push else (f"{before}..HEAD",)
         held = runs_itself(folder, *which) if made else []
-        if held or got.get("kept"):
-            _hold(root, tid, folder, held)
+        push = made and job.push and "out" in got  # only when all of its work arrived
+        what = RISKY if held else PARTLY if got.get("kept") else None
+        if what is None and push and keylike(root, folder, got["out"], *which):
+            what = KEYLIKE
+        if what:
+            _hold(root, tid, folder, what, held)
         looked = True
-        if made and not held and job.push and "out" in got:  # only when all of its work arrived
+        if push and not what:
             url = pull_request(folder, got.get("out"), job.base)
         record(root, tid, got.get("out"), url, rc)
         ended = f"Helper on a spare computer ended with code {rc}; " + (

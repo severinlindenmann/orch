@@ -645,7 +645,7 @@ def _home_keys(root: Path) -> list[str]:
         return []
     done = []
     key = config._perm_key(root)
-    for fn in ("permissions.json", "copies.json"):
+    for fn in ("permissions.json", "copies.json", "spare-signin.json"):
         if adapters._drop_json_key(home / fn, [], key):
             done.append(fn)
     ports = home / "ports.json"

@@ -1,15 +1,16 @@
 """orch sends a waiting build ticket to a spare computer by itself (ORCH-5363; owner's answer on its q1: build
 tickets that would otherwise wait in line here).
 
-Off until `.orch/config.toml` names the sign-in the helper gets there (and a spare computer is on the list of
-`orch.spare`):
+Off until a person at a terminal says which sign-in the helper gets there (and puts a computer on the list
+of `orch.spare`): `python -m orch.spare use <key> <account>`. That choice is kept in `<orch
+folder>/spare-signin.json`, keyed by the workspace's path like the permission mode, never in the workspace:
+a helper that edits `.orch/config.toml`, or a cloned project, must not choose a key that leaves this
+computer.
 
-    [spare]
-    key = "<name in this workspace's key store>"   the helper tool's sign-in for a spare computer
-    account = "<label in Usage>"                    whose limit is checked before each start
-    project = "<folder>"                            only in a workspace of several projects
-    base = "<branch>"                               the work starts from its newest commit on origin; the pull
-                                                    request goes into it
+    key      its name in this workspace's key store: the helper tool's sign-in for a spare computer
+    account  its label in Usage, whose limit is checked before each start
+    project  the folder, only in a workspace of several projects
+    base     the work starts from this branch's newest commit on origin; the pull request goes into it
 
 After each dispatcher pass `offer` picks at most ONE ticket and starts this module for it in the background,
 so the pass never waits for a network. The ticket is one the dispatcher itself may start, its kind is a bug or
@@ -30,7 +31,20 @@ import sys
 import time
 from pathlib import Path
 
-from orch import brake, config, dispatcher, keystart, procs, runs, spare, statefile, tickets
+from orch import (
+    addons,
+    brake,
+    config,
+    dispatcher,
+    keystart,
+    keystore,
+    msgtrust,
+    procs,
+    runs,
+    spare,
+    statefile,
+    tickets,
+)
 from orch.errors import Refused
 
 SCHEMA = "orch.spare-auto/1"
@@ -44,12 +58,11 @@ SENT_MOST = 1000
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+/-]{0,99}$")
 
 
-def settings(root: Path) -> dict | None:
-    """The [spare] table, or None while it names no key and account (then orch sends nothing by itself)."""
-    try:
-        raw = config.read(root).get("spare")
-    except (Refused, OSError):
-        return None
+def _file() -> Path:
+    return addons.home() / "spare-signin.json"
+
+
+def _clean(raw: object) -> dict | None:
     if not isinstance(raw, dict):
         return None
     out = {k: raw.get(k) for k in ("key", "account", "project", "base")}
@@ -59,6 +72,47 @@ def settings(root: Path) -> dict | None:
         if out[k] is not None and not (isinstance(out[k], str) and _NAME.match(out[k])):
             return None
     return out
+
+
+def settings(root: Path) -> dict | None:
+    """What a person chose for this workspace on this computer, or None (then orch sends nothing by itself).
+    Anything unreadable is None."""
+    try:
+        doc = json.loads(_file().read_text(encoding="utf-8"))
+    except (Refused, OSError, ValueError):
+        return None
+    return _clean(doc.get(config._perm_key(root))) if isinstance(doc, dict) else None
+
+
+def choose(root: Path, choice: dict | None) -> None:
+    """Save a person's choice, or None: off, which anyone may say. Asks for a yes at the terminal, because the
+    session there works without asking, whatever this workspace's permission mode is."""
+    if choice is not None:
+        msgtrust.require_person("choose the sign-in for spare computers")
+        clean = _clean(choice)
+        if clean is None:
+            raise Refused("Give the key's name, the account's label, and plain names for project and base.")
+        rows = [r for r in keystore.list_keys(root) if r["name"] == clean["key"]]
+        if not any(r.get("type") == "token" and r.get("state") != "shadowed" for r in rows):
+            raise Refused(f"This workspace's key store has no token named {clean['key']}.")
+        print(
+            f"orch will send waiting build tickets of {root} to your spare computers, with the key "
+            f"{clean['key']}. The helper there works without asking first and can read that key. "
+            "Is that right? [y/N] ",
+            end="",
+            file=sys.stderr,
+            flush=True,
+        )
+        if sys.stdin.readline().strip().lower() not in ("y", "yes"):
+            raise Refused("Not confirmed, so nothing changed.")
+        choice = {**clean, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    p = _file()
+    with config._writing(p.with_name(f".{p.stem}.lock"), p):
+        doc = config._read_for_write(p)
+        doc.pop(config._perm_key(root), None)
+        if choice is not None:
+            doc[config._perm_key(root)] = choice
+        config._write_private(p, doc)
 
 
 def account_hold(root: Path, label: str, now: float | None = None) -> str | None:
@@ -172,7 +226,7 @@ def send(root: Path, tid: str) -> int:
 
     cfg = settings(root)
     if cfg is None:
-        raise Refused("No sign-in for spare computers is set ([spare] in .orch/config.toml).")
+        raise Refused("No sign-in for spare computers is chosen (python -m orch.spare use).")
     held = account_hold(root, cfg["account"]) or _room()
     if held:
         _note(root, wait=NO_ROOM_S)
