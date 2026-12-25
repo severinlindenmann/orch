@@ -3371,10 +3371,10 @@ def _main(argv: list[str] | None, watchdog) -> int:
         args = parser.parse_args(argv)
         refusals.typed(argv)
         typed = argparse.Namespace(**vars(args))  # as typed, before a key becomes an id
-        _resolve_keys(args, root)
         with diag.span(
             "cli.command", "info", root=root, command=argv[0] if argv else "", sub=_sub_word(argv)
         ):
+            _resolve_keys(args, root)  # inside: a ticket that is not found is in the debug log too
             run(args)
         if not want_json:
             line = nextstep.hint(nextstep.leaf_path(parser, args), getattr(args, "_next_data", None), args)

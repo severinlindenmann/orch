@@ -316,7 +316,7 @@ def test_the_same_refusal_twice_asks_once_for_a_lesson(cli, ws, monkeypatch):
 def test_repeated_refusals_are_reported_with_the_next_lesson(cli, ws, monkeypatch):
     from orch import cli_report, refusals
 
-    row = {"text": "Ticket … is closed.", "times": 7, "tickets": 4}
+    row = {"text": "Ticket … is closed.", "times": 7, "tickets": 4, "by_helpers": 5}
     answers, back, sent = [[row], [row], []], [], []
     monkeypatch.setattr(refusals, "due", lambda: answers.pop(0))
     monkeypatch.setattr(refusals, "untold", back.extend)
@@ -334,7 +334,7 @@ def test_repeated_refusals_are_reported_with_the_next_lesson(cli, ws, monkeypatc
     fail.append(False)
     jrun(cli, "add", "Parking tickets are paid at the desk.")
     jrun(cli, "add", "Plants get water on every Monday.")
-    assert sent == ["Refused again and again: 7 times on 4 tickets: Ticket … is closed."] * 2 and back == [
+    assert sent == ["Refused again and again: 7 times (5 by helpers, on 4 tickets): Ticket … is closed."] * 2 and back == [
         row
     ]
     text = view.build(ws)["blocks"][-1]["text"]
