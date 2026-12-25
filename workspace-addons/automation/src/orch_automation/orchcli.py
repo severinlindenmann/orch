@@ -49,6 +49,10 @@ def _run(*args, **kwargs):
 
 # commands answered without a new process: in this one, by the permanent one (tests count them)
 READS = {"here": 0, "resident": 0}
+# commands that change nothing; every other one counts in CHANGES, so a pass reads its tickets again only after it
+# changed something itself (loop.Scheduler.rows, ORCH-5741)
+_ONLY_READ = {("ticket", "list"), ("ticket", "show"), ("run", "status"), ("addon", "list"), ("chat", "id")}
+CHANGES = 0
 _REFUSED = threading.local()  # core's own words for the last refused write of this thread (#1771)
 
 
@@ -65,6 +69,19 @@ def call(root: Path, *args: str, by: bool | str = True, stdin: str | None = None
     """Run `orch <args> --json`. Returns parsed JSON, or None on failure / no JSON.
     `by`: True = the scheduler (BY), a string = that actor (a person pressing a dashboard button), False = no --by.
     `stdin`: text for orch to read (a ticket's texts with --texts-stdin, ORCH-3417), never shown as an argument."""
+    try:
+        return _call(root, args, by, stdin, timeout)
+    finally:
+        if tuple(args[:2]) not in _ONLY_READ:
+            _changed()
+
+
+def _changed() -> None:
+    global CHANGES
+    CHANGES += 1
+
+
+def _call(root: Path, args: tuple, by: bool | str, stdin: str | None, timeout: int):
     if by is False and "--" not in args and stdin is None:
         got = _here(root, args)
         if got is not None:
@@ -109,6 +126,19 @@ def _here(root: Path, args):
     the parsed JSON, or None to start the command as before (a write, a long wait, a test's fake orch, an older
     core, a read the core does not answer here or a refusal). One process per read was most of the machine
     load with many helpers (ORCH-634)."""
+    reads = _core_reads(root)
+    if reads is None:
+        return None
+    try:
+        value = reads.answer(Path(root), [*args, "--json"])
+    except Exception:  # noqa: BLE001 - NotHere, Refused or anything else: the command gets its chance
+        return None
+    READS["here"] += 1
+    return value
+
+
+def _core_reads(root: Path):
+    """The core's reads module when ORCH_BIN is this very orch, else None."""
     try:
         from orch import procs, reads
     except ImportError:
@@ -117,13 +147,10 @@ def _here(root: Path, args):
         return None
     try:
         cmd = _orch_cmd()
-        if cmd != procs.orch_python_argv() and not reads.same_orch(_launcher(root, cmd[0])):
-            return None
-        value = reads.answer(Path(root), [*args, "--json"])
-    except Exception:  # noqa: BLE001 - NotHere, Refused or anything else: the command gets its chance
+        same = cmd == procs.orch_python_argv() or reads.same_orch(_launcher(root, cmd[0]))
+    except Exception:  # noqa: BLE001 - cannot tell: the command
         return None
-    READS["here"] += 1
-    return value
+    return reads if same else None
 
 
 def _resident(root: Path, args, **how) -> tuple[int, str] | None:
@@ -180,23 +207,44 @@ def log(root: Path, tid: str, text: str) -> None:
     call(root, "log", tid, text)
 
 
-def tickets(root: Path) -> list[dict]:
-    """`orch ticket list --all --json` (a list, or {"tickets": [...]}); only well-formed tickets. Done ones too:
-    a repeat goes on after its ticket was finished (callers check the status they need)."""
-    data = call(root, "ticket", "list", "--all", by=False)
-    items = data.get("tickets", []) if isinstance(data, dict) else data
+def _good(t) -> bool:
     return (
-        [
-            t
-            for t in items
-            if isinstance(t, dict)
-            and isinstance(t.get("id"), str)
-            and ID_RE.match(t["id"])
-            and t.get("status")
-        ]
-        if isinstance(items, list)
-        else []
+        isinstance(t, dict)
+        and isinstance(t.get("id"), str)
+        and bool(ID_RE.match(t["id"]) and t.get("status"))
     )
+
+
+def _listed(root: Path, *flags: str) -> list[dict]:
+    data = call(root, "ticket", "list", *flags, by=False)
+    items = data.get("tickets", []) if isinstance(data, dict) else data
+    return [t for t in items if _good(t)] if isinstance(items, list) else []
+
+
+def tickets(root: Path) -> list[dict]:
+    """`orch ticket list --all --json` (a list, or {"tickets": [...]}); only well-formed tickets, done ones too.
+    Every ticket with its whole history (105 MB at 10,000 tickets): for a person's command or page, never for a
+    loop (loop_tickets) and never to find one ticket (ticket)."""
+    return _listed(root, "--all")
+
+
+def loop_tickets(root: Path) -> list[dict]:
+    """What a scheduler pass needs: every ticket that is not finished, and the finished ones with this add-on's
+    data (a repeat goes on after its ticket was finished). ORCH-5741: a pass read every ticket six times."""
+    rows = _listed(root)
+    seen = {t["id"] for t in rows}
+    return rows + [t for t in _listed(root, "--all", "--ext", "automation") if t["id"] not in seen]
+
+
+def ticket_states(root: Path) -> list[dict]:
+    """id, key and status of every ticket (startwaits: the finished ticket another one waited on)."""
+    reads = _core_reads(root)
+    if reads is not None and hasattr(reads, "ticket_states"):
+        try:
+            return reads.ticket_states(Path(root))
+        except Exception:  # noqa: BLE001, S110 - the command gets its chance
+            pass
+    return tickets(root)
 
 
 def addon_on(root: Path, name: str) -> bool | None:
@@ -317,6 +365,8 @@ def run_start(
         p = _run(cmd, cwd=root, capture_output=True, text=True, timeout=RUN_START_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as e:
         return {"result": "failed", "reason": f"orch could not be run ({e.__class__.__name__})"}
+    finally:
+        _changed()
     try:
         data = json.loads(p.stdout)
     except ValueError:
@@ -349,7 +399,20 @@ def run_running(root: Path, tid: str) -> bool | None:
 
 
 def ticket(root: Path, tid: str) -> dict | None:
-    return next((t for t in tickets(root) if t["id"] == tid), None)
+    """One ticket as the list shows it (`orch ticket show`, one file read), or None: not found, or a hidden one
+    (the Chat's), which is in no list."""
+    if not isinstance(tid, str) or not ID_RE.match(tid):
+        return None
+    t = call(root, "ticket", "show", tid, by=False)
+    return t if _good(t) and t["id"] == tid and not _hidden(t) else None
+
+
+def _hidden(t: dict) -> bool:
+    try:
+        from orch.tickets import is_hidden
+    except ImportError:  # no orch in this Python (the add-on's own test env)
+        return t.get("general") is True or t.get("manager") is True or bool(t.get("session"))
+    return is_hidden(t)
 
 
 # ORCH-3599 (validation r4-r6): after `orch stop` an `orch relay inbox --wait 30` of the listener was left running

@@ -240,6 +240,14 @@ struct SharedDropStore: Sendable {
     func extensionUpload(drop id: String, file: String) -> SharedUpload? {
         try? JSONDecoder().decode(SharedUpload.self, from: Data(contentsOf: folder(id).appendingPathComponent(".up-" + file + ".json")))
     }
+    /// The relay no longer holds the drop's uploads: the extension's answers name them, so they go too (kept, the
+    /// same gone blob id was read again on every try and the share never left the phone).
+    func forgetExtensionUploads(drop id: String) {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: folder(id).path)) ?? [] where name.hasPrefix(".up-") && name.hasSuffix(".json") {
+            try? fm.removeItem(at: folder(id).appendingPathComponent(name))
+        }
+    }
     /// How long the app leaves a drop's files to the extension's background upload before it uploads them itself.
     static let extensionWait: TimeInterval = 15 * 60
     func leftToExtension(_ drop: SharedDrop, now: Date = Date()) -> Bool {

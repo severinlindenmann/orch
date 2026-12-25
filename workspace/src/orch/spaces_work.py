@@ -121,14 +121,19 @@ def _not_taken(root: Path, sp: dict, t: dict) -> None:
 
 
 def _todo_to_ticket(root: Path, sp: dict, item: str, by: str) -> str:
-    """A to-do becomes a ticket of the space in its place (same stage and spot, its files attached); the
-    to-do goes. Returns the ticket id."""
+    """A to-do becomes a ticket of the space in its place (same stage and spot, its files attached, its note
+    as the ticket's note); the to-do goes. A text longer than a title goes whole into the note, before the
+    to-do's own. Returns the ticket id."""
     d = spaces._todo(sp, item)
     if d["done"]:
         raise Refused(
             f"The to-do {item} is ticked off. Open it again first: orch space done {sp['id']} {item} --undo"
         )
-    t = tickets.create(root, d["text"][:200], by, space=sp["id"])
+    note = str(d.get("note") or "")
+    if len(d["text"]) > 200:
+        note = f"{d['text']}\n\n{note}" if note else d["text"]
+    fields = {"note": note[:2000]} if note.strip() else None  # a ticket's note holds 2000 characters
+    t = tickets.create(root, d["text"][:200], by, fields=fields, space=sp["id"])
     tid = t["id"]
     for name in d.get("files") or []:
         f = spaces._file(root, sp["id"], name)

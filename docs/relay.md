@@ -285,6 +285,9 @@ the Sorted list's `put` line), links the question it answers when that had no ti
 their ticket) in the ticket's `ext.relay.peers`, so their next message lands there by itself. Each pickup keeps the
 rule that placed it (`rule`: named, reply, their_ticket, waiting, together, new, chat, put); the inbox line, the ticket's
 history line and `orch relay pickups` say it in words.
+A message too long for the ticket's line or its question (ORCH-5278) ends there with "…" and "(shortened, the whole
+message is in message-<id>.txt)": that file on the ticket holds every word, line by line, with passwords and saved keys as
+[hidden]. The helper is told its path. When it could not be saved, the line names the message in `.orch/inbox/`.
 The sender hears what happened (ORCH-2348): the receiving orch answers each message by itself with one fixed line,
 "Passed on to ORCH-12" / "Passed on to Chat", or "Delivered" for a task that waits for the person there. The sender's
 ticket gets one history line ("Message to Reports: On their ticket ORCH-12") and the Relay page shows it on the message

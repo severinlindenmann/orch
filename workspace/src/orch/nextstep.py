@@ -71,6 +71,19 @@ def _key(args) -> str:
     return _name(t, tid) if t else tid
 
 
+def _failed_start(t: dict, n: str, root) -> str | None:
+    """ORCH-5711: the ticket waits because its helper could not start or crashed twice: a person starts it.
+    One that stopped on the usage limit before it got going starts again by itself."""
+    from orch import counts, limitstop
+
+    if not counts.failed_start(t):
+        return None
+    start = f"orch run start {n}"
+    if root is not None and t.get("id") in (limitstop.read(root).get("tickets") or {}):
+        return f"nothing now, the helper continues by itself; a person can start it sooner: {start}"
+    return f"a person starts the helper again: {start}"
+
+
 def work_on(t: dict | None, fallback: str = "<ticket>", root=None) -> str:
     """The one most useful next command for a ticket, from what it holds now. root: the workspace, so the last
     step says Review, or Done where helpers may finish (`workflow.agents_may_finish`)."""
@@ -83,6 +96,8 @@ def work_on(t: dict | None, fallback: str = "<ticket>", root=None) -> str:
         return "orch ticket list"
     if t.get("status") == "review":
         return "nothing more for you on this ticket. The person finds it with: orch review list"
+    if again := _failed_start(t, n, root):
+        return again
     checks = t.get("checklist") or []
     if not checks:
         return f'add one task per step: orch check add {n} "<step>"'
