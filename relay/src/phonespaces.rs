@@ -32,7 +32,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
 /// Characters that show nothing or turn the text around: never in a name the phone shows.
 fn hidden(ch: char) -> bool {
     ch.is_control()
-        || matches!(ch, '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+        || matches!(ch, '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{115F}' | '\u{1160}' | '\u{180E}' | '\u{3164}' | '\u{E0000}'..='\u{E007F}' | '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
 }
 
 /// One line of plain text of 1 to `max` characters.
@@ -200,6 +200,7 @@ mod tests {
             with("name", json!("")),
             with("name", json!("a\nb")),
             with("name", json!("a\u{202e}b")),
+            with("name", json!("a\u{e0041}b")),
             with("name", json!("x".repeat(81))),
             with("goal", json!("x".repeat(301))),
             with("ends", json!("soon")),

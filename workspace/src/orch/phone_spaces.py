@@ -32,6 +32,11 @@ RETRY_S = 600  # after a failed send the list waits this long
 FOLLOW_S = 24 * 3600  # how long a chat a phone opened is kept up to date there
 LEAD = "Lead helper"
 FINISHED = "This Space is finished. Open it again in the dashboard to go on."
+# the relay refuses these in a line (phonespaces.rs `hidden`)
+_HIDDEN = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\xad\u034f\u061c\u115f\u1160\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\u3164\ufeff"
+    r"\U000e0000-\U000e007f]"
+)
 _FROM_PHONE = re.compile(r"From ([^:\n]{1,100}): ")  # how relay._describe starts a phone's text
 _SECONDS = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(?:Z|\+00:00)")
 
@@ -41,12 +46,20 @@ def _state_path(root: Path) -> Path:
 
 
 def _phones(root: Path) -> set[str]:
-    from orch import relay
+    """The paired phones, without one the people list cut off (the relay's list may still name it for a
+    while). A damaged people list: none."""
+    from orch import people, relay
 
     if not (net.secrets_dir(root) / "relay.json").is_file():
         return set()
     rows = relay._read_dir(root).get("phones", [])
-    return {p["id"] for p in rows if isinstance(p, dict) and str(p.get("id", "")).startswith("ph_")}
+    try:
+        doc = people.load(root) or {}
+    except Refused:
+        return set()
+    cut = {d.get("id") for d in doc.get("devices") or [] if isinstance(d, dict) and d.get("cut_at")}
+    ids = {p["id"] for p in rows if isinstance(p, dict) and str(p.get("id", "")).startswith("ph_")}
+    return ids - cut
 
 
 def _hider(root: Path):
@@ -61,7 +74,16 @@ def _hider(root: Path):
 def _one_line(text, n: int, h) -> str:
     from orch import phone_view
 
-    return " ".join(phone_view._clip(str(text or ""), n, h).split())
+    return " ".join(_HIDDEN.sub(" ", phone_view._clip(str(text or ""), n, h)).split())
+
+
+def _clean(value, clean) -> str | None:
+    """An icon or end date as `spaces` allows it, else none: a bad one never holds up the other Spaces."""
+    try:
+        v = clean(value)
+        return None if v is None or _HIDDEN.search(v) else v
+    except (Refused, ValueError, TypeError, AttributeError):
+        return None
 
 
 # ---- the list ----------------------------------------------------------------------------------------------
@@ -92,14 +114,28 @@ def items(root: Path) -> list[dict]:
             # the chat exists from now on, so the person can write first (a lead is only started by a message)
             "chat": spacelead.ensure(root, sp["id"], spacelead.BY),
         }
-        if icon := sp.get("icon"):
+        if icon := _clean(sp.get("icon"), spaces.clean_icon):
             item["icon"] = icon
         if goal := _one_line(sp.get("goal"), 300, h):
             item["goal"] = goal
-        if ends := sp.get("ends"):
+        if ends := _clean(sp.get("ends"), spaces.clean_ends):
             item["ends"] = ends
+        if not _sendable(root, item):  # it looks like a key: only this text stays here, the others go
+            item.pop("goal", None)
+            if not _sendable(root, item):
+                item["name"] = "Space"
         out.append(item)
     return out
+
+
+def _sendable(root: Path, item: dict) -> bool:
+    from orch import relay
+
+    try:
+        relay.scan_outgoing(root, item)
+    except Refused:
+        return False
+    return True
 
 
 def sync(root: Path) -> bool | None:
@@ -205,7 +241,8 @@ def _lines(root: Path, ticket: dict, h) -> list[dict]:
             if not (isinstance(mid, str) and tickets.CHAT_LINE_ID_RE.fullmatch(mid)):
                 mid = _line_id("line", e.get("at"), e.get("text"))
             text = str(e.get("text") or "")
-            if e.get("via") == "phone" and (m := _FROM_PHONE.match(text)):  # written by the person on a phone
+            phone = e.get("via") == "phone" and str(e.get("by", "")).startswith("agent:relay from ph_")
+            if phone and (m := _FROM_PHONE.match(text)):  # written by the person on a phone
                 who, role, text = phone_view._clip(m.group(1), 64, h) or "Phone", "person", text[m.end() :]
             add(e.get("at"), LEAD if role == "agent" else who, role, text, mid)
     for i in runs.human_sent(root, ticket["id"]):

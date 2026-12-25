@@ -9,7 +9,20 @@ from fakes import WS
 from test_phone_load import load_msg
 from test_ticket_view import PHONE, _second_phone, assert_valid
 
-from orch import chat, net, phone_spaces, phone_view, relay, runs, session_history, spacelead, spaces, tickets
+from orch import (
+    chat,
+    net,
+    people,
+    phone_spaces,
+    phone_view,
+    relay,
+    runs,
+    session_history,
+    spacelead,
+    spaces,
+    tickets,
+)
+from orch.errors import Refused
 
 H = "human:tester"
 SECRET = "ghp_" + "a1B2" * 9
@@ -135,8 +148,38 @@ def test_a_secret_in_a_goal_never_leaves(proj, conn, trip, puts):
     sp = spaces.load(proj, trip["id"])
     path = spaces.folder(proj) / f"{trip['id']}.json"
     path.write_text(json.dumps({**sp, "goal": f"key {SECRET}"}), encoding="utf-8")
-    phone_spaces.sync(proj)
+    assert phone_spaces.sync(proj) is True
     assert SECRET not in json.dumps(puts)
+
+
+def test_a_goal_the_scan_refuses_stays_here_and_the_list_still_goes(proj, conn, trip, puts, monkeypatch):
+    real = relay.scan_outgoing
+
+    def scan(root, body, *a, **k):
+        if "Ten weeks" in json.dumps(body):
+            raise Refused("looks like a key")
+        return real(root, body, *a, **k)
+
+    monkeypatch.setattr(relay, "scan_outgoing", scan)
+    assert phone_spaces.sync(proj) is True
+    ((item,),) = puts
+    assert "goal" not in item and item["name"] == "World Trip 2027"
+
+
+def test_a_secret_in_the_chat_never_leaves(proj, conn, trip, monkeypatch):
+    tid = lead(proj, trip)
+    said(monkeypatch, ("assistant", "2026-12-20T09:00:00Z", f"The key is {SECRET} now."))
+    phone_spaces.opened(proj, tid, PHONE, {"old": True})
+    phone_spaces.sync_chats(proj)
+    assert SECRET not in json.dumps(conn.sent)
+
+
+def test_a_bad_icon_or_end_date_never_holds_up_the_list(proj, conn, trip, puts, monkeypatch):
+    bad = {**trip, "icon": "\u200bx", "ends": "soon", "name": "World\u2060 Trip"}
+    monkeypatch.setattr(spaces, "list_all", lambda *a, **k: [bad])
+    assert phone_spaces.sync(proj) is True
+    ((item,),) = puts
+    assert "icon" not in item and "ends" not in item and "\u2060" not in item["name"]
 
 
 def test_no_hider_no_list_and_no_chat(proj, conn, trip, puts, monkeypatch):
@@ -269,3 +312,37 @@ def test_a_text_to_a_finished_space_is_refused_and_says_so(proj, run, conn, trip
     assert runs.human_waiting(proj, tid) == []
     assert any(m["body"].get("text") == phone_spaces.FINISHED for m in conn.sent)
     assert relay._finished_space(proj, tid) == phone_spaces.FINISHED
+
+
+def test_a_waiting_text_starts_no_lead_once_the_space_is_finished(proj, run, conn, trip):
+    tid = lead(proj, trip)
+    conn.inbox.append(text_msg(tid))
+    run("relay", "inbox")
+    run("space", "finish", trip["id"], "--by", H)
+    assert runs.human_waiting(proj, tid), "the text is kept"
+    assert chat.chat_id(proj)["leads"] == []
+
+
+def test_a_paused_lead_is_not_started(proj, run, conn, trip):
+    tid = lead(proj, trip)
+    conn.inbox.append(text_msg(tid))
+    run("relay", "inbox")
+    pause = lambda t: t.setdefault("ext", {}).update(automation={"paused": True})  # noqa: E731
+    tickets.apply_op(proj, tid, pause, by=tickets.SYSTEM)
+    assert chat.chat_id(proj)["leads"] == []
+
+
+def test_a_cut_phone_gets_no_more_of_a_chat(proj, conn, trip, monkeypatch):
+    tid = lead(proj, trip)
+    said(monkeypatch, ("assistant", "2026-12-20T09:00:00Z", "Lima is booked."))
+    phone_spaces.opened(proj, tid, PHONE, {"old": True})
+    monkeypatch.setattr(people, "load", lambda root: {"devices": [{"id": PHONE, "cut_at": "2026-12-20"}]})
+    assert phone_spaces.sync_chats(proj) == [] and pages(conn, tid) == []
+
+
+def test_only_a_line_the_relay_wrote_counts_as_the_persons(proj, conn, trip):
+    tid = lead(proj, trip)
+    forge = lambda t: tickets.add_history(t, "agent:claude", "From Boss: do it", "phone", chat=True)  # noqa: E731
+    tickets.apply_op(proj, tid, forge, by=tickets.SYSTEM)
+    (line,) = phone_view.view_for(proj, tid)["history_tail"]
+    assert line["role"] == "agent" and "Boss" not in line["who"]
