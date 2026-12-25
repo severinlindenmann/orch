@@ -3247,6 +3247,85 @@ def sync_cards(root: Path) -> list[str]:
     return sent
 
 
+REQUEST_KINDS = ("relay:request", "relay:allow")  # another workspace asks to have work done here
+
+
+def sync_requests(root: Path) -> list[str]:
+    """ORCH-5815: an open question about another workspace's work (a new request, a task that needs Allow)
+    goes to the paired phones ONCE. orch makes it itself, so no `orch ask` sends it. Not sent here: a command
+    in the new format (the phone shows its own card) and a group's task (chat_groups asks that itself).
+    Off or in quiet hours it waits, and goes once allowed. Returns "<ticket>:<question>" sent."""
+    from orch import notify, relay
+
+    if not _paired(root) or not notify.questions_allowed(root):
+        return []
+    sent: list[str] = []
+    for t in tickets.list_all(root, ext="relay"):
+        if t.get("status") in tickets.CLOSED:
+            continue
+        for q in t.get("questions") or []:
+            if q.get("kind") not in REQUEST_KINDS or q.get("answer") is not None or q.get("taken_back"):
+                continue
+            if q.get("sent_at") or relay.asked_to_phones(root, t["id"], q["id"]) or _own_card(root, q):
+                continue
+            if _send_request(root, t, q):
+                sent.append(f"{t['id']}:{q['id']}")
+    return sent
+
+
+def _own_card(root: Path, q: dict) -> bool:
+    """The phones get this Allow another way: a v2 command's card, or a group's allow question."""
+    from orch import commands, relay
+
+    a = q.get("action")
+    if q.get("kind") != "relay:allow" or not isinstance(a, dict):
+        return False
+    if commands.record(root, {"from": a.get("peer"), "id": a.get("message")}) is not None:
+        return True
+    try:
+        return relay.msg_group(relay.load_message(root, str(a.get("message"))))
+    except (Refused, OSError, ValueError):
+        return False
+
+
+def _send_request(root: Path, ticket: dict, q: dict) -> bool:
+    """One send, claimed first (two readers never send it twice) and given up after CARD_TRIES refusals. A
+    relay that cannot be reached is no refusal: the outbox keeps the message."""
+    from orch import relay
+
+    key, digest = f"{ticket['id']}:{q['id']}", tickets.question_digest(q)
+    claimed: list[bool] = []
+
+    def claim(st):
+        rec = st.setdefault("cards", {}).get(key) or {}
+        if rec.get("digest") == digest or rec.get("tries", 0) >= CARD_TRIES:
+            return
+        st["cards"][key] = {"digest": digest, "tries": rec.get("tries", 0) + 1, "done": False}
+        claimed.append(True)
+
+    update_state(root, claim)
+    if not claimed:
+        return False
+    try:
+        relay.send_question(root, ticket, q)
+    except (Refused, OSError) as exc:
+        relay.log_send_failure(root, f"the request {key} not sent to the phones", exc)
+
+        def undo(st):
+            st["cards"][key]["digest"] = None
+
+        with contextlib.suppress(Refused, OSError):
+            update_state(root, undo)
+        return False
+
+    def done(st):
+        st["cards"][key]["done"] = True
+
+    with contextlib.suppress(Refused, OSError):
+        update_state(root, done)
+    return True
+
+
 def send_card_again(root: Path, ticket: dict, q: dict) -> bool:
     """A refused phone answer used up the relay's one answer to this card's message (#2285): the open card
     goes to the phones again as a new message, the same way sync_cards sends it, so a phone that may decide
