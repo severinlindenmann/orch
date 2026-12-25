@@ -128,18 +128,19 @@
   /* A second start while one runs: the server refuses under the ticket lock. To a double click that is quiet. */
   const busy = text => /already working on this ticket/i.test(String(text || ''));
 
-  /* The starter: one per page. start(ticket, ops) runs the ops in order through send(op, args) -> {ok, text}; a
+  /* The starter: one per page. start(ticket, ops, send) runs the ops in order through send(op, args) -> {ok, text}, the
+     pressed button's own (opts.send without one; the starter keeps none, as it outlives every button, ORCH-5752); a
      second start for a ticket that is starting does nothing (a double click, or another button for the same ticket).
      The ticket stays Starting until seen(ticket, true) says its helper runs, the server refused or STARTING_MS passed.
      Subscribers get every change: f({ticket, state, text}) with state starting | started | queued | quiet | failed | slow. */
   function starter(opts) {
-    const send = opts.send;
+    opts = opts || {};
     /* the slow timer never keeps a process alive (node tests); in a browser unref does not exist */
     const clock = opts.clock || {setTimeout: (f, ms) => { const id = setTimeout(f, ms); if (id && id.unref) id.unref(); return id; }, clearTimeout: id => clearTimeout(id)};
     const ms = opts.startingMs || STARTING_MS;
     const on = new Map(); /* ticket -> {timer, sent} */
     const subs = [];
-    const tell = (ticket, state, text, rest, more) => subs.forEach(f => f(Object.assign({ticket, state, text: text || ''}, rest ? {rest} : {}, more || {})));
+    const tell = (ticket, state, text, rest, more) => [...subs].forEach(f => f(Object.assign({ticket, state, text: text || ''}, rest ? {rest} : {}, more || {}))); /* a copy: a subscriber may take itself out while it is told */
     function end(ticket) {
       const s = on.get(ticket);
       if (!s) return false;
@@ -147,7 +148,7 @@
       on.delete(ticket);
       return true;
     }
-    async function start(ticket, ops) {
+    async function start(ticket, ops, send = opts.send) {
       if (!ticket || on.has(ticket)) return {ok: true, again: true};
       const s = {timer: null, sent: false};
       on.set(ticket, s);
@@ -184,6 +185,7 @@
     return {
       start, seen,
       starting: ticket => on.has(ticket),
+      listeners: () => subs.length, /* how many are told: a page that leaves must give its buttons back (ORCH-5752) */
       subscribe(f) { subs.push(f); return () => { const i = subs.indexOf(f); if (i >= 0) subs.splice(i, 1); }; },
     };
   }

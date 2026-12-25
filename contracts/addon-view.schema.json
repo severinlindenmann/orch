@@ -333,6 +333,7 @@
       "description": "The workspaces this one can talk to as contact cards (added 16 Dec 2026, ORCH-4229): this workspace's own card (what the others see), then one card per workspace with its icon and colour, description, tags, whether messages and files go both ways, what you may do there and what it may do here (give tasks, start work), and Open in Chat; a tag filter above the cards; the paired phones in a row below. The dashboard says every word for the states itself. Descriptions are plain text, never markup.",
       "properties": {
         "type": { "const": "workspaces" }, "column": { "$ref": "#/$defs/column" },
+        "unreachable": { "type": "boolean", "description": "The server that says who is online cannot be reached: no card or phone says online or offline (ORCH-5125)." },
         "title": { "$ref": "#/$defs/text", "maxLength": 60 },
         "own": { "type": "object", "required": ["name"], "additionalProperties": false, "properties": {
           "name": { "$ref": "#/$defs/text", "maxLength": 60 },

@@ -83,8 +83,8 @@ def start_line(ticket: dict, rules: dict | None = None) -> str | None:
     return (
         "You start on the small model. Once your tasks are written, look at the plan: when the work itself "
         "is design, security or several parts that hang together, move up before you build: orch ticket "
-        f'model {ticket["id"]} up --why "<what in the plan makes it hard>", then finish your reply (a '
-        "live session goes on by itself on the big model). A word in the text is no reason. "
+        f'model {ticket["id"]} up --why "<what in the plan makes it hard>", then finish your reply (the '
+        "work goes on by itself on the big model). A word in the text is no reason. "
         "Otherwise go on; after two failures on the same problem move up too."
     )
 

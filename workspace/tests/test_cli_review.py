@@ -486,6 +486,68 @@ def test_answer_choose_in_own_words_is_the_answer_not_a_send_back(tk, run):
     assert "Send back" not in str(q["answer"]) and "drop-down" in str(q["answer"])
 
 
+def _own_words(run, person_grant, root, tid, path, text):
+    """Ask a plain question and answer it in own words the way `path` does; the question's id."""
+    code, out, err = run("ask", tid, "Which size?", "--option", "Small", "--option", "Large",
+                         "--recommend", "Small", "--json", "--by", "agent:x")  # fmt: skip
+    assert code == 0, out + err
+    qid = json.loads(out)["id"]
+    person_grant(root)
+    if path == "review":  # Review > Comment > Send my answer (the dashboard's review.answer)
+        note = json.dumps({"words": {"text": text}, "pins": []})
+        args = ("review", "answer", tid, qid, "--verdict", "talk", "--note", note)
+    elif path == "review page":  # the same from the page `orch review` serves: {text, pins}
+        note = json.dumps({"text": text, "pins": []})
+        args = ("review", "answer", tid, qid, "--verdict", "talk", "--note", note)
+    else:  # orch answer, and the ticket page's "Write your own"
+        args = ("answer", tid, qid, text)
+    via = () if path == "cli" else ("--via", "dashboard")
+    code, out, err = run(*args, "--by", ME, *via)
+    assert code == 0, out + err
+    return qid
+
+
+LONG_WORDS = ("Neither of them, please. " + "Take the round one with a line of its own; " * 40)[:1499] + "."
+
+
+@pytest.mark.parametrize("path", ["review", "review page", "ticket page", "cli"])
+def test_own_words_reach_the_helper_whole_on_every_path(tk, run, person_grant, monkeypatch, path):
+    """ORCH-5102: Review kept 400 characters of an answer the ticket page and `orch answer` keep whole."""
+    from orch import runs
+
+    root, tid = tk
+    assert len(LONG_WORDS) == 1500
+    monkeypatch.setattr(runs, "state", lambda rec: "alive")
+    monkeypatch.setattr(runs, "read", lambda root, tid: {"run": "r_1"})
+    sent = []
+    monkeypatch.setattr(runs_live, "send", lambda root, tid, by, text, *a, **k: sent.append(text))
+    qid = _own_words(run, person_grant, root, tid, path, LONG_WORDS)
+    q = next(x for x in tickets.load(root, tid)["questions"] if x["id"] == qid)
+    assert q["answer"] == LONG_WORDS
+    assert sent == [f"Answer to your question {qid} (Which size?): {LONG_WORDS}"]
+
+
+def test_ticket_show_has_both_own_words_answers_whole_and_no_send_back(tk, run, person_grant):
+    root, tid = tk
+    first, second = "First: " + LONG_WORDS[7:], "Second: " + LONG_WORDS[8:]
+    _own_words(run, person_grant, root, tid, "review", first)
+    qid = _own_words(run, person_grant, root, tid, "review", second)
+    code, out, _ = run("ticket", "show", tid)
+    assert code == 0 and first in out and second in out
+    assert f"Answered in their own words ({qid}: Which size?)." in out
+    assert "Sent back" not in out and "Not allowed by this answer" not in out
+
+
+def test_own_words_on_a_question_without_options_are_the_answer(tk, run):
+    root, tid = tk
+    tickets.ask(root, tid, "What is the shop called?", [], None, "agent:x")  # `orch ask` wants options
+    qid = tickets.load(root, tid)["questions"][0]["id"]
+    review.decide(root, tid, qid, "talk", None, {"words": {"text": "Snow & Sun"}}, by=ME, via="dashboard")
+    q = next(x for x in tickets.load(root, tid)["questions"] if x["id"] == qid)
+    assert q["answer"] == "Snow & Sun"
+    assert "Sent back" not in run("ticket", "show", tid)[1]
+
+
 def test_answer_digest_changed(tk, run):
     root, tid = tk
     q = _draft(run, tid)
@@ -713,7 +775,8 @@ def test_an_unmerged_pull_request_and_a_second_look_only_say_so(tk, run):
     for r in t["refs"]:  # as the pull-requests add-on keeps them
         r.update(kind="github-pr", status="ready to merge")
     assert review.check_card(t, root)["then"] == (
-        "The ticket is done, although pull request #12 is not merged yet. Nothing else starts."
+        "The ticket is done, although pull request #12 is not merged yet. Nothing else starts. "
+        "Nobody looks after the merge then."
     )
     lookreview.queue(root, tid, "the look of a page changed")
     t = tickets.load(root, tid)

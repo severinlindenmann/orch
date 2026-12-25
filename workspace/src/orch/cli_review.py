@@ -788,10 +788,11 @@ def _answered_tickets(root: Path, limit: int | None, out: list[dict]):
         yield t
 
 
-def _answered(root: Path, limit: int | None = None) -> list[dict]:
-    """Every answered card question, newest first; with `limit` only the newest `limit`."""
+def _answered(root: Path, limit: int | None = None, only: str | None = None) -> list[dict]:
+    """Every answered card question, newest first; with `limit` only the newest `limit`, with `only` those of
+    that ticket."""
     out: list[dict] = []
-    for stored in _answered_tickets(root, limit, out):
+    for stored in _answered_tickets(root, limit, out) if only is None else [tickets.load(root, only)]:
         t = history.shown_json(root, stored)
         if t.get("general") is True or not isinstance(t.get("id"), str):
             continue
@@ -813,6 +814,7 @@ def _answered(root: Path, limit: int | None = None) -> list[dict]:
                     "card": q.get("card") or {},
                     "shown": q.get("shown"),
                     "decision": q["decision"],
+                    **({"ideas": q["ideas"]} if isinstance(q.get("ideas"), list) else {}),
                 }
             )
     out.sort(key=lambda e: (e["at"] or "", e["id"]), reverse=True)
@@ -1151,9 +1153,10 @@ def _link(args, root: Path) -> None:
 
 
 def _tend(args, root: Path) -> None:
-    from orch import reviewer
+    from orch import ownpasses, reviewer
 
-    res = reviewer.run(root, dry_run=args.dry_run)
+    with ownpasses.one(root, "reviewer", 30.0):  # orch's own pass waits its turn (ORCH-5761)
+        res = reviewer.run(root, dry_run=args.dry_run)
     _out(args, res, reviewer.text(res, args.dry_run))
 
 

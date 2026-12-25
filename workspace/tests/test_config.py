@@ -47,7 +47,7 @@ def test_add_agent_and_choose_it(proj, run):
     code, out, _ = run("config", "get", "workspace.agent")
     assert out.strip() == "my-agent"
     code, out, err = run("config", "set", "workspace.agent", "nobody")
-    assert code == 2 and "No agent called 'nobody'" in err
+    assert code == 2 and "No helper called 'nobody'" in err
 
 
 def test_config_refuses_bad_input(proj, run):
@@ -302,7 +302,7 @@ def test_agents_test_not_installed_and_unknown(proj, run, capsys, fake_path):
     assert e.value.code == 1
     assert capsys.readouterr().out.strip() == "Codex is not installed."
     code, _, err = run("agents", "test", "nobody")
-    assert code == 2 and "No agent called" in err
+    assert code == 2 and "No helper called" in err
 
 
 RESERVED = [

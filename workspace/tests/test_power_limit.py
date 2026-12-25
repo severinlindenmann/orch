@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import cli, doctorpass, health, procs, services, setupcheck, stuck, worktrees
+from orch import cli, doctorpass, health, ownpasses, procs, services, setupcheck, stuck, worktrees
 from orch import needs as needs_mod
 
 SRC = Path(procs.__file__).resolve().parent
@@ -378,6 +378,7 @@ THROUGH_THE_BUDGET = {
     ("health.py", "soon"): ["logins", "--json"],
     ("doctorpass.py", "soon"): ["doctor", "pass", "--json"],
     ("setupcheck.py", "soon"): ["doctor", "workspace", "--json"],
+    ("ownpasses.py", "_start"): ["run", "own-passes", "--run", "watcher"],
     ("worktrees.py", "_spawn_clean"): ["copy", "clean"],
     ("renew.py", "start"): ["logins", "renew"],
     ("mcpweb.py", "start"): ["mcp", "signin", "docs", "--page", "work"],
@@ -448,6 +449,7 @@ def _spawners(ws, monkeypatch):
         ("health.py", "soon"): lambda: health.soon(ws, force=True),
         ("doctorpass.py", "soon"): lambda: _doctorpass_soon(ws),
         ("setupcheck.py", "soon"): lambda: setupcheck.soon(ws),
+        ("ownpasses.py", "_start"): lambda: ownpasses._start(ws, "watcher"),
         ("worktrees.py", "_spawn_clean"): lambda: worktrees._spawn_clean(ws, "--trash"),
         ("renew.py", "start"): lambda: _renew_start(ws, monkeypatch),
         ("mcpweb.py", "start"): lambda: _mcp_signin_start(ws, monkeypatch),
