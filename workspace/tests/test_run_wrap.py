@@ -327,6 +327,8 @@ def test_a_failed_step_says_why_in_the_ticket_history(proj, run, tmp_path, monke
     assert last["text"] == "The helper stopped with an error: Not logged in · Please run /login"
     assert last["by"] == "agent:claude"
     assert tickets.load(proj, tid)["status"] == "waiting"  # never left Working
+    (rec,) = tickets.load(proj, tid)["runs"]  # ORCH-5458: the run's own record says it too, as a field
+    assert rec["failed"] is True and rec["ended"]
 
 
 def test_failure_text_reads_the_tool_error_or_the_last_line():
@@ -429,6 +431,8 @@ def test_a_live_session_that_ends_says_so_in_the_history(proj, run, code, said):
     last = tickets.load(proj, tid)["history"][-1]
     assert (last["text"], last["by"]) == (said, "agent:claude")
     assert runs.read(proj, tid) is None
+    (rec,) = tickets.load(proj, tid)["runs"]
+    assert rec.get("failed") is (True if code else None)  # ORCH-5458: only a run that ended with an error
 
 
 def test_a_live_session_we_stopped_adds_no_end_line(proj, run):
@@ -440,6 +444,7 @@ def test_a_live_session_we_stopped_adds_no_end_line(proj, run):
         runs._write(proj, r)
     runs.wrap_live(proj, rec["run"], tid, "claude", [sys.executable, "-c", "raise SystemExit(1)"], None)
     assert not any("live session ended" in h["text"] for h in tickets.load(proj, tid)["history"])
+    assert "failed" not in tickets.load(proj, tid)["runs"][0]  # a stop is no error
 
 
 def test_the_holder_line_says_the_start_in_local_time():
@@ -633,6 +638,29 @@ def test_a_wrapper_crash_mid_loop_leaves_no_claim_and_no_working(proj, run, monk
         runs.wrap(proj, rec["run"], tid, "codex", ["codex"])
     assert runs.read(proj, tid) is None  # the claim went with the wrapper
     assert tickets.load(proj, tid)["status"] != "active"  # and the ticket is not left Working
+
+
+@pytest.mark.parametrize("got_going", [True, False])
+def test_a_stop_on_the_usage_limit_is_said_once_in_orchs_words(proj, run, monkeypatch, got_going):
+    """ORCH-5711: the tool's raw words (with its Upgrade link), the limit line and "The helper stopped before
+    the work was finished" stood under each other for one stop."""
+    said = "You've hit your usage limit. Upgrade: https://x.invalid"
+    out = json.dumps({"type": "result", "is_error": True, "result": said})
+    monkeypatch.setattr(runs, "_on_term", lambda *a: None)
+    monkeypatch.setattr(runs, "_run_turn", lambda *a, **k: (1, out))
+    tid = _ticket_with_check(proj, run)
+    if got_going:  # it goes on with an earlier conversation
+        tickets.record_session(proj, tid, "claude", "f88ec2ca-0930-42dd-9d5e-00fbbd59067d", runs.host())
+    rec = runs.claim(proj, tid, "human:t", "claude", "oneshot")
+    assert runs.wrap(proj, rec["run"], tid, "claude", ["claude"], resumed=got_going) == 1
+    t = tickets.load(proj, tid)
+    texts = [h["text"] for h in t["history"]]
+    line = "Stopped on the usage limit; it continues by itself in about an hour."
+    assert texts.count(line) == 1
+    assert not any("Upgrade" in x or "stopped with an error" in x or x == tickets.STOPPED_TEXT for x in texts)
+    assert t["status"] == ("ready" if got_going else "waiting")
+    if not got_going:
+        assert t["waiting_on"]["ref"] == line
 
 
 GO_ON = "Model moved up to Opus. Go on with the ticket."

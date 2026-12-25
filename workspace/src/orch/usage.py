@@ -546,6 +546,9 @@ def workspace_usage(root: Path, days: int = 30, environ: Mapping[str, str] | Non
     cost, secs = 0.0, 0
     team: dict = {}
     finished = 0
+    # the finished tickets a helper worked on, and their own cost and time: the "each" beside Tickets finished
+    # (the totals above hold the open tickets too, so they are no average of the finished ones)
+    finished_use = {"tickets": 0, "cost": 0.0, "seconds": 0}
     bases: dict = {}
     counted = list(_counted(root, cutoff))  # every unfinished ticket is in it, so the Stuck count below holds
     sharing = _Sharing(root, counted)
@@ -560,11 +563,13 @@ def workspace_usage(root: Path, days: int = 30, environ: Mapping[str, str] | Non
     for t in counted:
         who = _who(t.get("owner"))
         status = t.get("status")
+        done_now = False
         if status not in ("done", "dropped"):
             team.setdefault(who, _member())["open"] += 1
         elif status == "done" and str(t.get("done_at") or t.get("updated_at") or "") >= cutoff:
             team.setdefault(who, _member())["finished"] += 1
             finished += 1
+            done_now = True
         if str(t.get("updated_at") or t.get("created_at") or "") < cutoff:
             continue
         m = t.get("model")
@@ -577,6 +582,10 @@ def workspace_usage(root: Path, days: int = 30, environ: Mapping[str, str] | Non
             continue
         cost += r["cost"]
         secs += r["seconds"]
+        if done_now:
+            finished_use["tickets"] += 1
+            finished_use["cost"] = round(finished_use["cost"] + r["cost"], 4)
+            finished_use["seconds"] += r["seconds"]
         member = team.setdefault(who, _member())
         member["cost"] = round(member["cost"] + r["cost"], 4)
         member["seconds"] += r["seconds"]
@@ -611,6 +620,7 @@ def workspace_usage(root: Path, days: int = 30, environ: Mapping[str, str] | Non
         "cost": round(cost, 2),
         "seconds": secs,
         "finished": finished,
+        "finished_use": finished_use,
         "stuck": stuck,
         # ORCH-189 manager view: per owner ("" = nobody), finished in the window, open now, helper time, money
         "team": [
@@ -684,7 +694,8 @@ def range_words(rng: object) -> str:
 
 
 def _short(v: int) -> str:
-    return f"{v / 1_000_000:.1f}M" if v >= 1_000_000 else f"{v / 1000:.1f}k" if v >= 1000 else str(v)
+    # 999,950 and up rounds to a million: "1.0M", never "1000.0k"
+    return f"{v / 1_000_000:.1f}M" if v >= 999_950 else f"{v / 1000:.1f}k" if v >= 1000 else str(v)
 
 
 def duration(seconds: object) -> str:

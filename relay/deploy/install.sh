@@ -6,6 +6,13 @@ umask 077
 [ "$#" -ge 1 ] && [ "$#" -le 3 ] || { echo "Usage: $0 <binary> <private-ip> <https://public-host>" >&2; exit 1; }
 BIN="$1"; IP="${2:-127.0.0.1}"
 ORIGIN="${3:-${ORCH_RELAY_PUBLIC_ORIGIN:-}}"
+# Root writes, chowns and chmods these files below: never through a link put in their place (ORCH-5170).
+no_links() {
+    for f in env master.key admin-token relay.caddy; do
+        [ ! -L "/etc/orch-relay/$f" ] || { echo "/etc/orch-relay/$f is a link; the installer does not follow it. Look where it points, put the real file in its place, then run this again." >&2; exit 1; }
+    done
+}
+no_links
 # Never source the settings file: it contains values, not shell commands.
 if [ -f /etc/orch-relay/env ]; then
     ORIGIN=$(sed -n 's/^ORCH_RELAY_PUBLIC_ORIGIN=//p' /etc/orch-relay/env)
@@ -38,7 +45,11 @@ esac
 [ -f "$BIN" ] || { echo "Binary not found; pass the downloaded orch-relay binary as argument 1." >&2; exit 1; }
 
 id orch-relay >/dev/null 2>&1 || useradd --system --home /var/lib/orch-relay --shell /usr/sbin/nologin orch-relay
-install -d -o orch-relay -g orch-relay -m 0750 /var/lib/orch-relay /etc/orch-relay
+install -d -o orch-relay -g orch-relay -m 0750 /var/lib/orch-relay
+# The settings folder belongs to root (older installs gave it to orch-relay): the service reads it and can put
+# nothing in it. Looked at again now that nobody else can change it.
+install -d -o root -g orch-relay -m 0750 /etc/orch-relay
+no_links
 install -d -m 0755 /opt/orch/bin && install -m 0755 "$BIN" /opt/orch/bin/orch-relay
 [ -f /etc/orch-relay/master.key ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /etc/orch-relay/master.key
 [ -f /etc/orch-relay/admin-token ] || head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n' > /etc/orch-relay/admin-token
