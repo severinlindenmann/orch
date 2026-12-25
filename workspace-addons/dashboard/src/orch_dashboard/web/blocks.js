@@ -594,12 +594,43 @@ const OrchBlocks = (() => {
     s.append(icon(ic), long && k === 'no' ? word + ' (your admin decides)' : word);
     return s;
   }
-  function wscRights(title, set) {
+  // ORCH-4462: on "<name> may" the person gives or takes back the Always for one right. The server takes these two
+  // only with the signed-in person's grant; the block's ids are checked here and again there.
+  const WSC_ACTION = {tasks: 'make_ticket', work: 'start_ticket'};
+  async function wscAlways(btn, w, k, ids) {
+    btn.disabled = true;
+    let ok = true, why = '';
+    try {
+      const calls = ids.length ? ids.map(g => ['contact.take_back', {grant: g}]) : [['contact.give_always', {peer: w.id, action: WSC_ACTION[k]}]];
+      for (const [op, args] of calls) {
+        const r = await window.orchAct(op, args);
+        if (r?.ok) continue;
+        ok = false;
+        try { why = String(JSON.parse(r?.text || '{}').error || ''); } catch { why = ''; }  // the server's own reason
+      }
+    } catch { ok = false; }
+    if (!ok) { btn.disabled = false; window.orch.toast(why && why.length <= 160 ? why : 'Could not change it. Try again.', 'error'); return; }
+    window.orch.toast(ids.length ? w.name + ' asks you again.' : w.name + ' no longer asks you for this.', 'ok');
+  }
+  function wscAlwaysButton(w, k, label) {
+    if (typeof window.ORCH_SNAPSHOT !== 'undefined') return null;   // a read-only copy changes nothing
+    const ids = arr((w.always || {})[k]).filter(g => /^g_[a-z0-9]{16}$/.test(String(g)));
+    const state = (w.they || {})[k];
+    if (!ids.length && state !== 'ask' && state !== 'yes') return null;
+    const btn = el('button', 'btn outline sm', ids.length ? 'Take back' : 'Always allow'); btn.type = 'button';
+    btn.setAttribute('aria-label', (ids.length ? 'Take back: ' : 'Always allow: ') + label + ' by ' + w.name);
+    on(btn, 'click', () => wscAlways(btn, w, k, ids));
+    return btn;
+  }
+  function wscRights(title, set, w) {
     const box = el('div', 'wsc-rights'), ul = el('ul');
     box.append(el('h4', 'eyebrow', title));
     for (const [k, label, ic] of WSC_RIGHTS) {
       const li = el('li', 'wsc-right'), l = el('span', 'wsc-right-l');
-      l.append(icon(ic), label); li.append(l, wscState((set || {})[k])); ul.append(li);
+      l.append(icon(ic), label); li.append(l, wscState((set || {})[k]));
+      const act = w && wscAlwaysButton(w, k, label);
+      if (act) li.append(act);
+      ul.append(li);
     }
     box.append(ul);
     if (WSC_RIGHTS.every(([k]) => (set || {})[k] === 'no')) box.append(el('p', 'meta wsc-admin', 'Your admin decides.'));
@@ -651,7 +682,7 @@ const OrchBlocks = (() => {
         else tg.append(el('span', 'badge dashed', 'No tags yet'));
         const both = el('p', 'wsc-both' + (w.messages === 'both' ? '' : ' is-not'));
         both.append(icon('send'), icon('file'), el('span', '', WSC_MSG[w.messages] || WSC_MSG.none));
-        const two = el('div', 'wsc-rights2'); two.append(wscRights('You may', w.you), wscRights(w.name + ' may', w.they));
+        const two = el('div', 'wsc-rights2'); two.append(wscRights('You may', w.you), wscRights(w.name + ' may', w.they, w));
         body.append(tg, both, two);
         if (w.last) { const p = el('p', 'meta wsc-last'); p.append(shownLink2(w.link) ? linked('', w.link, ['Last message ' + w.last]) : 'Last message ' + w.last); body.append(p); }
         const foot = el('footer', 'wsc-card-f');

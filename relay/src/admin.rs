@@ -159,6 +159,7 @@ pub fn router(app: AppState) -> Router {
             "/admin/api/groups/:id",
             axum::routing::patch(edit_group).delete(del_group),
         )
+        .route("/admin/api/talk-limits", get(talk_limits).put(put_talk_limit))
         .route("/admin/api/rules", get(get_rules).put(put_rules))
         .route("/admin/api/messages", get(messages))
         .route("/admin/api/messages/busiest", get(busiest))
@@ -646,6 +647,7 @@ async fn del_ws(
         "DELETE FROM rules WHERE from_id=?1 OR to_id=?1",
         "DELETE FROM assign WHERE ws=?1",
         "DELETE FROM ws_group WHERE ws=?1",
+        "DELETE FROM talk_limits WHERE a=?1 OR b=?1",
         "DELETE FROM connect_codes WHERE workspace=?1",
         "DELETE FROM sign_key_change WHERE ws=?1",
         "DELETE FROM sign_key_ended WHERE ws=?1",
@@ -714,6 +716,31 @@ async fn list_groups(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Valu
     guard(&app, &h)?;
     let c = app.db.lock().unwrap();
     Ok(Json(groups::list(&c)?))
+}
+
+async fn talk_limits(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
+    guard(&app, &h)?;
+    let c = app.db.lock().unwrap();
+    Ok(Json(groups::talk_limits(&c)?))
+}
+
+async fn put_talk_limit(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    body: Bytes,
+) -> Res<Json<Value>> {
+    guard(&app, &h)?;
+    let v = parse_body(&body)?;
+    let mut c = app.db.lock().unwrap();
+    let tx = c.transaction()?;
+    let (pair, affected) = groups::set_talk_limit(&tx, &v)?;
+    if !affected.is_empty() {
+        store::bump_and_hint(&tx, &app.key, &affected)?;
+    }
+    tx.commit()?;
+    drop(c);
+    app.notify.notify_waiters();
+    Ok(Json(pair))
 }
 
 async fn add_group(

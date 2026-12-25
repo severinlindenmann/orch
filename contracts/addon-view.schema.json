@@ -354,6 +354,29 @@
             "messages": { "enum": ["both", "out", "in", "none"], "description": "Messages and files: both ways, only from here to it (out), only from it to here (in), or none." },
             "you": { "$ref": "#/$defs/rights", "description": "What this workspace may do there." },
             "they": { "$ref": "#/$defs/rights", "description": "What it may do here." },
+            "always": {
+             "type": "object",
+             "additionalProperties": false,
+             "description": "The live Always of this workspace here, per right, by grant id (added ORCH-4462): the card offers Take back for a right that has ids and Always allow for one it is asked for.",
+             "properties": {
+              "tasks": {
+               "type": "array",
+               "maxItems": 8,
+               "items": {
+                "type": "string",
+                "pattern": "^g_[a-z0-9]{16}$"
+               }
+              },
+              "work": {
+               "type": "array",
+               "maxItems": 8,
+               "items": {
+                "type": "string",
+                "pattern": "^g_[a-z0-9]{16}$"
+               }
+              }
+             }
+            },
             "link": { "$ref": "#/$defs/link", "description": "app:chat/<workspace id>: its conversation in Chat." },
             "last": { "$ref": "#/$defs/text", "maxLength": 40, "description": "When the last message went or came, in words." }
           }

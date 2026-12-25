@@ -107,3 +107,32 @@ test('with the relay away no card and no phone says online or offline (ORCH-5125
   assert.equal(root.cls('wsc-card').length, 2);   // the cards and their rights stay
   assert.doesNotMatch(words(root), /Online|Offline|Last seen/);
 });
+
+test('what a workspace may do here has Always allow or Take back, and You may has no button (ORCH-4462)', async () => {
+  const b = block();
+  b.items[1].always = {tasks: ['g_0123456789abcdef', 'not-an-id']};
+  const calls = [];
+  window.orchAct = async (op, args) => { calls.push([op, args]); return {ok: true}; };
+  window.orch = {toast: () => {}};
+  const [f, m] = draw(b).cls('wsc-card');
+  const buttons = card => card.cls('wsc-rights')[1].querySelectorAll('button');
+  assert.equal(f.cls('wsc-rights')[0].querySelectorAll('button').length, 0);
+  assert.deepEqual(buttons(f).map(words), ['Always allow', 'Always allow']);
+  assert.deepEqual(buttons(m).map(words), ['Take back', 'Always allow']);
+  await buttons(f)[1].on.click();
+  await buttons(m)[0].on.click();
+  assert.deepEqual(calls, [
+    ['contact.give_always', {peer: 'ws_aaaaaaaaaa', action: 'start_ticket'}],
+    ['contact.take_back', {grant: 'g_0123456789abcdef'}],
+  ]);
+});
+
+test('a right the admin does not allow has no Always button, and a shared copy has none at all', () => {
+  const b = block();
+  b.items[0].they = {tasks: 'no', work: 'no'};
+  assert.equal(draw(b).cls('wsc-card')[0].querySelectorAll('button').filter(x => /Always|Take/.test(words(x))).length, 0);
+  window.ORCH_SNAPSHOT = {};
+  try {
+    assert.equal(draw(block()).querySelectorAll('button').filter(x => /Always allow|Take back/.test(words(x))).length, 0);
+  } finally { delete window.ORCH_SNAPSHOT; }
+});
