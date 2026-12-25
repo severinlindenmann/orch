@@ -4,7 +4,7 @@ module.exports = {
   name: 'Factory: a helper that stopped before the first draft is started again from the order',
   covers: ['run.start'],
   async run({ page, open, reload, act, must, shot, orch, orchAsPerson, addonOn, addonOff, until, slowOk }) {
-    addonOn('factory');
+    await addonOn('factory');
     slowOk(/^\/addon\/factory\/api\/(order\/t_[a-z0-9]+(\/draft\/\d+)?|home)$/);
     await open('#home');
     await until(s => (s.addons || []).some(a => a.name === 'factory'), 'Factory on');

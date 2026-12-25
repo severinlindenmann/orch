@@ -40,7 +40,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const readline = require('node:readline');
-const { spawn, execFileSync } = require('node:child_process');
+const { spawn, execFile, execFileSync } = require('node:child_process');
 const catalogue = require('./catalogue.cjs');
 const spareMac = require('../../../scripts/spare_mac.cjs');
 const spare = require('./spare.cjs');
@@ -403,11 +403,19 @@ function tools(page, srv, rec, shots = null) {
     },
     /** the page server checks for a newer orch at most every 10 minutes: forget its last answer */
     forgetUpdateInfo: () => srv.forgetUpdateInfo(),
-    /** turn on an add-on of this checkout that server.py installed (a person's consent here, then on) */
-    addonOn(name) {
+    /** turn on an add-on of this checkout that server.py installed (a person's consent here, then on). Await it: its
+     *  setup can take half a minute (browse), and a command that blocks the runner that long stops the clock of the other
+     *  lane too: its waits ran out although its page was ready (m-setup-link-door beside n-browser-places) */
+    async addonOn(name) {
       t.python('import sys; from pathlib import Path; from orch import addons; addons.record_consent(Path(sys.argv[1]), sys.argv[2])',
         path.join(srv.dir, 'Pilatus'), name);
-      return t.orchAsPerson('addon', 'add', name, '--project-only');
+      const words = ['addon', 'add', name, '--project-only'];
+      return new Promise((done, no) => {
+        const child = execFile('env', [...envArgs(runEnv(srv.dir)), ...UV_RUN, 'python', '-I', '-c', AT_TERMINAL, ...words],
+          { cwd: path.join(srv.dir, 'Pilatus'), encoding: 'utf8', timeout: 120000 }, (e, out) => (e ? no(e) : done(out)));
+        child.stdin.end();
+        child.stderr.pipe(process.stderr, { end: false });
+      });
     },
     /** turn an add-on off again (as the person) and wait until the page's state no longer lists it; the page may still
      *  ask once for that add-on's view in the meantime (its state lags a poll), and that 404 is not counted as an error */

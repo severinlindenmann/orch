@@ -545,3 +545,20 @@ test('after a click-through every file of the demo home is as seeded, except wha
     assert.deepEqual(restore(), [], 'as seeded again');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('turning an add-on on does not stop the clock of the other lane', { skip: process.platform === 'win32' }, async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-addon-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'Pilatus'));
+    fs.mkdirSync(path.join(dir, 'bin'));
+    // a stand-in uv: only the add-on's own setup is slow
+    fs.writeFileSync(path.join(dir, 'bin', 'uv'), '#!/bin/sh\ncase " $* " in *" addon add browse "*) sleep 1; echo ready ;; *" addon add broken "*) exit 3 ;; esac\n', { mode: 0o755 });
+    const t = tools({}, { dir, base: 'http://127.0.0.1:1', ids: {} }, {});
+    let ticks = 0;
+    const turning = t.addonOn('browse'), clock = setInterval(() => { ticks++; }, 50);
+    try { assert.equal((await turning).trim(), 'ready'); } finally { clearInterval(clock); }
+    assert.ok(ticks >= 5, `the other lane's clock went on meanwhile: ${ticks} ticks`);
+    await assert.rejects(t.addonOn('broken'), 'an add-on that does not turn on still fails the click-through');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
