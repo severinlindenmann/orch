@@ -900,6 +900,11 @@ def _plain_link(v: str) -> bool:
 def _value_shape(value: str) -> bool:
     """Does the text after a secret name's separator have the shape of a value (see _REF)?"""
     v = value.strip()
+    if (m := _TRIPLE.match(v)) is not None:
+        # password = """hunter2""": a text in three quotes (TOML, Python) is the value it holds, closed on
+        # its line or not (ORCH-5604). An empty one, or one that opens a block, holds none on this line.
+        end = _triple_end(v, m.group(1), m.end())
+        return not _names_a_value(v[m.end() : end if end >= 0 else len(v)].strip().rstrip("\\"))
     if (q := _quoted(v)) is not None:
         if not q[0] and _DOUBLED.match(v) is not None:
             return _value_shape(v[2:])  # ""hunter2"": the shell joins it to hunter2 (ORCH-2571)
@@ -985,8 +990,32 @@ def _dummy_cookie(value: str) -> bool:
     return seen
 
 
-# an empty pair of quotes with a word right after it (not a third quote: a docstring)
+# an empty pair of quotes with a word right after it (not a third quote: that is _TRIPLE)
 _DOUBLED = re.compile(r"""(["'])\1(?=[^\s,;:)\]}+"'`])""")
+# ORCH-5604: three quotes open a text (TOML's multi-line string, Python's), with Python's prefix letters
+_TRIPLE = re.compile(r"""(?:(?<!\w)[rRbBuUfF]{1,2})?+(\"{3}|'{3})""")
+# three or more words of letters only, with the marks of a sentence: what a docstring holds, never a key
+_PLAIN_WORDS = re.compile(r"(?:\(?+[^\W\d_]++(?:[-'’][^\W\d_]++)*+[).,;:!?]*+(?:\s++|\Z)){3,}+")
+# a name, its separator and three quotes that open a block at the end of the line: the value is below
+_TRIPLE_OPEN = re.compile(
+    r"""(?<![\w.-])([\w.-]++)["'`\]]*+\s*+(?:=>|:=|[?+]?=|:)\s*+"""
+    r"""(?:(?<!\w)[rRbBuUfF]{1,2})?+(\"{3}|'{3})[ \t\r\\]*+\Z"""
+)
+
+
+def _triple_end(s: str, q: str, pos: int = 0) -> int:
+    """Where the three quotes q close a text in s (from pos), or -1. Three quotes with a backslash right
+    before them (an odd number) start with an escaped quote and close nothing: the text goes on."""
+    while (i := s.find(q, pos)) >= 0:
+        back = i
+        while back > pos and s[back - 1] == "\\":
+            back -= 1
+        if (i - back) % 2 == 0:
+            return i
+        pos = i + 1
+    return -1
+
+
 FENCED = "fenced"  # a line of a fenced code block in a text: read as code, a bare digit word a value
 
 
@@ -1051,8 +1080,17 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
         value = t[start:]
     if _DOUBLED.match(t, start) is not None:  # an empty pair before the value: it goes on after the pair
         value = t[start:]
-    words_after = value.split()
-    if sep == ":" and len(words_after) >= 3 and _quoted(value.strip()) is None:
+    prose = value
+    if (m := _TRIPLE.match(t, start)) is not None:  # three quotes: the value is the text they hold
+        value = prose = t[start:]
+        end = _triple_end(t, m.group(1), m.end())
+        held = t[m.end() : end].strip() if end >= 0 else ""
+        if _PLAIN_WORDS.fullmatch(held) is not None and _LETTER_RUN.search(held) is None:
+            # `token: """The token of the person."""`: three or more plain words (a docstring) get the
+            # prose rule below as if the quotes were not there; a digit or a mark in them and they are a value
+            prose = held
+    words_after = prose.split()
+    if sep == ":" and len(words_after) >= 3 and _quoted(prose.strip()) is None:
         from orch import phone_view
 
         # ORCH-2544: only words that start with a plain word are prose; a value followed by words is a value
@@ -1561,6 +1599,44 @@ def find(
         if nxt and not nxt.startswith(("```", "~~~")) and _LABEL_LINE.fullmatch(raw) is not None:
             if line_hit(raw.rstrip() + " " + nxt):
                 found[(n + 1, "secret-value")] = None
+    # ORCH-5604: three quotes that open a block after a secret name (`password = """`), the value below:
+    # each line of the block, up to its closing quotes, is read as one closed text on the name's line and
+    # reported on its own line. Blank lines and a placeholder line before the value do not end the block,
+    # and there is no cap on its length: a block is read once, the scan goes on after it.
+    # A block is judged against its name, separator and quotes only (of a name over 80 characters the end
+    # that is a secret name too, so the work per line stays small), and what follows its closing quotes on
+    # their line can open the next one.
+    n, tail = 0, None
+    while (code or shape) and (tail is not None or n < len(lines) - 1):
+        if tail is None:
+            n += 1
+            raw = lines[n - 1]
+        else:
+            raw, tail = tail, None
+        if '"""' not in raw and "'''" not in raw:
+            continue
+        o = _TRIPLE_OPEN.search(raw)
+        if o is None or n in flagged or not phone_view.secret_name(o.group(1)):
+            continue
+        name = o.group(1)
+        if len(name) > 80:
+            name = next((p for p in (name[-80:], name[:80]) if phone_view.secret_name(p)), "")
+        head = name + raw[o.end(1) : o.end(2)]
+        while n < len(lines):
+            n += 1
+            end = _triple_end(lines[n - 1], o.group(2))
+            held = (lines[n - 1] if end < 0 else lines[n - 1][:end]).strip().rstrip("\\").strip()
+            if held and n not in flagged and (n, "secret-value") not in found:
+                # no end of a long name is a secret name: every line that names no value counts
+                if (
+                    line_hit(head + held + o.group(2), FENCED if n in fenced else code)
+                    if name
+                    else not _names_a_value(held)
+                ):
+                    found[(n, "secret-value")] = None
+            if end >= 0:
+                tail = lines[n - 1][end + 3 :]
+                break
     # the value on the next line (ORCH-2499), read as one line, reported on the value's line; in a web page
     # the script code at the end of one line and at the start of the next (a tag may stand before or after it)
     if code or scripts:
@@ -1601,6 +1677,83 @@ def find(
             except Exception:  # noqa: BLE001 - never a pass
                 found[(1, "stored-key")] = None
     return [{"kind": k, "line": ln} for (ln, k) in sorted(found)]
+
+
+_PROSE_SUFFIXES = frozenset(".md .markdown .rst".split())
+_HUNK = re.compile(r"@@ -\d{1,9}(?:,(\d{1,9}))? \+\d{1,9}(?:,(\d{1,9}))? @@")
+# a page's tag on one line, not a script's: `<div data-key="start-line" class="menu">`
+_TAG = re.compile(r"<(?!/?script\b)[A-Za-z](?:[^<>\"']|\"[^\"]*+\"|'[^']*+')*+>", re.I)
+_TAG_ATTR = re.compile(r"""(?<![^\s"'<>/=])[^\s"'<>/=]++\s*+=\s*+(?:"[^"]*+"|'[^']*+'|[^\s"'<>]++)""")
+# a web address in a text whose value is left out: `/inbox/<id>?token=whk_…&name=…`
+_LEFT_OUT = re.compile(r"[?&][\w-]{1,40}+=(?:[A-Za-z]{1,8}_)?(?:…|\.\.\.)(?=[&`'\")\s]|\Z)")
+
+
+def find_in_diff(diff: str, root: Path | None = None) -> list[dict]:
+    """find() for a git diff that goes to a reviewer, lines counted in the diff (ORCH-5039). The token
+    patterns and the stored keys read every line. The guess by name and value (`password: x`) reads each hunk
+    as a file scan reads its file (is_code, is_markup, is_style by the name): in code, pages, style sheets and
+    docs only the added and removed lines, in every other file (.env, YAML, JSON, shell) the unchanged ones
+    too. The code of a test file (is_test) is left out: its passwords are made up. The attributes of a page's
+    tags are read as code, as in a .vue file. A hunk is as long as its header says, so an added line that
+    looks like a header stays a line of its file. Every other line (headers, commit marks, anything
+    unreadable) is read as text."""
+    found = {(f["line"], f["kind"]) for f in find(diff, root, labels=False, shape=True)}
+    lines = diff.split("\n")
+
+    def scan(part: list[int], name: str | None, marks: str = "", cut: int = 1) -> None:
+        """part: line numbers in the diff; marks: the lines whose hits count (none given: all); cut: the
+        +, - or blank in front of a hunk's line."""
+        rows = [(n, _LEFT_OUT.sub("", lines[n - 1][cut:])) for n in part]
+        ways = [(rows, is_code(name))]
+        if is_markup(name):  # each attribute by itself: a page's long line holds many tags
+            attrs = [(n, a) for n, t in rows for tag in _TAG.findall(t) for a in _TAG_ATTR.findall(tag)]
+            # only what is read as an attribute leaves the text
+            text_rows = [(n, _TAG.sub(lambda m: _TAG_ATTR.sub(" ", m.group()), t)) for n, t in rows]
+            ways = [(text_rows, False), (attrs, True)]
+        for read, code in ways:
+            text = "\n".join(t for _, t in read)
+            for h in find(text, shape=True, code=code, markup=is_markup(name), style=is_style(name)):
+                n = read[h["line"] - 1][0]
+                if not marks or lines[n - 1][:1] in marks:
+                    found.add((n, h["kind"]))
+
+    rest: list[int] = []
+    name = None
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        i += 1
+        rest.append(i)
+        if raw.startswith("diff --git "):
+            name = None
+        elif raw.startswith(("--- ", "+++ ")) and raw[4:] != "/dev/null":
+            # git ends a name with a blank by a tab and quotes one with umlauts
+            name = raw[4:].rstrip("\r\t").strip('"')
+        m = _HUNK.match(raw)
+        if m is None:
+            continue
+        olds, news = (int(g) if g is not None else 1 for g in m.groups())
+        before: list[int] = []  # the file's old text
+        after: list[int] = []  # and its new one
+        while i < len(lines) and (olds > 0 or news > 0) and lines[i][:1] in ("+", "-", " ", "\\"):
+            mark = lines[i][:1]
+            i += 1
+            olds -= mark in ("-", " ")
+            news -= mark in ("+", " ")
+            if mark in ("-", " "):
+                before.append(i)
+            if mark in ("+", " "):
+                after.append(i)
+        program = is_code(name) or is_markup(name) or is_style(name)
+        if program or Path(name or "").suffix.lower() in _PROSE_SUFFIXES:
+            if not (is_code(name) and is_test(name)):
+                scan(before, name, "-")
+                scan(after, name, "+")
+        else:
+            scan(before, name)
+            scan(after, name)
+    scan(rest, None, cut=0)
+    return [{"kind": k, "line": ln} for ln, k in sorted(found)]
 
 
 # the secret name right before a value: the name, a closing quote or bracket, the separator and an opening
