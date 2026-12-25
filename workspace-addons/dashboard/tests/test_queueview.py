@@ -183,6 +183,8 @@ def test_gather_names_a_ticket_in_review_that_another_one_waits_for(ws):
     core.wait(ws, second["id"], None, f"ticket:{first['id']}", "human:Test", event="done")
     out = queueview.load_queue(ws)
     assert [(a["on"], a["on_title"]) for a in out["after"]] == [(first["id"], "Write the text")]
+    # Move to To do on it needs its revision, also before the page's state lists the ticket
+    assert out["after"][0]["on_revision"] == core.load(ws, first["id"])["revision"]
 
 
 def test_changing_one_wait_the_way_the_page_does_keeps_the_other_waits(ws):
@@ -233,6 +235,22 @@ def test_picks_wait_while_start_by_themselves_is_off_or_held_and_quiet_helpers_n
         target={"target": 2, "held": "automation is paused"}, picks=[{"id": "t_pick1"}], tickets=tickets
     )
     assert queueview.build(held)["line"][0]["off"] == "held"
+
+
+def test_picks_wait_while_nothing_here_starts_them():
+    """ORCH-5761: the switch is on, but Automation does not run: no time is promised."""
+    on = {"dispatcher": True, "auto_max": 3, "live_max": None}
+    f = {"picks": [{"id": "t_pick1"}], "tickets": [tk("t_pick1")]}
+    row = queueview.build(facts(settings={**on, "runs": False}, **f))["line"][0]
+    assert row["off"] == "idle" and row.get("at") is None
+    for runs in (True, None):  # it runs; an older core that cannot say
+        assert "off" not in queueview.build(facts(settings={**on, "runs": runs}, **f))["line"][0]
+
+
+def test_gather_says_whether_something_here_starts_tickets(ws):
+    from orch import ownpasses
+
+    assert queueview.gather(ws)["settings"]["runs"] is ownpasses.runs_here(ws) is False
 
 
 def test_a_full_helper_limit_is_said():

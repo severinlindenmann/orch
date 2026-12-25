@@ -104,8 +104,9 @@ def test_home_lists_orders_in_every_phase(ws, run, srv, proposal):
     order, _ = started(ws, run)
     code, home, r = get(srv, "/api/home")
     assert code == 200 and r.getheader("Cache-Control") == "no-store"
-    assert set(home) == {"generated_at", "orders", "autopilot", "day_limit", "watcher", "workspace"}
+    assert set(home) == {"generated_at", "orders", "autopilot", "day_limit", "watcher", "paused", "workspace"}
     assert home["autopilot"] is None and home["day_limit"] is None and home["watcher"] is False
+    assert home["paused"] is None
     by = {o["id"]: o for o in home["orders"]}
     assert all(ORDER_KEYS <= set(o) for o in by.values())
     assert by[draft]["phase"] == "draft" and by[draft]["open"] is None and by[draft]["line"] == []
@@ -881,7 +882,8 @@ def test_page_script_never_writes_html():
     js = (Path(__file__).resolve().parents[1] / "src/orch_factory/web/factory.js").read_text(encoding="utf-8")
     assert not re.search(r"innerHTML|outerHTML|insertAdjacent|document\.write|srcdoc|eval\(|new Function", js)
     for target in re.findall(r"""['"](/#[a-z-]+)""", js):
-        assert target in ("/#ticket", "/#chat", "/#settings", "/#sign-in"), target
+        assert target in ("/#ticket", "/#chat", "/#settings", "/#sign-in", "/#home"), target
+    assert js.count("/#home") == 1  # the paused notice: Home has the Turn on (ORCH-5113)
     # the one Settings link goes to Factory's own part of Settings (D6, ORCH-2315)
     assert "'/#settings/addons/factory'" in js
 
@@ -1403,6 +1405,67 @@ def test_other_waits_and_a_running_factory_never_name_the_workspace(ws, run, srv
     }  # your answer comes first
 
 
+def test_a_paused_workspace_says_so_at_once_on_the_list_and_the_order(ws, run, srv, monkeypatch):
+    """ORCH-5113: while automation is paused the page said Factory starts the helper again in a few minutes, and after
+    the first refused start a terminal command."""
+    from test_flow import edit
+
+    from orch_factory import watch
+
+    monkeypatch.setattr(pageapi, "_watcher_on", lambda root: True)
+    paused = {"reason": "Disk almost full"}
+    monkeypatch.setattr(pageapi, "_paused", lambda root: paused)
+    order, _ = started(ws, run)
+    both = lambda: [_home_row(srv, order)["waiting"], get(srv, f"/api/order/{order}")[1]["waiting"]]
+    assert both() == [{"kind": "paused"}] * 2  # at once, before any start was refused
+    assert get(srv, "/api/home")[1]["paused"] == paused
+    assert _home_row(srv, order)["next_stop_at"] is None
+    (ws / "fail-run").write_text("Automation is paused in this workspace. Turn it back on with: orch resume.")
+    assert watch.once(ws) == [] and watch.held(Store(ws))
+    assert both() == [{"kind": "paused"}] * 2  # never the terminal command
+    run("next", order)
+    tid = run("crew", "add", order, "booking-form")["ticket"]
+    until = "2026-11-17T20:25:00+01:00"
+    edit(ws, tid, lambda t: t.update(status="waiting", waiting_on={"kind": "time", "until": until}))
+    assert both() == [{"kind": "paused"}] * 2  # the time alone does not move it on
+    edit(ws, tid, lambda t: t.update(questions=[{"id": "q1", "text": "Which colour?", "answer": None}]))
+    assert both() == [{"kind": "you", "paused": True, "task": "Booking form"}] * 2
+    edit(ws, tid, lambda t: t.update(status="active", questions=[], waiting_on=None))
+    assert both() == [None, None]  # a helper that works already goes on
+    edit(ws, tid, lambda t: t.update(status="ready"))
+    paused = None  # turned on again: the old refusal is no reason any more
+    assert both() == [{"kind": "idle"}] * 2
+    assert get(srv, "/api/home")[1]["paused"] is None
+
+
+def test_the_pause_is_read_from_the_core(tmp_path, monkeypatch):
+    import sys
+    from types import ModuleType
+
+    brake = ModuleType("orch.brake")
+    orch = ModuleType("orch")
+    orch.brake = brake
+    monkeypatch.setitem(sys.modules, "orch", orch)
+    monkeypatch.setitem(sys.modules, "orch.brake", brake)
+    for rec, said in (
+        (None, None),
+        ({"by": "human:a"}, {"reason": ""}),
+        ({"reason": "Disk almost full."}, {"reason": "Disk almost full"}),
+    ):
+        brake.paused = lambda root, rec=rec: rec
+        assert pageapi._paused(tmp_path) == said
+    del brake.paused  # an older core
+    assert pageapi._paused(tmp_path) is None
+
+
+def test_the_pause_notice_leads_to_the_dashboards_own_turn_on():
+    js = _page_js()
+    assert "if (homeData.paused) next.push(pausedNotice(homeData.paused));" in js
+    body = js[js.index("function pausedNotice(paused)") : js.index("function showNotices(")]
+    assert "'Automation is paused'" in body and "link('Turn it on from Home', '/#home')" in body
+    assert "orch resume" not in js
+
+
 def test_a_stopped_factory_says_where_and_who_starts_it_with_no_button():
     js = _page_js()
     body = js[js.index("function stopped(workspace)") : js.index("function showNotices(")]
@@ -1705,7 +1768,7 @@ def test_next_pause_estimate_keeps_the_pace_in_bounds_and_waits_for_nothing_else
         assert pa._next_stop_at(d, None) == "2026-11-25T10:30:00Z"  # 2 tasks x 30 min x pace 0.5 (the floor)
         assert pa._next_stop_at({**d, "used": 1000}, None) == "2026-11-25T13:00:00Z"  # pace 3 at most
         assert pa._next_stop_at(d, {"kind": "starting"}) == "2026-11-25T10:30:00Z"
-        for kind in ("you", "time", "ticket", "held", "watcher", "stuck", "idle"):
+        for kind in ("you", "time", "ticket", "paused", "held", "watcher", "stuck", "idle"):
             assert pa._next_stop_at(d, {"kind": kind}) is None, kind
         assert pa._next_stop_at({**d, "open": {"n": 1}}, None) is None
         done = [{**x, "state": "done"} if x["stop"] else x for x in d["line"]]

@@ -225,17 +225,26 @@ enum VoicePlayState: Equatable {
     }
 }
 
-struct OwnVoiceBubble: View {
+struct OwnVoiceBubble: View, Equatable {
     let item: ConvItem
     let conversationLanguage: String
     let onRetry: () -> Void
     let onDiscard: () -> Void
     var onReply: (() -> Void)? = nil
     var waitNote: String? = nil
+    var readOnly = false
+    /// The day the time stamp is written for, as in `MessageBubble`.
+    var day = Date.distantPast
     @Environment(AppModel.self) private var model
     @State private var player = NotePlayer()
     @State private var loadFailed = false
     @State private var reload = 0
+
+    /// The closures do the same for the same message, so they are left out (ORCH-4238).
+    nonisolated static func == (a: OwnVoiceBubble, b: OwnVoiceBubble) -> Bool {
+        a.item == b.item && a.conversationLanguage == b.conversationLanguage && a.waitNote == b.waitNote
+            && a.readOnly == b.readOnly && a.day == b.day
+    }
 
     private var duration: Double {
         item.attachments.first(where: { $0.kind == .voice })?.duration
@@ -246,7 +255,8 @@ struct OwnVoiceBubble: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let _ = PerfCount.add(.bubbleBody)
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Button {
                     if loadFailed { reload += 1 }
@@ -337,11 +347,18 @@ struct OwnVoiceBubble: View {
     }
 }
 
-struct AgentMemoBubble: View {
+struct AgentMemoBubble: View, Equatable {
     let item: ConvItem
     let conversationId: ConversationID
     let workspaceName: String
     var onReply: (() -> Void)? = nil
+    var readOnly = false
+    var day = Date.distantPast
+    /// Whether it can be answered follows from `readOnly` and the item, so the closure is left out (ORCH-4238).
+    nonisolated static func == (a: AgentMemoBubble, b: AgentMemoBubble) -> Bool {
+        a.item == b.item && a.conversationId == b.conversationId && a.workspaceName == b.workspaceName
+            && a.day == b.day && a.readOnly == b.readOnly
+    }
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
