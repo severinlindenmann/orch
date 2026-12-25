@@ -170,10 +170,14 @@ def switch(root: Path, value: bool, by: str, now: float | None = None) -> dict:
     was = is_on(root)
     session = False
     if value != was:
-        config.set_manager(root, value)
-        with _change(root) as state:
+        if not value:  # first: whatever happens to the files below, its session is not left open
+            from orch import manager
+
+            session = manager.stop(root)["stopped"]
+        with _change(root) as state:  # the files are ours before the switch moves: never half done
+            config.set_manager(root, value)
+            state.clear()  # nothing from before counts: every task is due, no old event is replayed
             if value:
-                state.clear()  # nothing from before counts: every task is due, no old event is replayed
                 state["on_since"] = now
             _write(
                 root,
@@ -184,10 +188,6 @@ def switch(root: Path, value: bool, by: str, now: float | None = None) -> dict:
                     "by": by,
                 },
             )
-        if not value:
-            from orch import manager
-
-            session = manager.stop(root)["stopped"]
     return {"on": value, "changed": value != was, "session_stopped": session}
 
 

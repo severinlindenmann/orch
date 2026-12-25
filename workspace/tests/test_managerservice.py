@@ -182,3 +182,12 @@ def test_a_service_that_asks_while_no_look_works_is_stopped_too(proj, began):
         ownpasses.ask(proj, "automation", now=now + n * 600)
     got = managerservice.status(proj, now + 12 * 600)
     assert got["state"] == "stopped" and "no look at" in got["words"]
+
+
+def test_switched_on_by_hand_after_an_off_counts_from_then(proj):
+    now = time.time() - 2 * HOUR
+    _on(proj, now)
+    managerservice.switch(proj, False, "human:t", now=now + 60)
+    config.set_manager(proj, True)  # a person edits the file
+    got = managerservice.status(proj, now + HOUR)
+    assert got["since"] == managerservice._iso(now + HOUR)
