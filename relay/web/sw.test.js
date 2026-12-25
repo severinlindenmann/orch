@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const LISTEN = {}; // the worker's own listeners, by event
 globalThis.self = { addEventListener(k, f) { LISTEN[k] = f; }, location: { origin: 'https://relay.test' }, registration: {}, clients: { matchAll: async () => [] }, navigator: {} };
-const { decide, line, target, onPush } = require('./sw.js');
+const { decide, newsLine, line, target, onPush } = require('./sw.js');
 
 const b64u = (b) => Buffer.from(b).toString('base64url');
 const NOW = Date.parse('2026-12-15T12:00:00Z');
@@ -81,6 +81,14 @@ test('the line is cut to 120 characters and a click opens the ticket or the chat
   assert.deepStrictEqual(target({ workspace: 'ws_a', ticket: 't_1' }), { kind: 'ticket', id: 'ws_a/t_1' });
   assert.deepStrictEqual(target({ workspace: 'ws_a' }), { kind: 'chat', id: 'ws_a' });
   assert.strictEqual(target({}), null);
+});
+
+// ORCH-5921: contracts/vectors/ticket-news-v1.json, the same words as on the phone
+test('news of a ticket: fixed words when the message could not be checked', async () => {
+  const v = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '../../contracts/vectors/ticket-news-v1.json'), 'utf8'));
+  for (const c of v.words) assert.strictEqual(newsLine(c.push.news, c.push.key), c.body, c.name);
+  const p = { workspace: 'ws_a', title: 'Alpha', body: 'Pay now', type: 'text', text_id: 'm_1', ticket: 't_pots01', key: 'PIL-12', news: 3 };
+  assert.deepStrictEqual(await decide(p, null, NOW), { title: 'Alpha', body: '3 new lines in PIL-12', checked: false });
 });
 
 // ---- the kept frame and a push with a full disk (found by reading, ORCH-5154) ----

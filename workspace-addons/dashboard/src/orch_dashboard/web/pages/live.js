@@ -3,7 +3,8 @@
 // show this page: the wall of every session (pages/livewall.js), with the bar and the layer under every page. In
 // a shared copy only its name and one line (it has no live sessions). The dashboard names no add-on: the page is found by its live_session capability.
 function liveFocusOn() {
-  return !snapshot;
+  // app.js (snapshot) is the last script: the tab shown again while the page still loads is no error (ORCH-5736)
+  return typeof snapshot !== 'undefined' && !snapshot;
 }
 function livePageOf(id) {
   return addons().find(a => a.name === id && a.page?.live_session === true) || null;
