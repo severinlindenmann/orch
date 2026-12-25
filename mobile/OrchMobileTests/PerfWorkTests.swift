@@ -477,6 +477,52 @@ final class PerfWorkTests: XCTestCase {
         XCTAssertEqual(again["markdown_parses"], 0, "each text is parsed once and kept")
     }
 
+    /// ORCH-4238: a read mark or a new message redraws only what it changed, with a chat or the Chats list on screen.
+    func testCountedRedrawsOfAReadMarkAndANewMessage() async throws {
+        let m = try await loadedModel(total: 240)
+        m.pageSize = 240
+        await m.refresh(retry: false)
+        let chat = ConversationID.topic(workspace: wsId(0), ticket: bigTicket)
+        _ = m.workspaceSummaries
+
+        open(chat, m); try await drawn()
+        let elsewhere = try await work("t_read_mark_elsewhere_chat_open") {
+            m.markRead(.topic(workspace: wsId(1), ticket: "t_pwork1x1")); try await settle()
+        }
+        // The first chat after a start: in the first list SwiftUI did not ask the rows' own == (Steady.swift).
+        box!.insert(try newMessage(5))
+        let inChat = try await work("w_new_message_first_chat_open") { await m.refresh(retry: false, quiet: true); try await settle() }
+        window?.isHidden = true; window = nil
+
+        let w = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        w.rootViewController = UIHostingController(rootView: ChatsListView().environment(m).environment(HiddenQuestions()))
+        w.makeKeyAndVisible(); window = w
+        for _ in 0..<50 where PerfCount.value(.listRow) == 0 { try await Task.sleep(for: .milliseconds(100)) }
+        // The first list of a fresh app is drawn in more than one go: count only once a whole second drew no row.
+        var rows = -1
+        for _ in 0..<10 where rows != PerfCount.value(.listRow) { rows = PerfCount.value(.listRow); try await Task.sleep(for: .seconds(1)) }
+        let listRead = try await work("u_read_mark_list_open") {
+            m.markRead(.topic(workspace: wsId(3), ticket: "t_pwork3x3")); try await settle()
+        }
+        // A chat with a ticket (its question made one): the list shows only those, the big chat above has none.
+        let words = "The new line of the first workspace"
+        box!.insert(try sealedMessage(10_004, workspace: 0, ticket: "t_pwork0x0", minutesAgo: 0, words: words))
+        let listNew = try await work("v_new_message_list_open") { await m.refresh(retry: false, quiet: true); try await settle() }
+        let shown = try XCTUnwrap(m.workspaceSummaries.first { $0.id == wsId(0) })
+        XCTAssertEqual(WorkspacesListRules.preview(shown).text, words, "the row has something new to show")
+
+        XCTAssertEqual(elsewhere["chat_bodies"], 0, "a read mark in another chat does not redraw the open one")
+        XCTAssertEqual(elsewhere["bubble_bodies"], 0)
+        XCTAssertEqual(inChat["bubble_bodies"], 1, "a new message draws its own bubble only")
+        XCTAssertLessThanOrEqual(listRead["list_rows"] ?? 99, 1, "a read mark redraws its own row only")
+        XCTAssertLessThanOrEqual(listNew["list_rows"] ?? 99, 1, "a new message redraws its own row only")
+        XCTAssertGreaterThan(listNew["list_rows"] ?? 0, 0, "and that row is drawn")
+
+        let a = XCTAttachment(string: lines.joined(separator: "\n"))
+        a.name = "perf-work-redraws"; a.lifetime = .keepAlways
+        add(a)
+    }
+
     private func open(_ chat: ConversationID, _ m: AppModel) {
         let w = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         w.rootViewController = UIHostingController(rootView: NavigationStack { ConversationView(id: chat) }
