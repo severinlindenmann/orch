@@ -2237,9 +2237,9 @@ def copies_plan(root: Path, tid: str) -> list[str]:
     return [
         f"This workspace holds the git projects {', '.join(names)}. Work on the workspace's own files "
         "(notes, documents, ticket files) right here. Before you change any file of one of those projects, "
-        f"run orch copy make {tid} <project> and change that project only in the folder it prints (its own "
-        f"branch orch/{tid}, made for this ticket); never change the projects in this folder. Hand the "
-        "work over with a pull request from that copy."
+        f"run orch copy make {tid} <project>. When it prints a folder, change that project only there (its "
+        f"own branch orch/{tid}, made for this ticket) and hand the work over with a pull request from that "
+        "copy. Change the project in this folder only when it says to."
     ]
 
 
