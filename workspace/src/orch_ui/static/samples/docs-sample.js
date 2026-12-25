@@ -550,7 +550,7 @@ window.DOCS_SAMPLE = {
        "then": "Smaller model"
       },
       {
-       "if": "A draft or design, several tickets in one, or 8 or more open tasks",
+       "if": "A draft or design, or 8 or more open tasks",
        "then": "Big model"
       }
      ]
@@ -874,7 +874,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "Chat is one conversation per workspace; a new day starts at 04:00."
+    "Chat is one conversation per workspace; a new day starts at 04:00.",
+    "A ticket has one chat: Live, its space, the Chat page and Review show the same conversation."
    ],
    "related": [
     "new-ticket"
@@ -911,7 +912,7 @@ window.DOCS_SAMPLE = {
      "branch": [
       {
        "if": "After 45 seconds",
-       "then": "A nudge"
+       "then": "A reminder"
       },
       {
        "if": "Still idle later",
@@ -964,6 +965,20 @@ window.DOCS_SAMPLE = {
      ]
     },
     {
+     "who": "orch",
+     "text": "Triage looks at the ticket list every night",
+     "branch": [
+      {
+       "if": "Only the merge is left, all steps are done, or its wait is over",
+       "then": "It moves the ticket, with a line and Undo"
+      },
+      {
+       "if": "A wait on Backlog, a closed parent, 14 quiet days, or two that look alike",
+       "then": "One card asks you"
+      }
+     ]
+    },
+    {
      "who": "helper",
      "text": "One manager helper per workspace is always there",
      "detail": "It keeps its conversation across stops and never waits its turn.",
@@ -990,6 +1005,10 @@ window.DOCS_SAMPLE = {
      [
       "orch wait <id> --until <time>",
       "wake a ticket later"
+     ],
+     [
+      "orch triage",
+      "tidy the ticket list now (--undo puts it back)"
      ],
      [
       "orch manager status",
@@ -1942,10 +1961,14 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
-     "text": "Stopped within 10 seconds, or a script failed?",
+     "text": "Did not start, or a script failed?",
      "branch": [
       {
-       "if": "Yes",
+       "if": "The helper did not start",
+       "then": "Tries again by itself, later each time; asks you only when that did not help"
+      },
+      {
+       "if": "A script failed",
        "then": "Asks you: Try again or Leave it"
       },
       {
@@ -2419,7 +2442,10 @@ window.DOCS_SAMPLE = {
      "end": true
     }
    ],
-   "good": [],
+   "good": [
+    "The chat follows the page you open; Pin or words you have not sent keep it.",
+    "A message you send in Live goes to the helper only: your phone's ticket chat does not show it."
+   ],
    "related": [
     "helper-run"
    ],
@@ -2517,47 +2543,62 @@ window.DOCS_SAMPLE = {
    "steps": [
     {
      "who": "helper",
-     "text": "Learns something the next one would get wrong"
+     "text": "Learns something the next one would get wrong",
+     "detail": "After a send-back or the same refusal twice, orch asks it to."
     },
     {
      "who": "helper",
-     "text": "Writes one line",
-     "detail": "Keys are refused, the same line is kept once."
+     "text": "Writes one line and says where it belongs",
+     "detail": "Keys are refused. Nearly the same line is kept once and counted."
     },
     {
      "who": "orch",
-     "text": "Every new helper reads the newest lines when it starts"
+     "text": "A new helper gets the lessons that fit its ticket"
+    },
+    {
+     "who": "orch",
+     "text": "Lessons about orch go to the people who build it",
+     "detail": "Only where this workspace already shares problem reports."
     },
     {
      "who": "you",
-     "text": "You edit or delete them in Settings, Add-ons, Lessons",
+     "text": "If you like, press Use it on a suggested change",
+     "detail": "The line goes into the rules or readme it belongs to, and the lesson is done. Nothing waits for you.",
      "end": true
     }
    ],
    "good": [
-    "Past 3 KB helpers only see the newest lines. Helpers read lessons as information, not orders."
+    "You find, edit and delete lessons in Settings, Add-ons, Lessons. Lessons that fit no ticket for a long time leave the list by themselves."
    ],
    "related": [],
    "tech": {
     "cmds": [
      [
-      "orch lessons add \"<text>\" --ticket <id>",
-      "one line for the next helper"
+      "orch lessons add \"<text>\" --ticket <id> --target orch|rules|<file.md>",
+      "one line, and where it belongs"
+     ],
+     [
+      "orch lessons for <ticket>",
+      "the lessons that fit a ticket"
      ],
      [
       "orch lessons list",
-      "all lessons, with their date; outdated ones are flagged"
+      "all lessons"
      ],
      [
-      "orch lessons review <id>",
-      "mark one as still true"
+      "orch lessons fixed <id>",
+      "its place was changed: it leaves the list"
      ],
      [
-      "orch lessons rm <id>",
-      "delete one"
+      "orch lessons restore <id>",
+      "back from the archive"
      ]
     ],
     "files": [
+     [
+      ".orch/addons/lessons/",
+      "the lessons, the archive and the log"
+     ],
      [
       ".orch/harness/AGENTS.orch.md",
       "where helpers read them"
@@ -2781,7 +2822,8 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "Changes to the checks themselves, and merges you press on a card, run alone.",
-    "A pull request that fell behind is checked once on top of develop; nobody updates it by hand."
+    "A pull request that fell behind is checked once on top of develop; nobody updates it by hand.",
+    "One built on another that has an open security finding waits until that one is fixed."
    ],
    "related": [
     "review"

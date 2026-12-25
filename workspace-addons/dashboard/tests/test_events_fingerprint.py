@@ -7,7 +7,7 @@ from orch_dashboard.events import Revisions
 
 
 def _ws(tmp_path):
-    for d in ("tickets", "chat", "inbox", "run/tickets", "run/needs-cache"):
+    for d in ("tickets", "chat/dm", "inbox", "run/tickets", "run/needs-cache"):
         (tmp_path / ".orch" / d).mkdir(parents=True, exist_ok=True)
     (tmp_path / ".orch" / "tickets" / "t_aaaaaa.json").write_text('{"id": "t_aaaaaa"}')
     return tmp_path
@@ -42,6 +42,7 @@ def test_tickets_runs_and_chat_still_count(tmp_path):
         (root / ".orch" / "tickets" / "t_bbbbbb.json", '{"id": "t_bbbbbb"}'),
         (root / ".orch" / "run" / "tickets" / "t_aaaaaa.json", "{}"),
         (root / ".orch" / "chat" / "2026-11-19.json", "[]"),
+        (root / ".orch" / "chat" / "dm" / "ws_abcdefghij.json", "{}"),
         (root / ".orch" / "inbox" / "m1.json", "{}"),
     ):
         _touch(path, text)
@@ -131,3 +132,15 @@ def test_an_add_on_made_here_changes_the_revision(tmp_path):
     assert made != before
     _touch(folder / "main.py", "print(2)\n")
     assert rev.fingerprint() != made
+
+
+def test_an_ask_list_saved_by_hand_changes_the_revision(tmp_path):
+    """ORCH-5451: Settings showed the old list (or orch's default) for up to 120 s after a save in an editor."""
+    root = _ws(tmp_path)
+    rev = Revisions(root)
+    before = rev.fingerprint()
+    (root / ".orch" / "ask-when.md").write_bytes("- Prüfe zuerst\n".encode("cp1252"))
+    written = rev.fingerprint()
+    assert written != before
+    (root / ".orch" / "ask-when.md").unlink()
+    assert rev.fingerprint() == before

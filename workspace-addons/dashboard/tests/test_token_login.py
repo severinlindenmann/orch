@@ -238,6 +238,20 @@ def test_an_old_token_browser_cannot_make_the_sign_in_link_for_another_device(li
     assert st == 200 and json.loads(body)["fragment"].startswith("#launch=")
 
 
+@pytest.mark.parametrize("door", ["password", "relay"])
+def test_a_password_or_relay_sign_in_is_not_told_to_log_in_with_a_token(live, monkeypatch, door):
+    """ORCH-5599: these people signed in without a token; the refusal says how they get in on the other
+    device."""
+    _, start, _ = live
+    port = start()
+    cookie, page = _relay_signin(monkeypatch, "member", door=door)
+    st, _, body = req(port, "POST", "/session/device-link", {}, cookie=cookie, page=page)
+    said = body.decode()
+    assert st == 403 and "launch" not in said
+    assert said == tokenlogin.NO_DEVICE_LINK and "sign in the way you signed in here" in said
+    assert "token" not in said.lower() and not said.startswith("Sign in to")
+
+
 def test_a_frame_pass_of_an_old_token_browser_ends_with_it(live):
     from orch_dashboard import framepass
 
@@ -597,6 +611,60 @@ def test_run_op_lets_the_owner_sign_in_through_only_with_the_owner_mark(tmp_path
                 actions.run_op(tmp_path, pagesession.SELF, op, args, session=True)
     finally:
         actions.REQUEST_PERSON.reset(tok)
+
+
+def test_opening_a_file_is_noted_by_a_post_of_a_signed_in_browser_only(live):
+    """ORCH-4981: a read request (a link preview, a prefetch) never counts as opened."""
+    root, start, _ = live
+    port = start()
+    s = legacy(root, "Anna")
+    art = root / ".orch" / "tickets" / "t_role01" / "artifacts"
+    art.mkdir(parents=True)
+    (art / "log.txt").write_text("x")
+    noted = root / ".orch" / "addons" / "dashboard" / "file-opens.json"
+    path = "/api/file-opened?t=t_role01&k=artifacts&n=log.txt"
+    assert req(port, "GET", path, cookie=s["cookie"])[0] == 404 and not noted.exists()
+    assert req(port, "POST", path)[0] == 403
+    assert req(port, "POST", path, host=f"127.0.0.1:{port}", https=False)[0] == 403  # this computer too
+    assert req(port, "POST", path, cookie=s["cookie"], origin=False)[0] == 403 and not noted.exists()
+    assert req(port, "POST", path, cookie=s["cookie"])[0] == 204  # as the viewer sends it: the cookie alone
+    assert "log.txt" in json.loads(noted.read_text())["files"]["t_role01"]
+    assert req(port, "POST", path.replace("log.txt", "none.txt"), cookie=s["cookie"])[0] == 404
+
+
+def test_two_people_are_two_callers_of_the_click_memory(live, monkeypatch):
+    """ORCH-4981: a click id of one person tells another person nothing; the same person signed in again is one."""
+    from orch_dashboard import server as server_mod
+
+    root, start, _ = live
+    port = start()
+    anna, ben, again = legacy(root, "Anna"), legacy(root, "Ben"), legacy(root, "Anna")
+    ran = []
+
+    def run_op(*a, **k):
+        ran.append(a)
+        return 200, "ok", None
+
+    monkeypatch.setattr(server_mod.actions, "run_op", run_op)
+    act_id = "click-0123456789"
+
+    def click(who):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        h = {"Host": GATEWAY, "Origin": f"https://{GATEWAY}", "Content-Type": "application/json",
+             "Cookie": who["cookie"], "X-Orch-Page": who["page"], "X-Orch-Act-Id": act_id}  # fmt: skip
+        c.request("POST", "/api/act", json.dumps(ACT), h)
+        r = c.getresponse()
+        r.read()
+        return r.status
+
+    def state(who):
+        path = f"/api/act/status?id={act_id}"
+        return json.loads(req(port, "GET", path, cookie=who["cookie"], page=who["page"])[2])["state"]
+
+    assert click(anna) == 200 and len(ran) == 1
+    assert state(anna) == "done" and state(again) == "done" and state(ben) == "unknown"
+    assert click(ben) == 400 and len(ran) == 1
+    assert click(again) == 200 and len(ran) == 1  # the first result, nothing run twice
 
 
 # ---- ORCH-4978: a click without the page key never runs as the computer's own person ----
