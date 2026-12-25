@@ -849,6 +849,7 @@ def test_a_wake_with_no_free_slot_waits_in_line_at_high_priority(ws, monkeypatch
     monkeypatch.setattr(runs, "read", lambda root, tid: None)
     monkeypatch.setattr(runs, "pending_add", lambda *a: None)
     monkeypatch.setattr(runs, "start", start)
+    monkeypatch.setattr(checks, "_status_here", lambda root, t: True)  # ORCH-5338: its status was set here
     assert checks.wake(ws, "t_abc123", "fix it") == "the helper waits in line for a free slot"
     assert seen["priority"] == "high"
 
