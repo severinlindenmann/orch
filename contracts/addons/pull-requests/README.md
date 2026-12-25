@@ -86,11 +86,17 @@ merges, so sync holds a changed block until a person allows it.
   the check's own scripts (`scripts/check_banned_words.py`, the files `check_command` names): that group is checked
   on GitHub. A status GitHub did not take: no group pull request, the group is built and checked again after a
   pause (no try used). A pull request that runs alone (`alone_paths`) or one a person
-  merges is always checked on GitHub. Anything else means `github`.
+  merges is always checked on GitHub. Anything else means `github`. In `local` a group holds one kind only: pull
+  requests only GitHub can check (the paths the check command names in `ORCH_CHECK_GITHUB_ONLY`) or the others; the
+  first in line says which. A group of the first kind goes to GitHub without the local check. When the check finds
+  the reason only in the changed lines, the pull requests with those files go back to the front of the line for a
+  group of their own (no try used) and the others are checked here at once.
 - `check_command` (list of words, default `["python3", "scripts/ci_light.py", "--base", "{base}"]`): the local
   check's command, run in a clean copy of the group commit with a throwaway home (`HOME`, `ORCH_HOME`,
   `ORCH_HOME_STRICT=1`); `{base}` and `ORCH_CHECK_BASE` are the commit the group was built on. Exit 0 = green,
-  1 = red, anything else = broken. It may write the failed check names, one per line, to `ORCH_CHECK_FAILED`.
+  1 = red, anything else = broken. It may write the failed check names, one per line, to `ORCH_CHECK_FAILED`, and to
+  `ORCH_CHECK_GITHUB_ONLY` the paths only GitHub can check: `{"pattern": "<regular expression, matched at the start of
+  a path>", "files": [<the group's files that sent it to GitHub>]}`.
 
 - `act_on_failed_checks` (true/false, default false): act on failed checks (below). Any other value is off.
 - `queue_when_helper_stops` (true/false, default false, ORCH-433): the Merge when green pass also puts in the
