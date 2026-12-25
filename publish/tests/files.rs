@@ -131,12 +131,56 @@ async fn files_days_and_blob_checks() {
     assert_eq!(r.json()["error"], "invalid");
 }
 
+/// ORCH-5321: a file in pieces is taken like the older format, `whoami` says so, the page gets its worker, and the
+/// room for the pieces' own bytes comes on top of the biggest file.
+#[tokio::test]
+async fn files_in_pieces_are_taken_and_the_page_has_its_worker() {
+    let t = setup_with(|c| c.max_file_mb = 1);
+    let ws = t.workspace("A", basic_rights()).await;
+    let who = t.api(&ws, "GET", "/v1/whoami", vec![]).await.json();
+    assert_eq!(who["file_formats"], serde_json::json!(["OPF1", "OPF2"]));
+    let mut most = b"OPF2".to_vec();
+    most.resize(68 + 65536 + 16 + 1024 * 1024 + 16, 1); // the longest header, 1 MB in one piece
+    let r = t.api(&ws, "POST", "/v1/files", most.clone()).await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    most.push(1);
+    assert_eq!(t.api(&ws, "POST", "/v1/files", most).await.status, 413);
+    let mut other = b"OPF3".to_vec();
+    other.resize(100, 1);
+    assert_eq!(t.api(&ws, "POST", "/v1/files", other).await.status, 422);
+
+    let id = r.json()["id"].as_str().unwrap().to_string();
+    let page = call(&t.public, "GET", &format!("/f/{id}"), &[], vec![]).await;
+    let csp = page.headers["content-security-policy"].to_str().unwrap();
+    assert!(csp.contains("media-src 'self' blob:;"), "{csp}");
+    let w = call(&t.public, "GET", "/f/worker.js", &[], vec![]).await;
+    assert_eq!(w.status, 200);
+    assert!(w.headers["content-type"]
+        .to_str()
+        .unwrap()
+        .starts_with("text/javascript"));
+    assert_eq!(w.headers["cache-control"], "no-cache");
+    // its own folder is all it may look after
+    assert!(!w.headers.contains_key("service-worker-allowed"));
+    for js in [
+        w.text(),
+        call(&t.public, "GET", "/_/file.js", &[], vec![])
+            .await
+            .text(),
+    ] {
+        assert!(
+            js.starts_with("// The file format in pieces"),
+            "the piece reader comes first"
+        );
+    }
+}
+
 #[tokio::test]
 async fn files_too_large_is_413() {
     let t = setup_with(|c| c.max_file_mb = 0);
     let ws = t.workspace("A", basic_rights()).await;
     let mut big = b"OPF1".to_vec();
-    big.resize(64 * 1024 + 37, 1);
+    big.resize(64 * 1024 + 85, 1);
     let r = t.api(&ws, "POST", "/v1/files", big).await;
     assert_eq!(r.status, 413);
     assert_eq!(r.json()["error"], "too_large");
@@ -486,7 +530,7 @@ async fn replace_too_large_is_413() {
         .unwrap()
         .to_string();
     let mut big = b"OPF1".to_vec();
-    big.resize(64 * 1024 + 37, 1);
+    big.resize(64 * 1024 + 85, 1);
     let r = t.api(&ws, "PUT", &format!("/v1/files/{id}"), big).await;
     assert_eq!(r.status, 413);
 }

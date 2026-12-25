@@ -123,7 +123,7 @@ def facts_for(root: Path, skill: str, spec: dict) -> dict[str, bool]:
 
 def remember_rights(root: Path, who: dict) -> None:
     """Keep what the publish server allows this workspace (files, apps, permanent, public, raw) for the skill,
-    and the biggest file it takes (publish.file_limit)."""
+    the biggest file it takes (publish.file_limit) and the file formats it takes."""
     from orch import net
 
     p = root / ".orch" / "secrets" / "publish.json"
@@ -135,6 +135,9 @@ def remember_rights(root: Path, who: dict) -> None:
     mb = who.get("max_file_mb") if isinstance(who, dict) else None
     if type(mb) is int and mb > 0:
         new["max_file_mb"] = mb
+    formats = who.get("file_formats") if isinstance(who, dict) else None
+    if isinstance(formats, list) and all(isinstance(f, str) for f in formats):
+        new["file_formats"] = formats  # publish._seal
     if cfg and any(cfg.get(k) != v for k, v in new.items()):
         net.write_json(p, {**cfg, **new}, True)
 

@@ -1803,7 +1803,8 @@ async fn the_installed_app_has_its_manifest_worker_and_icons() {
     assert_eq!(f.headers()["x-frame-options"], "SAMEORIGIN");
     assert!(f.text().await.unwrap().contains("/app/frame.js"));
     let fj = get("/app/frame.js").await.unwrap();
-    assert!(fj.text().await.unwrap().contains("OPF1"));
+    let fj = fj.text().await.unwrap();
+    assert!(fj.contains("OPF1") && fj.contains("OPF2"));
     assert!(page
         .text()
         .await

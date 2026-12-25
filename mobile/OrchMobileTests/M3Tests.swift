@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 import Network
 import WebKit
@@ -41,6 +42,36 @@ final class PublishVectorTests: XCTestCase {
         XCTAssertThrowsError(try OPF1.open(Data("OPF1".utf8), key: key))
         key.removeLast()
         XCTAssertThrowsError(try OPF1.open(hex(good["blob_hex"] as! String), key: key))
+    }
+    // ORCH-5321: the format in pieces, the same vectors as the browser, Python and the server
+    func testBlobsInPiecesOpenAndBadOnesAreRefused() throws {
+        let v = try json("publish-blob-v2")
+        for name in ["good", "good_with_note", "good_empty"] {
+            let c = v[name] as! [String: Any]
+            let f = try OPF2.open(hex(c["blob_hex"] as! String), key: Base64URL.decode(c["key_b64url"] as! String)!)
+            XCTAssertEqual(String(data: f.bytes, encoding: .utf8), c["content_utf8"] as? String, name)
+            let header = try JSONSerialization.jsonObject(with: Data((c["header_json"] as! String).utf8)) as! [String: Any]
+            XCTAssertEqual(f.name, header["name"] as? String); XCTAssertEqual(f.type, header["type"] as? String)
+            XCTAssertEqual(f.note, header["note"] as? String, name)
+        }
+        for c in v["must_fail"] as! [[String: Any]] {
+            let key = Base64URL.decode(c["key_b64url"] as! String)!
+            XCTAssertThrowsError(try OPF2.open(hex(c["blob_hex"] as! String), key: key), c["name"] as! String)
+        }
+        // three pieces, sealed here from the vector's recipe: the same bytes, and they open again
+        let t = v["three_pieces"] as! [String: Any], size = t["size"] as! Int
+        let content = Data((0..<size).map { UInt8((7 * $0 + ($0 >> 8)) & 255) })
+        let start = hex(t["start_hex"] as! String), inner = SymmetricKey(data: hex(v["inner_key_hex"] as! String))
+        let bind = Data(SHA256.hash(data: start))
+        var blob = start
+        for (i, from) in stride(from: 0, to: size, by: 1_048_576).enumerated() {
+            let iv = Data(count: 11) + [UInt8(i + 1)]
+            let box = try AES.GCM.seal(content[from..<min(from + 1_048_576, size)], using: inner, nonce: AES.GCM.Nonce(data: iv), authenticating: bind)
+            blob += box.ciphertext + box.tag
+        }
+        XCTAssertEqual(blob.count, t["blob_len"] as? Int)
+        XCTAssertEqual(SHA256.hash(data: blob).map { String(format: "%02x", $0) }.joined(), t["blob_sha256"] as? String)
+        XCTAssertEqual(try OPF2.open(blob, key: Base64URL.decode(t["key_b64url"] as! String)!).bytes, content)
     }
     func testGoodBundlesUnpack() throws {
         let v = try json("publish-bundle-v1")

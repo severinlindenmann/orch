@@ -21,8 +21,17 @@ def b64u_decode(t: str) -> bytes:
     return base64.urlsafe_b64decode(t + "=" * (-len(t) % 4))
 
 
-def opf1_decrypt(blob: bytes, key: bytes) -> tuple[dict, bytes]:
-    """Independent reader of crypto.md section 1."""
+def open_blob(blob: bytes, key: bytes) -> tuple[dict, bytes]:
+    """Independent reader of crypto.md section 1: "Blob format v2" (in pieces), or v1."""
+    if blob[:4] == b"OPF2":
+        inner = AESGCM(AESGCM(key).decrypt(blob[4:16], blob[16:64], b"OPF2"))
+        at = 68 + struct.unpack(">I", blob[64:68])[0]
+        hdr = json.loads(inner.decrypt(bytes(12), blob[68:at], blob[:68]))
+        bind, step = hashlib.sha256(blob[:at]).digest(), (1 << 20) + 16
+        body = b"".join(inner.decrypt((i + 1).to_bytes(12, "big"), blob[a:a + step], bind)
+                        for i, a in enumerate(range(at, len(blob), step)))
+        check(hdr["size"] == len(body), "header size does not match")
+        return hdr, body
     check(blob[:4] == b"OPF1" and len(blob) >= 32, "bad magic or too short")
     plain = AESGCM(key).decrypt(blob[4:16], blob[16:], b"OPF1")  # raises InvalidTag on a wrong key
     n = struct.unpack(">I", plain[:4])[0]
@@ -146,8 +155,8 @@ def p2(e):
     r, data = share(e, "Pilatus")
     base, fid, key = link_parts(r["link"])
     blob = http("GET", f"{e.pub.url}/f/{fid}/blob")
-    check(blob.status == 200 and blob.body[:4] == b"OPF1", f"blob fetch {blob.status}")
-    hdr, body = opf1_decrypt(blob.body, key)
+    check(blob.status == 200 and blob.body[:4] == b"OPF2", f"blob fetch {blob.status}")
+    hdr, body = open_blob(blob.body, key)
     check(body == data and hdr["name"] == "report.pdf", "decrypted bytes differ")
     check(data[:64] not in blob.body, "plaintext found in the stored blob")
     if e.mode == "local":
@@ -169,7 +178,7 @@ def p3(e):
     check(r["expires_at"] and r["expires_at"] > time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 80000)), f"days=1 expiry {r['expires_at']}")
     blob = http("GET", f"{e.pub.url}/f/{fid}/blob").body
     try:
-        opf1_decrypt(blob, os.urandom(32))
+        open_blob(blob, os.urandom(32))
         raise Fail("wrong key decrypted")
     except Fail:
         raise
@@ -412,7 +421,7 @@ def p11(e):
     for path in (f"/f/{fid}", f"/f/{fid}/blob", f"/f/{fid}/meta"):
         g = http("GET", f"{e.pub.url}{path}", {"Referer": link})
         check(g.status == 200, f"GET {path} -> {g.status}")
-    check(opf1_decrypt(http("GET", f"{e.pub.url}/f/{fid}/blob").body, key)[1] == data, "round trip differs")
+    check(open_blob(http("GET", f"{e.pub.url}/f/{fid}/blob").body, key)[1] == data, "round trip differs")
     t = e.orchj("Pilatus", "ticket", "new", "P11 share the report")["id"]
     e.orch("Pilatus", "check", "add", t, "Share the report")
     e.orch("Pilatus", "ref", "add", t, link)
@@ -494,7 +503,7 @@ def _p12(e, browser_half, mb):
     check(got["status"].endswith("It works for 30 days."), got["status"])
     check(got["note"], "the file page does not show the note")
     _, fid, key = link_parts(got["link"])
-    head, body = opf1_decrypt(http("GET", f"{e.pub.url}/f/{fid}/blob").body, key)
+    head, body = open_blob(http("GET", f"{e.pub.url}/f/{fid}/blob").body, key)
     check(body == data and head.get("note") == "Slides for Monday", "the shared file differs from the picked one")
     want = ["For 7 days", "For 30 days", "For 90 days"]
     check(got["choices"] == want and got["extend"] == [w + " from today" for w in want], f"{got['choices']} {got['extend']}")
