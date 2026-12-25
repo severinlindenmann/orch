@@ -32,6 +32,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-23 (ORCH-5204, owner pick on ORCH-5077 q2): **a shared file may be up to 500 MB on the live publish server**
   (`ORCH_PUBLISH_MAX_FILE_MB`; the default for other servers stays 100). Uploads go to the disk as they come in, sent
   and stored as one file: no upload in parts straight to S3.
+- 2026-12-25 (ORCH-5321, owner pick on ORCH-5204 q3): **shared files are locked in pieces of 1 MB** (`OPF2`,
+  `contracts/crypto.md`), so a video starts within seconds and a download shows its progress. The key in the link only
+  locks a fresh inner key for every upload. The older format (`OPF1`) stays readable, and is written only for a publish
+  server that does not list `OPF2` in `whoami`.
 - 2026-12-23 (ORCH-5069, owner pick on q1, the small version): **publish may make plain, unencrypted download links**
   for one file (`--raw`), as an exception to R5.1 "publish files are end-to-end encrypted": off until the admin allows
   it per workspace, 200 MB, at most 168 hours, always a download, only after the person's yes. No S3 presigned links,
@@ -584,3 +588,6 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   bar is Needs you, Workspaces, Inbox. It lists every workspace's questions, then results to check, and questions are
   answered on the card. It replaces the Start tab (ORCH-3542 D1: pins and dashboard are a row on the workspace's
   screen; the phone no longer hides workspaces) and the filters of a long Workspaces list (ORCH-3434 B).
+- 2026-12-25 (ORCH-5921, owner): **the phone rings only for what needs the person, and for tickets they wrote in or
+  started on the phone.** Those stay unread until seen; news end when the ticket is done and seen, 7 days after the last
+  own line, or with one tap. Opening a ticket turns nothing on. Another finished ticket waits silently in the list.

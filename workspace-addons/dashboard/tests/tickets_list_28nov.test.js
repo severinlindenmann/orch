@@ -365,6 +365,22 @@ test('O-16 C: a Board card is two lines: title on one line with the state icon t
   assert.equal(c.ticketMenuStart(t, 'tree'), null);
 });
 
+ test('ORCH-5108: a broken ticket file is named on Tickets and on its own page', () => {
+  const file = n => ({file:'t_' + n + '.json', text:'The ticket file .orch/tickets/t_' + n + '.json is broken.'});
+  const c = listCtx([{id:'a', key:'B-1', title:'Good', status:'open'}], {snapshot:false});
+  assert.equal(c.brokenFilesBanner(), null, 'nothing broken: no banner');
+  c.state.broken_files = [file(1)];
+  assert.match(text(byKey(c.list(), 'broken-files')), /^One ticket can’t be shown\.The ticket file \.orch\/tickets\/t_1\.json is broken\.$/);
+  c.state.tickets = [];
+  assert.ok(byKey(c.list(), 'broken-files'), 'also when no other ticket is left');
+  c.state.broken_files = [1, 2, 3, 4, 5].map(file);
+  assert.match(text(c.brokenFilesBanner()), /^5 tickets can’t be shown\..*t_3\.json is broken\.And 2 more: orch doctor lists them all\.$/);
+  assert.match(text(c.ticketNotFound({text:'It is broken.', sure:true})), /^This ticket can’t be readIt is broken\.Go to Tickets$/);
+  assert.match(text(c.ticketNotFound({text:'Or in a broken file.', sure:false})), /^This ticket is not hereOr in a broken file\.Go to Tickets$/);
+  c.snapshot = true;
+  assert.equal(c.brokenFilesBanner(), null, 'a shared copy names no file');
+});
+
  test('W-027: a missing ticket has the selected message and one way back', () => {
   const c = listCtx([]), view = c.ticketNotFound();
   assert.match(text(view), /^This ticket is not hereGo to Tickets$/);

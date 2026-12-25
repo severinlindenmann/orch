@@ -19,9 +19,16 @@ enum ChatDay {
         return String(item.at.prefix(10))
     }
 
+    /// Earlier days, and what shows as today. A line dated after `today` is shown with today's: the workspace stamps
+    /// its own day (`body.day`: another time zone, or a clock that passes 04:00 a little before the phone's), and a
+    /// line in neither half was not shown at all until the phone's day caught up.
     static func split(_ items: [ConvItem], today: String) -> (past: [Day], today: [ConvItem]) {
-        let groups = Dictionary(grouping: items) { key(of: $0) }
-        return (groups.keys.filter { $0 < today }.sorted().map { ($0, groups[$0] ?? []) }, groups[today] ?? [])
+        var past: [String: [ConvItem]] = [:], now: [ConvItem] = []
+        for item in items {
+            let day = key(of: item)
+            if day < today { past[day, default: []].append(item) } else { now.append(item) }
+        }
+        return (past.keys.sorted().map { ($0, past[$0] ?? []) }, now)
     }
 
     static func label(forDay day: String, today: String) -> String {

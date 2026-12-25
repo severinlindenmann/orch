@@ -338,7 +338,7 @@ def _reopen_request(root: Path, t: dict, mid: str, by: str, held: bool = False) 
 
     def hold(data):  # first: a held pickup on a question still settled is dropped again, never started
         rec = data.get(mid)
-        if not isinstance(rec, dict):
+        if not isinstance(rec, dict) or rec.get("ticket") != t["id"]:  # none, or the one of where it was
             rec = data[mid] = {
                 "from": r.get("from"),
                 "ticket": t["id"],
@@ -362,6 +362,60 @@ def _reopen_request(root: Path, t: dict, mid: str, by: str, held: bool = False) 
 
     tickets.apply_op(root, t["id"], mark, by=by)
     return q["id"]
+
+
+def _answer_for_a_wait(root: Path, item: dict, t: dict, by: str) -> bool:
+    """ORCH-5722: a workspace's message a person moved onto a ticket that waits for something other than the
+    person's own answer may be what it waits for: its helper gets it on the next pass, as when the same
+    message lands there by its reply link. Never for a point of a call, a person who may not start work, or
+    a ticket that asks its person something (their answer comes first)."""
+    from orch import dispatcher, people
+
+    return (
+        item.get("source") == "workspace"
+        and isinstance(item.get("from"), str)
+        and not item.get("point")
+        and t.get("status") == "waiting"
+        and bool(t.get("waiting_on"))
+        and not dispatcher._open_question(t)
+        and people.person_may(root, by, "start")
+    )
+
+
+def _pickup_moved(
+    root: Path, item: dict, left: str | None, to: dict | None, to_words: str, held: bool
+) -> bool:
+    """ORCH-5722: the pickup list follows a person's move of a workspace's message. `to`: the waiting ticket
+    whose helper the next pass starts with it (a fresh pickup, as `orch relay move` makes one). Else the
+    pickup such a move made for the ticket it now leaves (`left`) starts nothing any more.
+    False: the list could not be written, so no start may be promised."""
+    from orch import relay  # relay imports inbox_sorted
+
+    mid = item["id"]
+
+    def fn(data):
+        rec = data.get(mid)
+        if to is not None:
+            data[mid] = {
+                "from": item["from"],
+                "ticket": to["id"],
+                "general": False,
+                "at": tickets.now(),
+                "rule": "put",
+            }
+        elif (
+            isinstance(rec, dict)
+            and rec.get("ticket") == left
+            and rec.get("rule") == "put"
+            and not (rec.get("run") or rec.get("not_started") or rec.get("hold"))
+        ):
+            rec["not_started"] = f"the person moved it to {to_words}"[:200]
+
+    with contextlib.suppress(OSError, Refused):  # the list is busy: the note is on the ticket either way
+        with contextlib.nullcontext() if held else relay.locked(root):  # not reentrant
+            relay._pickups_edit(root, fn)
+        return True
+    return False
 
 
 def move(root: Path, mid: str, to: str, *, by: str, title: str = "", held: bool = False) -> dict:
@@ -399,6 +453,7 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "", held: bool 
         "started": "",
         "request": "",
     }
+    wake = None  # ORCH-5722: the waiting ticket whose helper the next pass starts with the item
     same = (old or {}).get("id") == (target or {}).get("id")
     if same and not (target is None and item.get("guess") and not _decided(item)):
         res["why_not"] = "it is there already"
@@ -431,6 +486,15 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "", held: bool 
             res["started"] = p.get("started", "")
             if p.get("why_not"):
                 res["why_not"] = p["why_not"]
+            if p.get("put") and not res["started"] and _answer_for_a_wait(root, item, target, by):
+                # the ticket waits and this may be its answer: queued for its helper (the id a put's wake
+                # has, so a move away takes it back); the pickup is made last, below
+                msg = inbox_place._message(root, mid)
+                names = [f.name for f in inbox_place._saved_files(root, mid)]
+                note = inbox_place._note(item, inbox_place._words(item, msg), "person", names)
+                with contextlib.suppress(Refused, OSError):
+                    runs.pending_add(root, target["id"], BY, "message", note, VIA, _pid(mid, target["id"]))
+                    wake = target
     res["changed"] = True
     if not same:
         before = old["id"] if old is not None else gid
@@ -446,6 +510,13 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "", held: bool 
                     res["request_ticket"] = old.get("key") or old["id"]
                 if done.get("kept"):
                     res["request_waiting"] = done["kept"]
+    if item.get("source") == "workspace" and (wake is not None or not same):
+        # last: after the request ticket it left let go of its own pickup
+        listed = _pickup_moved(
+            root, item, old["id"] if old is not None else gid, wake, _words_for(target), held
+        )
+        if wake is not None and listed:
+            res["started"], _ = "next", res.pop("why_not", None)
     return res
 
 
@@ -469,7 +540,9 @@ def text(res: dict) -> str:
         out += f" {res['request_ticket']} stays open: {more} there for your answer."
     elif res.get("request") == "open again":
         out += " Its Work on it question is open again."
-    if res.get("why_not"):
+    if res.get("started") == "next":
+        out += f" {to['key'] or to['id']} was waiting: its helper gets this next."
+    elif res.get("why_not"):
         out += f" No helper started: {res['why_not']}."
     back = res["from"]
     undo = "chat" if back["kind"] == "chat" else back["key"] or back["id"]

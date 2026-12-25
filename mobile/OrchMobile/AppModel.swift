@@ -981,6 +981,9 @@ final class AppModel {
     private var firstSeen: [String: Date] = [:]
     private var arrival: [String: Int] = [:]
     private var arrivalCounter = 0
+    /// A text's place among those of the same second, oldest first, as the relay lists them (ORCH-5844): its times have
+    /// whole seconds, so texts that went out together had only their random ids to go by.
+    private var placeInSecond: [String: Int] = [:]
 
     private func rebuildGroups() {
         let sp = PerfSignpost.begin("AppModel.rebuildGroups"); defer { PerfSignpost.end(sp) }
@@ -1140,6 +1143,14 @@ final class AppModel {
 
     private func merge(_ items: [PhoneMessage]) {
         let sp = PerfSignpost.begin("AppModel.merge"); defer { PerfSignpost.end(sp) }
+        // The page's last second may go on in the next page: there a place already known stays.
+        var places: [String: Int] = [:], moved = false
+        for m in items.reversed() {
+            let at = m.message.createdAt, n = places[at, default: 0]
+            places[at] = n + 1
+            if let old = placeInSecond[m.id], old == n || at == items.last?.message.createdAt { continue }
+            if placeInSecond.updateValue(n, forKey: m.id) != nil { moved = true }
+        }
         let items = checked(items)
         for m in items.reversed() where arrival[m.id] == nil {
             arrival[m.id] = arrivalCounter
@@ -1150,7 +1161,7 @@ final class AppModel {
         // `messages` is sorted newest first; a poll that brings nothing new costs one dictionary lookup per item.
         var index = [String: Int](minimumCapacity: messages.count)
         for (i, m) in messages.enumerated() { index[m.id] = i }
-        var next = messages, touched: [PhoneMessage] = [], needsFullSort = false
+        var next = messages, touched: [PhoneMessage] = [], needsFullSort = moved
         var pendingInserts: [String: PhoneMessage] = [:]
         for m in items {
             if let i = index[m.id] {
@@ -1159,8 +1170,10 @@ final class AppModel {
                 next[i] = m; touched.append(m)
             } else { pendingInserts[m.id] = m }          // the last copy of an id in `items` wins
         }
-        if touched.isEmpty && pendingInserts.isEmpty { return }
-        func before(_ a: PhoneMessage, _ b: PhoneMessage) -> Bool { (a.message.createdAt, a.id) > (b.message.createdAt, b.id) }
+        if touched.isEmpty && pendingInserts.isEmpty && !moved { return }
+        func before(_ a: PhoneMessage, _ b: PhoneMessage) -> Bool {
+            (a.message.createdAt, placeInSecond[a.id] ?? 0, a.id) > (b.message.createdAt, placeInSecond[b.id] ?? 0, b.id)
+        }
         for m in pendingInserts.values {
             var lo = 0, hi = next.count
             while lo < hi { let mid = (lo + hi) / 2; if before(next[mid], m) { lo = mid + 1 } else { hi = mid } }
@@ -1412,7 +1425,7 @@ final class AppModel {
             announcement = outbox.lastSaveError == nil ? "No connection. The message waits on this phone." : "No connection."
         }
         await handle(events)
-        if events.contains(where: { if case .sent = $0 { true } else { false } }) { await reloadMessages(); await refreshUpdates() }
+        if events.contains(where: { if case .sent = $0 { true } else { false } }) { await reloadMessages(); await refreshUpdates(); await refreshNews() }
     }
 
     /// What the conversation builders read.
@@ -1421,7 +1434,7 @@ final class AppModel {
             ConversationInputs(workspaces: workspaces, messages: messages, tickets: tickets, questions: chatData.questions, answers: answers,
                                outbox: outbox.items, speak: settings.speak, erased: archive.erased,
                                commands: v2Commands.value(v2.commands), requests: v2Requests.value(v2.requests),
-                               notes: v2Notes.value(v2.notes))
+                               notes: v2Notes.value(v2.notes), news: TicketNewsRules.unseen(settings.ticketNews))
         }
     }
     /// The workspace list: presence, General and topics with status, unread, "Starting topic…".
@@ -1468,7 +1481,9 @@ final class AppModel {
     func presence(of workspaceId: String, now: Date = Date()) -> Presence { Presence.of(lastSeen: lastSeen(of: workspaceId), now: now) }
     func status(of workspaceId: String, now: Date = Date()) -> WorkspaceStatus { WorkspaceStatus.of(connection: connection, presence: presence(of: workspaceId, now: now)) }
 
-    func unread(_ id: ConversationID) -> Int { readState.unread(ReadState.key(id), in: conversationItems(id)) }
+    func unread(_ id: ConversationID) -> Int {
+        max(readState.unread(ReadState.key(id), in: conversationItems(id)), conversationInputs.news[ReadState.key(id)] ?? 0)
+    }
     // Archive, delete, auto-archive (phone-local)
 
     private func lastAt(_ id: ConversationID) -> String? {
@@ -1501,6 +1516,7 @@ final class AppModel {
     }
 
     func markRead(_ id: ConversationID, atBottom: Bool = true) {
+        if atBottom, case .topic(let w, let t) = id { seenNews(w, t) }
         let items = conversationItems(id)
         guard let last = ReadRules.readUpTo(items.map { ($0.id, $0.at, $0.incoming) }, atBottom: atBottom) else { return }
         var r = readState; r.markRead(ReadState.key(id), upTo: last)
@@ -1555,6 +1571,34 @@ final class AppModel {
             settings.groupMutes = before
             tapFailed(error, TapRules.muteNotSaved) { [weak self] in await self?.setGroupMute(key, mute) }
         }
+    }
+
+    // News of a ticket (ORCH-5921)
+    func ticketNews(_ workspace: String, _ ticket: String?) -> TicketNews? { TicketNewsRules.find(settings.ticketNews, workspace: workspace, ticket: ticket) }
+    func setTicketNews(_ workspace: String, _ ticket: String, on: Bool) async {
+        haptic(.tick)
+        let before = settings.ticketNews, patch = TicketNewsPatch(news: on)
+        settings.ticketNews = TicketNewsRules.applied(patch, to: before, workspace: workspace, ticket: ticket)
+        do { settings.ticketNews = try await client.setTicketNews(workspace: workspace, ticket: ticket, patch); message = nil; tapProblem = nil }
+        catch {
+            settings.ticketNews = before
+            tapFailed(error, TapRules.newsNotSaved) { [weak self] in await self?.setTicketNews(workspace, ticket, on: on) }
+        }
+    }
+    /// The open ticket's newest was on screen: read here is read on every device of the person. Quiet: without a
+    /// connection the count comes back with the next refresh and is told again.
+    private func seenNews(_ workspace: String, _ ticket: String) {
+        guard let n = ticketNews(workspace, ticket), n.unseen > 0 else { return }
+        settings.ticketNews = TicketNewsRules.applied(.seen, to: settings.ticketNews, workspace: workspace, ticket: ticket)
+        Task { [weak self, client] in
+            guard let list = try? await client.setTicketNews(workspace: workspace, ticket: ticket, .seen), let self, self.credentials != nil || self.useMock else { return }
+            if self.settings.ticketNews != list { self.settings.ticketNews = list }
+        }
+    }
+    /// After an own line: the relay turned the news of its ticket on.
+    private func refreshNews() async {
+        guard let s = try? await client.settings(), credentials != nil || useMock, settings.ticketNews != s.ticketNews else { return }
+        settings.ticketNews = s.ticketNews
     }
 
     /// A control that changed on the tap and went back (ORCH-3434): what to say, and the same change again.

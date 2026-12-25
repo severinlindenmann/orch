@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 
 from orch import addons, ghmerge, mergecards, mergequeue, procs, runs, runwatch, ticketindex
+from orch.errors import Refused
 
 IDLE_MINUTES = 10
 PERMISSION_MINUTES = 2  # a permission prompt this long with nobody answering it: stuck
@@ -77,18 +78,36 @@ def open_pulls(ticket: dict) -> list[str]:
     return out
 
 
-def finish_hint(ticket: dict) -> str | None:
+def finish_hint(root: Path, ticket: dict) -> str | None:
     """The next step for a helper that sends a ticket to Review while its pull request is not recorded as
-    merged or closed. A hint only: the move itself always works."""
+    merged or closed. A hint only: the move itself always works. With the merge queue on it never names
+    `orch ref wait --merge` for the queue's base branches, where that is refused (ORCH-5737)."""
     pulls = open_pulls(ticket) if ticket.get("status") == "review" else []
     # the recorded state can be old: ask GitHub, and say nothing for a pull request it does not call open
-    pulls = [u for u in pulls if (ghmerge.checks(u) or {}).get("state") == "OPEN"]
-    if not pulls:
+    looks = {u: got for u in pulls if (got := ghmerge.checks(u) or {}).get("state") == "OPEN"}
+    if not looks:
         return None
     key = ticket.get("key") or ticket["id"]
+    queue = mergequeue.Queue(root)
+    try:
+        bases, waiting = queue.snapshot["bases"], queue.waiting
+    except Refused:
+        return None  # a queue is on but did not answer: no guess that could lead past it
+    left = [u for u in looks if u.lower() not in waiting]
+    if not left:
+        return f"nothing is left to do on this ticket: {', '.join(looks)} is in the merge queue"
+    for url in left:
+        base = looks[url].get("base")
+        if bases and (not base or base in bases):  # as `orch ref wait --merge` decides it
+            ready = "mark it ready, then " if looks[url].get("draft") else ""
+            return (
+                f"the pull request is still open and not in the merge queue ({url}). If the ticket says to "
+                f"merge it, {ready}put it in the queue: orch {' '.join(queue.add_args(url, key))}"
+            )
+    only = f" {left[0]}" if len(left) < len(looks) else ""  # the others are the queue's to merge
     return (
-        f"the pull request is still open ({pulls[0]}). If the ticket says to merge it once its checks pass, "
-        f"wait for them and merge it: orch ref wait {key} --merge"
+        f"the pull request is still open ({left[0]}). If the ticket says to merge it once its checks pass, "
+        f"wait for them and merge it: orch ref wait {key}{only} --merge"
     )
 
 

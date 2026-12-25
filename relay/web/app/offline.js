@@ -164,10 +164,15 @@
   }
   function offlineWait() {
     clearInterval(offlineWait.t);
+    // The timer and the browser's "online" can come together, and "online" can come again long after the start:
+    // the wait ends once, with the first answer of the relay.
+    let over = false;
     const again = async () => {
+      if (over) return;
       const me = await meWeb();
-      if (me === OFFLINE) return;
-      clearInterval(offlineWait.t);
+      if (me === OFFLINE || over) return;
+      over = true;
+      clearInterval(offlineWait.t); window.removeEventListener('online', again);
       P.offline = false;
       if (me && me.kind === 'web') return startWeb(me, false);
       cut();
