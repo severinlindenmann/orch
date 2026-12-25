@@ -202,10 +202,36 @@ def flow_a(e):
     check(any(ln.startswith("continue: ") and "Answer from Fernscout" in ln for ln in n.log(M)),
           "Management's helper did not get the answer in its session")
 
+    # ORCH-5735: a new question from ANOTHER ticket of Management's. Fernscout's first request ticket wrote to
+    # Management (its answer), so it "waits on them"; the new question is still a new request with its own
+    # card, and no helper takes it before the person's OK (the person said Work on it, not Always)
+    t2 = e.orchj(M, "ticket", "new", "A: plan the Fernscout tests")["id"]
+    mid2 = e.orchj(M, "relay", "send", i[F], "A1b Another one: which tests cover scan()?", "--ticket", t2,
+                   by="agent:e2e")["id"]
+    n.tick(F)
+    check(not [ln for ln in n.log(F, "prompt") if mid2 in ln],
+          "a helper took a question from Management's second ticket with no card (ORCH-5735)")
+    asked2 = _work_on_it(n, F)
+    check(asked2["id"] != asked["id"] and asked2["title"].startswith("From Management: A1b Another one"),
+          f"the second ticket's question did not get a ticket of its own: {asked2['title']}")
+    n.tick(F)
+    check([ln for ln in n.log(F, "answer") if mid2 in ln], f"Fernscout's helper did not answer {mid2} after the OK")
+    n.tick(M)
+    check(any("Answer from Fernscout" in h and "A1b Another" in h for h in _hist(n.ticket(M, t2))),
+          f"the answer did not reach Management's second ticket {t2}: {_hist(n.ticket(M, t2))}")
+
     # a named ticket: Fernscout's own ticket asks Management; the answer reaches that ticket's helper
     f2 = e.orchj(F, "ticket", "new", "A: scan fix")["id"]
     q = e.orchj(F, "relay", "send", i[M], "A2 Which scan mode do you want?\nFast or exact?", "--ticket", f2,
                 by="agent:e2e")["id"]
+    n.tick(M)
+    # Management has not heard of f2, and two of its own tickets wait on Fernscout now: the question is a new
+    # request with its own card there, not an answer to either of them (R3.2)
+    check(not [ln for ln in n.log(M, "prompt") if q in ln],
+          "a helper took a question from a new ticket of Fernscout's with no card")
+    asked_m = _work_on_it(n, M)
+    check(asked_m["id"] not in (t, t2) and asked_m["title"].startswith("From Fernscout: A2 Which scan mode"),
+          f"the question from Fernscout's ticket did not get a ticket of its own: {asked_m['title']}")
     n.tick(M)
     n.tick(F)
     check(any("Answer from Management" in h and "A2 Which scan mode" in h for h in _hist(n.ticket(F, f2))),
@@ -224,8 +250,12 @@ def flow_a(e):
     check(row and (row[0].get("file") or {}).get("name") == "a-plan.md", f"the file is not in Fernscout's Chat: {row}")
     saved = Path(e.orchj(F, "relay", "download", fid)["path"])
     check(saved.read_text() == f.read_text(), "the file Fernscout saved is not the file Management sent")
-    check(any(fid in ln and "orch relay download" in ln for ln in n.log(F, "prompt")),
-          "Fernscout's helper was not told about the file and how to save it")
+    # ORCH-5126: a file that lands on a ticket is put on it, and the helper is told its name there
+    check(any(fid in ln and "It is on this ticket as 'a-plan.md'" in ln for ln in n.log(F, "prompt")),
+          "Fernscout's helper was not told about the file and where it is")
+    on = [x["id"] for x in n.tickets(F) if (e.ws(F) / ".orch/tickets" / x["id"] / "artifacts/a-plan.md").is_file()]
+    check(len(on) == 1 and (e.ws(F) / ".orch/tickets" / on[0] / "artifacts/a-plan.md").read_text() == f.read_text(),
+          f"the file is not on the one Fernscout ticket it landed on: {on}")
 
     # an update note: one line on the ticket it belongs to, no helper run for it
     n.tick(M)  # what is still on its way (the answer to the file) arrives first
@@ -239,8 +269,8 @@ def flow_a(e):
     # ORCH-2519 (fixed on develop, 29 Nov): the note shows in both conversations
     check(any(m["id"] == note for m in n.thread(F, M)), "the update note is not in the sender's conversation")
     check(any(m["id"] == note for m in n.thread(M, F)), "the update note is not in the receiver's conversation")
-    return ("text (3 lines, quoted code, with its summary) waited for Work on it, then answer, named ticket, file and "
-            "update note all arrived by themselves") + notes
+    return ("text (3 lines, quoted code, with its summary) waited for Work on it, a question from a second ticket got "
+            "its own card, then answer, named ticket, file and update note all arrived by themselves") + notes
 
 
 @scenario("MSG-B", local_only=True)
@@ -295,6 +325,58 @@ def flow_b(e):
     return "allowed once, worked, summary and file back on Management's ticket, its helper went on; later message with no person"
 
 
+@scenario("MSG-O", local_only=True)
+def flow_o(e):
+    """O. ORCH-5126: a handed-over task comes back, and the asking ticket's own page shows it. Management hands
+    a task to Fernscout from a ticket, Fernscout's helper finishes it, the result text and result.md come back.
+    The file is then on Management's ticket (not only a line in its history), the hand-over line names who
+    handed it over, and the helper-start line has no empty bracket. In the dashboard, with real clicks
+    (dash_hand_over_result.cjs): the ticket's Conversation shows the hand-over, Fernscout's words and its file,
+    Files lists the file, and the file chip in Chat saves the file with one click."""
+    import os
+
+    from scenarios_look import browser_half, find_node, find_pw_dir
+
+    n = net(e)
+    t = e.orchj(M, "ticket", "new", "O: plant list for the catalogue")["id"]
+    mid, ft = _hand_over(n, t, "O make the plant list", "List the plants")
+    n.tick(F)  # Fernscout tells its result
+    n.tick(M)  # the result text and its file arrive
+    mt = n.ticket(M, t)
+    hand = [h for h in mt["history"] if h["text"] == "Handed to Fernscout"]
+    check(len(hand) == 1 and hand[0]["by"] == "agent:e2e", f"the hand-over line does not name who handed it over: {hand}")
+    hist = _hist(mt)
+    check(any(h.startswith("Message from Fernscout: Finished: O make the plant list") for h in hist),
+          f"the result did not come back to Management's ticket: {hist}")
+    files = sorted(p.name for p in (e.ws(M) / ".orch/tickets" / t / "artifacts").glob("*"))
+    check(files == ["result.md"], f"the result file is not on Management's ticket: {files}; {hist[-4:]}")
+    kept = (e.ws(M) / ".orch/tickets" / t / "artifacts/result.md").read_text()
+    check("Result from Fernscout" in kept, f"the file on the ticket is not Fernscout's: {kept[:80]!r}")
+    # the line of the helper start names no message id (a page takes ids out: it read "(..., )"). Management's
+    # helper starts in this pass; when its automation holds the start back (another scenario's leftovers), the
+    # line is checked where it stands on any of Management's tickets
+    lines = [h for x in n.tickets(M) for h in _hist(x) if h.startswith("Automation started an agent run (a message from")]
+    check(all(h == "Automation started an agent run (a message from another workspace)." for h in lines),
+          f"the helper-start line: {lines}")
+    if not find_pw_dir() or not find_node(e.path):
+        return "result file on the asking ticket, hand-over names its helper; dashboard not checked (no browser here)"
+    rc, out, err = e.addon_add(M, "dashboard")
+    check(rc == 0, f"addon add dashboard: {(err or out)[-300:]}")
+    try:
+        e.orch(M, "start", "--no-open")
+        url = next((a["url"] for r in e.orchj(M, "status") for a in r["addons"] if a["addon"] == "dashboard"), "")
+        launch = next((x["url"] for x in e.orchj(M, "start", "--print-launch-url").get("launch") or []
+                       if x.get("addon") == "dashboard"), "")
+        check(url and "#launch=" in launch, "the dashboard did not start with a sign-in link")
+        got = browser_half(e, "dash_hand_over_result.cjs", url, launch, t, n.ids[F], os.environ.get("E2E_SHOTS", ""))
+        check(not got["errors"] and got["noOverflow"], f"dashboard: errors or a cut-off layout: {got}")
+        check("Result from Fernscout" in got.get("saved", ""), f"the chip saved another file: {got.get('saved', '')[:80]!r}")
+    finally:
+        e.sh(["orch", "stop", "--all"], cwd=e.path_of(M))
+    return (f"result file on the asking ticket and in its Conversation and Files, the chip in Chat saves it "
+            f"({len(got['shots'])} pictures)")
+
+
 @scenario("MSG-CTX", local_only=True)
 def flow_ctx(e):
     """ORCH-3521 (owner 9 Dec: "short line always"): Management writes Fernscout about one of its tickets. The
@@ -347,6 +429,7 @@ def flow_c(e):
     # declined
     t0 = e.orchj(M, "ticket", "new", "C: a task Fernscout declines")["id"]
     always = e.orchj(M, "relay", "delegate", i[F], "C0 probe", "--ticket", t0, by="agent:e2e")
+    e.orch(M, "wait", t0, "--on", "external:Fernscout does C0 probe", by="agent:e2e")  # its helper waits for it
     n.tick(F)
     card = [x for x in n.tickets(F) if ((x.get("ext") or {}).get("relay") or {}).get("allow_message") == always["id"]
             and x["status"] == "waiting"]
@@ -361,6 +444,17 @@ def flow_c(e):
         row = [m for m in n.thread(M, F) if m["id"] == always["id"]]
         check(row and _state(row[0]) == "Declined", f"Management does not see that the task was declined: {row}")
         check(n.ticket(F, card[0]["id"])["status"] == "dropped", "the declined task's ticket is not dropped")
+        # ORCH-5722: the ticket that asked gets the task back, it does not just keep waiting with one history line
+
+        def handed_back():
+            return any("Declined: C0 probe" in ln for ln in n.log(M, "prompt"))
+
+        if not handed_back():
+            n.tick(M)  # the pass after the one that pulled the receipt
+        check("Message to Fernscout: Declined" in _hist(n.ticket(M, t0)), f"the asking ticket does not say Declined: {_hist(n.ticket(M, t0))[-4:]}")
+        check(handed_back(), "after Decline the asking ticket's helper was not started with 'Declined: <task>'")
+        took = [r for r in e.orchj(M, "relay", "pickups") if r["ticket"] == t0]
+        check(len(took) == 1 and took[0].get("run"), f"the declined task was not taken by one run of the asking ticket: {took}")
 
     # always
     t1 = e.orchj(M, "ticket", "new", "C: first new task")["id"]
@@ -389,7 +483,33 @@ def flow_c(e):
               f"the result of '{title}' did not come back: {_hist(n.ticket(M, t))}")
     row = [m for m in n.thread(M, F) if m["id"] == mid2]
     check(row and _state(row[0]) == "Finished", f"Management's conversation does not say the new task is finished: {row}")
-    return "not allowed: one line; one card (once / always / decline); Declined shown; after Always a new task runs and reports back alone"
+
+    # ORCH-5722: Fernscout's ticket waits for Personal's answer; the answer comes as a new request of its own and
+    # Fernscout's person moves it onto the waiting ticket (Move in Chat): the next pass starts that ticket's helper
+    wf = e.orchj(F, "ticket", "new", "C: which pot for the fern")
+    e.orch(F, "relay", "send", i[P], "C5 which pot does the fern get?", "--ticket", wf["id"], by="agent:e2e")
+    e.orch(F, "wait", wf["id"], "--on", "external:Personal's answer", by="agent:e2e")
+    # Personal reads the question here and says No to it: the scenarios share these workspaces, and a message left
+    # unread would become a new ticket at Personal in the middle of MSG-CHAT
+    n.tick(P)
+    _work_on_it(n, P, "No")
+    before = {x["id"] for x in n.tickets(F)}
+    ans = e.orchj(P, "relay", "send", i[F], "C5 the blue pot", "--no-ticket", by="agent:e2e")["id"]
+    n.tick(F)
+    made = [x for x in n.tickets(F) if x["id"] not in before]
+    check(len(made) == 1 and made[0]["status"] == "waiting" and ans in ((made[0].get("ext") or {}).get("relay") or {}).get("messages", []),
+          f"Personal's answer did not become one new request that waits for Fernscout's person: {[(x['title'], x['status']) for x in made]}")
+    check(not any(ans in ln for ln in n.log(F, "answer")), "the request was worked before Fernscout's person said so")
+    rc, out, err = e.person(F, "chat", "move", ans, wf["key"])
+    check(f"{wf['key']} was waiting: its helper gets this next." in out, f"what the person is told after the move: {out[-300:]!r}")
+    n.tick(F)
+    got = [ln for ln in n.log(F, "prompt") if "C5 the blue pot" in ln]
+    check(got, "the pass after the move did not start the waiting ticket's helper with the moved answer")
+    took = [r for r in e.orchj(F, "relay", "pickups") if r["id"] == ans]
+    check(len(took) == 1 and took[0]["ticket"] == wf["id"] and took[0].get("run"),
+          f"the moved answer was not taken by a run of the waiting ticket: {took}")
+    check(n.ticket(F, made[0]["id"])["status"] == "dropped", "the ticket made only for the moved answer is still open")
+    return "not allowed: one line; one card (once / always / decline); Declined shown and handed back to the asking ticket's helper; after Always a new task runs and reports back alone; an answer moved onto the waiting ticket starts its helper"
 
 
 @scenario("MSG-D", local_only=True)

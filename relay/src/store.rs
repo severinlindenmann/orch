@@ -85,6 +85,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         // ORCH-2798: silent workspaces are unlinked (crate::idle)
         "idle_warned_at INTEGER",
         "unlinked_at INTEGER",
+        "unlinked_hash TEXT", // ORCH-5605: the access key hash it had when it was unlinked
         "linked_at INTEGER",
         "orch_version TEXT",
         // ORCH-3183: when the workspace last sent the person's phones something on the old path (v1 to `phones`
@@ -113,6 +114,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::msgv2::init(c)?;
     crate::webhooks::init(c)?;
     crate::feed::init(c)?;
+    crate::news::init(c)?;
     crate::idle::init(c)?;
     crate::signin::init(c)?;
     crate::webapp::init(c)?;

@@ -1,0 +1,54 @@
+name: e2e-story
+# ORCH-5736 (owner's focus F7): the story run MSG-STORY (e2e/scenarios_story.py) on every pull request that touches
+# the relay path or the dashboard (ci.yml filters w2w and story). One ticket goes from New ticket to Done across two
+# real workspaces on a local relay, every person step a click in the real dashboard page, at 1280 and at 390 wide.
+# One job on GitHub's machines: scripted helpers, a stand-in gh, no real agent, no secrets. About 5 minutes of story
+# plus the build of the two servers, which comes from the cache the workspace-to-workspace job writes on develop.
+# SHOWN, never required (docs/ci-checks.md): the story step is continue-on-error, so the job's check stays green and
+# a warning with the report names a red story; the merge queue reads every check, so a failed one would stop a
+# merge. ci.yml never calls it for a queue group (it would add a job to every group) and its final check does not
+# need it. Making it required, or running it in queue groups, is the owner's choice. The nightly full e2e (e2e.yml,
+# part `long`) runs the story too, and there a red story is a red run.
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  story:
+    name: MSG-STORY (shown)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30  # 11 min measured with a cold build of both servers (24 Dec), about 6 with the build from the cache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # stable branch, 5 Dec 2026
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2
+        with:
+          workspaces: |
+            publish
+            relay
+          shared-key: e2e-w2w
+          save-if: false  # read only: e2e-w2w.yml writes it on develop
+      - uses: ./.github/actions/playwright-chromium
+      - name: Story MSG-STORY
+        id: story
+        timeout-minutes: 25
+        continue-on-error: true  # shown: on the step, so the check stays green (brand/tests/test_ci_known_red.py)
+        run: PW_DIR="$(npm root -g)" E2E_SHOTS="$RUNNER_TEMP/story-shots" e2e/run.sh MSG-STORY --mode local
+      - name: A red story is said, with its report
+        if: steps.story.outcome != 'success'
+        run: |
+          echo "::warning title=MSG-STORY is red::The story run across two workspaces failed (shown, not required). Report and pictures: artifact story-run."
+          cat "$RUNNER_TEMP/story-shots/story/report.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "MSG-STORY failed before it wrote a report" >> "$GITHUB_STEP_SUMMARY"
+      - if: steps.story.outcome != 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: story-run
+          path: ${{ runner.temp }}/story-shots
+          retention-days: 14
+          if-no-files-found: ignore

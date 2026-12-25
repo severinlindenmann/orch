@@ -75,9 +75,9 @@ While an agent works, it can send short updates for a ticket: `orch relay send p
 
 The phone shows one line per ticket (the newest update) and the whole list when you open it.
 
-## Other systems that listen (subscribers)
+## Other systems that listen (message feeds)
 
-In the relay admin, **Subscribers** lets another system follow your workspaces: a team chat bot, a script, a monitoring
+On the relay admin page, **Message feeds** lets another system follow your workspaces: a team chat bot, a script, a monitoring
 tool or a helper. You pick what it can see (groups and/or single workspaces), what it receives (Updates, Questions,
 Results, Files) and whether it may answer questions (off by default: read-only). It sees what your phones would see from
 those workspaces, nothing else. You get a link with a secret token once; **Replace link** gives you a new one and stops the old one, **Remove** stops it.
@@ -95,10 +95,12 @@ Details and the event format: `contracts/relay-api.md` (Subscribers), `contracts
 ## Hand work to another workspace
 
 `orch relay delegate <workspace> "<title>"` makes a ticket in the other workspace. It starts only after a person there allows it:
-`orch relay allow <message id> --once` or `--permanent`. An agent never allows by itself. One handover makes one ticket.
+`orch relay allow <message id> --once` or `--permanent`. An agent never allows by itself: orch refuses the command to a helper, with any `--by`. One handover makes one ticket.
 `orch relay always` lists every Always given here (who may open a chat, open new requests or start tickets without
 asking, phones included); `orch relay always take-back <id>` takes one back, so the next one asks again. Only a person
 gives or takes back.
+The Allow card of a waiting task, start request or command counts only with a person's answer (terminal, dashboard or
+phone): `orch answer` refuses a helper there, and an answer on the card that is not a person's is never applied.
 
 ## A chat line, a request, an answer
 
@@ -283,6 +285,9 @@ the Sorted list's `put` line), links the question it answers when that had no ti
 their ticket) in the ticket's `ext.relay.peers`, so their next message lands there by itself. Each pickup keeps the
 rule that placed it (`rule`: named, reply, their_ticket, waiting, together, new, chat, put); the inbox line, the ticket's
 history line and `orch relay pickups` say it in words.
+A message too long for the ticket's line or its question (ORCH-5278) ends there with "…" and "(shortened, the whole
+message is in message-<id>.txt)": that file on the ticket holds every word, line by line, with passwords and saved keys as
+[hidden]. The helper is told its path. When it could not be saved, the line names the message in `.orch/inbox/`.
 The sender hears what happened (ORCH-2348): the receiving orch answers each message by itself with one fixed line,
 "Passed on to ORCH-12" / "Passed on to Chat", or "Delivered" for a task that waits for the person there. The sender's
 ticket gets one history line ("Message to Reports: On their ticket ORCH-12") and the Relay page shows it on the message
@@ -407,7 +412,7 @@ questions and tasks do not pass.
 3. The link shows **Live**, with what each side allows. **Change** narrows or widens your side; **Switch off** stops it
    at once, without the other admin.
 
-Your workspace then finds the other one as `Acme AG · Procurement` in `orch relay`, and writes to it like to any
+Your workspace then finds the other one as `Acme AG · Procurement` in `orch relay contacts`, and writes to it like to any
 workspace: `orch relay send "Acme AG · Procurement" "…" --ticket <id>`. The answer lands on that ticket. What arrives
 is data from another company: a new request waits for a person's OK, and the title of your ticket never goes to them.
 A text that could not be delivered (their relay away for 6 days, the link switched off) shows **Not delivered** on its
@@ -506,7 +511,9 @@ Each workspace is in one group (Private, Work, ...). A group's defaults say whic
 every member, including items you took away from one of them before; turning it off takes nothing away. A new version of
 an item you took away from a workspace does not give it back. Details: `contracts/relay-api.md` (Groups).
 
-## Subscribers (reference)
+## Message feeds (reference)
+The code and the interface call a message feed a subscriber.
+
 Tables `subscribers` (token as SHA-256 hash, push secret encrypted with the master key, push state and cursor) and
 `sub_log` (newest 200 per subscriber, 30 days). Events are a read view over `messages` (texts and questions to `phones`
 from workspaces in scope, plus their answers), worked out per call (`src/subs.rs`); the stream waits on the relay's new-message

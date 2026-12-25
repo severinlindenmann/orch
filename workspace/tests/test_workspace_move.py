@@ -308,3 +308,65 @@ def test_a_windows_case_only_ports_key_follows_but_posix_paths_stay_exact(tmp_pa
     }
     done, _ = workspace_move.move_records(tmp_path, "/Users/ana/ws", "/Users/ana/new", "w1")
     assert done == []  # another folder: nothing moves
+
+
+# ---- ORCH-5144: bugs found by reading
+
+SETTINGS_BY_FOLDER = (
+    ("look-set-by.json", "human"),
+    ("profile-set-by.json", {"name": "human"}),
+    ("shared-pages.json", False),
+    ("link-previews.json", False),
+    ("session-modes.json", {"default": "ask"}),
+    ("people.json", "Ana"),
+)
+
+
+def test_every_setting_kept_for_the_folder_moves_along(tws, acct, person):
+    """Only permissions.json and copies.json followed the move. The other files in the orch home that are
+    keyed the same way stayed with the old path, so after the move chat previews of shared files were on
+    again (a person had switched them off), a helper could change the icon and name a person had set, and
+    the session mode and the person picked as "You" were gone."""
+    from orch import config, look
+
+    old, home = os.path.realpath(tws), addons.home()
+    for name, value in SETTINGS_BY_FOLDER:
+        (home / name).write_text(json.dumps({_h(old): value, "other": value}))
+    assert look.link_previews(tws) is False
+    m = acct / ".orch-test" / "moved"
+    tws.rename(m)
+    res = workspace_move.move_here(m, ask=_yes)
+    new = os.path.realpath(m)
+    for name, value in SETTINGS_BY_FOLDER:
+        assert json.loads((home / name).read_text()) == {_h(new): value, "other": value}, name
+        assert name in res["files"]
+    assert look.link_previews(m) is False and look.shared_pages(m) is False
+    assert look.read(m)["set_by"] == "human"
+    assert config.profile_set_by(m) == {"name": "human"}
+
+
+def test_an_entry_the_new_folder_already_has_wins_and_the_old_one_is_dropped(tmp_path):
+    """The new folder's own entry was kept (right), but the old path's entry stayed in the file for good: the
+    next workspace made at the old path started with the moved workspace's permissions ("full") and port."""
+    old, new = "/Users/ana/ws", "/Users/ana/new"
+    (tmp_path / "permissions.json").write_text(json.dumps({_h(old): "full", _h(new): "ask", "other": "auto"}))
+    (tmp_path / "ports.json").write_text(json.dumps({f"{old}\tdashboard": 8790, f"{new}\tdashboard": 8791}))
+    done, failed = workspace_move.move_records(tmp_path, old, new, "w1")
+    assert failed == [] and set(done) == {"permissions.json", "ports.json"}
+    assert json.loads((tmp_path / "permissions.json").read_text()) == {_h(new): "ask", "other": "auto"}
+    assert json.loads((tmp_path / "ports.json").read_text()) == {f"{new}\tdashboard": 8791}
+
+
+def test_a_damaged_record_file_does_not_block_the_move(tws, acct, person):
+    """A record file that is not JSON holds nothing of the old path (every reader takes it as empty), but it
+    counted as a failure: the keys could never be moved, and "close other orch windows and run it again"
+    never helped."""
+    old, home = os.path.realpath(tws), addons.home()
+    (home / "permissions.json").write_text("{not json")
+    (home / "ports.json").write_text(json.dumps({f"{old}\tdashboard": 8790}))
+    m = acct / ".orch-test" / "moved"
+    tws.rename(m)
+    res = workspace_move.move_here(m, ask=_yes)
+    assert res["moved"] and "ports.json" in res["files"] and "permissions.json" not in res["files"]
+    assert (home / "permissions.json").read_text() == "{not json"  # left as it is
+    assert keystore.get_value(m, "k") == TOKEN

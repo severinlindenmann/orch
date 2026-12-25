@@ -331,8 +331,10 @@ def rows(root):
                 )
                 continue
             reason = paused["reason"]
-            secret = "secret" in reason
-            name, here, there = _sides(root, path) if not secret else (None, "", "")
+            # ORCH-5713: asked first, so a file called "secret.pdf" is not read as a password
+            unread = None if reason.startswith(pause.MANY) else pause.unchecked(root, path)
+            secret = not unread and "secret" in reason
+            name, here, there = _sides(root, path) if not (secret or unread) else (None, "", "")
             name = name or Path(path).name
             text = (
                 f"Not synced: {Path(path).name} may contain a password or access key."
@@ -348,28 +350,38 @@ def rows(root):
                     f"{reason}. Keep mine keeps your counter, Keep theirs takes theirs; either way the tickets "
                     "with the far numbers arrive."
                 )
-            if secret:
-                art = paths.ARTIFACT.fullmatch(path)
-                acts = [
-                    action(
-                        "Leave it out",
-                        "leave-out",
-                        path,
-                        review={
-                            "title": f"Leave {Path(path).name} out of sync?",
-                            "body": "It stays on this computer only.",
-                            "done": "Left out. It stays on this computer.",
-                        },
-                    )
-                    if art
-                    else None,
-                    action(
-                        "View file",
-                        view={"ticket": path.split("/")[1], "name": path.split("/artifacts/", 1)[-1]},
-                    )
-                    if art
-                    else None,
-                ]
+            leave = view = None
+            if paths.ARTIFACT.fullmatch(path):
+                leave = action(
+                    "Leave it out",
+                    "leave-out",
+                    path,
+                    review={
+                        "title": f"Leave {Path(path).name} out of sync?",
+                        "body": "It stays on this computer only.",
+                        "done": "Left out. It stays on this computer.",
+                    },
+                )
+                view = action(
+                    "View file",
+                    view={"ticket": path.split("/")[1], "name": path.split("/artifacts/", 1)[-1]},
+                )
+            if unread:
+                text = f"Not synced: {Path(path).name} could not be checked for passwords or keys."
+                include = action(
+                    "Include it",
+                    "include",
+                    path,
+                    review={
+                        "title": f"Include {Path(path).name} in sync?",
+                        "body": "It could not be checked for passwords or keys. Include it only if you know "
+                        "what is in it.",
+                        "done": "Included.",
+                    },
+                )
+                acts = [include, *((leave, view) if unread == "here" else ())]
+            elif secret:
+                acts = [leave, view]
             else:
                 acts = [
                     action(
@@ -414,18 +426,24 @@ def rows(root):
                             },
                         ),
                     )
+            choice = "--delete|--keep mine|theirs" if many else "--keep mine|theirs"
+            command = f"orch sync resolve {shlex.quote(path)} {choice}"
+            options = (["Delete them"] if many else []) + ["Keep mine", "Keep theirs"]
+            if unread:
+                command = f"orch sync resolve {shlex.quote(path)} --keep mine"
+                options = ["Include it"]
+                if unread == "here":
+                    command += f" (or orch sync act leave-out -- {shlex.quote(path)})"
+                    options.append("Leave it out")
             out.append(
                 row(
                     "secret" if secret else "paused",
                     key,
                     text,
                     paused["since"],
-                    f"orch sync resolve {shlex.quote(path)} "
-                    + ("--delete|--keep mine|theirs" if many else "--keep mine|theirs"),
+                    command,
                     # a secret with no file to leave out has no choice to offer: a notice, not a question
-                    None
-                    if secret and not any(acts)
-                    else (["Delete them"] if many else []) + ["Keep mine", "Keep theirs"],
+                    None if secret and not any(acts) else options,
                     title=Path(path).name,
                     actions=[*(a for a in acts if a), look_again()],
                 )
@@ -612,7 +630,7 @@ def rows(root):
                 tone="needs-you",
             )
         )
-    if copy["on"] and not copy["code_seen"] and not copy["no_key"]:
+    if copy["on"] and not copy["code_seen"] and not copy["no_key"] and not copy["key_damaged"]:
         out.append(
             row(
                 "copy",

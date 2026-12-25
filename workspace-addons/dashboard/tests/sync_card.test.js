@@ -688,3 +688,66 @@ test('encrypted copy: a status read that began before a click never undoes it; n
   ui.card = {...BASE, running:false, copy:{...ON_COPY, shown:'never', last_ok:null}};
   assert.match(text(byKey(c.syncCard(ON), 'copy-last')), /Not made yet\. Backup is not running\. Turn Backup off and on\./);
 });
+
+// ---- ORCH-5508: the Backup page (#addon/sync) names the encrypted copy and shows its problem ----
+const NOT_THERE = 'The folder is not there. Connect the disk or the cloud drive, then try again.';
+const DAMAGED = 'The key of the encrypted copy is damaged, so no new copy can be made. Choose the folder again to start a new copy with a new recovery code. The copies made so far still open with the code you wrote down.';
+test('ORCH-5508: with "On this computer only" and the encrypted copy both on, the Backup page names the copy and never says there is no backup elsewhere', () => {
+  const {page} = syncPage({...BASE, ...INFO, mode:'local', remote:null, interval:5, copy:ON_COPY});
+  assert.equal(text(byKey(page, 'sync-line')).replace(' Backup settings →', ''), 'Backed up to this computer, last time 10:15. Encrypted copy in iCloud Drive, last time 10:15.');
+  assert.equal(text(byKey(page, 'sync-copy-info')), 'Encrypted copy in iCloud Drive, last time 10:15.');
+  assert.doesNotMatch(text(page), /No backup on another device|computer only|folder only/);
+  assert.equal(byKey(page, 'copy-page-problem'), undefined, 'nothing wrong: no banner');
+  // a storage address and the copy: both are named
+  const both = syncPage({...BASE, ...INFO, copy:ON_COPY}).page;
+  assert.match(text(byKey(both, 'sync-line')), /Backed up to your storage at files\.example\.org, last time 10:15\. Encrypted copy in iCloud Drive, last time 10:15\./);
+  assert.match(text(byKey(both, 'sync-where-info')), /Your storage repository.*Encrypted copy in iCloud Drive/);
+  // the copy off (or an older add-on without it): the page says what it said before
+  for (const copy of [OFF_COPY, undefined]) {
+    const alone = syncPage({...BASE, ...INFO, mode:'local', remote:null, copy}).page;
+    assert.match(text(byKey(alone, 'sync-line')), /^Backed up to this computer only, last time 10:15\./);
+    assert.match(text(byKey(alone, 'sync-where-info')), /Workspace folder only.*No backup on another device\./);
+    assert.equal(byKey(alone, 'sync-copy-info'), undefined);
+  }
+  // Backup settings: the copy's own card is right below the line, so the line only stops saying "only"
+  const {c} = context();
+  assert.equal(text(c.syncInfoLine({...BASE, mode:'local', remote:null, copy:ON_COPY}, false)), 'Backed up to this computer, last time 10:15.');
+});
+
+test('ORCH-5508: a failing encrypted copy shows its problem with Try again on the Backup page, with both on and with the copy alone', async () => {
+  const failing = {...ON_COPY, shown:'problem', problem:NOT_THERE, last_ok:'2026-11-07T09:15:00Z'};
+  for (const card of [{...BASE, ...INFO, mode:'local', remote:null, copy:failing}, {...BASE, mode:'off', shown:'off', remote:null, copy:failing}]) {
+    const {page, calls} = syncPage(card);
+    const banner = byKey(page, 'copy-page-problem');
+    assert.equal(banner.attrs.role, 'alert');
+    assert.match(text(banner), /^The encrypted copy was not made\. The folder is not there\. Connect the disk or the cloud drive, then try again\. Try again$/);
+    assert.match(text(byKey(page, 'sync-line')), /Encrypted copy in iCloud Drive: the last good copy is from 10:15\./, 'the line is not calm while it fails');
+    assert.doesNotMatch(text(byKey(page, 'sync-line')), /Encrypted copy in iCloud Drive, last time/);
+    await click(byKey(banner, 'copy-page-retry'));
+    assert.deepEqual(calls.find(([, a]) => a.verb === 'copy-now')[1], {addon:'sync', verb:'copy-now', target:'sync'});
+  }
+  const never = syncPage({...BASE, mode:'off', shown:'off', remote:null, copy:{...failing, last_ok:null}}).page;
+  assert.match(text(byKey(never, 'sync-line')), /Encrypted copy in iCloud Drive: not made yet\./);
+});
+
+test('ORCH-5508: a damaged key names the way on (a new copy from the folder choice), with no Try again and no code to write down', async () => {
+  const damaged = {...ON_COPY, shown:'problem', problem:DAMAGED, key_damaged:true, code_seen:false};
+  const {page, calls} = syncPage({...BASE, ...INFO, mode:'local', remote:null, copy:damaged});
+  const banner = byKey(page, 'copy-page-problem');
+  assert.ok(text(banner).includes(DAMAGED));
+  assert.equal(byKey(banner, 'copy-page-retry'), undefined, 'trying again never helps');
+  const go = byKey(banner, 'copy-page-settings');
+  assert.deepEqual([go.tag, go.attrs.href, text(go)], ['a', '#settings/addons/sync', 'Open Backup settings']);
+  assert.equal(calls.some(([, a]) => a?.verb === 'copy-now'), false);
+  // Backup settings: the same line with the one button that opens the folder choice
+  const {c, ui, calls:sent} = context({answers:{'copy-places':PLACES}});
+  ui.card = {...BASE, copy:damaged};
+  const card = () => byKey(c.syncCard(ON), 'settings-copy');
+  assert.ok(text(byKey(card(), 'copy-problem')).includes(DAMAGED));
+  assert.equal(byKey(card(), 'copy-retry'), undefined);
+  assert.equal(byKey(card(), 'copy-unwritten'), undefined, 'no code that can be shown: nothing to write down');
+  await click(byKey(card(), 'copy-new'));
+  assert.ok(sent.some(([, a]) => a.verb === 'copy-places'));
+  assert.match(text(byKey(card(), 'copy-review')), /You see your new recovery code next/);
+  assert.equal(text(byKey(card(), 'copy-turn-on')), 'Use this folder');
+});

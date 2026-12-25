@@ -43,7 +43,7 @@ module.exports = {
     const forget = () => { try { const s = JSON.parse(fs.readFileSync(seen, 'utf8')); delete s.usage; fs.writeFileSync(seen, JSON.stringify(s)); } catch { /* never written */ } };
     try {
       forget();
-      addonOn('usage');
+      await addonOn('usage');
       slowOk(/\/addon\/usage\//);
       await open('#home');
       await until(s => (s.services || []).some(x => x.addon === 'usage' && x.running === false && x.last_seen === null), 'Usage never started');

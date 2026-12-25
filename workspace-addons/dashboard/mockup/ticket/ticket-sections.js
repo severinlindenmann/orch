@@ -138,7 +138,10 @@
     if(!empty&&activity){const day=el('section','history-day');day.append(el('h3','history-day-h','Today'));
       const lines=[...activity.children].map(d=>d.textContent.replace(/\s+/g,' ').trim()).filter(Boolean).reverse();
       lines.forEach(line=>{const m=/^(\d+:\d+)\s*(.*)$/.exec(line)||[null,'',line],text=m[2],who=/^(You|Anna|Ben)\b/.test(text)?'person':/^Helper\b/.test(text)?'helper':'';
-        if(who){const a=el('article','history-msg'+(who==='person'?' mine':''));const hd=el('div','history-msg-h');hd.append(el('b','',text.split(/\s/)[0]),el('span','grow'),el('time','meta',m[1]));a.append(hd,el('p','',text.replace(/^\S+\s*/,'')));day.append(a);}
+        // ORCH-5126: what another workspace sent to this ticket is its message, with a Workspace tag ("<name>: <words>")
+        const peer=/^(Fernscout): (.*)$/.exec(text);
+        if(peer){const a=el('article','history-msg');const hd=el('div','history-msg-h');hd.append(el('b','',peer[1]),el('span','tag','Workspace'),el('span','grow'),el('time','meta',m[1]));a.append(hd,el('p','',peer[2]));day.append(a);}
+        else if(who){const a=el('article','history-msg'+(who==='person'?' mine':''));const hd=el('div','history-msg-h');hd.append(el('b','',text.split(/\s/)[0]),el('span','grow'),el('time','meta',m[1]));a.append(hd,el('p','',text.replace(/^\S+\s*/,'')));day.append(a);}
         else{const ev=el('div','history-event'),ln=el('div','history-event-line');const dot=el('span','history-dot');dot.setAttribute('aria-hidden','true');ln.append(dot,el('p','grow',text),el('time','meta',m[1]));ev.append(ln);day.append(ev);}});
       convBox.append(day);}else convBox.append(el('p','muted','Nothing said or done on this ticket yet.'));
     const convFoot=el('div','history-foot');convFoot.append(el('span','meta','Newest at the bottom.'));const write=el('a','btn ghost sm','Write in Ticket chat');write.href='#chat';convFoot.append(write);
@@ -205,6 +208,10 @@
   }
   if (new URLSearchParams(location.search).has('missing')) {
     const main=document.querySelector('main'), section=el('section','not-found');
-    section.append(el('h1','','This ticket is not here')); const link=el('a','btn primary','Go to Tickets');link.href='../board/list.html';section.append(link);main?.replaceChildren(section);
+    // ?missing: no such ticket; ?missing=broken: its file cannot be read (ORCH-5108)
+    const broken=new URLSearchParams(location.search).get('missing')==='broken';
+    section.append(el('h1','',broken?'This ticket can’t be read':'This ticket is not here'));
+    if(broken)section.append(el('p','muted','The ticket file .orch/tickets/t_00yr24.json is broken (not valid JSON): fix the JSON by hand, or delete the file to drop the ticket.'));
+    const link=el('a','btn primary','Go to Tickets');link.href='../board/list.html';section.append(link);main?.replaceChildren(section);
   }
 })();

@@ -370,7 +370,9 @@
           go(S.freshOps(o.ticket, pk, pk.tools.usual, pk.cur), 'fresh');
         });
       }
-      const menu = menuNow = el('details', 'menu');
+      /* inside a menu in the top layer (a row's "…", kit menu-layer) the choice opens there too: a pop drawn inside
+         that menu would be cut by it (ORCH-5356) */
+      const menu = menuNow = el('details', host.closest && host.closest('.menu-layer') ? 'menu menu-layer' : 'menu');
       if (isOpen && !busyNow) menu.open = true;
       const sum = attr(el('summary', 'btn ' + o.style + ' sm'), {'aria-label': 'Other ways to start'});
       sum.append(attr(el('span', 'chev'), {'aria-hidden': 'true'}));
