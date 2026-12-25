@@ -3360,6 +3360,41 @@ for case in vec["must_fail"]:
         pass
 
 
+def open_pieces(key_b64, blob):
+    """Reader rules of crypto.md "Blob format v2"."""
+    key = base64.urlsafe_b64decode(key_b64 + "=" * (-len(key_b64) % 4))
+    if blob[:4] != b"OPF2":
+        raise ValueError("bad magic")
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    inner = AESGCM(AESGCM(key).decrypt(blob[4:16], blob[16:64], b"OPF2"))
+    at = 68 + struct.unpack(">I", blob[64:68])[0]
+    head = json.loads(inner.decrypt(bytes(12), blob[68:at], blob[:68]))
+    size, piece = head["size"], 1 << 20
+    if type(size) is not int or size < 0 or len(blob) != at + size + 16 * -(-size // piece):
+        raise ValueError("size mismatch")
+    bind = hashlib.sha256(blob[:at]).digest()
+    parts = range(at, len(blob), piece + 16)
+    return head, b"".join(inner.decrypt((i + 1).to_bytes(12, "big"), blob[a : a + piece + 16], bind) for i, a in enumerate(parts))
+
+
+vec2 = json.loads((HERE / "vectors" / "publish-blob-v2.json").read_text(encoding="utf-8"))
+for gname in ("good", "good_with_note", "good_empty"):
+    g = vec2[gname]
+    try:
+        h, body = open_pieces(g["key_b64url"], bytes.fromhex(g["blob_hex"]))
+        if body.decode() != g["content_utf8"] or json.dumps(h, ensure_ascii=False, separators=(",", ":")) != g["header_json"]:
+            fails.append(f"vector v2 {gname}: header or content differs")
+    except Exception as e:  # noqa: BLE001
+        fails.append(f"vector v2 {gname}: {e!r}")
+for case in vec2["must_fail"]:
+    try:
+        open_pieces(case["key_b64url"], bytes.fromhex(case["blob_hex"]))
+        fails.append(f"vector v2 {case['name']}: opened but must fail")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def unbundle(raw):
     """Reader rules of crypto.md "Folder bundle". Returns {path: bytes}."""
     (m,) = struct.unpack(">I", raw[:4])

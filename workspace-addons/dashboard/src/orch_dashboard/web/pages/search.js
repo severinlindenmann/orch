@@ -45,8 +45,9 @@ function searchWorking(sessions, counts) {
 // text: the page's clean (app.js), handed in: a typeof test of it here would cost the page a script file.
 function searchNeedRow(i, n, t, key, space, text = v => String(v == null ? '' : v).trim()) {
   const q = i.question ? (Array.isArray(t.questions) ? t.questions : []).find(x => x && x.id === i.question) : null, title = text(t.title) || 'Ticket';
-  const label = q ? text(q.text) || title : i.stopped ? title + ': the work stopped' : i.start ? title + ': the helper could not start' : title + ' is ready to check';
-  const check = !q && !i.stopped && !i.start;
+  const stopped = i.stopped && i.stopped !== 'reviewer:unsure';  // a result the Reviewer left for the person is a result (ORCH-5711)
+  const label = q ? text(q.text) || title : stopped ? title + ': the work stopped' : i.start ? title + ': the helper could not start' : title + ' is ready to check';
+  const check = !q && !stopped && !i.start;
   return {id:'need-' + n, label, key, words:title, kind:check ? 'check' : 'question',
     href:check ? (space ? '#space/' + encodeURIComponent(space) + '/review' : '#review') : '#ticket/' + encodeURIComponent(t.id)};
 }

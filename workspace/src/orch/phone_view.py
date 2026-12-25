@@ -272,10 +272,97 @@ _BLANK = re.compile(r"[ \t\r]*+")
 _SHAPE_REST = 400
 
 
+# `data-key` names an element of a page (`<div data-key="after-answer">`, `[data-key=device-link]`,
+# `'data-key':'card-go-' + q.id`): a diff of a page or a script is full of them (ORCH-5094). The value is no
+# secret when it is such a name: small plain words, at most two short numbers (`q1`, `x0`, `60`) after them,
+# a variable put in (`${id}`, `' + id + '`), joined with `+` only to more of these or to a variable. It may
+# start with a variable of short letters-only words after the quoted attribute (`'data-key':key + '-open'`).
+# Only this attribute: any other name (data-token, data-api-key) and any other value (random letters,
+# `hunter2`, capitals) keeps its rules.
+_DOM_SEP = r"[-_.:]"
+_DOM_ID = r"[A-Za-z_$][A-Za-z_$.?]{0,30}+"  # a variable inside a name: no digits
+_DOM_WORD = (
+    rf"(?:[a-z]{{1,20}}+(?![A-Za-z0-9])|\$\{{{_DOM_ID}\}}"
+    rf"|'[ \t]*+\+[ \t]*+{_DOM_ID}[ \t]*+\+[ \t]*+'|\"[ \t]*+\+[ \t]*+{_DOM_ID}[ \t]*+\+[ \t]*+\")"
+)
+_DOM_NUMBER = r"[a-z]{0,2}+[0-9]{1,3}+(?![A-Za-z0-9])"
+_DOM_NAME = re.compile(
+    rf"{_DOM_WORD}(?:{_DOM_SEP}{_DOM_WORD}){{0,12}}+"
+    rf"(?:{_DOM_SEP}{_DOM_NUMBER}(?:{_DOM_SEP}{_DOM_WORD}){{0,4}}+){{0,2}}+{_DOM_SEP}?+"
+)
+_DOM_QUOTE = re.compile(r"\\*+[\"'`]")
+_DOM_PLUS = re.compile(r"[ \t]*+\+[ \t]*+")
+_DOM_VAR = re.compile(r"[A-Za-z_$][\w$]{0,40}+(?:\??\.[A-Za-z_$][\w$]{0,40}+){0,5}+")
+_DOM_FIRST = re.compile(r"[a-z][A-Za-z]{0,11}+(?:\??\.[a-z][A-Za-z]{0,11}+){0,3}+(?=[ \t]*+[+},])")
+_DOM_GLUE = re.compile(rf"{_DOM_SEP}++")  # the `'-'` between two variables
+_DOM_LETTERS = re.compile(r"[A-Za-z]++")
+_DOM_CAMEL = re.compile(r"[A-Z]?[a-z]++|[A-Z]++")
+_DOM_NEXT = re.compile(r"[\s,;)\]}>\"'`]{0,20}+([A-Za-z0-9+/=_~-]*+)")
+
+
+def _dom_random(value: str) -> bool:
+    """Does a run of letters read like random ones: over 15 letters without a capital between, six consonants
+    in a row, or capitals all over (`aXbYcZdWeQ`)? A word of a name or a variable does not."""
+    for run in _DOM_LETTERS.findall(value):
+        parts = _DOM_CAMEL.findall(run)
+        if len(parts) > 5 or max(map(len, parts)) > 15 or secretscan._CONSONANTS.search(run):
+            return True
+    return False
+
+
+def _dom_name(text: str, head) -> int | None:
+    """Where the value of a `data-key` ends when it is the name of an element (see _DOM_NAME), else None. Only
+    as a page or a script writes it: `data-key=` with no blank, or the quoted `'data-key':`. A line of
+    settings (`data-key: x`, `data-key = "x"`) keeps the full rule."""
+    if head.group(1) != "data-key":
+        return None
+    script = head.group("sep") == ":" and head.group(2).lstrip("\\")[:1] in ("'", '"')
+    if not script and head.group(2) != "=":
+        return None
+    end = _dom_end(text, head, _DOM_FIRST.match(text, head.end()) if script else None)
+    return None if end is None or _dom_random(text[head.end() : end]) else end
+
+
+def _dom_end(text: str, head, first) -> int | None:
+    """Where the value ends by its form alone; `first` is the variable it starts with, if any."""
+    pos = head.end()
+    if first is None and _DOM_QUOTE.match(text, pos) is None:
+        # [data-key=device-link]: without quotes only in a selector
+        m = _DOM_NAME.match(text, pos) if head.start() and text[head.start() - 1] == "[" else None
+        return m.end() if m is not None and text[m.end() : m.end() + 1] == "]" else None
+    for part in range(8):
+        if (q := _DOM_QUOTE.match(text, pos)) is not None:
+            glue = _DOM_GLUE.match(text, q.end()) if part else None  # `+ '-open'`, or only the `'-'`
+            m = _DOM_NAME.match(text, glue.end() if glue is not None else q.end()) or glue
+            if m is None or not text.startswith(q.group(0), m.end()):
+                return None
+            pos = m.end() + len(q.group(0))
+        else:
+            m = _DOM_VAR.match(text, pos) if part else first
+            if m is None or secretscan._looks_secret(m.group(0)):
+                return None
+            pos = m.end()
+        if (plus := _DOM_PLUS.match(text, pos)) is None:
+            break
+        pos = plus.end()
+    else:
+        return None
+    after = text[pos : pos + 1]
+    if head.group("sep") != ":":
+        return pos if not after or after.isspace() or after in ",;)]}>/" else None
+    # after `:` the value is the rest of the line: only a closed field ends it
+    if after and after not in ",;)]}\r\n":
+        return None
+    return None if secretscan._looks_secret(_DOM_NEXT.match(text, pos).group(1)) else pos
+
+
 def _no_secret_shape(text: str, head) -> int | None:
-    """Where the scan goes on when the value at head.end() is a printf conversion, a list of ticket ids or
-    one letter of arithmetic (see _PRINTF), else None. Reads at most _SHAPE_REST characters of the line
-    (linear over a line of many labels); a rule that needs the whole rest of a longer line does not apply."""
+    """Where the scan goes on when the value at head.end() is a printf conversion, a list of ticket ids, one
+    letter of arithmetic (see _PRINTF) or the name of a page's element (_dom_name), else None. Reads at most
+    _SHAPE_REST characters of the line (linear over a line of many labels); a rule that needs the whole rest
+    of a longer line does not apply."""
+    if (named := _dom_name(text, head)) is not None:
+        return named
     pos = head.end()
     nl = text.find("\n", pos, pos + _SHAPE_REST + 1)
     end = nl if nl != -1 else min(len(text), pos + _SHAPE_REST)
@@ -3245,6 +3332,90 @@ def sync_cards(root: Path) -> list[str]:
         if _send_card(root, ticket, q):
             sent.append(key)
     return sent
+
+
+REQUEST_KINDS = ("relay:request", "relay:allow")  # another workspace asks to have work done here
+
+
+def sync_requests(root: Path) -> list[str]:
+    """ORCH-5815: an open question about another workspace's work (a new request, a task that needs Allow)
+    goes to the paired phones ONCE. orch makes it itself, so no `orch ask` sends it. Not sent here: a command
+    in the new format (the phone shows its own card) and a group's task (chat_groups asks that itself).
+    Off or in quiet hours it waits, and goes once allowed. Returns "<ticket>:<question>" sent."""
+    from orch import notify, relay
+
+    if not _paired(root) or not notify.questions_allowed(root):
+        return []
+    sent: list[str] = []
+    for t in ticketindex.load_where(  # only the files of open relay tickets with an open question (ORCH-1622)
+        root,
+        lambda r: (
+            "relay" in (r.get("ext") or ())
+            and r.get("questions_open")
+            and r.get("status") not in tickets.CLOSED
+        ),
+    ):
+        for q in t.get("questions") or []:
+            if q.get("kind") not in REQUEST_KINDS or q.get("answer") is not None or q.get("taken_back"):
+                continue
+            if q.get("sent_at") or relay.asked_to_phones(root, t["id"], q["id"]) or _own_card(root, q):
+                continue
+            if _send_request(root, t, q):
+                sent.append(f"{t['id']}:{q['id']}")
+    return sent
+
+
+def _own_card(root: Path, q: dict) -> bool:
+    """The phones get this Allow another way: a v2 command's card, or a group's allow question."""
+    from orch import commands, relay
+
+    a = q.get("action")
+    if q.get("kind") != "relay:allow" or not isinstance(a, dict):
+        return False
+    if commands.record(root, {"from": a.get("peer"), "id": a.get("message")}) is not None:
+        return True
+    try:
+        return relay.msg_group(relay.load_message(root, str(a.get("message"))))
+    except (Refused, OSError, ValueError):
+        return False
+
+
+def _send_request(root: Path, ticket: dict, q: dict) -> bool:
+    """One send, claimed first (two readers never send it twice) and given up after CARD_TRIES refusals. A
+    relay that cannot be reached is no refusal: the outbox keeps the message."""
+    from orch import relay
+
+    key, digest = f"{ticket['id']}:{q['id']}", tickets.question_digest(q)
+    claimed: list[bool] = []
+
+    def claim(st):
+        rec = st.setdefault("cards", {}).get(key) or {}
+        if rec.get("digest") == digest or rec.get("tries", 0) >= CARD_TRIES:
+            return
+        st["cards"][key] = {"digest": digest, "tries": rec.get("tries", 0) + 1, "done": False}
+        claimed.append(True)
+
+    update_state(root, claim)
+    if not claimed:
+        return False
+    try:
+        relay.send_question(root, ticket, q)
+    except (Refused, OSError) as exc:
+        relay.log_send_failure(root, f"the request {key} not sent to the phones", exc)
+
+        def undo(st):
+            st["cards"][key]["digest"] = None
+
+        with contextlib.suppress(Refused, OSError):
+            update_state(root, undo)
+        return False
+
+    def done(st):
+        st["cards"][key]["done"] = True
+
+    with contextlib.suppress(Refused, OSError):
+        update_state(root, done)
+    return True
 
 
 def send_card_again(root: Path, ticket: dict, q: dict) -> bool:

@@ -778,12 +778,8 @@ class Scheduler:
                 or orchcli.run_running(self.root, tid) is True
             ):
                 continue
+            # ORCH-5711: core said why it stopped and when it goes on as it noted the stop, so nothing is said here
             if orchcli.call(self.root, "wait", tid, "--until", fmt(reset)) is not None:
-                orchcli.log(
-                    self.root,
-                    tid,
-                    f"The helper stopped on the usage limit. It starts again at {reset:%H:%M} UTC, when the limit resets.",
-                )
                 marked.append(tid)
         return marked
 
@@ -1357,7 +1353,8 @@ class Scheduler:
                 continue
             if tid in (skip or []):
                 continue  # started a moment ago in this pass: its claim shows next pass
-            res = self.start_run(tid, f"a message from another workspace, {mid}", now)
+            # ORCH-5126: no message id in the reason: a page takes ids out of a line, which left "(…, )"
+            res = self.start_run(tid, "a message from another workspace", now)
             if res in ("started", "pending"):
                 run = str(self.last_start.get("run") or "already running")
                 runs_by_ticket[tid] = run

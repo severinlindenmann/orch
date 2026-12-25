@@ -450,6 +450,16 @@ as used. Proofs are remembered for 90 days (the message retention). The delivere
 | PATCH | `/v1/phone/settings` | `{speak?: auto\|always\|never, swiss_german?: bool, tts_cap_usd?: 0..100, mute_all_until?: <time> \| null \| "forever", msg?: {versions, actions?}}` (at least one; `msg`: what the phone reads, **Phones read v2**) | `200` the settings as for GET. A bad value → `422 invalid`; unknown fields are ignored (common.md) |
 | POST | `/v1/phone/invitations/redeem` | `{code}` (phone auth) | `200 {workspaces: [{id, name}]}` = the invitation's workspaces, now all on this phone's list (ones already there stay). The code comes from the same `orch://pair?relay=…&code=pc_…` link or QR as pairing and works once: unknown → `404 not_found`, used or expired → `410 gone` (also an invitation of the other kind: a phone never redeems a browser's invitation, nor back). The phone entry the admin made with that invitation is removed (it was never paired); the added workspaces get a refresh-hint. At most 10 calls a minute per phone, else `429 rate_limited` |
 
+**Compressed answers** (ORCH-5789). The list answers `GET /v1/feed`, `/v1/phone/workspaces`, `/questions`, `/messages`,
+`/items` and `/updates` come as `Content-Encoding: gzip` when the request's `Accept-Encoding` takes gzip and the JSON has at
+least 1 KB; the JSON inside is the same, and a client that does not ask gets it as before. Compression must not tell a secret
+by the size of an answer (someone's text next to a secret makes it shorter when it repeats a part of it), so the relay
+compresses **every item alone** (one sender's text never changes the size of another sender's item) and sends an item
+**as it is** when any text of it, or of its signed copy, holds a file key `#k=`, an `apv_` token, a link with a query,
+fragment, user part or `~` address, or a kept key (`keep_key`). What stays: the size of an item without such a secret says how
+well its own words compress. No other answer is compressed (sign-in, settings, files, the live streams, the admin page), and
+the server in front of the relay must not compress either.
+
 ## Silent phones and workspaces (ORCH-2798)
 
 Owner decision (2 Dec): phones, browsers and workspaces come and go. The relay removes what stays silent, by its own
@@ -465,12 +475,26 @@ rule at runtime (no one deletes anything by hand):
   and a refresh-hint to the workspaces that list it (phone) or are connected to it (workspace), so their dashboards and
   `orch relay status` show the warning. Nothing is ever removed less than the full warning time after the warning, so a
   relay that turns this on (or was down) never removes a long-silent phone or workspace at once.
+- **Contact clears the warning and tells the workspaces** (ORCH-5605): the same workspaces get a refresh-hint within
+  half a minute, so they stop showing it.
+- **After a downtime** (ORCH-5605): the relay keeps the time of its last look. When it starts and that is more than
+  30 minutes ago (or unknown), every open warning counts from the start: the full warning time again, and a
+  refresh-hint with the new day.
+- **Browsers and Macs** (ORCH-5605): a browser of the web app that turned notifications on gets the warning as a web
+  push `{"type": "idle_warning", "phone", "idle_until"}`; its worker shows fixed words with that day. A browser the
+  relay cannot warn (no notification address) is not marked and not removed by this rule; its web session (14 idle
+  days, **Web app**) or the end of the old links ends it. A Mac has no notification address either and no other end:
+  its workspaces show the warning, then the Mac is signed out (its token gets `401`, open requests `not_delivered`).
+  Its entry stays, and a new sign-in on the Mac brings the same device id back.
 - **Phone or browser removed**: its row, pair codes and mutes go (as the admin's Remove does). Its token gets `401`; it
   must be paired again with a new code (relay admin > Phones). A send to it is refused `403 not_allowed`, naming it:
   `The phone "<name>" (ph_…) was removed after <n> days without contact, so nothing is kept for it. Pair it again …`
   (the relay remembers a removed phone's name for 90 days, `removed_devices`; the admin's Remove says "was removed in
   the relay admin").
-- **Workspace unlinked**: its token stops working (`401`), `unlinked_at` is set; name, rules and history stay. It is not
+- **Workspace unlinked**: its token stops working (`401`), `unlinked_at` is set; name, rules and history stay. A call
+  that still carries the access key it had gets `401` with `{"error": "unlinked", "message": "The relay unlinked this
+  workspace after a long time without contact. Ask your relay admin for a new access key, then connect again."}`
+  (ORCH-5605; any other key gets the plain `401 unauthorized`; an older workspace reads it as any 401). It is not
   listed in any directory, and every message to it (workspace v1/v2, phone send, an answer to its question from a
   workspace, a phone or a device) is refused `403 not_allowed` (`<name> was unlinked from the relay …`). A call to one
   of its webhook or Inbox addresses is refused `403 not_allowed` too, without its name; nothing is stored. The admin's **Replace access key** (`POST /admin/api/workspaces/<id>/token`)
@@ -549,7 +573,9 @@ check it (older acks without `reply_to` stay valid), in General the schema does;
 `ticket` and its `key`, which moves the phone's text into that topic. Started ends (back to ✓✓) when a later text on that
 ticket is a `result`, `failure`, `stopped` or `question` update, a question, or carries a `ticket_view` with `running: false`
 or `status: "waiting"`; a later `ack`/`working`
-for the same text starts it again. **In General** the same receipts work without a
+for the same text starts it again. The workspace sends the `ack` in the
+call that waits for the relay (`orch relay inbox --since`), not in its next automation pass, which starts the helper (ORCH-5826).
+**In General** the same receipts work without a
 ticket: a workspace text with `body.general: true`, no `ticket`, `reply_to` = the phone's General text and `body.update.kind`
 `ack` or `working` (only those two; no `title` needed, no `ticket_view`). These are stored and listed in
 `/v1/phone/messages`, never pushed, and not part of `/v1/phone/updates` (that view is per ticket).
@@ -589,7 +615,8 @@ preview) and, for permission questions (options `Once` / `Always` / `No`), optio
 <scope>"). A question that belongs to a task (`orch ask --check`) carries `about` (the task's text, one line, at
 most 120 characters) and `task` (its id); the phone shows "About: <task>" on the card and groups its Review cards by
 ticket (the ticket whose oldest card waited longest first), then task, then oldest first, as the dashboard does. An
-older phone ignores both.
+older phone ignores both. Another workspace's new request ("Work on it") and its `delegate` or `start` that needs Allow
+go to `phones` too, once, as a normal question; only a phone's answer counts for them, a subscriber's is ignored (ORCH-5815).
 A question of a ticket in a Space (ORCH-4413, Space Review 2) carries `space: {"id": "s_…", "name": "<the Space's
 name>"}` (the name one line, at most 80 characters, hidden and cut like the title). The phone shows the open questions
 of one Space as ONE row on the workspace screen ("World Trip 2027", "3 waiting") that opens the Space's questions, each
@@ -892,6 +919,8 @@ pushed as before, except a text with `body.proposal_result`, `body.review_result
 **Tool warning** (`body.tool_alert`, tool-alert.md, vectors/tool-alert-v1.json): a workspace text to `phones` that warns a tool login, connection or key runs out soon or stopped working. The relay keeps and pushes it like any text without `update`; nothing in the relay changes. Phones show it as a row on the workspace, never as a bubble.
 **Text push budget** (per sending workspace and phone, kept in the relay's memory): at most 1 text push per 10 s and 30 per hour
 window (the window starts with the first push after the last one ended) for each (workspace, phone) pair; a text over the budget is still stored and listed, only its push is skipped.
+Texts with `update.kind` = `result` ("Done: …", "Ready for your review: …") have a budget of their own, with the same two limits, so a run
+of them never silences a text that waits for the person (ORCH-5808).
 Questions are not limited by it. The budget applies after the update-kind filter (quiet kinds never use it up).
 **One ticket in Review, one push:** a ticket that enters Review sends a `result` text ("Ready for your review: …") and then its review question (`body.review`). The question is not pushed to a phone that got the push of that ticket's `result` text in the 10 minutes before; a phone that did not (text budget) gets the push of the question. In the old format (`orch.msg/1`) the review question is never pushed. Stored and listed as usual.
 **Ticket key**: a message may carry `key` (the display key of its `ticket`, e.g. `DM1-12`, message.schema.json). A `key` that does not match `^[A-Z0-9]{2,4}-[1-9][0-9]{0,8}$` is dropped
@@ -1148,7 +1177,7 @@ names it right.
 | POST | `/app/signin/start` | `{state, code_challenge, code_challenge_method: "S256"}`, header `X-Orch-App: 1`, same origin | `201 {url}` = the relay's own sign-in page; sets `__Host-orch_app_flow` (binds the flow to this browser, SameSite=Lax, 10 min). 20 starts per address in 10 min (`429`; an IPv6 address counts as its /64). 500 open flows at most: a full list never refuses a new start, it drops the oldest one of the network that holds the most (IPv6: per /48) |
 | GET | `/app/signin/back?code=&state=` | – | the app page (`no-store`, `no-referrer`); it sets no cookie and spends nothing: the page itself posts the code |
 | POST | `/app/signin/finish` | `{code, state, code_verifier, shared?}`, `X-Orch-App: 1`, same origin, with the flow cookie | `200 {device, name, person}` and the session cookie `__Host-orch_app` (Secure, HttpOnly, SameSite=Strict, Path=/; only its hash is stored; no `Max-Age` on a shared computer). Code, state, binding cookie and PKCE must all fit, else `400 invalid_grant`; the code is spent on the first try. With the person's `devices` switch off: `403 devices_off`, and the page shows its `message`. A history line and a "new browser" push to the person's phones |
-| GET | `/app/me` | session cookie | `{kind: "web", device, name, person, shared, has_key, stepped_up, workspaces: [{id, name}]}` (an old browser link: `kind: "browser"` with `old_link_ends`) or `401` |
+| GET | `/app/me` | session cookie | `{kind: "web", device, devices, name, person, shared, has_key, stepped_up, workspaces: [{id, name}]}` (`devices`, additive, ORCH-5459: the ids of the person's phones and browsers, this one included; a `ph_…` sender not in it is another person's) (an old browser link: `kind: "browser"` with `old_link_ends`) or `401` |
 | POST | `/app/key` | `{public_key, t, proof}`: Ed25519 over `orch-web-key-v1\n{device}\n{public_key}\n{t}` with the new key | `200`. A first key needs nothing more; a new key for a device that has one (re-key, e.g. another profile copy) needs a fresh code (`403 step_up_needed`) |
 | POST | `/app/stepup` | `{code}` (authenticator or recovery code) | `200 {until}`: the session counts as fresh for 10 minutes. A wrong code → `403` |
 | POST | `/app/signout` | session cookie | `204`; ends the device, its sessions and its key |
