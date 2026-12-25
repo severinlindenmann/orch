@@ -1010,3 +1010,17 @@ def test_an_unknown_look_is_the_default_and_bad_data_leaves_the_blocks():
 def test_at_most_four_own_pieces():
     own = [{"type": "own", "file": f"p{i}.html"} for i in range(5)]
     assert check_view({**example(), "blocks": own[:4]}) and check_view({**example(), "blocks": own}) is None
+
+
+def test_a_workspace_card_with_an_always_passes_the_view_check():  # ORCH-4462
+    from orch_dashboard import views
+
+    right = {"tasks": "always", "work": "ask"}
+    card = {"id": "ws_abcdefghij", "name": "Finance", "online": True, "tags": [], "messages": "both"}
+    card |= {"you": right, "they": right, "always": {"tasks": ["g_0123456789abcdef"]}}
+    view = {"schema": "orch.addon-view/1", "generated_at": "2026-12-25T10:00:00Z"}
+    ok = views.check_view(view | {"blocks": [{"type": "workspaces", "items": [card]}]})
+    assert ok and ok["blocks"][0]["items"][0]["always"] == {"tasks": ["g_0123456789abcdef"]}
+    for bad in ({"tasks": ["--all"]}, {"other": []}, ["g_0123456789abcdef"]):
+        out = views.check_view(view | {"blocks": [{"type": "workspaces", "items": [card | {"always": bad}]}]})
+        assert not (out or {}).get("blocks"), bad
