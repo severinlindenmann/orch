@@ -383,7 +383,7 @@ function pulsePage() {
   // a ticket that asks in a Space is "Needs you" in the traces too; its question waits in that Space's Review
   const needs = pulseNeedsItems(), spaces = pulseSpaces(), asks = [...needs, ...spaces.flatMap(x => pulseNeedsItems(x.space.id))], needsIds = new Set(asks.map(i => i.ticket));
   const head = heading(PULSE_NAME, 'What happens in your workspace, live.', {});
-  if (snapshot) return fragment(head, window.UI.pageNotice({what:'Not in a shared copy.', still:'Open the dashboard on the computer to see what happens live.'}));
+  if (snapshot) return fragment(head, window.UI.pageNotice({what:'Not in a shared copy.', still:'Open the dashboard of this workspace to see what happens live.'}));
   const notice = pulseUi.state === 'offline' ? window.UI.pageNotice({what:'Not live.', still:'Trying again… Your tickets and helpers keep working.',
     action:h('button', {type:'button', className:'btn primary sm', 'data-pulse':'retry', 'data-key':'pulse-retry'}, 'Try again')}) : null;
   if (pulseUi.state === 'loading' && !pulseUi.list.length) return fragment(head, notice, window.UI.state({kind:'loading'}));

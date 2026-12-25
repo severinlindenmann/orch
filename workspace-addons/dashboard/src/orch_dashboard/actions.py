@@ -719,7 +719,7 @@ def _ref_rm(a):
     _only(a, ("ticket", "n"))
     n = a.get("n")
     if type(n) is not int or n < 1:
-        raise BadRequest("Choose a reference.")
+        raise BadRequest("Choose a link.")
     return ["ref", "rm", _tid(a.get("ticket")), str(n)], [], []
 
 
@@ -1940,13 +1940,13 @@ def _addon_act(a):
     if (addon, verb) == COPY_CODE:
         raise BadRequest("The recovery code is shown by its own button.")  # a click's answer is kept
     if "sign" in a and a["sign"] is not True:
-        raise BadRequest("A signed click says sign: true.")
+        raise BadRequest("That could not be confirmed. Open it again.")
     if "review" in a and (a["review"] is not True or "sign" in a):
-        raise BadRequest("A review asks review: true and signs nothing.")
+        raise BadRequest("That could not be opened for review. Open it again.")
     if "sign" in a and "seen" not in a:
-        raise BadRequest("Sign what you saw: open it again.")
+        raise BadRequest("This changed or was not shown yet. Open it again, then confirm.")
     if "seen" in a and ("sign" not in a or not (a["seen"] is None or isinstance(a["seen"], str))):
-        raise BadRequest("Sign what you saw: open it again.")
+        raise BadRequest("This changed or was not shown yet. Open it again, then confirm.")
     flags = []
     if "text" in a or verb == "save":
         # Save of an add-on page's editor (Skills, ORCH-840): the revision the page loaded as the value, the text
