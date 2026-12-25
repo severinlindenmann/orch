@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import json
 import mimetypes
@@ -25,6 +26,7 @@ from orch import locks, macheld, net, secretscan, term
 from orch.errors import Refused
 
 MAGIC = b"OPF1"
+MAGIC2 = b"OPF2"
 MAX_FILE = 100 * 1024 * 1024  # until the publish server said its own limit (file_limit)
 MAX_APP = 100 * 1024 * 1024
 NAME_RE = re.compile(r"^[a-z0-9-]{2,40}$")  # existing apps (stop, remove, ...)
@@ -46,18 +48,55 @@ def b64u_decode(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
-# ---- OPF1 blob (crypto.md section 1) ------------------------------------------------------------
+# ---- the encrypted blob (crypto.md section 1): OPF2 in pieces, OPF1 in one block for older servers ------
 
 
 NOTE_MAX = 280
+PIECE = 1024 * 1024
+
+
+def _header(name: str, mime: str, size: int, note: str | None) -> bytes:
+    head = {"name": name, "type": mime, "size": size}
+    if note:
+        head["note"] = note
+    return json.dumps(head, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def _count_iv(k: int) -> bytes:
+    return k.to_bytes(12, "big")
+
+
+class SealedPieces:
+    """The OPF2 blob of `content` (ORCH-5321): pieces of 1 MB, each locked on its own while it is sent, so the
+    person who opens the link sees a video start at once. `key` is the link's key; it only locks a new inner
+    key, made here for every upload, so a replaced file never uses a key and number pair again. It can be read
+    again from the start (a retry): the same bytes in memory give the same blob."""
+
+    def __init__(
+        self, content: bytes, name: str, mime: str, key: bytes | None = None, note: str | None = None
+    ):
+        self.content, self.key = content, key or os.urandom(32)
+        inner, iv = os.urandom(32), os.urandom(12)
+        self._gcm = AESGCM(inner)
+        header = _header(name, mime, len(content), note)
+        start = (
+            MAGIC2 + iv + AESGCM(self.key).encrypt(iv, inner, MAGIC2) + struct.pack(">I", len(header) + 16)
+        )
+        self.start = start + self._gcm.encrypt(_count_iv(0), header, start)
+        self.size = len(self.start) + len(content) + 16 * -(-len(content) // PIECE)
+
+    def __iter__(self):
+        bind = hashlib.sha256(self.start).digest()
+        yield self.start
+        view = memoryview(self.content)
+        for i, at in enumerate(range(0, len(view), PIECE)):
+            yield self._gcm.encrypt(_count_iv(i + 1), view[at : at + PIECE], bind)
 
 
 class Sealed:
     """The OPF1 blob of `content`, encrypted piece by piece while it is sent, so a big file is in memory once,
     not four times (ORCH-5204). It can be read again from the start (a retry): one key and IV over the same
     bytes give the same blob. `net.call` sends it like any body that has `size`."""
-
-    PIECE = 1024 * 1024
 
     def __init__(
         self,
@@ -69,10 +108,7 @@ class Sealed:
         note: str | None = None,
     ):
         self.content, self.key, self.iv = content, key or os.urandom(32), iv or os.urandom(12)
-        head = {"name": name, "type": mime, "size": len(content)}
-        if note:
-            head["note"] = note
-        header = json.dumps(head, ensure_ascii=False, separators=(",", ":")).encode()
+        header = _header(name, mime, len(content), note)
         self.head = struct.pack(">I", len(header)) + header
         self.size = len(MAGIC) + len(self.iv) + len(self.head) + len(content) + 16
 
@@ -81,8 +117,8 @@ class Sealed:
         enc.authenticate_additional_data(MAGIC)
         yield MAGIC + self.iv + enc.update(self.head)
         view = memoryview(self.content)
-        for at in range(0, len(view), self.PIECE):
-            yield enc.update(view[at : at + self.PIECE])
+        for at in range(0, len(view), PIECE):
+            yield enc.update(view[at : at + PIECE])
         yield enc.finalize() + enc.tag
 
 
@@ -100,8 +136,30 @@ def encrypt(
     return b"".join(sealed), sealed.key
 
 
+def _decrypt_pieces(blob: bytes, key: bytes) -> tuple[dict, bytes]:
+    try:
+        inner = AESGCM(AESGCM(key).decrypt(blob[4:16], blob[16:64], MAGIC2))
+        at = 68 + struct.unpack(">I", blob[64:68])[0]
+        if not 68 + 17 <= at <= 68 + 65536 + 16 or len(blob) < at:
+            raise Refused(BROKEN)
+        header = json.loads(inner.decrypt(_count_iv(0), blob[68:at], blob[:68]).decode("utf-8"))
+        size = header.get("size") if isinstance(header, dict) else None
+        if type(size) is not int or size < 0 or len(blob) != at + size + 16 * -(-size // PIECE):
+            raise Refused(BROKEN)
+        bind = hashlib.sha256(blob[:at]).digest()
+        pieces = [
+            inner.decrypt(_count_iv(i + 1), blob[a : a + PIECE + 16], bind)
+            for i, a in enumerate(range(at, len(blob), PIECE + 16))
+        ]
+    except (InvalidTag, ValueError, struct.error):
+        raise Refused(BROKEN) from None
+    return header, b"".join(pieces)
+
+
 def decrypt(blob: bytes, key: bytes) -> tuple[dict, bytes]:
-    """Reader rules of crypto.md. Any failure raises Refused('wrong key or broken file')."""
+    """Reader rules of crypto.md, both formats. Any failure raises Refused('wrong key or broken file')."""
+    if blob[:4] == MAGIC2 and len(key) == 32:
+        return _decrypt_pieces(blob, key)
     if len(blob) < 32 or blob[:4] != MAGIC or len(key) != 32:
         raise Refused(BROKEN)
     try:
@@ -273,6 +331,16 @@ def file_limit(root: Path | None, size: int = 0) -> int:
             return limit
         limit = known()
     return limit
+
+
+def _seal(root: Path, content: bytes, name: str, mime: str, key: bytes | None, note: str | None):
+    """The blob to upload, in pieces when the server takes that (ORCH-5321). Asked at each share and not kept:
+    a server that was updated, or set back to an older version, counts at once."""
+    who = _api(root, "GET", "/v1/whoami")
+    formats = who.get("file_formats") if isinstance(who, dict) else None
+    if isinstance(formats, list) and MAGIC2.decode() in formats:
+        return SealedPieces(content, name, mime, key=key, note=note)
+    return Sealed(content, name, mime, key=key, note=note)
 
 
 def _refuse_too_big(root: Path | None, size: int, what: str) -> None:
@@ -894,12 +962,12 @@ def share_file(
     except Refused:  # the new file is of another kind: only its kind now, the choice stays for the next one
         preview = "on"
     if replace:
-        # same key, so the link keeps working; a fresh random IV for the new content
-        blob = Sealed(content, name, mime, key=key, note=note)
+        # same link key, so the link keeps working; a fresh inner key for the new content
+        blob = _seal(root, content, name, mime, key, note)
         res = _api(root, "PUT", f"/v1/files/{replace}?size={len(content)}", blob)
     else:
         q = _life(days, permanent)
-        blob = Sealed(content, name, mime, note=note)
+        blob = _seal(root, content, name, mime, None, note)
         res = _api(root, "POST", "/v1/files" + (f"?{q}&" if q else "?") + f"size={len(content)}", blob)
     k = b64u(blob.key)
     try:

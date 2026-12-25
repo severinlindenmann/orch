@@ -49,7 +49,7 @@ def test_a_big_file_is_encrypted_piece_by_piece_and_can_be_sent_again():
     """ORCH-5204: the same blob as in one go, over the piece edges, and the same again for a retry."""
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-    for size in (0, 1, publish.Sealed.PIECE, 2 * publish.Sealed.PIECE + 5):
+    for size in (0, 1, publish.PIECE, 2 * publish.PIECE + 5):
         content = os.urandom(size)
         sealed = publish.Sealed(content, "Büro.bin", "application/octet-stream", note="hi")
         blob = b"".join(sealed)
@@ -58,6 +58,76 @@ def test_a_big_file_is_encrypted_piece_by_piece_and_can_be_sent_again():
         assert blob == b"OPF1" + sealed.iv + AESGCM(sealed.key).encrypt(sealed.iv, plain, b"OPF1")
         header, back = publish.decrypt(blob, sealed.key)
         assert back == content and header["note"] == "hi"
+
+
+VEC2 = json.loads((VEC_DIR / "publish-blob-v2.json").read_text(encoding="utf-8"))
+
+
+def test_the_vectors_in_pieces_open_and_bad_ones_are_refused():
+    """ORCH-5321: crypto.md "Blob format v2"."""
+    import hashlib
+
+    for name in ("good", "good_with_note", "good_empty"):
+        g = VEC2[name]
+        header, content = publish.decrypt(bytes.fromhex(g["blob_hex"]), publish.b64u_decode(g["key_b64url"]))
+        assert content.decode() == g["content_utf8"]
+        assert json.dumps(header, ensure_ascii=False, separators=(",", ":")) == g["header_json"]
+    for case in VEC2["must_fail"]:
+        with pytest.raises(Refused):
+            publish.decrypt(bytes.fromhex(case["blob_hex"]), publish.b64u_decode(case["key_b64url"]))
+            raise AssertionError(case["name"])
+    # the sender, given the vector's random numbers, makes the vector's blob
+    t = VEC2["three_pieces"]
+    content = bytes((7 * i + (i >> 8)) & 255 for i in range(t["size"]))
+    rnd = iter([bytes.fromhex(VEC2["inner_key_hex"]), bytes.fromhex(VEC2["wrap_iv_hex"])])
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(publish.os, "urandom", lambda n: next(rnd))
+        sealed = publish.SealedPieces(
+            content, "three.bin", "application/octet-stream", publish.b64u_decode(t["key_b64url"])
+        )
+    blob = b"".join(sealed)
+    assert len(blob) == sealed.size == t["blob_len"]
+    assert hashlib.sha256(blob).hexdigest() == t["blob_sha256"]
+
+
+def test_a_replaced_file_is_locked_with_a_fresh_key(proj, run, pub):
+    """ORCH-5321: the link stays, but no key and number pair is ever used for two contents: a new inner key
+    and a new number for it at every upload, also when the very same file is shared again."""
+    connect(run, pub)
+
+    def put(m, q, body):
+        pub.files[m.group(1)] = body
+        return 200, {"id": m.group(1), "url": f"{pub.url}/f/{m.group(1)}", "size": 10, "expires_at": None}
+
+    pub.route("PUT", r"/v1/files/(f_[a-z0-9]+)", put)
+    (proj / "a.txt").write_bytes(b"same bytes")
+    first = json.loads(run("publish", "file", "a.txt", "--json")[1])
+    key = publish.b64u_decode(first["link"].split("#k=")[1])
+    blobs = [pub.files[first["id"]]]
+    for text in (b"same bytes", b"other text"):
+        (proj / "a.txt").write_bytes(text)
+        again = json.loads(run("publish", "file", "a.txt", "--replace", first["id"], "--json")[1])
+        assert again["link"] == first["link"]
+        blobs.append(pub.files[first["id"]])
+        assert publish.decrypt(blobs[-1], key)[1] == text
+    gcm = publish.AESGCM(key)
+    assert len({b[4:16] for b in blobs}) == 3  # the number the link's key is used with
+    assert len({gcm.decrypt(b[4:16], b[16:64], b"OPF2") for b in blobs}) == 3  # the inner keys
+
+
+def test_an_older_server_gets_the_older_format(proj, run, pub):
+    """ORCH-5321: what the server says at this share counts, after an update and after a step back."""
+    connect(run, pub)
+    (proj / "a.txt").write_bytes(b"hello")
+
+    def shared():
+        return pub.files[json.loads(run("publish", "file", "a.txt", "--json")[1])["id"]][:4]
+
+    assert shared() == b"OPF2"
+    formats = pub.me.pop("file_formats")
+    assert shared() == b"OPF1"
+    pub.me["file_formats"] = formats
+    assert shared() == b"OPF2"
 
 
 def test_the_time_limit_of_an_upload_counts_per_piece_not_for_the_whole_file():
@@ -232,7 +302,7 @@ def test_file_share_roundtrip_and_link(proj, run, pub):
     assert res["link"].startswith(res["url"] + "#k=") and len(res["link"].split("#k=")[1]) == 43
     # the server only ever saw ciphertext, and the key opens it
     blob = pub.files[res["id"]]
-    assert b"hello report" not in blob and blob[:4] == b"OPF1"
+    assert b"hello report" not in blob and blob[:4] == b"OPF2"
     header, content = publish.decrypt(blob, publish.b64u_decode(res["link"].split("#k=")[1]))
     assert (header["name"], header["size"], content) == ("report.txt", 12, b"hello report")
     assert any(c[1] == "/v1/files?days=3&size=12" for c in pub.calls)
