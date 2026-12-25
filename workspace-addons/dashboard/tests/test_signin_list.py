@@ -220,6 +220,7 @@ def test_an_allowed_list_that_cannot_be_read_is_a_failure_not_an_empty_list(live
 def test_someone_who_is_not_the_owner_is_told_so_not_that_the_list_is_empty(live, monkeypatch):
     """ORCH-4924: the answer was an empty list, so Settings said "None yet" about commands it did not show."""
     from orch import runonce
+
     from orch_dashboard import server
 
     root, port = live
