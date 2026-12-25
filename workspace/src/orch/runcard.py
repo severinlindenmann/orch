@@ -238,6 +238,83 @@ def is_orch(argv) -> bool:
     return isinstance(argv, list) and bool(argv) and argv[0] == "orch"
 
 
+# Programs that start another program named in their arguments (with runonce.WRAPPERS): orch behind one of
+# them is still orch, so it gets no card with Run once (ORCH-4903).
+_LAUNCHERS = (
+    "uv", "uvx", "sudo", "doas", "su", "runuser", "pkexec", "runas", "caffeinate", "arch", "script",
+    "setsid", "stdbuf", "ionice", "taskset", "taskpolicy", "flock", "watch", "parallel", "sandbox-exec",
+    "xcrun", "launchctl", "busybox", "genv", "gnice", "gnohup", "gstdbuf", "gtimeout", "chroot", "poetry",
+    "pipx", "pipenv", "pdm",
+)  # fmt: skip
+# of those, the ones that take a whole command line as one argument
+_TAKES_LINE = ("env", "genv", "su", "runuser", "script", "flock", "watch", "parallel")
+_SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "powershell", "pwsh")
+_CODE_FLAG = re.compile(r"-[a-z]*c|-command|/[ck]", re.I)  # the code follows as an argument
+_PYTHON = re.compile(r"python[\d.]*w?|pypy[\d.]*|py")
+_MODULE_FLAG = re.compile(r"-[bBdEiIOPqsSuvx]*m(.*)")
+_FIND_RUNS = ("-exec", "-execdir", "-ok", "-okdir")
+
+
+def _name(word: str) -> str:
+    """The program a word names: no folder, no .exe, no case (macOS and Windows find ORCH too)."""
+    return word.rsplit("/", 1)[-1].casefold().removesuffix(".exe")
+
+
+def _line_runs_orch(line: str) -> bool:
+    """True when a command line handed to a shell (or env -S) starts orch."""
+    try:
+        words = shlex.split(line)
+    except ValueError:
+        words = line.split()
+    while words and (words[0] in ("!", "{") or re.match(r"[A-Za-z_]\w*=", words[0])):
+        words = words[1:]
+    return bool(words) and runs_orch([words[0].lstrip("("), *words[1:]])
+
+
+def runs_orch(argv: list[str]) -> bool:
+    """True when the argument list is orch or starts it through another program: a launcher (sudo, env,
+    find -exec), a shell's code or python. A workspace script that calls orch is not looked into."""
+    from orch import runonce
+
+    if not argv:
+        return False
+    prog, rest = _name(argv[0]), argv[1:]
+    if prog == "orch":
+        return True
+    if prog == "find":
+        start = next((i for i, a in enumerate(rest) if a in _FIND_RUNS), len(rest))
+        rest = rest[start:]
+    elif prog in _SHELLS:
+        flag = next((i for i, a in enumerate(rest) if _CODE_FLAG.fullmatch(a)), None)
+        if flag is None:  # a script file: only orch's own counts
+            return _name(next((a for a in rest if not a.startswith("-")), "")) == "orch"
+        return any(_line_runs_orch(a) for a in rest[flag + 1 :])
+    elif _PYTHON.fullmatch(prog):
+        words = iter(rest)
+        for a in words:
+            if m := _MODULE_FLAG.fullmatch(a):
+                return (m.group(1) or next(words, "")).split(".")[0] == "orch"
+            if a in ("-W", "-X"):
+                next(words, None)
+            elif re.fullmatch(r"-[bBdEiIOPqsSuv]*c.*", a):
+                return False  # code on the line is not read; the person sees it whole
+            elif not a.startswith("-"):
+                return _name(a) == "orch"
+        return False
+    elif prog not in (*runonce.WRAPPERS, *_LAUNCHERS):
+        return False
+    for i, a in enumerate(rest):
+        name = _name(a)
+        if name == "orch":
+            return True
+        nested = name in (*_SHELLS, *_TAKES_LINE, "find") or _PYTHON.fullmatch(name)
+        if nested and runs_orch(rest[i:]):
+            return True
+        if prog in _TAKES_LINE and " " in a and _line_runs_orch(re.sub(r"^(-S|--split-string=)", "", a)):
+            return True
+    return False
+
+
 def _orch_op(argv: list[str], root: Path | None = None) -> dict | None:
     """The typed operation an `orch ...` command is; None for any other orch command (it runs only in the
     card's terminal, after the person's Enter: ORCH-4903). Exact shapes only: no extra flags. Refused for a
@@ -431,9 +508,7 @@ def parse(root: Path, command, changes=None, undo=None, *, login: bool = False) 
         return spec
     if base.casefold() in ("orch", "orch.exe") and prog != "orch":
         _refuse("Run orch by its name: orch ...")
-    from orch import runonce
-
-    if base in (*runonce.WRAPPERS, "uv", "uvx") and any(a.rsplit("/", 1)[-1] == "orch" for a in argv[1:]):
+    if prog != "orch" and runs_orch(argv):
         _refuse("Run orch by its name: orch ...")  # not env orch ...: it would get Run once
     op = _orch_op(argv, root) if base == "orch" else None
     if op is not None:
