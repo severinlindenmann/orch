@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -20,11 +21,6 @@ from .test_page_session import post, session
 pytest.importorskip("orch")
 SEED = Path(__file__).resolve().parents[3] / "e2e" / "perf" / "seed.py"
 TICKETS, CARDS = 1400, 60
-GAP = 0.25  # seconds between two clicks: more than one answer needs (0.1 to 0.2 s), less than the whole pile did (0.5 s)
-# On a computer where one click alone takes longer than GAP, the clicks come this part of that time apart: still sooner
-# than one is answered, so clicks that wait for each other grow, but no faster than such a computer can work at all.
-PART = 0.5
-FLOOR = 0.4  # a click alone quicker than this counts as this long: the rest is the noise of a busy computer
 
 
 @pytest.fixture
@@ -85,48 +81,43 @@ def big(tmp_path, monkeypatch):
     srv.server_close()
 
 
-def test_the_tenth_answer_in_a_row_is_as_quick_as_the_first(big, monkeypatch):
+class _Work:
+    """What the server reads while it is on, counted: how often a ticket's file is opened, and the bytes in them."""
+
+    def __init__(self, root):
+        self.folder, self.on = str((root / ".orch" / "tickets").resolve()), False
+        self.lock = threading.Lock()
+        # sees every open of every thread; it cannot be taken out again, only switched off
+        sys.addaudithook(self._saw)
+
+    def _saw(self, event, args):
+        if not self.on or event != "open" or not isinstance(args[0], str) or not args[0].endswith(".json"):
+            return
+        folder, name = os.path.split(args[0])
+        if name.startswith("t_") and os.path.realpath(folder) == self.folder:
+            with self.lock:
+                self.files.append(name[:-5])
+                self.bytes += os.stat(args[0]).st_size
+
+    def of(self, what):
+        self.files, self.bytes, self.on = [], 0, True
+        try:
+            what()
+        finally:
+            self.on = False
+        return list(self.files), self.bytes
+
+
+def test_the_tenth_answer_in_a_row_costs_no_more_than_the_first(big, monkeypatch):
+    """Counted, not timed: on GitHub's two processors ten clicks at once took over twice one click alone although each
+    did the same work. That clicks do not wait for each other is test_clicks_that_wait_share_one_copy."""
     srv, root, port = big
     cookie = session(root, port)
     cards = [c for c in srv.state_cache.get()[0]["review"]["cards"] if c["kind"] == "choice"]
-    assert len(srv.state_cache.get()[0]["review"]["cards"]) >= CARDS and len(cards) >= 26
-
-    def click(card, n, took):
-        args = {"ticket": card["ticket"], "key": card["key"], "verdict": "ok", "picked": card["options"][0]}
-        t = time.monotonic()
-        status, _, body = post(port, "/api/act", {"op": "review.answer", "args": args}, {"Cookie": cookie})
-        if status == 200 and card["id"] not in {c["id"] for c in json.loads(body)["review"]["cards"]}:
-            took[n] = round(time.monotonic() - t, 2)
-
-    def row(cards):
-        """Three clicks alone, then ten in a row: (the middle one of the three, the times of the ten). What a click
-        costs on this computer right now is measured, never assumed: GitHub's two processors take 0.5 s for one."""
-        ones, ten = cards[:3], cards[3:]
-        took: dict[int, float] = {}
-        for n, card in enumerate(ones):
-            click(card, n, took)
-        assert len(took) == 3
-        alone = sorted(took.values())[1]
-        gap = max(GAP, PART * alone)
-        took.clear()
-        clicks = [threading.Thread(target=click, args=(card, n, took)) for n, card in enumerate(ten)]
-        for t in clicks:
-            t.start()
-            time.sleep(gap)
-        for t in clicks:
-            t.join(60)
-        assert len(took) == 10, "every answer is taken and no longer holds the answered card"
-        return alone, [took[n] for n in range(10)]
-
-    def grows(alone, times):
-        print("ALONE", alone, "TIMES", times)  # shown when it fails
-        # the quickest of the last three: a row that grows has them all slow, one hiccup of the computer only one
-        return min(times[7:]) > 2 * max(alone, FLOOR)
-
-    # only the answers are timed here; the full builds that follow a click have their own tests below
+    assert len(srv.state_cache.get()[0]["review"]["cards"]) >= CARDS and len(cards) >= 23
+    # only the answers are counted here; the full builds that follow a click have their own tests below
     monkeypatch.setattr(srv.state_cache, "kick", lambda *a, **k: None)
     assert _until(lambda: not srv.state_cache.busy, 30), "the build of the first page load is over"
-    # what made the row grow, counted: on a quiet computer the clock alone may not show it
     from orch import needs, review
 
     whole, stack, every = [], review.stack, needs.needs
@@ -136,11 +127,40 @@ def test_the_tenth_answer_in_a_row_is_as_quick_as_the_first(big, monkeypatch):
         lambda root, only=None: whole.append("cards") or stack(root) if only is None else stack(root, only),
     )
     monkeypatch.setattr(needs, "needs", lambda root: whole.append("needs") or every(root))
-    first = row(cards[:13])
-    assert not whole, f"ten clicks on one ticket each read whole lists again: {whole}"
-    if grows(*first):  # a busy moment of the computer passes, a row that grows does not: ten other cards
-        second = row(cards[13:26])
-        assert not grows(*second), f"the row grows (alone, ten in a row): {first} s, then {second} s"
+    taken = []
+
+    def click(card):
+        args = {"ticket": card["ticket"], "key": card["key"], "verdict": "ok", "picked": card["options"][0]}
+        status, _, body = post(port, "/api/act", {"op": "review.answer", "args": args}, {"Cookie": cookie})
+        if status == 200 and card["id"] not in {c["id"] for c in json.loads(body)["review"]["cards"]}:
+            taken.append(card["id"])
+
+    work = _Work(root)
+    alone = [work.of(lambda card=card: click(card)) for card in cards[:3]]
+    row = [work.of(lambda card=card: click(card)) for card in cards[3:13]]
+    clicks = [threading.Thread(target=click, args=(card,)) for card in cards[13:23]]
+
+    def at_once():
+        for t in clicks:
+            t.start()
+        for t in clicks:
+            t.join(60)
+
+    together = work.of(at_once)
+    assert len(taken) == 23, "every answer is taken and no longer holds the answered card"
+    assert not whole, f"a click on one ticket read whole lists again: {whole}"
+    assert all(files for files, _ in alone), "the count sees what a click reads"
+    counts = [(len(files), size) for files, size in alone + row]
+    # its own ticket and a few near it (6 or 7 on this workspace), never the pile of CARDS
+    assert max(len(set(files)) for files, _ in alone + row) <= 15, f"a click reads many tickets: {counts}"
+    files, size = max(n for n, _ in counts[:3]), max(b for _, b in counts[:3])
+    # twice: tickets differ in size and in how many others they name; a row that grows passes it
+    assert all(n <= 2 * files and b <= 2 * size for n, b in counts[3:]), (
+        f"the row grows (files, bytes): {counts}"
+    )
+    assert len(together[0]) <= 10 * files and together[1] <= 10 * size, (
+        f"ten at once read more than ten alone: {len(together[0])} files, {together[1]} bytes; alone {counts[:3]}"
+    )
 
 
 def _cache(monkeypatch, build):
