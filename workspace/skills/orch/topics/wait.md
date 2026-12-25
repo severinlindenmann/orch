@@ -7,8 +7,11 @@
     orch wait <id> --on ticket:<other id> [--event done] # another ticket: starts when it is in Review (or Done)
     orch ticket new "<title>" --start-when <key> [--event done]   # a new ticket that waits from the start (no Prepare)
                                                          # add --workspace <name> for a ticket of a connected workspace
-    orch wait <id> --on pr:<pull request url>            # a pull request the ticket links, until merged or closed
+    orch wait <id> --on pr:<pull request url>            # a pull request, until merged or closed
     orch wait <id> --clear                               # stop waiting
+
+A wait on a pull request the ticket does not link adds the link; when another ticket already links it,
+wait on that ticket instead.
 
 orch only records the wait. An add-on may wake the ticket when it is due; if none does, tell the user when to come back.
 Waiting on another ticket or a pull request costs nothing. Where something here starts waiting tickets (the helper
