@@ -305,6 +305,12 @@ def _no_money(root: Path) -> bool:
     return managercost.today(root)["state"] in ("off", "full")
 
 
+def _above(root: Path) -> bool:
+    from orch import managercost
+
+    return managercost.above_limit(root)
+
+
 def _follow(root: Path, act: Action, t: dict | None, task: str, how: str) -> None:
     """What the ticket's helper costs from now on is the Manager's. Before it starts, so nothing is missed; if
     it cannot be counted, it is not done."""
@@ -421,9 +427,8 @@ def _holds(root: Path, act: Action, t: dict | None, wish: dict) -> list[str]:
     if act.spends(root) and over_limit(root):
         hit.add("money")
     on = always(root)
-    if "money" in hit and _no_money(
-        root
-    ):  # no limit set, or it is reached: that holds, whatever the list says
+    # no limit set, it is reached, or this would not fit under it: that holds, whatever the list says
+    if "money" in hit and (_no_money(root) or (act.spends(root) and _above(root))):
         on = {*on, "money"}
     return [k for k in ALWAYS if k in hit and k in on]
 
@@ -510,6 +515,10 @@ def _act(root: Path, act: Action, t: dict | None, wish: dict, row: dict, how: st
             row["undo"] = True
     except Exception as e:  # noqa: BLE001 - it goes on record with the reason
         row["how"], row["error"] = "failed", _line(e, 300)
+        if t is not None:
+            from orch import managercost
+
+            managercost.release(root, t["id"])
 
 
 # ---- the question -----------------------------------------------------------------------------------------
