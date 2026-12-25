@@ -632,6 +632,16 @@ def _space_reports(d, args) -> str:
     return "orch space show <space>"
 
 
+def _publish_domain(data, args) -> str:
+    d = data if isinstance(data, dict) else {}
+    if (d.get("domain") or {}).get("status") != "waiting":
+        return "orch publish list"
+    # a private app's DNS entries are right already; its domain works again once the app is public (ORCH-5325)
+    if d.get("reach") == "private":
+        return f"to make the domain work again: orch publish settings {args.name} --public"
+    return f"after the DNS entries are made: orch publish domain {args.name} --check"
+
+
 HINTS = {
     "chat daily": _chat_daily,
     "chat points": _chat_points,
@@ -840,11 +850,7 @@ HINTS = {
     "publish extend": "orch publish list",
     "publish app": "orch publish list",
     "publish settings": "orch publish list  (the app's link and settings now)",
-    "publish domain": lambda d, a: (
-        f"after the DNS entries are made: orch publish domain {a.name} --check"
-        if ((d or {}).get("domain") or {}).get("status") == "waiting"
-        else "orch publish list"
-    ),
+    "publish domain": _publish_domain,
     "publish list": "share another file: orch publish file <path>",
     "publish pin": "see it on top: orch publish pins",
     "publish unpin": "orch publish pins",
