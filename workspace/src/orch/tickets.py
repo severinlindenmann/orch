@@ -625,6 +625,15 @@ def sync_apply(root: Path, tid: str):
         yield
 
 
+def busy_text(root: Path, tid: str, wait: float) -> str:
+    """A lock was held for the whole wait: the ticket by its key, and the way out of a lock nobody holds
+    (`orch doctor` names an old one, cli_leave.ticket_file_checks; ORCH-5111)."""
+    name = tid
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        name = json.loads((tickets_dir(root) / f"{tid}.json").read_text(encoding="utf-8")).get("key") or tid
+    return f"Ticket {name} is busy (retried for {wait:g} s). Try again; if it stays busy, run: orch doctor"
+
+
 @contextlib.contextmanager
 def _locked(root: Path, tid: str, wait: float = 5.0):
     """One writer at a time per ticket: an exclusive lock file next to it that names its holder. A writer
@@ -666,7 +675,7 @@ def _locked(root: Path, tid: str, wait: float = 5.0):
                     "try again."
                 ) from None
             if time.monotonic() > end:
-                raise LockBusy(f"Ticket {tid} is busy (retried for {wait:g} s). Try again.") from None
+                raise LockBusy(busy_text(root, tid, wait)) from None
             try:
                 age = time.time() - lock.stat().st_mtime
                 holder = lock.read_text(encoding="utf-8").strip()
@@ -684,7 +693,7 @@ def _locked(root: Path, tid: str, wait: float = 5.0):
                 broke = True
                 continue
             if time.monotonic() > end:
-                raise LockBusy(f"Ticket {tid} is busy (retried for {wait:g} s). Try again.") from None
+                raise LockBusy(busy_text(root, tid, wait)) from None
             time.sleep(0.02)
     try:
         if broke and gated:
@@ -1804,12 +1813,30 @@ def _is_guard(part: str) -> bool:
     return bool(words) and words[0] in _NEGATIVE_LEAD
 
 
+# A dot that ends no sentence, with the space and the character after it: "order no. 4711", "e.g. Inter".
+_ABBR = re.compile(
+    r"(?<!\w)(?:(?:e\.\s?g|i\.\s?e|z\.\s?B|d\.\s?h|u\.\s?a|bzw|vs|ca|approx|Dr|Mr|Mrs|Ms|Prof|St)\.\s+."
+    r"|(?:no|nos|nr|art|fig|p|pp|vol|ch)\.\s+\d)$",
+    re.I,
+)
+
+
+def sentences(text: str) -> list[str]:
+    """The sentences of a text; the dot of an abbreviation ends none (ORCH-5160)."""
+    out, start = [], 0
+    for m in re.finditer(r"(?<=[.!?])\s+", text):
+        if not _ABBR.search(text[: m.end() + 1]):
+            out.append(text[start : m.start()])
+            start = m.end()
+    return [*out, text[start:]]
+
+
 def done_when_parts(done_when: str) -> list[str]:
     """done_when split into its parts: one per line, ';' or sentence end. Plain and cheap on purpose."""
     parts = []
     for line in done_when.splitlines():
         for chunk in line.split(";"):
-            parts += re.split(r"(?<=[.!?])\s+", chunk.strip())
+            parts += sentences(chunk.strip())
     return [p.strip() for p in parts if _norm_words(p)]
 
 

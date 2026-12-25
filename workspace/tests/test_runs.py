@@ -982,3 +982,33 @@ def test_run_stop_takes_a_waiting_start_out_of_the_line(proj, new_ticket, run):
     assert [i["id"] for i in runs.undelivered(proj, tid)] == [msg["id"]]
     code, out, _ = run("run", "stop", tid, "--by", "human:tester", "--json")
     assert json.loads(out) == {"stopped": False, "left_line": False}
+
+
+@pytest.mark.parametrize("by", ["human:t", "agent:claude"])
+def test_start_with_a_missing_program_is_refused_at_once(proj, new_ticket, run, by):
+    """ORCH-5111: it said 'Started fresh from the ticket' and failed a moment later."""
+    tid = new_ticket()
+    gone = proj / "gone" / "fake-agent.sh"
+    config.add_agent(proj, "fake", f'"{gone.as_posix()}" {{prompt}}', approve=True)
+    code, out, err = run("run", "start", tid, "--agent", "fake", "--mode", "oneshot", "--by", by)
+    assert code == 2 and "Started" not in out
+    assert "fake-agent.sh" in err and "was not found" in err and "workspace.agent <name>" in err
+    assert runs.read(proj, tid) is None and runs.undelivered(proj, tid) == []
+
+
+def test_a_busy_ticket_is_named_by_its_key_with_the_way_out(proj, new_ticket, monkeypatch):
+    """ORCH-5111: 'Ticket t_00yr24 is busy ... Try again.' for good, when nobody holds the lock."""
+    tid = new_ticket()
+    key = tickets.load(proj, tid)["key"]
+    run_lock = runs.run_dir(proj) / "tickets" / f"{tid}.lock"
+    run_lock.parent.mkdir(parents=True, exist_ok=True)
+    for lock, hold in (
+        (tickets.tickets_dir(proj) / f".lock-{tid}", tickets._locked),
+        (run_lock, runs.locked),
+    ):
+        lock.write_text("not a holder", encoding="utf-8")
+        with pytest.raises(Refused) as e, hold(proj, tid, wait=0.05):
+            pass
+        assert f"Ticket {key} is busy" in str(e.value) and "orch doctor" in str(e.value)
+        assert tid not in str(e.value)
+        lock.unlink()

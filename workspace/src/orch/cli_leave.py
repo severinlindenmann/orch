@@ -273,7 +273,8 @@ def ticket_file_checks(root: Path, now: float | None = None) -> list[dict]:
             ok = False
         if not ok:
             bad.append(p.name)
-    for p in sorted(d.glob(".lock-*")):
+    runs_dir = root / ".orch" / "run" / "tickets"  # the locks of the helper runs (runs.locked, ORCH-5111)
+    for p in [*sorted(d.glob(".lock-*")), *sorted(runs_dir.glob("*.lock"))]:
         if p.name.count(".") > 1:  # .lock-<id>.<random>: a waiter breaking a stale lock right now
             continue
         try:
@@ -281,7 +282,7 @@ def ticket_file_checks(root: Path, now: float | None = None) -> list[dict]:
         except OSError:
             continue
         if age > LOCK_OLD_S:
-            old.append((p.name, int(age // 60)))
+            old.append((p.relative_to(root).as_posix(), int(age // 60)))
     rows = []
     if bad:
         names = ", ".join(bad[:3]) + (f" and {len(bad) - 3} more" if len(bad) > 3 else "")
@@ -303,11 +304,38 @@ def ticket_file_checks(root: Path, now: float | None = None) -> list[dict]:
             _row(
                 "ticket locks",
                 False,
-                f"The lock file .orch/tickets/{name}{more} is {mins} min old: an orch command stopped"
+                f"The lock file {name}{more} is {mins} min old: an orch command stopped"
                 " half way, so a ticket may stay busy.",
-                f"If no orch command is running, delete .orch/tickets/{name}{more and ' and the others'}.",
+                f"If no orch command is running, delete {name}{more and ' and the others'}.",
             )
         )
+    return rows
+
+
+def helper_checks(root: Path) -> list[dict]:
+    """The person's own helpers whose program is gone: none of them can start (ORCH-5111)."""
+    from orch import adapters, config
+
+    rows = []
+    try:
+        names = sorted(config.agent_entries(root))
+    except (Refused, OSError, ValueError):
+        return []
+    for name in names:
+        try:
+            a = adapters.load(name, root)
+            gone = next((p for m in ("oneshot", "live") if (p := adapters.missing_program(a, m, root))), None)
+        except Refused:
+            continue
+        if gone:
+            rows.append(
+                _row(
+                    f"helper {name}",
+                    False,
+                    f"The helper {name} cannot start: its program was not found ({gone}).",
+                    "Put the program back, or choose another helper: orch config set workspace.agent <name>.",
+                )
+            )
     return rows
 
 
@@ -541,6 +569,7 @@ def doctor(root: Path) -> dict:
         rows.append(home_row)
     if (root / ".orch").is_dir():
         rows += ticket_file_checks(root)
+        rows += helper_checks(root)
         load = addon_checks(root)
         said = {r["name"].split(" ")[-1] for r in load}  # one row per add-on: a load or port row says more
         rows += load + [r for r in background_checks(root) if r["name"].split(" ")[-1] not in said]

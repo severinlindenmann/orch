@@ -110,7 +110,7 @@ def cron_human(expr: str, tz=None, now: datetime | None = None, local=None) -> s
     except ValueError:
         return f"On a custom plan ({expr})"
     if dom == mon == "*" and dow == "*" and h == "*":
-        if m == "*":
+        if m in ("*", "*/1"):
             return "Every minute"
         if m.startswith("*/") and m[2:].isdigit():
             return f"Every {int(m[2:])} minutes"
