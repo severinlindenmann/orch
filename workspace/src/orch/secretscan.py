@@ -1978,6 +1978,7 @@ def _unpacked(data: bytes, budget: list[int], depth: int = 0):
                     inside = bytearray()
                     try:
                         with z.open(info) as f:  # in pieces: an entry that lies about its size stays bounded
+                            f._expected_crc = None  # a wrong checksum must not hide what the entry says
                             while piece := f.read(65536):
                                 inside += piece
                                 if len(inside) > budget[0]:
@@ -1985,9 +1986,7 @@ def _unpacked(data: bytes, budget: list[int], depth: int = 0):
                     except OverflowError:
                         raise
                     except Exception:  # noqa: BLE001 - one locked or broken file never hides the ones after it
-                        budget[0] -= len(inside)  # what was unpacked before it broke counts, and is scanned
-                        yield bytes(inside)
-                        continue
+                        pass  # what was unpacked before it broke counts, and is scanned
                     yield from take(bytes(inside))
         elif data[:2] == b"\x1f\x8b":
             with gzip.GzipFile(fileobj=io.BytesIO(data)) as g:

@@ -661,3 +661,15 @@ def test_broken_files_in_a_zip_use_up_the_unpack_budget():
         data[at + 16] ^= 1  # a wrong checksum: read to the end, then refused
     with pytest.raises(OverflowError):
         list(secretscan._unpacked(bytes(data), [450_000]))
+
+
+def test_a_wrong_checksum_in_a_zip_hides_nothing(proj):
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("b.txt", "token = ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8")
+    data = bytearray(buf.getvalue())
+    data[data.index(b"PK\x01\x02") + 16] ^= 1
+    assert phone_view._scan_verdict(proj, bytes(data), "pack.zip", own=True) == "secret"
