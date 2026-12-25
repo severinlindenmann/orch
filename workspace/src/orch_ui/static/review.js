@@ -379,7 +379,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  nav.append(bWait,...bGroups,bAns);
  let bar=null;const syncBar=()=>{if(bar)bar.sync()};/* o.phoneBar (ORCH-4905): UI.reviewBar on a phone; o.barText() and o.barMenu() fill its sheet */
  if(!o.phoneBar)(o.nav||host).append(nav);host.append(deckEl,ansEl);
- let loaded=false,deck=null,view='deck',timer=null,alive=true,dirty=false,loading=false;const gone=new Set();/* id@digest answered here */
+ let loaded=false,deck=null,view='deck',timer=null,alive=true,dirty=false,loading=false;const gone=new Set();/* id@digest answered here */let back=null;/* id of a card whose answer was refused */
  const holdMs=o.hold==null?6000:o.hold,held=new Map();/* id -> {body, it, t}: answers not saved yet */
  const sig=it=>it.id+'@'+it.digest;
  const apart=new Set();/* ORCH-4902: the results taken out of the list with Look */
@@ -428,7 +428,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
   upload(it,body).catch(()=>null).then(up=>up&&up.ok?Promise.all(ms.map(m=>save(Object.assign({},body,{id:m.id,digest:m.digest})))):ms.map(()=>({ok:false,error:(up&&up.error)||{code:'error',message:'The files could not be added.'}}))).then(rs=>{
    const bad=ms.map((m,i)=>({m,res:rs[i]||{},name:it.jointRows[i].name})).filter(x=>!x.res.ok);
    if(!bad.length){if(view==='answered')drawAnswered();return}
-   const why=new Map();bad.forEach(x=>{const code=x.res.error&&x.res.error.code;if(api.release)api.release(x.m);if(code!=='decided')gone.delete(sig(x.m));
+   const why=new Map();bad.forEach(x=>{const code=x.res.error&&x.res.error.code;if(api.release)api.release(x.m);if(code!=='decided'){gone.delete(sig(x.m));back=back||x.m.id}
     const w=code==='changed'?'the question changed, look at it again.':code==='needs_person'?signInWords(x.res):(x.res.error&&x.res.error.message)||(code==='decided'?'decided already.':'could not be saved, it waits again.');why.set(w,(why.get(w)||[]).concat(x))});
    const ok=ms.length-bad.length,said=[...why].map(([w,xs])=>(xs.every(x=>x.name)?andList(xs.map(x=>x.name)):xs.length+' of '+ms.length)+': '+w).join(' ');
    UI.toast(said+(ok?' '+(ok===1?'The other answer is saved.':'The other '+ok+' answers are saved.'):''),null,bad.every(x=>x.res.error&&x.res.error.code==='decided')?undefined:'error');
@@ -449,7 +449,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
    const code=res&&res.error&&res.error.code;if(api.release)api.release(it);
    /* decided elsewhere (ORCH-548: the Reviewer, the phone, another tab): say who and when; the card stays answered */
    if(code==='decided'){UI.toast((res.error.message)||'This was decided already.');load(true);return}
-   gone.delete(sig(it));
+   gone.delete(sig(it));back=it.id;/* the refused card is the one on screen again, not the next one (ORCH-4882) */
    if(code==='changed')UI.toast('This card changed. Showing the new version.');
    /* the server's own sign-in words when it sent them (the dashboard: a sign-in link; drafts are refused in the
       terminal, #1918); the orch review page's own fallback otherwise */
@@ -486,6 +486,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
   const keep=new Set(deck?deck.items.map(sig):[]),pins={};if(deck)Object.keys(deck.pins).forEach(id=>{const n=items.find(i=>i.id===id);if(n&&keep.has(sig(n)))pins[id]=deck.pins[id]});
   const later=deck?[...deck.later].filter(id=>items.some(i=>i.id===id)):[];
   let first=-1;if(o.startId){first=items.findIndex(i=>holds(i,o.startId));if(first>=0)o.startId=null}/* opened for one card (the ticket page's Look and answer) */
+  if(back){const b=items.findIndex(i=>holds(i,back));back=null;if(b>=0)first=b}
   build(items,first>=0?first:at>=0?at:0,later,pins)};
  /* ---- ORCH-2184 (Focused review C) / W-038 (owner 28 Nov): the attention groups filter the deck ---- */
  let round=null,lastCards=[],lastItems=[];/* round: {group, decided} while a group is shown */

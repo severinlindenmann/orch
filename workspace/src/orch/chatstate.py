@@ -5,7 +5,8 @@ unread on the dashboard. Both travel as `orch.msg/2` `state` `read` messages (§
 
 - out: the dashboard's read mark of a ticket chat (ticketchats reader "dashboard") goes to `phones` once it
   grew (`sync`, called on every relay pull). A relay or phones that do not read v2 answer `422`; then nothing
-  is sent for BACK_OFF seconds and the marks wait (they only grow, so the newest one goes later).
+  is sent for BACK_OFF seconds and the marks wait (they only grow, so the newest one goes later). A refusal
+  about one chat (not known there, further than its last line, not in it) is that mark's alone: the others go.
 - in: a phone's read mark (`apply`, called by relay.inbox) moves the dashboard's mark forward, never back, and
   never past the chat's last line.
 
@@ -15,7 +16,9 @@ question was answered in the workspace or the ticket moved on, and an answer fro
 
 A ticket chat this workspace hosts has a fixed chat id (`chat_id`, the same on every side that knows the
 workspace and the ticket) and its items are numbered by the host: seq n = the n-th chat line of the ticket, in
-the order written (ticketchats). So `read_up_to` is the number of chat lines read."""
+the order written (ticketchats). So `read_up_to` is the number of chat lines read. The relay's last line is
+the highest `seq` that went to the devices, and many lines never do (a helper's answer, a line typed on the
+dashboard), so the count here can be further (ORCH-5919): then the last number given is sent instead."""
 
 from __future__ import annotations
 
@@ -35,6 +38,10 @@ PHONE_READER = "phone"  # the newest mark a phone sent, kept apart to show where
 PERSON = "human:workspace"  # whose mark a workspace sends: its own person's (a phone takes it as its own)
 BACK_OFF = 3600  # seconds without a send after the relay said the phones (or itself) do not read v2 yet
 CAPS_EVERY = 6 * 3600  # seconds between two looks at what the relay knows this workspace reads
+# the relay's words for a refusal that is about this one chat (relay/src/feed.rs, ws_read and move_mark)
+NO_CHAT = "No such chat"
+TOO_FAR = "This chat has no line that far yet"
+NOT_IN_CHAT = "You are not in this chat"
 SEND_MAX = 20  # read marks per pull: a first run with many read chats sends them over a few pulls
 # what this workspace reads as v2 (§7.2): state, and the commands open a chat (ORCH-2678), make a ticket and
 # start a ticket with their decisions (commands.py, ORCH-2622); every other kind comes as v1, as today
@@ -115,9 +122,44 @@ def _declare(root: Path, st: dict, now: float) -> None:
     relay._api(root, "PATCH", "/v1/me", {"msg": READS})
 
 
+def _refusal(root: Path, own: str, t: dict, up_to: int) -> Refused | None:
+    """Send one read mark (§12.6: once, to `person` with fan-out). None: taken."""
+    from orch import onesend
+
+    try:
+        onesend.send(root, _read_msg(own, t, up_to))
+    except Refused as e:
+        return e
+    return None
+
+
+def _says(no: Refused | None, status: int, words: str) -> bool:
+    return no is not None and getattr(no, "status", None) == status and words in str(no)
+
+
+def _beyond(no: Refused | None) -> bool:
+    """The relay has no line there for this mark: none that far, or none of the chat at all."""
+    return _says(no, 422, TOO_FAR) or _says(no, 404, NO_CHAT)
+
+
+def _numbers(root: Path, chat: str) -> list:
+    """What decides how far a mark may go in `chat`: the last `seq` given there (0: none), and the messages of
+    it that wait in the outbox, so the relay does not have their number yet."""
+    from orch import onesend, relay
+
+    seqs = net.read_json(onesend._seq_path(root), {})
+    last = seqs.get(chat) if isinstance(seqs, dict) else None
+    waiting = []
+    for row in relay.outbox_list(root):
+        m = net.read_json(relay._outbox(root) / f"{row['id']}.json", None)
+        if isinstance(m, dict) and m.get("chat") == chat:
+            waiting.append(row["id"])
+    return [last if isinstance(last, int) and not isinstance(last, bool) else 0, sorted(waiting)]
+
+
 def sync(root: Path, now: float | None = None) -> list[str]:
     """Send the dashboard's grown read marks to the phones. Best effort; returns the ticket ids sent."""
-    from orch import addons, onesend, relay, ticketchats
+    from orch import addons, relay, ticketchats
 
     if "relay" not in addons.active(root):
         return []
@@ -137,6 +179,8 @@ def sync(root: Path, now: float | None = None) -> list[str]:
             if relay.no_phone(root) or float(st.get("quiet_until") or 0) > at:
                 return []
             done = st.get("sent") if isinstance(st.get("sent"), dict) else {}
+            # marks refused while their message had a number already: {ticket: {lines, up_to, numbers}}
+            held = st.get("held") if isinstance(st.get("held"), dict) else {}
             marks = ticketchats.reads(root, READER)
             for tid, mark in sorted(marks.items()):
                 if tried >= SEND_MAX:
@@ -152,30 +196,40 @@ def sync(root: Path, now: float | None = None) -> list[str]:
                 if tickets.is_hidden(t):
                     done[tid] = n
                     continue
+                chat, up = chat_id(own, tid), n
+                h = held.get(tid)
+                if isinstance(h, dict) and h.get("lines") == n and isinstance(h.get("up_to"), int):
+                    if h.get("numbers") == _numbers(root, chat):
+                        continue  # refused before and nothing changed for it since
+                    up = h["up_to"]  # never further: what came after that look was not read
                 tried += 1
-                try:
-                    onesend.send(root, _read_msg(own, t, n))  # §12.6: once, to `person` with fan-out
-                except Refused as e:
-                    status = getattr(e, "status", None)
+                no = _refusal(root, own, t, up)
+                numbers = _numbers(root, chat) if _beyond(no) else None
+                if numbers and 0 < numbers[0] < up:  # lines after the last number never went to the phones
+                    up = numbers[0]
+                    tried += 1
+                    no = _refusal(root, own, t, up)
+                if _beyond(no) and numbers and numbers[0] >= up:
+                    # the number is given, the relay does not have it yet: again once that changed
+                    held[tid] = {"lines": n, "up_to": up, "numbers": numbers}
+                    continue
+                if no is None:
+                    sent.append(tid)
+                elif not (
+                    # nothing of this chat reached the phones, or it is not ours to mark: never tried again
+                    # for this mark, and the tickets after it still go (ORCH-3001, issue 3954, ORCH-5919)
+                    _beyond(no) or _says(no, 403, NOT_IN_CHAT)
+                ):
+                    status = getattr(no, "status", None)
                     if status is None or status in (408, 429) or (isinstance(status, int) and status >= 500):
                         break  # not reachable now: the next pull tries again
-                    if status == 404 and "No such chat" in str(e):
-                        # "No such chat.": the relay knows a ticket chat only once a line of it went through,
-                        # so the phones never had this one and have nothing to mark read. Never tried again
-                        # for this mark, and the tickets after it still go (ORCH-3001, issue 3954).
-                        done[tid] = n
-                        continue
-                    if status == 422 and "no line that far" in str(e):
-                        # The relay got fewer lines of this chat than were read here, so the phones have none
-                        # past its last one to mark. Only this mark is given up; the next tickets still go.
-                        done[tid] = n
-                        continue
                     # 422 (an older relay, or phones that read only v1), 403: wait, then send the newest
                     st["quiet_until"] = at + BACK_OFF
-                    relay.log_send_failure(root, "read mark to the phones", e)
+                    relay.log_send_failure(root, "read mark to the phones", no)
                     break
                 done[tid] = n
-                sent.append(tid)
+                held.pop(tid, None)
+            st["held"] = held
             st["sent"] = done
         finally:
             _save(root, st)

@@ -1274,14 +1274,15 @@ function taskRows(t) {
     let title;
     if (editing) title = taskEditBox(t, task);
     else if (own) {
-      title = h('button', {type:'button', className:'task-title task-title-btn' + (task.wont_do ? ' task-wont' : ''), title:words, 'aria-label':words + '. Change the text; Alt+arrow keys move it', 'data-key':'task-title-' + cid},
-        doing && live ? h('span', {className:'ticket-spinner', 'aria-hidden':'true'}) : null, words);
+      // ORCH-5663: a task with a web address shows its words as a line with the link and a small "Edit task" button;
+      // the strike-through of a won't-do task and the helper's spinner then belong to the words, not to the button
+      const linked = /https?:\/\//i.test(words) && !!window.FileViewer?.linkText;
+      const spin = doing && live ? h('span', {className:'ticket-spinner', 'aria-hidden':'true'}) : null;
+      title = h('button', {type:'button', className:'task-title task-title-btn' + (task.wont_do && !linked ? ' task-wont' : ''), title:words, 'aria-label':words + '. Change the text; Alt+arrow keys move it', 'data-key':'task-title-' + cid},
+        linked ? 'Edit task' : [spin, words]);
       title.onclick = () => taskEditStart(tid, cid, 'text');
       title.onkeydown = e => { if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); taskMove(tid, cid, e.key === 'ArrowUp' ? -1 : 1); } };
-      if (/https?:\/\//i.test(words) && window.FileViewer?.linkText) {
-        title.textContent = 'Edit task';
-        title = h('div', {className:'stack-sm'}, h('p', {className:'task-title'}, window.FileViewer.linkText(words)), title);
-      }
+      if (linked) title = h('div', {className:'stack-sm'}, h('p', {className:'task-title' + (task.wont_do ? ' task-wont' : '')}, spin, window.FileViewer.linkText(words)), title);
     } else title = h('p', {className:'task-title' + (task.wont_do ? ' task-wont' : '')}, doing && live ? h('span', {className:'ticket-spinner', title:'Helper is working', 'aria-label':'Helper is working'}) : null, words);
     const snippet = editing ? {text:''} : taskSnippet(t, task, doing, change);
     const state = failed ? 'Check failed' : doing ? taskWord(task, live) : '';
@@ -3354,7 +3355,14 @@ function ticketMoveItems(t, prefix = 'ticket-move-') {
         h('span', {className:'dot ' + tone, 'aria-hidden':'true'}),
         h('span', {className:'grow'}, h('span', {}, label), hint ? h('span', {className:'meta'}, ' · ' + hint) : null),
         h('span', {className:'menu-tick', 'aria-hidden':'true'}, on ? iconEl('check') : null));
-      node.onclick = e => { if (on) return; e?.currentTarget?.closest?.('details')?.removeAttribute('open'); return lane === 'done' ? ticketDoneClick(ticketOf(t.id) || t) : moveToLane(t.id, lane); };
+      // ORCH-5708: the redraw keeps this node and its first handler, so where the ticket is now is read at the click
+      // (the lane it had when the page drew it could never be picked again)
+      node.onclick = e => {
+        const now = ticketOf(t.id) || t;
+        if (lane === window.DashHelpers.laneOf(now, now.status, questions(now).length > 0)) return;
+        e?.currentTarget?.closest?.('details')?.removeAttribute('open');
+        return lane === 'done' ? ticketDoneClick(now) : moveToLane(t.id, lane);
+      };
       return node;
     })));
 }
