@@ -116,6 +116,15 @@ def _needs_setup(root: Path) -> bool:
     return not (root / ".orch").is_dir()
 
 
+def _config_writes(args) -> bool:
+    """An `orch config` line that saves something: without `orch init` it would leave a folder with only
+    .orch/config.toml in it, half a workspace (ORCH-5341). The reading lines (get, changes, propose,
+    ask-when show) still answer."""
+    if args.cmd != "config":
+        return False
+    return args.sub in ("set", "agent") or (args.sub == "ask-when" and args.action != "show")
+
+
 def _find_root() -> Path:
     """The workspace root, always resolved (parent and child must agree on the string): ORCH_ROOT when set,
     else the nearest folder upwards with .orch/, else the current folder."""
@@ -1889,6 +1898,8 @@ def run(args: argparse.Namespace) -> None:
             data = {"ok": True, "refreshed": done, **({"notes": notes} if args.json and notes else {})}
             _out(args, data, "Refreshed: " + ", ".join(done or ["nothing"]))
     elif _module_runs(cmd):  # ORCH-2929: only the module that runs this command is imported
+        if _config_writes(args) and _needs_setup(root):
+            raise Refused(nextstep.NOT_SET_UP)  # before .orch/config.toml is written (ORCH-5341)
         _module(_OWNER[cmd]).dispatch(args, root)
     elif cmd == "job":
         from orch import cli_job
@@ -2267,7 +2278,7 @@ def run(args: argparse.Namespace) -> None:
         t = tickets.set_kind(root, args.id, args.name, by())
         _out(args, t, f"Kind: {tickets.KINDS[tickets.kind(t)]}")
     elif cmd == "ticket" and sub == "model" and args.name == "up":
-        from orch import modelpick
+        from orch import modelpick, runs
         from orch import runs_live as _live
 
         tid = tickets.resolve(root, args.id)
@@ -2279,6 +2290,7 @@ def run(args: argparse.Namespace) -> None:
             )
         t, moved = tickets.move_up(root, tid, args.why or "", by())
         live = _live.switch_model(root, t["id"], "opus", by()) if moved else False
+        step = moved and not live and bool((runs.read(root, t["id"]) or {}).get("model_switch"))
         _out(
             args,
             t,
@@ -2288,6 +2300,9 @@ def run(args: argparse.Namespace) -> None:
             + (
                 "Finish this reply now: orch switches this conversation to Opus and you go on from there."
                 if live
+                # ORCH-5710: a one-step run: "the next start" read as the end of the helper's part
+                else "End this reply now: orch starts the next turn on Opus by itself and you go on there."
+                if step
                 else "The next start runs on Opus."
             ),
         )

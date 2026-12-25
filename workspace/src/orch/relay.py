@@ -653,10 +653,33 @@ def _why_not_used(e: BaseException) -> str:
     return " ".join(clean_untrusted(str(said or e), 300).split())
 
 
+def _still_needed(root: Path) -> set[str]:
+    """ORCH-5497: the handled messages something here still reads from .orch/inbox, however old. A ticket
+    that is not closed names its hand-over and the messages it was made from in ext.relay: without the file
+    its result never goes back (_handed_over_here, _asked_here). An Inbox item on no ticket yet (not refused,
+    not in the bin) has its full words only there; the list keeps one line of them (inbox_place._words)."""
+    from orch import inbox_sorted
+
+    out: set[str] = set()
+    for t in tickets.list_all(root, include_general=True, ext="relay"):
+        r = (t.get("ext") or {}).get("relay")
+        if not isinstance(r, dict) or t.get("status") in tickets.CLOSED:
+            continue
+        asks = r.get("asks") if isinstance(r.get("asks"), list) else []
+        out.update(
+            x["message"] for x in (r, *asks) if isinstance(x, dict) and isinstance(x.get("message"), str)
+        )
+    for e in inbox_sorted.items(root):
+        if not (e.get("ticket") or {}).get("id") and e.get("reason") not in ("refused", "deleted", "expired"):
+            out.add(e["id"])
+    return out
+
+
 def prune_inbox(root: Path) -> int:
     """Drop handled messages older than INBOX_KEEP from inbox-seen.json and .orch/inbox, together. Their file
     goes first: an id whose file cannot be removed (a program holds it) stays seen, so it never looks new.
-    An entry without a time orch can read stays. Returns how many entries left. Takes the relay lock."""
+    An entry without a time orch can read stays, and so does a message something still needs
+    (_still_needed), seen entry and file. Returns how many entries left. Takes the relay lock."""
     from datetime import UTC, datetime, timedelta
 
     cutoff = (datetime.now(UTC) - timedelta(seconds=INBOX_KEEP)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -665,6 +688,10 @@ def prune_inbox(root: Path) -> int:
     with locked(root):
         s = seen(root)
         old = [k for k, v in s.items() if isinstance(v, str) and stamp.fullmatch(v) and v < cutoff]
+        if not old:
+            return 0
+        needed = _still_needed(root)
+        old = [k for k in old if k.rsplit("/", 1)[-1] not in needed]
         if not old:
             return 0
         drop = set(old)
@@ -7810,9 +7837,40 @@ def _applied_or_none(root: Path, m: dict) -> str | None:
     return _listed(root, m, "applied", _applied_ticket)
 
 
+def _is_load(m: dict) -> bool:
+    """A phone opened a ticket and asks for its full page (Load on open, ORCH-3541)."""
+    body = m.get("body")
+    phone = m.get("type") == "text" and str(m.get("from", "")).startswith("ph_")
+    return phone and isinstance(body, dict) and body.get("load") is True
+
+
+def _answer_loads(root: Path, msgs: list[dict]) -> bool:
+    """The loads of this pull, answered now: a person looks at "Loading…" and the phone gives up after 30 s,
+    while the next automation pass can be a minute away in a busy workspace. Only loads: every other message
+    is left to the pass. What fails here stays not seen, so inbox() takes it.
+    True: loads came, nothing else, and all of them were answered."""
+    loads = [m for m in msgs if _is_load(m)]
+    if not loads:
+        return False
+    from orch import phone_view
+
+    for m in loads:
+        with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError), locked(root):
+            if m["id"] not in seen(root):
+                _phone_text(root, m)
+                _mark_seen(root, m["id"])  # last
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError, TimeoutError):
+        phone_view.sync_loads(root)
+    if len(loads) != len(msgs) or phone_view.load_state(root).get("loads"):
+        return False  # something else came too, or a load still waits (more than LOAD_MAX at once)
+    done = seen(root)
+    return all(m["id"] in done for m in loads)
+
+
 def since(root: Path, seq: int, wait: int = 0) -> dict:
     """Every arrival after `seq`, seen or not: {"next", "items": [{seq, id, type, from, at, seen, applied,
-    allowed}]}. Pulls (waiting up to `wait` s when nothing newer is journaled) but marks nothing seen.
+    allowed}]}. Pulls (waiting up to `wait` s when nothing newer is journaled) but marks nothing seen,
+    except a ticket opened on a phone: that is answered here (_answer_loads).
     The journal is a hint: the flags come from the saved message file and the local state."""
     warning = None
     with contextlib.suppress(Refused):
@@ -7822,7 +7880,15 @@ def since(root: Path, seq: int, wait: int = 0) -> dict:
     sync_phone_views(root)
     sync_groups(root)
     try:
-        _pull(root, 0 if [e for e in _read_arrivals(root) if e["seq"] > seq] else wait)
+        end = time.monotonic() + wait
+        left = 0 if [e for e in _read_arrivals(root) if e["seq"] > seq] else wait
+        while True:
+            got, _ = _pull(root, left)
+            only_loads = _answer_loads(root, got)
+            # a person opens one ticket after the other: listen on, without the seconds of work above again
+            left = min(left, int(end - time.monotonic()))
+            if not only_loads or left <= 0:
+                break
     except Refused as e:  # best effort: the journal on disk is still true
         warning = str(e)
     have = _read_arrivals(root)
