@@ -105,10 +105,13 @@ def test_nothing_about_other_workspaces_while_the_relay_is_off(proj, run, rel, m
 
 
 @pytest.mark.parametrize("name", ["$(touch x)", "a'; rm b", "Zwei Worte"])
-def test_a_workspace_name_never_becomes_part_of_the_command(proj, run, rel, name):
-    """The name comes from the relay (data): a plain one is used, any other is replaced by the id."""
+def test_an_odd_workspace_name_never_reaches_the_helper(proj, run, rel, name):
+    """The name comes from the relay (data): one plain word is used, any other is replaced by the id."""
     _connect(run, rel, name)
     t, _ = _ask_them(proj, run, rel)
     said = _refusal(proj, t)
     assert f"--on ticket:WZF-1 --workspace {PEER}" in said
-    assert name not in watch.wait_command(proj, t, PEER, None)
+    assert name not in said
+    err = run("wait", t["key"], "--on", "ticket:WZF-1", "--by", "agent:helper")[2]
+    assert f"--workspace {PEER}" in err and name not in err
+    assert "external:another workspace has it" in watch.wait_command(proj, t, PEER, None)

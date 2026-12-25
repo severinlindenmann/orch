@@ -140,16 +140,19 @@ def _their_keys(root: Path, tid: str) -> list[tuple[str, str]]:
     return out
 
 
-def wait_command(root: Path, t: dict, ws: str, ref: str | None, event: str | None = None) -> str:
-    """`orch wait` on that workspace's ticket, or on the workspace itself while its key is not known. A helper
-    runs this line, and the name is the relay's data: only a plain name goes in, else the workspace's id."""
+def _label(root: Path, ws: str) -> str:
+    """How a refusal names a workspace. A helper reads it and runs the command in it, and the name is the
+    relay's data: one plain word is used as it is, any other name is left out for the workspace's id."""
     name = _name(root, ws)
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,60}", name):
-        name = ws
-    key = t.get("key") or t.get("id")
-    if ref is None:
-        return f'orch wait {key} --on "external:{name} has it"'
-    return f"orch wait {key} --on ticket:{ref} --workspace {name}" + (f" --event {event}" if event else "")
+    return name if re.fullmatch(r"[^\W_][\w-]{0,40}", name) else ws
+
+
+def wait_command(root: Path, t: dict, ws: str, ref: str | None, event: str | None = None) -> str:
+    """`orch wait` on that workspace's ticket, or on the workspace itself while its key is not known."""
+    who, key = _label(root, ws), t.get("key") or t.get("id")
+    if ref is None:  # the person reads this line on the ticket: never an id
+        return f'orch wait {key} --on "external:{"another workspace" if who == ws else who} has it"'
+    return f"orch wait {key} --on ticket:{ref} --workspace {who}" + (f" --event {event}" if event else "")
 
 
 def waiting_hint(root: Path, t: dict) -> str:
@@ -165,7 +168,7 @@ def waiting_hint(root: Path, t: dict) -> str:
     except (Refused, OSError, ValueError, KeyError, TypeError):
         return ""  # the refusal itself must always come
     return "".join(
-        f"You asked {_name(root, ws)} and wait for the answer: {wait_command(root, t, ws, keys.get(ws))} "
+        f"You asked {_label(root, ws)} and wait for the answer: {wait_command(root, t, ws, keys.get(ws))} "
         "(an answer starts you again). "
         for ws in asked
     )
@@ -186,7 +189,7 @@ def their_key_refusal(root: Path, tid: str, ref: str, event: str | None = None) 
         return None
     return Refused(
         " ".join(
-            f"{want} is a ticket of {_name(root, ws)}, not of this workspace. "
+            f"{want} is a ticket of {_label(root, ws)}, not of this workspace. "
             f"Run: {wait_command(root, t, ws, want, event)}"
             for ws in found
         )
