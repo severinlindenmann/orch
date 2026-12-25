@@ -623,7 +623,9 @@ def decide(
     # a look asks what is used up now, not what was when the start was held (ORCH-4784)
     subs.empty = empty_now(root, at)[0] if probe else _empties(req, at)
     subs.providers = req["providers"] if isinstance(req.get("providers"), dict) else {}
-    per = any(a["type"] == "subscription" for a in usable) and route.per_start(root, at)
+    per = any(a["type"] == "subscription" for a in usable) and route.per_start(
+        root, at, seconds=clock.give(route.PROBE_SECONDS)
+    )
     reasons: list[str] = []
     wakes: list[str] = []
     spare: tuple[dict, switching.Candidate] | None = (
