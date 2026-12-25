@@ -385,11 +385,12 @@ def next_key(root: Path) -> str:
         last = _counter_last(root)
         from orch import ticketindex
 
-        for t in ticketindex.rows(root):  # the keys from the index, not every ticket file (ORCH-521)
-            m = _KEY_RE.match(str(t.get("key") or ""))
-            if m:
-                last = max(last, int(m.group(2)))
-        last = max(last, _highest_in_unlisted(root))  # a broken file still holds its number (ORCH-3978)
+        with ticketindex.reuse():  # one look at the ticket files for both reads (ORCH-5826)
+            for t in ticketindex.rows(root):  # the keys from the index, not every ticket file (ORCH-521)
+                m = _KEY_RE.match(str(t.get("key") or ""))
+                if m:
+                    last = max(last, int(m.group(2)))
+            last = max(last, _highest_in_unlisted(root))  # a broken file still holds its number (ORCH-3978)
         n = last + 1
         tmp = p.with_name(f"{p.name}.{secrets.token_hex(4)}.tmp")
         try:
@@ -5866,6 +5867,11 @@ def ask(
             raise Refused(f"A group is a short name (at most {GROUP_MAX} characters) on a card.")
     if links is not None and card is None:
         raise Refused("Links go with a card.")
+    if any(len(o) > OPTION_MAX for o in options):
+        raise Refused(
+            f"An option is at most {OPTION_MAX} characters. "
+            "Shorten it and put the details in the question or on the ticket."
+        )
     if recommended is not None and options and recommended not in options:
         raise Refused(
             "The suggested answer must be one of the options. "
@@ -6200,6 +6206,9 @@ def space_report(root: Path, ticket, event: str, qid: str | None = None) -> None
 
 GROUP_MAX = 80
 BECAUSE_MAX = 200
+# One option of a question (ORCH-4882). A plain option is picked by its whole text, so this is also the
+# longest answer the ticket page and a phone send; every page takes what `orch ask` took, no rule of its own.
+OPTION_MAX = 2000
 FACTS_MAX = 4
 IDEAS_MIN, IDEAS_MAX = 2, 12  # ORCH-2186: a list to sort, short enough to sort in one sitting
 

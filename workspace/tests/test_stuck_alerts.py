@@ -168,6 +168,19 @@ def test_phone_hears_once_with_key_and_reason_never_the_title(proj, new_ticket, 
     assert state == {}  # no longer stuck: forgotten, so the next time it gets stuck the phone hears again
 
 
+def test_phone_hears_of_a_stuck_ticket_whose_wait_on_another_ticket_ended(proj, new_ticket, run, wired):
+    """ORCH-5657: the phone's candidates never hold a finished ticket; the wait on one has ended all the
+    same (looked up in the ticket index), and a wait on an unfinished ticket still keeps the phone quiet."""
+    other, tid = new_ticket("Ship the release"), _failing(proj, new_ticket, run)
+    assert run("ticket", "wait", tid, "--on", f"ticket:{other}")[0] == 0
+    assert other not in phone_stuck._candidates(proj)
+    assert phone_stuck.sync(proj) == [] and wired["sent"] == []  # parked: the other ticket is not finished
+    assert run("ticket", "status", other, "done", "--by", "human:tester")[0] == 0
+    assert list(phone_stuck._candidates(proj)) == [tid]  # only the candidate: the finished one is not passed
+    assert len(phone_stuck.sync(proj)) == 1
+    assert [m["ticket"] for m in wired["sent"]] == [tid]
+
+
 def test_nothing_sent_or_kept_without_relay_or_phone(proj, new_ticket, run, wired):
     _failing(proj, new_ticket, run)
     wired["relay_on"] = False
