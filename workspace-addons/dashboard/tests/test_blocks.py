@@ -196,8 +196,8 @@ def test_accordion_row_has_detail_tickets_switch_and_confirm_buttons(tmp_path):
     )
     btns = {n["text"]: n["data"] for n in nodes if n["tag"] == "button" and n["data"].get("addonAct")}
     assert btns["Delete"]["confirm"] == "Delete this schedule?" and "confirm" not in btns["Run now"]
-    cp = [n for n in nodes if n["data"].get("copy")]
-    assert cp and cp[0]["data"]["copy"] == "https://hooks.example.org/w/abc" and cp[0]["text"] == "Copy"
+    cp = [n for n in nodes if n["data"].get("copyText")]
+    assert cp and cp[0]["data"]["copyText"] == "https://hooks.example.org/w/abc" and cp[0]["text"] == "Copy"
     links = [n["attrs"]["href"] for n in nodes if n["tag"] == "a"]
     assert links == ["#ticket/t_mec009"]
 
