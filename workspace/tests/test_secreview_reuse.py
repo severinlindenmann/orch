@@ -367,6 +367,27 @@ def test_a_finding_holds_the_release_while_the_next_commit_is_under_review(tmp_p
     assert out["state"]["security"]["prs"]["10"]["sha"] == M2
 
 
+def test_a_groups_own_finding_holds_though_its_members_findings_are_fixed(tmp_path):
+    """The group #40 has a review running; its member #11 is fixed by #12. #10 was found bad in G itself."""
+    world = _group_of((11, M1))
+    fix = {"sha": "8" * 40, "files": ["relay/src/a.rs"], "pr": 12, "head": M2, "title": "Merge", "url": "u"}
+    world["changes"].append(fix)
+    world["pr_for_commit"][fix["sha"]] = {"pr": 12, "head": M2, "url": "u"}
+    world["state"]["security"]["prs"].update(
+        {"40": {"sha": G, "tid": "t_sec40"}, "12": {"sha": M2, "tid": "t_sec12"}}
+    )
+    bad = {**ok(M1), "verdict": "problems", "line": "Medium: y", "fixed_by": 12}
+    verdicts = {"11": bad, "12": ok(M2)}
+
+    def held(vs):
+        out = go(tmp_path, security_verdicts=vs, open_reviews=["t_sec40"], **world)
+        return [x for x in out["lines"] if "waits for every security OK" in x and "#40" in x]
+
+    assert not held(verdicts)
+    found = [{"sha": G, "verdict": "problems", "line": "Medium: x"}]
+    assert held({**verdicts, "10": {**ok(M2), "found": found}})
+
+
 def test_the_hold_of_an_older_finding_ends_with_the_merged_fix_or_the_owners_ok(tmp_path):
     def holds(verdicts, world):
         lines = go(tmp_path, security_verdicts=verdicts, **world)["lines"]

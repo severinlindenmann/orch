@@ -33,7 +33,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "e2e"))
-TAGS = ("refused", "error", "server", "skip")
+TAG = re.compile(r"\s#\s+(refused|error|server|skip)(?!\S)")
 FENCE = re.compile(r"^\s*```")
 PLACEHOLDER = re.compile(r"<[a-z][a-z ]*>")
 TICKET = re.compile(r"\[(t_[a-z0-9]+)\]")
@@ -54,14 +54,11 @@ def parse(path: Path) -> list[tuple[int, list[str], str]]:
         if not inside or not line.startswith("$ "):
             continue
         try:
-            toks = shlex.split(line[2:])
+            toks = shlex.split(line[2:], comments=True)
         except ValueError as e:
             raise SystemExit(f"{path.name}:{n}: cannot read the line ({e})")
-        tag = ""
-        if "#" in toks:
-            i = toks.index("#")
-            tag = toks[i + 1] if i + 1 < len(toks) and toks[i + 1] in TAGS else ""  # else words for the reader
-            toks = toks[:i]
+        m = TAG.search(line)
+        tag = m.group(1) if m else ""  # any other comment is words for the reader
         if toks and toks[0] == "orch":
             out.append((n, toks, tag))
     return out

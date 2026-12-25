@@ -1215,6 +1215,7 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
         if (
             is_merged
             and fixers
+            and not pr.get("found")  # a finding in the group's own commit is not its members'
             and e
             and e.get("sha") == head
             and _effective(e, verdicts.get(str(n))) is None
