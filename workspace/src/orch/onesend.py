@@ -894,6 +894,17 @@ def _as_v1_answer(root: Path, m: dict) -> dict | None:
     }
 
 
+def counts(answer) -> str:
+    """The reason of an `answered` that stands over a device's own answer (message-standard.md §12.3): one
+    line, 200 characters at most."""
+    from orch import relay
+
+    said = "The answer that counts: "
+    words = relay._one_line(answer, 4000) or ""
+    room = 200 - len(said)
+    return said + (words if len(words) <= room else words[: room - 1].rstrip() + "…")
+
+
 def device_answer(root: Path, m: dict) -> tuple[str, str | None]:
     """A device's signed answer the relay handed on (§12.3): checked again here before it is used, then the
     owner's state goes out once. (note, ticket id when the answer was applied)."""
@@ -922,7 +933,9 @@ def device_answer(root: Path, m: dict) -> tuple[str, str | None]:
         q = {}
     if q.get("answer") is not None:  # answered here first: the workspace's value stands
         where = "phone" if q.get("via") == "phone" else "workspace"
-        owner_state(root, of, "answered", where, None, chat, tk)
+        # after a tie the device still shows its own answer: name the one that counts (ORCH-5371)
+        other = str(q["answer"]) != v1["body"]["answer"]
+        owner_state(root, of, "answered", where, counts(q["answer"]) if other else None, chat, tk)
         return "already answered here: the workspace's answer stands", None
     note, tid = relay._apply_answer(root, v1)
     if tid:

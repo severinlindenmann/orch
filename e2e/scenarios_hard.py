@@ -20,7 +20,7 @@ from scenarios_fanout import Device, Fan, accept_device, fan_scenario, fold
 from scenarios_w2w import known
 
 HOUR = 3600
-TICKET, TIE_TICKET = "ORCH-5840", "ORCH-5371"
+TICKET = "ORCH-5840"
 
 
 def _tickets(f: Fan, ws: str, words: str) -> list[str]:
@@ -136,5 +136,5 @@ def msg_night(e, f: Fan):
         check(ends[0].get("where") == ends[1].get("where"), f"tie {k}: the two phones differ: {ends}")
         if stands == "Blue" and said["phone"] in (200, 201):  # the phone's Red was taken, the computer's Blue counts
             told.append("Blue" in json.dumps([m for m in a.items if m.get("reply_to") == it["id"] or (m.get("state") or {}).get("of") == it["id"]]))
-    note = known(e, all(told), TIE_TICKET, "the phone is never told that the computer's answer counts and not its own") if told else ""
-    return f"25 texts of one night: one ticket each; two ties: one answer stands ({len(told)} won by the computer)" + note
+    check(all(told), "the phone is not told that the computer's answer counts and not its own (ORCH-5371)")
+    return f"25 texts of one night: one ticket each; two ties: one answer stands ({len(told)} won by the computer)"
