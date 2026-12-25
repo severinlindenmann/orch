@@ -509,9 +509,7 @@ def test_the_page_shows_the_picked_models_and_saves_a_new_pick(setup, cli, ws, s
     later = "system.ai.claude-opus-9"
     standin.listed = [*UC, later]
     rev = _page(ws)["gateway_new"]["revision"]
-    code, out, err = _save(
-        cli, monkeypatch, gw["item"], rev, {"models": {"opus": later}, "allowed": []}
-    )
+    code, out, err = _save(cli, monkeypatch, gw["item"], rev, {"models": {"opus": later}, "allowed": []})
     assert code == 0, out + err
     cfg = core.read(ws, store.load(ws)["accounts"][0]["gateway"]["keyname"])
     assert cfg["allowed"] == [] and cfg["models"]["opus"] == later
