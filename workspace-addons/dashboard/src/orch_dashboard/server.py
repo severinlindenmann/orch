@@ -892,12 +892,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             body = packed
         return self._send(200, body, ctype, hdr, csp=csp)
 
-    def _send_json_tagged(self, body: bytes):
+    def _send_json_tagged(self, body: bytes, seen: bytes | None = None):
         """JSON the page reads again and again (ORCH-3977): tagged by its content hash, so an unchanged answer is a 304
-        with no body; gzip-compressed when accepted (its own tag, as _send_static). Never kept without asking."""
+        with no body; gzip-compressed when accepted (its own tag, as _send_static). Never kept without asking.
+        seen: what the tag is taken over instead, when the answer also holds values that move by themselves."""
         import gzip
 
-        tag = content_tag(body)
+        tag = content_tag(body if seen is None else seen)
         packed = (
             gzip.compress(body, compresslevel=5)
             if len(body) > GZIP_MIN and _accepts_gzip(self.headers.get("Accept-Encoding"))
@@ -1826,15 +1827,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 {k: (v // 60 if k.endswith("_seconds") and isinstance(v, int) else v) for k, v in x.items()}
                 for x in body["sessions"]
             ]
-            tag = (
-                '"'
-                + hashlib.blake2b(json.dumps(stable, sort_keys=True).encode(), digest_size=12).hexdigest()
-                + '"'
+            return self._send_json_tagged(
+                json.dumps(body).encode(), json.dumps(stable, sort_keys=True).encode()
             )
-            hdr = {"ETag": tag, "Cache-Control": "private, no-cache"}
-            if tag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
-                return self._send(304, b"", "application/json", hdr)
-            return self._send(200, json.dumps(body).encode(), "application/json", hdr)
         if path == "/api/events":
             return self._events()
         if path == "/api/activity":  # the workspace's activity since a time, and live (ORCH-4231)
@@ -2084,7 +2079,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             # waited 0.4-1.5 s for them on GitHub's runners
             ids = (parse_qs(query).get("ids") or [""])[0].split(",")
             got = sessionlist.listings(self.root, self.orch_bin, ids)
-            return self._send(200, json.dumps({"lists": got}).encode(), "application/json")
+            return self._send_json_tagged(json.dumps({"lists": got}).encode())
         m = re.fullmatch(r"/api/sessions/(t_[a-z0-9]{6,16})", path)
         if m:  # the ticket's earlier sessions for a History tab (orch lists them); no conversation text here
             return self._send(

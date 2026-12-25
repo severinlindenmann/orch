@@ -1395,9 +1395,10 @@ function chatDmLine(m, prev, c, title, last, byId) {
   const who = chatDmWho(m, title), before = prev ? chatDmWho(prev, title) : null, at = m.shown_at || m.at, key = 'message-' + m.id;
   const grouped = before && before.name === who.name && Math.abs((Date.parse(at) || 0) - (Date.parse(prev.shown_at || prev.at) || 0)) < CHAT_GROUP_MS;
   const typed = m.by === 'you', status = m.status && typeof m.status.label === 'string' ? m.status : null, warn = status?.tone === 'warn';
+  // ORCH-5122: a warning under a message can be a sentence ("Not sent: <why>"): it wraps beside its dot, not under it.
   const state = typed && m.state === 'failed' ? h('p', {className:'msg-state failed chat-delivery'}, 'Not sent. Check the connection.', chatButton('Try again', 'retry-send', {className:'btn outline sm', 'data-id':m.id}))
     : typed && m.state !== 'delivered' ? h('p', {className:'msg-state chat-delivery'}, 'Sending…')
-    : who.mine && status && !m.task && (warn || last || !['Sent', 'Delivered'].includes(status.label)) ? h('p', {className:'msg-state chat-delivery' + (warn ? ' saved' : '')}, clean(status.label),
+    : who.mine && status && !m.task && (warn || last || !['Sent', 'Delivered'].includes(status.label)) ? h('p', {className:'msg-state chat-delivery' + (warn ? ' saved' : '')}, warn ? h('span', {className:'grow'}, clean(status.label)) : clean(status.label),
       status.label === 'Answered' ? fragment(' · ', chatDmAnswerLink(chatUi.open, m)) : null)
     : typed && last ? h('p', {className:'msg-state chat-delivery'}, 'Delivered') : null;
   // ORCH-3471: a text from the other workspace that orch sorted shows the Sorted for you line with Move in place of 'Picked up'

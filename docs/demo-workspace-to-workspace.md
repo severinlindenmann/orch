@@ -17,7 +17,7 @@ group chat with it and share a file, as it would with a colleague's workspace.
 On the relay page (admin):
 
 1. Click **Add workspace**, name it **Demo**, and put it in the same group as your own workspace
-   (or in a group with **Talk** on).
+   (or in a group where **Workspaces in this group may message each other** is on).
 2. Copy the text it shows and give it to the team. It holds Demo's key, so send it privately.
 
 On the dev machine, the team saves that text as a file and runs one line:
