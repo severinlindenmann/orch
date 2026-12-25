@@ -1401,7 +1401,17 @@ pub fn push_form(m: &Value) -> Option<Value> {
         _ => return None,
     };
     let mut body = json!({"text": s(m, "summary")});
-    for k in ["update", "by", "group", "group_ref"] {
+    // the result fields and `review` are carried so phone::push_message keeps its rules on the one feed too:
+    // a reply to the person's own answer is never pushed, a ticket in Review is pushed once
+    for k in [
+        "update",
+        "by",
+        "group",
+        "group_ref",
+        "review",
+        "review_result",
+        "proposal_result",
+    ] {
         if let Some(v) = m["body"].get(k) {
             body[k] = v.clone();
         }

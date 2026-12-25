@@ -1893,8 +1893,15 @@ def _session_unbind(a):
 
 
 def _addon_start(a):
-    _only(a, ())
-    return ["start"], ["--no-open"], []
+    """Start what runs in the background: the one add-on a button names (the others stay as they are, ORCH-5049), or
+    every stopped one ("Start them"). The core refuses a name that is not on here."""
+    _only(a, ("name",))
+    name = a.get("name")
+    if name is None:
+        return ["start"], ["--no-open"], []
+    if not (isinstance(name, str) and ADDON.fullmatch(name) and name not in RESERVED):
+        raise BadRequest("That is not an add-on.")
+    return ["start", name], ["--no-open"], []
 
 
 # Never in an add-on target: C0/C1 controls, line separators, bidi overrides, isolates and marks, zero-width
@@ -3782,7 +3789,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         if row is not None and row.get("installed") is False:
             raise BadRequest("That add-on is not added yet, so there is nothing to turn off.")
     if op == "config.agent.test" and not _agent_exists(root, orch_bin, args["name"]):
-        raise BadRequest("That helper is not set up. Set it up in Settings > Helper first.")
+        raise BadRequest("That helper is not set up. Set it up in Settings > Your helper first.")
     if op == "config.agent.add" and _agent_exists(root, orch_bin, args["name"]):
         raise BadRequest(
             "A helper with that name is already set up. Pick another name (changing one is done in the terminal)."

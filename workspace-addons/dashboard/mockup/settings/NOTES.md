@@ -54,6 +54,10 @@
 - While Monitor holds new helpers because the processor or memory is full, one small line follows, here and beside Helpers
   at once on the Queue tab: "This computer is busy: new helpers wait." (ORCH-4737; not drawn in the demo, which is calm).
 
+- While a switch that needs Automation is on (Start waiting tickets by budget, Accept small finished work, Check finished
+  work) and Automation does not run, the notice "Nothing starts by itself until Automation runs." stands under it with
+  Start Automation or Turn on Automation (ORCH-5761; drawn on `board/queue.html?state=stopped`).
+
 ## Terminal-only settings on the page (ORCH-4150)
 
 - Two new tabs after What helpers may do: **Limits** (`settings-limits.html`: Helpers at once, moved here from Your
