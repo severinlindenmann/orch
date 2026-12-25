@@ -159,6 +159,9 @@
  "workspace/src/orch/secretrun.py": {
   "agent": 3
  },
+ "workspace/src/orch/session_history.py": {
+  "Request": 1
+ },
  "workspace/src/orch/sharedfolder.py": {
   "agent": 1
  },

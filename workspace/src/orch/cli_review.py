@@ -952,6 +952,8 @@ def _also_waiting(root: Path, cards: list[dict], items: list[dict], space: str |
     """The items of the needs-you number (_needs_you) whose ticket has no card:
     [{ticket, ticket_key, ticket_title, what, text}], what = start, stopped, result or question.
     space (ORCH-4412): None = the items outside Spaces, 'all' = every item, else only that Space's."""
+    from orch import counts
+
     if space != "all":
         sid = spaces.resolve(root, space)["id"] if space else None
         items = [i for i in items if i.get("space") == sid]
@@ -965,7 +967,7 @@ def _also_waiting(root: Path, cards: list[dict], items: list[dict], space: str |
             "start"
             if i.get("start")
             else "stopped"
-            if i.get("stopped")
+            if counts.work_stopped(i)
             else "question"
             if i.get("question")
             else "result"

@@ -198,6 +198,10 @@ def version(server: dict) -> str:
     return "sha256:" + hashlib.sha256(blob).hexdigest()
 
 
+# JSON allows half a character ("\ud800"); such text cannot be written down, so it has no version
+UNREADABLE = "its text is not readable (half a character)"
+
+
 def program_version(shaped: dict) -> str:
     """The version of what an admin's program runs: its command and arguments only, so a new label or other
     blocked tools ask no person again."""
@@ -272,15 +276,19 @@ def entries(root: Path) -> list[dict]:
         for name in sorted(table):
             raw = table[name]
             e = {"name": name, "source": source, "state": "on", "why": None, "server": None, "version": None}
-            if isinstance(raw, dict):
-                e["version"] = version(raw)
-                if isinstance(raw.get("label"), str):
-                    e["label"] = raw["label"][:64]
-                if blocked(raw):
-                    e["blocked_tools"] = blocked(raw)
-                if raw.get("signin") == "computer" and raw.get("command"):
-                    e["own_signin"] = True
             got, why = shape(raw)
+            if isinstance(raw, dict):
+                try:
+                    e["version"] = version(raw)
+                except UnicodeEncodeError:  # no version, so no OK: this one waits, the others go on
+                    got, why = None, UNREADABLE
+                else:
+                    if isinstance(raw.get("label"), str):
+                        e["label"] = raw["label"][:64]
+                    if blocked(raw):
+                        e["blocked_tools"] = blocked(raw)
+                    if raw.get("signin") == "computer" and raw.get("command"):
+                        e["own_signin"] = True
             if not NAME_RE.match(name):
                 e.update(state="bad-name", why="a name uses lower-case letters, digits, dash and underscore")
             elif source == "workspace" and name in admin:
@@ -463,7 +471,11 @@ def approve(
     program = shape(admin)[0] if admin is not None else None
     if admin is not None and not (program and program.get("command")):
         raise Refused(f"{name} is shared by the relay admin and needs no OK here. See it with: orch mcp list")
-    v = version(raw)
+    try:
+        v = version(raw)
+    except UnicodeEncodeError:
+        where = "The relay admin can fix it" if admin is not None else "Fix it in .orch/mcp.json"
+        raise Refused(f"{name} cannot get an OK: {UNREADABLE}. {where}.") from None
     digest = v.removeprefix("sha256:")
     if seen is not None and not (
         len(seen) >= SHORT and hmac.compare_digest(digest[: len(seen)], seen.lower()[: len(digest)])

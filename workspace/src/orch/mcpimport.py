@@ -110,6 +110,12 @@ def _names(words) -> str:
     return ", ".join(clean[:4]) + (f" and {len(clean) - 4} more" if len(clean) > 4 else "")
 
 
+def _is_address(raw: dict) -> bool:
+    """Whether a tool's entry names an address. An empty value says nothing (plan drops it), so a program
+    with `"url": []` beside it is a program."""
+    return raw.get("url") not in (None, {}, [], "")
+
+
 def plan(root: Path, name: str, raw: dict, env: dict) -> dict:
     """{as, entry, key, need, own_signin, off, dropped, why} for one server of a tool. entry: what the list
     gets, None when it cannot move (why, in plain words). key: {value, header} or {value, env}. need: the name
@@ -124,7 +130,7 @@ def plan(root: Path, name: str, raw: dict, env: dict) -> dict:
         "dropped": sorted(k for k in raw if k in DROPPED),
         "why": None,
     }
-    http = raw.get("url") is not None
+    http = _is_address(raw)
     skip = DROPPED | SWITCHES | (HEADER_KEYS if http else ENV_KEYS)
     if raw.get("tools") == ["*"]:
         skip = skip | {"tools"}
@@ -311,7 +317,7 @@ def public(row: dict) -> dict:
     from orch import inventory
 
     raw = row["raw"]
-    http = raw.get("url") is not None
+    http = _is_address(raw)
     k = row["key"]
     return {
         "name": row["name"],

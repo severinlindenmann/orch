@@ -298,10 +298,14 @@ def discover(server_url: str) -> dict:
         "pkce": bool(methods),
         "client_document": meta.get("client_id_metadata_document_supported") is True,
         "iss_param": bool(meta.get("authorization_response_iss_parameter_supported")),
-        "auth_methods": [
-            m for m in (meta.get("token_endpoint_auth_methods_supported") or []) if isinstance(m, str)
-        ],
+        "auth_methods": [m for m in methods_of(meta) if isinstance(m, str)],
     }
+
+
+def methods_of(meta: dict) -> list:
+    """How the token endpoint knows a client, as its metadata lists it; anything but a list: nothing said."""
+    got = meta.get("token_endpoint_auth_methods_supported")
+    return got if isinstance(got, list) else []
 
 
 # ------------------------------------------------------------------------------------------- client
@@ -337,7 +341,10 @@ def kept_client(root: Path, issuer: str, redirect: str | None = None) -> dict | 
     from orch import mcpsignin
 
     p = _client_file(root, issuer, create=False, redirect=redirect)
-    doc = mcpsignin._read_file(p) if p is not None else None
+    try:
+        doc = mcpsignin._read_file(p) if p is not None else None
+    except Refused:  # an unreadable file is no registration: the sign-in registers again and writes it anew
+        doc = None
     if not doc or doc.get("issuer") != issuer or not isinstance(doc.get("client_id"), str):
         return None
     if _is_https(redirect) and doc.get("redirect_uri") != redirect:
@@ -355,7 +362,10 @@ def forget_client(root: Path, issuer, client_id) -> None:
 
     d = _clients_dir(root, create=False)
     for p in d.glob("*.json") if d is not None and client_id else ():
-        doc = mcpsignin._read_file(p) or {}
+        try:
+            doc = mcpsignin._read_file(p) or {}
+        except Refused:  # another server's unreadable file: not this registration
+            continue
         if doc.get("issuer") == issuer and doc.get("client_id") == client_id:
             with contextlib.suppress(OSError):
                 p.unlink()
@@ -585,7 +595,12 @@ def finish(root: Path, name: str, address: str, *, hold: bool = False) -> dict:
     want = pend["client"]["redirect_uri"]
     if _is_https(want) and came.partition("?")[0] != want:  # one address per sign-in server (mix-up)
         raise Refused("This address does not belong to the sign-in orch started. Start again.")
-    q = urllib.parse.parse_qs(urllib.parse.urlsplit(came).query)
+    try:
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(came).query)
+    except ValueError:  # cut off in the middle, or no address at all
+        raise Refused(
+            "This address holds no sign-in answer. Paste the whole address the browser shows."
+        ) from None
     if any(len(v) > 1 for v in q.values()):  # two readers could take two different ones
         raise Refused("This address does not belong to the sign-in orch started. Start again.")
     one = {k: v[0] for k, v in q.items() if v}
@@ -733,6 +748,9 @@ def _token_call(endpoint: str, client: dict, methods: list, form: dict) -> dict:
     if form.get("grant_type") == "authorization_code":
         out["account"] = _id_account(doc.get("id_token"))
     exp = doc.get("expires_in")
+    # some servers send the number as text (a very long one is no lifetime, and int() refuses it)
+    if isinstance(exp, str) and exp.isascii() and exp.isdigit() and len(exp) <= 12:
+        exp = int(exp)
     if isinstance(exp, (int, float)) and not isinstance(exp, bool) and 0 < exp < 10 * 365 * 86400:
         out["expires_at"] = int(time.time() + exp)
     return out

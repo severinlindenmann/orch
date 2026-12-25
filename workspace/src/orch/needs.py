@@ -355,7 +355,7 @@ def core_rows(root: Path, now: str | None = None, only: str | None = None) -> li
 
 
 DEPLOY_RED_H = 24  # a release deploy that waits longer than this is a red row (ORCH-4076)
-KEEPER_STATE_MAX = 512 * 1024  # releasekeeper.STATE_MAX: a larger state is not read
+KEEPER_STATE_MAX = 512 * 1024  # releasekeeper.STATE_ROOM: the keeper never writes more
 
 
 def _utc(v) -> datetime | None:
