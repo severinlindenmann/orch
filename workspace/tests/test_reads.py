@@ -355,8 +355,8 @@ def test_only_one_worker_stays_for_a_quiet_time(monkeypatch):
 
 
 def test_a_callers_own_workers_end_once_the_shared_process_answers(proj, monkeypatch):
-    """ORCH-5790: a dashboard starts workers of its own until the workspace's permanent process runs. Then nobody
-    asked them any more, so nobody looked at how long they were idle: three of them, 280 MB, stayed for good."""
+    """ORCH-5790: a dashboard starts workers of its own until the workspace's permanent process runs. Then
+    nobody asked them any more, nor looked how long they were idle: three of them, 280 MB, stayed for good."""
     from orch import readworker, resident
 
     class Worker:
