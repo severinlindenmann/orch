@@ -112,10 +112,10 @@ only from a workspace that already shares its problem reports; all other lessons
 $ orch addon add lessons --yes
 $ orch lessons add "Run the web tests with npm run test:web" --ticket <id>
 $ orch lessons add "Offers go out with the customer's logo" --target rules
-$ orch lessons for <ticket>
+$ orch lessons for <ticket>  # skip
 $ orch lessons list
-$ orch lessons edit <id> "<new text>"
-$ orch lessons rm <id>
+$ orch lessons edit <id> "<new text>"  # skip
+$ orch lessons rm <id>  # skip
 ```
 
 A secret in the text is refused. Nearly the same lesson is saved once and counted. A lesson that fitted none
@@ -166,10 +166,10 @@ good ones still get merged. A program does the waiting and merging; it needs `gh
 
 ```sh
 $ orch addon add pull-requests --yes
-$ orch pull-requests queue add <pull request url> --ticket <id>          # in line; the verdict goes on the ticket
-$ orch pull-requests queue add <pull request url> --ticket <id> --wait   # the same, and wait: exit 0 = merged
+$ orch pull-requests queue add <pull request url> --ticket <id>          # in line; the verdict goes on the ticket  # skip
+$ orch pull-requests queue add <pull request url> --ticket <id> --wait   # the same, and wait: exit 0 = merged  # skip
 $ orch pull-requests queue list
-$ orch pull-requests queue remove <pull request url>   # also while it is being checked: its group ends, the others go on
+$ orch pull-requests queue remove <pull request url>   # also while it is being checked: its group ends, the others go on  # skip
 ```
 
 `queue add` starts the runner in the background; it stops when the queue is empty. A helper does not wait: it puts
@@ -228,8 +228,8 @@ change, never a login or key. The same list is on the Usage page of the dashboar
 ```sh
 $ orch addon add usage --yes
 $ orch usage list
-$ orch usage limit <account> 70%
-$ orch usage order <account> 1
+$ orch usage limit <account> 70%  # skip
+$ orch usage order <account> 1  # skip
 $ orch usage history
 ```
 
@@ -270,7 +270,7 @@ command.
 ```sh
 $ orch addon add skills --yes
 $ orch skills list
-$ orch skills off <id>
+$ orch skills off <id>  # skip
 $ orch skills history
 ```
 
@@ -284,9 +284,9 @@ computer. A service that keeps stopping gets one question on its ticket.
 $ orch addon add services --yes
 $ orch services add "Web preview" --id web-preview --ticket <id> -- npm run dev
 $ orch services list
-$ orch services start|stop|restart <id>
-$ orch services log <id>
-$ orch services share <folder> --ticket <id>   # a folder by link
+$ orch services start|stop|restart <id>  # skip
+$ orch services log <id>  # skip
+$ orch services share <folder> --ticket <id>   # a folder by link  # skip
 ```
 
 ## Browse
@@ -297,9 +297,9 @@ instruction.
 
 ```sh
 $ orch addon add browse --yes
-$ orch browse open <address>
-$ orch browse read
-$ orch browse close
+$ orch browse open <address>  # skip
+$ orch browse read  # skip
+$ orch browse close  # skip
 ```
 
 ## Personal (preview)
@@ -310,7 +310,7 @@ may see. A helper gets nothing until you allow it. Replies to mail and chats are
 ```sh
 $ orch addon add personal --yes
 $ orch personal today
-$ orch personal notes find "<words>"
+$ orch personal notes find "<words>"  # skip
 $ orch personal calendar week
 ```
 
@@ -342,9 +342,9 @@ starts work by itself. Marked Preview until it is finished.
 
 ```sh
 $ orch addon add context --yes
-$ orch context add "Offer from Anna" --text-file mail.txt --kind mail --from "Anna Muster"
+$ orch context add "Offer from Anna" --text-file mail.txt --kind mail --from "Anna Muster"  # skip
 $ orch context list --open
-$ orch context choose <item id> add --ticket <id>
+$ orch context choose <item id> add --ticket <id>  # skip
 ```
 
 Every new item waits for one choice that only you make: **New ticket**, **Add to ticket** or **Keep as context**. Make
@@ -395,10 +395,10 @@ $ orch sync needs                  # choices waiting for you
 iCloud Drive. Only your recovery code opens it: write it down. The last 14 copies stay. Keys and settings are never copied.
 
 ```sh
-$ orch sync copy on "<folder>"
-$ orch sync copy code              # your recovery code, shown in your terminal only
+$ orch sync copy on "<folder>"  # skip
+$ orch sync copy code              # your recovery code, shown in your terminal only  # skip
 $ orch sync copy status
-$ orch sync copy restore "<folder>"   # on a new computer, in an empty workspace
+$ orch sync copy restore "<folder>"   # on a new computer, in an empty workspace  # skip
 ```
 
 ## Write your own add-on

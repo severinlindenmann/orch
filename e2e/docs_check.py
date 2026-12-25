@@ -74,8 +74,9 @@ class Env:
         for d in (self.home, self.bin, self.uvbin, self.uvtools):
             d.mkdir()
         real_home = Path(os.path.expanduser("~"))
-        # ORCH_HOME is trusted only as a plain folder under the real home with no .git/.orch/.agents above it
-        self.orch_home = Path(tempfile.mkdtemp(prefix=".orch-docs-", dir=real_home))
+        # orch changes its own install (addon add) from another orch folder only when that is a test's: under
+        # .orch-test in the account's home, with no .git/.orch/.agents above it
+        self.orch_home = Path(tempfile.mkdtemp(prefix="docs-home-", dir=tmp.parent))
         tools = {Path(shutil.which(t) or "/usr/bin/true").parent for t in ("uv", "git", "tmux")}
         path = [str(self.bin), str(self.uvbin), *map(str, sorted(tools)), "/usr/bin", "/bin"]
         self.env = {
@@ -101,6 +102,11 @@ class Env:
         py = next(iter(glob.glob(str(self.uvtools / "*" / "bin" / "python"))), None)
         if not py:
             raise SystemExit("no python in the orch tool folder")
+        # a test install, as in main.py: a normal one refuses the test's own orch folder
+        r = self.run([py, "-c", "import sys; from pathlib import Path; from orch import home; "
+                      "home.write_install_record(Path(sys.prefix), 'dev')"], self.tmp)
+        if r.returncode:
+            raise SystemExit(f"orch could not be marked as a test install: {r.stderr[-400:]}")
         agent = REPO / "e2e" / "fixtures" / "generic-agent" / "agent.py"
         shim = self.bin / "my-agent"
         shim.write_text(f'#!/bin/sh\nORCH_CMD={shlex.quote(str(self.uvbin / "orch"))} exec {shlex.quote(py)} '
@@ -171,6 +177,8 @@ def check_file(env: Env, path: Path, fast: bool, servers: Servers | None, only_l
     ws = env.tmp / f"ws-{path.stem}"
     ws.mkdir()
     (ws / "report.csv").write_text("item,total\nwidgets,12\n")
+    if not any(t[1:2] == ["init"] for _, t, _ in lines):
+        env.run(["orch", "init"], ws)  # the docs talk about a workspace that is there (unless the file makes it)
     if not any(t[:3] == ["config", "agent", "add"] for _, t, _ in ((n, tk[1:], g) for n, tk, g in lines)):
         for cmd in (["config", "agent", "add", "my-agent", "--command", "my-agent {prompt}"],
                     ["config", "set", "workspace.agent", "my-agent"]):

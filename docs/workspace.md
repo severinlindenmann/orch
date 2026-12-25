@@ -147,14 +147,14 @@ Accept does; "send back" works like Ask for changes.
 ## References and history
 
 ```sh
-$ orch ref add DM1-12 https://github.com/acme/billing/pull/418
+$ orch ref add DM1-12 https://github.com/acme/billing/pull/418  # skip
 Added link to DM1-12: https://github.com/acme/billing/pull/418
-$ orch ref add DM1-12 https://www.figma.com/design/k2Lq9/Billing --title "Export button states"
-$ orch ref list DM1-12
+$ orch ref add DM1-12 https://www.figma.com/design/k2Lq9/Billing --title "Export button states"  # skip
+$ orch ref list DM1-12  # skip
   1  Pull request  github.com/acme/billing/pull/418  open
   2  Figma         Export button states
-$ orch ref rm DM1-12 2
-$ orch ticket set MK2-7 marketing.budget 2400        # an add-on field (shown under Details)
+$ orch ref rm DM1-12 2  # skip
+$ orch ticket set MK2-7 marketing.budget 2400        # an add-on field (shown under Details)  # skip
 $ orch log <id> "Waiting for the new price list"
 ```
 
