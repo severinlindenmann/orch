@@ -1965,7 +1965,7 @@ def reads_a_pull(ticket: dict) -> bool:
 
 
 def unmerged_pulls(ticket: dict) -> list[str]:
-    """ORCH-5893: the ticket's linked pull requests still to be merged, as orch last saw them (no network): its
+    """ORCH-5893: the ticket's linked pull requests still to be merged, as orch last saw them: its
     work has not arrived, so it is not Done yet. None for a review orch made itself (reads_a_pull): that merge
     waits for the review. One GitHub does not find is nothing to wait for."""
     if reads_a_pull(ticket):
