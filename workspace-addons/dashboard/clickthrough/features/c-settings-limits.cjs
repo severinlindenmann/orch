@@ -46,10 +46,13 @@ module.exports = {
     await act('setting.set', () => disp.click());
     await reload();
     must(await checked('set-switch-workflow.dispatcher'), 'Start waiting tickets by budget did not stay on');
+    // ORCH-5761: Automation does not run in this workspace, so the switch says so with the way to start it; off = nothing said
+    must(/Nothing starts by itself until Automation runs/.test(await k('set-idle-workflow.dispatcher').innerText()), 'the switch is on and does not say that nothing starts');
     must(!(await k('set-num-workflow.dispatcher_helpers').count()), 'the budget start still has a number of its own');
     await act('setting.set', () => disp.click());
     await reload();
     must(!(await checked('set-switch-workflow.dispatcher')), 'Start waiting tickets by budget did not go back off');
+    must(!(await k('set-idle-workflow.dispatcher').count()), 'the notice stays after the switch is off');
 
     // Safety rules (ORCH-4899): one closed line For software projects holds both rules; a reload closes it again
     const unfold = async () => {

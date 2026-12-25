@@ -509,6 +509,7 @@ fn computer_auth(
             "This call was already made once.",
         ));
     }
+    crate::idle::note_contact(c, "phones", &mac.id);
     c.execute(
         "UPDATE phones SET last_seen=?2, idle_warned_at=NULL, orch_version=COALESCE(?3, orch_version) WHERE id=?1",
         params![mac.id, now(), auth::client_version(h)],

@@ -60,6 +60,26 @@
     return arr(t && t.refs).find(r => { const u = String((r && r.url) || '').trim().toLowerCase(); return want !== '' && u.startsWith(want) && !/^\d/.test(u.slice(want.length)); }) || null;
   }
   function waitWords(t, all, stamp, startsWaits) {
+    const head = oneWaitWords(t, all, stamp, startsWaits), more = head && moreWaitWords(t, all, stamp, startsWaits);
+    return more ? head + ', or ' + more : head;
+  }
+  /* ORCH-5705: every wait a Waiting ticket keeps, the shown one (waiting_on) first. Several (`orch wait --also`,
+     ORCH-4656) are in `waits` and any one of them starts it; a question or a held start is no such wait (the core's
+     tickets.active_waits). */
+  function waitsOf(t) {
+    const plain = w => !!w && ['time', 'ticket', 'pr', 'external'].includes(w.kind) && w.start !== true && w.signin !== true && typeof w.hold !== 'string';
+    const head = t && t.waiting_on;
+    if (!t || t.status !== 'waiting' || !plain(head)) return [];
+    const same = w => ['kind', 'ref', 'until', 'on', 'workspace'].every(k => (w[k] || '') === (head[k] || ''));
+    return [head, ...arr(t.waits).filter(w => plain(w) && !same(w))];
+  }
+  // The waits beside the shown one, to go on a sentence: "starts when ORCH-12 is Done, or for pull request #7". '' = none.
+  function moreWaitWords(t, all, stamp, startsWaits) {
+    const name = w => w.workspace && w.workspace === t.waiting_on.workspace ? t.wait_workspace : null;
+    return waitsOf(t).slice(1).map(w => oneWaitWords({...t, waiting_on:w, wait_workspace:name(w)}, all, stamp, startsWaits))
+      .filter(Boolean).map(x => x.replace(/^Waits: /, 'for ').replace(/^Waits /, '').replace(/^[SDC]/, c => c.toLowerCase())).join(', or ');
+  }
+  function oneWaitWords(t, all, stamp, startsWaits) {
     const w = (t && t.waiting_on) || {}, ref = typeof w.ref === 'string' ? w.ref.trim() : '';
     if (w.kind === 'ticket' && ref) {
       // ORCH-5470: a ticket of another workspace is named with that workspace, never looked up among the tickets here
@@ -1308,5 +1328,5 @@
     return {home: page('home'), tickets: page('tickets'), inbox: page('inbox'), review: page('review'), live: liveOpen || liveHere,
       more: !!menuOpen || (!over && !!here && !liveHere && !['#home', '#tickets', '#inbox', '#review'].includes(here))};
   }
-  return {fromPhone, menuShown, menuStep, calendar, historyChange, applyStateDelta, prOf, waitWords, waitOf, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, computerBusy, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks};
+  return {fromPhone, menuShown, menuStep, calendar, historyChange, applyStateDelta, prOf, waitWords, waitsOf, waitOf, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, computerBusy, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks};
 });

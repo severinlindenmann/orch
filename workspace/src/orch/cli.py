@@ -116,6 +116,15 @@ def _needs_setup(root: Path) -> bool:
     return not (root / ".orch").is_dir()
 
 
+def _config_writes(args) -> bool:
+    """An `orch config` line that saves something: without `orch init` it would leave a folder with only
+    .orch/config.toml in it, half a workspace (ORCH-5341). The reading lines (get, changes, propose,
+    ask-when show) still answer."""
+    if args.cmd != "config":
+        return False
+    return args.sub in ("set", "agent") or (args.sub == "ask-when" and args.action != "show")
+
+
 def _find_root() -> Path:
     """The workspace root, always resolved (parent and child must agree on the string): ORCH_ROOT when set,
     else the nearest folder upwards with .orch/, else the current folder."""
@@ -481,7 +490,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
     rows = refs.all_refs(root, t)
     if rows:
         kinds = refs.active_kinds(root)
-        out.append("\nReferences:")
+        out.append("\nLinks:")
         for n, ln in rows:
             d = refs.describe(ln, kinds, root)
             st = f" ({d['status']})" if d["status"] else ""
@@ -970,7 +979,7 @@ def _ticket_parsers(sub, common):
     x.add_argument(
         "--search",
         metavar="TEXT",
-        help="only tickets with these words in the title, tasks, note or description, or this number",
+        help="only tickets with these words in the title, tasks, note, description or result, or this number",
     )
     wait = x.add_mutually_exclusive_group()
     wait.add_argument("--waiting", action="store_true", help="only tickets waiting on a person: a question")
@@ -1441,20 +1450,18 @@ def _remaining_parsers(sub, common):
         "--question-digest", metavar="D", help=argparse.SUPPRESS
     )  # the question as the page showed it (bound into the person's proof)
 
-    lk = sub.add_parser("ref", help="references to useful work").add_subparsers(dest="sub", required=True)
-    x = lk.add_parser("add", parents=[common], help="add a reference to a ticket")
+    lk = sub.add_parser("ref", help="links to useful work").add_subparsers(dest="sub", required=True)
+    x = lk.add_parser("add", parents=[common], help="add a link to a ticket")
     x.add_argument("id")
     x.add_argument("target")
     x.add_argument("--kind")
     x.add_argument("--title")
-    x = lk.add_parser("list", parents=[common], help="the ticket's references, numbered")
+    x = lk.add_parser("list", parents=[common], help="the ticket's links, numbered")
     x.add_argument("id")
-    x = lk.add_parser("rm", parents=[common], help="remove a reference")
+    x = lk.add_parser("rm", parents=[common], help="remove a link")
     x.add_argument("id")
     x.add_argument("target")
-    x = lk.add_parser(
-        "set", parents=[common], help="record the state of a web reference (open, closed, merged)"
-    )
+    x = lk.add_parser("set", parents=[common], help="record the state of a web link (open, closed, merged)")
     x.add_argument("id")
     x.add_argument("target", help="the number from `orch ref list`, or the address")
     x.add_argument("--status", required=True, metavar="WORD", help='a short lower-case word; "" clears it')
@@ -1893,6 +1900,8 @@ def run(args: argparse.Namespace) -> None:
             data = {"ok": True, "refreshed": done, **({"notes": notes} if args.json and notes else {})}
             _out(args, data, "Refreshed: " + ", ".join(done or ["nothing"]))
     elif _module_runs(cmd):  # ORCH-2929: only the module that runs this command is imported
+        if _config_writes(args) and _needs_setup(root):
+            raise Refused(nextstep.NOT_SET_UP)  # before .orch/config.toml is written (ORCH-5341)
         _module(_OWNER[cmd]).dispatch(args, root)
     elif cmd == "job":
         from orch import cli_job
@@ -2361,7 +2370,7 @@ def run(args: argparse.Namespace) -> None:
     elif cmd == "ticket" and sub == "changes":
         who = tickets.acting_by(args)
         t = tickets.ask_for_changes(root, args.id, args.text, who)
-        _out(args, t, f"{t['title']} - sent back with your note. An agent picks it up.")
+        _out(args, t, f"{t['title']} - sent back with your note. A helper picks it up.")
     elif cmd == "ticket" and sub == "patch":
         who, person = _status_who(root, args, args.id, args.data, by())
         try:
@@ -2710,11 +2719,17 @@ def run(args: argparse.Namespace) -> None:
             )
         who = tickets.acting_by(args)
         if who.startswith("agent:") and relay.asked_to_phones(root, args.id, args.question):
-            raise Refused("This question was sent to the phones. Only a human answers it.")
+            raise Refused("This question was sent to the phones. Only a person answers it.")
         if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:request":
             # ORCH-2575: whether a workspace's new request is worked on here is the person's call
             raise Refused(
                 "This new request from another workspace waits for your person's OK. Only they answer it."
+            )
+        if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:allow":
+            # ORCH-5295: the Allow for a task, a start request or a command from outside is the person's
+            # (R3.2); a helper that answered the card itself gave it. Refused here, so the card stays open
+            raise Refused(
+                "This Allow for a task from another workspace waits for your person. Only they answer it."
             )
         if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:webhook-hold":
             # ORCH-4404: a held webhook call is released or dropped only by the person
@@ -2805,7 +2820,7 @@ def _ref_merge(args, root: Path, who: str) -> None:
     from orch import ghmerge
 
     if not who.startswith("human:") or tickets.agent_tool():
-        raise Refused("Only a person merges this. Ask the human to press Merge on Home.")
+        raise Refused("Only a person merges this. Ask the person to press Merge on Home.")
     t = tickets.load(root, args.id)
     rows = refs.all_refs(root, t)
     ref = next(
@@ -2989,9 +3004,9 @@ def _ref(args, root: Path, by) -> None:
         t, ref, added = tickets.ref_add(root, args.id, args.target, by(), args.kind, args.title, kinds)
         key = t.get("key") or t["id"]
         message = (
-            f"Added reference to {key}: {refs.target(ref)}"
+            f"Added link to {key}: {refs.target(ref)}"
             if added
-            else f"{key} already has this reference: {refs.target(ref)}"
+            else f"{key} already has this link: {refs.target(ref)}"
         )
         _out(args, history.shown_item(root, t, "refs", ref), message)
     elif args.sub == "list":
@@ -3001,7 +3016,7 @@ def _ref(args, root: Path, by) -> None:
             _out(args, [{"n": n, **ref, "view": refs.describe(ref, kinds, root)} for n, ref in rows], "")
         elif not rows:
             key = t.get("key") or t["id"]
-            print(f"{key} has no references yet. Add one: orch ref add {key} <url>")
+            print(f"{key} has no links yet. Add one: orch ref add {key} <url>")
         else:
             for n, ref in rows:
                 d = refs.describe(ref, kinds, root)
@@ -3032,7 +3047,7 @@ def _ref(args, root: Path, by) -> None:
         _out(
             args,
             history.shown_item(root, t, "refs", ref),
-            f"Removed reference {args.target} from {t.get('key') or t['id']}",
+            f"Removed link {args.target} from {t.get('key') or t['id']}",
         )
 
 
@@ -3148,9 +3163,16 @@ def _resolve_keys(args: argparse.Namespace, root: Path | None) -> None:
         and on.startswith("ticket:")
         and not getattr(args, "workspace", None)  # ORCH-4062: a key of another workspace stays as written
     ):
-        args.on = "ticket:" + tickets.resolve_cli(
-            root, on[len("ticket:") :], json_output=getattr(args, "json", False)
-        )
+        ref = on[len("ticket:") :]
+        try:
+            args.on = "ticket:" + tickets.resolve_cli(root, ref, json_output=getattr(args, "json", False))
+        except Refused as e:
+            from orch import watch
+
+            tid, event = getattr(args, "id", None), getattr(args, "event", None)
+            if "doesn't exist" in str(e) and isinstance(tid, str):  # never hides another refusal
+                raise (watch.their_key_refusal(root, tid, ref, event) or e) from None
+            raise
 
 
 def _start_when_line(root: Path, w: dict, t: dict) -> str:

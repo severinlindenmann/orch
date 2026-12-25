@@ -94,6 +94,22 @@ test('a ticket in a chain shows both cards; a failed start says the wait is gone
   assert.match(text(c.ticketStartWhenCard(lost)), /when another ticket is in Review/);
   assert.equal(helpers.waitWords(lost, []), 'Starts when another ticket is in Review');
 });
+test('ORCH-5705: a ticket with several waits names each one, and each other ticket says what starts next', () => {
+  const at = {kind:'time', until:'2031-05-01T08:00:00Z'}, on = {kind:'ticket', ref:'ORCH-12', on:'done'};
+  const both = {...waiting, waiting_on:at, waits:[on, at]}, stamp = () => '1 May 2031, 08:00';
+  assert.equal(helpers.waitWords(both, [other], stamp), 'Waits until 1 May 2031, 08:00, or starts when ORCH-12 is Done');
+  assert.equal(helpers.waitWords({...waiting, waits:[waiting.waiting_on, {kind:'pr', ref:'https://github.com/acme/shop/pull/7'}, {kind:'external', ref:'the supplier'}]}, [other]),
+    'Starts when ORCH-12 is in Review, or for pull request #7, or for the supplier');
+  const away = {kind:'ticket', ref:'MKT-7', on:'done', workspace:'ws_marketing1'};
+  assert.match(helpers.waitWords({...both, waits:[at, away]}, [other], stamp), /, or starts when MKT-7 of another workspace is Done$/);
+  const {c} = ctx([other, both]);
+  assert.equal(text(c.ticketStartWhenCard(other)), 'Next: ORCH-61 · Newsletter starts when this is Done.');
+  // one wait, a question, a held start or a run that one of them woke: no other wait is named
+  assert.equal(helpers.waitWords({...both, waits:[at]}, [other], stamp), 'Waits until 1 May 2031, 08:00');
+  assert.deepEqual(helpers.waitsOf({...both, waiting_on:{kind:'question', ref:'q1'}}), []);
+  assert.deepEqual(helpers.waitsOf({...both, waiting_on:{kind:'external', ref:'x', start:true}}), []);
+  assert.deepEqual(helpers.waitsOf({...both, status:'active', waiting_on:null}), []);
+});
 // ORCH-5105: no add-on here starts a waiting ticket (state.starts_waits false): no promise, then "can start now"
 test('nothing starts it by itself: the card says it waits, then that it can start now', () => {
   const at = (all, t) => { const {c} = ctx(all); c.state.starts_waits = false; return c.ticketStartWhenCard(t); };
@@ -109,6 +125,11 @@ test('nothing starts it by itself: the card says it waits, then that it can star
   // another workspace's ticket starts it when the word arrives: as before
   assert.match(text(at([], {...waiting, waiting_on:{...waiting.waiting_on, workspace:'ws_x'}})), /starts by itself/);
   assert.equal(helpers.waitWords(waiting, [other], null, false), 'Waits until ORCH-12 is in Review');
+  // several waits (ORCH-5705): none of them is promised either
+  const two = {...waiting, waits:[waiting.waiting_on, {kind:'pr', ref:'https://github.com/acme/shop/pull/7'}]};
+  assert.equal(helpers.waitWords(two, [other], null, false), 'Waits until ORCH-12 is in Review, or for pull request #7');
+  const merged = {...two, refs:[{url:'https://github.com/acme/shop/pull/7', status:'merged'}]};
+  assert.equal(helpers.waitWords(merged, [other], null, false), 'Waits until ORCH-12 is in Review, or can start now: pull request #7 is merged');
 });
 test('a pull request wait shows the card only when nothing starts it by itself', () => {
   const url = 'https://github.com/o/r/pull/9', t = {...waiting, waiting_on:{kind:'pr', ref:url}, refs:[{url, status:'checks running'}]};
