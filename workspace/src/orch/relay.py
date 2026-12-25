@@ -449,7 +449,7 @@ def connect_code(root: Path, url: str, code: str) -> tuple[dict, str]:
     return done
 
 
-# Speech to text through the relay's one Deepgram key (relay-api.md: POST /v1/transcribe, workspace auth).
+# Speech to text through the relay's own service (relay-api.md: POST /v1/transcribe, workspace auth).
 # The key never comes here; the relay answers {text, language, duration}. Used by the dashboard's message box
 # (ORCH-696). Safari records audio/mp4, which the relay takes as audio/m4a.
 TRANSCRIBE_TYPES = {
@@ -901,6 +901,8 @@ def give_allow(
         out = commands.give(root, msg, mode, by, via, proven=proven)
         _settle_allow_question(root, msg, mid, mode, by, via, name or by)
         return out
+    if not proven:
+        _person_allows(by, via)
     if proven and not _a_person(by):
         # ORCH-5295: `proven` says "checked as a person's own answer"; an answer of anyone else never is
         raise Refused(ONLY_A_PERSON_ALLOWS)
@@ -942,6 +944,27 @@ def give_allow(
         raise
     _settle_allow_question(root, msg, mid, mode, by, via, who)
     return out
+
+
+def _person_allows(by: str | None, via: str | None) -> None:
+    """Only a person gives the Allow for a task or start request (R3.2, ORCH-5162), once or for always. An
+    answer on the dashboard or the phone is checked as the person's own before it comes here (`proven`);
+    the plain command counts only from a person at a terminal: never inside a helper (its tool, or a mark
+    of a helper run, in the environment), whatever name `--by` gives."""
+    from orch import renew
+
+    at_terminal = (
+        via == "cli"
+        and str(by or "").startswith("human:")
+        and tickets.agent_tool() is None
+        and not any(os.environ.get(k) for k in renew.RUN_MARKS)
+        and tickets.attended()
+    )
+    if not at_terminal:
+        raise Refused(
+            "Only a person allows a task or a start request. Ask the person to answer its question on the "
+            "dashboard or the phone, or to run this at a terminal."
+        )
 
 
 def _settle_allow_question(root: Path, msg: dict, mid: str, mode: str, by, via, who) -> None:

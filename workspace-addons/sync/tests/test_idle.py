@@ -322,6 +322,43 @@ def test_look_again_with_the_cause_still_there_pauses_again_as_it_was(root, monk
     assert set(files) <= tracked(root)  # nothing was removed for the person
 
 
+@pytest.mark.parametrize(
+    ("error", "says"),
+    [
+        (problems.OFFLINE, "Looked again, not synced: " + problems.LIST[problems.OFFLINE].status),
+        (problems.TIMEOUT, "Looked again, not synced: " + problems.LIST[problems.TIMEOUT].status),
+        (step.BUSY, "Looked again, not synced: " + step.BUSY),
+        (problems.AUTH, "Still needs you."),
+        (None, "Looked again: all clear."),
+    ],
+)
+def test_look_again_says_all_clear_only_when_the_pass_went_through(root, monkeypatch, error, says):
+    configure(root)
+    monkeypatch.setattr(step, "run_once", lambda r, reason: {"last_error": error})
+    result = act.look_again(root, cli.DEFAULTS | cli.read(root, "settings"))
+    assert result == {"paused": False, "last_error": error, "text": says}
+
+
+def test_a_ticket_file_goes_out_on_the_next_tick_once_the_mac_list_reads_again(root, no_racy_wait):
+    """While orch cannot read its list of files from This Mac, no ticket file goes out. Repairing the list changes
+    no ticket file, so the idle shortcut has to see the list itself (it hid the change for up to an hour)."""
+    from orch import macheld
+
+    art = "tickets/t_abc123/artifacts/a.txt"
+    configure(root)
+    save(root)
+    save(root, art, b"plain")
+    held = root / ".orch" / "local" / "mac-held.json"
+    held.parent.mkdir(parents=True, exist_ok=True)
+    held.write_text("{broken", encoding="utf-8")
+    until_cached(root)
+    assert art not in tracked(root)
+    held.write_text("{}", encoding="utf-8")
+    state = success(root)
+    assert art in tracked(root)
+    assert macheld.UNREADABLE_TEXT not in state["skipped"]
+
+
 def test_a_running_loop_takes_look_again_on_its_next_tick(root, monkeypatch):
     removed_many(root)
     monkeypatch.setattr(loop.orchcli, "is_active", lambda r: True)
