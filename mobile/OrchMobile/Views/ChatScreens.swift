@@ -192,6 +192,8 @@ struct ConversationView: View {
     @State private var tasksShown = false
     @State private var foundShown = false
     @State private var atBottom = true
+    /// The person turned this ticket's news off here: the line stays for a second tap until they leave.
+    @State private var newsTurnedOff = false
     /// The list is not being dragged, flung or animated (ORCH-3999: only then is an empty band below the end closed).
     @State private var listResting = true
     /// The earlier-messages row is on screen: only then it fetches (a whole list builds every row at once).
@@ -259,6 +261,7 @@ struct ConversationView: View {
                 if let due = TicketDue.words(ticket.view?.due, status: ticket.view?.status, now: now) {
                     dueLine(due)
                 }
+                if historyDay == nil, let t = resolved.ticket, newsTurnedOff || model.ticketNews(resolved.workspace, t) != nil { newsLine(t) }
                 if let banner = ConversationRules.questionsBanner(in: items),
                    let first = ConversationRules.openQuestionIds(in: items).first {
                     questionsBanner(banner, first: first)
@@ -411,6 +414,31 @@ struct ConversationView: View {
             .background(Theme.bg, ignoresSafeAreaEdges: .top)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
             .accessibilityElement(children: .combine).accessibilityIdentifier("ticket-due")
+    }
+    /// News of this ticket (ORCH-5921): shown only while they are on, one tap ends them. After the tap the line stays
+    /// until the chat is left, so a second tap takes it back.
+    private func newsLine(_ ticket: String) -> some View {
+        let on = model.ticketNews(resolved.workspace, ticket) != nil
+        return HStack(spacing: 12) {
+            Text(on ? TicketNewsRules.onLine : TicketNewsRules.offLine).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button {
+                newsTurnedOff = on
+                Task { await model.setTicketNews(resolved.workspace, ticket, on: !on) }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: on ? "bell" : "bell.slash")
+                    Text(on ? TicketNewsRules.on : TicketNewsRules.off)
+                }.themeFont(13, .medium).foregroundStyle(on ? Theme.brand : Theme.muted).lineLimit(1)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .overlay(Capsule().stroke(on ? Theme.brand : Theme.border, lineWidth: 1))
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).layoutPriority(1)
+                .accessibilityHint(on ? "Turns the news of this ticket off" : "Turns the news of this ticket on")
+                .accessibilityIdentifier("ticket-news")
+        }.themeFont(13).foregroundStyle(Theme.muted).padding(.horizontal, 18).padding(.vertical, 2)
+            .background(Theme.bg, ignoresSafeAreaEdges: .top)
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
     }
     private func summary(_ ticket: Ticket) -> some View {
         let text = ConversationRules.summaryText(done: ticket.view?.doneCount ?? 0, total: ticket.view?.totalCount ?? 0, status: TopicStatus(ticket).label, wontDo: ticket.view?.wontDoCount ?? 0)
@@ -641,6 +669,8 @@ struct ConversationView: View {
                     }
                     rememberRead(bottomSeen: atBottom)   // while scrolled up, new messages stay unread
                 }
+                // the count can arrive after the line itself: with the end on screen it is seen
+                .onChange(of: model.ticketNews(resolved.workspace, resolved.ticket)?.unseen ?? 0) { _, n in if n > 0 { rememberRead(bottomSeen: atBottom) } }
                 .onChange(of: model.focusedQuestion) { _, focus in focusQuestion(focus, proxy: proxy) }
                 .onChange(of: rows.count, initial: true) { _, n in if !lazyList && ConversationRules.laysOutLazily(rows: n) { lazyList = true } }
                 .task(id: items.count) {

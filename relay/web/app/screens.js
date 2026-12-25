@@ -263,7 +263,7 @@
     const word = reviews.some((q) => !V.answered[q.message.id]) ? 'review' : st;
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to tickets">${ic('chevron-right', 18)}</button>
       <div class="grow"><h1 class="truncate">${esc(t.title)}</h1><span class="meta truncate">${t.key ? esc(t.key) + ' · ' : ''}${esc(w.name)}</span></div>${badge(word)}</header>
-      ${teamStrip(t, w)}<div class="b-scroll" tabindex="0" aria-label="Ticket ${esc(t.title)}"><div class="x-col">${h}</div></div><div class="b-compose">${composerHtml(w, t)}</div>`;
+      ${newsRow(t)}${teamStrip(t, w)}<div class="b-scroll" tabindex="0" aria-label="Ticket ${esc(t.title)}"><div class="x-col">${h}</div></div><div class="b-compose">${composerHtml(w, t)}</div>`;
   }
   function resultCard(a, t, i) {
     const kind = a.kind === 'image' ? 'Picture' : a.kind === 'file' ? 'File' : a.kind === 'html' ? 'Page' : a.label || (a.kind === 'pr' ? 'Pull request' : a.kind === 'commit' ? 'Commit' : 'Link');
@@ -394,7 +394,7 @@
     mentionList(); playerRender(); settingsOnce();
     const me = DEV.name || 'This browser';
     $('#me-name').textContent = me; $('#me-letter').textContent = me.charAt(0).toUpperCase(); $('#me-line').textContent = 'Signed in as ' + me + (SHARED ? ' · shared computer' : '');
-    sendReadMarks();
+    sendReadMarks(); newsSeen();
   }
   // The new-topic form is drawn once and then only its parts that change, so what the person typed stays.
   function refreshNew() {

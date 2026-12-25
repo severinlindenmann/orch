@@ -42,6 +42,7 @@
       await loadAll(); if (withThread !== false) await loadThread();
       if (!ifNew || was !== D.sig + JSON.stringify(D.thread)) render();
       badgeAgain(); snapSave(); pushStateSave(); if (P.out.length) outboxFlush();
+      newsLoad();
     } catch (e) { if (e instanceof Cut) cut(); } finally { busy = false; }
   }
   // The live stream says something came in the old format (ORCH-4939): read it now, at most once a second; a read
