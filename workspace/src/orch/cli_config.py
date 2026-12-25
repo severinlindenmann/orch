@@ -77,6 +77,7 @@ KEYS = (
     "workflow.budget_cap_percent",
     "workflow.ready_low",
     "workflow.ready_fill",
+    *(f"workflow.{k}" for k in config.WORK_LIMITS),
     "spaces.max_helpers",
     "workflow.copies",
     "workflow.copies_max",
@@ -519,6 +520,10 @@ def _config_rest(args, root: Path) -> None:
             "workflow.budget_cap_percent": lambda: config.budget_cap_percent(root),
             "workflow.ready_low": lambda: config.ready_low(root),
             "workflow.ready_fill": lambda: config.ready_fill(root),
+            **{
+                f"workflow.{k}": lambda k=k: "none" if (v := config.work_limit(root, k)) is None else v
+                for k in config.WORK_LIMITS
+            },
             "spaces.max_helpers": lambda: config.space_max_helpers(root),
             "workflow.copies": lambda: config.copies_mode(root),
             "workflow.copies_max": lambda: config.copies_max(root),
@@ -951,6 +956,14 @@ def _config_rest(args, root: Path) -> None:
             )
             if low
             else "Saved: filling To do from Backlog is off (workflow.ready_low is 0).",
+        )
+    elif args.sub == "set" and args.key.removeprefix("workflow.") in config.WORK_LIMITS:
+        # who may raise it: settingrules.guard
+        n = config.set_work_limit(root, args.key.removeprefix("workflow."), args.value)
+        _out(
+            args,
+            {args.key: "none" if n is None else n},
+            f"Saved: {settingrules.RULES[args.key][1]}: {'no limit' if n is None else f'at most {n}'}.",
         )
     elif args.sub == "set" and args.key == "workflow.away":
         if args.value not in ("on", "off"):

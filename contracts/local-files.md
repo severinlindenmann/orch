@@ -171,7 +171,8 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   says why it waits. A person's own start is never held by this, nor is more input for a helper already at work, the
   Chat or the Manager. A ticket in Backlog is never picked by the dispatcher; with `workflow.ready_low` set (default 0 =
   off, ORCH-4652) it moves up to `workflow.ready_fill` (default 8) from Backlog to Ready when fewer tickets than
-  `ready_low` can start, never one that came from outside or holds an item from outside. When a helper ends or is stopped, the
+  `ready_low` can start, never one that came from outside or holds an item from outside. With more pull requests in
+  the merge queue than `workflow.queue_builds` (default 30, `none` = off, ORCH-5932) no new build starts by itself. When a helper ends or is stopped, the
   processes its tool started (MCP servers and their browsers) are ended with it. `orch doctor` names the limit and
   the current count. Set it with `orch config set workspace.auto_max 2`.
 - **Sessions outside orch's runs** (ORCH-2510): a ticket write by `orch` for an agent tool with no orch run (a person's

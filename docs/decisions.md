@@ -580,3 +580,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   types in Chat to another workspace for no ticket is a chat line there (no ticket, no card, no helper; Move makes
   a ticket), or the answer to the one ticket that waits for it; an answer never makes a ticket. A helper's text, a
   file and a handed-over task stay requests with their card. No switch (`docs/relay.md`).
+- 2026-12-25 (ORCH-4829, owner pick A; ORCH-5930 to ORCH-5933): **orch paces its own work.** Four limits, each
+  changeable and only a person widens them: 8 findings per job in a day, no new finding while more than 50 are
+  unstarted, 30 cards on Review, and with more than 30 pull requests in the merge queue no build starts by itself
+  (reviews, cause-finding, begun work and a person's starts go on). `orch usage pace` shows the pace of each
+  subscription with that queue beside it; while behind pace, helper starts take turns on the subscriptions, only with
+  all four limits on.

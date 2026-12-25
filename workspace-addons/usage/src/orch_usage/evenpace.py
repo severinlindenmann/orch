@@ -10,6 +10,14 @@ when the first one has no room now, so the order does not go back and forth. An 
 SHORT_FULL or more, or at a limit) is never moved up. Numbers that are missing, old or past their reset count for
 nothing; when the first account's numbers are, the order stays. API credits, gateways and helper tools keep their
 places. A place a person set until a date wins until that date.
+
+The pace line (ORCH-5930, `orch usage pace`): per subscription what is used, the time to its reset, what it needs per
+hour to be used up by then, what it really uses per hour (forecast.week_per_hour, else this week's average) and what
+will lapse. Beside it the pull requests that wait to merge: with a long line there, a lapse is not a loss.
+
+Both at once (ORCH-5933): while two or more subscriptions are behind that pace and have room, helper starts take
+turns on them (split), each up to its own stop. Only with order by pace on, helpers started each on their own
+account, and all of orch's own work limits on (orch.worklimits: findings, Review cards, the long merge queue).
 """
 
 from __future__ import annotations
@@ -17,12 +25,15 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import store, switching
+from . import forecast, store, switching
 from .readers import SubscriptionUse
 
 LEAD = 1.25  # the order changes only when another one loses this many times as much per hour
 SHORT_FULL = 85.0  # % of the 5 hours that counts as no room for being first
 WEEK = timedelta(days=7)
+LAPSE_PCT = 20.0  # the person is told when at least this much of a week will lapse ...
+LAPSE_CLEAR = 10.0  # ... and until it is under this
+LAPSE_HOURS = 24.0  # ... in the last hours before the reset, when it can no longer be spread over days
 MIN_HOURS = 1.0  # right before a reset the hours left are near 0: count at least this many
 
 
@@ -63,6 +74,106 @@ def loses(a: dict, use: SubscriptionUse, at: datetime) -> float | None:
         return None  # the week already started again (the use is the old week's), or a clock that jumped
     cap = next(full for w, _, full in switching._limits(a) if w == "week")
     return max(cap - week.pct, 0.0) / max(left / timedelta(hours=1), MIN_HOURS)
+
+
+def _hours_left(use: SubscriptionUse, at: datetime) -> float:
+    return (datetime.fromisoformat(use.windows["week"].resets_at) - at) / timedelta(hours=1)
+
+
+def line(a: dict, use: SubscriptionUse, memory: dict, at: datetime) -> dict | None:
+    """The pace of one subscription, in percent of its week; None when its numbers cannot say."""
+    needed = loses(a, use, at)
+    if needed is None:
+        return None
+    hours, used = _hours_left(use, at), float(use.windows["week"].pct)
+    real = forecast.week_per_hour(memory, use.key, at)
+    measured = real is not None
+    if real is None:
+        real = used / max(WEEK / timedelta(hours=1) - hours, MIN_HOURS)
+    cap = next(full for w, _, full in switching._limits(a) if w == "week")
+    return {
+        "account": a["label"],
+        "id": a["id"],
+        "used": round(used, 1),
+        "stop": cap,
+        "resets_at": use.windows["week"].resets_at,
+        "hours_left": round(hours, 1),
+        "needed_per_hour": round(needed, 2),
+        "real_per_hour": round(real, 2),
+        "measured": measured,  # false: this week's average, the last day is not counted yet
+        "will_lapse": round(max(cap - used - real * hours, 0.0), 1),
+    }
+
+
+def lines(accounts: list[dict], found: list[SubscriptionUse], memory: dict, at: datetime) -> list[dict]:
+    """The pace line of every subscription that is on, in the order Usage uses them."""
+    by_key = {f.key: f for f in found}
+    out = []
+    for a in sorted(accounts, key=lambda x: x["order"]):
+        f = by_key.get((a.get("source") or {}).get("key"))
+        if a["type"] == "subscription" and a["on"] and f is not None and not f.disabled:
+            got = line(a, f, memory, at)
+            if got:
+                out.append(got)
+    return out
+
+
+def queue_waiting(root: Path) -> int | None:
+    """Pull requests waiting to merge here; None without a merge queue or when it cannot be read."""
+    try:
+        from orch import worklimits
+    except ImportError:  # an older orch
+        return None
+    return worklimits.queue_length(root)
+
+
+def lapsing(rows: list[dict], before: list[str]) -> list[dict]:
+    """The lines the person is told about: the reset is near and much of the week will lapse at a measured pace.
+    One already named stays until it is clearly less, so the warning does not come and go."""
+    return [
+        r
+        for r in rows
+        if r["measured"]
+        and r["hours_left"] <= LAPSE_HOURS
+        and r["will_lapse"] >= (LAPSE_CLEAR if r["id"] in before else LAPSE_PCT)
+    ]
+
+
+def split(
+    root: Path, usable: list[dict], found: list[SubscriptionUse], last: dict[str, str], at: datetime
+) -> list[dict]:
+    """`usable` with the subscriptions that are behind pace taking turns: the one whose last start is the longest
+    ago is tried first. They trade places only among themselves, and the caller still asks each for its room and
+    its stop. Unchanged when fewer than two are behind, a person set an order, or a limit of orch is off."""
+    if not is_on(root):
+        return usable
+    by_key = {f.key: f for f in found}
+    memory = switching._read(switching.memory_path(root))
+    behind = []
+    for i, a in enumerate(usable):
+        if a["type"] != "subscription":
+            continue
+        if "order" in a["rule"]:
+            return usable
+        f = by_key.get((a.get("source") or {}).get("key"))
+        got = line(a, f, memory, at) if f is not None and not f.disabled else None
+        if got and got["needed_per_hour"] > got["real_per_hour"] and _room(a, f):
+            behind.append((i, f.key))
+    if len(behind) < 2 or not _limits_on(root):
+        return usable
+    turn = sorted(behind, key=lambda x: last.get(x[1], ""))  # never started: first, in the order they have
+    out = list(usable)
+    for (place, _), (frm, _) in zip(behind, turn, strict=True):
+        out[place] = usable[frm]
+    return out
+
+
+def _limits_on(root: Path) -> bool:
+    try:
+        from orch import worklimits
+    except ImportError:  # an older orch without the limits: never split
+        return False
+    return worklimits.in_force(root)
 
 
 def _room(a: dict, use: SubscriptionUse) -> bool:

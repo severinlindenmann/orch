@@ -28,7 +28,7 @@ import contextlib
 import hashlib
 from pathlib import Path
 
-from orch import config, dispatcher, inbox_sorted, inbox_suggest, people, runs, tickets
+from orch import config, dispatcher, inbox_sorted, inbox_suggest, people, runs, tickets, worklimits
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -160,6 +160,9 @@ def may_start(root: Path, item: dict, msg: dict, ticket: dict, how: str, by: str
     if runs.held(root, ticket["id"]):
         return True, ""  # a helper is on it: it gets the item as input (a wake, no new start)
     if why := dispatcher.why_not(root, ticket):
+        return False, why
+    may, why = worklimits.may_build(root, ticket)
+    if not may:
         return False, why
     tg = dispatcher.target(root)
     if tg["held"]:
