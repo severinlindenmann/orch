@@ -532,8 +532,6 @@ def _counted(root: Path, cutoff: str):
     <= updated_at, and adds nothing). With the ticket index (ORCH-521) only those files are read (ORCH-522:
     `orch tokens` read every ticket, 7 s at 10,000); without it every ticket."""
     try:
-        from orch import ticketindex
-
         rows = ticketindex.rows(root)
     except Exception:  # noqa: BLE001 - no index (or a broken one): every ticket, as before
         yield from tickets.list_all(root)
