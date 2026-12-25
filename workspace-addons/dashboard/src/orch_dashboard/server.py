@@ -1911,6 +1911,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             st = self.server.act_ids.status(act_id, self._act_caller(self._can_act()))
             return self._send(200, json.dumps(st).encode(), "application/json")
         if path == "/api/state":
+            self.puller.page_seen = time.monotonic()  # a page is open (relaypull.py)
             fresh = "fresh=1" in query.split(
                 "&"
             )  # the question card: the ticket as it is now, not a cached copy
@@ -3966,4 +3967,7 @@ def make_server(
         from . import update
 
         update.start_ticker(root, orch_bin, lambda: actions.human_env(root, orch_bin))
+        from . import relaypull
+
+        relaypull.start(root, orch_bin, lambda: puller.page_seen, puller.forget)
     return srv
