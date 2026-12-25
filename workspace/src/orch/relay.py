@@ -8201,7 +8201,9 @@ def _to_chat_after_no(root: Path, mid: str, gid: str, frm: str | None = None) ->
             whole = ""
             with contextlib.suppress(LockBusy):
                 whole = short_words(root, gid, mid, msg["body"].get("text"), 300)[1]
-            in_full = f" Their whole message is in {whole}: read it there when it is cut here." if whole else ""
+            in_full = (
+                f" Their whole message is in {whole}: read it there when it is cut here." if whole else ""
+            )
             quoted = name_line + "\n".join(f"> {ln}" for ln in words.splitlines() or [""])
             said = f"Its words, each line quoted:\n{quoted}\n"
         text = (
