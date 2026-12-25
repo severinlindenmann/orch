@@ -79,6 +79,77 @@ def test_search_finds_words_in_note_and_tasks_and_ticket_numbers(ws):
     assert _page(ws, q="nothing-like-this")["total"] == 0
 
 
+def test_search_finds_what_came_out(ws):
+    """ORCH-5782: people remember the result, not the title: the result text, the outcome and the proof of a task."""
+    _many(ws, 30)
+    _write(
+        ws,
+        _ticket(
+            "t_result0001",
+            "October sales",
+            "done",
+            key="PIL-78",
+            summary="The October report is ready: sales up 8%, two new customers.",
+            outcome={"changed": "The chart shows margins", "why": "Asked by the board"},
+            checklist=[
+                {
+                    "id": "c1",
+                    "text": "Call them",
+                    "done": True,
+                    "evidence": [
+                        {"type": "note", "ref": "Linde agreed to the offer"},
+                        {
+                            "type": "command",
+                            "ref": "pytest -q",
+                            "text": "4207 passed",
+                            "title": "Export check",
+                        },
+                        {"type": "file", "ref": "a/b.txt", "summary": "Delivery moved to Friday"},
+                    ],
+                }
+            ],
+            questions=[],
+            waiting_on=None,
+            ext={},
+        ),
+    )
+    for words in (
+        "two new customers",
+        "MARGINS",
+        "the board",
+        "linde",
+        "4207 passed",
+        "export check",
+        "friday",
+    ):
+        assert [t["id"] for t in _page(ws, q=words)["items"]] == ["t_result0001"], words
+    assert _page(ws, q="4207")["total"] == 1
+    assert _page(ws, q="207")["total"] == 0  # in the evidence only a whole number counts
+    assert _page(ws, q="pytest -q")["total"] == 0  # a command line or a path is no word of the result
+
+
+def test_a_ticket_number_comes_before_tickets_that_only_name_it(ws):
+    """ORCH-5782: results name many numbers; the ticket with that number stays on the first page."""
+    _many(ws, 60, summary="Merged as 77")
+    _write(
+        ws,
+        _ticket(
+            "t_number0001",
+            "Old one",
+            "done",
+            key="PIL-77",
+            updated_at="2026-01-01T10:00:00Z",
+            questions=[],
+            waiting_on=None,
+            checklist=[],
+            ext={},
+        ),
+    )
+    for q in ({"q": "77"}, {"q": "77", "status": "done"}):
+        got = _page(ws, **q)
+        assert got["total"] == 61 and got["items"][0]["id"] == "t_number0001", q
+
+
 def test_counts_per_status_and_default_leaves_dropped_out(ws):
     out = _page(ws)
     assert out["counts"].get("dropped") == 1

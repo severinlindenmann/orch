@@ -2172,7 +2172,7 @@ def _finish_target(root: Path, ticket: dict, status: str, by: str, person: bool 
         if _waits_on_open_kids(root, ticket, by):
             return "waiting", by
     if status == "waiting" and by.startswith("agent:") and not hidden_kind(ticket):
-        _check_waits_on_something(ticket)
+        _check_waits_on_something(root, ticket)
     if status == "done" and by.startswith("agent:"):
         _check_can_finish(ticket, root)
         if not config.agents_may_finish(root):
@@ -2190,15 +2190,18 @@ WAITING_NO_REASON = (
 )
 
 
-def _check_waits_on_something(ticket: dict) -> None:
+def _check_waits_on_something(root: Path, ticket: dict) -> None:
     """ORCH-602: an agent moves its ticket to Waiting only with a question, a time or a thing to wait on.
     A helper blocked by its tool's sandbox set Waiting with only a summary line (ORCH-548, ORCH-549, 18 Nov):
     the ticket sat in Waiting with no card and no reason shown. A person may still set Waiting by hand."""
     if ticket.get("waiting_on") or _open_questions(ticket):
         return
+    from orch import watch  # it imports tickets
+
     tomorrow = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%dT09:00")
     raise Refused(
-        WAITING_NO_REASON.format(key=ticket.get("key") or ticket.get("id") or "<id>", time=tomorrow)
+        watch.waiting_hint(root, ticket)
+        + WAITING_NO_REASON.format(key=ticket.get("key") or ticket.get("id") or "<id>", time=tomorrow)
     )
 
 
@@ -7161,6 +7164,10 @@ def wait_words(w: dict, root: Path | None = None) -> str:
     if root is not None and w.get("kind") == "ticket" and not w.get("workspace"):
         with contextlib.suppress(Refused, ValueError, OSError):
             ref = load(root, ref).get("key") or ref
+    elif root is not None and w.get("kind") == "ticket":  # ORCH-5820: whose ticket it is
+        from orch import watch
+
+        ref = watch.other_words(root, w)
     return f"on {w.get('kind')} {ref}".strip()
 
 
