@@ -36,6 +36,7 @@ SCREEN = (1280, 800)
 CALL_SECONDS = 30
 CLOSE_SECONDS = 10
 FINISH_SECONDS = 10  # a person takes control: a helper's command under way gets this long
+OPENING_SECONDS = 3  # and a tab it was opening gets this to appear
 # a helper that connects meanwhile waits this long, then hears why (Playwright gives up at 30)
 WAIT_SECONDS = 25
 
@@ -540,7 +541,7 @@ class Door:
             if ticket:
                 for c in self._discovering(ticket):
                     self._spawn(c.event(method, params))
-            if self.held and tid in self.persons and not self.persons & self.infos.keys():
+            if self.theirs and tid in self.persons and not self.persons & self.infos.keys():
                 self._spawn(self._open_window("about:blank"))  # never leave the person on a helper's page
         elif method in ("Target.targetCreated", "Target.targetInfoChanged"):
             info = params["targetInfo"]
@@ -683,6 +684,7 @@ class Door:
         for c in gone:
             c.task.cancel()
         await asyncio.gather(*(c.task for c in gone), return_exceptions=True)
+        deadline = asyncio.get_running_loop().time() + OPENING_SECONDS
         while self.opening and asyncio.get_running_loop().time() < deadline:
             await asyncio.sleep(0.05)
         if self.opening:  # a helper's tab is still on its way: it could open over the person's page
@@ -738,6 +740,9 @@ class Door:
                 await self.link.call("Target.activateTarget", {"targetId": t})
 
     async def close_persons(self) -> None:
+        self.theirs = (
+            False  # what they still open closes too, and no new page takes the place of the last one
+        )
         for _ in range(3):  # a closing page may open another
             left = self.persons & self.infos.keys()
             if not left:

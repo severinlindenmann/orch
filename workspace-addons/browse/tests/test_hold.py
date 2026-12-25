@@ -166,7 +166,7 @@ def test_the_lease_ends_and_a_closed_browser_holds_nobody():
 
 def test_no_control_while_a_helpers_tab_is_still_on_its_way(monkeypatch):
     async def go():
-        monkeypatch.setattr("orch_browse.door.FINISH_SECONDS", 0.1)
+        monkeypatch.setattr("orch_browse.door.OPENING_SECONDS", 0.1)
         door = Door(lambda _k: None, None)
         door.opening = 1
         with pytest.raises(TimeoutError):
@@ -213,6 +213,12 @@ def test_a_helpers_page_opens_nothing_over_the_person():
         door.claim("later", "t_1")
         await asyncio.gather(*door.tasks)
         assert door.persons == {"mine", "signin"} and ("Target.closeTarget", "later") in calls
+        calls.clear()
+        await door.close_persons()  # Give back: the last page closes and no blank one takes its place
+        for t in ("mine", "signin"):
+            await door._event({"method": "Target.targetDestroyed", "params": {"targetId": t}})
+        await asyncio.gather(*door.tasks)
+        assert not [m for m, _ in calls if m == "Target.createTarget"]
 
     asyncio.run(go())
 
