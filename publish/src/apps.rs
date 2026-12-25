@@ -104,6 +104,11 @@ fn check_manifest(m: &Manifest, dir: &FsPath, docker_ok: bool) -> ApiResult<()> 
         if !h.starts_with('/') {
             return bad("health must be a path starting with /.");
         }
+        // it becomes the address the server asks after the start: a value that is no address path (a space,
+        // a control character) is refused here, not when the new version already runs
+        if health_uri(1, h).is_none() {
+            return bad("health must be a plain path like /health, without spaces.");
+        }
     }
     Ok(())
 }
@@ -394,10 +399,19 @@ async fn reserve_port(st: &State) -> ApiResult<Reserved> {
     })
 }
 
+/// The address of an app's health check; None when `path` cannot be part of one.
+fn health_uri(port: u16, path: &str) -> Option<axum::http::Uri> {
+    format!("http://127.0.0.1:{port}{path}").parse().ok()
+}
+
 async fn health_ok(st: &State, port: u16, path: &str) -> bool {
-    let req = axum::http::Request::get(format!("http://127.0.0.1:{port}{path}"))
-        .body(Body::empty())
-        .unwrap();
+    // a stored path that is no address (a row of an older server) is a failed check, never a panic
+    let Some(uri) = health_uri(port, path) else {
+        return false;
+    };
+    let Ok(req) = axum::http::Request::get(uri).body(Body::empty()) else {
+        return false;
+    };
     match tokio::time::timeout(Duration::from_secs(2), st.http.request(req)).await {
         Ok(Ok(r)) => r.status() == StatusCode::OK,
         _ => false,
@@ -1016,7 +1030,7 @@ pub fn app_json(st: &State, a: &AppRow) -> Value {
         "reach": a.reach, "auth": !a.public,
         "status": status_of(st, a), "awake": is_awake(st, a), "url": app_url(st, &a.reach, &a.name, &a.workspace),
         "stable_url": stable_url(st, a),
-        "domain": crate::domains::of_app(st, &a.name, &a.workspace),
+        "domain": crate::domains::of_app(st, a),
         "expires_at": a.expires_at, "updated_at": a.updated_at,
     });
     v["ops"] = crate::backup::ops_json(st, &a.name, &a.workspace);
