@@ -42,7 +42,9 @@ merges, so sync holds a changed block until a person allows it.
   60 minutes, with their links (goal 20); and group start to merged, the minutes from opening a group pull request
   to its merge (GitHub's created and merged times), the middle over the last 20 merged groups (goal under 6).
   `--json` adds `hour` {count, goal, start, end, prs} and `group_minutes` {groups, middle}.
-- `orch pull-requests queue remove <url>`: only a waiting entry.
+- `orch pull-requests queue remove <url>`: a waiting entry leaves at once. One in the group being checked now is
+  noted (`leave` on its entry in `queue.json`, still `running`): its group ends, the rest of its checks is cancelled,
+  it leaves, and the others go back to the front without a try used. Added again before that, it stays.
 - `orch pull-requests queue run`: the runner (one per workspace, lock folder `runner.lock`).
 - `orch pull-requests failed-checks on|off|status|tend [--json]`: the failed-checks part (below). `on`/`off` write
   the setting `act_on_failed_checks`; `tend` runs one pass now (nothing when off).
