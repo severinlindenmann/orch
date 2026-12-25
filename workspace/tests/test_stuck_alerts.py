@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from orch import addons, needs, phone_stuck, phone_view, relay, reviewer, runs, stuck, tickets
+from orch import addons, needs, notify, phone_stuck, phone_view, relay, reviewer, runs, stuck, tickets
 
 
 @pytest.fixture
@@ -168,6 +168,19 @@ def test_phone_hears_once_with_key_and_reason_never_the_title(proj, new_ticket, 
     assert state == {}  # no longer stuck: forgotten, so the next time it gets stuck the phone hears again
 
 
+def test_phone_hears_of_a_stuck_ticket_whose_wait_on_another_ticket_ended(proj, new_ticket, run, wired):
+    """ORCH-5657: the phone's candidates never hold a finished ticket; the wait on one has ended all the
+    same (looked up in the ticket index), and a wait on an unfinished ticket still keeps the phone quiet."""
+    other, tid = new_ticket("Ship the release"), _failing(proj, new_ticket, run)
+    assert run("ticket", "wait", tid, "--on", f"ticket:{other}")[0] == 0
+    assert other not in phone_stuck._candidates(proj)
+    assert phone_stuck.sync(proj) == [] and wired["sent"] == []  # parked: the other ticket is not finished
+    assert run("ticket", "status", other, "done", "--by", "human:tester")[0] == 0
+    assert list(phone_stuck._candidates(proj)) == [tid]  # only the candidate: the finished one is not passed
+    assert len(phone_stuck.sync(proj)) == 1
+    assert [m["ticket"] for m in wired["sent"]] == [tid]
+
+
 def test_nothing_sent_or_kept_without_relay_or_phone(proj, new_ticket, run, wired):
     _failing(proj, new_ticket, run)
     wired["relay_on"] = False
@@ -182,6 +195,28 @@ def test_backlog_arrives_a_few_per_pull(proj, new_ticket, run, wired):
         _failing(proj, new_ticket, run, f"Ticket {i}")
     assert len(phone_stuck.sync(proj)) == phone_stuck.PER_PASS
     assert len(phone_stuck.sync(proj)) == 2
+
+
+def test_stuck_text_waits_in_quiet_hours_and_goes_out_after(proj, new_ticket, run, wired, monkeypatch):
+    """ORCH-5451: held while quiet, sent as itself after; one that is no longer stuck by then is not sent."""
+    quiet = [True]
+    monkeypatch.setattr(notify, "in_quiet", lambda root, now=None: quiet[0])
+    tid, fixed = _failing(proj, new_ticket, run), _failing(proj, new_ticket, run, "Fixed overnight")
+    assert phone_stuck.sync(proj) == [] and wired["sent"] == []
+    _record(run, fixed, "c1", 0)
+    quiet[0] = False
+    assert len(phone_stuck.sync(proj)) == 1
+    assert [m["ticket"] for m in wired["sent"]] == [tid]
+    assert phone_stuck.sync(proj) == []
+
+
+def test_unstuck_in_quiet_hours_is_forgotten(proj, new_ticket, run, wired, monkeypatch):
+    tid = _failing(proj, new_ticket, run)
+    assert len(phone_stuck.sync(proj)) == 1
+    monkeypatch.setattr(notify, "in_quiet", lambda root, now=None: True)
+    _record(run, tid, "c1", 0)
+    phone_stuck.sync(proj)
+    assert json.loads(phone_stuck._state_path(proj).read_text()) == {}  # stuck again later: told again
 
 
 def test_relay_refusal_is_logged_not_raised(proj, new_ticket, run, wired, monkeypatch):

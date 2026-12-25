@@ -108,6 +108,27 @@ visible to people outside this workspace and its connected workspaces; everythin
 list, write your own in `.orch/ask-when.md` (plain lines, one case each); the agent reads it before it asks and it
 replaces the default. While a question waits, the agent keeps working on the steps that do not need the answer.
 
+## Rules of this workspace
+
+What every helper here must know about the services, people and style of this workspace is one plain file,
+`.orch/workspace-rules.md`, with one line per rule and the day it was last checked. Helpers read it first; its lines
+win over orch's general rules, and your own `AGENTS.md` wins over them. Write what `AGENTS.md` does not say.
+
+```sh
+$ orch rules add services "Calendar: use the Microsoft connection"
+$ orch rules add style "Mails: short, in German"
+$ orch rules show
+$ orch rules keep "Microsoft connection"
+$ orch rules change "short, in German" "Mails: short, in English"
+$ orch rules old
+$ orch rules remove "in English"
+```
+
+You can also edit the file by hand; the next helper that starts reads the new text (at most 2 KB of it, the rest stays
+in the file). Once a week `orch work-check`, which helpers run before they finish, lists the lines nobody checked for 4
+weeks. The helper looks each one up and keeps, changes or removes it; nobody asks you. A line without a day counts from
+the file's last change. The file is personal like your tickets: git ignores it, so another computer has its own.
+
 ## Review stack
 
 Things that wait for your yes (a draft, a Test results card, a plan, a link before it goes public, a question with
@@ -127,7 +148,7 @@ Accept does; "send back" works like Ask for changes.
 
 ```sh
 $ orch ref add DM1-12 https://github.com/acme/billing/pull/418
-Added reference to DM1-12: https://github.com/acme/billing/pull/418
+Added link to DM1-12: https://github.com/acme/billing/pull/418
 $ orch ref add DM1-12 https://www.figma.com/design/k2Lq9/Billing --title "Export button states"
 $ orch ref list DM1-12
   1  Pull request  github.com/acme/billing/pull/418  open
@@ -141,7 +162,7 @@ Every change is written to the ticket's history with who did it and where (`via`
 
 ## Separate copies
 
-When two agents work in the same project at once, orch gives each ticket its own copy of the project (a git worktree under `~/.orch-work/<workspace>/<ticket>`, next to orch's own folder `~/.orch-tool`, so an agent in a copy can read its instructions and skills but never orch's keys), so they do not edit the same files. Settings: Off, When helpers work together (default), Every time.
+When two agents work in the same project at once, orch gives each ticket its own copy of the project (a git worktree under `~/.orch-work/<workspace>/<ticket>`, next to orch's own folder `~/.orch-tool`, so an agent in a copy can read its instructions and skills but never orch's keys), so they do not edit the same files. Settings > Working copies: off, When helpers work at the same time (the default), or Every time, even for one helper.
 
 A copy is removed when its ticket is Done, closed or cancelled and no agent is working in it any more, and a start also checks for copies nobody needs. Before a copy goes, everything in it that git tracks or sees as new is saved on the branch `orch/<ticket>` of your project; the branch is deleted once it is merged, or after 14 days when it is not (counted from its last change). What is not kept: files git ignores (such as `.env` or build folders), and the inside of nested repositories and submodules (only the link is saved). Large new files are saved to the branch like any other. A removed copy waits a day in a trash folder first, and stays there for you to look at if something wrote into it after it was saved. If a copy cannot be saved (git is missing, the copy is on another branch, git was interrupted) it is kept and the dashboard says why; "Try again" or `orch copy retry <ticket>` clears an old lock left by an interrupted git.
 
@@ -184,7 +205,7 @@ questions and answers, history. Relay and publish ship in the same package as bu
 | `orch addon add\|list\|remove\|uninstall`, `orch start\|stop\|status`, `orch update` | Add-ons: [addons.md](addons.md) |
 | `orch pause [--reason "<why>"]` / `orch resume` | The runaway brake: pause stops all automation in this workspace (nothing starts on its own), resume turns it back on |
 
-All commands accept `--json` for agents. A refused command that has one prints the command that works as one more
+Almost every command accepts `--json` for agents (a few, such as `orch dashboard serve` and `orch pull-requests queue remove`, do not). A refused command that has one prints the command that works as one more
 line, `Next: <command>`, with the ticket and task you typed filled in (`hint` with `--json`). Every refusal adds one
 line to `refusals.jsonl` in the orch home, with every value (title, name, path, number) replaced by `…`;
 `orch diag refusals [--days 30] [--limit 10]` counts them over every workspace on this computer, and

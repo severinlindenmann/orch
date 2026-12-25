@@ -14,7 +14,7 @@ const OK = /^\s*Close it/;
 module.exports = {
   name: 'Review page: Looks good finishes a ticket or says why not',
   covers: ['page:review', 'review.answer', 'page:ticket'],
-  async run({ page, open, reload, act, must, text, python, until }) {
+  async run({ page, open, reload, act, must, text, python, until, shot }) {
     // a ticket in Check as a helper leaves it (one step, done with evidence unless `open`)
     const inCheck = (title, { stepOpen = false } = {}) => python(`
 import sys; from pathlib import Path; from orch import tickets
@@ -99,6 +99,24 @@ lookreview.queue(root, tid, "the look of a page changed")`, pr);
     // the reference and the second look are two writes: the state may show the first one alone for a poll
     await bar().getByText("The Reviewer's second look is not needed then.").waitFor({ timeout:20000 })
       .catch(() => must(false, 'the card does not say the second look is still to come'));
+    // ORCH-5893: the strip names it, Later is the suggested answer, and the list asks before Done by hand
+    await bar().getByText('Pull request #7 is not merged yet').first().waitFor();
+    await page.locator('[data-key="review-host"] .swipe-later.suggested').first().waitFor();
+    must(!(await bar().innerText()).includes('All steps are done'), 'the card says All steps are done over an open pull request');
+    await shot('review-pull-request-open');
+    await open('#tickets');
+    await page.getByRole('button', { name:'List' }).first().click();
+    await page.getByRole('checkbox', { name:'Select Looks good walk: pull request open' }).check();
+    await page.locator('[data-key="bulk-status"] > summary').click();
+    await page.locator('[data-key="bulk-status-done"]').click();
+    const ask = page.getByRole('dialog', { name:'Mark Done before the merge?' });
+    await ask.getByText('Pull request #7 is not merged yet.').waitFor();
+    await shot('tickets-done-before-merge');
+    await page.keyboard.press('Escape');
+    await ask.waitFor({ state:'hidden' });
+    must(status(pr) === 'review', 'Escape did not leave the ticket in Review');
+    await page.locator('[data-key="ticket-bulk"]').getByRole('button', { name:'Clear' }).click();
+    await open(CARD(pr)); await top().waitFor();
     await act('review.answer', async () => { await okButton().click(); await open('#ticket/' + pr); });
     must(status(pr) === 'done', 'Close it did not make the ticket with an open pull request Done');
 

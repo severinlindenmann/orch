@@ -1,7 +1,4 @@
 {
- "mobile/OrchMobile/Views/ArtifactViewer.swift": {
-  "approval": 1
- },
  "publish/web/portal.js": {
   "Node": 1
  },
@@ -17,7 +14,7 @@
   "agents": 2
  },
  "workspace-addons/automation/src/orch_automation/loop.py": {
-  "agent": 5
+  "agent": 4
  },
  "workspace-addons/automation/src/orch_automation/orchcli.py": {
   "agent": 1,
@@ -77,7 +74,7 @@
   "agent": 1
  },
  "workspace/src/orch/adapters.py": {
-  "agent": 6,
+  "agent": 5,
   "agents": 2
  },
  "workspace/src/orch/addons.py": {
@@ -92,14 +89,10 @@
  "workspace/src/orch/chat_groups.py": {
   "approval": 2
  },
- "workspace/src/orch/cli.py": {
-  "agent": 1
- },
  "workspace/src/orch/cli_clients.py": {
   "approval": 1
  },
  "workspace/src/orch/cli_config.py": {
-  "Agents": 1,
   "agent": 5,
   "stuck": 1
  },
@@ -110,9 +103,6 @@
   "agent": 1
  },
  "workspace/src/orch/cli_review.py": {
-  "agent": 1
- },
- "workspace/src/orch/cli_run.py": {
   "agent": 1
  },
  "workspace/src/orch/config.py": {
@@ -129,7 +119,7 @@
   "agents": 3
  },
  "workspace/src/orch/init.py": {
-   "agent": 1,
+  "agent": 1,
   "agents": 1
  },
  "workspace/src/orch/jobs.py": {
@@ -164,12 +154,6 @@
   "stuck": 1
  },
  "workspace/src/orch/runs.py": {
-  "agent": 12
- },
- "workspace/src/orch/runs_live.py": {
-  "agent": 12
- },
- "workspace/src/orch/runwatch.py": {
   "agent": 1
  },
  "workspace/src/orch/secretrun.py": {
@@ -177,13 +161,6 @@
  },
  "workspace/src/orch/sharedfolder.py": {
   "agent": 1
- },
- "workspace/src/orch/skillrender.py": {
-  "agent": 1
- },
- "workspace/src/orch/tickets.py": {
-  "agent": 5,
-  "agents": 1
  },
  "workspace/src/orch/webhookcheck.py": {
   "agent": 5

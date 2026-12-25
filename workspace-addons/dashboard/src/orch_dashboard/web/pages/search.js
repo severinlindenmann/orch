@@ -46,8 +46,18 @@ function searchWorking(sessions, counts) {
   return (Array.isArray(sessions) ? sessions : []).filter(x => x && x.status === 'working').length;
 }
 
+// One Needs you row of the palette: an open question opens its ticket, a result to check opens the Review that holds
+// its card: the main one, or its Space's own (ORCH-5456; space = the Space id, '' outside Spaces).
+// text: the page's clean (app.js), handed in: a typeof test of it here would cost the page a script file.
+function searchNeedRow(i, n, t, key, space, text = v => String(v == null ? '' : v).trim()) {
+  const q = i.question ? (Array.isArray(t.questions) ? t.questions : []).find(x => x && x.id === i.question) : null, title = text(t.title) || 'Ticket';
+  const need = q ? null : searchNeed(i, title), label = q ? text(q.text) || title : need.label, check = !!need?.check;
+  return {id:'need-' + n, label, key, words:title, kind:check ? 'check' : 'question',
+    href:check ? (space ? '#space/' + encodeURIComponent(space) + '/review' : '#review') : '#ticket/' + encodeURIComponent(t.id)};
+}
+
 if (typeof module === 'object' && module.exports) {
-  module.exports = {searchGroups, searchHit, searchNeed, searchWorking, SEARCH_MAX};
+  module.exports = {searchGroups, searchHit, searchNeed, searchWorking, searchNeedRow, SEARCH_MAX};
 } else {
   (() => {
     const key = t => window.DashHelpers?.ticketKey?.(t) || '';
@@ -57,10 +67,7 @@ if (typeof module === 'object' && module.exports) {
         : (typeof needsToday === 'function' ? needsToday().askedItems : []);
       return items.map((i, n) => {
         const t = ticketOf(i.ticket);
-        if (!t) return null;
-        const q = i.question ? array(t.questions).find(x => x && x.id === i.question) : null, title = clean(t.title) || 'Ticket';
-        const need = q ? null : searchNeed(i, title), label = q ? clean(q.text) || title : need.label, check = !!need?.check;
-        return {id:'need-' + n, label, key:key(t), words:title, kind:check ? 'check' : 'question', href:check ? '#review' : '#ticket/' + encodeURIComponent(t.id)};
+        return t ? searchNeedRow(i, n, t, key(t), typeof itemSpace === 'function' ? itemSpace(i) : '', clean) : null;
       }).filter(Boolean);
     }
     function helpers() {

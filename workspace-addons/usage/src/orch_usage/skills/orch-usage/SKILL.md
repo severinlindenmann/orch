@@ -75,7 +75,7 @@ the order, and helpers start on it. It cannot be changed here; the person can st
 remove it. When the admin takes it back, helpers stop starting on it. Names with "admin" in them are never used.
 
 When the key's credit is used up, helpers fall back to a subscription. A person can stop that for this workspace;
-then starts wait until an API key has room again:
+then starts wait until an API key has room again (also when Usage itself does not answer):
 
     orch usage only-keys on                        # never start helpers here on a subscription (off: as before)
     orch usage only-keys                           # how it is set now
