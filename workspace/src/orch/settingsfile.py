@@ -21,7 +21,15 @@ def problem(root: Path) -> dict | None:
     try:
         if not p.is_file():
             return None
-        tomllib.loads(p.read_text(encoding="utf-8-sig"))
+        doc = tomllib.loads(p.read_text(encoding="utf-8-sig"))
+        for name in config.SECTIONS:  # a section written as a key: every command refuses it (ORCH-5048)
+            if name in doc and not isinstance(doc[name], dict):
+                return {
+                    "file": FILE,
+                    "line": None,
+                    "text": f"The settings file {FILE} cannot be read: {name} is a section, not a setting.",
+                    "fix": f"Write [{name}] on its own line and its settings below it, or remove the line.",
+                }
         return None
     except UnicodeDecodeError:
         why, fix = "it is not saved as UTF-8", "Open it in a text editor and save it as UTF-8."
