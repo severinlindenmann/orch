@@ -139,6 +139,7 @@ def checks() -> dict[tuple[str, str], tuple]:
         ("spaces", "max_helpers"): _span(config.SPACE_HELPERS_CHOICES),
         ("record", "keep_days"): (lambda v: type(v) is int, "a whole number of days"),
         ("record", "max_mb"): (lambda v: type(v) is int, "a whole number of MB"),
+        **{(*k.split(".", 1),): (lambda v: type(v) is int, "a whole number") for k in config.DATA_KEYS},
         ("github", "dev_expert"): _TEXT,
         ("github", "dev_expert_repo"): (
             lambda v: isinstance(v, str) and (not v.strip() or bool(devexpert.REPO_RE.match(v.strip()))),

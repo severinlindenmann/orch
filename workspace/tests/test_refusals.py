@@ -320,15 +320,16 @@ SECRET = (  # what the log held on 24 and 25 Dec: one refusal, a report and a ti
 
 
 def test_every_wording_of_the_secret_check_is_one_refusal(proj):
-    _lines(*[(SECRET[0], f"t{i}") for i in range(3)], (SECRET[1], "t1"), (SECRET[2], "t2"))
-    assert [(r["times"], r["tickets"]) for r in refusals.due()] == [(5, 3)]
+    # each ticket met it twice, in two wordings (once per ticket is no report, ORCH-6067)
+    _lines(*[(SECRET[0], f"t{i}") for i in range(3)], *[(SECRET[1 + i % 2], f"t{i}") for i in range(3)])
+    assert [(r["times"], r["tickets"]) for r in refusals.due()] == [(6, 3)]
     _lines(*[(SECRET[3], f"t{i}") for i in range(3)], (SECRET[4], "t1"))
-    assert refusals.due() == []  # 9 in all: told at 5, so not before 10
+    assert refusals.due() == []  # 10 in all: told at 6, so not before 12
     assert refusals.summary()["different"] == 1
 
 
 def test_a_refusal_told_in_an_older_wording_is_not_told_again(proj):
-    _lines(*[(SECRET[1], f"t{i}") for i in range(6)])
+    _lines(*[(SECRET[1], f"t{i % 3}") for i in range(6)])
     path = addons.home() / refusals.TOLD
     path.write_text(json.dumps({SECRET[0]: 4, SECRET[1]: 5}), encoding="utf-8")
     assert refusals.due() == []
