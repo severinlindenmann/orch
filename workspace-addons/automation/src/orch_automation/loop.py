@@ -20,7 +20,7 @@ from . import fixcheck, orchcli, roles, scripts, service, startwaits, syncapprov
 from .cron import fmt, is_due, last_due, next_after, parse, valid
 from .ownpasses import by_repeats
 from .plain import daily_or_slower, workspace_tz, zone
-from .runner import history, load_config, load_state, sdir, update_state
+from .runner import file_lock, history, load_config, load_state, sdir, update_state
 
 SORT_PER_PASS = 3  # ORCH-3059: guesses per inbox pass (each one is a short model call)
 OPEN = ("open", "ready", "active", "waiting", "review")
@@ -29,6 +29,8 @@ WATCH_FULL = 30  # seconds between two whole passes while a run goes on, also wh
 LINE_AGAIN = 31  # seconds to the next pass while the line moves: just over core's pace between two starts
 WAITS_AGAIN = timedelta(minutes=10)  # ORCH-4298: a wait core did not start is asked about again after this
 REPORT_STARTS = 2  # helpers started on new problem-report tickets per pass (the old watcher: 2)
+CHAT_POKE_EVERY = 0.2  # seconds between two looks for a new Chat text (one file look, no orch call)
+QUEUED_LOCK_WAIT = 200  # seconds: longer than a start may take (orchcli.RUN_START_TIMEOUT)
 
 
 def scheduled(t: dict) -> bool:
@@ -850,71 +852,118 @@ class Scheduler:
         started: list[str] = []
         skip = list(skip or [])
         states = load_state(self.root)
-        for t in [*self.rows(), *self.chat_stub()]:
+        for t in [*self.chat_stub(), *self.rows()]:  # the Chat first: a person waits there
             tid = t["id"]
-            if (states.get(tid) or {}).get("queued_held"):
-                self._give_back_after_holder(tid)
-            if (
-                tid in skip
-                or not self.may_start(t)
-                or not (
-                    t.get("status") == "ready"
-                    # a person answered one of several open questions: the ticket keeps waiting (on the next one),
-                    # but the answer still resumes the agent (it is queued and no run exists to read it)
-                    or (
-                        t.get("status") == "waiting" and (t.get("waiting_on") or {}).get("kind") == "question"
-                    )
-                )
-            ):
-                continue
-            files = self._run_files(tid)
-            if self._no_input.get(tid) == files and not (states.get(tid) or {}).get("queued_started"):
-                continue
-            st = orchcli.run_status(self.root, tid)
-            if not st or st.get("running") is not False:
-                continue
-            if st.get("pending") == 0 and not st.get("claim"):
-                self._no_input[tid] = files  # looked at again when one of its files changes
-            held = st.get("stop_held_ids")  # a person stopped the run while these waited: no restart
-            held = [i for i in held if isinstance(i, str)] if isinstance(held, list) else []  # else: no hold
-            ids = [i for i in st.get("human_pending_ids") or [] if isinstance(i, str) and i not in held]
-            mine = load_state(self.root).get(tid, {})
-            tries = {
-                k: v for k, v in (mine.get("queued_tries") or {}).items() if k in ids and isinstance(v, int)
-            }
-            done = [i for i in mine.get("queued_started") or [] if i in ids]  # only what still waits
-            new = [
-                i for i in ids if i not in done and tries.get(i, 0) < QUEUED_TRIES
-            ]  # capped ids never again
-            if not new:
-                if done != (mine.get("queued_started") or []) or tries != (mine.get("queued_tries") or {}):
-                    update_state(self.root, tid, queued_started=done, queued_tries=tries)
-                continue
-            update_state(self.root, tid, queued_started=done + new, queued_tries=tries)  # first: never twice
-            res = self.start_run(tid, "input was waiting for it", now, phone=True)
-            if res == "started":
+            if self._queued_one(t, now, skip, states.get(tid) or {}):
                 started.append(tid)
-                continue
-            if res == "pending":  # a run holds the ticket after all: it reads the input. The ids stay marked
-                held = sorted(set(mine.get("queued_held") or []) | set(new))  # and wait for that run to end
-                update_state(self.root, tid, queued_held=held)
-                continue
-            # anything else (failed, refused, unknown) gives the ids back and counts one try per id
-            reached = []
-            for i in new:
-                tries[i] = tries.get(i, 0) + 1
-                if tries[i] == QUEUED_TRIES:  # this try moved it from cap-1 to cap: said exactly once
-                    reached.append(i)
-            update_state(self.root, tid, queued_started=done, queued_tries=tries)
-            if reached:
-                orchcli.log(
-                    self.root,
-                    tid,
-                    f"Input waiting on this ticket could not start an agent after "
-                    f"{QUEUED_TRIES} tries. It stays queued.",
-                )
-                self.fail(tid, f"the agent could not be started for the waiting input ({QUEUED_TRIES} tries)")
         return started
+
+    def _queued_one(self, t: dict, now: datetime, skip: list[str], state: dict | None = None) -> bool:
+        """queued_input for one ticket. True: a run started. Under the ticket's lock: the pass and the quick Chat
+        start (another thread, or a single pass in another process) never both take the same input. `state`: the
+        ticket's state as the pass read it once for all; with it, a ticket that had no input and whose files are
+        the same is not asked for again (ORCH-5741). The quick start gives none: it always looks."""
+        tid = t["id"]
+        if (
+            tid in skip
+            or not self.may_start(t)
+            or not (
+                t.get("status") == "ready"
+                # a person answered one of several open questions: the ticket keeps waiting (on the next one),
+                # but the answer still resumes the agent (it is queued and no run exists to read it)
+                or (t.get("status") == "waiting" and (t.get("waiting_on") or {}).get("kind") == "question")
+            )
+        ):
+            self._give_back_locked(tid, state)
+            return False
+        if (
+            state is not None
+            and not state.get("queued_held")
+            and not state.get("queued_started")
+            and self._no_input.get(tid) == self._run_files(tid)
+        ):
+            return False
+        with file_lock(sdir(self.root) / f"queued-{tid}.lock", wait=QUEUED_LOCK_WAIT) as got:
+            return got and self._queued_locked(tid, now)
+
+    def _give_back_locked(self, tid: str, state: dict | None = None) -> None:
+        """_give_back_after_holder for a ticket this pass starts nothing on (only one that holds marked ids
+        needs the lock)."""
+        if (load_state(self.root).get(tid, {}) if state is None else state).get("queued_held"):
+            with file_lock(sdir(self.root) / f"queued-{tid}.lock", wait=QUEUED_LOCK_WAIT) as got:
+                if got:
+                    self._give_back_after_holder(tid)
+
+    def _queued_locked(self, tid: str, now: datetime) -> bool:
+        self._give_back_after_holder(tid)
+        files = self._run_files(tid)  # before the question: what arrives meanwhile changes them
+        st = orchcli.run_status(self.root, tid)
+        if not st or st.get("running") is not False:
+            return False
+        if st.get("pending") == 0 and not st.get("claim"):
+            self._no_input[tid] = files  # looked at again when one of its files changes
+        held = st.get("stop_held_ids")  # a person stopped the run while these waited: no restart
+        held = [i for i in held if isinstance(i, str)] if isinstance(held, list) else []  # else: no hold
+        ids = [i for i in st.get("human_pending_ids") or [] if isinstance(i, str) and i not in held]
+        mine = load_state(self.root).get(tid, {})
+        tries = {k: v for k, v in (mine.get("queued_tries") or {}).items() if k in ids and isinstance(v, int)}
+        done = [i for i in mine.get("queued_started") or [] if i in ids]  # only what still waits
+        new = [i for i in ids if i not in done and tries.get(i, 0) < QUEUED_TRIES]  # capped ids never again
+        if not new:
+            if done != (mine.get("queued_started") or []) or tries != (mine.get("queued_tries") or {}):
+                update_state(self.root, tid, queued_started=done, queued_tries=tries)
+            return False
+        update_state(self.root, tid, queued_started=done + new, queued_tries=tries)  # first: never twice
+        res = self.start_run(tid, "input was waiting for it", now, phone=True)
+        if res == "started":
+            return True
+        if res == "pending":  # a run holds the ticket after all: it reads the input. The ids stay marked
+            held = sorted(set(mine.get("queued_held") or []) | set(new))  # and wait for that run to end
+            update_state(self.root, tid, queued_held=held)
+            return False
+        # anything else (failed, refused, unknown) gives the ids back and counts one try per id
+        reached = []
+        for i in new:
+            tries[i] = tries.get(i, 0) + 1
+            if tries[i] == QUEUED_TRIES:  # this try moved it from cap-1 to cap: said exactly once
+                reached.append(i)
+        update_state(self.root, tid, queued_started=done, queued_tries=tries)
+        if reached:
+            orchcli.log(
+                self.root,
+                tid,
+                f"Input waiting on this ticket could not start an agent after "
+                f"{QUEUED_TRIES} tries. It stays queued.",
+            )
+            self.fail(tid, f"the agent could not be started for the waiting input ({QUEUED_TRIES} tries)")
+        return False
+
+    # -- a Chat text starts its helper at once (ORCH-6110) ------------------------
+    def quick_chat(self) -> bool:
+        """A person's Chat text was just saved (core touched the poke file): start the helper now, not at the
+        next pass. Same rules as queued_input. True: a run started."""
+        try:
+            (self.root / ".orch" / "run" / "chat.poke").unlink()
+        except OSError:
+            return False
+        if orchcli.is_active(self.root) is False or workspace_paused(self.root):
+            return False
+        self.now = now = datetime.now(UTC)
+        return any(self._queued_one(t, now, []) for t in self.chat_stub())  # one Chat or none
+
+    def watch_chat(self, stop: threading.Event) -> None:
+        """In its own thread, on a Scheduler of its own: it shares only files (and their locks) with the pass."""
+        looked = 0.0
+        while not stop.wait(CHAT_POKE_EVERY):
+            try:
+                self.quick_chat()
+                if self.watch and time.monotonic() - looked >= 5:  # as the loop watches its own starts
+                    looked = time.monotonic()
+                    self.check_watch()
+            except Exception as error:  # noqa: BLE001 - the pass still finds the text
+                print(
+                    f"chat start failed: {type(error).__name__}: {' '.join(str(error).split())}", flush=True
+                )
 
     def chat_stub(self) -> list[dict]:
         """The workspace's Chat: its hidden General ticket is in no ticket list, but a text a person wrote there
@@ -1638,6 +1687,7 @@ class Scheduler:
             from .listen import Listener  # LS-09: a long poll wakes the loop when something arrives
 
             threading.Thread(target=Listener(self.root, self.wake).run, args=(stop,), daemon=True).start()
+            threading.Thread(target=Scheduler(self.root).watch_chat, args=(stop,), daemon=True).start()
         off = 0
         whole: float | None = None  # when the last whole pass began
         try:

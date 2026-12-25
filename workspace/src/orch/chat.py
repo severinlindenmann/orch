@@ -630,6 +630,8 @@ def say(
         tickets.PERSON_VIA,
         "p_" + mid[2:],
     )
+    with contextlib.suppress(OSError):
+        runs.chat_poke_path(root).touch()
     if picked:
         with contextlib.suppress(Exception):  # the message is sent; what each mention did is kept on it
             _set_fields(root, mid, {"mentions": chatpick.act(root, picked, text, mid, who)})
