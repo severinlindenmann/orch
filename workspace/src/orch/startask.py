@@ -270,9 +270,21 @@ def hold(root: Path, tid: str, w: Wait) -> None:
     saying the same with other numbers ("load 1.2" after "load 1.1") changes nothing, and another reason of
     it keeps where the ticket goes back to."""
     before = tickets.load(root, tid)
-    ref = str((before.get("waiting_on") or {}).get("ref") or "")
+    waits = before.get("waiting_on") or {}
+    ref = str(waits.get("ref") or "")
     if ref == w.why:
-        return  # already waiting for this reason: one history line, not one per try
+        # already waiting for this reason: one history line, not one per try. A new wake time is still
+        # taken, or the ticket keeps the old one and shows "Wake time passed" while the add-on says wait.
+        if w.until and waits.get("kind") == "time" and waits.get("until") != w.until:
+            until = w.until
+
+            def later(ticket):
+                now = ticket.get("waiting_on") or {}
+                if now.get("kind") == "time" and now.get("ref") == w.why:
+                    now["until"] = until
+
+            tickets.apply_op(root, tid, later, by=f"agent:{w.name}")
+        return
     prev = held_by(before)
     again = bool(prev) and prev[0] == w.name
     if again and not w.until and _NUMBER.sub("#", ref) == _NUMBER.sub("#", w.why):
