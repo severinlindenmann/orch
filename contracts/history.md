@@ -133,7 +133,8 @@ pages show it as a small tag with the add-on's name. Older lines have none and s
 ## Runs
 
 `runs` (optional, ticket.schema.json `$defs/run`, since 24 Nov 2026) holds one record per helper run on the ticket:
-`id`, `agent`, `started`; `ended` and `minutes` when the run ends (`runs.release`); `tasks` = the checklist items
+`id`, `agent`, `started`; `ended` and `minutes` when the run ends (`runs.release`); `failed: true` when it ended with
+an error (never for a stop by a person or by orch; since 24 Dec 2026, absent before); `tasks` = the checklist items
 `orch check done` finished inside the run (`ORCH_RUN` names it). Only the core writes it (`tickets.run_started`,
 `tickets.run_ended`, `tickets.check_done`), without a new revision (a background note nobody edits); the last 50
 are kept. `minutes` is the helper's working time (pauses over 5 minutes left out, only this ticket's part of a shared

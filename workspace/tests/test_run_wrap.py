@@ -327,6 +327,8 @@ def test_a_failed_step_says_why_in_the_ticket_history(proj, run, tmp_path, monke
     assert last["text"] == "The helper stopped with an error: Not logged in · Please run /login"
     assert last["by"] == "agent:claude"
     assert tickets.load(proj, tid)["status"] == "waiting"  # never left Working
+    (rec,) = tickets.load(proj, tid)["runs"]  # ORCH-5458: the run's own record says it too, as a field
+    assert rec["failed"] is True and rec["ended"]
 
 
 def test_failure_text_reads_the_tool_error_or_the_last_line():
@@ -429,6 +431,8 @@ def test_a_live_session_that_ends_says_so_in_the_history(proj, run, code, said):
     last = tickets.load(proj, tid)["history"][-1]
     assert (last["text"], last["by"]) == (said, "agent:claude")
     assert runs.read(proj, tid) is None
+    (rec,) = tickets.load(proj, tid)["runs"]
+    assert rec.get("failed") is (True if code else None)  # ORCH-5458: only a run that ended with an error
 
 
 def test_a_live_session_we_stopped_adds_no_end_line(proj, run):
@@ -440,6 +444,7 @@ def test_a_live_session_we_stopped_adds_no_end_line(proj, run):
         runs._write(proj, r)
     runs.wrap_live(proj, rec["run"], tid, "claude", [sys.executable, "-c", "raise SystemExit(1)"], None)
     assert not any("live session ended" in h["text"] for h in tickets.load(proj, tid)["history"])
+    assert "failed" not in tickets.load(proj, tid)["runs"][0]  # a stop is no error
 
 
 def test_the_holder_line_says_the_start_in_local_time():

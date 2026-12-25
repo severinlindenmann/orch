@@ -2379,6 +2379,7 @@ button.gtree-row:hover{background:var(--surface-2)}
 .msg-state::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:currentColor}
 .msg-state.failed{color:var(--danger)}
 .msg-state.saved::before{background:transparent;border:1px solid currentColor}
+.msg-state.chat-answers::before{display:none}
 .msg-state .btn{min-height:var(--touch)}
 .presence{position:relative;display:inline-grid;flex:none}
 .presence-dot{position:absolute;right:-3px;bottom:-3px;width:11px;height:11px;border-radius:50%;border:2px solid var(--bg);background:var(--text-faint)}
