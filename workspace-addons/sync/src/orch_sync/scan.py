@@ -1,6 +1,8 @@
 """Secret scan for what the sync add-on would commit or accept (git step 2, design D5). Pure: bytes + path in,
 findings out, no git and no files. The caller feeds the FULL bytes of each blob (`git cat-file -p`), never a diff.
 
+`scan_words` adds orch's own check of the words (orch.secretscan) for what is about to leave this computer.
+
 A finding with needs_click=False stops the whole step. A finding with needs_click=True ("can't check": an
 archive or a file that is neither text nor a known media type) is held until a person clicks Allow once for that
 file hash. Findings never contain the matched text.
@@ -207,6 +209,63 @@ def scan_blob(path, data):
     if why:
         out.append(Finding(path, "cannot-check", why, True, hashlib.sha256(data).hexdigest()))
     return out
+
+
+def _strings(data):
+    """Every string value of a parsed ticket file, repeated keys included; None when it is not JSON."""
+    try:
+        stack = [json.loads(data, object_pairs_hook=_Pairs)]
+    except Exception:  # noqa: BLE001 - includes RecursionError: then the file is read as text
+        return None
+    out = []
+    while stack:
+        v = stack.pop()
+        if isinstance(v, _Pairs):
+            stack.extend(x for _, x in reversed(v))
+        elif isinstance(v, list):
+            stack.extend(reversed(v))
+        elif isinstance(v, str):
+            out.append(v)
+    return out
+
+
+_WORD_HITS = {}  # (path, text hash) -> kinds: every pass looks at every ticket again
+
+
+def _word_kinds(path, text):
+    key = path, hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+    if key not in _WORD_HITS:
+        from orch import secretscan
+
+        found = secretscan.find(
+            text,
+            None,
+            shape=True,
+            code=secretscan.is_code(path),
+            markup=secretscan.is_markup(path),
+            style=secretscan.is_style(path),
+        )
+        if len(_WORD_HITS) >= 20_000:
+            _WORD_HITS.clear()
+        _WORD_HITS[key] = tuple(sorted({f["kind"] for f in found}))
+    return _WORD_HITS[key]
+
+
+def scan_words(path, data, sent=None):
+    """What orch's own secret check finds in a text file and the short patterns above do not: password lines,
+    web addresses with a login, Bearer tokens (ORCH-5832). A ticket file is read string by string. `sent`: the
+    bytes the other copy already has at this path; what is in there left this computer before and counts no
+    more (of a ticket each string by itself, of any other file only the whole, unchanged file)."""
+    if data == sent or not _is_text(data):
+        return []
+    parts = norm_path(path)
+    strings = _strings(data) if parts is not None and _TICKET_RE.match("/".join(parts)) else None
+    if strings is None:
+        text = data.decode("utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig")
+    else:
+        old = set(_strings(sent) or ()) if sent else set()
+        text = "\n".join(s for s in strings if s not in old)
+    return [Finding(path, "secret", kind) for kind in _word_kinds(path, text)]
 
 
 def blocking(findings, allowed_hashes=()):

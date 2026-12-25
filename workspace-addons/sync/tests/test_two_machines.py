@@ -1164,3 +1164,46 @@ def test_first_join_keeps_the_local_history_and_never_stacks_new_starts(machines
     success(a)
     assert remote_sha(bare).decode() == started == step.oid(a, "HEAD")
     assert old not in repo.git(a, "rev-list", "HEAD").stdout.decode()  # the new address never gets it
+
+
+# ORCH-5832: built in parts, so no scan reads these lines of the test as real passwords
+WORDS = {
+    "password-line": "DB_PASSWORD=" + "Kx9!vQ2mT7#pL4zR",
+    "address-login": "postgres://app:" + "Kx9vQ2mT7pL4zR@db.internal/prod",
+    "bearer": "Authorization: Bearer " + "Kx9vQ2mT7pL4zRw8Ns3",
+}
+
+
+@pytest.mark.parametrize("line", WORDS.values(), ids=WORDS)
+@pytest.mark.parametrize("path", [ART, TICKET])
+def test_backup_pauses_before_a_password_leaves(machines, path, line):
+    a, _, bare = both(machines)
+    tip = remote_sha(bare)
+    if path == TICKET:
+        edit(a, note=f"how to connect:\n{line}\n")
+    else:
+        save(a, path, f"notes\n{line}\n".encode())
+    state = run(a)
+    assert state["last_error"] and line not in state["last_error"]
+    assert state["paused"]["files"] == [path]
+    assert remote_sha(bare) == tip
+
+
+def test_a_password_line_the_remote_already_has_pauses_nothing(machines):
+    a, b, bare = both(machines)
+    data = f"{WORDS['password-line']}\n".encode()
+    save(a, ART, data)
+    repo.git(a, "add", "--", ART)
+    hostile(a, bare, ["commit", "-m", "sent before this check"])
+    success(a)
+    success(b)
+    edit(a, title="next")
+    success(a)
+    assert (b / ".orch" / ART).read_bytes() == data
+
+
+def test_a_backup_that_sends_nothing_keeps_going(tmp_path):
+    (tmp_path / ".orch").mkdir()
+    save(tmp_path)
+    save(tmp_path, ART, f"{WORDS['password-line']}\n".encode())
+    success(tmp_path)

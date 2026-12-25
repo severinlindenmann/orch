@@ -269,7 +269,8 @@ def validate_tree(root, tree):
                 findings = pause.findings(root, path, data)
                 if findings:
                     raise pause.Pause(f"Not synced: {path}: {findings[0].code}", [path])
-                if not scan.scan_blob(path, data):  # nothing at all: no later choice can change that
+                # nothing at all: no later choice or setting can change that
+                if not scan.scan_blob(path, data) and not scan.scan_words(path, data):
                     if len(_CLEAN) >= _CLEAN_MAX:
                         _CLEAN.clear()
                     _CLEAN[(path, oid_)] = True

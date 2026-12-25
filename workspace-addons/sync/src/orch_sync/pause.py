@@ -224,7 +224,17 @@ def findings(root, path, data):
     approved = cli.read(root, "checked-files")
     hashed = hashlib.sha256(data).hexdigest()
     allowed = records.ok(root, "file", f"{path}:{hashed}", approved.get(path))
-    return [f for f in scan.scan_blob(path, data) if f.code != "cannot-check" or not allowed]
+    found = [f for f in scan.scan_blob(path, data) if f.code != "cannot-check" or not allowed]
+    return found + _leaving_words(root, path, data)
+
+
+def _leaving_words(root, path, data):
+    """scan.scan_words for bytes that would leave this computer (ORCH-5832): nothing when this backup sends
+    nowhere, and never for what the other copy already has."""
+    if (cli.DEFAULTS | cli.read(root, "settings"))["mode"] != "remote" or not scan.scan_words(path, data):
+        return []
+    held = repo.git(root, "cat-file", "blob", f"{hiding.REMOTE}:{path}", allowed_codes=(0, 128))
+    return scan.scan_words(path, data, held.stdout if held.returncode == 0 else None)
 
 
 def unchecked(root, path):
