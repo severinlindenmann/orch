@@ -478,11 +478,12 @@ enum ConversationBuilder {
         let ix = p.ix
         var out: [ConvItem] = []
         let chat: Bool = if case .general = id { true } else { false }
-        for pm in p.messages[id] ?? [] { out.append(bubble(pm, ix, d, chat: chat)) }
+        for pm in (p.messages[id] ?? []).reversed() { out.append(bubble(pm, ix, d, chat: chat)) }   // the list is newest first
         let listed = p.listed[id.workspace] ?? []
         for o in p.outbox[id] ?? [] where !listed.contains(o.clientId) {
             out.append(queuedBubble(o))
         }
+        let texts = out.count
         for q in p.questions[id] ?? [] {
             var item = ConvItem(id: q.id, at: q.message.createdAt, side: .them, kind: .question, text: q.message.body.text)
             item.question = q; item.answer = d.answers[q.id]
@@ -505,7 +506,11 @@ enum ConversationBuilder {
             if case .general = id { item.unreadEligible = n.seq != nil; item.seq = n.seq }
             out.append(item)
         }
-        out.sort { ($0.at, $0.id) < ($1.at, $1.id) }
+        // Of the same second: the texts first, in the order they were written (ORCH-5844: their ids are random), the rest by id.
+        out = out.enumerated().sorted { a, b in
+            if a.element.at != b.element.at { return a.element.at < b.element.at }
+            return min(a.offset, b.offset) < texts ? a.offset < b.offset : a.element.id < b.element.id
+        }.map(\.element)
         if let cut = d.erased[ReadState.key(id)] { out.removeAll { $0.at <= cut } }
         if case .topic = id {
             let review = id.ticket.flatMap { p.ticket(id.workspace, $0) }.map { TopicStatus($0) == .review } ?? false

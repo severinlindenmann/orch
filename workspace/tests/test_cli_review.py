@@ -1134,3 +1134,16 @@ def test_a_carded_ticket_is_not_also_waiting(tk, run):
     text = run("review", "list")[1]
     assert text.startswith("1 thing waits on you.") and "Also waiting" not in text
     assert json.loads(run("counts", "--json")[1])["needs_you"]["count"] == 1
+
+
+def test_a_result_the_reviewer_left_is_a_result_not_stopped_work(tk, run, monkeypatch):
+    """ORCH-5711: 26 results the Reviewer left for the person were listed as "Work stopped."."""
+    from orch import counts
+
+    root, tid = tk
+    items = [{"ticket": tid, "question": None, "stopped": counts.UNSURE, "row": f"core:unsure:{tid}"}]
+    monkeypatch.setattr(counts, "now", lambda r: {"needs_you": {"items": items}})
+    text = run("review", "list")[1]
+    assert "A result to review." in text and "Work stopped" not in text
+    items[0]["stopped"] = "helper:idle"
+    assert "Work stopped." in run("review", "list")[1]

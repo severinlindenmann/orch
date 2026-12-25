@@ -553,7 +553,8 @@ impl Config {
         self.raw_max_mb * 1024 * 1024
     }
     pub fn max_blob_bytes(&self) -> usize {
-        (self.max_file_mb * 1024 * 1024 + 64 * 1024 + 36) as usize
+        // the longest header and, for OPF2, its start and a 16 byte tag per 1 MB piece (crypto.md)
+        (self.max_file_mb * (1024 * 1024 + 16) + 64 * 1024 + 84) as usize
     }
     pub fn blobs_dir(&self) -> PathBuf {
         self.data_dir.join("files")

@@ -1307,6 +1307,35 @@ def test_a_child_left_behind_by_a_finished_git_is_killed_and_the_call_fails_clos
     assert _gone(gpid)
 
 
+@posix_only
+@pytest.mark.parametrize("max_bytes", [None, 1000])
+def test_a_quiet_child_left_behind_by_a_finished_git_is_killed_after_a_normal_call(
+    proj, tmp_path, monkeypatch, max_bytes
+):
+    """ORCH-5597: git ends normally but left a background child that holds NONE of git's pipes: the call
+    returns git's result and the child is gone (the group is killed while git is still unreaped)."""
+    if not (hasattr(os, "waitid") or hasattr(__import__("select"), "kqueue")):
+        pytest.skip("no way to wait for git without reaping it here")
+    gpid = tmp_path.parent / (tmp_path.name + "_gpid")
+    d = _fake_exe(tmp_path, f"sleep 30 >/dev/null 2>&1 & echo $! > {gpid}; printf hi")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(d), "/usr/bin", "/bin"]))
+    monkeypatch.setattr(safegit, "_exes", {})
+    assert safegit._raw_bytes(["git", "ls-files"], proj, 5, max_bytes=max_bytes) == (0, b"hi", "")
+    assert _gone(gpid, wait=1.0)
+
+
+@posix_only
+def test_git_gets_its_time_to_end_after_its_output_closed(proj, tmp_path, monkeypatch):
+    """ORCH-5597 keeps #4010: EOF on the pipes is not the end of git; a git that closes its output and
+    then still works is not killed, and its own exit code comes back."""
+    done = tmp_path.parent / (tmp_path.name + "_done")
+    d = _fake_exe(tmp_path, f"printf hi; exec >&- 2>&-; sleep 0.5; : > {done}; exit 3")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(d), "/usr/bin", "/bin"]))
+    monkeypatch.setattr(safegit, "_exes", {})
+    assert safegit._raw_bytes(["git", "ls-files"], proj, 5) == (3, b"hi", "")
+    assert done.exists()
+
+
 def test_run_bytes_needs_no_waitid(proj, monkeypatch):
     """os.waitid is missing on macOS Python < 3.13: nothing may depend on it."""
     monkeypatch.delattr(os, "waitid", raising=False)
