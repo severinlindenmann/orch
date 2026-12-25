@@ -5935,6 +5935,11 @@ def ask(
             raise Refused(f"A group is a short name (at most {GROUP_MAX} characters) on a card.")
     if links is not None and card is None:
         raise Refused("Links go with a card.")
+    # an option is stored as the answer compares it (tickets.answer strips what the person gave): no space
+    # around it. Empty and twin options are refused by _guard_question (ORCH-4802).
+    options = [o.strip() if isinstance(o, str) else o for o in options]
+    if isinstance(recommended, str) and options:
+        recommended = recommended.strip()
     if any(len(o) > OPTION_MAX for o in options):
         raise Refused(
             f"An option is at most {OPTION_MAX} characters. "
@@ -6051,6 +6056,25 @@ def ask(
                 if card is not None and (old.get("card"), old.get("shown")) != (card, shown):
                     continue  # ORCH-5011: the same words on a changed draft: a new card, never the old one
                 same.append(old)
+                new = (recommended, because or None)
+                was = (old.get("recommended"), old.get("because"))
+                plain = card is None and "card" not in old
+                if plain and was != new and (old.get("kind"), old.get("action")) == (kind, act):
+                    # asked again with another suggestion: the open question shows the new one, not the
+                    # old one for good. Its digest changes, so an answer from a page that showed the old
+                    # suggestion is asked to look again, and the Reviewer's wait for a routine answer
+                    # starts again (asked_at): the person gets the same time to see the new suggestion.
+                    old["recommended"] = recommended
+                    old.pop("because", None)
+                    if because:
+                        old["because"] = because
+                    old["asked_at"] = now()
+                    add_history(
+                        ticket,
+                        by,
+                        f"Asked {old['id']} again, suggestion: {was[0] or 'none'} -> {recommended or 'none'}",
+                    )
+                    return old
                 return NO_WRITE  # no new revision: no Conflict for a person's open editor (ORCH-3725)
         for cid in cids:
             _item(ticket, cid)
@@ -6779,8 +6803,8 @@ def answer(
             raise Refused(QUESTION_CHANGED.format(qid=qid))
         ans = text
         for opt in q["options"]:  # an option matches case-insensitively: store its spelling; else free text
-            if opt.casefold() == ans.casefold():
-                ans = opt
+            if isinstance(opt, str) and opt.strip().casefold() == ans.casefold():
+                ans = opt  # also an option stored with a space around it (asked before ask() stripped them)
                 break
         if q.get("kind") == "update:request" and ans not in q["options"]:
             # orch acts on this answer by itself: other words would be read as a no (ORCH-5608)
