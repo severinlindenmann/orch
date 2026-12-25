@@ -92,6 +92,12 @@ test('the phones sit in a row below the cards', () => {
   assert.match(words(ph[0]), /iPhone.*Phone · last seen yesterday 12:03.*Ends in 7 days unless used.*Open in Chat/);
 });
 
+// ORCH-4703: the add-on page puts a card around every block; this one brings its own cards, so its heading sat on the border.
+test('the add-on page puts no second card around the workspaces block', () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');
+  assert.match(src, /querySelectorAll\('\.blk:not\(\.blk-above, \.blk-wsc\)'\)\.forEach\(n => n\.classList\.add\('card'\)\)/);
+});
+
 test('no workspace yet: this workspace and the empty state, no filter', () => {
   const b = block(); b.items = []; b.phones = []; b.empty = {title: 'No other workspaces yet', text: 'Your admin chooses who this workspace can talk to.'};
   const root = draw(b);
@@ -101,8 +107,9 @@ test('no workspace yet: this workspace and the empty state, no filter', () => {
   assert.equal(root.cls('wsc-me').length, 1);
 });
 
-// ORCH-4703: the add-on page puts a card around every block; this one brings its own cards, so its heading sat on the border.
-test('the add-on page puts no second card around the workspaces block', () => {
-  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');
-  assert.match(src, /querySelectorAll\('\.blk:not\(\.blk-above, \.blk-wsc\)'\)\.forEach\(n => n\.classList\.add\('card'\)\)/);
+test('with the relay away no card and no phone says online or offline (ORCH-5125)', () => {
+  const root = draw({...block(), unreachable: true});
+  assert.equal(root.cls('wsc-seen').length, 0);
+  assert.equal(root.cls('wsc-card').length, 2);   // the cards and their rights stay
+  assert.doesNotMatch(words(root), /Online|Offline|Last seen/);
 });

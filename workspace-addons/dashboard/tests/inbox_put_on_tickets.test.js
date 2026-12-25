@@ -42,6 +42,19 @@ test('each card says who put it there and links its ticket', () => {
   assert.match(text(c.inboxPutLine({batch:'b_thr333', items:[byAgent]}, false)), /Put there by itself/);
 });
 
+test('one drop on two tickets is a card per ticket, and Take back takes only that ticket’s items', () => {
+  const c = ctx();
+  const other = {...byAgent, ticket:{id:'t_bath22', key:'ORCH-13'}};
+  c.inboxUi.data.set('put', {groups:[{batch:'b_one111', items:[byHand, other, guessed]}]});
+  const groups = c.inboxGroups('mine');
+  assert.deepEqual(groups.map(g => g.items.map(it => it.id).join(' ')), [byHand.id + ' ' + guessed.id, other.id]);
+  assert.equal(new Set(groups.map(g => g.batch)).size, 2);  // each card has its own key
+  assert.ok(groups.every(g => g.drop === 'b_one111'));
+  const second = c.inboxPutLine(groups[1], false);
+  assert.match(text(second), /ORCH-13/);
+  assert.equal(all(second, n => n.attrs['data-inbox-act'] === 'back')[0].attrs['data-items'], other.id);
+});
+
 test('the empty tab says what shows there', () => {
   const c = ctx();
   assert.match(text(c.inboxEmpty('mine')), /Nothing was put on a ticket lately\./);

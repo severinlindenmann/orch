@@ -94,3 +94,19 @@ test('a ticket in a chain shows both cards; a failed start says the wait is gone
   assert.match(text(c.ticketStartWhenCard(lost)), /when another ticket is in Review/);
   assert.equal(helpers.waitWords(lost, []), 'Starts when another ticket is in Review');
 });
+test('ORCH-5705: a ticket with several waits names each one, and each other ticket says what starts next', () => {
+  const at = {kind:'time', until:'2031-05-01T08:00:00Z'}, on = {kind:'ticket', ref:'ORCH-12', on:'done'};
+  const both = {...waiting, waiting_on:at, waits:[on, at]}, stamp = () => '1 May 2031, 08:00';
+  assert.equal(helpers.waitWords(both, [other], stamp), 'Waits until 1 May 2031, 08:00, or starts when ORCH-12 is Done');
+  assert.equal(helpers.waitWords({...waiting, waits:[waiting.waiting_on, {kind:'pr', ref:'https://github.com/acme/shop/pull/7'}, {kind:'external', ref:'the supplier'}]}, [other]),
+    'Starts when ORCH-12 is in Review, or for pull request #7, or for the supplier');
+  const away = {kind:'ticket', ref:'MKT-7', on:'done', workspace:'ws_marketing1'};
+  assert.match(helpers.waitWords({...both, waits:[at, away]}, [other], stamp), /, or starts when MKT-7 of another workspace is Done$/);
+  const {c} = ctx([other, both]);
+  assert.equal(text(c.ticketStartWhenCard(other)), 'Next: ORCH-61 · Newsletter starts when this is Done.');
+  // one wait, a question, a held start or a run that one of them woke: no other wait is named
+  assert.equal(helpers.waitWords({...both, waits:[at]}, [other], stamp), 'Waits until 1 May 2031, 08:00');
+  assert.deepEqual(helpers.waitsOf({...both, waiting_on:{kind:'question', ref:'q1'}}), []);
+  assert.deepEqual(helpers.waitsOf({...both, waiting_on:{kind:'external', ref:'x', start:true}}), []);
+  assert.deepEqual(helpers.waitsOf({...both, status:'active', waiting_on:null}), []);
+});

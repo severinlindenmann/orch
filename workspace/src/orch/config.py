@@ -1077,7 +1077,7 @@ DISPATCHER_HELPERS_CHOICES = AUTO_MAX_CHOICES
 
 
 def dispatcher_on(root: Path | None) -> bool:
-    """[workflow] dispatcher (default off): `orch run tend` starts Ready and Backlog tickets up to a target
+    """[workflow] dispatcher (default off): orch starts Ready tickets by itself (ownpasses) up to a target
     that follows the weekly budget pace and the machine load (orch.dispatcher). Only the owner turns it on."""
     if root is None:
         return False

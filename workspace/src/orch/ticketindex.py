@@ -24,7 +24,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-VERSION = 12  # a changed row or entry shape rebuilds the index (12: changes_asked, waits)
+VERSION = 13  # a changed row or entry shape rebuilds the index (13: started)
 NOTE_HEAD = 200
 _STAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")  # as orch writes times
 _FILE_RE = re.compile(r"^(t_.*)\.json$", re.S)  # as tickets.list_all globs: t_*.json
@@ -203,6 +203,7 @@ def _row(t: dict) -> dict:
             "total": len(steps),
         },
         "failing": _failing(steps),
+        "started": t.get("started") is True,  # a helper started on it (ORCH-5709: stuck.gone)
         "changes_asked": tickets.changes_asked(t),  # the list says it as orch ticket show does (ORCH-5106)
         "last_at": _newest(stamps),
         "event_at": event_at(t),

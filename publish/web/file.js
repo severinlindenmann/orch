@@ -370,6 +370,7 @@ if (typeof document !== "undefined") {
       chain: I('<path d="m10 14 4-4m-6 6-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 2 1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0"/>'),
       full: I('<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/>'),
       close: I('<path d="M6 6l12 12M18 6 6 18"/>'),
+      info: I('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>'),
       copy: I('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>'),
     };
     const TEXT_CAP = 1048576;
@@ -700,9 +701,24 @@ if (typeof document !== "undefined") {
       const title = el("div", "pf-title");
       title.append(el("h1", "", name), el("span", "pf-meta", [size(r.content.length), expiryLabel(expires)].filter(Boolean).join(" · ")));
       const actions = el("div", "pf-actions");
-      actions.append(dl, copy);
+      // Phones show only the header line (ORCH-4248); this button brings back the note, the viewer bar and the footer.
+      const info = button("info", "File info", "pf-btn icon pf-info-btn");
+      info.id = "file-info";
+      info.setAttribute("aria-label", "File info");
+      info.setAttribute("aria-expanded", "false");
+      info.setAttribute("aria-controls", "pf-detail");
+      info.addEventListener("click", function () {
+        const on = page.classList.toggle("info-open");
+        info.setAttribute("aria-expanded", String(on));
+      });
+      actions.append(info, dl, copy);
       head.append(logo, title, actions);
       page.appendChild(head);
+      // phones, with File info open: the whole name, size and expiry (the header line cuts them short)
+      const detail = el("div", "pf-detail");
+      detail.id = "pf-detail";
+      detail.append(el("strong", "", name), el("span", "", [size(r.content.length), expiryLabel(expires)].filter(Boolean).join(" · ")));
+      page.appendChild(detail);
 
       const note = cleanNote(r.header);
       if (note) {

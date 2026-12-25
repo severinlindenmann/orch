@@ -54,6 +54,10 @@
 - While Monitor holds new helpers because the processor or memory is full, one small line follows, here and beside Helpers
   at once on the Queue tab: "This computer is busy: new helpers wait." (ORCH-4737; not drawn in the demo, which is calm).
 
+- While a switch that needs Automation is on (Start waiting tickets by budget, Accept small finished work, Check finished
+  work) and Automation does not run, the notice "Nothing starts by itself until Automation runs." stands under it with
+  Start Automation or Turn on Automation (ORCH-5761; drawn on `board/queue.html?state=stopped`).
+
 ## Terminal-only settings on the page (ORCH-4150)
 
 - Two new tabs after What helpers may do: **Limits** (`settings-limits.html`: Helpers at once, moved here from Your
@@ -84,7 +88,9 @@
   its own model." (ORCH-4891).
 - What helpers may do: **When helpers ask you**, the list helpers read before they ask (`.orch/ask-when.md`);
   orch's default list until you edit it; Edit (one rule per line), Save / Cancel, Back to orch's default list
-  (asks once, keeps a copy). Only you; a helper may only propose a line.
+  (asks once, keeps a copy). Only you; a helper may only propose a line. A file orch cannot read (not UTF-8, over
+  64 KB, a link) is named in place of the list, with what to do; only Back to orch's default list is offered then,
+  and no button at all for a link, a folder or a file that cannot be opened (ORCH-5451).
 
 ## settings-general.html — General (before layout M; kept for the history)
 

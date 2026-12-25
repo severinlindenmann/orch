@@ -18,6 +18,7 @@ from orch.errors import Refused
 
 STATE_WORDS = {
     "on": "helpers get it",
+    "off": "off here",
     "needs-ok": "needs a person's OK",
     "shadowed": "not used",
     "bad-name": "not used",

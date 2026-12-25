@@ -27,6 +27,7 @@ from orch import (
     history,
     mcplist,
     nextstep,
+    ownpasses,
     ownskills,
     procs,
     releasekeeper,
@@ -362,10 +363,15 @@ def _ask_when(args, root: Path) -> None:
         )
     lines = "\n".join(f"- {ln}" for ln in now["lines"])
     head = "Your list:" if now["own"] else "orch's default list:"
+    if now.get("unreadable"):  # ORCH-5451: never shown as the default list, helpers read the file themselves
+        head = f"Your own list is there, but orch cannot read .orch/{askwhen.FILE}: {now['unreadable']}."
+        lines = "orch's default list does not count while that file is there."
     _out(args, {**now, "changed": changed}, (text + "\n" if text else "") + head + "\n" + lines)
 
 
 def _points(d: dict) -> str:
+    if d.get("unreadable"):
+        return "a list orch could not read"
     n = len(d.get("lines") or [])
     return f"{n} point{'' if n == 1 else 's'}" + ("" if d.get("own") else " (orch's own list)")
 
@@ -430,6 +436,12 @@ def _rule_value(root: Path, key: str):
         }[key](root)
     except Exception:  # noqa: BLE001 - an unreadable value is recorded as not set
         return None
+
+
+def _nobody_runs_it(root: Path, on: bool) -> str:
+    """ORCH-5761: a Reviewer switch was turned on, but nothing here runs its pass yet: the next step."""
+    why = ownpasses.missing(root) if on else None
+    return f" {why}" if why else ""
 
 
 def _config(args, root: Path) -> None:
@@ -646,7 +658,7 @@ def _config_rest(args, root: Path) -> None:
         if args.value not in ("on", "off"):
             raise Refused("Choose on or off.")
         value = config.set_agents_may_finish(root, args.value == "on", _actor(args))
-        _out(args, {"workflow.agents_may_finish": value}, f"Agents may mark tickets Done: {args.value}.")
+        _out(args, {"workflow.agents_may_finish": value}, f"Helpers may mark tickets Done: {args.value}.")
     elif args.sub == "set" and args.key == "workflow.reviewer":
         if args.value not in ("on", "off"):
             raise Refused("Choose on or off.")
@@ -654,7 +666,7 @@ def _config_rest(args, root: Path) -> None:
         _out(
             args,
             {"workflow.reviewer": value},
-            f"The Reviewer accepts small finished work for you: {args.value}.",
+            f"The Reviewer accepts small finished work for you: {args.value}." + _nobody_runs_it(root, value),
         )
     elif args.sub == "set" and args.key == "workflow.reviewer_answers":
         if args.value not in ("on", "off"):
@@ -850,7 +862,8 @@ def _config_rest(args, root: Path) -> None:
             args,
             {"workflow.auto_reviewer": value},
             "Saved: new tickets start with “I review the result” "
-            + ("off (the Auto Reviewer checks them)." if value else "on."),
+            + ("off (the Auto Reviewer checks them)." if value else "on.")
+            + _nobody_runs_it(root, value),
         )
     elif args.sub == "set" and args.key == "workflow.dispatcher":
         if args.value not in ("on", "off"):
@@ -869,7 +882,7 @@ def _config_rest(args, root: Path) -> None:
             (
                 f"The dispatcher keeps up to {config.auto_max(root)} helpers working (Helpers working at "
                 "once), fewer while the weekly budget runs ahead of pace or the computer is busy. "
-                "It works in each orch run tend pass."
+                + (ownpasses.missing(root) or "It looks for the next ticket every minute.")
             )
             if value
             else "The dispatcher is off: tickets start only when someone starts them.",
@@ -931,11 +944,11 @@ def _config_rest(args, root: Path) -> None:
             {args.key: n},
             (
                 f"Saved: with fewer than {low} tickets ready to start, the dispatcher moves up to {fill} "
-                "from Backlog to Ready in each pass."
+                "from Backlog to To do in each pass."
                 + ("" if config.dispatcher_on(root) else " It does nothing while the dispatcher is off.")
             )
             if low
-            else "Saved: filling Ready from Backlog is off (workflow.ready_low is 0).",
+            else "Saved: filling To do from Backlog is off (workflow.ready_low is 0).",
         )
     elif args.sub == "set" and args.key == "workflow.away":
         if args.value not in ("on", "off"):
