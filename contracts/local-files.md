@@ -134,7 +134,7 @@ People read a short key, e.g. `DM1-12`; the id (`t_…`) stays the identity ever
 [workspace]
 agent = "my-agent"          # who does the work here: a built-in adapter (agents.json) or an [agents.<name>] entry
 code = "MEC"                # ticket keys MEC-1, MEC-2, … (Ticket keys, above)
-live_idle_minutes = 60      # default 60: a live session idle this long, or on a ticket Done this long, is closed (Continue resumes)
+live_idle_minutes = 60      # default 60: a live session idle this long, or on a ticket Done this long, is closed (Continue resumes); not while a command it started runs, at most a day
 live_max = 4                # default: no line = no limit; 2 to 20 = that many helpers at once, the next waits in line (Settings > Limits)
 auto_max = 3                # default 3 (1 to 20): helpers orch starts by itself at once; the next waits in line (below)
 background_max = 4          # default 4 (1 to 64): background tasks orch itself runs at once in this workspace (below)
