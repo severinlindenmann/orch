@@ -244,6 +244,24 @@ const searchField = (attrs = '') => `<label class="w-search">${ic('search')}<inp
 const toggle = (on, act, label) => `<button class="w-sw ${on ? 'on' : ''}" role="switch" aria-checked="${on}" aria-label="${label}" data-act="${act}"><i></i></button>`;
 
 /* ---------- screens: lists ---------- */
+// ORCH-5922: what waits for you, from every workspace. Questions that hold up work, then results to check.
+function needs() {
+  const open = CHATS.flatMap(c => c.msgs.filter(m => m.q && !state.ans[m.q]).map(m => ({ c, m, q: QS[m.q] })));
+  return { holds: open.filter(x => x.q.type !== 'done'), results: open.filter(x => x.q.type === 'done') };
+}
+function tabs(on) {
+  const n = needs(), count = n.holds.length + n.results.length;
+  const tab = (id, href, label, badge) => `<a href="${href}" class="${on === id ? 'on' : ''}">${label}${badge ? `<span class="w-ub">${badge}</span>` : ''}</a>`;
+  return `<nav class="w-tabs">${tab('needs', '#/needs', 'Needs you', count)}${tab('home', '#/', 'Workspaces')}${tab('inbox', '#/needs', 'Inbox')}</nav>`;
+}
+function scrNeeds() {
+  const { holds, results } = needs();
+  const card = ({ c, m, q }) => `<div class="w-card w-need"><a href="#/chat/${c.id}"><small class="w-warn">Question · ${esc(ws(c.ws).name)} · ${c.key}</small><b>${esc(c.title)}</b></a><p>${esc(q.text)}</p><div class="w-needbtns">${(q.opts || []).filter(o => !o.no).map((o, i) => `<button class="w-btn ${o.sug || (!q.opts.some(x => x.sug) && !i) ? '' : 'w-ghost'}" data-act="ans" data-q="${m.q}" data-i="${i}">${esc(o.l)}</button>`).join('') || `<a class="w-btn w-ghost" href="#/chat/${c.id}?reply=${m.q}">Reply</a>`}</div></div>`;
+  const result = ({ c }) => `<div class="w-card w-need"><small>Result · ${esc(ws(c.ws).name)} · ${c.key}</small><b>${esc(c.title)}</b><div class="w-needbtns"><a class="w-btn" href="#/chat/${c.id}">Open the result</a></div></div>`;
+  const body = holds.length + results.length ? `${holds.length ? `<h3 class="w-needh">Holds up work</h3>${holds.map(card).join('')}` : ''}${results.length ? `<h3 class="w-needh">Results to check</h3>${results.map(result).join('')}` : ''}` : '<p class="w-foot">Nothing needs you.</p>';
+  return `<div class="w-scr"><header class="w-nb"><h1 class="w-lt">Needs you</h1></header><div class="w-body">${body}</div>${tabs('needs')}</div>`;
+}
+
 function scrHome() {
   const rows = WS.map(w => {
     const c = newest(w.id), n = unreadOf(w.id);
@@ -255,7 +273,7 @@ function scrHome() {
   }).join('');
   return `<div class="w-scr"><header class="w-nb"><div class="w-nbrow"><a class="w-act w-gear" href="#/settings" aria-label="Settings">${ic('gear')}</a><a class="w-act" href="#/new" aria-label="New chat">${ic('compose')}</a></div><h1 class="w-lt">Workspaces</h1></header>
   <div class="w-body"><a class="w-searchlink" href="#/search" aria-label="Search chats and messages">${ic('search')}<span>Search</span></a><div class="w-list">${rows}</div>
-  <p class="w-foot">${ic('lock', 'w-pi')}Your chats stay on your own computers.</p></div></div>`;
+  <p class="w-foot">${ic('lock', 'w-pi')}Your chats stay on your own computers.</p></div>${tabs('home')}</div>`;
 }
 
 function scrWs(id) {
@@ -271,7 +289,7 @@ function scrWs(id) {
   const empty = `<div class="w-empty">${av(w, 'xl')}<h2>No chats yet</h2><p>Start the first chat with ${esc(w.name)}. Say or type what you need.</p><a class="w-btn" href="#/new/${w.id}/talk">${ic('compose')}New chat</a></div>`;
   const banner = w.offline ? `<div class="w-banner">${ic('offline')}<span><b>Computer not reachable</b> since ${w.offline}. You can read everything. New messages wait here and send when it is back.</span></div>` : '';
   return `<div class="w-scr"><header class="w-nb"><div class="w-nbrow">${backLink('#/', 'Workspaces')}<button class="w-act" data-act="wsplus" aria-label="New in ${esc(w.name)}">${ic('plus')}</button></div><h1 class="w-lt">${esc(w.name)}</h1></header>
-  <div class="w-body">${banner}${list.length ? `<div class="w-list">${rows}</div>` : empty}</div>${state.sheet === 'wsplus' ? wsSheet(w) : ''}</div>`;
+  <div class="w-body">${banner}<div class="w-pins"><button class="w-btn w-ghost" data-act="safari">Dashboard</button><button class="w-btn w-ghost" data-act="safari">Board</button></div>${list.length ? `<div class="w-list">${rows}</div>` : empty}</div>${state.sheet === 'wsplus' ? wsSheet(w) : ''}</div>`;
 }
 
 /* ---------- search ---------- */
@@ -1001,6 +1019,7 @@ const INDEX = [
   ['6 · Shared file, picture, link', [['In the chat', '#/chat/fern-20?at=files'], ['File opens in the app', '#/open/notes'], ['Picture opens in the app', '#/open/shot1'], ['Link opens with its key', '#/open/test'], ['This link ended', '#/open/price26'], ['Save to Files / Open in Safari', '#/open/test?sheet=share'], ['Share a photo or file', '#/chat/fern-20?sheet=attach']]],
   ['7 · Finished work', [['Looks good / Ask for changes', '#/chat/fern-18']]],
   ['8 · Several workspaces and people', [['Chat with four', '#/chat/mgmt-22'], ['+ Add workspace or person', '#/add/mgmt-22']]],
+  ['0 · Needs you', [['Questions and results from every workspace', '#/needs'], ['Pinned pages on their workspace', '#/ws/fern']]],
   ['9 · Chat info', [['Chat info', '#/info/fern-20'], ['Media', '#/media/fern-20/media'], ['Files', '#/media/fern-20/files'], ['Links', '#/media/fern-20/links'], ['Chat info, four members', '#/info/mgmt-22']]],
   ['10 · New chat', [['Pick workspace', '#/new'], ['Talk, before', '#/new/fern/talk'], ['Talk, screen stays on', '#/new/fern/talk?rec=1'], ['Talk, after Stop: nothing sent yet', '#/new/fern/talk?rec=done'], ['Type, field on keyboard', '#/new/fern/type']]],
   ['11 · Voice message', [['Voice message with its words', '#/chat/fern-20?at=voice']]],
@@ -1041,6 +1060,7 @@ function render(keep, quiet) {
   try {
     switch (s[0] || 'home') {
       case 'home': html = scrHome(); break;
+      case 'needs': html = scrNeeds(); break;
       case 'ws': if (!keep) state.sheet = r.q.get('sheet') === 'wsplus' ? 'wsplus' : null; html = scrWs(s[1]); break;
       case 'search': html = scrSearch(r.q.get('q') || ''); break;
       case 'chat':

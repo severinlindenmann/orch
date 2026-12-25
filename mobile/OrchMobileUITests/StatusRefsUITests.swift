@@ -6,7 +6,7 @@ final class StatusRefsUITests: XCTestCase {
 
     private func launch(_ chat: String?) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES"] + (chat.map { ["-openChat", $0] } ?? [])
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES"] + (chat.map { ["-openChat", $0] } ?? [])
         app.launch()
         return app
     }
@@ -88,7 +88,7 @@ final class StatusRefsUITests: XCTestCase {
         app.terminate()
 
         let chats = XCUIApplication()
-        chats.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES"]
+        chats.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES"]
         chats.launch()
         let search = el(chats, "chat-search"), top = chats.staticTexts["Workspaces"].firstMatch   // the title sits between the buttons and the search field
         XCTAssertTrue(search.waitForExistence(timeout: 20))

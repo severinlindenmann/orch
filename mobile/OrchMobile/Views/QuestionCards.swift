@@ -8,6 +8,8 @@ struct QuestionCard: View, Equatable {
     var onOpenArtifact: (String) -> Void
     var isStale: Bool = false
     var position: (n: Int, of: Int)? = nil
+    /// Needs you (ORCH-5922) names the workspace and ticket above the card: no "Needs your OK" line and no context.
+    var placedAbove = false
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showOther = false
@@ -15,7 +17,7 @@ struct QuestionCard: View, Equatable {
     /// model (pending answer, ticks, undo) redraws it by itself.
     nonisolated static func == (a: QuestionCard, b: QuestionCard) -> Bool {
         a.item == b.item && a.conversationId == b.conversationId && a.isStale == b.isStale
-            && a.position?.n == b.position?.n && a.position?.of == b.position?.of
+            && a.position?.n == b.position?.n && a.position?.of == b.position?.of && a.placedAbove == b.placedAbove
     }
 
     var body: some View {
@@ -32,7 +34,7 @@ struct QuestionCard: View, Equatable {
                         Text("Answered")
                         if let at = model.answerTime(for: q.id) ?? model.pendingAnswerAt[q.id] { Text(at.formatted(date: .omitted, time: .shortened)) }
                     }.themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("question-answered-\(q.id)")
-                } else {
+                } else if !placedAbove {
                     HStack(spacing: 6) {
                         if q.isAllow {
                             Image(systemName: "lock").accessibilityLabel("Permission")
@@ -40,7 +42,7 @@ struct QuestionCard: View, Equatable {
                         Text(position.map { ConversationRules.needsYouText(position: $0.n, of: $0.of) } ?? "Needs your OK")
                     }.themeFont(13, .semibold).foregroundStyle(isStale ? Theme.muted : Theme.warn)
                 }
-                if let context = QuestionCardRules.context(q) {
+                if let context = QuestionCardRules.context(q), !placedAbove || q.message.ticket == nil {
                     Text(context).themeFont(13).foregroundStyle(Theme.muted).lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("question-context")
