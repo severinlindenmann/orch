@@ -751,7 +751,7 @@ def new(root: Path, refs: list[str], *, title: str = "", by: str) -> dict:
         words = first["summary"] if first else ""
         named_by = first if first and not is_own(first) else None
         n = sum(1 for e in items if e.get("files"))
-        name = (words or f"{n} file{'s' if n != 1 else ''} from the Inbox")[:120]
+        name = (words or f"{n} file{'s' if n != 1 else ''} from the Inbox")[:120].strip()
     _refuse_unsavable(root, items)
     # the mark is in the ticket's first write: no moment where it looks like the person's own words
     ext = tickets.outside_ext() if any(not is_own(e) for e in items) else None

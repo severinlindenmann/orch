@@ -1739,7 +1739,7 @@ def _title_text(ticket: dict) -> str:
     # ph_: the person's own phone
     relayed = isinstance(frm, str) and not frm.startswith("ph_")
     if (relayed and title.startswith(("From ", "Relay task "))) or (
-        r.get("their_title") and r["their_title"] == ticket.get("title")
+        r.get("their_title") and _clip(" ".join(str(r["their_title"]).split()), 200) == title
     ):
         return f". Its title. {THEIRS}\n> {title}"
     return f": {title}."
