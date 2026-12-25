@@ -7,7 +7,7 @@ import sys
 import pytest
 from orch import launchenv
 
-from orch_pull_requests import cli, signin, store
+from orch_pull_requests import cli, precheck, signin, store
 
 REAL_TOKEN = signin.stored_token  # conftest keeps every other test away from a real gh
 URL = "https://github.com/acme/app/pull/1"
@@ -43,6 +43,8 @@ def test_runner_signs_in_as_the_set_login(restarted):
     assert "tok-bot" not in "".join(log)
     # a helper the queue wakes does not get the queue's sign-in
     assert "GH_TOKEN" not in launchenv.without_handed(dict(os.environ))
+    # nor does a check that runs a pull request's code
+    assert "GH_TOKEN" not in precheck.env(restarted / "home")
 
 
 def test_watcher_signs_in_as_the_set_login(restarted, monkeypatch):
