@@ -2878,6 +2878,8 @@ def start(
 
     def held_in_line() -> None:
         how = mode or ("live" if runs_live.available(adapters.load(name, root)) else "oneshot")
+        if mode is None and any(i.get("live_retry") for i in undelivered(root, tid)):
+            how = "oneshot"  # a live session did not take this input: one step at a time, as below
         runs_live._queue_for_slot(
             root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
             start=runs_live.again(how, agent, fresh, allow, model=model, take_over=over, retry_of=_retry_of),
@@ -3827,7 +3829,8 @@ def _wrap(
                 root, tid, fresh=True, mode=mode, allow=allow, agent=name, items=turn_items,
                 prepare=bool(rec.get("prepare")), model_hint=_start_hint(root, tid),
             )  # fmt: skip
-            argv, stdin, new_session = p["argv"], p["stdin"], p["session"]
+            # a first start now, as after a hang: failing at once it says why, and the lost id is not kept
+            argv, stdin, new_session, resumed = p["argv"], p["stdin"], p["session"], False
             env = _permission_env(root, tid, name, base_env, p.get("permissions"))
             flags.clear()
             args = (door.fill(argv), work, stdin, log, env, None, on_proc, watch, flags, key)
