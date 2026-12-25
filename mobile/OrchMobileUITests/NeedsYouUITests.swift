@@ -46,9 +46,9 @@ final class NeedsYouUITests: XCTestCase {
 
     /// The dashboard and pinned pages of the old Start tab are a row on their workspace's screen.
     func testPinnedPagesAreOnTheirWorkspace() {
-        let app = launch(["-open", "workspace:ws_pilatus001"])
-        XCTAssertTrue(app.buttons["start-dashboard-ws_pilatus001"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.buttons["general-ws_pilatus001"].exists, "the chats sit under it")
+        let app = launch(["-open", "workspace:ws_reports001"])
+        XCTAssertTrue(app.buttons["start-dashboard-ws_reports001"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["general-ws_reports001"].exists, "the chats sit under it")
         snap(app, "needs-4-pinned-row")
     }
 

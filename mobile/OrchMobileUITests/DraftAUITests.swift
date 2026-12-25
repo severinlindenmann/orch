@@ -117,8 +117,8 @@ final class DraftAUITests: XCTestCase {
         sleep(1); try snap(app, "14-new-chat-type-keyboard")
         app.terminate()
         // ORCH-5922: the pinned pages and the dashboard sit on their workspace's screen
-        app = launch(["-open", "workspace:ws_pilatus001"])
-        XCTAssertTrue(app.buttons["start-dashboard-ws_pilatus001"].waitForExistence(timeout: 15)); sleep(5); try snap(app, "15-pinned-pages")
+        app = launch(["-open", "workspace:ws_reports001"])
+        XCTAssertTrue(app.buttons["start-dashboard-ws_reports001"].waitForExistence(timeout: 15)); sleep(5); try snap(app, "15-pinned-pages")
         app.terminate()
         app = launch(["-mockFeed", "YES", "-open", "general:ws_pilatus001"])
         let start = app.buttons["request-option-start"]
