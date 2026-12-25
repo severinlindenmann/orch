@@ -290,7 +290,9 @@ def schedule(running: list[dict], pend: list[dict], all_max: float, auto_max: fl
                     if auto_n >= most:
                         continue
                 all_n += 1
-                auto_n += 1  # Helpers working at once counts every helper at work, a person's own too (ORCH-4530)
+                auto_n += (
+                    1  # Helpers working at once counts every helper at work, a person's own too (ORCH-4530)
+                )
                 out[p["id"]] = int(t)
                 went = True
                 break

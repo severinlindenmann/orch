@@ -2432,7 +2432,9 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "people_list": person_list(root),  # Settings, People: the workspace's person list (orch people)
         "agents_may_finish": agents_may_finish(root),
         "release_merge_on": release_merge_on(root),  # Settings: "Merge releases without my click"
-        "prepare_on_save": prepare_on_save_on(root),  # Settings > Limits: "Prepare new tickets when I save" (ORCH-741)
+        "prepare_on_save": prepare_on_save_on(
+            root
+        ),  # Settings > Limits: "Prepare new tickets when I save" (ORCH-741)
         "prepare_daily_limit": prepare_daily_limit(root),
         "prepare_cost": _prepare_cost(root),  # ORCH-3411: "about $0.50", next to the switch and on New ticket
         "auto_reviewer_on": auto_reviewer_on(root),  # ORCH-424: new tickets start without human review
