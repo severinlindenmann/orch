@@ -1244,13 +1244,25 @@ def _own_checked(data: bytes, name: str) -> bool:
 
 def _own_known(root: Path, data: bytes, state: dict | None) -> bool:
     """These very bytes passed the check for the own phones and are on the relay already: a big video is read
-    once, not again for every page of its ticket (the check takes about a second per MB)."""
+    once, not again for every page of its ticket (the check takes about a second per MB). After a change
+    of the stored keys it is read again: a value saved later may be in it."""
     from orch import macheld
 
     got = ((state or {}).get("blobs") or {}).get(blob_scope(root) + hashlib.sha256(data).hexdigest())
-    if not (isinstance(got, dict) and got.get("own") is True):
+    if not (isinstance(got, dict) and got.get("own")) or got["own"] != _keys_mark(root, data):
         return False
     return time.time() - got.get("at", 0) < BLOB_DAYS * 86400 and not macheld.held(root, data)
+
+
+def _keys_mark(root: Path, data: bytes) -> str | None:
+    """A short mark of the stored keys as they are now, different for every file; None: can't be read."""
+    from orch import keystore
+
+    try:
+        keys = json.dumps(keystore.all_needles(root), sort_keys=True)
+    except Exception:  # noqa: BLE001 - then the file is checked in full
+        return None
+    return hashlib.sha256(hashlib.sha256(data).digest() + keys.encode()).hexdigest()[:16]
 
 
 def _too_big_unasked(data: bytes, name: str) -> bool:
@@ -1645,7 +1657,7 @@ def _upload(root: Path, data: bytes, state: dict, own: bool = False) -> dict | N
     got = state["blobs"].get(sha)
     if got and time.time() - got.get("at", 0) < BLOB_DAYS * 86400:
         if own:
-            got["own"] = True
+            got["own"] = _keys_mark(root, data)
         return got
     try:
         send = relay._call if own else relay._api
@@ -1654,7 +1666,9 @@ def _upload(root: Path, data: bytes, state: dict, own: bool = False) -> dict | N
         return None
     if not isinstance(blob, dict) or blob.get("sha256") != sha[-64:] or blob.get("size") != len(data):
         return None
-    got = {"blob_id": blob["blob_id"], "size": len(data), "at": time.time(), **({"own": True} if own else {})}
+    got = {"blob_id": blob["blob_id"], "size": len(data), "at": time.time()}
+    if own:
+        got["own"] = _keys_mark(root, data)
     state["blobs"][sha] = got
     return got
 

@@ -2173,6 +2173,10 @@ def _retry_with_fresh_blobs(root, to, body, tv, ticket, reply_to, mid) -> dict |
     fresh = phone_view.view_for(root, ticket, own=own)
     if not fresh:
         return None
+    if own and not (own_phone(root, to) or onesend.serves(root)):
+        own, fresh = False, phone_view.view_for(root, ticket)  # as send_text: no longer fanning out
+        if not fresh:
+            return None
     if own:
         # as send_text (ORCH-3994): a fan-out send keeps the file keys too; whole links only to the own phones
         fresh = phone_view.with_link_keys(root, fresh, whole=own_phone(root, to))

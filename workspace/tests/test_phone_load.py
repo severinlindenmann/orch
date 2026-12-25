@@ -673,3 +673,36 @@ def test_a_wrong_checksum_in_a_zip_hides_nothing(proj):
     data = bytearray(buf.getvalue())
     data[data.index(b"PK\x01\x02") + 16] ^= 1
     assert phone_view._scan_verdict(proj, bytes(data), "pack.zip", own=True) == "secret"
+
+
+def test_a_part_of_a_zip_that_breaks_off_is_still_read(proj):
+    """The words in front of the broken place are readable for whoever gets the file: they are checked."""
+    import struct
+    import zlib
+
+    pack = zlib.compressobj(9, zlib.DEFLATED, -15)
+    body = pack.compress(b"token = ghp_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8\n" + b"plain words\n" * 40)
+    body += pack.flush(zlib.Z_FULL_FLUSH) + b"\xff" * 40  # then a block no reader knows
+    head = struct.pack("<5H3I2H", 20, 0, 8, 0, 0, 0, len(body), 9000, 5, 0)
+    data = b"PK\x03\x04" + head + b"a.txt" + body
+    index = b"PK\x01\x02" + struct.pack("<H", 20) + head + struct.pack("<3H2I", 0, 0, 0, 0, 0) + b"a.txt"
+    data += index + b"PK\x05\x06" + struct.pack("<4H2IH", 0, 0, 1, 1, len(index), len(data), 0)
+    assert phone_view._scan_verdict(proj, data, "pack.zip", own=True) == "secret"
+
+
+def test_a_key_saved_later_is_looked_for_in_a_file_that_already_went(proj, new_ticket, conn, monkeypatch):
+    from orch import keystore
+
+    tid = new_ticket("Offer")
+    word = "Zephyr-Quill-4417"
+    artifact(proj, tid, "offer.pdf", b"%PDF-1.7\n" + word.encode() + b"\n\xff\xfe")
+    phone_view.sync_open(proj)
+    assert [a["name"] for a in tap(proj, conn, tid, "offer.pdf")["attachments"]] == ["offer.pdf"]
+    real = keystore.all_needles
+    monkeypatch.setattr(keystore, "all_needles", lambda root: {**real(root), "LATER": word})
+    tickets.log(proj, tid, "A new line", "agent:t")
+    phone_view.queue_load(proj, tid, PHONE, "m_2")
+    assert phone_view.sync_loads(proj) == [tid]
+    page = full_pages(conn, tid)[-1]
+    assert page["attachments"] == [] and [a["why"] for a in page["away"]] == ["secret"]
+    assert word not in json.dumps(phone_view.load_state(proj))
