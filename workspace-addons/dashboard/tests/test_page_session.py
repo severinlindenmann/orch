@@ -1281,6 +1281,18 @@ def test_device_link_requires_session_and_is_single_use(live):
     assert post(port, "/session", {"token": token})[0] == 403
 
 
+def test_no_device_link_to_an_address_that_did_not_open(live, monkeypatch):
+    """ORCH-5419: the button says why instead of handing out a dead link."""
+    from orch import services
+
+    root, port = live
+    cookie = session(root, port)
+    said = "Could not listen on 100.64.0.7:8791. Stop that program, then restart the dashboard."
+    monkeypatch.setattr(services, "network_problems", lambda r, name, pid: [said])
+    status, _, body = post(port, "/session/device-link", {}, {"Cookie": cookie})
+    assert status == 403 and body.decode() == said
+
+
 def test_device_link_works_from_proxy_and_replaces_previous(live):
     root, port = live
     cookie = session(root, port)

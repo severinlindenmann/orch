@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -86,7 +87,8 @@ _HOST_NAME = re.compile(rf"{_LABEL}(?:\.{_LABEL})*")  # a computer name or IPv4 
 def remote_base(root: Path, server: str) -> str | None:
     """The address other computers use for this page server when it listens for them (the dashboard's
     [dashboard] listen, listen_port and listen_name settings), read from the settings file here and never
-    taken from the add-on. None when off, without a name, or not a valid name and port."""
+    taken from the add-on. Without a name:
+    the one listen address. None when off, without either, or not a valid name and port."""
     if server != "dashboard":
         return None
     from orch import config
@@ -100,11 +102,23 @@ def remote_base(root: Path, server: str) -> str | None:
     if table.get("listen_url") not in (None, ""):  # a gateway on this computer (ORCH-4310): its address only
         return gateway_url(table.get("listen_url")) if str(table.get("listen")).startswith("127.") else None
     name, port = table.get("listen_name"), table.get("listen_port")
+    if name in (None, ""):
+        name = _single_address(table.get("listen"))  # `remote on` without --name (ORCH-5419)
     if not isinstance(name, str) or len(name) > 253 or not _HOST_NAME.fullmatch(name.lower()):
         return None
     if isinstance(port, bool) or not isinstance(port, int) or not 1024 <= port <= 65535:
         return None
     return f"http://{name.lower()}:{port}"
+
+
+def _single_address(listen: object) -> str | None:
+    """The listen setting when it is one address other computers can open: not all addresses, not this
+    computer only."""
+    try:
+        a = ipaddress.IPv4Address(listen) if isinstance(listen, str) else None
+    except ValueError:
+        return None
+    return None if a is None or a.is_unspecified or a.is_loopback else str(a)
 
 
 def gateway_url(v: object) -> str | None:
