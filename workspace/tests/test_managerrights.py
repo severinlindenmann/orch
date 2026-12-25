@@ -374,7 +374,15 @@ def test_the_words_of_a_file_on_the_ticket_count(proj, task):
     assert _do(proj, task, _wish(t))[0]["always"] == ["prod"]
 
 
-@pytest.mark.parametrize("name,data", [("plan.pdf", b"%PDF \xff\xfe\x00"), ("deploy-now.png", b"\x89PNG")])
+@pytest.mark.parametrize(
+    "name,data",
+    [
+        ("plan.pdf", b"%PDF \xff\xfe\x00"),
+        ("deploy-now.png", b"\x89PNG"),
+        ("list.png", b"Deploy it"),
+        ("a.png", b"\xff\x00"),
+    ],
+)
 def test_a_file_orch_cannot_look_into_or_with_such_a_name_asks(proj, task, name, data):
     managerrights.set_level(proj, task, "alone", ME)
     t = tickets.create(proj, "Price list", ME)
@@ -391,3 +399,14 @@ def test_a_plain_picture_does_not_ask(proj, task):
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_bytes(b"\x89PNG\xff\x00")
     assert _do(proj, task, _wish(t))[0]["how"] == "alone"
+
+
+def test_every_reason_to_ask_fits_on_one_question(proj, task):
+    managerrights.set_level(proj, task, "alone", ME)
+    config.set_dispatcher(proj, True)
+    t = tickets.create(proj, "Deploy, delete, send and raise the Manager limit", ME)
+    f = tickets.artifacts_path(proj, t["id"]) / "a.pdf"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(b"\xff\x00")
+    got = _do(proj, task, _wish(t), outside=True)[0]
+    assert got["how"] == "asked" and got["always"] == list(managerrights.ALWAYS)

@@ -48,7 +48,7 @@ WISHES_MAX = 5  # of one run
 OPEN_MAX = 3  # questions of one task that wait on one ticket
 NO_HOLDS = 7 * 24 * 3600
 TEXT_MAX = 160
-PICTURES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic")
+_PICTURE = re.compile(rb"\x89PNG|\xff\xd8\xff|GIF8|RIFF....WEBP|....ftyp(heic|heix|mif1|avif)", re.S)
 FILES_MAX = 300  # files of one ticket that are looked at
 FILE_MAX = 4 * 1024 * 1024
 OWNER_ONLY = (
@@ -331,17 +331,18 @@ def _files(root: Path, tid: str) -> tuple[list, str, bool]:
         st = f.lstat()
         if f.is_symlink() or f.is_dir():
             unread = unread or f.is_symlink()
-            marks.append([name, os.readlink(f) if f.is_symlink() else "folder"])
+            to = f.stat() if f.is_symlink() and f.exists() else st  # what a link leads to can change too
+            at = [to.st_size, to.st_mtime_ns, to.st_ctime_ns] if f.is_symlink() else "folder"
+            marks.append([name, os.readlink(f) if f.is_symlink() else "", at])
         elif n >= FILES_MAX or st.st_size > FILE_MAX or not f.is_file():  # too much to read each time
             unread = True
             marks.append([name, st.st_size, st.st_mtime_ns, st.st_ctime_ns])
         else:
             data = f.read_bytes()
             marks.append([name, hashlib.sha256(data).hexdigest()])
-            if f.suffix.lower() not in PICTURES:
-                text = data.decode("utf-8", "replace")
-                unread = unread or "\0" in text or "\ufffd" in text
-                words.append(text)
+            text = data.decode("utf-8", "replace")
+            words.append(text)
+            unread = unread or (("\0" in text or "\ufffd" in text) and not _PICTURE.match(data))
     return marks, "\n".join(words), unread
 
 
@@ -431,6 +432,7 @@ def handle(root: Path, task: str, wishes: list, *, outside: bool) -> list[dict]:
         if how == "tell":
             row["how"] = "told"
         elif how == "ask":
+            wish["unread"] = unread
             try:
                 if not _ask(root, task, act, t, wish, row["id"], held):
                     continue
@@ -503,8 +505,9 @@ def _ask(root: Path, task: str, act: Action, t: dict | None, wish: dict, wid: st
     tickets.ask(
         root, t["id"], text, [act.yes, act.no], act.yes, BY, kind=KIND,
         because=wish["why"] or None,
-        facts=[f"Always asks: {ALWAYS[k]}" for k in held]
-        + (["It read something from outside this workspace."] if wish["outside"] else []),
+        facts=(["Always asks: " + ", ".join(ALWAYS[k] for k in held)] if held else [])
+        + (["It read something from outside this workspace."] if wish["outside"] else [])
+        + (["A file on the ticket could not be checked."] if wish.get("unread") else []),
         manager={**about, "wish": wid, "seen": seen, "held": held, "why": wish["why"],
                  "outside": bool(wish["outside"])},
     )  # fmt: skip
