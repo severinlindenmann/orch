@@ -129,6 +129,13 @@ def checks() -> dict[tuple[str, str], tuple]:
         ("workflow", "ready_low"): _span(config.READY_LOW_CHOICES),
         ("workflow", "ready_fill"): _span(config.READY_FILL_CHOICES),
         ("workflow", "budget_cap_percent"): _span(config.BUDGET_CAP_CHOICES),
+        **{
+            ("workflow", k): (
+                lambda v: v == "none" or type(v) is int and v in config.WORK_LIMIT_CHOICES,
+                f'a whole number from 1 to {config.WORK_LIMIT_CHOICES[-1]}, or "none" (no limit)',
+            )
+            for k in config.WORK_LIMITS
+        },
         ("spaces", "max_helpers"): _span(config.SPACE_HELPERS_CHOICES),
         ("record", "keep_days"): (lambda v: type(v) is int, "a whole number of days"),
         ("record", "max_mb"): (lambda v: type(v) is int, "a whole number of MB"),
