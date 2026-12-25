@@ -1862,7 +1862,7 @@ MS_NEXT = {  # state value -> values it may move to (§6.2)
 }
 MS_WHERE_WORDS = {"workspace": "in the workspace", "phone": "on the phone", "browser": "in the browser", "other_workspace": "in another workspace", "orch": "by orch"}
 MS_PAIR = {"message": "text", "files": "files", "request": "text", "open_chat": "talk", "make_ticket": "delegate", "start_ticket": "start"}
-MS_COMMANDS = ("open_chat", "make_ticket", "start_ticket")
+MS_COMMANDS = ("open_chat", "make_ticket", "start_ticket", "stop_ticket")
 MS_CTRL = r"[\u0000-\u0009\u000b-\u001f\u007f-\u009f​-‏  ‪-‮⁦-⁩﻿]"
 
 
@@ -1913,7 +1913,7 @@ def ms_rest(text, summary):
 def ms_params_sha(m):
     c = m["command"]
     p = {"subtype": m["subtype"], "target": c["target"], "chat": m["chat"]}
-    for k in ("title", "task", "ticket", "members", "limits"):
+    for k in ("title", "task", "ticket", "members", "limits", "run"):
         if k in c:
             p[k] = c[k]
     return hashlib.sha256(json.dumps(p, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
@@ -1970,6 +1970,8 @@ def ms_authorize(c):
     if m.get("chat") and c.get("members") is not None and sender not in c["members"]:
         return "refused_not_member"
     kind = sender.split("_")[0] if not sender.startswith("webhook:") else "webhook"
+    if "stop_ticket" in acts and kind != "ph":
+        return "refused_pair"  # only a person's own device stops a helper (ORCH-5928)
     for a in acts:
         if kind == "ws":
             if MS_PAIR[a] not in c.get("pair", {}).get(f"{sender}>{m['to']}", []):
@@ -1993,6 +1995,9 @@ def ms_authorize(c):
         return "refused_params"
     if "expires_at" in cmd and cmd["expires_at"] <= now:
         return "refused_expired"
+    if m["subtype"] == "stop_ticket":
+        # never a card, never an Always: who may start work here may stop it (the relay does not know: may_start absent)
+        return "run" if c.get("may_start", True) else "refused_right"
     if any(ms_grant_fits(g, sender, m, now) for g in c.get("grants", [])):
         return "run"
     if kind == "ws":

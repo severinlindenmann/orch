@@ -1141,6 +1141,35 @@ def _agent(root: Path, ticket: dict, h=None) -> tuple[str | None, bool]:
     return (_who(f"agent:{name}", h)[0] if name else None), running
 
 
+def _run_view(root: Path, ticket: dict, h) -> dict | None:
+    """The run a phone may stop (ORCH-5928, message-standard.md §5.7 stop_ticket): its id, since when and the task
+    it is on. Only for a relay that takes a Stop for this workspace, never for a hidden ticket."""
+    from orch import chatstate
+
+    rec = runs.read(root, ticket["id"])
+    if not rec or runs.state(rec) == "dead" or tickets.is_hidden(ticket) or not chatstate.takes_stop(root):
+        return None
+    rid, since = str(rec.get("run") or ""), str(rec.get("started_at") or "")
+    if not re.fullmatch(r"r_[a-z0-9]{6,16}", rid) or not _TIME.fullmatch(since):
+        return None
+    out = {"id": rid, "since": since}
+    doing = next((c for c in ticket.get("checklist") or [] if c.get("state") == "doing" and not c.get("done")), None)
+    if doing and h is not None and (text := _clip(doing.get("text", ""), 120, h)):
+        out["doing"] = text
+    return out
+
+
+def _light_run(root: Path, ticket: dict) -> bool | str:
+    """What a light update says of the helper: running or not, and where the phone may stop it also which run and
+    which task, so a Stop never names a run that is over (ORCH-5928)."""
+    running = _agent(root, ticket)[1]
+    now = _run_view(root, ticket, None) if running else None
+    if not now:
+        return running
+    doing = next((c for c in ticket.get("checklist") or [] if c.get("state") == "doing" and not c.get("done")), {})
+    return f"{now['id']} {doing.get('id', '')}"
+
+
 def phone_proof(root: Path, ticket: dict) -> list[dict]:
     """Evidence marked for the phone (role result or check), newest last, from every task. Other evidence
     stays on the computer, also for Load on open (ORCH-3541: listed there by name only, why local)."""
@@ -2414,6 +2443,8 @@ def build(root: Path, ticket: dict, atts: list[dict], h=None, extra: dict | None
         "history_tail": hist,
         "attachments": atts,
     }
+    if running and (now := _run_view(root, ticket, h)):
+        view["run"] = now
     if wont:
         view["wont_do"] = wont  # steps a person declined; "done" counts only steps done with proof
     if ticket.get("started") is True:
@@ -2699,7 +2730,7 @@ def remember(root: Path, tid: str, to: str) -> None:
     except (Refused, ValueError, KeyError, OSError):
         return
     sig, status, quiet = _tasks_sig(ticket, root), ticket.get("status"), _quiet_sig(ticket)
-    running = _agent(root, ticket)[1]
+    running = _light_run(root, ticket)
 
     phones = _paired(root) if to == "phones" else [to]
 
@@ -2715,7 +2746,7 @@ def remember(root: Path, tid: str, to: str) -> None:
 LIGHT_DEBOUNCE = 5  # seconds between two light updates of one ticket
 
 
-def _light_sig(ticket: dict, running: bool | None = None) -> str:
+def _light_sig(ticket: dict, running: bool | str | None = None) -> str:
     """What a light update carries. `running` (an agent works on it now) counts since ORCH-3535: a full copy
     no longer goes when the agent starts or stops, so "<agent> is working" ends through the light update."""
     data = [
@@ -2726,7 +2757,7 @@ def _light_sig(ticket: dict, running: bool | None = None) -> str:
         bool(ticket.get("waiting_on")),
     ]
     if running is not None:
-        data.append(bool(running))
+        data.append(running if isinstance(running, str) else bool(running))
     return hashlib.sha256(json.dumps(data).encode()).hexdigest()[:16]
 
 
@@ -2746,6 +2777,8 @@ def light_view(root: Path, ticket: dict) -> dict:
         "status": _status(ticket),
         "running": running,
     }
+    if running and (now := _run_view(root, ticket, h)):
+        view["run"] = now
     if ticket.get("started") is True:
         view["started"] = True
     if agent:
@@ -2771,7 +2804,7 @@ def _paired(root: Path) -> list[str]:
     return [p["id"] for p in phones if str(p.get("id", "")).startswith("ph_")]
 
 
-def _listed_now(state: dict, ticket: dict, ph: str, now: float, running: bool | None = None) -> None:
+def _listed_now(state: dict, ticket: dict, ph: str, now: float, running: bool | str | None = None) -> None:
     """A message with this ticket reached phone `ph`: the phone lists it now (its list is the newest update
     per ticket), so it gets light updates from here on. The relay took a message for `ph`, so a light backoff
     of that phone ends too (a passing refusal must not keep a phone's list stale for long)."""
@@ -2786,7 +2819,7 @@ def _listed_now(state: dict, ticket: dict, ph: str, now: float, running: bool | 
 
 
 def _set_light_baseline(
-    state: dict, ticket: dict, ph: str | None, now: float, running: bool | None = None
+    state: dict, ticket: dict, ph: str | None, now: float, running: bool | str | None = None
 ) -> None:
     """The phone got a full view of this ticket now: what it carried is the baseline for light updates."""
     if ph and ph.startswith("ph_"):
@@ -2818,7 +2851,7 @@ def sync_light(root: Path, now: float | None = None) -> list[tuple[str, str]]:
     before = load_state(root)
     listed_ids = {tid for ph, ids in before.get("synced", {}).items() if ph in paired for tid in ids}
     all_ = ticketindex.load(root, sorted(listed_ids & recent))
-    running = {tid: _agent(root, t)[1] for tid, t in all_.items()}  # read before the lock
+    running = {tid: _light_run(root, t) for tid, t in all_.items()}  # read before the lock
     due: list[tuple[str, str, dict, str]] = []
 
     def claim(state):
@@ -3597,7 +3630,7 @@ def sync_open(root: Path, now: float | None = None) -> list[str]:
                 break  # the relay is away or refuses this phone: the next pull tries again
             have.add(t["id"])
 
-            running = _agent(root, t)[1]
+            running = _light_run(root, t)
 
             def mark(st, ph=ph, t=t, running=running):
                 _listed_now(st, t, ph, time.time(), running)

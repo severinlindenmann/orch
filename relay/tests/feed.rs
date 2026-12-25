@@ -1199,9 +1199,9 @@ async fn whoami_and_refresh_always_say_the_relay_serves_fanout() {
     let t = start().await;
     let w = t.add_ws("Serves").await;
     let (s, me) = t.call(&w, "GET", "/v1/whoami", None).await;
-    assert_eq!((s, &me["serves"]), (200, &json!(["fanout", "chat_seq"])));
+    assert_eq!((s, &me["serves"]), (200, &json!(["fanout", "chat_seq", "stop_ticket"])));
     let (s, snap) = t.call(&w, "GET", "/v1/refresh", None).await;
-    assert_eq!((s, &snap["serves"]), (200, &json!(["fanout", "chat_seq"])));
+    assert_eq!((s, &snap["serves"]), (200, &json!(["fanout", "chat_seq", "stop_ticket"])));
     let (s, _) = t
         .admin_json("PUT", "/admin/api/fanout", Some(json!({"on": false})))
         .await;
@@ -1479,7 +1479,7 @@ async fn a_signed_note_keeps_the_hosts_seq_and_a_read_mark_up_to_it_is_taken() {
     assert_eq!(s, 201, "{v}");
     let browser = device(&t, &[&a], "browser", Some(42)).await;
     let (s, me) = t.call(&a, "GET", "/v1/whoami", None).await;
-    assert_eq!((s, &me["serves"]), (200, &json!(["fanout", "chat_seq"])));
+    assert_eq!((s, &me["serves"]), (200, &json!(["fanout", "chat_seq", "stop_ticket"])));
     // the item signed without `seq`, the host's `seq` on top
     let signed_note = |seq: i64| {
         let mut m = note(&a, seq);

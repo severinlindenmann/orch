@@ -578,6 +578,15 @@
           }
         },
         "running": { "type": "boolean", "description": "An agent runs on the ticket now (the phone says \"Goes in after this step\"), else \"Saved for the next run\"." },
+        "run": {
+          "type": "object", "additionalProperties": false, "required": ["id", "since"],
+          "description": "Optional, full and light (ORCH-5928): the run a phone may stop with the command stop_ticket. Only while running is true, and only to a relay whose serves has stop_ticket. since = when the helper started; doing = the task it is on. No run = no Stop button.",
+          "properties": {
+            "id": { "type": "string", "pattern": "^r_[a-z0-9]{6,16}$" },
+            "since": { "type": "string", "format": "date-time", "pattern": "Z$" },
+            "doing": { "type": "string", "minLength": 1, "maxLength": 120 }
+          }
+        },
         "checklist": {
           "type": "array", "maxItems": 200,
           "items": {

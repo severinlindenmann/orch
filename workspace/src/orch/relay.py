@@ -5858,6 +5858,9 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
         try:
             from orch import commands
 
+            if commands.is_stop(m):
+                _stop_now(root, m)
+                continue
             if commands.is_command(m):
                 # a v2 command (ORCH-2622): checked and recorded, then it goes on in the form the allow path
                 # reads, so the person is asked or an Always lets it run exactly as for every hand-over
@@ -8174,6 +8177,30 @@ def _answer_loads(root: Path, msgs: list[dict]) -> bool:
     return all(m["id"] in done for m in loads)
 
 
+def _stop_now(root: Path, m: dict) -> None:
+    """A phone's Stop (ORCH-5928): done in the call that got it, and the phones hear at once how it went. What
+    cannot be written now stays not seen, so the next pull takes it (the same Stop twice stops once)."""
+    from orch import commands
+
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+        if m["id"] in seen(root):
+            return
+        why = commands.stop_run(root, m)
+        diag.log("relay.stop_from_phone", root=root, id=str(m["id"]), note=why)
+        with locked(root):
+            _mark_seen(root, m["id"])  # last
+    with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
+        commands.sync(root)
+
+
+def _take_stops(root: Path, msgs: list[dict]) -> None:
+    from orch import commands
+
+    for m in msgs:
+        if commands.is_stop(m):
+            _stop_now(root, m)
+
+
 def _is_words(m: dict) -> bool:
     """A phone's text with words for a ticket or Chat: no opened ticket, Move, Inbox action or share."""
     body = m.get("body")
@@ -8198,6 +8225,7 @@ def _texts_now(root: Path) -> bool:
         got, _ = _pull(root, 0)
     except (Refused, OSError):
         return False
+    _take_stops(root, got)
     _answer_loads(root, got)
     _take_texts(root, got)
     return True
@@ -8231,6 +8259,7 @@ def since(root: Path, seq: int, wait: int = 0) -> dict:
         left = 0 if [e for e in _read_arrivals(root) if e["seq"] > seq] else wait
         while True:
             got, _ = _pull(root, left)
+            _take_stops(root, got)
             only_loads = _answer_loads(root, got)
             _take_texts(root, got)
             # a person opens one ticket after the other: listen on, without the seconds of work above again
