@@ -35,7 +35,9 @@ def test_old_questions_on_a_closed_ticket_are_left_alone(ws, status):
 
 
 def test_own_question_on_a_closed_ticket_is_still_taken_back(ws):
-    add_ticket(ws, "t_own00001", status="dropped", questions=[_question(asked_by="agent:automation")])
+    # a pass reads a closed ticket only when it holds this add-on's data (ORCH-5741)
+    mine = {"automation": {"recurring": True}}
+    add_ticket(ws, "t_own00001", status="dropped", ext=mine, questions=[_question(asked_by="agent:automation")])
     Scheduler(ws).close_paused(T())
     assert [w[:4] for w in _writes(ws)] == [["ask", "t_own00001", "--take-back", "q1"]]
 
