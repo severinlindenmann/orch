@@ -73,7 +73,14 @@ its queue group, so a break of workspace messaging is red before the merge. The 
 add-on's code, the relay contracts and the flows themselves. The servers' build comes from a cache that only a run
 on develop writes, so the push to develop that changes the relay path runs the job too. The phone walk in the iOS
 Simulator stays nightly and by hand (`w2w-phone.yml`). With `group_check = local` such a group is checked on GitHub
-(`W2W` in `scripts/ci_light.py`). The heavy jobs run once in the queue group only: the workspace parts (Linux, and Windows for file,
+(`W2W` in `scripts/ci_light.py`). A pull request that touches the relay path or the dashboard (filter `story`: the
+dashboard add-on's code, the master library, the story's own files) also runs the story run MSG-STORY (ORCH-5736,
+`e2e-story.yml`): one ticket from New ticket to Done across two workspaces, every person step a click in the real
+dashboard page, at 1280 and at 390 wide. It is **shown**: its story step is `continue-on-error`, a red story is a
+warning with the report and the pictures (artifact `story-run`), and the final ci check does not need the job. It
+never runs in a queue group, so a group gets no job more. The nightly full e2e runs it in part `long`, and there a
+red story is a red run. Making it required on pull requests, or running it in queue groups, is the owner's choice.
+The heavy jobs run once in the queue group only: the workspace parts (Linux, and Windows for file,
 process or path code), the page smoke, the add-on suites and click-throughs, clock, relay, publish and transcription.
 
 The merge queue can run `python scripts/ci_light.py --rules` (the whole-tree checks above that take seconds) on a
@@ -139,6 +146,7 @@ Increasing `max_group` does not help a PR that must run alone.
 | CLI smoke, Windows + macOS | required (R3.4) | required, always | | | required |
 | e2e smoke (5 minutes) | required (R3.4) | required, always | | | required |
 | workspace-to-workspace flows MSG-A to MSG-G on a local relay (`e2e-w2w` workflow, one job, about 6 minutes; ORCH-2552) | required when it touches the relay path (R3.4) | required when it touches the relay path | runs when it touches the relay path, also when proven (it writes the build cache) | in the full e2e | required |
+| story run MSG-STORY: one ticket from New ticket to Done across two workspaces, by clicks in both dashboards, at 1280 and 390 (`e2e-story` workflow, one job, about 6 minutes, 11 when the build cache is gone; ORCH-5736) | shown when it touches the relay path or the dashboard | not run | | in the full e2e (part `long`) | shown |
 | add-on suites (with `sync-windows`: the Backup add-on's Windows tests on a GitHub Windows runner, ORCH-3869) | in light (changed add-ons only) | required, always | runs unless proven | | required |
 | page smoke (Focus and Insights pages, Focus click-through with axe-core: a serious or critical finding fails, #2420) | (ORCH-1118 q6) | required, always | runs, also when proven (ORCH-1457) | | required |
 | dashboard click-throughs | in light (changed add-ons only) | required, always | runs unless proven | | required |
@@ -149,7 +157,7 @@ Increasing `max_group` does not help a PR that must run alone.
 | mobile | required (smoke set) | not run (owner, 20 Nov: ORCH-1118) | runs, full suite, also when proven | runs, with phone UI tests | required |
 | brand (words, tokens, CI time limits, Windows-safe paths: ORCH-872) | in light | required, always | runs unless proven | runs | required |
 | full e2e (`e2e` workflow, 03:17 UTC in winter, started by orch: see below; two jobs, `e2e (1/2)` = `rest` and `e2e (2/2)` = `long`, each under the 60-minute limit: `e2e/parts.py`, ORCH-2399) | | | | runs | |
-| perf at 10,000 seeded tickets (`perf` workflow: commands, pages, idle minute with the dashboard's share of one processor, ORCH-2507; nightly 02:41 UTC (started by orch, ORCH-3137) against the owner's limits in `e2e/perf/limits.json`, ORCH-525; a queue group that touches `workspace/`, `workspace-addons/` or `e2e/perf/` fails only on more than 30% slower than develop's numbers, R8.3, ORCH-1609: per row the slowest of develop's three newest perf runs, because one develop run is one machine: against develop's newest run from a fast one the same group measured Search at +36% (red) and then +26% (green) on 4 Dec, ORCH-3112; develop's times are first rewritten for the speed of the runner at hand, measured by a fixed piece of work on every perf run: `scripts/perf_calibrate.py`, ORCH-2399) | | required, when it touches orch | | runs | |
+| perf at 10,000 seeded tickets (`perf` workflow: commands, pages, idle minute with the dashboard's share of one processor, ORCH-2507; nightly 02:41 UTC (started by orch, ORCH-3137) against the owner's limits in `e2e/perf/limits.json`, ORCH-525; a queue group that touches `workspace/`, `workspace-addons/` or `e2e/perf/` fails only on more than 30% slower than develop's numbers, R8.3, ORCH-1609: per row the slowest of develop's three newest perf runs, because one develop run is one machine: against develop's newest run from a fast one the same group measured Search at +36% (red) and then +26% (green) on 4 Dec, ORCH-3112; develop's times are first rewritten for the speed of the runner at hand, measured by a fixed piece of work on every perf run: `scripts/perf_calibrate.py`, ORCH-2399; its `own-load` job, nightly and by hand only, measures the processor and memory of all of orch's own processes while stand-in helpers work and while nothing goes on, `e2e/perf/own_load.py`, and fails on more than 30% above develop's three newest good runs, ORCH-5741) | | required, when it touches orch | | runs | |
 
 On a pull request and a release, a check runs only when the change touches files it reads (paths filter in
 `ci.yml`); a skipped check counts as passed. "Always" = a queue group runs it whatever files it touches. Queue groups run no macOS part
@@ -316,8 +324,6 @@ ci.yml's `route` job (`scripts/mac_route.py`) decides once per run:
 - **The phone suite by hand**: `gh workflow run mobile.yml --ref <branch>` runs the full suite on a branch;
   `-f only="OrchMobileUITests/<Class>" -f iterations=20` runs the named tests that often and stops at the first
   failure (to hunt a flaky test).
-  `-f quarantined=true` also runs the quarantined phone tests (now: the ticket chat attachments test, whose app
-  hang after "Send photo" is not found yet, ORCH-2572).
 
 - **Only trusted runs**: a push to develop, the nightly run, a manual run and a release pull request (into main, from
   a branch of this repository). Pull requests into develop, merge queue groups and every pull request from a fork

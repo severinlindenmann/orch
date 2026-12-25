@@ -219,10 +219,11 @@ def _record_hook(argv: list[str]) -> int:
         dog.cancel()
 
 
-def is_work_check_hook(argv: list[str]) -> bool:
-    """`orch work-check --hook <tool>`: the tool's prompt and stop hook. It only adds a reminder line, so
-    while orch updates it prints nothing and exits 0 (ORCH-3068): exit 3 showed a hook error each turn."""
-    return argv[:1] == ["work-check"] and "--hook" in argv
+def is_tool_hook(argv: list[str]) -> bool:
+    """`orch work-check --hook <tool>` (the tool's prompt and stop hook) and `orch protected-check --hook
+    <tool>` (its before-command hook): both end with exit 0 always. While orch updates they print nothing
+    and exit 0 (ORCH-3068, ORCH-5598): exit 3 showed a hook error each turn. Copied into the stand-in."""
+    return argv[:1] in (["work-check"], ["protected-check"]) and "--hook" in argv
 
 
 STAND_IN_MAIN = """
@@ -235,7 +236,7 @@ def main():
             return 2
         sys.stderr.write("orch: nothing was recorded.\\n")
         return 0
-    if argv[:1] == ["work-check"] and "--hook" in argv:  # a tool's reminder hook: silent, never an error
+    if is_tool_hook(argv):  # a tool's reminder or before-command hook: silent, never an error
         return 0
     text = "orch is still updating, try again in a moment."
     try:  # the same line as orch_entry while the finisher holds the marker: its step and time (ORCH-4096)
@@ -289,11 +290,11 @@ def stand_in_source() -> str:
         "import os\nimport stat\nimport sys\nimport time\nfrom pathlib import Path\n\n"
         f"MAX_AGE = {MAX_AGE!r}\nREINSTALL = {reinstall!r}\n\n\n"
     )
-    parts = [inspect.getsource(f) for f in (*STAND_IN_PARTS, is_record_hook)]
+    parts = [inspect.getsource(f) for f in (*STAND_IN_PARTS, is_record_hook, is_tool_hook)]
     return head + "\n\n".join(parts) + STAND_IN_MAIN
 
 
-STAND_IN_TAG = "orch_entry stand-in v5; no package owns it"
+STAND_IN_TAG = "orch_entry stand-in v6; no package owns it"
 STAND_IN_PTH = "zz-orch-stand-in.pth"
 
 
@@ -374,7 +375,7 @@ def main():
         return _record_hook(argv)
     homes = home_candidates()
     if any(updating(home) for home in homes):
-        if is_work_check_hook(argv):
+        if is_tool_hook(argv):
             return 0
         # a tool's hook never waits (the tool call would hang); everything else waits out the short swap
         limit = 0.0 if "--hook" in argv else wait_limit()

@@ -385,7 +385,13 @@ def sync_enabled(root: Path) -> bool:
     required."""
     if root is None:
         raise TypeError("history.sync_enabled needs the workspace root")
-    root = Path(root)
+    from orch import ticketindex
+
+    # asked for every ticket whose lines are read: hundreds of times per state build (ORCH-5741)
+    return ticketindex.once("sync_enabled", root, lambda: _sync_enabled(Path(root)))
+
+
+def _sync_enabled(root: Path) -> bool:
     rp = os.path.realpath(root)
     if _ENABLED.get(rp) is True:
         return True

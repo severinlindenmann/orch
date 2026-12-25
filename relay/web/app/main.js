@@ -4,7 +4,7 @@
 
   function go(kind, id) {
     if (V.sending) return;
-    if (kind !== V.kind || id !== V.id) { V.staged = []; V.sendId = null; V.mentions = []; stopRec(true); }
+    if (kind !== V.kind || id !== V.id) { V.staged = []; V.sendId = null; V.mentions = []; V.newsOff = null; stopRec(true); }
     V.kind = kind; V.id = id || null; V.gen += 1;
     if (kind === 'ticket') { D.thread = []; render(); loadThread().then(render).catch((x) => { if (x instanceof Cut) cut(); }); return; }
     if (kind === 'settings') loadSettings();
@@ -132,6 +132,7 @@
     if (moreClick(e, el, d)) return; // step 4's parts (more.js)
     if (d.signin !== undefined) return signIn();
     if (d.connRetry !== undefined) { F.tries = 0; return feedLive(); }
+    if (d.older !== undefined) return loadOlder();
     if (d.tab) return setTab(d.tab);
     if (d.go) { $$('details[open]').forEach((x) => { x.open = false; }); if (d.go === 'settings' && matchMedia('(max-width:720px)').matches) return setTab('settings'); return go(d.go); }
     if (d.openChat) return go('chat', d.openChat);
@@ -165,6 +166,7 @@
     if (d.notifySet !== undefined) return el.getAttribute('aria-checked') === 'true' ? notifyOff(false) : notifyOn();
     if (d.set === 'mute_all') return patchSettings({ mute_all_until: el.getAttribute('aria-checked') === 'true' ? null : 'forever' });
     if (d.set === 'swiss_german') return patchSettings({ swiss_german: el.getAttribute('aria-checked') !== 'true' });
+    if (d.newsSet) return newsSet(d.newsSet === 'on');
     if (d.sharedSet !== undefined) return setShared(el.getAttribute('aria-checked') !== 'true');
     if (d.picture) {
       const u = blobUrl(d.picture); if (!u) return;
@@ -302,7 +304,7 @@
     openFromHash();
     const me = await meWeb();
     if (me && me.kind === 'web') return startWeb(me, false);
-    if (me === OFFLINE && hadWeb()) return startOffline();
+    if (me === OFFLINE && keptWeb()) return startOffline();
     if (DEV && !DEV.web) { await startApp(false); return oldLinkNote(); }
     if (hadWeb()) return cut();
     setState(hadInvite ? 'used' : 'signin');

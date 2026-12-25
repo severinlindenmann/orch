@@ -693,6 +693,7 @@ fn ws_read(
                 taken.refuse_other()?;
                 m["via"] = json!({"by": "workspace"});
                 store_checked(c, key, &mut m, digest, chk)?;
+                crate::news::kept(crate::news::dashboard_read(c, me, &chat_id));
                 Ok(m)
             }
         }
@@ -828,6 +829,7 @@ async fn device_send(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> 
                     Out::V2(mut m) => {
                         m["envelope"] = env;
                         store_once(&c, &app.key, &m, &digest)?;
+                        crate::news::kept(crate::news::own_line(&c, &pid, &m));
                         (StatusCode::CREATED, Json(json!({"id": m["id"]}))).into_response()
                     }
                     Out::V1(_) => {
@@ -883,6 +885,7 @@ fn device_read(
                 m["via"] = json!({"by": kind, "person": reader, "verified": true});
                 m["envelope"] = env;
                 store_once(c, key, &m, digest)?;
+                crate::news::kept(crate::news::chat_read(c, pid, s(&m, "to"), &chat_id));
                 (
                     StatusCode::CREATED,
                     Json(json!({"id": m["id"], "read_up_to": n})),
@@ -1070,6 +1073,16 @@ fn settle(
         "INSERT INTO phone_client_ids(phone,client_id,msg_id) VALUES(?1,?2,?3)",
         params![pid, cid, w["id"].as_str()],
     )?;
+    if !is_cmd {
+        let accepts = s(&item, "subtype") == "review" && s(&w["answer"], "option") == "accept";
+        crate::news::kept(crate::news::own_answer(
+            &tx,
+            pid,
+            &owner,
+            item["ticket"]["id"].as_str(),
+            accepts,
+        ));
+    }
     // the relay's own state of the item, from its owner, labelled by the `relay` envelope field (§12.3)
     let mut state = json!({"of": rt});
     for (k, v) in st.as_object().unwrap() {
@@ -1160,7 +1173,7 @@ async fn feed(
     State(app): State<AppState>,
     h: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> Res<Json<Value>> {
+) -> Res<crate::packed::Packed> {
     let limit = q
         .get("limit")
         .and_then(|l| l.parse::<usize>().ok())
@@ -1170,7 +1183,8 @@ async fn feed(
     let c = app.db.lock().unwrap();
     let (pid, _, _) = auth::phone(&c, &h)?;
     let (items, next, more) = page(&c, &app.key, &pid, after, limit)?;
-    Ok(Json(
+    Ok(crate::packed::packed(
+        &h,
         json!({"items": items, "next": next.map(encode_cursor), "more": more}),
     ))
 }
