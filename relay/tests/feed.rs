@@ -285,6 +285,60 @@ async fn a_device_reads_only_its_own_feed() {
     assert!(ids(&feed(&t, &mine, "").await).is_empty());
 }
 
+/// ORCH-5034: nothing is stored for an unlinked workspace (ORCH-2798), so a device's answer to its request is
+/// refused: not stored, not settled.
+#[tokio::test]
+async fn an_unlinked_workspace_gets_no_answer_from_a_device() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let phone = device(&t, &[&a], "phone", Some(1)).await;
+    let q = request(&a);
+    assert_eq!(post(&t, &a, &q).await.0, 201);
+    // what the idle sweep does to a workspace that stayed silent past its limit
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE workspaces SET token_hash='', unlinked_at=1, idle_warned_at=NULL WHERE id=?1",
+            [&a.id],
+        )
+        .unwrap();
+    let to_a = || -> i64 {
+        let c = t.app.db.lock().unwrap();
+        c.query_row(
+            "SELECT COUNT(*) FROM messages WHERE to_addr=?1",
+            [&a.id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let before = to_a();
+    let (s, v) = dsend(
+        &t,
+        &phone,
+        &answer(
+            &phone,
+            &a,
+            &q,
+            "start",
+            "0b0c3f5e-6f3a-4d2b-9c41-2f0a8e7d6c5b",
+        ),
+    )
+    .await;
+    assert_eq!(s, 403, "{v}");
+    assert!(v.to_string().contains("unlinked"), "{v}");
+    assert_eq!(to_a(), before, "nothing is stored for it");
+    let settled: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM item_state", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(settled, 0, "nothing is settled");
+}
+
 #[tokio::test]
 async fn the_relay_settles_at_once_and_fans_out_first_wins() {
     let t = start().await;
@@ -472,12 +526,12 @@ async fn the_owner_overrides_with_a_higher_rev_and_nothing_moves_back() {
     .await;
     assert_eq!(s, 409, "{v}");
     assert_eq!(v["settled"]["value"], "expired");
-    // only the item's owner writes its state
+    // only the item's owner writes its state; for a workspace that never had the item it does not exist (ORCH-4843)
     let b = t.add_ws("Other").await;
     let mut st = owner_state(&b, &q, "answered", 9);
     st["chat"] = "c_otherchat0000001".into();
     let (s, v) = post(&t, &b, &st).await;
-    assert_eq!(s, 403, "{v}");
+    assert_eq!(s, 404, "{v}");
 }
 
 #[tokio::test]
@@ -1021,6 +1075,52 @@ async fn the_live_stream_resumes_after_last_event_id() {
     assert!(ended.is_ok(), "the stream ends when the device is cut");
 }
 
+/// ORCH-4939: an old-format message is no feed item, but the open stream says at once that something came; not for a
+/// workspace that is not on the device's list, nor for a new-format item (that one is the event itself).
+#[tokio::test]
+async fn the_live_stream_says_when_an_old_format_message_came() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let other = t.add_ws("Board room").await;
+    let browser = device(&t, &[&a], "browser", Some(2)).await;
+    let old = |w: &Ws, n: i64| {
+        json!({"schema": "orch.msg/1", "id": format!("m_{n:016}"), "from": w.id, "to": "phones", "type": "text",
+            "created_at": "2026-12-22T09:00:00Z", "body": {"text": "Hello"}})
+    };
+    assert_eq!(post(&t, &a, &old(&a, 1)).await.0, 201); // before the stream: the page has read it
+    let r = t
+        .http
+        .get(format!("{}/v1/feed/live", t.base))
+        .header("X-Orch-Phone", &browser.id)
+        .header("Authorization", format!("Bearer {}", browser.token))
+        .header("Origin", "https://relay.test")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let mut s = r.bytes_stream();
+    let mut buf = String::new();
+    assert_eq!(post(&t, &other, &old(&other, 2)).await.0, 201);
+    let one = note(&a, 1);
+    post(&t, &a, &one).await;
+    // the first event is the new-format item: nothing was said about the two before it
+    assert_eq!(
+        next_event(&mut s, &mut buf).await["message"]["id"],
+        one["id"]
+    );
+    assert_eq!(post(&t, &a, &old(&a, 3)).await.0, 201);
+    let block = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !buf.contains("\n\n") {
+            buf.push_str(&String::from_utf8_lossy(&s.next().await.unwrap().unwrap()));
+        }
+        buf.clone()
+    })
+    .await
+    .expect("said within 2 s");
+    assert!(block.contains("event: changed"), "{block}");
+    assert!(!block.contains("id:"), "the cursor stays: {block}");
+}
+
 #[test]
 fn the_schema_change_runs_twice_without_harm() {
     let dir = tempfile::tempdir().unwrap();
@@ -1141,6 +1241,121 @@ async fn an_item_to_the_person_is_pushed_to_their_phones() {
         all.contains("Plan ready. Start work?") && !all.contains("secret part"),
         "{all}"
     );
+}
+
+/// One event, one notification (relay-api.md "Push"): a ticket that enters Review sends its "Ready for your review"
+/// text and then the review question. The question is silent when that text reached the phone, and is the
+/// notification when the text was over the text budget: always exactly one, never none.
+#[tokio::test]
+async fn a_ticket_in_review_is_pushed_once_never_twice_and_never_not_at_all() {
+    let t = start().await;
+    let a = t.add_ws("Reviews").await;
+    let mine = device(&t, &[&a], "phone", Some(33)).await;
+    let body = json!({"apns_token": "ab".repeat(32), "sandbox": true});
+    let (s, _) = t
+        .phone(&mine.auth(), "POST", "/v1/phone/push", Some(body))
+        .await;
+    assert_eq!(s, 204);
+    let ready = |n: i64| {
+        let mut m = note(&a, n);
+        m["subtype"] = "update".into();
+        m["body"] = json!({"update": {"kind": "result"}});
+        m["summary"] = "Ready for your review: Order the pots".into();
+        m["ticket"] = json!({"id": "t_pots01", "owner": a.id});
+        m
+    };
+    let review = || {
+        let mut q = request(&a);
+        q["subtype"] = "review".into();
+        q["request"].as_object_mut().unwrap().remove("question_id");
+        q["body"] = json!({"question_id": "review-1", "review": true, "round": 1});
+        q["ticket"] = json!({"id": "t_pots01", "owner": a.id});
+        q
+    };
+    let text = ready(1);
+    assert_eq!(post(&t, &a, &text).await.0, 201);
+    assert_eq!(post(&t, &a, &review()).await.0, 201);
+    {
+        let sent = t.push.sent.lock().unwrap();
+        assert_eq!(sent.len(), 1, "one ticket in Review, two pushes: {sent:?}");
+        assert_eq!(sent[0].2["text_id"], text["id"]);
+    }
+    // a second round at once: its text is over the budget (1 text per 10 s), so the question is the push
+    assert_eq!(post(&t, &a, &ready(2)).await.0, 201);
+    let q = review();
+    assert_eq!(post(&t, &a, &q).await.0, 201);
+    let sent = t.push.sent.lock().unwrap();
+    assert_eq!(
+        sent.len(),
+        2,
+        "no push at all for the second round: {sent:?}"
+    );
+    assert_eq!(sent[1].2["message_id"], q["id"]);
+}
+
+/// ORCH-5808: "Done" texts have a text budget of their own, so a run of them never silences a text that waits for
+/// the person. Over that budget a "Done" text stays silent, and it never takes the place of another one.
+#[tokio::test]
+async fn done_texts_never_use_up_the_budget_of_a_text_that_needs_the_person() {
+    let t = start().await;
+    let a = t.add_ws("Finishes").await;
+    let mine = device(&t, &[&a], "phone", Some(35)).await;
+    let body = json!({"apns_token": "ab".repeat(32), "sandbox": true});
+    let (s, _) = t
+        .phone(&mine.auth(), "POST", "/v1/phone/push", Some(body))
+        .await;
+    assert_eq!(s, 204);
+    let done = |n: i64| {
+        let mut m = note(&a, n);
+        m["subtype"] = "update".into();
+        m["body"] = json!({"update": {"kind": "result"}});
+        m["summary"] = "Done: Order the pots".into();
+        m
+    };
+    let (first, second) = (done(1), done(2));
+    assert_eq!(post(&t, &a, &first).await.0, 201);
+    assert_eq!(post(&t, &a, &second).await.0, 201);
+    let mut waits = note(&a, 3);
+    waits["summary"] = "PIL-7 waits for your check.".into();
+    assert_eq!(post(&t, &a, &waits).await.0, 201);
+    let sent = t.push.sent.lock().unwrap();
+    let ids: Vec<&Value> = sent.iter().map(|p| &p.2["text_id"]).collect();
+    assert_eq!(
+        ids,
+        [&first["id"], &waits["id"]],
+        "the second Done text is over its budget, the one that waits is not"
+    );
+}
+
+/// What orch says back about an answer the person just gave ("Got it") is never pushed, on the one feed too.
+#[tokio::test]
+async fn the_reply_to_the_persons_own_answer_is_not_pushed() {
+    let t = start().await;
+    let a = t.add_ws("Replies").await;
+    let mine = device(&t, &[&a], "phone", Some(34)).await;
+    let body = json!({"apns_token": "ab".repeat(32), "sandbox": true});
+    let (s, _) = t
+        .phone(&mine.auth(), "POST", "/v1/phone/push", Some(body))
+        .await;
+    assert_eq!(s, 204);
+    for (i, (field, v)) in [
+        ("review_result", json!({"result": "applied"})),
+        (
+            "proposal_result",
+            json!({"result": "decided", "answer": "make"}),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut m = note(&a, i as i64 + 1);
+        m["summary"] = "Got it".into();
+        m["body"] = json!({field: v});
+        let (s, v) = post(&t, &a, &m).await;
+        assert_eq!(s, 201, "{v}");
+        let sent = t.push.sent.lock().unwrap();
+        assert!(sent.is_empty(), "{field} was pushed: {sent:?}");
+    }
 }
 
 /// Read-aloud and mute after the cut-over (ORCH-2836): a workspace text with a speak hint now lives only in the
@@ -1484,7 +1699,13 @@ async fn files_of_a_v2_message_reach_its_receivers_and_a_phones_upload_stays() {
     );
     {
         let c = t.app.db.lock().unwrap();
-        orch_relay::store::purge(&c, t.dir.path(), orch_relay::util::now() + 25 * 3600).unwrap();
+        orch_relay::store::purge(
+            &c,
+            &t.app.key,
+            t.dir.path(),
+            orch_relay::util::now() + 25 * 3600,
+        )
+        .unwrap();
     }
     assert_eq!(
         raw_status(&t, ("X-Orch-Workspace", &b.id, &b.token), &wpath).await,

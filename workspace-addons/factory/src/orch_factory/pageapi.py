@@ -238,11 +238,31 @@ def _held_words(why):
     return TICKET_REF.sub("it", text)
 
 
-def _waiting(ticket, d, held=None, watcher=True, stuck=False):
+PAUSED_WORDS = (
+    "automation is paused"  # core's refusal of a start while paused (brake.PAUSED_REFUSAL), in any case
+)
+
+
+def _paused(root):
+    """{"reason": str} while automation is paused in this workspace (`orch pause`, core's brake), else None. The page
+    says it at once, not only after core refused the first start (ORCH-5113). A plain file read, never an error."""
+    try:
+        from orch import brake
+
+        rec = brake.paused(Path(root))
+    except Exception:  # noqa: BLE001 - no core in this Python, or an unreadable file: nothing to say
+        return None
+    if rec is None:
+        return None
+    return {"reason": _text(rec.get("reason"), 200).rstrip(". ")}
+
+
+def _waiting(ticket, d, held=None, watcher=True, stuck=False, paused=False):
     """Why no helper works on a started run right now (ORCH-277), or None while one works (the order or a crew
     ticket is Working) or when the order is no started run. {"kind", "task"?, "until"?, "why"?}; the page words it:
     you (a question or a result waits for the person), time (a ticket waits until a time), ticket (a crew ticket waits
-    on something else), held (core did not start the manager: the computer is busy, the helper limit ...), watcher
+    on something else), paused (automation is paused in this workspace, so nothing starts; "you" then carries
+    "paused": true, as an answer alone moves nothing on), held (core did not start the manager: the computer is busy, the helper limit ...), watcher
     (the workspace's Factory process is not running, so nothing wakes the manager; the summary adds the workspace's
     name so the page can say where it is started again), starting (the next stage is about to start), idle."""
     if d["phase"] != "started" or d["kind"] != "run" or d["shipped"] or ticket.get("status") == "dropped":
@@ -254,11 +274,14 @@ def _waiting(ticket, d, held=None, watcher=True, stuck=False):
     def title(slug):
         return _text(d["tasks"].get(slug, {}).get("title")) or None
 
+    you = {"kind": "you", "paused": True} if paused else {"kind": "you"}
     if d["open"] or _results(d) or _plain_questions(ticket):  # Factory's own superseded asks do not count
-        return {"kind": "you"}
+        return you
     for slug, t in crew:
         if _open_asks(t):
-            return {"kind": "you", "task": title(slug)}
+            return {**you, "task": title(slug)}
+    if paused and watcher:  # with the watcher off, turning automation on again would not move it on
+        return {"kind": "paused"}
     for task, t in [(None, ticket), *crew]:
         w = _waits_on(t)
         if w is None:
@@ -267,7 +290,9 @@ def _waiting(ticket, d, held=None, watcher=True, stuck=False):
         if w.get("kind") == "time" and isinstance(w.get("until"), str):
             return {"kind": "time", "task": name, "until": w["until"]}
         return {"kind": "ticket", "task": name}
-    if held:
+    if (
+        held and PAUSED_WORDS not in str(held.get("why")).lower()
+    ):  # a pause that is over is no reason any more
         return {"kind": "held", "why": _held_words(held.get("why")), "since": held.get("at")}
     if not watcher:
         return {"kind": "watcher"}
@@ -328,7 +353,7 @@ def _eta(d, proposal):
     return eta
 
 
-def _summary(ticket, d, root=None, held=None, watcher=True, stuck=False, workspace=None):
+def _summary(ticket, d, root=None, held=None, watcher=True, stuck=False, workspace=None, paused=False):
     """One order summary from a derived state `d`. `held`: the watcher's kept reason why core did not start the
     manager; `watcher`: whether the Factory watcher runs; `workspace`: this workspace's shown name."""
     leads = _lead(d)
@@ -364,6 +389,7 @@ def _summary(ticket, d, root=None, held=None, watcher=True, stuck=False, workspa
         if latest["q"].get("answer") is None:
             open_ = _open_question(latest)
     stage = "shipped" if phase == "shipped" else (d["stage"] if started_run else None)
+    working, planning = _working(root, ticket, phase)
     out = {
         "id": ticket["id"],
         "title": _text((proposal or {}).get("title") or ticket.get("title") or "Untitled") or "Untitled",
@@ -376,7 +402,9 @@ def _summary(ticket, d, root=None, held=None, watcher=True, stuck=False, workspa
         "due": (proposal or {}).get("due"),
         "open": open_,
         "owner_min": ((proposal or {}).get("time") or {}).get("owner_min"),
-        "working": _working(root, ticket, phase),
+        "working": working,
+        "planning": planning,
+        "signin": _waits_for_signin(ticket),
         "agent_draft": _agent_draft(ticket, d.get("store")),
         "draft_v": _draft_v(ticket),
         "closed": authority.closed(ticket),  # a finished order's draft waits for nobody (as needs())
@@ -384,7 +412,8 @@ def _summary(ticket, d, root=None, held=None, watcher=True, stuck=False, workspa
         "results": _results(d) if started_run else [],
         "reviews": _reviews(d) if started_run else [],
         "starting": _starting(d) if started_run else None,
-        "waiting": _waiting(ticket, d, held, watcher, stuck) if started_run else None,
+        "waiting": _waiting(ticket, d, held, watcher, stuck, paused) if started_run else None,
+        "needs_helper": _needs_helper(root, ticket, phase, d.get("store")),
     }
     if out["waiting"] and out["waiting"]["kind"] == "watcher":
         # where `orch factory start` is run again (ORCH-1857): the page never sends the viewer to "this computer"
@@ -396,23 +425,43 @@ def _summary(ticket, d, root=None, held=None, watcher=True, stuck=False, workspa
 IDLE = ("idle", "attention")  # a live session whose turn ended, or that waits for a person
 
 
+# How factory.js draftActions starts your message.
+PLAN_WORDS = "Now plan the run:"
+CHANGE_WORDS = "Change the draft:"
+
+
+def _planning(st):
+    """The newest of your Plan the run / Ask for changes messages on this draft was Plan the run (ORCH-5116)."""
+    rows = st.get("sent_input") if isinstance(st.get("sent_input"), list) else []
+    texts = [x["text"] for x in rows if isinstance(x, dict) and isinstance(x.get("text"), str)]
+    clicks = [t for t in texts if t.startswith((PLAN_WORDS, CHANGE_WORDS))]
+    return bool(clicks) and clicks[-1].startswith(PLAN_WORDS)
+
+
 def _working(root, ticket, phase):
-    """An agent works on the order right now. Core keeps the ticket Working while a run is on it (Ready again when a
-    one-step run ends), but a LIVE session stays open after its turn: idle at the prompt, or asking the person
-    (attention). For a draft that turn's end is what counts, so the draft waits for you: Plan the run / Ask for changes
+    """(working, planning): an agent works on the order right now, and (a draft) you last asked it to plan the run.
+    Core keeps the ticket Working while a run is on it (Ready again when a one-step run ends),
+    but a LIVE session stays open after its turn: idle at the prompt, or asking the person (attention). For a draft that turn's end is what counts, so the draft waits for you: Plan the run / Ask for changes
     (sent into that same session). Asked only for an order in draft that is Working (one `orch run status`)."""
     if ticket.get("status") != "active":
-        return False
+        return False, False
     if phase != "draft" or root is None:
-        return True
+        return True, False
     try:
         st = orchcli.call(root, "run", "status", ticket["id"])
     except Refused:
-        return True  # unreadable: as core says (Working)
+        return True, False  # unreadable: as core says (Working)
     claim = st.get("claim") if isinstance(st.get("claim"), dict) else {}
     if not st.get("running"):
-        return False
-    return not (claim.get("mode") == "live" and (claim.get("live") or {}).get("state") in IDLE)
+        return False, False
+    working = not (claim.get("mode") == "live" and (claim.get("live") or {}).get("state") in IDLE)
+    return working, working and _planning(st)
+
+
+def _waits_for_signin(ticket):
+    """No helper started because the helper tool is signed out; core starts it after the sign-in (ORCH-4755)."""
+    w = ticket.get("waiting_on")
+    return ticket.get("status") == "waiting" and isinstance(w, dict) and w.get("signin") is True
 
 
 def _agent_draft(ticket, store=None):
@@ -427,10 +476,27 @@ def _agent_draft(ticket, store=None):
     return store is None or _written(store, ticket["id"], v)
 
 
+def _needs_helper(root, ticket, phase, store=None):
+    """The first draft is not written and no helper is on the order (it stopped, or never started): the page says so
+    and offers Start helper (ORCH-5051). Not while it waits for an answer, a time, another ticket or a sign-in, nor in
+    line for a helper place: those go on by themselves. Working is left to core, which settles it soon."""
+    if root is None or phase != "draft" or authority.closed(ticket) or _agent_draft(ticket, store):
+        return False
+    status, w = ticket.get("status"), ticket.get("waiting_on")
+    failed_start = status == "waiting" and isinstance(w, dict) and w.get("start") is True
+    if not (status in ("open", "ready", "review") or failed_start) or _plain_questions(ticket):
+        return False
+    try:
+        st = orchcli.call(root, "run", "status", ticket["id"])
+    except Refused:
+        return False  # unreadable: never offer a second helper
+    return not st.get("running") and not st.get("line")
+
+
 def _written(store, order_id, v):
     """Whether draft v of an order has any text (an unreadable file counts as not written)."""
     try:
-        return bool(_read_regular(store.path(f"drafts/{order_id}/v{v}.md"), 4096).strip())
+        return bool(_read_regular(store.path(f"drafts/{order_id}/v{v}.md"), 4096, store.root).strip())
     except (OSError, Refused):
         return False
 
@@ -455,6 +521,7 @@ def _broken(ticket, error):
         "open": None,
         "owner_min": None,
         "working": False,
+        "planning": False,
         "agent_draft": False,
         "draft_v": None,
         "closed": authority.closed(ticket),
@@ -463,6 +530,7 @@ def _broken(ticket, error):
         "reviews": [],
         "starting": None,
         "waiting": None,
+        "needs_helper": False,
         "next_stop_at": None,
         "problem": _text(str(error), 200),
     }
@@ -570,13 +638,14 @@ def _all(root, own=False):
     summaries, ok = [], set()
     held, on, stuck = watch.held(store), _watcher_on(root), watch.stuck(store)
     name = None if on else _workspace_name(root)  # read once, not once per order
+    paused = _paused(root) is not None
     for t in _order_tickets(tickets):
         try:
             d = _derive(root, store, t, tickets)
         except Refused as error:
             summaries.append(_broken(t, error))
             continue
-        summaries.append(_summary(t, d, root, held.get(t["id"]), on, t["id"] in stuck, name))
+        summaries.append(_summary(t, d, root, held.get(t["id"]), on, t["id"] in stuck, name, paused))
         ok |= d["decided_ok"]
     return summaries, ok, store, tickets, journal
 
@@ -630,6 +699,7 @@ def home(root):
         "autopilot": auto,
         "day_limit": _day_limit(root, store, tickets, journal),
         "watcher": on,
+        "paused": _paused(root),
         "workspace": _workspace_name(root),
     }
 
@@ -877,6 +947,7 @@ def order(root, order_id):
             watch.held(store).get(order_id),
             _watcher_on(root),
             order_id in watch.stuck(store),
+            paused=_paused(root) is not None,
         ),
         "proposal": proposal,
         "drafts": _drafts(store, order_id),
@@ -889,9 +960,10 @@ def order(root, order_id):
     }
 
 
-def _read_regular(path: Path, cap: int):
-    """The bytes of a regular file (no link anywhere on the way, never follows one), at most cap+1 bytes."""
-    no_links(path)
+def _read_regular(path: Path, cap: int, below: Path | None = None):
+    """The bytes of a regular file (no link anywhere on the way, never follows one), at most cap+1 bytes. `below`:
+    the workspace folder; the folders above it are not looked at (store.no_links)."""
+    no_links(path, below)
     # O_NONBLOCK: a FIFO planted in the folder must fail the regular-file check, never block the open
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     with os.fdopen(fd, "rb") as stream:
@@ -905,7 +977,8 @@ def draft(root, order_id, v):
     if not ORDER_ID.fullmatch(order_id) or not re.fullmatch(r"[1-9][0-9]{0,5}", v):
         return None
     try:
-        data = _read_regular(Store(root).path(f"drafts/{order_id}/v{v}.md"), MAX_DRAFT)
+        store = Store(root)
+        data = _read_regular(store.path(f"drafts/{order_id}/v{v}.md"), MAX_DRAFT, store.root)
     except (OSError, Refused):
         return None
     out = {"v": int(v), "text": data[:MAX_DRAFT].decode("utf-8", "replace")}
@@ -919,7 +992,8 @@ def image(root, order_id, name):
     if not ORDER_ID.fullmatch(order_id) or not IMAGE_NAME.fullmatch(name):
         return None
     try:
-        data = _read_regular(Store(root).path(f"stops/{order_id}/{name}"), MAX_IMAGE)
+        store = Store(root)
+        data = _read_regular(store.path(f"stops/{order_id}/{name}"), MAX_IMAGE, store.root)
     except (OSError, Refused):
         return None
     if len(data) > MAX_IMAGE:
@@ -959,7 +1033,8 @@ def result_file(root, order_id, ticket_id, name):
     ext = name.rsplit(".", 1)[1].lower()
     cap = MAX_DEMO if ext in ("gif", "mp4", "webm") else MAX_IMAGE
     try:
-        data = _read_regular(Path(root) / ".orch" / "tickets" / ticket_id / "evidence" / name, cap)
+        top = Path(root).absolute()
+        data = _read_regular(top / ".orch" / "tickets" / ticket_id / "evidence" / name, cap, top)
     except (OSError, Refused):
         return None
     if len(data) > cap:

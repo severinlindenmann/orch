@@ -23,7 +23,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
-VERSION = 9  # a row or entry changed shape: an index of another version is rebuilt (9: event_at)
+VERSION = 13  # a changed row or entry shape rebuilds the index (13: started)
 NOTE_HEAD = 200
 _STAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")  # as orch writes times
 _FILE_RE = re.compile(r"^(t_.*)\.json$", re.S)  # as tickets.list_all globs: t_*.json
@@ -156,6 +156,8 @@ def done_at(t: dict):
 
 def _row(t: dict) -> dict:
     """The index row of one parsed ticket file."""
+    from orch import tickets
+
     steps = [x for x in t.get("checklist") or [] if isinstance(x, dict)]
     stamps = [h["at"] for h in t.get("history") or [] if isinstance(h, dict) and isinstance(h.get("at"), str)]
     note = t.get("note")
@@ -186,9 +188,13 @@ def _row(t: dict) -> dict:
         "questions_open": sum(
             1 for q in t.get("questions") or [] if isinstance(q, dict) and q.get("answer") is None
         ),
+        "itself_stays": any(  # ORCH-4904: a line about what orch did that is listed until it is over
+            tickets.itself_open(q) and q["itself"].get("stays") for q in t.get("questions") or []
+        ),
         "answers": len(decided),
         "answered_at": max((q["at"] for q in decided if isinstance(q.get("at"), str)), default=None),
         "waiting_on": waiting if isinstance(waiting, dict) and waiting else None,
+        "waits": t.get("waits") if isinstance(t.get("waits"), list) else None,
         "bring_back": back.get("state") == "waiting",
         "steps": {
             "done": sum(1 for x in steps if x.get("done")),
@@ -196,6 +202,8 @@ def _row(t: dict) -> dict:
             "total": len(steps),
         },
         "failing": _failing(steps),
+        "started": t.get("started") is True,  # a helper started on it (ORCH-5709: stuck.gone)
+        "changes_asked": tickets.changes_asked(t),  # the list says it as orch ticket show does (ORCH-5106)
         "last_at": _newest(stamps),
         "event_at": event_at(t),
         "chat_lines": _chat_count(t),

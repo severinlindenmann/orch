@@ -23,7 +23,7 @@ def prompt(root: Path, ticket: dict, news: str = "") -> str:
         "Read .agents/skills/orch/SKILL.md first. The person talks to you here: in Focus, or in a terminal "
         "joined to this session. Answer short and in plain words, in the person's language.",
         "You look after the workspace's tickets and helpers with the full rights of a normal helper: "
-        "orch ticket list, orch run list, orch run status, starting, nudging or stopping helpers, making, "
+        "orch ticket list, orch run list, orch run status, starting, reminding or stopping helpers, making, "
         "tidying and sorting tickets, and answering what the person asks about them. Real work on a ticket "
         "belongs to that ticket's own helper: start one for it instead of doing the work in this session.",
         "Ask before anything the orch skill's ask list names (cannot be undone, costs money, production, "

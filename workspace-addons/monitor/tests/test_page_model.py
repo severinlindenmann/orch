@@ -83,7 +83,7 @@ def test_feed_newest_first_and_rules_with_their_last_action(busy):
     assert (sim["pill"], sim["action"]["label"], sim["action"]["verb"]) == ("Trying", "Turn on", "on")
     assert sim["who"] == "Set up by the helper on ORCH-1234"
     busy_rule = next(x for x in r["rows"] if x["id"] == "busy")
-    assert busy_rule["last"]["text"] == "New helper starts wait" and busy_rule["who"] == "Built in"
+    assert busy_rule["last"]["text"] == "New helper starts wait" and busy_rule["who"] == ""
     assert busy_rule["then"] == "When memory under pressure or load over 6 for 5 min: new helpers wait."
 
 
@@ -223,7 +223,7 @@ def test_m1_documents_draw_the_same_page():
     # the rule's title already says what happens: no "New helper starts wait" after it; checks are left out
     assert [f["text"] for f in v["feed"]] == ["Busy computer: new helpers wait."]
     busy = next(r for r in m["rules"]["rows"] if r["id"] == "b-busy")
-    assert busy["then"] == "When memory is under pressure for 5 min: new helpers wait." and busy["who"] == "Built in"
+    assert busy["then"] == "When memory is under pressure for 5 min: new helpers wait." and busy["who"] == ""
     assert m["rules"]["meta"] == "1 on, 1 trying"
 
 
@@ -279,3 +279,132 @@ def test_a_memory_hold_with_download_in_its_words_stays_memory():
     status = json.loads((FIX / "m1-status.json").read_text(encoding="utf-8"))
     status["holding"] = [{"rule": "r_x", "why": "Memory short while a download runs", "since": None}]
     assert "memory" in page.build(page.from_api(status))["views"]["this"]["sentence"]["say"]
+
+
+def _rules_page(*computers: str) -> dict:
+    """The built-in rules as M1 hands them over, on a workspace with these computers beside its own."""
+    from orch_monitor import rules
+
+    status = json.loads((FIX / "m1-status.json").read_text(encoding="utf-8"))
+    for name in computers:
+        status["computers"].append({**copy.deepcopy(status["computers"][0]), "id": name, "name": name})
+    docs = [{**r, "describe": rules.describe(r)} for r in rules.builtins()]
+    return page.build(page.from_api(status, {"rules": docs}))["rules"]
+
+
+def test_every_built_in_rule_is_one_plain_sentence_without_a_technical_line():
+    rows = _rules_page("relay")["rows"]
+    for r in rows:
+        then = r["then"]
+        assert then.startswith("When ") and then.endswith("."), r["id"]
+        assert not any(x in then for x in ("->", "_", "|", ": ", "(")), then
+    by = {r["id"]: r["then"] for r in rows}
+    assert by["b-memory-busy"] == "When memory is over 90 % for 5 minutes, new helpers wait."
+    assert (
+        by["b-load-busy"]
+        == "When processor load is over 100 % and the processor is over 70 % busy for 5 minutes, new helpers wait."
+    )
+    assert by["b-test-homes"] == "When there are finished test folders, Monitor removes them."
+    assert by["b-leftover-programs"] == (
+        "When programs a finished helper left behind still run after 10 minutes, Monitor stops them."
+    )
+    assert by["b-heavy-programs"] == (
+        "When more than 12 heavy programs run for 10 minutes, Monitor suggests stopping them."
+    )
+    assert by["b-disk-full-soon"] == "When the disk will be full within 2 days, Monitor suggests what to do."
+    assert by["b-others-down"] == "When another computer does not answer for 3 minutes, Monitor tells you."
+
+
+def test_a_changed_number_changes_the_sentence():
+    from orch_monitor import rules
+
+    changed = rules.builtins({"b-disk-low": {"when": {"under": 15}}})
+    r = next(r for r in changed if r["id"] == "b-disk-low")
+    assert words.rule_sentence(r) == (
+        "When less than 15 GB is free on the disk for 5 minutes, Monitor suggests what to do."
+    )
+
+
+def test_rules_for_another_computer_show_only_when_one_is_connected():
+    alone = _rules_page()
+    assert not [r for r in alone["rows"] if r["id"].startswith("b-others-")]
+    assert alone["more"] == "5 more rules are for another computer. They show here once one is connected."
+    assert alone["count"] == len(alone["rows"]) and alone["meta"] == "12 on, 3 trying"
+    connected = _rules_page("relay")
+    assert len([r for r in connected["rows"] if r["id"].startswith("b-others-")]) == 5
+    assert "more" not in connected
+
+
+def test_a_stop_rule_says_which_ones_go():
+    rule = {"watch": {"programs": "node"}, "when": {"metric": "count", "over": 4, "for": "10m"},
+            "then": {"do": "stop", "pick": "oldest", "keep": 2}}  # fmt: skip
+    assert words.rule_sentence(rule) == (
+        "When more than 4 node programs run for 10 minutes, Monitor stops the oldest until 2 are left."
+    )
+
+
+@pytest.mark.parametrize(
+    ("watch", "when", "then", "says"),
+    [
+        ({"programs": "node"}, {"metric": "count", "under": 1}, {"do": "tell"}, "When fewer than 1 node programs run,"),
+        ({"computer": "this"}, {"metric": "memory_pct", "under": 20}, {"do": "tell"}, "When memory is under 20 %,"),
+        ({"disk": "orch"}, {"metric": "free_gb", "over": 50}, {"do": "tell"}, "When more than 50 GB is free"),
+        (
+            {"folders": "test-homes"},
+            {"metric": "count", "over": 0},
+            {"do": "clean", "entry": "pytest-temp"},
+            "Monitor removes old test temp folders.",
+        ),
+        (
+            {"programs": "node|python|ruby"},
+            {"metric": "count", "over": 2},
+            {"do": "stop"},
+            "more than 2 node, python or ruby programs run,",
+        ),
+        (
+            {"programs": "no.*de", "started_by": "anyone"},
+            {"metric": "count", "over": 2},
+            {"do": "stop"},
+            'programs matching "no.*de" (also ones helpers did not start) run,',
+        ),
+    ],
+)
+def test_a_sentence_never_says_something_else_than_the_rule_does(watch, when, then, says):
+    assert says in words.rule_sentence({"id": "r_abc123", "watch": watch, "when": when, "then": then})
+
+
+@pytest.mark.parametrize(("state", "by_itself"), [("on", True), ("off", False), ("trying", False)])
+@pytest.mark.parametrize("entry", ["pytest-temp", "vm-run-logs"])
+def test_what_can_go_follows_the_state_of_its_rule(entry, state, by_itself):
+    """ORCH-5503: the words came from a fixed list, so a rule turned off still "removes these by itself"."""
+    status = {"folders": [{"entry": entry, "count": 2, "can_go_gb": 1.0, "cleanable": True}]}
+    rule = {"id": "b-x", "state": state, "then": {"do": "clean", "entry": entry}}
+    row = page.from_api(status, {"rules": [rule]})["can_go"][0]
+    assert row["auto"] is by_itself
+    shown = page.can_go({"can_go": [row]}, "this")[0]
+    assert ("action" in shown) is not by_itself
+
+
+def test_a_computer_without_processor_and_memory_numbers_is_not_shown_as_zero_or_fine():
+    """ORCH-5503: a Mac over ssh answers, but the probe reads /proc: unknown must not look calm."""
+    four = {"cpu_pct": None, "memory_pct": None, "disk_free_gb": 300}
+    mac = {"id": "mac", "name": "Old Mac", "kind": "server", "reach": "ssh:mac", "up": True, "four": four,
+           "details": {}, "disks": [{"id": "main", "label": "/", "free_gb": 300, "total_gb": 500}]}  # fmt: skip
+    m = page.build(page.from_api({"computers": [{"id": "this"}, mac]}))
+    view = m["views"]["mac"]
+    for n in view["numbers"][:2]:
+        assert (n["value"], n["big"], n["unit"], n["state"]) == ("—", "—", "", "Not known")
+        assert "sub" not in n
+    assert view["sentence"]["say"] == "Old Mac gives no processor or memory numbers."
+    card = next(c for c in m["overview"] if c["id"] == "mac")
+    assert [(b["value"], b["pct"]) for b in card["bars"][:2]] == [("Not known", None)] * 2
+    assert (card["pill"], card["tone"]) == ("Numbers missing", "unknown")
+
+
+def test_a_warning_still_shows_when_another_number_is_unknown(busy):
+    other = copy.deepcopy(busy["computers"][0]) | {"id": "vm", "name": "vm", "cpu": {"busy": None}}
+    busy["computers"].append(other)  # memory is under pressure there, the processor number is missing
+    m = page.build(busy)
+    card = next(c for c in m["overview"] if c["id"] == "vm")
+    assert card["tone"] == "full" and card["pill"] != "Numbers missing"
+    assert m["views"]["vm"]["sentence"]["say"] == "Memory is under pressure."

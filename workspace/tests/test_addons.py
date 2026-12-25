@@ -40,6 +40,9 @@ if sys.argv[1:2] == ["stop"]:
     sys.exit(0)
 if sys.argv[1:2] == ["fail"]:
     sys.exit(3)
+if sys.argv[1:2] == ["leave"]:
+    print(json.dumps({"next": "Removed the service Büro-Sync."}, ensure_ascii=False))
+    sys.exit(0)
 if sys.argv[1:2] == ["say"]:
     print(json.dumps({"text": "Use \u2190 to go back"}, ensure_ascii=False))
     sys.exit(0)
@@ -377,6 +380,17 @@ def test_dispatch_output_is_utf8_whatever_the_code_page(proj, run, hello, monkey
     code, out, err = run("hello", "say", "--json")
     assert code == 0, err
     assert json.loads(out) == {"text": "Use \u2190 to go back"}
+
+
+def test_leave_line_is_utf8_whatever_the_code_page(proj, run, hello, monkeypatch):
+    """ORCH-5619: the leave step at `orch uninstall` was started without PYTHONIOENCODING, so on Windows its
+    line came in the code page and was read as UTF-8: 'Büro-Sync' became 'B\ufffdro-Sync'."""
+    toml = hello / "src/orch_hello/orch-addon.toml"
+    text = toml.read_text(encoding="utf-8").replace("[dashboard]", "leave = true\n[dashboard]", 1)
+    toml.write_text(text, encoding="utf-8")
+    install(run, hello)
+    monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
+    assert addons.leave(proj, "hello") == "Removed the service Büro-Sync."
 
 
 def test_dispatch_does_not_import_from_workspace(proj, run, hello):
@@ -1193,7 +1207,7 @@ def test_builtin_add_asks_on_a_tty_and_shows_what_it_adds(proj, run, tmp_path, m
     seen.clear()
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
     code, _, err = run("addon", "add", "other")
-    assert code == 2 and "--yes" in err and not seen
+    assert code == 2 and "run: orch addon add other --yes" in err and not seen
 
 
 def test_addons_install_from_where_orch_came_from(proj, monkeypatch, uv_calls):
@@ -1426,7 +1440,10 @@ def test_core_client_listing_follows_activation(proj, run, name, other):
 def test_add_relay_and_publish_like_any_addon(proj, run, uv_calls, capfd):
     run("init")
     code, out, err = run("addon", "add", "relay")  # no tty, no --yes
-    assert code == 2 and "Adds the command: orch relay" in err and "--yes" in err
+    assert code == 2 and "Adds the command: orch relay" in err
+    assert "To add it, run: orch addon add relay --yes" in err  # ORCH-4459: the whole line to run
+    code, out, err = run("addon", "add", "relay", "publish")  # several at once: one line for all of them
+    assert code == 2 and "run: orch addon add relay publish --yes" in err
     code, out, err = run("addon", "add", "relay", "--yes")
     assert code == 0 and "relay is turned on" in out and not uv_calls  # part of orch: nothing installed
     assert (proj / ".agents/skills/orch-relay/SKILL.md").is_file()
