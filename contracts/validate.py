@@ -2634,22 +2634,56 @@ MS_SUB_STATE = {"item": ("of", "value", "where", "rev", "at"), "read": ("reader"
 MS_SUB_RECEIVES = {"update": "updates", "receipt": "updates", "result": "results", "digest": "results"}
 
 
+def ms_secret_mark(text):
+    """Does `text` name a file key (`#k=`) or an app view token (`apv_`) in any spelling: any ASCII case, any `%XX`
+    escape decoded again and again? Still changing after 8 rounds of decoding counts as a mark (fail closed)."""
+    t = text.encode("utf-8")
+    for rnd in range(9):
+        low = t.lower()
+        if b"#k=" in low or b"apv_" in low:
+            return True
+        u = re.sub(rb"%([0-9A-Fa-f]{2})", lambda x: bytes([int(x.group(1), 16)]), t)
+        if u == t:
+            return False
+        t = u
+    return True
+
+
+def ms_sub_text(text):
+    """§12.7 (ORCH-5632): a text of a subscriber event never holds a file key or an app view token. Every word
+    (split at a space) with such a mark is cut at its first `?`, `#` or `%`: a link keeps its address. A word that is
+    no link up to there, or still holds a mark, reads "link". A text without a mark stays as it is."""
+    if not ms_secret_mark(text):
+        return text
+    words = []
+    for w in text.split(" "):
+        if ms_secret_mark(w):
+            cut = re.split(r"[?#%]", w, maxsplit=1)[0]
+            w = cut if "://" in cut and not ms_secret_mark(cut) else "link"
+        words.append(w)
+    return " ".join(words)
+
+
 def ms_sub_event(c):
     """§12.7 (D5): a subscriber event is the stored `orch.msg/2` item, reduced: ids, links, kind, subtype, summary and
     `via`; of state only the value line, the read mark, or the ticket's title and status. Never details, attachments,
-    options, a task, an answer's words, a grant or `body`. None = no event for this subscriber."""
+    options, a task, an answer's words, a grant or `body`, and never a file key or an app view token in the summary or
+    the title (`ms_sub_text`). None = no event for this subscriber."""
     m, rec = c["message"], c.get("receives", [])
     if ms_cutover(m) != "ok" or not re.fullmatch(MS_WS, m["from"]) or re.fullmatch(MS_WS, m["to"]):
         return None  # only what a workspace sent to its person or to a chat
     kind, sub = m["kind"], m["subtype"]
     out = {k: m[k] for k in MS_SUB_KEEP if k in m}
+    if isinstance(out.get("summary"), str):
+        out["summary"] = ms_sub_text(out["summary"])
     if kind == "state":
         st = m["state"]
         if sub == "ticket":
             if "updates" not in rec:
                 return None
             tv = st["ticket_view"]
-            out["state"] = {"ticket_view": {k: tv[k] for k in ("title", "status") if k in tv}, "rev": st["rev"], "at": st["at"]}
+            light = {k: ms_sub_text(tv[k]) if isinstance(tv[k], str) else tv[k] for k in ("title", "status") if k in tv}
+            out["state"] = {"ticket_view": light, "rev": st["rev"], "at": st["at"]}
         elif sub in MS_SUB_STATE:
             if sub == "item" and c.get("of_kind") == "request" and "questions" not in rec:
                 return None
@@ -2983,7 +3017,7 @@ def rp_card(body, expect):
 
 
 def rp_statement(c):
-    """relay-partners.md section 6: read a hello, accept or state statement; 'ok' or the refusal code."""
+    """relay-partners.md section 6: read a hello, accept, state or link statement; 'ok' or the refusal code."""
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -2998,7 +3032,9 @@ def rp_statement(c):
         return "bad_field"
     if type(m["created_ms"]) is not int or not 0 <= m["created_ms"] <= 2**53 - 1:
         return "bad_field"
-    if any(not isinstance(v, str) for k, v in m.items() if k not in ("v", "created_ms")):
+    if "ver" in m and (type(m["ver"]) is not int or m["ver"] < 1):
+        return "bad_field"
+    if any(not isinstance(v, str) for k, v in m.items() if k not in ("v", "created_ms", "ver")):
         return "bad_field"
     try:
         Ed25519PublicKey.from_public_bytes(key).verify(sig, b"orch-sig-v1\x00" + c["purpose"].encode() + b"\x00" + b)
@@ -4243,6 +4279,16 @@ for f in cg_files:
 for prefix in ("valid-", "invalid-"):
     if not any(f.name.startswith(prefix) for f in cg_files):
         fails.append(f"vectors/chat-groups: needs at least one {prefix}* vector")
+
+# The phone tests read copies of some vector files (the test bundle cannot reach this folder). A copy
+# that is not the same file tests an older contract and stays green (ORCH-3693 added speech cases the
+# copy never got), so every copy with a file of the same name here must be that file.
+_phone_copies = HERE.parent / "mobile" / "OrchMobileTests" / "Fixtures"
+for _copy in sorted(_phone_copies.glob("*.json")):
+    _src = HERE / "vectors" / _copy.name
+    if _src.exists() and _copy.read_bytes() != _src.read_bytes():
+        fails.append(f"vectors/{_copy.name}: the phone copy in mobile/OrchMobileTests/Fixtures differs "
+                     f"(copy the file there and run the phone tests)")
 
 # Message envelope v1 (msgsig.md): the phone tests read a copy that must be the same file,
 # and every case family the contract names is there. The behaviour itself runs in the three languages' tests.

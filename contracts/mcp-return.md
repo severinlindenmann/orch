@@ -52,7 +52,14 @@ with, and with the `iss` of its sign-in server when present or announced. The wo
 
 Every workspace of a relay shows as "orch" on the provider's page. Someone with a workspace there could send a person a
 link to sign in to theirs; no check at the return address stops that. The person must start a sign-in in their own
-workspace, and the page says so.
+workspace, and the page says so. The same holds for another signed-in person of the same workspace. The page at the
+return address cannot ask for the dashboard's session: a browser that comes from the provider does not send that cookie,
+and on a phone it is often another browser.
+
+The sign-in is kept only after a person saw whose account it is and said yes, in the browser that started it.
+
+The workspace's own page answers as the relay's (section 6): `GET` only, `200` once for the sign-in that waits, else `410`;
+fixed pages with the same headers.
 
 ## 5. Google
 
@@ -65,3 +72,27 @@ Google offers neither open registration nor client descriptions, so the person m
 - Google takes only names with a public ending (not `.internal`, `.local`) and no IP addresses.
 - An external app in "Testing" loses its sign-in after 7 days. "Internal" (only with a Google Workspace organisation)
   or a published app does not.
+
+## 6. The answer through the relay (ORCH-4621)
+
+The relay holds an answer only for a sign-in the workspace announced, in memory, for at most 10 minutes: no database, no
+message, no log line, no file. After a relay restart the person presses Sign in again.
+
+1. Before it gives out the link, the workspace says which answer it waits for (workspace token):
+   `POST /v1/mcp/returns {"state_hash": "<SHA-256 of the state, 64 hex>", "server": "<server>"}` → `201 {expires_in}`.
+   `409` it waits already, `422` odd values, `429` 20 are open. The relay learns the `state` only with the answer, so it
+   cannot make one up beforehand, and strangers can leave nothing on it.
+2. The browser: `GET /mcp/return/<workspace>/<server>?…`, public. Taken when that workspace waits for this `<server>`
+   and this `state`, has no answer yet, and the query (at most 8 KB) has a `code` or an `error` and no name twice. `200`: "Go
+   back to orch". Everything else is one page with `410`: unknown, late, repeated, a HEAD. Odd ids `404`.
+   Both pages are fixed: no redirect, no script, nothing of the address in them; `Referrer-Policy: no-referrer`,
+   `Cache-Control: no-store`, `Content-Security-Policy: default-src 'none'` with the hash of the page's own style.
+3. The workspace fetches it: `GET /v1/mcp/returns/<state_hash>?wait=0..25` → `200 {"query": "<as it came>"}`, `204` none
+   yet, `404` nothing waits (ended, restarted, another workspace's): that sign-in has failed. The same answer comes
+   again for 60 seconds, in case the reply got lost.
+4. `DELETE /v1/mcp/returns/<state_hash>` → `204`: fetched, or the person cancelled.
+
+An answer passes through the relay, so its code must be worthless there: a workspace uses an https return address only
+with a sign-in server that announces PKCE `S256`. The relay's admin could change the return address in a client
+description, and every workspace of a relay is shown as "orch" (section 4): a relay is for workspaces that trust its
+admin and each other. A web server in front of the relay must not log the addresses of `/mcp/return/`.

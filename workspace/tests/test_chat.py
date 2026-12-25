@@ -129,6 +129,15 @@ def test_phone_and_helper_texts_are_in_the_day_file_and_history(proj, run, conn)
     assert len(chat.read_day(proj, today)["messages"]) == 2
 
 
+def test_a_phone_text_is_answered_on_the_model_of_its_chat(proj, run, conn, monkeypatch):
+    from orch import chatlist
+
+    monkeypatch.setattr(chat, "_takes_model", lambda root: True)
+    chatlist.keep_next_model(proj, "haiku")  # what an earlier message in another chat asked for
+    _general(proj, conn, run, "Kannst du pruefen?")
+    assert chatlist.next_model(proj) == "sonnet"  # its own chat is on auto: fast
+
+
 def test_own_dashboard_text_shows_in_chat_and_queues_human_input(proj, run, conn):
     code, out, _ = run("chat", "say", "Bitte den Bericht", "--json", "--by", "human:marco")
     assert code == 0 and json.loads(out)["sent"] is True
@@ -1426,6 +1435,37 @@ def test_helper_reply_without_a_relay_is_kept_in_the_chat(proj, run, monkeypatch
     assert code == 0, (out, err)
     last = chat.read_day(proj, chat.day_key(proj))["messages"][-1]
     assert last["text"] == "Four." and last["via"] == "helper" and last["by"] != "you"
+
+
+def test_helper_reply_takes_every_option_its_prompt_names(proj, run, monkeypatch):
+    """ORCH-4839: the prompt asks for --follow and the card's --about, --done-when and --step; the helper's own
+    command check must let them through, and the saved answer carries them."""
+    gid = _helper(proj, monkeypatch)
+
+    def last():
+        return chat.read_day(proj, chat.day_key(proj))["messages"][-1]
+
+    code, out, err = run(
+        "chat", "reply", "Two wait.", "--ticket", gid, "--follow", "Which ones?", "--follow", "Since when?"
+    )
+    assert code == 0, (out, err)
+    assert last()["follow"] == ["Which ones?", "Since when?"]
+    code, out, err = run(
+        *("chat", "reply", "Ready. Shall I make this a ticket?", "--ticket", gid),
+        *("--ref", "proposal:Fix the form", "--about", "It sends to an old address."),
+        *("--done-when", "A test message arrives.", "--step", "Change the address", "--step", "Send a test"),
+    )
+    assert code == 0, (out, err)
+    card = next(r for r in last()["refs"] if r["kind"] == "proposal")
+    assert card["title"] == "Fix the form" and card["about"] == "It sends to an old address."
+    assert card["done_when"] == "A test message arrives."
+    assert card["steps"] == ["Change the address", "Send a test"]
+    # every option the prompt puts on `orch chat reply` is on the list
+    prompt = chat.helper_prompt(proj, tickets.load(proj, gid), [], "")
+    allowed = chat.HELPER_COMMANDS[("chat", "reply")][1]
+    for flag in ("--reply-to", "--ref", "--summary", "--follow", "--about", "--done-when", "--step"):
+        assert flag in prompt and flag[2:].replace("-", "_") in allowed, flag
+    assert run("chat", "reply", "x", "--ticket", gid, "--by", "human:marco")[0] == 2  # the rest stays refused
 
 
 def test_helper_reply_keeps_its_own_short_line_with_the_whole_text(proj, run, monkeypatch):

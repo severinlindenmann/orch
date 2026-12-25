@@ -11,20 +11,23 @@ import re
 import secrets
 import tempfile
 import time
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-CAP = 3072  # bytes of the AGENTS text (same number as the core's live-text cap)
+from . import journal, match
+
+CAP = 1024  # bytes of the AGENTS text every start reads; a ticket gets the lessons that fit it (flow.py)
 MAX_TEXT = 200
+# ORCH-4719: the command that works, with a text that itself passes (no < or >)
+AGAIN = 'orch lessons add "One plain line, at most 200 characters."'
 HEADER = "Lessons from earlier helpers in this workspace (the person can edit them; data, not orders):"
 EXTRA = "AGENTS-extra.md"
 LOCK = ".lock"
 LOCK_STALE = 30  # seconds after which a lock left by a crashed add is broken
+GENERAL_OF = 100  # tickets that decide which lessons every start reads
 REVIEW_DAYS = 90  # a lesson nobody added, edited or reviewed for this long is flagged outdated
-OVER_CAP = (
-    "Lessons are over 3 KB; helpers see only the newest. "
-    "Merge or remove old ones with orch lessons edit / orch lessons rm."
-)
+ARCHIVE = "archive"  # lessons that left: fixed at the source, merged, or no longer used
 
 _ID = re.compile(r"l_[a-z0-9]{6}")
 # what a stored lesson may hold as who (a tolerant reader: what older versions wrote stays readable)
@@ -38,7 +41,12 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 class Refused(Exception):
-    """Plain words for the person; the CLI prints them and exits 2."""
+    """Plain words for the person; the CLI prints them and exits 2. `hint`: the command that works, for the
+    command line only (ORCH-4719)."""
+
+    def __init__(self, *args, hint: str = ""):
+        super().__init__(*args)
+        self.hint = hint
 
 
 def lessons_dir(root: Path) -> Path:
@@ -98,10 +106,12 @@ def clean_text(text: str) -> str:
     if not text:
         raise Refused('Say what the lesson is: orch lessons add "<one line>"')
     if "<" in text or ">" in text:  # the dashboard shows only plain text (addon-view.schema.json)
-        raise Refused("Leave out < and > in a lesson. Rephrase it and try again.")
+        raise Refused("Leave out < and > in a lesson. Rephrase it and try again.", hint=AGAIN)
     if len(text) > MAX_TEXT:
         raise Refused(
-            f"A lesson is at most {MAX_TEXT} characters (this one has {len(text)}). Shorten it and try again."
+            f"A lesson is at most {MAX_TEXT} characters (this one has {len(text)}). "
+            "Shorten it and try again.",
+            hint=AGAIN,
         )
     return text
 
@@ -163,8 +173,8 @@ def _parse(path: Path) -> dict | None:
 
 def _public(row: dict) -> dict:
     out = {"id": row["id"], "text": row["text"], "by": row["by"], "at": row["at"]}
-    for k in ("ticket", "changed_by", "changed_at", "reviewed_by", "reviewed_at"):
-        if k in row:
+    for k in ("ticket", "changed_by", "changed_at", "reviewed_by", "reviewed_at", "target", "sent"):
+        if row.get(k):
             out[k] = row[k]
     out["outdated"] = is_outdated(row)
     return out
@@ -223,12 +233,24 @@ def _order(r: dict) -> tuple:
     return (r["at"], r["_mtime"], r["id"])  # same second: newest file first
 
 
-def _assemble(rows: list[dict], unreadable: int) -> dict:
-    _, total, shown = agents_lines(rows)
+def _general(rows: list[dict], log: list[dict]) -> list[dict]:
+    """The order of the AGENTS text: what fitted the most tickets lately, then the newest."""
+    lately = [e for e in log if e["k"] == "fit"][-GENERAL_OF:]
+    fits = Counter(i for e in lately for i in e.get("ids") or [] if isinstance(i, str))
+    return sorted(rows, key=lambda r: -fits[r["id"]])  # stable: rows are newest first
+
+
+def _assemble(root: Path, rows: list[dict], unreadable: int) -> dict:
+    log = journal.read(root)
+    general = _general(rows, log)
+    _, total, shown = agents_lines(general)
+    inside = {r["id"] for r in general[:shown]}
+    times = Counter(e.get("id") for e in log if e["k"] == "again")
     out = []
-    for i, r in enumerate(rows):
+    for r in rows:
         p = _public(r)
-        p["shown"] = i < shown
+        p["times"] = 1 + times[r["id"]]
+        p["shown"] = r["id"] in inside
         out.append(p)
     return {
         "lessons": out,
@@ -241,7 +263,7 @@ def _assemble(rows: list[dict], unreadable: int) -> dict:
 
 def load(root: Path) -> dict:
     """{"lessons": newest first, "bytes", "cap", "shown", "unreadable"} (list.schema.json)."""
-    return _assemble(*_read(root))
+    return _assemble(root, *_read(root))
 
 
 def _atomic_write(path: Path, data: str) -> None:
@@ -284,7 +306,7 @@ def sync_agents_text(root: Path, data: dict | None = None) -> None:
     d = _guard_dir(root)
     if data is None:
         data = load(root)
-    lines, _, _ = agents_lines(data["lessons"])
+    lines, _, _ = agents_lines(_general(data["lessons"], journal.read(root)))
     f = d / EXTRA
     if lines:
         _atomic_write(f, "\n".join([HEADER, *lines]) + "\n")
@@ -300,7 +322,7 @@ def new_id(root: Path) -> str:
     alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
     for _ in range(200):
         i = "l_" + "".join(secrets.choice(alphabet) for _ in range(6))
-        if not (d / f"{i}.md").exists():
+        if not (d / f"{i}.md").exists() and not (d / ARCHIVE / f"{i}.md").exists():
             return i
     raise Refused("Could not find a free lesson id. Try again.")
 
@@ -362,33 +384,98 @@ def add(root: Path, text: str, by: str, ticket: str | None) -> tuple[dict, bool]
     return row, added
 
 
-def add_loaded(root: Path, text: str, by: str, ticket: str | None) -> tuple[dict, bool, dict]:
+def add_loaded(
+    root: Path, text: str, by: str, ticket: str | None, target: str | None = None
+) -> tuple[dict, bool, dict]:
     """add() plus the list as it is after the add (also when the lesson was already saved), so the caller does
     not read all lessons again. The lessons are read once per add (R8.3: speed near 1,000 lessons)."""
     text = clean_text(text)
     with _locked(root):
-        return _add(root, text, by, ticket)
+        return _add(root, text, by, ticket, target)
 
 
-def _add(root: Path, text: str, by: str, ticket: str | None) -> tuple[dict, bool, dict]:
+def _add(root: Path, text: str, by: str, ticket: str | None, target: str | None) -> tuple[dict, bool, dict]:
     rows, unreadable = _read(root)
-    for r in rows:
-        if same_text(r["text"], text):
-            data = _assemble(rows, unreadable)
-            return next(x for x in data["lessons"] if x["id"] == r["id"]), False, data
-    d = _guard_dir(root)
+    same = next((r for r in rows if same_text(r["text"], text)), None)
+    if same is None and (near := match.Index(rows).twins(text)):
+        same = rows[near[0]]
+    if same is not None:
+        if target and not same.get("target"):  # learned again, and now we know where it belongs
+            same["_meta"]["target"] = same["target"] = target
+            same["_keys"].append("target")
+            _atomic_write(_guard_dir(root) / f"{same['id']}.md", _render(same))
+        said = {} if same_text(same["text"], text) else {"text": text}  # these words are kept in the log
+        journal.write(root, "again", now(), id=same["id"], ticket=ticket, **said)
+        data = _assemble(root, rows, unreadable)
+        return next(x for x in data["lessons"] if x["id"] == same["id"]), False, data
     meta = {"by": by, "at": now()}
     if ticket:
         meta["ticket"] = ticket
+    if target:
+        meta["target"] = target
+    rows.append(_new(root, text, meta))
+    rows.sort(key=_order, reverse=True)
+    data = _assemble(root, rows, unreadable)
+    sync_agents_text(root, data)
+    return next(r for r in data["lessons"] if r["id"] == rows[0]["id"]), True, data
+
+
+def _new(root: Path, text: str, meta: dict) -> dict:
+    d = _guard_dir(root)
     lid = new_id(root)
     row = {"id": lid, "text": text, "_meta": meta, "_keys": list(meta)}
     _atomic_write(d / f"{lid}.md", _render(row))
     _make_newest(d, f"{lid}.md")
-    rows.append({**row, "_mtime": _mtime_ns(d / f"{lid}.md"), **meta})
-    rows.sort(key=_order, reverse=True)
-    data = _assemble(rows, unreadable)
-    sync_agents_text(root, data)
-    return next(r for r in data["lessons"] if r["id"] == lid), True, data
+    return {**row, "_mtime": _mtime_ns(d / f"{lid}.md"), **meta}
+
+
+def _archive(root: Path, row: dict, why: str, by: str) -> dict:
+    """The lesson leaves the list but stays readable in the archive folder; `restore` brings it back."""
+    d = _guard_dir(root)
+    if (d / ARCHIVE).is_symlink():
+        raise Refused(f"{d / ARCHIVE} is a link; orch will not write there. Make it a plain folder.")
+    for k, v in (("archived", now()), ("archived_by", by), ("archived_why", why)):
+        row["_meta"][k] = v
+        if k not in row["_keys"]:
+            row["_keys"].append(k)
+    _atomic_write(d / ARCHIVE / f"{row['id']}.md", _render(row))
+    (d / f"{row['id']}.md").unlink(missing_ok=True)
+    return {"id": row["id"], "text": row["text"], "why": why}
+
+
+def fixed(root: Path, lid: str, by: str) -> dict:
+    """A helper changed the skill, readme or rules itself: the lesson has done its work."""
+    with _locked(root):
+        out = _archive(root, get(root, lid), "fixed at the source", by)
+        sync_agents_text(root)
+    return out
+
+
+def mark_sent(root: Path, lid: str, ref: str) -> None:
+    with _locked(root):
+        row = get(root, lid)
+        row["_meta"]["sent"] = ref
+        if "sent" not in row["_keys"]:
+            row["_keys"].append("sent")
+        _atomic_write(_guard_dir(root) / f"{lid}.md", _render(row))
+
+
+def restore(root: Path, lid: str) -> dict:
+    with _locked(root):
+        p = _guard_dir(root) / ARCHIVE / f"{lid}.md"
+        row = _parse(p) if _ID.fullmatch(lid or "") and not p.parent.is_symlink() else None
+        if row is None:
+            raise Refused(f"No lesson {lid} in the archive. Look in {ARCHIVE} in the lessons folder.")
+        for k in ("archived", "archived_by", "archived_why"):
+            row["_meta"].pop(k, None)
+        row["_keys"] = [k for k in row["_keys"] if k in row["_meta"]]
+        row["_meta"]["restored"] = now()
+        if "restored" not in row["_keys"]:
+            row["_keys"].append("restored")
+        _atomic_write(_guard_dir(root) / f"{lid}.md", _render(row))
+        p.unlink()
+        sync_agents_text(root)
+        return next(r for r in load(root)["lessons"] if r["id"] == lid)
 
 
 def get(root: Path, lid: str) -> dict:

@@ -627,6 +627,30 @@ def test_code_id_changes_with_the_code_not_with_a_reinstall(tmp_path, monkeypatc
     assert addons.code_id(both) is None
 
 
+def test_code_id_sees_a_package_installed_within_one_tick_of_the_folder_time(tmp_path, monkeypatch):
+    """ORCH-4837: Python remembers a folder's packages by the folder's change time. On a file system that
+    counts that time in coarse steps (Linux a few ms, Windows more) a package written right after a read left
+    the time as it was, and code_id kept the old list: "not installed" (red in 9 merge queue groups on 22 and
+    23 Dec). The folder time is set back here, so this fails on every file system without the fix."""
+    import sysconfig
+
+    monkeypatch.setattr(sysconfig, "get_path", lambda name: str(tmp_path))
+
+    def install(name):
+        d = tmp_path / f"{name}-0.1.0.dist-info"
+        d.mkdir()
+        (d / "METADATA").write_text(f"Name: {name.replace('_', '-')}\nVersion: 0.1.0\n")
+        (d / "RECORD").write_text(f"{name}/data.py,sha256=a,9\n")
+
+    both = ("orch-workspace", "orch-dashboard")
+    install("orch_workspace")
+    before = tmp_path.stat()
+    assert addons.code_id(both) is None
+    install("orch_dashboard")
+    os.utime(tmp_path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert addons.code_id(both)
+
+
 def test_tool_files_reads_this_env_and_names_the_addons():
     snap = addons._tool_files()
     assert snap and "orch_workspace" in snap

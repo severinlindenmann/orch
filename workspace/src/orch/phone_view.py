@@ -2875,10 +2875,15 @@ def sync(root: Path, now: float | None = None) -> list[str]:
     never pushed), except when the ticket just moved to Review or Done: then a pushed `result` (fb11), unless
     the agent sent one itself (remember() then already saw the new status). A ticket nobody follows yet
     that moves to Review or Done sends its result to the person's devices too (D3, ORCH-2833: always all
-    devices, no Mobile mode; the person mutes on the phone). Returns the ticket ids sent."""
-    from orch import relay
+    devices, no Mobile mode; the person mutes on the phone). In quiet hours such a result is claimed but waits
+    (ORCH-5553): the first pass after them sends it, unless the ticket left Review or Done meanwhile. A ticket
+    in Review that needs nothing from the person yet waits the same way (_review_waits). Returns the
+    ticket ids sent."""
+    from orch import notify, relay
 
     now = time.time() if now is None else now
+    hush = notify.in_quiet(root)
+    waits = _review_waits(root, now)  # in Review, but nothing needs the person yet
     # every ticket's status from the index rows; read in full only the followed tickets and the ones that go
     # out (ORCH-1622: every ticket was read, minutes at 10,000)
     all_ = ticketindex.rows(root)
@@ -2922,13 +2927,16 @@ def sync(root: Path, now: float | None = None) -> list[str]:
             with contextlib.suppress(Refused, OSError, ValueError):
                 if (whole := get(tid)) is not None and (fin := _claim_result(state, tid, "phones")):
                     due.append((tid, "phones", whole, fin, prev, None))
-        due.extend(_retry_results(state, current, {d[0] for d in due if d[3]}, get))
+        if not hush:
+            due.extend(_retry_results(state, current, waits | {d[0] for d in due if d[3]}, get))
 
     update_state(root, claim)
     sent = []
     for tid, to, t, finished, before, claimed in due:
         shown = {"checklist": _shown_checklist(t)}
         if finished:
+            if hush or (tid in waits and t.get("status") == "review"):
+                continue  # its entry stays unsent: _retry_results sends it, with the same id, once allowed
             if _send_result(root, tid, to, t, finished):
                 sent.append(tid)
             continue
@@ -2953,6 +2961,48 @@ def sync(root: Path, now: float | None = None) -> list[str]:
             with contextlib.suppress(Refused):
                 update_state(root, undo)
     return sent
+
+
+REVIEWER_FIRST = 3600  # seconds the Reviewer has for a ticket the person does not review themselves
+
+
+def _review_waits(root: Path, now: float | None = None) -> set[str]:
+    """The tickets in Review the phone hears nothing about yet (no "Ready for your review", no question),
+    because nothing needs the person now: the Check card does not show on the dashboard either (counts.quiet:
+    its pull request is in the merge queue, or its own question comes first), or the person said "I review the
+    result: no" and the Reviewer, which is on, has not looked at it in this round (at most REVIEWER_FIRST).
+    What cannot be read keeps nothing back."""
+    from orch import brake, config, counts, reviewer
+
+    now = time.time() if now is None else now
+    ids = [r["id"] for r in ticketindex.rows(root) if r.get("status") == "review"]
+    since = load_state(root).get("review_since") or {}
+    if set(ids) != set(since):
+
+        def seen(st):
+            old = st.get("review_since") or {}
+            st["review_since"] = {tid: old.get(tid, now) for tid in ids}
+
+        with contextlib.suppress(Refused, OSError):
+            update_state(root, seen)
+    if not ids:
+        return set()
+    try:
+        whole = ticketindex.load(root, ids)
+        hidden = counts.quiet(root, history.shown_json(root, list(whole.values())))
+        waits = set(hidden["queue"]) | set(hidden["folded"])
+        if config.reviewer_on(root) and config.reviewer_mode(root) == "accept" and not brake.paused(root):
+            looked = reviewer._read_state(root)
+            waits |= {
+                tid
+                for tid, t in whole.items()
+                if not tickets.human_review(t)
+                and "rev" not in (looked.get(tid) or {})
+                and now - since.get(tid, now) < REVIEWER_FIRST
+            }
+    except (Refused, OSError, ValueError, KeyError, TypeError):
+        return set()
+    return waits
 
 
 def _send_result(root: Path, tid: str, to: str, t: dict, rec: dict) -> bool:
@@ -3002,25 +3052,31 @@ def sync_reviews(root: Path) -> list[str]:
     """fb8: a ticket that enters Review sends the phones ONE review question ("Is this done?", options
     accept / changes, relay.send_review_question); the round (review-<n>) is open while the ticket stays in
     Review. A ticket that leaves Review (dashboard, CLI, an answer) closes its round: the question is stale
-    and the next time it enters Review is a new round. Nothing goes out without a paired phone.
-    Returns the ticket ids sent."""
-    from orch import relay
+    and the next time it enters Review is a new round. Nothing goes out without a paired phone, nor while the
+    questions switch is off or in quiet hours (ORCH-5451): no round opens then, so the first pull once it is
+    allowed again sends those still in Review. Nor while nothing needs the person yet (_review_waits). Rounds
+    are closed at any time. Returns the ticket ids sent."""
+    from orch import notify, relay
 
     phones = _paired(root)
+    ask = bool(phones) and notify.questions_allowed(root)
+    waits = _review_waits(root) if ask else set()
     due: list[tuple[str, dict, int, str]] = []
 
     def claim(state):
         # under the lock, as the round state: every ticket's status from the index, only the tickets in
         # Review read in full (ORCH-1622)
         rows = ticketindex.rows(root)
-        review_ids = [r["id"] for r in rows if r.get("status") == "review"] if phones else []
+        review_ids = (
+            [r["id"] for r in rows if r.get("status") == "review" and r["id"] not in waits] if ask else []
+        )
         in_review = ticketindex.load(root, review_ids)
         rv = state.setdefault("reviews", {})
         for r in rows:
             tid, rec = r["id"], rv.get(r["id"])
             t = in_review.get(tid)
             if r.get("status") == "review" and (t is None or t.get("general") is not True):
-                if t is not None and phones and not (rec and rec.get("open")):
+                if t is not None and ask and not (rec and rec.get("open")):
                     n = int((rec or {}).get("round", 0)) + 1
                     mid = relay.new_id()  # the round is bound to this message: only an answer to it counts
                     rv[tid] = {"round": n, "open": True, "msg": mid}
@@ -3189,6 +3245,90 @@ def sync_cards(root: Path) -> list[str]:
         if _send_card(root, ticket, q):
             sent.append(key)
     return sent
+
+
+REQUEST_KINDS = ("relay:request", "relay:allow")  # another workspace asks to have work done here
+
+
+def sync_requests(root: Path) -> list[str]:
+    """ORCH-5815: an open question about another workspace's work (a new request, a task that needs Allow)
+    goes to the paired phones ONCE. orch makes it itself, so no `orch ask` sends it. Not sent here: a command
+    in the new format (the phone shows its own card) and a group's task (chat_groups asks that itself).
+    Off or in quiet hours it waits, and goes once allowed. Returns "<ticket>:<question>" sent."""
+    from orch import notify, relay
+
+    if not _paired(root) or not notify.questions_allowed(root):
+        return []
+    sent: list[str] = []
+    for t in ticketindex.load_where(  # only the files of open relay tickets with an open question (ORCH-1622)
+        root,
+        lambda r: (
+            "relay" in (r.get("ext") or ())
+            and r.get("questions_open")
+            and r.get("status") not in tickets.CLOSED
+        ),
+    ):
+        for q in t.get("questions") or []:
+            if q.get("kind") not in REQUEST_KINDS or q.get("answer") is not None or q.get("taken_back"):
+                continue
+            if q.get("sent_at") or relay.asked_to_phones(root, t["id"], q["id"]) or _own_card(root, q):
+                continue
+            if _send_request(root, t, q):
+                sent.append(f"{t['id']}:{q['id']}")
+    return sent
+
+
+def _own_card(root: Path, q: dict) -> bool:
+    """The phones get this Allow another way: a v2 command's card, or a group's allow question."""
+    from orch import commands, relay
+
+    a = q.get("action")
+    if q.get("kind") != "relay:allow" or not isinstance(a, dict):
+        return False
+    if commands.record(root, {"from": a.get("peer"), "id": a.get("message")}) is not None:
+        return True
+    try:
+        return relay.msg_group(relay.load_message(root, str(a.get("message"))))
+    except (Refused, OSError, ValueError):
+        return False
+
+
+def _send_request(root: Path, ticket: dict, q: dict) -> bool:
+    """One send, claimed first (two readers never send it twice) and given up after CARD_TRIES refusals. A
+    relay that cannot be reached is no refusal: the outbox keeps the message."""
+    from orch import relay
+
+    key, digest = f"{ticket['id']}:{q['id']}", tickets.question_digest(q)
+    claimed: list[bool] = []
+
+    def claim(st):
+        rec = st.setdefault("cards", {}).get(key) or {}
+        if rec.get("digest") == digest or rec.get("tries", 0) >= CARD_TRIES:
+            return
+        st["cards"][key] = {"digest": digest, "tries": rec.get("tries", 0) + 1, "done": False}
+        claimed.append(True)
+
+    update_state(root, claim)
+    if not claimed:
+        return False
+    try:
+        relay.send_question(root, ticket, q)
+    except (Refused, OSError) as exc:
+        relay.log_send_failure(root, f"the request {key} not sent to the phones", exc)
+
+        def undo(st):
+            st["cards"][key]["digest"] = None
+
+        with contextlib.suppress(Refused, OSError):
+            update_state(root, undo)
+        return False
+
+    def done(st):
+        st["cards"][key]["done"] = True
+
+    with contextlib.suppress(Refused, OSError):
+        update_state(root, done)
+    return True
 
 
 def send_card_again(root: Path, ticket: dict, q: dict) -> bool:

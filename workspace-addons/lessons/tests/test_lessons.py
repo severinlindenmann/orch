@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 from pathlib import Path
 
 from conftest import CONTRACTS, jrun, validator
@@ -103,20 +104,17 @@ def test_cap_truncates_and_hints(cli, ws):
     for i in range(30):
         _, o = jrun(cli, "add", f"Lesson {i:02d} " + "ü" * 150)
         ids.append(o["lesson"]["id"])
-    assert "3 KB" in o["next"]
+    assert o["next"].startswith("Saved.")
     _, data = jrun(cli, "list")
     validator(LIST).validate(data)
-    assert data["shown"] < 30 and data["bytes"] > 3072
+    assert data["shown"] < 30 and data["bytes"] > store.CAP
     assert sum(1 for x in data["lessons"] if x["shown"]) == data["shown"]
-    assert len(extra(ws).read_bytes()) <= 3072
-    assert len(agents(ws).encode()) <= 3072 + 200
+    assert len(extra(ws).read_bytes()) <= store.CAP == 1024
+    assert len(agents(ws).encode()) <= store.CAP + 200
     # newest first: the last added is shown
     assert data["lessons"][0]["text"].startswith("Lesson 29")
     _code, view = jrun(cli, "view")
-    assert view["notice_tone"] == "warn"
-    # E2E r12 #22: the notice's one button says what it does and leads to the old lessons, not "← Add-ons"
-    assert view["notice"].startswith("The list is too long")
-    assert view["header"]["link"] == {"label": "Review old lessons", "to": "app:addon/lessons"}
+    assert "notice" not in view  # a long list is fine: a ticket gets the lessons that fit it
     validator(VIEW).validate(view)
 
 
@@ -326,3 +324,12 @@ def test_view_notices_unreadable_and_hidden(cli, ws):
     assert [(b["title"], len(b["items"])) for b in older["blocks"]] == [("Saved lessons", 2)]
     assert older["blocks"][0]["page"] == {"at": 2, "of": 2, "from": 50}
     assert [a["label"] for a in older["blocks"][0]["items"][0]["actions"]] == ["Edit", "Delete"]
+
+
+def test_a_refused_lesson_prints_the_command_that_works(cli, ws):
+    """ORCH-4719: on its own line, for the command line only; the text people see stays plain."""
+    for text in ("x" * 201, "a <b> c"):
+        code, out = jrun(cli, "add", text)
+        assert code == 2 and out["hint"].startswith("orch lessons add ") and "orch" not in out["error"]
+        code, out = jrun(cli, *shlex.split(out["hint"])[2:])
+        assert code == 0

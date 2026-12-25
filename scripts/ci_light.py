@@ -15,6 +15,7 @@ Which workspace tests: every changed test file, and every test file that imports
 workspace/src/orch (`orch.<module>` or `from orch import ..., <module>`). A change to what all tests share
 (conftest, fakes, pyproject, uv.lock), a changed module no test imports, or test files bigger than one part runs
 one hash part of the suite (--part 1/BROAD_PARTS) instead: a sample in about 4 minutes; the queue group runs all.
+The changed test files run by name next to that sample (ORCH-4834), unless they alone are bigger than one part.
 
 The group set (--group, ORCH-1177): the before-merge checks of a merge queue group, run on this computer in a clean
 copy of the group commit (the queue's local check, ORCH-1123/1124). Every text check, brand wording, contracts,
@@ -29,6 +30,8 @@ Usage: python3 scripts/ci_light.py --base origin/develop --plan   prints the ste
        python3 scripts/ci_light.py --base origin/develop          runs the steps in order, stops at the first red
        python3 scripts/ci_light.py --rules                        only the whole-tree rule checks (seconds; the
                                                                   merge queue's precheck on a group's tree)
+       node scripts/spare_mac.cjs light --base origin/develop     the same steps on a spare Mac (--steps: the plan it
+                                                                  hands over, as the copy there has no git history)
        python3 scripts/ci_light.py --base <base> --group [--plan]  the group set
 Plain Python, no packages.
 """
@@ -81,6 +84,7 @@ RULE_TESTS = (
     "test_core_names_no_addon.py",
     "test_no_ui_import.py",
     "test_record_io.py",
+    "test_addon_power_limit.py",  # every detached start of an add-on is known (reads workspace-addons/, ORCH-4834)
 )
 # Every rule test by its name, so a new one runs on each pull request by itself (owner 19 Nov: of 20 red queue
 # groups, 7 were tool names and others history lint, core names, skills lint and spawn argv): a file named
@@ -92,6 +96,9 @@ RULE_NODES = (
     "test_cli_status_start.py::test_no_function_reimports_a_module_level_orch_name",
     # core text names no add-on: both red queue groups of 21 Nov that ORCH-1180 measured (61ada1974, c4bc60751)
     "test_addons.py::test_core_text_names_no_addon",
+    # they list everything through the parser or a helper, which tree_walk_nodes does not follow (ORCH-4834)
+    "test_cli_help_text.py::test_every_listed_screen_has_examples_and_a_next_step",
+    "test_power_limit.py::test_every_detached_orch_start_is_known_and_orchs_own_go_through_the_budget",
 )
 # A rule test inside any other file is found by itself (ORCH-1124: the queue's local check passed group 2402 of 21 Nov,
 # GitHub failed it on test_pagesession_remote.py::test_no_same_computer_limit_is_left_in_the_product): a top-level
@@ -299,6 +306,15 @@ def pick_tests(files: list[str], texts: dict[str, str]) -> tuple[list[str], bool
     return sorted(picked), False
 
 
+def own_tests(files: list[str], texts: dict[str, str]) -> list[str]:
+    """The changed test files themselves, which run next to the sample of a broad change: the sample is always the
+    same part, so it misses most of them (ORCH-4834). Bigger than one part together (a sweep over the suite): none,
+    it would cost another 4 minutes or more; of 464 pull requests merged 8-22 Dec the most was 7.5 % of the suite."""
+    own = sorted({m.group(1) for f in files if (m := TEST_FILE.match(f)) and m.group(1) in texts})
+    total = sum(len(x) for x in texts.values()) or 1
+    return own if sum(len(texts[n]) for n in own) / total <= MAX_SHARE else []
+
+
 GENERATED = {
     "name": "generated files are current (shipped_addons.json)",
     "cwd": "workspace",
@@ -343,21 +359,24 @@ def plan(
         )
     if any(f.startswith("workspace/") for f in files):
         tests, broad = pick_tests(files, texts)
+        if broad:
+            tests = own_tests(files, texts)
         tests = [t for t in tests if t not in rule_tests(texts)]  # they ran in the step above
+        if tests:
+            what = "this pull request changed" if broad else "that read the changed code"
+            steps.append(
+                {
+                    "name": f"workspace: {'the ' if broad else ''}{len(tests)} test file(s) {what}",
+                    "cwd": "workspace",
+                    "cmd": "uv run pytest -q -n auto --budget 90 " + " ".join(shlex.quote(f"tests/{t}") for t in tests),
+                }
+            )
         if broad:
             steps.append(
                 {
                     "name": f"workspace: test sample (part 1/{BROAD_PARTS}; the queue group runs all)",
                     "cwd": "workspace",
                     "cmd": f"uv run pytest -q -n auto --part 1/{BROAD_PARTS} --budget 90",
-                }
-            )
-        elif tests:
-            steps.append(
-                {
-                    "name": f"workspace: {len(tests)} test file(s) that read the changed code",
-                    "cwd": "workspace",
-                    "cmd": "uv run pytest -q -n auto --budget 90 " + " ".join(shlex.quote(f"tests/{t}") for t in tests),
                 }
             )
     if docs:
@@ -405,7 +424,9 @@ def plan(
             {
                 "name": "headless Chromium for the page tests",
                 "cwd": ".",
-                "cmd": f"npm install -g -s playwright@{PLAYWRIGHT} && playwright install --with-deps chromium",
+                # on a spare Mac (scripts/spare_mac.cjs) run.cjs brings its own Playwright, and nobody installs packages
+                "cmd": f'[ -n "$ORCH_SPARE_MAC_FROM" ] || {{ npm install -g -s playwright@{PLAYWRIGHT}'
+                " && playwright install --with-deps chromium; }",
             }
         )
     if clicks:  # deleted ones are left out: run.cjs refuses a name it does not know
@@ -437,7 +458,7 @@ def rules_plan(texts: dict[str, str]) -> list[dict]:
 
 
 # -- the group set (--group) -----------------------------------------------------------------------------------
-WORKERS = 8  # test workers at most: this Mac is a 12-core machine other helpers share (ORCH-1123)
+WORKERS = 8  # test workers at most when the host has no slots; else its worker budget (host_slot, ORCH-4863)
 ADDON_JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 ADDON_DIR = re.compile(r"^\s+working-directory:\s*workspace-addons/([A-Za-z0-9_-]+)\s*$")
 ADDON_PYTEST = re.compile(r"^\s+(?:- )?run:\s*uv run pytest\b.*?-n\s+(\S+)")  # a step line or a run: under a named step
@@ -773,6 +794,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--all-tests", action="store_true", help="--group: every not-slow workspace test, not the picked ones"
     )
+    ap.add_argument("--steps", type=json.loads, help="run these steps (the JSON of --plan) instead of working them out")
     a = ap.parse_args(argv)
     slot = None if a.plan else host_slot(first=bool(a.group and os.environ.get("ORCH_CHECK_BASE")))
     try:
@@ -784,7 +806,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def host_slot(first: bool = False):
     """One host test slot for the whole set (orch.hostslots, ORCH-4007): its pytest runs use it (they run below
-    this process) and WORKERS comes down to the host's budget. The merge queue's own check waits first in line.
+    this process) and WORKERS is the host's worker budget. The merge queue's own check waits first in line.
     Never on GitHub's machines; a failure here only prints a line."""
     global WORKERS
     if os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
@@ -796,9 +818,9 @@ def host_slot(first: bool = False):
             sys.path.insert(0, str(ROOT / "workspace" / "src"))
             from orch import hostslots
         d = hostslots.folder()
-        WORKERS = max(1, min(WORKERS, hostslots.limits(d)["workers"]))
+        WORKERS = hostslots.limits(d)["workers"]
         say = lambda line: print(line, flush=True)  # noqa: E731
-        return hostslots.acquire("tests", "ci_light " + ROOT.name, say=say, d=d, first=first)
+        return hostslots.acquire("tests", "ci_light " + ROOT.name, say=say, d=d, first=first, workers=WORKERS)
     except Exception as e:  # noqa: BLE001 - the check runs anyway
         print(f"local check: host test slot not used ({e.__class__.__name__}: {e})", flush=True)
         return None
@@ -822,7 +844,9 @@ def _main(a) -> int:
             return 0
         return run_group(steps, step_env(dict(os.environ)))
     addons = addons_known()
-    if a.rules:
+    if a.steps is not None:
+        steps = a.steps
+    elif a.rules:
         steps = rules_plan(test_texts())
     else:
         files = changed(a.base)

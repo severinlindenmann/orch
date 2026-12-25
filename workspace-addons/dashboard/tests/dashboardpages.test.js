@@ -174,7 +174,7 @@ test('private settings card: move button, allow button, hidden when clear, no sn
   assert.equal(nodes(c.privateCard({git_private:{count:0, lines:[], pending:[unsafe(1), unsafe(2), unsafe(3)]}}), n => n.attrs?.className === 'card').length, 1);
 });
 
-test('Helpers at once (Settings > Limits): No limit by default, then 2 to 10, a select saved on change', () => {
+test('Helpers at once (Settings > Limits): No limit by default, then 2 to 20, a select saved on change', () => {
   const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');
   const start = src.indexOf('const LIVE_MAX_CHOICES'), end = src.indexOf('function shareCard');
   const h = (tag, attrs, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null)});
@@ -185,7 +185,7 @@ test('Helpers at once (Settings > Limits): No limit by default, then 2 to 10, a 
   const card = vm.runInContext('helpersAtOnceCard', c)({});
   const pick = all(card, n => n.attrs?.['data-key'] === 'settings-live-max')[0];
   assert.equal(pick.tag, 'select'); assert.equal(pick.value, 'none');
-  assert.deepEqual(all(pick, n => n.tag === 'option').map(o => o.children[0]), ['No limit', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
+  assert.deepEqual(all(pick, n => n.tag === 'option').map(o => o.children[0]), ['No limit', ...Array.from({length:19}, (_, i) => String(i + 2))]);
   assert.match(text(card), /Helpers at once/); assert.match(text(card), /Any number of helpers/);
   const four = vm.runInContext('helpersAtOnceCard', c)({live_max:4});
   assert.equal(all(four, n => n.attrs?.['data-key'] === 'settings-live-max')[0].value, '4');
@@ -194,6 +194,25 @@ test('Helpers at once (Settings > Limits): No limit by default, then 2 to 10, a 
   const limits = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings-limits.js'), 'utf8');
   assert.ok(limits.includes('? helpersAtOnceCard(settings) : null'), 'on Limits only while a hard limit is set (ORCH-4530)');
   assert.ok(src.includes("h('a', {href:'#settings/limits'}, 'Limits')"), 'Your helper points to Limits');
+});
+
+test('ORCH-4891: Model for each kind of work is a list only for a helper that takes a model', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings-limits.js'), 'utf8');
+  const h = (tag, attrs, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null)});
+  const c = vm.createContext({h, snapshot:false, array:v => Array.isArray(v) ? v : [], settingsBusy:new Set(), settingsPending:new Map(), settingsSaving:() => null,
+    settingsText:(tag, a, t) => h(tag, a, t), namedSection:(key, title, ...cards) => h('div', {}, h('h2', {}, title), ...cards)});
+  vm.runInContext(src, c);
+  const all = (n, f) => !n || typeof n !== 'object' ? [] : [...(f(n) ? [n] : []), ...(n.children || []).flatMap(x => all(x, f))];
+  const text = n => typeof n === 'string' ? n : (n.children || []).map(text).join(' ');
+  const setting_rules = ['small_bug', 'other'].map(k => ({key:'models.' + k, rule:'person', value:'auto'}));
+  const card = agents => vm.runInContext('modelKindsCard', c)({setting_rules, agents});
+  const claude = on => ({name:'claude', models:true, chosen:on}), codex = on => ({name:'codex', models:false, chosen:on});
+  assert.equal(all(card([claude(true), codex(false)]), n => n.tag === 'select').length, 2);
+  assert.equal(all(card([claude(false), codex(false)]), n => n.tag === 'select').length, 2, 'no helper chosen yet: the list stays');
+  assert.equal(all(card([{name:'old', chosen:true}]), n => n.tag === 'select').length, 2, 'an older core says nothing about models');
+  const own = card([claude(false), codex(true)]);
+  assert.equal(all(own, n => n.tag === 'select').length, 0);
+  assert.match(text(own), /Model for each kind of work\s+This tool uses its own model\.$/);
 });
 
 test('ORCH-227: a Settings choice shows at once with Saving…, a second click while it saves is sent after it', async () => {
@@ -268,7 +287,12 @@ test('Separate copies card: one plain row with a switch; when, cap, setup and th
     const line = all(none, n => n.attrs?.['data-key'] === 'settings-copies-none');
     assert.equal(line.length, 1, 'one line without git, switch ' + mode);
     assert.equal(text(line[0]), 'Not here: this folder has no saved earlier versions, so each helper works in the folder itself.');
-    assert.doesNotMatch(text(none), /Needs saved earlier versions/);
+    // ORCH-4899: that sentence is the whole page, no switch, choice or button that would do nothing
+    assert.equal(text(none), text(line[0]));
+    assert.equal(all(none, n => ['button', 'select', 'input'].includes(n.tag)).length, 0, 'no live control without git, switch ' + mode);
+    // copies left on this computer (a moved project, a stuck one) can still be cleaned up from here
+    const left = vm.runInContext('copiesCard', c)({copies:mode, copies_possible:false, copies_disk:{copies:0, bytes:0, orphaned:[{copies:2}]}});
+    assert.deepEqual(all(left, n => n.tag === 'button').map(n => n.attrs['data-action']), ['copies-orphaned', 'copies-clean']);
   }
   assert.match(text(details), /Get each working copy ready with/);
   // the setup field follows the page's one editing pattern: the value and Edit, then the field with Save / Cancel
@@ -287,6 +311,19 @@ test('Separate copies card: one plain row with a switch; when, cap, setup and th
   const offSwitch = all(off, n => n.attrs?.['data-key'] === 'settings-switch-copies')[0];
   assert.equal(offSwitch.attrs['aria-checked'], false); assert.equal(offSwitch.attrs['data-mode'], 'together');
   });
+
+test('a helper tool that is not found links its own install page in a new tab, only a real web address (ORCH-4899)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');
+  const start = src.indexOf('function installLink'), end = src.indexOf('function settingsPage');
+  const h = (tag, attrs, ...children) => ({tag, attrs, children});
+  const c = vm.createContext({h});
+  vm.runInContext(src.slice(start, end), c);
+  const a = c.installLink({name:'x', label:'Tool', install_url:'https://tool.example/install'});
+  assert.equal(a.tag, 'a'); assert.equal(a.attrs.href, 'https://tool.example/install'); assert.equal(a.attrs.target, '_blank');
+  assert.equal(a.attrs['aria-label'], 'How to install Tool'); assert.equal(a.children[0], 'How to install');
+  for (const install_url of [undefined, null, '', 'javascript:alert(1)', 'http://tool.example']) assert.equal(c.installLink({name:'x', label:'Tool', install_url}), null);
+  assert.match(src, /missing \? installLink\(agent\) : null/);
+});
 
 test('Copies on this computer line: count, size, "Counting…" then a real empty state, Clean up now button', () => {
   const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');
@@ -1034,4 +1071,24 @@ test('ORCH-3737: Home\'s "All N tickets" opens a Tickets list whose header says 
     const head = nodes(c.ticketTable(c.filteredTickets()), n => n.tag === 'th' && /^Ticket · /.test(n.children.join('')))[0];
     assert.equal(head.children.join(''), 'Ticket · ' + n, storedTopOn ? 'also when Top tickets only was left on' : 'the same N');
   }
+});
+
+test('ORCH-5451: an ask list orch cannot read is named, never shown as the default list', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings-limits.js'), 'utf8');
+  const h = (tag, attrs, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null)});
+  const c = vm.createContext({h, snapshot:false, array:v => Array.isArray(v) ? v : [], settingsBusy:new Set(), settingsSaving:() => null,
+    settingsText:(tag, a, t) => h(tag, a, t), namedSection:(key, title, ...cards) => h('div', {}, h('h2', {}, title), ...cards)});
+  vm.runInContext(src, c);
+  const all = (n, f) => !n || typeof n !== 'object' ? [] : [...(f(n) ? [n] : []), ...(n.children || []).flatMap(x => all(x, f))];
+  const text = n => typeof n === 'string' ? n : (n.children || []).map(text).join(' ');
+  const keys = n => all(n, x => x.attrs?.['data-key']).map(x => x.attrs['data-key']);
+  const card = ask_when => vm.runInContext('askWhenCard', c)({ask_when});
+  const bad = card({lines:[], own:true, other:true, unreadable:'it is not saved as UTF-8 text; save it again as UTF-8'});
+  assert.match(text(bad), /cannot read \.orch\/ask-when\.md: it is not saved as UTF-8 text; save it again as UTF-8\./);
+  assert.ok(!/default list\. Helpers ask you/.test(text(bad)) && !keys(bad).includes('set-ask-list'));
+  assert.ok(!keys(bad).includes('set-ask-open') && keys(bad).includes('set-ask-reset'), 'no Edit that Save would refuse, but a way out');
+  const link = card({lines:[], own:true, other:true, unreadable:'it is a link; put a plain text file there', by_hand:true});
+  assert.ok(!keys(link).includes('set-ask-reset') && !keys(link).includes('set-ask-open'), 'no button that can only be refused');
+  const own = card({lines:['Money'], own:true, other:false});
+  assert.ok(keys(own).includes('set-ask-open') && keys(own).includes('set-ask-list') && !keys(own).includes('set-ask-unreadable'));
 });
