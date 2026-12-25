@@ -1059,6 +1059,44 @@ def test_links_with_publish_down_never_wait_for_its_retries(monkeypatch, tmp_pat
     assert asked == [["publish", "list"]]
 
 
+def test_links_with_no_publish_server_at_the_saved_address_come_in_time(ws, monkeypatch):
+    """ORCH-5704: the core's own publish calls, with nothing at the saved address: under 3 seconds, marked
+    unreachable (whoami, with its retries, took longer than that alone)."""
+    import socket
+    import time
+
+    from orch import publish
+    from orch.errors import Refused
+
+    from orch_dashboard import data
+
+    with socket.socket() as s:  # a port nothing listens on once this is closed
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    secrets = ws / ".orch" / "secrets"
+    secrets.mkdir(parents=True, exist_ok=True)
+    saved = {"url": f"http://127.0.0.1:{port}", "workspace": "ws_abcdef0123", "token": "t"}
+    (secrets / "publish.json").write_text(json.dumps(saved))
+    core = {
+        "addon list": lambda: [{"name": "publish", "active": True}],
+        "publish whoami": lambda: publish.whoami(ws),
+        "publish list": lambda: publish.list_all(ws, publish.VIEW_TIMEOUT, quick=True),
+    }
+
+    def run_orch(orch_bin, args, root, timeout=5.0):
+        try:
+            return core[" ".join(args[:2])]()
+        except Refused:
+            return None
+
+    monkeypatch.setattr(data, "run_orch", run_orch)
+    start = time.monotonic()
+    out = data.load_links(ws, "orch")
+    took = time.monotonic() - start
+    assert out == {"links": [], "apps": [], "unreachable": True}, f"after {took:.1f} s"
+    assert took < 3, f"{took:.1f} s"
+
+
 def test_links_keep_the_last_list_when_one_read_gets_no_answer(monkeypatch, tmp_path):
     """ORCH-3641: a read cut off on a busy computer shows the list read before (marked unreachable), never an
     empty Publish page; once publish is turned off the kept list is gone."""
