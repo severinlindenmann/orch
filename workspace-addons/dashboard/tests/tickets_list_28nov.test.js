@@ -134,7 +134,7 @@ test('O-15 C: the words of the mark: a stuck helper, an idle one, a failed start
   assert.equal(word({id:'a', status:'dropped'}), "Won't do");
 });
 
-test('W-022 C: under 900 px of page area the list is the compact rows alone; from 900 px the table with the phone rows beside it', () => {
+test('W-022 C: under 900 px of page area the list is the compact rows alone; from 900 px the table alone (ORCH-5752: never both)', () => {
   const area = {clientWidth:785};
   let watched = null, fired = null;
   const c = listCtx(BASIC, {document:{getElementById:id => id === 'content' ? area : null, querySelector:() => null},
@@ -152,10 +152,20 @@ test('W-022 C: under 900 px of page area the list is the compact rows alone; fro
   assert.equal(c.draws(), before + 1, 'crossing 900 px draws the list again, once');
   page = c.list();
   assert.ok(byKey(page, 'ticket-table'), 'the table is back');
-  assert.equal(byKey(page, 'ticket-short').attrs.className, 'phone-only short-list');
+  assert.equal(byKey(page, 'ticket-short'), undefined, 'no hidden second list behind the table');
+  assert.equal(byKey(page, 'ticket-table').attrs.className, 'table-wrap', 'what is drawn shows at every width');
   fired(); assert.equal(c.draws(), before + 1, 'and nothing loops');
   area.clientWidth = 617; c.location.hash = '#home'; fired();
   assert.equal(c.draws(), before + 1, 'another page is never drawn from here');
+});
+
+test('ORCH-5752: a page area without a width yet takes the width of the window, so a phone never gets the table', () => {
+  const area = {clientWidth:0}, form = innerWidth => {
+    const page = listCtx(BASIC, {document:{getElementById:id => id === 'content' ? area : null, querySelector:() => null}, innerWidth}).list();
+    return ['ticket-table', 'ticket-short'].filter(k => byKey(page, k));
+  };
+  assert.deepEqual(form(390), ['ticket-short']);
+  assert.deepEqual(form(1280), ['ticket-table']);
 });
 
 // five epics with six sub-tickets each, spread over the status groups, and two tickets that stand alone

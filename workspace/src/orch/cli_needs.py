@@ -50,7 +50,7 @@ def _not_started_why(root: Path, c: dict) -> str:
     if not ready:
         return ""
     return (
-        f" ({ready} in Ready; the dispatcher is off: tickets start only when someone starts them, "
+        f" ({ready} in To do; the dispatcher is off: tickets start only when someone starts them, "
         "or turn it on: orch config set workflow.dispatcher on)"
     )
 

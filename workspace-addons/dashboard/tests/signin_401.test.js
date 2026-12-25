@@ -14,7 +14,7 @@ function context(answers, {state = null} = {}) {
   const calls = [], timers = [];
   const els = {connection:{hidden:true, dataset:{}}, 'side-menu':{removeAttribute:k => calls.push('busy-off:' + k)}};
   const ctx = {
-    state, snapshot:false, signedOut:false, fetching:false, writing:0, mutation:0, refreshAgain:false, wantFull:false,
+    state, snapshot:false, signedOut:false, fetching:false, writing:0, mutation:0, refreshAgain:false, served:null, saving:new Map(), savedOver:false, wantFull:false,
     lastFetch:0, lastOk:0, calls, timers,
     main:{replaceChildren:() => calls.push('main-cleared')},
     document:{getElementById:id => els[id] || null},
