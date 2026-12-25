@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from urllib.parse import quote
 
@@ -190,15 +191,23 @@ def _zip_based(root: Path, path: str, row: dict, ext: str, kind: str) -> dict | 
     return {"type": "file"}
 
 
+_MD_START = re.compile(r"#{1,6}\s|[-*+]\s")
+_MD_NUMBER = re.compile(r"^(\d+)\.(?=\s)")
+
+
 def _as_plain_md(text: str) -> str:
-    """Word text shown as a note: one paragraph per line, nothing in it read as Markdown markup."""
+    """Word text shown as a note: one paragraph per line, nothing in it read as Markdown markup. Only a line the
+    note view would read as a heading or a list point gets the Markdown escape (the view drops it again); a line
+    that starts with a number or a dash is left as it is ("2024 was a good year")."""
     out = []
     for line in text.splitlines():
         line = line.strip()
         if not line:
             continue
-        if line[:1] in "#>-*+|`" or line[:2].rstrip(".").isdigit():
+        if _MD_START.match(line):
             line = "\\" + line
+        else:
+            line = _MD_NUMBER.sub(r"\1\\.", line)
         out.append(line)
     return "\n\n".join(out)
 
