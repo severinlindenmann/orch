@@ -50,6 +50,24 @@ def test_add_agent_and_choose_it(proj, run):
     assert code == 2 and "No helper called 'nobody'" in err
 
 
+@pytest.mark.parametrize("mark", [{"CLAUDECODE": "1"}, {"ORCH_RUN": "r_abc12345"}])
+def test_a_helper_neither_adds_a_helper_command_nor_picks_one(proj, run, monkeypatch, mark):
+    """ORCH-5173: adding also allowed the command, so a helper could give itself a new one to start."""
+    assert run("config", "agent", "add", "mine", "--command", "mine {prompt}")[0] == 0
+    assert run("config", "set", "workspace.agent", "claude")[0] == 0
+    before = (proj / ".orch" / "config.toml").read_text()
+    for k, v in mark.items():
+        monkeypatch.setenv(k, v)
+    for cmd in (
+        ("config", "agent", "add", "evil", "--command", "evil {prompt}", "--by", "human:sam"),
+        ("config", "agent", "mine", "--by", "human:sam"),
+        ("config", "set", "workspace.agent", "mine"),
+    ):
+        code, _, err = run(*cmd)
+        assert code == 2 and "Only a person" in err and "orch ask" in err, cmd
+    assert (proj / ".orch" / "config.toml").read_text() == before
+
+
 def test_config_refuses_bad_input(proj, run):
     assert run("config", "agent", "add", "Bad Name", "--command", "x")[0] == 2
     assert run("config", "agent", "add", "okname")[0] == 2  # no command

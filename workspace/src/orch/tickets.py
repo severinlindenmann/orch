@@ -175,6 +175,11 @@ def _helper_tool() -> str | None:
     return agent_tool() or ("unknown" if os.environ.get("ORCH_RUN") else None)
 
 
+def acting_by_helper() -> bool:
+    """This process runs under an agent tool or inside an orch run, whatever a --by says."""
+    return _helper_tool() is not None
+
+
 def current_actor_login() -> str:
     try:
         user = getpass.getuser()
