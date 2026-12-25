@@ -1,7 +1,7 @@
 """The Manager as a service (ORCH-4694): switched on or off per workspace, its tasks are checked without AI,
 by clock and by event, and every look is on record.
 
-There is no scheduler of its own: it is one of orch's own passes (ownpasses.py). The background service asks
+It keeps no clock of its own: it is one of orch's own passes (ownpasses.py). The background service asks
 once a minute, `due` says whether a task wants a look, and `run` looks in a background process.
 
 - A task's check is a function here that reads the workspace and says what it found. No command comes from a
