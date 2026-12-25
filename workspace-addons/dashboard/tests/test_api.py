@@ -1065,6 +1065,7 @@ def test_links_with_no_publish_server_at_the_saved_address_come_in_time(ws, monk
     import socket
     import time
 
+    pytest.importorskip("cryptography")  # the core's publish needs it; this venv may lack the core deps
     from orch import publish
     from orch.errors import Refused
 
