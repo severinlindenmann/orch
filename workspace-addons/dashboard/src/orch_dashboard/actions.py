@@ -3736,10 +3736,27 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
                 args.get("arguments"),
                 yes=args.get("yes") is True,
                 by=actor(root),
+                of=(args.get("ticket"), args.get("answer")),
             )
         except mcpapps.Refused as e:
             raise BadRequest(str(e)) from None
         return 200, "", got
+    if op == "mcp-app.choose":  # Show once, Always for this server, Not now, Show it (ORCH-4673)
+        from orch import mcpapps
+
+        if not isinstance(args, dict):
+            raise BadRequest("The arguments must be an object.")
+        _only(args, ("ticket", "id", "choice"))
+        if not session:  # only a person allows an app
+            raise NeedsPerson(SIGNIN)
+        tid = args.get("ticket")
+        if not isinstance(tid, str) or not re.fullmatch(r"t_[a-z0-9]{6,16}", tid):
+            raise BadRequest("This app is not kept here any more.")
+        try:
+            mcpapps.choose(root, tid, args.get("id"), args.get("choice"), actor(root))
+        except mcpapps.Refused as e:
+            raise BadRequest(str(e)) from None
+        return 200, "", None
     if op == "update.note.dismiss":  # Home: "Got it" on the note after an automatic update; nothing runs
         if not session:
             raise NeedsPerson(SIGNIN)
