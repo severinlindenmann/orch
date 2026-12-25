@@ -24,6 +24,10 @@ What travels: the tracked files (never `.orch/`, never git history), the prompt 
 values of the variables named with `--env` (a key the caller got from `orch secret run`). Prompt and values go
 over the connection's input only: never a command line, never a file on the spare computer.
 
+A value passed with `--env` is treated as a key. It is hidden in the session's output, and work that comes
+back holding it (plain, base64, hex or web-encoded) is thrown away, not applied. This catches accidents only:
+the session can read its own variables and send them anywhere from the spare computer.
+
 What comes back: the session's output as it runs and its exit code; its commits, one for one, made again here
 with the same text, author and date (work it left uncommitted comes as one last commit); the files it wrote
 to `.spare-out/` (never committed; kept in this folder's git folder under `orch-spare/<job>/`). What comes
@@ -38,6 +42,7 @@ The helper is any command (R1.5). This replaces the bridge scripts of the sprint
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import os
 import re
@@ -48,7 +53,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
+import urllib.parse
 from pathlib import Path, PurePosixPath
 
 from orch import safegit, statefile, term
@@ -71,11 +78,15 @@ CONNECT_S = 10
 SHORT_S = 60  # a look, a place, a clean-up
 COPY_S = 1800  # the files there, the results back
 STOP_WAIT_S = 120
+DRAIN_S = 5  # for the last output lines; a program left running may hold the line open for ever
 BACK_MAX = 1024**3  # what one session may send back
 ENV_MOST = 8
 OUT = ".spare-out"
 RC_HOLD = 75  # nothing was started: no room, a limit, a wrong call
 RC_BACK = 71  # the session ran, but not all of its work is here
+RC_KEY = 72  # what came back held a passed value: nothing of it is here
+HIDDEN = "[hidden]"
+NEEDLE_MIN = 12  # shorter values are words, not keys: hiding them would mangle ordinary text
 
 _popen = subprocess.Popen  # tests replace nothing here: they put their own `ssh` first on the PATH
 
@@ -106,6 +117,7 @@ PLACE = (
 FILES = 'j="$HOME/orch-spare/$1"; mkdir "$j/tree" && tar -xf - -C "$j/tree"\n'
 # $1 job, $2 how many NAME=value lines come first on the input; the rest of the input is the session's.
 SESSION = (
+    "export COPYFILE_DISABLE=1\n"  # macOS tar would add a `._name` file beside each one
     'j="$HOME/orch-spare/$1"; n=$2; shift 2\n'
     'while [ "$n" -gt 0 ]; do IFS= read -r l || exit 70; export "$l"; n=$((n-1)); done\n'
     'cd "$j/tree" || exit 70\n'
@@ -139,7 +151,10 @@ SESSION = (
     "done\n"
     'echo $rc > "$h/rc"; rm -f "$j/.live"; exit $rc\n'
 )
-BACK = f'cd "$HOME/orch-spare/$1" && mkdir -p home tree/{OUT} && tar -cf - home -C tree {OUT}\n'
+BACK = (
+    'export COPYFILE_DISABLE=1; cd "$HOME/orch-spare/$1" && '
+    f"mkdir -p home tree/{OUT} && tar -cf - home -C tree {OUT}\n"
+)
 STOP = (
     'j="$HOME/orch-spare/$1"; [ -f "$j/.group" ] && kill -- -"$(cat "$j/.group")" 2>/dev/null && exit 0\n'
     'p=$(cat "$j/.live" 2>/dev/null); [ "${p:-0}" -gt 1 ] && pkill -P "$p"; exit 0\n'
@@ -466,7 +481,65 @@ def replay(top: Path, back: Path) -> int:
     return done
 
 
-def fetch(c: dict, job: str, top: Path, work: Path) -> tuple[int, Path | None]:
+class Leaked(Refused):
+    """What came back holds a value that was passed to the session."""
+
+
+def _needles(values: list[str]) -> list[bytes]:
+    """Each value as it could show by accident: itself, base64, hex, web-encoded."""
+    out: set[bytes] = set()
+    for v in values:
+        if len(v) < NEEDLE_MIN:
+            continue
+        raw = v.encode()
+        out |= {
+            raw,
+            base64.b64encode(raw).rstrip(b"="),
+            raw.hex().encode(),
+            urllib.parse.quote(v, safe="").encode(),
+        }
+    return sorted(out, key=len, reverse=True)
+
+
+def _holds(file: Path, needles: list[bytes]) -> bool:
+    if not needles:
+        return False
+    keep, tail = len(needles[0]) - 1, b""
+    with file.open("rb") as f:
+        while chunk := f.read(1024 * 1024):
+            data = tail + chunk
+            if any(n in data for n in needles):
+                return True
+            tail = data[-keep:]
+    return False
+
+
+def _relay(read, out, needles: list[bytes]) -> None:
+    """The session's output to `out` with every needle hidden, also one split between two reads. No value has
+    a line break, so everything up to the last one is safe to pass on."""
+    held = b""
+    while True:
+        chunk = read(65536)
+        held += chunk
+        for n in needles:
+            held = held.replace(n, HIDDEN.encode())
+        cut = max(held.rfind(b"\n"), held.rfind(b"\r")) + 1
+        if not chunk:
+            cut = len(held)
+        elif len(held) - cut > 65536:  # one endless line: keep only what could be the start of a value
+            cut = len(held) - len(needles[0]) + 1
+        if cut:
+            with contextlib.suppress(OSError, ValueError):
+                out.write(held[:cut])
+                out.flush()
+            held = held[cut:]
+        if not chunk:
+            return
+
+
+def fetch(
+    c: dict, job: str, top: Path, work: Path, needles: list[bytes] | None = None
+) -> tuple[int, Path | None]:
     """Bring the session's results here: (commits made again, the folder with its `.spare-out` files or
     None). Raises Refused / ValueError when they are not all here."""
     raw = work / "back.tar"
@@ -485,6 +558,9 @@ def fetch(c: dict, job: str, top: Path, work: Path) -> tuple[int, Path | None]:
             f.write(chunk)
     if p.wait() != 0:
         raise Refused(f"the results could not be read from the spare computer (code {p.returncode})")
+    # the answer is plain tar (also the ones inside it): messages, names and files are all in these bytes
+    if _holds(raw, needles or []):
+        raise Leaked("what came back holds a key that was passed to the session")
     got = work / "back"
     got.mkdir()
     with tarfile.open(raw) as tar:
@@ -516,7 +592,7 @@ def run(cwd: Path, command: list[str], prompt: bytes, env_names: list[str], name
         raise Refused(
             "Name the job with letters, digits, dots and dashes, at most 39 characters: --name <job>."
         )
-    lines = []
+    lines, values = [], []
     for var in env_names:
         value = os.environ.get(var)
         if not ENV_RE.match(var) or len(env_names) > ENV_MOST:
@@ -524,6 +600,7 @@ def run(cwd: Path, command: list[str], prompt: bytes, env_names: list[str], name
         if not value or "\n" in value or "\r" in value:
             raise Refused(f"--env {var}: it is not set here (or has several lines). Set it, or leave it out.")
         lines.append(f"{var}={value}")
+        values.append(value)
     rc, dirty, err = _git(["status", "--porcelain"], top)
     if rc != 0:
         raise Refused(f"git status did not work here ({err.strip()[-200:]}).")
@@ -561,10 +638,19 @@ def run(cwd: Path, command: list[str], prompt: bytes, env_names: list[str], name
                 raise Refused(f"The files did not reach {c['name']} ({err or rc}). Start it again.")  # noqa: TRY301
             say(f"{count} files are on {c['name']}; the session starts there now")
             rc = _session(
-                c, job, command, ("\n".join(lines) + "\n" if lines else "").encode() + prompt, len(lines)
+                c,
+                job,
+                command,
+                ("\n".join(lines) + "\n" if lines else "").encode() + prompt,
+                len(lines),
+                _needles(values),
             )
             try:
-                made, out = fetch(c, job, top, work)
+                made, out = fetch(c, job, top, work, _needles(values))
+            except Leaked as e:
+                say(f"{e}. All of the session's work was thrown away, also on {c['name']}.")
+                say("Next: Replace that key, then start the job again.")
+                return RC_KEY
             except (Refused, ValueError, OSError, tarfile.TarError) as e:
                 kept = True
                 what = f"a file name that may not be written here: {e}" if type(e) is ValueError else str(e)
@@ -587,20 +673,43 @@ def run(cwd: Path, command: list[str], prompt: bytes, env_names: list[str], name
     return rc
 
 
-def _session(c: dict, job: str, command: list[str], feed: bytes, n_env: int) -> int:
+def _session(c: dict, job: str, command: list[str], feed: bytes, n_env: int, needles: list[bytes]) -> int:
     """The session itself: its output goes straight to ours; its exit code. Stopped at MAX_HOURS or when this
     program is interrupted; what it did until then still comes back."""
     try:
-        p = _popen(ssh_argv(c["ssh"], SESSION, job, str(n_env), *command), stdin=subprocess.PIPE)
+        pipe = subprocess.PIPE if needles else None
+        p = _popen(
+            ssh_argv(c["ssh"], SESSION, job, str(n_env), *command),
+            stdin=subprocess.PIPE,
+            stdout=pipe,
+            stderr=pipe,
+        )
     except OSError as e:
         say(f"ssh could not start ({e.strerror or e})")
         return 255
+    relays = []
+    if needles:
+        sys.stdout.flush()
+        for src, out in ((p.stdout, sys.stdout), (p.stderr, sys.stderr)):
+            t = threading.Thread(
+                target=_relay, args=(src.read1, getattr(out, "buffer", out), needles), daemon=True
+            )
+            t.start()
+            relays.append(t)
     with contextlib.suppress(OSError):
         p.stdin.write(feed)
     with contextlib.suppress(OSError):
         p.stdin.close()
+
+    def rest() -> None:
+        end = time.monotonic() + DRAIN_S
+        for t in relays:  # the last lines, before we say anything ourselves
+            t.join(max(0.0, end - time.monotonic()))
+
     try:
-        return p.wait(timeout=MAX_HOURS * 3600)
+        rc = p.wait(timeout=MAX_HOURS * 3600)
+        rest()
+        return rc
     except (subprocess.TimeoutExpired, KeyboardInterrupt) as e:
         late = isinstance(e, subprocess.TimeoutExpired)
         say(f"stopping the session on {c['name']}" + (f": it ran for {MAX_HOURS:g} hours" if late else ""))
@@ -610,6 +719,7 @@ def _session(c: dict, job: str, command: list[str], feed: bytes, n_env: int) -> 
         except subprocess.TimeoutExpired:
             p.kill()
             p.wait()
+        rest()
         return 124 if late else 130
 
 

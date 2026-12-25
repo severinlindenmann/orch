@@ -301,3 +301,55 @@ def test_the_list_of_computers(world, capsys):
     spare.path().write_text('{"computers": [{"name": "ok", "ssh": "h"}, {"name": "Bad"}]}')
     got, notes = spare.load()
     assert [c["name"] for c in got] == ["ok"] and len(notes) == 1
+
+
+LEAKS = """#!/bin/sh
+printf 'the key is %s' "$SPARE_TEST_KEY"; echo " and again"
+printf '%s\\n' "$SPARE_TEST_KEY" >&2
+case "$1" in
+  print) ;;
+  file) printf '%s\\n' "$SPARE_TEST_KEY" > leak.txt ;;
+  message) echo x > a.txt && git commit -qam "note $SPARE_TEST_KEY" ;;
+  out) printf '%s' "$SPARE_TEST_KEY" | base64 > .spare-out/report.md ;;
+esac
+"""
+
+
+def _leak(world, monkeypatch, how: str) -> int:
+    fake, _ = world
+    (fake / "leaks.sh").write_text(LEAKS)
+    monkeypatch.setenv("SPARE_TEST_KEY", "made-up-value-123456")
+    monkeypatch.setattr(spare, "_stdin_bytes", lambda: b"")
+    return spare.main(
+        ["run", "--name", "job", "--env", "SPARE_TEST_KEY", "--", "sh", str(fake / "leaks.sh"), how]
+    )
+
+
+def test_a_passed_value_is_hidden_in_the_output(world, monkeypatch, capfd):
+    assert _leak(world, monkeypatch, "print") == 0
+    said = capfd.readouterr()
+    assert "made-up-value-123456" not in said.out + said.err
+    assert f"the key is {spare.HIDDEN} and again" in said.out
+    assert spare.HIDDEN in said.err
+
+
+@pytest.mark.parametrize("how", ["file", "message", "out"])
+def test_work_that_holds_a_passed_value_is_thrown_away(world, monkeypatch, capfd, how):
+    fake, repo = world
+    before = git(repo, "rev-parse", "HEAD")
+
+    assert _leak(world, monkeypatch, how) == spare.RC_KEY
+
+    assert git(repo, "rev-parse", "HEAD") == before and git(repo, "status", "--porcelain") == ""
+    assert not (repo / ".git" / "orch-spare").exists()
+    assert not list((fake / "one" / "orch-spare").glob("job-*"))  # not left on the spare computer either
+    err = capfd.readouterr().err
+    assert "Replace that key" in err and "made-up-value-123456" not in err
+
+
+def test_a_value_split_between_two_reads_is_still_hidden():
+    value = b"made-up-value-123456"
+    chunks = iter([b"start " + value[:7], value[7:] + b" end\n", b""])
+    out = io.BytesIO()
+    spare._relay(lambda _n: next(chunks), out, spare._needles([value.decode()]))
+    assert out.getvalue() == b"start " + spare.HIDDEN.encode() + b" end\n"
