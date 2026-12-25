@@ -306,7 +306,9 @@ try {
   await tap('start-page-390.png', png, 'image');
   await page.waitForFunction(() => { const i = document.querySelector('.x-view-pic'); return i && i.complete && i.naturalWidth > 0; });
   must((await page.locator('#b-thread h1').textContent()) === 'start-page-390.png', 'the picture opens by itself');
-  await page.locator('[data-view-close]').click();
+  // wide: the list beside it leads back to the ticket (the Close button is for the phone width, used after the video)
+  await page.locator('[data-open-ticket$="/t_files1"]').click();
+  await rowOf('walk.mp4').waitFor();
   must((await page.locator('#b-thread .msg-row').count()) === 0, 'an ask and its answer are no messages in the chat');
   await wsCall(dev, 'PATCH', '/v1/me', { msg: { versions: [1, 2], actions: ['message'] } });
   state = true;
@@ -314,7 +316,8 @@ try {
   await page.locator('video.x-view-pic[controls]').waitFor();
   must((await page.locator('video.x-view-pic').getAttribute('src')).startsWith('blob:'), 'the video opens in the page with a player');
   await shot('files-video-1280');
-  await page.locator('[data-view-close]').click();
+  await narrow(); await shot('files-video-390'); await page.locator('[data-view-close]').click(); await wide();
+  await rowOf('offer.pdf').waitFor();
   await tap('offer.pdf', Buffer.from('%PDF-1.4\n%%EOF\n'));
   const pdfCard = page.locator('.result-card', { hasText: 'offer.pdf' });
   await pdfCard.waitFor();
