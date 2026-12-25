@@ -53,4 +53,6 @@ Chip tones: ok, warn, bad, info. Use only the fields you need. Add a screenshot 
 
 A GitHub pull request only the person may merge: `orch ask <id> "Merge release 3?" --link "Release 3" --open <pull request address> --merge --then "<what follows>"`. The person's Merge click merges it with their own GitHub login; never merge it yourself. A new commit later: orch replaces the open card by itself once the checks pass.
 
+`--check <c>` ties a card to a step, as on a plain question; a card stays open when that step is finished.
+
 The ticket now waits for the answer (Waiting). Keep working on the steps that do not depend on it; stop only when

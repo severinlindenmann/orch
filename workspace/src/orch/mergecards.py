@@ -54,6 +54,8 @@ def renew(root: Path, tid: str, q: dict, url: str, seen: dict) -> bool:
         card, shown = review.prepare_card(root, tid, new)
         links = [x for x in q.get("links") or [] if x.get("label") != cli_review.WORKFLOW_LINK]
         kept = {k: q[k] for k in ("group", "if_wait") if q.get(k)}
+        if cids := tickets.checks_of(q):
+            kept["check"] = cids
         if str(q.get("due") or "") > tickets.now():  # a passed one is refused
             kept["due"] = q["due"]
         tickets.ask(

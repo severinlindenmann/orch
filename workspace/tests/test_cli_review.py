@@ -1112,3 +1112,15 @@ def test_a_carded_ticket_is_not_also_waiting(tk, run):
     text = run("review", "list")[1]
     assert text.startswith("1 thing waits on you.") and "Also waiting" not in text
     assert json.loads(run("counts", "--json")[1])["needs_you"]["count"] == 1
+
+
+def test_a_card_belongs_to_a_step_and_stays_open_when_the_step_is_finished(tk, run):
+    """ORCH-5881: helpers tie a card to its step with --check, as a plain question; it was refused."""
+    root, tid = tk
+    assert run("check", "add", tid, "Build the block", "--by", "agent:x")[0] == 0
+    code, out, err = _add(run, tid, "--draft", "Block", "--then", "I build it.", "--check", "c1")
+    assert code == 0, out + err
+    assert tickets.checks_of(json.loads(out)) == ["c1"]
+    assert run("check", "done", tid, "c1", "--note", "built", "--by", "agent:x")[0] == 0
+    (q,) = tickets.load(root, tid)["questions"]
+    assert q["answer"] is None, "a card the person has not looked at is never taken back by a finished step"
