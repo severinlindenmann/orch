@@ -1802,8 +1802,8 @@ function pageFrame(r) {
   const frame = h('iframe', {className:'embed' + (shellAddons.has(r.id) ? ' embed-shell' : ''), 'data-key':'embed', src, title:addonLabel(addons().find(a => a.name === r.id)), allow:'fullscreen', sandbox:shipped ? SHIPPED_SANDBOX : 'allow-scripts'});  // allow alone: both log a warning (ORCH-186)
   frame.addEventListener('load', () => frameTakesKeys(frame));
   // A skeleton shows until the add-on page has painted, then goes (no blank frame on add-on switch).
-  const skeleton = framesLoaded.has(src) ? null : skeletonFor('page'), done = () => { framesLoaded.add(src); document.querySelectorAll('[data-key="embed-skeleton"]').forEach(n => n.remove()); };
-  if (skeleton) { skeleton.dataset.key = 'embed-skeleton'; frame.addEventListener('load', done, {once:true}); frame.classList.add('embed-loading'); frame.addEventListener('load', () => frame.classList.remove('embed-loading'), {once:true}); frameSlow(frame, src); }
+  const skeleton = framesLoaded.has(src) ? null : skeletonFor('page');
+  if (skeleton) { skeleton.dataset.key = 'embed-skeleton'; frame.classList.add('embed-loading'); frame.addEventListener('load', () => framePainted(frame, src), {once:true}); frameSlow(frame, src); }
   return fragment(frameSlowNotice(r, src), skeleton, frame);
 }
 // D5 (26 Nov): a page that takes too long says so in the one notice, with Try again, instead of grey bars that never end.
@@ -1860,6 +1860,14 @@ const framesLoaded = new Set();
 // page's skeleton shows (the starting page itself is empty). At most FRAME_RETRIES times per address within 5
 // minutes; after that the skeleton stays until the person opens the page again.
 const FRAME_RETRY_MS = 2000, FRAME_RETRIES = 30, frameRetries = new Map(), frameRetrying = new WeakSet();
+// The frame loaded: the skeleton goes. Not for the starting page: its message comes before its load, and without the
+// skeleton its empty document is a white area until the next try (ORCH-5477).
+function framePainted(frame, src) {
+  if (frameRetrying.has(frame)) return;
+  framesLoaded.add(src);
+  document.querySelectorAll('[data-key="embed-skeleton"]').forEach(n => n.remove());
+  frame.classList.remove('embed-loading');
+}
 globalThis.addEventListener?.('message', e => {
   const frame = frameShown(), r = route();
   if (snapshot || e.origin !== 'null' || e.data?.orch !== 'frame-starting' || r.kind !== 'page' || !frame || e.source !== frame.contentWindow) return;
