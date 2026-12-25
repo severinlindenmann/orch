@@ -922,7 +922,7 @@ def test_done_survives_a_refused_ticket_write_and_does_not_retry(proj, run, rel,
     def refuse_first(root, m):
         calls.append(m["id"])
         if len(calls) == 1:
-            raise tickets.ClosedRefused("This ticket is closed, so the agent can't change it.")
+            raise tickets.ClosedRefused("This ticket is closed, so the helper can't change it.")
         return real(root, m)
 
     monkeypatch.setattr(relay, "_ticket_for", refuse_first)
@@ -3830,7 +3830,7 @@ def test_needs_repaired_device_on_home(proj, monkeypatch, state, expected):
     if expected:
         assert rows[0]["id"] == "relay:device-key:ph_phone000001"
         assert "cannot answer yet" in rows[0]["text"]
-        assert "Relay, Contacts" in rows[0]["text"]
+        assert "Open Relay to accept it" in rows[0]["text"]
         assert rows[0]["actions"] == [{"label": "Later", "later": True}]
 
 

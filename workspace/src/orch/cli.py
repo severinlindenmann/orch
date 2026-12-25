@@ -485,7 +485,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
     rows = refs.all_refs(root, t)
     if rows:
         kinds = refs.active_kinds(root)
-        out.append("\nReferences:")
+        out.append("\nLinks:")
         for n, ln in rows:
             d = refs.describe(ln, kinds, root)
             st = f" ({d['status']})" if d["status"] else ""
@@ -1446,20 +1446,18 @@ def _remaining_parsers(sub, common):
         "--question-digest", metavar="D", help=argparse.SUPPRESS
     )  # the question as the page showed it (bound into the person's proof)
 
-    lk = sub.add_parser("ref", help="references to useful work").add_subparsers(dest="sub", required=True)
-    x = lk.add_parser("add", parents=[common], help="add a reference to a ticket")
+    lk = sub.add_parser("ref", help="links to useful work").add_subparsers(dest="sub", required=True)
+    x = lk.add_parser("add", parents=[common], help="add a link to a ticket")
     x.add_argument("id")
     x.add_argument("target")
     x.add_argument("--kind")
     x.add_argument("--title")
-    x = lk.add_parser("list", parents=[common], help="the ticket's references, numbered")
+    x = lk.add_parser("list", parents=[common], help="the ticket's links, numbered")
     x.add_argument("id")
-    x = lk.add_parser("rm", parents=[common], help="remove a reference")
+    x = lk.add_parser("rm", parents=[common], help="remove a link")
     x.add_argument("id")
     x.add_argument("target")
-    x = lk.add_parser(
-        "set", parents=[common], help="record the state of a web reference (open, closed, merged)"
-    )
+    x = lk.add_parser("set", parents=[common], help="record the state of a web link (open, closed, merged)")
     x.add_argument("id")
     x.add_argument("target", help="the number from `orch ref list`, or the address")
     x.add_argument("--status", required=True, metavar="WORD", help='a short lower-case word; "" clears it')
@@ -2368,7 +2366,7 @@ def run(args: argparse.Namespace) -> None:
     elif cmd == "ticket" and sub == "changes":
         who = tickets.acting_by(args)
         t = tickets.ask_for_changes(root, args.id, args.text, who)
-        _out(args, t, f"{t['title']} - sent back with your note. An agent picks it up.")
+        _out(args, t, f"{t['title']} - sent back with your note. A helper picks it up.")
     elif cmd == "ticket" and sub == "patch":
         who, person = _status_who(root, args, args.id, args.data, by())
         try:
@@ -2729,7 +2727,7 @@ def run(args: argparse.Namespace) -> None:
             )
         who = tickets.acting_by(args)
         if who.startswith("agent:") and relay.asked_to_phones(root, args.id, args.question):
-            raise Refused("This question was sent to the phones. Only a human answers it.")
+            raise Refused("This question was sent to the phones. Only a person answers it.")
         if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:request":
             # ORCH-2575: whether a workspace's new request is worked on here is the person's call
             raise Refused(
@@ -2830,7 +2828,7 @@ def _ref_merge(args, root: Path, who: str) -> None:
     from orch import ghmerge
 
     if not who.startswith("human:") or tickets.agent_tool():
-        raise Refused("Only a person merges this. Ask the human to press Merge on Home.")
+        raise Refused("Only a person merges this. Ask the person to press Merge on Home.")
     t = tickets.load(root, args.id)
     rows = refs.all_refs(root, t)
     ref = next(
@@ -3014,9 +3012,9 @@ def _ref(args, root: Path, by) -> None:
         t, ref, added = tickets.ref_add(root, args.id, args.target, by(), args.kind, args.title, kinds)
         key = t.get("key") or t["id"]
         message = (
-            f"Added reference to {key}: {refs.target(ref)}"
+            f"Added link to {key}: {refs.target(ref)}"
             if added
-            else f"{key} already has this reference: {refs.target(ref)}"
+            else f"{key} already has this link: {refs.target(ref)}"
         )
         _out(args, history.shown_item(root, t, "refs", ref), message)
     elif args.sub == "list":
@@ -3026,7 +3024,7 @@ def _ref(args, root: Path, by) -> None:
             _out(args, [{"n": n, **ref, "view": refs.describe(ref, kinds, root)} for n, ref in rows], "")
         elif not rows:
             key = t.get("key") or t["id"]
-            print(f"{key} has no references yet. Add one: orch ref add {key} <url>")
+            print(f"{key} has no links yet. Add one: orch ref add {key} <url>")
         else:
             for n, ref in rows:
                 d = refs.describe(ref, kinds, root)
@@ -3057,7 +3055,7 @@ def _ref(args, root: Path, by) -> None:
         _out(
             args,
             history.shown_item(root, t, "refs", ref),
-            f"Removed reference {args.target} from {t.get('key') or t['id']}",
+            f"Removed link {args.target} from {t.get('key') or t['id']}",
         )
 
 

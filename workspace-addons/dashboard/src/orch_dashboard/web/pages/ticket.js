@@ -1517,7 +1517,7 @@ function ticketHistoryIsTechnical(entry) {
   const kind = String(entry.kind || entry.type || '').toLowerCase(), text = String(entry.text || '');
   if (/answer|verdict|review|created|done/.test(kind) || /^(Marked c\d+ as won't do|Marked as won't do|Created|Answered|Done|Check c\d+ done|Finished a task)|(?:->|to) done\b/i.test(text)) return false;
   if (ticketHistoryWho(entry) === 'People' && (/edit|status/.test(kind) || /^(Edited|Status|Patched status)/i.test(text))) return false;
-  return /claim|release|run|session|evidence/.test(kind) || /^(Claimed|Released|Run\b|Session\b|Added evidence|Evidence added|The agent is up|Waiting: the agent is not up)|^\S+ started$/i.test(text) ||
+  return /claim|release|run|session|evidence/.test(kind) || /^(Claimed|Released|Run\b|Session\b|Added evidence|Evidence added|The (?:agent|helper) is up|Waiting: the (?:agent|helper) is not up)|^\S+ started$/i.test(text) ||
     (ticketHistoryWho(entry) === 'System' && (/status/.test(kind) || /^(Status|Patched status)/i.test(text)));
 }
 function ticketHistoryEntries(t, actor = ticketHistoryActor, technical = ticketHistoryTechnical) {

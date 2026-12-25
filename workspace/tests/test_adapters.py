@@ -612,7 +612,7 @@ def test_user_entry_picks_a_builtin_adapter(proj):
     _agent(proj, "claude-work", command="ignored", adapter="claude")
     argv = adapters.render("claude-work", "fresh", "oneshot", {"prompt": "p", "new_session": NEW}, proj)
     assert argv[0] == "claude" and adapters.load("claude-work", proj)["name"] == "claude-work"
-    with pytest.raises(Refused, match="No agent called"):
+    with pytest.raises(Refused, match="No helper called"):
         adapters.load("nobody", proj)
 
 
