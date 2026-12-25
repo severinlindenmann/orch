@@ -20,6 +20,7 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | open tickets that need nobody (Home, `orch counts`; owner, ORCH-2140) | In progress (started: a task done, a helper on it, or worked on before) / Not started (saved, nobody on it yet) | `in_progress`, `not_started` | Quiet, Idle, Pending |
 | work that stopped and needs a look: an old question, no news for a day, past due, a helper that stopped (owner, ORCH-2626) | Blocked (Tickets view and pill, Review card, helper state, Home and Insights numbers) | `stuck` (`orch counts`, `?view=stuck`, helper state `stuck`) | Stuck |
 | a helper that waits for something that is not you: its own command, a time, another ticket, the checks of a pull request (owner, ORCH-4858) | Waiting (helper state on Live, Home and the ticket; the line beside it says for what) | helper state `waiting` | On hold |
+| a ticket whose new lines and finished result ring on the phone, because the person wrote in it or started it there (owner, ORCH-5921) | News on / News off (one button in the ticket) | `ticket_news`, `news` | Follow, Subscribe |
 | question with options | Question / Your answer | `question`, `q1` | Approval, Sign-off |
 | a click that decides for the person (a sync address, which version to keep) | Confirm / Needs your OK / Confirmed | `sign` (the click), `seen` | Sign, Signed, Signature, signed, signature ("Sign in" for the page login stays) |
 | a question the helper withdrew | Taken back: <reason> | `--take-back`, `taken_back` | Cancelled, Deleted, Withdrawn |
@@ -43,6 +44,7 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | stop all automation | Pause automation / Paused | `orch pause`, `orch resume` | Stop all, Kill switch, Disable |
 | outside item | its tool's name + its own word ("GitHub issue", "Jira issue") | web reference | "Issue" alone |
 | the add-on that turns an idea into finished work, step by step (owner D3 B, 26 Nov, ORCH-2284) | Factory (menu, page, Home, Settings) | `orch factory` | Projects |
+| a lesson's line for a rule or readme, waiting on the Lessons page | Suggested change (button: Use it) | `orch lessons act use` | Proposal, Draft, Target |
 | something a helper learned here | Lesson (list: Lessons) | `orch lessons`, `l_...` | Memory, Tip |
 | a tool's way in that a helper needs (owner, ORCH-43) | Login / Connection / Key (caption under each name) | - | Token, Credential |
 | the add-on for messages between workspaces and phones (owner, ORCH-2166, RP8 B) | Relay | `orch relay` | Contacts, Phone link |

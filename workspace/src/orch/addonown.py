@@ -45,6 +45,8 @@ NOT_LIGHT_TRUE = {
     "needs": "Home rows",
     "leave": "a leave command",
     "before_start": "a check before helper starts",
+    "starts_waiting": "starting waiting tickets",
+    "ticket_text": "text for a run's start",
 }
 TRY_TIMEOUT = 30
 DIFF_MAX_LINES = 120
@@ -409,7 +411,7 @@ def card_text(c: dict) -> str:
 # ---------------------------------------------------------------- turn on
 
 
-def _helper_here() -> bool:
+def helper_here() -> bool:
     from orch import tickets
 
     # an add-on from a link or made here runs without the helper's marker: its process never turns on another
@@ -457,7 +459,7 @@ def not_here(name: str) -> bool:
 def turn_on(root: Path, name: str, yes: bool = False, expect: str | None = None) -> dict:
     """The person's yes: copy the folder into the guarded home, record the yes for this workspace on this
     computer, turn it on. `expect`: the content hash of the card the person read (refused when it differs)."""
-    if _helper_here():
+    if helper_here():
         raise Refused(HELPER_REFUSED)
     c = card(root, name)
     problem = clash(root, name)

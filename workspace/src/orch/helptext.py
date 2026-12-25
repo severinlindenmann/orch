@@ -228,6 +228,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "run done": (f"orch run done {K}",),
     "run history": (f"orch run history {K}",),
     "run tend": ("orch run tend --dry-run",),
+    "run own-passes": ("orch run own-passes --from automation",),
     "run allowed": (f"orch run allowed {K} -- sh tools/check.sh",),
     "run allowed-list": ("orch run allowed-list", "orch run allowed-list --json"),
     "config": ("orch config get", "orch config set workflow.reviewer on"),
@@ -244,7 +245,10 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "publish invite": (
         "orch publish invite web --folder ~/work/web --admin-url https://publish-admin.example.com",
     ),
-    "publish connect": ("orch publish connect https://files.example.com --workspace web --token <token>",),
+    "publish connect": (
+        "orch publish connect https://files.example.com --workspace web",
+        "orch publish connect --paste",
+    ),
     "publish whoami": ("orch publish whoami",),
     "publish profile": (
         "orch publish profile",

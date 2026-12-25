@@ -8,6 +8,13 @@ set -eu
 [ "$#" -ge 1 ] && [ "$#" -le 3 ] || { echo "Usage: $0 <binary> <private-ip> <https://public-host>" >&2; exit 1; }
 BIN="$1"; IP="${2:-127.0.0.1}"
 ORIGIN="${3:-${ORCH_PUBLISH_PUBLIC_ORIGIN:-}}"
+# Root writes, chowns and chmods these files below: never through a link put in their place (ORCH-5170).
+no_links() {
+    for f in env admin-token app-env.key publish.caddy; do
+        [ ! -L "/etc/orch-publish/$f" ] || { echo "/etc/orch-publish/$f is a link; the installer does not follow it. Look where it points, put the real file in its place, then run this again." >&2; exit 1; }
+    done
+}
+no_links
 # Never source the settings file: it contains values, not shell commands.
 if [ -f /etc/orch-publish/env ]; then
     ORIGIN=$(sed -n 's/^ORCH_PUBLISH_PUBLIC_ORIGIN=//p' /etc/orch-publish/env)
@@ -41,7 +48,11 @@ esac
 SOCK="${ORCH_PUBLISH_ENGINE_SOCKET:-/run/kiri/docker.sock}"
 
 id orch-publish >/dev/null 2>&1 || useradd --system --home /var/lib/orch-publish --shell /usr/sbin/nologin orch-publish
-install -d -o orch-publish -g orch-publish -m 0750 /var/lib/orch-publish /etc/orch-publish /srv/orch-publish /srv/orch-publish/apps
+install -d -o orch-publish -g orch-publish -m 0750 /var/lib/orch-publish /srv/orch-publish /srv/orch-publish/apps
+# The settings folder belongs to root (older installs gave it to orch-publish): the service reads it and can put
+# nothing in it. Looked at again now that nobody else can change it.
+install -d -o root -g orch-publish -m 0750 /etc/orch-publish
+no_links
 command -v kiri >/dev/null || { echo "Install Kiri first: the .deb from https://github.com/libracoder/kiri/releases (0.2.x; docs/publish.md, Container mode: host setup)." >&2; exit 1; }
 [ "$(stat -c %G "$SOCK" 2>/dev/null)" = kiri ] || { echo "$SOCK is not the Kiri engine socket (group kiri); apps must not run on a plain Docker engine." >&2; exit 1; }
 kiri host-access orch-publish
@@ -64,14 +75,19 @@ ORCH_PUBLISH_SANDBOX=container
 EOF
 chown orch-publish:orch-publish /etc/orch-publish/admin-token
 chmod 0600 /etc/orch-publish/admin-token
+# Both keys are 64 hex characters, text that can be copied (ORCH-5639); a key that is there already is never replaced.
 # the key that encrypts the apps' own variables at rest (ORCH-2590): apart from the data folder, only the server reads it
-[ -f /etc/orch-publish/app-env.key ] || (umask 077 && head -c 32 /dev/urandom > /etc/orch-publish/app-env.key)
-chown orch-publish:orch-publish /etc/orch-publish/app-env.key
-chmod 0600 /etc/orch-publish/app-env.key
+[ -f /etc/orch-publish/app-env.key ] || (umask 077 && head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /etc/orch-publish/app-env.key)
 # the key that seals app backups (ORCH-5269): keep a copy off this server, without it no backup opens
-[ -f /etc/orch-publish/app-backup.key ] || (umask 077 && head -c 32 /dev/urandom > /etc/orch-publish/app-backup.key)
-chown orch-publish:orch-publish /etc/orch-publish/app-backup.key
-chmod 0600 /etc/orch-publish/app-backup.key
+[ -f /etc/orch-publish/app-backup.key ] || (umask 077 && head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /etc/orch-publish/app-backup.key)
+echo "Save both key files in your password manager:"
+echo "  App variable key: cat /etc/orch-publish/app-env.key"
+echo "  Backup key: cat /etc/orch-publish/app-backup.key"
+printf '%s\n' "  A key from an older install is 32 raw bytes; print it as text: od -An -tx1 <file> | tr -d ' \n'"
+echo "Restore the saved text to the same files with mode 0600 and owner orch-publish."
+echo "Without the backup key no backup opens; without the app variable key the apps' own variables are lost."
+chown orch-publish:orch-publish /etc/orch-publish/app-env.key /etc/orch-publish/app-backup.key
+chmod 0600 /etc/orch-publish/app-env.key /etc/orch-publish/app-backup.key
 install -m 0644 "$(dirname "$0")/orch-publish.service" /etc/systemd/system/orch-publish.service
 systemctl daemon-reload && systemctl enable --now orch-publish
 # the update command (run by the admin as root) and its once-a-day look for a newer version

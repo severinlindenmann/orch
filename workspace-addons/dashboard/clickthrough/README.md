@@ -107,12 +107,13 @@ module.exports = {
   the newer state after, so poll for what you expect instead of sleeping (`waitForTimeout`) and reading once.
 - `slowOk(address)`: an add-on page's GET that may answer 503 while its first answer is built (the page says Try
   again) is no error; a RegExp names every address it matches.
+- Each click-through starts clean on its lane: a new browser context (no tab, route or page state of the one before), and
+  every file of the demo home as seeded (tickets, add-ons, settings, usage, webhooks). Only what the running server owns
+  stays: sessions, run records, logs. Helpers left running are stopped and Spaces left open are finished. To look for
+  something that is left behind all the same, run a part on one lane:
+  `CLICKTHROUGH_LANES=1 node workspace-addons/dashboard/clickthrough/run.cjs --part 2/2`.
 - A click-through that leaves the browser logged out (a failed login step) does not spoil the lane: after each
   one the runner checks the browser still reads the state and holds the page secret, else logs in again.
-- After each click-through the runner also puts back what would change a later one: the workspace settings
-  (`config.toml`), the chosen person, the Chat, the copy settings, a git folder; it stops helpers
-  left running and finishes Spaces left open.
-  Tickets stay, so never read "the first two rows" or an exact total of a list others add to.
 - `act(op, fn)` runs `fn` (your click) and waits for the page to send `op`; it fails when the server refuses it.
   `act(op, fn, {refused: true})` is for an action that is meant to be refused here (it needs an outside service
   this demo has not got): then check that the page shows the plain refusal.

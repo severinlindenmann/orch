@@ -566,3 +566,18 @@ def test_needs_rows_survive_a_pause_without_a_readable_start_time(root, since):
     (root / ".orch/run/sync/state.json").write_text(json.dumps({"paused": paused}))
     rows = needs.rows(root)
     assert rows and all(isinstance(r.get("since"), str) and r["since"].endswith("Z") for r in rows)
+
+
+def test_needs_speaks_plain_words_without_json(root, monkeypatch, capsys):
+    """docs/addons.md names `orch sync needs` for a person (ORCH-5386): it printed []."""
+    from orch_sync import needs
+
+    def say(*args):
+        capsys.readouterr()
+        code = cli.main(["--dir", str(root), *args])
+        return code, capsys.readouterr().out.strip()
+
+    assert say("needs") == (0, "Nothing waits for you in sync.")
+    one = needs.row("history", "state", "Choose a copy.", None, "orch sync send-mine", ["Send my copy"])
+    monkeypatch.setattr(needs, "rows", lambda root: [one])
+    assert say("needs") == (0, "Sync needs you: Choose a copy.\n  orch sync send-mine")

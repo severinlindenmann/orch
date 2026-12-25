@@ -498,7 +498,7 @@ def decide(root: Path, m: dict) -> str:
                         "refused",
                         by="orch",
                         where="orch",
-                        reason=onesend.not_accepted(f"refused: {e}"),
+                        reason=onesend.not_accepted(f"refused: {e}", onesend._where_of(m)),
                     )
                     _save(root, d)
         return f"a decision that is not used: {e}"
@@ -898,23 +898,26 @@ def options(root: Path, msg: dict) -> list[str]:
     return ["Allow this task", f"Always allow tasks from {who or 'this workspace'}{where}", "Decline"]
 
 
-def question_text(root: Path, msg: dict) -> str:
-    """The card's words: the exact action, who asks, the title and the full task (§5.3)."""
+def question_text(root: Path, msg: dict, tid: str) -> str:
+    """The card's words: the exact action, who asks, the title and the full task (§5.3). `tid`: the card's
+    ticket, which keeps a task too long for the card in full (ORCH-5278)."""
     from orch import relay
 
     b = msg.get("body", {})
     peer = peer_name(root, msg)
     rec = record(root, msg) or {}
     if rec.get("action") == "open_chat":
-        return _open_chat_text(root, msg, rec, peer)
+        return _open_chat_text(root, msg, rec, peer, tid)
     does = "start a ticket here" if msg.get("type") == "start" else "make a ticket here"
     if rec.get("ticket"):
         does = "start a ticket that is already here"
     title = relay._task_of(msg)
-    task = relay.clean_untrusted(str(b.get("text") or ""), 600)
+    task, whole = relay.short_words(root, tid, msg["id"], b.get("text"), 600, lines=True)
     text = f"{peer[:1].upper()}{peer[1:]} wants to {does}: {title}"
     if task and task != title:
         text += f'\n\nTask: "{task}"'
+    if whole:
+        text += f"\n\n({relay.shortened(whole)})"
     text += (
         "\n\nIf you allow it, a helper here works on it as a ticket, with this workspace's files and tools."
     )
@@ -950,7 +953,7 @@ def _names(root: Path, ids: list[str]) -> str:
     return ", ".join(n or "a workspace" for n in names)
 
 
-def _open_chat_text(root: Path, msg: dict, rec: dict, peer: str) -> str:
+def _open_chat_text(root: Path, msg: dict, rec: dict, peer: str, tid: str) -> str:
     """The card of an open_chat: who asks, the exact change (a new chat here, or who joins which chat), the
     title and the full text (§5.3)."""
     from orch import relay
@@ -965,9 +968,11 @@ def _open_chat_text(root: Path, msg: dict, rec: dict, peer: str) -> str:
         text = f"{peer[:1].upper()}{peer[1:]} wants to open a chat here: {title}"
         after = "If you allow it, a new chat starts here and a helper here answers in it"
         after += f", with {who} in it too." if who else "."
-    task = relay.clean_untrusted(str(b.get("text") or ""), 600)
+    task, whole = relay.short_words(root, tid, msg["id"], b.get("text"), 600, lines=True)
     if task and task != title:
         text += f'\n\nText: "{task}"'
+    if whole:
+        text += f"\n\n({relay.shortened(whole)})"
     return text + "\n\n" + after
 
 
@@ -1009,6 +1014,26 @@ def open_chat_done(root: Path, msg: dict, tid: str | None) -> None:
         note(root, msg, "finished", by="orch", where="orch")
 
 
+INTERRUPTED = "Interrupted"
+
+
+def _fail_interrupted(root: Path) -> None:
+    """An open_chat is started and ended in one step under relay.lock (relay.done). One still `started`
+    while nobody holds that lock was cut off after its start (a crash, a file that could not be written):
+    it becomes failed and is never run again by itself (message-standard.md §6.4, ORCH-5606)."""
+    from orch import relay
+
+    with relay.locked(root), lock(root):
+        d = _load(root)
+        moved = [
+            _move(r, "failed", by="orch", where="orch", reason=INTERRUPTED)
+            for r in d["runs"].values()
+            if r.get("action") == "open_chat" and r.get("state") == "started"
+        ]
+        if any(moved):
+            _save(root, d)
+
+
 def run_allowed(root: Path) -> list[str]:
     """An open_chat that is allowed (the person's Allow, or an Always) is done by orch at once: no helper
     has to pick it up. Returns the ids done. Called by every relay pull, outside relay.lock."""
@@ -1016,6 +1041,7 @@ def run_allowed(root: Path) -> list[str]:
 
     if not _path(root).exists() or _linked(root):
         return []
+    _fail_interrupted(root)
     with lock(root):
         d = _load(root)
         ids = [

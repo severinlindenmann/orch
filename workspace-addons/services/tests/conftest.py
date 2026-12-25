@@ -219,3 +219,10 @@ def validator(schema_path):
 
     schema = json.loads(Path(schema_path).read_text(encoding="utf-8"))
     return jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker())
+
+
+@pytest.fixture(autouse=True)
+def as_a_person(monkeypatch):
+    """Tests add services as a person does, also when pytest itself runs under a helper (ORCH-5172)."""
+    for name in ("ORCH_RUN", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_THREAD_ID", "CODEX_SANDBOX"):
+        monkeypatch.delenv(name, raising=False)

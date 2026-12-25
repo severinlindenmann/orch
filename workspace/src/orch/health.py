@@ -580,7 +580,7 @@ _CONN_SAYS = ((NOT_CHECKED, None), ("needs authentication", False), ("failed", F
 # what the row says for a connection nobody could test: plain, and never a warning (ORCH-3154)
 UNCHECKED_HOW = "Your helper tool did not test this connection this time. orch asks again at the next check."
 TRUST_MAX = 16 * 1024 * 1024  # a helper tool's settings file bigger than this is left alone
-TRUST_LOCK_OLD = 60  # seconds after which a left-over lock folder beside the settings file no longer counts
+TRUST_LOCK_OLD = adapters.TOOL_LOCK_OLD
 
 
 def _conn_name(name: str, taken: set[str]) -> str:
@@ -676,24 +676,8 @@ def trust_folder(folder: Path, spec: dict | None) -> bool:
         doc = read()
         if doc is None or marked(doc):
             return doc is not None
-        lock = path.with_name(path.name + ".lock")  # the tool's own lock for this file
-        try:
-            lock.mkdir()
-        except FileExistsError:
-            if time.time() - lock.stat().st_mtime < TRUST_LOCK_OLD:
-                return False  # the tool writes its settings right now: next check
-            # a lock left behind long ago: take it over the way the tool does (remove, then take it), never
-            # write without it; another writer that got it first wins and the mark waits for the next check
-            try:
-                lock.rmdir()
-                lock.mkdir()
-            except OSError:
-                return False
-        try:
-            raw = path.read_bytes() if path.is_file() and path.stat().st_size <= TRUST_MAX else None
-            doc = read()  # again, under the lock
-            if doc is None or raw is None:
-                return False
+
+        def mark(doc) -> bool:
             at = doc
             for k in keys[:-1]:
                 nxt = at.get(k)
@@ -703,25 +687,11 @@ def trust_folder(folder: Path, spec: dict | None) -> bool:
                     return False
                 at = nxt
             at[keys[-1]] = True
-            tmp = path.with_name(f".{path.name}.orch-{os.getpid()}.tmp")
-            try:
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-                    f.write(json.dumps(doc, indent=2, ensure_ascii=False))
-                with contextlib.suppress(OSError):
-                    os.chmod(tmp, path.stat().st_mode & 0o777)
-                if path.read_bytes() != raw:
-                    return (
-                        False  # written meanwhile without the lock: never clobber, the next check tries again
-                    )
-                os.replace(tmp, path)
-            finally:
-                with contextlib.suppress(OSError):
-                    tmp.unlink()
             return True
-        finally:
-            with contextlib.suppress(OSError):
-                lock.rmdir()
+
+        # the tool writes its settings right now: nothing is written, the next check tries again
+        with adapters.tool_lock(path, wait=0) as got:
+            return bool(got and read() is not None and adapters._change_json(path, mark, tries=1))
     except Exception:  # noqa: BLE001  the tool's settings are its own: when in doubt nothing is written
         return False
 

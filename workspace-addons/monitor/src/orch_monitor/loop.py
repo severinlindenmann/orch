@@ -55,7 +55,9 @@ def _ended(root: Path, rule: dict, now: float) -> bool:
             return tickets.load(root, tid).get("status") in ("done", "dropped")
         except Exception:  # noqa: BLE001 - a ticket that can not be read ends nothing
             return False
-    return time.strftime("%Y-%m-%d", time.gmtime(now)) > str(ends)[:10]
+    # the day where this computer is: on the UTC calendar a rule lived into the next morning east of UTC and
+    # was removed in the afternoon of its last day west of it
+    return time.strftime("%Y-%m-%d", time.localtime(now)) > str(ends)[:10]
 
 
 ADDON = "monitor"  # the name in orch-addon.toml: the core's start holds carry it (startask.hold)
@@ -365,7 +367,8 @@ def _forever(root: Path, mem: Memory, stop) -> None:
         try:
             tick(root, mem)
         except Exception as e:  # noqa: BLE001 - one bad look never ends the loop
-            errors.failed()
+            with contextlib.suppress(OSError):  # a full disk refuses the log line as well
+                errors.failed()
             with contextlib.suppress(Exception):  # `orch monitor doctor` shows it
                 st = store.state(root)
                 st["last_error"] = {"at": time.time(), "error": f"{type(e).__name__}: {e}"[:300]}

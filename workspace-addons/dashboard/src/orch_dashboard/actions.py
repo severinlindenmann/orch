@@ -212,9 +212,6 @@ def _discard(a):
 
 
 REVIEW_KEY = re.compile(r"review|q[0-9]{1,4}")
-# An option id is short, but a plain-text option (orch ask --option "After the update") uses its whole label as id:
-# any printable text up to 200 characters, not starting with "-" (it is one argv item, never a shell string).
-PICKED = re.compile(r"[^\x00-\x1f\x7f\s-][^\x00-\x1f\x7f]{0,199}")
 REVIEW_VERDICTS = ("ok", "no", "talk")
 MAX_REVIEW_NOTE = 8 * 1024  # the same cap as `orch review answer --note`
 
@@ -246,7 +243,9 @@ def _card_term(a):
 
 def _review_answer(a):
     """`orch review answer <ticket> <key> --verdict v [--picked ID] [--note JSON] --digest D --via dashboard`.
-    The core re-checks the digest and the size of the note; this only keeps the argv plain."""
+    The core re-checks the digest and the size of the note; this only keeps the argv plain.
+    picked is one of the question's own options, a plain option by its whole text (ORCH-4882): only the core says
+    which options there are (review._decision), so there is no second rule on its length or first character here."""
     _only(a, ("ticket", "key", "verdict", "picked", "note", "digest"))
     key = a.get("key")
     if not (isinstance(key, str) and REVIEW_KEY.fullmatch(key)):
@@ -257,9 +256,9 @@ def _review_answer(a):
     flags = ["--verdict", verdict]
     picked = a.get("picked")
     if picked is not None:
-        if not (isinstance(picked, str) and PICKED.fullmatch(picked)):
-            raise BadRequest("That is not an option.")
-        flags += ["--picked", picked]
+        if not (isinstance(picked, str) and picked):
+            raise BadRequest("Your answer could not be read. Reload the page and pick an option again.")
+        flags.append(f"--picked={picked}")  # one item: an option may start with "-"
     note = a.get("note")
     if note is not None:
         if not isinstance(note, dict):
@@ -1893,8 +1892,15 @@ def _session_unbind(a):
 
 
 def _addon_start(a):
-    _only(a, ())
-    return ["start"], ["--no-open"], []
+    """Start what runs in the background: the one add-on a button names (the others stay as they are, ORCH-5049), or
+    every stopped one ("Start them"). The core refuses a name that is not on here."""
+    _only(a, ("name",))
+    name = a.get("name")
+    if name is None:
+        return ["start"], ["--no-open"], []
+    if not (isinstance(name, str) and ADDON.fullmatch(name) and name not in RESERVED):
+        raise BadRequest("That is not an add-on.")
+    return ["start", name], ["--no-open"], []
 
 
 # Never in an add-on target: C0/C1 controls, line separators, bidi overrides, isolates and marks, zero-width
@@ -2489,6 +2495,19 @@ def _app_var_of(a) -> str:
     if not isinstance(var, str) or not APP_ENV_NAME.fullmatch(var):
         raise BadRequest("A variable name has 1 to 64 characters: A-Z, 0-9 and _, not starting with a digit.")
     return var
+
+
+def app_env_not_started(out, name: str, var: str, removed: bool) -> str | None:
+    """The variable is saved (or removed), but the app did not come back with it (ORCH-5610): the sharing server
+    answers status "failed" when the restart does not pass its health check. The page then says so as an error,
+    never "restarted and uses it now". None when the app is fine."""
+    if not (isinstance(out, dict) and out.get("status") == "failed"):
+        return None
+    if removed:
+        did = f"{var} is removed, but {name} did not start without it and is not running now. Add it again"
+    else:
+        did = f"{var} is saved, but {name} did not start with it and is not running now. Check the value"
+    return f"{did}, then start {name} again. Its log shows when your helper deploys {name} again."
 
 
 def _app_env_unset(a):
@@ -3137,7 +3156,7 @@ def actor_name(root: Path | None = None) -> str:
 
 # Ops whose orch command ends in an optional text after its ids, with the number of command words before the ids
 # (ORCH-3378): these put their flags before the ids, see build_argv.
-OPTIONAL_TAIL = {"answer": 1, "check.edit": 2, "space.todo": 2}
+OPTIONAL_TAIL = {"answer": 1, "check.edit": 2, "space.todo": 2, "run.local": 2, "chat.term": 2}
 
 
 UNSENDABLE = "A text holds a character that cannot be used here. Remove it and try again."
@@ -3214,13 +3233,18 @@ def _agent_exists(root: Path, orch_bin: str, name: str) -> bool:
     )
 
 
+# What a line of the actions log says of a change: which setting and what it is now. Never a free text (a
+# description, a list of words). `value` only for setting.set, whose values are numbers, choices, times and machine
+# names: anywhere else a value can be a password (an app's variable).
+AUDIT_KEYS = frozenset(
+    {"name", "command", "prompt_via", "on", "mode", "id", "days", "var"}
+    | {"key", "max", "field", "kinds", "domain", "do"}
+)
+
+
 def _audit(root: Path, op: str, args: dict) -> None:
     """One line per settings change in .orch/run/dashboard/actions.log (local, gitignored): who, what, the exact command."""
-    keep = {
-        k: v
-        for k, v in args.items()
-        if k in ("name", "command", "prompt_via", "on", "mode", "id", "days", "var")
-    }
+    keep = {k: v for k, v in args.items() if k in AUDIT_KEYS or (k == "value" and op == "setting.set")}
     line = json.dumps(
         {
             "at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -3717,10 +3741,27 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
                 args.get("arguments"),
                 yes=args.get("yes") is True,
                 by=actor(root),
+                of=(args.get("ticket"), args.get("answer")),
             )
         except mcpapps.Refused as e:
             raise BadRequest(str(e)) from None
         return 200, "", got
+    if op == "mcp-app.choose":  # Show once, Always for this server, Not now, Show it (ORCH-4673)
+        from orch import mcpapps
+
+        if not isinstance(args, dict):
+            raise BadRequest("The arguments must be an object.")
+        _only(args, ("ticket", "id", "choice"))
+        if not session:  # only a person allows an app
+            raise NeedsPerson(SIGNIN)
+        tid = args.get("ticket")
+        if not isinstance(tid, str) or not re.fullmatch(r"t_[a-z0-9]{6,16}", tid):
+            raise BadRequest("This app is not kept here any more.")
+        try:
+            mcpapps.choose(root, tid, args.get("id"), args.get("choice"), actor(root))
+        except mcpapps.Refused as e:
+            raise BadRequest(str(e)) from None
+        return 200, "", None
     if op == "update.note.dismiss":  # Home: "Got it" on the note after an automatic update; nothing runs
         if not session:
             raise NeedsPerson(SIGNIN)
@@ -3769,7 +3810,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         if row is not None and row.get("installed") is False:
             raise BadRequest("That add-on is not added yet, so there is nothing to turn off.")
     if op == "config.agent.test" and not _agent_exists(root, orch_bin, args["name"]):
-        raise BadRequest("That helper is not set up. Set it up in Settings > Helper first.")
+        raise BadRequest("That helper is not set up. Set it up in Settings > Your helper first.")
     if op == "config.agent.add" and _agent_exists(root, orch_bin, args["name"]):
         raise BadRequest(
             "A helper with that name is already set up. Pick another name (changing one is done in the terminal)."
@@ -3880,6 +3921,10 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             "update.auto",
         ):
             _audit(root, op, args)
+        if op == "app.env.unset" and (
+            down := app_env_not_started(out, args["name"], args["var"], removed=True)
+        ):
+            return 422, down, None
         if op in ("copies.clean", "copies.remove_orphaned", "copies.retry"):
             from . import data as _data
 
@@ -4285,6 +4330,8 @@ def app_env_set(root: Path, orch_bin: str | None, args, session: bool) -> tuple[
         out = None
     if r.returncode == 0:
         _audit(root, "app.env.set", {"name": name, "var": var})
+        if down := app_env_not_started(out, name, var, removed=False):
+            return 422, down, None
         vars_ = out.get("vars") if isinstance(out, dict) else None
         return 200, "", {"name": name, "vars": vars_ if isinstance(vars_, list) else []}
     msg = out.get("error") if isinstance(out, dict) else None

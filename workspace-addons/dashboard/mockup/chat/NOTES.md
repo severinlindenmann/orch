@@ -208,3 +208,28 @@ sample data, no scripts; the looks are in the master, `components.css` "ORCH-458
   the cost so far, Details; near full the warning with Start a fresh chat.
 
 The numbers come from the helper tool's own conversation file (no meter without one); costs are list prices.
+
+- 24 Dec 2026 (ORCH-5126): `chat-workspace.html`, `chat-message.html`: the file chip of a file the other workspace
+  sent is a link that saves the file with one click (it was a label that looked like a link). A file sent from here
+  stays a label. Product: `pages/chat.js` (`chatDmFile`), server `/api/chat/file/<message>`.
+
+## The app of a connected server (ORCH-4673, 24 Dec)
+
+Draft D of ORCH-4672 as the product draws it (markup of the running dashboard on sample data; the looks are in the
+master, `components.css` "ORCH-4673", gallery entry `#chat-app`). `chat-app-sample.html` stands for the server's page.
+
+- `chat-app-allow.html`: the allow card in the answer: every address in full, a wide one marked, Show once, Always for
+  this server, Not now.
+- `chat-app.html`, `chat-app-larger.html`: the app in the answer; larger beside the chat (whole screen on a phone).
+- `chat-app-link.html`, `chat-app-change.html`: orch's own window before an app opens a link or changes something.
+- `chat-app-stopped.html`: a new address asks again; one quiet line for an app that was stopped.
+
+Apps in Chat on the Skills page: `../skills/skills.html`, tab Connected services.
+
+## ORCH-5124: a chat between two workspaces stays a chat
+
+- `chat-workspace-lines.html` (new): the conversation with typed lines. What the other person typed is a
+  line with "→ Chat · no ticket" and Move under it (no ticket, no card on Home, no helper); the line they typed while
+  one ticket here waited for their answer says "Added to <ticket> · it was waiting on them", with Move to undo it.
+- `chat-workspace.html`: the answer to a text you typed in Chat stays in the conversation ("→ Chat · no ticket", Move,
+  "Answers your message") for everyone; it no longer says "Not picked up yet" and makes no ticket.

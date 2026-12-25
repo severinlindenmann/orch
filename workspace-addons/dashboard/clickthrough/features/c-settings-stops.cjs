@@ -32,7 +32,7 @@ module.exports = {
     fs.chmodSync(stub, 0o755);
     const own = [];  // the accounts that get stops here
     try {
-      addonOn('usage');
+      await addonOn('usage');
       slowOk(/\/addon\/usage\//);
       const list = JSON.parse(orchAsPerson('usage', 'list', '--json'));
       const id = label => list.accounts.find(a => a.label === label).id;

@@ -4,6 +4,7 @@
 // It is a test of agreement, not of one definition: when a page changes how it counts, every page must change with it.
 //   - the needs-you number: top bar line, menu button, side-menu Review badge, phone bottom-bar badge, Home title,
 //     Home "Needs you" card, Home line (questions + results + work that stopped, #2385), Review line, Tickets pill, Tickets lanes (Needs you + Check, plus work that stopped, which stays in its lane);
+//     and the workspace switcher at both widths (ORCH-5469);
 //   - the ticket count: Home "All N tickets", Tickets list header, Tickets lane counts;
 //   - for the same ticket: the status word and the due date on Home, Tickets and the ticket page.
 // ORCH-476 adds the number against the ROWS it stands for, with the counts made by the real core (orch/counts.py):
@@ -78,7 +79,14 @@ function makeState() {
   // the Tickets page put it under Needs you while Home and Review (the core) left it out
   const later = s.tickets.find(t => ['ready', 'open'].includes(t.status) && !['PIL-2', 'PIL-80', 'PIL-81', 'PIL-55'].includes(t.key) && !(t.questions || []).some(q => q.answer == null));
   Object.assign(later, {status: 'waiting', waiting_on: {kind: 'time', until: '2999-01-01T09:00:00Z'}, questions: [{id: 'q1', text: 'Which menu later?', options: ['A', 'B']}]});
+  // ORCH-5633: a ticket in Backlog is parked too: its open question is in no Needs you number, filter, lane or word
+  const used = ['PIL-2', 'PIL-80', 'PIL-81', 'PIL-55', later.key];
+  const backlog = s.tickets.find(t => ['ready', 'open'].includes(t.status) && !used.includes(t.key) && !(t.questions || []).some(q => q.answer == null));
+  Object.assign(backlog, {status: 'open', waiting_on: null, questions: [{id: 'q1', text: 'Which menu some day?', options: ['A', 'B']}]});
+  s.backlogAsk = backlog.key;
   s.counts = coreCounts(s.tickets, s.runs, s.needs);
+  // ORCH-5469: the switcher's list with an old number for this workspace: the page must say Home's
+  s.look = {icon: null, color: null, workspaces: [{name: 'Pilatus', here: true, needs: 1, url: 'http://127.0.0.1:8788/'}]};
   return s;
 }
 
@@ -128,6 +136,13 @@ function chrome() {
     sideBadge: text('.sidebar a[href="#review"] .count'),
     tabBadge: text('#tabbar [data-tab="review"] .count, #tabbar [data-tab="review"] .badge'),
   };
+}
+
+// ORCH-5469: "2 need you" in the open workspace switcher (the workspace box; on a phone it is under More)
+async function switcherNumber(page, phone) {
+  if (phone) await page.click('#tabbar [data-tab="more"]');
+  await page.click('.workspace');
+  return int(await page.locator('[data-testid="ws-item"][aria-current="true"] .sw-needs').innerText({timeout: 5000}));
 }
 
 test('same numbers: every page shows the same count, date and state for the same thing', {timeout: 300_000}, async () => {
@@ -181,6 +196,8 @@ test('same numbers: every page shows the same count, date and state for the same
     noise('top bar', homeChrome.topBar);
     noise('menu button', /\d/.test(homeChrome.menuButton) ? homeChrome.menuButton : '');
     note('needs you', 'side menu Review badge', int(homeChrome.sideBadge));
+    note('needs you', 'orch counts, home', state.counts.home.count);
+    note('needs you', 'workspace switcher', await switcherNumber(page, false));
     note('tickets', 'Home "All N tickets"', int(home.all));
 
     // ---- Review
@@ -290,6 +307,7 @@ test('same numbers: every page shows the same count, date and state for the same
     const phoneChrome = await pp.evaluate(chrome);
     await pp.screenshot({path: path.join(OUT, 'phone-home.png')});
     note('needs you', 'phone bottom bar Review badge', int(phoneChrome.tabBadge));
+    note('needs you', 'workspace switcher on a phone', await switcherNumber(pp, true));
     noise('phone menu button', /\d/.test(phoneChrome.menuButton) ? phoneChrome.menuButton : '');
     await phone.close();
 
@@ -328,7 +346,8 @@ test('same numbers: every page shows the same count, date and state for the same
     const stopped = state.needs.filter(n => n.source === 'core' && /^(helper|reviewer):/.test(n.kind || '')).length;  // #2385
     const open = state.review.cards.length + stopped + state.tickets.filter(t => t.status === 'waiting' && t.waiting_on?.start === true && !(t.questions || []).some(q => q.answer == null)).length;
     if (needs.value !== open) problems.push(`needs you: the pages show ${needs.value}, the workspace has ${open} open questions, results and stopped work`);
-    if (state.counts.needs_you.stopped !== stopped) problems.push(`needs you: the core counts ${state.counts.needs_you.stopped} stopped, Home lists ${stopped}`);
+    const halted = state.needs.filter(n => n.source === 'core' && /^helper:/.test(n.kind || '')).length;  // ORCH-5711: a result the Reviewer left is a result
+    if (state.counts.needs_you.stopped !== halted) problems.push(`needs you: the core counts ${state.counts.needs_you.stopped} stopped, Home lists ${halted}`);
 
     // the same ticket: Tickets lane = ticket page state word; Tickets Due = ticket page Due
     // Working lane: the ticket page says 'Working' while a helper runs, 'In progress' when none does (ORCH-415, owner approved)
@@ -341,6 +360,8 @@ test('same numbers: every page shows the same count, date and state for the same
       if (!(NONE.test(row.due) && NONE.test(tp.due)) && row.due !== tp.due) problems.push(`${key}: Tickets shows due "${row.due}", the ticket page shows "${tp.due}"`);
     }
     for (const key of Object.keys(SAMPLE)) if (!tickets.rows[key]) problems.push(`${key}: not in the Tickets list`);
+    // ORCH-5633: the Backlog ticket with an open question sits in Backlog, as the core leaves it out of the number
+    if (tickets.rows[state.backlogAsk]?.lane !== 'Backlog') problems.push(`${state.backlogAsk}: in Backlog with an open question, Tickets puts it under "${tickets.rows[state.backlogAsk]?.lane}"`);
     // ORCH-476: the number against the rows it stands for
     if (home.unweighed) problems.push(`Home: ${home.unweighed} blocked rows (or the Review line) say nothing about the number`);
     if (home.asked) problems.push(`Home: ${home.asked} answer tiles or Needs you rows past three; Home shows three rows and one link to Review (ORCH-3902)`);

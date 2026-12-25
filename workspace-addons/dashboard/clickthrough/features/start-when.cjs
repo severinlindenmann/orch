@@ -6,6 +6,8 @@ const path = require('node:path');
 
 module.exports = {
   name: 'New ticket: start after another ticket, the waiting card and Remove the wait',
+  // ORCH-5105: the demo has no add-on on that starts waiting tickets, so the page says how to start it; with
+  // automation on it says that it starts by itself (the last part).
   covers: ['ticket.new', 'ticket.patch', 'page:new'],
   async run({ page, open, reload, act, must, text, orch }) {
     const shots = process.env.SW_SHOTS || '';
@@ -33,7 +35,7 @@ module.exports = {
     must((await block.textContent()).includes(`${otherKey} · Pricing page for the spring sale`), 'the picker does not offer the open ticket');
     // pick it (the kit's select hides the native one; the demo has newer seeded tickets)
     await block.locator('select').first().evaluate((s, id) => { s.value = id; s.dispatchEvent(new Event('change')); }, other.id);
-    must((await block.textContent()).includes(`starts when ${otherKey} is in Review and gets its summary and results`), 'the block does not say what happens');
+    must((await block.textContent()).includes(`When ${otherKey} is in Review, open this ticket and press Start now`), 'the block does not say what happens');
     must(await form.getByRole('button', { name: 'Save and wait' }).isVisible(), 'Save does not say Save and wait');
     must(!(await form.getByRole('button', { name: 'Start now' }).isVisible()), 'Start now is still offered while the ticket waits');
     await shoot('new-start-after');
@@ -49,8 +51,8 @@ module.exports = {
     await reload();
     const card = page.locator('.wait-card').first();
     await card.waitFor();
-    must((await card.textContent()).includes(`starts by itself when ${otherKey} · Pricing page for the spring sale is in Review`), 'the waiting card does not say after which ticket it starts');
-    must((await text()).includes(`Starts when ${otherKey} is in Review`), 'the status line does not say when it starts');
+    must((await card.textContent()).includes(`This ticket waits until ${otherKey} · Pricing page for the spring sale is in Review. Then press Start now.`), 'the waiting card does not say after which ticket it starts');
+    must((await text()).includes(`Waits until ${otherKey} is in Review`), 'the status line does not say when it starts');
     await shoot('ticket-waiting');
     // ORCH-5104: a third ticket after this one: this one only waits, so its line says Waiting, never Needs you
     const third = JSON.parse(orch('ticket', 'new', 'Print the sale flyer', '--start-when', made.id, '--json'));
@@ -64,10 +66,25 @@ module.exports = {
     await open('#ticket/' + other.id);
     const next = page.locator('.wait-card.next');
     await next.waitFor();
-    must((await next.textContent()).includes('starts when this is in Review'), 'the other ticket does not say what starts next');
+    must((await next.textContent()).includes('waits until this is in Review'), 'the other ticket does not say what starts next');
     await shoot('ticket-other');
     await open('#ticket/' + made.id);
     await page.locator('.wait-card').first().waitFor();
+    orch('ticket', 'status', other.id, 'review');
+    await reload();
+    await page.locator('.wait-card').filter({ hasText: 'This ticket can start now.' }).waitFor({ timeout: 30000 });
+    must(JSON.parse(orch('needs', '--json')).some(r => r.ticket === made.id && /can start now/.test(r.text)), 'orch needs does not list it');
+    await shoot('ticket-ready');
+    // the other ticket is not ready again: else automation rightly starts this one and the card is gone
+    orch('ticket', 'status', other.id, 'ready');
+    orch('addon', 'add', 'automation', '--yes');
+    try {
+      await reload();
+      await page.locator('.wait-card').filter({ hasText: 'starts by itself when' }).waitFor({ timeout: 30000 });
+      await shoot('ticket-automation-on');
+    } finally { orch('addon', 'remove', 'automation'); }
+    await reload();
+    await page.locator('.wait-card').filter({ hasText: 'This ticket waits until' }).waitFor({ timeout: 30000 });
     await act('ticket.patch', () => page.getByRole('button', { name: 'Remove the wait' }).click());
     await reload();
     const after = JSON.parse(orch('ticket', 'show', made.id, '--json'));
@@ -80,7 +97,7 @@ module.exports = {
     orch('run', 'tend');
     await open('#ticket/' + waits.id);
     await page.getByRole('button', { name: 'Start anyway' }).waitFor({ timeout: 15000 });
-    must((await text()).includes('was dropped'), 'the waiting ticket does not say the other ticket was dropped');
+    await page.locator('main').getByText('was dropped').first().waitFor({ timeout: 15000 });   // the waiting ticket says why it asks
     must(await page.getByRole('button', { name: 'Drop it too' }).isVisible(), 'Drop it too is not offered');
     must(!(await page.locator('.wait-card').count()), 'the waiting card shows beside the question');
     await shoot('ticket-dropped');

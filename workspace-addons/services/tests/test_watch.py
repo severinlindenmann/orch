@@ -1110,6 +1110,36 @@ def test_the_page_reuses_the_checks_answer_on_who_owns_the_port(cli, fake, ws, c
     assert asked == [5173]
 
 
+@pytest.mark.parametrize("adopted", [False, True])
+def test_remove_takes_the_open_question_back(cli, fake, ws, clock, orch, adopted):
+    """ORCH-5049: the question of a removed service stayed open on its ticket and on Home."""
+    from orch_services import store
+
+    fake.run_counts["budget"] = 1
+    _add(cli)
+    for i in range(3):
+        clock["t"] = T0 + 60 * (i + 1)
+        _crash(fake)
+        _check(cli)
+    assert len(orch.asks()) == 1 and orch.ticket()["questions"][0]["answer"] is None
+    if adopted:
+        rec = store.get(ws, "budget")
+        rec["adopted"] = {"label": "com.example.budget"}
+        store.save(ws, rec)
+    code, out = jrun(cli, "remove", "budget")
+    assert code == 0, out
+    assert orch.ticket()["questions"][0]["taken_back"]["reason"] == "Budget guard was removed."
+    assert not (ws / ".orch/addons/services/state/budget.json").exists()
+
+
+def test_remove_without_a_question_asks_the_core_nothing(cli, fake, orch):
+    fake.run_counts["budget"] = 1
+    _add(cli)
+    before = len(orch.calls())
+    assert jrun(cli, "remove", "budget")[0] == 0
+    assert not [c for c in orch.calls()[before:] if "--take-back" in c["args"]]
+
+
 def test_a_service_orch_stopped_for_its_missing_folder_is_not_failing_when_the_folder_is_back(
     cli, fake, ws, clock, orch, tmp_path, monkeypatch
 ):

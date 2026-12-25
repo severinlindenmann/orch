@@ -187,6 +187,13 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   line goes in (it is marked delivered then); any other tool reads it with `orch run input`. A live helper idle with
   open steps is sent on by its own session's wrapper (the same rules as `orch run tend`, at most 3 times a run, lock
   `.orch/run/tend.lock`), with no repeat set up.
+- **orch's own passes** (ORCH-5761): while `workflow.dispatcher` is on, `orch run tend` runs by itself (every 5 minutes,
+  within a minute for a new ticket that can start), and while a Reviewer switch is on, `orch review tend` does (every
+  15 minutes). The background service asks once a minute with `orch run own-passes --from <its name>`; `--repeat
+  watcher|reviewer` names a pass a script repeat of this workspace already runs, which is then left to that repeat.
+  `.orch/run/own-passes.json` (runtime state): `{"asked": {at, from}, "watcher": {at, tried, would},
+  "reviewer": {at}}`, times in seconds; `tried` is {ticket id: when a start was asked for} of the last 5 minutes, `would` the
+  tickets a pass was started for, only until it has said what it tried. One of each at a time (`.orch/run/own-<pass>.lock`), at most 15 minutes, none while automation is paused.
 - **Permissions**: the mode (ask | auto | full, default auto) is NOT in config.toml (a committed or agent-edited file could raise it; a `permissions` key there is ignored). It is kept per machine in the orch home, `permissions.json`, keyed by the workspace's real path, and set by `orch config set workspace.permissions <mode>`; an agent (`--by agent:*` or an agent tool in the environment) may lower it, never raise it. It is mapped to tool flags only by the adapter's `permissions` data (agents.json). Claude:
   ask = the tool's default mode (it asks), auto = `--permission-mode auto` when the installed tool's `--help` lists it, else
   `--permission-mode acceptEdits`, full = `--dangerously-skip-permissions`. The orch `--allowedTools` list stays in every mode.
@@ -312,6 +319,9 @@ Reject absolute paths, `..`, drive letters, and symlinks or hard links in archiv
    `ext.relay.peers` (at most 20): that sender counts as linked to the ticket, and its later message naming the same
    ticket of theirs lands there. `orch relay link <sent message> --ticket <id>` writes `ticket` and `linked_at` into
    that line of `.orch/run/relay/sent.jsonl` (only a line with no ticket, or the Chat's).
+   ORCH-5122: a message that never went out (the relay refused it, a secret was found, its phone is gone) leaves
+   `sent.jsonl`; its line is kept in `.orch/run/relay/not-sent.jsonl` (not tracked, the newest 100) with `not_sent`:
+   the reason, and the conversation and `orch ticket show` say "Not sent" with it.
    ORCH-4711: a ticket made from a workspace's plain message keeps `ext.relay.asks`: `[{from, message, result_sent?,
    results?, told?}]` (at most 10): the message its result answers, the id of the result sent, how many went, and a
    digest of the words and files told last. Each row of
@@ -540,13 +550,18 @@ MCP apps (the small app a connected MCP server offers with a tool answer) are ke
 `.orch/local/mcp-apps/<id>.json`: `html`, `server`, `tools` (name to `title` and `read_only`: the tools the app may
 call), `ui` (the page's `_meta.ui`) and `at` (the server's source and address). `<id>` is the sha256 of the file's bytes; a reader refuses a file that does
 not match its name. `.orch/local/mcp-calls.jsonl` says what became of every call an app made, one line per step: `time`, `from` (`app`),
-`server`, `tool`, `outcome` (`sent` before the call, then `ok` or `failed`; `asked`, `refused`), `why`, `yes_by` (who said yes, when the call needed a yes) and `arguments_sha256`, never the contents;
+`server`, `tool` (the server's own name for it; empty with `name_sha256` instead when the app chose the text: a tool the server does not offer, or a `ui://` address), `outcome` (`sent` before the call, then `ok` or `failed`; `asked`, `refused`), `why`, `yes_by` (who said yes, when the call needed a yes) and `arguments_sha256`, never the contents;
 past 1 MB it starts over and the full one stays as `mcp-calls.1.jsonl`. orch.mcpapps is the only writer.
 A tool answer that has an app belongs to its chat (the ticket it was given in):
 `.orch/local/mcp-answers/<ticket id>/<time>-<random>.json`, the newest 100 per chat: `at`, `run`, `server`, `tool`,
 `title`, `call` (the helper tool's own id of the call, when it sent one) and either `app` (the id above), `input` and
 `result` (each at most 64 KB, secret scan first), or `problem` instead of them: `page` (no usable app page),
 `too-large` or `secret`. orch's MCP door writes them (ORCH-4670); `mcpapps.answers` reads them, oldest first.
+`choice` in it is what a person said to this one app: `once`, `always` or `no`.
+`.orch/local/mcp-app-servers.json` (ORCH-4673) keeps the yes per server: `servers` maps its name to `at` (the server's
+source and address: another one of that name starts without a yes), `seen` (every address its apps named), `ok` (the
+addresses a person said yes to), `by` and `time`. An app shows without asking only when each address it names is in
+`ok`. Only a person changes it: Chat's allow card or the Skills page. A damaged file is no yes.
 
 The people list (several people in one workspace) lives in `.orch/local/people.json` (`orch.people/1`: `revision`,
 `people` with a fixed `pr_` id, name, rights `write`/`decide`/`start`, `owner`, `removed_at`; `devices` with `id`, `person`,

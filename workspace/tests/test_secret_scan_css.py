@@ -37,12 +37,18 @@ def test_the_master_style_sheets_pack(proj, tmp_path):
 
 def test_the_flagged_rules_were_refused_by_the_text_rule():
     """The bug: these lines of the master CSS are refused when a style sheet is read as plain text."""
+    line = ".session-dock-b:focus{outline:none}"
+    assert secretscan.find(line, None, strict=False, shape=True)
+    assert not secretscan.find(line, None, strict=False, shape=True, style=True)
+
+
+def test_the_name_of_an_element_passes_as_text_too():
+    """`data-key` with a plain name is no secret in any text since ORCH-5094, not only in a style sheet."""
     for line in (
         '.live-ph .key,.live-ctl [data-key="live-full"]{display:none}',
-        ".session-dock-b:focus{outline:none}",
         ".settings [data-key=device-link]{order:-3}",
     ):
-        assert secretscan.find(line, None, strict=False, shape=True)
+        assert not secretscan.find(line, None, strict=False, shape=True)
         assert not secretscan.find(line, None, strict=False, shape=True, style=True)
 
 

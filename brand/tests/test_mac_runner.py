@@ -1112,3 +1112,52 @@ def test_the_click_through_folder_is_under_the_account_home_the_server_checks():
     server = (ROOT / "workspace-addons" / "dashboard" / "clickthrough" / "server.py").read_text()
     assert "path.join(os.userInfo().homedir, '.orch-test')" in run and "path.join(os.homedir(), '.orch-test')" not in run
     assert "pwd.getpwuid(os.getuid()).pw_dir" in server
+
+
+@pytest.mark.parametrize("env", [{"ORCH_LOCK_TTL_MIN": ".5"}, {"ORCH_LOCK_TTL_MIN": "1.2.3"}, {"ORCH_LOCK_WAIT_SECS": "."},
+                                 {"ORCH_LOCK_POLL_SECS": "1.2.3"}, {"ORCH_LOCK_POLL_SECS": "."}])
+def test_lock_settings_that_are_no_number_fall_back_to_the_default(tmp_path, env):
+    """ORCH-5142: ".5", "." or "1.2.3" passed the number check: the waiter then stopped with "unbound variable"
+    (its command never ran), never gave up, or asked again without a pause (sleep refused the value)."""
+    holder = subprocess.Popen(["sleep", "30"])
+    try:
+        assert _lock(tmp_path, "acquire", "xcode", "live", str(holder.pid)).returncode == 0
+        e = {"ORCH_LOCK_WAIT_SECS": "1", "ORCH_LOCK_POLL_SECS": "0.2", **env}
+        if "ORCH_LOCK_WAIT_SECS" in env:  # the default wait is two hours: the waiter must still be waiting, quietly
+            p = subprocess.Popen(["bash", str(RUNNER / "lock.sh"), "run", "xcode", "w", "--", "true"], text=True,
+                                 env={"PATH": os.environ.get("PATH", ""), "ORCH_LOCK_DIR": str(tmp_path / "locks"), **e},
+                                 stderr=subprocess.PIPE)
+            time.sleep(1.5)
+            alive = p.poll() is None
+            p.kill()
+            assert alive and "integer expected" not in p.communicate()[1]
+            return
+        r = _lock(tmp_path, "run", "xcode", "w", "--", "true", **e)
+        assert r.returncode == 75, r.stderr
+        for bad in ("unbound", "syntax error", "invalid time", "usage: sleep"):
+            assert bad not in r.stderr, r.stderr
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+def test_mac_loop_counts_only_rounds_without_a_job_as_failed():
+    """ORCH-5142: the edge loop's fix (ORCH-1932) never reached the Mac: a job shorter than a minute (a refused
+    one, a quick failure) counted as "the runner ended at once" and kept the Mac runner off for up to ten minutes."""
+    text = (RUNNER / "runner-loop.sh").read_text()
+    assert '[ "$tj" = 0 ] && [ $(( $(date +%s) - t0 )) -lt 60 ]' in text
+
+
+@pytest.mark.parametrize("job,force,code", [(True, "", 1), (True, "1", 0), (False, "", 0)])
+def test_a_rerun_of_setup_never_kills_a_running_job(job, force, code):
+    """ORCH-5142: the edge setup refuses while a job runs (22 Nov: a re-install failed three jobs); the Mac's
+    setup stopped the loop and every program of the runner user as its first step, whatever ran."""
+    setup = (RUNNER / "setup.sh").read_text()
+    guard = setup[setup.index("# a running job is never killed by a rerun"):setup.index("ds() {")]
+    assert setup.index("# a running job is never killed by a rerun") < setup.index('launchctl bootout system "$LOOP"')
+    script = f"set -euo pipefail\nU=orch-ci\npgrep() {{ return {0 if job else 1}; }}\n{guard}\necho WENT-ON\n"
+    r = subprocess.run(["bash", "-c", script], env={"PATH": os.environ.get("PATH", ""), "ORCH_SETUP_FORCE": force},
+                       capture_output=True, text=True, timeout=30, check=False)
+    assert r.returncode == code and ("WENT-ON" in r.stdout) == (code == 0), r.stderr
+    if code:
+        assert "A CI job is running" in r.stderr and "ORCH_SETUP_FORCE=1" in r.stderr

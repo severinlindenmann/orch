@@ -134,7 +134,7 @@ test('O-15 C: the words of the mark: a stuck helper, an idle one, a failed start
   assert.equal(word({id:'a', status:'dropped'}), "Won't do");
 });
 
-test('W-022 C: under 900 px of page area the list is the compact rows alone; from 900 px the table with the phone rows beside it', () => {
+test('W-022 C: under 900 px of page area the list is the compact rows alone; from 900 px the table alone (ORCH-5752: never both)', () => {
   const area = {clientWidth:785};
   let watched = null, fired = null;
   const c = listCtx(BASIC, {document:{getElementById:id => id === 'content' ? area : null, querySelector:() => null},
@@ -152,10 +152,20 @@ test('W-022 C: under 900 px of page area the list is the compact rows alone; fro
   assert.equal(c.draws(), before + 1, 'crossing 900 px draws the list again, once');
   page = c.list();
   assert.ok(byKey(page, 'ticket-table'), 'the table is back');
-  assert.equal(byKey(page, 'ticket-short').attrs.className, 'phone-only short-list');
+  assert.equal(byKey(page, 'ticket-short'), undefined, 'no hidden second list behind the table');
+  assert.equal(byKey(page, 'ticket-table').attrs.className, 'table-wrap', 'what is drawn shows at every width');
   fired(); assert.equal(c.draws(), before + 1, 'and nothing loops');
   area.clientWidth = 617; c.location.hash = '#home'; fired();
   assert.equal(c.draws(), before + 1, 'another page is never drawn from here');
+});
+
+test('ORCH-5752: a page area without a width yet takes the width of the window, so a phone never gets the table', () => {
+  const area = {clientWidth:0}, form = innerWidth => {
+    const page = listCtx(BASIC, {document:{getElementById:id => id === 'content' ? area : null, querySelector:() => null}, innerWidth}).list();
+    return ['ticket-table', 'ticket-short'].filter(k => byKey(page, k));
+  };
+  assert.deepEqual(form(390), ['ticket-short']);
+  assert.deepEqual(form(1280), ['ticket-table']);
 });
 
 // five epics with six sub-tickets each, spread over the status groups, and two tickets that stand alone
@@ -353,6 +363,22 @@ test('O-16 C: a Board card is two lines: title on one line with the state icon t
   c.state.runs.work = {running:true}; assert.equal(c.ticketMenuStart(t, 'tree'), null);
   c.state.runs = {}; c.needsList = () => [{ticket:'work', source:'automation', tone:'warn'}];
   assert.equal(c.ticketMenuStart(t, 'tree'), null);
+});
+
+ test('ORCH-5108: a broken ticket file is named on Tickets and on its own page', () => {
+  const file = n => ({file:'t_' + n + '.json', text:'The ticket file .orch/tickets/t_' + n + '.json is broken.'});
+  const c = listCtx([{id:'a', key:'B-1', title:'Good', status:'open'}], {snapshot:false});
+  assert.equal(c.brokenFilesBanner(), null, 'nothing broken: no banner');
+  c.state.broken_files = [file(1)];
+  assert.match(text(byKey(c.list(), 'broken-files')), /^One ticket can’t be shown\.The ticket file \.orch\/tickets\/t_1\.json is broken\.$/);
+  c.state.tickets = [];
+  assert.ok(byKey(c.list(), 'broken-files'), 'also when no other ticket is left');
+  c.state.broken_files = [1, 2, 3, 4, 5].map(file);
+  assert.match(text(c.brokenFilesBanner()), /^5 tickets can’t be shown\..*t_3\.json is broken\.And 2 more: orch doctor lists them all\.$/);
+  assert.match(text(c.ticketNotFound({text:'It is broken.', sure:true})), /^This ticket can’t be readIt is broken\.Go to Tickets$/);
+  assert.match(text(c.ticketNotFound({text:'Or in a broken file.', sure:false})), /^This ticket is not hereOr in a broken file\.Go to Tickets$/);
+  c.snapshot = true;
+  assert.equal(c.brokenFilesBanner(), null, 'a shared copy names no file');
 });
 
  test('W-027: a missing ticket has the selected message and one way back', () => {

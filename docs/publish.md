@@ -9,7 +9,7 @@ Your admin clicks **Add workspace** on the publish page and gets a short text fo
 
 ```sh
 $ orch addon add publish --yes
-$ orch publish connect <publish address> --workspace <workspace id> --token <token>  # skip
+$ orch publish connect <publish address> --workspace <workspace id>  # skip (asks for the token, typing stays hidden)
 ```
 
 The admin can also add another workspace on the same computer from a connected one, in one line (it asks for the
@@ -114,8 +114,9 @@ publish/
 - Blobs: `/var/lib/orch-publish/files/<id>` (ciphertext only).
 - Apps: `/srv/orch-publish/apps/<name>/` (code), `/var/lib/orch-publish/apps/<name>/data` (DATA_DIR).
 - Bigger files (ORCH-5204): set `PUBLISH_MAX_FILE_MB` (500 is tried) and let the proxy in front pass 5 % more for
-  `/v1/files` (`request_body` in `deploy/publish.caddy`). The workspaces follow what the server says. The person who
-  opens the link needs about three times the file's size in free memory, as the browser decrypts it in one go.
+  `/v1/files` (`request_body` in `deploy/publish.caddy`). The workspaces follow what the server says.
+  New files are locked in pieces of 1 MB (ORCH-5321): the person who opens the link loads only what they look at. Links
+  from before are one block: the browser needs about three times the file's size in free memory for them.
 - Sweep every hour: deletes expired files and stops + removes expired apps. Env: `PUBLISH_MAX_FILE_MB` (100), `PUBLISH_DEFAULT_DAYS` (7), `PUBLISH_MAX_DAYS` (90).
 - Upload and storage limits (ORCH-4008): at most `PUBLISH_UPLOADS_AT_ONCE` (4) uploads (files and app bundles) come in at the same time over all workspaces. A shared file goes to the disk as it comes in, whatever its size (ORCH-5204); an app bundle (up to 100 MB) is held in memory; a further one waits `PUBLISH_UPLOAD_WAIT_MS` (5000) for its turn, then gets 503 `busy`. One workspace reads at most `PUBLISH_UPLOADS_PER_WORKSPACE` (1; capped at a quarter of `PUBLISH_UPLOADS_AT_ONCE`, so a few workspaces cannot take every turn) uploads at once (a further one gets 429) and one app deploy (its place is taken before the bundle is read). An upload sending nothing for `PUBLISH_UPLOAD_IDLE_SECS` (30), taking longer than `PUBLISH_UPLOAD_SECS` (900) for each 100 MB, or past `PUBLISH_UPLOAD_GRACE_SECS` (30) averaging under `PUBLISH_UPLOAD_MIN_KBPS` (32) KB/s gets 408 (checked on the clock, so a trickle of bytes cannot hold a turn). 32 KB/s is about 0.26 Mbit/s: for honest workspaces on a weak uplink lower it, or 0 turns the floor off. An app bundle gives its turn back once read; it stays in memory through its deploy, one per workspace. Per workspace: `PUBLISH_WORKSPACE_MAX_FILES` (2000) files, `PUBLISH_WORKSPACE_MAX_MB` (5120) MB of stored file bytes and `PUBLISH_WORKSPACE_MAX_APPS` (20) apps; past them an upload or a new app gets 507 `quota_exceeded` (0 = no limit). The quota counts the stored blob bytes, never the size the client claims.
 - Start page (the bare address): says it is a private server, one line on what orch is and a "Get orch on GitHub" button. `ORCH_PUBLISH_OPERATOR_NAME`, `ORCH_PUBLISH_OPERATOR_ROLE` and `ORCH_PUBLISH_OPERATOR_URL` (http/https) add "This server is run by <name>, <role>" below it; without a name it shows "Made with orch.".
@@ -128,7 +129,7 @@ publish/
   the server on 127.0.0.1, shares one file of each kind (html, folder, png, pdf, md, py, csv, docx), checks the
   preview and the sandbox, and saves a screenshot of each. Embedded YouTube and Vimeo with and without a frame address:
   `node e2e/walkthrough/publish-video-embeds.mjs [out dir]` (needs the internet).
-- In-process tests with a temp dir and a fake app runner (no systemd). The JS decrypt is tested with `node --test web/file.test.js`
+- In-process tests with a temp dir and a fake app runner (no systemd). The JS decrypt, the piece reader and the service worker are tested with `node --test web/file.test.js`
   against `contracts/vectors/publish-blob-v1.json`. Real systemd only in e2e on the VPS.
 - CI: `publish/**`, `contracts/**`; `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `node --test`.
 
@@ -178,7 +179,9 @@ and its default is used.
 
 `apps move` gives an app to another workspace (ORCH-2844). Its name, code, data folder and variables stay where they
 are (all are keyed by the app's name) and it is not restarted. The receiving workspace needs the apps right, and the
-public right when the app opens without a link on the internet. The old workspace no longer lists, changes or redeploys
+public right when the app opens without a link on the internet, and room under its app limit (as for a deploy). On a
+server that runs apps for one workspace only, the last app of the workspace that has them can go to another one, which
+then is the one with apps; one of several can not (ORCH-5603). The old workspace no longer lists, changes or redeploys
 it; its private view link stops (the new workspace makes a new one: `orch publish settings <name> --new-token`) and an
 open private-network app gets a new `~<key>` address. The server logs one line `app moved to another workspace`.
 An app with its own host name answers nothing there until `ORCH_PUBLISH_APP_HOSTS` names the new workspace and the
@@ -430,7 +433,12 @@ orch-publish admin apps set shop                      # what is set, the last ba
 - Each backup is one file, sealed (AES-256-GCM) with `ORCH_PUBLISH_BACKUP_KEY_FILE` (default `app-backup.key` next to the
   app variable key). **Keep a copy of that key off the server: without it no backup opens.** On a server
   installed before this, make the key once as root:
-  `install -o orch-publish -g orch-publish -m 0600 <(head -c 32 /dev/urandom) /etc/orch-publish/app-backup.key`
+  `install -o orch-publish -g orch-publish -m 0600 <(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n') /etc/orch-publish/app-backup.key`
+- **Save both keys** in your password manager: `/etc/orch-publish/app-backup.key` (backups) and
+  `/etc/orch-publish/app-env.key` (the apps' own variables; without it they are lost and must be set again). A new
+  install writes each as 64 hex characters: `cat <file>` shows the text to save. A key from an older install is 32
+  raw bytes, which the server keeps reading; print it as text with `od -An -tx1 <file> | tr -d ' \n'`. To restore,
+  put the saved text back into the same file (mode 0600, owner `orch-publish`).
 - The last 7 are kept. With the S3 store on, all of them are in it (`backups/<app>/`) and the newest 2 also in
   `<data folder>/backups/`. Without S3 they are only on the server's own disk and are lost with it.
 - A backup never leaves less than `ORCH_PUBLISH_BACKUP_MIN_FREE_MB` (5120) free. A failed one is tried again after an
@@ -622,6 +630,20 @@ date in the viewer's own time zone, Download, Copy link, full screen), the sende
 filling the rest of the window height (full screen with the button or the F key, Esc leaves), and a tiny footer
 ("Only people with this link can open the file." plus pages, pixels or lines). Publish's own blue accent, dark, system
 font. The expiry comes from the `X-Orch-Expires-At` header of `/f/<id>/blob`. No inline styles or scripts (CSP).
+
+What the page loads (ORCH-5321, files in pieces; a link from before loads whole):
+
+- **Video and sound** start within seconds and can be skipped through. A service worker (`/f/worker.js`, only for `/f/`)
+  answers the player: it fetches the pieces it asks for, opens them and hands them on. It gets the file's inner key as a
+  key object it cannot read out, never the key in the link, and keeps it in memory only; when the browser stopped it, it
+  asks the page again. It answers only the page's own random address, for sound and video types only.
+- **Text, code, tables:** the first 1 MB. **No preview:** nothing before Download is pressed.
+- **Pictures, PDF, web pages:** the whole file, with "Loading 45 of 120 MB" from 8 MB on.
+- **Download** shows "45% · 203 of 450 MB downloaded" next to the name. Chrome, Edge and Firefox write straight to the
+  disk; the page must stay open. Safari collects the pieces first and then saves them.
+- **No service worker** (private windows, a forced reload): the page collects the pieces, with progress. In a browser
+  inside an app on a phone (no worker there), a file over 100 MB says "Open this link in Safari or Chrome."
+- A broken line goes on from the piece it stopped at. A file the sender replaced meanwhile says so.
 
 | Files | Preview |
 |---|---|
