@@ -61,7 +61,8 @@ github.release_bot before the first write; the merge into main is never the keep
 click or `orch review tend-releases` with the owner's own gh login.
 
 A read from GitHub that got no answer (a network error, never a refusal) is tried again in the same pass,
-up to 3 times; one that still fails counts as not read, as before, and the pass says so in one line (ORCH-6088).
+up to 3 times; one that still fails counts as not read, as before, and the pass says so in one line
+(ORCH-6088).
 """
 
 from __future__ import annotations
@@ -380,7 +381,7 @@ class Cfg:
 
 
 # ORCH-6088: what gh prints when GitHub gave no answer. A number GitHub answered with (401, 403, 404, 422 ...)
-# is a refusal, whatever else the line says. Narrower than ghmerge.NET_ERROR: of the 5xx only the gateway errors.
+# is a refusal, whatever else the line says. Narrower than ghmerge.NET_ERROR: of the 5xx only 502 to 504.
 NO_ANSWER = re.compile(
     r"dial tcp|timed out|i/o timeout|tls handshake|connection re(?:set|fused)|broken pipe|no such host"
     r"|network is unreachable|no route to host|error connecting to|context deadline exceeded|unexpected eof"
