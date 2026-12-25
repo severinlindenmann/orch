@@ -536,9 +536,10 @@ def test_a_wait_is_set_again_from_every_status_undo_starts_at(ws):
     first = core.create(ws, "Write the text", by="human:Test")
     for status in ("open", "ready", "active", "review", "done", "dropped"):
         t = core.create(ws, f"Send the text {status}", by="human:Test")
+        core.patch(ws, t["id"], t["revision"], json.dumps({"summary": "Sent."}), "human:Test")
         core.wait(ws, t["id"], None, f"ticket:{first['id']}", "human:Test", event="done")
         rev = core.load(ws, t["id"])["revision"]
-        core.patch(ws, t["id"], rev, json.dumps({"status": status}), "human:Test", person=True)
+        core.patch(ws, t["id"], rev, json.dumps({"status": status}), "human:Test")
         assert core.load(ws, t["id"])["status"] == status
         core.wait(ws, t["id"], None, f"ticket:{first['id']}", "human:Test", event="done")
         now = core.load(ws, t["id"])

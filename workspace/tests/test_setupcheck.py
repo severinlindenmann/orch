@@ -217,8 +217,8 @@ def test_the_background_look_starts_once_and_not_again_while_the_result_is_fresh
 
 
 def test_another_helper_is_never_shown_with_the_old_ones_line(proj, helper, monkeypatch):
-    """ORCH-5692: the kept result named the helper chosen before for up to 15 minutes. Its line goes at once with
-    the change (Settings or orch config agent), and the next page load looks again."""
+    """ORCH-5692: the kept result named the helper chosen before for up to 15 minutes. Its line goes at once
+    with the change (Settings or orch config agent), and the next page load looks again."""
     from orch import config
 
     monkeypatch.delenv("ORCH_NO_HEALTH_CHECK", raising=False)
@@ -239,8 +239,6 @@ def test_another_helper_is_never_shown_with_the_old_ones_line(proj, helper, monk
     assert "Claude Code" in setupcheck.last(proj)["rows"][0]["fact"]
     # changed while the look ran: that result is the old helper's too
     real = setupcheck.rows
-    monkeypatch.setattr(
-        setupcheck, "rows", lambda r: (real(r), config.select_agent(proj, "codex"))[0]
-    )
+    monkeypatch.setattr(setupcheck, "rows", lambda r: (real(r), config.select_agent(proj, "codex"))[0])
     setupcheck.check(proj)
     assert "helper" not in {r["id"] for r in setupcheck.last(proj)["rows"]}

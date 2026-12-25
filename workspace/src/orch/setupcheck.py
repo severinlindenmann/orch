@@ -313,8 +313,9 @@ def last(root: Path) -> dict | None:
 
 
 def soon(root: Path) -> bool:
-    """A new look in the background when the kept one is older than STALE or was for another helper, asked for at most once per
-    ASK_EVERY. Never waits, never raises (the dashboard's Settings page calls it)."""
+    """A new look in the background when the kept one is older than STALE or was for another helper,
+    asked for at most once per ASK_EVERY. Never waits, never raises (the
+    dashboard's Settings page calls it)."""
     try:
         if os.environ.get("ORCH_NO_HEALTH_CHECK") or procs.bg_depth() >= 1:
             return False

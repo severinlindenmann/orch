@@ -1668,7 +1668,11 @@ def _wait_other(a):
         good = kind == "external" and _page_wait({"kind": kind, "ref": on})
     if not good:
         raise BadRequest("Pick what it waits for.")
-    return ["wait", _tid(a.get("ticket"))], [f"--on={kind}:{on}"] + (["--also"] if _flag(a.get("also")) else []), []
+    return (
+        ["wait", _tid(a.get("ticket"))],
+        [f"--on={kind}:{on}"] + (["--also"] if _flag(a.get("also")) else []),
+        [],
+    )
 
 
 def _ticket_wait(a):

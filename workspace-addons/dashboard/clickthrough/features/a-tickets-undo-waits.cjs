@@ -1,6 +1,5 @@
 // ORCH-5706: a person moves waiting tickets to Backlog and presses Undo: each waits for the same again. Two at once in
-// the list (one starts after another ticket, one waits for a time and a ticket), then one with the board's own menu. A
-// wait that cannot be set again (the other ticket is in Review by then) is said with the ticket's name.
+// the list (one starts after another ticket, one waits for a time and a ticket), then one with the board's own menu.
 module.exports = {
   name: 'Tickets: Undo after a move puts every wait back, in the list and on the board',
   covers: ['page:tickets', 'ticket.patch', 'ticket.wait'],
@@ -37,17 +36,13 @@ module.exports = {
 
     // one ticket, from its card on the board
     await page.getByRole('button', { name: 'Board', exact: true }).click();
-    const toBacklog = async () => {
-      const menu = page.locator(`[data-key="card-menu-${one}"]`);
-      await menu.locator('summary').click();
-      await act('ticket.patch', () => menu.getByRole('menuitem', { name: 'Backlog' }).click());
-      await undo().waitFor({ timeout: 20000 });
-      await settled('the board did not move it to Backlog', () => show(one).status === 'open');
-    };
-    await toBacklog();
+    const menu = page.locator(`[data-key="card-menu-${one}"]`);
+    await menu.locator('summary').click();
+    await act('ticket.patch', () => menu.getByRole('menuitem', { name: 'Backlog' }).click());
+    await undo().waitFor({ timeout: 20000 });
+    await settled('the board did not move it to Backlog', () => show(one).status === 'open');
     await act('ticket.wait', () => undo().click());
     await settled('Undo on the board did not put the wait back: ' + waits(one), () => waits(one) === was[one]);
     await shot('undo-board');
-
   },
 };
