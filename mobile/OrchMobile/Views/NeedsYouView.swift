@@ -104,8 +104,7 @@ struct NeedsYouView: View {
     }
 
     private func kind(_ hold: NeedsYouRules.Hold) -> String {
-        if hold.item.command != nil { return "Request" }
-        return hold.item.question?.isAllow == true ? "Permission" : "Question"
+        hold.item.command != nil || hold.item.question?.isAllow == true ? "Permission" : "Question"
     }
 
     @ViewBuilder private func content(_ hold: NeedsYouRules.Hold) -> some View {
