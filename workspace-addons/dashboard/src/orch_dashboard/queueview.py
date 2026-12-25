@@ -217,6 +217,11 @@ def gather(root: Path, now: float | None = None) -> dict | None:
                 "paused": _paused(t),
             }
         )
+    runs_here = None  # ORCH-5761: something here starts tickets by itself; None: an older core
+    with contextlib.suppress(Exception):
+        from orch import ownpasses
+
+        runs_here = ownpasses.runs_here(root)
     merges = False
     with contextlib.suppress(Exception):  # two queues at once: no word about who merges
         merges = mergequeue.Queue(root).provider is not None
@@ -235,6 +240,7 @@ def gather(root: Path, now: float | None = None) -> dict | None:
             "live_max": runs_live.max_live(root),
             "budget_cap": config.budget_cap_percent(root),
             "prepare_on_save": config.prepare_on_save_on(root),
+            "runs": runs_here,
         },
         "target": target,
         "budget": budget,
@@ -338,7 +344,8 @@ def build(f: dict) -> dict:
     # ---- the waiting line (starts that wait for a place), then the dispatcher's picks
     st_on = bool(s.get("dispatcher"))
     held = tg.get("held")
-    aim = tg.get("target") if st_on and not held else 0
+    idle = st_on and s.get("runs") is False  # on, but nothing here looks for the next ticket (ORCH-5761)
+    aim = tg.get("target") if st_on and not held and not idle else 0
     line_rows = []
     for x in f.get("line") or []:
         t = by_id.get(x["id"])
@@ -445,6 +452,7 @@ def build(f: dict) -> dict:
             a["on"] = on if on in named else id_of.get(on.lower())
         t = named.get(a["on"]) or {}
         a["on_backlog"] = t.get("status") == "open"  # nothing starts it, so nothing after it starts either
+        a["on_revision"] = t.get("revision")  # for its Move to To do, also before the state lists it
         a["on_title"] = t.get("title") or t.get("key") or ("" if ID.fullmatch(on) else on)
 
     # ---- one schedule for every start
@@ -453,7 +461,7 @@ def build(f: dict) -> dict:
     pend, first_auto_normal = [], None
     for i, x in enumerate(line_rows):
         if x["source"] == "pick" and not aim:
-            x["off"] = "auto_off" if not st_on else "held"
+            x["off"] = "auto_off" if not st_on else "idle" if idle else "held"
             continue
         if first_auto_normal is None and not x["by_hand"] and _rank(x.get("priority")) >= 1:
             first_auto_normal = i

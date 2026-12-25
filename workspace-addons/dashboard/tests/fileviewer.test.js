@@ -165,3 +165,21 @@ test('ORCH-3941: a notebook opens as cells; markdown, code, outputs and pictures
 test('ORCH-4981: a shown file is noted with a POST, never with a read request', () => {
   assert.match(source, /fetch\('\/api\/file-opened\?[^\n]*\{method:'POST'/);
 });
+
+test('ORCH-5663: a link inside bold, bold inside a link and an address with brackets draw as written', () => {
+  const v = markdownDom();
+  const bold = v.renderMd('**[PR 12](https://github.com/o/r/pull/12)**');
+  assert.equal(bold.textContent, 'PR 12', 'no raw [words](address) in the bold text');
+  assert.deepEqual(bold.all('strong').flatMap(s => s.all('a')).map(a => [a.textContent, a.href]), [['PR 12', 'https://github.com/o/r/pull/12']]);
+  const inside = v.renderMd('[**Open**](https://example.org)');
+  assert.equal(inside.textContent, 'Open', 'no asterisks as link words');
+  assert.deepEqual(inside.all('a').map(a => [a.href, a.all('strong').length, a.rel, a.target]), [['https://example.org/', 1, 'noopener noreferrer', '_blank']]);
+  const wiki = v.renderMd('See [Foo](https://en.wikipedia.org/wiki/Foo_(bar)) and (the [plain one](https://example.org/a)).');
+  assert.deepEqual(wiki.all('a').map(a => a.href), ['https://en.wikipedia.org/wiki/Foo_(bar)', 'https://example.org/a']);
+  assert.equal(wiki.textContent, 'See Foo and (the plain one).', 'no bracket is left behind, none is taken from the sentence');
+  // still safe: no link inside a link, and an address that is no web address stays words
+  assert.equal(v.renderMd('[see https://a.test/x](https://example.org)').all('a').length, 1);
+  const bad = v.renderMd('**[bad](javascript:alert(1))** *[bad](data:text/html,x)*');
+  assert.equal(bad.all('a').length, 0);
+  assert.equal(bad.textContent, 'bad bad');
+});

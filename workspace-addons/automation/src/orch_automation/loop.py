@@ -19,6 +19,7 @@ from pathlib import Path
 from . import fixcheck, orchcli, roles, scripts, service, startwaits, syncapproval
 from .cron import fmt, is_due, last_due, next_after, parse, valid
 from .orchcli import tickets as read_tickets
+from .ownpasses import by_repeats
 from .plain import daily_or_slower, workspace_tz, zone
 from .runner import history, load_config, load_state, sdir, update_state
 
@@ -128,6 +129,7 @@ def held_again(root: Path, tid: str, res: str, w: dict) -> bool:
 
 GENERAL_NOTE = "General conversation"  # `orch relay inbox` note of a phone text in General
 DOCTOR_EVERY = 60  # seconds between two asks for the scheduled health checks (core runs them every 15 min)
+OWN_EVERY = 50  # seconds between two asks for orch's own passes (ORCH-5761)
 SKILL_REVIEW_EVERY = 3600  # seconds between two looks at the skills' review-by dates (core, no AI)
 TRIAGE_EVERY = 3600  # core decides whether the night's pass is due
 # ORCH-4720: more calls of a webhook this soon after it started a helper wait and go together
@@ -379,6 +381,7 @@ class Scheduler:
         self.last_reports: datetime | None = None
         self.last_doctor: datetime | None = None
         self.last_skill_review: datetime | None = None
+        self.last_own: datetime | None = None
         self.last_trim: datetime | None = None
         self.last_triage: datetime | None = None
         self.wake = threading.Event()  # the listener sets it when something arrived
@@ -775,12 +778,8 @@ class Scheduler:
                 or orchcli.run_running(self.root, tid) is True
             ):
                 continue
+            # ORCH-5711: core said why it stopped and when it goes on as it noted the stop, so nothing is said here
             if orchcli.call(self.root, "wait", tid, "--until", fmt(reset)) is not None:
-                orchcli.log(
-                    self.root,
-                    tid,
-                    f"The helper stopped on the usage limit. It starts again at {reset:%H:%M} UTC, when the limit resets.",
-                )
                 marked.append(tid)
         return marked
 
@@ -1005,6 +1004,7 @@ class Scheduler:
         self.trim_runs(now)
         if workspace_paused(self.root):
             self.doctor_soon(now)
+            self.own_passes(now)  # core starts nothing while paused; it only sees that this service runs
             self.wake.clear()
             return []
         started: list[str] = self.close_paused(now)
@@ -1030,6 +1030,7 @@ class Scheduler:
                     flush=True,
                 )
         started += [t for t in self.start_waits(now, rows) if t not in started]
+        self.own_passes(now, rows)
         self.doctor_soon(now)
         self.skill_reviews(now)
         self.triage(now)
@@ -1249,6 +1250,21 @@ class Scheduler:
         self.last_doctor = now
         orchcli.call(self.root, "doctor", "soon", by=False)
 
+    def own_passes(self, now: datetime, rows: list[dict] | None = None) -> None:
+        """ORCH-5761: 'Start tickets by themselves' and the Reviewer work by themselves while they are on. Once a
+        minute core decides whether one of its two passes is due and starts it in the background (`orch run
+        own-passes`). A pass that a script repeat here already runs is named, and core leaves it to that repeat."""
+        if self.last_own and timedelta(0) <= now - self.last_own < timedelta(seconds=OWN_EVERY):
+            return
+        self.last_own = now
+        try:
+            mine = by_repeats(self.root, rows or [])
+        except Exception as error:  # noqa: BLE001 - ORCH-3795: one broken look never stops the pass
+            print(f"own passes: pass failed: {type(error).__name__}: {error}", flush=True)
+            return
+        repeats = [x for name in mine for x in ("--repeat", name)]
+        orchcli.call(self.root, "run", "own-passes", "--from", "automation", *repeats, by=False)
+
     def trim_runs(self, now: datetime) -> None:
         """Once a day: old lines leave the run history (ORCH-5040). A failure never stops the pass."""
         if self.last_trim and now - self.last_trim < timedelta(days=1):
@@ -1337,7 +1353,8 @@ class Scheduler:
                 continue
             if tid in (skip or []):
                 continue  # started a moment ago in this pass: its claim shows next pass
-            res = self.start_run(tid, f"a message from another workspace, {mid}", now)
+            # ORCH-5126: no message id in the reason: a page takes ids out of a line, which left "(…, )"
+            res = self.start_run(tid, "a message from another workspace", now)
             if res in ("started", "pending"):
                 run = str(self.last_start.get("run") or "already running")
                 runs_by_ticket[tid] = run

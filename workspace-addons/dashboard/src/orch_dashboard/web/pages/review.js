@@ -298,7 +298,7 @@ const reviewHeld = new Set();  // review card ids answered here whose answer is 
 function reviewHeldItem(i) {
   if (!i || typeof i.ticket !== 'string') return false;
   if (i.question) return reviewHeld.has('core:q:' + i.ticket + ':' + i.question);
-  return !i.stopped && !i.start && reviewHeld.has('core:review:' + i.ticket);
+  return !window.DashHelpers.workStopped(i) && !i.start && reviewHeld.has('core:review:' + i.ticket);
 }
 function reviewHeldOverlay(next) {
   const items = next?.counts?.needs_you?.items;
@@ -1045,7 +1045,8 @@ function reviewSwitchRow(key, where = 'review') {
 }
 // One set of rows for both places (R4.3): the Review card and Settings > General.
 function reviewAutoRows(where = 'review') {
-  return [reviewSwitchRow('auto', where), reviewSwitchRow('away', where), reviewSwitchRow('propose', where),
+  const s = state?.settings, idle = !!s && (s.auto_reviewer_on === true || s.away_on === true) && s.passes_run === false && typeof autoIdle === 'function';
+  return [idle ? h('div', {className:'card-row', 'data-key':where + '-auto-idle-row'}, h('div', {className:'grow'}, autoIdle('Nothing is checked by itself', where + '-auto-idle', 'outline'))) : null, reviewSwitchRow('auto', where), reviewSwitchRow('away', where), reviewSwitchRow('propose', where),
     h('div', {className:'card-row', 'data-key':where + '-auto-note'}, h('p', {className:'meta'}, REVIEW_AUTO_NOTE))];
 }
 function reviewAutoOn() {
@@ -1099,7 +1100,7 @@ function reviewExtraRows() {
     if (!it.question && it.start) continue;  // listed above as a helper that could not start (n.failed)
     // work that stopped is Home's row (#2385), never "A result to check"; its stuck card is the card (carded above). The core
     // can count a stop Home has no row for (ORCH-2339): that one is listed here, so the badge and the heading still add up
-    if (!it.question && it.stopped) { add(t, 'stopped', 'Work stopped. Open the ticket to see where.'); continue; }
+    if (window.DashHelpers.workStopped(it)) { add(t, 'stopped', 'Work stopped. Open the ticket to see where.'); continue; }
     if (!it.question && n.fromCore) add(t, 'result', 'A result to review.');
     else add(t, 'question', q ? clean(q.text) : 'Waits for your answer.');
   }

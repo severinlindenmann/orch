@@ -142,12 +142,14 @@ final class W2WPhoneE2ETests: XCTestCase {
         // ... and the person on the phone accepts Management, on the card its first message waits behind
         app.terminate()
         app = launch(extra: ["-open", "workspace:\(ws)"])
+        // (ORCH-5779: what came through the feed waits like everything else, and the card counts it)
         let card = el(app, "accept-workspace")
-        if card.waitForExistence(timeout: 40) {
-            shot("02-accept-management")
-            card.tap()
-            _ = el(app, "accept-fingerprint").waitForNonExistence(timeout: 10)
-        }
+        must(app, card, "the Accept card", timeout: 40)
+        must(app, text(app, "until you accept"), "the feed's messages wait until Accept", timeout: 60)
+        XCTAssertFalse(text(app, "Answer from Management").exists, "nothing of Management shows before Accept")
+        shot("02-accept-management")
+        card.tap()
+        _ = el(app, "accept-fingerprint").waitForNonExistence(timeout: 10)
         if app.buttons["general-\(ws)"].waitForExistence(timeout: 10) { app.buttons["general-\(ws)"].tap() }
         must(app, text(app, "Answer from Management"), "the helper's answer on the phone", timeout: 60)
         shot("03-answer")
@@ -216,6 +218,16 @@ final class W2WPhoneE2ETests: XCTestCase {
         let answered = app.descendants(matching: .any).matching(NSPredicate(
             format: feedCard ? "identifier IN {'request-state', 'request-sent'}" : "identifier BEGINSWITH 'answered-'")).firstMatch
         must(app, answered, "answered card", timeout: 30); shot("05-answered")
+        // a second question, answered in the person's own words on the feed card (ORCH-5780)
+        host("""
+        e.orch(M, 'ask', S['t'], 'What should the file be called?', '--option', 'plants', '--option', 'list', '--recommend', 'plants', '--phone', by='agent:e2e')
+        out = 'ok'
+        """)
+        let own = app.buttons["request-write-own"]
+        must(app, own, "Write your own on the second question", timeout: 60); app.revealWhole(own); own.tap()
+        type(app, "composer-field", "Call it garden plants")
+        XCTAssertTrue(own.waitForNonExistence(timeout: 30), "answered: the card asks no more")
+        must(app, text(app, "Call it garden plants"), "my own words on the card"); shot("05b-own-words")
 
         // 4. Fernscout's result comes back, Management's helper goes on, the result shows on the phone
         let state = host("""
@@ -227,8 +239,9 @@ final class W2WPhoneE2ETests: XCTestCase {
             tick(M)
         t = n.ticket(M, S['t'])
         q = t['questions'][0]
+        words = t['questions'][1].get('answer')
         back = any(h['text'].startswith('Message from Fernscout: Finished: Make the plant list') for h in t['history'])
-        out = json.dumps({'status': t['status'], 'answer': q.get('answer'), 'via': q.get('via'), 'back': back})
+        out = json.dumps({'status': t['status'], 'answer': q.get('answer'), 'via': q.get('via'), 'back': back, 'words': words})
         if not back:  # say what each side holds, so the failure can be read from its message
             fts = [x for x in n.tickets(F) if 'plant list' in x.get('title', '')]
             out += ' ' + json.dumps({'M': [h['text'][:140] for h in t['history']][-12:],
@@ -236,6 +249,7 @@ final class W2WPhoneE2ETests: XCTestCase {
                                      'F log': [l[:260] for l in n.log(F)][-6:], 'M log': [l[:260] for l in n.log(M)][-6:]})[:5000]
         """)
         XCTAssertTrue(state.contains("\"answer\": \"Yes\"") && state.contains("\"via\": \"phone\""), "the phone's answer is on the ticket: \(state)")
+        XCTAssertTrue(state.contains("\"words\": \"Call it garden plants\""), "the person's own words are the second answer: \(state)")
         XCTAssertTrue(state.contains("\"back\": true"), "Fernscout's result came back to Management's ticket: \(state)")
         XCTAssertTrue(state.contains("\"status\": \"review\""), "Management's helper went on to Review: \(state)")
         // the result as the phone words it: the review line, the helper's summary, or the result file's card

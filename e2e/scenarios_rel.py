@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from lib import Fail, Skip, check, http, scenario, tar_gz, wait_for
-from scenarios_ws import _fake_agent, tload
+from scenarios_ws import _fake_agent, _runs_on, tload
 
 SECRET = "SECRET-PLAIN-MARKER-7f3a"
 
@@ -172,6 +172,35 @@ def _sched_once(e, ws):
         time.sleep(0.5)
 
 
+class _Runs:
+    """The helper runs from here on, told apart by their ticket. A bare number says too little: a ticket an earlier
+    scenario left with a task open (R6's) is continued once by orch itself, 30 s or more after its helper stopped
+    (ORCH-5709), so that run lands in whichever scenario runs then (release 106: R20, run 51748024716; R7 the same
+    way). Only the runs on those tickets are left out; every other run counts, also one that names no ticket."""
+
+    def __init__(self, e, ws: str, log: Path):
+        self.e, self.ws, self.log, self.base = e, ws, log, len(_runs_on(log))
+        self.left = {t["id"] for t in tickets(e, ws)
+                     if t.get("started") and any(not c.get("done") for c in t.get("checklist") or [])}
+
+    def on(self) -> list[str]:
+        """The ticket of each run, in the order they started."""
+        return [tid for tid in _runs_on(self.log)[self.base:] if tid not in self.left]
+
+    def reach(self, want: list[str]) -> bool:
+        """Exactly these runs, each to its end. Passes go on meanwhile, as the background loop makes them: orch
+        starts one helper at a time, so next to a run left out above this one stands in line for a later pass."""
+        end = time.time() + 40
+        while len(self.on()) < len(want) and time.time() < end:
+            time.sleep(1)
+            _sched_once(self.e, self.ws)
+        ended = wait_for(lambda: _agent_starts(self.log) <= _agent_runs(self.log), 30, 0.5)
+        return bool(ended) and self.on() == want
+
+    def __str__(self) -> str:
+        return f"runs on {self.on()}, all {_runs_on(self.log)[self.base:]}, left by earlier scenarios {sorted(self.left)}"
+
+
 @scenario("R6")
 def r6(e):
     """delegate: nothing runs until the human allows once; then one ticket (no double) and the agent starts."""
@@ -216,26 +245,22 @@ def r7(e):
     _sched_once(e, "Reports")  # work an earlier scenario left (R6 delegates a ticket) runs now, not inside the count below
     # a run started before (detached) may still be in its 3 s: wait until every start has its end line
     wait_for(lambda: _agent_starts(log) <= _agent_runs(log), 30, 0.5)
-    base = _agent_runs(log)
+    runs = _Runs(e, "Reports", log)
     e.orch("Pilatus", "relay", "start", i["Reports"], "weekly-report", "run the weekly report")
     st = [m for m in inbox(e, "Reports") if m["type"] == "start" and m["body"]["key"] == "weekly-report"]
     check(st and st[-1]["allowed"] is False, "first start must wait for the human")
     e.person_at_terminal("Reports", "relay", "allow", st[-1]["id"], "--permanent")
     inbox(e, "Pilatus")  # stores the received allow token
     _sched_once(e, "Reports")
+    keyed = [t["id"] for t in tickets(e, "Reports") if (t.get("ext", {}).get("relay") or {}).get("start_key") == "weekly-report"]
+    check(len(keyed) == 1, f"one ticket for weekly-report: {keyed}")
     # the message that was just allowed runs right away (like --once) ...
-    def runs_reach(n):  # the agent takes 3 s and a slow runner a bit more: wait for its end line
-        end = time.time() + 40
-        while time.time() < end and _agent_runs(log) < n:
-            time.sleep(1)
-        return _agent_runs(log)
-
-    check(runs_reach(base + 1) == base + 1, f"the message allowed with --permanent did not run ({_agent_runs(log)} of {base + 1}): {log.read_text()[-600:]!r}")
+    check(runs.reach(keyed), f"the message allowed with --permanent did not run once on {keyed}: {runs}; {log.read_text()[-600:]!r}")
     e.orch("Pilatus", "relay", "start", i["Reports"], "weekly-report", "second time")
     st2 = [m for m in inbox(e, "Reports") if m["type"] == "start" and m["body"].get("text") == "second time"]
     check(st2 and st2[-1]["allowed"] is True, f"second start with token must be allowed: {st2}")
     _sched_once(e, "Reports")
-    check(runs_reach(base + 2) == base + 2, f"second start (with token) did not run ({_agent_runs(log)} of {base + 2})")
+    check(runs.reach(keyed * 2), f"second start (with token) did not run once on {keyed}: {runs}")
     keyed = [t for t in tickets(e, "Reports") if (t.get("ext", {}).get("relay") or {}).get("start_key") == "weekly-report"]
     check(len(keyed) == 1, f"second start made another ticket: {len(keyed)}")
     al = e.rel.admin.call("GET", "/admin/api/allows").json()["items"]
@@ -255,6 +280,7 @@ def r8(e):
            and (((t.get("ext") or {}).get("automation") or {}).get("recurring") or (t.get("waiting_on") or {}).get("kind") == "time")]
     check(not due, f"Reports has scheduled tickets left from earlier scenarios: {due}")
     log = _fake_agent(e, e.ws("Reports"))
+    started = _Runs(e, "Reports", log)
     allows = json.loads((e.ws("Pilatus") / ".orch/secrets/allows.json").read_text())
     tok = allows["received"][0]["token"]
     for key, token in (("weekly-report", "ora_" + "A" * 22), ("other-task", tok)):
@@ -265,7 +291,7 @@ def r8(e):
     _sched_once(e, "Reports")
     ran = log.read_text()
     runs = sorted(p.name for p in (e.ws("Reports") / ".orch/run/logs").glob("*.log"))
-    check(_agent_runs(log) == 0, f"agent ran for a message with a bad token: fake agent log {ran!r}; run logs {runs}")
+    check(not started.on(), f"agent ran for a message with a bad token: {started}; fake agent log {ran!r}; run logs {runs}")
 
 
 @scenario("R9")
@@ -674,13 +700,7 @@ def r20(e):
     log = _fake_agent(e, e.ws("Reports"))
     _sched_once(e, "Reports")  # what earlier scenarios left runs first, not inside the counts below
     wait_for(lambda: _agent_starts(log) <= _agent_runs(log), 30, 0.5)
-    base = _agent_runs(log)
-
-    def runs_reach(n):
-        end = time.time() + 40
-        while time.time() < end and _agent_runs(log) < n:
-            time.sleep(1)
-        return _agent_runs(log)
+    runs = _Runs(e, "Reports", log)
 
     def made(words):
         return [t for t in tickets(e, "Reports") if t["title"].endswith(words)]
@@ -693,7 +713,7 @@ def r20(e):
     t = new[0]
     q = [x for x in t["questions"] if x.get("kind") == "relay:request"]
     check(len(q) == 1 and q[0]["answer"] is None, f"the request waits for the person's OK: {t['questions']}")
-    check(_agent_runs(log) == base, "a helper started before the person's OK")
+    check(not runs.on(), f"a helper started before the person's OK: {runs}")
     def heard():  # the receipt leaves Reports's outbox a moment after the pass: Pilatus pulls until it is there
         inbox(e, "Pilatus")
         return any(f"On their ticket {t['key']}" in h["text"] for h in tload(e.ws("Pilatus"), pt)["history"])
@@ -706,12 +726,11 @@ def r20(e):
     _sched_once(e, "Reports")
     lines = [h["text"] for h in tload(e.ws("Reports"), t["id"])["history"]]
     check(any("R20 it is urgent" in s for s in lines), f"the follow-up is not on the request's ticket: {lines[-4:]}")
-    check(len(made("R20 it is urgent")) == 0 and _agent_runs(log) == base, "the follow-up made a ticket or a run")
+    check(len(made("R20 it is urgent")) == 0 and not runs.on(), f"the follow-up made a ticket or a run: {runs}")
 
     e.person_at_terminal("Reports", "answer", t["id"], q[0]["id"], "Work on it")
     _sched_once(e, "Reports")
-    check(runs_reach(base + 1) == base + 1, f"no helper after Work on it ({_agent_runs(log)} of {base + 1})")
-    check(t["id"] in log.read_text(), "the helper did not start on the request's ticket")
+    check(runs.reach([t["id"]]), f"not one helper on the request's ticket {t['id']} after Work on it: {runs}")
 
     # Always for Pilatus's tasks: its next request starts with no click
     e.orch("Pilatus", "relay", "delegate", i["Reports"], "R20 standing task", "--text", "the first task")
@@ -719,9 +738,92 @@ def r20(e):
     e.person_at_terminal("Reports", "relay", "allow", dm[-1]["id"], "--permanent")
     inbox(e, "Pilatus")  # stores the received allow token
     _sched_once(e, "Reports")
-    check(runs_reach(base + 2) == base + 2, f"the allowed task did not run ({_agent_runs(log)} of {base + 2})")
+    task = made("R20 standing task")
+    check(len(task) == 1, f"one ticket for the allowed task: {[x['title'] for x in task]}")
+    check(runs.reach([t["id"], task[0]["id"]]), f"the allowed task {task[0]['id']} did not run once: {runs}")
     e.orch("Pilatus", "relay", "send", i["Reports"], "R20 a second request")
     _sched_once(e, "Reports")
     second = made("R20 a second request")
     check(len(second) == 1 and second[0]["questions"] == [], f"a started ticket with no card: {second}")
-    check(runs_reach(base + 3) == base + 3, f"the second request did not start by itself ({_agent_runs(log)} of {base + 3})")
+    check(runs.reach([t["id"], task[0]["id"], second[0]["id"]]),
+          f"the second request {second[0]['id']} did not start by itself, once: {runs}")
+
+
+@scenario("R21")
+def r21(e):
+    """ORCH-5122: a message the relay refused is not shown as sent. Pilatus and Reports are paired and have talked;
+    the admin takes the pair away; before Pilatus refreshes its list, its helper writes to Reports by name and hands
+    it a task. Both are refused, in words that name Reports and the next step (never "this id"). After the admin gave
+    the pair back: neither is a line of the sent log, nothing waits, Reports never gets them, and the conversation
+    and `orch ticket show` say "Not sent" with the reason (before: "Sent" and "Waiting for Reports"). With a browser
+    here, Chat > Reports in the dashboard is checked too (pictures at 1280, 1920 and 390 into E2E_SHOTS)."""
+    i = ids(e)
+    name = e.label("Reports")
+    text, task = "R21 are you still there?", "R21 draw the logo"
+    e.orch("Pilatus", "relay", "refresh")
+    pt = e.orchj("Pilatus", "ticket", "new", "R21 parts order")["id"]
+    e.orch("Pilatus", "relay", "send", name, "R21 first hello", "--ticket", pt)
+    rules = (e.rel.admin.call("GET", "/admin/api/rules").json() or {}).get("rules", [])
+    apart = [r for r in rules if {r["from"], r["to"]} != {i["Pilatus"], i["Reports"]}]
+
+    def put(rs, what):
+        r = e.rel.admin.call("PUT", "/admin/api/rules", {"rules": rs})
+        check(r.status == 200, f"{what}: {r}")
+
+    put(apart, "take the pair away")
+    try:
+        rc, out, err = e.orch("Pilatus", "relay", "send", name, text, "--ticket", pt, ok=False)
+        said = out + err
+        check(rc != 0, f"a text to a workspace the admin took away was not refused: {said[-200:]}")
+        check(f"{name} is not in your list yet" in said and "orch relay refresh" in said and "with this id" not in said,
+              f"the refusal does not name {name} and the next step: {said[-300:]}")
+        rc, out, err = e.orch("Pilatus", "relay", "delegate", name, task, "--text", "in blue", "--ticket", pt, ok=False)
+        check(rc != 0 and f"{name} is not in your list yet" in out + err, f"the task was not refused in words: {(out + err)[-300:]}")
+    finally:
+        put(rules, "give the pair back")
+    e.accept_relay_peers()
+    e.orch("Pilatus", "relay", "refresh")
+
+    log = e.ws("Pilatus") / ".orch" / "run" / "relay" / "sent.jsonl"
+    sent = [json.loads(ln).get("preview") for ln in log.read_text().splitlines()] if log.is_file() else []
+    check("R21 first hello" in sent and text not in sent and task not in sent, f"the sent log keeps a refused message: {sent[-5:]}")
+    waits = list((e.ws("Pilatus") / ".orch" / "outbox").glob("m_*.json"))
+    check(not waits, f"a refused message waits in the outbox: {[w.name for w in waits]}")
+    got = [str((m.get("body") or {}).get("text") or (m.get("body") or {}).get("title") or "") for m in inbox(e, "Reports")]
+    check("R21 first hello" in got and text not in got and task not in got, f"Reports' inbox: {got[-5:]}")
+
+    rows = e.orchj("Pilatus", "chat", "thread", i["Reports"], by="human:e2e")["messages"]
+    label = lambda m: (m.get("status") or {}).get("label") or ""  # noqa: E731
+    first = [m for m in rows if m.get("text") == "R21 first hello"]
+    refused = [m for m in rows if m.get("text") == text]
+    handed = [m for m in rows if (m.get("task") or {}).get("title") == task]
+    check(len(first) == 1 and not label(first[0]).startswith("Not sent"), f"the text that went out: {first}")
+    check(len(refused) == 1 and label(refused[0]).startswith(f"Not sent: {name} is not in your list yet"),
+          f"Chat does not say the refused text was not sent: {refused}")
+    check(len(handed) == 1 and label(handed[0]) == "Not sent" and "not in your list yet" in handed[0]["task"].get("note", ""),
+          f"Chat does not say the refused task was not sent: {handed}")
+    shown = e.orch("Pilatus", "ticket", "show", pt)[1]
+    check(f"{name}: Not sent: " in shown and "Waiting for" not in shown, f"orch ticket show: {shown[-400:]}")
+    return "refused text and task are Not sent, with the reason" + _r21_dashboard(e, i["Reports"], text, task)
+
+
+def _r21_dashboard(e, ws: str, text: str, task: str) -> str:
+    """Chat > Reports in Pilatus' dashboard, like a person sees it. Needs node and Playwright; without them the
+    checks above still count."""
+    from scenarios_look import browser_half, find_node, find_pw_dir
+
+    if not find_pw_dir() or not find_node(e.path):
+        return "; dashboard not checked (no browser here)"
+    rc, out, err = e.addon_add("Pilatus", "dashboard")
+    check(rc == 0, f"addon add dashboard: {(err or out)[-300:]}")
+    try:
+        e.orch("Pilatus", "start", "--no-open")
+        url = next((a["url"] for r in e.orchj("Pilatus", "status") for a in r["addons"] if a["addon"] == "dashboard"), "")
+        launch = next((x["url"] for x in e.orchj("Pilatus", "start", "--print-launch-url").get("launch") or []
+                       if x.get("addon") == "dashboard"), "")
+        check(url and "#launch=" in launch, "the dashboard did not start with a sign-in link")
+        got = browser_half(e, "dash_refused_text.cjs", url, launch, ws, text, task, os.environ.get("E2E_SHOTS", ""))
+        check(not got["errors"] and got["noOverflow"], f"dashboard: errors or a cut-off layout: {got}")
+        return f"; Chat in the dashboard says so too ({len(got['shots'])} pictures)"
+    finally:
+        e.sh(["orch", "stop", "--all"], cwd=e.path_of("Pilatus"))

@@ -224,6 +224,7 @@ pub fn public_router(st: State) -> Router {
         .route("/_/ask-domain", get(domains::ask))
         .route("/v1/apps/:name/restart", post(api::apps_restart))
         .route("/v1/apps/:name/stop", post(api::apps_stop))
+        .route("/f/worker.js", get(web::worker_js))
         .route("/f/:id", get(files::page))
         .route("/f/:id/blob", get(files::blob))
         .route("/f/:id/meta", get(files::meta))

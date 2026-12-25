@@ -32,6 +32,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-23 (ORCH-5204, owner pick on ORCH-5077 q2): **a shared file may be up to 500 MB on the live publish server**
   (`ORCH_PUBLISH_MAX_FILE_MB`; the default for other servers stays 100). Uploads go to the disk as they come in, sent
   and stored as one file: no upload in parts straight to S3.
+- 2026-12-25 (ORCH-5321, owner pick on ORCH-5204 q3): **shared files are locked in pieces of 1 MB** (`OPF2`,
+  `contracts/crypto.md`), so a video starts within seconds and a download shows its progress. The key in the link only
+  locks a fresh inner key for every upload. The older format (`OPF1`) stays readable, and is written only for a publish
+  server that does not list `OPF2` in `whoami`.
 - 2026-12-23 (ORCH-5069, owner pick on q1, the small version): **publish may make plain, unencrypted download links**
   for one file (`--raw`), as an exception to R5.1 "publish files are end-to-end encrypted": off until the admin allows
   it per workspace, 200 MB, at most 168 hours, always a download, only after the person's yes. No S3 presigned links,
@@ -570,6 +574,12 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   (`history.status_here`), the automation add-on acts only on a failure question asked here (`history.asked_here`),
   and a ticket that waits for the helper's sign-in goes on only when that wait was set here. A ticket that arrived
   or was moved through sync waits for a person (`orch run start`, or its status set here again).
+- 2026-12-24 (ORCH-5761, focus F4): **a switch that is on works without a repeat made by hand.** While "Start tickets
+  by themselves" is on, the automation add-on's minute pass has core start the helper watcher's pass (every 5 minutes,
+  within a minute for a new ticket); while the Reviewer is on, its pass every 15 minutes. Same limits, same pause, one
+  of each at a time. A workspace whose script repeats run `orch run tend` or `orch review tend` keeps them: orch
+  stands back until the repeat is paused or gone. Without automation the switches say that nothing starts, with the
+  button that ends it. The defaults stay off. ORCH-4699 moves both to the Manager later.
 - 2026-12-24 (ORCH-5124, owner): **a chat between two workspaces stays a chat, for everyone.** A line a person
   types in Chat to another workspace for no ticket is a chat line there (no ticket, no card, no helper; Move makes
   a ticket), or the answer to the one ticket that waits for it; an answer never makes a ticket. A helper's text, a
