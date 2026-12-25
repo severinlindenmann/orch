@@ -229,13 +229,14 @@ def _places_line(root: Path, ts: list[dict], everything: list[dict]) -> str:
     """The last line of the text list: how many open tickets stand where, in the words of the Tickets page."""
     from collections import Counter
 
-    from orch import parked, runs, runs_live, standing
+    from orch import counts, parked, runs_live, standing
 
     status_of = parked.lookup(everything)
     line = {tid for tid, _ in runs_live.waiting_line(root)}
+    live = counts.live_runs(root)
 
     def busy(t: dict) -> bool:
-        return t["status"] in ("ready", "active") and runs.held(root, t["id"])
+        return t["status"] in ("ready", "active") and live.get(t["id"], {}).get("state", "dead") != "dead"
 
     n = Counter(
         standing.place(t, busy(t), t["id"] in line and runs_live.by_hand(root, t["id"]), status_of)
