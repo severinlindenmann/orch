@@ -68,7 +68,12 @@ def test_the_time_limit_of_an_upload_counts_per_piece_not_for_the_whole_file():
 
     import pytest
 
-    srv = socket.create_server(("127.0.0.1", 0))
+    # A small receive buffer: macOS lets it grow to several MB. The client had then sent everything while the
+    # server still read at 1 MB a step, and waited for the answer past its limit on a busy computer.
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 64 * 1024)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen()
     got = []
 
     def slow(stall):
@@ -86,7 +91,7 @@ def test_the_time_limit_of_an_upload_counts_per_piece_not_for_the_whole_file():
                 step = min(size, n + (1 << 20))
                 while n < step:
                     n += len(c.recv(step - n))
-                time.sleep(0.05)
+                time.sleep(0.1)
             if stall.is_set():
                 stall.wait_done.wait(10)
                 return
@@ -99,8 +104,8 @@ def test_the_time_limit_of_an_upload_counts_per_piece_not_for_the_whole_file():
     t = threading.Thread(target=slow, args=(ok,), daemon=True)
     t.start()
     begin = time.monotonic()
-    assert net.call("POST", url, body=body, timeout=0.6, retry=False)[0] == 200
-    assert time.monotonic() - begin > 0.7 and got == [True]  # longer than the limit in all
+    assert net.call("POST", url, body=body, timeout=2, retry=False)[0] == 200
+    assert time.monotonic() - begin > 2.2 and got == [True]  # longer than the limit in all
     stuck = threading.Event()
     stuck.wait_done = threading.Event()
     stuck.set()

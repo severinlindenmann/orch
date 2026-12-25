@@ -229,7 +229,7 @@ def test_a_reference_named_by_a_digit_that_is_no_number_is_refused_in_plain_word
     assert run("ref", "add", tid, "https://example.com/x", "--by", HELPER)[0] == 0
     for argv in (("ref", "rm", tid, odd), ("ref", "set", tid, odd, "--status", "open")):
         code, out, err = run(*argv, "--by", HELPER)
-        assert code == 2 and "has no reference" in err, out + err
+        assert code == 2 and "has no link" in err, out + err
     assert len(tickets.load(proj, tid)["refs"]) == 1
     assert run("ref", "rm", tid, "1", "--by", HELPER)[0] == 0  # a plain number works
     assert tickets.load(proj, tid)["refs"] == []

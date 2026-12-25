@@ -39,6 +39,19 @@ def test_search_finds_title_tasks_note_and_number_and_says_where_next(proj, run)
     assert a in out and _last(out) == f"Next: orch ticket show {a}"
 
 
+def test_search_finds_the_result_and_the_proof_of_a_task(proj, run):
+    """ORCH-5782: people remember what came out, not the title."""
+    run("init", "--yes")
+    a = _new(run, "October sales")
+    b = _new(run, "Plan the trip")
+    run("ticket", "summary", a, "The report is ready: two new customers.")
+    run("check", "add", b, "Call them")
+    assert run("check", "done", b, "c1", "--note", "Linde agreed to the offer")[0] == 0
+    for words, key in (("two new CUSTOMERS", a), ("linde", b)):
+        rows = json.loads(run("ticket", "list", "--search", words, "--json")[1])
+        assert [r["key"] for r in rows] == [key], words
+
+
 def test_waiting_is_on_a_person_and_blocked_on_something_else(proj, run):
     run("init", "--yes")
     asks = _new(run, "Pick a colour")

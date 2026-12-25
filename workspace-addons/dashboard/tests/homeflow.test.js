@@ -199,6 +199,7 @@ test('Home A: with nothing blocked there is no Blocked card; the first row fills
   for (const [more, says] of [
     [{suggest:'no', left:{tone:'warn', title:'1 step is left', text:'Keep working finishes it.'}}, '1 step is left.'],
     [{suggest:'no', left:{tone:'bad', title:'No picture of the result', text:'Look at the work itself before you close it.'}}, 'No picture of the result.'],
+    [{suggest:'wait', left:{tone:'warn', title:'Pull request #12 is not merged yet', text:'Press Later and wait for the merge.'}}, 'Pull request #12 is not merged yet.'],
     [{suggest:'no', need:'A part you asked for may be missing', left:{tone:'warn', title:'1 part has no proof'}}, 'A part you asked for may be missing.']]) {
     const r = leftRow(more);
     assert.ok(!r.close, says + ' no one-tap Close it');
@@ -353,5 +354,12 @@ test('W-054 A: Home names a service only through the add-on’s own row (work de
   const svc = homeCtx(tickets, [], {services:[{addon:'sync', running:false}, {addon:'mail', running:false, idle:true}]}, {addons:() => [{name:'sync', dashboard:{label:'sync'}}]}).home();
   assert.equal(text(key(svc, 'background')), 'Sync has stopped.Its work waits. Your tickets and everything else still work.Start Sync');
   assert.equal(key(svc, 'background').attrs['data-blocked'], 'service');
+});
+test('ORCH-5407: a background add-on that does not run is one row of Blocked now, never a second bare row at the foot', () => {
+  const down = {id:'core:down:sync', source:'core', kind:'addon:not-running', ticket:null, since:at, title:'Sync', text:'Sync is not running (last seen never)', tone:'bad'};
+  const page = homeCtx([{id:'w', title:'Plan', status:'active'}], [down], {services:[{addon:'sync', running:false, last_seen:null}]}, {addons:() => [{name:'sync', dashboard:{label:'Sync'}}]}).home();
+  assert.match(text(key(page, 'background')), /^Sync is not started yet\./);
+  assert.ok(!key(page, 'need-core:down:sync'), 'no second row that only says "Sync"');
+  assert.ok(!key(page, 'needs-notes-card'), 'no empty-looking card for it');
 });
 
