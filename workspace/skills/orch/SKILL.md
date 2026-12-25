@@ -73,7 +73,7 @@ Files you make for a ticket go in the folder `orch ticket artifacts-dir <id>` pr
 
     orch ask <id> "<question>" --option A --option B --recommend A [--check <c>]
 
-Write it for a person who has not seen your work: what you need and why, names instead of ids and paths. Then keep working on the steps that do not depend on the answer; silence is no answer. The answer is in `orch ticket show <id>`: set the ticket active and follow it. Something they must see is a card, never a question that points at a file.
+Ask in at most 40 words (details in `--fact`), for a person who has not seen your work: need and why, names, no ids or paths. Then keep working on the steps that do not depend on the answer; silence is no answer. The answer is in `orch ticket show <id>`: set the ticket active and follow it. Something they must see is a card, never a question that points at a file.
 
 **Wait**
 
