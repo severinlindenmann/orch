@@ -2,7 +2,9 @@
 down computers quiet their other alerts, production only warns, nothing is ever written on the other side."""
 
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 import jsonschema
@@ -138,6 +140,15 @@ def test_run_capped_cuts_long_answers_and_slow_ones():
     assert rc == -3 and "in time" in err
     rc, out, _ = remote.run_capped([sys.executable, "-c", "print('ok')"], timeout=10)
     assert rc == 0 and out.strip() == "ok"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="winvm is a bash script, used on macOS and Linux")
+def test_run_capped_also_ends_what_the_command_started():
+    """ORCH-5503: a killed script left its child with the output open, and the look waited for that child."""
+    t0 = time.monotonic()
+    rc, _, err = remote.run_capped(["sh", "-c", "sleep 8; echo x"], timeout=0.5)
+    assert rc == -3 and "in time" in err
+    assert time.monotonic() - t0 < 4
 
 
 def test_a_stopped_vm_is_never_started_or_run(monkeypatch):

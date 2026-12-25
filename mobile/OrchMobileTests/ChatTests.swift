@@ -179,6 +179,7 @@ final class ChatTests: XCTestCase {
         let model = await pairedOffline()
         _ = await model.sendChat(to: MockRelay.pilatus, text: "waits", ticket: nil)
         model.markRead("ws:x", items: [ChatItem(id: "i", at: "2026-11-05T10:00:00Z", kind: .theirs("a", label: nil))])
+        ReadMarks.flush()   // written in the background (ORCH-4238)
         XCTAssertFalse(UserDefaults.standard.dictionary(forKey: "chatRead")?.isEmpty ?? true)
         model.undoDelay = .milliseconds(200)
         let q = MockRelayTestsFixtures.question
