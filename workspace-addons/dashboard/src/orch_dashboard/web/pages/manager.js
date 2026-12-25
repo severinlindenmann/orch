@@ -177,8 +177,8 @@ async function mgAct(lock, op, args, done = '') {
   if (mgUi.busy.has(lock)) return {ok:false};
   mgUi.busy.add(lock); render();
   const r = await act(op, args);
-  if (r.ok) { if (done) window.orch?.toast?.(done, 'ok'); await managerLoad(true); }
-  else window.orch?.toast?.(String(r.text || 'Could not save it.').slice(0, 300), 'error');
+  if (r.ok) { if (done) window.orch?.toast?.(done, 'ok'); } else window.orch?.toast?.(String(r.text || 'Could not save it.').slice(0, 300), 'error');
+  await managerLoad(true);  // also after a refusal: the page goes back to what is really set
   mgUi.busy.delete(lock); render();
   return r;
 }
@@ -208,6 +208,9 @@ if (typeof document === 'object' && document.addEventListener) {
   document.addEventListener('click', e => { const b = e.target.closest?.('[data-mgr]'); if (b && !b.disabled) mgClick(b); });
   document.addEventListener('change', e => {
     const box = e.target.closest?.('[data-mgr-always]'), sel = e.target.closest?.('[data-mgr-limit]');
+    // shown at once; the read after the click says what is really set
+    if (box) { const row = mgArr(mgUi.data?.always).find(a => a.id === box.dataset.mgrAlways); if (row) row.on = box.checked; }
+    if (sel && mgUi.data) mgUi.data.cost.limit = Number(sel.value);
     if (box) mgAct('always', 'manager.always', {line:box.dataset.mgrAlways, on:box.checked});
     if (sel) mgAct('limit', 'manager.limit', {dollars:Number(sel.value)});
   });

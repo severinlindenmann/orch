@@ -69,6 +69,11 @@ test('a click that did not work says why and leaves nothing busy', async () => {
   await x.mgClick({dataset:{mgr:'may', task:'low', level:'alone'}});
   assert.deepEqual(x.toasts, [['Only the owner changes this.', 'error']]);
   assert.equal(x.mgUi.busy.size, 0);
+  let reads = 0; x.c.fetch = async () => { reads++; return {ok:true, json:async () => view()}; };
+  x.on.change({target:{closest:s => s === '[data-mgr-always]' ? {dataset:{mgrAlways:'del'}, checked:true} : null}});
+  assert.equal(x.mgUi.data.always[1].on, true, 'shown at once');
+  await new Promise(r => setTimeout(r, 5));
+  assert.equal(reads, 1); assert.equal(x.mgUi.data.always[1].on, false, 'a refused change goes back');
 });
 
 test('off, stopped, paused, no limit and the reached limit each say so with the way on', () => {
