@@ -424,6 +424,7 @@ if (typeof document !== "undefined") {
     const heard = new Map(); // code -> called with what the worker says about a download or the player
     const code = () => btoa(String.fromCharCode.apply(null, crypto.getRandomValues(new Uint8Array(16)))).replace(/\+/g, "-").replace(/\//g, "_").slice(0, 22);
     // the worker once it looks after this page, or null: private windows, browsers inside apps, a forced reload
+    const beats = new Map(); // code -> the timer of a player's "still here"
     let ready = null;
     let patience = 5000;
     function worker() {
@@ -431,16 +432,17 @@ if (typeof document !== "undefined") {
       if (!sw) return Promise.resolve(null);
       // the first call waits 5 s at most, later ones hardly: a slow first load is there for the next press
       if (!ready) ready = (async function () {
-        sw.addEventListener("message", function (e) {
+        sw.onmessage = function (e) {
           const m = e.data;
           if (!m || m.orch !== 1 || !e.source || !/\/f\/worker\.js$/.test(e.source.scriptURL || "")) return;
           if (m.need && e.ports[0]) e.ports[0].postMessage(shared.get(m.need) || null);
           else if (heard.has(m.code)) heard.get(m.code)(m);
-        });
+        };
+        sw.startMessages();
         await sw.register("/f/worker.js", { scope: "/f/", updateViaCache: "none" });
         if (!sw.controller) await new Promise((ok) => sw.addEventListener("controllerchange", ok, { once: true }));
         return sw;
-      })().catch(() => null);
+      })().catch(function () { ready = null; return null; }); // the next press tries again
       return Promise.race([ready, new Promise((ok) => setTimeout(function () { patience = 300; ok(null); }, patience))]);
     }
     // A word now and then keeps the browser from stopping the worker while a file plays or is saved.
@@ -462,8 +464,16 @@ if (typeof document !== "undefined") {
       });
       if (!(await took)) return "";
       shared.set(c, open);
-      if (what === "play") setInterval(here, 10000, c);
+      if (what === "play") beats.set(c, setInterval(here, 10000, c));
       return "/f/" + encodeURIComponent(id) + "/open/" + c + "/" + what;
+    }
+    // The page is done with this address: the worker forgets the file's key.
+    function letGo(url) {
+      const c = url.split("/")[4];
+      clearInterval(beats.get(c));
+      for (const all of [beats, heard, shared]) all.delete(c);
+      const w = navigator.serviceWorker.controller;
+      if (w) w.postMessage({ orch: 1, close: c });
     }
 
     function show(icon, title, msg) {
@@ -667,7 +677,7 @@ if (typeof document !== "undefined") {
           const s = Math.round(v.duration);
           if (isFinite(s)) info(Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"));
         });
-        if (r.play) heard.set(r.play.split("/")[4], function (m) { if (m.failed) { r.replaced = true; fail(""); } });
+        if (r.play) heard.set(r.play.split("/")[4], function (m) { if (m.failed) fail(m.failed === "changed" ? REPLACED : STOPPED); });
         v.addEventListener("error", function () {
           fail(k.kind === "video" ? "This browser can’t play this video. Download the file to watch it."
             : "This browser can’t play this sound. Download the file to listen to it.");
@@ -746,6 +756,7 @@ if (typeof document !== "undefined") {
 
     const DOWNLOADED = "Downloaded. Look in your Downloads folder.";
     const LATER = "The download stopped. Check your connection and try again.";
+    const STOPPED = "Loading stopped. Check your connection and try again.";
     const REPLACED = "The sender changed this file just now. Load this page again.";
     function saveBlob(blob, name) {
       const url = URL.createObjectURL(blob);
@@ -784,10 +795,7 @@ if (typeof document !== "undefined") {
         });
       } finally {
         clearInterval(alive);
-        heard.delete(c);
-        shared.delete(c);
-        const w = navigator.serviceWorker.controller;
-        if (w) w.postMessage({ orch: 1, close: c });
+        letGo(url);
         setTimeout(function () { f.remove(); }, 60000);
       }
       return true;
@@ -897,9 +905,9 @@ if (typeof document !== "undefined") {
         ic.innerHTML = ICONS.file;
         const other = why === OTHER_BROWSER; // the way on is the link in another browser, not a download that can't work
         const big = other ? copyButton("Copy link", () => location.href)
-          : why === REPLACED ? el("button", "", "Try again") : button("down", "Download file");
+          : why === REPLACED || why === STOPPED ? el("button", "", "Try again") : button("down", "Download file");
         big.className = "primary";
-        if (why === REPLACED) big.addEventListener("click", function () { location.reload(); });
+        if (why === REPLACED || why === STOPPED) big.addEventListener("click", function () { location.reload(); });
         else if (!other) big.addEventListener("click", function () { download(r, status, meta, more); });
         card.append(ic, el("h2", "", name), el("p", "", what + " · " + size(r.size)), el("p", "no-preview", why), big);
         box.appendChild(card);
@@ -907,8 +915,8 @@ if (typeof document !== "undefined") {
       }
       let full = null;
       const pane = preview(r, k, name, function (t) { infoEl.textContent = t; }, function (why) {
-        if (r.replaced) why = REPLACED;
         if (!pane.isConnected) return;
+        if (r.play) letGo(r.play);
         if (pane.classList.contains("full")) full.click(); // leave full screen first
         full.remove();
         infoEl.textContent = "";

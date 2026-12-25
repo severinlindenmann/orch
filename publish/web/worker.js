@@ -99,22 +99,25 @@ if (typeof ServiceWorkerGlobalScope !== "undefined") {
     const pieces = OPF2.reader(file, (a, b, signal) =>
       fetch("/f/" + id + "/blob", { cache: "no-store", credentials: "omit", signal, headers: { Range: "bytes=" + a + "-" + b } }), from, to);
     let sent = 0;
+    let stopped = false;
     const body = new ReadableStream({
       async pull(c) { // one piece at a time, only when the player or the disk takes more
         try {
           const b = await pieces.next();
+          if (stopped) return;
           if (b === null) { c.close(); over({ done: true }); return; }
           c.enqueue(b);
           sent += b.length;
           if (what === "save") tell({ sent });
         } catch (e) {
-          c.error(e);
+          if (stopped) return;
           if (e.message === OPF2.CHANGED) known.gone = true;
-          if (what === "play" && known.gone) tell({ failed: "changed" });
-          over({ failed: known.gone ? "changed" : "line" });
+          saving.delete(code);
+          await tell({ failed: known.gone ? "changed" : "line" }); // before the player's own error, which knows no reason
+          c.error(e);
         }
       },
-      cancel() { pieces.stop(); over({ failed: "stopped" }); },
+      cancel() { stopped = true; pieces.stop(); over({ failed: "stopped" }); },
     });
     const h = {
       "content-type": what === "play" ? known.type : "application/octet-stream",
