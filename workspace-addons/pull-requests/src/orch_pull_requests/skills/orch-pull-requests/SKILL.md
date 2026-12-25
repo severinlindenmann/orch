@@ -97,6 +97,12 @@ your change: orch opens one issue and tells each helper so. Got that message: do
 it and do not rerun it; go on with your ticket. A person decides on the "Broken test" ticket whether the test is
 set aside (it still runs and shows, but no longer counts) until its issue is closed.
 
+**8. The daily summary** (off until a person turns it on: `orch pull-requests daily-summary on`)
+
+Once a day after 07:00 orch puts one card on Review: pull requests merged in 24 hours, open tickets by status, and
+health. All fine closes its ticket. Working on a "Daily summary" ticket means the person chose Something to change: do
+what their answer says; when it does not say what, ask on that ticket.
+
 **7. How a night went**
 
     orch pull-requests queue audit [--hours 14]

@@ -43,6 +43,12 @@ icon = "check"
 order = 25
 subtitle = "What needs you, what is being checked and what waits to be merged."
 
+[[home_card]]                              # ORCH-4649: relay, publish, develop's checks, the merge queue in one row
+title = "Health"
+args = ["health", "--json"]
+size = "wide"
+refresh = 60                               # reads the watcher's last answers (health.json), asks no server
+
 [[ticket_links]]
 kind = "github-pr"
 label = "Pull request"
