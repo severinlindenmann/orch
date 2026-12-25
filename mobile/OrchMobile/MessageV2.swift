@@ -466,6 +466,11 @@ struct V2Fold: Codable, Equatable, Sendable {
     var checked: Bool? = nil
     /// Some ticket pages here were never checked: the next whole reading of the feed replaces them.
     var oldPages: Bool? = nil
+    /// ORCH-5789: finished tickets this phone no longer keeps (`forgetOld`): one short line each, so search finds them and
+    /// opening one asks its workspace for the page. Optional: folds kept by an older app have none.
+    var old: [String: OldTicket]? = nil
+    /// "<workspace>|<ticket>" -> when the person opened this finished ticket here: it stays as long as a fresh one.
+    var opened: [String: String]? = nil
 
     struct ReadMark: Codable, Equatable, Sendable { var upTo: Int; var at: String; var ticket: String?; var workspace: String }
     struct ItemState: Codable, Equatable, Sendable { var value: String; var where_: String?; var rev: Int; var reason: String? }
@@ -481,6 +486,7 @@ struct V2Fold: Codable, Equatable, Sendable {
         tickets = tickets.filter { keep($0.key) }
         fullRevs = fullRevs.filter { keep($0.key) }
         anyRevs = anyRevs.filter { keep($0.key) }
+        old = old?.filter { keep($0.key) }   // their one-line rest too (ORCH-5789): its title was never checked either
     }
 
     /// Values only move forward (§6.2); a lower or equal `rev` is old news.
@@ -492,6 +498,7 @@ struct V2Fold: Codable, Equatable, Sendable {
     static func toPerson(_ m: V2Message) -> Bool { m.from.hasPrefix("ws_") && (m.to == "person" || m.to.hasPrefix("c_")) }
 
     mutating func apply(_ m: V2Message) {
+        if old?.isEmpty == false { bringBackFor(m) }
         switch m.kind {
         case "command":
             if commands[m.id] == nil {
@@ -581,7 +588,7 @@ struct V2Fold: Codable, Equatable, Sendable {
 
     /// The ticket's snapshot (§6.1 `state` `ticket`, the workspace's quiet page of it): its status, tasks and chat.
     private mutating func applyTicketState(_ m: V2Message) {
-        guard let t = Self.ownTicket(m), let snap = Self.snapshot(m.state?["ticket_view"]) else { return }
+        guard let t = Self.ownTicket(m), old?["\(m.from)|\(t)"] == nil, let snap = Self.snapshot(m.state?["ticket_view"]) else { return }
         if let rev = m.state?["rev"]?.int {
             let key = "\(m.from)|\(t)", light = m.state?["ticket_view"]?["light"] == .bool(true)
             if rev < (light ? anyRevs[key] : fullRevs[key]) ?? Int.min { return }
@@ -639,6 +646,149 @@ struct V2Fold: Codable, Equatable, Sendable {
     func grants(for workspace: String, ticket: String?) -> [GrantItem] {
         grants.values.filter { $0.isLive && $0.covers(workspace: workspace, ticket: ticket) }
             .sorted { ($0.raw["created_at"]?.string ?? "", $0.id) < ($1.raw["created_at"]?.string ?? "", $1.id) }
+    }
+}
+
+/// ORCH-5789: what this phone keeps of the feed. The workspace sends open tickets and the finished ones of the last day,
+/// and the relay forgets after 90 days; the phone kept everything for good and read all of it at every start.
+enum FeedKeep {
+    /// A finished ticket stays this long after its last activity (or after the person opened it here) ...
+    static let days = 7
+    /// ... the newest ones of each workspace stay whatever their age, and never more than `doneMax` stay unopened.
+    static let doneMin = 20, doneMax = 100
+    /// Settled cards and notes outside a forgotten ticket: as long as the relay has them, the newest ones always.
+    static let relayDays = 90, looseMin = 200
+    /// Lines for search and open: about a year of a busy workspace.
+    static let oldMax = 10_000
+
+    static func iso(daysAgo: Int, _ now: Date) -> String { V2.now(now.addingTimeInterval(-Double(daysAgo) * 86_400)) }
+
+    /// Tickets something still waits on, whatever their status: an open question, a text not sent yet, and messages of
+    /// the last days. ("<workspace>|<ticket>")
+    static func needed(questions: [Question], answers: [String: String], messages: [PhoneMessage], waiting: Set<String>,
+                       now: Date = Date()) -> Set<String> {
+        var out = waiting
+        for q in questions where answers[q.id] == nil { if let t = q.message.ticket { out.insert(q.message.from + "|" + t) } }
+        let since = iso(daysAgo: days, now)
+        for m in messages where m.message.createdAt >= since { if let t = m.message.ticket { out.insert(m.workspaceId + "|" + t) } }
+        return out
+    }
+}
+
+/// One line of a finished ticket the phone no longer keeps.
+struct OldTicket: Codable, Equatable, Sendable {
+    var title: String
+    var key: String?
+    var status: String?
+    var kind: String
+    var at: String
+    var workspaceName: String
+    var rev: Int?
+
+    /// As search and the ticket screen show it until its page comes.
+    func ticket(id: String) -> Ticket? {
+        guard let bar = id.firstIndex(of: "|") else { return nil }
+        return Ticket(id: id, workspace: String(id[..<bar]), workspaceName: workspaceName, ticket: String(id[id.index(after: bar)...]),
+                      title: title, text: "", status: .done, kind: kind, at: at, question: nil, key: key, view: view)
+    }
+    var view: TicketSnapshot { TicketSnapshot(title: title, status: status ?? "done", running: false, light: true) }
+}
+
+extension V2Fold {
+    /// A fold read again from the start keeps its lines of old tickets: the relay no longer has most of them.
+    init(keepingOldOf f: V2Fold) { self.init(); old = f.old; opened = f.opened }
+
+    private static func isFinished(_ t: TicketUpdate) -> Bool {
+        (Ticket.Status(ticketStatus: t.ticketView?.status) ?? TicketBuilder.status(forKind: t.kind)) == .done
+    }
+    private static func isSettled(_ r: RequestCard, now: Date) -> Bool {
+        r.isExpired(now: now) || r.state.map { !["open", "read"].contains($0.value) } == true
+    }
+    private static func isSettled(_ c: CommandCard, now: Date) -> Bool {
+        c.isExpired(now: now) || ["refused", "expired", "taken_back", "finished", "failed"].contains(c.value ?? "")
+    }
+    private static func tickets(of c: CommandCard) -> [String] {
+        [c.commandTicket.map { (c.commandTicketOwner ?? c.target) + "|" + $0 },
+         c.message.ticketId.map { (c.message.ticketOwner ?? c.sender) + "|" + $0 }].compactMap { $0 }
+    }
+
+    /// Lets go of finished tickets nobody needs now, with their notes, settled cards and marks; a short line of each stays
+    /// in `old`. Open tickets always stay, and so does every ticket in `needed` or with a card that still waits.
+    mutating func forgetOld(now: Date = Date(), needed: Set<String> = []) {
+        let fresh = FeedKeep.iso(daysAgo: FeedKeep.days, now), gone = FeedKeep.iso(daysAgo: FeedKeep.relayDays, now)
+        opened = opened?.filter { $0.value >= fresh }
+        var needed = needed
+        for r in requests.values where !Self.isSettled(r, now: now) { if let t = r.message.ticketId { needed.insert(r.owner + "|" + t) } }
+        for c in commands.values where !Self.isSettled(c, now: now) { needed.formUnion(Self.tickets(of: c)) }
+        // a plain note does not move its ticket's own time
+        var noted: [String: String] = [:]
+        for n in notes.values { if let t = Self.ownTicket(n) { noted[n.from + "|" + t] = max(noted[n.from + "|" + t] ?? "", n.createdAt) } }
+
+        var finished: [String: [(key: String, at: String)]] = [:]
+        for (key, t) in tickets where Self.isFinished(t) && !needed.contains(key) && opened?[key] == nil {
+            finished[t.workspace, default: []].append((key, max(t.at, noted[key] ?? "")))
+        }
+        var drop = Set<String>()
+        for list in finished.values where list.count > FeedKeep.doneMin {
+            for (i, x) in list.sorted(by: { ($0.at, $0.key) > ($1.at, $1.key) }).enumerated()
+            where i >= FeedKeep.doneMin && (i >= FeedKeep.doneMax || x.at < fresh) { drop.insert(x.key) }
+        }
+        var lines = old ?? [:]
+        for key in drop {
+            guard let t = tickets.removeValue(forKey: key) else { continue }
+            let title = [t.ticketView?.title, t.title, t.text].compactMap { $0 }.first { !$0.isEmpty } ?? ""
+            lines[key] = OldTicket(title: String(title.prefix(200)), key: t.key, status: t.ticketView?.status, kind: t.kind, at: t.at,
+                                   workspaceName: t.workspaceName, rev: anyRevs[key])
+            fullRevs[key] = nil; anyRevs[key] = nil
+        }
+        if lines.count > FeedKeep.oldMax {
+            lines = Dictionary(uniqueKeysWithValues: lines.sorted { ($0.value.at, $0.key) > ($1.value.at, $1.key) }.prefix(FeedKeep.oldMax).map { ($0.key, $0.value) })
+        }
+        old = lines.isEmpty ? nil : lines
+
+        /// The newest `looseMin` of what hangs on no forgotten ticket, and all the relay still has.
+        func loose(_ all: [(id: String, at: String)]) -> Set<String> {
+            Set(all.sorted { ($0.at, $0.id) > ($1.at, $1.id) }.dropFirst(FeedKeep.looseMin).filter { $0.at < gone }.map(\.id))
+        }
+        notes = notes.filter { n in Self.ownTicket(n.value).map { !drop.contains(n.value.from + "|" + $0) } ?? true }
+        let oldNotes = loose(notes.values.filter { Self.ownTicket($0) == nil }.map { ($0.id, $0.createdAt) })
+        if !oldNotes.isEmpty { notes = notes.filter { !oldNotes.contains($0.key) } }
+        let settledRequests = requests.values.filter { Self.isSettled($0, now: now) }
+        let oldRequests = loose(settledRequests.map { ($0.id, $0.message.createdAt) })
+            .union(settledRequests.filter { r in r.message.ticketId.map { drop.contains(r.owner + "|" + $0) } ?? false }.map(\.id))
+        if !oldRequests.isEmpty { requests = requests.filter { !oldRequests.contains($0.key) } }
+        let settledCommands = commands.values.filter { Self.isSettled($0, now: now) }
+        let oldCommands = loose(settledCommands.map { ($0.id, $0.message.createdAt) })
+            .union(settledCommands.filter { Self.tickets(of: $0).contains(where: drop.contains) }.map(\.id))
+        if !oldCommands.isEmpty { commands = commands.filter { !oldCommands.contains($0.key) } }
+        // a mark already applied lives on in the phone's own read state
+        reads = reads.filter { r in r.value.ticket.map { !drop.contains(r.value.workspace + "|" + $0) } ?? true }
+        // states whose item never came: the relay no longer has the item either
+        if pendingState.count > FeedKeep.looseMin {
+            pendingState = pendingState.filter { $0.value.values.contains { ($0.at ?? "9") >= gone } }
+        }
+        if items.count > FeedKeep.looseMin { items = items.filter { pendingState[$0.key] != nil } }
+    }
+
+    /// A forgotten ticket is wanted again: its line becomes a light ticket until the workspace sends the page.
+    mutating func bringBack(_ key: String) {
+        guard let o = old?[key], let t = o.ticket(id: key), let id = t.ticket else { return }
+        old?[key] = nil
+        guard tickets[key] == nil else { return }
+        tickets[key] = TicketUpdate(id: "old-" + key, workspace: t.workspace, workspaceName: o.workspaceName, ticket: id, kind: o.kind,
+                                    title: o.title, text: "", replyTo: nil, at: o.at, key: o.key, ticketView: o.view)
+        anyRevs[key] = o.rev
+    }
+
+    /// News of a forgotten ticket brings it back first, so its title and status are there; an older copy of it does not.
+    private mutating func bringBackFor(_ m: V2Message) {
+        if m.kind == "command" { for key in Self.tickets(of: CommandCard(message: m)) { bringBack(key) }; return }
+        guard let t = Self.ownTicket(m), let o = old?[m.from + "|" + t] else { return }
+        if m.kind == "state" {
+            guard m.subtype == "ticket" else { return }
+            if let rev = m.state?["rev"]?.int, let had = o.rev, rev < had { return }
+        }
+        bringBack(m.from + "|" + t)
     }
 }
 

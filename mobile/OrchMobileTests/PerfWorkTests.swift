@@ -269,6 +269,7 @@ final class PerfWorkTests: XCTestCase {
         let restart = try await work("j_cold_start_from_snapshot") {
             let again = AppModel(useMock: false, session: StubProtocol.session(), outboxDirectory: dir,
                                  speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
+            await again.restored()
             XCTAssertEqual(again.messages.count, m.messages.count, "every kept message is shown at once")
             XCTAssertEqual(again.questions.count, Self.questionCount, "every kept question is shown at once")
         }
@@ -279,6 +280,110 @@ final class PerfWorkTests: XCTestCase {
         let a = XCTAttachment(string: report)
         a.name = "perf-work-report"; a.lifetime = .keepAlways
         add(a)
+    }
+
+    // MARK: ORCH-5789: 3,300 tickets, as the owner's phone had on 24 Dec 2026
+
+    /// What an older app kept: 100 open tickets and 3,200 finished ones over the last 40 days, one in five with its full
+    /// page (it was opened), each with one note.
+    private func foldOf3300() throws -> V2Fold {
+        let ws = wsId(0), now = Date()
+        func add(_ o: [String: Any], to f: inout V2Fold) throws {
+            let raw = try JSONDecoder().decode(JSONValue.self, from: JSONSerialization.data(withJSONObject: o))
+            f.apply(try XCTUnwrap(V2Message(PhoneItem(message: raw, workspaceName: "Perf workspace 0"))))
+        }
+        var fold = V2Fold()
+        for n in 0..<3300 {
+            let open = n < 100, t = "t_feed\(n)", at = SharedISO.iso.string(from: now.addingTimeInterval(-Double(n) / 3300 * 40 * 86_400))
+            var view: [String: Any] = ["title": "Ticket \(n) with a title of a usual length", "status": open ? "ready" : "done", "running": false]
+            if n % 5 != 0 { view["light"] = true } else {
+                view["summary"] = String(repeating: "What was done and what is next. ", count: 6)
+                view["checklist"] = (0..<6).map { ["text": "Step \($0) of the work on this ticket", "done": true] }
+                view["history_tail"] = (0..<10).map { ["id": "m_h\(n)x\($0)", "at": at, "who": "Claude", "role": "agent", "chat": true, "text": text($0)] }
+            }
+            let base: [String: Any] = ["schema": "orch.msg/2", "from": ws, "to": "person", "chat": V2.chatId(workspace: ws, ticket: t),
+                                       "created_at": at, "ticket": ["id": t, "key": "PW-\(n)", "owner": ws]]
+            try add(base.merging(["id": "m_p\(n)", "kind": "state", "subtype": "ticket",
+                                  "state": ["ticket_view": view, "rev": 1, "at": at]]) { $1 }, to: &fold)
+            try add(base.merging(["id": "m_n\(n)", "kind": "message", "subtype": "update", "summary": text(n),
+                                  "body": ["update": ["kind": open ? "note" : "result", "title": "Done"]]]) { $1 }, to: &fold)
+        }
+        return fold
+    }
+
+    private func mainCPU() -> Double {
+        var t = timespec(); clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)
+        return Double(t.tv_sec) * 1000 + Double(t.tv_nsec) / 1e6
+    }
+    private func mainMsNow(_ name: String, since c0: Double) -> Double {
+        let ms = mainCPU() - c0
+        print("PERF3300 \(name) main_cpu_ms=\(Int(ms.rounded()))")
+        return ms
+    }
+
+    /// CPU time of the main thread for one moment, in ms (waiting is not in it).
+    private func mainMs(_ name: String, _ body: () async throws -> Void) async rethrows -> Double {
+        let c0 = mainCPU(), t0 = ContinuousClock.now
+        try await body()
+        let ms = mainCPU() - c0, d = ContinuousClock.now - t0
+        print("PERF3300 \(name) main_cpu_ms=\(Int(ms.rounded())) wall_ms=\(Int(d / .milliseconds(1)))")
+        return ms
+    }
+
+    /// The start, the first list and one new message with 3,300 tickets kept by an older app.
+    func testStartAndOneMessageWith3300Tickets() async throws {
+        let m = try await loadedModel()
+        await m.refresh(retry: false)
+        m.setV2(try foldOf3300()); m.feedCursor = "c1"
+        m.persistSnapshotNow()
+        let dir = try XCTUnwrap(stateDirs.last), url = LocalSnapshotStore.url(besideOutbox: dir)
+        LocalSnapshotStore.flush(at: url)
+        print("PERF3300 file_kb=\(((try? Data(contentsOf: url))?.count ?? 0) / 1024)")
+
+        // The start now waits for a read off the main thread, and meanwhile the app that hosts the tests may still be drawing
+        // its own first screens there: begin when the main thread is quiet, so only this start is measured.
+        var idle = 0.0
+        for _ in 0..<60 {
+            idle = try await mainMs("idle_500_ms") { try await Task.sleep(for: .milliseconds(500)) }
+            if idle < 10 { break }
+        }
+        XCTAssertLessThan(idle, 10, "the main thread never got quiet: the numbers below hold other work too")
+        var kept: AppModel?
+        let start = await mainMs("start") {
+            let cpu0 = mainCPU()
+            kept = AppModel(useMock: false, session: StubProtocol.session(), outboxDirectory: dir,
+                            speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
+            _ = mainMsNow("start_before_the_first_picture", since: cpu0)
+            await kept!.restored()
+        }
+        let again = try XCTUnwrap(kept)
+        let first = await mainMs("first_list") { _ = again.workspaceSummaries }
+        let at = V2.now()
+        let plain = try JSONDecoder().decode(JSONValue.self, from: JSONSerialization.data(withJSONObject: [
+            "schema": "orch.msg/2", "id": "m_live000000000001", "from": wsId(0), "to": "person", "chat": V2.chatId(workspace: wsId(0), ticket: "t_feed3"),
+            "created_at": at, "kind": "message", "subtype": "update", "ticket": ["id": "t_feed3", "key": "PW-3", "owner": wsId(0)],
+            "summary": "One new message", "body": ["update": ["kind": "note", "title": "Note"]]] as [String: Any]))
+        let raw = try FeedSign.body(plain, key: XCTUnwrap(keys[wsId(0)]))   // its workspace is accepted: only signed words show (ORCH-5779)
+        let one = await mainMs("one_message") {
+            again.queueLive(PhoneItem(message: raw, workspaceName: "Perf workspace 0")); again.flushLive(); _ = again.workspaceSummaries
+        }
+        XCTAssertNotNil(again.v2.notes["m_live000000000001"])
+        again.persistSnapshotNow(); LocalSnapshotStore.flush(at: url)
+        print("PERF3300 tickets_kept=\(again.v2.tickets.count) lines=\(again.v2.old?.count ?? 0) file_kb=\(((try? Data(contentsOf: url))?.count ?? 0) / 1024)")
+        // every start after that one reads the small file
+        var later: AppModel?
+        let next = await mainMs("next_start") {
+            later = AppModel(useMock: false, session: StubProtocol.session(), outboxDirectory: dir,
+                             speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
+            await later!.restored()
+        }
+        XCTAssertEqual(later?.v2.tickets.count, 200); XCTAssertEqual(later?.v2.old?.count, 3100)
+        XCTAssertNotNil(later?.v2.notes["m_live000000000001"])
+        XCTAssertLessThan(next, 400, "next start")
+        XCTAssertEqual(again.v2.tickets.count, 200, "the 100 open tickets and the newest 100 finished ones")
+        XCTAssertEqual(again.v2.old?.count, 3100, "a line of every other one, for search and open")
+        // CPU time of the main thread, about three times what the CI Macs needed (numbers in the pull request)
+        XCTAssertLessThan(start, 400, "start"); XCTAssertLessThan(first, 400, "first list"); XCTAssertLessThan(one, 400, "one message")
     }
 
     /// ORCH-4238: a ticket chat of 120 messages, which is drawn whole (ConversationRules.wholeListRows). What one new

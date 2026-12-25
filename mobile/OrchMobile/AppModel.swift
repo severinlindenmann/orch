@@ -249,6 +249,10 @@ final class AppModel {
     private(set) var restoredFromSnapshot = false
     @ObservationIgnored private var snapshotTask: Task<Void, Never>?
     @ObservationIgnored private var snapshotRevision = -1
+    /// The kept lists are being read (off the main thread, ORCH-5789); nothing is fetched, sent or written before they are shown.
+    @ObservationIgnored private var restoring: Task<Void, Never>?
+    /// When old tickets were last let go, and how many were left (AppModel+V2 `tidied`).
+    @ObservationIgnored var feedTidied: (at: Date, tickets: Int) = (Date(), 0)
     /// Debounce before a changed state is written (tests shorten it).
     @ObservationIgnored var snapshotDelay: Duration = .seconds(2)
     /// The Chats list shows the loading placeholder only when there is nothing to show yet.
@@ -340,7 +344,7 @@ final class AppModel {
             if !useMock { TrustStore.savePhoneId(c.phoneId) }
             defaults.set(c.phoneId, forKey: "pairedPhoneId")
             if outbox.phone != c.phoneId { outbox = Outbox(directory: outboxDirectory, phone: c.phoneId) }
-            if !hasLoaded && !restoredFromSnapshot { restoreSnapshot(phoneId: c.phoneId) }
+            if !hasLoaded && !restoredFromSnapshot && restoring == nil { restoreSnapshot(phoneId: c.phoneId) }
             if message == AppModel.credentialsUnavailableMessage { message = nil }
         case .missing:
             let paired = defaults.object(forKey: "pairedPhoneId") != nil
@@ -350,10 +354,27 @@ final class AppModel {
         }
     }
 
-    /// Cold launch: the last known rows, set through the normal setters (revision, groups) before the first frame.
+    /// Cold launch: the last known rows, read and tidied off the main thread (ORCH-5789: with 2,000 tickets the first
+    /// picture waited over a second for them), then shown. Everything that fetches, sends or writes waits for `restored()`.
     private func restoreSnapshot(phoneId: String) {
+        let url = snapshotURL, generation = dataGeneration, waiting = waitingTickets
+        restoring = Task { [weak self] in
+            let kept = await Task.detached(priority: .userInitiated) {
+                var s = LocalSnapshotStore.load(from: url, phoneId: phoneId)
+                s?.forgetOld(waiting: waiting)
+                return s
+            }.value
+            guard let self, generation == self.dataGeneration else { return }   // signed out meanwhile
+            if let kept { self.show(kept) }
+            self.restoring = nil
+        }
+    }
+
+    /// Returns once the kept lists are shown (at once when nothing is being read).
+    func restored() async { await restoring?.value }
+
+    private func show(_ s: LocalSnapshot) {
         let sp = PerfSignpost.begin("AppModel.restoreSnapshot"); defer { PerfSignpost.end(sp) }
-        guard let s = LocalSnapshotStore.load(from: snapshotURL, phoneId: phoneId) else { return }
         workspaces = s.workspaces
         // ORCH-4235: the rows were checked before they were saved; while the key that signed each one is still accepted
         // it is shown at once, without a check on the main thread
@@ -364,13 +385,13 @@ final class AppModel {
         updates = s.updates
         answers = s.answers
         messagesNext = s.messagesNext
-        if let kept = s.feed, var fold = kept.fold {   // ORCH-3535: go on from here
+        if let kept = s.feed, var fold = kept.fold, feedCursor == nil, v2 == V2Fold() {   // ORCH-3535: go on from here
             if fold.checked != true { fold.recheck(feedKeys) }   // saved by an app that did not check the feed (ORCH-5779)
             // accepted, but the app ended before the feed was read again
             let accepted = trust.accepted()
             if fold.waiting?.contains(where: { !$0.value.isEmpty && accepted[$0.key] != nil }) == true { feedReread = true }
             if fold.oldPages == true { feedReread = true }
-            v2 = fold; feedCursor = kept.cursor
+            v2 = fold; feedCursor = kept.cursor; feedTidied = (Date(), fold.tickets.count)
         }
         merge(s.messages)
         lastUpdated = s.savedAt
@@ -392,7 +413,8 @@ final class AppModel {
     /// Hands the current lists to the background writer now.
     func persistSnapshotNow() {
         snapshotTask?.cancel(); snapshotTask = nil
-        guard let phone = credentials?.phoneId, revision != snapshotRevision else { return }
+        // while the kept lists are still being read, writing would replace them with empty ones
+        guard restoring == nil, let phone = credentials?.phoneId, revision != snapshotRevision else { return }
         snapshotRevision = revision
         let cut = messages.count > LocalSnapshot.messageLimit
         let kept = Array(messages.prefix(LocalSnapshot.messageLimit))
@@ -556,7 +578,7 @@ final class AppModel {
         ChatData(workspaces: workspaces, messages: messages, tickets: tickets,
                  questions: questionLog.values.sorted { $0.message.createdAt < $1.message.createdAt }.map { $0 }, answers: answers,
                  outbox: outbox.items.filter { $0.kind == .send && $0.text != nil }.map { QueuedText(id: $0.clientId, workspace: $0.workspace, ticket: $0.ticket, text: $0.text ?? "", at: $0.createdAt, phone: $0.phone) },
-                 erased: archive.erased)
+                 erased: archive.erased, old: v2.old ?? [:])
     }
     var chatRooms: [RoomRow] { cached(\.rooms) { ChatBuilder.rooms(chatData, read: readState) } }
     var totalUnread: Int { chatRooms.reduce(0) { $0 + $1.unread } }
@@ -567,7 +589,7 @@ final class AppModel {
             var byKey: [String: Ticket] = [:]
             for x in tickets { if let id = x.ticket, byKey[x.workspace + "|" + id] == nil { byKey[x.workspace + "|" + id] = x } }
             return byKey
-        }[ws + "|" + t]
+        }[ws + "|" + t] ?? v2.old?[ws + "|" + t]?.ticket(id: ws + "|" + t)
     }
 
     func markRead(_ chat: String, items: [ChatItem], atBottom: Bool = true, lastVisibleId: String? = nil) {
@@ -831,6 +853,7 @@ final class AppModel {
         guard phase == .ready || phase == .notifyStep, credentials != nil else { return }
         if !quiet { isLoading = true }
         defer { if !quiet { isLoading = false } }
+        await restored()
         if retry { refreshRetry = true }   // a call that joins a run keeps its cold-start retry for the next pass
         await refreshFlight.run { [weak self] in await self?.refreshPass() }
     }
@@ -1365,6 +1388,7 @@ final class AppModel {
     func discardSend(_ clientId: String) { outbox.discard(clientId) }
 
     func flushOutbox() async {
+        await restored()
         let me = credentials?.phoneId
         guard !outbox.items.isEmpty, credentials != nil || useMock else { return }
         if outbox.items.contains(where: { $0.isWritingDown && !writingDown.contains($0.clientId) }) {
@@ -1877,6 +1901,7 @@ final class AppModel {
     private func reset() {
         dataGeneration &+= 1   // ORCH-4237: a refresh, pull or stream still on its way shows nothing of the old pairing
         snapshotTask?.cancel(); snapshotTask = nil; snapshotRevision = -1; restoredFromSnapshot = false
+        restoring?.cancel(); restoring = nil; feedTidied = (Date(), 0)
         LocalSnapshotStore.delete(at: snapshotURL)
         defaults.removeObject(forKey: "pairedPhoneId")
         for t in undoTimers.values { t.cancel() }
