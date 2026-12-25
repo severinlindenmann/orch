@@ -32,11 +32,13 @@ enum TicketTabRules {
     /// Newest first, across all workspaces: no pinned one (it is above), no chat without a ticket, none twice and none the
     /// person deleted on this phone since its last change.
     static func recentTickets(_ tickets: [Ticket], pins: [PinnedTicket], erased: [String: String]) -> [Ticket] {
-        var seen = Set(pins.map(\.id))
-        return Array(tickets.sorted { ($0.at, $1.id) > ($1.at, $0.id) }.lazy.filter { t in
-            guard let id = t.ticket, t.at > (erased[ReadState.ticketKey(t.workspace, id)] ?? "") else { return false }
-            return seen.insert(t.workspace + "|" + id).inserted
-        }.prefix(recentLimit))
+        var seen = Set(pins.map(\.id)), out: [Ticket] = []
+        // a plain loop: a lazy filter runs its test more than once, and this one remembers what it saw
+        for t in tickets.sorted(by: { ($0.at, $1.id) > ($1.at, $0.id) }) where out.count < recentLimit {
+            guard let id = t.ticket, t.at > (erased[ReadState.ticketKey(t.workspace, id)] ?? "") else { continue }
+            if seen.insert(t.workspace + "|" + id).inserted { out.append(t) }
+        }
+        return out
     }
 
     /// "PIL-31 · Pilatus · Working on it"
