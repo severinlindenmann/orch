@@ -308,7 +308,19 @@ each state event a `rev` that only grows. Every other place applies events in `r
 value wins at the owner; a later one is refused with `409 already_answered` (or `already_decided`) and where it was
 settled. After `allowed` only the run goes on (`started`, `finished`, `failed`), or it ends before the start
 (`expired`, `taken_back`). An answer counts only from a listed respondent signed in as themself, with an option of
-that request (own words only where `free_text` is on), while it is open and not expired (`ms_answer`). Views show:
+that request (own words only where `free_text` is on), while it is open and not expired (`ms_answer`).
+
+**Own words and Discard (ORCH-5780).** A workspace sets `request.free_text` on every plain question of a ticket
+(`question_id` `q<n>`); never on a review round, a proposal or a permission. Own words are `answer: {option: "other",
+text}` (an option whose own id is `other` is answered the same way, with its label as `text`). **Discard** closes such a
+question without an answer: the same own-words answer with the plain line `Discarded` as `text`, and `body: {discard:
+true}`. The relay treats it as any own-words answer, so nothing changes there and an older relay takes it too. The
+workspace takes the path of `orch answer <ticket> q3 --discard` and sends the item state `taken_back` with the reason
+"Discarded by the person". `body.discard` next to a listed option is ignored. A device offers Discard only where
+`free_text` is on, so an older workspace never gets one; an older device ignores `free_text` and shows the options as
+before. `body.previews` (`{option label: attachment id}`) names the picture of an option, as in v1.
+
+Views show:
 
 | value | Label |
 |---|---|
@@ -458,7 +470,7 @@ phone + v1 workspace, group with both).
 | phone send | message note (or command when the phone starts a ticket) |
 | `file` | message file |
 | `question` (`q<n>`, review card, digest) | request question / pick (card kept in `body`) |
-| `question` review (`review-<n>`) | request review |
+| `question` review (`review-<n>`) | request review; to `person` its summary names the ticket ("Is this done? <title>", `summary_source: orch`) and its details are the ticket's one-line summary; the option labels stay `accept` / `changes` and a view says Accept / Ask for changes (ORCH-5816) |
 | `question` proposal make_ticket | request question from the General helper ("Make a ticket? Yes / No") |
 | `question` allow (group `allow_question`) | the command's card (no separate question) |
 | `answer` (workspace, phone, subscriber) | message answer (+ state item answered) |
@@ -591,7 +603,8 @@ an earlier section says otherwise.
 - An Always (`state` `grant`) goes to devices and inboxes, never to subscribers.
 - **One device feed** for phones and the browser app: `GET /v1/feed?after=&limit=` and the live stream
   `GET /v1/feed/live` (relay-api.md). A device sees the rows it is a target of, oldest first in store order, filtered
-  by its workspace list as it is at read time, only rows stored since it was paired (`ms_feed`). The cursor is the
+  by its workspace list as it is at read time, only rows stored since it was paired (`ms_feed`; for a
+  web app browser: since the first phone or browser of its person, relay-api.md "What a browser reads"). The cursor is the
   relay's store position, never a time.
 - Workspaces keep `/v1/inbox` and ack, for items to them, their chats, and the state of items they own or are in.
 
@@ -699,6 +712,11 @@ The old event types (`type: text`, `question`, …, `subscriber-event.schema.jso
 - The subscriber's switches stay: Questions (requests and their state), Updates (updates, receipts, ticket state),
   Results (results, digests).
 - Signed with HMAC and summaries secret-scanned, as today.
+- Never a file key or an app view token (`ms_sub_text`, ORCH-5632): an item to `person` may carry whole links for
+  the own devices (crypto.md), also in its summary and in a ticket's title. In an event, every word (split at a
+  space) of the summary and of `ticket_view.title` / `status` that holds `#k=` or `apv_` (any case, `%XX` escapes
+  decoded up to 8 times, still changing then counts) is cut at its first `?`, `#` or `%`; when what is left is no
+  link (`://`) or still holds one, the word reads `link`. Any other text stays as it is.
 
 ### 12.8 Workspace: one send path, no Mobile mode (D3)
 
@@ -782,7 +800,7 @@ chat (its General chat, its ticket chats), so it numbers them itself; the relay 
 | `ms_fold_relay` | relay and owner state together, "from the relay" label |
 | `ms_reader`, `ms_read_marks` | one mark per (reader, chat), only grows, never past the last `seq` |
 | `ms_next_seq`, `ms_host_seq` | the host numbers its items to `person`, outside the envelope bytes; the relay keeps the number (§12.11) |
-| `ms_sub_event` | the reduced subscriber event |
+| `ms_sub_event`, `ms_sub_text` | the reduced subscriber event; its texts without a file key or view token |
 
 ## 13. `mac` messages (ORCH-4450)
 

@@ -25,7 +25,8 @@ person turns on: `workflow.reviewer_answers`.
 
 Off until the owner turns it on (`orch config set workflow.reviewer on`). Nothing happens while automation is
 paused. Each ticket is decided once per change: the state file remembers the ticket's revision after the
-decision, so a quiet ticket gets no second line. No AI call: a repeating automation script runs the pass.
+decision, so a quiet ticket gets no second line. No AI call: orch runs the pass by
+itself (ownpasses), or a repeating script does.
 """
 
 from __future__ import annotations
@@ -1281,28 +1282,32 @@ def _answered_words(raw: str) -> str:
     return f'answered "{m.group("ans")}"' if m and m.group("ans") else "answered " + raw
 
 
-def _changed_since(root: Path, start: float | None) -> list[dict]:
+def _changed_since(root: Path, start: float | None, only: str | None = None) -> list[dict]:
     """The tickets with a history line at or after `start` (every ticket when None): a line older than `start`
     is never listed, so a ticket whose newest line is older holds nothing (ORCH-1621: only their files are
-    read, not all 10,000). A day of slack covers a time written without its zone."""
+    read, not all 10,000). A day of slack covers a time written without its zone. only: that ticket alone."""
     from orch import ticketindex
 
     if start is None:
-        return tickets.list_all(root)
+        return [t for t in tickets.list_all(root) if only is None or t["id"] == only]
 
     def keep(row: dict) -> bool:
+        if only is not None and row.get("id") != only:
+            return False
+        if row.get("itself_stays"):  # ORCH-4904: a release that still waits is listed whatever the day
+            return True
         newest = _at(row.get("last_at")) if row.get("last_at") else None
         return newest is not None and newest >= start - 86400
 
     return ticketindex.load_where(root, keep)
 
 
-def accepted(root: Path, since: str) -> list[dict]:
+def accepted(root: Path, since: str, only: str | None = None) -> list[dict]:
     """What the Reviewer, the Auto Reviewer and Away mode did for the owner since `since` (ISO), newest first:
     {ticket, key, title, at, why, sent_back, auto, undo, undone} plus `answer` + `question` for an answer and
     `back` for a send-back (sent_back: the owner sent an accepted ticket back since; undo: what Undo would
     take
-    back now, None when it cannot any more; undone: the owner undid it)."""
+    back now, None when it cannot any more; undone: the owner undid it). only: that ticket alone."""
     from orch import autoreview
 
     start = _at(since)
@@ -1310,7 +1315,7 @@ def accepted(root: Path, since: str) -> list[dict]:
     acc_lines = (tickets.ACCEPTED_LINE, autoreview.AUTO_ACCEPTED_LINE)
     ans_lines = (tickets.ANSWERED_LINE, autoreview.AUTO_ANSWERED_LINE)
     back_lines = (tickets.SENT_BACK_LINE, autoreview.AUTO_SENT_BACK_LINE)
-    for t in _changed_since(root, start):
+    for t in _changed_since(root, start, only):
         lines = [h for h in history.lines(root, t) if isinstance(h, dict)]
         undone = [
             str(h.get("text") or "")
@@ -1369,14 +1374,40 @@ def accepted(root: Path, since: str) -> list[dict]:
                     row["undo"] = "back"
                 row["undone"] = last and t.get("status") == "review" and any("send-back" in u for u in undone)
             out.append(row)
+        if any(isinstance(q, dict) and isinstance(q.get("itself"), dict) for q in t.get("questions") or []):
+            out += _itself_rows(root, base, t, start)
     out.sort(key=lambda r: str(r["at"]), reverse=True)
     seen = set()
     for r in out:  # ORCH-1719: only the newest accept or send-back of a ticket counts; older ones say so
-        if r.get("answer"):
+        if r.get("answer") or r.get("itself"):
             continue
         if r["ticket"] in seen:
             r.update(earlier=True, sent_back=False, undo=None)
         seen.add(r["ticket"])
+    return out
+
+
+def _itself_rows(root: Path, base: dict, t: dict, start: float | None) -> list[dict]:
+    """ORCH-4904: what orch did by itself instead of asking (tickets.did_itself), one row each: `why` the
+    line, `facts` its details, `undo_label` the way back while it works, `chosen` once the person took it,
+    `over` why it no longer can be taken. From `start` on, and any older one that still holds (stays)."""
+    out, shown = [], history.shown_ticket(root, t)
+    for q in shown.get("questions") or []:
+        if (
+            not isinstance(q, dict)
+            or not isinstance(q.get("itself"), dict)
+            or len(q.get("options") or []) != 2
+        ):
+            continue
+        open_, at = tickets.itself_open(q), _at(q.get("asked_at"))
+        if at is None or (start is not None and at < start and not (open_ and q["itself"].get("stays"))):
+            continue
+        chosen = q["answer"] if str(q.get("answered_by") or "").startswith("human:") else None
+        out.append({**base, "at": q["asked_at"], "itself": True, "question": q["id"], "why": q["text"],
+                    "facts": list(q.get("facts") or []), "auto": False, "sent_back": False,
+                    "undo": "itself" if open_ else None, "undo_label": q["options"][1] if open_ else None,
+                    "undone": chosen is not None, "chosen": chosen,
+                    "over": None if open_ or chosen else q["itself"].get("why")})  # fmt: skip
     return out
 
 
@@ -1392,15 +1423,18 @@ def picks_text(picks: list[dict]) -> list[str]:
 
 def waiting_questions(root: Path) -> list[dict]:
     """Open questions that wait for the person on tickets that are not finished, one row per ticket (draft
-    cards are left out: they are in "Waiting for your pick")."""
-    from orch import ticketindex
+    cards are left out: they are in "Waiting for your pick"). A parked ticket (parked.py: in Backlog, or it
+    waits on a time, a ticket or the outside) asks nothing now and gives no row, as the Needs you number
+    (counts.needs_you) leaves it out (ORCH-5633)."""
+    from orch import parked, ticketindex
 
     out = []
+    asleep = parked.ids(root)
     with_open = ticketindex.load_where(
         root, lambda r: bool(r.get("questions_open")) and r.get("status") not in ("done", "dropped")
     )
     for t in with_open:
-        if t.get("status") in ("done", "dropped") or t.get("general") is True:
+        if t.get("status") in ("done", "dropped") or t.get("general") is True or t["id"] in asleep:
             continue
         drafts = {q.get("id") for q in ownerpick.waiting_pick(t)}
         qs = [
@@ -1428,6 +1462,8 @@ _OUTCOMES = (
 
 def outcome(row: dict) -> str:
     """The group one digest row belongs to, in plain words."""
+    if row.get("itself"):
+        return "done by orch itself"
     if row.get("answer"):
         return "questions answered for you" + (" (Away mode)" if row.get("auto") else "")
     if row.get("back"):
@@ -1483,7 +1519,8 @@ def accepted_text(rows: list[dict], word: str = "today", picks: list[dict] | Non
     tail = picks_text(picks or [])
     if not rows:
         return "\n".join([f"Nothing was accepted for you {word}.", *tail])
-    acc = [r for r in rows if not r.get("answer") and not r.get("back")]
+    acc = [r for r in rows if not r.get("answer") and not r.get("back") and not r.get("itself")]
+    own = [r for r in rows if r.get("itself")]
     ans = [r for r in rows if r.get("answer")]
     back = [r for r in rows if r.get("back")]
     out = []
@@ -1503,6 +1540,12 @@ def accepted_text(rows: list[dict], word: str = "today", picks: list[dict] | Non
         out.append(f"Sent back to the helper {word}: {_n('ticket', len(back))}")
         out += [f"- {r['key']} {r['title']}: {r['why']}" + (" (earlier)" if r.get("earlier") else "")
                 + (" (you undid it)" if r.get("undone") else "") for r in back]  # fmt: skip
-    if any(r.get("undo") for r in rows):
+    if own:
+        out.append(f"Done by orch itself {word}: {_n('thing', len(own))}")
+        out += [f"- {r['key']} {r['question']}: {r['why']}"
+                + (f" ({r['undo_label']}: orch review undo {r['key']} {r['question']})"
+                   if r.get("undo") else "")
+                + (f" (you chose: {r['chosen']})" if r.get("chosen") else "") for r in own]  # fmt: skip
+    if any(r.get("undo") and not r.get("itself") for r in rows):
         out.append("Undo one: orch review undo <ticket> (an answer: orch review undo <ticket> <question>)")
     return "\n".join(out + tail)

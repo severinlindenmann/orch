@@ -247,7 +247,7 @@ def _item(root: Path, it: dict, st: dict, cache: dict, thumbs: bool) -> dict:
 
 
 def _today(at: str | None) -> bool:
-    return str(at or "")[:10] == tickets.now()[:10]
+    return bool(at) and tickets.local_day(str(at)) == tickets.local_day()
 
 
 def build(

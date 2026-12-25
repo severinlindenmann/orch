@@ -85,10 +85,18 @@ def test_open_question_row_and_answered_one_gone(proj, run):
     assert _rows(run) == []
 
 
+def _overdue(proj, tid):
+    """A time wait whose time has passed (`orch wait` takes only a coming one)."""
+    p = proj / ".orch" / "tickets" / f"{tid}.json"
+    t = json.loads(p.read_text(encoding="utf-8"))
+    t["status"], t["waiting_on"] = "waiting", {"kind": "time", "until": "2020-01-01T00:00:00Z"}
+    p.write_text(json.dumps(t), encoding="utf-8")
+
+
 def test_overdue_time_wait_and_future_wait(proj, run):
     run("init")
     late, later = _ticket(run, "Late"), _ticket(run, "Later")
-    assert run("wait", late, "--until", "2020-01-01T00:00:00Z")[0] == 0
+    _overdue(proj, late)
     assert run("wait", later, "--until", "2999-01-01T00:00:00Z")[0] == 0
     (row,) = _rows(run)
     assert row["id"] == f"core:wait:{late}" and row["kind"] == "overdue-wait" and row["tone"] == "warn"
@@ -112,7 +120,7 @@ def test_overdue_wait_of_other_kind(proj, run):
 def test_order_needs_you_then_bad_then_warn_and_no_silent_row(proj, run):
     run("init")
     a, b = _ticket(run, "A"), _ticket(run, "B")
-    run("wait", a, "--until", "2020-01-01T00:00:00Z")
+    _overdue(proj, a)
     run("ask", b, "Which?")
     assert [r["tone"] for r in _rows(run)] == ["needs-you", "warn"]
     assert all(r["kind"] != "silent" for r in _rows(run))
@@ -193,9 +201,10 @@ def test_late_addon_answers_from_its_fresh_saved_answer_and_refreshes(na, proj, 
     _rows(run)
     (proj / "rows.json").write_text(json.dumps([_row(key="new")]), encoding="utf-8")
     (proj / "mode.txt").write_text("late")
-    t0 = time.monotonic()
     rows = compute(proj)
-    assert time.monotonic() - t0 < needs_mod.FAST_BUDGET + 0.5
+    # "hello:x" is the saved answer: a call that had waited for the add-on would show "hello:new". No
+    # stopwatch here: on loaded Windows runners the call took 1.8 and 2.0 s against a limit of 1.1 s
+    # (ORCH-4837, merge queue groups of 22 and 23 Dec), as in the next test (ORCH-2395)
     assert [(r["id"], r["stale"]) for r in rows] == [("hello:x", False)]
     assert na.spawned == ["hello"]
     assert needs_mod.refresh(proj, "hello") is True  # what the detached `orch needs --refresh-addon` does
@@ -546,3 +555,45 @@ def test_no_deploy_row_without_a_waiting_deploy(proj, run):
 
     (runs.run_dir(proj) / "release-keeper.json").write_text("not json", encoding="utf-8")
     assert _rows(run) == []
+
+
+def test_a_finished_ticket_wait_nobody_started_is_named(proj, run):
+    """ORCH-4802 (core-1): with nothing that starts waiting tickets, the ticket stayed Waiting and no list
+    named it."""
+    run("init")
+    waiting, other = _ticket(run, "Waiting one"), _ticket(run, "Other one")
+    code, out, _ = run("wait", waiting, "--on", f"ticket:{other}")
+    assert code == 0 and "orch needs" in out and "orch run start" in out
+    assert _rows(run) == []  # not over yet
+    assert run("ticket", "status", other, "done", "--summary", "did it")[0] == 0
+    assert not [r for r in _rows(run) if r["ticket"] == waiting]  # just over: a watcher may be about to
+    p = proj / ".orch" / "tickets" / f"{other}.json"
+    t = json.loads(p.read_text(encoding="utf-8"))
+    t["updated_at"] = "2020-01-01T00:00:00Z"
+    p.write_text(json.dumps(t), encoding="utf-8")
+    (row,) = [r for r in _rows(run) if r["ticket"] == waiting]
+    assert (
+        row["kind"] == "overdue-wait"
+        and "is Done now" in row["text"]
+        and row["cli"].startswith("orch run start")
+    )
+    Draft202012Validator(SCHEMA).validate([row])
+
+
+def test_no_stranded_row_while_a_helper_is_coming_and_no_hint_where_waits_are_watched(proj, run, monkeypatch):
+    from orch import runs
+
+    run("init")
+    waiting, other = _ticket(run, "Waiting one"), _ticket(run, "Other one")
+    assert run("run", "tend", "--wakes")[0] == 0
+    code, out, _ = run("wait", waiting, "--on", f"ticket:{other}")
+    assert code == 0 and "orch run start" not in out
+    assert run("ticket", "status", other, "done", "--summary", "did it")[0] == 0
+    path = proj / ".orch" / "tickets" / f"{other}.json"
+    t = json.loads(path.read_text(encoding="utf-8"))
+    t["updated_at"] = "2020-01-01T00:00:00Z"
+    path.write_text(json.dumps(t), encoding="utf-8")
+    assert [r for r in _rows(run) if r["ticket"] == waiting]
+    monkeypatch.setattr(runs, "read", lambda root, tid: {"run": "r1", "renewed_at": "x"})
+    monkeypatch.setattr(runs, "state", lambda rec, at=None: "alive")
+    assert not [r for r in _rows(run) if r["ticket"] == waiting]

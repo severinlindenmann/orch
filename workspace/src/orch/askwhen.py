@@ -57,20 +57,35 @@ def path(root: Path) -> Path:
     return root / ".orch" / FILE
 
 
-def _read_text(root: Path) -> str | None:
+def _load(root: Path) -> tuple[str | None, str]:
+    """(text, why it cannot be read). (None, "") only when there is no file: a file that is there but cannot
+    be read is never the same as no file, for helpers read it themselves (ORCH-5451)."""
     p = path(root)
     try:
-        if p.is_symlink() or not p.is_file() or p.stat().st_size > MAX_BYTES:
-            return None
-        return p.read_text(encoding="utf-8-sig")  # Notepad's byte order mark is not part of the first rule
-    except (OSError, UnicodeDecodeError):
-        return None
+        if p.is_symlink():
+            return None, "it is a link; put a plain text file there"
+        if not p.exists():
+            return None, ""
+        if not p.is_file():
+            return None, "it is not a file; remove it"
+        if p.stat().st_size > MAX_BYTES:
+            return None, f"it is over {MAX_BYTES // 1024} KB; make it shorter"
+        return p.read_text(encoding="utf-8-sig"), ""  # Notepad's byte order mark is not part of the first rule
+    except UnicodeDecodeError:
+        return None, "it is not saved as UTF-8 text; save it again as UTF-8"
+    except OSError:
+        return None, "it cannot be opened; check who may read it"
 
 
 def read(root: Path) -> dict:
     """{"lines": [...], "own": True when the workspace has its own list, "other": True when the file holds
-    text besides the list (kept on save)}. Without a file: orch's default list."""
-    text = _read_text(root)
+    text besides the list (kept on save)}. Without a file: orch's default list. A file that is there but
+    cannot be read: own, no lines, "unreadable" says why and what to do, "by_hand" that reset cannot help."""
+    text, why = _load(root)
+    if why:
+        p = path(root)  # a link, a folder or a closed file: reset cannot do it either, only a person by hand
+        by_hand = p.is_symlink() or not p.is_file() or not os.access(p, os.R_OK)
+        return {"lines": [], "own": True, "other": True, "unreadable": why, "by_hand": by_hand}
     if text is None:
         return {"lines": list(DEFAULT), "own": False, "other": False}
     all_lines = text.splitlines()
@@ -125,9 +140,9 @@ def save(root: Path, lines: list[str]) -> bool:
     now = read(root)
     if now["lines"] == new and (now["own"] or new == list(DEFAULT)):
         return False
-    text = _read_text(root)
-    if path(root).exists() and text is None:
-        raise Refused(f"orch cannot read .orch/{FILE}; fix or remove it first.")
+    text, why = _load(root)
+    if why:
+        raise Refused(f"orch cannot read .orch/{FILE}: {why}. Nothing was saved.")
     bullets = [f"- {ln}" for ln in new]
     if text is None:
         body = ["# When helpers ask you", "", "Helpers ask a person before a step that is:", "", *bullets]
@@ -149,7 +164,7 @@ def reset(root: Path) -> bool:
     if not p.exists():
         return False
     if p.is_symlink() or not p.is_file():
-        raise Refused(f"orch does not change .orch/{FILE} when it is a link; remove it by hand.")
+        raise Refused(f"orch does not change .orch/{FILE} when it is a link or a folder; remove it by hand.")
     raw = p.read_bytes()  # the person's file as it is, also when it is too big or not text
     bak = p.with_name(BACKUP)
     if bak.exists():  # an earlier copy stays: this one gets the time in its name

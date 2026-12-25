@@ -281,25 +281,12 @@ console.log(JSON.stringify([n, sent]));
     assert json.loads(out) == [1, ["Yes"]]
 
 
-@node
-def test_a_card_that_leaves_the_page_sends_its_answer_in_the_undo_window_first():
-    """Another route, a closed dialog or a redraw took the card down and its answer was dropped without a
-    word (only leaving the tab sent it)."""
-    js = """
-const H = require(process.argv[1]); const log = [];
-const mk = phase => { let st = {phase, answer: 'Yes'};
-  return {state: {getState: () => st, reset() { st = {phase: 'idle'}; }}, destroy() { log.push('destroy:' + st.phase); }}; };
-const n = [H.leaveMount(mk('pending'), a => log.push('send:' + a)), H.leaveMount(mk('idle'), a => log.push('bad')),
-           H.leaveMount(mk('pending'), null)];
-console.log(JSON.stringify([n, log]));
-"""
-    out = subprocess.run(
-        ["node", "-e", js, str(WEB / "helpers.js")], capture_output=True, text=True, check=True
-    ).stdout
-    assert json.loads(out) == [[1, 0, 0], ["send:Yes", "destroy:idle", "destroy:idle", "destroy:pending"]]
+def test_a_closed_dialog_sends_its_answer_in_the_undo_window_first():
+    """Closing a dialog took its question card down and the answer was dropped without a word; another route or a
+    redraw send it (leaveMount in pages/ticket.js), so every place that takes a card down goes through that."""
     app = (WEB / "app.js").read_text(encoding="utf-8")
-    assert "mounted.destroy()" not in app  # every card the page takes down goes through dropMount
-    assert app.count("dropMount(host, mounted)") == 4  # its definition and the three places
+    assert "mounted.destroy()" not in app
+    assert app.count("leaveMount(host, mounted)") == 3  # another route, a redraw, a closed dialog
 
 
 @node
@@ -472,6 +459,9 @@ def test_cron_in_plain_words():
         ("15 18 * * 5", "Every Friday at 18:15"),
         ("*/2 * * * *", "Every 2 minutes"),
         ("5 * * * *", "Every hour at :05"),
+        ("0 */1 * * *", "Every hour at :00"),
+        ("15 */6 * * *", "Every 6 hours at :15"),
+        ("0 */5 * * *", "0 */5 * * *"),  # not every 5 hours: it starts again at midnight
         ("0 8 1 * *", "Every month on day 1 at 08:00"),
         ("0 8 * 1 *", "0 8 * 1 *"),
         ("nonsense", "nonsense"),

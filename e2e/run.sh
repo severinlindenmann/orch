@@ -24,7 +24,7 @@ if [ "$MODE" = local ]; then
   OLD_IFS=$IFS; IFS=,
   for ID in $WHAT; do
     case "$ID" in
-      A22|A23|P*|R*|M*|F*|LOOK*|V2|V3|V3-*|V2-P6*|V2-W2*|V2-M1*) NEED_BUILD=yes ;;
+      A|A22|A23|P*|R*|M*|F*|LOOK*|V2|V3|V3-*|V2-P6*|V2-W2*|V2-M1*) NEED_BUILD=yes ;;
     esac
   done
   IFS=$OLD_IFS
@@ -80,6 +80,6 @@ EXTRA_PATH=${EXTRA_PATH#:}
 
 env -i HOME="$TMP/home" PATH="$(dirname "$(command -v uv)"):/usr/bin:/bin" USER=e2e LANG=en_US.UTF-8 TERM=dumb ORCH_HOME_STRICT=1 \
   E2E_PUBLISH_ADMIN_TOKEN="${E2E_PUBLISH_ADMIN_TOKEN:-}" E2E_RELAY_ADMIN_TOKEN="${E2E_RELAY_ADMIN_TOKEN:-}" \
-  CI="${CI:-}" E2E_SHOTS="${E2E_SHOTS:-}" PW_DIR="${PW_DIR:-}" E2E_PATH_EXTRA="$EXTRA_PATH" E2E_ORCH_HOME="$OHOME" E2E_REAL_HOME="$REAL_HOME" UV_CACHE_DIR="${UV_CACHE_DIR:-$REAL_HOME/.cache/uv}" \
+  E2E_SHARE_MB="${E2E_SHARE_MB:-20}" CI="${CI:-}" E2E_SHOTS="${E2E_SHOTS:-}" PW_DIR="${PW_DIR:-}" E2E_PATH_EXTRA="$EXTRA_PATH" E2E_ORCH_HOME="$OHOME" E2E_REAL_HOME="$REAL_HOME" UV_CACHE_DIR="${UV_CACHE_DIR:-$REAL_HOME/.cache/uv}" \
   uv run --no-project --quiet --python '>=3.11' --with cryptography --with jsonschema python "$HERE/main.py" "$WHAT" --mode "$MODE" \
   --tmp "$TMP" --repo "$REPO" --bins "$BINS" $EXTRA

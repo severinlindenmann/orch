@@ -2,6 +2,7 @@
 
 import json
 import threading
+import urllib.error
 import urllib.request
 
 from orch_monitor import server
@@ -31,6 +32,36 @@ def test_page_and_its_script_are_served(ws):
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/web/monitor.js", timeout=5) as r:
             assert b"api/page" in r.read()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_reads_need_the_dashboards_word_on_this_computer_too(ws, monkeypatch):
+    """ORCH-4975: a program on this computer sets Host and Sec-Fetch-Site freely; only the vouch opens /api/."""
+    from orch import pagesession
+
+    root, _ = ws
+    monkeypatch.setattr(pagesession, "vouch_key", lambda root, create=False: "workspace-vouch-key-" + "k" * 30)
+    reader = {pagesession.READ_VOUCH_HEADER: pagesession.read_vouch_key(root)}
+    srv = server.make_server(root, 0, nonce="0" * 32)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def get(path, headers):
+        req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}{path}", headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    try:
+        for path in ("/api/page", "/api/status", "/api/rules", "/api/actions", "/api/history"):
+            code, body = get(path, {})
+            assert code == 403 and body.startswith(b"Sign in to "), path
+            assert get(path, {"X-Orch-Reader": "guess", "X-Orch-Person": "guess"})[0] == 403, path
+            assert get(path, reader)[0] == 200, path
+        assert get("/ready?c=" + "0" * 32, {})[0] == 200  # how orch start knows it is Monitor's
     finally:
         srv.shutdown()
         srv.server_close()
