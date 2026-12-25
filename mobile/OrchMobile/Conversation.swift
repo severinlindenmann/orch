@@ -61,7 +61,7 @@ enum Receipt: Equatable, Sendable {
     case sent                 // ✓ the relay stored it
     case delivered            // ✓✓ the workspace has it (delivered_at)
     case started              // ✓✓ + "Started": an ack/working update names it (reply_to)
-    case failed(String)       // "Not sent" + NotSentNote's safe recovery sentence (never the relay's text); Retry / Discard
+    case failed(String)       // "Not sent" + NotSentNote's safe recovery sentence (never the relay's text); Try again / Discard
     var ticks: Int {
         switch self { case .queued, .failed: 0; case .sent: 1; case .delivered, .started: 2 }
     }
@@ -99,6 +99,8 @@ struct ConvItem: Identifiable, Equatable, Sendable {
     /// Show the play button: `speak` set and the setting is not `never`, or the setting is `always`.
     var canPlay: Bool = false
     var replyTo: String? = nil
+    /// The helper's first ticket chat line after the person's own: an answer to it, so it counts as unread.
+    var answersMe: Bool = false
     var receipt: Receipt? = nil
     /// With receipt .started: when the workspace last acked or picked up this text (the General "is working…" line times out from here).
     var workingSince: String? = nil
@@ -205,6 +207,8 @@ struct ConversationInputs: Sendable {
     /// Requests and notes a workspace sent to its person through the feed (§12.1).
     var requests: [RequestCard] = []
     var notes: [V2Message] = []
+    /// News not seen yet by chat key, from the relay (ORCH-5921): the ticket stays unread until it was seen.
+    var news: [String: Int] = [:]
 }
 
 extension ReadState {
@@ -229,7 +233,7 @@ extension ReadState {
     static func counts(_ item: ConvItem, topic: Bool) -> Bool {
         guard item.unreadEligible else { return false }
         guard topic, item.kind == .message else { return true }
-        return item.label != nil || item.replyTo != nil || item.typedName || item.senderWs != nil
+        return item.label != nil || item.replyTo != nil || item.answersMe || item.typedName || item.senderWs != nil
     }
     static func generalKey(_ ws: String) -> String { "g:" + ws }
     static func key(_ id: ConversationID) -> String {
@@ -476,11 +480,12 @@ enum ConversationBuilder {
         let ix = p.ix
         var out: [ConvItem] = []
         let chat: Bool = if case .general = id { true } else { false }
-        for pm in p.messages[id] ?? [] { out.append(bubble(pm, ix, d, chat: chat)) }
+        for pm in (p.messages[id] ?? []).reversed() { out.append(bubble(pm, ix, d, chat: chat)) }   // the list is newest first
         let listed = p.listed[id.workspace] ?? []
         for o in p.outbox[id] ?? [] where !listed.contains(o.clientId) {
             out.append(queuedBubble(o))
         }
+        let texts = out.count
         for q in p.questions[id] ?? [] {
             var item = ConvItem(id: q.id, at: q.message.createdAt, side: .them, kind: .question, text: q.message.body.text)
             item.question = q; item.answer = d.answers[q.id]
@@ -503,7 +508,11 @@ enum ConversationBuilder {
             if case .general = id { item.unreadEligible = n.seq != nil; item.seq = n.seq }
             out.append(item)
         }
-        out.sort { ($0.at, $0.id) < ($1.at, $1.id) }
+        // Of the same second: the texts first, in the order they were written (ORCH-5844: their ids are random), the rest by id.
+        out = out.enumerated().sorted { a, b in
+            if a.element.at != b.element.at { return a.element.at < b.element.at }
+            return min(a.offset, b.offset) < texts ? a.offset < b.offset : a.element.id < b.element.id
+        }.map(\.element)
         if let cut = d.erased[ReadState.key(id)] { out.removeAll { $0.at <= cut } }
         if case .topic = id {
             let review = id.ticket.flatMap { p.ticket(id.workspace, $0) }.map { TopicStatus($0) == .review } ?? false
@@ -522,11 +531,14 @@ enum ConversationBuilder {
         guard let t = ticket else { return [] }
         let ids = Set(shown.map(\.id) + shown.compactMap(\.originId))
         var out: [ConvItem] = []
+        var asked = false   // the person wrote last: the helper's next line answers them (a ticket line names no reply)
         for line in t.view?.historyTail ?? [] where line.chat {
             guard let at = line.at, !line.text.isEmpty else { continue }
-            if let mid = line.messageId, ids.contains(mid) { continue }
             let person = (line.role ?? "").lowercased() == "person"
             let side: ConvItem.Side = person && line.name == nil ? .me : .them
+            let answers = asked && !person
+            asked = side == .me || (asked && person)
+            if let mid = line.messageId, ids.contains(mid) { continue }
             // An old line without an id: shown once when the phone already has the same text from the same side.
             if line.messageId == nil, shown.contains(where: { $0.side == side && $0.text == line.text }) { continue }
             var item = ConvItem(id: line.messageId ?? ("chat-" + line.id), at: at, side: side, text: line.text)
@@ -535,6 +547,7 @@ enum ConversationBuilder {
                 else { item.sender = line.by.flatMap { $0.isEmpty ? nil : $0 } }
             }
             if side == .me { item.receipt = .delivered }
+            item.answersMe = answers
             out.append(item)
         }
         return out
@@ -586,7 +599,7 @@ enum ConversationBuilder {
             // Activity includes every item and the latest ticket update, independent of the preview selection.
             let lastAt = [its.last?.at, t.at].compactMap { $0 }.max()
             out.append(TopicSummary(id: id, title: t.displayTitle, key: t.key, status: TopicStatus(t), lastLine: last?.preview ?? t.text,
-                                    lastAt: lastAt, unread: read.unread(ReadState.key(id), in: its), isStarting: false, ticket: t))
+                                    lastAt: lastAt, unread: max(read.unread(ReadState.key(id), in: its), d.news[ReadState.key(id)] ?? 0), isStarting: false, ticket: t))
         }
         // New topics that are not acked yet (stored or still queued).
         let ix = p.ix
@@ -627,7 +640,8 @@ enum ConversationBuilder {
     static func summary(of w: Workspace, _ d: ConversationInputs, read: ReadState, _ p: Prepared) -> WorkspaceSummary {
         WorkspaceSummary(workspace: w, presence: w.presence(now: d.now), general: general(workspace: w.id, d, read: read, p),
                          topics: topics(workspace: w.id, d, read: read, p),
-                         openQuestions: ChatsRowRules.openQuestions(d.questions, answers: d.answers, workspace: w.id).count)
+                         openQuestions: ChatsRowRules.openQuestions(d.questions, answers: d.answers, workspace: w.id).count
+                             + p.requests.reduce(0) { n, place in place.key.workspace == w.id ? n + place.value.filter(\.needsOK).count : n })
     }
     static func order(_ summaries: [WorkspaceSummary]) -> [WorkspaceSummary] { summaries.sorted { ($0.lastAt ?? "") > ($1.lastAt ?? "") } }
 }
@@ -644,8 +658,12 @@ struct WorkspaceSummaryKey: Equatable {
     /// Read marks and phone-local deletes whose chat key names this workspace.
     var read: [String: String] = [:]
     var erased: [String: String] = [:]
+    /// Unseen news whose chat key names this workspace.
+    var news: [String: Int] = [:]
     var commands: [CommandCard] = []
     var requests: [RequestCard] = []
+    /// How many of `requests` still need the person's OK: one that expires changes the key by the clock alone.
+    var needsOK = 0
     var notes: [V2Message] = []
     /// Shared by all: which workspaces are known (V2 placement) and the read-aloud setting.
     var known: [String] = []
@@ -664,9 +682,11 @@ struct WorkspaceSummaryKey: Equatable {
         for o in d.outbox where keys[o.workspace] != nil { keys[o.workspace]!.outbox.append(o) }
         for c in d.commands { let ws = V2Place.conversation(c, workspaces: knownSet).workspace; keys[ws]?.commands.append(c) }
         for r in d.requests { let ws = V2Place.conversation(r.message, workspaces: knownSet).workspace; keys[ws]?.requests.append(r) }
+        for (w, k) in keys { keys[w]!.needsOK = k.requests.filter(\.needsOK).count }
         for n in d.notes { let ws = V2Place.conversation(n, workspaces: knownSet).workspace; keys[ws]?.notes.append(n) }   // receipts too: they move the ticks
         for (k, v) in read.seen { if let w = workspace(ofChatKey: k) { keys[w]?.read[k] = v } }
         for (k, v) in d.erased { if let w = workspace(ofChatKey: k) { keys[w]?.erased[k] = v } }
+        for (k, v) in d.news { if let w = workspace(ofChatKey: k) { keys[w]?.news[k] = v } }
         return keys
     }
 
@@ -699,12 +719,13 @@ struct WorkspaceSummaryKey: Equatable {
             }) { keys[w]?.commands = s }
             for (w, s) in requests.slices(of: Placed(items: d.requests, known: known), split: { p in
                 let set = Set(p.known); return Self.group(p.items) { V2Place.conversation($0.message, workspaces: set).workspace }
-            }) { keys[w]?.requests = s }
+            }) { keys[w]?.requests = s; keys[w]?.needsOK = s.filter(\.needsOK).count }
             for (w, s) in notes.slices(of: Placed(items: d.notes, known: known), split: { p in
                 let set = Set(p.known); return Self.group(p.items) { V2Place.conversation($0, workspaces: set).workspace }
             }) { keys[w]?.notes = s }
             for (w, s) in read.slices(of: seen.seen, split: Self.groupChatKeys) { keys[w]?.read = s }
             for (w, s) in erased.slices(of: d.erased, split: Self.groupChatKeys) { keys[w]?.erased = s }
+            for (k, v) in d.news { if let w = WorkspaceSummaryKey.workspace(ofChatKey: k) { keys[w]?.news[k] = v } }   // at most 200
             return keys
         }
         private static func group<E>(_ items: [E], by ws: (E) -> String) -> [String: [E]] {

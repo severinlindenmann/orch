@@ -50,9 +50,11 @@ SYNC_REPO = (".orch", ".git")  # the sync add-on's state repository
 SYNC_RUN = (".orch", "run", "sync")  # the sync add-on's local records
 # written while sync is left off, never shows use: the person's choice, the background process and the
 # encrypted copy (ORCH-4876), which only sends out. A step that can fetch first writes the enabled record.
+# A file missing here makes the workspace read as synced for every program that looks while it is there
+# (ORCH-5394: the "Copy now" flag); the sync add-on's tests check the encrypted copy's names against it.
 SYNC_CHOICE_ONLY = frozenset(
     {"idle", "settings.json", "process.json", "stop", "wake", "wakes", "loop.json", "loop.lock", "loop.log"}
-    | {"copy.json", "copy-state.json", "copy-index.json", "copy.lock"}
+    | {"copy.json", "copy-state.json", "copy-index.json", "copy.lock", "copy-asked"}
 )
 ENABLED_DIR = "sync-enabled"  # guarded orch home: <sha256("path:"+realpath)>.json and <sha256("ws:"+id)>.json
 OWN_MAX = 20_000  # digests kept per kind and ticket (the oldest go first)
@@ -133,7 +135,7 @@ def _digest(kind: str, obj) -> str | None:
             orig, obj = obj, {k: obj.get(k) for k in _ANSWER_MARK}
             # Review stack (RULE A): bound only when present, so an answer without them keeps its digest;
             # decision.replaced_by changes later (a newer answer) and is never part of the binding
-            for k in ("decision", "card", "shown"):
+            for k in ("decision", "card", "shown", "previewed"):
                 v = orig.get(k)
                 if k == "decision" and isinstance(v, dict):
                     v = {a: b for a, b in v.items() if a != "replaced_by"} or None
@@ -380,7 +382,13 @@ def sync_enabled(root: Path) -> bool:
     required."""
     if root is None:
         raise TypeError("history.sync_enabled needs the workspace root")
-    root = Path(root)
+    from orch import ticketindex
+
+    # asked for every ticket whose lines are read: hundreds of times per state build (ORCH-5741)
+    return ticketindex.once("sync_enabled", root, lambda: _sync_enabled(Path(root)))
+
+
+def _sync_enabled(root: Path) -> bool:
     rp = os.path.realpath(root)
     if _ENABLED.get(rp) is True:
         return True
@@ -856,6 +864,39 @@ def lines(root: Path, ticket) -> list:
     shown = shown_ticket(root, ticket)
     hist = shown.get("history") if isinstance(shown, dict) else None
     return hist if isinstance(hist, list) else []
+
+
+def made_here(root: Path, tid, lines) -> list[bool]:
+    """For each history line: did this core write exactly that line on this computer? The page offers to run a
+    command only from such a line (ORCH-4701). The own-lines store answers it; sync never enabled: every line
+    in the file was written here. What cannot be read counts as not from here (fail closed)."""
+    lines = lines if isinstance(lines, list) else []
+    try:
+        root = _need_root(root)
+        if not sync_enabled(root):
+            return [isinstance(h, dict) for h in lines]
+        own = (_own(root, tid) or {}).get("lines", ())
+        return [isinstance(h, dict) and (d := _digest("lines", h)) is not None and d in own for h in lines]
+    except Exception:  # noqa: BLE001 - never vouch for a line that could not be checked
+        return [False] * len(lines)
+
+
+def mark_made_here(root: Path, t: dict) -> list:
+    """`made_here: true` on each agent chat line of this (shown) ticket that this core wrote here and that did
+    not come in through the relay or the phone; a mark the file brought is taken off first."""
+    rows = t.get("history") if isinstance(t.get("history"), list) else []
+    rows = [{k: v for k, v in h.items() if k != "made_here"} if isinstance(h, dict) else h for h in rows]
+    t["history"] = [
+        {**h, "made_here": True}
+        if ok
+        and h.get("chat_message") is True
+        and is_agent_history_author(h.get("by"))
+        and str(h.get("by")).casefold() != SYNC_BY
+        and h.get("via") not in ("relay", "phone")
+        else h
+        for h, ok in zip(rows, made_here(root, t.get("id"), rows), strict=True)
+    ]
+    return t["history"]
 
 
 def last_chat_id(ticket) -> str | None:

@@ -1147,3 +1147,38 @@ def test_a_code_alone_on_the_first_shown_line_is_still_hidden(cli, ws, stored_ke
     for n in ("1", "2"):
         code, out = jrun(cli, "log", "web", "--lines", n)
         assert code == 0 and FAKE_CODE not in "\n".join(out["lines"]) and out["lines"][-1] == "••••••", out
+
+
+def test_add_says_when_its_command_names_a_share_port_without_port(cli, ws):
+    """ORCH-5305: a service added by hand with the port only inside its command took a stopped share's port."""
+    (ws / ".orch" / "config.toml").write_text(
+        '[services]\nshare_ports = "8780-8799"\nshare_name = "my-server.example"\n', encoding="utf-8"
+    )
+    code, out = jrun(
+        cli, "add", "Decision page", "--id", "decision", "--", "python3", "serve.py", "--port=8784"
+    )
+    assert code == 0, out
+    assert "names port 8784" in out["note"] and "--port 8784" in out["note"]
+    code, out = jrun(
+        cli, "add", "Known", "--id", "known", "--port", "8785", "--", "python3", "serve.py", "--port", "8785"
+    )
+    assert code == 0 and "note" not in out
+    code, out = jrun(cli, "add", "Other", "--id", "other", "--", "python3", "serve.py", "--port", "5173")
+    assert code == 0 and "note" not in out
+
+
+@pytest.mark.parametrize("marker", ["CLAUDECODE", "ORCH_RUN"])
+def test_a_helper_cannot_make_a_service_start_at_login(cli, ws, fake, monkeypatch, marker):
+    """ORCH-5172: such a job runs outside any run and orch pause does not stop it."""
+    monkeypatch.setenv(marker, "1")
+    code, out = _add(cli, "web", "--auto")
+    assert code == 2 and "Only a person" in str(out)
+    assert "web" not in fake.entries and not (ws / ".orch/addons/services/services/web.json").exists()
+    assert _add(cli)[0] == 0  # without --auto a helper still adds its service
+    for argv in (("auto", "web", "on"), ("act", "auto-on", "--", "web")):
+        code, out = jrun(cli, *argv)
+        assert code == 2 and "Only a person" in str(out), argv
+    assert not fake.entries["web"]["auto"] and _record(ws, "web")["auto"] is False
+    assert jrun(cli, "auto", "web", "off")[0] == 0
+    monkeypatch.delenv(marker)
+    assert jrun(cli, "auto", "web", "on")[0] == 0 and fake.entries["web"]["auto"]

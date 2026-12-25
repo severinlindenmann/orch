@@ -19,7 +19,7 @@ _SEC = re.compile(r"\{\{([#^])(\w+)\}\}(.*?)\{\{/\2\}\}", re.S)
 _TAG = re.compile(r"\{\{[#^/]\w+\}\}")
 _STANDALONE = re.compile(r"^(\{\{[#^/]\w+\}\})\n", re.M)
 DESCRIPTION_FILE = "description.toml"
-MESSAGE = "Skills updated; they apply from the next agent session."
+MESSAGE = "Skills updated; helpers use them from their next session."
 
 
 def render(text: str, facts: dict[str, bool]) -> str:

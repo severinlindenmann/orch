@@ -45,15 +45,17 @@ instead of leaving the queue.
 Your pull request changes what the release keeper sends to a security review (servers, sign-in, secrets, ways
 in from outside): add it the same way. It keeps its place in line and goes into no group until
 `orch review security` recorded ok (or the owner said release anyway) for the very commit it would merge; the line
-says "waits for its security review" and why. The keeper starts the review by itself at its next pass. A new push
-needs a new ok.
+says "waits for its security review" and why. The queue starts the review within a
+minute. A new push needs a new ok. A pull request built on another open one that still waits for its review or has a
+finding waits with it ("contains commits of #n"): get #n through, or take its commits out.
 
 Your pull request changes CI (`.github/`) or the merge queue itself: add it the same way. It runs alone in its own
 queue group and counts only once that run is green. A change to a CI workflow file (`.github/workflows/`) is only
 checked by the queue: on green the queue makes the owner's Merge card on your ticket and the owner merges it. Do
 not make that card yourself first. When the owner wrote the pull request, GitHub does not take their own review:
-their Merge on the card stands, and you add the pull request to the queue again; on green the queue approves that
-very commit with its own login and merges it.
+their Merge on the card stands, and you add the pull request to the queue again (without `--first`): it goes next in
+line by itself. The queue approves that very commit with its own login and merges it, without a second round when
+develop changed none of its files since its green round.
 
 Only when a person asks you to stay until it is merged: add `--wait` and run it bare, not through a pipe. Exit 0 =
 merged (alone or with its group); exit 1 = it left the queue, the last line says why.
@@ -70,11 +72,12 @@ person says to merge on green; leave it off when a person merges with a Merge ca
 
     orch pull-requests queue list
 
-**4. Take a waiting pull request out**
+**4. Take a pull request out**
 
     orch pull-requests queue remove <pull request url>
 
-Also works for a pull request of a red group that waits for its part of the split; not while it is being checked.
+Also works while it is being checked: its group ends within about a minute and the others are checked again without it.
+A new commit on a pull request being checked ends its group the same way, so do not push to one unless you must.
 
 **6. See the checks** (no waiting, no GitHub call of your own)
 

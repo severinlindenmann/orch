@@ -1,8 +1,12 @@
 // P12 browser half: shares a big file from the dashboard's "Share a file" window for 30 days with a note, opens the link
 // like the person who got it, and looks at Extend. Run it as `e2e/run.sh P12` (scenarios_pub.py).
 // usage: PW_DIR=<node_modules holding playwright> node dash_share_big.cjs <dashboard url> <sign-in link> <file> <note> [shots dir] [most ms for the upload]
-// Prints one JSON line: {link, status, note, choices, extend, errors, hscroll}; exits 1 on a failed step.
+// Prints one JSON line: {link, status, note, choices, extend, saved, video, errors, hscroll}; exits 1 on a failed step.
+// saved = sha256 of what Download wrote to the disk (ORCH-5321); video = {start, skip}: ms from opening the link until it
+// plays, and until it plays on after a skip to 80 % (only when the shared file is a video this browser can play).
 const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
 const { chromium } = require(path.join(process.env.PW_DIR, 'playwright'));
 const headless = require('./headless.cjs'); // the keychain options (ORCH-615)
 const { signIn } = require('./signin.cjs');
@@ -48,9 +52,30 @@ const SIZES = [[1280, 900], [1920, 1080], [390, 844]];
 
     const guest = await (await b.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
     guest.on('pageerror', e => out.errors.push('file page: ' + e.message));
+    const opened = Date.now();
     await guest.goto(out.link);
     out.note = await guest.getByText(note).first().waitFor({ timeout: SLOW }).then(() => true, () => false);
+    if (await guest.locator('video').count()) {
+      const plays = to => guest.evaluate(to => new Promise((ok, no) => {
+        const v = document.querySelector('video'), goal = to * v.duration || 0;
+        setTimeout(() => no(new Error('the video does not play at ' + to)), 30000);
+        v.addEventListener('timeupdate', () => { if (v.currentTime > goal + 0.2 && v.currentTime < goal + 10) ok(); });
+        v.muted = true;
+        if (goal) v.currentTime = goal;
+        v.play().catch(no);
+      }), to);
+      await plays(0);
+      out.video = { start: Date.now() - opened };
+      const skipped = Date.now();
+      await plays(0.8);
+      out.video.skip = Date.now() - skipped;
+    }
     await shot(guest, 'file-page');
+    const [saved] = await Promise.all([guest.waitForEvent('download', { timeout: SLOW }), guest.locator('#download').click()]);
+    const sum = crypto.createHash('sha256');
+    for await (const part of fs.createReadStream(await saved.path())) sum.update(part);
+    out.saved = sum.digest('hex');
+    await guest.getByText('Downloaded. Look in your Downloads folder.').waitFor({ timeout: 10000 });
 
     await p.getByRole('button', { name: 'More for ' + path.basename(file), exact: true }).first().click();
     await p.locator('dialog.row-menu[open]').getByRole('button', { name: 'Extend' }).click();

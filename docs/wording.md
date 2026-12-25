@@ -20,6 +20,7 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | open tickets that need nobody (Home, `orch counts`; owner, ORCH-2140) | In progress (started: a task done, a helper on it, or worked on before) / Not started (saved, nobody on it yet) | `in_progress`, `not_started` | Quiet, Idle, Pending |
 | work that stopped and needs a look: an old question, no news for a day, past due, a helper that stopped (owner, ORCH-2626) | Blocked (Tickets view and pill, Review card, helper state, Home and Insights numbers) | `stuck` (`orch counts`, `?view=stuck`, helper state `stuck`) | Stuck |
 | a helper that waits for something that is not you: its own command, a time, another ticket, the checks of a pull request (owner, ORCH-4858) | Waiting (helper state on Live, Home and the ticket; the line beside it says for what) | helper state `waiting` | On hold |
+| a ticket whose new lines and finished result ring on the phone, because the person wrote in it or started it there (owner, ORCH-5921) | News on / News off (one button in the ticket) | `ticket_news`, `news` | Follow, Subscribe |
 | question with options | Question / Your answer | `question`, `q1` | Approval, Sign-off |
 | a click that decides for the person (a sync address, which version to keep) | Confirm / Needs your OK / Confirmed | `sign` (the click), `seen` | Sign, Signed, Signature, signed, signature ("Sign in" for the page login stays) |
 | a question the helper withdrew | Taken back: <reason> | `--take-back`, `taken_back` | Cancelled, Deleted, Withdrawn |
@@ -34,7 +35,7 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | sort a list of ideas on Review (owner, 26 Nov, ORCH-2186) | Keep / Later / No per idea; Save (Save, N left for later) | `orch ask --idea`, `ideas`, `left_from` | Approve, Reject, Maybe, Remind me |
 | related item on a ticket (owner W-012 A, 28 Nov) | Link / Links; Add link | `ref`, `refs` | Reference, References, Add reference |
 | evidence on a task | Evidence | `evidence` | Proof, Artifact |
-| repeating work | Repeats (also the tab of a role that sets when it runs; owner, ORCH-4858) | `ext.scheduler` | Scheduler, Cron, Schedule |
+| repeating work | Repeats (also the tab of a role that sets when it runs; owner, ORCH-4858) | `ext.automation` | Scheduler, Cron, Schedule |
 | an AI tool working | its adapter label (Claude, Codex, ...) | `agent:<tool>` | Bot, Agent, Agents (the screen word is helper; add-on texts are word-checked too) |
 | the person | You / first name | `human:<name>`; a password or relay sign-in `human:pw.p_…` / `human:relay.rp_…`, always shown as the current name | Human |
 | where it was done | dashboard, phone, terminal | `via` | CLI |
@@ -43,6 +44,7 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | stop all automation | Pause automation / Paused | `orch pause`, `orch resume` | Stop all, Kill switch, Disable |
 | outside item | its tool's name + its own word ("GitHub issue", "Jira issue") | web reference | "Issue" alone |
 | the add-on that turns an idea into finished work, step by step (owner D3 B, 26 Nov, ORCH-2284) | Factory (menu, page, Home, Settings) | `orch factory` | Projects |
+| a lesson's line for a rule or readme, waiting on the Lessons page | Suggested change (button: Use it) | `orch lessons act use` | Proposal, Draft, Target |
 | something a helper learned here | Lesson (list: Lessons) | `orch lessons`, `l_...` | Memory, Tip |
 | a tool's way in that a helper needs (owner, ORCH-43) | Login / Connection / Key (caption under each name) | - | Token, Credential |
 | the add-on for messages between workspaces and phones (owner, ORCH-2166, RP8 B) | Relay | `orch relay` | Contacts, Phone link |
@@ -66,7 +68,7 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | a full account whose work another one took over (owner, ORCH-4912) | in the top line only: "anna is full until today 22:19 and comes back by itself" | `status.full` | a warning box |
 | Home warning when several stopped | <n> things stopped working · See what to fix | - | <n> problems |
 | the place a key is typed in | Key entry | - | Safe key entry, Vault |
-| the percent of a subscription's 5 hours, week or model week at which it takes no new helper (owner, ORCH-4914); set in one place, Change rules on the Usage page | Stop ("Stops at 90%", "90% (default)", "No stop", "Stop reached", "Full until <time>" when all of it is used) | `orch usage limit <account> 90%`, `orch usage stops` | Limit, Switches at, At its stop, Its own limit (for a subscription) |
+| the percent of a subscription's 5 hours, week or model week at which it takes no new helper (owner, ORCH-4914); set in one place, Change rules on the Usage page | Stop ("Stops at 90%", "90% (default)", "No stop", "Stop reached until <time>", "Full until <time>" when all of it is used) | `orch usage limit <account> 90%`, `orch usage stops` | Limit, Switches at, At its stop, Its own limit (for a subscription) |
 | the most dollars an API credit or helper tool may spend | Limit ("Limit $100 a month", "No limit") | `orch usage limit <account> '$100'` | Stop |
 | private network | private network (VPN) | - | NetBird (any product name) |
 | the card for a ticket's result to look at (owner, 26 Nov, ORCH-2178) | Test results | `test_results` | Check result |

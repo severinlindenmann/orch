@@ -40,7 +40,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         CREATE TABLE IF NOT EXISTS sign_key_change(ws TEXT PRIMARY KEY, new_key TEXT NOT NULL, kind TEXT NOT NULL,
             old_key TEXT, requested_at INTEGER NOT NULL);",
     )?;
-    let _ = c.execute("ALTER TABLE messages ADD COLUMN sig_digest TEXT", []);
+    crate::store::add_column(c, "messages", "sig_digest TEXT")?;
     Ok(())
 }
 

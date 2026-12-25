@@ -100,3 +100,24 @@ test('no workspace yet: this workspace and the empty state, no filter', () => {
   assert.match(words(root), /No other workspaces yet/);
   assert.equal(root.cls('wsc-me').length, 1);
 });
+
+test('the card says texts apart from files, and none only when neither is allowed', () => {
+  const said = (messages, files) => {
+    const b = block();
+    b.items = [{...b.items[0], messages, ...(files && {files})}];
+    return words(draw(b).cls('wsc-both')[0]);
+  };
+  assert.equal(said('both', 'none'), 'Messages: both ways · No files');
+  assert.equal(said('out', 'none'), 'Messages: only from here · No files');
+  assert.equal(said('in', 'none'), 'Messages: only to here · No files');
+  assert.equal(said('none', 'out'), 'Files: only from here · No messages');
+  assert.equal(said('both', 'out'), 'Messages: both ways · Files: only from here');
+  assert.equal(said('none'), 'No messages or files yet');
+});
+
+test('with the relay away no card and no phone says online or offline (ORCH-5125)', () => {
+  const root = draw({...block(), unreachable: true});
+  assert.equal(root.cls('wsc-seen').length, 0);
+  assert.equal(root.cls('wsc-card').length, 2);   // the cards and their rights stay
+  assert.doesNotMatch(words(root), /Online|Offline|Last seen/);
+});

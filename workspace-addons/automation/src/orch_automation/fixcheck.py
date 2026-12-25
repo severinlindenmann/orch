@@ -12,13 +12,14 @@ With it on, a script that ran and failed:
    The files of the script's folders and the workspace's git status are compared before and after: a helper that
    changed something gets no Fix now.
 4. The card is replaced by one with the cause, the change (files and line counts, the diff in the ticket's files)
-   and Fix now / Try again / Leave it. No proposal within CHECK_MINUTES, or the person answered the first card
+   and Fix now / Try again / Leave it. No proposal within CHECK_MINUTES of the helper's real start (a start can
+   wait in line first, ORCH-5424), or the person answered the first card
    already: the proposal is not used.
 
 Fix now counts only when a person answered it (answered_by human:...). orch applies the stored diff itself
 (`git apply`, never a helper). It no longer fits: a card says so. Unless every changed file is plain data (DATA,
 not a known build or settings file, not hidden, not executable, not named in the command), the script's allow is
-taken back, so it runs only after a person allows it again. Otherwise the script runs once; if it fails again,
+taken back, so it runs only after a person allows it again; that allow settles the card (settle_allowed). Otherwise the script runs once; if it fails again,
 today's card comes back without a new check. One check at a time per ticket and MAX_CHECKS per script in 24 hours;
 claims and the end of a check are taken under one lock, so two processes never start or end the same check twice.
 """
@@ -32,7 +33,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import orchcli, scripts
+from . import orchcli, scripts, startwaits
 from .runner import file_lock, load_config, load_state, sdir, update_state
 
 SETTING = "fix_failed_scripts"  # [automation] of .orch/config.toml
@@ -45,7 +46,10 @@ CHECK_MINUTES = 30  # a check that brought no proposal by then: the card says so
 MAX_DIFF = 64 * 1024
 MAX_SNAPSHOT = 200  # files compared before and after
 GIT_SECONDS = 30
-LOOKING = "A helper is looking for the cause; this card gets its answer."
+LOOKING = "A helper looks for the cause as soon as one is free; this card gets its answer."
+NONE_FREE = "No helper was free to look for the cause."
+ALLOW_AGAIN = "The fix changed what the script {} runs, so it runs only after you allow it again."
+ALLOWED = "You allowed the script, so its repeat goes on."
 PERSON_ONLY = "Fix now counts only when a person chooses it."
 # Fix now runs the script again at once only when every changed file is plain data: these endings, and not one of
 # the files tools read to decide what runs (RUNS). Anything else takes the script's allow back (fail closed).
@@ -181,19 +185,30 @@ def _command_files(root: Path, name: str) -> list[Path]:
     return out[:MAX_SNAPSHOT]
 
 
-def _git_env(root: Path) -> dict:
-    env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(root.resolve().parent)}
-    for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
-        env.pop(k, None)
-    return env
-
-
 def _git(root: Path, *args: str, data: bytes | None = None) -> subprocess.CompletedProcess | None:
+    """git in the workspace, hardened as core's safegit does it (ORCH-5173): `.git/config` is a file a helper can
+    write, and a program it names there (fsmonitor, a filter, a diff program) must not run in the automation's
+    process. Not `safegit.run` itself: that one knows no `apply` and refuses a shallow clone, and without a status
+    here a helper's edit would go unseen. None when git cannot run safely."""
     try:
+        from orch import safegit
+    except ImportError:  # no core in this Python: nothing here to harden git with
+        return None
+    try:
+        exe, true = safegit.git_exe(root, root), safegit.trivial("true", root, root)
+        drivers = safegit.driver_args(root, GIT_SECONDS, root)
+        if exe is None or true is None or drivers is None:
+            return None
+        if drivers and safegit.version(root, root) < (2, 31):  # an older git would not hear the overrides
+            return None
+        plain = ["--no-ext-diff", "--no-textconv", "--submodule=short"] if args[0] == "diff" else []
         return subprocess.run(
-            ["git", *args],
+            [exe, *safegit.base_args(true, read_only=args[0] != "apply"), args[0], *plain, *args[1:]],
             cwd=root,
-            env=_git_env(root),
+            env={
+                **safegit.env(root, root, true, drivers),
+                "GIT_CEILING_DIRECTORIES": str(root.resolve().parent),
+            },
             input=data,
             capture_output=True,
             timeout=GIT_SECONDS,
@@ -257,12 +272,22 @@ def _git_state(root: Path) -> str | None:
     """One hash of what differs from the last commit outside .orch: the diff itself and every untracked file's
     content (at most MAX_SNAPSHOT files), so a helper's edit of a file that was changed already is seen too."""
     where = ("--", ".", ":(exclude).orch")
-    st = _git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", *where)
+    # a submodule is looked at on its own (below): git would run the filters its own config names
+    subs = "--ignore-submodules=dirty"
+    st = _git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", subs, *where)
     if st is None or st.returncode != 0:
         return None
     h = hashlib.sha256(st.stdout)
-    d = _git(root, "diff", "HEAD", "--binary", *where)
+    d = _git(root, "diff", "HEAD", "--binary", subs, *where)
     h.update(d.stdout if d is not None and d.returncode == 0 else b"?")
+    listed = _git(root, "ls-files", "--stage", "-z", *where)
+    for row in listed.stdout.split(b"\0") if listed is not None and listed.returncode == 0 else []:
+        if row.startswith(b"160000 "):  # a submodule: "160000 <commit> 0\t<path>"
+            rel = os.fsdecode(row.split(b"\t", 1)[1])
+            real = (
+                root / rel
+            ).resolve() == root.resolve() / rel  # a link could lead back here, without an end
+            h.update(row + ((_git_state(root / rel) if real else None) or "?").encode())
     base = root.resolve()
     rows = [r for r in st.stdout.decode("utf-8", "replace").split("\0") if r.startswith("?? ")]
     for r in rows[:MAX_SNAPSHOT]:
@@ -296,6 +321,11 @@ def snapshot_like(root: Path, before: dict) -> dict[str, str | None]:
     return out
 
 
+def _propose_line(tid: str, name: str) -> str:
+    """The command the brief ends with; it also marks the brief among the input that waits for a helper."""
+    return f"orch automation fix propose {tid} --script {name} --cause "
+
+
 def brief(tid: str, name: str) -> str:
     return (
         f"The script {name} of this ticket failed. Find out why and propose a fix; change nothing yourself. "
@@ -306,7 +336,7 @@ def brief(tid: str, name: str) -> str:
         f"relative to the workspace folder (as git diff writes it) to a file in this ticket's files folder; never a "
         f"change of .orch/, of file modes or of the script's command. Anything that touches production, money, "
         f"real data or the outside: say so in the cause and give no diff. End with exactly one command: "
-        f'orch automation fix propose {tid} --script {name} --cause "<one or two plain lines>" '
+        f'{_propose_line(tid, name)}"<one or two plain lines>" '
         f'[--fix "<one line: what the change does>" --diff <file>]. No cause found: '
         f'--cause "No cause found: <why>".'
     )
@@ -361,6 +391,9 @@ def _start(root: Path, tid: str, name: str, text: str) -> None:
     res = orchcli.run_start(root, tid, text=brief(tid, name))
     if res.get("result") == "failed":
         finish_without(root, tid, f"No helper could start: {_clip(res.get('reason'), 160)}")
+    elif res.get("result") == "pending":  # no helper looks yet: the time counts from its real start
+        with _locked(root):
+            update_state(root, tid, **{STATE: {**_fix(root, tid), "queued": True}})
 
 
 def _ask(root: Path, tid: str, text: str, facts: list[str], options=None) -> None:
@@ -401,15 +434,35 @@ def finish_without(root: Path, tid: str, line: str) -> None:
     _ask(root, tid, fix.get("text") or "The script did not work.", [line])
 
 
+def _looking_since(root: Path, tid: str, fix: dict, at: datetime) -> tuple[datetime | None, bool]:
+    """(when the time of this check began, did a helper look). (None, False): its start still waits for a helper.
+    A start that is gone, or that waits where no run will read it, counts from the claim: none looked."""
+    if not fix.get("queued"):
+        return at, True
+    mark = _propose_line(tid, str(fix.get("script")))
+    mine = [i for i in startwaits.inputs(root, tid) if mark in str(i.get("text"))]
+    waits = [i for i in mine if not i.get("delivered_at")]
+    if waits:
+        in_line = any(i.get("via") == "slots" for i in waits)  # core starts it when a helper is free
+        # else it is a note for the run on the ticket; only a clear "no run" (False) means nobody reads it
+        return (None if in_line or orchcli.run_running(root, tid) is not False else at), False
+    began = max((d for i in mine if (d := _parse(i["delivered_at"])) and d >= at), default=None)
+    return (began, True) if began else (at, False)
+
+
 def timeouts(root: Path, now: datetime) -> None:
-    """A check with no proposal after CHECK_MINUTES: the card says the helper found no cause."""
+    """A check with no proposal after CHECK_MINUTES: the card says the helper found no cause, or that none was free."""
     for tid, st in load_state(root).items():
         fix = (st or {}).get(STATE) if isinstance(st, dict) else None
         at = _parse((fix or {}).get("at"))
         if not (fix and not fix.get("done") and at and now - at >= timedelta(minutes=CHECK_MINUTES)):
             continue
         try:
-            finish_without(root, tid, f"A helper looked for {CHECK_MINUTES} minutes and found no cause.")
+            since, looked = _looking_since(root, tid, fix, at)
+            if since is None or now - since < timedelta(minutes=CHECK_MINUTES):
+                continue
+            line = f"A helper looked for {CHECK_MINUTES} minutes and found no cause." if looked else NONE_FREE
+            finish_without(root, tid, line)
         except Exception as error:  # noqa: BLE001 - one ticket never stops the pass
             print(f"{tid}: fix check time limit: {type(error).__name__}: {error}", flush=True)
 
@@ -663,7 +716,7 @@ def fix_now(root: Path, t: dict, q: dict, start_script) -> str:
         _ask(
             root,
             tid,
-            f"The fix changed what the script {name} runs, so it runs only after you allow it again.",
+            ALLOW_AGAIN.format(name),
             ["Allow it on the Automation page (Allow this script), where its command is shown first."],
         )
         return "allow"
@@ -671,6 +724,33 @@ def fix_now(root: Path, t: dict, q: dict, start_script) -> str:
         update_state(root, tid, **{STATE: {**_fix(root, tid), "after_fix": name}})
     start_script()
     return "started"
+
+
+def settle_allowed(root: Path, only: str | None = None, rows: list[dict] | None = None) -> bool:
+    """ORCH-5424: a card that only waits for a person's allow is settled once the script is allowed, whichever way
+    (the page, the terminal), so its repeat goes on without a second answer. only: just this script's
+    cards. rows: the tickets when the caller read them already. True when a card was settled."""
+    settled = False
+    for tid, st in load_state(root).items():
+        fix = (st or {}).get(STATE) if isinstance(st, dict) else None
+        name = (fix or {}).get("script")
+        if not name or (only and name != only) or scripts.command(root, name) is None:
+            continue
+        try:
+            rows = orchcli.tickets(root) if rows is None else rows
+            t = next((x for x in rows if x["id"] == tid), None)
+            q = open_card(t) if on_for(root, t) else None  # switch off: a card holds nothing
+            why = scripts.missing(root, name)
+            if q and q.get("text") in (
+                ALLOW_AGAIN.format(name),
+                f"The script did not run: {why}",  # Try again was chosen before the allow
+                f"A script did not run: {name}: {why}",  # the same for a group
+            ):
+                done = orchcli.call(root, "ask", tid, "--take-back", str(q["id"]), ALLOWED)
+                settled = settled or done is not None
+        except Exception as error:  # noqa: BLE001 - one ticket never stops the pass or the allow
+            print(f"{tid}: allow card: {type(error).__name__}: {error}", flush=True)
+    return settled
 
 
 def _options():

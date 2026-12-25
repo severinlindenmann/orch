@@ -784,7 +784,7 @@ def test_closed_by_a_person_stops_the_live_run_and_refuses_agent_checks(
         lambda: tickets.check_start(proj, tid, "c1", "agent:claude"),
         lambda: tickets.check_remove(proj, tid, "c1", "agent:claude"),
     ):
-        with pytest.raises(Refused, match="This ticket is closed, so the agent can't change it."):
+        with pytest.raises(Refused, match="This ticket is closed, so the helper can't change it."):
             write()
     assert tickets.load(proj, tid) == before
     item = tickets.check_add(proj, tid, "a person's note", "human:t")[1]  # a person still can
@@ -832,13 +832,13 @@ def test_an_agent_cannot_reopen_a_closed_ticket_a_person_can(proj, new_ticket, m
         lambda: tickets.set_status(proj, tid, "review", "agent:claude"),
         lambda: tickets.patch(proj, tid, before["revision"], '{"status": "active"}', "agent:claude"),
     ):
-        with pytest.raises(Refused, match="This ticket is closed, so the agent can't change it."):
+        with pytest.raises(Refused, match="This ticket is closed, so the helper can't change it."):
             write()
     assert tickets.load(proj, tid) == before and _files(proj) == files
     monkeypatch.setenv("ORCH_AGENT", "claude")  # inside an agent run a person's name is not a person
-    with pytest.raises(Refused, match="This ticket is closed, so the agent can't change it."):
+    with pytest.raises(Refused, match="This ticket is closed, so the helper can't change it."):
         tickets.set_status(proj, tid, "ready", "human:t")
-    with pytest.raises(Refused, match="This ticket is closed, so the agent can't change it."):
+    with pytest.raises(Refused, match="This ticket is closed, so the helper can't change it."):
         tickets.log(proj, tid, "late line", "human:t")
     assert _files(proj) == files
     monkeypatch.delenv("ORCH_AGENT")
@@ -853,7 +853,7 @@ def test_an_active_addon_keeps_up_a_done_ticket_with_its_own_data(proj, new_tick
     from orch import addons
 
     monkeypatch.setattr(addons, "active", lambda root: {"rep": {}})
-    msg = "This ticket is closed, so the agent can't change it."
+    msg = "This ticket is closed, so the helper can't change it."
     rep = new_ticket()
     tickets.ext_set(proj, rep, "rep", '{"every": "15 min"}', "human:t")
     tickets.set_status(proj, rep, "done", "human:t")
@@ -970,7 +970,7 @@ def test_closed_ticket_refuses_agent_ext_attach_and_attach_file_before_writing(p
     (proj / "proof.txt").write_text("proof\n")
     tickets.set_status(proj, tid, status, "human:t")
     before, files = tickets.load(proj, tid), _files(proj)
-    msg = "This ticket is closed, so the agent can't change it."
+    msg = "This ticket is closed, so the helper can't change it."
     for write in (
         lambda: tickets.ext_set(proj, tid, "demo", '{"a": 9}', "agent:claude"),
         lambda: tickets.ext_unset(proj, tid, "demo.a", "agent:claude"),
@@ -1007,7 +1007,7 @@ def test_closed_ticket_lets_an_agent_switch_a_repeat_off_and_nothing_else(proj, 
     tickets.ext_set(proj, tid, "automation", json.dumps(rep), "human:t", schema=REPEAT_SCHEMA)
     tickets.ext_set(proj, tid, "demo", '{"a": 1}', "human:t")
     tickets.set_status(proj, tid, status, "human:t")
-    msg = "This ticket is closed, so the agent can't change it."
+    msg = "This ticket is closed, so the helper can't change it."
     for write in (
         lambda: tickets.ext_set(
             proj, tid, "automation", '{"cron": "*/5 * * * *"}', "agent:claude", schema=REPEAT_SCHEMA
@@ -1039,6 +1039,29 @@ def test_closed_ticket_lets_an_agent_switch_a_repeat_off_and_nothing_else(proj, 
     tickets.ext_unset(proj, other, "automation", "agent:automation", schema=REPEAT_SCHEMA)
     t = tickets.load(proj, other)
     assert "automation" not in t.get("ext", {}) and t["status"] == status
+
+
+def test_a_runs_own_notes_make_no_history_line(proj, new_ticket):
+    """ORCH-5040: fields an add-on schema marks x-orch-bookkeeping make no history line; every other
+    change, the same write without that mark or by anyone else, still writes one."""
+    contract = CONTRACTS / "addons" / "automation" / "ext.schema.json"
+    schema = json.loads(contract.read_text(encoding="utf-8"))
+    tid = new_ticket()
+
+    def write(schema=schema, by="agent:automation", **data):
+        t = tickets.ext_set(proj, tid, "automation", json.dumps(data), by, schema=schema)
+        return len(t["history"]), t
+
+    first, _ = write(recurring=True, cron="*/5 * * * *", next_run="2026-11-20T00:00:00Z")
+    for n in range(50):
+        lines, t = write(last_run=f"2026-11-20T01:{n:02d}:00Z", next_run=f"2026-11-20T02:{n:02d}:00Z")
+    assert lines == first and t["ext"]["automation"]["last_run"] == "2026-11-20T01:49:00Z"
+    assert tickets.load(proj, tid)["revision"] == t["revision"] >= 51  # saved: a newer write is still noticed
+    assert write(cron="0 7 * * *", next_run="2026-11-21T07:00:00Z")[0] == first + 1
+    assert write(paused=True)[0] == first + 2
+    assert write(schema=None, last_run="2026-11-21T07:00:00Z")[0] == first + 3
+    assert write(by="human:t", last_run="2026-11-21T08:00:00Z")[0] == first + 4  # only the add-on's own notes
+    assert write(by="agent:claude", next_run="2026-11-22T07:00:00Z")[0] == first + 5
 
 
 def test_closed_ticket_keeps_a_paused_repeat_block_against_an_agent(proj, new_ticket):

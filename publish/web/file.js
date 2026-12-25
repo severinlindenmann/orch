@@ -1,7 +1,10 @@
-// Browser side of /f/<id>: fetch the encrypted blob, decrypt with WebCrypto (crypto.md, OPF1), show a preview
+// Browser side of /f/<id>: fetch the encrypted blob, decrypt with WebCrypto (crypto.md: OPF2 in pieces, see pieces.js,
+// and OPF1, one block, for older links), show a preview
 // by file type (docs/publish.md "Previews") and offer the download.
 // The pure functions at the top are also loaded by node --test (web/file.test.js).
 "use strict";
+
+const PIECES = typeof OPF2 !== "undefined" ? OPF2 : require("./pieces.js");
 
 function b64urlToBytes(s) {
   if (!/^[A-Za-z0-9_-]+$/.test(s)) throw new Error("bad key");
@@ -74,29 +77,59 @@ function unbundle(bytes) {
   }
 }
 
-// The blob in pieces of 8 MB, each put in its place: Safari takes minutes for one answer of 450 MB (ORCH-5204).
-// ask(from, to) fetches one byte range; the first answer is given back too, for its status and headers.
-// {res, blob}: blob is null when the first answer is no file. A later piece that fails throws.
-const PIECE = 8 * 1024 * 1024;
-async function loadBlob(ask) {
-  const res = await ask(0, PIECE - 1);
-  if (!res.ok) return { res, blob: null };
-  const whole = (r) => +((/^bytes \d+-\d+\/(\d+)$/.exec(r.headers.get("content-range") || "") || [])[1] || 0);
-  const size = res.status === 206 ? whole(res) : 0;
+// The first bytes of the blob: enough for the header and the first piece of an OPF2 file (crypto.md).
+// ask(from, to) fetches one byte range. {res, first, total}: first is null when the answer is no file.
+const wholeOf = (r) => +((/^bytes \d+-\d+\/(\d+)$/.exec(r.headers.get("content-range") || "") || [])[1] || 0);
+async function firstPart(ask) {
+  const res = await ask(0, PIECES.FIRST - 1);
+  if (!res.ok) return { res, first: null, total: 0 };
+  const total = res.status === 206 ? wholeOf(res) : 0;
   const first = new Uint8Array(await res.arrayBuffer());
-  if (!size || first.length === size) return { res, blob: first };
-  const blob = new Uint8Array(size);
-  blob.set(first);
-  for (let at = first.length; at < size; ) {
-    const r = await ask(at, Math.min(at + PIECE, size) - 1);
-    if (r.status !== 206 || whole(r) !== size) throw new Error("the file changed or ended");
-    const part = new Uint8Array(await r.arrayBuffer());
-    if (!part.length || at + part.length > size) throw new Error("a wrong piece");
-    blob.set(part, at);
-    at += part.length;
-  }
-  return { res, blob };
+  return { res, first, total: total || first.length };
 }
+// The rest of an OPF1 blob in steps of 8 MB, each put in its place: Safari takes minutes for one answer of 450 MB
+// (ORCH-5204). A later part that fails throws. progress(bytes here, bytes in all).
+const PIECE = 8 * 1024 * 1024;
+async function loadBlob(ask, part, progress) {
+  const { first, total } = part;
+  if (first.length === total) return first;
+  const blob = new Uint8Array(total);
+  blob.set(first);
+  for (let at = first.length; at < total; ) {
+    if (progress) progress(at, total);
+    const r = await ask(at, Math.min(at + PIECE, total) - 1);
+    if (r.status !== 206 || wholeOf(r) !== total) throw new Error("the file changed or ended");
+    const more = new Uint8Array(await r.arrayBuffer());
+    if (!more.length || at + more.length > total) throw new Error("a wrong piece");
+    blob.set(more, at);
+    at += more.length;
+  }
+  return blob;
+}
+
+// Every byte of an OPF2 file: take(bytes) gets them one piece at a time, in order.
+async function collect(r, ask, take, progress) {
+  const pieces = PIECES.reader(r.file, ask, 0, r.size - 1, { start: r.start });
+  let got = 0;
+  for (let b = await pieces.next(); b; b = await pieces.next()) {
+    take(b, got);
+    got += b.length;
+    if (progress) progress(got, r.size);
+  }
+  if (got !== r.size) throw new Error(PIECES.CHANGED);
+}
+
+// How a file of this kind and size is shown: "all" = the preview needs every byte, "text" = the first 1 MB is enough,
+// "stream" = the player asks for what it needs, "none" = nothing before the person presses Download.
+function needs(kind) {
+  if (kind === "video" || kind === "audio") return "stream";
+  if (kind === "markdown" || kind === "csv" || kind === "tsv" || kind === "json" || kind === "code") return "text";
+  return kind ? "all" : "none";
+}
+// A browser inside an app on a phone has no service worker and cannot keep a big file either.
+const APP_BROWSER_MAX = 100 * 1024 * 1024;
+const isPhone = (nav) => /iPhone|iPad|iPod|Android/.test(nav.userAgent) || (/Mac/.test(nav.userAgent) && nav.maxTouchPoints > 1);
+const isSafari = (nav) => /Apple/.test(nav.vendor || "");
 
 // ---- what to show ---------------------------------------------------------------------------------
 
@@ -353,7 +386,7 @@ function expiryLabel(iso, locale, tz) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { decryptBlob, loadBlob, PIECE, b64urlToBytes, FAIL, unbundle, BROKEN, BUNDLE_TYPE, previewKind, highlight, renderMarkdown, parseCsv, esc, crc32, cleanNote, expiryLabel, NOTE_MAX };
+  module.exports = { decryptBlob, firstPart, loadBlob, collect, needs, isPhone, isSafari, PIECE, b64urlToBytes, FAIL, unbundle, BROKEN, BUNDLE_TYPE, previewKind, highlight, renderMarkdown, parseCsv, esc, crc32, cleanNote, expiryLabel, NOTE_MAX };
 }
 
 if (typeof document !== "undefined") {
@@ -370,6 +403,7 @@ if (typeof document !== "undefined") {
       chain: I('<path d="m10 14 4-4m-6 6-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 2 1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0"/>'),
       full: I('<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/>'),
       close: I('<path d="M6 6l12 12M18 6 6 18"/>'),
+      info: I('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>'),
       copy: I('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>'),
     };
     const TEXT_CAP = 1048576;
@@ -383,6 +417,64 @@ if (typeof document !== "undefined") {
       pptx: "PowerPoint file", key: "Keynote file", pages: "Pages file", numbers: "Numbers file", zip: "ZIP archive",
       gz: "Archive", tgz: "Archive", tar: "Archive", "7z": "Archive", rar: "Archive", dmg: "Disk image", exe: "Program", pkg: "Installer" };
     let slow;
+    let ask = null; // fetches a byte range of this file's blob
+
+    // ---- the service worker (web/worker.js): plays and saves an OPF2 file without loading all of it first ----
+    const shared = new Map(); // code -> what the worker needs; it asks again when the browser stopped it in between
+    const heard = new Map(); // code -> called with what the worker says about a download or the player
+    const code = () => btoa(String.fromCharCode.apply(null, crypto.getRandomValues(new Uint8Array(16)))).replace(/\+/g, "-").replace(/\//g, "_").slice(0, 22);
+    // the worker once it looks after this page, or null: private windows, browsers inside apps, a forced reload
+    const beats = new Map(); // code -> the timer of a player's "still here"
+    let ready = null;
+    let patience = 5000;
+    function worker() {
+      const sw = navigator.serviceWorker;
+      if (!sw) return Promise.resolve(null);
+      // the first call waits 5 s at most, later ones hardly: a slow first load is there for the next press
+      if (!ready) ready = (async function () {
+        sw.onmessage = function (e) {
+          const m = e.data;
+          if (!m || m.orch !== 1 || !e.source || e.source.scriptURL !== location.origin + "/f/worker.js") return;
+          if (m.need && e.ports[0]) e.ports[0].postMessage(shared.get(m.need) || null);
+          else if (heard.has(m.code)) heard.get(m.code)(m);
+        };
+        sw.startMessages();
+        await sw.register("/f/worker.js", { scope: "/f/", updateViaCache: "none" });
+        if (!sw.controller) await new Promise((ok) => sw.addEventListener("controllerchange", ok, { once: true }));
+        return sw;
+      })().catch(function () { ready = null; return null; }); // the next press tries again
+      return Promise.race([ready, new Promise((ok) => setTimeout(function () { patience = 300; ok(null); }, patience))]);
+    }
+    // A word now and then keeps the browser from stopping the worker while a file plays or is saved.
+    function here(c) {
+      const w = navigator.serviceWorker.controller;
+      if (w) w.postMessage({ orch: 1, here: c });
+    }
+    // The address the worker answers for this file, or "" when it did not take it.
+    async function handOver(r, id, type, what) {
+      const sw = await worker();
+      if (!sw || !sw.controller) return "";
+      const c = code();
+      const open = { code: c, id, type, name: String(r.header.name || "file"), file: r.file };
+      const took = new Promise(function (done) {
+        const ch = new MessageChannel();
+        ch.port1.onmessage = (e) => done(!!(e.data && e.data.ok));
+        setTimeout(done, 5000, false);
+        try { sw.controller.postMessage({ orch: 1, open }, [ch.port2]); } catch (e) { done(false); }
+      });
+      if (!(await took)) return "";
+      shared.set(c, open);
+      if (what === "play") beats.set(c, setInterval(here, 10000, c));
+      return "/f/" + encodeURIComponent(id) + "/open/" + c + "/" + what;
+    }
+    // The page is done with this address: the worker forgets the file's key.
+    function letGo(url) {
+      const c = url.split("/")[4];
+      clearInterval(beats.get(c));
+      for (const all of [beats, heard, shared]) all.delete(c);
+      const w = navigator.serviceWorker.controller;
+      if (w) w.postMessage({ orch: 1, close: c });
+    }
 
     function show(icon, title, msg) {
       $("icon").innerHTML = ICONS[icon];
@@ -418,7 +510,11 @@ if (typeof document !== "undefined") {
       return b;
     }
     function blobUrl(bytes, type) {
-      return URL.createObjectURL(new Blob([bytes], { type }));
+      return URL.createObjectURL(new Blob([].concat(bytes), { type }));
+    }
+    // "45 of 120 MB"
+    function ofSize(got, all) {
+      return all < 1048576 ? size(got) + " of " + size(all) : Math.floor(got / 1048576) + " of " + Math.round(all / 1048576) + " MB";
     }
     function decodeText(bytes) {
       const cut = bytes.length > TEXT_CAP;
@@ -575,11 +671,13 @@ if (typeof document !== "undefined") {
         const v = el(k.kind);
         v.controls = true;
         v.preload = "metadata";
-        v.src = blobUrl(c, MIME[k.ext]);
+        v.src = r.play || blobUrl(r.parts || c, MIME[k.ext]);
+        if (r.play) v.setAttribute("playsinline", "");
         v.addEventListener("loadedmetadata", function () {
           const s = Math.round(v.duration);
           if (isFinite(s)) info(Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"));
         });
+        if (r.play) heard.set(r.play.split("/")[4], function (m) { if (m.failed) fail(m.failed === "changed" ? REPLACED : STOPPED); });
         v.addEventListener("error", function () {
           fail(k.kind === "video" ? "This browser can’t play this video. Download the file to watch it."
             : "This browser can’t play this sound. Download the file to listen to it.");
@@ -656,19 +754,87 @@ if (typeof document !== "undefined") {
       return pane;
     }
 
-    function download(r, status) {
-      const name = String(r.header.name || "file").replace(/[\\/]/g, "_");
-      const isBundle = !!r.bundle;
-      const url = URL.createObjectURL(isBundle ? zipStore(r.bundle.files) : new Blob([r.content], { type: "application/octet-stream" }));
+    const DOWNLOADED = "Downloaded. Look in your Downloads folder.";
+    const LATER = "The download stopped. Check your connection and try again.";
+    const STOPPED = "Loading stopped. Check your connection and try again.";
+    const REPLACED = "The sender changed this file just now. Load this page again.";
+    function saveBlob(blob, name) {
+      const url = URL.createObjectURL(blob);
       const l = document.createElement("a");
       l.href = url;
-      l.download = isBundle ? name + ".zip" : name;
+      l.download = name;
       document.body.appendChild(l);
       l.click();
       l.remove();
-      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-      status.textContent = "Downloaded. Look in your Downloads folder.";
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
     }
+    // Straight to the disk (Chrome, Edge, Firefox): the worker opens the pieces, the browser saves them. False when
+    // there is no worker. Safari cannot save what a worker answers.
+    async function saveStream(r, progress) {
+      if (isSafari(navigator)) return false;
+      const url = await handOver(r, r.id, "", "save");
+      if (!url) return false;
+      const c = url.split("/")[4];
+      const f = document.createElement("iframe");
+      f.hidden = true;
+      let alive = 0;
+      try {
+        await new Promise(function (ok, no) {
+          let quiet = 0; // times the worker did not say it still writes this download: the browser stopped it, it can't go on
+          let last = Date.now();
+          const beat = function () { last = Date.now(); here(c); };
+          alive = setInterval(function () { if (++quiet > 3) no(new Error("line")); else beat(); }, 10000);
+          heard.set(c, function (m) {
+            if (m.sent || m.live) quiet = 0;
+            if (m.sent) { progress(m.sent, r.size); if (Date.now() - last > 5000) beat(); } // timers are slow in a hidden tab
+            if (m.done) ok();
+            if (m.failed) no(new Error(m.failed));
+          });
+          f.src = url;
+          document.body.appendChild(f);
+        });
+      } finally {
+        clearInterval(alive);
+        letGo(url);
+        setTimeout(function () { f.remove(); }, 60000);
+      }
+      return true;
+    }
+    // status: the line at the bottom; meta: the line under the name (also on phones), it shows how far it is.
+    let saving = false;
+    async function download(r, status, meta, more) {
+      const name = String(r.header.name || "file").replace(/[\\/]/g, "_");
+      if (r.bundle) { saveBlob(zipStore(r.bundle.files), name + ".zip"); status.textContent = DOWNLOADED; return; }
+      if (r.parts || (r.content && r.content.length === r.size)) {
+        saveBlob(new Blob(r.parts || [r.content], { type: "application/octet-stream" }), name);
+        status.textContent = DOWNLOADED;
+        return;
+      }
+      if (saving) return;
+      saving = true;
+      const was = meta.textContent;
+      const say = function (text) { status.textContent = text; meta.textContent = text; more(); };
+      const progress = function (got, all) { meta.textContent = Math.floor((got / all) * 100) + "% · " + ofSize(got, all) + " downloaded"; }; // the percent first: a phone cuts the rest
+      status.textContent = "Downloading. Keep this page open.";
+      progress(0, r.size || 1);
+      try {
+        if (!(await saveStream(r, progress))) {
+          if (tooBigHere(r) && !(await worker())) { say(OTHER_BROWSER); return; } // Safari has one: it collects
+          const parts = [];
+          await collect(r, ask, (b) => parts.push(new Blob([b])), progress);
+          saveBlob(new Blob(parts, { type: "application/octet-stream" }), name);
+        }
+        status.textContent = DOWNLOADED;
+        meta.textContent = was;
+      } catch (e) {
+        if (e.message === "stopped") { status.textContent = "The download was stopped."; meta.textContent = was; } else say(e.message === "changed" || e.message === PIECES.CHANGED ? REPLACED : LATER);
+      } finally {
+        saving = false;
+      }
+    }
+    // Browsers inside apps (a chat, a mail app) on phones: no worker, and no room to keep a big file.
+    const OTHER_BROWSER = "This file is too big for this browser. Open this link in Safari or Chrome.";
+    const tooBigHere = (r) => r.size > APP_BROWSER_MAX && isPhone(navigator);
 
     // The page (draft-v3 public-file): one slim header line, the note on one small line, the viewer filling the
     // rest of the height, a tiny footer. No inline styles or scripts (CSP).
@@ -678,10 +844,13 @@ if (typeof document !== "undefined") {
       status.id = "file-status";
       status.setAttribute("role", "status");
       const infoEl = el("span", "pf-info");
+      const meta = el("span", "pf-meta", [size(r.size), expiryLabel(expires)].filter(Boolean).join(" · "));
+      // on phones the lines at the top and the bottom are hidden or cut: File info opens them, so a message is read whole
+      const more = function () { if (!page.classList.contains("info-open")) info.click(); };
       const dl = button("down", r.bundle ? "Download files" : "Download", "pf-btn");
       dl.id = "download";
       dl.setAttribute("aria-label", r.bundle ? "Download files" : "Download");
-      dl.addEventListener("click", function () { download(r, status); });
+      dl.addEventListener("click", function () { download(r, status, meta, more); });
       const copy = copyButton("Copy link", () => location.href);
       copy.classList.add("pf-btn");
       copy.id = "copy-link";
@@ -698,11 +867,26 @@ if (typeof document !== "undefined") {
       logo.appendChild(document.querySelector(".public-brand .brand svg").cloneNode(true));
       logo.append(el("span", "pf-word", "orch"), el("span", "pf-tag", "Orchestrator"));
       const title = el("div", "pf-title");
-      title.append(el("h1", "", name), el("span", "pf-meta", [size(r.content.length), expiryLabel(expires)].filter(Boolean).join(" · ")));
+      title.append(el("h1", "", name), meta);
       const actions = el("div", "pf-actions");
-      actions.append(dl, copy);
+      // Phones show only the header line (ORCH-4248); this button brings back the note, the viewer bar and the footer.
+      const info = button("info", "File info", "pf-btn icon pf-info-btn");
+      info.id = "file-info";
+      info.setAttribute("aria-label", "File info");
+      info.setAttribute("aria-expanded", "false");
+      info.setAttribute("aria-controls", "pf-detail");
+      info.addEventListener("click", function () {
+        const on = page.classList.toggle("info-open");
+        info.setAttribute("aria-expanded", String(on));
+      });
+      actions.append(info, dl, copy);
       head.append(logo, title, actions);
       page.appendChild(head);
+      // phones, with File info open: the whole name, size and expiry (the header line cuts them short)
+      const detail = el("div", "pf-detail");
+      detail.id = "pf-detail";
+      detail.append(el("strong", "", name), el("span", "", [size(r.size), expiryLabel(expires)].filter(Boolean).join(" · ")));
+      page.appendChild(detail);
 
       const note = cleanNote(r.header);
       if (note) {
@@ -719,15 +903,20 @@ if (typeof document !== "undefined") {
         const card = el("div", "card other-card");
         const ic = el("div", "file-icon");
         ic.innerHTML = ICONS.file;
-        const big = button("down", "Download file", "primary");
-        big.addEventListener("click", function () { download(r, status); });
-        card.append(ic, el("h2", "", name), el("p", "", what + " · " + size(r.content.length)), el("p", "no-preview", why), big);
+        const other = why === OTHER_BROWSER; // the way on is the link in another browser, not a download that can't work
+        const big = other ? copyButton("Copy link", () => location.href)
+          : why === REPLACED || why === STOPPED ? el("button", "", "Try again") : button("down", "Download file");
+        big.className = "primary";
+        if (why === REPLACED || why === STOPPED) big.addEventListener("click", function () { location.reload(); });
+        else if (!other) big.addEventListener("click", function () { download(r, status, meta, more); });
+        card.append(ic, el("h2", "", name), el("p", "", what + " · " + size(r.size)), el("p", "no-preview", why), big);
         box.appendChild(card);
         return box;
       }
       let full = null;
       const pane = preview(r, k, name, function (t) { infoEl.textContent = t; }, function (why) {
         if (!pane.isConnected) return;
+        if (r.play) letGo(r.play);
         if (pane.classList.contains("full")) full.click(); // leave full screen first
         full.remove();
         infoEl.textContent = "";
@@ -738,7 +927,7 @@ if (typeof document !== "undefined") {
         actions.appendChild(full);
         page.appendChild(pane);
       } else {
-        page.appendChild(otherCard("No preview for " + (OTHER[ext] ? what.replace(/ file$/, "") + " files" : "this kind of file") + " yet"));
+        page.appendChild(otherCard(r.why || "No preview for " + (OTHER[ext] ? what.replace(/ file$/, "") + " files" : "this kind of file") + " yet"));
       }
       const made = el("a", "pf-made");
       made.href = REPO_URL;
@@ -751,6 +940,36 @@ if (typeof document !== "undefined") {
       document.title = name + " · orch";
       document.body.className = "pf-body";
       document.querySelector(".shell").replaceWith(page);
+    }
+
+    // Loads what the preview of an OPF2 file needs, and no more. Returns the kind to show.
+    async function load(r, k, progress) {
+      const need = needs(k.kind);
+      r.content = new Uint8Array(0);
+      if (need !== "text" && tooBigHere(r) && !(await worker())) { r.why = OTHER_BROWSER; return { kind: "", ext: k.ext }; }
+      if (need === "none") return k;
+      if (need === "stream") {
+        r.play = await handOver(r, r.id, MIME[k.ext], "play");
+        if (r.play) return k;
+        return loadParts(r, k, progress);
+      }
+      const n = need === "text" ? Math.min(r.size, TEXT_CAP + 1) : r.size;
+      const all = new Uint8Array(n);
+      if (need === "text") {
+        const pieces = PIECES.reader(r.file, ask, 0, n - 1, { start: r.start });
+        let at = 0;
+        for (let b = n ? await pieces.next() : null; b; b = await pieces.next()) { all.set(b, at); at += b.length; }
+      } else {
+        await collect(r, ask, (b, at) => all.set(b, at), progress);
+      }
+      r.content = all;
+      return k;
+    }
+    async function loadParts(r, k, progress) {
+      const parts = [];
+      await collect(r, ask, (b) => parts.push(new Blob([b])), progress);
+      r.parts = parts;
+      return k;
     }
 
     async function main() {
@@ -769,28 +988,61 @@ if (typeof document !== "undefined") {
       }
       const id = location.pathname.split("/").filter(Boolean)[1];
       if (globalThis.OrchLook) globalThis.OrchLook.fileHeader(id);
-      let res, blob;
-      try {
-        ({ res, blob } = await loadBlob((from, to) =>
-          fetch("/f/" + encodeURIComponent(id) + "/blob", { cache: "no-store", headers: { Range: "bytes=" + from + "-" + to } })));
-      } catch (e) {
+      ask = (from, to, signal) =>
+        fetch("/f/" + encodeURIComponent(id) + "/blob", { cache: "no-store", signal, headers: { Range: "bytes=" + from + "-" + to } });
+      const offline = function () {
         show("link", "Couldn’t load the file", "You may be offline. Check your connection and try again.");
-        return retryButton();
+        retryButton();
+      };
+      const progress = function (got, all) {
+        if (all < 8 * 1048576) return;
+        clearTimeout(slow);
+        $("msg").textContent = "Loading " + ofSize(got, all);
+      };
+      let part;
+      try {
+        part = await firstPart(ask);
+      } catch (e) {
+        return offline();
       }
+      const res = part.res;
       if (res.status === 410) return show("clock", "This file has expired", "It is no longer available. Ask the sender to share it again.");
       if (res.status === 503) {
         show("clock", "This file is temporarily unavailable", "Try again in a few minutes.");
         return retryButton();
       }
       if (!res.ok) return show("link", "This file isn’t available", "Check the link or ask the sender for a new one.");
-      let r;
+      let r, blob;
+      const inPieces = PIECES.isPieces(part.first);
+      if (!inPieces) {
+        try {
+          blob = await loadBlob(ask, part, progress);
+        } catch (e) {
+          return offline();
+        }
+      }
       try {
-        r = await decryptBlob(blob, m[1]);
+        if (inPieces) {
+          const o = await PIECES.open(part.first, part.total, b64urlToBytes(m[1]));
+          r = { header: o.header, file: o.file, size: o.file.size, start: part.first, id };
+        } else {
+          r = await decryptBlob(blob, m[1]);
+          r.size = r.content.length;
+        }
       } catch (e) {
         return show("link", "This link doesn’t open the file", "It may have been cut short or changed. Ask the sender for a new link.");
       }
-      clearTimeout(slow);
       let k = previewKind(r.header.name, r.header.type);
+      if (inPieces) {
+        try {
+          k = await load(r, k, progress);
+        } catch (e) {
+          if (e.message !== PIECES.CHANGED) return offline();
+          show("link", "This file was changed", REPLACED);
+          return retryButton();
+        }
+      }
+      clearTimeout(slow);
       if (k.kind === "bundle") {
         try {
           r.bundle = unbundle(r.content);

@@ -199,6 +199,16 @@ def test_live_marker_keeps_the_work_check_hook_silent(tmp_path):
     assert r.returncode == 3
 
 
+def test_live_marker_keeps_the_protected_check_hook_silent(tmp_path):
+    """ORCH-5598: the before-command hook (protected-check --hook) exits 0, no words, while orch updates."""
+    orch_entry.marker_path(tmp_path).write_text(str(os.getpid()))
+    run = "import sys, orch_entry; sys.argv = ['orch', {}]; sys.exit(orch_entry.main())"
+    r = _entry(tmp_path, run.format("'protected-check', '--hook', 'claude'"))
+    assert r.returncode == 0 and r.stdout == "" and r.stderr == ""
+    r = _entry(tmp_path, run.format("'protected-check'"))  # by hand: still says updating
+    assert r.returncode == 3 and "still updating" in r.stderr
+
+
 def test_live_marker_says_the_finishers_step_and_time(tmp_path):
     """ORCH-1794: while the finisher works, the answer names its step and how long it runs."""
     import json
@@ -337,8 +347,13 @@ def test_wait_ends_with_the_refusal_and_hooks_never_wait(monkeypatch, tmp_path):
     monkeypatch.setenv("ORCH_UPDATE_WAIT", "60")
     monkeypatch.setattr(sys, "argv", ["orch", "protected-check", "--hook", "claude"])
     began = time.monotonic()
+    assert orch_entry.main() == 0  # ORCH-5598: a tool's hook is silent while orch updates
+    assert time.monotonic() - began < 5  # and answers at once
+    # a --hook call the entry does not know as a tool's hook (a flag before the word): refused, never waits
+    monkeypatch.setattr(sys, "argv", ["orch", "--json", "protected-check", "--hook", "claude"])
+    began = time.monotonic()
     assert orch_entry.main() == 3
-    assert time.monotonic() - began < 5  # a tool's hook answers at once
+    assert time.monotonic() - began < 5
     for bad, want in (("x", orch_entry.default_wait()), ("-3", 0.0), ("9999", 600.0)):
         monkeypatch.setenv("ORCH_UPDATE_WAIT", bad)
         assert orch_entry.wait_limit() == want

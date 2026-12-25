@@ -103,6 +103,10 @@ module.exports = {
     };
     const id = keep('weather', { csp: { connectDomains: [API] } }, { refresh: { title: 'Refresh', read_only: true }, book: { title: 'Book a trip', read_only: false } });
     const other = keep('other', {}, {});
+    // the answer it stands on, with the person's yes: the calls of an app need both
+    const tid = 't_sandbox1', aid = '0'.repeat(20) + '-' + 'a'.repeat(8), kept = path.join(workspace, '.orch', 'local', 'mcp-answers', tid);
+    fs.mkdirSync(kept, { recursive: true });
+    fs.writeFileSync(path.join(kept, aid + '.json'), JSON.stringify({ at: '2026-12-24T10:00:00Z', server: 'weather', tool: 'forecast', app: id, choice: 'once' }));
     await open('#chat');
     // every address outside this dashboard is answered here, and written down
     const base = new URL(page.url()).origin, out = [];
@@ -110,15 +114,15 @@ module.exports = {
       out.push(r.request().url());
       return r.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: '{"ok":1}' });
     });
-    await page.evaluate(([a, b]) => {
+    await page.evaluate(([a, b, ticket, answer]) => {
       const box = i => { const d = document.createElement('div'); d.id = i; document.body.append(d); return d; };
       window.ct = { links: [], suggested: [], tools: [], yes: false };
       const hooks = { ctx: () => ({ theme: 'light' }), server: caServerCall, suggest: t => ct.suggested.push(t),
         confirmLink: async l => { ct.links.push(l.shown); return false; }, confirmTool: async t => { ct.tools.push(t.title); return ct.yes; } };
       const result = text => ({ content: [{ type: 'text', text }] });
-      ct.a = caMount(box('ct-app'), { id: a, server: 'weather', tool: 'forecast', input: { city: 'Bern' }, result: result('Bern 3°C') }, hooks);
+      ct.a = caMount(box('ct-app'), { id: a, ticket, answer, server: 'weather', tool: 'forecast', input: { city: 'Bern' }, result: result('Bern 3°C') }, hooks);
       ct.b = caMount(box('ct-other'), { id: b, server: 'other', tool: 'x', result: result('Other') }, hooks);
-    }, [id, other]);
+    }, [id, other, tid, aid]);
     await page.frameLocator('#ct-app iframe').locator('#t').filter({ hasText: 'Bern 3°C' }).waitFor({ timeout: 15000 });
     await page.frameLocator('#ct-other iframe').locator('#t').filter({ hasText: 'Other' }).waitFor({ timeout: 15000 });
     const height = (box, px) => page.waitForFunction(([b, h]) => document.querySelector(b + ' iframe').style.height === h, [box, px], { timeout: 5000 });

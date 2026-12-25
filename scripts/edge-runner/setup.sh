@@ -110,6 +110,29 @@ if [ "${1:-}" = register ]; then
     if [ -t 0 ]; then printf 'Runner registration token (from GitHub, not stored): '; IFS= read -rs TOKEN; echo
     else IFS= read -r TOKEN || true; fi
     [ -n "${TOKEN:-}" ] || { echo "No token; stopped. Run it again with the token on stdin." >&2; exit 1; }
+    # GitHub's config.sh takes the token only as an argument, and every program on this machine can read the arguments
+    # of a running one: a job could sign up a runner of its own with it (ORCH-5170). So no job runs meanwhile:
+    # with one running this ends here (ORCH_SETUP_FORCE=1 stops the job instead), then every runner stops and so does
+    # whatever a job left running. The runners that have a sign-up start again below, also when this fails.
+    if [ "${ORCH_SETUP_FORCE:-}" != 1 ] && pgrep -x Runner.Worker >/dev/null 2>&1; then
+      echo "A CI job is running on orch edge right now; register again when every runner is idle (or ORCH_SETUP_FORCE=1)." >&2
+      exit 1
+    fi
+    restart_known() {
+      local k
+      for k in $(seq 1 "$N"); do
+        [ ! -f "$B/creds$(sfx_of "$k")/.runner" ] || systemctl start "orch-edge-runner-loop$(sfx_of "$k").service" || true
+      done
+    }
+    trap restart_known EXIT
+    stop_all
+    for k in 1 2 3 4 5 6 7 8 9; do
+      U=$(user_of "$k"); uid=$(id -u "$U" 2>/dev/null) || continue
+      systemctl stop "user@$uid.service" 2>/dev/null || true   # the loop starts a fresh one before each job
+      pkill -KILL -u "$U" 2>/dev/null || true
+      for _ in 1 2 3 4 5; do pgrep -u "$U" >/dev/null 2>&1 || break; sleep 1; done
+      if pgrep -u "$U" >/dev/null 2>&1; then echo "Programs of $U are still running; stopped before the token was used." >&2; exit 1; fi
+    done
     for k in $todo; do
       U=$(user_of "$k"); S=$(sfx_of "$k")
       systemctl stop "orch-edge-runner-loop$S.service" "orch-edge-runner$S.service" 2>/dev/null || true
@@ -132,11 +155,25 @@ if [ "${1:-}" = register ]; then
     "$B/runner-loop.sh" --check "$k"
     systemctl enable --now "orch-edge-runner-loop$S.service"
   done
+  trap - EXIT
   echo "Done. $N runner(s) ($NAME, $NAME-2 ...) run; GitHub shows them under Settings > Actions > Runners as Idle within a minute."
   echo "It takes the Linux jobs once the repository variable EDGE_RUNNER is orch-edge (docs/ci-checks.md)."
   exit 0
 fi
 [ -z "${1:-}" ] || { echo "usage: sudo bash $0 [register]" >&2; exit 2; }
+
+# Memory, worked out before anything is stopped (a refused count must leave the runners as they are): the machine
+# minus 1.5 GB (relay, publish and hub test services, the system) for the runners. A job's user
+# services (only the Services run starts some, one job per run) get a cap of their own, outside the runners': 1.5 GB
+# for one runner, 1 GB for several, counted once. The rest is one shared pool (the slice orch-edge-runners.slice):
+# the runners together never take more, but one heavy job (the relay build: one rustc takes 1.6 GB) may use most of
+# it while the others run light tests. An even split (1.8 GB each with 3) killed rustc (ORCH-1126 measured run).
+MEM_MB=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo)
+if [ "$N" = 1 ]; then USER_MB=1536; else USER_MB=1024; fi
+POOL_MB=$(( MEM_MB - 1536 - USER_MB ))
+[ $(( POOL_MB / N )) -ge 1024 ] || { echo "$N runners leave each less than 1 GB of memory; use a lower ORCH_RUNNER_COUNT." >&2; exit 1; }
+RUN_MAX=$POOL_MB; [ "$RUN_MAX" -gt 5120 ] && RUN_MAX=5120
+RUN_MAX=${RUN_MAX}M; POOL_MAX=${POOL_MB}M; USER_MAX=${USER_MB}M
 
 # a running job is never killed by a re-install: stopping the runners would fail it in the middle (22 Nov: a re-install
 # failed three jobs of the release keeper's test run). ORCH_SETUP_FORCE=1 stops them anyway. A job GitHub hands a
@@ -149,18 +186,6 @@ fi
 stop_all
 no_online_discard
 journal_warning
-
-# Memory: the machine minus 1.5 GB (relay, publish and hub test services, the system) for the runners. A job's user
-# services (only the Services run starts some, one job per run) get a cap of their own, outside the runners': 1.5 GB
-# for one runner, 1 GB for several, counted once. The rest is one shared pool (the slice orch-edge-runners.slice):
-# the runners together never take more, but one heavy job (the relay build: one rustc takes 1.6 GB) may use most of
-# it while the others run light tests. An even split (1.8 GB each with 3) killed rustc (ORCH-1126 measured run).
-MEM_MB=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo)
-if [ "$N" = 1 ]; then USER_MB=1536; else USER_MB=1024; fi
-POOL_MB=$(( MEM_MB - 1536 - USER_MB ))
-[ $(( POOL_MB / N )) -ge 1024 ] || { echo "$N runners leave each less than 1 GB of memory; use a lower ORCH_RUNNER_COUNT." >&2; exit 1; }
-RUN_MAX=$POOL_MB; [ "$RUN_MAX" -gt 5120 ] && RUN_MAX=5120
-RUN_MAX=${RUN_MAX}M; POOL_MAX=${POOL_MB}M; USER_MAX=${USER_MB}M
 
 echo "== 1/6 packages"
 export DEBIAN_FRONTEND=noninteractive

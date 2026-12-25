@@ -578,7 +578,42 @@ def _external_note(drv, spec) -> str | None:
     return note
 
 
+def _share_port_note(root: Path, rec: dict) -> str | None:
+    """services add: the command names a port of the range folders are shared on, but the service was given no
+    --port, so orch does not know the port is in use (ORCH-5305: a share then lost its port to such a service)."""
+    if rec.get("port") is not None:
+        return None
+    from . import share
+
+    try:
+        ports = set(share.settings(root)["ports"])
+    except Refused:  # sharing is not set up here: no range to compare with
+        return None
+    named = {int(n) for a in rec["command"] for n in re.findall(r"(?<![\w.])\d{4,5}(?![\w.])", a)}
+    hit = sorted(named & ports)
+    if not hit:
+        return None
+    return (
+        f"Its command names port {hit[0]}, one of the ports orch shares folders on (share_ports), but it was added "
+        f"without --port, so orch cannot see that it uses the port. Add it again with --port {hit[0]}: "
+        f"orch services remove {rec['id']}, then the same orch services add with --port {hit[0]}."
+    )
+
+
+def _person_only_at_login() -> None:
+    """ORCH-5172: a job that starts at login runs outside any helper run, and orch pause does not stop it."""
+    from orch import tickets
+
+    if tickets.agent_tool() or os.environ.get("ORCH_RUN"):
+        raise Refused(
+            "Only a person makes a service start at login. Add it without --auto, or ask them on your "
+            "ticket with orch ask."
+        )
+
+
 def cmd_add(args, root: Path) -> int:
+    if args.auto:
+        _person_only_at_login()
     sid = store.check_id(args.id)
     if store.exists(root, sid):
         raise Refused(f"There is already a service {sid}. Pick another id, or remove it first.")
@@ -608,11 +643,11 @@ def cmd_add(args, root: Path) -> int:
     spec = _spec(root, rec, wid)
     _refuse_protected(drv, spec)
     store.create(root, rec)  # refused when a second add of the same id got there first
-    old_log = store.set_aside_old_log(root, sid, wid)  # a re-used id starts with an empty log (ORCH-1131)
-    spec.log.parent.mkdir(parents=True, exist_ok=True)
     try:
+        old_log = store.set_aside_old_log(root, sid, wid)  # a re-used id starts with an empty log (ORCH-1131)
+        spec.log.parent.mkdir(parents=True, exist_ok=True)
         drv.install(spec)
-    except Refused:
+    except (Refused, OSError):  # nothing half-added stays: the id is free for the next try
         store.delete(root, sid)
         raise
     store.mark(root, sid, False)
@@ -639,7 +674,8 @@ def cmd_add(args, root: Path) -> int:
         nxt = f"Added {rec['name']}. Start it: orch services start {sid}"
     if old_log is not None:
         nxt += f"\nIt starts with an empty log; the log of the earlier service {sid} was moved to {_shown_log(root, old_log)}."
-    return _emit_kept(args, drv, {"service": row, "next": nxt}, nxt, _external_note(drv, spec))
+    note = " ".join(x for x in (_external_note(drv, spec), _share_port_note(root, rec)) if x) or None
+    return _emit_kept(args, drv, {"service": row, "next": nxt}, nxt, note)
 
 
 def _emit_kept(args, drv, data: dict, text: str, note: str | None = None) -> int:
@@ -657,6 +693,8 @@ def cmd_simple(args, root: Path, verb: str, sid: str) -> int:
     if verb == "adopt":
         return cmd_adopt(args, root, sid)
     rec = store.get(root, sid)
+    if verb == "auto-on":
+        _person_only_at_login()
     if verb in ("important-on", "important-off"):  # only the record changes: no driver, the job keeps running
         want = verb == "important-on"
         if bool(rec.get("important")) != want:
@@ -673,6 +711,7 @@ def cmd_simple(args, root: Path, verb: str, sid: str) -> int:
             row = _row(root, rec, None)
         return _emit(args, {"service": row, "next": nxt}, nxt)
     if verb == "remove" and rec.get("adopted") is not None:  # orch did not make its entry: only forget it
+        watch.drop_question(root, rec)
         store.delete(root, rec["id"])
         nxt = f"{rec['name']} is no longer managed by orch; the job itself is left as it is on this computer."
         return _emit(args, {"removed": rec["id"], "forgotten": True, "next": nxt}, nxt)
@@ -696,6 +735,7 @@ def cmd_simple(args, root: Path, verb: str, sid: str) -> int:
     if verb == "remove":
         spec = _spec(root, rec, wid, strict=False)
         drv.uninstall(spec)
+        watch.drop_question(root, rec)
         try:
             store.delete(root, sid)
         except OSError as e:  # the job is gone, its record is not: say so instead of a silent half-remove

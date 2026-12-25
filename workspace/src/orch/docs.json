@@ -334,7 +334,8 @@
    ],
    "good": [
     "orch refuses evidence that contains a password or key, and refuses a question that asks you for one.",
-    "When a check it ran fails twice on the same task, the ticket moves up to the big model by itself."
+    "When a check it ran fails twice on the same task, the ticket moves up to the big model by itself.",
+    "Every helper reads the rules of this workspace first: its services, people and style. Once a week a helper checks the lines nobody looked at for 4 weeks."
    ],
    "related": [
     "questions",
@@ -368,6 +369,10 @@
      [
       ".orch/run/logs/",
       "what each helper run printed"
+     ],
+     [
+      ".orch/workspace-rules.md",
+      "the rules of this workspace (orch rules show)"
      ]
     ],
     "live": [
@@ -525,7 +530,7 @@
        "then": "Smaller model"
       },
       {
-       "if": "A draft or design, several tickets in one, or 8 or more open tasks",
+       "if": "A draft or design, or 8 or more open tasks",
        "then": "Big model"
       }
      ]
@@ -846,7 +851,8 @@
     }
    ],
    "good": [
-    "Chat is one conversation per workspace; a new day starts at 04:00."
+    "Chat is one conversation per workspace; a new day starts at 04:00.",
+    "A ticket has one chat: Live, its space, the Chat page and Review show the same conversation."
    ],
    "related": [
     "new-ticket"
@@ -882,7 +888,7 @@
      "branch": [
       {
        "if": "After 45 seconds",
-       "then": "A nudge"
+       "then": "A reminder"
       },
       {
        "if": "Still idle later",
@@ -935,6 +941,20 @@
      ]
     },
     {
+     "who": "orch",
+     "text": "Triage looks at the ticket list every night",
+     "branch": [
+      {
+       "if": "Only the merge is left, all steps are done, or its wait is over",
+       "then": "It moves the ticket, with a line and Undo"
+      },
+      {
+       "if": "A wait on Backlog, a closed parent, 14 quiet days, or two that look alike",
+       "then": "One card asks you"
+      }
+     ]
+    },
+    {
      "who": "helper",
      "text": "One manager helper per workspace is always there",
      "detail": "It keeps its conversation across stops and never waits its turn.",
@@ -961,6 +981,10 @@
      [
       "orch wait <id> --until <time>",
       "wake a ticket later"
+     ],
+     [
+      "orch triage",
+      "tidy the ticket list now (--undo puts it back)"
      ],
      [
       "orch manager status",
@@ -1249,7 +1273,8 @@
     "A helper can add a server, but only a person gives the OK and signs in.",
     "A tool's own account connectors (from its web account) are off in helper runs until you turn them on on the Skills page.",
     "A server set up inside a helper tool can move in with its key. The tool's own copy still works outside orch until you remove it there.",
-    "The Skills page shows each server's source, its one sign-in state and which tools get it."
+    "The Skills page shows each server's source, its one sign-in state and which tools get it.",
+    "Some servers can show a small app in a Chat answer. Chat asks you first and names every address the app can reach; orch asks again before the app opens a link or changes something."
    ],
    "related": [
     "safety",
@@ -1295,6 +1320,10 @@
      [
       ".orch/run/mcp-calls/",
       "one line per tool call, kept 30 days; never contents"
+     ],
+     [
+      ".orch/local/mcp-app-servers.json",
+      "which servers' apps show without asking, and for which addresses"
      ]
     ]
    }

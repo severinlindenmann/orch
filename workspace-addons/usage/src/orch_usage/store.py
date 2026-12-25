@@ -390,12 +390,22 @@ def _still_there(folder: str, key: str | None) -> bool:
 
 
 def load(root: Path) -> dict:
-    """{"accounts": [...] (in order), "together": [...], "unreadable": n, "kept": [...], "others": [...]}. A bad
-    file or row is counted, never rewritten: "kept" holds the rows that could not be read, as they were, so a
-    change writes them back untouched. "others": the accounts of other workspaces on this computer (ORCH-2746),
-    never shown, offered or changed here; written back untouched too."""
+    """{"accounts": [...] (in order), "together": [...], "unreadable": n, "kept": [...], "others": [...],
+    "damaged": bool}. A bad file or row is counted, never rewritten: "kept" holds the rows that could not be read,
+    as they were, so a change writes them back untouched. "damaged": the file as a whole could not be read, so
+    nothing of it can be written back (change_all refuses). "others": the accounts of other workspaces on this
+    computer (ORCH-2746), never shown, offered or changed here; written back untouched too. "kept_together": the
+    limits over all accounts of a provider that could not be read, written back untouched as well."""
     p = ensure(root) / "accounts.json"
-    out = {"accounts": [], "together": [], "unreadable": 0, "kept": [], "others": []}
+    out = {
+        "accounts": [],
+        "together": [],
+        "unreadable": 0,
+        "kept": [],
+        "others": [],
+        "kept_together": [],
+        "damaged": False,
+    }
     box = _DRY.get()
     if box is not None and box["data"] is not None:
         data = copy.deepcopy(box["data"])  # a dry run reads what it changed so far
@@ -405,14 +415,14 @@ def load(root: Path) -> dict:
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            out["unreadable"] = 1
+            out["unreadable"], out["damaged"] = 1, True
             return out
     if (
         not isinstance(data, dict)
         or data.get("schema") != SCHEMA
         or not isinstance(data.get("accounts"), list)
     ):
-        out["unreadable"] = 1
+        out["unreadable"], out["damaged"] = 1, True
         return out
     here, key = workspace_id(root), workspace_key(root)
     for a in data["accounts"]:
@@ -438,6 +448,8 @@ def load(root: Path) -> dict:
             out["together"].append({"provider": t["provider"], "limit": t["limit"]})
         else:
             out["unreadable"] += 1
+            if not _check_together(t):  # kept as it was found (a second limit of one provider is dropped)
+                out["kept_together"].append(t)
     _renumber(out["accounts"])  # in memory only; written with the next change
     return out
 
@@ -485,15 +497,20 @@ def _lock(root: Path):
 
 
 def _write_accounts(
-    root: Path, accounts: list[dict], together: list[dict] | None = None, kept: list | None = None
+    root: Path,
+    accounts: list[dict],
+    together: list[dict] | None = None,
+    kept: list | None = None,
+    kept_together: list | None = None,
 ) -> None:
-    """`kept`: rows that could not be read, written back after the accounts exactly as they were found."""
+    """`kept`: rows that could not be read, written back after the accounts exactly as they were found;
+    `kept_together`: the same for the limits over all accounts of a provider."""
     from orch import statefile  # the core, imported when used (Usage starts fast)
 
     d = usage_dir(root)
     doc: dict = {"schema": SCHEMA, "accounts": accounts + list(kept or [])}
-    if together:
-        doc["together"] = together
+    if together or kept_together:
+        doc["together"] = list(together or []) + list(kept_together or [])
     box = _DRY.get()
     if box is not None:
         box["data"] = copy.deepcopy(doc)
@@ -516,6 +533,25 @@ def _append_history(root: Path, rows: list[dict]) -> None:
     from . import rulelines
 
     rulelines.record_rows(root, rows)  # the one rules log of this workspace (ORCH-4334); never raises
+
+
+# History lines that name their account themselves ("switched to anna")
+_NAMES_ITS_ACCOUNT = (
+    "switched to ",
+    "would switch to ",
+    "could not switch to ",
+    "another program switched to ",
+    "stopped switching: ",
+)
+
+
+def history_words(row: dict) -> str:
+    """One history line as a person reads it (page, `orch usage history`, the rules log): "anna: turned off", and
+    without the name in front when the line is about no single account or names it itself."""
+    what, label = str(row.get("what") or "").strip(), str(row.get("label") or "Usage")
+    if label == "Usage" or what.startswith(_NAMES_ITS_ACCOUNT):
+        return what[:1].upper() + what[1:]
+    return f"{label}: {what}"
 
 
 def _line(who: str, what: str, account: dict, before, after, at: datetime | None = None) -> dict:
@@ -542,7 +578,13 @@ def change_all(root: Path):
     """Like change(), with the whole file: yields ({"accounts", "together"}, history_rows)."""
     with _lock(root):
         d = load(root)
-        if d["unreadable"] and (usage_dir(root) / "accounts.json").exists() and not d["accounts"]:
+        # Refused only when a write would lose something: the whole file cannot be read, or (with no account to
+        # show for it) something counted unreadable is not kept (a second limit of one provider). A row that
+        # cannot be read is written back as it was, so it never stops a change.
+        lost = d["damaged"] or (
+            not d["accounts"] and d["unreadable"] > len(d["kept"]) + len(d["kept_together"])
+        )
+        if lost and (usage_dir(root) / "accounts.json").exists():
             raise Refused(
                 f"The Usage accounts file could not be read. Fix or move {usage_dir(root) / 'accounts.json'}, then try again."
             )
@@ -552,7 +594,9 @@ def change_all(root: Path):
         yield doc, rows
         _renumber(doc["accounts"])
         if json.dumps(doc, sort_keys=True) != before or rows:
-            _write_accounts(root, doc["accounts"], doc["together"], d["others"] + d["kept"])
+            _write_accounts(
+                root, doc["accounts"], doc["together"], d["others"] + d["kept"], d["kept_together"]
+            )
             _append_history(root, rows)
 
 
@@ -950,13 +994,15 @@ def set_limit(
             + " or ".join(PERIOD_WORDS[p] for p in allowed_periods(a))
             + "."
         )
+    same = [x for x in limits if x["period"] == period]
     if period == "until" and value is not None and not until:
-        raise Refused("Say until when it counts: --until YYYY-MM-DD.")
+        if not same:
+            raise Refused("Say until when it counts: --until YYYY-MM-DD.")
+        until = same[0]["until"]  # a new number for the limit it has: the date stays
     if until and period != "until":
         raise Refused(
             "--until only goes with a limit that counts until a date. To make this limit temporary use --end <date>."
         )
-    same = [x for x in limits if x["period"] == period]
     if value is None:
         if not same:
             raise Refused(f"{a['label']} has no {PERIOD_WORDS[period]} {noun}. Nothing changed.")
@@ -967,8 +1013,10 @@ def set_limit(
         if period == "until":
             lim["until"] = until
         if same:
-            if period == "month" and same[0].get("since"):
-                lim["since"] = same[0]["since"]  # a new number keeps the credit's reset day
+            if period in ("month", "until") and same[0].get("since"):
+                # a new number keeps the credit's reset day (month), or what the limit counted so far (until a
+                # date: `since` is when its count began)
+                lim["since"] = same[0]["since"]
             limits[limits.index(same[0])] = lim
         elif len(limits) >= MAX_LIMITS:
             raise Refused(
@@ -1030,6 +1078,10 @@ def set_period(
     if new == "until" and not until:
         raise Refused("Say until when it counts: --until YYYY-MM-DD.")
     lim = hit[0]
+    if new != of:
+        # `since` belongs to the period: a month's reset day, or when a limit until a date began to count. Kept
+        # across, a month's day (any day, also long ago) became the start of the new limit's count.
+        lim.pop("since", None)
     lim["period"] = new
     if new == "until":
         lim["until"] = until
@@ -1096,12 +1148,13 @@ def limits_words(rule: dict | None, subscription: bool = False, tz=None) -> str:
     return ", ".join(parts) or "no limit"
 
 
-def after_end(a: dict) -> str:
-    """What a temporary rule falls back to when it ends (expire), in words: 'then stops at 90% (week)' (ORCH-3852)."""
-    return f"then {limits_words(a.get('prev'), a['type'] == 'subscription')}"
+def after_end(a: dict, tz=None) -> str:
+    """What a temporary rule falls back to when it ends (expire), in words: 'then stops at 90% (week)' (ORCH-3852).
+    `tz`: the workspace's zone (when.zone), for the last day of a limit until a date."""
+    return f"then {limits_words(a.get('prev'), a['type'] == 'subscription', tz)}"
 
 
-def set_end(a: dict, rows: list[dict], who: str, end: str | None, said: str = "") -> None:
+def set_end(a: dict, rows: list[dict], who: str, end: str | None, said: str = "", tz=None) -> None:
     """End the current rule at a time; it then falls back to the rule before its last change (the history line says
     to what; the owner kept this on ORCH-3852). None: no end.
     `said`: the end in the workspace's words for the history line ('2026-11-19 08:00')."""
@@ -1117,7 +1170,7 @@ def set_end(a: dict, rows: list[dict], who: str, end: str | None, said: str = ""
         return
     a["rule"]["ends"] = end
     if a["rule"] != old:
-        what = f"rule ends {said or local_text(end)}, {after_end(a)}"
+        what = f"rule ends {said or local_text(end, tz)}, {after_end(a, tz)}"
         rows.append(_line(who, what, a, old, copy.deepcopy(a["rule"])))
 
 
@@ -1174,10 +1227,11 @@ def set_on(a: dict, rows: list[dict], who: str, on: bool) -> None:
 
 
 def set_order(
-    accounts: list[dict], a: dict, rows: list[dict], who: str, place: int, end: str | None = None
+    accounts: list[dict], a: dict, rows: list[dict], who: str, place: int, end: str | None = None, tz=None
 ) -> None:
     """Move an account to a place (1 = used first). With an end, or while its rule is temporary, the place is part
-    of that temporary rule: when the rule ends the account goes back to its place before (expire)."""
+    of that temporary rule: when the rule ends the account goes back to its place before (expire).
+    `tz`: the workspace's zone (when.zone), for the day the history line names."""
     _renumber(accounts)
     n = len(accounts) if a.get("removed") else sum(1 for x in accounts if not x.get("removed"))
     if not 1 <= place <= n:
@@ -1204,7 +1258,7 @@ def set_order(
         if end:
             rule["ends"] = end
         a["rule"] = rule
-        what += f" until {last_day(a['rule']['ends'])}"
+        what += f" until {last_day(a['rule']['ends'], tz)}"
     accounts.remove(a)
     accounts.insert(place - 1, a)
     for i, x in enumerate(accounts, 1):

@@ -57,6 +57,7 @@ ALLOW = {
         "(.orch/run/dashboard/people.json) so no name is lost; a folder name, not the package"
     },
     "orch/config.py": {"focus": _FOLLOW_UP, "insights": _FOLLOW_UP},
+    "orch/settingsfile.py": {"focus": _FOLLOW_UP, "insights": _FOLLOW_UP},  # config.toml section names
     "orch/history.py": {"sync": _FOLLOW_UP},
     "orch/chat.py": {"automation": _FOLLOW_UP},
     "orch/people.py": {"dashboard": "LOCAL_VIA: via value of a dashboard line (tickets._env_via)"},
@@ -101,6 +102,7 @@ ALLOW = {
         "(before, the hint named it in every workspace, where the command is refused); follow-up like #837",
     },
     "orch/winfinish.py": {"services": _KEY},
+    "orch/workrules.py": {"services": "ORCH-4724: a heading of the workspace rules file; not the add-on"},
     "orch/skills.py": {"skills": _SKILLS},
     "orch/skillrender.py": {"skills": _SKILLS},
     "orch/relay.py": {"skills": _SKILLS},

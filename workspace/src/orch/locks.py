@@ -133,12 +133,23 @@ def _ticket_finished(root: Path, lock: dict) -> bool:
 # ---------------------------------------------------------------- take, free, list
 
 
-def _mine(lock: dict, ticket: str | None, pid: int | None) -> bool:
+def _mine(lock: dict, ticket: str | None, pid: int | None, by: str | None = None) -> bool:
     if lock.get("one_command"):  # a deploy that runs now: a second one waits, also of the same ticket
         return lock.get("pid") == os.getpid()
     if ticket and lock.get("ticket"):
         return lock["ticket"] == ticket
-    return bool(pid) and lock.get("pid") == pid
+    if pid:
+        return lock.get("pid") == pid
+    # ORCH-5152: a person who took it with no ticket takes it again (the time starts anew), never held up
+    # by their own lock
+    return (
+        not ticket
+        and bool(by)
+        and str(by).startswith("human:")
+        and not lock.get("ticket")
+        and not lock.get("pid")
+        and lock.get("by") == by
+    )
 
 
 def _try(root: Path, name: str, ticket: str | None, by: str, hold: float, me: int | None, command=False):
@@ -149,7 +160,7 @@ def _try(root: Path, name: str, ticket: str | None, by: str, hold: float, me: in
         if data is None:
             return None, None
         old = data.get(name)
-        if old and not _mine(old, ticket, me):
+        if old and not _mine(old, ticket, me, by):
             return old, None
         if old and command:
             return old, True

@@ -181,10 +181,10 @@ def test_links_get_one_view_from_the_core_module():
         "Pull request",
     )
     assert (camp["view"]["label"], camp["view"]["status"]) == (
-        "Reference",
+        "Link",
         "live",
     )  # its add-on is off: the state stays
-    assert internal["view"]["label"] == "Reference"
+    assert internal["view"]["label"] == "Link"
     snap = {"refs": [{"kind": "github-pr", "url": "https://github.com/a/b/pull/4", "status": "merged"}]}
     data.add_link_views([snap], [])  # a shared copy names no add-on
     assert (snap["refs"][0]["view"]["label"], snap["refs"][0]["view"]["status"]) == ("GitHub", "merged")
