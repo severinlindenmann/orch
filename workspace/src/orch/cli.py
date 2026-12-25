@@ -2735,6 +2735,12 @@ def run(args: argparse.Namespace) -> None:
             raise Refused(
                 "This new request from another workspace waits for your person's OK. Only they answer it."
             )
+        if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:allow":
+            # ORCH-5295: the Allow for a task, a start request or a command from outside is the person's
+            # (R3.2); a helper that answered the card itself gave it. Refused here, so the card stays open
+            raise Refused(
+                "This Allow for a task from another workspace waits for your person. Only they answer it."
+            )
         if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:webhook-hold":
             # ORCH-4404: a held webhook call is released or dropped only by the person
             raise Refused(
