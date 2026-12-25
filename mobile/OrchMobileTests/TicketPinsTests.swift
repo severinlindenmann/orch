@@ -40,6 +40,14 @@ final class TicketPinsTests: XCTestCase {
         XCTAssertEqual(TicketTabRules.line(key: nil, workspace: "Pilatus", state: ""), "Pilatus")
     }
 
+    func testAFinishedTicketSaysOnlyHowItEnded() {
+        var t = ticket("t_done", at: "2026-12-01T00:00:00Z")
+        XCTAssertEqual(TicketTabRules.state(t), "Working on it")
+        t = Ticket(id: t.id, workspace: t.workspace, workspaceName: t.workspaceName, ticket: t.ticket, title: t.title,
+                   text: "Q3 summary is ready. Have a look", status: .done, kind: "note", at: t.at, question: nil, key: nil, view: nil)
+        XCTAssertEqual(TicketTabRules.state(t), "Done")
+    }
+
     func testTheTabCanBeTheFirstOne() throws {
         let name = "ticket-tab-tests"
         let d = try XCTUnwrap(UserDefaults(suiteName: name))

@@ -62,14 +62,14 @@ struct TicketsView: View {
             ForEach(pins) { pin in
                 // the live ticket where the phone still has it, else the title kept with the pin
                 let t = model.ticket(pin.workspace, pin.ticket)
-                row(pin.workspace, pin.ticket, title: t?.displayTitle ?? pin.title, key: t?.key ?? pin.key, state: t?.stateLine ?? "", section: "pinned",
+                row(pin.workspace, pin.ticket, title: t?.displayTitle ?? pin.title, key: t?.key ?? pin.key, state: t.map(TicketTabRules.state) ?? "", section: "pinned",
                     forgotten: t == nil ? pin : nil)
             }
         }
         if !recent.isEmpty {
             Eyebrow(text: TicketTabRules.recent).padding(.top, pins.isEmpty ? 0 : 8)
             ForEach(recent, id: \.id) { t in
-                row(t.workspace, t.ticket ?? "", title: t.displayTitle, key: t.key, state: t.stateLine, section: "recent")
+                row(t.workspace, t.ticket ?? "", title: t.displayTitle, key: t.key, state: TicketTabRules.state(t), section: "recent")
             }
         }
     }
@@ -82,7 +82,7 @@ struct TicketsView: View {
         if !here.isEmpty {
             Eyebrow(text: TicketTabRules.onThisPhone)
             ForEach(here) { r in
-                row(r.ticket.workspace, r.ticket.ticket ?? "", title: r.ticket.displayTitle, key: r.ticket.key, state: r.ticket.stateLine, section: "here")
+                row(r.ticket.workspace, r.ticket.ticket ?? "", title: r.ticket.displayTitle, key: r.ticket.key, state: TicketTabRules.state(r.ticket), section: "here")
             }
         }
         OlderTicketsSection(query: searched, hits: elsewhere) { hit in
@@ -111,5 +111,7 @@ struct TicketsView: View {
             Button(pinned ? TicketTabRules.unpin : TicketTabRules.pin, systemImage: pinned ? "pin.slash" : "pin") { model.togglePin(workspace, ticket) }
         }
         .accessibilityIdentifier("tickets-\(section)-\(workspace)|\(ticket)")
+        // a row is another one in each section: without this it kept the search result's identifier once listed again
+        .id("\(section)-\(workspace)|\(ticket)")
     }
 }

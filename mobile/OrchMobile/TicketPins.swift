@@ -41,6 +41,12 @@ enum TicketTabRules {
         return out
     }
 
+    /// The state in a few words: a finished ticket says only how it ended, not the start of its last message.
+    static func state(_ t: Ticket) -> String {
+        guard t.status == .done else { return t.stateLine }
+        return t.kind == "failure" ? "Did not work" : t.kind == "stopped" ? "Stopped" : "Done"
+    }
+
     /// "PIL-31 · Pilatus · Working on it"
     static func line(key: String?, workspace: String, state: String) -> String {
         [key ?? "", workspace, state].filter { !$0.isEmpty }.joined(separator: " · ")
