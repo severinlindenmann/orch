@@ -390,3 +390,19 @@ def test_a_planted_hard_link_or_a_huge_file_is_not_found(file_server, tmp_path, 
     assert _get(base, f"/api/space/{sid}/file/note.txt")[0] == 404
     monkeypatch.setattr(tickets, "ATTACH_MAX", 10)
     assert _get(base, f"/api/space/{sid}/file/wall.png")[0] == 404  # over the cap
+
+
+def test_a_file_name_with_umlauts_is_kept(tmp_path, act_orch):
+    """ORCH-5449: 'Offerte Zürich.pdf' reached orch as 'Offerte Z_rich.pdf'."""
+    files = [{"name": "Offerte Zürich.pdf", "data": base64.b64encode(b"%PDF-1.4 x").decode()}]
+    status, _text, _ = actions.run_op(
+        tmp_path,
+        str(act_orch),
+        "space.todo",
+        {"space": "s_abc123", "text": "Offer", "files": files},
+        session=True,
+    )
+    assert status == 200
+    call = json.loads((act_orch.parent / "calls.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    [picked] = [a.split("=", 1)[1] for a in call if a.startswith("--file=")]
+    assert Path(picked).name == "Offerte Zürich.pdf"

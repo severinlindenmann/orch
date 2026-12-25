@@ -14,7 +14,8 @@ In the dashboard, open **Spaces**.
    makes a to-do, a one-line item that is not a ticket yet. A pasted screenshot goes with it.
 3. Write **Space notes**: who it is for, what matters, what to avoid. Every helper in the space reads them first.
 4. Add rows to **Run now** and press **Start Run now**. Each to-do becomes a ticket and gets its own helper. You can
-   set one to run after another. Rows over the limit wait for a free helper.
+   set one to run after another. Rows over the limit wait for a free helper. A file that cannot go on the new ticket
+   stays in the space, on a to-do named "Files left over from ...".
 5. Questions from these tickets wait in the space's **Review** tab. Answer them there.
 6. When the topic is over, choose **Finish space**. Open tickets stay on the ticket list, and you can open the space
    again later.
@@ -90,7 +91,7 @@ when the ticket is finished, or when the lead stops.
 
 **Sub-tickets** are always in their parent's space. Add or move the parent.
 
-**Finishing** is refused while a helper works on a ticket of the space. A finished space takes no new work.
+**Finishing** is refused while a helper works on a ticket of the space. A finished space takes no new work, and its lead helper is stopped.
 
 | Thing | Limit |
 |---|---|
