@@ -3389,9 +3389,9 @@ QUEUED_SECONDS = 30.0  # a folder that never moves is looked through again after
 def _queued(root: Path) -> list[tuple[str, str, list[dict]]]:
     """(ticket id, pending file, its undelivered starts that wait for a slot) of every ticket that has one.
     ORCH-5790: every pending file is written as a new one put in the old one's place (runs._atomic), so the
-    folder's own time moves with each write. While it stands still for SETTLED_SECONDS the answer is the last one:
-    at rest the time and size of 4,500 files were taken once per waiting ticket and per page request. Windows
-    looks through the files each time, as before."""
+    folder's own time moves with each write. While it stands still the answer is the last one: at rest the
+    time and size of 4,500 files were taken once per waiting ticket and per page request. Windows looks
+    through the files each time, as before."""
     folder, now = os.fspath(runs.run_dir(root) / "pending"), time.time()
     sig = None
     if os.name != "nt":
@@ -3413,7 +3413,7 @@ def _queued(root: Path) -> list[tuple[str, str, list[dict]]]:
     if sig is None:
         _QUEUED.pop(folder, None)
     else:
-        _QUEUED[folder] = (sig, now, out)  # the stat from before the look: a write during it is seen next time
+        _QUEUED[folder] = (sig, now, out)  # the stat from before the look: a write during it is seen
     return out
 
 

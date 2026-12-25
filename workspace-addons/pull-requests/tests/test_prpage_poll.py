@@ -507,7 +507,9 @@ def test_a_pass_in_this_orch_reads_only_the_tickets_that_changed(prws, monkeypat
     read.clear()
     poll.once(prws, fetch=fake)
     assert read == []
-    add_ticket(prws, "t_aaaaa2", [{"url": PR.format(2)}], status="done")  # linked and finished between two passes
+    add_ticket(
+        prws, "t_aaaaa2", [{"url": PR.format(2)}], status="done"
+    )  # linked and finished between two passes
     poll.once(prws, fetch=fake)
     assert set(read) == {"t_aaaaa2"}
     assert poll.load(prws)["linked"][PR.format(2)]["id"] == "t_aaaaa2"

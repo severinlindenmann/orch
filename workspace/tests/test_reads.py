@@ -2,6 +2,8 @@
 (ORCH-102: one process per read made a state build take seconds while helpers ran)."""
 
 import json
+import os
+import time
 
 import pytest
 
@@ -306,7 +308,7 @@ def test_every_waiting_card_of_a_ticket_is_in_the_dashboard_read(proj, run):
 
 
 def test_a_read_in_the_worker_looks_at_the_ticket_files_once(proj, run, monkeypatch):
-    """ORCH-5790: is sync on, which tickets are hidden, which rows: each part of one read looked at all files."""
+    """ORCH-5790: is sync on, which tickets are hidden, which rows: each looked at every file."""
     from orch import cli, readworker, ticketindex
 
     run("init")

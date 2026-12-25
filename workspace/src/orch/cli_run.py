@@ -503,7 +503,7 @@ def status_of(root: Path, tid: str) -> tuple[dict, str]:
         # on every state build; the line read for each of them was 94% of that (1.6 s at 2,800 pending files)
         # and kept an idle dashboard near one full processor on a busy workspace.
         slots = any(i.get("via") == "slots" for i in queued)
-        # inside ticketindex.reuse() (a dashboard state build) once for all tickets that wait in it (ORCH-5790)
+        # inside ticketindex.reuse() (a dashboard state build) once for all that wait in it (ORCH-5790)
         line = ticketindex.once("line", root, lambda: _line(root)) if slots else []
         if tid in line:  # ORCH-2296: its start waits in line; say why, and who starts it
             data["line"] = _line_place(root, tid, line)

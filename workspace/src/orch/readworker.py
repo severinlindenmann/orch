@@ -42,8 +42,8 @@ from orch import procs
 RETIRE_AFTER = 2000  # answers per worker
 RETIRE_SECONDS = 1800  # seconds a worker lives at most
 IDLE_SECONDS = 600  # an idle worker (of any environment) is ended after this long without a read
-# ORCH-5790: the second and third worker of an environment help while reads come side by side. At rest one answers,
-# and each of the others only held 60 to 100 MB.
+# ORCH-5790: the second and third worker of an environment help while reads come side by side. At rest one
+# answers, and each of the others only held 60 to 100 MB.
 SPARE_SECONDS = 60
 STARTS = {
     "worker": 0,
@@ -295,7 +295,7 @@ def _answer(request: dict) -> dict:
         sys.argv = ["orch", *argv]
         from orch import cli, resident, ticketindex
 
-        # a read is one pass: it looks at the ticket files once (ORCH-5790). A poll may save something: as before
+        # a read is one pass: it looks at the ticket files once (ORCH-5790). A poll may save something
         one_look = contextlib.nullcontext() if resident.is_poll(argv) else ticketindex.reuse()
         with one_look, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cli.main(argv)

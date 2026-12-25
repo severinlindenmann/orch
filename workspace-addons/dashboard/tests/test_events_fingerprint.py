@@ -150,7 +150,7 @@ def test_an_ask_list_saved_by_hand_changes_the_revision(tmp_path):
 def test_a_quiet_watcher_looks_at_every_file_only_now_and_then(tmp_path, monkeypatch):
     """ORCH-5790: at 10,000 tickets the watcher took the time and size of every file again and again while nothing
     happened. A folder whose own time did not move got no new, replaced or removed file."""
-    import orch_dashboard.events as events
+    from orch_dashboard import events
 
     root = _ws(tmp_path)
     monkeypatch.setattr(events, "FULL_FACTOR", 10_000_000)  # never due by time in this test

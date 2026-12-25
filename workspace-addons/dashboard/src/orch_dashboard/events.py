@@ -256,7 +256,9 @@ class Revisions:
         while True:
             began = time.monotonic()
             files = {}
-            now = self._folders_mark()  # before the look at the files: a write during it moves a folder after this
+            now = (
+                self._folders_mark()
+            )  # before the look at the files: a write during it moves a folder after this
             if quiet >= QUIET_LOOKS and now == mark and began - full < min(FULL_MOST, FULL_FACTOR * took):
                 rev, files = self.seen, self.ticket_files
             else:

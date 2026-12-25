@@ -985,8 +985,8 @@ def test_run_stop_takes_a_waiting_start_out_of_the_line(proj, new_ticket, run):
 
 
 def test_a_quiet_pending_folder_is_not_looked_through_again(proj, new_ticket, monkeypatch):
-    """ORCH-5790: at rest every look at the line took the time and size of all 4,500 pending files, once per waiting
-    ticket. A settled folder whose own time did not move holds the files it held."""
+    """ORCH-5790: at rest every look at the line took the time and size of all 4,500 pending files, once
+    per waiting ticket. A settled folder whose own time did not move holds the files it held."""
     a, b, quiet = new_ticket("a"), new_ticket("b"), new_ticket("quiet")
     runs.pending_add(proj, quiet, "human:tester", "message", "hello")
     _in_line(proj, a)

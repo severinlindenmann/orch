@@ -426,10 +426,10 @@ def load_where(root: Path, keep, include_hidden: bool = False) -> list[dict]:
 
 
 class Kept:
-    """For a loop that needs a few fields of the same tickets again and again (ORCH-5790: the pull requests watcher
-    parsed every open ticket with its history each minute, also when nothing changed). `shape(ticket)` gives the
-    fields; it is kept while the ticket's file stays as it was and asked again when it changed. One thread only;
-    the caller does not change what it gets."""
+    """For a loop that needs a few fields of the same tickets again and again (ORCH-5790: the pull requests
+    watcher parsed every open ticket with its history each minute, also when nothing changed).
+    `shape(ticket)` gives the fields; it is kept while the ticket's file stays as it was and asked again
+    when it changed. One thread only; the caller does not change what it gets."""
 
     def __init__(self, shape):
         self.shape, self.have = shape, {}

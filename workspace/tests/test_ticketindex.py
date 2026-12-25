@@ -723,7 +723,7 @@ def test_what_a_loop_keeps_of_a_ticket_is_read_again_only_when_its_file_changed(
 
     def look():
         read.clear()
-        return [t["title"] for t in kept.read(proj, lambda r: r["status"] != "dropped")]
+        return sorted(t["title"] for t in kept.read(proj, lambda r: r["status"] != "dropped"))
 
     assert look() == ["Invoice export", "Monthly report"] and sorted(read) == sorted([a, b])
     assert look() == ["Invoice export", "Monthly report"] and read == []
