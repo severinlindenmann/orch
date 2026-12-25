@@ -1,5 +1,5 @@
 //! orch transcription service: speech to text with a self-hosted Whisper model (whisper.cpp).
-//! Used by the relay in place of Deepgram when it is set up (docs/transcription.md).
+//! The relay's only speech to text, once it is set up (docs/transcription.md).
 pub mod api;
 pub mod audio;
 pub mod clean;

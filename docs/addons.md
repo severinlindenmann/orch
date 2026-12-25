@@ -169,7 +169,7 @@ $ orch addon add pull-requests --yes
 $ orch pull-requests queue add <pull request url> --ticket <id>          # in line; the verdict goes on the ticket
 $ orch pull-requests queue add <pull request url> --ticket <id> --wait   # the same, and wait: exit 0 = merged
 $ orch pull-requests queue list
-$ orch pull-requests queue remove <pull request url>
+$ orch pull-requests queue remove <pull request url>   # also while it is being checked: its group ends, the others go on
 ```
 
 `queue add` starts the runner in the background; it stops when the queue is empty. A helper does not wait: it puts

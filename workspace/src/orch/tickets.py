@@ -385,11 +385,12 @@ def next_key(root: Path) -> str:
         last = _counter_last(root)
         from orch import ticketindex
 
-        for t in ticketindex.rows(root):  # the keys from the index, not every ticket file (ORCH-521)
-            m = _KEY_RE.match(str(t.get("key") or ""))
-            if m:
-                last = max(last, int(m.group(2)))
-        last = max(last, _highest_in_unlisted(root))  # a broken file still holds its number (ORCH-3978)
+        with ticketindex.reuse():  # one look at the ticket files for both reads (ORCH-5826)
+            for t in ticketindex.rows(root):  # the keys from the index, not every ticket file (ORCH-521)
+                m = _KEY_RE.match(str(t.get("key") or ""))
+                if m:
+                    last = max(last, int(m.group(2)))
+            last = max(last, _highest_in_unlisted(root))  # a broken file still holds its number (ORCH-3978)
         n = last + 1
         tmp = p.with_name(f"{p.name}.{secrets.token_hex(4)}.tmp")
         try:
@@ -2770,7 +2771,7 @@ def agent_stopped(
         left = waits_of(ticket)
         if left:  # ORCH-4656: one of several waits woke it; the run ended, it waits on the others again
             ticket["status"], ticket["waiting_on"] = "waiting", wait_head(left)
-            add_history(ticket, by, "Waiting again " + "; ".join(wait_words(w) for w in left))
+            add_history(ticket, by, "Waiting again " + "; ".join(wait_words(w, root) for w in left))
             return True
         if ticket.get("checklist") and children_wait(root, ticket):
             # ORCH-4615: its own steps are done and only its sub-tickets are open: it waits for them. As Ready
@@ -5866,6 +5867,11 @@ def ask(
             raise Refused(f"A group is a short name (at most {GROUP_MAX} characters) on a card.")
     if links is not None and card is None:
         raise Refused("Links go with a card.")
+    if any(len(o) > OPTION_MAX for o in options):
+        raise Refused(
+            f"An option is at most {OPTION_MAX} characters. "
+            "Shorten it and put the details in the question or on the ticket."
+        )
     if recommended is not None and options and recommended not in options:
         raise Refused(
             "The suggested answer must be one of the options. "
@@ -6200,6 +6206,9 @@ def space_report(root: Path, ticket, event: str, qid: str | None = None) -> None
 
 GROUP_MAX = 80
 BECAUSE_MAX = 200
+# One option of a question (ORCH-4882). A plain option is picked by its whole text, so this is also the
+# longest answer the ticket page and a phone send; every page takes what `orch ask` took, no rule of its own.
+OPTION_MAX = 2000
 FACTS_MAX = 4
 IDEAS_MIN, IDEAS_MAX = 2, 12  # ORCH-2186: a list to sort, short enough to sort in one sitting
 
@@ -6295,10 +6304,10 @@ def _release_wait(root: Path, tid: str, ticket: dict, qid: str) -> None:
             if ticket["status"] == "waiting":  # Working only while an agent runs; else Ready to go on
                 chat = hidden_kind(ticket) is not None  # the Chat and Manager tickets are never Working
                 ticket["status"] = "ready" if chat or not runs.running(root, tid) else "active"
-                _keep_waits_after_question(ticket, qid)
+                _keep_waits_after_question(ticket, qid, root)
 
 
-def _keep_waits_after_question(ticket: dict, qid: str) -> None:
+def _keep_waits_after_question(ticket: dict, qid: str, root: Path) -> None:
     """ORCH-5473: the settled question woke the ticket like any one of its waits (wake_wait): the other
     waits stay, said in the history, and count again when the run ends. A start-when question was about
     its own wait on the other ticket: that one ends with the answer, as it always did."""
@@ -6314,7 +6323,8 @@ def _keep_waits_after_question(ticket: dict, qid: str) -> None:
         ticket.pop("waits", None)
         return
     ticket["waits"], ticket[AFTER_RUN] = left, True
-    add_history(ticket, SYSTEM, f"{qid} is settled; it still waits {'; '.join(wait_words(w) for w in left)}")
+    still = "; ".join(wait_words(w, root) for w in left)
+    add_history(ticket, SYSTEM, f"{qid} is settled; it still waits {still}")
 
 
 def _start_when_again(ticket: dict, q: dict) -> str | None:
@@ -7040,7 +7050,7 @@ def wait(
             ticket["waits"] = ws
             ticket["waiting_on"] = wait_head(ws)
             ticket["status"] = "waiting"
-            line = note + (f", and {'; '.join(wait_words(x) for x in keep)}" if keep else "")
+            line = note + (f", and {'; '.join(wait_words(x, root) for x in keep)}" if keep else "")
             if gone:
                 replaced["words"] = "; ".join(wait_words(x, root) for x in gone)
                 line += f" (it replaced the wait {replaced['words']}: a ticket keeps one time)"
@@ -7140,7 +7150,7 @@ def _clear_one(
     if not any(match(x) for x in ws):
         raise Refused(
             f"{t.get('key') or t['id']} does not wait on that. It waits "
-            + ("; ".join(wait_words(x) for x in ws) if ws else "on nothing")
+            + ("; ".join(wait_words(x, root) for x in ws) if ws else "on nothing")
             + "."
         )
 
@@ -7167,8 +7177,8 @@ def _clear_one(
         add_history(
             ticket,
             by,
-            f"Wait {'; '.join(wait_words(x) for x in gone)} removed; it still waits "
-            + "; ".join(wait_words(x) for x in (left or [cur])),
+            f"Wait {'; '.join(wait_words(x, root) for x in gone)} removed; it still waits "
+            + "; ".join(wait_words(x, root) for x in (left or [cur])),
         )
 
     return apply_op(root, tid, op, by=by)[0]
@@ -7283,9 +7293,8 @@ def clear_wait_if(root: Path, tid: str, expected: dict, by: str, line: str = "Wa
             ticket.pop("waits", None)
         ticket["waiting_on"] = None
         ticket["status"] = back
-        add_history(
-            ticket, by, line + (f" (it still waits {'; '.join(wait_words(x) for x in left)})" if left else "")
-        )
+        still = "; ".join(wait_words(x, root) for x in left)
+        add_history(ticket, by, line + (f" (it still waits {still})" if left else ""))
         return True
 
     return apply_op(root, tid, op, by=by)[1] is True
