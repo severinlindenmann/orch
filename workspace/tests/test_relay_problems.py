@@ -470,6 +470,15 @@ def test_report_command_takes_the_ticket_key(proj, run):
     assert json.loads((Path(json.loads(out)["path"]) / "manifest.json").read_text())["scope"]["ticket"] == tid
 
 
+def test_a_sent_report_never_reads_as_not_sent_because_of_what_its_checks_found():
+    from orch import cli_report
+
+    res = {"about": "problem", "ref": "r-1", "path": "/x", "problems": ["relay_refused"], "ticket": None}
+    out = cli_report._text({**res, "shared": {"to": "relay.example.test", "id": "pb_1"}})
+    assert "Sent to the admin of relay.example.test." in out and "Not sent" not in out
+    assert "Found on this computer, noted in the report: relay_refused" in out
+
+
 def test_report_command_sends_to_the_connected_relay_with_its_kind(proj, run, srv, monkeypatch):
     from orch import addons
 
