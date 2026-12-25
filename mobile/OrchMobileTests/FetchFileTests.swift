@@ -17,7 +17,7 @@ final class FetchFileTests: XCTestCase {
         let wire = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONCoding.encoder.encode(r)) as? [String: Any])
         XCTAssertEqual(wire["load_file"] as? [String: String], ["name": "menu-open.jpg", "at": at])
         XCTAssertEqual(Set(wire.keys), ["to", "client_id", "ticket", "load", "load_file"])
-        XCTAssertTrue(MessageSigner.sendBodyKeys.contains("load_file"), "signed as the relay stores it")
+        XCTAssertTrue(MessageSigner.sendBodyKeys.contains("load_file"), "covered by the message key, as the relay stores it")
         r.load = nil; r.text = "hi"
         XCTAssertThrowsError(try r.validate(), "never on an ordinary message")
         r.load = true; r.text = nil; r.loadFile = .init(name: "")

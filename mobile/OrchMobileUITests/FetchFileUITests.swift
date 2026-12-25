@@ -50,12 +50,12 @@ final class FetchFileUITests: XCTestCase {
         XCTAssertTrue(files.waitForExistence(timeout: 10)); files.tap()
         XCTAssertTrue(app.buttons["info-away-offer-spring-fair.pdf"].waitForExistence(timeout: 10))
         snap(app, "files-4-list")
-        for (name, sign) in [("offer-spring-fair.pdf", "artifact-page-count"), ("price-table-walk.wav", "artifact-share"),
+        for (name, marker) in [("offer-spring-fair.pdf", "artifact-page-count"), ("price-table-walk.wav", "artifact-share"),
                              ("notes.txt", "artifact-share"), ("prices-2027.xlsx", "artifact-share-file")] {
             let row = app.buttons["info-away-\(name)"]
             app.revealWhole(row)
             row.tap()
-            let shown = sign == "artifact-page-count" ? app.staticTexts["artifact-subtitle"] : any(app, sign)
+            let shown = marker == "artifact-page-count" ? app.staticTexts["artifact-subtitle"] : any(app, marker)
             XCTAssertTrue(shown.waitForExistence(timeout: 15), name)
             XCTAssertFalse(any(app, "artifact-problem").exists, name)
             if name.hasSuffix(".pdf") {
