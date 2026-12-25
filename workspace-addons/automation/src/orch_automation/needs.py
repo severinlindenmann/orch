@@ -20,15 +20,18 @@ def _failed_runs(root: Path) -> list[dict]:
         lines = (root / ".orch" / "addons" / "automation" / "runs.jsonl").read_text().splitlines()
     except OSError:
         return []
-    out = []
+    newest: dict = {}  # per ticket: only its newest run says how "the last run" went, and says it once
     for ln in lines[-200:]:
         try:
             r = json.loads(ln)
         except ValueError:
             continue
-        if isinstance(r, dict) and r.get("exit") not in (0, None) and isinstance(r.get("at"), str):
-            out.append(r)
-    return out
+        if not isinstance(r, dict) or not isinstance(r.get("at"), str) or r.get("skipped"):
+            continue
+        key = (r.get("ticket"), r.get("script"))  # a group's scripts each have their own last run
+        if key not in newest or r["at"] >= newest[key]["at"]:
+            newest[key] = r
+    return [r for r in newest.values() if r.get("exit") not in (0, None)]
 
 
 def rows(root: Path, now: datetime | None = None) -> list[dict]:

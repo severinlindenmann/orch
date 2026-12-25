@@ -202,6 +202,12 @@ def number_for(root: Path, tid: str, at: str) -> int | None:
     return cur.get("run") if cur.get("at") == at and isinstance(cur.get("run"), int) else None
 
 
+def unfinished(root: Path, tid: str) -> bool:
+    """The ticket's current run has no line yet: it was not seen to end (it may still be going on)."""
+    cur = (load_state(root).get(tid) or {}).get("current_run") or {}
+    return isinstance(cur.get("run"), int) and all(x["run"] != cur["run"] for x in run_lines(root, tid))
+
+
 def skipped(root: Path, tid: str, at: str) -> None:
     """The quick check found nothing changed at a planned time: one run line that cost nothing."""
     n = begin(root, tid, at)

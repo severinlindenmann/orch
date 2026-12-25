@@ -771,3 +771,15 @@ def test_budget_summary_for_settings(proj):
     assert dispatcher.budget_summary(proj, NOW)["word"] == "ahead of pace"
     _budget(proj, [_week(100, 84)])
     assert dispatcher.budget_summary(proj, NOW)["word"] == "used up"
+
+
+def test_a_week_whose_reset_passed_starts_helpers_again_while_the_numbers_lag(proj, calm):
+    """The reading still says 100 % a moment after the weekly reset: budget_hold let starts go on, but the
+    pace read the week as used up and the dispatcher aimed at 0 helpers until the next reading."""
+    _on(proj, 2)
+    _budget(proj, [_week(100, -1)])
+    assert dispatcher.budget_hold(proj, NOW) is None
+    t = dispatcher.target(proj, NOW)
+    assert t["target"] == 2 and "used up" not in t["why"]
+    _budget(proj, [_week(100, 30)])  # a week that is full and not over still starts nothing
+    assert dispatcher.target(proj, NOW)["target"] == 0
