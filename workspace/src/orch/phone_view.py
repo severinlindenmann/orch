@@ -445,6 +445,9 @@ _SHORT_FLAGS = {  # the letter alone (-pX: X is the value) or after boolean lett
 }
 # the next list item after "--token", : a quoted string, an already hidden value, else up to the item's end
 _ITEM_VAL = re.compile(r"\"(?:[^\"\\\n]|\\.)*+\"?|'[^'\n]*+'?|`[^`\n]*+`?|\[hidden\]|[^\s,\])]++")
+# ORCH-5888: in program code an unquoted list item after the quoted flag is a name (`"--token", rel.token`),
+# never a written value. Only a whole plain or dotted name the list goes on after.
+_NAME_ITEM = re.compile(r"[A-Za-z_]\w*+(?:\.[A-Za-z_]\w*+)*+(?=\s*+[,)\]])")
 # A shell argument can concatenate quoted and bare pieces. Hide the whole argument, including curly
 # quotes copied from prose, rather than leaving the piece after a closing quote visible (ORCH-2952).
 _FLAG_VAL = re.compile(
@@ -525,8 +528,9 @@ def _flag_placeholder(text: str, pos: int, end: int) -> int | None:
     return None
 
 
-def _flag_values(text: str) -> list[tuple[int, int]]:
-    """(start, end) of every secret flag value in text, unsorted; values may overlap."""
+def _flag_values(text: str, code: bool = False) -> list[tuple[int, int]]:
+    """(start, end) of every secret flag value in text, unsorted; values may overlap. code=True: the text is
+    program code, so a name as the next list item is no value (_NAME_ITEM)."""
     spans = []
     pos, eol = 0, -1
     while (flag := _LONG_FLAG.search(text, pos)) is not None:
@@ -535,6 +539,8 @@ def _flag_values(text: str) -> list[tuple[int, int]]:
             eol = _line_end(text, pos)
         if not secret_name(flag.group(1)) or (text.startswith(_NEXT_FLAG, pos) and flag.group(0)[-1] != "="):
             continue  # a plain flag, or a secret one with no value: --password --token x, "--password", "--x"
+        if code and flag.group("item") is not None and _NAME_ITEM.match(text, pos, eol):
+            continue
         if (ph := _flag_placeholder(text, pos, eol)) is not None:
             pos = ph  # --token <token>, --token=$ORCH_TOKEN: names the value, nothing to hide
             continue
@@ -557,10 +563,10 @@ def _flag_values(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _hide_flag_values(t: str) -> str:
+def _hide_flag_values(t: str, code: bool = False) -> str:
     """Each secret flag value becomes [hidden] (overlapping values become one); the flag itself stays."""
     out, last = [], 0
-    for start, end in sorted(_flag_values(t)):
+    for start, end in sorted(_flag_values(t, code)):
         if start >= last:
             out += [t[last:start], HIDDEN]
         last = max(last, end)
@@ -924,15 +930,16 @@ _SPACED_VALUES = (
 #   values still read every byte (#997).
 # Over-redaction is accepted (fail safe): `--token-count 512`, `use --token to set it` hide the next word,
 # `bypass=1`, `compass: north` and the rest of a `token: ...` line are hidden.
-def _scrub_text(t: str, kv: bool = True) -> str:
-    """kv=False leaves `name: value` pairs to the caller (secretscan's file scan of code, ORCH-2499)."""
+def _scrub_text(t: str, kv: bool = True, code: bool = False) -> str:
+    """kv=False leaves `name: value` pairs to the caller (secretscan's file scan of code, ORCH-2499).
+    code=True: the text is program code (_flag_values)."""
     for rx in _SECRET_PATTERNS:
         t = rx.sub(HIDDEN, t)
     if kv:
         t = _SECRET_KV.sub(lambda m: m.group(1) + m.group(2) + HIDDEN, t)
     for rx in _SPACED_VALUES:
         t = rx.sub(lambda m: m.group(0)[: m.start("v") - m.start()] + HIDDEN, t)
-    return _hide_flag_values(t)
+    return _hide_flag_values(t, code)
 
 
 def _clip(text: str, n: int, h=None) -> str:

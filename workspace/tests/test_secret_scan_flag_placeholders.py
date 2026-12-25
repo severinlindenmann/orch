@@ -134,3 +134,33 @@ def test_a_whole_quoted_placeholder_still_passes(line, shape):
 def test_concatenated_and_prose_quotes_leave_no_value_visible(line):
     assert secretscan.find(line, shape=True)
     assert "hunter2" not in phone_view.redact(line)
+
+
+# ORCH-5888: in program code an unquoted list item after the quoted option is a name, not a written value.
+NAMES_IN_CODE = [
+    f'run("relay", "connect", "{TOKEN_OPT}", rel.token)',
+    f'cmd = ["deploy", "{TOKEN_OPT}", token]',
+    f'cmd = ["deploy", "{PW_OPT}", self.cfg.password, "--env", "prod"]',
+    f'        "{TOKEN_OPT}", relay.token,',
+]
+WRITTEN_IN_CODE = [
+    f'cmd = ["deploy", "{TOKEN_OPT}", "hunter2"]',
+    f'cmd = ["deploy", "{PW_OPT}", "swordfish"]',
+    f'cmd = ["deploy", "{TOKEN_OPT}", hunter2!x]',
+    f'cmd = ["deploy", "{TOKEN_OPT}", 48151623]',
+    f"deploy {TOKEN_OPT} hunter2",
+    f'run("deploy {TOKEN_OPT} hunter2")',
+]
+
+
+@pytest.mark.parametrize("line", NAMES_IN_CODE)
+def test_a_name_after_a_token_option_in_code_is_no_secret(line):
+    assert secretscan.find(line, code=True, shape=True) == []
+    # the phone view cannot know it reads code, and a text that is not code stays strict
+    assert phone_view._scrub_text(line) != line
+    assert secretscan.find(line, shape=True) != []
+
+
+@pytest.mark.parametrize("line", WRITTEN_IN_CODE)
+def test_a_written_value_after_a_token_option_in_code_stays_refused(line):
+    assert secretscan.find(line, code=True, shape=True) != []

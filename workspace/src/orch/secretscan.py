@@ -1563,7 +1563,7 @@ def find(
                 )
             if code or shape:  # ORCH-2499/2511: a secret name counts only with a value of a value's shape
                 hit = any(
-                    phone_view._scrub_text(f, kv=False) != f or _kv_shape(f, as_code, test)
+                    phone_view._scrub_text(f, kv=False, code=bool(as_code)) != f or _kv_shape(f, as_code, test)
                     for f in dict.fromkeys(forms)
                 )
             else:

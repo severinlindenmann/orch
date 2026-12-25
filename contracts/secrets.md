@@ -261,6 +261,9 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
 
 ## `orch secret scan [--json]` (text check before anything leaves the machine)
 
+In program code (by file name, also per file of a diff) an unquoted name as the list item after a quoted secret
+option (`"--token", rel.token`) is a variable, not a value (ORCH-5888). Elsewhere and in the phone view it is hidden.
+
 Text on stdin, at most 1 MB. Looks for token and key patterns, `name=value` secrets, secret flag values and the values
 of this workspace's own stored keys: the same detection as the phone view (`workspace/src/orch/secretscan.py`, one list).
 - A git diff (plain UTF-8 text with a `diff --git` line) is read per file (ORCH-5842): token patterns and stored keys
