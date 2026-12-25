@@ -147,6 +147,7 @@ def test_own_dashboard_text_shows_in_chat_and_queues_human_input(proj, run, conn
     assert msgs[-1]["by"] == "you" and msgs[-1]["via"] == "dashboard"
     gid = tickets.general_id(proj)
     assert [i["text"] for i in runs.human_waiting(proj, gid)] == ["Bitte den Bericht"]  # starts the helper
+    assert runs.chat_poke_path(proj).exists()  # ORCH-6110: at once, not at the next automation pass
 
 
 def test_say_without_a_relay_stays_local(proj, run):

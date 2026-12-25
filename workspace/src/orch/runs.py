@@ -95,6 +95,12 @@ def run_dir(root: Path) -> Path:
     return root / ".orch" / "run"
 
 
+def chat_poke_path(root: Path) -> Path:
+    """Touched when a person's Chat text waits: the automation loop starts the helper at once, not at its next
+    pass (ORCH-6110). Only a nudge: the pass still finds the text without it."""
+    return run_dir(root) / "chat.poke"
+
+
 def record_path(root: Path, tid: str) -> Path:
     tickets.ticket_path(root, tid)  # id shape check
     return run_dir(root) / "tickets" / f"{tid}.json"
