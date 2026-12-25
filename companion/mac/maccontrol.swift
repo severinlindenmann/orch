@@ -108,8 +108,8 @@ func macMenuOpen(_ windows: [[String: Any]]?, pid: pid_t) -> Bool {
 }
 
 /// Why a key is not sent, or nil. Keys would go to an open menu, whose entries reach other apps (Services: Shortcuts,
-/// Quick Actions). After a right-click they wait for a click or escape, because a slow app's menu may not be on screen
-/// yet. Plain escape always passes: it only closes. `key` is nil for typed text.
+/// Quick Actions). After a right-click they wait for a click, or an escape sent while the menu was there, because a slow
+/// app's menu may not be on screen yet. Plain escape always passes: it only closes. `key` is nil for typed text.
 func macKeyHeld(_ key: MacKey?, menuOpen: Bool, rightClicked: Bool) -> String? {
     if let k = key, k.name == "escape", k.flags.isEmpty { return nil }
     return menuOpen || rightClicked ? "menu_open" : nil
@@ -118,14 +118,19 @@ func macKeyHeld(_ key: MacKey?, menuOpen: Bool, rightClicked: Bool) -> String? {
 /// Whether a window is the system's Open or Save window, or a sheet on it (Go to Folder, Replace?), told by the
 /// identifiers of the focused window and what holds it. Typing "/" there reaches every folder (tried on macOS 27.0.1,
 /// ORCH-5004), so the person picks the file; a helper may only close it with plain escape.
-/// Walks from `start` up to the application; an answer that failed, or no application at the top, counts as one.
-func macInFilePanel<Node>(_ start: Node, attribute: (Node, String) -> Any?) -> Bool {
+/// Walks from `start` up to the application; an answer that failed or came late, or no application at the top, counts
+/// as one. A web page is never one, and its elements carry names the page chose: the walk ends there.
+func macInFilePanel<Node>(_ start: Node, now: () -> Double = macMono, attribute: (Node, String) -> Any?) -> Bool {
+    let deadline = now() + 1
     var cur = start
-    for _ in 0..<200 {  // a web page's elements sit deep
-        let role = attribute(cur, kAXRoleAttribute), id = attribute(cur, "AXIdentifier")
-        if role is MacReadFailed || id is MacReadFailed { return true }
-        if let i = id as? String, ["save-panel", "open-panel", "GoToWindow"].contains(i) { return true }
-        if role as? String == kAXApplicationRole { return false }
+    for _ in 0..<200 {
+        guard now() < deadline, let role = attribute(cur, kAXRoleAttribute) as? String else { return true }
+        if role == kAXApplicationRole || role == "AXWebArea" { return false }
+        if role == kAXWindowRole || role == kAXSheetRole {
+            let id = attribute(cur, "AXIdentifier")
+            if id is MacReadFailed { return true }
+            if let i = id as? String, ["save-panel", "open-panel", "GoToWindow"].contains(i) { return true }
+        }
         guard let up = attribute(cur, kAXParentAttribute) as? Node else { return true }
         cur = up
     }
@@ -457,7 +462,7 @@ private func axIsSecure(_ e: AXUIElement) -> Bool {
 final class MacControl: MacControlHandler {
     private var elements: [String: AXUIElement] = [:]  // ids of the latest screen read of the session
     private var elementsSid = ""
-    private var rightClicked = false  // a right-click with no later click or escape: keys wait
+    private var rightClicked = false  // a right-click with no later click, or escape into its menu: keys wait
     private var settled = 0.0  // monotonic time before which the next step is not checked
     var activity: (MacActivity) -> Void = { _ in }
     /// The link's own state, read before every event (rule, switch, workspace still ticked and its key unchanged):
@@ -645,9 +650,12 @@ final class MacControl: MacControlHandler {
         return (e, nil)
     }
 
+    private func menuOpen(_ pid: pid_t) -> Bool {
+        macMenuOpen(CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]], pid: pid)
+    }
+
     private func keyHeld(_ key: MacKey?, pid: pid_t) -> String? {
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
-        return macKeyHeld(key, menuOpen: macMenuOpen(windows, pid: pid), rightClicked: rightClicked)
+        macKeyHeld(key, menuOpen: menuOpen(pid), rightClicked: rightClicked)
     }
 
     /// A click or key was posted: the app gets this long to act on it before the next check looks.
@@ -713,6 +721,7 @@ final class MacControl: MacControlHandler {
             let (focused, fwhy) = focusCheck(pid: pid!)
             guard let fe = focused else { return fwhy }
             if let why = keyHeld(k, pid: pid!) { return why }
+            let closesMenu = closing && menuOpen(pid!)
             if isBrowserFront() {
                 if macBrowserKeyRefused(k) { return "key_refused" }
                 if !inWebPage(fe) { return "not_in_page" }
@@ -723,7 +732,7 @@ final class MacControl: MacControlHandler {
                 stamp(e, s)
                 e.post(tap: .cghidEventTap)
             }
-            if closing { rightClicked = false }
+            if closesMenu { rightClicked = false }
             posted()
             what.append("pressed \(k.name)")
         case let .scroll(target, dx, dy):
@@ -915,18 +924,24 @@ func macControlSelftest(_ check: (Bool, String) -> Void) {
     check(macKeyHeld(macParseKey("escape")!, menuOpen: true, rightClicked: true) == nil, "menu: escape closes it")
     check(macKeyHeld(macParseKey("down")!, menuOpen: false, rightClicked: false) == nil && macKeyHeld(nil, menuOpen: false, rightClicked: false) == nil,
           "menu: keys pass without one")
-    // a chain of identifiers from an element up to its application; "!" = the answer failed
-    func panel(_ ids: [String], top: Bool = true) -> Bool {
-        macInFilePanel(0) { (n: Int, name: String) -> Any? in
-            if name == kAXRoleAttribute { return n == ids.count - 1 && top ? kAXApplicationRole : kAXWindowRole }
-            if name == "AXIdentifier" { return ids[n] == "!" ? MacReadFailed() : (ids[n].isEmpty ? nil : ids[n]) }
-            return n + 1 < ids.count ? n + 1 : nil
+    // a chain of "role#identifier" from an element up to its application; "!" = the answer failed
+    func panel(_ chain: [String], now: @escaping () -> Double = { 0 }) -> Bool {
+        macInFilePanel(0, now: now) { (n: Int, name: String) -> Any? in
+            let part = chain[n].split(separator: "#", omittingEmptySubsequences: false).map(String.init)
+            if name == kAXParentAttribute { return n + 1 < chain.count ? n + 1 : nil }
+            let v = name == kAXRoleAttribute ? part[0] : (part.count > 1 ? part[1] : "")
+            return v == "!" ? MacReadFailed() : (v.isEmpty ? nil : v)
         }
     }
-    check(panel(["save-panel", "", ""]) && panel(["open-panel", ""]) && panel(["GoToWindow", "save-panel", "", ""]), "file window: Open, Save and Go to Folder are seen")
-    check(panel(["", "save-panel", "", ""]), "file window: a question on the Save window counts too")
-    check(!panel(["", ""]) && !panel(["_NS:34", "main", ""]), "file window: other windows do not")
-    check(panel(["", "!", ""]) && panel(["", ""], top: false), "file window: an answer that failed or a broken chain counts as one")
+    let app = "AXApplication"
+    check(panel(["AXSheet#save-panel", "AXWindow", app]) && panel(["AXWindow#open-panel", app])
+          && panel(["AXSheet#GoToWindow", "AXSheet#save-panel", "AXWindow", app]), "file window: Open, Save and Go to Folder are seen")
+    check(panel(["AXButton", "AXSheet", "AXSheet#save-panel", "AXWindow", app]), "file window: a question on the Save window counts too")
+    check(!panel(["AXTextArea#save-panel", "AXWindow#_NS:34", app]) && !panel(["AXWindow", app]), "file window: other windows do not")
+    check(!panel(["AXGroup#save-panel", "AXWebArea", "AXWindow", app]), "file window: a page cannot name itself one")
+    check(panel(["AXWindow#!", app]) && panel(["!", app]) && panel(["AXGroup", "AXWindow"]), "file window: a failed answer or a broken chain counts as one")
+    var clock = 0.0
+    check(panel(["AXWindow", app], now: { clock += 0.8; return clock }), "file window: a slow answer counts as one")
     check(macCleanAddress("https://u:p@helvetia.ch/offer?token=abc#x") == "https://helvetia.ch/offer", "address: no query, fragment or sign-in")
     check(macRedact("a\tZq8vL2mN4pR7sT1uW3xY6aB9cD\nb") == "a\t[hidden]\nb", "redact: tabs and new lines split words too")
     check(macRedact("api_key:\"Zq8vL2mN4pR7sT1uW3xY6aB9cD\",") == "[hidden]", "redact: a token in quotes after a colon")
