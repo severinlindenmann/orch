@@ -10,7 +10,10 @@
   // "this browser had a web sign-in": a session gone on the next start means the admin or the relay ended it
   const WEBMARK = 'orch.app.web';
   const webMark = (on) => { try { if (on) localStorage.setItem(WEBMARK, '1'); else localStorage.removeItem(WEBMARK); } catch (_) { /* private window */ } };
-  const hadWeb = () => { try { return localStorage.getItem(WEBMARK) === '1'; } catch (_) { return false; } };
+  const hadWeb = () => { try { return !!localStorage.getItem(WEBMARK); } catch (_) { return false; } };
+  // a cut browser keeps a mark that says why, but never opens kept data offline, also when a wipe did not finish
+  const keptWeb = () => { try { return localStorage.getItem(WEBMARK) === '1'; } catch (_) { return false; } };
+  const markCut = () => { try { if (hadWeb()) localStorage.setItem(WEBMARK, 'cut'); } catch (_) { /* private window */ } };
   // signed out or cut: the keys, the kept feed, the pictures and what the page shows all go
   // the large view of a sent picture keeps nothing once it is closed or the person is signed out
   function pictureClear() {
@@ -19,10 +22,10 @@
     img.removeAttribute('src'); img.alt = ''; dlg.querySelector('h2').textContent = '';
     get.dataset.download = ''; delete get.dataset.name;
   }
-  // A cut keeps the web mark until the next sign-in: the open page often notices it first, while nobody looks, and
+  // A cut keeps a web mark until the next sign-in: the open page often notices it first, while nobody looks, and
   // the page loaded again must still say why (ORCH-5839).
   function endSession(state) {
-    if (state !== 'cut') webMark(false);
+    if (state === 'cut') markCut(); else webMark(false);
     feedReset(); feedForget(); dropDev(); keysDrop(); blobsDrop(); offlineForget();
     DEV = null; DKEY = null; MEMKEY = null; clearInterval(timer);
     Object.assign(D, { ws: [], tickets: [], questions: [], messages: [], thread: [], loaded: false });
