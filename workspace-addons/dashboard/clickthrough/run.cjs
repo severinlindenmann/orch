@@ -797,11 +797,27 @@ async function runAll(todo, { first, fresh, between = async () => {}, maxRetries
   return { results, secondTry };
 }
 
+/** How long a click-through's page.route handlers may still work after its last step, before its page is closed. */
+const ROUTES_END_MS = 10000;
+/** click-through file -> the problems of its latest run, for an error that nobody waited for (lateError) */
+const problemsOf = new Map();
+/** An error nobody waited for (a page.route handler that failed, a promise a click-through left behind) counts as a
+ *  problem of the click-through its stack names, also when that one had already passed. Node would end the whole
+ *  runner instead, with no word on which one it was (group #6650). One that names none still ends the run. */
+function lateError(e, log = console.log) {
+  const m = /\/features\/([\w.-]+\.cjs):\d+:\d+/.exec(String(e && e.stack || '').replace(/\\/g, '/'));
+  const problems = m && problemsOf.get(m[1]);
+  if (!problems) throw e;
+  problems.push(`an error nobody waited for: ${problemLine(e)}`);
+  log(`FAILED  ${m[1]}: ${problems.at(-1)}`);
+}
+
 /** One click-through on a new page of ctx: its problems, the features it did, its time. */
 async function runOne(ctx, srv, c, o) {
   const page = await ctx.newPage();
   const rec = recorder(page, srv.base);
   const problems = [];
+  problemsOf.set(c.file, problems);
   const t0 = Date.now();
   try {
     await withTimeout(c.run(tools(page, srv, rec, o.out ? path.join(o.out, c.file.replace(/\.cjs$/, '')) : null)), o.limit || STEP_LIMIT_MS, c.file);
@@ -809,11 +825,15 @@ async function runOne(ctx, srv, c, o) {
     problems.push(problemLine(e));
   }
   if (o.out) await withTimeout(page.screenshot({ path: path.join(o.out, c.file.replace(/\.cjs$/, '.png')) }), 30000, 'the picture').catch(() => {});
+  // The page asks its server all the time, so a page.route handler can be reading an answer right now. No new one
+  // starts, and those at work end first: closing the page and its context takes the answer away under them.
+  const shown = new Set(rec.errors);  // before the routes go: without its stand-ins the page may complain
+  await withTimeout(page.unrouteAll({ behavior: 'wait' }), ROUTES_END_MS, 'the routes').catch(() => {});
   await withTimeout(page.close(), 30000, 'closing the page').catch(() => {});
   // The context goes on to the next click-through of the lane. A route left on it (s-home-start-here stops every
   // address but the dashboard's) stopped the browser's way back in s-server-signin, in every first try.
   await withTimeout(ctx.unrouteAll({ behavior: 'ignoreErrors' }), 30000, 'taking the routes off').catch(() => {});
-  problems.push(...new Set(rec.errors));
+  problems.push(...shown);
   const did = new Set([...rec.ops.filter(x => ok(x.status) || rec.refusedOk.has(x.op)).map(x => x.op), ...rec.pages]);
   const claimedNotDone = (c.covers || []).filter(k => !did.has(k));
   if (!problems.length && claimedNotDone.length) problems.push(`says it covers ${claimedNotDone.join(', ')} but never did it`);
@@ -878,6 +898,7 @@ async function browse(all, picked, o, started) {
   if (o.out) fs.mkdirSync(o.out, { recursive: true });
   const nLanes = Math.max(1, Math.min(LANES, todo.length));
   await browserSlot();  // held until this process ends
+  process.on('unhandledRejection', e => lateError(e));
   const { chromium } = playwright();
   // a fake microphone that is always allowed (ORCH-422: the voice note click-through records with it)
   const browser = await chromium.launch({ args: ['--use-mock-keychain', '--password-store=basic', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
@@ -1001,6 +1022,6 @@ function verdict(results, features, unsteady = UNSTEADY) {
   return { failed, unsteady: shaky, missing, excused, code: failed.length || missing.length ? 1 : 0 };
 }
 
-module.exports = { cleanContext, homeFiles, restoreHome, args, lanesFor, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, runOne, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
+module.exports = { lateError, cleanContext, homeFiles, restoreHome, args, lanesFor, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, runOne, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
 
 if (require.main === module) main().then(c => process.exit(c), e => { console.error(e); process.exit(1); });

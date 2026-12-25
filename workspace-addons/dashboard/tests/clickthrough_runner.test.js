@@ -501,12 +501,45 @@ test('a click-through leaves no route on the context for the next one, also when
   const srv = { base: 'http://127.0.0.1:1', dir: '/tmp/x' };
   for (const [run, problems] of [[async () => {}, []], [async () => { throw new Error('broken'); }, ['broken']]]) {
     const did = [];
-    const page = { on() {}, close: async () => { did.push('page closed'); } };
+    const page = { on() {}, unrouteAll: async o => { did.push(`page routes: ${o.behavior}`); }, close: async () => { did.push('page closed'); } };
     const ctx = { newPage: async () => page, unrouteAll: async () => { did.push('routes off'); } };
     const r = await runOne(ctx, srv, { file: 'x.cjs', name: 'x', run }, {});
     assert.deepEqual(r.problems.map(p => p.split(' (at')[0]), problems);
-    assert.deepEqual(did, ['page closed', 'routes off']);
+    assert.deepEqual(did, ['page routes: wait', 'page closed', 'routes off']);
   }
+});
+
+// 25 Dec, group #6650: f-pinned-merge had passed, its route handler still read an /api/state answer, and the page and
+// context closed under it: "apiResponse.json: Response has been disposed" ended the whole runner
+test('a route handler still at work ends before the page is closed, and what the page says meanwhile does not count', async () => {
+  const { runOne } = require('../clickthrough/run.cjs');
+  const did = [], page = new EventEmitter();
+  page.unrouteAll = async () => {
+    page.emit('pageerror', new Error('its stand-in is gone'));
+    await new Promise(setImmediate);
+    did.push('handler ended');
+  };
+  page.close = async () => { did.push('page closed'); };
+  const ctx = { newPage: async () => page, unrouteAll: async () => {} };
+  const r = await runOne(ctx, { base: 'http://127.0.0.1:1', dir: '/tmp/x' }, { file: 'x.cjs', name: 'x', run: async () => {} }, {});
+  assert.deepEqual(did, ['handler ended', 'page closed']);
+  assert.deepEqual(r.problems, []);
+});
+
+test('an error nobody waited for fails its own click-through by name; one that names none still ends the run', async () => {
+  const { runOne, lateError } = require('../clickthrough/run.cjs');
+  const page = { on() {}, unrouteAll: async () => {}, close: async () => {} };
+  const ctx = { newPage: async () => page, unrouteAll: async () => {} };
+  const run = file => runOne(ctx, { base: 'http://127.0.0.1:1', dir: '/tmp/x' }, { file, name: file, run: async () => {} }, {});
+  const late = await run('f-late.cjs'), other = await run('f-other.cjs');
+  const e = new Error('apiResponse.json: Response has been disposed');
+  e.stack = `${e.message}\n    at /w/clickthrough/features/f-late.cjs:19:28`;
+  const said = [];
+  lateError(e, l => said.push(l));
+  assert.match(late.problems.join(), /nobody waited for: apiResponse\.json: Response has been disposed \(at f-late\.cjs:19\)/);
+  assert.deepEqual(other.problems, []);
+  assert.match(said.join(), /^FAILED {2}f-late\.cjs: /);
+  assert.throws(() => lateError(new Error('of the runner itself'), () => {}), /of the runner itself/);
 });
 
 // 25 Dec, group #6555: a tab d-addon-own-kit left open when it failed took the one answer of z-update's update
