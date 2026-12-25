@@ -549,7 +549,9 @@ check it (older acks without `reply_to` stay valid), in General the schema does;
 `ticket` and its `key`, which moves the phone's text into that topic. Started ends (back to ✓✓) when a later text on that
 ticket is a `result`, `failure`, `stopped` or `question` update, a question, or carries a `ticket_view` with `running: false`
 or `status: "waiting"`; a later `ack`/`working`
-for the same text starts it again. **In General** the same receipts work without a
+for the same text starts it again. The workspace sends the `ack` in the
+call that waits for the relay (`orch relay inbox --since`), not in its next automation pass, which starts the helper (ORCH-5826).
+**In General** the same receipts work without a
 ticket: a workspace text with `body.general: true`, no `ticket`, `reply_to` = the phone's General text and `body.update.kind`
 `ack` or `working` (only those two; no `title` needed, no `ticket_view`). These are stored and listed in
 `/v1/phone/messages`, never pushed, and not part of `/v1/phone/updates` (that view is per ticket).
