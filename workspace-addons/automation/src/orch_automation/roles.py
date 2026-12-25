@@ -196,12 +196,6 @@ def named(root: Path, tid: str, run: int | None) -> int | None:
     return going if isinstance(going, int) and run > going else run
 
 
-def number_for(root: Path, tid: str, at: str) -> int | None:
-    """The number the run that started at `at` got (None: it was started before runs had numbers)."""
-    cur = (load_state(root).get(tid) or {}).get("current_run") or {}
-    return cur.get("run") if cur.get("at") == at and isinstance(cur.get("run"), int) else None
-
-
 def skipped(root: Path, tid: str, at: str) -> None:
     """The quick check found nothing changed at a planned time: one run line that cost nothing."""
     n = begin(root, tid, at)

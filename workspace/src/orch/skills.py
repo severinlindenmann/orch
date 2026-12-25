@@ -171,13 +171,6 @@ def _is_link(p: Path) -> bool:
     return harness.is_link(p)
 
 
-def _unlink_dir(p: Path) -> None:
-    if os.name == "nt":
-        os.rmdir(p)  # removes a junction without touching its target
-    else:
-        p.unlink()
-
-
 def _skills_link_paths() -> list[str]:
     from orch import adapters
 
@@ -558,7 +551,3 @@ def ensure_gitignore(root: Path, also: str | None = None) -> frozenset:
     .git/info/exclude, never the team's .gitignore. Refuses when neither can be written. `also`: a private
     file about to be written (see harness.protect_local)."""
     return harness.protect_local(root, _exclude_lines(root), also)
-
-
-def front_matter_name(skill_dir: Path) -> str:
-    return skill_dir.name

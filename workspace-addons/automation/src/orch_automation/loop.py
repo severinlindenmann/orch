@@ -24,6 +24,7 @@ from .runner import history, load_config, load_state, sdir, update_state
 
 SORT_PER_PASS = 3  # ORCH-3059: guesses per inbox pass (each one is a short model call)
 OPEN = ("open", "ready", "active", "waiting", "review")
+CLOSED = ("done", "dropped")  # core refuses an agent's write here: nothing to try, or it fails on every pass
 WATCH_AGAIN = 5  # seconds between two looks at the runs going on (watch_pass)
 WATCH_FULL = 30  # seconds between two whole passes while a run goes on, also when nothing asks for one sooner
 LINE_AGAIN = 31  # seconds to the next pass while the line moves: just over core's pace between two starts
@@ -596,6 +597,8 @@ class Scheduler:
             return
         self._held_looked = now
         for t in self.rows():
+            if t.get("status") in CLOSED:
+                continue
             for q in self.own_questions(
                 t, answered=False, words=lambda x: isinstance(x, str) and x.startswith(HELD_WORDS)
             ):
@@ -648,6 +651,8 @@ class Scheduler:
         is tried once. The question is closed first, so it is never started twice for one question."""
         started = []
         for t in self.rows():
+            if t.get("status") in CLOSED:
+                continue
             for q in self.own_questions(t, answered=False, words=paused_cause):
                 if (
                     orchcli.call(self.root, "ask", t["id"], "--take-back", str(q.get("id")), PAUSE_OVER)
@@ -712,6 +717,8 @@ class Scheduler:
         """Answered automation:failure questions: 'Try again' = one run. The id is saved first, so never twice."""
         started = []
         for t in self.rows():
+            if t.get("status") in CLOSED:
+                continue
             sched = (t.get("ext") or {}).get("automation") or {}
             acted = [a for a in sched.get("acted") or [] if isinstance(a, str)]
             for q in self.own_questions(t, answered=True, skip=acted):

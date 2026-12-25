@@ -588,21 +588,6 @@ def _file_sha(root: Path, path: str) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _group_title(root: Path, group: str, host: str | None = None) -> str:
-    """The group's name for a card (never its raw id); an unknown group is "a group chat". A joined group
-    matches on host AND id (an id is only unique per host)."""
-    from orch import chat_groups as cg
-
-    try:
-        v = cg.view(root)
-        for g in v["joined"] if host else v["hosted"]:
-            if g.get("id") == group and (not host or g.get("host") == host) and g.get("title"):
-                return str(g["title"])
-    except (Refused, OSError, KeyError):
-        pass
-    return "a group chat"
-
-
 def _said_line(r: dict) -> str:
     if r.get("asked"):
         return "Written into the group. Asked: " + ", ".join(f"{n} helper" for n in r["asked"]) + "."

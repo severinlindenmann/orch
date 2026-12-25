@@ -1073,7 +1073,6 @@ def set_prepare_daily_limit(root: Path, value: str) -> int:
     return n
 
 
-DISPATCHER_HELPERS_DEFAULT = 3
 DISPATCHER_HELPERS_CHOICES = AUTO_MAX_CHOICES
 
 

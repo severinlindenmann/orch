@@ -40,7 +40,7 @@
 - No Can do now / Cannot do any more (owner, q4: "this big wall of text we don't want").
 - What helpers may do (`settings-rules.html`) is draft C's table; the other pages keep what they held.
 - Every page here is the product as it renders (click-through demo, 15 Dec) put into the mockup shell, with the
-  workspace called Demo; the drafts that led here are in `draft-4146/`.
+  workspace called Demo; the drafts that led here are in git history (ORCH-4146).
 
 ## Helpers working at once (ORCH-4530, the owner's pick A)
 

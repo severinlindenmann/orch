@@ -24,6 +24,7 @@ import os
 import re
 import secrets
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -282,6 +283,23 @@ def _read_index(root: Path) -> dict:
     return data["files"]
 
 
+_swept: set[str] = set()
+
+
+def _sweep_left(p: Path) -> None:
+    """Delete temp files a killed writer left next to the index (once per process and folder)."""
+    if str(p) in _swept:
+        return
+    from orch import procs
+
+    _swept.add(str(p))
+    cutoff = time.time() - procs.STALE_TMP_SECONDS
+    for old in p.parent.glob(f"{p.name}.*.tmp"):
+        with contextlib.suppress(OSError):
+            if old.stat().st_mtime < cutoff:
+                old.unlink()
+
+
 def _write_index(root: Path, files: dict) -> None:
     p = index_path(root)
     tmp = p.with_name(f"{p.name}.{secrets.token_hex(4)}.tmp")
@@ -289,6 +307,7 @@ def _write_index(root: Path, files: dict) -> None:
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp.write_text(json.dumps({"version": VERSION, "files": files}, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, p)  # never procs.replace: a reader holding the index on Windows must not stall a list
+        _sweep_left(p)
     except OSError:
         pass  # best effort (a busy or read-only file): the next call reads the changed files again
     finally:

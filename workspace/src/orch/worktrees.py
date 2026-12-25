@@ -4574,22 +4574,6 @@ def _sweep_branches(root: Path, top, deadline: float, notes: list[str]) -> None:
             notes.append(f"{tid}: deleted its unmerged branch after {BRANCH_DAYS} days")
 
 
-def _owner_workspace_here(d: Path) -> bool | None:
-    """True: `<ws8>/.owner` names a workspace that is there with this id; False: not there or another id;
-    None: not an orch copies folder."""
-    owner = d / ".owner"
-    try:
-        if owner.is_symlink() or not owner.is_file():
-            return None
-        main = Path(owner.read_text(encoding="utf-8").strip())
-        if not main.is_absolute():
-            return None
-        wid = addons.workspace_id(main) if main.is_dir() else None
-        return bool(wid and wid[:8] == d.name)
-    except (OSError, ValueError, RuntimeError):
-        return None
-
-
 @contextlib.contextmanager
 def _gone_locked(home: Path, d: Path):
     """Yields whether `d`'s workspace is still known to be gone, read AND held under the copies-state lock, so
