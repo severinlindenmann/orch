@@ -31,6 +31,21 @@ def test_home_of_the_old_computer_says_the_relay_refuses_it(proj, run, rel):
     assert not [r for r in needs(run) if r["kind"] == "relay:key-refused"]
 
 
+def test_the_open_relay_page_finds_out_by_itself(proj, run, rel):
+    """Nothing waits to be sent and no `orch relay` command runs: the page itself hears the refusal."""
+    connect(run, rel)
+    assert relay_view.view(proj)["header"]["status"]["label"] == "Connected"
+    rel.token = "orn_" + "Z" * 43
+    v = relay_view.view(proj)
+    assert v["header"]["status"] == {"label": "Not connected", "tone": "warn"}
+    assert v["header"]["link"] == {"label": "Connect Relay", "to": "app:settings/phone"}
+    assert "no longer accepts" in v["notice"]
+    assert next(b for b in v["blocks"] if b["type"] == "workspaces")["unreachable"] is True
+    assert [r["kind"] for r in needs(run)] == ["relay:key-refused"]
+    rel.stop()  # refused, and then no answer at all: the refusal is still what the person must know
+    assert relay_view.view(proj)["header"]["status"]["label"] == "Not connected"
+
+
 def contact(**kw):
     return {
         "id": PEER,
