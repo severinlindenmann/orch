@@ -159,11 +159,11 @@ def _last_word(name: str) -> str:
 
 # A test failure or traceback line (ORCH-5875): Python's missing-key error and the name that was missing
 # (`KeyError: 'revision'`, also ForeignKeyError and `pkg.KeyError`). The class name splits into "key error",
-# which names no secret. Narrow: only a class name ending in KeyError with no other secret word in it, `:`,
+# which names no secret. Narrow: only the names in _KEY_ERRORS (after no module that names a secret), `:`,
 # one quoted name (at most 40 characters: up to four pieces of letters joined by _ . -, no digits), then
 # nothing but closing marks and at most six lower-case words to the end of the line. A short letters-only word
 # there passes: it reads as the missing name.
-_KEY_ERROR = re.compile(r"(?:[A-Za-z_]\w*+\.)*+[A-Za-z]*KeyError")  # fullmatch
+_KEY_ERRORS = frozenset({"KeyError", "ForeignKeyError", "MissingKeyError"})  # exact class names only
 _MISSING_NAME = re.compile(
     r"(?P<q>[\"'])(?=[^\"'\n]{1,40}+(?P=q))"
     r"_{0,2}+[A-Za-z]{1,20}+(?:[_.-][A-Za-z]{1,20}+){0,3}+_{0,2}+(?P=q)"
@@ -172,10 +172,9 @@ _MISSING_NAME = re.compile(
 
 
 def _missing_key_line(name: str, text: str, pos: int) -> bool:
-    """Is this head a KeyError and the missing name (see _KEY_ERROR)?"""
-    if _KEY_ERROR.fullmatch(name) is None:
-        return False
-    if _NAME_SUBSTR.search(name.lower()) is not None or "pass" in name.lower():
+    """Is this head a KeyError and the missing name (see _KEY_ERRORS)?"""
+    module, _, cls = name.rpartition(".")
+    if cls not in _KEY_ERRORS or (module and secret_name(module)):
         return False
     return _MISSING_NAME.match(text, pos) is not None
 
