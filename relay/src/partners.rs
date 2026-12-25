@@ -268,10 +268,10 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX IF NOT EXISTS fed_log_at ON fed_log(at);",
     )?;
     // ORCH-3728: a Remove note their relay did not get yet (sent again by `retry_notes`)
-    let _ = c.execute("ALTER TABLE partners ADD COLUMN pending_note TEXT", []);
+    crate::store::add_column(c, "partners", "pending_note TEXT")?;
     // ORCH-5026: the same for pause and resume (due since `note_due_at`) and for our accept (due since `accept_due_at`)
-    let _ = c.execute("ALTER TABLE partners ADD COLUMN note_due_at INTEGER", []);
-    let _ = c.execute("ALTER TABLE partners ADD COLUMN accept_due_at INTEGER", []);
+    crate::store::add_column(c, "partners", "note_due_at INTEGER")?;
+    crate::store::add_column(c, "partners", "accept_due_at INTEGER")?;
     Ok(())
 }
 

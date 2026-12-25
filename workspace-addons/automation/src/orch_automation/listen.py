@@ -16,7 +16,7 @@ from .runner import _replace, sdir
 
 NOT_LISTENING = "Not listening: the relay is not set up here"
 PAUSE_OFF = 60  # seconds to sleep when the relay is off
-QUICK = 5.0  # a long poll that answered sooner than this did not wait (ORCH-266: a stream of restarts)
+QUICK = 5.0  # a poll that answered sooner than this, with nothing new, did not wait (ORCH-266: a stream of restarts)
 BACKOFF_FIRST, BACKOFF_MAX = 2.0, 30.0  # the pause after such an answer, doubled each time it repeats
 
 
@@ -80,7 +80,8 @@ class Listener:
         )
         if any(isinstance(i, dict) and i.get("seen") is False for i in r.get("items") or []):
             self.wake.set()
-        if not quick:
+        came = r.get("items") and isinstance(nxt, int) and nxt > (cursor if isinstance(cursor, int) else 0)
+        if not quick or came:  # it waited, or it answered at once because something new came
             self.backoff = BACKOFF_FIRST
             return 0
         pause, self.backoff = self.backoff, min(self.backoff * 2, BACKOFF_MAX)
