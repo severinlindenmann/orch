@@ -1391,6 +1391,15 @@ function chatDmAnswers(ws, m, byId) {
   return h('p', {className:'msg-state chat-answers', 'data-key':'message-' + m.id + '-answers'},
     h('a', {href:'#chat/' + ws + '/' + (ours.relay_id || ours.id)}, 'Answers your message' + (words ? ': ' + clean(words.length > 60 ? words.slice(0, 59) + '…' : words) : '')));
 }
+// ORCH-5126: a file the other workspace sent is a link that saves it with one click. It was a plain span that looked
+// like a link and did nothing, and the page named no other way to the file. Always a download (data from outside).
+// A file sent from here stays a label: it is the person's own file, in their own folder.
+function chatDmFile(m, mine) {
+  const label = clean(m.file.name) + (m.file.size ? ' · ' + clean(m.file.size) : '');
+  if (mine || snapshot || !/^m_[a-z0-9]{10,64}$/.test(String(m.id || ''))) return chatText('span', 'chat-file-chip', label);
+  return h('a', {className:'chat-file-chip', href:'/api/chat/file/' + m.id, download:String(m.file.name || 'file'), 'data-key':'message-' + m.id + '-file',
+    'aria-label':'Save the file ' + clean(m.file.name)}, label);
+}
 function chatDmLine(m, prev, c, title, last, byId) {
   const who = chatDmWho(m, title), before = prev ? chatDmWho(prev, title) : null, at = m.shown_at || m.at, key = 'message-' + m.id;
   const grouped = before && before.name === who.name && Math.abs((Date.parse(at) || 0) - (Date.parse(prev.shown_at || prev.at) || 0)) < CHAT_GROUP_MS;
@@ -1412,7 +1421,7 @@ function chatDmLine(m, prev, c, title, last, byId) {
     who.mine ? chatAvatar(who.helper ? 'Helper' : 'You', who.helper) : chatAvatar(c || title),
     h('div', {className:'thread-line-body'}, grouped ? null : h('div', {className:'thread-line-head'}, who.name, chatText('span', 'meta', at ? time(at) : '')),
       typeof m.text === 'string' && m.text ? chatBody(m.text, {helper:who.helper, who:who.name, when:at ? time(at) : '', key, cut:m.cut, status:who.mine ? status : null, note:m.note, detail:m.detail}) : null,
-      m.file ? chatText('span', 'chat-file-chip', clean(m.file.name) + (m.file.size ? ' · ' + clean(m.file.size) : '')) : null,
+      m.file ? chatDmFile(m, who.mine) : null,
       task, state, note, sorted, who.mine ? null : chatDmAnswers(chatUi.open, m, byId)));
 }
 // One id map per render (a line looks up the message a reply answers); both our own id and the relay's id find it.
