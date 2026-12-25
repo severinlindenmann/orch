@@ -119,15 +119,18 @@ def test_one_part_that_fails_never_stops_the_others(ws, monkeypatch):
 def test_the_record_loses_details_but_keeps_its_run_files(ws, monkeypatch):
     seen = {}
 
-    def fake(root, now, keep, most, fold, details_only=False):
-        seen.update(keep=keep, most=most, details_only=details_only)
+    def fake(root, now, keep, most, fold, details_only=False, live=frozenset()):
+        seen.update(keep=keep, most=most, details_only=details_only, live=live)
         return {"delete_detail": ["r_1"], "freed_mb": 2.0}
 
     (ws / ".orch" / "record" / "detail").mkdir(parents=True)
     monkeypatch.setattr(record, "apply_retention", fake)
     config.set_insights(ws, "insights.keep_days", 30)
+    claim = runs.record_path(ws, "t_aaaaaa")
+    claim.parent.mkdir(parents=True, exist_ok=True)
+    claim.write_text(json.dumps({"ticket": "t_aaaaaa", "run": "r_11111111"}))
     doc = datalimits.clean(ws)
-    assert seen == {"keep": 30, "most": 2048, "details_only": True}
+    assert seen == {"keep": 30, "most": 2048, "details_only": True, "live": {"r_11111111"}}
     assert doc["parts"]["record"] == {"count": 1, "freed_mb": 2.0}
     assert cli_record.prune_details(ws, "2026-12-25T00:00:00Z")["freed_mb"] == 2.0
 

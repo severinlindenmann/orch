@@ -166,13 +166,20 @@ def _clean_leftovers(root: Path, now: float) -> dict:
     return {"count": n, "freed": freed}
 
 
+def _live(root: Path) -> frozenset[str]:
+    """The runs tickets claim now. A claim that cannot be read raises: then no detail goes in this pass."""
+    folder = runs.run_dir(root) / "tickets"
+    claims = [json.loads(p.read_text(encoding="utf-8")) for p in folder.glob("t_*.json")]
+    return frozenset(str(c["run"]) for c in claims if c.get("run"))
+
+
 def _clean_record(root: Path, now: float) -> dict:
     from orch import cli_record
 
     if not (root / ".orch" / "record" / "detail").is_dir():
         return {"count": 0, "freed": 0}
     when = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    res = cli_record.prune_details(root, when)
+    res = cli_record.prune_details(root, when, _live(root))
     return {"count": len(res["delete_detail"]), "freed": int(res["freed_mb"] * MB)}
 
 

@@ -230,7 +230,8 @@ record (default record 90 / 2048; human-proof.md, Settings), so a file value alo
 snapped down to the list with a floor of 30 / 512, so a file edit alone never makes pruning delete nearly everything. Raising either needs an
 `insights.settings` proof bound to the new value (target `insights.keep_days=365`); lowering does not, and deletes nothing at once (the next pruning applies it).
 **Built so far (ORCH-5937):** once a day (`orch doctor data --clean`, datalimits.py) only the detail folders go, by age and
-by size (`apply_retention(details_only=True)`). The fold into `counts/<day>.json` is not built, so run files stay and the counts are whole.
+by size (`apply_retention(details_only=True)`). No writer records `done` yet, so a run also counts as over when its last line is a day
+old and no ticket claims it. The fold into `counts/<day>.json` is not built, so run files stay and the counts are whole.
 The full rule, once the fold exists: pruning runs when a run ends and once a day:
 1. Before anything is deleted, the run is folded into `counts/<day>.json` (counts never depend on detail).
    Fold must be idempotent per run: retention may fold again after a run was skipped.
