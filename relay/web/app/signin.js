@@ -144,7 +144,7 @@
     await startApp(false);
     if (welcome) toast('You are signed in' + (SHARED ? '. Nothing is kept on this computer.' : '.'));
   }
-  // A fresh authenticator code for Always, a command approval, Merge, or a new key (resolves true when accepted).
+  // A fresh authenticator code for Always, a command approval, Put it live, or a new key (resolves true when accepted).
   function stepUp() {
     return new Promise((ok) => {
       const d = $('#stepup'), f = d.querySelector('form'), err = d.querySelector('[data-stepup-error]');
