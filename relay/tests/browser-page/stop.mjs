@@ -44,7 +44,10 @@ const jonas = await makePerson('Jonas', { [ws.id]: 'owner' });
 
 const browser = await headless.launch(chromium, {});
 try {
-  const pg = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage(), errors = [];
+  // an address of its own (like history.mjs): the relay takes 20 sign-in starts per address in 10 minutes, and all
+  // scripts of run.sh share one relay
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, extraHTTPHeaders: { 'X-Forwarded-For': '192.0.2.42' } });
+  const pg = await ctx.newPage(), errors = [];
   pg.setDefaultTimeout(10000); pg.on('pageerror', (e) => errors.push(String(e)));
   await webSignIn(pg, jonas);
   const row = pg.locator('#b-thread [data-stop-row]'), shown = (s) => pg.locator(`#b-thread [data-stop-row=${s}]`).waitFor();
