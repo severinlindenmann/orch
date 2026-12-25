@@ -2141,6 +2141,8 @@ def run(args: argparse.Namespace) -> None:
             if args.status in ("done", "review") and tickets.waits_for_kids(t)
             else tickets.REVIEW_MESSAGE
             if args.status == "done" and t["status"] == "review"
+            else tickets.PULL_WAIT_MESSAGE
+            if args.status == "done" and t["status"] == "waiting"
             else tickets.CLOSED_ITSELF_MESSAGE
             if closed
             else shown.get("notice") or f"{t['title']} - {tickets.status_word(t)}"

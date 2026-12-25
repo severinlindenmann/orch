@@ -2088,7 +2088,9 @@ def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None 
         f'Every question for the person goes on the ticket with orch ask {tid} "<question>" --option A '
         "--option B: a question only in your reply is not seen.",
         f"Files you make for this ticket (reports, exports, drafts) go in the folder printed by "
-        f"orch ticket artifacts-dir {tid}, unless the person asked for a file in the project itself.",
+        f"orch ticket artifacts-dir {tid}, unless the person asked for a file in the project itself. "
+        "Proof for a task goes there too: `--file` refuses a file outside this workspace and your copy, "
+        "such as one in a temp or scratch folder.",
         files_line(root, tid),
     ]
     out += asked_by_line(root, ticket)

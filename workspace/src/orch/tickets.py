@@ -2021,10 +2021,32 @@ def unmerged_text(urls: list[str]) -> str:
     return f"{len(urls)} pull requests are not merged yet"
 
 
-def _check_merged(ticket: dict) -> None:
+PULL_WAIT_MESSAGE = (
+    "Not merged yet, so not Done: the ticket waits for the pull request and a helper finishes it after the "
+    "merge. Nothing more to do now."
+)
+
+
+def _waits_on_open_pulls(root: Path, ticket: dict, by: str) -> bool:
+    """ORCH-6147: a helper finished a ticket whose pull request is still open. It is not Done (ORCH-5893), so
+    orch sets the wait itself (True): a refusal that only named `orch wait` came after instructions that say
+    to queue the pull request and finish. Refused as before when nothing here can wake that wait."""
     pulls = unmerged_pulls(ticket)
     if not pulls:
-        return
+        return False
+    try:
+        _check_pr_wait(root, ticket, pulls[0])
+    except Refused:
+        pass
+    else:
+        wait_for = {"kind": "pr", "ref": pulls[0]}
+        if ticket.get("waiting_on") != wait_for:  # asked again while it waits: no second line
+            ticket.pop("waits", None)
+            ticket["waiting_on"] = wait_for
+            history.created("waits", wait_for)  # ORCH-5175: set on this computer
+            number = pulls[0].rsplit("/", 1)[-1]
+            add_history(ticket, by, f"{by} sent it on; it waits for pull request #{number}")
+        return True
     key = ticket.get("key") or ticket.get("id") or "<ticket>"
     raise Refused(
         f"Not done: {unmerged_text(pulls)}. Wait for the merge: orch wait {key} --on pr:{pulls[0]}",
@@ -2257,7 +2279,8 @@ def _finish_target(root: Path, ticket: dict, status: str, by: str, person: bool 
             add_history(ticket, by, line, moved=(ticket["status"], "review"))
             return "review", by
         if ticket["status"] != "done":
-            _check_merged(ticket)  # ORCH-5893: only here it would really be Done
+            if _waits_on_open_pulls(root, ticket, by):  # ORCH-5893: only here it would really be Done
+                return "waiting", by
     return status, by
 
 
