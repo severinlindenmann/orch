@@ -4,6 +4,7 @@ import io
 import json
 import os
 import subprocess
+import time
 
 import pytest
 
@@ -305,9 +306,67 @@ def test_the_same_code_after_off_and_on_and_a_damaged_key_is_never_replaced(work
     assert safecopy.recovery_code(root) == code and list(folder.iterdir()) == [target]
     key = root / ".orch/secrets" / safecopy.KEY
     key.write_text("{")
-    with pytest.raises(repo.Refused, match="can't be read"):
+    for refused in (safecopy.recovery_code, safecopy.run, safecopy.written_down):
+        with pytest.raises(safecopy.KeyDamaged, match="damaged"):
+            refused(root)
+        assert key.read_text() == "{"
+
+
+def test_orch_5508_a_damaged_key_names_the_way_on_and_a_chosen_folder_starts_a_new_copy(work):
+    root, _, folder = work
+    target, code = made(work)
+    key = root / ".orch/secrets" / safecopy.KEY
+    seen = json.loads(key.read_text())
+    key.write_text("{")
+    with pytest.raises(repo.Refused):
+        safecopy.run(root, NOW + DAY + 1)
+    s = safecopy.status(root)
+    # what a page shows and what a command line shows both name the way on; nothing asks for a code nobody can show
+    assert s["key_damaged"] is True and s["on"] and s["last_ok"] == safecopy._iso(NOW)
+    assert "Choose the folder again" in s["problem"] and "orch sync" not in s["problem"]
+    assert "orch sync copy on <folder>" in s["last_error"]
+    assert "new recovery code" in s["problem"] and "new recovery code" in s["last_error"]
+    assert "Write down" not in cli.copy_line(s)
+    assert [r["id"] for r in needs.rows(root) if r["id"] == "sync:copy:code"] == []
+    # the way on: the person chooses the folder (the same one counts). The damaged file is kept beside the new key.
+    s = safecopy.turn_on(root, folder, NOW + DAY + 2)
+    aside = [p for p in key.parent.iterdir() if p.name.startswith("sync-copy.damaged-")]
+    assert [p.read_text() for p in aside] == ["{"]
+    new = json.loads(key.read_text())
+    assert new["id"] != seen["id"] and new["code"] != code and new["seen"] is False
+    assert (s["key_damaged"], s["last_error"], s["problem"], s["last_ok"], s["code_seen"]) == (
+        False,
+        None,
+        None,
+        None,
+        False,
+    )
+    assert safecopy.due(root, NOW + DAY + 3)
+    safecopy.run(root, NOW + DAY + 3)
+    # the old copy is untouched in its own folder and still opens with the old code; the new one has its own
+    assert sorted(p.name for p in folder.iterdir()) == sorted({target.name, f"{target.name[:-8]}{new['id']}"})
+    assert safecopy._open_day(safecopy.Box(code), safecopy._days(target)[-1]) is not None
+    assert [r["id"] for r in needs.rows(root)] == ["sync:copy:code"]
+
+
+def test_orch_5508_a_key_that_is_only_held_by_another_program_is_not_damaged(work, monkeypatch):
+    root, _, folder = work
+    _target, code = made(work)
+    key = root / ".orch/secrets" / safecopy.KEY
+    read = type(key).read_text
+
+    def held(self, *a, **k):
+        if self.name == safecopy.KEY:
+            raise PermissionError(13, "held")
+        return read(self, *a, **k)
+
+    monkeypatch.setattr(type(key), "read_text", held)
+    s = safecopy.status(root)
+    assert s["key_damaged"] is False and "right now" in s["last_error"] and "Try again" in s["problem"]
+    with pytest.raises(repo.Refused, match="right now"):
         safecopy.turn_on(root, folder)
-    assert key.read_text() == "{"
+    monkeypatch.undo()
+    assert safecopy.recovery_code(root) == code and list(key.parent.glob("sync-copy.damaged-*")) == []
 
 
 def test_the_background_loop_makes_the_copy_with_sync_itself_off(work, monkeypatch):
@@ -392,3 +451,190 @@ def test_the_format_stays_readable():
 
     blob = b"OSC1" + b"n" * 12 + AESGCM(one).encrypt(b"n" * 12, b"plain", b"OSC1" + b"name")
     assert box.open(blob, "name") == b"plain" and box.open(blob, "other") is None
+
+
+# ------------------------------------------------------------------ the card in Settings (ORCH-5201)
+
+
+CARD_NOW = time.time() - 3600  # the card reads the real clock
+
+
+def click(root, capsys, verb, target="sync"):
+    capsys.readouterr()  # what ran before says its own lines
+    code = cli.main(["--dir", str(root), "act", verb, "--by", "human:Severin", "--json", "--", target])
+    out = capsys.readouterr()
+    return code, json.loads(out.out) if out.out.strip().startswith("{") else out.err
+
+
+@pytest.fixture(autouse=True)
+def person(monkeypatch):
+    """These tests are a person's clicks, also when a helper runs them."""
+    from orch import tickets
+
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+
+
+@pytest.mark.parametrize("verb", ["copy-code", "copy-on", "copy-off", "copy-written"])
+def test_a_helper_never_gets_the_code_or_changes_the_copy_wherever_the_options_stand(
+    work, woken, monkeypatch, capsys, verb
+):
+    from orch import tickets
+
+    root, _, cloud = work
+    safecopy.turn_on(root, cloud)
+    code = safecopy.recovery_code(root, seen=False)
+    before = safecopy.status(root)
+    at = ["--dir", str(root), "act"]
+    tries = [[*at, "--json", verb, str(cloud)], [*at, verb, "--json", str(cloud)], [*at, verb, str(cloud)]]
+    for argv in [[*t, "--by", "agent:claude"] for t in tries]:
+        assert cli.main(argv) == 2
+    monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
+    for argv in tries + [[*t, "--by", "human:Severin"] for t in tries]:
+        assert cli.main(argv) == 2
+    said = capsys.readouterr()
+    assert code not in said.out + said.err and safecopy.status(root) == before
+
+
+def test_the_add_on_checks_the_same_buttons_the_manifest_names():
+    import tomllib
+    from pathlib import Path
+
+    from orch_sync import act
+
+    manifest = tomllib.loads((Path(act.__file__).parent / "orch-addon.toml").read_text(encoding="utf-8"))
+    assert act.PEOPLE == {v for v, a in manifest["acts"].items() if a["who"] == "people"}
+
+
+@pytest.fixture
+def woken(monkeypatch):
+    """The background loop runs (a stand-in: no process); each wake is counted."""
+    calls = []
+    monkeypatch.setattr(service, "running_pid", lambda root: 1)
+    monkeypatch.setattr(loop, "wake_up", lambda root, token="": calls.append(1))
+    return calls
+
+
+def test_the_card_turns_the_copy_on_shows_the_code_and_off_again(work, woken, capsys):
+    root, _, cloud = work
+    assert click(root, capsys, "status")[1]["copy"]["shown"] == "off"
+    code, got = click(root, capsys, "copy-on", str(cloud))
+    assert code == 0 and woken and got["copy"]["shown"] == "copying"  # the first copy waits for the loop
+    assert got["copy"]["place"] == str(cloud) and got["copy"]["code_seen"] is False
+    rec = json.loads((root / ".orch/secrets" / safecopy.KEY).read_text())
+    assert rec["code"] not in json.dumps(got)  # only copy-code ever answers with it
+    loop.Loop(root, clock=lambda: CARD_NOW).safe_copy()
+    card = click(root, capsys, "status")[1]["copy"]
+    assert card["shown"] == "copied" and card["files"] and rec["code"] not in json.dumps(card)
+    # seeing the code is not writing it down: the reminder stays until the person says so
+    assert click(root, capsys, "copy-code")[1] == {"value": rec["code"]}
+    assert any(r["kind"] == "sync:code" or "recovery code" in r["text"] for r in needs.rows(root))
+    assert click(root, capsys, "copy-written")[1]["copy"]["code_seen"] is True
+    code, got = click(root, capsys, "copy-off")
+    assert got["copy"]["shown"] == "off" and list(cloud.glob("orch-copy-*/days/*"))
+
+
+def test_copy_now_is_one_copy_by_the_loop_also_when_none_is_due(work, woken, capsys):
+    root, _, cloud = work
+    safecopy.turn_on(root, cloud, CARD_NOW)
+    safecopy.run(root, CARD_NOW)
+    assert not safecopy.due(root, CARD_NOW + 60)
+    assert click(root, capsys, "copy-now")[1]["copy"]["shown"] == "copying"
+    assert safecopy.due(root, CARD_NOW + 60)
+    loop.Loop(root, clock=lambda: CARD_NOW + 60).safe_copy()
+    assert not safecopy.due(root, CARD_NOW + 120) and len(list(cloud.glob("orch-copy-*/days/*"))) == 2
+
+
+def test_a_failed_copy_now_says_why_without_a_command_and_does_not_repeat_at_once(work, woken, capsys):
+    root, _, cloud = work
+    safecopy.turn_on(root, cloud, CARD_NOW)
+    safecopy.run(root, CARD_NOW)
+    cloud.rename(cloud.with_name("unplugged"))
+    safecopy.ask_now(root)
+    loop.Loop(root, clock=lambda: CARD_NOW + 60).safe_copy()
+    assert not safecopy.due(root, CARD_NOW + 120)
+    card = click(root, capsys, "status")[1]["copy"]
+    assert card["shown"] == "problem" and card["last_ok"]
+    assert card["problem"].startswith("The folder is not there.") and "orch " not in card["problem"]
+    cloud.mkdir()  # the disk is back, but empty
+    with pytest.raises(safecopy.NotThere):
+        safecopy.run(root, CARD_NOW + 180)
+    assert "choose the folder again" in safecopy.status(root)["problem"]
+    code, _ = click(root, capsys, "copy-on", str(cloud))
+    assert code == 0 and safecopy.due(root, CARD_NOW + 200)  # the same folder chosen again starts a new copy
+    safecopy.run(root, CARD_NOW + 240)
+    assert safecopy.status(root)["problem"] is None
+
+
+def test_copy_now_is_refused_when_nothing_would_make_it(work, monkeypatch, capsys):
+    root, _, cloud = work
+    monkeypatch.setattr(service, "running_pid", lambda root: None)
+    monkeypatch.setattr(service, "ensure_running", lambda root: None)
+    assert click(root, capsys, "copy-now")[0] == 2  # off
+    safecopy.turn_on(root, cloud, CARD_NOW)
+    code, said = click(root, capsys, "copy-now")
+    assert code == 2 and "Backup is not running" in str(said)
+
+
+def test_places_are_the_cloud_drives_and_disks_orch_can_write_to(tmp_path, monkeypatch, capsys, root):
+    home, disks = tmp_path / "person", tmp_path / "disks"
+    for d in (
+        safecopy.ICLOUD,
+        "Library/CloudStorage/OneDrive-Personal",
+        "Library/CloudStorage/GoogleDrive-me@example.org/My Drive",
+        "Library/CloudStorage/.hidden",
+    ):
+        (home / d).mkdir(parents=True)
+    (disks / "Backup").mkdir(parents=True)
+    (disks / "Not a disk").mkdir()
+    google = home / "Library/CloudStorage/GoogleDrive-me@example.org"
+    monkeypatch.setattr(safecopy, "_writable", lambda p: p.is_dir() and p != google)
+    monkeypatch.setattr(safecopy.Path, "home", lambda: home)
+    monkeypatch.setattr(safecopy.Path, "is_mount", lambda p: p.name == "Backup")
+    monkeypatch.setattr(safecopy, "DISKS", (str(disks), str(tmp_path / "none")))
+    for var in ("OneDrive", "OneDriveCommercial", "OneDriveConsumer"):
+        monkeypatch.delenv(var, raising=False)
+    got = click(root, capsys, "copy-places")[1]["places"]
+    assert [(p["name"], p["kind"]) for p in got] == [
+        ("iCloud Drive", "cloud"),
+        ("Google Drive (me@example.org)", "cloud"),
+        ("OneDrive (Personal)", "cloud"),
+        ("Backup", "disk"),
+    ]
+    assert got[1]["folder"].endswith("My Drive")
+    cloud = (home / safecopy.ICLOUD).resolve()
+    assert safecopy.place_name(cloud) == "iCloud Drive"
+    assert safecopy.place_name(cloud / "Copies/orch") == "iCloud Drive, Copies/orch"
+    assert safecopy.place_name(disks / "Backup") == "Disk “Backup”"
+    assert safecopy.place_name("/somewhere") == "/somewhere"
+
+
+def test_a_helper_in_a_terminal_of_its_own_gets_no_code_either(work, monkeypatch, capsys):
+    from orch import tickets
+
+    root, _, cloud = work
+    safecopy.turn_on(root, cloud)
+    code = safecopy.recovery_code(root, seen=False)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True, raising=False)
+    monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
+    assert cli.main(["--dir", str(root), "copy", "code"]) == 2
+    said = capsys.readouterr()
+    assert code not in said.out + said.err and "person only" in said.err
+    assert safecopy.status(root)["code_seen"] is False
+
+
+def test_reading_the_card_never_looks_at_the_disks(work, woken, monkeypatch, capsys):
+    root, _, cloud = work
+    safecopy.turn_on(root, cloud)
+    monkeypatch.setattr(safecopy, "places", lambda: pytest.fail("looked at the disks"))
+    assert click(root, capsys, "status")[1]["copy"]["place"] == str(cloud)
+
+
+def test_a_copy_asked_for_survives_a_stop_half_way(work):
+    root, _, cloud = work
+    safecopy.turn_on(root, cloud, CARD_NOW)
+    safecopy.run(root, CARD_NOW)
+    safecopy.ask_now(root)
+    (root / ".orch/tickets/t_new.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(safecopy.Stopped):
+        safecopy.run(root, CARD_NOW + 60, stop=lambda: True)
+    assert safecopy.due(root, CARD_NOW + 120)

@@ -71,6 +71,10 @@ def _run_now_helper(root: Path, t: dict, by: str | None, sched: dict) -> dict:
         from .loop import time_limit
 
         roles.begin(root, t["id"], limit=time_limit(t))
+    elif n and r.get("line"):
+        from .loop import time_limit
+
+        roles.wait_in_line(root, t["id"], n, time_limit(t))
     return r
 
 
@@ -168,6 +172,9 @@ def act(root: Path, verb: str, target: str, by: str | None = None, value: str | 
             scripts.allow(root, name, value, by)
         except scripts.ScriptError as e:
             raise Bad(str(e)) from None
+        from . import fixcheck
+
+        fixcheck.settle_allowed(root, name)
         return {"ticket": target, "script": name, "allowed": True, "text": "Script allowed."}
     if verb == "limit":  # ORCH-827 Schedule: "Stops after N minutes" or no limit
         from .loop import TIME_LIMITS
@@ -196,7 +203,8 @@ def act(root: Path, verb: str, target: str, by: str | None = None, value: str | 
         back = sched.get("when_changed") or sched.get("when_changed_off")
         if not back:
             raise Bad(
-                "There is nothing to check yet. A helper sets what to watch with orch automation repeat --when-changed."
+                "There is nothing to check yet. A helper sets what to watch with: "
+                f'orch automation repeat {t.get("key") or target} "<when>" --when-changed <folder>@<branch>'
             )
         ok = orchcli.set_ext(root, t, remove=("when_changed_off",), by=by, when_changed=back)
         return _saved(ok, target, "Quick check on: a run with nothing new is skipped and costs nothing.")

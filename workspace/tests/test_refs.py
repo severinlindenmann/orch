@@ -153,7 +153,7 @@ def test_unknown_and_lookalike_hosts_are_plain_links():
         "https://notgithub.com/",
     ):
         d = refs.describe({"kind": "url", "url": url}, [])
-        assert (d["label"], d["icon"]) == ("Reference", "link"), url
+        assert (d["label"], d["icon"]) == ("Link", "link"), url
     d = refs.describe({"kind": "url", "url": "https://intranet.acme.local/runbooks/42"}, [])
     assert d["title"] == "intranet.acme.local/runbooks/42"
 
@@ -195,7 +195,7 @@ def test_add_on_kind_wins_and_off_falls_back_to_the_site():
     assert (off["label"], off["status"], off["group"]) == (
         "GitHub",
         "open",
-        "References",
+        "Links",
     )  # a stored state shows without the add-on
 
 
@@ -221,17 +221,17 @@ def test_ref_add_list_remove(proj, run, tid, validate):  # noqa: F811
     code, out, _ = run(
         "ref", "add", tid, "https://www.figma.com/design/k2Lq9/Billing", "--title", "Export states"
     )
-    assert code == 0 and "Added reference to" in out
+    assert code == 0 and "Added link to" in out
     code, out, _ = run("ref", "list", tid)
     lines = out.splitlines()
-    assert lines[0].split() == ["1", "Reference", "intranet.acme.local/runbooks/42"]
+    assert lines[0].split() == ["1", "Link", "intranet.acme.local/runbooks/42"]
     assert lines[1].split()[:3] == ["2", "Figma", "Export"]
     validate(tickets.load(proj, tid))
     code, out, _ = run("ref", "rm", tid, "1")
-    assert code == 0 and "Removed reference 1" in out
+    assert code == 0 and "Removed link 1" in out
     t = tickets.load(proj, tid)
     assert [ln["url"] for ln in t["refs"]] == ["https://www.figma.com/design/k2Lq9/Billing"]
-    assert "Removed reference https://intranet.acme.local/runbooks/42" in t["history"][-1]["text"]
+    assert "Removed link https://intranet.acme.local/runbooks/42" in t["history"][-1]["text"]
     assert run("ref", "rm", tid, "9")[0] == 2
 
 
@@ -241,7 +241,7 @@ def test_ref_add_refuses_non_web_and_is_one_entry_per_address(proj, run, tid):  
     url = "https://example.com/a"
     run("ref", "add", tid, url)
     code, out, _ = run("ref", "add", tid, url)
-    assert code == 0 and "already has this reference" in out
+    assert code == 0 and "already has this link" in out
     run("ref", "add", tid, url, "--title", "Now with a title")
     t = tickets.load(proj, tid)
     assert len(t["refs"]) == 1 and t["refs"][0]["title"] == "Now with a title"
@@ -251,7 +251,7 @@ def test_ref_add_refuses_non_web_and_is_one_entry_per_address(proj, run, tid):  
 def test_other_address_kinds_get_the_web_message_not_the_file_one(proj, run, tid, value):  # noqa: F811
     """ORCH-236: a 'javascript:' reference was refused with "Choose a project file outside .orch and .git"."""
     code, out, err = run("ref", "add", tid, value)
-    assert code == 2 and "A web reference starts with https:// or http://." in out + err
+    assert code == 2 and "A web link starts with https:// or http://." in out + err
     assert ".orch" not in out + err and not tickets.load(proj, tid)["refs"]
 
 
@@ -283,7 +283,7 @@ def test_inactive_add_on_link_shows_as_plain_link(proj, run, tid):  # noqa: F811
     )
     tickets.save(proj, t)
     d = refs.describe(t["refs"][0], refs.active_kinds(proj))
-    assert (d["label"], d["status"]) == ("Reference", "planned")  # the state stays, the add-on label goes
+    assert (d["label"], d["status"]) == ("Link", "planned")  # the state stays, the add-on label goes
 
 
 # ---- add-on fields ----------------------------------------------------------------------------------------
@@ -398,7 +398,7 @@ def test_phone_view_link_carries_label_icon_status(proj, run, hello, tid):  # no
         "review",
     )
     plain = by_url["https://intranet.acme.local/x"]
-    assert (plain["label"], plain["icon"]) == ("Reference", "link") and "status" not in plain
+    assert (plain["label"], plain["icon"]) == ("Link", "link") and "status" not in plain
 
 
 # ---- no terminal escapes from titles, add-on answers or fields -------------------------------------------
@@ -495,7 +495,7 @@ def test_url_is_stored_canonical_with_an_ascii_host():
     homograph = refs.check_url("https://gіthub.com/acme")  # Cyrillic i
     assert homograph.startswith("https://xn--") and homograph.isascii()
     d = refs.describe({"kind": "url", "url": homograph}, [])
-    assert d["host"].startswith("xn--") and d["label"] == "Reference" and d["icon"] == "link"
+    assert d["host"].startswith("xn--") and d["label"] == "Link" and d["icon"] == "link"
 
 
 @pytest.mark.parametrize("value", ["docs/spec.md", r"docs\spec.md:40", "docs/./spec.md"])
@@ -606,7 +606,7 @@ def test_phone_view_checks_every_part_of_a_file_ref(proj, tid):  # noqa: F811
 def test_namespaced_kind(proj, run, tid):  # noqa: F811
     ref = jrun(run, "ref", "add", tid, "https://example.com/pr", "--kind", "github:pr")
     assert ref["kind"] == "github:pr"
-    assert refs.describe(ref, [])["type"] == "Reference"
+    assert refs.describe(ref, [])["type"] == "Link"
 
 
 def test_phone_shows_shared_references_with_current_ticket_title(proj, run, tid, new_ticket):  # noqa: F811
@@ -702,7 +702,7 @@ def test_invalid_stored_ticket_ids_and_local_symlink(proj, tid, monkeypatch):
     monkeypatch.setattr(tickets, "load", forbidden)
     for kind in ("ticket", "artifact"):
         ref = {"kind": kind, "ticket": "../../../x", "name": "report.txt"}
-        assert refs.describe(ref, [], proj)["title"] == "invalid reference"
+        assert refs.describe(ref, [], proj)["title"] == "broken link"
         assert refs.all_refs(proj, {"id": tid, "refs": [ref]}) == []
 
 
@@ -748,9 +748,9 @@ def test_ref_set_writes_status_and_seen_at_and_keeps_who_added_it(proj, run, tid
     out = jrun(run, "ref", "set", tid, ISSUE, "--status", "closed", "--by", "agent:dev-1")
     assert out["n"] == 1 and out["status"] == "closed" and out["view"]["status"] == "closed"
     hist = tickets.load(proj, tid)["history"]
-    assert [h["text"] for h in hist if h["text"].startswith("Reference ")] == [
-        "Reference GitHub #812: status none -> open",
-        "Reference GitHub #812: status open -> closed",
+    assert [h["text"] for h in hist if h["text"].startswith("Link ")] == [
+        "Link GitHub #812: status none -> open",
+        "Link GitHub #812: status open -> closed",
     ]
     validate(tickets.load(proj, tid))
     assert "Closed" in run("ref", "list", tid)[1].split("\n")[0]
@@ -777,11 +777,11 @@ def test_ref_set_refuses_non_web_and_bad_words(proj, run, tid, new_ticket):  # n
     jrun(run, "ref", "add", tid, other)
     jrun(run, "ref", "add", tid, ISSUE)
     code, _, err = run("ref", "set", tid, "1", "--status", "closed")
-    assert code == 2 and "Only web references have a state" in err
+    assert code == 2 and "Only web links have a state" in err
     for bad in ("Closed!", "x" * 30, "<b>x</b>"):
         assert run("ref", "set", tid, "2", "--status", bad)[0] == 2
     code, _, err = run("ref", "set", tid, "9", "--status", "open")
-    assert code == 2 and "has no reference 9" in err and "orch ref list" in err
+    assert code == 2 and "has no link 9" in err and "orch ref list" in err
     assert "status" not in tickets.load(proj, tid)["refs"][1]
 
 
@@ -789,7 +789,7 @@ def test_describe_shows_a_stored_status_for_any_web_reference():
     known = refs.describe({"kind": "url", "url": ISSUE, "status": "in review"}, [])
     assert (known["label"], known["status"]) == ("GitHub", "in review")
     plain = refs.describe({"kind": "url", "url": "https://intranet.acme.local/x", "status": "open"}, [])
-    assert (plain["label"], plain["status"]) == ("Reference", "open")
+    assert (plain["label"], plain["status"]) == ("Link", "open")
     assert refs.describe({"kind": "url", "url": ISSUE, "status": "Bad!"}, [])["status"] is None
     assert refs.describe({"kind": "url", "url": ISSUE}, [])["status"] is None
 
