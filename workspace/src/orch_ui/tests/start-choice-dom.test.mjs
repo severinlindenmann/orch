@@ -428,3 +428,52 @@ test('inside a top-layer menu the Start choice is a top-layer menu too; elsewher
   assert.equal(mount().q(n => n.tag === 'details').className, 'menu');
   assert.equal(mount({inLayer: true}).q(n => n.tag === 'details').className, 'menu menu-layer');
 });
+
+// ORCH-5752: the starter lives as long as the page. A button it still tells keeps its whole removed table in memory:
+// 12,000 nodes for every visit of the Tickets list, until the tab was closed.
+const okSend = async () => ({ok: true});
+const press = async (m, ticket) => { await m.ui.startStarter.start(ticket, [['run.start', {ticket}]], okSend); await tick(); };
+function hundred() {
+  const m = mount(), page = new N('div'), list = [];
+  m.host.parent.append(page);
+  for (let i = 0; i < 100; i++) {
+    const host = new N('span');
+    page.append(host);
+    list.push(m.ui.startButton(host, {ticket: 't_row' + i, send: async () => ({ok: true})}));
+  }
+  assert.equal(m.ui.startStarter.listeners(), 102, 'the page\'s own notices, one button and the 100');
+  return {m, page, list};
+}
+test('ORCH-5752: 100 removed Start buttons are all given back at the next start of another ticket', async () => {
+  const {m, page} = hundred();
+  page.replaceChildren();
+  m.host.replaceChildren();
+  await press(m, 't_other');
+  assert.equal(m.ui.startStarter.listeners(), 1, 'only the page\'s own notices are left');
+});
+test('ORCH-5752: destroy gives a button back at once, without any start', () => {
+  const {m, page, list} = hundred();
+  page.replaceChildren();
+  list.forEach(b => b.destroy());
+  assert.equal(m.ui.startStarter.listeners(), 2);
+});
+test('ORCH-5752: a button still on the page, and one built before its notice shows, keep hearing starts', async () => {
+  const m = mount(), later = new N('span');
+  m.ui.startButton(later, {ticket: 't_late', send: async () => ({ok: true})});
+  await press(m, 't_other');
+  m.host.parent.append(later);
+  m.ui.startStarter.start('t_late', [['run.start', {ticket: 't_late'}]], okSend);
+  assert.ok(later.find(n => n.textContent === 'Starting…'), 'the notice says Starting…');
+  m.main().click();
+  assert.ok(m.q(n => n.textContent === 'Starting…'));
+});
+
+test('ORCH-5752: a start goes through the send of the button that was pressed; the starter keeps no button\'s send', async () => {
+  const m = mount(), mine = [], host = new N('div');
+  m.host.parent.append(host);
+  m.ui.startButton(host, {ticket: 't_2', send: async (op, args) => { mine.push([op, args]); return {ok: true}; }, agents: [{name: 'claude', label: 'Claude Code', chosen: true}], sessions: {sessions: []}});
+  host.find(n => n.dataset.start === 'main').click();
+  await tick();
+  assert.deepEqual(mine, [['run.start', {ticket: 't_2'}]]);
+  assert.deepEqual(m.sent, [], 'not through the first button of the page');
+});
