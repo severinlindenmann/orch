@@ -1466,7 +1466,7 @@ main.addEventListener('change', async event => {
     if (snapshot) return;
     const v = most.value === 'none' ? null : Number(most.value);
     const result = await settingsChoose('live', v, () => settingsSend('live.set', {max:v}, 'live'));
-    if (result?.ok) window.orch.toast(v ? 'Up to ' + v + ' helpers at once.' : 'No limit: any number of helpers at once.', 'ok');
+    if (result?.ok) window.orch.toast(v ? 'Never more than ' + v + ' helpers at once.' : 'No helper limit: as many helpers as needed may work at once.', 'ok');
     return;
   }
   const perm = event.target.closest('[data-settings-permissions]');

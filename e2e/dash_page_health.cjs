@@ -78,7 +78,7 @@ function answers(state) {
     '/api/inbox': {counts: {waiting: 2, bin: 0}, groups: [{batch: 'b_abcdef12', source: 'phone', at: iso(9), items: [
       {id: 'm_abcdefgh12345678', summary: 'Ask the printer for a price', text: 'Ask the printer for a price', files: []}, {id: 'm_abcdefgh12345679', summary: 'Colours', text: 'Colours', files: []}]}]},
     '/api/rules': {started: iso(9000), week_start: iso(4000), areas: [{id: 'limits', label: 'Limits', now: '3 helpers at once', who: 'You', page: '#settings/limits', page_label: 'Change limits'}],
-      changes: [{at: iso(50), area: 'limits', what: 'Helpers at once: 3', before: '2', after: '3', by: 'human:anna', who_kind: 'person', who_name: 'Anna', kind: 'change'}]},
+      changes: [{at: iso(50), area: 'limits', what: 'Never more than: 3', before: '2', after: '3', by: 'human:anna', who_kind: 'person', who_name: 'Anna', kind: 'change'}]},
     // four lines that matter, the middle two a few minutes apart: their marks stand closer than a finger is wide
     '/api/activity': [line('f1', 50, 'state', 'Anna moved it to Working', person, {data: {to: 'active'}}), line('f2', 40, 'step', 'Claude read brief.md', helper),
       line('f3', 26, 'task', 'Claude finished a task: Draft', helper, {data: {how: 'done'}}), line('f4', 24, 'note', 'Anna wrote a note', person),

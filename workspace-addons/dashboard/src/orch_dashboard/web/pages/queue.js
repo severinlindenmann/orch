@@ -1,8 +1,8 @@
 'use strict';
 // The Queue tab of the Tickets page (#tickets?shelf=queue, ORCH-4520; owner approved draft B3 on ORCH-4507, words q1-q3):
 // one sentence on top (how many work, how many wait, the next start and about when), the start settings as one bar
-// (Start tickets by themselves, Helpers at once; More settings: Never more than, Use of the weekly budget, Prepare new
-// tickets right away, the week's budget, How orch picks the next ticket), then Needs you, Working now and Next in line,
+// (Start tickets by themselves, Helpers working at once; More settings: Never more than, Use of the weekly budget, Prepare new
+// tickets when I save, the week's budget, How orch picks the next ticket), then Needs you, Working now and Next in line,
 // each running or waiting ticket with the chain of tickets that start after it as a tree (when in Review / when Done,
 // starts in about), At a set time, and Won't start by itself folded.
 // ORCH-4982 (owner picked A on ORCH-4962): every open ticket has one place and long lists are short. The sentence
@@ -96,14 +96,14 @@ function queueSettings(d) {
   return h('section', {className:'card queue-set', 'aria-label':'Settings', 'data-key':'queue-set'},
     h('div', {className:'queue-set-row'},
       item('Start tickets by themselves', qSwitch('dispatcher', 'Start tickets by themselves', s.dispatcher)),
-      item('Helpers at once', qStep('auto', 'Helpers at once', auto, String(auto), 'Fewer helpers at once', 'More helpers at once', auto <= 1, auto >= Q_MOST)),
+      item('Helpers working at once', qStep('auto', 'Helpers working at once', auto, String(auto), 'Fewer helpers at once', 'More helpers at once', auto <= 1, auto >= Q_MOST)),
       now, busy ? h('span', {className:'meta muted', 'data-key':'queue-busy'}, busy) : null, h('span', {className:'grow'}),
       h('details', {className:'menu menu-layer queue-more', 'data-key':'queue-more'},
         h('summary', {className:'btn ghost sm', 'data-key':'queue-more-btn'}, 'More settings'),
         h('div', {className:'menu-pop menu-pop-wide queue-pop', role:'dialog', 'aria-label':'More settings'},
           row('Never more than', qStep('live', 'Never more than', live, live == null ? 'No limit' : String(live), 'Lower the helper limit', 'Raise the helper limit', li <= 0, li < 0 || live == null)),
           row('Use of the weekly budget', qStep('cap', 'Use of the weekly budget', cap, 'up to ' + cap + ' %', 'Use less of the weekly budget', 'Use more of the weekly budget', cap <= 50, cap >= 100)),
-          row('Prepare new tickets right away', qSwitch('prepare', 'Prepare new tickets right away', s.prepare_on_save)),
+          row('Prepare new tickets when I save', qSwitch('prepare', 'Prepare new tickets when I save', s.prepare_on_save)),
           h('div', {className:'queue-pop-foot'}, budget,
             h('button', {type:'button', className:'btn ghost sm', 'data-action':'queue-how', 'data-key':'queue-how'}, 'How orch picks the next ticket'))))));
 }
@@ -338,7 +338,7 @@ function queueHow() {
     h('ol', {}, h('li', {}, 'A ticket you started yourself'), h('li', {}, 'High priority first, low priority last'), h('li', {}, 'Work that belongs to a run'), h('li', {}, 'The nearest due date'), h('li', {}, 'The oldest ticket')),
     h('p', {className:'muted'}, 'A ticket that waits for another one starts by itself when that ticket is in Review or Done.'),
     h('p', {className:'muted'}, 'It never starts a ticket that waits for your answer, that a person holds, whose helper you stopped, that has its own schedule or that is in Backlog.'),
-    h('p', {className:'muted'}, 'How many helpers: Helpers at once, fewer while the week’s budget goes too fast, and never more than the helper limit. Your own Start always goes, up to the helper limit.')));
+    h('p', {className:'muted'}, 'How many helpers: Helpers working at once, fewer while the week’s budget goes too fast, and never more than the helper limit. Your own Start always goes, up to the helper limit.')));
   window.orch.open(sheet);
 }
 // Change what it waits for: nothing (it waits in line), or a ticket that runs or waits, and whether that one must be in Review or Done.

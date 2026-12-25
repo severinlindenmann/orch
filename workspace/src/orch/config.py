@@ -405,7 +405,7 @@ def live_idle_minutes(root: Path | None) -> int:
 
 
 HELPERS_MOST = 20  # the most a person can choose for both helper limits (owner, 22 Dec 2026, ORCH-4737)
-LIVE_MAX_CHOICES = range(2, HELPERS_MOST + 1)  # Settings > Limits > Helpers at once: No limit, or 2 to 20
+LIVE_MAX_CHOICES = range(2, HELPERS_MOST + 1)  # Settings > Limits > Never more than: No limit, or 2 to 20
 
 
 def live_max(root: Path | None) -> int | None:
