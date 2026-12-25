@@ -82,7 +82,7 @@ def test_queue_add_says_when_gh_is_not_signed_in(ws, monkeypatch):
         def pr(self, u):
             return None
 
-    said = "To get started with GitHub CLI, please run:  gh auth login"
+    said = "You are not logged into any GitHub hosts. To log in, run: gh auth login"
     monkeypatch.setattr(prwait, "_run", lambda argv, timeout=30: CompletedProcess(argv, 1, "", said))
     with pytest.raises(store.Refused, match="gh auth login"):
         runner.admit(ws, SignedOut({}), url(1))

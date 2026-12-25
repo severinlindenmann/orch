@@ -986,8 +986,16 @@ def test_gh_not_signed_in_is_said_with_the_way_to_sign_in(proj, new_ticket, run,
     assert not tickets.load(proj, tid)["refs"][0].get("state")  # the pull request itself has no new state
 
 
-def test_a_pull_request_github_does_not_show_keeps_its_sentence(monkeypatch):
-    _gh_says(monkeypatch, "error connecting to api.github.com")
+# what gh 2.102 says with a stored sign-in while GitHub cannot be reached
+UNREACHABLE = (
+    "X Failed to log in to github.com account someone\n- The token in hosts.yml is invalid.\n"
+    "- To re-authenticate, run: gh auth login -h github.com\n"
+)
+
+
+@pytest.mark.parametrize("said", ["error connecting to api.github.com", UNREACHABLE])
+def test_a_pull_request_github_does_not_show_keeps_its_sentence(monkeypatch, said):
+    _gh_says(monkeypatch, said)
     o = prwait.run_one(PR, merge=False)
     assert (o.status, o.ok) == ("", False) and "did not show" in o.line
 

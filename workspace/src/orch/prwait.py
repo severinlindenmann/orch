@@ -180,9 +180,10 @@ NOT_SIGNED_IN = "GitHub isn't signed in on this computer. Sign in once: gh auth 
 def signed_out(gh: str) -> bool:
     """Asked only after GitHub did not show a pull request: is it because gh is not signed in here? Then "try
     again" or "fix it, push" would send the person the wrong way."""
-    got = _run([gh, "auth", "status"])
+    got = _run([gh, "auth", "status", "--hostname", "github.com"])
     said = f"{got.stdout or ''}\n{got.stderr or ''}".lower()
-    return got.returncode != 0 and ("not logged in" in said or "gh auth login" in said)
+    # only "not logged in": with GitHub unreachable gh calls a stored sign-in invalid and says "gh auth login" too
+    return got.returncode != 0 and "not logged in" in said
 
 
 class Live:
