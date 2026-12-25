@@ -61,18 +61,17 @@ const voice = http.createServer((req, res) => {
 });
 await new Promise((r) => voice.listen(Number(process.env.SPEECH_PORT), '127.0.0.1', r));
 
-// ---- a fake publish server: GET /f/<id>/blob answers an OPF1 file (AES-256-GCM, additional data "OPF1") ----
-function opf1(name, type, bytes, key) {
-  const head = Buffer.from(JSON.stringify({ name, type, size: bytes.length }));
-  const n = Buffer.alloc(4); n.writeUInt32BE(head.length);
-  const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', key, iv);
-  c.setAAD(Buffer.from('OPF1'));
-  const enc = Buffer.concat([c.update(Buffer.concat([n, head, bytes])), c.final()]);
-  return Buffer.concat([Buffer.from('OPF1'), iv, enc, c.getAuthTag()]);
+// ---- a fake publish server: GET /f/<id>/blob answers an OPF2 file (contracts/crypto.md "Blob format v2"), here one piece ----
+function opf2(name, type, bytes, key) {
+  const gcm = (k, iv, aad, data) => { const c = crypto.createCipheriv('aes-256-gcm', k, iv); c.setAAD(aad); return Buffer.concat([c.update(data), c.final(), c.getAuthTag()]); };
+  const head = Buffer.from(JSON.stringify({ name, type, size: bytes.length })), magic = Buffer.from('OPF2');
+  const inner = crypto.randomBytes(32), iv = crypto.randomBytes(12), n = Buffer.alloc(4), one = Buffer.alloc(12); n.writeUInt32BE(head.length + 16); one[11] = 1;
+  const front = Buffer.concat([magic, iv, gcm(key, iv, magic, inner), n]), start = Buffer.concat([front, gcm(inner, Buffer.alloc(12), front, head)]);
+  return Buffer.concat([start, gcm(inner, one, crypto.createHash('sha256').update(start).digest(), bytes)]);
 }
 const pubKey = crypto.randomBytes(32), pubK = pubKey.toString('base64url');
 const report = '<!doctype html><html><head><style>body{font:16px system-ui;margin:24px;color:#111;background:#fff}h1{color:#0b6}</style></head><body><h1>Price report</h1><p>Three laptops for the office.</p><table><tr><td>ThinkPad T14</td><td>CHF 1,249.00</td></tr><tr><td>MacBook Air 13</td><td>CHF 1,099.00</td></tr></table><script>document.title="ran"</script></body></html>';
-const pubBlob = opf1('report.html', 'text/html', Buffer.from(report), pubKey);
+const pubBlob = opf2('report.html', 'text/html', Buffer.from(report), pubKey);
 const pubHits = [];
 const publish = http.createServer((req, res) => {
   pubHits.push({ url: req.url, origin: req.headers.origin, cookie: req.headers.cookie });

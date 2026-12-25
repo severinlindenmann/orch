@@ -8,7 +8,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from lib import check, dashboard_signin, free_port, http, kill_group, page_signin, scenario
+from lib import check, dashboard_signin, free_port, http, kill_group, page_signin, scenario, wait_for
 from scenarios_ws import tload
 
 FIXTURE = Path(__file__).parent / "fixtures" / "hello-world"
@@ -262,8 +262,10 @@ def a12(e):
     d1 = e.orchj(with_dash, "ticket", "new", "A12 finished work")["id"]
     e.orch(with_dash, "ticket", "status", d1, "dropped")
     with _dashboard(e, with_dash) as (_, get):
-        st = get("/api/state")[1]
-        check(any(t["id"] == d1 for t in st["tickets"]), "a finished (dropped) ticket is missing from the dashboard")
+        # `addon add` started a dashboard of its own, which kept its copy of the workspace from before the ticket. This
+        # server answers with that copy until its first build is stored (ORCH-3652), and an open page asks again then
+        st = wait_for(lambda: next((s for s in [get("/api/state")[1]] if any(t["id"] == d1 for t in s["tickets"])), None))
+        check(st, "a finished (dropped) ticket is missing from the dashboard")
         check(not [a for a in st["addons"] if a["dashboard"]], f"tabs with no add-on on: {st['addons']}")
         # ORCH-4002: the Inbox is core (files dropped in wait there), so the menu reads its count with no add-on;
         # it carries only that count, nothing of the relay

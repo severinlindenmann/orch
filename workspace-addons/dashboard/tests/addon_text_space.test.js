@@ -37,3 +37,14 @@ test('the add-on page cleans its text nodes with the space-keeping cleaner', () 
   const paint = slice(settings, 'function paintAddon(', 'pendingRepeat &&');
   assert.match(paint, /currentNode\.data = cleanTextNode\(walker\.currentNode\.data\)/);
 });
+
+// ORCH-5736: app.js (which has route) loads after pages/settings.js. A resize in between, as on a phone-width reload,
+// threw "route is not defined" (met by the story run MSG-STORY on GitHub at 390).
+test('a resize before the app script has run is no error', () => {
+  const heard = {};
+  const c = vm.createContext({window: {addEventListener: (type, fn) => { heard[type] = fn; }, UI: {}}, OrchBlocks: {roomNarrow: () => true}});
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8'), c);
+  assert.equal(typeof heard.resize, 'function');
+  assert.doesNotThrow(() => heard.resize());
+  assert.doesNotThrow(() => heard['orch:page-room']());
+});
