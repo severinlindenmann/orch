@@ -2053,16 +2053,141 @@ def consent_path() -> Path:
     return home() / "consent.json"
 
 
-def _consents() -> list[dict]:
+DAMAGED = ".damaged"  # consent.json.damaged, consent.json.damaged-2 ...: copies kept before a repair
+
+
+def _read_consents() -> tuple[list[dict], str | None, bytes | None]:
+    """(entries, what is wrong with the file or None, the bytes of a damaged file or None). A damaged file
+    (cut off by a crash, a full disk or a sync) still gives every entry that is whole: one bad end
+    does not turn every add-on off in every workspace (ORCH-5696). Wrong and no bytes: it did not open."""
     try:
-        data = json.loads(consent_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        raw = consent_path().read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        return [], None, None
+    except OSError as e:
+        return [], e.strerror or type(e).__name__, None
+    text = raw.decode("utf-8", "replace")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        data = None
+    if isinstance(data, list):
+        return [e for e in data if isinstance(e, dict)], None, None
+    whole, at, read = [], text.find("{"), json.JSONDecoder()
+    while at >= 0:
+        end = at + 1
+        try:
+            e, end = read.raw_decode(text, at)
+        except (ValueError, RecursionError):
+            e = None
+        if isinstance(e, dict) and all(
+            isinstance(e.get(k), str) for k in ("workspace_id", "workspace", "name")
+        ):
+            whole.append(e)
+        at = text.find("{", end)
+    return whole, "it is damaged", raw
+
+
+def _consents() -> list[dict]:
+    return _read_consents()[0]
+
+
+def _damaged_copies() -> list[Path]:
+    p = consent_path()
+    try:
+        return sorted(p.parent.glob(f"{p.name}{DAMAGED}*"))
+    except OSError:
         return []
-    return [e for e in data if isinstance(e, dict)] if isinstance(data, list) else []
+
+
+def _went_off(root: Path, copies: list[Path] | None) -> list[str]:
+    """The add-ons this workspace lists that have no entry on this computer. `copies`: only when the workspace
+    is older than the last damage; one set up later (a fresh clone) lost nothing by it."""
+    try:
+        if read_local_id(root) is None:
+            return []
+        if copies is not None:
+            made = (root / ".orch" / ".local-id").stat().st_mtime
+            if not copies or made > max(c.stat().st_mtime for c in copies):
+                return []
+    except OSError:
+        return []
+    return sorted(n for n in listed(root) if not _stale_consent(root, n))
+
+
+def consent_problem(root: Path | None = None) -> dict | None:
+    """{"kind", "text", "fix", "off"} when the record of the add-ons turned on on this computer cannot be read
+    or is damaged, or was damaged and add-ons of this workspace are off since then; else None (ORCH-5696)."""
+    from orch import macfolders
+
+    _, why, raw = _read_consents()
+    what = f"The record of the add-ons turned on on this computer ({macfolders.shown(consent_path())})"
+    if why and raw is None:
+        return {
+            "kind": "closed",
+            "text": f"{what} cannot be opened: {why}. So every add-on shows as off.",
+            "fix": "Close the program that holds the file or make it readable for you, then try again.",
+            "off": [],
+        }
+    copies = _damaged_copies()
+    if not why and not copies:
+        return None
+    off = _went_off(root, None if why else copies) if root is not None else []
+    if not why and not off:
+        return None
+    text = f"{what} {'is' if why else 'was'} damaged."
+    if off:
+        text += f" Off here because of it: {', '.join(off)}."
+    if not why:
+        text += f" The damaged file is kept: {macfolders.shown(copies[-1])}."
+    if off:
+        fix = f"Turn on again: orch addon add {' '.join(off)}"
+    else:
+        on = sorted(active(root)) if root is not None else []
+        fix = (
+            "To repair it, turn one add-on on again in a workspace: "
+            f"orch addon add {on[0] if on else '<name>'} (the damaged file is kept)"
+        )
+    return {"kind": "damaged" if why else "repaired", "text": text, "fix": fix, "off": off}
+
+
+def _consents_writable() -> None:
+    """Refuse a change while the record cannot be opened: saving would lose every entry in it."""
+    _, why, raw = _read_consents()
+    if why and raw is None:
+        bad = consent_problem()
+        raise Refused(f"{bad['text']} Nothing was changed. {bad['fix']}")
+
+
+def _keep_damaged() -> None:
+    """A copy of a damaged record beside it, before the repaired one takes its place (never over a copy)."""
+    raw = _read_consents()[2]
+    if raw is None:
+        return
+    copies = _damaged_copies()
+    if any(c.read_bytes() == raw for c in copies):
+        return
+    p, n = consent_path(), 1
+    while True:
+        f = p.with_name(f"{p.name}{DAMAGED}{'' if n == 1 else f'-{n}'}")
+        try:
+            with open(f, "xb") as out:
+                try:
+                    out.write(raw)
+                    out.flush()
+                except OSError:
+                    out.close()
+                    f.unlink(missing_ok=True)  # half a copy is none; the damaged file itself stays
+                    raise
+            return
+        except FileExistsError:
+            n += 1
 
 
 def _write_consents(items: list[dict]) -> None:
+    _consents_writable()
     consent_path().parent.mkdir(parents=True, exist_ok=True)
+    _keep_damaged()
     _write_atomic(consent_path(), json.dumps(items, indent=2))
 
 
@@ -2410,10 +2535,11 @@ def not_on_message(root: Path, name: str) -> str:
             "Settings, Add-ons, Made here, Turn on."
         )
     if name in listed(root):
-        return (
-            f"Add-on {name} is listed for this workspace but not turned on here. "
-            f"Turn it on: orch addon add {name}"
-        )
+        here = f"Add-on {name} is listed for this workspace but not turned on here."
+        bad = consent_problem(root)
+        if bad and name not in bad["off"]:  # the record comes first: adding would be refused or not enough
+            return f"{here} {bad['text']} {bad['fix']}"
+        return f"{here} {bad['text'] + ' ' if bad else ''}Turn it on: orch addon add {name}"
     return f"The {name} add-on is not turned on in this workspace. Turn it on: orch addon add {name}"
 
 
@@ -3448,6 +3574,7 @@ def remove(root: Path, name: str, purge: bool = False) -> None:
     a = listed(root)
     if name not in a:
         raise Refused(f"The {name} add-on is not turned on in this workspace.")
+    _consents_writable()  # before its process stops and its files go
     if purge:
         _purge_check(root, name)  # refuse before anything is changed
     m = discover().get(name) if consented(root, name) else None  # never run a package nobody turned on here

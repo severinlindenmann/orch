@@ -1099,7 +1099,7 @@ def _plain_answer(q: dict, d: dict) -> str:
 def _find(ticket: dict, qid: str) -> dict:
     q = next((x for x in ticket["questions"] if x["id"] == qid), None)
     if q is None:
-        raise Refused(f"Ticket {ticket['id']} has no question {qid}.")
+        raise Refused(f"Ticket {tickets.called(ticket)} has no question {qid}.")
     return q
 
 
