@@ -116,9 +116,10 @@ try {
   await start(); await arrived('Kill', ['Kill: call the supplier'], 'relay killed and started again');
 
   // 4. slow, and a quarter of all calls breaks
-  const before = line.broken; Object.assign(line, { delay: 300, breaks: 0.25, only: '/v1/' }); const slow = [1, 2, 3, 4, 5].map((i) => `Slow ${i}: number ${i}`);
-  for (const x of slow) await send(x);
-  await until(async () => (await ws.read()).filter((x) => x.startsWith('Slow')).length >= 5, 45000, 250); Object.assign(line, { delay: 0, breaks: 0, only: null });
+  const before = line.broken; Object.assign(line, { delay: 300, breaks: 0.25, only: '/v1/' }); const slow = [];
+  // at least five, and on until some calls broke: the box is free at once, so five are written before the line breaks one
+  for (let i = 1; i <= 5 || (line.broken - before < 2 && i <= 30); i += 1) { slow.push(`Slow ${i}: number ${i}`); await send(slow.at(-1)); await sleep(300); }
+  await until(async () => (await ws.read()).filter((x) => x.startsWith('Slow')).length >= slow.length, 60000, 250); Object.assign(line, { delay: 0, breaks: 0, only: null });
   must(line.broken > before, `slow line: ${line.broken - before} calls broke`); await arrived('Slow', slow, 'slow line that breaks');
 
   // 5. words typed and not sent stay in the box of their chat: after another chat, after a reload

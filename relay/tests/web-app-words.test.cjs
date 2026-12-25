@@ -13,6 +13,10 @@ const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'web', 'app', f),
 const PARTS = ['core', 'data', 'feed', 'cards-v2', 'cards', 'signin', 'screens', 'more', 'offline', 'main']; // api.rs app_js()
 const SRC = `${read('rules.js')}\n;\n(function () {\n'use strict';\n${PARTS.map((p) => read(p + '.js')).join('\n')}
 ;window.__app = { P, D, V, go, bubble, composerHtml, lines, outboxFlush, reachable };\n})();\n`;
+// The pages' own timers end with the tests; else Node would wait for them for ever.
+const timers = new Set();
+let over = false;
+test.after(() => { over = true; for (const id of timers) clearTimeout(id); });
 const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 const settle = async (until, what) => { for (let i = 0; i < 400; i++) { if (until()) return; await tick(); } assert.fail('waited too long for: ' + what); };
 
@@ -50,7 +54,7 @@ function load({ net, local = {}, kept = {}, ahead = 0 }) {
     navigator: { userAgent: 'node', maxTouchPoints: 0, onLine: true, mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) } },
     indexedDB: idb(kept), matchMedia: () => ({ matches: false, addEventListener() {} }), CSS: { escape: String }, isSecureContext: true,
     addEventListener() {}, removeEventListener() {},
-    setTimeout: (fn, ms) => setTimeout(fn, ms / 100), clearTimeout, setInterval: () => ({}), clearInterval() {},
+    setTimeout: (fn, ms) => { if (over) return 0; const id = setTimeout(fn, ms / 100); timers.add(id); return id; }, clearTimeout, setInterval: () => ({}), clearInterval() {},
     fetch: (p, o = {}) => new Promise((ok, no) => { if (o.signal) o.signal.addEventListener('abort', () => no(new DOMException('stopped', 'AbortError'))); Promise.resolve().then(() => net(p, o)).then(ok, no); }),
   };
   ctx.window = ctx;
