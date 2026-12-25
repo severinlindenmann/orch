@@ -2,6 +2,7 @@
 asks" list holds on Alone; a run with words from outside only asks; only the owner changes the rights."""
 
 import json
+import os
 import time
 
 import pytest
@@ -348,10 +349,13 @@ def test_the_question_says_it_read_from_outside(proj, task):
 def test_a_yes_does_not_cover_a_file_that_came_later(proj, task):
     managerrights.set_level(proj, task, "ask", ME)
     t = tickets.create(proj, "Price list", ME)
-    tickets.attach(proj, t["id"], "plan.md", b"Print it", ME)
+    note = tickets.artifacts_path(proj, t["id"]) / "notes" / "plan.md"
+    note.parent.mkdir(parents=True)
+    note.write_bytes(b"Print it now")
     _do(proj, task, _wish(t))
-    q = _asked(proj, t)[0]
-    (tickets.artifacts_path(proj, t["id"]) / "plan.md").write_bytes(b"Delete everything")
+    q, was = _asked(proj, t)[0], note.stat()
+    note.write_bytes(b"Something new"[:12])
+    os.utime(note, ns=(was.st_atime_ns, was.st_mtime_ns))  # same name, size and time
     tickets.answer(proj, t["id"], q["id"], "Move it", ME, "dashboard")
     assert _status(proj, t) == "open"
 
@@ -361,3 +365,10 @@ def test_only_its_own_question_ends_by_itself(proj, task):
     _, q = tickets.ask(proj, t["id"], "Which colour?", ["Red", "Blue"], None, "agent:x")
     assert tickets.end_manager_question(proj, t["id"], q["id"], "Over.", managerservice.BY) is False
     assert _asked(proj, t)
+
+
+def test_the_words_of_a_file_on_the_ticket_count(proj, task):
+    managerrights.set_level(proj, task, "alone", ME)
+    t = tickets.create(proj, "Price list", ME)
+    tickets.attach(proj, t["id"], "plan.md", b"Then deploy it to production", ME)
+    assert _do(proj, task, _wish(t))[0]["always"] == ["prod"]

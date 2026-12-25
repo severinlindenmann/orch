@@ -47,6 +47,8 @@ WISHES_MAX = 5  # of one run
 OPEN_MAX = 3  # questions of one task that wait on one ticket
 NO_HOLDS = 7 * 24 * 3600
 TEXT_MAX = 160
+FILES_MAX = 300  # files of one ticket that are looked at
+FILE_MAX = 4 * 1024 * 1024
 OWNER_ONLY = (
     "Only the owner of this workspace changes what the Manager may do. Ask them to do it on its page."
 )
@@ -313,14 +315,26 @@ _READ = (
 )
 
 
-def _files(root: Path, tid: str) -> list:
-    """The files on the ticket: a changed one is another file."""
-    out = []
-    with contextlib.suppress(OSError):
-        for f in sorted(tickets.artifacts_path(root, tid).iterdir()):
-            st = f.lstat()
-            out.append([f.name, st.st_size, st.st_mtime_ns])
-    return out
+def _files(root: Path, tid: str) -> tuple[list, str]:
+    """(what identifies each file on the ticket, the words of its text files). A helper reads both."""
+    marks: list = []
+    words: list[str] = []
+    top = tickets.artifacts_path(root, tid)
+    found = sorted(top.rglob("*")) if top.is_dir() else []
+    for f in found[:FILES_MAX]:
+        name = f.relative_to(top).as_posix()
+        if f.is_symlink() or not f.is_file():
+            marks.append([name, "link" if f.is_symlink() else "folder"])
+            continue
+        st = f.stat()
+        if st.st_size > FILE_MAX:  # too big to read each time
+            marks.append([name, st.st_size, st.st_mtime_ns, st.st_ctime_ns])
+            continue
+        data = f.read_bytes()
+        marks.append([name, hashlib.sha256(data).hexdigest()])
+        with contextlib.suppress(UnicodeDecodeError):  # a picture has no words
+            words.append(name + "\n" + data.decode("utf-8"))
+    return [len(found), marks], "\n".join(words)
 
 
 def _reads(root: Path, t: dict | None, wish: dict) -> dict:
@@ -343,7 +357,8 @@ def _reads(root: Path, t: dict | None, wish: dict) -> dict:
 
 
 def _words(root: Path, t: dict | None, wish: dict) -> str:
-    return "\n".join(tickets._labels(_reads(root, t, wish)))
+    files = _files(root, t["id"])[1] if t is not None else ""
+    return "\n".join([*tickets._labels(_reads(root, t, wish)), files])
 
 
 def _seen(root: Path, t: dict | None, wish: dict) -> str:
