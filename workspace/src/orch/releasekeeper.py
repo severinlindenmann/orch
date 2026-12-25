@@ -105,6 +105,7 @@ def fix_target(labels) -> int | None:
     return None
 
 
+PHASE_CHECKS = "gate"  # the stored phase of a release whose pull request waits for checks and its card
 ROLLUP_JOBS = {"gate"}  # a roll-up of the other jobs: the jobs themselves are judged
 # The checks a release pull request must REPORT before it is judged: the required checks of the branch it goes
 # INTO (main). main has none of its own today, so the roll-up. Never develop's: develop's banned-words is

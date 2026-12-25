@@ -392,8 +392,10 @@ def _keeper_ticket(root: Path) -> str | None:
 def merge_rows(root: Path, now: str | None = None) -> list[dict]:
     """ORCH-5447: a green release whose Merge card orch ask refused (release.card_error in the keeper's state)
     as one row: a warning, red after DEPLOY_RED_H hours."""
+    from orch.releasekeeper import PHASE_CHECKS
+
     rel = _keeper_state(root).get("release")
-    if not isinstance(rel, dict) or rel.get("phase") != "gate":
+    if not isinstance(rel, dict) or rel.get("phase") != PHASE_CHECKS:
         return []
     n, why = rel.get("n"), rel.get("card_error")
     if not isinstance(n, (int, str)) or not re.fullmatch(r"\d+(\.\d+)?", str(n)) or not isinstance(why, str):

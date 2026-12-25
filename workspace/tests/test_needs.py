@@ -559,11 +559,12 @@ def test_no_deploy_row_without_a_waiting_deploy(proj, run):
 
 def test_a_merge_card_not_saved_is_a_row_with_its_reason(proj, run):
     from orch import runs
+    from orch.releasekeeper import PHASE_CHECKS
 
     assert run("init")[0] == 0
     tid = _ticket(run, "Release keeper")
     assert run("config", "set", "github.release_keeper", tid)[0] == 0
-    rel = {"n": 31, "phase": "gate", "url": "https://github.com/x/y/pull/9031"}
+    rel = {"n": 31, "phase": PHASE_CHECKS, "url": "https://github.com/x/y/pull/9031"}
     rel |= {"card_error": "This ticket is closed.", "card_at": _ago(2)}
     d = runs.run_dir(proj)
     d.mkdir(parents=True, exist_ok=True)
@@ -578,7 +579,7 @@ def test_a_merge_card_not_saved_is_a_row_with_its_reason(proj, run):
     (r,) = rows({**rel, "n": "30.1", "card_at": _ago(25)})
     assert r["id"] == "core:merge:30.1" and r["tone"] == "bad"
     assert rows({**rel, "phase": "card"}) == []
-    assert rows({"n": 31, "phase": "gate"}) == []
+    assert rows({"n": 31, "phase": PHASE_CHECKS}) == []
 
 
 def test_a_finished_ticket_wait_nobody_started_is_named(proj, run):
