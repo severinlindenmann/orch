@@ -12,7 +12,7 @@ const vm = require('vm');
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'web', 'app', f), 'utf8');
 const PARTS = ['core', 'data', 'feed', 'cards-v2', 'cards', 'signin', 'screens', 'more', 'offline', 'main']; // api.rs app_js()
 const SRC = `${read('rules.js')}\n;\n(function () {\n'use strict';\n${PARTS.map((p) => read(p + '.js')).join('\n')}
-;window.__app = { P, D, V, go, bubble, composerHtml, lines, outboxFlush, reachable };\n})();\n`;
+;window.__app = { P, D, V, go, bubble, composerHtml, lines, outboxFlush, reachable, refresh };\n})();\n`;
 // The pages' own timers end with the tests; else Node would wait for them for ever.
 const timers = new Set();
 let over = false;
@@ -60,7 +60,7 @@ function load({ net, local = {}, kept = {}, ahead = 0 }) {
   ctx.window = ctx;
   vm.runInNewContext(SRC, ctx);
   const submit = (kind, elements, more = {}) => { const f = { ...el(), matches: (s) => s === kind, elements, ...more }; return Promise.all(on.submit.map((h) => h({ target: f, preventDefault() {} }))); };
-  return { app: ctx.__app, toasts, one, submit, rec, on };
+  return { app: ctx.__app, toasts, one, submit, rec, on, state: () => ctx.document.body.dataset.state };
 }
 const said = (o) => { try { return JSON.parse(typeof o.body === 'string' ? o.body : new TextDecoder().decode(o.body)); } catch (_) { return {}; } };
 const ME = { kind: 'web', device: 'ph_web1', name: 'Chrome', person: 'Anna', shared: false, has_key: false, workspaces: [], push_key: 'AAAA', push_on: false };
@@ -73,6 +73,7 @@ function relay({ me = {}, send } = {}) {
   r.net = async (p, o) => {
     if (p === '/app/me') return json(200, { ...ME, ...me });
     if (p === '/app/key') return fresh(said(o).t) ? json(200, {}) : json(422, { error: 'invalid', message: 'The time is wrong.' });
+    if (p === '/app/signout') return json(200, {});
     if (p === '/v1/feed/live') return json(503, {});
     if (p.startsWith('/v1/feed')) return json(200, { items: [], more: false });
     if (p === '/v1/phone/workspaces') return json(200, { items: WS.map((w) => ({ ...w, last_seen: new Date().toISOString() })) });
@@ -240,3 +241,27 @@ for (const words of ['the plan', '']) {
     assert.match(page.toasts.at(-1), words ? /A text could not be sent: “the plan”.*It is back in its message box/ : /^A file could not be sent\..*It is back in its message box/);
   });
 }
+
+test('signed out by the admin: the page says so, and still says so after a reload', async () => {
+  let ended = false;
+  const local = {}, r = relay(), net = (p, o) => (ended ? out : r.net(p, o)), page = await start({ net, local });
+  const out = { ok: false, status: 401, headers: new Headers(), json: async () => ({}), body: null };
+  // the open page notices it first (its live line is refused), then the person loads the page again
+  ended = true; await page.app.refresh();
+  await settle(() => page.state() === 'cut', 'the open page notices it');
+  for (const again of ['the first', 'the second']) {
+    const next = load({ net, local });
+    await settle(() => next.state(), 'the start');
+    assert.strictEqual(next.state(), 'cut', again + ' reload says why');
+  }
+});
+
+test('signed out by the person: a reload shows the plain sign-in', async () => {
+  const local = {}, r = relay(), page = await start({ net: r.net, local });
+  const yes = { ...el(), dataset: { signoutYes: '' }, closest: (s) => (s.startsWith('button') ? yes : null) };
+  for (const h of page.on.click) h({ target: yes, preventDefault() {} });
+  await settle(() => page.state() === 'left', 'the sign-out');
+  const next = load({ net: async () => ({ ok: false, status: 401, headers: new Headers(), json: async () => ({}), body: null }), local });
+  await settle(() => next.state(), 'the start');
+  assert.strictEqual(next.state(), 'signin');
+});

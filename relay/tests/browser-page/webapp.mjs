@@ -244,8 +244,11 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
   await p3.unroute('**/app/signin/finish');
   await webSignIn(p3, anna);
   must((await admin('PATCH', '/admin/api/people/' + anna.id, { devices: false })).s === 200, 'the admin turned her Phones and browsers off');
+  // the open page notices it by itself, and loaded again it still says why (ORCH-5839)
+  await p3.getByRole('heading', { name: 'This browser was signed out' }).waitFor({ timeout: 20000 });
   await p3.reload();
   await p3.getByRole('heading', { name: 'This browser was signed out' }).waitFor({ timeout: 20000 });
+  must(true, 'signed out while the page is open: it says so, also after a reload');
   await webSignIn(p3, anna, { land: false });
   await refused.waitFor({ timeout: 20000 });
   const why = await refused.innerText();
