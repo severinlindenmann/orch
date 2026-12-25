@@ -147,12 +147,13 @@
       const byId = new Map(D.messages.map((it) => [it.message.id, it.message]));
       const echo = (id) => { const b = (byId.get(id) || {}).body; return b && b.group && b.by === 'you' && b.origin ? b.origin : null; };
       for (const u of old(D.thread)) {
+        if (u.kind === 'note' && u.text === 'Ticket on your workspace') continue; // only its page: the answer to an opened ticket or a tapped file
         const o = echo(u.id);
         if (o && byId.has(o.id)) continue;
         if (o) { out.push({ k: o.from === 'dashboard' || isMine(o.from) ? 'me' : 'other', at: u.at, text: u.text, id: u.id, who: SOMEONE, delivered: true }); continue; }
         out.push({ k: u.kind === 'ack' || u.kind === 'working' ? 'sys' : 'helper', at: u.at, text: u.text, id: u.id, result: u.kind === 'result', speak: R.canSpeak({ text: u.text, speak: u.speak }, speakSetting()), who: wn });
       }
-      for (const it of old(D.messages)) { const m = it.message; if (isDev(m.from) && m.to === t.ws && m.ticket === t.ticket) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, id: m.id }); }
+      for (const it of old(D.messages)) { const m = it.message; if (isDev(m.from) && m.to === t.ws && m.ticket === t.ticket && !(m.body && m.body.load)) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, id: m.id }); }
     } else {
       for (const it of old(D.messages)) {
         const m = it.message;

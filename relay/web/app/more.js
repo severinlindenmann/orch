@@ -403,7 +403,9 @@
   async function fetchFile(t, f) {
     const k = rowKey(t, f), gen = V.gen;
     if (FILE_ASKED.get(k) === 'wait') return;
-    const had = (withFiles(t).attachments || []).map((a) => a.id), from = (pageOf(t) || {}).rev || 0;
+    // the page as it stands: from the feed (by revision), or from the list of an older workspace (by its newest update)
+    const look = () => { const n = tById(t.id) || t, p = pageOf(n); return { view: withFiles(n), mark: p ? 'r' + p.rev : 'a' + n.at, full: !!p || (n.view || {}).files_total !== undefined }; };
+    const was = look(), had = (was.view.attachments || []).map((a) => a.id);
     const say = (s) => { if (s) FILE_ASKED.set(k, s); else FILE_ASKED.delete(k); render(); };
     say('wait');
     try {
@@ -411,8 +413,8 @@
       for (const end = Date.now() + 90000, seen = { at: 0 }; Date.now() < end;) {
         await new Promise((r) => setTimeout(r, 250));
         if (F.conn !== 'live' && !F.filling) await feedCatchUp();
-        const p = pageOf(t);
-        if (!p || p.rev <= from) continue;
+        const p = look();
+        if (p.mark === was.mark || !p.full) continue;
         const got = R.askedFile(p.view, f, had);
         if (got && got.why) return say(got.why);
         if (got) {

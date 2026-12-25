@@ -274,7 +274,13 @@ try {
   const rowsAt = ago(3), onPc = (name, why = 'local') => ({ name, why, at: rowsAt });
   const names = ['start-page-390.png', 'offer.pdf', 'walk.mp4', 'prices.xlsx'];
   const fileView = (attachments, away) => ({ title: 'New start page for the shop', status: 'active', running: true, checklist: [{ text: 'Draw it', done: false }], done: 0, total: 1, history_tail: [], attachments, away, files_total: attachments.length + away.length });
-  const sendPage = (attachments, away) => wsSend(dev, { to: 'phones', type: 'text', ticket: 't_files1', key: 'ORCH-4202', body: { text: 'Ticket on your workspace', update: { kind: 'note', title: 'New start page for the shop' }, ticket_view: fileView(attachments, away) } });
+  // a workspace sends the page as one text to `phones` (an older relay) or as the ticket's state to `person` (§12)
+  let state = false;
+  const sendPage = (attachments, away) => {
+    const ticket_view = fileView(attachments, away);
+    if (!state) return wsSend(dev, { to: 'phones', type: 'text', ticket: 't_files1', key: 'ORCH-4202', body: { text: 'Ticket on your workspace', update: { kind: 'note', title: 'New start page for the shop' }, ticket_view } });
+    return wsSend(dev, { schema: 'orch.msg/2', to: 'person', chat: 'c_' + crypto.createHash('sha256').update(dev.id + '/t_files1').digest('hex').slice(0, 16), ticket: { id: 't_files1', key: 'ORCH-4202', owner: dev.id }, kind: 'state', subtype: 'ticket', state: { ticket_view, rev: Date.now(), at: ago(0) } });
+  };
   const loads = async (name) => (await inbox(dev)).filter((m) => m.body && m.body.load && m.ticket === 't_files1' && (name ? (m.body.load_file || {}).name === name : !m.body.load_file));
   await sendPage([], [...names.map((n) => onPc(n)), onPc('keys.txt', 'secret')]);
   await page.locator('.x-filter [data-tab=tickets]').click();
@@ -298,9 +304,12 @@ try {
     await sendPage(here, [...names.filter((x) => !here.some((h) => h.name === x)).map((x) => onPc(x)), onPc('keys.txt', 'secret')]);
   };
   await tap('start-page-390.png', png, 'image');
-  await page.waitForFunction(() => { const i = document.querySelector('.x-view-pic'); return i && i.complete && i.naturalWidth > 0; }).catch(async (e) => { await shot('files-stuck'); log('STUCK', (await page.locator('#b-thread').innerText()).slice(0, 900)); log(JSON.stringify((await wsCall(dev, 'GET', '/v1/inbox')).items?.length)); throw e; });
+  await page.waitForFunction(() => { const i = document.querySelector('.x-view-pic'); return i && i.complete && i.naturalWidth > 0; });
   must((await page.locator('#b-thread h1').textContent()) === 'start-page-390.png', 'the picture opens by itself');
   await page.locator('[data-view-close]').click();
+  must((await page.locator('#b-thread .msg-row').count()) === 0, 'an ask and its answer are no messages in the chat');
+  await wsCall(dev, 'PATCH', '/v1/me', { msg: { versions: [1, 2], actions: ['message'] } });
+  state = true;
   await tap('walk.mp4', Buffer.from('00000018667479706d703432000000006d7034326d703431', 'hex'));
   await page.locator('video.x-view-pic[controls]').waitFor();
   must((await page.locator('video.x-view-pic').getAttribute('src')).startsWith('blob:'), 'the video opens in the page with a player');
