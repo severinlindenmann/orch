@@ -1,0 +1,12 @@
+[
+  {
+    "id": "dashboard-older-listen-loopback",
+    "ticket": "ORCH-4391",
+    "text": "Dashboard: an older setting listen = 0.0.0.0 now answers on the private network address and on 127.0.0.1, same port, no longer on all addresses. Keep all addresses: orch dashboard remote on --port <port> --listen 0.0.0.0"
+  },
+  {
+    "id": "dashboard-listen-private-default",
+    "ticket": "ORCH-4310",
+    "text": "Dashboard: orch dashboard remote on without --listen now takes the private network address, before it took all addresses. Keep the old way: add --listen 0.0.0.0. Behind a gateway on this computer: add --url https://<gateway address>"
+  }
+]

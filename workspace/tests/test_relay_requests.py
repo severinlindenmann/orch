@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 from test_relay_client import PEER, connect, msg
 
-from orch import relay, runs, tickets
+from orch import inbox_chat, relay, runs, tickets
 from orch.errors import Refused
 
 
@@ -206,6 +206,135 @@ def test_moving_the_item_off_its_request_ticket_closes_the_question_and_undo_bri
     tickets.answer(proj, made["id"], q["id"], relay.REQUEST_YES, "human:me", "dashboard")
     relay.apply_request_answers(proj)
     assert [r["id"] for r in relay.pickups(proj, waiting=True)] == [row["id"]], "the person's Yes starts it"
+
+
+def _two_on_one_card(proj, run, rel, first, second):
+    """A request and a follow-up about the same ticket of theirs: both wait on the one card of one ticket."""
+    connect(run, rel)
+    _request(rel, first, ticket="t_theirs55")
+    run("relay", "inbox")
+    _request(rel, second, text="More on it", ticket="t_theirs55")
+    run("relay", "inbox")
+    one, two = relay.pickups(proj)
+    made = tickets.load(proj, one["ticket"])
+    (q,) = made["questions"]
+    assert two["ticket"] == made["id"] and one["hold"] == two["hold"] == q["id"]
+    return made, q
+
+
+@pytest.mark.parametrize("to", ["ticket", "chat"])
+def test_moving_the_request_leaves_its_follow_up_waiting_and_yes_starts_only_that(proj, run, rel, to):
+    """ORCH-5523: the follow-up waits on the same card. Moving only the request keeps the ticket and its card
+    for the follow-up, says so, and a later Work on it starts the follow-up and never the moved request."""
+    first, second = "m_reqs000000000021", "m_reqs000000000022"
+    made, q = _two_on_one_card(proj, run, rel, first, second)
+    where = tickets.create(proj, "Elsewhere", "human:me")["key"] if to == "ticket" else "chat"
+
+    code, out, _ = run("chat", "move", first, where)
+    assert code == 0 and "is closed and it is dropped" not in out
+    assert f"{made['key']} stays open: 1 more message waits there for your answer." in out
+    t = tickets.load(proj, made["id"])
+    assert t["status"] == "waiting" and t["waiting_on"] == {"kind": "question", "ref": q["id"]}
+    assert t["questions"][0]["answer"] is None
+    relay.apply_request_answers(proj)
+    rows = {r["id"]: r for r in relay.pickups(proj)}
+    assert rows[second]["hold"] == q["id"] and "not_started" not in rows[second], "it still waits for the OK"
+    assert "hold" not in rows[first] and rows[first]["not_started"].startswith("the person moved it to ")
+
+    tickets.answer(proj, made["id"], q["id"], relay.REQUEST_YES, "human:me", "dashboard")
+    relay.apply_request_answers(proj)
+    assert [r["id"] for r in relay.pickups(proj, waiting=True)] == [second], "Yes starts the follow-up only"
+
+
+def test_orch_relay_move_of_the_request_keeps_the_card_for_its_follow_up_too(proj, run, rel):
+    """ORCH-5523: the other way a person moves it (`orch relay move`) keeps the card for the follow-up too."""
+    first, second = "m_reqs000000000025", "m_reqs000000000026"
+    made, q = _two_on_one_card(proj, run, rel, first, second)
+    other = tickets.create(proj, "Elsewhere", "human:me")
+    code, _, err = run("relay", "move", first, "--ticket", other["id"], "--by", "human:tester")
+    assert code == 0, err
+    t = tickets.load(proj, made["id"])
+    assert t["status"] == "waiting" and t["questions"][0]["answer"] is None
+    relay.apply_request_answers(proj)
+    rows = {r["id"]: r for r in relay.pickups(proj)}
+    assert rows[second]["hold"] == q["id"] and "not_started" not in rows[second]
+    assert rows[first]["ticket"] == other["id"], "the request is the new ticket's now"
+    tickets.answer(proj, made["id"], q["id"], relay.REQUEST_YES, "human:me", "dashboard")
+    relay.apply_request_answers(proj)
+    on_old = [r["id"] for r in relay.pickups(proj, waiting=True) if r["ticket"] == made["id"]]
+    assert on_old == [second], "Yes on the old ticket starts the follow-up only"
+
+
+def test_undo_of_that_move_holds_the_request_on_the_card_again(proj, run, rel):
+    """ORCH-5523: the Undo line puts the request back beside its follow-up: both wait for the one answer."""
+    first, second = "m_reqs000000000023", "m_reqs000000000024"
+    made, q = _two_on_one_card(proj, run, rel, first, second)
+    run("chat", "move", first, "chat")
+    code, out, _ = run("chat", "move", first, made["key"])
+    assert code == 0 and "Its Work on it question is open again." in out
+    assert {r["id"]: r.get("hold") for r in relay.pickups(proj)} == {first: q["id"], second: q["id"]}
+    assert all("not_started" not in r for r in relay.pickups(proj))
+    tickets.answer(proj, made["id"], q["id"], relay.REQUEST_YES, "human:me", "dashboard")
+    relay.apply_request_answers(proj)
+    assert {r["id"] for r in relay.pickups(proj, waiting=True)} == {first, second}
+
+
+@pytest.mark.parametrize("to", ["ticket", "chat"])
+@pytest.mark.parametrize("order", ["request first", "follow-up first"])
+def test_moving_both_leaves_nothing_a_yes_could_start_and_undo_brings_each_back(proj, run, rel, to, order):
+    """ORCH-5523: a moved follow-up lets go of the card too; the last one to leave closes it."""
+    first, second = "m_reqs000000000027", "m_reqs000000000028"
+    made, q = _two_on_one_card(proj, run, rel, first, second)
+    where = tickets.create(proj, "Elsewhere", "human:me")["key"] if to == "ticket" else "chat"
+    one, two = (first, second) if order == "request first" else (second, first)
+
+    run("chat", "move", one, where)
+    assert tickets.load(proj, made["id"])["status"] == "waiting"
+    run("chat", "move", two, where)
+    assert tickets.load(proj, made["id"])["status"] == "dropped"
+    relay.apply_request_answers(proj)
+    assert [r for r in relay.pickups(proj) if r.get("hold")] == []
+
+    run("chat", "move", two, made["key"])
+    run("chat", "move", one, made["key"])
+    assert {r["id"]: r.get("hold") for r in relay.pickups(proj)} == {first: q["id"], second: q["id"]}
+    tickets.answer(proj, made["id"], q["id"], relay.REQUEST_YES, "human:me", "dashboard")
+    relay.apply_request_answers(proj)
+    assert {r["id"] for r in relay.pickups(proj, waiting=True)} == {first, second}
+
+
+def test_a_yes_given_while_the_request_was_away_does_not_start_it_after_moving_back(proj, run, rel):
+    """ORCH-5582: the kept card was answered for the follow-up; moving it back holds nothing on it."""
+    first, second = "m_reqs000000000029", "m_reqs000000000030"
+    made, q = _two_on_one_card(proj, run, rel, first, second)
+    run("chat", "move", first, "chat")
+    tickets.answer(proj, made["id"], q["id"], relay.REQUEST_YES, "human:me", "dashboard")
+    run("chat", "move", first, made["key"])
+    relay.apply_request_answers(proj)
+    assert [r["id"] for r in relay.pickups(proj, waiting=True)] == [second]
+
+
+@pytest.mark.parametrize("then_the_request", [False, True])
+def test_a_follow_up_moved_while_the_list_is_busy_never_starts(proj, run, rel, monkeypatch, then_the_request):
+    """ORCH-5582: its hold cannot be let go at once; the ticket remembers it and the next pass drops it."""
+    first, second = "m_reqs000000000033", "m_reqs000000000034"
+    made, q = _two_on_one_card(proj, run, rel, first, second)
+    # ORCH-5584: many newer messages pushed the follow-up out of the ticket's own list
+    tickets.apply_op(
+        proj, made["id"], lambda tk: tk["ext"]["relay"].update(messages=[first]), by="agent:test"
+    )
+    with monkeypatch.context() as m:
+        m.setattr(inbox_chat, "_others_wait", lambda *a: None)
+        m.setattr(relay, "pickups", lambda *a, **k: [])  # ORCH-5583: the list cannot be read either
+        run("chat", "move", second, "chat")
+    if then_the_request:
+        run("chat", "move", first, "chat")
+        assert tickets.load(proj, made["id"])["status"] == "dropped"
+    else:
+        tickets.answer(proj, made["id"], q["id"], relay.REQUEST_YES, "human:me", "dashboard")
+    relay.apply_request_answers(proj)
+    started = [r["id"] for r in relay.pickups(proj, waiting=True)]
+    assert started == ([] if then_the_request else [first])
 
 
 def test_moving_an_item_off_an_ordinary_ticket_touches_no_question(proj, run, rel):

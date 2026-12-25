@@ -529,8 +529,13 @@ def start(root: Path, tid: str) -> bool:
     """At the move to Review: the call in its own process, when the person turned watch mode on."""
     if mode(root) == "off":
         return False
-    from orch import runs, seccall
+    from orch import brake, runs, seccall
 
+    if brake.paused(root) is not None:  # R8.6: a pause stops the paid call too; the ticket says so
+        res = {"at": tickets.now(), "state": "not checked", "why": "automation is paused"}
+        with contextlib.suppress(Refused, OSError, ValueError):  # moved to Done, or on: nothing to say
+            record(root, tid, {**res, "line": line(res)})
+        return False
     log = runs.run_dir(root) / "challenger.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     lock = runs.run_dir(root) / f"challenger.{tid}.lock"

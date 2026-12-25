@@ -523,3 +523,14 @@ def test_steps_use_uv_s_own_python_not_the_shared_tool_folder_one():
     """#1566: the setup-python interpreter lives in a group-writable folder; orch secret exec refuses it."""
     env = light.step_env({"PATH": "/opt/hostedtoolcache/Python/3.12/x64/bin:/usr/bin"})
     assert env["UV_PYTHON_PREFERENCE"] == "only-managed" and env["PATH"].startswith("/opt/hostedtoolcache")
+
+
+def test_steps_handed_over_run_in_order_and_stop_at_the_first_red(tmp_path, monkeypatch, capfd):
+    """scripts/spare_mac.cjs light: the plan is worked out where the git history is, its steps run on the spare Mac."""
+    monkeypatch.setattr(light, "host_slot", lambda first=False: None)
+    monkeypatch.setattr(light, "changed", lambda base: pytest.fail("the copy has no git history"))
+    steps = [{"name": n, "cwd": ".", "cmd": c} for n, c in (("one", "echo 1st"), ("two", "exit 3"), ("three", "echo 3rd"))]
+    assert light.main(["--steps", json.dumps(steps[:1])]) == 0
+    assert light.main(["--steps", json.dumps(steps)]) == 3
+    out = capfd.readouterr().out
+    assert "Light check red::two" in out and "\n3rd" not in out

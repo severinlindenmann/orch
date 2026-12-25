@@ -350,13 +350,22 @@ chatAboveBox = () => {
   const offline = typeof navigator === 'object' && navigator.onLine === false;
   const note = offline ? h('div', {className:'banner attn', role:'status', 'data-key':'hc-offline'}, iconEl('cloud'), h('p', {className:'grow'}, 'You are offline. Your message goes out by itself when you are back.')) : null;
   if (!mine.length) return note;
-  const why = offline ? 'Not sent yet' : 'Sends when the helper is free';
-  return h('div', {className:'chat-waiting', 'data-key':'hc-waiting', role:'status'}, note, mine.map(q =>
+  const no = mine.find(q => q.refused);  // the reason of the first one that was refused
+  const refused = no ? h('div', {className:'banner error', role:'status', 'data-key':'hc-refused'}, h('p', {className:'grow'}, 'Not sent: ' + clean(no.refused).replace(/[.\s]*$/, '.') + ' Edit it and send it again.')) : null;
+  const why = q => q.refused ? 'Not sent' : offline ? 'Not sent yet' : 'Sends when the helper is free';
+  return h('div', {className:'chat-waiting', 'data-key':'hc-waiting', role:'status'}, note, refused, mine.map(q =>
     h('div', {className:'chat-waiting-row', 'data-key':'hc-wait-' + q.id},
-      iconEl('clock'), h('span', {className:'grow truncate'}, clean(q.text)), chatText('span', 'meta', why),
+      iconEl('clock'), h('span', {className:'grow truncate'}, clean(q.text)), chatText('span', 'meta', why(q)),
       h('button', {type:'button', className:'btn ghost sm', 'data-hc':'wait-edit', 'data-id':q.id}, 'Edit'),
       h('button', {type:'button', className:'btn ghost sm', 'data-hc':'wait-remove', 'data-id':q.id}, 'Remove'))));
 };
+// The @ picks in these words, and picks put back into the box on Edit (chatwork.js).
+let hcPicks = text => [], hcPutPicks = picks => {};
+// One message in the line: its picks wait with it, so it goes out exactly as it would have at once.
+function hcWait(chat, text) {
+  const mentions = hcPicks(text);
+  hcQueue.push({id:hcNewId(), chat, text, ...(mentions.length ? {mentions} : {}), at:new Date().toISOString()}); hcSaveQueue();
+}
 const hcBusy = () => !!state?.chat?.running || (typeof navigator === 'object' && navigator.onLine === false);
 const hcNewId = () => 'm_' + Array.from({length:16}, () => 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 36)]).join('');
 chatSayArgs = args => {
@@ -376,12 +385,13 @@ chatSend = async function () {
   if (!hcOn() || chatGroup()) return hcSendWithoutChats();
   const text = String(chatUi.drafts.chat || '').trim(), files = array(chatUi.outFiles);
   if (text && !files.length && hcBusy() && hcSelected() !== 'new') {
-    hcQueue.push({id:hcNewId(), chat:hcSelected(), text, at:new Date().toISOString()}); hcSaveQueue();
+    hcWait(hcSelected(), text);
     chatUi.drafts.chat = ''; hcDrafts[hcDraftKey()] = ''; hcSaveDrafts(); render();
     return {ok:true, text:''};
   }
+  const key = hcDraftKey();  // the chat it is sent in: the person may open another one while it goes out
   const r = await hcSendWithoutChats();
-  if (r?.ok !== false) { hcDrafts[hcDraftKey()] = ''; hcSaveDrafts(); hcAfterNew(); }
+  if (r?.ok !== false) { hcDrafts[key] = ''; hcSaveDrafts(); hcAfterNew(); }
   return r;
 };
 // A new chat gets its place in the list from its first message: open it there.
@@ -393,12 +403,16 @@ function hcAfterNew() {
   setTimeout(() => { if (hcUi.conv === 'pending') { hcUi.conv = null; render(); } }, 15000);
 }
 async function hcFlush() {
-  if (hcBusy() || !hcQueue.length || hcUi.flushing) return;
-  const q = hcQueue[0];
+  const q = hcQueue.find(x => !x.refused);
+  if (hcBusy() || !q || hcUi.flushing) return;
   hcUi.flushing = true;
   try {
-    const r = await window.orchAct('chat.say', {text:q.text, chat:q.chat, id:q.id});
-    if (r?.ok || r?.status === 422) { hcQueue.shift(); hcSaveQueue(); }  // sent, or refused for good: never stuck
+    const picks = array(q.mentions).map(m => ({kind:m.kind, id:m.id}));
+    const r = await window.orchAct('chat.say', {text:q.text, chat:q.chat, id:q.id, ...(picks.length ? {mentions:picks} : {})});
+    const i = hcQueue.indexOf(q);  // it may have been removed meanwhile
+    if (r?.ok) { if (i >= 0) hcQueue.splice(i, 1); }
+    else if ([400, 403, 422].includes(r?.status)) q.refused = String(r.text || 'orch did not take it').slice(0, 300);  // for good: it stays with its reason, the next one goes
+    hcSaveQueue();
   } finally { hcUi.flushing = false; render(); }
 }
 
@@ -515,7 +529,7 @@ async function hcClick(event) {
   if (a === 'ask') {  // a follow-up question goes out on its own: what is typed in the box stays there
     const text = b.dataset.text || '', cid = hcSelected();
     if (!text) return;
-    if (hcBusy()) { hcQueue.push({id:hcNewId(), chat:cid, text, at:new Date().toISOString()}); hcSaveQueue(); render(); return; }
+    if (hcBusy()) { hcWait(cid, text); render(); return; }
     await chatOperation('chat.say', chatSayArgs({text}), 'Not sent. Try again.');
     return;
   }
@@ -528,7 +542,7 @@ async function hcClick(event) {
     const i = hcQueue.findIndex(q => q.id === id);
     if (i < 0) return;
     const [q] = hcQueue.splice(i, 1); hcSaveQueue();
-    if (a === 'wait-edit') { const f = hcUi.box?.composer?.field; if (f) { f.value = q.text; f.dispatchEvent(new Event('input', {bubbles:true})); f.focus(); } }
+    if (a === 'wait-edit') { const f = hcUi.box?.composer?.field; if (f) { hcPutPicks(array(q.mentions)); f.value = f.value.trim() ? q.text + '\n\n' + f.value : q.text; f.dispatchEvent(new Event('input', {bubbles:true})); f.focus(); } }
     render();
   }
 }

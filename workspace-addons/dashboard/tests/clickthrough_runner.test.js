@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
-const { recorder, where } = require('../clickthrough/run.cjs');
+const { recorder, where, runEnv } = require('../clickthrough/run.cjs');
 
 const BASE = 'http://127.0.0.1:1';
 function fakePage() {
@@ -460,4 +460,42 @@ test('browserSlot waits for the holder child to say "held", and never runs on Gi
   assert.equal(await browserSlot({ spawnIt: () => { throw new Error('must not start'); }, env: { RUNNER_ENVIRONMENT: 'github-hosted' } }), null);
   const failing = await browserSlot({ spawnIt: () => { throw new Error('no python3'); }, log: () => {}, env: {} });
   assert.equal(failing, null, 'no python3: the run goes on without a slot');
+});
+
+test('the demo workspace never holds a start back because the computer is busy (ORCH-4802)', () => {
+  assert.equal(runEnv(path.join('x', 'y')).ORCH_NO_LOAD_HOLD, '1');
+});
+
+test('a start that may be refused is forgiven once, and only for that reason (ORCH-4802)', async () => {
+  const REFUSED = 'Failed to load resource: the server responded with a status of 422 (Unprocessable Content)';
+  const page = fakePage(), rec = recorder(page, BASE);
+  const refuse = text => {
+    page.emit('response', { status: () => 422, url: () => BASE + '/api/act', text: async () => text,
+      request: () => ({ method: () => 'POST', headers: () => ({ 'x-orch-op': 'run.start' }), postData: () => '' }) });
+    page.consoleError(REFUSED);
+  };
+  rec.mayRefuse.set('run.start', /is prepared when a helper is free/);
+  refuse('PIL-5 is prepared when a helper is free: the disk is almost full');
+  await new Promise(setImmediate);
+  assert.deepEqual(rec.errors, []);
+  refuse('PIL-5 is prepared when a helper is free: the disk is almost full');  // a second one counts
+  assert.equal(rec.errors.length, 1);
+  rec.mayRefuse.set('run.start', /is prepared when a helper is free/);
+  refuse('No helper is set yet');
+  await new Promise(setImmediate);
+  assert.match(rec.errors.at(-1), /refused for another reason: No helper/);
+});
+
+// 24 Dec: s-home-start-here left a route on the lane's context, and the sign-in of s-server-signin never came back
+test('a click-through leaves no route on the context for the next one, also when it failed', async () => {
+  const { runOne } = require('../clickthrough/run.cjs');
+  const srv = { base: 'http://127.0.0.1:1', dir: '/tmp/x' };
+  for (const [run, problems] of [[async () => {}, []], [async () => { throw new Error('broken'); }, ['broken']]]) {
+    const did = [];
+    const page = { on() {}, close: async () => { did.push('page closed'); } };
+    const ctx = { newPage: async () => page, unrouteAll: async () => { did.push('routes off'); } };
+    const r = await runOne(ctx, srv, { file: 'x.cjs', name: 'x', run }, {});
+    assert.deepEqual(r.problems.map(p => p.split(' (at')[0]), problems);
+    assert.deepEqual(did, ['page closed', 'routes off']);
+  }
 });

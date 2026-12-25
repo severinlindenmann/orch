@@ -391,7 +391,8 @@ dialog.sheet .sheet-h{display:flex;justify-content:space-between;align-items:cen
 .decision{display:grid;gap:var(--s3);padding:20px;border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface)}
 .decision-h{display:flex;align-items:flex-start;gap:var(--s3);flex-wrap:wrap}
 .decision-h h3{margin:0;font-size:16px;line-height:24px;flex:1;min-width:200px}
-.decision-verdict{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;font-size:13px;line-height:20px;font-weight:600;white-space:nowrap}
+/* a long answer ("Use <a whole sentence>") wraps inside its row instead of pushing the page sideways; 12px is the full pill on one line */
+.decision-verdict{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;padding:2px 10px;border-radius:12px;font-size:13px;line-height:20px;font-weight:600;overflow-wrap:anywhere}
 .decision-verdict.ok{background:var(--brand-soft);color:var(--brand)}.decision-verdict.no{background:var(--danger-soft);color:var(--danger)}.decision-verdict.talk{background:var(--warning-soft);color:var(--warning)}
 .decision-by{font-size:13px;line-height:18px;color:var(--text-muted)}
 /* Tiles about twice the old 172x108 (owner 17 Nov: 50-100 percent bigger, no zoom step); a click or Enter opens one large (.review-viewer) */
@@ -701,7 +702,8 @@ dialog.report-dialog{width:min(520px,calc(100% - 32px))}
    around them, their titles one step under the card's own title. */
 .place-body{display:grid;gap:12px;min-width:0}.place-body .blk-title{font-size:14px;line-height:20px;padding-left:0;padding-right:0}
 @media(min-width:1600px){.blk-pair{grid-template-columns:minmax(0,1fr) 320px}}
-.share-dialog .field{margin-top:16px}
+.share-dialog .field{margin-top:16px}.share-dialog>.meta:not(:empty){margin-top:12px}
+@media(max-width:720px){:where(html:not([data-window=wide])) .share-dialog .ui-select-trigger{height:var(--touch)}}
 .blk-pair>.blk{min-width:0}
 /* The quiet text stays on the heading's line, right-aligned, and wraps there: wrapped under the title it sat on the card's
    left edge at 390 px (report r-1130-1253-ws-6). */
@@ -980,7 +982,7 @@ a.helper-title:hover{text-decoration:underline}
 .tabbar>a[aria-current=page],.tabbar>button[aria-expanded=true],.tabbar>button[data-current]{color:var(--text);font-weight:500}
 .tabbar>a[aria-current=page]::before,.tabbar>button[aria-expanded=true]::before,.tabbar>button[data-current]::before{content:"";position:absolute;top:0;left:30%;right:30%;height:2px;border-radius:0 0 2px 2px;background:var(--brand)}
 .tabbar .tab-ic{display:inline-flex}.tabbar .tab-ic svg{width:20px;height:20px}
-.tabbar .count{position:absolute;top:4px;left:calc(50% + 6px);min-width:16px;min-height:16px;padding:0 4px;font-size:11px;line-height:16px}
+.tabbar .count{position:absolute;top:4px;left:calc(50% + 6px);min-width:16px;min-height:16px;padding:0 4px;font-size:11px;line-height:16px;white-space:nowrap}
 .tabbar.tabbar-sample{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);max-width:390px;border:1px solid var(--border);border-radius:var(--r2);background:var(--surface)}
 @media(max-width:720px){
   .tabbar{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--surface);border-top:1px solid var(--border);padding-bottom:env(safe-area-inset-bottom)}
@@ -998,6 +1000,11 @@ a.helper-title:hover{text-decoration:underline}
 /* Show one of two layouts by screen width (ORCH-73): .wide-only from 721 px, .phone-only up to 720 px. */
 @media(min-width:721px){.phone-only{display:none!important}}
 @media(max-width:720px){.wide-only{display:none!important}}
+
+/* Whose account signed in (ORCH-4619, owner picked draft A): the letter of the service, the account, the service's name.
+   In the Sign in window, above Use another account and Use this account. A long address wraps, never cut: it is read. */
+.account-box{display:flex;align-items:center;gap:var(--s3);padding:var(--s3);border:1px solid var(--border);border-radius:var(--radius)}
+.account-box>.grow{min-width:0;overflow-wrap:anywhere}
 
 /* Short rows (ORCH-73, phone ticket list): a group card of one-line rows, number and title, one fact, one thing on the
    right (a steps pill, a chip or an Answer button). UI.shortGroup builds it. */
@@ -1348,15 +1355,32 @@ button.live-pt:hover{color:var(--brand)}
 .live-chat{display:flex;flex:1 1 0;flex-direction:column;gap:var(--s3);min-height:var(--s8);overflow:auto;overscroll-behavior:contain}
 .live-chat>*{flex:none}
 .live-chat-msg{display:grid;gap:var(--s1);max-width:min(100%,var(--reading-width))}
-.live-chat-msg p{margin:0;padding:var(--s2) var(--s3);border-radius:var(--radius);background:var(--surface-2);overflow-wrap:anywhere;white-space:pre-line}
+.live-chat-msg p{margin:0;overflow-wrap:anywhere;white-space:pre-line}
 .live-cmd{display:flex;gap:var(--s2);align-items:center;justify-content:space-between;padding:var(--s2) var(--s3);border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
 .live-cmd code{font-family:var(--font-mono);min-width:0;max-width:100%;white-space:pre-wrap;overflow-wrap:normal;word-break:normal;overflow-x:auto}
 .live-cmd .live-run{flex:none}
 .live-cmd .live-run .menu-pop{position:absolute;right:0;top:calc(100% + 4px);z-index:60;min-width:176px}
 .live-cmd .live-run .menu-pop .btn{width:100%;justify-content:flex-start}
-.live-chat-msg[data-w=y]{align-self:flex-end;justify-items:end}
+/* the chat comes along (ORCH-4701): the line under the panel's head says what the chat does and offers the other chats */
+.chat-along{position:relative;display:flex;flex:none;flex-wrap:wrap;gap:var(--s1);align-items:center;padding:var(--s1) var(--s2) var(--s1) var(--s3);border-bottom:1px solid var(--border);background:var(--surface-2)}
+.chat-along-say{flex:1 1 12ch;min-width:0}
+.chat-along-pop{top:calc(100% + var(--s1));right:var(--s2);bottom:auto;width:min(360px,calc(100% - var(--s4)));max-height:60vh;overflow-y:auto}
+.chat-waits{color:var(--warning)}
+.chat-filter{flex-wrap:wrap}
+.chat-list>.chat-filter{display:flex;flex:none;align-self:stretch;margin:0 var(--s2) var(--s2)}
+.chat-list>.chat-filter>.btn{flex:1 1 auto;padding-inline:var(--s1)}
+/* ORCH-4701, one chat everywhere (draft C): your words are a bubble at the right, the helper's are plain text at the left */
+.live-chat-msg[data-w=y]{align-self:flex-end;justify-items:end;max-width:min(85%,var(--reading-width))}
+.live-chat-msg[data-w=y] p{padding:var(--s2) var(--s3);border-radius:var(--radius);background:var(--brand-soft)}
+.live-chat>.day-line{flex:none}
+/* a ticket's chat inside a page (the Chat page, Review's panel; pages/onechat.js): the conversation scrolls, what waits
+   and the message box stay under it */
+.live-pb.one-chat{flex:1 1 auto;min-height:0;overflow:hidden;padding:var(--s3) var(--s4)}
+.one-chat-foot{display:grid;flex:none;gap:var(--s1);min-width:0}
+.one-chat-foot>p{margin:0}
+.chat-main>.one-chat>*{width:100%;max-width:880px;margin-inline:auto}
+.review-ticket-b>.one-chat{min-height:min(60vh,520px);padding:0}
 .msg-head{display:flex;align-items:center;gap:var(--s1)}
-.live-chat-msg[data-w=y] p{background:var(--brand-soft)}
 .live-ev{margin:0;overflow-wrap:anywhere}
 /* ORCH-3272: a stopped helper's chat: the quiet stopped line with Fresh start, a "!" command with its output, and a
    suggested command from before the stop (greyed, no Run in terminal) */
@@ -1613,15 +1637,16 @@ body[data-live-bar] iframe.embed.embed-shell{height:calc(100vh - var(--topbar-he
   body[data-live-bar]:not([data-live-layer]):has(>.tabbar) .page{padding-bottom:calc(var(--touch) + var(--s8) + var(--s7) + env(safe-area-inset-bottom))}
   /* ORCH-1698: a full-height add-on page ends above the phone tabs and the live bar, not under them; the empty Chat grows with its suggestions */
   /* ORCH-3904: the phone's slim top bar stays above it too */
-  body:has(>.tabbar) iframe.embed.embed-shell{height:calc(100dvh - var(--topbar-height) - var(--touch) - var(--s3) - var(--s2) - 1px - env(safe-area-inset-bottom))}
-  body[data-live-bar]:has(>.tabbar) iframe.embed.embed-shell{height:calc(100dvh - var(--topbar-height) - var(--touch) - var(--s3) - var(--s2) - var(--s8) - 2px - env(safe-area-inset-bottom))}
+  /* ORCH-4919: every add-on page, not only a full-height one: a bar stuck to its bottom (Save) lay half under the tabs */
+  body:has(>.tabbar) iframe.embed{height:calc(100dvh - var(--topbar-height) - var(--touch) - var(--s3) - var(--s2) - 1px - env(safe-area-inset-bottom))}
+  body[data-live-bar]:has(>.tabbar) iframe.embed{height:calc(100dvh - var(--topbar-height) - var(--touch) - var(--s3) - var(--s2) - var(--s8) - 2px - env(safe-area-inset-bottom))}
   .chat-page:has(.chat-welcome){height:auto}
   /* ORCH-3733 (UX audit 10 Dec, finding 2): ONE bottom bar on a phone. The live bar stands above the tabs only while its
      tab is open or a pane of the layer is (pages/livebar.js sets data-live-tab); shut, the page keeps no room for it */
   body[data-live-tab=shut] #live-bar,body[data-live-tab=shut] .live-dock[data-mode=bar]{display:none}
   html:has(>body[data-live-tab=shut][data-live-bar]:not([data-live-layer])){scroll-padding-bottom:calc(var(--touch) + var(--s7))}
   body[data-live-tab=shut][data-live-bar]:not([data-live-layer]):has(>.tabbar) .page{padding-bottom:calc(var(--touch) + var(--s7) + env(safe-area-inset-bottom))}
-  body[data-live-tab=shut][data-live-bar]:has(>.tabbar) iframe.embed.embed-shell{height:calc(100dvh - var(--topbar-height) - var(--touch) - var(--s3) - var(--s2) - 1px - env(safe-area-inset-bottom))}
+  body[data-live-tab=shut][data-live-bar]:has(>.tabbar) iframe.embed{height:calc(100dvh - var(--topbar-height) - var(--touch) - var(--s3) - var(--s2) - 1px - env(safe-area-inset-bottom))}
 }
 @media(prefers-reduced-motion:reduce){.lbar-cnt{transition:none}}
 .lbar-pop.lbar-sample{position:relative;left:auto;bottom:auto;z-index:auto;box-shadow:none}
@@ -2010,6 +2035,7 @@ button.gtree-row:hover{background:var(--surface-2)}
 .live-why-h{margin:0;color:var(--warning);font-size:var(--fs-meta);font-weight:600;letter-spacing:.04em;text-transform:uppercase}
 .live-why-q{margin:0}
 .live-why-opts,.live-why-act{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
+.live-why-act>.start-fix{margin-top:0}
 .live-why-line{display:flex;gap:var(--s2);align-items:center}
 .live-why-line .input{flex:1;min-width:0}
 .live-why-line>.live-why-q{flex:1}
@@ -2053,6 +2079,10 @@ button.gtree-row:hover{background:var(--surface-2)}
  .switch-table tr:has(>td:first-child:empty){grid-template-columns:minmax(0,1fr)}
  .switch-table tr:has(>td:first-child:empty) td:nth-child(4){grid-column:1}
  .switch-table td .truncate{max-width:none}
+ /* words instead of a switch (Always on) do not fit the switch column: they go under the name */
+ .switch-table tr:has(>td:first-child>.chip){grid-template-columns:minmax(0,1fr)}
+ .switch-table tr:has(>td:first-child>.chip)>td{grid-column:1}
+ .switch-table tr:has(>td:first-child>.chip)>td:first-child{order:1;padding-top:0}
 }
 
 /* Run it now card (UI.runCard, ORCH-848, owner picked draft A 19 Nov): the command box is the card. Copy and Run it now sit on the
@@ -2123,7 +2153,7 @@ button.gtree-row:hover{background:var(--surface-2)}
    ring. Late tickets sit in one list on the left (.cal-lane), never on their day. Week (.cal-drows): one full-width row
    per day with readable cards (.cal-card), an empty day is one thin "Nothing due" line. Phone (.cal-phone, up to
    720 px): Late and past weeks as short groups, then each week with a list per day (.cal-prow). */
-.cal-page{display:grid;gap:var(--s4);min-width:0}
+.cal-page{display:grid;gap:var(--s4);min-width:0;container-type:inline-size}
 .cal-bar{display:flex;align-items:center;gap:var(--s3);flex-wrap:wrap;min-height:var(--h)}
 .cal-nav{display:flex;align-items:center;gap:var(--s1)}
 .cal-nav>.btn:last-child{margin-left:var(--s1)}
@@ -2143,6 +2173,8 @@ button.gtree-row:hover{background:var(--surface-2)}
 .cal-late-m{font-size:12px;line-height:16px;color:var(--text-muted)}
 .cal-late-m b{font-weight:500;color:var(--danger)}
 .cal-lane-none{margin:0;padding:var(--s3) var(--s4)}
+/* no room for two columns: Late sits above the days (ORCH-5421) */
+@container (max-width:760px){.cal-page>.cal-body{grid-template-columns:minmax(0,1fr)}.cal-lane{position:static}.cal-head,.cal-row{grid-template-columns:72px repeat(5,minmax(0,1fr)) minmax(80px,.8fr)}}
 /* a ticket on a day: icon, title (two lines), then time and person */
 .cal-chip{display:grid;grid-template-columns:16px minmax(0,1fr);gap:0 var(--s1);align-items:start;min-width:0;padding:var(--s1) var(--s2) var(--s1) var(--s1);border-left:2px solid transparent;border-radius:var(--s1);background:var(--surface-2);color:var(--text);font-size:13px;line-height:18px;text-decoration:none;transition:background var(--dur-fast) var(--ease-move)}
 .cal-chip:hover{background:var(--surface-3)}
@@ -2379,7 +2411,12 @@ button.gtree-row:hover{background:var(--surface-2)}
 .swipe-card :is(.swipe-preview[data-type=page],.cmp-pane[data-type=page],.opt-thumb[data-type=page]){aspect-ratio:16/10}
 .swipe-card .swipe-preview:is([data-type=doc],[data-type=table]){overflow:visible;background:var(--ink)}
 .swipe-card .swipe-preview[data-type=compare]{background:none;border-color:transparent}
-.swipe-card .swipe-compare{position:relative;inset:auto;align-items:flex-start;padding-top:calc(var(--s7) + var(--s1));background:none;gap:var(--s2)}
+/* The Before / After / Both switch has its own row above the panes and the label its own room under a text: at phone
+   width the switch is 44 px high and lay on the pane, and the label lay on the last line of a text. */
+.swipe-card .swipe-compare{position:relative;inset:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;background:none;gap:var(--s2)}
+.swipe-card .swipe-compare:is([data-view=before],[data-view=after]) .cmp-pane{grid-column:1/-1}
+.swipe-card .swipe-compare>.swipe-cmp-ctl{position:static;transform:none;order:-1;grid-column:1/-1;justify-self:center}
+.swipe-card .swipe-compare .cmp-pane:not([data-type=img],[data-type=page]){padding-bottom:var(--s5)}
 .swipe-card .swipe-compare .cmp-pane{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
 .swipe-card .swipe-compare .cmp-pane[data-type=img]{border-color:transparent;background:none}
 .swipe-card .swipe-preview[data-type=options]{background:none;border-color:transparent;overflow:visible}
@@ -2455,7 +2492,7 @@ dialog.review-viewer[data-kind=pdf] .review-viewer-body{position:relative;overfl
 .review-viewer-head a[hidden]{display:none}
 @container (max-width:560px){
  .swipe-card .swipe-preview{height:auto}
- .swipe-card .swipe-preview>.swipe-opts:not(.plain){grid-template-columns:1fr;grid-auto-rows:auto}
+ .swipe-card .swipe-preview>.swipe-opts:not(.plain){grid-template-columns:minmax(0,1fr);grid-auto-rows:auto}  /* minmax(0): a page option (16:10 frame) never makes the row wider than the card */
  .swipe-card .swipe-opts:not(.big) .opt-thumb[data-type=page]{width:60%}
  .swipe-actions{display:flex;bottom:0;gap:var(--s2)}
  .swipe-actions .swipe-act{flex:1 1 0;min-width:0;padding:0 var(--s2)}
@@ -2680,9 +2717,6 @@ dialog.review-viewer[data-kind=pdf] .review-viewer-body{position:relative;overfl
 .review-ticket-tabs{flex:0 1 auto;flex-wrap:nowrap;margin-right:auto}
 .review-ticket-tabs .btn,.review-ticket-h>.btn{white-space:nowrap;text-decoration:none}
 .review-ticket[data-tab=chat] .review-ticket-b,.review-ticket[data-tab=helper] .review-ticket-b{display:flex;flex-direction:column;min-height:0}
-.review-panel-chat{display:flex;flex-direction:column;gap:var(--s3);flex:1 1 auto;min-height:0}
-.review-panel-log{display:flex;flex-direction:column;gap:var(--s3);flex:1 1 auto;min-height:0}
-.review-panel-box{position:sticky;bottom:0;padding-top:var(--s2);background:var(--surface)}
 .review-panel-term{display:flex;flex-direction:column;flex:1 1 auto;min-height:calc(var(--s9) * 5)}
 @media (max-width:720px){.swipe-acts-row>.swipe-later kbd{display:none}}/* a phone has no keys: Later keeps the answers' row */
 @media (max-width:720px){.swipe-pair-answers{flex:1 1 auto;margin-left:0}.swipe-pair-acts{flex-wrap:wrap-reverse}}/* a phone side: Later beside the answers, under them only when there is no room */
@@ -2745,7 +2779,8 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-msgpage p{color:var(--text-muted);max-width:52ch}
 @keyframes device-app-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.device-app .x-spin{animation:none}}
-@media(max-width:720px){.device-app .x-send-word{display:none}}
+/* ORCH-4939: the narrower gap leaves room for the box's whole hint, also in a wide system font (DejaVu) */
+@media(max-width:720px){.device-app .x-send-word{display:none}.device-app .x-composer-line{gap:var(--s1)}}
 .device-app .b-signin{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);min-height:100dvh}
 .device-app .b-signin-side{display:flex;flex-direction:column;justify-content:space-between;gap:var(--s5);padding:var(--s6);background:var(--sidebar);border-right:1px solid var(--border)}
 .device-app .b-signin-side .brand{padding:0}
@@ -2861,6 +2896,7 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app dialog.x-picture{width:min(960px,calc(100% - 32px))}
 .device-app .x-picture img{display:block;max-width:100%;max-height:70dvh;margin:var(--s3) auto 0}
 .device-app .x-wait{color:var(--text);display:inline-flex;align-items:center;gap:var(--s1)}
+.device-app .x-wait::before{display:none} /* the clock is its mark */
 .device-app .msg-bubble.is-card .qcard{margin:0}
 .device-app .x-own{border-style:dashed;justify-content:flex-start;gap:var(--s2)}
 .device-app .x-own .ic{flex:none}
@@ -2907,7 +2943,7 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-shared .checkbox{margin-top:var(--s0)}
 .device-app .door .x-msgpage{justify-items:center;text-align:center}
 .device-app .door .stack{align-items:center;width:100%}
-.device-app .door-text{display:flex;align-items:center;justify-content:center;gap:var(--s2)}
+.device-app .door-text:has(>svg){display:flex;align-items:center;justify-content:center;gap:var(--s2)}
 .device-app .door-text svg{flex:none}
 .device-app .tabbar{position:static;flex:none}
 @media(min-width:721px){.device-app .tabbar{display:none}}
@@ -2969,6 +3005,13 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-start-grid>.x-start.is-off{border-style:dashed;background:transparent}
 .device-app .x-start-name{display:grid;min-width:0;gap:2px;min-height:2.5rem;align-content:center}
 .device-app .x-start-busy{color:var(--needs-you)}
+.device-app .x-start-more{flex:none;margin-left:auto}
+.device-app .x-start:has(.x-start-more[open]){overflow:visible}
+.device-app .x-away{margin-top:var(--s3)}
+.device-app .x-away>summary{min-height:var(--touch);color:var(--text-muted)}
+.device-app .x-away>.card{margin-top:var(--s1)}
+.device-app .x-away-row{display:flex;align-items:center;gap:var(--s3);padding:var(--s2) var(--s4)}
+.device-app .x-away-row+.x-away-row{border-top:1px solid var(--border)}
 .device-app .x-start-body{display:grid;gap:var(--s2);padding:var(--s3) var(--s4)}
 .device-app .x-start-body>.meta{margin:0}
 .device-app .x-start-open{justify-content:center;width:100%}
@@ -3064,6 +3107,8 @@ a.flow-chip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 /* 20 Nov, ORCH-840 (Skills page: Edit, draft A): .sheet-actions keeps Save and Cancel in view at the foot of a side
    panel (dialog.sheet, 24px padding) while its form scrolls. */
 .sheet-actions{position:sticky;bottom:calc(-1 * var(--s5));z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin:0 calc(-1 * var(--s5)) calc(-1 * var(--s5));padding:var(--s3) var(--s5);background:var(--surface);border-top:1px solid var(--border)}
+/* ORCH-5057 (Skills Edit): the less used fields of a side panel form, plainly under a line, never behind a toggle. */
+.sheet-section{margin-top:var(--s4);padding-top:var(--s4);border-top:1px solid var(--border)}
 /* Draft E tabs (ORCH-778): a tab's head line (stepped bar or segmented filter, then one action on the right), the
    stepped progress bar (one step per task: done = brand, the one the helper is on = working, skipped = muted) and a
    count inside a segmented button. */
@@ -3649,6 +3694,13 @@ dialog .actions .actions-note{flex:1;min-width:0}
 .swipe-facts li{overflow-wrap:anywhere}
 .swipe-more>.menu{top:auto;bottom:calc(100% + 4px);min-width:200px}
 @media (max-width:720px){.swipe-fact{margin:0 var(--s4) var(--s3)}}
+/* ORCH-5197: a joint card's rows: what each question is about, and Answer alone */
+.swipe-joint{display:grid;margin:0;padding:0;list-style:none}
+.swipe-joint-row{display:flex;align-items:center;gap:var(--s3);padding:var(--s2) 0;border-top:1px solid var(--border);min-width:0}
+.swipe-joint-row:first-child{border-top:0}
+.swipe-joint-text{flex:1;margin:0;min-width:0;font-size:15px;line-height:22px;color:var(--text);overflow-wrap:anywhere}
+.swipe-alone{flex:none;color:var(--brand)}
+@media (max-width:720px){.swipe-joint-row{flex-wrap:wrap;gap:0 var(--s3)}.swipe-joint-text{flex-basis:100%}.swipe-alone{margin-left:auto}}
 /* ORCH-2186 (Focused review E): ideas to sort, one row each, Keep / Later / No on the right (full width on a phone) */
 .swipe-ideas{display:grid;gap:var(--s2);margin:0 var(--s5) var(--s4);min-width:0}
 .swipe-idea{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s2) var(--s3);padding-top:var(--s2);border-top:1px solid var(--border)}
@@ -3705,6 +3757,11 @@ dialog .actions .actions-note{flex:1;min-width:0}
 .row-pick{display:inline-grid;place-items:center;min-width:32px;min-height:32px;border-radius:8px;cursor:pointer}
 .row-pick:hover{background:var(--surface-3)}
 .row-pick input{margin:0;cursor:pointer}
+/* A ticked row's short way to the bar (ORCH-5117): the next Tab stop after the checkbox, seen only while it holds the keyboard. */
+td.pick-cell{position:relative}
+.row-go{position:absolute;z-index:3;left:100%;top:50%;transform:translateY(-50%);width:max-content;max-width:none;white-space:nowrap}
+.btn.row-go,.btn.row-go:hover{background:var(--surface-2)}
+.btn.row-go:not(:focus){width:1px;height:1px;min-width:0;min-height:0;padding:0;border:0;overflow:hidden;clip-path:inset(50%)}
 tr.is-picked>td,tr.is-picked:hover>td{background:var(--brand-soft)}
 .bulk-bar{position:sticky;bottom:16px;z-index:30;display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin-top:12px;padding:8px 12px;border:1px solid var(--border-strong);border-radius:12px;background:var(--surface-2);box-shadow:var(--lift-shadow);animation:orch-page var(--dur-base) var(--ease-enter)}
 .bulk-bar .bulk-count{display:inline-flex;align-items:center;gap:8px;font-weight:600;white-space:nowrap}
@@ -3779,8 +3836,9 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 /* Usage, overview first and one Save (ORCH-83, owner picked draft C, 6 Dec). The overview: every account as a short tile
    (.usage-tile; a subscription with a ring at the window nearest its limit, .usage-ring, warning colour from 2 points
    under it), groups with a heading line (.usage-lh), the accounts beside the API credits (.usage-ov), then Kinds of work,
-   History and How work is spread side by side (.usage-ov2). Change rules: one compact row per account (.usage-erow: the
-   order, the switch and the name; the limits; kinds of work, model, end and its own buttons). A change only marks its
+   and History side by side (.usage-ov2; How work is spread is hidden until it applies, ORCH-4914). Change rules: one compact row per account (.usage-erow: the
+   order, the switch and the name; where it stops, one .usage-stoprow per window and
+   model week, or its limits; kinds of work, model, end and its own buttons). A change only marks its
    field (.is-changed under .usage-edit: a quiet mint tint, a dashed outline round a group of choices, never red); the
    kit's .bulk-bar as the one Save bar (.usage-bar) lists the changes, the what-if line and Discard / Save. */
 .usage-ov{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s4);align-items:start}
@@ -3800,7 +3858,8 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .usage-ring.is-near{background:conic-gradient(var(--warning) calc(var(--p) * 1%),var(--surface-3) 0)}
 .usage-ring>span{display:grid;place-items:center;width:calc(var(--s9) - 12px);height:calc(var(--s9) - 12px);border-radius:50%;background:var(--surface);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
 .usage-adds{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
-.usage-ov2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) minmax(0,1fr);gap:var(--s4);align-items:start}
+.usage-ov2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:var(--s4);align-items:start}
+.usage-ov2>:only-child{grid-column:1/-1}
 .usage-ov2 .list-row{min-height:36px;padding-block:var(--s1)}
 .usage-when{flex:none;min-width:7.5em;font-variant-numeric:tabular-nums}
 .usage-editnote{margin:0;border-left:2px solid var(--brand)}
@@ -3808,12 +3867,21 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .usage-erow+.usage-erow{border-top:1px solid var(--border)}
 .usage-erow.is-dim .usage-e-id h3{opacity:.6}
 .usage-e-id{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);min-width:0}
-.usage-e-id h3{margin:0;font-size:14px;font-weight:600;overflow-wrap:anywhere}
+/* the name has its own line above the order and the switch, so every row is laid out the same whatever its length */
+.usage-e-id h3{order:-1;flex:1 0 100%;margin:0;font-size:14px;font-weight:600;overflow-wrap:anywhere}
 .usage-e-lims{display:grid;gap:var(--s1);justify-items:start;min-width:0}
 .usage-e-k{display:grid;gap:var(--s2);min-width:0}
 .usage-e-x{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
 .usage-e-form{grid-column:1/-1}
 .usage-limrow{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1) var(--s2);padding:2px}
+.usage-stoprow{display:grid;grid-template-columns:6em auto calc(var(--s9) + var(--s4)) auto minmax(5.5em,auto);align-items:center;gap:var(--s1) var(--s2);padding:2px;font-size:13px}
+.usage-stoprow .usage-num{width:100%}
+.usage-stoprow .meta{white-space:nowrap}
+@media (max-width:380px){  /* what it was goes under the field: five columns do not fit */
+ .usage-stoprow{grid-template-columns:5.5em auto calc(var(--s9) + var(--s4)) 1fr}
+ .usage-stoprow .meta:last-child{grid-column:3/-1}
+ .usage-stoprow .meta:last-child:empty{display:none}
+}
 .usage-num{width:var(--s9);min-height:32px;padding:4px var(--s2);text-align:right;font-variant-numeric:tabular-nums}
 .usage-sel{width:auto;max-width:15em;min-height:32px;padding:4px var(--s2);font-size:13px;line-height:18px}
 .usage-order{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:var(--r1)}
@@ -3854,27 +3922,10 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
  .usage-bar .bulk-actions{margin-left:auto}
  .usage-bar .bulk-actions .btn{min-height:36px}
 }
-/* ORCH-4397 (owner picked draft D, 18 Dec): where each subscription stops taking new helpers, and which account each
-   helper started on today. .stop-bar: used now (--used) with a line where it stops (--stop; .is-none: no stop,
-   .is-near 2 points under it, .is-at at or past it). .stop-row: one window or model of a subscription in Settings (its
-   name and reset; the bar and how far it is; the Stop at field with a Saved mark, .stop-saved). .stop-past: the line
-   under a bar that is past its stop. .split-bar: today's starts per account as parts of one bar (data-tone 1..3, never
-   the teal and amber of the use bars) with its legend (.split-legend, .split-key). .start-row: one helper start (time,
+/* ORCH-4397 (owner picked draft D, 18 Dec): which account each helper started on today. .split-bar: today's starts
+   per account as parts of one bar (data-tone 1..3, never the teal and amber of the use bars) with its legend (.split-legend, .split-key). .start-row: one helper start (time,
    ticket, why) with its model and account chips (.acc-chip with the account's tone). */
 .usage-tiles:has(>.usage-tile.is-sub){grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))}
-.stop-bar{--used:0;--stop:100;position:relative;display:block;height:var(--s2);border-radius:var(--s1);background:var(--surface-3)}
-.stop-bar-fill{position:absolute;inset:0 auto 0 0;width:calc(min(var(--used),100) * 1%);border-radius:var(--s1);background:var(--brand)}
-.stop-bar.is-near .stop-bar-fill,.stop-bar.is-at .stop-bar-fill{background:var(--warning)}
-.stop-bar-line{position:absolute;top:calc(var(--s1) * -1);bottom:calc(var(--s1) * -1);left:calc(var(--stop) * 1%);width:2px;margin-left:-1px;border-radius:1px;background:var(--text);box-shadow:0 0 0 2px var(--surface)}
-.stop-bar.is-none .stop-bar-line{display:none}
-.stop-row{display:grid;grid-template-columns:168px minmax(0,1fr) 296px;gap:var(--s2) var(--s5);align-items:center;padding:var(--s3) var(--s4)}
-.stop-row+.stop-row,.card-h+.stop-row{border-top:1px solid var(--border)}
-.stop-row-l{display:grid;gap:2px;min-width:0}
-.stop-row-m{display:grid;gap:var(--s2);min-width:0}
-.stop-box{display:flex;align-items:center;justify-content:flex-end;gap:var(--s2);min-width:0;white-space:nowrap}
-.stop-box .usage-num{width:calc(var(--s9) + var(--s5))}
-.stop-saved{order:-1}
-.stop-past{color:var(--warning)}
 .split-bar{display:flex;gap:2px;height:var(--s5);border-radius:var(--r1);overflow:hidden}
 .split-seg{flex:var(--n) 1 0;display:grid;align-items:center;min-width:0;padding-inline:var(--s2);font-size:12px;font-weight:600;color:var(--on-brand);white-space:nowrap;overflow:hidden}
 .split-seg[data-tone="1"],.split-key[data-tone="1"]{background:var(--info)}
@@ -3891,15 +3942,10 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .start-row{align-items:flex-start;padding-block:var(--s2)}
 .start-row .usage-when{min-width:3.25em}
 .start-row-t{display:grid;gap:2px;min-width:0;flex:1}
-.start-why{color:var(--text-faint)}
-.start-why::after{content:":"}
+.start-row .start-why{color:var(--text-faint)}
+.start-row .start-why::after{content:":"}
 .start-row-c{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--s1);flex:none;max-width:50%}
 @media (max-width:720px){
- .stop-row{grid-template-columns:minmax(0,1fr);gap:var(--s2)}
- .stop-row-l{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s1) var(--s2)}
- .stop-box{justify-content:flex-start}
- .stop-box .stop-saved{order:1}
- .stop-box .usage-num{width:calc(var(--s9) + var(--s7))}
  .start-row{flex-wrap:wrap}
  .start-row-t{flex-basis:calc(100% - 5em)}
  .start-row-c{max-width:none;justify-content:flex-start;padding-left:calc(3.25em + var(--s3))}
@@ -3989,8 +4035,9 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
 /* Monitor (ORCH-3562, owner picked page C on 9 Dec, Lean numbers): one plain sentence first (`.mon-say`), the four
    numbers of a computer as meters with a trend line (`.mon-quiet` of `.mon-num`, `.mon-meter`; the bar's colour says
    how near the limit it is: `.is-near` warning, `.is-full` danger), the rest plainly under them (`.mon-details`, `.mon-facts`; no Details toggle, E2E r12 #23),
-   helpers by ticket (`.mon-ticket` with `.mon-bars`), what happened (`.mon-feed`, `.mon-when`), the rules with their last
-   action (`.mon-rule`, `.mon-then`), the every-computer overview (`.mon-hosts` of `.mon-host`, `.is-off` when down) and
+   helpers by ticket (`.mon-ticket` with `.mon-bars`), what happened (`.mon-feed`, `.mon-when`), the rules at full width under the
+   grid (`.mon-rule` with one plain sentence `.mon-then`, state and button in `.mon-rule-act`, on their own line on a
+   phone; `.mon-rule-more` says what waits for another computer), the every-computer overview (`.mon-hosts` of `.mon-host`, `.is-off` when down) and
    the phone notice (`.mon-lock`, `.mon-phone`). Built by the monitor add-on's `monitor.js`. Gallery: Monitor. */
 .mon-grid{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:var(--s4)}
 .mon-col{display:grid;gap:var(--s4);align-content:start;min-width:0}
@@ -4022,9 +4069,13 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
 .mon-feed{display:grid}
 .mon-feed .list-row{align-items:flex-start;gap:var(--s3)}
 .mon-when{min-width:var(--s9);font-size:var(--fs-meta);color:var(--text-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
-.mon-rule{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:var(--s3);align-items:start;padding:var(--s3) var(--s4);border-top:1px solid var(--border)}
+.mon-rule{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s2) var(--s4);align-items:center;padding:var(--s3) var(--s4);border-top:1px solid var(--border)}
 .mon-rule:first-of-type{border-top:0}
 .mon-rule p{margin:0}
+.mon-rule h3{margin:0;font-size:var(--fs-body);font-weight:500}
+.mon-rule-act{display:flex;gap:var(--s3);align-items:center;justify-content:flex-end}
+.mon-rule-more{padding:var(--s3) var(--s4);border-top:1px solid var(--border)}
+.mon-rule-more p{margin:0}
 .mon-then{font-size:var(--fs-meta);color:var(--text-muted)}
 .mon-hosts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s4)}
 .mon-host{display:grid;gap:var(--s3);align-content:start;min-width:0}
@@ -4040,7 +4091,7 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
 .mon-list{margin:0;padding-left:var(--s5);display:grid;gap:var(--s1)}
 @media (max-width:1100px){.mon-hosts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:900px){.mon-grid,.mon-sheet{grid-template-columns:minmax(0,1fr)}.mon-quiet{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:600px){.mon-hosts,.mon-bars{grid-template-columns:minmax(0,1fr)}.mon-rule{grid-template-columns:auto minmax(0,1fr)}.mon-rule>:last-child{grid-column:2;justify-self:start}}
+@media (max-width:600px){.mon-hosts,.mon-bars{grid-template-columns:minmax(0,1fr)}.mon-rule{grid-template-columns:minmax(0,1fr)}.mon-rule-act{justify-content:flex-start}}
 
 /* A helper's own subagent in the Chat (ORCH-3564, UI.subagent): left side, one card per task */
 .subagent{align-self:flex-start;width:min(560px,100%);background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-card);overflow:hidden}
@@ -4109,7 +4160,7 @@ dialog.dialog.palette[open]{display:flex;flex-direction:column}
 .palette-q{flex:1;min-width:0;min-height:40px;border:0;background:transparent;color:var(--text);font-size:var(--fs-body);outline:none}
 .palette-q::placeholder{color:var(--text-faint)}
 .palette-esc{flex:none;border:0;background:transparent;padding:var(--s1);cursor:pointer;border-radius:var(--radius)}
-.palette-esc:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
+.palette-esc:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
 .palette-list{flex:1 1 auto;min-height:0;overflow:hidden auto;padding:var(--s1) var(--s2) var(--s2)}
 .palette-head{margin:var(--s2) var(--s2) var(--s1);font-size:var(--fs-meta);color:var(--text-muted)}
 .palette-row{display:flex;align-items:center;gap:var(--s2);min-height:36px;padding:var(--s1) var(--s2);border-radius:var(--radius);cursor:pointer;color:var(--text)}
@@ -4127,7 +4178,7 @@ dialog.dialog.palette[open]{display:flex;flex-direction:column}
 .addon-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s3)}
 .addon-tile{display:flex;align-items:center;gap:var(--s3);min-width:0;min-height:72px;padding:var(--s3);border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface);color:var(--text);text-decoration:none}
 a.addon-tile:hover{border-color:var(--border-strong)}
-a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+a.addon-tile:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .addon-tile[hidden]{display:none}
 .addon-tile-ic{display:inline-grid;place-items:center;flex:none;width:40px;height:40px;border-radius:var(--radius);background:var(--brand-soft);color:var(--brand)}
 .addon-tile-text{display:grid;gap:2px;flex:1;min-width:0}
@@ -4188,9 +4239,11 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
 .settings .set-rail a[aria-current=page]{color:var(--text);background:var(--surface-2);border-left-color:var(--brand);font-weight:500}
 .set-page-h{margin:0}
 .settings .stack-sm>.btn,.settings .card.pad>.btn{justify-self:start;align-self:flex-start}
-.settings .ui-select:has(>.copies-max){flex:none}
+.settings .ui-select:has(>.copies-max),.settings .card-row>.row:has(>.ui-select>.copies-max){flex:none}
 .settings .ui-select:has(>.copies-max) .ui-select-trigger{white-space:nowrap}
+.settings .set-ctl:has(>.on-dot:not(:has(*))){flex:none;overflow-wrap:normal}
 .set-home{gap:24px}
+.may-table{container-type:inline-size}
 .may-sum{padding:12px 16px;display:grid;gap:12px}
 .may-sum-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .may-sum-h h3{margin:0;font-size:14px;line-height:20px}
@@ -4205,7 +4258,7 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
 .may-name p{margin:2px 0 0}
 .may-would{color:var(--info);font-size:12px;line-height:16px}
 .may-ctl .segmented .btn.may-to{outline:1px dashed var(--info);outline-offset:-2px}
-@media(max-width:760px){
+@media(max-width:1000px){ /* the dashboard's own menu stands beside it down to 720 px, so this list goes on top early */
   .settings .settings-layout.set-layout{grid-template-columns:minmax(0,1fr);gap:16px}
   .settings .agent-card:not(:has(.def))>.btn{grid-column:3;grid-row:1}
   .settings .agent-card:has(.def)>.btn{grid-column:3;justify-self:end}
@@ -4216,9 +4269,11 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
   .settings .settings-nav.set-rail{position:static;flex-direction:row;gap:16px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--border)}
   .settings .set-rail a{flex:none;min-height:44px;padding:8px 4px;white-space:nowrap;border-left:0;border-bottom:2px solid transparent;border-radius:0}
   .settings .set-rail a:hover{background:none}
+  .settings .set-rail a:focus-visible{outline-offset:-2px} /* the row scrolls sideways and cuts what is outside the link (ORCH-5118) */
   .settings .set-rail a[aria-current=page]{background:none;border-bottom-color:var(--brand)}
 }
-@media(max-width:720px){.may-row{grid-template-columns:minmax(0,1fr)}.settings .card-row.name-row:has(>.switch) .set-ctl,.settings .card-row.name-row:has(>.switch)>.grow{flex:1 1 0}}
+@container (max-width:480px){.may-row{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:720px){.settings .card-row.name-row:has(>.switch) .set-ctl,.settings .card-row.name-row:has(>.switch)>.grow{flex:1 1 0}}
 
 /* Add-on list (ORCH-4319, the Marketplace: owner's pick B on ORCH-3575): Settings' Add-ons tab is one list of every
    add-on, one card per tier (.mkt-group: Built in, From orch, From a folder). A row (.mkt-row) is a button that opens
@@ -4228,6 +4283,7 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
 .mkt-tools{display:flex;align-items:center;gap:var(--s3);flex-wrap:wrap}
 .mkt-find{flex:1 1 240px;max-width:480px}
 .mkt-find .input{width:100%}
+.mkt-find .input:placeholder-shown{text-overflow:ellipsis} /* the hint on a phone ends in … , not mid-word */
 .mkt-group-h{gap:var(--s1) var(--s3);flex-wrap:wrap}
 .mkt-group-h h3{font-size:var(--fs-body);line-height:20px;margin:0}
 .mkt-row+.mkt-row{border-top:1px solid var(--border)}
@@ -4331,7 +4387,7 @@ dialog.item-dialog{width:min(720px,calc(100% - 32px))}
 .item-view{display:block;max-width:100%;max-height:60vh;margin:0 auto;border-radius:var(--radius);object-fit:contain;background:var(--surface-3)}
 .item-words{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto}
 /* Settings > Inbox: one row per source; a line under it (.source-more) for a note. */
-.source-rows{display:grid;border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface)}
+.source-rows{display:grid;container-type:inline-size;border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface)}
 .source-row{display:grid;grid-template-columns:24px minmax(0,1fr) auto auto;gap:var(--s2) var(--s3);align-items:center;padding:var(--s4)}
 .source-row+.source-row{border-top:1px solid var(--border)}
 .source-row>.ic{align-self:start;margin-top:2px;color:var(--text-muted)}
@@ -4342,7 +4398,7 @@ dialog.item-dialog{width:min(720px,calc(100% - 32px))}
 .source-row .source-more{grid-column:2/-1;display:flex;align-items:center;flex-wrap:wrap;gap:var(--s2) var(--s3);color:var(--text-muted);font-size:var(--fs-meta)}
 .source-row .source-more .ic{width:14px;height:14px}
 .source-row .source-more .progress{width:56px}
-@media(max-width:720px){.source-row{grid-template-columns:24px minmax(0,1fr)}.source-row .source-level,.source-row .source-switch{grid-column:2/-1}.source-row .source-level{flex-wrap:wrap}}
+@container (max-width:640px){.source-row{grid-template-columns:24px minmax(0,1fr)}.source-row .source-level,.source-row .source-switch{grid-column:2/-1}.source-row .source-level{flex-wrap:wrap}}
 /* Pulse (ORCH-4232, owner picked C2 on ORCH-3984, 15 Dec): one trace per ticket like the lines of a heart monitor.
    .pulse-row = label | trace | numbers. In the trace (.pulse-tr, UI.pulseTrace) a spike is a helper's step, a small dot
    above it a file written, the thin line under it (.pulse-base) the ticket's state over time, a mark a line that
@@ -4363,7 +4419,9 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .pulse-k{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);min-width:0}
 .pulse-k .pill{font-size:var(--fs-meta);line-height:16px;padding:0 var(--s2) 0 var(--s1)}
 .pulse-t{color:var(--text-muted);font-size:var(--fs-meta);line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pulse-ax{position:relative;height:var(--s6)}
+.pulse-ax{position:relative;height:var(--s6);container-type:inline-size}
+@container (max-width:240px){.pulse-tick:nth-child(even),.pulse-tick:nth-child(n+4){display:none}}
+@container (max-width:200px){.pulse-tick:not(:first-child){display:none}}
 .pulse-tick{position:absolute;left:var(--x);top:var(--s2);transform:translateX(-50%);font-size:var(--fs-meta);line-height:16px;color:var(--text-faint);font-variant-numeric:tabular-nums;white-space:nowrap}
 .pulse-now{position:absolute;right:0;top:var(--s2);padding:0 var(--s1);border-radius:var(--s1);background:var(--brand-soft);color:var(--brand-strong);font-size:var(--fs-meta);line-height:16px}
 .pulse-tr{position:relative;min-width:0;cursor:pointer}
@@ -4488,6 +4546,10 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .swipe .swipe-opts.rows .swipe-opt,.swipe-card .swipe-opts.rows .swipe-opt{display:flex;flex-direction:row;align-items:center;gap:var(--s3);width:100%;padding:var(--s3);background:none;border:0;border-radius:var(--radius-card);box-shadow:none;cursor:pointer}
 .swipe-opts.rows .swipe-opt:hover{background:var(--surface-2)}
 .swipe-opts.rows .swipe-opt[aria-pressed=true]{box-shadow:none}
+/* ORCH-5119: the focus ring wins over the row's plain look and over the picked mark */
+.swipe .swipe-opts.rows .swipe-opt:focus-visible,.swipe-card .swipe-opts.rows .swipe-opt:focus-visible,.swipe-opt[aria-pressed=true]:focus-visible{box-shadow:var(--focus-ring)}
+/* a control reached with Tab scrolls clear of the pinned answer bar; UI.swipeDeck measures the bar's room */
+.swipe>:is(.swipe-top,.swipe-stage) :is(a,button,summary,input,textarea,select,[tabindex]){scroll-margin-bottom:calc(var(--swipe-bar-room,0px) + var(--s2))}
 .swipe-opts.rows .opt-letter{align-self:flex-start;width:24px;height:24px}
 .opt-body{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
 .swipe-opts.rows .opt-h{flex-direction:row;flex-wrap:wrap;width:auto;font-size:14px;line-height:20px}
@@ -4520,6 +4582,12 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .swipe-part-text{display:grid;gap:4px;min-width:0}
 .swipe-part-text p{margin:0;font-size:14px;line-height:20px;overflow-wrap:anywhere}
 .swipe-part-text p.meta{font-size:13px;line-height:18px}
+/* ORCH-4902: finished results in one list: the same rows, each with Look at its right */
+.swipe-results .swipe-part{align-items:center}
+.swipe-results .swipe-part-text{flex:1}
+.swipe-results .swipe-part>.btn{flex:none}
+/* the suggested answer's own look (box-shadow:none) hid its keyboard focus ring */
+.swipe .swipe-act.suggested:focus-visible{box-shadow:var(--focus-ring)}
 .swipe-part-proof{display:flex;flex-wrap:wrap;gap:6px}
 /* the card's own body of a check, a merge or a plan lines up with the head and the preview (margins as .swipe-preview) */
 .swipe-card>:is(.swipe-parts,.swipe-merge,.swipe-plan){margin:0 var(--s5) var(--s3)}
@@ -4592,22 +4660,24 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .space-fin-text{display:grid;gap:2px;min-width:0}
 .space-fin-text>a{line-height:24px}
 /* one space: head, helper cards, tabs */
-.space-head{display:flex;align-items:center;gap:var(--s3)}
-.space-head-main{flex:1;min-width:0;display:grid;gap:2px}
+.space-head{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s3)}
+.space-head-main{flex:1 1 calc(var(--s9)*5);min-width:0;display:grid;gap:2px}
 .space-head-main p{margin:0}
 .space-head-main a{display:inline-block;min-height:24px;color:var(--text-muted)}
 .space-head-main a:hover{color:var(--text)}
-.space-goal{margin:0;font-size:var(--fs-4);line-height:28px;font-weight:600;color:var(--text)}
+.space-name{overflow-wrap:anywhere}
+.space-goal{color:var(--text);overflow-wrap:anywhere}
 .space-head-prog{width:calc(var(--s9)*3);flex:none}
 .space-head-acts{display:flex;align-items:center;gap:var(--s2);flex:none}
 .space-tabs{position:sticky;top:var(--topbar-height,0);z-index:15;background:var(--bg);flex-wrap:nowrap}
 /* ORCH-4412 (draft D on ORCH-4410): a Space's Review tab folds the head to one line (.space-fold: icon and name, the
    tabs, how far); the Work head's "3 questions wait for you" (.space-wait) and a waiting row's "Asks you" (.plan-ask) in
    quiet amber; the main Review's "In Spaces" block, one row per Space (.in-spaces-row, "3 waiting ›") */
-.space-fold{position:sticky;top:var(--topbar-height,0);z-index:15;display:flex;align-items:center;gap:var(--s5);background:var(--bg);border-bottom:1px solid var(--border)}
-.space-fold-name{display:inline-flex;align-items:center;gap:var(--s2);flex:none;color:var(--text);text-decoration:none;white-space:nowrap}
+.space-fold{position:sticky;top:var(--topbar-height,0);z-index:15;display:flex;align-items:center;flex-wrap:wrap;gap:0 var(--s5);background:var(--bg);border-bottom:1px solid var(--border)}
+.space-fold-name{display:inline-flex;align-items:center;gap:var(--s2);flex:0 1 auto;min-width:0;max-width:100%;color:var(--text);text-decoration:none;white-space:nowrap}
+.space-fold-name strong{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .space-fold-name:hover strong{text-decoration:underline}
-.space-fold .space-tabs{position:static;flex:1;min-width:0;border-bottom:0;margin-bottom:-1px;background:none}
+.space-fold .space-tabs{position:static;flex:1 1 auto;min-width:0;max-width:100%;border-bottom:0;margin-bottom:-1px;background:none}
 .space-fold-prog{flex:none}
 .space-head-main a.space-wait{display:inline-flex;align-items:center;gap:var(--s2);color:var(--warning)}
 .space-wait .sdot{--c:var(--warning)}
@@ -5129,7 +5199,7 @@ a.plan-ask:hover{text-decoration:underline}
 .wh-quote-more{justify-self:start}
 .wh-nowrap{white-space:nowrap}
 .wh-held h3{margin:0}
-.wh-list{display:grid;gap:var(--s3)}
+.wh-list{display:grid;gap:var(--s3);container-type:inline-size}
 .wh-tools-r{flex-wrap:nowrap;min-width:0}
 .wh-tools-r>.btn{flex:none;white-space:nowrap}
 .wh-order{white-space:nowrap}
@@ -5141,12 +5211,10 @@ a.plan-ask:hover{text-decoration:underline}
 .wh-drawer{padding-bottom:var(--s2);border-top:1px solid var(--border)}
 .wh-more-row{padding:var(--s1) var(--s4) 0}
 .wh-none{margin:0;padding:var(--s3) var(--s4) var(--s1)}
-@media (max-width:720px){
+/* narrow by its own width, so a tablet or a half window beside the menu gets it too (ORCH-5421) */
+@container (max-width:760px){
   .wh-head{grid-template-columns:minmax(0,1fr)}
-  .wh-acts{justify-content:flex-start;min-width:0}
-  .wh-tools-r{flex-basis:100%;flex-wrap:wrap}
-  .wh-order{flex:1}
-  .wh-tools-r>.input{flex-basis:100%}
+  .wh-acts{justify-content:flex-start}
   /* a call row of the list is two lines: what happened, then the time and the result */
   .wh-list .rlog-item>summary{grid-template-columns:var(--s4) auto minmax(0,1fr) var(--s4)}
   .wh-list .rlog-item>summary>.rlog-what{grid-column:2/4;grid-row:1}
@@ -5154,6 +5222,11 @@ a.plan-ask:hover{text-decoration:underline}
   .wh-list .rlog-item>summary>.badge{grid-column:3;grid-row:2}
   .wh-list .rlog-item>summary>.chev{grid-column:4;grid-row:1}
   .wh-list .rlog-item>summary>.rlog-who{display:none}
+}
+@media (max-width:720px){
+  .wh-tools-r{flex-basis:100%;flex-wrap:wrap}
+  .wh-order{flex:1}
+  .wh-tools-r>.input{flex-basis:100%}
 }
 /* Code check (ORCH-4453, owner pick A): a short code shown here to type elsewhere, and a field for the code that
    comes back, side by side; stacked on a phone. .code-show.is-spent = the code is used up. .list-group-h names a
@@ -5215,6 +5288,11 @@ p.queue-sep{padding-top:var(--s2)}
 .queue-wont>summary{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);min-height:44px;padding:var(--s2) var(--s4);font-weight:500;color:var(--text-muted);cursor:pointer;list-style:none}
 .queue-wont>summary::-webkit-details-marker{display:none}
 .queue-wont[open]>summary{border-bottom:1px solid var(--border);color:var(--text)}
+.queue-wont>summary>.queue-st{margin-right:auto;font-weight:400}
+/* the rows under one reason of the Waiting card, and the button for the rest of a long list (ORCH-4982) */
+.queue-sub{padding-left:var(--s4)}
+.queue-rest{padding:var(--s1) var(--s2) var(--s2)}
+.queue-rest{border-top:1px solid var(--border)}
 .queue-wont-foot{margin:0;padding:var(--s2) var(--s4) var(--s3)}
 .queue-sheet{display:grid;gap:var(--s3)}
 .queue-sheet p,.queue-sheet ol{margin:0}
@@ -5260,3 +5338,101 @@ p.queue-sep{padding-top:var(--s2)}
   .chain-row::after{left:-5px;top:16.5px;border-width:3.5px;border-left-width:5px}
   .chain-main{display:grid;gap:2px;padding-top:6px}
 }
+
+/* ---- Building kit of an add-on's page (ORCH-4744, draft D picked by the owner): blocks headline, meter, board and own,
+   columns and the page's colour. A block fits the column it stands in (container size), not the window. The colour
+   (--acc) is only decoration; warning and error keep their own. A level always stands in words beside its mark. */
+[data-accent]{--acc:var(--brand)}
+[data-accent=blue]{--acc:var(--info)}
+[data-accent=violet]{--acc:var(--chart-4)}
+[data-accent] .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:var(--s4)}
+[data-accent] .stat{display:flex;flex-direction:column;gap:var(--s1);min-width:0;padding:var(--s4);border:1px solid var(--border);border-top:3px solid var(--acc);border-radius:var(--radius-card);background:var(--surface);color:var(--text)}
+[data-accent] .stat-label{order:-1;color:var(--text-muted);font-size:var(--fs-meta);line-height:16px}
+[data-accent] .stat-value{font-weight:600;font-size:var(--fs-5);line-height:36px;letter-spacing:-.025em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+[data-accent] .stat-value.is-long{font-size:var(--fs-4);line-height:28px;letter-spacing:-.015em}
+[data-accent] .stat:is(.t-warn,.t-needs-you) .stat-text{color:var(--warning)}
+[data-accent] .stat.t-bad .stat-text{color:var(--danger)}
+[data-accent] .blk-title{font-size:14px;line-height:20px;padding:16px}
+[data-accent] .blk-head .blk-title{padding-left:0;padding-right:0}
+.stat-text{display:block;font-size:var(--fs-meta);line-height:16px;color:var(--text-muted);overflow-wrap:anywhere}
+.stat-value{overflow-wrap:anywhere}
+.vb-cols{display:grid;gap:var(--s4);align-items:start}
+.vb-cols.is-two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.vb-cols.is-side{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+.vb-col{display:grid;gap:var(--s4);min-width:0;container-type:inline-size}
+.vb-col>:first-child{margin-top:0}
+.vb-line{display:grid;gap:var(--s1);padding-left:var(--s4);border-left:3px solid var(--acc,var(--brand))}
+.vb-line h2{font-size:var(--fs-5);line-height:36px;letter-spacing:-.025em;overflow-wrap:anywhere}
+.vb-st{display:inline-flex;align-items:flex-start;gap:var(--s2);min-width:0;font-weight:500;line-height:20px;color:var(--text);overflow-wrap:anywhere}
+.vb-st>.dot{margin-top:6px}
+.vb-st>.dot.idle{background:transparent;box-shadow:inset 0 0 0 2px var(--text-faint)}
+.vb-ic{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--surface-2);color:var(--text-muted)}
+.vb-ic.is-none{visibility:hidden}
+[data-tone=good]>.vb-ic,[data-tone=good]>.vb-head>.vb-ic{background:var(--success-soft);color:var(--success)}
+:is([data-tone=warn],[data-tone=needs-you])>.vb-ic,:is([data-tone=warn],[data-tone=needs-you])>.vb-head>.vb-ic{background:var(--warning-soft);color:var(--warning)}
+[data-tone=bad]>.vb-ic,[data-tone=bad]>.vb-head>.vb-ic{background:var(--danger-soft);color:var(--danger)}
+.vb-board{container-type:inline-size}
+.vb-list{list-style:none;margin:0;padding:0}
+.vb-list>li+li{border-top:1px solid var(--border)}
+.blk-title+.vb-list,.blk-head+.vb-list{border-top:1px solid var(--border)}
+.vb-name{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
+.vb-name h3{font-size:var(--fs-body);line-height:20px;font-weight:600}
+.vb-name .subline{font-size:var(--fs-meta);line-height:16px;color:var(--text-faint)}
+.vb-text{line-height:20px;color:var(--text-muted);max-width:var(--reading-width);overflow-wrap:anywhere}
+.vb-acts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--s2)}
+.vb-row{display:grid;grid-template-columns:28px minmax(0,1fr) minmax(0,160px) minmax(0,1.6fr) auto;gap:var(--s1) var(--s4);align-items:start;padding:var(--s4)}
+.vb-row>.vb-ic{align-self:start}
+.vb-row>.vb-say{display:grid;gap:2px;min-width:0;grid-column:4}
+.vb-row>.vb-acts{grid-column:5}
+.vb-thing{display:grid;gap:var(--s4);padding:var(--s4)}
+.vb-head{display:grid;grid-template-columns:28px minmax(0,1fr) minmax(0,auto);gap:var(--s3);align-items:start}
+.vb-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,232px),1fr));gap:var(--s4)}
+.vb-tile{display:flex;flex-direction:column;min-width:0;--t:var(--text-muted);--t-soft:var(--surface-2)}
+.vb-tile[data-tone=good]{--t:var(--success);--t-soft:var(--success-soft)}
+.vb-tile:is([data-tone=warn],[data-tone=needs-you]){--t:var(--warning);--t-soft:var(--warning-soft)}
+.vb-tile[data-tone=bad]{--t:var(--danger);--t-soft:var(--danger-soft)}
+.vb-tile-top{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s3);min-height:72px;padding:var(--s4);border-radius:var(--radius-card) var(--radius-card) 0 0;background:var(--t-soft)}
+.vb-tile-top .vb-st{font-size:var(--fs-4);line-height:28px;font-weight:600;letter-spacing:-.015em;color:var(--t)}
+.vb-tile-top .vb-st>.dot{width:10px;height:10px;margin-top:9px}
+.vb-tile-top .vb-ic{width:40px;height:40px;border-radius:var(--radius-card);background:var(--surface);color:var(--t)}
+.vb-tile-body{display:grid;gap:var(--s3);align-content:start;padding:var(--s4)}
+.vb-tile-foot{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin-top:auto;padding:var(--s3) var(--s4);border-top:1px solid var(--border)}
+.vb-tile-foot>.meta{flex:1 0 auto}
+.vb-pad{padding:0 var(--s4) var(--s4)}
+.vb-bars{display:grid;gap:var(--s3)}
+.vb-bar{display:grid;grid-template-columns:minmax(0,96px) minmax(80px,1fr) minmax(0,1fr);gap:var(--s1) var(--s4);align-items:center;overflow-wrap:anywhere}
+.vb-bar .progress{height:8px}
+.vb-bar .progress>span{background:var(--acc,var(--brand))}
+.vb-bar .progress.is-near>span{background:var(--warning)}
+.vb-bar .progress.is-full>span{background:var(--danger)}
+.vb-words{font-size:var(--fs-meta);line-height:16px;color:var(--text-muted);font-variant-numeric:tabular-nums}
+.vb-dials{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:var(--s4) var(--s2)}
+.vb-dial{display:grid;gap:var(--s1);justify-items:center;align-content:start;min-width:0;text-align:center;overflow-wrap:anywhere}
+.vb-dial strong{margin-top:var(--s1);font-weight:500}
+.vb-ring{--c:var(--acc,var(--brand));flex:none;display:grid;place-items:center;width:80px;height:80px;border-radius:50%;background:conic-gradient(var(--c) calc(var(--p) * 1%),var(--surface-3) 0)}
+.vb-ring>span{display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:var(--surface);font-weight:600;font-variant-numeric:tabular-nums}
+.vb-ring.is-near{--c:var(--warning)}
+.vb-ring.is-full{--c:var(--danger)}
+.is-old :is(.progress,.vb-ring){opacity:.45}
+.vb-ownline{display:flex;flex-wrap:wrap;justify-content:space-between;gap:var(--s1) var(--s4)}
+.vb-own{min-width:0}
+.vb-frame{display:block;width:100%;height:160px;border:0;color-scheme:dark}
+.vb-fail{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--s3);padding:var(--s4)}
+.place-body .vb-list>li:first-child{border-top:0}
+.place-body :is(.vb-row,.vb-thing){padding-left:0;padding-right:0}
+.place-body .vb-pad{padding:0}
+@container (max-width:760px){
+  .vb-row{grid-template-columns:28px minmax(0,1fr) minmax(0,auto)}
+  .vb-row>.vb-say{grid-column:2/-1}
+  .vb-row>.vb-acts{grid-column:2/-1;justify-content:flex-start;margin-top:var(--s2)}
+}
+@container (max-width:400px){
+  .vb-row,.vb-head{grid-template-columns:28px minmax(0,1fr)}
+  :is(.vb-row,.vb-head)>.vb-st{grid-column:2}
+  .vb-bar{grid-template-columns:minmax(0,1fr) minmax(0,auto)}
+  .vb-bar .progress{grid-column:1/-1;grid-row:2}
+  .vb-acts{justify-content:flex-start}
+}
+@media(max-width:900px){.vb-cols:is(.is-two,.is-side){grid-template-columns:minmax(0,1fr)}}
+@media(max-width:720px){.vb-line h2{font-size:var(--fs-4);line-height:28px}[data-accent] .stats>.stat:last-child:nth-child(odd){grid-column:1/-1}}
+@media(forced-colors:active){.vb-ring{border:2px solid CanvasText}}
