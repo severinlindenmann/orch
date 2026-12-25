@@ -111,6 +111,12 @@ test('the router: a #review link to a Space card opens it in that Space\'s Revie
   assert.doesNotMatch(sp, /plan-needs/, 'the Work tab has no Needs you list any more');
 });
 
+test('the Review tab of a Space has a page heading for a screen reader (ORCH-5422)', () => {
+  const fold = /className:'space-fold'[\s\S]*?space-fold-prog/.exec(read('pages/spaces.js'))[0];
+  assert.equal(fold.match(/h\('h1'/g)?.length, 1);
+  assert.match(fold, /h\('h1', \{className:'sr-only'\}, clean\(d\.name\)/);
+});
+
 // ---- ORCH-5456: the pages beside Home and Review that read the needs-you list (found after the merge of ORCH-4412) ----
 // ctx with pages/pulse.js and pages/livewall.js loaded on top of the real home.js / review.js
 function ctxWith(files, over = {}, more = {}) {

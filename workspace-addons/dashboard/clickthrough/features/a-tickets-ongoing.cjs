@@ -8,7 +8,7 @@ module.exports = {
     const id = (...w) => { const out = orchAsPerson(...w, '--json'); try { return JSON.parse(out).id; } catch (e) { return (out.match(/t_[a-z0-9]+/) || [])[0]; } };
     const kept = id('ticket', 'new', 'Role: Dashboard tester');
     const repeat = id('ticket', 'new', 'Role: Morning check');
-    addonOn('automation');  // a harmless script repeat, once a month, so no planned run lands in the test
+    await addonOn('automation');  // a harmless script repeat, once a month, so no planned run lands in the test
     orchAsPerson('automation', 'script', 'add', 'morning-check', '--', 'echo', 'checked');
     orchAsPerson('automation', 'repeat', repeat, 'monthly 1 03:00', '--script', 'morning-check');
     const row = sel => page.locator(`[data-key="tree-${sel}"]:visible, [data-key="short-${sel}"]:visible`).first();
@@ -26,6 +26,7 @@ module.exports = {
     await open('#tickets?layout=list');
     // the Ongoing tab shows once the tickets are read (the Queue tab is there from the start)
     await page.locator('[data-key="shelf-ongoing"]').waitFor({ timeout: 15000 });
+    await row(kept).waitFor({ timeout: 15000 }).catch(() => {});   // the first picture after a load can lack it
     must(await row(repeat).count() === 0, 'the repeating ticket is still among the work');
     must(await row(kept).count() === 1, 'the new ticket is not in Work');
     await act('ticket.edit', () => keep(kept, 'Keep open'));

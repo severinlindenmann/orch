@@ -8,7 +8,7 @@ module.exports = {
   name: 'Role page: runs, schedule, chat and pause on a ticket that runs by itself',
   covers: ['addon.act', 'log'],
   async run({ page, open, reload, act, must, text, orchAsPerson, addonOn, addonOff, until, shot }) {
-    addonOn('automation');
+    await addonOn('automation');
     const title = 'Check the wine cellar';
     const tid = JSON.parse(orchAsPerson('ticket', 'new', title, '--json')).id;
     orchAsPerson('ticket', 'edit', tid, '--note', 'Every month it counts the bottles in the cellar and compares them with the list. What is missing becomes a ticket for you. It changes nothing itself.');
@@ -90,7 +90,7 @@ module.exports = {
     await page.locator('[data-key="role-chat-run-1"]').waitFor({ timeout: 20000 }).catch(() => {});
     must(await page.locator('[data-key="role-chat-run-1"]').count() === 1, 'the chat has no run card for run 1');
     await page.getByLabel('Tell it something for the next run').fill('Count the white wine first next time.');
-    await act('log', () => page.locator('[data-key="role-say"]').getByRole('button', { name: 'Send' }).click());
+    await act('log', () => page.locator('[data-key="role-say"]').getByRole('button', { name: 'Send to next run' }).click());
     await reload();
     await page.getByRole('tab', { name: 'Chat' }).click();
     await page.locator('[data-key="role-chat-run-1"]').waitFor({ timeout: 20000 });

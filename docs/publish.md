@@ -178,7 +178,9 @@ and its default is used.
 
 `apps move` gives an app to another workspace (ORCH-2844). Its name, code, data folder and variables stay where they
 are (all are keyed by the app's name) and it is not restarted. The receiving workspace needs the apps right, and the
-public right when the app opens without a link on the internet. The old workspace no longer lists, changes or redeploys
+public right when the app opens without a link on the internet, and room under its app limit (as for a deploy). On a
+server that runs apps for one workspace only, the last app of the workspace that has them can go to another one, which
+then is the one with apps; one of several can not (ORCH-5603). The old workspace no longer lists, changes or redeploys
 it; its private view link stops (the new workspace makes a new one: `orch publish settings <name> --new-token`) and an
 open private-network app gets a new `~<key>` address. The server logs one line `app moved to another workspace`.
 An app with its own host name answers nothing there until `ORCH_PUBLISH_APP_HOSTS` names the new workspace and the
@@ -431,7 +433,12 @@ orch-publish admin apps set shop                      # what is set, the last ba
 - Each backup is one file, sealed (AES-256-GCM) with `ORCH_PUBLISH_BACKUP_KEY_FILE` (default `app-backup.key` next to the
   app variable key). **Keep a copy of that key off the server: without it no backup opens.** On a server
   installed before this, make the key once as root:
-  `install -o orch-publish -g orch-publish -m 0600 <(head -c 32 /dev/urandom) /etc/orch-publish/app-backup.key`
+  `install -o orch-publish -g orch-publish -m 0600 <(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n') /etc/orch-publish/app-backup.key`
+- **Save both keys** in your password manager: `/etc/orch-publish/app-backup.key` (backups) and
+  `/etc/orch-publish/app-env.key` (the apps' own variables; without it they are lost and must be set again). A new
+  install writes each as 64 hex characters: `cat <file>` shows the text to save. A key from an older install is 32
+  raw bytes, which the server keeps reading; print it as text with `od -An -tx1 <file> | tr -d ' \n'`. To restore,
+  put the saved text back into the same file (mode 0600, owner `orch-publish`).
 - The last 7 are kept. With the S3 store on, all of them are in it (`backups/<app>/`) and the newest 2 also in
   `<data folder>/backups/`. Without S3 they are only on the server's own disk and are lost with it.
 - A backup never leaves less than `ORCH_PUBLISH_BACKUP_MIN_FREE_MB` (5120) free. A failed one is tried again after an
