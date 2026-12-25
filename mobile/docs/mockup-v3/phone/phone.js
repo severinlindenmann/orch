@@ -107,7 +107,7 @@ const SPACES = [
   { id: 'camp', space: true, ws: 'fern', title: 'Summer camp 2027', icon: '⛺️', goal: 'One week in Braunwald for 40 children', facts: '4 open · 1 helper working', working: 1, time: '', members: ['fern', 'me'], msgs: [] },
   { id: 'wengen', space: true, ws: 'huber', title: 'Second shop in Wengen', icon: '🥐', goal: 'Open the second shop on 1 February', facts: 'Ends 1 Feb · 3 open · 6 done', working: 0, time: 'Yesterday', members: ['huber', 'me'], msgs: [
     { k: 'day', text: 'Yesterday' },
-    { k: 'text', from: 'huber', text: 'The rent contract is checked and the sign is ordered.', time: '16:20' }] }
+    { k: 'text', from: 'huber', text: 'The rent contract is checked and the oven is ordered.', time: '16:20' }] }
 ];
 
 const CHATS = [
