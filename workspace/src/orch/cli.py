@@ -975,7 +975,7 @@ def _ticket_parsers(sub, common):
     x.add_argument(
         "--search",
         metavar="TEXT",
-        help="only tickets with these words in the title, tasks, note or description, or this number",
+        help="only tickets with these words in the title, tasks, note, description or result, or this number",
     )
     wait = x.add_mutually_exclusive_group()
     wait.add_argument("--waiting", action="store_true", help="only tickets waiting on a person: a question")
@@ -3146,9 +3146,16 @@ def _resolve_keys(args: argparse.Namespace, root: Path | None) -> None:
         and on.startswith("ticket:")
         and not getattr(args, "workspace", None)  # ORCH-4062: a key of another workspace stays as written
     ):
-        args.on = "ticket:" + tickets.resolve_cli(
-            root, on[len("ticket:") :], json_output=getattr(args, "json", False)
-        )
+        ref = on[len("ticket:") :]
+        try:
+            args.on = "ticket:" + tickets.resolve_cli(root, ref, json_output=getattr(args, "json", False))
+        except Refused as e:
+            from orch import watch
+
+            tid, event = getattr(args, "id", None), getattr(args, "event", None)
+            if "doesn't exist" in str(e) and isinstance(tid, str):  # never hides another refusal
+                raise (watch.their_key_refusal(root, tid, ref, event) or e) from None
+            raise
 
 
 def _start_when_line(root: Path, w: dict) -> str:

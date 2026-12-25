@@ -2275,7 +2275,30 @@ def change(
     entry["decision"] = d
     out = tickets.record_answered(root, tid, entry, by, via, replaces=qid, person=person)
     _mark_wont_do(root, tid, old, d, by)
+    _open_after_changed_yes(root, tid, out, by)
     return out
+
+
+def _open_after_changed_yes(root: Path, tid: str, new: dict, by: str) -> None:
+    """ORCH-5491: a yes on "Mark step cN as won't do?" changed to another answer opens the step again, when
+    it is won't do because of that yes (not a step the person marked with their own reason).
+    tickets.record_answered opens it on a person's click; what is left here could not be opened, and that is
+    said in the history, never silently dropped."""
+    if tickets._answered_wont_do_yes(new):
+        return
+    ticket = tickets.load(root, tid)
+    old = next(
+        (x for x in ticket["questions"] if x["id"] == (new.get("decision") or {}).get("replaces")), None
+    )
+    if old is None or not tickets._answered_wont_do_yes(old) or tickets.wont_do_from_yes(ticket, old) is None:
+        return
+    try:
+        tickets.check_reopen(root, tid, old["check"], by)
+    except Refused as e:
+        import contextlib
+
+        with contextlib.suppress(Refused, OSError):
+            tickets.note_history(root, tid, by, f"Could not open {old['check']} again: {e}")
 
 
 # ---------------------------------------------------------------- the stack
@@ -2284,20 +2307,23 @@ def change(
 ABOUT_MAX = 120
 
 
-def _stack_tickets(root: Path) -> list[dict]:
+def _stack_tickets(root: Path, only: str | None = None) -> list[dict]:
     """The tickets that can hold a card: an open question on an unfinished ticket that is not parked
     (parked.py), or in Review. With the
     ticket index (ORCH-521) only their files are read (ORCH-522: every ticket was read, 2 s at 10,000);
-    without it every ticket."""
+    without it every ticket. `only`: that ticket alone (its waits are still looked up among all)."""
     from orch import needs, parked
 
     try:
         rows = ticketindex.rows(root)  # hidden tickets left out, as list_all
     except Exception:  # noqa: BLE001 - no index (or a broken one): every ticket, as before
-        return parked.without(tickets.list_all(root))
+        every = parked.without(tickets.list_all(root))
+        return [t for t in every if only is None or t.get("id") == only]
     rows = parked.without(rows)  # ORCH-2431: a parked ticket holds no card until it comes back
     out = []
     for r in rows:
+        if only is not None and r["id"] != only:
+            continue
         if r.get("status") == "review" or (r.get("questions_open") and r.get("status") not in needs.OPEN):
             try:
                 out.append(tickets.load(root, r["id"]))
@@ -2366,7 +2392,7 @@ def _path_title_card(root: Path, tid: str, q: dict, card: dict) -> dict:
 
 
 @ticketindex.reuse()  # each result card asks for its sub-tickets: one look at the ticket files for all
-def stack(root: Path) -> list[dict]:
+def stack(root: Path, only: str | None = None) -> list[dict]:
     """Everything waiting for a person's swipe: card questions, plain open questions (as options cards) and
     tickets in Review (as Check cards), grouped by ticket (the round whose oldest card waited longest first),
     then by the task a question belongs to (`orch ask --check`), then oldest first. Each item:
@@ -2375,7 +2401,7 @@ def stack(root: Path) -> list[dict]:
     also has `one_tap`: answered with one tap on its named answer, ORCH-1847) and, when the
     question belongs to a task, `about` (its text, one line) and `task` (its id). Neither is part of the card
     or its digest. `joint` marks a ticket's same-worded questions, which the page shows as one card
-    (jointcards.py)."""
+    (jointcards.py). `only`: the cards of that ticket alone, without reading the others (see restack)."""
     from orch import (
         needs,  # needs imports tickets; no cycle back
         reviewer,  # reviewer reads review's facts; imported here, no cycle at load
@@ -2386,7 +2412,7 @@ def stack(root: Path) -> list[dict]:
     from orch import runs
 
     every = None  # the parts per ticket, read only when a "Plan ready" card shows them (ORCH-522)
-    stored = _stack_tickets(root)
+    stored = _stack_tickets(root, only)
     raw = {t.get("id"): t for t in stored if isinstance(t, dict)}  # cardcontext reads the stored ticket
     shown = history.shown_json(root, stored)
     from orch import (
@@ -2547,6 +2573,28 @@ def stack(root: Path) -> list[dict]:
     from orch import jointcards
 
     return jointcards.tag(out, by_id)  # ORCH-5059: one ticket's same-worded questions, one card on the page
+
+
+def restack(held: list[dict], tid: str, own: list[dict]) -> list[dict]:
+    """`held` (an earlier stack) with `own` (stack(root, only=tid), read just now) in place of the cards of
+    ticket `tid`, in stack's order (ORCH-5740: after each click on the Review page every card was made again,
+    seconds on a busy workspace). The other cards stay as they were; `held` itself is not changed."""
+    from orch import attention
+
+    cards = [c for c in held if c.get("ticket") != tid] + own
+    oldest: dict[str, str] = {}
+    for c in cards:
+        oldest[c["ticket"]] = min(oldest.get(c["ticket"], c.get("since") or ""), c.get("since") or "")
+    # stack's order down to the ticket; inside a ticket both parts are in order already and the sort keeps it
+    return sorted(
+        cards,
+        key=lambda c: (
+            attention.waits_rank(c),
+            cardkinds.lane_rank(c),
+            oldest[c["ticket"]],
+            c["ticket"],
+        ),
+    )
 
 
 # ---------------------------------------------------------------- what a helper reads

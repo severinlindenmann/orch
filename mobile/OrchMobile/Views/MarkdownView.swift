@@ -20,7 +20,10 @@ enum MarkdownBlocks {
         return zip(lines, lines.dropFirst()).contains { isRow($0) && isRule($1) }
     }
 
-    static func parse(_ text: String) -> [Block] {
+    /// The blocks of a text, worked out once per text (ORCH-4238).
+    static func parse(_ text: String) -> [Block] { keptBlocks.value(text) { parseNow(text) } }
+    private static let keptBlocks = TextMemo<String, [Block]>()
+    private static func parseNow(_ text: String) -> [Block] {
         PerfCount.add(.markdownParse)
         let sp = PerfSignpost.begin("Markdown.parse"); defer { PerfSignpost.end(sp) }
         let lines = text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
@@ -109,7 +112,15 @@ enum MarkdownBlocks {
 
     /// Bold, italics, inline code and links of one line; plain text when the markdown does not parse. HTML stays text.
     /// A bare web address becomes a link too (ORCH-3434); a ticket file named in the text opens in the viewer.
+    /// Worked out once per text and the ticket files it could name (ORCH-4238).
     static func inline(_ s: String, attachments: [TicketSnapshot.Attachment] = []) -> AttributedString {
+        // only a word with a dot can name a file (ArtifactMentions.mentions)
+        let files = s.contains(".") ? attachments.filter { $0.kind != "link" } : []
+        return keptInline.value(InlineKey(text: s, files: files.map { [$0.id, $0.name ?? "", $0.label ?? ""] })) { inlineNow(s, attachments: files) }
+    }
+    private struct InlineKey: Hashable { let text: String; let files: [[String]] }
+    private static let keptInline = TextMemo<InlineKey, AttributedString>()
+    private static func inlineNow(_ s: String, attachments: [TicketSnapshot.Attachment]) -> AttributedString {
         PerfCount.add(.markdownParse)
         let sp = PerfSignpost.begin("Markdown.inline"); defer { PerfSignpost.end(sp) }
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)

@@ -16,9 +16,11 @@ enum MessageLinks {
         return ArtifactItem(id: id, title: "Preview", kind: .html, url: url)
     }
 
-    /// The ticket a key in a message names, when this phone has it: only of the same workspace.
-    static func ticket(key: String, workspace: String, in tickets: [Ticket]) -> String? {
+    /// The ticket a key in a message names, when this phone has it: only of the same workspace. `old`: the finished ones
+    /// it keeps only a line of (ORCH-5789); they open too, and their page is fetched then.
+    static func ticket(key: String, workspace: String, in tickets: [Ticket], old: [String: OldTicket] = [:]) -> String? {
         tickets.first { $0.workspace == workspace && $0.key == key && $0.ticket != nil }?.ticket
+            ?? old.first { $0.value.key == key && $0.key.hasPrefix(workspace + "|") }.map { String($0.key.dropFirst(workspace.count + 1)) }
     }
 
     /// The address of a pull request: from the text, else from the links of the ticket the message belongs to.
@@ -52,7 +54,7 @@ struct MessageChipRow: View {
             ForEach(MessageChips.find(text), id: \.self) { chip in
                 switch chip {
                 case .ticket(let key):
-                    if let ticket = MessageLinks.ticket(key: key, workspace: workspace, in: model.tickets) {
+                    if let ticket = MessageLinks.ticket(key: key, workspace: workspace, in: model.tickets, old: model.v2.old ?? [:]) {
                         Button { model.path.append(.ticket(workspace: workspace, ticket: ticket)) } label: {
                             label(key, symbol: "number", tint: Theme.brand).frame(minHeight: 44).contentShape(Rectangle())
                         }.buttonStyle(PressStyle()).accessibilityLabel("Open \(key)").accessibilityIdentifier("chip-\(key)")
