@@ -218,20 +218,22 @@ def blocking(checked, path=None):
     ]
 
 
-def findings(root, path, data):
+def findings(root, path, data, *, leaving=False):
     """What blocks `data`: a cannot-check finding counts as settled only by the record that a
     person allowed exactly these bytes at exactly this path (records "file")."""
     approved = cli.read(root, "checked-files")
     hashed = hashlib.sha256(data).hexdigest()
     allowed = records.ok(root, "file", f"{path}:{hashed}", approved.get(path))
     found = [f for f in scan.scan_blob(path, data) if f.code != "cannot-check" or not allowed]
-    return found + _leaving_words(root, path, data)
+    return found + _leaving_words(root, path, data, leaving)
 
 
-def _leaving_words(root, path, data):
+def _leaving_words(root, path, data, leaving):
     """scan.scan_words for bytes that would leave this computer (ORCH-5832): nothing when this backup sends
-    nowhere, and never for what the other copy already has."""
-    if (cli.DEFAULTS | cli.read(root, "settings"))["mode"] != "remote" or not scan.scan_words(path, data):
+    nowhere, and never for what the other copy already has. `leaving`: these are about to be pushed, whatever
+    the settings say by now."""
+    local = not leaving and (cli.DEFAULTS | cli.read(root, "settings"))["mode"] != "remote"
+    if local or not scan.scan_words(path, data):
         return []
     held = repo.git(root, "cat-file", "blob", f"{hiding.REMOTE}:{path}", allowed_codes=(0, 128))
     return scan.scan_words(path, data, held.stdout if held.returncode == 0 else None)

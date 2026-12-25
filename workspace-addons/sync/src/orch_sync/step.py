@@ -234,7 +234,7 @@ def blobs(root, oids, size_of):
         chunk, used = ([o], size_of[o]) if o is not None else ([], 0)
 
 
-def validate_tree(root, tree):
+def validate_tree(root, tree, *, leaving=False):
     seen, total, folders = {}, 0, {}
     rows = entries(root, tree)
     if len(rows) > 5000:
@@ -258,7 +258,7 @@ def validate_tree(root, tree):
             folders[folder] = count + 1, used + size
     # every byte of every blob is scanned, once per (path, blob) for each process; documents every time
     is_doc = lambda p: bool(paths.TICKET.fullmatch(p)) or p == "ticket-counter.json"
-    wanted = [p for p, e in rows.items() if is_doc(p) or (p, e[1]) not in _CLEAN]
+    wanted = [p for p, e in rows.items() if is_doc(p) or (p, e[1]) not in _CLEAN]  # clean: no words either
     by_oid = {}
     for p in wanted:
         by_oid.setdefault(rows[p][1], []).append(p)
@@ -266,7 +266,7 @@ def validate_tree(root, tree):
     for oid_, data in blobs(root, by_oid, size_of):
         for path in by_oid[oid_]:
             if (path, oid_) not in _CLEAN:
-                findings = pause.findings(root, path, data)
+                findings = pause.findings(root, path, data, leaving=leaving)
                 if findings:
                     raise pause.Pause(f"Not synced: {path}: {findings[0].code}", [path])
                 # nothing at all: no later choice or setting can change that
@@ -1196,7 +1196,7 @@ def _run(root, reason, now, remote_allowed):
                 head = sendable(root, head, remote, now)
                 revisions = [head] + (["--not", remote] if remote else [])
                 for outgoing in repo.git(root, "rev-list", *revisions).stdout.decode().splitlines():
-                    validate_tree(root, outgoing)
+                    validate_tree(root, outgoing, leaving=True)
                 try:
                     pushed = repo.push(root, head, remote)
                 except repo.RemoteRefused:

@@ -212,20 +212,24 @@ def scan_blob(path, data):
 
 
 def _strings(data):
-    """Every string value of a parsed ticket file, repeated keys included; None when it is not JSON."""
+    """Every key and string value of a parsed JSON file, repeated keys included; None when it is not JSON. A
+    value under a name that only ever holds a secret comes as `name: value`, so it is read as that."""
+    from orch import secretscan
+
     try:
-        stack = [json.loads(data, object_pairs_hook=_Pairs)]
+        stack = [("", json.loads(data, object_pairs_hook=_Pairs))]
     except Exception:  # noqa: BLE001 - includes RecursionError: then the file is read as text
         return None
     out = []
     while stack:
-        v = stack.pop()
+        name, v = stack.pop()
         if isinstance(v, _Pairs):
-            stack.extend(x for _, x in reversed(v))
+            for k, x in reversed(v):
+                stack.extend(((k, x), ("", k)))
         elif isinstance(v, list):
-            stack.extend(reversed(v))
+            stack.extend((name, x) for x in reversed(v))
         elif isinstance(v, str):
-            out.append(v)
+            out.append(f"{name}: {v}" if name and secretscan._strong_name(name) else v)
     return out
 
 
@@ -259,13 +263,16 @@ def scan_words(path, data, sent=None):
     if data == sent or not _is_text(data):
         return []
     parts = norm_path(path)
-    strings = _strings(data) if parts is not None and _TICKET_RE.match("/".join(parts)) else None
-    if strings is None:
-        text = data.decode("utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig")
-    else:
-        old = set(_strings(sent) or ()) if sent else set()
-        text = "\n".join(s for s in strings if s not in old)
-    return [Finding(path, "secret", kind) for kind in _word_kinds(path, text)]
+    ticket = parts is not None and bool(_TICKET_RE.match("/".join(parts)))
+    strings = _strings(data) if ticket or path.lower().endswith(".json") else None
+    texts = []
+    if strings is None or not ticket:  # the file as it is written
+        texts.append(data.decode("utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"))
+    if strings is not None:  # and as it reads: JSON escapes hide a line's start from the raw text
+        old = set(_strings(sent) or ()) if ticket and sent else set()
+        texts.append("\n".join(s for s in strings if s not in old))
+    kinds = sorted({kind for text in texts for kind in _word_kinds(path, text)})
+    return [Finding(path, "secret", kind) for kind in kinds]
 
 
 def blocking(findings, allowed_hashes=()):

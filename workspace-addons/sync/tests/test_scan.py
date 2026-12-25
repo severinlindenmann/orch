@@ -7,7 +7,7 @@ import zlib
 
 import pytest
 
-from orch_sync.scan import blocking, scan_blob, scan_path
+from orch_sync.scan import blocking, scan_blob, scan_path, scan_words
 
 TOKEN_P = b"orp_" + b"A1b2C3d4E5f6G7h8I9j0K"
 TOKEN_N = b"orn_" + b"A1b2C3d4E5f6G7h8I9j0K"
@@ -351,3 +351,40 @@ def test_an_archive_after_the_png_or_in_a_stored_block_is_still_found():
     png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", stored) + chunk(b"IEND", b"")
     fs = scan_blob("tickets/t_abc123/artifacts/p.png", png)
     assert [(f.code, f.rule) for f in fs] == [("cannot-check", "media-with-archive")]
+
+
+# ORCH-5832: built in parts, so no scan reads these lines of the test as real passwords
+_PASSWORD = "Kx9!vQ2m" + "T7#pL4zR"
+
+
+@pytest.mark.parametrize(
+    "path,doc",
+    [
+        ("tickets/t_abc123.json", {"ext": {"tool": {"db_password": _PASSWORD}}}),
+        ("tickets/t_abc123.json", {"links": {"postgres://app:" + "Kx9vQ2mT7@db.internal/prod": "database"}}),
+        ("tickets/t_abc123/artifacts/a.json", {"log": "start\nDB_PASSWORD=" + _PASSWORD}),
+        ("tickets/t_abc123/artifacts/a.json", {"password": _PASSWORD}),
+    ],
+    ids=["named-field", "address-as-key", "line-inside-a-string", "named-field-in-a-file"],
+)
+def test_passwords_in_json_are_found(path, doc):
+    assert scan_words(path, json.dumps(doc).encode())
+
+
+def test_a_ticket_string_the_other_copy_has_counts_no_more():
+    old = {"note": "DB_PASSWORD=" + _PASSWORD, "title": "a"}
+    new = json.dumps(old | {"title": "b"}).encode()
+    assert scan_words("tickets/t_abc123.json", new, json.dumps(old).encode()) == []
+
+
+@pytest.mark.parametrize(
+    "path,data",
+    [
+        ("tickets/t_abc123.json", json.dumps({"title": "Reset the password page", "token_count": "3"}).encode()),
+        ("tickets/t_abc123/artifacts/a.py", b"def sign_in(password: str, token=None):\n    return token\n"),
+        ("tickets/t_abc123/artifacts/a.md", b"Set the password in the settings.\nSee https://example.com/a\n"),
+    ],
+    ids=["ticket-words", "code", "prose"],
+)
+def test_ordinary_words_and_code_are_no_password(path, data):
+    assert scan_words(path, data) == []

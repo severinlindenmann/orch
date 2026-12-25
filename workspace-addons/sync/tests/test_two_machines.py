@@ -8,7 +8,7 @@ import time
 import pytest
 from test_step import ART, NOW, TICKET, at, configure, run, save, set_remote, success, ticket, tracked
 
-from orch_sync import repo, step
+from orch_sync import pause, repo, step
 
 
 class Crash(BaseException):  # a killed process: no `except Exception` in the step runs
@@ -1204,6 +1204,18 @@ def test_a_password_line_the_remote_already_has_pauses_nothing(machines):
 
 def test_a_backup_that_sends_nothing_keeps_going(tmp_path):
     (tmp_path / ".orch").mkdir()
+    configure(tmp_path)
     save(tmp_path)
     save(tmp_path, ART, f"{WORDS['password-line']}\n".encode())
     success(tmp_path)
+    assert ART in tracked(tmp_path)
+
+
+def test_what_is_about_to_be_pushed_is_checked_whatever_the_settings_say(tmp_path):
+    (tmp_path / ".orch").mkdir()  # no remote set: the settings say this backup sends nowhere
+    configure(tmp_path)
+    save(tmp_path)
+    success(tmp_path)
+    data = f"{WORDS['password-line']}\n".encode()
+    assert pause.findings(tmp_path, ART, data) == []
+    assert pause.findings(tmp_path, ART, data, leaving=True)
