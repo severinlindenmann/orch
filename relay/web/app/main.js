@@ -56,12 +56,10 @@
   // box it was written in, busy only while its files go up. Gives the text's id: outcome(id) says how it went.
   async function sendText(to, fields, staged, convo) {
     const body = { to, client_id: cid(), ...fields };
-    let files = [];
-    if (staged.length) {
-      if (convo) { V.up[convo] = { all: staged.length, pictures: staged.filter((s) => mimeOf(s.file).startsWith('image/')).length }; render(); }
-      try { const up = await upload(staged); body.attachments = up.attachments; files = up.files; } finally { delete V.up[convo]; }
-    }
-    return outboxAdd(body, files, convo, staged);
+    if (!staged.length) return outboxAdd(body, [], convo, staged);
+    if (convo) { V.up[convo] = { all: staged.length, pictures: staged.filter((s) => mimeOf(s.file).startsWith('image/')).length }; render(); }
+    // busy until the outbox has the text: Send pressed a moment earlier would send the same words and files twice
+    try { const up = await upload(staged); body.attachments = up.attachments; return await outboxAdd(body, up.files, convo, staged); } finally { delete V.up[convo]; }
   }
   const QUEUED_WORDS = 'No connection. Your text waits here and goes out by itself when the connection is back.';
   function sendError(x) {

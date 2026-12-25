@@ -28,17 +28,17 @@ function el() {
     querySelector: () => el(), querySelectorAll: () => [] };
 }
 const store = (kept) => ({ getItem: (k) => (k in kept ? kept[k] : null), setItem: (k, v) => { kept[k] = String(v); }, removeItem: (k) => { delete kept[k]; } });
-function idb(kept) {
+function idb(kept, disk) { // disk: a write to the browser's store takes as long as this promise
   return { deleteDatabase(n) { delete kept[n]; },
     open(name) {
       const m = (kept[name] = kept[name] || new Map());
       const st = { get: (k) => ({ result: m.get(k) }), getAll: () => ({ result: [...m.values()] }), put: (v, k) => { m.set(k, structuredClone(v)); return { result: k }; }, delete: (k) => { m.delete(k); return {}; }, clear: () => { m.clear(); return {}; } };
-      const db = { createObjectStore() {}, close() {}, transaction: () => { const tx = { objectStore: () => st }; setImmediate(() => tx.oncomplete && tx.oncomplete()); return tx; } };
+      const db = { createObjectStore() {}, close() {}, transaction: (_, mode) => { const tx = { objectStore: () => st }; const done = () => setImmediate(() => tx.oncomplete && tx.oncomplete()); if (mode === 'readwrite' && disk) disk().then(done); else done(); return tx; } };
       const r = { result: db }; setImmediate(() => r.onsuccess && r.onsuccess()); return r;
     } };
 }
 // One page load. The page's own waits run 100 times faster (15 s = 150 ms). `ahead`: how far this device's clock is off.
-function load({ net, local = {}, kept = {}, ahead = 0 }) {
+function load({ net, local = {}, kept = {}, ahead = 0, disk }) {
   const toasts = [], byId = {}, on = {};
   const one = (k) => (byId[k] = byId[k] || el());
   let shown = '';
@@ -52,7 +52,7 @@ function load({ net, local = {}, kept = {}, ahead = 0 }) {
     localStorage: store(local), sessionStorage: store({}),
     location: { hash: '', pathname: '/app', search: '', host: 'relay.test', assign() {} }, history: { replaceState() {} },
     navigator: { userAgent: 'node', maxTouchPoints: 0, onLine: true, mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) } },
-    indexedDB: idb(kept), matchMedia: () => ({ matches: false, addEventListener() {} }), CSS: { escape: String }, isSecureContext: true,
+    indexedDB: idb(kept, disk), matchMedia: () => ({ matches: false, addEventListener() {} }), CSS: { escape: String }, isSecureContext: true,
     addEventListener() {}, removeEventListener() {},
     setTimeout: (fn, ms) => { if (over) return 0; const id = setTimeout(fn, ms / 100); timers.add(id); return id; }, clearTimeout, setInterval: () => ({}), clearInterval() {},
     fetch: (p, o = {}) => new Promise((ok, no) => { if (o.signal) o.signal.addEventListener('abort', () => no(new DOMException('stopped', 'AbortError'))); Promise.resolve().then(() => net(p, o)).then(ok, no); }),
@@ -198,6 +198,23 @@ test('a picture that goes up says so in its chat and blocks no other', async () 
   up(); await done; await settle(() => r.texts.length === 2, 'the picture');
   assert.strictEqual(r.texts[1].attachments.length, 1);
   assert.strictEqual(r.texts[1].to, 'ws_a');
+});
+
+test('files are up and the browser still stores the text: Send pressed again sends nothing twice', async () => {
+  let slow = null;
+  const r = relay(), page = await start({ net: r.net, disk: () => slow || Promise.resolve() }), app = page.app;
+  app.go('chat', 'ws_a'); app.V.staged.push({ file: new Blob(['abc'], { type: 'image/png' }), name: 'a.png', size: 3 });
+  const box = page.one(BOX); box.value = 'look';
+  let stored; slow = new Promise((ok) => { stored = ok; });
+  const first = page.submit('[data-composer]', { text: box });
+  await settle(() => app.P.out.length, 'the text in the outbox');
+  assert.match(app.composerHtml(app.D.ws[0], null), /type="submit"[^>]* disabled/, 'Send stays off until the box is empty');
+  const second = page.submit('[data-composer]', { text: box });
+  await tick(20); stored(); await Promise.all([first, second]);
+  await settle(() => !app.P.out.length, 'the send'); await tick(20);
+  assert.strictEqual(r.texts.length, 1);
+  assert.strictEqual(box.value, '');
+  assert.doesNotMatch(app.composerHtml(app.D.ws[0], null), /going up|disabled/);
 });
 
 test('sent and delivered read differently, as on the iPhone', async () => {
