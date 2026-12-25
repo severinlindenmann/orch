@@ -478,6 +478,13 @@ def test_a_release_the_keeper_did_not_cut_is_only_watched(tmp_path, capsys):
             ],
             "pending",
         ),
+        (  # ORCH-5068: a status GitHub still expects has not failed (not_reported reads it the same way)
+            [
+                {"context": "x", "state": "EXPECTED"},
+                {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            ],
+            "pending",
+        ),
     ],
 )
 def test_checks_green(rollup, want):
@@ -3495,3 +3502,14 @@ def test_a_refusal_is_forgotten_once_the_checks_run_again(tmp_path):
     busy = [{"name": "t", "status": "IN_PROGRESS"}, ROLLUP_DONE]
     out = go(tmp_path, state=state, open_release={"number": 9031}, prs=pr(checks=busy))
     assert "card_error" not in out["state"]["release"]
+
+
+def test_a_status_github_still_expects_is_not_a_failed_check():
+    """ORCH-5068: an expected status counted as red: the release's failed jobs were run again and a fix
+    ticket opened for a check that had not reported yet."""
+    rollup = [
+        {"context": "x", "state": "EXPECTED", "targetUrl": "https://github.com/o/r/actions/runs/7"},
+        {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
+    ]
+    assert rk.failed_checks(rollup) == []
+    assert rk.failed_runs(rollup) == []
