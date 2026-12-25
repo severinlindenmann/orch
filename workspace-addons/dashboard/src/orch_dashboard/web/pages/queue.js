@@ -168,8 +168,7 @@ function qCard(id, title, n, follow, rows, tail, warn) {
     h('div', {role:'list'}, rows.length ? rows : h('p', {className:'queue-row muted'}, 'None')), tail || null);
 }
 // what a ticket waits for that is no ticket and no time: one line each on the Waiting card, in this order
-const Q_WAITS = [['computer', 'The computer is busy', 'they start by themselves when it has room'], ['ticket', 'For another ticket'], ['tickets', 'For its sub-tickets'],
-  ['pr', 'For a pull request'], ['review', 'For a review'], ['other', 'For something else']];
+const Q_WAITS = window.DashHelpers.WAIT_LINES.filter(([id]) => id !== 'time' && id !== 'signin');  // those two have their own cards
 // Where every ticket stands, once: the tickets that start after another one stand under it, on whichever card it has.
 // The numbers of the sentence and of the cards both come from here.
 function qPlaces(d) {
@@ -179,9 +178,9 @@ function qPlaces(d) {
   const shown = new Set([...cards, ...waits].flatMap(x => [x.id, ...qBelow(d, x.id)]));
   const lost = qArr(d.after).filter(a => !shown.has(a.id) && !qArr(d.after).some(b => b.id === a.on && !shown.has(b.id)));
   const heads = [...new Map(lost.map(a => [qOn(a), a])).values()];  // each followed ticket once, all that wait for it under it
-  const groups = Q_WAITS.map(([id, label, note]) => {
+  const groups = Q_WAITS.map(([id, label]) => {
     const rows = id === 'ticket' ? [] : waits.filter(x => x.reason === id);
-    return {id, label, note, rows, n: id === 'ticket' ? heads.reduce((n, a) => n + qBelow(d, qOn(a)).length, 0) : rows.length + below(rows)};
+    return {id, label, rows, n: id === 'ticket' ? heads.reduce((n, a) => n + qBelow(d, qOn(a)).length, 0) : rows.length + below(rows)};
   }).filter(g => g.n);
   return {asking, heads, groups, follow:below(cards), waiting:groups.reduce((n, g) => n + g.n, 0)};
 }
@@ -252,7 +251,7 @@ function qReasonRow(g, says, canOpen) {
 }
 function qReason(d, g) {
   const says = x => [g.id === 'pr' && x.number ? 'pull request #' + x.number : '', x.what || '', x.trouble ? Q_TROUBLE[x.trouble] : ''].filter(Boolean).join(' · ');
-  return h('div', {className:'chain', role:'listitem'}, qReasonRow(g, qPlural(g.n, 'ticket', 'tickets') + (g.note ? ' · ' + (g.n === 1 ? 'it starts by itself when it has room' : g.note) : ''), true),
+  return h('div', {className:'chain', role:'listitem'}, qReasonRow(g, qPlural(g.n, 'ticket', 'tickets') + (g.id === 'computer' ? ' · ' + window.DashHelpers.WAIT_NOTE(g.n) : ''), true),
     qUi.open['wait-' + g.id] ? h('div', {className:'queue-sub', role:'list'}, g.rows.map(x => qChain(d, x, qRow(x, {st:says(x), warn:!!x.trouble})))) : null);
 }
 // For another ticket: a chain that cannot start stands open with its reason and one button; the others open with Show

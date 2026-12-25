@@ -1030,6 +1030,20 @@ a.short-title{color:var(--text);text-decoration:none}a.short-title:hover{text-de
    outside the two-line clip */
 .short-row a.short-title{border-block:var(--s3) solid transparent;margin-block:calc(-1 * var(--s3))}
 .short-more{display:flex;justify-content:center;border-top:1px solid var(--border);padding:var(--s1) var(--s4)}
+/* ORCH-4985 (owner picked A on ORCH-4961): a group says a few quiet words after its number (.group-note; .is-warn: a wait
+   that cannot end), and a long group is split into folded lines, each with its number: tr.part-row > button.part-toggle in
+   a ticket table, button.short-part in a short group (UI.shortGroup parts). */
+.group-note{font-size:var(--fs-meta);line-height:16px;font-weight:400;color:var(--text-muted)}
+.group-note.is-warn{color:var(--warning)}
+.ticket-table .part-row th{padding:0;height:32px;background:var(--surface)}
+.part-toggle{display:flex;align-items:center;gap:var(--s2);width:100%;min-height:32px;padding:0 var(--s3) 0 var(--s4);background:none;border:0;color:var(--text);font:inherit;font-size:var(--fs-meta);font-weight:500;text-align:left;cursor:pointer;outline-offset:-2px}
+.part-toggle:hover{background:var(--surface-2)}
+.short-note{margin:0;padding:var(--s2) var(--s4)}
+.short-note+.short-row{border-top:1px solid var(--border)}
+.short-part{display:flex;align-items:center;gap:var(--s2);width:100%;min-height:var(--touch);padding:var(--s2) var(--s4);border:0;border-top:1px solid var(--border);background:none;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.short-part>.grow{display:grid;gap:2px;min-width:0}
+.short-part .count{color:var(--text-muted)}
+.short-part[aria-expanded=false] .chev{transform:rotate(-90deg)}
 /* ORCH-3902 (Home A): a short row may lead with a round icon (r.icon of UI.shortRow): what the row is at a glance
    (a question, a result, a helper at work). On a phone the row's buttons go under its words, in line with them. */
 .short-row>.short-ic{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--surface-3);color:var(--text-muted)}

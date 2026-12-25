@@ -46,9 +46,9 @@ test('list groups have owner order and every ticket belongs to exactly one group
   items.push({id:'question',status:'active',questions:[{text:'Choose?'}]});
   const groups = context(items).ticketGroups(items);
   // ORCH-62: a waiting ticket without an open question is in its own group, not Needs you
-  assert.deepEqual(Array.from(groups, g => g.title), ['Needs you','Working','Waiting','To do','Backlog','Review','Done']);
+  assert.deepEqual(Array.from(groups, g => g.title), ['Needs you','Review','Being built','Pull request needs work','Built, waits for the merge','To do','Waiting','Backlog','Done']);
   // ORCH-152: To do (ready) and Backlog (open, where new tickets land) are two groups
-  assert.deepEqual(Array.from(groups, g => Array.from(g.tickets, t => t.id)), [['question'],['active'],['waiting'],['ready'],['open'],['review'],['done']]);
+  assert.deepEqual(Array.from(groups, g => Array.from(g.tickets, t => t.id)), [['question'],['review'],['active'],[],[],['ready'],['waiting'],['open'],['done']]);
 });
 // Home A (ORCH-3902): the questions are Needs you rows; what does not fit is one link to Review.
 test('home: the questions are Needs you rows (a read-only copy opens the ticket); the rest is one link to Review', () => {
