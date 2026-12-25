@@ -40,8 +40,9 @@ struct Workspace: Codable, Sendable, Equatable, Identifiable {
     let name: String
     let description: String?
     let tags: [String]
-    let online: Bool
-    let lastSeen: String?
+    var online: Bool
+    /// As the list said it at its last other change; what the phone knows now is `AppModel.lastSeen(of:)` (ORCH-4238).
+    var lastSeen: String?
     let openQuestions: Int
     /// `null`, a UTC time, or "forever" (PATCH /v1/phone/workspaces/<id>).
     var mutedUntil: String? = nil
@@ -63,9 +64,18 @@ struct Workspace: Codable, Sendable, Equatable, Identifiable {
     /// pinned in Publish (relay `dashboard_url`, `pins`). nil from an older relay = none.
     var dashboardUrl: String? = nil
     var pins: [WorkspacePin]? = nil
+    /// ORCH-4525: the person hid this workspace from their lists (kept on the relay, the same on every surface).
+    /// nil from an older relay = shown, and Hide is not offered.
+    var hidden: Bool? = nil
     var displayName: String { OrchMobile.displayName(name) }
     func isMuted(now: Date = Date()) -> Bool {
         MuteRules.isMuted(mutedUntil, now: now)
+    }
+    /// The same workspace, but for when it was last heard from.
+    func sameExceptContact(_ other: Workspace) -> Bool {
+        var other = other
+        other.lastSeen = lastSeen; other.online = online
+        return self == other
     }
     /// Online while the last call is at most 5 minutes old (Presence.swift).
     func presence(now: Date = Date()) -> Presence { Presence.of(lastSeen: lastSeen, now: now) }
@@ -92,6 +102,7 @@ extension Workspace {
         outdated = try? c.decodeIfPresent(Bool.self, forKey: .outdated)
         dashboardUrl = try? c.decodeIfPresent(String.self, forKey: .dashboardUrl)
         pins = try? c.decodeIfPresent([WorkspacePin].self, forKey: .pins)
+        hidden = try? c.decodeIfPresent(Bool.self, forKey: .hidden)
     }
 }
 
@@ -379,7 +390,7 @@ struct TextBody: Codable, Sendable, Equatable {
     /// Set on the phone's own texts (the UUID of the outbox item).
     var clientId: String? = nil
     var general: Bool? = nil
-    // Incoming Chat metadata; never included in a phone send.
+    // Incoming Chat metadata: set by the workspace, kept in the saved copy (a phone send is a `SendRequest`, never this).
     var by: String? = nil
     var via: String? = nil
     var phone: String? = nil
@@ -475,6 +486,20 @@ struct TextBody: Codable, Sendable, Equatable {
         if !attachments.isEmpty { try c.encode(attachments, forKey: .attachments) }
         try c.encodeIfPresent(voice, forKey: .voice); try c.encodeIfPresent(location, forKey: .location)
         try c.encodeIfPresent(feedback, forKey: .feedback); try c.encodeIfPresent(ticketView, forKey: .ticketView)
+        // What a workspace's message says about its chat and group. The phone never sends a `TextBody` (a send is a
+        // `SendRequest`); this is the copy it keeps on disk (LocalSnapshot), and a message older than the first page
+        // is never loaded again: left out here, a dashboard line changed sides and a group message lost its group
+        // after the next start.
+        try c.encodeIfPresent(by, forKey: .by); try c.encodeIfPresent(via, forKey: .via)
+        try c.encodeIfPresent(phone, forKey: .phone); try c.encodeIfPresent(day, forKey: .day)
+        try c.encodeIfPresent(group, forKey: .group); try c.encodeIfPresent(groupEvent, forKey: .groupEvent)
+        try c.encodeIfPresent(origin, forKey: .origin); try c.encodeIfPresent(echoOf, forKey: .echoOf)
+        try c.encodeIfPresent(toPerson, forKey: .toPerson); try c.encodeIfPresent(task, forKey: .task)
+        try c.encodeIfPresent(sharedFiles, forKey: .sharedFiles)
+        // A hidden note the phone could not read is still a hidden note when it is read back: its key stays.
+        if isToolAlert, toolAlert == nil { try c.encodeNil(forKey: .toolAlert) }
+        if isSorting, sorted == nil, move == nil { try c.encodeNil(forKey: .sorted) }
+        if isInbox, inboxView == nil, inbox == nil { try c.encodeNil(forKey: .inbox) }
     }
 }
 struct TextUpdate: Codable, Sendable, Equatable { let kind: String; var title: String? = nil }
@@ -1115,6 +1140,8 @@ struct PhoneSettings: Codable, Sendable, Equatable {
     var ttsUsedUsdMonth: Double = 0
     var muteAllUntil: String? = nil
     var groupMutes: [GroupMute]? = nil
+    /// Tickets whose news ring for this person (ORCH-5921). nil = an older relay.
+    var ticketNews: [TicketNews]? = nil
     /// What the relay knows this phone reads (ORCH-2622). nil = an older relay that does not take it: v1 only.
     var msg: V2Caps? = nil
     /// Read-aloud budget left this month (never below 0).

@@ -82,7 +82,7 @@ def test_shared_links_are_optional_and_use_plain_actions():
         "catch (_) { sharedLinks = null; sharedApps = null; sharedLinksDown = false; }",
         "if (!link.copy) return;",
         "window.UI.copyText(link.link)",
-        "act('link.extend', {id:link.id, days:7})",
+        "act('link.extend', {id:link.id, days})",
         "act('link.stop', {id:link.id})",
         "'The link stops working.'",
         "'Stop sharing', send",
@@ -334,6 +334,18 @@ def test_settings_pending_carries_every_hashed_field_in_full(ws, monkeypatch):
         ),
     )
     assert data.load_settings(ws, "orch")["git_private"]["pending"] == [row]
+
+
+def test_settings_agents_carry_their_install_page(ws, monkeypatch):
+    """ORCH-4899: the How to install link of a helper tool that is not found needs `install_url` on the page."""
+    from orch_dashboard import data
+
+    url = "https://tool.example/install"
+    row = {"name": "tool", "label": "Tool", "found": False, "status": "not found", "install_url": url}
+    monkeypatch.setattr(data, "run_orch", lambda b, a, r: [row] if a == ["agents", "--json"] else None)
+    assert [(a["name"], a["install_url"]) for a in data.load_settings(ws, "orch")["agents"]] == [
+        ("tool", url)
+    ]
 
 
 def test_settings_splits_installed_and_available(ws, monkeypatch):

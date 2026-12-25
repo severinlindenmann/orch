@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import stat
@@ -35,6 +36,7 @@ MAX_INFO = 16 * 1024
 MAX_TRANSCRIPT = 16 * 1024 * 1024
 MAX_LIST = 50
 PAGE = 500
+PAGE_BYTES = 48 * 1024  # Personal takes at most 64 KB of text per answer: a page ends before that
 WHO = {"me": "Me", "others": "Others"}
 PENDING_WORDS = {
     "recording": "Being recorded.",
@@ -120,9 +122,9 @@ def _call(folder, making=None):
         return None
     ended = _when(info.get("ended"))
     app = info.get("app") if isinstance(info.get("app"), str) and info["app"] else "Call"
-    row = {
+    row = {  # "In person": Record now, no call app; named as Companion names it everywhere
         "ref": folder.name,
-        "title": f"{app[:40]} call",
+        "title": "In-person meeting" if app == "In person" else f"{app[:40]} call",
         "started": info["started"][:32],
         "minutes": max(0, round((ended - started).total_seconds() / 60)) if ended else 0,
         "people": [],
@@ -142,8 +144,20 @@ def _call(folder, making=None):
     return row, "failed" if t.get("state") == "failed" else "waiting", problem, None
 
 
+def _cut(t) -> float | None:
+    """Where the recording breaks off (transcript.json `cut_at`, seconds; ORCH-3800). None: it is whole."""
+    c = t.get("cut_at")
+    if isinstance(c, bool) or not isinstance(c, (int, float)) or not math.isfinite(c) or c < 0:
+        return None
+    return float(c)
+
+
 def _rev(t) -> str:
-    return hashlib.sha256(json.dumps(t.get("lines"), sort_keys=True).encode()).hexdigest()[:16]
+    body = json.dumps(t.get("lines"), sort_keys=True)
+    cut = _cut(t)
+    if cut is not None:  # a whole recording keeps the rev it had
+        body += f"\ncut {cut}"
+    return hashlib.sha256(body.encode()).hexdigest()[:16]
 
 
 def _at(seconds) -> str:
@@ -204,15 +218,29 @@ def meeting(values: dict) -> dict:
         start = max(0, int(values.get("cursor") or 0))
     except (TypeError, ValueError):
         start = 0
+    cut = _cut(t)
+    # A page ends at PAGE lines or, sooner, at PAGE_BYTES of text as it is printed: 500 lines of real talk are
+    # more than Personal takes in one answer, and such a call would never arrive. One line (Personal keeps 4000
+    # characters of it) always fits.
+    page, size = [], 0
+    for x in lines[start : start + PAGE]:
+        row = {
+            "who": WHO.get(x.get("who"), "Others"),
+            "at": _at(x.get("start")),
+            "text": x["text"].strip()[:4000],
+        }
+        size += len(json.dumps(row)) + 2
+        if page and size > PAGE_BYTES:
+            break
+        page.append(row)
+    end = start + len(page)
     return {
         "rev": _rev(t),
+        "cut_at": _at(cut) if cut is not None else "",
         "summary": "",
         "steps": [],
-        "transcript": [
-            {"who": WHO.get(x.get("who"), "Others"), "at": _at(x.get("start")), "text": x["text"].strip()}
-            for x in lines[start : start + PAGE]
-        ],
-        "next": str(start + PAGE) if start + PAGE < len(lines) else None,
+        "transcript": page,
+        "next": str(end) if end < len(lines) else None,
     }
 
 

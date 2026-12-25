@@ -295,10 +295,10 @@ private struct ShellWorkspacePicker: View {
                         select(summary.id); dismiss()
                     } label: {
                         HStack(spacing: 12) {
-                            WorkspaceBadge(name: WorkspaceAlias.name(for: summary.workspace), icon: summary.workspace.icon, color: summary.workspace.color, lastSeen: .some(summary.workspace.lastSeen))
+                            WorkspaceBadge(name: WorkspaceAlias.name(for: summary.workspace), icon: summary.workspace.icon, color: summary.workspace.color, lastSeen: .some(model.lastSeen(of: summary.id)))
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(WorkspaceAlias.name(for: summary.workspace)).themeFont(17, .semibold)
-                                PresenceLine(lastSeen: summary.workspace.lastSeen)
+                                PresenceLine(lastSeen: model.lastSeen(of: summary.id))
                             }
                             Spacer()
                             if selectedId == summary.id { Image(systemName: "checkmark").foregroundStyle(Theme.brand) }

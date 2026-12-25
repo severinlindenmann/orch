@@ -24,10 +24,14 @@ protocol RelayAPI: Sendable {
     func settings() async throws -> PhoneSettings
     func muteAll(_ mute: Mute) async throws -> PhoneSettings
     func setGroupMute(_ key: GroupKey, mute: Mute) async throws -> GroupMute
+    /// News of one ticket on, off or seen (ORCH-5921); the answer is the person's whole list.
+    func setTicketNews(workspace: String, ticket: String, _ patch: TicketNewsPatch) async throws -> [TicketNews]
     func updateSettings(_ patch: SettingsPatch) async throws -> PhoneSettings
     /// Redeem an invitation code (an already paired phone gets more workspaces).
     func redeem(code: String) async throws -> RedeemResponse
     func setMute(workspace: String, mute: Mute) async throws -> Workspace
+    /// Hide or show a workspace in this person's lists (ORCH-4525); the mute stays as it is.
+    func setHidden(workspace: String, hidden: Bool) async throws -> Workspace
     func removeWorkspace(_ id: String) async throws
     func turnOffMobileMode(workspace: String) async throws
     func signOut() async throws
@@ -232,6 +236,12 @@ struct URLSessionRelayClient: RelayAPI {
         }
         return try JSONCoding.decoder.decode(GroupMute.self, from: try await request("PATCH", "/v1/phone/groups/\(key.host)/\(key.id)", body: GroupMutePatch(mute: mute)))
     }
+    func setTicketNews(workspace: String, ticket: String, _ patch: TicketNewsPatch) async throws -> [TicketNews] {
+        guard BlobID.isValid(workspace), BlobID.isValid(ticket) else {
+            throw RelayError.api(status: 404, code: "not_found", message: "No such ticket.")
+        }
+        return try JSONCoding.decoder.decode(TicketNewsList.self, from: try await request("PATCH", "/v1/phone/tickets/\(workspace)/\(ticket)", body: patch)).ticketNews
+    }
     func updateSettings(_ patch: SettingsPatch) async throws -> PhoneSettings {
         try JSONCoding.decoder.decode(PhoneSettings.self, from: try await request("PATCH", "/v1/phone/settings", body: patch))
     }
@@ -247,6 +257,11 @@ struct URLSessionRelayClient: RelayAPI {
             enum Key: String, CodingKey { case mutedUntil }
         }
         return try JSONCoding.decoder.decode(Workspace.self, from: try await request("PATCH", "/v1/phone/workspaces/\(workspace)", body: Req(mutedUntil: mute.wire)))
+    }
+    func setHidden(workspace: String, hidden: Bool) async throws -> Workspace {
+        guard BlobID.isValid(workspace) else { throw RelayError.api(status: 404, code: "not_found", message: "Workspace not found.") }
+        struct Req: Encodable { let hidden: Bool }   // only this field: the relay leaves the mute alone
+        return try JSONCoding.decoder.decode(Workspace.self, from: try await request("PATCH", "/v1/phone/workspaces/\(workspace)", body: Req(hidden: hidden)))
     }
     /// The "Turn off" of the Mobile mode banner: the relay hands a `mobile_mode_off` request to the workspace.
     func turnOffMobileMode(workspace: String) async throws {

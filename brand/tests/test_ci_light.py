@@ -7,6 +7,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 CI = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
@@ -85,6 +87,32 @@ def test_test_files_bigger_than_one_part_run_the_sample():
     assert light.pick_tests(["workspace/src/orch/big.py"], texts) == ([], True)
     texts["test_rest.py"] = "y" * 10_000
     assert light.pick_tests(["workspace/src/orch/big.py"], texts) == (["test_big.py"], False)
+
+
+def test_a_broad_change_still_runs_its_own_changed_test_files():
+    """ORCH-4834: the sample is always the same quarter, so a pull request's own red tests were first run in its queue
+    group (5389, 5514, 5518, 5557)."""
+    own = ["workspace/tests/test_cli.py", "workspace/tests/test_storey.py", "workspace/tests/test_deleted.py"]
+    for why in ("workspace/tests/conftest.py", "workspace/src/orch/nobodyreads.py", "workspace/src/orch/sub/helper.py"):
+        steps = light.plan([why, *own], TEXTS, ADDONS)
+        mine, sample = steps[-2:]
+        assert mine["name"].startswith("workspace: the 2 test file(s) this pull request changed"), why
+        assert mine["cmd"].endswith(" tests/test_cli.py tests/test_storey.py") and "--part" not in mine["cmd"]
+        assert f"--part 1/{light.BROAD_PARTS}" in sample["cmd"]
+    # a module read by more tests than one part: broad as well
+    texts = {"test_big.py": "from orch import big\n" + "x" * 5000, "test_mine.py": "", "test_rest.py": "y" * 5000}
+    steps = light.plan(["workspace/src/orch/big.py", "workspace/tests/test_mine.py"], texts, ADDONS)
+    assert steps[-2]["cmd"].endswith(" tests/test_mine.py") and "--part" in steps[-1]["cmd"]
+
+
+def test_a_broad_change_runs_no_changed_test_file_twice_and_no_sweep_over_the_suite():
+    broad = "workspace/tests/conftest.py"
+    texts = {**TEXTS, "test_no_scan.py": ""}  # a rule test: it ran in the rule step
+    steps = light.plan([broad, "workspace/tests/test_no_scan.py"], texts, ADDONS)
+    assert not any("this pull request changed" in n for n in names(steps))
+    # changed test files bigger than one part (a sweep) would cost as long as the sample again: the sample alone
+    steps = light.plan([broad, "workspace/tests/test_rest.py"], TEXTS, ADDONS)
+    assert not any("this pull request changed" in n for n in names(steps)) and "--part" in steps[-1]["cmd"]
 
 
 def test_a_changed_addon_runs_its_own_suite_only():
@@ -255,6 +283,16 @@ def test_the_real_tree_runs_the_tree_scan_that_missed_group_2402():
             assert f"def {name}(" in (ROOT / "workspace" / "tests" / f).read_text(encoding="utf-8"), node
 
 
+def test_the_list_everything_tests_that_walk_through_a_helper_are_rule_tests():
+    """ORCH-4834: they read the tree through a helper or the parser, so tree_walk_nodes cannot see them; with the
+    dropped changed test files they made 55 queue groups red from 15 to 22 Dec."""
+    assert {
+        "test_cli_help_text.py::test_every_listed_screen_has_examples_and_a_next_step",
+        "test_power_limit.py::test_every_detached_orch_start_is_known_and_orchs_own_go_through_the_budget",
+        "test_addon_power_limit.py",
+    } <= set(light.rule_tests(light.test_texts()))
+
+
 def test_the_real_tree_runs_spawn_argv_and_history_lint():
     got = light.rule_tests(light.test_texts())
     assert {
@@ -377,6 +415,7 @@ GREEN = {
     "name": "ci",
     "event": "pull_request",
     "head_branch": "orch-queue/develop-1-abc",
+    "head_repository": {"full_name": "o/r"},
     "status": "completed",
     "conclusion": "success",
     "rollup": "success",
@@ -384,24 +423,37 @@ GREEN = {
 
 
 def test_same_files_as_a_green_queue_group_is_proven():
-    ok, _ = proven.decide(["p1", "p2"], "T", "T", [GREEN])
+    ok, _ = proven.decide(["p1", "p2"], "T", "T", [GREEN], "o/r")
     assert ok
 
 
 def test_not_proven_without_a_merge_commit_same_files_or_a_green_group_run():
-    assert not proven.decide(["p1"], "T", "", [GREEN])[0]
-    assert not proven.decide(["p1", "p2"], "T", "U", [GREEN])[0]
-    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, conclusion="failure")])[0]
-    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, head_branch="feat/x")])[0]  # its own light run
-    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, name="rules")])[0]
-    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, event="workflow_dispatch")])[0]
-    assert not proven.decide(["p1", "p2"], "T", "T", [])[0]
+    assert not proven.decide(["p1"], "T", "", [GREEN], "o/r")[0]
+    assert not proven.decide(["p1", "p2"], "T", "U", [GREEN], "o/r")[0]
+    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, conclusion="failure")], "o/r")[0]
+    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, head_branch="feat/x")], "o/r")[0]  # its own light run
+    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, name="rules")], "o/r")[0]
+    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, event="workflow_dispatch")], "o/r")[0]
+    assert not proven.decide(["p1", "p2"], "T", "T", [], "o/r")[0]
+
+
+@pytest.mark.parametrize("head", [{"full_name": "stranger/r"}, {}, None])
+def test_a_fork_s_branch_with_a_queue_name_proves_nothing(monkeypatch, capsys, head):
+    """ORCH-5170: a pull request branch of a fork may be called orch-queue/... too."""
+    fork = dict(GREEN, head_repository=head)
+    assert not proven.decide(["p1", "p2"], "T", "T", [fork], "o/r")[0]
+    monkeypatch.setattr(proven, "git", lambda *a: "c p1 p2" if a[0] == "rev-list" else "T")
+    monkeypatch.setattr(proven, "rollup_of", lambda repo, run: "success")
+    for run, says in ((fork, "false"), (GREEN, "true")):
+        monkeypatch.setattr(proven, "runs_of", lambda repo, sha, run=run: [dict(run)])
+        assert proven.main(["--sha", "c", "--repo", "o/r"]) == 0
+        assert capsys.readouterr().out.strip() == says
 
 
 def test_a_queue_group_the_local_check_checked_proves_nothing():
     """ORCH-1124: ci.yml skips every job of such a group, the run still ends 'success'; the push runs the suite."""
-    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, rollup="skipped")])[0]
-    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, rollup="")])[0]  # GitHub did not say
+    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, rollup="skipped")], "o/r")[0]
+    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, rollup="")], "o/r")[0]  # GitHub did not say
 
 
 def test_ci_and_rules_skip_only_a_local_check_queue_group():
@@ -471,3 +523,14 @@ def test_steps_use_uv_s_own_python_not_the_shared_tool_folder_one():
     """#1566: the setup-python interpreter lives in a group-writable folder; orch secret exec refuses it."""
     env = light.step_env({"PATH": "/opt/hostedtoolcache/Python/3.12/x64/bin:/usr/bin"})
     assert env["UV_PYTHON_PREFERENCE"] == "only-managed" and env["PATH"].startswith("/opt/hostedtoolcache")
+
+
+def test_steps_handed_over_run_in_order_and_stop_at_the_first_red(tmp_path, monkeypatch, capfd):
+    """scripts/spare_mac.cjs light: the plan is worked out where the git history is, its steps run on the spare Mac."""
+    monkeypatch.setattr(light, "host_slot", lambda first=False: None)
+    monkeypatch.setattr(light, "changed", lambda base: pytest.fail("the copy has no git history"))
+    steps = [{"name": n, "cwd": ".", "cmd": c} for n, c in (("one", "echo 1st"), ("two", "exit 3"), ("three", "echo 3rd"))]
+    assert light.main(["--steps", json.dumps(steps[:1])]) == 0
+    assert light.main(["--steps", json.dumps(steps)]) == 3
+    out = capfd.readouterr().out
+    assert "Light check red::two" in out and "\n3rd" not in out

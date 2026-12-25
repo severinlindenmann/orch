@@ -78,7 +78,8 @@ def test_a_question_of_a_space_ticket_is_a_card_in_the_leads_chat(space):
     assert lt["checklist"] == [] and lt["questions"] == []
     [line] = lt["history"]
     assert line["report"]["id"] == card["id"] and line["report"]["ticket"] == t["id"]
-    assert set(line) <= {"at", "by", "text", "chat_message", "summary", "report"}
+    # via: how the line came in, so the chat can say "on the phone" (ORCH-4701)
+    assert set(line) <= {"at", "by", "text", "chat_message", "summary", "report", "via", "made_here"}
     assert lt["run"] == {"sent_input": []}
     # answered on its own ticket: the card says so on the next read
     tickets.answer(root, t["id"], "q1", "Twint first", BY, "dashboard")

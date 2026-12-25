@@ -305,8 +305,39 @@ def test_workspace_needs_are_local_and_cached(ws, tmp_path, monkeypatch):
     # this workspace is not asked again: the state counts its own needs list (ORCH-1621); a workspace that runs
     # nothing ("Not running") is not asked either: stays fast
     assert seen == []
-    filled = data._with_own_needs(shown, [{}, {}])
+    filled = data._with_own_needs(shown, {"home": {"count": 2, "screen": []}})
     assert [r["needs"] for r in filled["workspaces"]] == [2, None, None]
     assert [r["needs"] for r in shown["workspaces"]] == [None, None, None]  # the kept look is not changed
     look.load_look(ws, "orch")
     assert seen == []
+
+
+def test_another_workspace_shows_the_number_of_its_own_home(ws, tmp_path, monkeypatch):
+    """ORCH-5469: one question and one ticket in Review were "1 needs you" in the switcher and 2 on Home: the
+    switcher counted the rows of `orch needs`, which leave Review out. Now the core's one count, for both."""
+    from orch import counts
+
+    from orch_dashboard import data
+
+    other = tmp_path / "Other"
+    (other / ".orch").mkdir(parents=True)
+    tickets = [
+        {"id": "t_asksaa", "status": "active", "questions": [{"id": "q1", "answer": None}]},
+        {"id": "t_reviewa", "status": "review"},
+    ]
+    summary = counts.summary(tickets)
+    running = [{"addon": "dashboard", "url": "http://127.0.0.1:8790/"}]
+
+    def run(binary, args, root, timeout=5):
+        if args[0] == "look":
+            return {"icon": "house"}
+        if args[0] == "status":
+            return [{"workspace": str(p), "name": p.name, "addons": running} for p in (ws.resolve(), other)]
+        assert (args, root) == (["counts", "--json"], other)
+        return summary
+
+    monkeypatch.setattr(data, "run_orch", run)
+    look.forget(ws)
+    shown = data._with_own_needs(look.load_look(ws, "orch"), data.load_counts(tickets, {}))
+    assert [(w["here"], w["needs"]) for w in shown["workspaces"]] == [(True, 2), (False, 2)]
+    assert look.home_needs(None) is None and look.home_needs({"needs_you": {"count": 1}}) is None

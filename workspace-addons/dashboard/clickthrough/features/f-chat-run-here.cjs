@@ -157,6 +157,39 @@ tickets._write(root, t)
       must(/It did not work: Not logged in\. The helper is told/.test(await st.innerText()), 'the failure has no plain sentence');
       await pictures('failed', st);
 
+      // several commands in a row (ORCH-5216): one Run here, one Enter, and it stops at the first that fails
+      python(`
+import sys, datetime
+from pathlib import Path
+from orch import tickets
+root, tid = Path.cwd(), sys.argv[1]
+t = tickets.load(root, tid)
+t.setdefault("history", []).append({"at": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"), "by": "agent:standin", "chat_message": True,
+  "text": "Last, check all of it:\\n\`\`\`bash\\necho row-one\\nsh tools/status.sh\\necho row-three\\n\`\`\`"})
+tickets._write(root, t)
+`, tid);
+      await reload();
+      await openPane();
+      const row = block('echo row-one');
+      await row.waitFor({ timeout: 15000 });
+      must(await row.locator('[data-key="live-here-run"]').count() === 1, 'the row of commands has not one Run here');
+      must(/3 commands, one after the other\. It stops at the first that fails\./.test(await row.innerText()), 'the row does not say how it runs');
+      must((await row.locator('.live-cmd code').innerText()).trim() === 'echo row-one &&\nsh tools/status.sh &&\necho row-three', 'the row is not shown one command per line');
+      await pictures('row-before', row);
+      await act('chat.term', () => row.locator('[data-key="live-here-run"]').click());
+      await row.locator('.run-term-live').waitFor({ timeout: 30000 });
+      const t5 = termNow();
+      await waitScreen(t5, '$ echo row-one');
+      await page.waitForTimeout(1500);
+      await pictures('row-waiting', row);
+      keys(t5, 'Enter');
+      await row.locator('.live-here-ran[data-st="failed"]').waitFor({ timeout: 30000 });
+      must(/One of them did not work, so the ones after it did not run: Not logged in\./.test(await row.innerText()), 'the row does not say that the rest did not run');
+      await row.getByRole('button', { name: 'Show output' }).click();
+      const ran = (await row.locator('.live-job-out').innerText()).split('\n').map(x => x.trim());
+      must(ran.includes('row-one') && !ran.includes('row-three'), 'the row did not stop at the first that failed: ' + ran.join(' / '));
+      await pictures('row-failed', row);
+
       // a long one shows Running, and Stop in the terminal header stops it
       const slow = block('sh tools/slow.sh');
       await act('chat.term', () => slow.locator('[data-key="live-here-run"]').click());

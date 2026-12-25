@@ -87,7 +87,8 @@ def skipped(acc: dict) -> str | None:
             return f"{_amount(max(limit - used, 0.0), '$')} left, so the next account takes its work"
         period = PERIOD_WORDS.get(str(b.get("period")), "")
         lim = _amount(limit, str(b.get("limit_unit") or b.get("unit") or "%"))
-        return f"Its own limit is {lim} {period}, so the next account takes its work".replace("  ", " ")
+        head = "Its limit is" if lim.startswith("$") else "It stops at"
+        return f"{head} {lim} {period}, so the next account takes its work".replace("  ", " ")
     return None
 
 

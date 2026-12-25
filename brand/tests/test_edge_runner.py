@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
@@ -155,13 +156,50 @@ ON_EDGE = "needs.route.outputs.edge_where == 'edge' || needs.route.outputs.edge_
 ])
 def test_check_runner_lookup_requires_a_confirmed_online_linux_runner(tmp_path, status, label, exit_code, edge):
     lookup = textwrap.dedent((WF / "check-runner.yml").read_text().split("        run: |\n")[1])
-    runner = {"status": status, "labels": [{"name": x} for x in ("self-hosted", "Linux", "ARM64", label)]}
+    runner = {"status": status, "busy": False, "labels": [{"name": x} for x in ("self-hosted", "Linux", "ARM64", label)]}
     out = tmp_path / "output"
     out.touch()
     env = {**os.environ, "GITHUB_OUTPUT": str(out), "RUNNERS": json.dumps({"runners": [runner]}), "RC": str(exit_code)}
     subprocess.run(["bash", "-c", 'gh() { echo "$RUNNERS"; return "$RC"; }\n' + lookup], env=env, check=True)
     value = out.read_text().removeprefix("machine=").strip() or '"ubuntu-latest"'
     assert json.loads(value) == (["self-hosted", "Linux", "ARM64", "orch-edge"] if edge else "ubuntu-latest")
+
+
+@pytest.mark.skipif(not shutil.which("jq"), reason="hosted lookup requires jq")
+@pytest.mark.parametrize("busy,edge", [((False, False, False), True), ((False, True, False), False), ((True,), False),
+                                       ((None,), False), ((), False)])
+def test_check_runner_uses_orch_edge_only_while_every_runner_there_is_idle(tmp_path, busy, edge):
+    """Three jobs at once starved its disk and groups waited behind each other (22 Dec, ORCH-4821)."""
+    labels = [{"name": x} for x in ("self-hosted", "Linux", "ARM64", "orch-edge")]
+    runners = [{"status": "online", "busy": b, "labels": labels} for b in busy]
+    runners += [{"status": "offline", "busy": True, "labels": [{"name": "orch-mac"}]}]  # another machine does not count
+    out = tmp_path / "output"
+    out.touch()
+    lookup = textwrap.dedent((WF / "check-runner.yml").read_text().split("        run: |\n")[1])
+    env = {**os.environ, "GITHUB_OUTPUT": str(out), "RUNNERS": json.dumps({"runners": runners})}
+    subprocess.run(["bash", "-c", 'gh() { echo "$RUNNERS"; }\n' + lookup], env=env, check=True)
+    assert ("orch-edge" in out.read_text()) is edge
+    # one runner offline: the rest would be too few for a group's jobs (ORCH-4835)
+    out.write_text("")
+    env["RUNNERS"] = json.dumps({"runners": [*runners, {"status": "offline", "busy": False, "labels": labels}]})
+    subprocess.run(["bash", "-c", 'gh() { echo "$RUNNERS"; }\n' + lookup], env=env, check=True)
+    assert "orch-edge" not in out.read_text()
+
+
+def test_the_workspace_shards_never_run_on_orch_edge(tmp_path):
+    """Three long shards of one queue group filled all three runners and the next group stood in line (ORCH-4835)."""
+    ws = (WF / "workspace.yml").read_text()
+    plan = textwrap.dedent(ws.split("python3 - <<'PY2'\n")[1].split("          PY2\n")[0])
+    out = tmp_path / "output"
+    # even with the pick's answer in the environment, the plan sends every Linux part to GitHub's machines
+    env = {**os.environ, "GITHUB_OUTPUT": str(out), "LINUX": "true", "FULL": "false", "WINDOWS": "false",
+           "MAC_RUNS_ON": '"macos-latest"', "CHECKS": json.dumps(EDGE)}
+    subprocess.run([sys.executable, "-c", plan], env=env, check=True, capture_output=True)
+    rows = json.loads(out.read_text().removeprefix("matrix="))["include"]
+    assert rows and {(r["runs_on"], r["limit"]) for r in rows} == {("ubuntu-latest", 15)}  # however many parts
+    # and ci.yml does not hand the pick to them (the add-on suites and the contract check still get it)
+    assert "outputs.checks" not in _job(CI, "workspace") and "outputs.edge" not in _job(CI, "workspace")
+    assert "outputs.checks" in _job(CI, "addons") and "outputs.checks" in _job(CI, "contracts")
 
 
 def test_brand_never_runs_on_the_edge_runner():
@@ -518,9 +556,74 @@ def test_the_full_e2e_run_takes_the_same_route_and_finds_its_browser_libraries_o
 
 def test_a_reinstall_never_kills_a_running_job():
     setup = (RUNNER / "setup.sh").read_text()
+    setup = setup[setup.index("usage: sudo bash $0 [register]"):]  # the install; register has its own look
     guard = setup.index("pgrep -x Runner.Worker")  # the process name: -f would also match a shell whose command names it
     install = setup.index("\n# nothing of the runners runs while setup changes them")
     assert guard < install and 'ORCH_SETUP_FORCE:-}" != 1' in setup[:guard + 200]
+
+
+REGISTER_FAKE = """#!/bin/bash
+name=${0##*/}
+echo "$name $*" >> "$LOG"
+case $name in
+  id) [ "$2" = orch-ci ] || [ "$2" = orch-ci-2 ] || exit 1; echo 1001;;
+  pgrep) [ "$1" = -x ] && [ -n "${JOB_RUNS-}" ] && exit 0; [ "$1" = -u ] && [ -n "${LEFTOVER-}" ] && exit 0; exit 1;;
+  systemctl) [ "$1" = is-active ] && exit 1; exit 0;;
+  sudo) shift 3; "$@";;
+  install) if [ "$1" = -d ]; then mkdir -p "${@: -1}"; else cp "${@: -2:1}" "${@: -1}"; fi;;
+esac
+exit 0
+"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a script for the Linux test server")
+@pytest.mark.parametrize("case", ["ok", "job runs", "leftover", "sign-up fails"])
+def test_register_hands_the_token_over_only_when_no_job_runs(tmp_path, case):
+    """ORCH-5170: config.sh takes the token as an argument, which any program on the machine can read. Runs the real
+    register part with a temporary folder and fake system commands; runner 1 has a sign-up, runner 2 has none."""
+    setup = (RUNNER / "setup.sh").read_text()
+    top = setup[setup.index("user_of() {"):setup.index('if [ "${1:-}" = register ]')]
+    part = setup[setup.index('if [ "${1:-}" = register ]'):setup.index('[ -z "${1:-}" ] || { echo "usage')]
+    base, fakes, log = tmp_path / "runner", tmp_path / "fakes", tmp_path / "log"
+    (base / "template").mkdir(parents=True)
+    (base / "creds").mkdir()
+    fakes.mkdir()
+    (base / "creds" / ".runner").write_text("{}")
+    (base / "count").write_text("2")
+    end = "exit 1" if case == "sign-up fails" else "touch .runner"
+    for f, text in ((base / "template" / "config.sh", f'#!/bin/bash\necho "config.sh $*" >> "$LOG"\n{end}\n'),
+                    (base / "runner-loop.sh", '#!/bin/bash\necho "loop $*" >> "$LOG"\n')):
+        f.write_text(text)
+        f.chmod(0o755)
+    for name in ("id", "pgrep", "pkill", "systemctl", "sudo", "install", "chown", "sleep"):
+        (fakes / name).write_text(REGISTER_FAKE)
+        (fakes / name).chmod(0o755)
+    part = part.replace("/usr/local/orch-edge-runner", str(base))
+    assert "/usr/" not in part and "/etc/" not in part  # nothing outside the temporary folder
+    env = {"PATH": f"{fakes}:/usr/bin:/bin", "LOG": str(log)}
+    env |= {"job runs": {"JOB_RUNS": "1"}, "leftover": {"LEFTOVER": "1"}}.get(case, {})
+    script = f"set -euo pipefail\nB='{base}'; NAME=edge; REPO_URL=https://github.com/o/r\n{top}{part}"
+    r = subprocess.run(["/bin/bash", "-c", script, "setup.sh", "register"], input="TOK\n", env=env,
+                       capture_output=True, text=True, timeout=60)
+    did = log.read_text().splitlines()
+    handed = [i for i, ln in enumerate(did) if ln.startswith("config.sh") and "--token TOK" in ln]
+    stops = [i for i, ln in enumerate(did) if ln.startswith("systemctl stop orch-edge-runner-loop.service")]
+    restart = "systemctl start orch-edge-runner-loop.service"
+    if case == "job runs":
+        assert r.returncode == 1 and "A CI job is running" in r.stderr and not handed and not stops
+        return
+    assert stops and "pkill -KILL -u orch-ci" in did
+    if case == "leftover":
+        assert r.returncode == 1 and not handed and did[-1] == restart
+    elif case == "sign-up fails":
+        assert r.returncode != 0 and len(handed) == 1 and did[-1] == restart  # runner 1 works again
+    else:
+        assert r.returncode == 0, r.stderr
+        assert len(handed) == 1
+        assert max(stops[0], did.index("pkill -KILL -u orch-ci"), did.index("pkill -KILL -u orch-ci-2")) < handed[0]
+        for loop in ("orch-edge-runner-loop.service", "orch-edge-runner-loop-2.service"):
+            assert did.index(f"systemctl enable --now {loop}") > handed[0]
+        assert "TOK" not in r.stdout + r.stderr
 
 
 def test_the_release_keepers_test_runs_always_run_on_github_machines():
@@ -583,3 +686,105 @@ def test_every_job_sets_up_uv_through_the_action_that_tries_again():
     for wf in sorted(WF.glob("*.yml")):
         assert "uses: astral-sh/setup-uv" not in wf.read_text(), wf.name
     assert "uses: astral-sh/setup-uv@" in (ROOT / ".github" / "actions" / "setup-uv" / "action.yml").read_text()
+
+
+def test_a_refused_runner_count_stops_no_runner(tmp_path):
+    """ORCH-5142: setup stopped every runner and only then found that the count leaves each runner too little
+    memory: it ended with "use a lower ORCH_RUNNER_COUNT" and all runners off until someone ran it again."""
+    setup = (RUNNER / "setup.sh").read_text()
+    part = setup[setup.index('[ -z "${1:-}" ] || { echo "usage'):setup.index('echo "== 1/6 packages"')]
+    assert "\nstop_all\n" in part and "use a lower ORCH_RUNNER_COUNT" in part
+    mem = tmp_path / "meminfo"
+    mem.write_text("MemTotal:        5000000 kB\n")  # about 5 GB: nine runners get far less than 1 GB each
+    script = ("set -euo pipefail\nN=9\nstop_all() { echo STOPPED; }\npgrep() { return 1; }\n"
+              + "no_online_discard() { :; }\njournal_warning() { :; }\n"  # ORCH-4957 disk steps
+              + part.replace("/proc/meminfo", str(mem)) + "\necho WENT-ON\n")
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30, check=False)
+    assert r.returncode == 1 and "use a lower ORCH_RUNNER_COUNT" in r.stderr
+    assert "STOPPED" not in r.stdout and "WENT-ON" not in r.stdout
+    ok = subprocess.run(["bash", "-c", script.replace("N=9", "N=1")], capture_output=True, text=True, timeout=30, check=False)
+    assert ok.returncode == 0 and ok.stdout.split() == ["STOPPED", "WENT-ON"], ok.stderr
+
+
+# --- the root disk without online discard (ORCH-4957) --------------------------------------------------------------
+
+FSTAB = ("# /etc/fstab: static file system information\n"
+         "PARTUUID=1234 / ext4 rw,discard,errors=remount-ro,x-systemd.growfs 0 1\n"
+         "PARTUUID=5678 /boot/efi vfat defaults,discard 0 0\n")
+
+
+def _disk(tmp_path, call, mounted="rw,relatime,discard", journal="1024M", remount_fails=False):
+    """Run one of setup.sh's or uninstall.sh's disk functions against a copy of fstab, with stand-ins for the tools."""
+    setup, uninstall = (RUNNER / "setup.sh").read_text(), (RUNNER / "uninstall.sh").read_text()
+    funcs = "".join(re.search(rf"^{name}\(\) \{{.*?^\}}\n", text, re.M | re.S).group(0) for name, text in
+                    (("no_online_discard", setup), ("journal_warning", setup), ("restore_fstab", uninstall)))
+    opts, log = tmp_path / "mounted", tmp_path / "log"
+    opts.write_text(mounted + "\n")
+    stubs = textwrap.dedent(f"""
+        set -euo pipefail
+        FSTAB='{tmp_path / "fstab"}'; FSTAB_COPY='{tmp_path / "fstab.copy"}'
+        findmnt() {{ case "$2" in OPTIONS) cat '{opts}';; SOURCE) echo /dev/vda1;; esac; }}
+        mount() {{ echo "mount $*" >> '{log}'; {"return 32" if remount_fails else ":"}
+                   case "$2" in *nodiscard) echo rw,relatime > '{opts}';; *) echo rw,relatime,discard > '{opts}';; esac; }}
+        systemctl() {{ echo "systemctl $*" >> '{log}'; }}
+        dumpe2fs() {{ printf 'Filesystem state: clean\\nTotal journal size:       {journal}\\n'; }}
+    """)
+    done = subprocess.run(["bash", "-c", stubs + funcs + call], capture_output=True, text=True, check=True)
+    return done.stdout + done.stderr, opts.read_text().strip(), (log.read_text() if log.exists() else "")
+
+
+def test_setup_turns_online_discard_off_and_uninstall_puts_the_copy_back(tmp_path):
+    fstab = tmp_path / "fstab"
+    fstab.write_text(FSTAB)
+    out, mounted, log = _disk(tmp_path, "no_online_discard")
+    assert mounted == "rw,relatime" and "online discard is off" in out and "warning" not in out
+    assert "systemctl enable --now fstrim.timer" in log
+    lines = fstab.read_text().splitlines()
+    assert lines[1].split() == ["PARTUUID=1234", "/", "ext4", "rw,errors=remount-ro,x-systemd.growfs,nodiscard",
+                                "0", "1"]
+    assert [lines[0], lines[2]] == [FSTAB.splitlines()[0], FSTAB.splitlines()[2]]  # nothing else changes
+    assert (tmp_path / "fstab.copy").read_text() == FSTAB
+    # a second run finds the mount without discard: it changes nothing and keeps the first copy
+    assert _disk(tmp_path, "no_online_discard", mounted=mounted)[0] == ""
+    assert (tmp_path / "fstab.copy").read_text() == FSTAB
+
+    fstab.write_text(fstab.read_text() + "/swapfile none swap sw 0 0\n")  # added after setup: it stays
+    out, mounted, _ = _disk(tmp_path, "restore_fstab", mounted=mounted)
+    assert fstab.read_text() == FSTAB + "/swapfile none swap sw 0 0\n"
+    assert "discard" in mounted and not (tmp_path / "fstab.copy").exists()
+
+
+def test_a_host_without_online_discard_is_left_alone(tmp_path):
+    fstab = tmp_path / "fstab"
+    plain = FSTAB.replace("rw,discard,", "rw,")  # /boot/efi keeps its own discard: only the line for / counts
+    fstab.write_text(plain)
+    out, _, log = _disk(tmp_path, "no_online_discard; restore_fstab", mounted="rw,relatime")
+    assert out == "" and log == "" and fstab.read_text() == plain and not (tmp_path / "fstab.copy").exists()
+
+
+def test_setup_fixes_fstab_when_only_the_mount_was_changed_by_hand(tmp_path):
+    (tmp_path / "fstab").write_text(FSTAB)
+    _disk(tmp_path, "no_online_discard", mounted="rw,relatime")
+    assert "x-systemd.growfs,nodiscard" in (tmp_path / "fstab").read_text()
+
+
+def test_a_failed_remount_warns_and_does_not_stop_the_install(tmp_path):
+    (tmp_path / "fstab").write_text(FSTAB)
+    out, _, log = _disk(tmp_path, "no_online_discard; echo went-on", remount_fails=True)
+    assert "could not remount" in out and "online discard is off" not in out and "went-on" in out
+    assert "fstrim.timer" in log
+
+
+@pytest.mark.parametrize("journal,warns", [("64M", True), ("128M", True), ("256M", False), ("1024M", False),
+                                           ("1G", False)])
+def test_setup_warns_about_a_small_journal(tmp_path, journal, warns):
+    out = _disk(tmp_path, "journal_warning", journal=journal)[0]
+    assert ("warning" in out and "256 MB" in out) is warns
+
+
+def test_setup_and_uninstall_call_the_disk_steps():
+    setup, uninstall = (RUNNER / "setup.sh").read_text(), (RUNNER / "uninstall.sh").read_text()
+    assert "stop_all\nno_online_discard\njournal_warning\n" in setup
+    assert "\nrestore_fstab\n" in uninstall
+    for line in ("FSTAB=/etc/fstab\n", "FSTAB_COPY=/etc/fstab.orch-edge-runner"):
+        assert line in setup and line in uninstall

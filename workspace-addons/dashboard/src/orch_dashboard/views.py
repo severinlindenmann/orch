@@ -28,7 +28,8 @@ MAX_PAGED_KEPT = 40  # pages above 1 held at once (ORCH-3614)
 MAX_PAGE = 10_000  # the highest list page a view may name or the page may ask for (ORCH-3614)
 # ORCH-4320: a Home card or a ticket panel of an add-on is a view too (`orch <name> <args>`), held under its own key
 # (`<name>#home<i>`, `<name>#ticket<i>@<ticket id>`); only these blocks are drawn there.
-PLACE_BLOCKS = ("stat", "list", "chart", "chips")
+PLACE_BLOCKS = ("stat", "list", "chart", "chips", "table", "headline", "meter", "board")
+PLACE_ROWS = 5  # rows of a board, table or meter there; the rest is counted ("and 3 more")
 MAX_PLACES_KEPT = 60
 TONES = ("neutral", "good", "warn", "needs-you", "bad")
 BLOCKS = (
@@ -47,11 +48,20 @@ BLOCKS = (
     "contacts",
     "conversations",
     "workspaces",
+    "headline",
+    "meter",
+    "board",
+    "own",
 )
 # Same pattern as `link` in contracts/addon-view.schema.json (tests/test_views.py compares them).
 _LINK = re.compile(
     r"""^(t_[a-z0-9]{6,16}|https://[^\s<>"'`]+|http://(127\.0\.0\.1|localhost):[0-9]{1,5}/?|addon:(?![/\\])(?!.*\.\.)[A-Za-z0-9_./?=&%-]{0,300}|app:(home|tickets|notes|chat|settings|addon)(/[a-z][a-z0-9-]{0,31}){0,2}|app:chat/ws_[a-z0-9]{10}(/m_[a-z0-9]{16})?)$"""
 )
+OWN_FILE = re.compile(r"[a-z0-9][a-z0-9_-]{0,40}\.html")  # same as `ownFile` in the schema
+LAYOUTS = ("one", "two", "side")
+ACCENTS = ("mint", "blue", "violet")
+MAX_OWN = 4  # own pieces in one view
+MAX_DATA = 64 * 1024  # bytes of `data` as JSON
 _TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _HM = re.compile(r"^[0-2][0-9]:[0-5][0-9]$")
@@ -245,11 +255,12 @@ def _confirm_ok(c):
 
 def _split_button_ok(b):
     return (
-        _keys_only(b, ("label", "action", "link", "primary", "confirm"))
+        _keys_only(b, ("label", "action", "link", "primary", "confirm", "safe"))
         and _display(b, "label", 30)
         and _opt(b, "action", _action)
         and _opt(b, "link", _link)
         and _opt(b, "primary", lambda v: isinstance(v, bool))
+        and _opt(b, "safe", lambda v: isinstance(v, bool))
         and _opt(b, "confirm", _confirm_ok)
     )
 
@@ -269,11 +280,80 @@ def _fact_ok(f):
     )
 
 
+def _meter_item_ok(m):
+    return (
+        _keys_only(m, ("label", "value", "max", "text", "tone"))
+        and _display(m, "label", 40)
+        and _finite(m.get("value"))
+        and _opt(m, "max", lambda v: _finite(v) and v > 0)
+        and _opt_text(m, "text", 60)
+        and _opt(m, "tone", _tone)
+    )
+
+
+def _meters_ok(v, most=6):
+    return isinstance(v, list) and len(v) <= most and all(map(_meter_item_ok, v))
+
+
+def _board_item_ok(i):
+    return (
+        _keys_only(
+            i, ("id", "title", "subtitle", "state", "icon", "text", "note", "old", "meters", "actions")
+        )
+        and _opt(i, "id", lambda v: isinstance(v, str) and bool(_SPLIT_ID.fullmatch(v)))
+        and ("actions" not in i or "id" in i)
+        and _display(i, "title", 80)
+        and _opt_text(i, "subtitle", 80)
+        and _chip(i.get("state"))
+        and _opt(i, "icon", lambda v: isinstance(v, str) and bool(_ICON.fullmatch(v)))
+        and _opt_text(i, "text")
+        and _opt_text(i, "note", 60)
+        and _opt(i, "old", lambda v: isinstance(v, bool))
+        and _opt(i, "meters", _meters_ok)
+        and _opt(i, "actions", lambda v: _buttons_ok(v, 0, 4))
+    )
+
+
+def _kit_ok(b):
+    """The blocks of the building kit (ORCH-4744): headline, meter, board and the add-on's own piece."""
+    t = b["type"]
+    if t == "headline":
+        return (
+            _keys_only(b, ("type", "title", "text", "tone"))
+            and _display(b, "title", 80)
+            and _opt_text(b, "text")
+            and _opt(b, "tone", _tone)
+        )
+    if t == "own":
+        return (
+            _keys_only(b, ("type", "title", "file"))
+            and _opt_text(b, "title", 60)
+            and isinstance(b.get("file"), str)
+            and bool(OWN_FILE.fullmatch(b["file"]))
+        )
+    looks = ("bars", "dials") if t == "meter" else ("rows", "tiles", "bars", "dials")
+    items = b.get("items")
+    return (
+        _keys_only(b, ("type", "title", "meta", "look", "items", "empty"))
+        and _opt_text(b, "title", 60)
+        and _meta(b)
+        and b.get("look", looks[0]) in looks
+        and _opt(b, "empty", _empty)
+        and (
+            _meters_ok(items, 12)
+            if t == "meter"
+            else isinstance(items, list) and len(items) <= 30 and all(map(_board_item_ok, items))
+        )
+    )
+
+
 def _panel_ok(p):
     log, danger = p.get("log"), p.get("danger")
     conf = danger.get("confirm") if isinstance(danger, dict) else None
     return (
-        _keys_only(p, ("text", "buttons", "facts", "note", "log", "danger"))
+        _keys_only(p, ("text", "buttons", "facts", "note", "log", "danger", "meters", "look"))
+        and _opt(p, "meters", _meters_ok)
+        and p.get("look", "bars") in ("bars", "dials")
         and _opt_text(p, "text")
         and _opt(p, "buttons", lambda v: _buttons_ok(v, 0, 4))
         and _opt(p, "facts", lambda v: isinstance(v, list) and len(v) <= 12 and all(map(_fact_ok, v)))
@@ -456,8 +536,13 @@ def _block_ok(b) -> bool:
     if t == "stat":
         v = b.get("value")
         return (
-            _display(b, "label", 40) and (_display(b, "value", 24) or _finite(v)) and _opt(b, "tone", _tone)
+            _display(b, "label", 40)
+            and (_display(b, "value", 60) or _finite(v))
+            and _opt_text(b, "text")
+            and _opt(b, "tone", _tone)
         )
+    if t in ("headline", "meter", "board", "own"):
+        return _kit_ok(b)
     if t == "list":
         items = b.get("items")
         return (
@@ -482,7 +567,7 @@ def _block_ok(b) -> bool:
                     lambda i: (
                         _display(i, "title")
                         and _opt_text(i, "subtitle")
-                        and _opt(i, "tag", lambda v: isinstance(v, str) and bool(_TAG.fullmatch(v)))
+                        and _opt(i, "tag", lambda v: isinstance(v, str) and bool(_FIND_TAG.fullmatch(v)))
                         and _opt(i, "icon", lambda v: isinstance(v, str) and bool(_ICON.fullmatch(v)))
                         and _opt(i, "when", _when)
                         and _opt(
@@ -813,6 +898,7 @@ def _ws_card_ok(w):
                 "description",
                 "tags",
                 "messages",
+                "files",
                 "you",
                 "they",
                 "link",
@@ -828,6 +914,7 @@ def _ws_card_ok(w):
         and _opt_text(w, "description")
         and _tags_ok(w.get("tags"))
         and w.get("messages") in ("both", "out", "in", "none")
+        and ("files" not in w or w["files"] in ("both", "out", "in", "none"))
         and _rights_ok(w.get("you"))
         and _rights_ok(w.get("they"))
         and _opt(w, "link", _link)
@@ -849,7 +936,8 @@ def _ws_phone_ok(p):
 def _workspaces_ok(b):
     items, own, phones = b.get("items"), b.get("own"), b.get("phones", [])
     return (
-        _keys_only(b, ("type", "title", "own", "items", "phones", "empty"))
+        _keys_only(b, ("type", "title", "own", "items", "phones", "empty", "unreachable"))
+        and _opt(b, "unreachable", lambda v: isinstance(v, bool))
         and _opt_text(b, "title", 60)
         and (
             own is None
@@ -907,7 +995,7 @@ def _zones(z):
     )
 
 
-_TAG = re.compile(r"^[a-z]{1,12}$")
+_FIND_TAG = re.compile(r"^[a-z]{1,12}$")  # what a list row is found by; a workspace's own tags: _TAG
 _ICON = re.compile(r"^[a-z][a-z-]{0,23}$")
 
 
@@ -929,10 +1017,26 @@ def _find(f):
             _keys_only(x, ("label", "tag"))
             and _display(x, "label", 20)
             and isinstance(x.get("tag"), str)
-            and bool(_TAG.fullmatch(x["tag"]))
+            and bool(_FIND_TAG.fullmatch(x["tag"]))
             for x in filters
         )
     )
+
+
+def _own_parts(v: dict) -> dict:
+    """The own page and the data for it (ORCH-4744). Bad data drops both, never the view: its blocks are shown."""
+    out = {}
+    if "data" in v:
+        try:
+            size = len(json.dumps(v["data"], allow_nan=False).encode())
+        except (ValueError, RecursionError):
+            return {}
+        if not isinstance(v["data"], dict) or size > MAX_DATA:
+            return {}
+        out["data"] = v["data"]
+    if isinstance(v.get("own_page"), str) and OWN_FILE.fullmatch(v["own_page"]):
+        out["own_page"] = v["own_page"]
+    return out
 
 
 def check_view(v) -> dict | None:
@@ -955,12 +1059,18 @@ def check_view(v) -> dict | None:
     blocks = []
     for b in v["blocks"]:
         if isinstance(b, dict) and b.get("type") in BLOCKS:
-            if not _block_ok(b):
+            column = b.pop("column", None)  # any block may stand in a column (view `layout`)
+            if column not in (None, 1, 2) or isinstance(column, bool) or not _block_ok(b):
                 return None
-            blocks.append(b)
+            blocks.append(b if column is None else {**b, "column": column})
         elif not isinstance(b, dict) or not isinstance(b.get("type"), str):
             return None
+    if sum(b["type"] == "own" for b in blocks) > MAX_OWN:
+        return None
+    look = {k: v[k] for k, ok in (("layout", LAYOUTS), ("accent", ACCENTS)) if v.get(k) in ok}
     return {
+        **look,  # a layout or colour this dashboard does not know: the default
+        **_own_parts(v),
         **{
             k: v[k] for k in ("schema", "generated_at", "notice", "notice_tone", "button", "header") if k in v
         },
@@ -1044,6 +1154,12 @@ def place_view(v: dict) -> dict:
                     {k: x for k, x in it.items() if k not in ("toggle", "actions")} for it in b["items"]
                 ],
             }
+        elif b["type"] in ("board", "meter", "table"):
+            rows = "rows" if b["type"] == "table" else "items"
+            drop = ("toggle", "actions")
+            kept = [{k: x for k, x in it.items() if k not in drop} for it in b[rows][:PLACE_ROWS]]
+            more = len(b[rows]) - len(kept) + b.get("more", 0)
+            b = {**b, rows: kept, **({"more": more} if more else {})}
         blocks.append(b)
     return {**out, "blocks": blocks}
 
@@ -1062,6 +1178,7 @@ class ViewPuller:
             str, tuple[str, list[str]]
         ] = {}  # a place's key -> (add-on, args after `orch <name>`)
         self.gen = 0  # counts the actions (forget): a pull begun before the last one may show the old state
+        self.page_seen: float | None = None  # when a page last asked for its state (time.monotonic)
 
     def _run(self, name: str, page: int = 1, argv: list[str] | None = None):
         if not self.orch_bin:

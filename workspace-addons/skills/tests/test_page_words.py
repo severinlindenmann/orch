@@ -254,6 +254,8 @@ def test_the_kit_hides_an_empty_first_cell_of_a_switch_list():
     css = (kit / "widgets.css").read_text(encoding="utf-8")
     assert ".switch-table td:first-child:empty,.switch-table th:first-child:empty{display:none}" in css
     assert ".switch-table tr:has(>td:first-child:empty){grid-template-columns:minmax(0,1fr)}" in css
+    # ORCH-5469: "Always on" is wider than the switch column: on a phone it stands whole under the name
+    assert ".switch-table tr:has(>td:first-child>.chip){grid-template-columns:minmax(0,1fr)}" in css
 
 
 def test_only_needs_a_look_has_a_pill():
@@ -263,3 +265,44 @@ def test_only_needs_a_look_has_a_pill():
     rows = list(_run({"skills": [good, off, problem]}).values())
     assert sorted(b for row in rows for b in row["badges"]) == ["Needs a look"]
     assert sum(row["switch"] for row in rows) == 2
+
+
+NEW_SKILL_SETUP = r"""
+N.prototype.addEventListener = function (k, f) { (this.on = this.on || {})[k] = f; };
+N.prototype.focus = N.prototype.showModal = N.prototype.close = N.prototype.remove = function () {};
+document.body = new N('body');
+const seen = [];
+let hint, name;
+const look = () => ({text: hint.textContent, cls: hint.className, bad: name.attrs['aria-invalid']});
+ctx.window = {parent: {postMessage: () => seen.push(look())}};  // the dashboard is asked to make the skill
+"""
+NEW_SKILL_CLICKS = r"""
+setTimeout(() => {
+  ids.loaded.all().find(n => n.tag === 'button' && n.textContent === 'New skill').on.click();
+  const all = document.body.all(), form = all.find(n => n.tag === 'form');
+  hint = all.find(n => n.attrs.id === 'new-hint');
+  name = all.find(n => n.attrs.id === 'new-name');
+  const press = v => { name.value = v; form.on.submit({preventDefault() {}}); };
+  seen.push(look());
+  press('Weekly Report');
+  seen.push(look());
+  press('weekly-report');
+  process.stdout.write(JSON.stringify(seen), () => process.exit(0));
+}, 50);
+"""
+
+
+def test_a_good_name_takes_the_old_error_away_before_the_skill_is_made():
+    """ORCH-5052: the refused name's sentence stayed under the field while the skill was made."""
+    js = str(resources.files("orch_skills").joinpath("web", "skills.js"))
+    setup, _, start = DOM.partition("ctx.window.parent = ctx.window;\n")
+    script = setup + NEW_SKILL_SETUP + start[: start.index("setTimeout(")] + NEW_SKILL_CLICKS
+    page = {"skills": [_skill("other", "Another one.")]}
+    out = subprocess.run(
+        ["node", "-e", script, json.dumps(page), js], check=False, capture_output=True, text=True, timeout=30
+    )
+    assert out.returncode == 0, out.stderr
+    usual, refused, making = json.loads(out.stdout)
+    assert usual["cls"] == "meta"
+    assert refused["text"].startswith("Use small letters") and refused["cls"] == "meta err" and refused["bad"] == "true"
+    assert making == {**usual, "bad": "false"}

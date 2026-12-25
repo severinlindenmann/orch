@@ -9,8 +9,10 @@ stays the whole set in one go for a local run.
 
 from __future__ import annotations
 
-# minutes each: they run together as their own part, about half of the scenario time (ORCH-4972, runs of 21-22 Dec)
-LONG = ("A-MKT1", "A-MKT2", "A24", "QUEUE-1", "USG-1")
+# minutes each: they run together as their own part, about half of the scenario time (ORCH-4972, runs of 21-22 Dec).
+# MSG-STORY (about 5 minutes, ORCH-5736) is here because `rest` already took 42 of its 60 minutes before the move
+# (nightly of 24 Dec 2026, run 51499579465).
+LONG = ("A-MKT1", "A-MKT2", "A24", "QUEUE-1", "USG-1", "MSG-STORY")
 PARTS = ("rest", "long")  # together: exactly `all`
 ALONE = "V3-SIM"  # a long-lived harness, only by name
 HARNESSES = (ALONE, "MSG-SIM")  # every harness that never ends by itself (MSG-SIM: the W2W phone run, ORCH-2530)

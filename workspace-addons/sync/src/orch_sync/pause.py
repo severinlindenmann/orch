@@ -6,7 +6,7 @@ from pathlib import Path
 
 from orch import macheld, syncgate, tickets
 
-from . import cli, incoming, paths, records, repo, scan
+from . import cli, hiding, incoming, paths, records, repo, scan
 
 EMPTY_REMOTE = "The other copy is empty or was made again"  # a HISTORY pause; the way out is send-mine
 HISTORY = "history"  # the pause kind of two histories git cannot combine (no file to choose)
@@ -168,7 +168,7 @@ def checked_tree(root, remote, index):
         if decisions[path].get("incoming"):
             changed = paths.TICKET.fullmatch(path) and live.exists()
         else:
-            changed = not live.exists() or live.read_bytes() != data
+            changed = not live.exists() or hiding.view(root, path, live.read_bytes(), data) != data
         if changed:
             # Fable B7: the file moved on after the choice. Drop that one choice and ask again, never refuse
             # every later run (the path is no longer paused, so it could not be chosen again).
@@ -225,6 +225,33 @@ def findings(root, path, data):
     hashed = hashlib.sha256(data).hexdigest()
     allowed = records.ok(root, "file", f"{path}:{hashed}", approved.get(path))
     return [f for f in scan.scan_blob(path, data) if f.code != "cannot-check" or not allowed]
+
+
+def unchecked(root, path):
+    """A ticket's file whose only trouble is that it cannot be checked for passwords (a PDF, a zip, another
+    binary), with nothing to choose between: "here" (a copy on this computer), "incoming" (only the other
+    computer's), else None. ORCH-5713."""
+    from . import step
+
+    if not paths.ARTIFACT.fullmatch(path):
+        return None
+    try:
+        live = repo.safe(root, path)
+        saved = repo.safe(root, "run/sync/theirs/" + path)
+        mine = live.read_bytes() if live.is_file() else None
+        theirs = saved.read_bytes() if saved.is_file() else None
+        synced = step.blob(root, step.entries(root, step.oid(root, "HEAD")).get(path))  # none yet: None
+        if mine is None and synced is not None:
+            return None  # removed here: a choice between a removal and a copy
+        if mine is not None and theirs not in (None, mine, synced):
+            return None  # changed on both computers
+        data = theirs if mine is None else mine
+        issues = findings(root, path, data) if data is not None else []
+    except (OSError, ValueError):
+        return None
+    if not issues or any(f.code != "cannot-check" for f in issues):
+        return None
+    return "incoming" if mine is None else "here"
 
 
 def local_decisions(doc, local):
@@ -293,7 +320,9 @@ def resolve(root, path, keep, args=None, *, now=None):
         ):
             live = repo.safe(root, path)
             head = step.blob(root, step.entries(root, step.oid(root, "HEAD")).get(path))
-            mine = live.read_bytes() if live.exists() else head
+            own = live.read_bytes() if live.exists() else head
+            # ORCH-4774: the choice is made on what sync may show; this computer's own words go back at the end
+            mine = hiding.view(root, path, own, head) if own is not None else None
             saved = repo.safe(root, "run/sync/theirs/" + path)
             theirs = saved.read_bytes() if saved.exists() else None
             if remote and theirs != step.blob(root, step.entries(root, remote).get(path)):
@@ -340,13 +369,13 @@ def resolve(root, path, keep, args=None, *, now=None):
                 # copy: the normal merge rules decide, and held ext stays held.
                 doc = step.merge_document(root, path, local, local, doc, now)
                 if adopting:
-                    raw = mine or b"{}"
+                    raw = own or b"{}"
                     backup = "run/sync/mine/" + path + "-" + hashlib.sha256(raw).hexdigest()
                     step.write(root, backup, raw)
                     summary = (
                         "Previous copy kept locally."
-                        if scan.scan_blob(path, raw)
-                        else raw.decode("utf-8", errors="replace")[:2000]
+                        if scan.scan_blob(path, mine or b"{}")
+                        else (mine or b"{}").decode("utf-8", errors="replace")[:2000]
                     )
                     doc.setdefault("history", []).append(
                         {
@@ -393,7 +422,7 @@ def resolve(root, path, keep, args=None, *, now=None):
             fields = {"keep": keep, "at": now, **({"covers": covers} if covers is not None else {})}
             record_choice(root, decisions, remote, path, fields, data)  # covers is inside the record
             step.write(root, "run/sync/choices.json", step.encoded(decisions))
-            step.write(root, path, data)
+            step.write(root, path, hiding.restore(root, path, data, own) if own else data)
             paused["files"].remove(path)
             state["paused"] = paused if paused["files"] else None
             step.write(root, "run/sync/state.json", step.encoded(state))
@@ -487,8 +516,8 @@ def left_out_names(root):
 
 
 def leave_out(root, path, args, *, now=None):
-    """Not synced, by a person's choice: a file of this computer that may contain a password or access key stays
-    here only. Bound to its bytes; the pause for it ends and sync looks again."""
+    """Not synced, by a person's choice: a file of this computer that may contain a password or access key, or
+    that cannot be checked for one, stays here only. Bound to its bytes; the pause for it ends and sync looks again."""
     from . import step
 
     now = now or datetime.now(UTC).isoformat().replace("+00:00", "Z")
@@ -499,13 +528,16 @@ def leave_out(root, path, args, *, now=None):
             not paths.allowed(path)
             or not paused
             or path not in paused["files"]
-            or "secret" not in paused["reason"]
+            or ("secret" not in paused["reason"] and unchecked(root, path) != "here")
         ):
             raise repo.Refused("This file is not waiting for a choice")
         data = left_bytes(root, path)
         hashed = hashlib.sha256(data).hexdigest()
         left = cli.read(root, "left-out")
-        left[path] = records.make(root, "left-out", f"{path}:{hashed}", {"path": path, "sha256": hashed})
+        why = "cannot-check" if unchecked(root, path) == "here" else "secret"
+        left[path] = records.make(
+            root, "left-out", f"{path}:{hashed}", {"path": path, "sha256": hashed, "why": why}
+        )
         step.write(root, "run/sync/left-out.json", step.encoded(left))
         paused["files"].remove(path)
         state["paused"] = paused if paused["files"] else None
@@ -717,7 +749,9 @@ def keep_key(root, key, tid, args, *, now=None):
             live = repo.safe(root, path)
             raw = live.read_bytes() if live.exists() else None
             originals[path] = raw
-            local = step.document(path, raw) if raw else {}
+            local = {}
+            if raw:  # ORCH-4774: decided on what sync may show; the words of this computer go back below
+                local = step.document(path, hiding.view(root, path, raw, step.blob(root, ours.get(path))))
             other = step.document(path, step.blob(root, theirs[path])) if path in theirs else {}
             if local.get("general") is True or other.get("general") is True:
                 raise repo.Refused("General ticket stays local")
@@ -813,7 +847,12 @@ def keep_key(root, key, tid, args, *, now=None):
             step.write(root, "run/sync/choices/" + path, data)
             is_incoming = path == counter_path or originals[path] is None
             if path == counter_path or not is_incoming:
-                step.write(root, path, live_reservation if path == counter_path else data)
+                live = (
+                    live_reservation
+                    if path == counter_path
+                    else hiding.restore(root, path, data, originals[path])
+                )
+                step.write(root, path, live)
             record_choice(
                 root, decisions, remote, path, {"keep": "key", "at": now, "incoming": is_incoming}, data
             )

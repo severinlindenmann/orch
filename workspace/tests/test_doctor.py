@@ -216,6 +216,21 @@ def test_a_stopped_background_part_is_one_problem_with_orch_start(proj, run, mon
     assert not _problems(proj)
 
 
+def test_doctor_names_what_a_running_part_could_not_open(proj, run, monkeypatch):
+    """ORCH-4446: the dashboard runs, but its port for other computers is held by another program."""
+    assert run("init")[0] == 0
+    rows = [{"addon": "dashboard", "name": "dashboard", "running": True, "pid": 4242}]
+    monkeypatch.setattr(services, "workspace_rows", lambda root: rows)
+    f = proj / ".orch" / "run" / "dashboard" / "problems.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    fact = "The dashboard could not listen on 100.64.0.9:8791 for other computers: ssh (pid 7) uses it."
+    f.write_text(json.dumps({"pid": 4242, "problems": [{"fact": fact, "next": "Stop that program."}]}))
+    r = _only(proj, "start of dashboard")
+    assert r["fact"] == fact and r["next"] == "Stop that program."
+    rows[0]["pid"] = 4243  # it was started again: what an earlier process said is over
+    assert not _problems(proj)
+
+
 def test_a_background_part_with_a_load_problem_has_one_row(proj, run, monkeypatch):
     assert run("init")[0] == 0
     monkeypatch.setattr(addons, "active", lambda root: {"fake": {}})
@@ -244,11 +259,16 @@ def test_a_failing_helper_login_is_one_problem_with_its_fix_command(proj, run, m
     assert r["next"].endswith("run: claude auth login"), r
     code, out, _ = run("doctor")
     assert "1 thing to fix." in out and "claude auth login" in out, out
-    _saved_logins(monkeypatch, [{"name": "codex", "state": "renew", "helper": "codex", "stops": []}])
+    _saved_logins(monkeypatch, [{**item, "name": "codex", "helper": "codex"}])
     (r,) = _problems(proj)
     # ORCH-3732: Codex signs in from the dashboard too (login.json renew), so doctor names that first
     assert r["next"] == "Press Renew on dashboard Home, or open a terminal and run: codex login", r
-    assert "No new work" not in r["fact"], r
+    # ORCH-4891: another helper is chosen here: nobody uses this tool, so there is nothing to fix (as on Home)
+    _saved_logins(monkeypatch, [{**item, "name": "codex", "helper": "codex", "chosen": False}])
+    assert not _problems(proj)
+    # a check of the workspace's own (no helper tool) always counts
+    _saved_logins(monkeypatch, [{"name": "claude", "state": "renew", "helper": None, "chosen": False}])
+    assert len(_problems(proj)) == 1
     for state in ("works", "soon", "unchecked"):
         _saved_logins(monkeypatch, [{**item, "state": state}])
         assert not _problems(proj), state
@@ -273,9 +293,11 @@ def test_a_never_signed_in_helper_login_says_not_signed_in_yet(proj, run, monkey
     (r,) = _problems(proj)
     assert r["fact"].startswith("Codex is not signed in yet"), r
     assert "no longer works" not in r["fact"] and "until you sign in" in r["fact"], r
+    # ORCH-4891: the button on Home reads "Sign in" the first time, "Renew" later (renew.js)
+    assert r["next"].startswith("Press Sign in on dashboard Home, or open a terminal"), r
     _saved_logins(monkeypatch, [{**item, "worked": True}])
     (r,) = _problems(proj)
-    assert "no longer works" in r["fact"], r
+    assert "no longer works" in r["fact"] and r["next"].startswith("Press Renew on dashboard Home"), r
 
 
 def test_a_background_add_on_with_no_process_reads_from_the_real_list(proj, run, monkeypatch):
@@ -289,3 +311,82 @@ def test_a_background_add_on_with_no_process_reads_from_the_real_list(proj, run,
     rows = [{"addon": "dashboard", "workspace": here, "pid": 1}]
     monkeypatch.setattr(services, "running", lambda **_: rows)
     assert not _problems(proj)
+
+
+def _settings(proj, text):
+    (proj / ".orch/config.toml").write_text(text, encoding="utf-8")
+
+
+def _checks_now(run):
+    code, out, err = run("doctor", "--json")
+    assert code == 0, err
+    return [r for r in json.loads(out)["checks"] if not r["ok"]], json.loads(out)["checks"]
+
+
+def test_a_settings_file_that_cannot_be_read_is_one_row_of_the_check_list(proj, run):
+    """ORCH-5110: doctor printed one Refused line and no check list."""
+    assert run("init")[0] == 0
+    before = [r for r in _checks_now(run)[1] if r["name"] != "setup"]  # those rows say what the file holds
+    _settings(proj, '[workspace\nagent = "claude"\n')
+    bad, rows = _checks_now(run)
+    assert [r["name"] for r in bad] == ["settings file"], bad
+    assert bad[0]["fact"] == "The settings file .orch/config.toml cannot be read: line 1 is not valid."
+    assert "Correct line 1" in bad[0]["next"]
+    assert len(rows) == len(before) + 1  # every other check still ran
+    code, out, _ = run("doctor")
+    assert code == 0 and "1 thing to fix." in out and "orch is set up in this folder" in out
+    (proj / ".orch/config.toml").write_bytes(b'[workspace]\nname = "\xff"\n')
+    assert "UTF-8" in _checks_now(run)[0][0]["next"]
+
+
+def test_a_setting_orch_does_not_use_is_a_problem(proj, run):
+    assert run("init")[0] == 0
+    _settings(
+        proj, '[workspace]\nauto_max = "many"\nlive_max = 0\n[workflow]\nreviewer = "on"\n[mine]\nx = 1\n'
+    )
+    bad, _ = _checks_now(run)
+    assert [r["name"] for r in bad] == ["setting workspace.auto_max", "setting workflow.reviewer"]
+    assert bad[0]["fact"] == (
+        "orch does not use auto_max under [workspace] in .orch/config.toml: "
+        "it must be a whole number from 1 to 20."
+    )
+    _settings(proj, "[workspace]\nauto_max = 21\n")
+    assert [r["name"] for r in _checks_now(run)[0]] == ["setting workspace.auto_max"]
+    _settings(proj, "[workspace]\nauto_max = 2\n")
+    assert _checks_now(run)[0] == []
+
+
+def test_every_setting_kept_in_the_file_has_a_check():
+    """A new `orch config` key gets its rule in settingsfile.checks, or a place here: kept per computer."""
+    from orch import cli_config, config, settingsfile
+
+    elsewhere = {
+        "workspace.tool_mcp",
+        "workspace.account_connectors",
+        "workspace.personal_skills",
+        "workspace.permissions",
+        "workflow.copies",
+        "workflow.copies_max",
+        "workflow.copy_setup",
+        "diag.enabled",
+        "update.auto",
+        "github.accounts",
+        *cli_config.ghlimit.SETTING_KEYS,
+    }
+    here = {".".join(config.INSIGHTS_KEYS.get(k, (k,))) for k in set(cli_config.KEYS) - elsewhere}
+    assert here <= {".".join(k) for k in settingsfile.checks()}
+
+
+def test_what_orch_config_set_writes_is_never_a_problem(proj, run):
+    from orch import config, settingsfile
+
+    assert run("init")[0] == 0
+    config.set_reviewer_kinds(proj, "none")
+    config.set_sort_on(proj, "none")
+    config.set_sort_sure(proj, "80, phone:70")
+    config.set_quiet_hours(proj, "22:00-07:00")
+    config.set_background_load(proj, "2")
+    config.set_workspace_tags(proj, "a,b")
+    config.set_model_rule(proj, "bug", "opus")
+    config.set_code(proj, "abc")
+    assert settingsfile.ignored(proj) == []

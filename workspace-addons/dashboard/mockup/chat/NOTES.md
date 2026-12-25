@@ -138,6 +138,8 @@ data, no scripts, the master and dashboard sheets only (the draft's `draft.css` 
   manager (no browser does that from a page for all), and clearing the clipboard after a minute (a page cannot).
 - `chat-error.html`: your last message got no answer: "The helper did not answer." with Try again.
 - `chat-offline.html`: offline: the line above the box; the message waits with Not sent yet, Edit and Remove.
+- `chat-refused.html` (ORCH-4839): a message that waited was refused: the reason above it, Not sent, Edit and Remove. The
+  messages behind it still go out.
 - `chat-voice.html` (ORCH-4587, draft E round 6 `e-voice.html`): speak instead of typing. The microphone sits in the
   box next to Send. While you speak the box is the recording: "Speak now. Your words show up when you press Done.",
   the sound as bars, the time, Listening, Cancel and Done. Done sends the sound to our own speech service through the
@@ -172,8 +174,9 @@ data, no scripts, the master and dashboard sheets only (the draft's `draft.css` 
   Key files (what the helper changed or made first, then what it read and the files of the chat's messages; a plain
   name from the file name, the folder in grey with "Changed · +1 −1", "Made · 9 lines" or "Read"; See change on a
   changed file), Pages (a page it wrote, shown as itself in a frame that runs no script and loads nothing from
-  outside; a page on another address of this computer is a card with Open in a new tab, the dashboard frames only its
-  own pages) and Links (the pages it read first, then its pull requests, links orch made and the links of its answers;
+  outside; a page it serves on the workspace's computer is a card, the dashboard frames only its own pages: Open in
+  a new tab when the dashboard is open on that same computer, elsewhere its address as plain text with "Runs on the
+  workspace's computer", ORCH-4849) and Links (the pages it read first, then its pull requests, links orch made and the links of its answers;
   title, the real site, one line). Each opens big: See change and files in the master result overlay or the file
   viewer, a link in a small dialog with Copy link and Open in a new tab. Over the chat below 1600 px, beside it from
   1600 px, a sheet from below on a phone; it and the terminal take turns; Escape closes only the top layer. Empty: "No
@@ -205,3 +208,28 @@ sample data, no scripts; the looks are in the master, `components.css` "ORCH-458
   the cost so far, Details; near full the warning with Start a fresh chat.
 
 The numbers come from the helper tool's own conversation file (no meter without one); costs are list prices.
+
+- 24 Dec 2026 (ORCH-5126): `chat-workspace.html`, `chat-message.html`: the file chip of a file the other workspace
+  sent is a link that saves the file with one click (it was a label that looked like a link). A file sent from here
+  stays a label. Product: `pages/chat.js` (`chatDmFile`), server `/api/chat/file/<message>`.
+
+## The app of a connected server (ORCH-4673, 24 Dec)
+
+Draft D of ORCH-4672 as the product draws it (markup of the running dashboard on sample data; the looks are in the
+master, `components.css` "ORCH-4673", gallery entry `#chat-app`). `chat-app-sample.html` stands for the server's page.
+
+- `chat-app-allow.html`: the allow card in the answer: every address in full, a wide one marked, Show once, Always for
+  this server, Not now.
+- `chat-app.html`, `chat-app-larger.html`: the app in the answer; larger beside the chat (whole screen on a phone).
+- `chat-app-link.html`, `chat-app-change.html`: orch's own window before an app opens a link or changes something.
+- `chat-app-stopped.html`: a new address asks again; one quiet line for an app that was stopped.
+
+Apps in Chat on the Skills page: `../skills/skills.html`, tab Connected services.
+
+## ORCH-5124: a chat between two workspaces stays a chat
+
+- `chat-workspace-lines.html` (new): the conversation with typed lines. What the other person typed is a
+  line with "→ Chat · no ticket" and Move under it (no ticket, no card on Home, no helper); the line they typed while
+  one ticket here waited for their answer says "Added to <ticket> · it was waiting on them", with Move to undo it.
+- `chat-workspace.html`: the answer to a text you typed in Chat stays in the conversation ("→ Chat · no ticket", Move,
+  "Answers your message") for everyone; it no longer says "Not picked up yet" and makes no ticket.

@@ -16,8 +16,9 @@
   const P = window.OrchPlaces || null;
   let look = null, slot = null, menu = null, wired = false;
   // what the menu shows: the list, or one step; renaming and the "…" menu belong to the list
-  const S = {step: null, form: null, renaming: null, renameText: null, rowMenu: null, arrived: [], find: ''};
-  let rel = null, relAt = 0, relBusy = false, lastState = null;  // the relay's list for this sign-in (/api/places)
+  const S = {step: null, form: null, renaming: null, renameText: null, rowMenu: null, arrived: [], find: '', hiddenOpen: false};
+  let shownRows = [];  // the merged rows as drawn last (the row menu finds its row here)
+  let rel = null, relAt = 0, relBusy = false, relChange = 0, lastState = null;  // the relay's list for this sign-in (/api/places)
   const n = (tag, attrs = {}, ...kids) => {
     const node = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) {
@@ -100,7 +101,7 @@
     const list = Array.isArray(j.relay) ? j.relay.slice(0, 200).filter(r => r && typeof r.id === 'string' && typeof r.name === 'string').map(r => {
       const u = typeof r.dashboard_url === 'string' ? P.address(r.dashboard_url) : null;
       return {id: r.id.slice(0, 64), name: r.name.slice(0, 60), icon: typeof r.icon === 'string' && LOOKID.test(r.icon) ? r.icon : null, color: typeof r.color === 'string' && LOOKID.test(r.color) ? r.color : null,
-        current: r.current === true, online: r.online !== false, dashboard_url: u && u.ok && /^https:/.test(u.url) ? u.url : null};
+        current: r.current === true, hidden: typeof r.hidden === 'boolean' ? r.hidden : null, online: r.online !== false, dashboard_url: u && u.ok && /^https:/.test(u.url) ? u.url : null};
     }) : null;
     const relayUrl = typeof j.relay_url === 'string' ? P.address(j.relay_url) : null;
     return {relay: list, computer: typeof j.computer === 'string' && j.computer ? j.computer.slice(0, 40) : 'this computer',
@@ -109,15 +110,22 @@
   async function loadRel(force) {
     if (!P || relBusy || (!force && rel && now() - relAt < 60000)) return;
     relBusy = true;
+    const before = relChange;
     try {
       const res = await fetch('/api/places', {cache: 'no-store'});
-      if (res.ok) { rel = takeRel(await res.json()); relAt = rel && Array.isArray(rel.relay) ? now() : 0; if (menu) draw(); }  // no list yet: ask again at the next open
+      if (before !== relChange) relAt = 0;  // ask again at the next open
+      else if (res.ok) {  // a Hide or Show ran meanwhile: this list may be from before it
+        rel = takeRel(await res.json()); relAt = rel && Array.isArray(rel.relay) ? now() : 0; redraw(); }  // no list yet: ask again at the next open
     } catch (_) { /* no list: the menu stays as it is */ } finally { relBusy = false; }
   }
   const relayMode = () => !!(P && rel && Array.isArray(rel.relay) && rel.relay.length);
   const pageLocal = () => P.isLocal(location.origin);
+  // This workspace's number is Home's own (home.js needsYouTotal), never a second count (ORCH-5469); a page without Home
+  // (the mockup) shows the list's number
   function hereNeeds() {
-    try { const list = lastState && Array.isArray(lastState.needs) ? window.DashHelpers.uniqueNeeds(lastState.needs) : null; return list ? list.length : null; } catch (_) { return null; }
+    if (lastState && typeof needsYouTotal === 'function') return needsYouTotal();
+    const w = ((look && look.workspaces) || []).find(x => x.here);
+    return w && Number.isInteger(w.needs) ? w.needs : null;
   }
   const NOT_SECURE = 'This address is not encrypted (http). Others on the network could read it.';
   const LABEL = {relay: () => 'From your relay', computer: () => 'On ' + rel.computer, saved: () => 'Saved in this browser'};
@@ -162,20 +170,77 @@
       };
     }
     const kids = [item];
-    if (r.saved) {
-      const more = n('button', {className: 'btn ghost icon sm sw-more', type: 'button', 'aria-label': 'More for ' + r.saved.name, 'aria-haspopup': 'menu',
-        'aria-expanded': String(S.rowMenu === r.saved.id), 'data-more': r.saved.id}, '⋯');
-      more.onclick = e => { e.stopPropagation(); S.rowMenu = S.rowMenu === r.saved.id ? null : r.saved.id; draw(); };
+    if (r.hidden || r.shownAgain) {
+      const show = n('button', {className: 'btn outline sm', type: 'button', 'aria-label': 'Show ' + r.name, 'data-testid': 'ws-show'}, 'Show');
+      show.onclick = e => { e.stopPropagation(); setHidden(r, false); };
+      kids.push(show);
+    } else if (r.saved || (r.hide && !r.here)) {
+      const more = n('button', {className: 'btn ghost icon sm sw-more', type: 'button', 'aria-label': 'More for ' + r.name, 'aria-haspopup': 'menu',
+        'aria-expanded': String(S.rowMenu === r.key), 'data-more': r.key}, '⋯');
+      more.onclick = e => { e.stopPropagation(); S.rowMenu = S.rowMenu === r.key ? null : r.key; draw(); };
       kids.push(more);
     } else kids.push(n('span', {className: 'sw-more-gap', 'aria-hidden': 'true'}));  // the marks stay in one column
     if (r.saved && S.renaming === r.saved.id) return renameRow(r.saved);
     return n('div', {className: 'sw-row', 'data-place': r.saved ? r.saved.id : null, 'data-name': r.name.toLowerCase()}, kids);
   }
 
+  // Hide and Show (ORCH-4525): the relay keeps it for the person, so every dashboard, the web app and the phone follow.
+  // The list changes at once; when the relay does not take it, the row goes back and a line says so.
+  function mark(r, hidden) {
+    if (r.hide.local) return P.hideHere(null, r.hide.local, hidden);
+    const row = rel && Array.isArray(rel.relay) ? rel.relay.find(x => x.id === r.hide.relay) : null;
+    if (row) row.hidden = hidden;
+    relChange++;
+    return true;
+  }
+  async function setHidden(r, hidden) {
+    S.rowMenu = null;
+    if (!mark(r, hidden)) { refused(); return; }
+    draw();
+    if (menu) (menu.querySelector('[data-testid=ws-hidden]') || menu.querySelector('[role=menuitem]'))?.focus();
+    const mine = r.hide.relay ? (hideLast[r.hide.relay] = (hideLast[r.hide.relay] || 0) + 1) : 0;
+    const why = r.hide.relay ? await sendHidden(r.hide.relay, hidden) : null;
+    if (r.hide.relay && hideLast[r.hide.relay] !== mine) return;  // Hide or Show was pressed again: that one decides
+    if (why) {
+      mark(r, !hidden);
+      draw();
+      toast(why);
+      return;
+    }
+    if (hidden) {
+      const box2 = toast('Hidden: ' + r.name, () => setHidden(r, false));
+      if (box2) box2.querySelector('.btn.ghost')?.remove();  // Undo only; the toast hides by itself
+    }
+  }
+  const hideLast = {};  // relay id -> the newest press
+  let hideSent = Promise.resolve();  // one after the other, so the relay ends with the last press
+  function sendHidden(id, hidden) {
+    const next = hideSent.then(() => postHidden(id, hidden));
+    hideSent = next;
+    return next;
+  }
+  async function postHidden(id, hidden) {
+    try {
+      const res = await fetch('/api/places/hidden', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id, hidden})});
+      return res.ok ? null : ((await res.text()).slice(0, 200) || 'The change was not saved. Try again.');
+    } catch (_) { return 'The change was not saved. Try again.'; }
+  }
+
   // The menu for a relay sign-in: one list, the find field from 7 rows on (the + beside it adds a place).
   function mergedList(banner, openAdd) {
-    const rows = P.merge(rel.relay, look.workspaces || [], P.live(load()), {computer: rel.computer, pageLocal: pageLocal(), hereUrl: here(), hereWsid: look.place_id, hereNeeds: hereNeeds()});
-    const list = n('div', {className: 'sw-list', role: 'group', 'aria-label': 'Your workspaces'}, rows.map(mergedRow));
+    const rows = P.merge(rel.relay, look.workspaces || [], P.live(load()), {computer: rel.computer, pageLocal: pageLocal(), hereUrl: here(), hereWsid: look.place_id, hereNeeds: hereNeeds(), hiddenHere: P.hiddenHere(null)});
+    shownRows = rows;
+    const list = n('div', {className: 'sw-list', role: 'group', 'aria-label': 'Your workspaces'}, rows.filter(r => !r.hidden).map(mergedRow));
+    const away = rows.filter(r => r.hidden), waits = away.reduce((a, r) => a + (r.needs > 0 ? r.needs : 0), 0);
+    const awayList = n('div', {className: 'sw-list', role: 'group', 'aria-label': 'Hidden', id: 'sw-hidden'}, away.map(mergedRow));
+    const awayHead = !away.length ? null : n('button', {className: 'btn ghost sm sw-hidden-h', type: 'button', 'aria-expanded': String(S.hiddenOpen), 'aria-controls': 'sw-hidden', 'data-testid': 'ws-hidden'},
+      n('span', {className: 'chev', 'aria-hidden': 'true'}), 'Hidden (' + away.length + ')', waits ? n('span', {className: 'sw-needs'}, ' · ' + waits + (waits === 1 ? ' needs you' : ' need you')) : null);
+    const fold = open => {
+      awayList.hidden = !open;
+      if (awayHead) awayHead.setAttribute('aria-expanded', String(open));
+    };
+    fold(S.hiddenOpen);
+    if (awayHead) awayHead.onclick = () => { S.hiddenOpen = awayHead.getAttribute('aria-expanded') !== 'true'; fold(S.hiddenOpen); };
     const none = n('p', {className: 'meta sw-hint', hidden: true, role: 'status'}, 'Nothing found.');
     const plus = n('button', {className: 'btn ghost icon', type: 'button', 'aria-label': 'Add place', title: 'Add place', onclick: openAdd, 'data-testid': 'ws-add'}, icon('plus', 16));
     const addText = n('button', {className: 'btn ghost sm', type: 'button', onclick: openAdd, 'data-testid': 'ws-add'}, icon('plus'), 'Add place');
@@ -186,14 +251,19 @@
         const q = find.value.trim().toLowerCase();
         S.find = find.value;
         let shown = 0;
-        list.querySelectorAll('.sw-row').forEach(row => { const ok = !q || (row.getAttribute('data-name') || '').includes(q); row.hidden = !ok; if (ok) shown++; });
+        const match = (part, count) => part.querySelectorAll('.sw-row').forEach(row => { const ok = !q || (row.getAttribute('data-name') || '').includes(q); row.hidden = !ok; if (ok) count(); });
+        let inAway = 0;
+        match(list, () => { shown++; });
+        match(awayList, () => { shown++; inAway++; });
+        fold(q ? inAway > 0 : S.hiddenOpen);  // a search looks into the hidden ones too
+        if (awayHead) awayHead.hidden = !!q && !inAway;
         none.hidden = shown > 0;
       };
       find.oninput = apply;
       kids.push(n('div', {className: 'sw-find'}, find, plus));
       setTimeout(apply, 0);
     }
-    kids.push(list, none);
+    kids.push(list, awayHead, away.length ? awayList : null, none);
     const foot = [];
     if (rows.length < 7) foot.push(addText);
     if (rel.relayUrl) foot.push(n('a', {className: 'btn ghost sm', href: rel.relayUrl + '/login', 'data-testid': 'ws-all'}, 'All my workspaces'));
@@ -244,8 +314,9 @@
     const label = w.here && typeof L.name === 'function' && L.name() ? L.name() : w.name;
     const folder = typeof w.folder === 'string' && w.folder && w.folder !== label ? w.folder : null;
     const state = w.here ? 'Current' : !w.url ? 'Not running' : typeof w.type === 'string' && w.type.trim() ? w.type : null;
-    const needs = Number.isInteger(w.needs) && w.needs > 0
-      ? n('span', {className: 'sw-needs'}, w.needs + (w.needs === 1 ? ' needs you' : ' need you')) : null;
+    const waits = w.here ? hereNeeds() : w.needs;
+    const needs = Number.isInteger(waits) && waits > 0
+      ? n('span', {className: 'sw-needs'}, waits + (waits === 1 ? ' needs you' : ' need you')) : null;
     const sub = state || needs || folder ? n('span', {className: 'meta'}, [folder, state].filter(Boolean).join(' · '), (folder || state) && needs ? ' · ' : null, needs) : null;
     const details = n('span', {className: 'grow sw-item-details'}, n('span', {className: 'ws-item-name'}, label), sub);
     const status = w.here ? n('span', {className: 'sw-item-status'}, n('span', {className: 'sw-tick', 'aria-hidden': 'true'}, '✓')) : null;
@@ -283,22 +354,25 @@
   // The "…" menu: never over another row. Desktop: beside the menu, level with its row. Phone: one line over its own row.
   function placeRowMenu() {
     dropRowMenu();
-    const p = load().find(x => x.id === S.rowMenu && !x.removed);
-    const btn = p && menu && menu.querySelector('[data-more="' + p.id + '"]');
+    const r = relayMode() ? shownRows.find(x => x.key === S.rowMenu) : null;
+    const p = r ? r.saved && load().find(x => x.id === r.saved.id && !x.removed) : load().find(x => x.id === S.rowMenu && !x.removed);
+    const btn = (p || r) && menu && [...menu.querySelectorAll('[data-more]')].find(b => b.getAttribute('data-more') === S.rowMenu);
     if (!btn) return;
     const phone = matchMedia('(max-width:720px)').matches;
-    const rename = n('button', {className: 'menu-item', type: 'button', role: 'menuitem'}, 'Rename');
-    rename.onclick = () => { S.rowMenu = null; S.renaming = p.id; S.renameText = null; draw(); };
-    const remove = n('button', {className: 'menu-item', type: 'button', role: 'menuitem'}, 'Remove');
-    remove.onclick = () => removePlace(p);
-    const pop = n('div', {className: 'menu-pop sw-row-menu' + (phone ? ' line' : ''), role: 'menu', 'aria-label': 'More for ' + p.name}, rename, remove);
+    const act = (word, run) => n('button', {className: 'menu-item', type: 'button', role: 'menuitem', onclick: run}, word);
+    const acts = [
+      r && r.hide && !r.here ? act('Hide', () => setHidden(r, true)) : null,
+      p ? act('Rename', () => { S.rowMenu = null; S.renaming = p.id; S.renameText = null; draw(); }) : null,
+      p ? act('Remove', () => removePlace(p)) : null,
+    ].filter(Boolean);
+    const pop = n('div', {className: 'menu-pop sw-row-menu' + (phone ? ' line' : ''), role: 'menu', 'aria-label': 'More for ' + (r || p).name}, acts);
     pop.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); S.rowMenu = null; draw(); btn.focus(); } };
     document.body.append(pop);
     const line = btn.closest('.sw-row').getBoundingClientRect(), side = menu.getBoundingClientRect();
     const pw = pop.offsetWidth, ph = pop.offsetHeight;
     pop.style.left = (phone ? Math.max(8, btn.getBoundingClientRect().left - pw - 4) : Math.min(side.right + 4, innerWidth - pw - 8)) + 'px';
     pop.style.top = Math.max(8, Math.min(line.top + (line.height - ph) / 2, innerHeight - ph - 8)) + 'px';
-    rename.focus({preventScroll: true});
+    acts[0]?.focus({preventScroll: true});
   }
 
   function removePlace(p) {
@@ -466,6 +540,20 @@
     menu.replaceChildren(...kids.flat().filter(Boolean));
     menu.style.top = box.offsetTop + box.offsetHeight + 4 + 'px';
     if (S.rowMenu) placeRowMenu();
+  }
+
+  // The list arrived while the menu is open: draw() replaces every row, so the keyboard focus goes back to the same entry
+  // (or the first one), never to the page (ORCH-5118). A step or a rename does not show the list: the way back draws it.
+  function redraw() {
+    if (!menu || S.step || S.renaming) return;
+    const was = menu.contains(document.activeElement) ? document.activeElement : null;
+    const same = x => x.getAttribute('aria-current') || x.getAttribute('href') || x.getAttribute('aria-label') || x.textContent;
+    const key = was && same(was), caret = was && was.matches('input') ? [was.selectionStart, was.selectionEnd] : null;
+    draw();
+    if (!was || S.rowMenu) return;  // an open "…" menu takes the focus itself
+    const to = [...menu.querySelectorAll('[role=menuitem], button, a, input')].find(x => same(x) === key) || menu.querySelector('[role=menuitem]');
+    to?.focus({preventScroll: true});
+    if (caret && to?.matches('input')) to.setSelectionRange(...caret);
   }
 
   function toggle() {
