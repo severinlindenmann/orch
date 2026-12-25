@@ -432,14 +432,15 @@ def _own_line(e: dict) -> bool:
     )
 
 
-def _untouched(t: dict, mid: str) -> bool:
+def _untouched(root: Path, t: dict, mid: str) -> bool:
     """Nobody worked on the ticket New ticket made for item `mid`: not started, no step, no other item, and no
-    line of a person or a helper (every write of theirs leaves one)."""
+    line of a person or a helper (every write of theirs leaves one). A line whose writer is not sure counts
+    as work on it: the ticket stays."""
     return (
         t.get("status") == "open"
         and not t.get("checklist")
         and set(((t.get("ext") or {}).get("relay") or {}).get("messages") or []) <= {mid}
-        and all(_own_line(e) for e in t.get("history") or [])
+        and all(_own_line(e) for e in history.lines(root, t))
     )
 
 
@@ -452,7 +453,7 @@ def _drop_made(root: Path, old: dict, mid: str, to_words: str, by: str) -> bool:
         return False
 
     def drop(tk):  # looked at again under the ticket's lock
-        if not _untouched(tk, mid):
+        if not _untouched(root, tk, mid):
             return tickets.NO_WRITE
         tk["status"], tk["waiting_on"] = "dropped", None
         tk["ext"]["relay"]["made_off"] = True
