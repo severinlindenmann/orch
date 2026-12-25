@@ -6928,6 +6928,8 @@ def move_peer(root: Path, mid: str, ref: str, by: str) -> dict:
         item = next((x for x in inbox_sorted.items(root) if x["id"] == mid), None)
         if item is not None:
             old = (item.get("ticket") or {}).get("id") or tickets.general_id(root)
+        if old is None and mid in (((t.get("ext") or {}).get("relay") or {}).get("messages") or []):
+            old = tid  # too old for both lists: the ticket's own word
         moves = len((item or {}).get("earlier") or [])
         res = {
             "id": mid,
