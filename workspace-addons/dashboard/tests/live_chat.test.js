@@ -469,6 +469,8 @@ test('ORCH-4701: a chat reads slowly while nothing moves, and fast for a minute 
   assert.equal(every(), 60000, 'the first look is no change');
   row = {...row, idle_seconds: 9};
   assert.equal(every(1000), 60000, 'a counter is no change');
+  row = {...row, open_seconds: 185};  // every rebuild of the state (120 s) moves it, with nothing new in the session
+  assert.equal(every(1500), 60000, 'how long it is open is a counter too');
   row = {...row, lines: ['two']};
   assert.equal(every(2000), 4000, 'its screen moved');
   assert.equal(every(61000), 4000);
