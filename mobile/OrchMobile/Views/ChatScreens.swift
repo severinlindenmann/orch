@@ -671,7 +671,7 @@ struct ConversationView: View {
            PublishLink(keyed) != nil {
             keyless.url = keyed; found = keyless
         }
-        guard let item = found else { return }
+        guard let item = found ?? MessageLinks.sharedPage(id) else { return }
         if item.kind == ArtifactItem.Kind.link { if let url = item.safeLinkURL { openURL(url) } } else { viewing = item }
     }
     /// General today, once earlier days exist: "Today · fresh start"; a tap says what the helper forgets.
@@ -721,7 +721,7 @@ struct ConversationView: View {
         if let card = item.command {
             CommandCardView(card: card, here: card.target == resolved.workspace).disabled(historyDay != nil)
         } else if let card = item.request {
-            RequestCardView(card: card).disabled(historyDay != nil)
+            RequestCardView(card: card, onOpenArtifact: openArtifact, attachments: ticket?.view?.attachments ?? []).disabled(historyDay != nil)
         } else if let question = item.question, question.isMakeTicket {
             MakeTicketCard(question: question, answer: item.answer).disabled(historyDay != nil)
         } else if item.kind == .question && historyDay == nil {
@@ -745,7 +745,9 @@ struct ConversationView: View {
                     MessageBubble(item: item, conversationId: resolved, conversationLanguage: language, workspaceName: workspaceName,
                                   quotedText: item.replyTo.flatMap { key in items.first { $0.id == key }?.preview },
                                   onRetry: historyDay == nil ? retry : nil, onDiscard: historyDay == nil ? discard : nil, onOpenArtifact: openArtifact, attachments: ticket?.view?.attachments ?? [], onReply: canReply ? replyHere : nil, waitNote: wait,
-                                  hugsContent: MessageBubble.hugs(item))
+                                  hugsContent: MessageBubble.hugs(item), readOnly: historyDay != nil,
+                                  day: Calendar.current.startOfDay(for: Date()))
+                        .equatable()
                 }
             }
         }

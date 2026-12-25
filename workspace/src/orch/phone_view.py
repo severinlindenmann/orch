@@ -2875,10 +2875,15 @@ def sync(root: Path, now: float | None = None) -> list[str]:
     never pushed), except when the ticket just moved to Review or Done: then a pushed `result` (fb11), unless
     the agent sent one itself (remember() then already saw the new status). A ticket nobody follows yet
     that moves to Review or Done sends its result to the person's devices too (D3, ORCH-2833: always all
-    devices, no Mobile mode; the person mutes on the phone). Returns the ticket ids sent."""
-    from orch import relay
+    devices, no Mobile mode; the person mutes on the phone). In quiet hours such a result is claimed but waits
+    (ORCH-5553): the first pass after them sends it, unless the ticket left Review or Done meanwhile. A ticket
+    in Review that needs nothing from the person yet waits the same way (_review_waits). Returns the
+    ticket ids sent."""
+    from orch import notify, relay
 
     now = time.time() if now is None else now
+    hush = notify.in_quiet(root)
+    waits = _review_waits(root, now)  # in Review, but nothing needs the person yet
     # every ticket's status from the index rows; read in full only the followed tickets and the ones that go
     # out (ORCH-1622: every ticket was read, minutes at 10,000)
     all_ = ticketindex.rows(root)
@@ -2922,13 +2927,16 @@ def sync(root: Path, now: float | None = None) -> list[str]:
             with contextlib.suppress(Refused, OSError, ValueError):
                 if (whole := get(tid)) is not None and (fin := _claim_result(state, tid, "phones")):
                     due.append((tid, "phones", whole, fin, prev, None))
-        due.extend(_retry_results(state, current, {d[0] for d in due if d[3]}, get))
+        if not hush:
+            due.extend(_retry_results(state, current, waits | {d[0] for d in due if d[3]}, get))
 
     update_state(root, claim)
     sent = []
     for tid, to, t, finished, before, claimed in due:
         shown = {"checklist": _shown_checklist(t)}
         if finished:
+            if hush or (tid in waits and t.get("status") == "review"):
+                continue  # its entry stays unsent: _retry_results sends it, with the same id, once allowed
             if _send_result(root, tid, to, t, finished):
                 sent.append(tid)
             continue
@@ -2953,6 +2961,48 @@ def sync(root: Path, now: float | None = None) -> list[str]:
             with contextlib.suppress(Refused):
                 update_state(root, undo)
     return sent
+
+
+REVIEWER_FIRST = 3600  # seconds the Reviewer has for a ticket the person does not review themselves
+
+
+def _review_waits(root: Path, now: float | None = None) -> set[str]:
+    """The tickets in Review the phone hears nothing about yet (no "Ready for your review", no question),
+    because nothing needs the person now: the Check card does not show on the dashboard either (counts.quiet:
+    its pull request is in the merge queue, or its own question comes first), or the person said "I review the
+    result: no" and the Reviewer, which is on, has not looked at it in this round (at most REVIEWER_FIRST).
+    What cannot be read keeps nothing back."""
+    from orch import brake, config, counts, reviewer
+
+    now = time.time() if now is None else now
+    ids = [r["id"] for r in ticketindex.rows(root) if r.get("status") == "review"]
+    since = load_state(root).get("review_since") or {}
+    if set(ids) != set(since):
+
+        def seen(st):
+            old = st.get("review_since") or {}
+            st["review_since"] = {tid: old.get(tid, now) for tid in ids}
+
+        with contextlib.suppress(Refused, OSError):
+            update_state(root, seen)
+    if not ids:
+        return set()
+    try:
+        whole = ticketindex.load(root, ids)
+        hidden = counts.quiet(root, history.shown_json(root, list(whole.values())))
+        waits = set(hidden["queue"]) | set(hidden["folded"])
+        if config.reviewer_on(root) and config.reviewer_mode(root) == "accept" and not brake.paused(root):
+            looked = reviewer._read_state(root)
+            waits |= {
+                tid
+                for tid, t in whole.items()
+                if not tickets.human_review(t)
+                and "rev" not in (looked.get(tid) or {})
+                and now - since.get(tid, now) < REVIEWER_FIRST
+            }
+    except (Refused, OSError, ValueError, KeyError, TypeError):
+        return set()
+    return waits
 
 
 def _send_result(root: Path, tid: str, to: str, t: dict, rec: dict) -> bool:
@@ -3004,18 +3054,22 @@ def sync_reviews(root: Path) -> list[str]:
     Review. A ticket that leaves Review (dashboard, CLI, an answer) closes its round: the question is stale
     and the next time it enters Review is a new round. Nothing goes out without a paired phone, nor while the
     questions switch is off or in quiet hours (ORCH-5451): no round opens then, so the first pull once it is
-    allowed again sends those still in Review. Rounds are closed at any time. Returns the ticket ids sent."""
+    allowed again sends those still in Review. Nor while nothing needs the person yet (_review_waits). Rounds
+    are closed at any time. Returns the ticket ids sent."""
     from orch import notify, relay
 
     phones = _paired(root)
     ask = bool(phones) and notify.questions_allowed(root)
+    waits = _review_waits(root) if ask else set()
     due: list[tuple[str, dict, int, str]] = []
 
     def claim(state):
         # under the lock, as the round state: every ticket's status from the index, only the tickets in
         # Review read in full (ORCH-1622)
         rows = ticketindex.rows(root)
-        review_ids = [r["id"] for r in rows if r.get("status") == "review"] if ask else []
+        review_ids = (
+            [r["id"] for r in rows if r.get("status") == "review" and r["id"] not in waits] if ask else []
+        )
         in_review = ticketindex.load(root, review_ids)
         rv = state.setdefault("reviews", {})
         for r in rows:

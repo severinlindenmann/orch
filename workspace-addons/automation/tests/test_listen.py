@@ -60,6 +60,22 @@ def test_a_long_poll_that_answers_at_once_backs_off(ws):
     assert lst.step() == 2.0
 
 
+def test_a_message_that_ends_the_poll_is_no_reason_to_back_off(ws):
+    """A person opens three tickets on the phone one after the other: the relay answers each poll at once because
+    something came, so the next poll starts at once too. Paused, the third would lie there for 8 s, a sixth
+    for 30 s."""
+    relay_on(ws)
+    lst = Listener(ws, threading.Event(), clock=lambda: 0.0)
+    pauses = []
+    for n in (4, 5, 6):
+        (ws / "since.json").write_text(
+            json.dumps({"next": n, "items": [{"seq": n, "id": f"m_{n}", "seen": True}]})
+        )
+        pauses.append(lst.step())
+    assert pauses == [0, 0, 0]
+    assert lst.step() == 2.0, "the same answer again, nothing new: it backs off as before"
+
+
 def test_wake_forces_an_inbox_pass_between_intervals(ws):
     relay_on(ws)
     (ws / "inbox.json").write_text("[]")

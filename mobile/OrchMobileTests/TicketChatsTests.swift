@@ -52,6 +52,32 @@ final class TicketChatsTests: XCTestCase {
         XCTAssertFalse(tickets[0].view!.historyTail.contains(worked), "only chat lines are kept, not old history")
     }
 
+    /// ORCH-3018: "an answer to your message" counts as unread. In a ticket chat the helper's answer is a line of the
+    /// ticket and names no message it replies to, so the first helper line after the person's own is the answer.
+    func testTheAnswerToMyLineInATicketChatIsUnreadOnceNotEveryLineAfterIt() {
+        func line(_ n: Int, _ role: String, _ text: String, name: String? = nil) -> TicketSnapshot.Line {
+            .init(at: "2026-11-21T09:0\(n):00Z", by: role == "person" ? "you" : "Claude", role: role, text: text, chat: true,
+                  messageId: "m_answer00000000\(n)", name: name)
+        }
+        func unread(_ lines: [TicketSnapshot.Line], messages: [PhoneMessage] = [], read: ReadState = ReadState()) -> Int {
+            let id = ConversationID.topic(workspace: "ws_a", ticket: "t_1")
+            let items = ConversationBuilder.items(id, ConversationInputs(messages: messages, tickets: [ticket("t_1", view: TicketSnapshot(historyTail: lines))]))
+            return read.unread(ReadState.key(id), in: items)
+        }
+        let before = line(1, "agent", "Reading the files"), mine = line(2, "person", "Is it ready?")
+        let answer = line(3, "agent", "Yes, one step is left"), more = (4...8).map { line($0, "agent", "Progress \($0)") }
+        XCTAssertEqual(unread([before]), 0, "a helper's own progress stays quiet")
+        XCTAssertEqual(unread([before, mine, answer]), 1, "the answer to my line is unread")
+        XCTAssertEqual(unread([before, mine, answer] + more), 1, "ten lines in a row are one mark")
+        XCTAssertEqual(unread([before, mine]), 0)
+        var read = ReadState(); read.markRead(ReadState.ticketKey("ws_a", "t_1"), upTo: answer.at!)
+        XCTAssertEqual(unread([before, mine, answer] + more, read: read), 0, "read once, quiet again")
+        // my line written on this phone: it is in the list as a relay message, the ticket's copy of it is skipped
+        let sent = PhoneMessage(message: TextMessage(id: mine.messageId!, from: "ph_1", to: "ws_a", type: "text", createdAt: mine.at!, ticket: "t_1",
+                                                     body: TextBody(text: mine.text)), workspaceName: "Marketing")
+        XCTAssertEqual(unread([before, mine, answer], messages: [sent]), 1)
+    }
+
     func testTicketChatShowsChatLinesWithNamesOnce() {
         let view = TicketSnapshot(historyTail: [
             .init(at: "2026-11-21T09:00:00Z", by: "Claude", role: "agent", text: "Finished a task: Draft"),                       // not a chat line
