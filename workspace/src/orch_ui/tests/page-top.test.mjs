@@ -67,6 +67,13 @@ test('a page inside another page: ← parent above the name, no empty actions', 
   assert.equal(top.cls('page-heading-actions').length, 0);
 });
 
+test('ORCH-5116: a long parent name is cut with an ellipsis, never wider than the page', () => {
+  const css = read('components.css'), rule = /\n\.page-back\{([^}]*)\}/.exec(css)[1];
+  assert.doesNotMatch(rule, /[^-]width:max-content/, 'a fixed text width pushed the page sideways at 390');
+  assert.match(rule, /min-width:0/);
+  assert.match(css, /\.page-back>span\{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap\}/);
+});
+
 test('words are text, never markup', () => {
   const UI = load();
   const top = UI.pageTop({title: '<img src=x onerror=1>', text: '<b>x</b>', back: {label: '<i>p</i>', href: '#tickets'}});

@@ -133,8 +133,10 @@ def mkt_dash(e):
     # at the CLI only (A-MKT1); every other add-on goes through the page
     plan = [{"name": n, "tier": index[n]["tier"], "page": bool(rows[n].get("page") or rows[n].get("dashboard"))}
             for n in sorted(index) if n not in ("dashboard", "relay", "publish")]
-    for p in plan:  # a fresh start for each: not installed here (A-MKT1 may have left a built-in one installed, off)
-        if rows[p["name"]]["installed"]:
+    # a fresh start for one from orch: not installed here. A built-in one that A-MKT1 left here (off) cannot be removed
+    # (ORCH-5452): the page turns it on with its switch
+    for p in plan:
+        if rows[p["name"]]["installed"] and p["tier"] != "built-in":
             e.orch(ws, "addon", "uninstall", p["name"], ok=False)
     try:
         e.orch(ws, "start", "--no-open")

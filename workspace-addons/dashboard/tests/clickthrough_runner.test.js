@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
-const { recorder, where } = require('../clickthrough/run.cjs');
+const { recorder, where, runEnv } = require('../clickthrough/run.cjs');
 
 const BASE = 'http://127.0.0.1:1';
 function fakePage() {
@@ -460,4 +460,106 @@ test('browserSlot waits for the holder child to say "held", and never runs on Gi
   assert.equal(await browserSlot({ spawnIt: () => { throw new Error('must not start'); }, env: { RUNNER_ENVIRONMENT: 'github-hosted' } }), null);
   const failing = await browserSlot({ spawnIt: () => { throw new Error('no python3'); }, log: () => {}, env: {} });
   assert.equal(failing, null, 'no python3: the run goes on without a slot');
+});
+
+test('the demo workspace never holds a start back because the computer is busy (ORCH-4802)', () => {
+  assert.equal(runEnv(path.join('x', 'y')).ORCH_NO_LOAD_HOLD, '1');
+});
+
+test('a start that may be refused is forgiven once, and only for that reason (ORCH-4802)', async () => {
+  const REFUSED = 'Failed to load resource: the server responded with a status of 422 (Unprocessable Content)';
+  const page = fakePage(), rec = recorder(page, BASE);
+  const refuse = text => {
+    page.emit('response', { status: () => 422, url: () => BASE + '/api/act', text: async () => text,
+      request: () => ({ method: () => 'POST', headers: () => ({ 'x-orch-op': 'run.start' }), postData: () => '' }) });
+    page.consoleError(REFUSED);
+  };
+  rec.mayRefuse.set('run.start', /is prepared when a helper is free/);
+  refuse('PIL-5 is prepared when a helper is free: the disk is almost full');
+  await new Promise(setImmediate);
+  assert.deepEqual(rec.errors, []);
+  refuse('PIL-5 is prepared when a helper is free: the disk is almost full');  // a second one counts
+  assert.equal(rec.errors.length, 1);
+  rec.mayRefuse.set('run.start', /is prepared when a helper is free/);
+  refuse('No helper is set yet');
+  await new Promise(setImmediate);
+  assert.match(rec.errors.at(-1), /refused for another reason: No helper/);
+});
+
+// 24 Dec: s-home-start-here left a route on the lane's context, and the sign-in of s-server-signin never came back
+test('a click-through leaves no route on the context for the next one, also when it failed', async () => {
+  const { runOne } = require('../clickthrough/run.cjs');
+  const srv = { base: 'http://127.0.0.1:1', dir: '/tmp/x' };
+  for (const [run, problems] of [[async () => {}, []], [async () => { throw new Error('broken'); }, ['broken']]]) {
+    const did = [];
+    const page = { on() {}, close: async () => { did.push('page closed'); } };
+    const ctx = { newPage: async () => page, unrouteAll: async () => { did.push('routes off'); } };
+    const r = await runOne(ctx, srv, { file: 'x.cjs', name: 'x', run }, {});
+    assert.deepEqual(r.problems.map(p => p.split(' (at')[0]), problems);
+    assert.deepEqual(did, ['page closed', 'routes off']);
+  }
+});
+
+// 25 Dec, group #6555: a tab d-addon-own-kit left open when it failed took the one answer of z-update's update
+test('the next click-through of a lane starts on a new context: no tab, no page state of the one before', async () => {
+  const { cleanContext } = require('../clickthrough/run.cjs');
+  const did = [], login = { cookies: [], origins: [] }, next = {};
+  const browser = { newContext: async o => { did.push(['new', o.storageState]); return next; } };
+  const old = tabs => ({ pages: () => Array(tabs).fill({}), close: async () => { did.push(['closed']); } });
+  const said = [];
+  assert.equal(await cleanContext(browser, old(1), login, 'd-addon-own-kit.cjs', l => said.push(l)), next);
+  assert.deepEqual(did, [['closed'], ['new', login]], 'the old one is closed first, the new one keeps the login');
+  assert.match(said.join(), /after d-addon-own-kit\.cjs: closed 1 tab it left open/);
+  await cleanContext(browser, old(0), login, 'quiet.cjs', l => said.push(l));
+  assert.equal(said.length, 1, 'nothing left open: nothing said');
+});
+
+test('after a click-through every file of the demo home is as seeded, except what the running server owns', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { seedState, restoreSeed } = require('../clickthrough/run.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-home-'));
+  const at = f => path.join(dir, ...f.split('/'));
+  const write = (f, text) => { fs.mkdirSync(path.dirname(at(f)), { recursive: true }); fs.writeFileSync(at(f), text); };
+  const read = f => (fs.existsSync(at(f)) ? fs.readFileSync(at(f), 'utf8') : null);
+  try {
+    const ticket = 'Pilatus/.orch/tickets/t_lunch1.json';
+    write(ticket, '{"title": "Plan the team lunch"}');
+    write('Pilatus/.orch/ticket-counter.json', '{"next": 5}');
+    write('orch/keys/k/dashboard-sessions.json', 'old');
+    const srv = { dir }, seed = seedState(srv), log = [];
+    const restore = () => restoreSeed(srv, seed, 'a-middle-width.cjs', l => log.push(l), () => {});
+    assert.deepEqual(restore(), [], 'nothing changed: nothing put back');
+    write(ticket, '{"title": "Plan the team lunch", "status": "done"}');
+    fs.rmSync(at('Pilatus/.orch/ticket-counter.json'));
+    write('Pilatus/.orch/tickets/t_lunch2.json', '{"title": "Plan the team lunch on Friday"}');
+    write('Pilatus/.orch/run/relay/webhook-log.json', '{"m_mid": {}}');
+    const server = ['orch/keys/k/dashboard-sessions.json', 'Pilatus/.orch/run/bg/service.json', 'Pilatus/.orch/run/dashboard/last-state.gz', 'fake-agent.log'];
+    for (const f of server) write(f, 'new');
+    assert.deepEqual(restore(), ['put 4 files back']);
+    assert.match(log.join(), /after a-middle-width\.cjs: put 4 files back/);
+    assert.equal(read(ticket), '{"title": "Plan the team lunch"}');
+    assert.equal(read('Pilatus/.orch/ticket-counter.json'), '{"next": 5}', 'a removed file comes back');
+    assert.equal(read('Pilatus/.orch/tickets/t_lunch2.json'), null, 'a ticket it made is gone');
+    assert.equal(read('Pilatus/.orch/run/relay/webhook-log.json'), null, 'the calls of its webhook are gone');
+    for (const f of server) assert.equal(read(f), 'new', f + ' is the running server\'s own');
+    assert.deepEqual(restore(), [], 'as seeded again');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('turning an add-on on does not stop the clock of the other lane', { skip: process.platform === 'win32' }, async () => {
+  const { tools } = require('../clickthrough/run.cjs');
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-addon-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'Pilatus'));
+    fs.mkdirSync(path.join(dir, 'bin'));
+    // a stand-in uv: only the add-on's own setup is slow
+    fs.writeFileSync(path.join(dir, 'bin', 'uv'), '#!/bin/sh\ncase " $* " in *" addon add browse "*) sleep 1; echo ready ;; *" addon add broken "*) exit 3 ;; esac\n', { mode: 0o755 });
+    const t = tools({}, { dir, base: 'http://127.0.0.1:1', ids: {} }, {});
+    let ticks = 0;
+    const turning = t.addonOn('browse'), clock = setInterval(() => { ticks++; }, 50);
+    try { assert.equal((await turning).trim(), 'ready'); } finally { clearInterval(clock); }
+    assert.ok(ticks >= 5, `the other lane's clock went on meanwhile: ${ticks} ticks`);
+    await assert.rejects(t.addonOn('broken'), 'an add-on that does not turn on still fails the click-through');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

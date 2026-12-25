@@ -108,7 +108,7 @@ Finds pull requests linked to tickets that passed their checks 15 minutes ago or
 
     orch github release [--dry-run] [--known-red "<job>=<ticket>"]
     orch github develop-green                # the last develop commit whose checks all passed; releases are cut only from it
-    orch github release-hold "<why>"        # stop cutting new releases; off lifts it
+    orch github release-hold "<why>"        # stop cutting new releases; only a person lifts it with off
     orch github release-deployed relay=<commit>   # after a production deploy: what runs there now
     orch github release-exception "<check>" --ticket <key> --until <YYYY-MM-DD> [--why "<why>"]   # a person's
     orch github release-walk <N> <walk> pass|fail "<one line>" --commit <sha>   # a walk helper's result

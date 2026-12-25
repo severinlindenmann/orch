@@ -1,6 +1,6 @@
 /* data: workspaces, tickets, questions and texts read over /v1/phone/*. */
   // ---- data ----
-  const D = { ws: [], tickets: [], questions: [], messages: [], thread: [], places: null, loaded: false };
+  const D = { ws: [], tickets: [], questions: [], messages: [], thread: [], places: null, sig: '', loaded: false };
   const V = { id: null, shown: null, filter: 'all', answered: {}, answeredQ: {}, answerIds: {}, staged: null, sending: false, sendId: null, gen: 0, hideN: 0 };
 
   // without a connection nothing is known to be online: the kept copy shows when each was last seen (ORCH-4144)
@@ -44,6 +44,7 @@
     }));
     D.questions = Array.isArray(qs) ? qs : qs.items || [];
     D.messages = Array.isArray(ms) ? ms : ms.items || [];
+    D.sig = JSON.stringify([up, qs, ms]);
     D.loaded = true;
     mergeV2Tickets();
   }

@@ -33,9 +33,9 @@ module.exports = {
     must(/While 1 helper works/.test(orch('config', 'set', 'workspace.auto_max', '--', '1')), 'a helper could not lower Helpers working at once');
     // (a change at the terminal reaches an open page with the next full refresh: config.toml is no ticket file)
     const auto = k('set-num-workspace.auto_max');
-    await act('setting.set', () => auto.selectOption('4'));
+    await act('setting.set', () => auto.selectOption('20'));
     await reload();
-    must((await auto.inputValue()) === '4', 'the person could not raise Helpers working at once');
+    must((await auto.inputValue()) === '20', 'the person could not raise Helpers working at once to 20');
     await act('setting.set', () => auto.selectOption('3'));
     await reload();
     must((await auto.inputValue()) === '3', 'Helpers working at once did not go back to 3');
@@ -46,10 +46,13 @@ module.exports = {
     await act('setting.set', () => disp.click());
     await reload();
     must(await checked('set-switch-workflow.dispatcher'), 'Start waiting tickets by budget did not stay on');
+    // ORCH-5761: Automation does not run in this workspace, so the switch says so with the way to start it; off = nothing said
+    must(/Nothing starts by itself until Automation runs/.test(await k('set-idle-workflow.dispatcher').innerText()), 'the switch is on and does not say that nothing starts');
     must(!(await k('set-num-workflow.dispatcher_helpers').count()), 'the budget start still has a number of its own');
     await act('setting.set', () => disp.click());
     await reload();
     must(!(await checked('set-switch-workflow.dispatcher')), 'Start waiting tickets by budget did not go back off');
+    must(!(await k('set-idle-workflow.dispatcher').count()), 'the notice stays after the switch is off');
 
     // Safety rules (ORCH-4899): one closed line For software projects holds both rules; a reload closes it again
     const unfold = async () => {
