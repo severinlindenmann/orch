@@ -119,7 +119,7 @@ async function serve() {
   child.stderr.on('data', d => { log = (log + d).slice(-4000); });
   child.stdin.on('error', () => {});   // a write to a server that just exited (EPIPE): its exit already says why
   const lines = readline.createInterface({ input: child.stdout });
-  const waiting = [], forgetting = [];
+  const waiting = [], forgetting = [], ending = [];
   let ready;
   const started = new Promise((ok, no) => {
     ready = ok;
@@ -127,7 +127,7 @@ async function serve() {
       no(new Error(`click-through server exited (${c}): ${log.slice(-800)}`));
       // a token asked of a server that is gone never comes: say so instead of waiting (ORCH-3515)
       for (const w of waiting.splice(0)) w.no(new Error(`click-through server exited (${c}) before it gave a sign-in token`));
-      for (const w of forgetting.splice(0)) w();   // nothing to forget in a server that is gone
+      for (const w of [...forgetting.splice(0), ...ending.splice(0)]) w();   // nothing to forget in a server that is gone
     });
     setTimeout(() => no(new Error(`click-through server did not start in 4 minutes: ${log.slice(-800)}`)), 240000);
   });
@@ -135,6 +135,7 @@ async function serve() {
     if (l.startsWith('ready ')) { const [, base, ...rest] = l.split(' '); ready({ base, ids: JSON.parse(rest.join(' ')) }); }
     else if (l.startsWith('token ') && waiting.length) waiting.shift().ok(l.slice(6).trim());
     else if (l === 'forgot update-info' && forgetting.length) forgetting.shift()();
+    else if (l === 'ended webhooks' && ending.length) ending.shift()();
   });
   const stop = () => {
     // first the workspace's own services (dashboard, add-on pages): they keep writing into .orch while it is removed
@@ -165,7 +166,8 @@ async function serve() {
     const { base, ids } = await started;
     const token = () => new Promise((ok, no) => { waiting.push({ ok, no }); child.stdin.write('token\n'); });
     const forgetUpdateInfo = () => new Promise(ok => { forgetting.push(ok); child.stdin.write('forget-update-info\n'); });
-    return { base, ids, dir, token, forgetUpdateInfo, stop, log: () => log };
+    const endWebhooks = () => new Promise(ok => { ending.push(ok); child.stdin.write('end-webhooks\n'); });
+    return { base, ids, dir, token, forgetUpdateInfo, endWebhooks, stop, log: () => log };
   } catch (e) { stop(); throw e; }
 }
 
@@ -199,6 +201,17 @@ async function stayLoggedIn(ctx, base, again, file = '') {
   await ctx.close().catch(() => {});
   console.log(`        after ${file || 'a click-through'}: the browser was logged out, logged in again for the next ones`);
   return again();
+}
+
+/** A new context for the next click-through of a lane, signed in as the lane is (`signed`: its storageState right after
+ *  the sign-in; no new token, a few milliseconds). The old one goes with all it still holds: tabs, routes, what pages
+ *  kept in localStorage. A tab d-addon-own-kit left open when it failed read the answer of z-update's update, which the
+ *  server gives only once, and z-update failed too (group #6555). */
+async function cleanContext(browser, old, signed, file = '', log = console.log) {
+  const left = old.pages().length;
+  await withTimeout(old.close(), 30000, 'closing the browser context').catch(() => {});
+  if (left) log(`        after ${file || 'a click-through'}: closed ${left} tab${left > 1 ? 's' : ''} it left open`);
+  return browser.newContext({ viewport: SIZE, storageState: signed });
 }
 
 /** Record what the page does: ops sent (with their answer) and the router kinds it showed. */
@@ -492,6 +505,8 @@ function problemLine(e) {
  *  was asked) and open Spaces (New ticket on Automatic put b-answer's and new-ticket's ticket into a Space an earlier
  *  one left open, and the Tickets list hides tickets of a Space). And helpers still running: with three of them Save
  *  ticket's own helper start is refused (422) in the next one.
+ *  Also webhooks (group #6555): a-middle-width's was a third row in m-webhooks-page's list of two. The webhooks
+ *  themselves are on the stand-in relay (endWebhooks), their calls and checks in files of the workspace.
  *  seedState reads them right after the server started; restoreSeed puts them back after each click-through of the
  *  first round and names what it put back, so a click-through never depends on which ones ran before it on its lane
  *  (each passes alone on a fresh server: that is the second try). */
@@ -509,6 +524,8 @@ const SEED_FILES = [
   ['the workspace settings', 'Pilatus', '.orch', 'config.toml'],
   ['who the person is', 'orch', 'people.json'],
   ['the list of names', 'Pilatus', '.orch', 'run', 'dashboard', 'people.json'],
+  ...['webhook-log', 'webhook-gone', 'webhook-lists', 'webhook-checks', 'webhook-calls'].map(n =>
+    ['the webhooks', 'Pilatus', '.orch', 'run', 'relay', n + '.json']),
 ];
 
 /** the ids of the workspace's open Spaces */
@@ -610,7 +627,7 @@ function restoreSeed(srv, seed, file, log = console.log, tidy = tidyUp) {
       log(`        after ${file}: helpers or Spaces it left could not be ended: ${String(e.stderr || e.message).trim().split('\n').pop()}`);
     }
   }
-  if (put.length) log(`        after ${file}: ${put.join(', ')}`);
+  if (put.length) log(`        after ${file}: ${[...new Set(put)].join(', ')}`);
   return put;
 }
 
@@ -814,6 +831,7 @@ async function browse(all, picked, o, started) {
   if (broken) { for (const one of servers) one.stop(); await browser.close(); throw broken.reason; }
   console.log(`ready after ${Math.round((Date.now() - started) / 1000)}s`);
   let run;
+  const signed = await Promise.all(ctxs.map(x => x.storageState()));   // each lane's sign-in, for its next contexts
   const spent = [];   // the fresh servers of the second tries, stopped at the end
   try {
     const seeds = servers.map(seedState);
@@ -822,8 +840,14 @@ async function browse(all, picked, o, started) {
       lanes: nLanes,
       first: async (c, k) => {
         const r = await runOne(ctxs[k], servers[k], c, o);
+        await withTimeout(servers[k].endWebhooks(), 10000, 'ending the webhooks').catch(() => {});
         const put = restoreSeed(servers[k], seeds[k], c.file);
-        ctxs[k] = await stayLoggedIn(ctxs[k], servers[k].base, () => signIn(browser, servers[k]), c.file);
+        ctxs[k] = await cleanContext(browser, ctxs[k], signed[k], c.file);
+        ctxs[k] = await stayLoggedIn(ctxs[k], servers[k].base, async () => {
+          const again = await signIn(browser, servers[k]);
+          signed[k] = await again.storageState();
+          return again;
+        }, c.file);
         // the server reads what was put back now, not in its next background build under the next click-through
         if (put.length) await ctxs[k].request.get(`${servers[k].base}/api/state?fresh=1`).catch(() => {});
         return r;
@@ -918,6 +942,6 @@ function verdict(results, features, unsteady = UNSTEADY) {
   return { failed, unsteady: shaky, missing, excused, code: failed.length || missing.length ? 1 : 0 };
 }
 
-module.exports = { args, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, runOne, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
+module.exports = { cleanContext, args, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, runOne, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
 
 if (require.main === module) main().then(c => process.exit(c), e => { console.error(e); process.exit(1); });

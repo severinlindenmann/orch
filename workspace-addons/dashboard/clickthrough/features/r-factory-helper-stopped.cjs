@@ -26,6 +26,9 @@ module.exports = {
     }
     must(order, 'no order was made from the idea');
     const running = () => JSON.parse(orch('run', 'status', order, '--json')).running === true;
+    // the order is there before its helper starts: "not running" counts as ended only after the start was seen
+    for (let i = 0; i < 30 && !running(); i++) await page.waitForTimeout(500);
+    must(running(), 'the stand-in helper did not start on the new order');
     for (let i = 0; i < 90 && running(); i++) await page.waitForTimeout(1000);   // it ends by itself, without a draft
     must(!running(), 'the stand-in helper did not end');
 
