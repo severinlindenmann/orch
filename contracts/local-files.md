@@ -522,7 +522,8 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
   person's put of own items may start the helper within today's rules (inbox_place.may_start); a helper's put, a
   guess and any outside item only add the note ("from outside: <source>"). `orch inbox new <items> [--title]` (a
   person only) makes one ticket (title: the words of the first item, else "N files from the Inbox"), then puts the
-  items on it (reason `new`).
+  items on it (reason `new`). A title from an outside item's words is kept as `ext.relay.their_title` too: a helper's
+  prompt quotes the title while it is still that one.
 - **Named ticket:** `--ticket` (or the ticket the person picked in the phone's share sheet) puts an own drop there at
   once; from outside it is only a guess line (score 100, "the sender named it") for a person to decide.
 - **Bin and clean-up** (with every drop and list): `orch inbox delete <items>` moves waiting items to the bin, `orch

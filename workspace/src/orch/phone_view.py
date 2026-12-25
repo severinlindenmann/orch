@@ -377,7 +377,8 @@ def _dom_end(text: str, head, first) -> int | None:
 
 # ORCH-5183: an ssh setting has "key" or "authentication" in its name and one of a few fixed words as its
 # value (`-o StrictHostKeyChecking=accept-new`); a keyboard shortcut after the bare label `key`
-# (`key: Ctrl+Shift+P`) is modifier keys and one more key. Neither can hold a secret: the whole value is one of these words.
+# (`key: Ctrl+Shift+P`) is modifier keys and one more key. Neither can hold a secret: the whole
+# value is one of these words.
 _SSH_SETTING = re.compile(
     r"(?i)(?:-o)?(?:StrictHostKeyChecking|UpdateHostKeys|VerifyHostKeyDNS|AddKeysToAgent"
     r"|(?:Password|Pubkey|Hostbased|KbdInteractive|ChallengeResponse|GSSAPI)Authentication)"

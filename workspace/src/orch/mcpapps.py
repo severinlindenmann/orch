@@ -15,8 +15,8 @@ first; an answer that cannot be shown is kept without them and says why (`proble
 `call` is the only way an app reaches its server. It checks, in this order: the app is kept, its server
 is still one helpers get here, the tool is one the server offers to apps and the workspace did not block, at
 most RATE calls a minute, and the person's yes for a tool that is not marked read-only. Every call, also a
-refused one, is one line in `.orch/local/mcp-calls.jsonl` (time, server, tool, outcome, sha256 of the arguments, and who said yes
-when a yes was needed), never what was in it.
+refused one, is one line in `.orch/local/mcp-calls.jsonl` (time, server, tool, outcome, sha256 of the
+arguments, and who said yes when a yes was needed), never what was in it.
 """
 
 from __future__ import annotations

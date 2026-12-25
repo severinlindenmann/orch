@@ -745,13 +745,18 @@ def new(root: Path, refs: list[str], *, title: str = "", by: str) -> dict:
         if (e.get("ticket") or {}).get("id"):
             raise Refused(f"{e['id']} is on {(e.get('ticket') or {}).get('key')} already: orch chat move")
     name = " ".join(clean_untrusted(title, 400).split())[:120]
+    named_by = None  # the outside item whose words become the title
     if not name:
-        words = next((e.get("summary") for e in items if not e.get("files") and e.get("summary")), "")
+        first = next((e for e in items if not e.get("files") and e.get("summary")), None)
+        words = first["summary"] if first else ""
+        named_by = first if first and not is_own(first) else None
         n = sum(1 for e in items if e.get("files"))
         name = (words or f"{n} file{'s' if n != 1 else ''} from the Inbox")[:120]
     _refuse_unsavable(root, items)
     # the mark is in the ticket's first write: no moment where it looks like the person's own words
     ext = tickets.outside_ext() if any(not is_own(e) for e in items) else None
+    if named_by:
+        ext["relay"]["their_title"] = name  # ORCH-5184: quoted in a helper's prompt until someone rewrites it
     t = tickets.create(root, name, by, ext=ext)
     res = put(root, [e["id"] for e in items], t["id"], how="person", by=by, reason="new")
     asked = [e for e in items if e["id"] in res["put"] and e.get("source") == "workspace"]
