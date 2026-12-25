@@ -90,6 +90,8 @@ def test_a_wait_on_a_backlog_ticket_can_never_end_also_through_another_wait():
         row(7, on="ORCH-8"),
         row(8, on="ORCH-7"),  # two that wait for each other: no end, but no Backlog ticket to name either
         row(9, on="ORCH-404"),
+        # two waits, the first one that ends starts it: the ticket in Backlog does not hold it up
+        {**(r := row(10, on="ORCH-1")), "waits": [r["waiting_on"], {"kind": "pr", "ref": PR + "7"}]},
     ]
     assert {k: v["key"] for k, v in standing.cannot_start(rows).items()} == {"t_2": "ORCH-1", "t_3": "ORCH-1"}
 

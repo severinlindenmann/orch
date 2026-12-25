@@ -136,6 +136,8 @@ def cannot_start(rows: Iterable[dict]) -> dict[str, dict]:
     """The Waiting tickets that can never start by themselves -> the ticket in Backlog that holds them up:
     nothing starts a ticket in Backlog, so what waits for it, and what waits for that one, stays where it is.
     A wait on a ticket of another workspace is left out (the same number here is another ticket)."""
+    from orch import tickets
+
     by: dict[str, dict] = {}
     for r in rows:
         for k in (r.get("id"), r.get("key")):
@@ -149,7 +151,7 @@ def cannot_start(rows: Iterable[dict]) -> dict[str, dict]:
             w = at.get("waiting_on")
             if at.get("status") != "waiting" or not isinstance(w, dict) or w.get("kind") != "ticket":
                 break
-            if w.get("workspace"):
+            if w.get("workspace") or len(tickets.waits_of(at)) > 1:  # another wait of it can still start it
                 break
             at = by.get(str(w.get("ref") or "").strip().casefold())
             if at and at.get("status") == "open":
