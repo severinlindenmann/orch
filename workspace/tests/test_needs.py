@@ -557,6 +557,30 @@ def test_no_deploy_row_without_a_waiting_deploy(proj, run):
     assert _rows(run) == []
 
 
+def test_a_merge_card_not_saved_is_a_row_with_its_reason(proj, run):
+    from orch import runs
+
+    assert run("init")[0] == 0
+    tid = _ticket(run, "Release keeper")
+    assert run("config", "set", "github.release_keeper", tid)[0] == 0
+    rel = {"n": 31, "phase": "gate", "url": "https://github.com/x/y/pull/9031"}
+    rel |= {"card_error": "This ticket is closed.", "card_at": _ago(2)}
+    d = runs.run_dir(proj)
+    d.mkdir(parents=True, exist_ok=True)
+
+    def rows(release):
+        (d / "release-keeper.json").write_text(json.dumps({"release": release}), encoding="utf-8")
+        return [r for r in _rows(run) if r["kind"] == "release:merge"]
+
+    (r,) = rows(rel)
+    assert r["id"] == "core:merge:31" and r["ticket"] == tid and r["tone"] == "warn"
+    assert "This ticket is closed" in r["text"] and rel["url"] in r["text"]
+    (r,) = rows({**rel, "n": "30.1", "card_at": _ago(25)})
+    assert r["id"] == "core:merge:30.1" and r["tone"] == "bad"
+    assert rows({**rel, "phase": "card"}) == []
+    assert rows({"n": 31, "phase": "gate"}) == []
+
+
 def test_a_finished_ticket_wait_nobody_started_is_named(proj, run):
     """ORCH-4802 (core-1): with nothing that starts waiting tickets, the ticket stayed Waiting and no list
     named it."""
