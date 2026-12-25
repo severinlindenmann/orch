@@ -353,3 +353,18 @@ def test_a_value_split_between_two_reads_is_still_hidden():
     out = io.BytesIO()
     spare._relay(lambda _n: next(chunks), out, spare._needles([value.decode()]))
     assert out.getvalue() == b"start " + spare.HIDDEN.encode() + b" end\n"
+
+
+def test_a_file_name_is_never_read_as_a_pattern(world, monkeypatch):
+    fake, repo = world
+    (fake / "agent.sh").write_text(
+        "#!/bin/sh\necho x > '*' && git add -A && git commit -qm star && git rm -q -- ':(literal)*' &&"
+        " git commit -qm gone\n"
+    )
+    (repo / "private.txt").write_text("mine\n")
+    (repo / ".git" / "info" / "exclude").write_text("private.txt\n")
+
+    assert start(fake, monkeypatch) == 0
+
+    assert (repo / "a.txt").exists() and (repo / "dir" / "b.txt").exists()
+    assert "private.txt" not in git(repo, "log", "--name-only", "--format=", "HEAD")

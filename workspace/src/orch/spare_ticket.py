@@ -245,7 +245,7 @@ def start(root: Path, args, command: list[str], words: str) -> int:
         rc = spare.run(folder, command, prompt.encode(), args.env, key, got=got)
         made = _git(folder, "rev-parse", "HEAD").strip() != before
         url = None
-        if made and args.push:
+        if made and args.push and "out" in got:  # only when all of its work arrived
             held = runs_itself(folder, before)
             if held:
                 say(

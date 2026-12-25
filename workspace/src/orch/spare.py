@@ -96,7 +96,7 @@ _BASE = 'b="$HOME/orch-spare"; mkdir -p "$b" || exit 3\n'
 _LIVE = (
     'live() { p=$(cat "$1/.live" 2>/dev/null); case "$p" in ""|*[!0-9]*) p=0;; esac\n'
     '  [ "$p" -gt 1 ] && kill -0 "$p" 2>/dev/null && return 0\n'
-    '  [ -n "$(find "$1/.live" -mmin -10 2>/dev/null)" ]; }\n'
+    '  [ -n "$(find "$1/.live" -mmin -35 2>/dev/null)" ]; }\n'  # longer than the copy (COPY_S)
     'count() { n=0; for d in "$b"/*/; do [ -f "$d.live" ] && live "${d%/}" && n=$((n+1)); done; echo $n; }\n'
 )
 LOOK = (
@@ -446,6 +446,11 @@ def _extract(tar: tarfile.TarFile, dest: Path) -> list[str]:
     return names
 
 
+def _literal(name: str) -> str:
+    """The name as git's path argument: a file called `*` from the session means that file only."""
+    return f":(literal){name}"
+
+
 def _chunks(items: list[str], n: int = 200):
     for i in range(0, len(items), n):
         yield items[i : i + n]
@@ -458,13 +463,13 @@ def replay(top: Path, back: Path) -> int:
     for d in sorted(p for p in back.iterdir() if p.is_dir()):
         gone = [str(_safe_rel(x)) for x in (d / "deleted").read_text(encoding="utf-8").split("\0") if x]
         for part in _chunks(gone):
-            rc, _, err = _git(["rm", "-q", "-r", "--ignore-unmatch", "--", *part], top)
+            rc, _, err = _git(["rm", "-q", "-r", "--ignore-unmatch", "--", *map(_literal, part)], top)
             if rc != 0:
                 raise Refused(f"git rm did not work here ({err.strip()[-200:]})")
         with tarfile.open(d / "files.tar") as tar:
             names = _extract(tar, top)
         for part in _chunks(names):
-            rc, _, err = _git(["add", "-f", "--", *part], top)
+            rc, _, err = _git(["add", "-f", "--", *map(_literal, part)], top)
             if rc != 0:
                 raise Refused(f"git add did not work here ({err.strip()[-200:]})")
         who = (d / "author").read_text(encoding="utf-8").splitlines()
@@ -706,10 +711,14 @@ def _session(c: dict, job: str, command: list[str], feed: bytes, n_env: int, nee
             )
             t.start()
             relays.append(t)
-    with contextlib.suppress(OSError):
-        p.stdin.write(feed)
-    with contextlib.suppress(OSError):
-        p.stdin.close()
+
+    def send() -> None:  # beside the wait: a command that does not read must not hold the time limit
+        with contextlib.suppress(OSError):
+            p.stdin.write(feed)
+        with contextlib.suppress(OSError):
+            p.stdin.close()
+
+    threading.Thread(target=send, daemon=True).start()
 
     def rest() -> None:
         end = time.monotonic() + DRAIN_S
