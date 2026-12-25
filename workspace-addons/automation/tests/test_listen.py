@@ -378,7 +378,7 @@ def test_the_started_line_says_what_came_in_words(ws):
     (ws / "inbox.json").write_text(json.dumps([msg]))
     Scheduler(ws).tick(T(8))
     lines = [str(c["args"]) for c in calls(ws) if c["args"][0] == "log"]
-    assert any("Automation started an agent run (a text from the phone)." in x for x in lines), calls(ws)
+    assert any("Automation started a helper (a text from the phone)." in x for x in lines), calls(ws)
 
 
 def test_no_reason_for_a_start_holds_an_id():

@@ -105,7 +105,7 @@ test("the chat list leaves a group's text out, as the open chat does (ORCH-5891)
 });
 test('the card of a request says what is asked without a click (ORCH-5849)', () => {
   const src = fs.readFileSync(path.join(__dirname, 'cards-v2.js'), 'utf8');
-  const deps = { RANK: { open: 0 }, F: { busy: {} }, DKEY: 1, V: {}, QWORD: {}, itemState: () => ({ value: 'open' }), cardOpen: () => true, mayAct: () => true, tidOf: () => null, tById: () => null, wsOfItem: () => WS, settledLine: () => '',
+  const deps = { RANK: { open: 0 }, F: { busy: {} }, DKEY: 1, V: {}, QWORD: {}, itemState: () => ({ value: 'open' }), cardOpen: () => true, mayAct: () => true, tidOf: () => null, tById: () => null, wsOfItem: () => WS, settledLine: () => '', asksWords: () => false,
     esc: (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), rich: (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;') };
   const requestCard = new Function(...Object.keys(deps), src + '\n  return requestCard;')(...Object.values(deps));
   const card = (summary, details) => { const h = requestCard({ id: 'm_1', kind: 'request', subtype: 'question', summary, details, request: { options: [{ id: 'yes', label: 'Work on it' }] } }), i = h.indexOf('<details'); return i < 0 ? { shown: h, folded: '' } : { shown: h.slice(0, i), folded: h.slice(i, h.indexOf('</details>')) }; };
