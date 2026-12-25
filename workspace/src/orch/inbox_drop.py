@@ -561,16 +561,29 @@ def _note(
 SEVERAL = "Holds messages of several workspaces: no result goes back by itself. Answer each: orch relay send"
 
 
-def several(tk: dict, r: dict, senders: set) -> None:
+def sent_by(item: dict) -> str | None:
+    """Whom the ticket's "Attached" line of an item names: the workspace that sent it, else nobody else."""
+    return f"agent:relay from {item['from']}" if item.get("source") == "workspace" else None
+
+
+def several(tk: dict, r: dict, senders: set) -> bool:
     """ORCH-4711, ORCH-5543: inside a ticket write, after a message of the workspaces `senders` went on ticket
     `tk` (r: its ext.relay). When the ticket answers a workspace by itself at Review and one of the senders is
     not among those it answers, it answers nobody any more and says so once: what one workspace sent is never
     told to another. Every way a message reaches a ticket calls this (put here, inbox_place.put,
-    relay._route_peer_text)."""
+    relay._route_peer_text). ORCH-5594: the same for a task a workspace handed over (relay.sync_peer_results
+    reads `several`). True when this message is what stopped the result."""
     asks = [a for a in r.get("asks") or [] if isinstance(a, dict)]
+    stopped = False
     if asks and senders - {a.get("from") for a in asks}:
         r.pop("asks")
+        stopped = True
+    handed = isinstance(r.get("message"), str) and str(r.get("from")).startswith("ws_")
+    if handed and not r.get("several") and senders - {r["from"]}:
+        r["several"] = stopped = True
+    if stopped:
         tickets.add_history(tk, BY, SEVERAL, VIA)
+    return stopped
 
 
 def put(
@@ -652,6 +665,7 @@ def put(
                     originals=True,
                     any_type=inbox_place.any_type(e, how),
                     outside=e.get("source") not in KEEPS_GUIDE_NAMES,
+                    line_by=sent_by(e),
                 )["name"]
                 res["files"].append(final)
                 attached.setdefault(e["id"], []).append(final)

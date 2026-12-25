@@ -618,7 +618,22 @@ const proofKey = (t, ev) => evidenceFile(t, ev)?.name ?? (ev.ref ? (ev.type || e
 const attachedInput = t => new Set(array(t.history).filter(e => e && /^human:/.test(String(e.by || '')) && /^Attached /.test(String(e.text || ''))).map(e => String(e.text).slice(9)));
 const allArtifactFiles = t => uniqueBy(array(artifactData.get(t.id)?.data?.files), f => f.name);
 const inputFiles = t => { const own = attachedInput(t); return allArtifactFiles(t).filter(f => own.has(f.name)); };
-const artifactFiles = t => { const own = attachedInput(t); return allArtifactFiles(t).filter(f => !own.has(f.name)); };
+// ORCH-5860: the files another workspace sent to this ticket, each with core's line for it. No helper here made them, so
+// they are no result. Older lines name the file only in "File from <name>: ... (on this ticket as <file>)"; a message
+// kept whole is named in "(shortened, the whole message is in message-<8 letters>.txt)". Only core writes these endings.
+const PEER_WHOLE = /\(shortened, the whole message is in (message-[0-9a-f]{8}\.txt)\)$/;
+function peerFiles(t) {
+  const out = new Map();
+  for (const e of array(t.history)) {
+    if (!/^agent:relay from ws_/.test(String(e?.by || ''))) continue;
+    const text = String(e.text || '').trim(), line = text.replace(PEER_LANDED, '');
+    const kept = text.startsWith('Attached ') ? [null, text.slice(9)] : text.startsWith('File from ') ? PEER_KEPT.exec(line) : PEER_WHOLE.exec(line);
+    if (kept && !out.has(kept[1])) out.set(kept[1], e);
+  }
+  return out;
+}
+const outsideFiles = t => { const theirs = peerFiles(t); return allArtifactFiles(t).filter(f => theirs.has(f.name)); };
+const artifactFiles = t => { const own = attachedInput(t), theirs = peerFiles(t); return allArtifactFiles(t).filter(f => !own.has(f.name) && !theirs.has(f.name)); };
 // Every file of the ticket the way the Files tab groups them (the results and the files its steps proved), so the
 // Overview cards and the Files tab never disagree about whether a result file exists (ORCH-184).
 const resultFiles = t => ticketFileGroups(t).flatMap(g => g.files.map(file => ({kind:g.kind, file})));
@@ -680,7 +695,8 @@ const viewerKind = name => window.FileViewer ? window.FileViewer.kindOf(name) : 
 const viewerWord = kind => window.FileViewer ? window.FileViewer.word(kind) : 'File';
 function ticketFileEntries(t) {
   // The files the person attached themselves belong in the tab and its count too (their Overview card stays), so "Files 0" never reads as lost files.
-  const mine = inputFiles(t), groups = mine.length ? [...ticketFileGroups(t), {label:'What was asked', kind:'artifacts', files:mine}] : ticketFileGroups(t);
+  const mine = inputFiles(t), theirs = outsideFiles(t), groups = [...ticketFileGroups(t), ...(mine.length ? [{label:'What was asked', kind:'artifacts', files:mine}] : []),
+    ...(theirs.length ? [{label:PEER_ROLE, kind:'artifacts', files:theirs}] : [])];
   const entries = groups.flatMap(g => g.files.map(file => fileEntry(t, g, file)));
   // A web page with its own stylesheet, script and pictures in a folder is ONE website, not four files.
   const sites = new Map(entries.filter(f => f.fileKind === 'page' && f.name.includes('/')).map(f => [f.name.slice(0, f.name.lastIndexOf('/') + 1), f]));
@@ -699,9 +715,10 @@ function ticketFileEntries(t) {
   }
   return kept;
 }
+const PEER_ROLE = 'From another workspace';
 function fileEntry(t, group, file) {
   const kind = viewerKind(file.name);
-  const role = attachedInput(t).has(file.name) ? 'Attached by you' : group.kind === 'evidence' ? 'Evidence' : 'Result', task = group.kind === 'evidence' ? group.label : '';
+  const role = attachedInput(t).has(file.name) ? 'Attached by you' : group.kind === 'artifacts' && peerFiles(t).has(file.name) ? PEER_ROLE : group.kind === 'evidence' ? 'Evidence' : 'Result', task = group.kind === 'evidence' ? group.label : '';
   const at = file.mtime ? createdText(file.mtime) : '';
   return {tid:t.id, kind:group.kind, name:file.name, size:file.size, mtime:file.mtime || '', fileKind:kind, role, task, taskN:group.kind === 'evidence' ? group.n || 0 : 0, created:at,
     title:titleOf(file), named:!!oneLineTitle(file.title),
@@ -819,7 +836,7 @@ const ticketFileCount = t => treeFileEntries(t).length;
 // preview (the list as a narrow column, the picked file large beside it, drawn by the same viewer, FileViewer.inline).
 // Built from the master's file explorer (.files, .files-mid, .files-head, .files-row, .files-preview).
 // Who added a file, in one word: You (a person attached it) or Helper (results and the files tasks proved).
-const fileWho = f => f.role === 'Attached by you' ? 'You' : 'Helper';
+const fileWho = f => f.role === 'Attached by you' ? 'You' : f.role === PEER_ROLE ? 'Another workspace' : 'Helper';
 const FILES_VIEW_KEY = 'orch.ticket.files.view';
 const filesUI = {q:'', sort:'changed', dir:-1, view:null, pick:new Map(), sub:new Map()};
 function filesView() {
@@ -841,6 +858,8 @@ const FILE_COLS = [['name', 'Name', ''], ['kind', 'Kind', 'kindcol'], ['size', '
 const FILE_LINE = /^(?:Added file|Attached) (.+)$/;
 function fileOrigin(t, f) {
   const short = shortName(f), line = array(t.history).filter(e => { const m = FILE_LINE.exec(String(e?.text || '').trim()); return m && (m[1] === f.name || m[1] === short); }).pop();
+  const theirs = f.role === PEER_ROLE ? peerFiles(t).get(f.name) : null;
+  if (theirs) return {who:ticketActor(theirs.by, undefined, t), run:null, at:timeOf(theirs.at)};
   let by = line?.by || '', at = timeOf(line?.at);
   if (!line && f.kind === 'evidence') {
     const task = array(t.checklist).find(c => array(c.evidence).some(ev => evidenceFile(t, ev)?.name === f.name));
@@ -883,6 +902,7 @@ function sortedEntries(list, origin) {
 // What a file is on this ticket, as small tags after its name.
 function fileTags(f) {
   if (f.role === 'Attached by you') return [['Added by you', '']];
+  if (f.role === PEER_ROLE) return [[PEER_ROLE, '']];
   if (f.kind === 'evidence') return [[f.taskN ? 'Evidence for task ' + f.taskN : 'Evidence', f.task ? 'Task: ' + f.task : '']];
   return [['Result', '']];
 }
@@ -894,7 +914,7 @@ function fileSections(t, all) {
   const hit = f => !q || (f.title + ' ' + f.name + ' ' + fileFromWords(f)).toLowerCase().includes(q);
   const top = all.filter(f => !under.has(f) && (hit(f) || (kids.get(f) || []).some(hit)));
   const loose = q ? [...under].filter(f => hit(f) && !top.some(o => (kids.get(o) || []).includes(f))) : [];
-  const sections = [['Result', f => f.role === 'Result'], ['Evidence for tasks', f => f.kind === 'evidence' && f.role !== 'Attached by you'], ['Added by you', f => f.role === 'Attached by you']]
+  const sections = [['Result', f => f.role === 'Result'], ['Evidence for tasks', f => f.kind === 'evidence' && f.role !== 'Attached by you'], ['Added by you', f => f.role === 'Attached by you'], [PEER_ROLE, f => f.role === PEER_ROLE]]
     .map(([label, fits]) => ({label, files:sortedEntries([...top, ...loose].filter(fits), origin)})).filter(s => s.files.length);
   return {sections, kids:f => q ? (kids.get(f) || []).filter(hit) : kids.get(f) || [], origin, count:sections.reduce((n, s) => n + s.files.length + s.files.reduce((m, f) => m + (q ? (kids.get(f) || []).filter(hit).length : (kids.get(f) || []).length), 0), 0)};
 }

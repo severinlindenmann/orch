@@ -339,7 +339,8 @@ def _kept(lines: list[str]) -> list[str]:
 def link_sent(root: Path, mid: str, ticket: str) -> dict | None:
     """ORCH-3932: give a message we sent (no ticket yet) its ticket afterwards, so an answer to it and every
     later reply find that ticket (relay._sent_ticket). Returns the entry as it is now, or None when the sent
-    log has no message `mid` (gone, or never ours). The caller holds relay.lock."""
+    log has no message `mid` (gone, or never ours). The caller holds relay.lock; the log's own lock is taken
+    inside it (ORCH-5793: a send at the same moment lost its line)."""
     path = _sent_path(root)
     if path is None or not path.is_file():
         return None

@@ -381,6 +381,9 @@ struct RequestCard: Codable, Equatable, Sendable, Identifiable {
             return Option(id: id, label: label, recommended: o["recommended"] == .bool(true))
         }
     }
+    /// Ask for changes on a review round. It goes with the person's words: without them the workspace has nothing to do
+    /// and the round ends as "No longer needed" (ORCH-5666).
+    var changesOption: Option? { isReview ? options.first { $0.label == "changes" } : nil }
     /// The workspace takes own words here (ORCH-5780); an older one never says so, then only its options answer.
     var showsWriteOwn: Bool { message.request?["free_text"] == .bool(true) && !isReview }
     /// Discard: only on a plain question of a ticket (`q<n>`), whose workspace takes it (the same mark as own words).
@@ -940,6 +943,8 @@ enum V2Build {
         if option.kind == .listed {
             a["option"] = .string(option.id); a["label"] = .string(option.label)
             if option.id == "other" { a["text"] = .string(option.label) }   // an option called "Other": read as own words
+        } else if option.kind == .own, let changes = r.changesOption {   // what should change, beside the choice (ORCH-5666)
+            a["option"] = .string(changes.id); a["label"] = .string(changes.label); a["text"] = .string(option.label)
         } else {
             a["option"] = .string("other"); a["text"] = .string(option.label)
         }

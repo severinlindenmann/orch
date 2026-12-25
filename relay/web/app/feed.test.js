@@ -118,3 +118,19 @@ test('the card of a request says what is asked without a click (ORCH-5849)', () 
   assert.doesNotMatch(other.shown, /Friday/, 'a summary that says it all keeps its details folded');
   assert.match(other.folded, /Friday/);
 });
+
+// ORCH-5666: Ask for changes on a review round goes with the person's words; without them nothing is sent.
+test('Ask for changes asks for the words and sends them in answer.text', async () => {
+  const sent = [], said = [], box = { value: '', focus() { this.focused = true; }, setAttribute() {} };
+  const m = { id: 'm_review0000000001', from: WS, chat: 'c1', kind: 'request', subtype: 'review', request: { options: [{ id: 'accept', label: 'accept' }, { id: 'changes', label: 'changes' }] } };
+  const names = ['DKEY', 'NOKEY', 'cid', 'api', 'signedBody', 'toast', 'render', 'document', 'CSS', 'Cut', 'refreshSoon', 'store'];
+  const given = [true, '', () => 'c-1', async (_m, _p, b) => { sent.push(b); }, async (b) => b, (t) => said.push(t), () => {}, { querySelector: () => box, hidden: true, addEventListener() {} }, { escape: String }, class extends Error {}, () => {}, {}];
+  const answer = new Function('R', 'DEV', 'D', ...names, SRC + "\nF.conn = 'live'; return answer;")(R, { id: 'ph_me00000001' }, { ws: [], tickets: [] }, ...given);
+  await answer(m, 'changes');
+  assert.strictEqual(sent.length, 0); assert.ok(box.focused); assert.match(said[0], /Write what should change/);
+  box.value = '  Use the new price. ';
+  await answer(m, 'changes');
+  assert.deepStrictEqual(sent[0].answer, { option: 'changes', label: 'changes', text: 'Use the new price.', client_id: 'c-1' });
+  await answer(m, 'accept');
+  assert.deepStrictEqual(sent[1].answer, { option: 'accept', label: 'accept', client_id: 'c-1' }, 'Accept takes no words');
+});

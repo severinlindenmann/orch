@@ -1475,7 +1475,7 @@ class Scheduler:
                 continue
             if tid in (skip or []):
                 continue  # started a moment ago in this pass: its claim shows next pass
-            # ORCH-5126: no message id in the reason: a page takes ids out of a line, which left "(…, )"
+            # ORCH-5126, ORCH-5760: no reason holds an id: a page takes ids out of a line, which left "(…, )"
             res = self.start_run(tid, "a message from another workspace", now)
             if res in ("started", "pending"):
                 run = str(self.last_start.get("run") or "already running")
@@ -1502,7 +1502,7 @@ class Scheduler:
             if tid in (skip or []) or tid in started or orchcli.run_running(self.root, tid) is not False:
                 continue
             note = outside_prompt("webhook", str(r.get("text") or "")) + "\n" + str(r.get("line") or "")
-            res = self.start_run(tid, f"relay webhook {mid} released", now, note)
+            res = self.start_run(tid, "a webhook call you released", now, note)
             # the note is on the ticket now: the next helper there reads it, so it is never logged twice
             orchcli.call(self.root, "relay", "webhook", "released", "--started", mid, by=False)
             if res == "started":
@@ -1532,7 +1532,9 @@ class Scheduler:
                 return None
             text = str(body.get("text", ""))
             note = outside_prompt(kind, text) if text else None
-            return tid if self.start_run(tid, f"relay {kind} {mid}", now, note) == "started" else None
+            return (
+                tid if self.start_run(tid, "a task from another workspace", now, note) == "started" else None
+            )
         if kind == "answer" and m.get("applied") is True:
             # `orch relay inbox` already applied the answer, and core resumed the agent (orch answer does);
             # a run is started here only when none runs (an answer core could not pass on).
@@ -1547,7 +1549,8 @@ class Scheduler:
                 return None  # act_on_answers handles our own failure question
             # only a person on the phone waits for a live session; a peer workspace or a subscriber does not
             phone = str(m.get("from", "")).startswith("ph_")
-            return tid if self.start_run(tid, f"relay answer {mid}", now, phone=phone) == "started" else None
+            why = "an answer from the phone" if phone else "an answer that came by relay"
+            return tid if self.start_run(tid, why, now, phone=phone) == "started" else None
         if kind == "text" and str(m.get("from", "")).startswith("ph_") and isinstance(m.get("ticket"), str):
             # a follow-up text (or one in General): the relay queued it for the agent; only an idle ticket needs a run
             tid, note = m["ticket"], str(m.get("note", ""))
@@ -1559,11 +1562,7 @@ class Scheduler:
                 return None
             # Relay already queued the reply instructions as agent input. Logging a second
             # wake-up hint would publish those instructions as helper speech in Chat.
-            return (
-                tid
-                if self.start_run(tid, f"phone text{' ' + mid if mid else ''}", now, phone=True) == "started"
-                else None
-            )
+            return tid if self.start_run(tid, "a text from the phone", now, phone=True) == "started" else None
         return None
 
     def _webhook_calls(self, calls: list[dict], now: datetime) -> list[str]:
@@ -1633,10 +1632,9 @@ class Scheduler:
         last = texts[-1]
         if len(texts) > 1:
             last += f"\n{len(texts)} different calls came together: read the {len(texts) - 1} notes before this one too."
-        first = next(iter(notes.values()))[0]
         # ORCH-4626: whatever else the ticket waits on (a time, a question) stays; a live run gets the
         # calls as new input (core answers "pending" and queues it), never a second helper
-        ok = self.start_run(tid, f"relay webhook {first}", now, last) == "started"
+        ok = self.start_run(tid, "a webhook call", now, last) == "started"
         if ok:
             old = (load_state(self.root).get(tid) or {}).get("webhook_starts") or {}
             keep = {w: old[w] for w in self._pinged_lately(tid, now)}

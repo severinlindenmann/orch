@@ -412,3 +412,5 @@ that the ticket waits and to press Start now, then "This ticket can start now." 
   to Fernscout"); what that workspace sent back is its message, with its name and a Workspace tag (master
   `.history-msg`, `.tag`). A file it sent is a file row inside that message and a row on the Files tab. Product:
   `pages/ticket.js` (`convPeer`); core puts the file on the ticket (`relay._route_peer_text`).
+- 25 Dec 2026 (ORCH-5860): on the Files tab that file is in its own group, "From another workspace", with the
+  workspace's name under Added by; it is no result of the helper here.

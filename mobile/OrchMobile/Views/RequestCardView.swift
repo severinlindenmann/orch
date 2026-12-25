@@ -98,7 +98,10 @@ struct RequestCardView: View {
     }
 
     private func optionButton(_ option: RequestCard.Option, title: String? = nil) -> some View {
-        Button(title ?? option.text) { model.chooseRequest(card, option: option) }
+        Button(title ?? option.text) {
+            // Ask for changes asks for the words first, in the message box (ORCH-5666)
+            if option.id == card.changesOption?.id { onWriteOwn(card) } else { model.chooseRequest(card, option: option) }
+        }
             .buttonStyle(ChoiceButtonStyle(primary: option.recommended)).accessibilityIdentifier("request-option-\(option.id)")
     }
 
