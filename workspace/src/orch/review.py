@@ -1230,7 +1230,9 @@ def _check_files(ticket: dict, root: Path | None) -> list[dict]:
     proved: set[str] = set()  # ORCH-3599: artifacts a step's evidence already shows (with its title)
     for c in ticket.get("checklist") or []:
         for ev in (c.get("evidence") if isinstance(c, dict) else None) or []:
-            ref = ev.get("ref") if isinstance(ev, dict) else None
+            if not isinstance(ev, dict):  # a line written by hand (ORCH-5067): no file, the list stays
+                continue
+            ref = ev.get("ref")
             if ev.get("type") == "file" and isinstance(ref, str) and ref.startswith(head):
                 name = ref[len(head) :]
                 title = ev.get("title") if isinstance(ev.get("title"), str) and ev["title"].strip() else name
@@ -2169,6 +2171,25 @@ def not_in_review(root: Path, ticket: dict) -> str:
     return _clip(f"It is not in Check any more: it is {word} now. Open the ticket to see why.", 300)
 
 
+def applies_now(ticket: dict, q: dict) -> dict:
+    """The answer that applies now: a changed answer points at its replacement (decision.replaced_by), so
+    follow that to the newest entry. The question itself when nobody changed its answer. Only a real
+    replacement is followed: an answered entry that points back (decision.replaces), as
+    tickets.record_answered writes the pair; a pointer at anything else is left alone."""
+    by_id = {x.get("id"): x for x in ticket.get("questions") or [] if isinstance(x, dict)}
+    now = by_id.get(q.get("id"), q)
+    seen = {now.get("id")}
+    while True:
+        nxt = by_id.get((now.get("decision") or {}).get("replaced_by"))
+        if not isinstance(nxt, dict) or nxt.get("id") in seen or nxt.get("answer") is None:
+            break
+        if (nxt.get("decision") or {}).get("replaces") != now.get("id"):
+            break
+        seen.add(nxt.get("id"))
+        now = nxt
+    return now
+
+
 def answered_elsewhere(root: Path, ticket: dict, q: dict, me: str = "") -> str:
     """Why a shown question card cannot be answered any more (ORCH-921): it was answered in the terminal, on
     the phone or in another tab after the page showed it. One line: what applies now, who answered and when,
@@ -2176,16 +2197,7 @@ def answered_elsewhere(root: Path, ticket: dict, q: dict, me: str = "") -> str:
     ticket is read as shown here (history.shown_ticket: a synced answer nobody verified shows as synced)."""
     from orch.net import when
 
-    ticket = history.shown_ticket(root, ticket)
-    by_id = {x.get("id"): x for x in ticket.get("questions") or [] if isinstance(x, dict)}
-    q = by_id.get(q.get("id"), q)
-    now, seen = q, {q.get("id")}
-    while True:  # the answer that applies now: follow replaced_by to the newest one
-        nxt = by_id.get((now.get("decision") or {}).get("replaced_by"))
-        if not isinstance(nxt, dict) or nxt.get("id") in seen:
-            break
-        seen.add(nxt.get("id"))
-        now = nxt
+    now = applies_now(history.shown_ticket(root, ticket), q)
     by = str(now.get("answered_by") or "")
     if me and by == me:
         who = "you"
@@ -2284,6 +2296,10 @@ def change(
     if digest is not None and tickets.question_digest(old) != digest:
         raise Refused(f"{qid} changed after it was shown. Look at the question again, then answer.")
     ownerpick.refuse_card(old, person)
+    if (old.get("decision") or {}).get("replaced_by"):
+        # ORCH-5067: refused HERE, before a merge card's pull request is merged for an answer that is
+        # then not saved (tickets.record_answered says the same under the lock)
+        raise Refused(f"{qid} was already replaced by a newer answer.")
     card = _card_of(old)
     if card.get("kind") == "run" and verdict == "ok":  # ORCH-848: changing an answer never says it ran
         from orch import runcard
