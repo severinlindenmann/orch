@@ -1966,6 +1966,9 @@ button.gtree-row:hover{background:var(--surface-2)}
 .live-pane[data-fold-left]:not([data-narrow]) .live-gwrap>.gtree>.live-fold{position:static}
 .live-msg{display:grid;gap:var(--s1);margin-top:auto;padding-top:var(--s2);border-top:1px solid var(--border)}
 /* the message box stays at the bottom of the pane while the chat above it scrolls (draft D, ORCH-695) */
+/* on a phone the field is 16 px; its hint keeps the body size, so a wider font does not wrap it onto a second line and
+   push the newest message out of the chat (ORCH-5730) */
+.live-msg textarea::placeholder{font-size:var(--fs-body)}
 /* the box inside a pane keeps its rows close (4 px), so the chat above keeps room for its newest message (ORCH-1361) */
 .live-pb[data-live-body]>.live-msg .composer-row form{gap:var(--s1)}
 .live-pb[data-live-body]>.live-msg{position:sticky;bottom:calc(-1 * var(--s3));z-index:1;padding-bottom:var(--s3);margin-bottom:calc(-1 * var(--s3));background:var(--surface)}
