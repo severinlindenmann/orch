@@ -1265,6 +1265,7 @@ function shortcutFor(e, typing, windowOpen) {
   return e.key === '/' ? 'search' : e.key === 'n' ? 'new' : '';
 }
 document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !e.defaultPrevented && route().kind === 'tickets' && bulkEscape(e.target)) { e.preventDefault(); return; }  // ORCH-5117
   const t = e.target, typing = !!(t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '')));
   const what = shortcutFor(e, typing, !!document.querySelector('dialog[open]'));
   if (!what || snapshot) return;
@@ -1645,7 +1646,8 @@ main.addEventListener('click', async event => {
   if (action === 'status-set') { await moveToLane(control.dataset.ticket, control.dataset.status, control); return; }
   if (action === 'keep-open') { control.closest('details')?.removeAttribute('open'); await keepOpen(control.dataset.ticket, control.dataset.on === '1'); return; }  // ORCH-2581
   if (action === 'bulk-set') { await bulkAction(control); return; }  // ORCH-2034: pick several (pages/tickets.js)
-  if (action === 'bulk-clear') { picked.clear(); render(); return; }
+  if (action === 'bulk-go') { bulkGo(control.dataset.ticket); return; }
+  if (action === 'bulk-clear') { bulkClear(event.detail === 0); return; }  // a mouse click never scrolls the page
   if (action === 'lane-up' || action === 'lane-down') { control.closest('details')?.removeAttribute('open'); await laneStep(control.dataset.ticket, control.dataset.lane, action === 'lane-up' ? -1 : 1); return; }
   if (action === 'view') {
     ticketView = ['board', 'calendar'].includes(control.dataset.view) ? control.dataset.view : 'list';
