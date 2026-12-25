@@ -1049,7 +1049,7 @@ def _decision(q: dict, card: dict, verdict: str, picked, note) -> dict:
     ids = _option_ids(q, card)
     choose = bool(ids)
     if picked is not None and picked not in ids:
-        raise BadVerdict(f"'{picked}' is not one of the options.")
+        raise BadVerdict(f"'{_clip(picked, 60)}' is not one of the options. Pick one the question shows.")
     changes = _what_changes(n)
     if verdict == "ok":
         if choose and picked is None:
