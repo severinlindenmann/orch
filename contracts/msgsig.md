@@ -169,7 +169,7 @@ details, links or a ticket page may not go through Apple. So a workspace also si
 `{"schema": "orch.push/1", "id", "from", "created_at", "kind", "summary"}` plus `update_title` when the message has
 `body.update.title`, signed with purpose `push` (never `msg`, so it can never pass as a message). It goes with
 `POST /v1/messages` as `push_envelope`, only to a relay that `serves` `push_copy`, and is built at each post, never
-saved. The relay takes it out before its checks, never stores it, and puts it into the push as `envelope` only when
+saved. The words are read from the message's own signed bytes after their signature checks out. The relay takes it out before its checks, never stores it, and puts it into the push as `envelope` only when
 the message itself may not ride and the signed object says exactly what the message says (compared as parsed JSON).
 The phone checks key, signature, `schema`, `id`, `from`, `kind` against the push and the age, as for a message.
 Code: `msgtrust.push_copy`, `msgv2::add_push_copy`, `PushCheck.copyText`; tests: `relay/tests/push_copy.rs`,

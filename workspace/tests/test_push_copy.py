@@ -25,9 +25,16 @@ def key(monkeypatch):
     return pub
 
 
+def sealed(tmp_path, message):
+    """`message` as the outbox holds it: with this workspace's envelope over it."""
+    out = msgtrust.seal_v2(tmp_path, message)
+    assert "envelope" in out
+    return out
+
+
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
 def test_the_copy_says_the_words_alone_and_is_signed_for_push(tmp_path, key, case):
-    env = msgtrust.push_copy(tmp_path, {**case["message"], "envelope": {}})
+    env = msgtrust.push_copy(tmp_path, sealed(tmp_path, case["message"]))
     signed = msgsig.read_envelope(env).signed
     assert json.loads(signed) == case["copy"]
     keys = [(case["message"]["from"], key)]
@@ -37,7 +44,7 @@ def test_the_copy_says_the_words_alone_and_is_signed_for_push(tmp_path, key, cas
 
 
 def test_only_a_relay_that_serves_it_gets_the_copy(tmp_path, key, monkeypatch):
-    raw = json.dumps({**CASES[0]["message"], "envelope": {}}).encode("utf-8")
+    raw = json.dumps(sealed(tmp_path, CASES[0]["message"])).encode("utf-8")
     monkeypatch.setattr(onesend, "serves", lambda root, what=onesend.FANOUT: False)
     assert relay._with_push_copy(tmp_path, raw) == raw
     monkeypatch.setattr(onesend, "serves", lambda root, what=onesend.FANOUT: what == onesend.PUSH_COPY)
@@ -50,4 +57,14 @@ def test_only_a_relay_that_serves_it_gets_the_copy(tmp_path, key, monkeypatch):
 def test_a_state_or_an_unsigned_message_has_no_copy(tmp_path, key):
     m = CASES[0]["message"]
     assert msgtrust.push_copy(tmp_path, m) is None
-    assert msgtrust.push_copy(tmp_path, {**m, "kind": "state", "envelope": {}}) is None
+    assert msgtrust.push_copy(tmp_path, {**m, "envelope": {}}) is None
+    assert msgtrust.push_copy(tmp_path, sealed(tmp_path, {**m, "kind": "state"})) is None
+
+
+def test_words_changed_beside_the_signature_are_never_signed(tmp_path, key):
+    changed = {**sealed(tmp_path, CASES[0]["message"]), "summary": "Other words"}
+    assert json.loads(msgsig.read_envelope(msgtrust.push_copy(tmp_path, changed)).signed) == CASES[0]["copy"]
+    forged = sealed(tmp_path, CASES[0]["message"])
+    other = sealed(tmp_path, {**CASES[0]["message"], "summary": "Other words"})
+    forged["envelope"] = {**forged["envelope"], "signed": other["envelope"]["signed"]}
+    assert msgtrust.push_copy(tmp_path, forged) is None
