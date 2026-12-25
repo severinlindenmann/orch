@@ -50,18 +50,20 @@ RUNS_ITSELF = (
 RUNS_ITSELF_FILES = (
     ".gitlab-ci.yml",
     "azure-pipelines.yml",
-    "Jenkinsfile",
+    "jenkinsfile",
     ".travis.yml",
     ".envrc",
     ".gitmodules",
     ".pre-commit-config.yaml",
 )
 
-STEERS = adapters.AGENT_CONTROL_NAMES | adapters.GUIDE_NAMES | {".mcp.json"}
+# no name from there in it: a text orch refuses must not cost the question
 ASK_HELD = (
-    "The helper on a spare computer changed files that can run or steer things by themselves: {names}. "
-    "Nothing was pushed. May a helper here check them and go on?"
+    "The helper on a spare computer left work here that a person should see first: {what}. Nothing was "
+    "pushed; the ticket's history says where. May a helper here check it and go on?"
 )
+RISKY = "files that can run or steer things by themselves"
+PARTLY = "only a part of it arrived"
 
 BRIEF = """You work alone on one orch ticket; nobody answers questions in this session.
 You run on a spare computer, not the one the ticket lives on. Your folder holds the project's last commit,
@@ -187,23 +189,34 @@ def brief(root: Path, tid: str, words: str, values: list[str]) -> str:
     return text
 
 
-def runs_itself(folder: Path, before: str) -> list[str]:
+def runs_itself(folder: Path, *commits: str) -> list[str]:
     """The changed paths that keep a push here: files that run by themselves or steer a helper tool that opens
-    the folder, links and nested projects."""
-    # every commit that would be pushed, not only the end result
-    out = _git(folder, "log", "--raw", "-z", "--no-renames", "--format=", f"{before}..HEAD")
+    the folder, links and nested projects. commits: git's words for which commits, every one of them, not only
+    the end result."""
+    out = _git(folder, "log", "--raw", "-z", "--no-renames", "--format=", *commits)
     parts = [p.lstrip("\n") for p in out.split("\0") if p.strip()]
     held = []
     for meta, path in zip(parts[0::2], parts[1::2], strict=False):
-        mode = meta.split()[1]  # the new mode: 120000 a link, 160000 a nested project
+        mode, low = meta.split()[1], path.casefold()  # the new mode: 120000 a link, 160000 a nested project
         if (
             mode in ("120000", "160000")
-            or path.startswith(RUNS_ITSELF)
-            or path.rsplit("/", 1)[-1] in RUNS_ITSELF_FILES
-            or STEERS & set(path.casefold().split("/"))
+            or low.startswith(RUNS_ITSELF)
+            or low.rsplit("/", 1)[-1] in RUNS_ITSELF_FILES
+            or adapters.STEERING_NAMES & set(low.split("/"))
         ):
             held.append(path)
     return held
+
+
+def _hold(root: Path, tid: str, folder: Path, held: list[str]) -> None:
+    """A question that keeps every helper off this folder until a person answered. Refused: the caller leaves
+    the ticket Working, which nothing starts by itself."""
+    say(f"not pushed; look at it in {folder} first: {', '.join(held[:10]) or PARTLY}")
+    with contextlib.suppress(Refused, ValueError):  # names from there: orch may refuse them
+        tickets.log(root, tid, f"Held in {folder}: {', '.join(held[:5]) or PARTLY}"[:400], BY)
+    yes = "Yes, check it and go on"
+    what = RISKY if held else PARTLY
+    tickets.ask(root, tid, ASK_HELD.format(what=what), [yes, "No, leave it to me"], yes, BY)
 
 
 def _read(out: Path | None, name: str, limit: int = 20000) -> str:
@@ -319,6 +332,7 @@ def start(root: Path, job: Job, began: Callable[[], None] | None = None) -> int:
     was = tickets.load(root, tid).get("status")
     rec, _ = runs.claim_routed(root, tid, BY, agent, "oneshot", pid=os.getpid())
     got: dict = {}
+    stay = False  # Working stays: the work is to be held and the question could not be asked
     try:
         # it works elsewhere: it takes none of the helper places here (runs_live.oneshot_alive)
         runs.set_process(root, tid, rec["run"], os.getpid(), spare=True)
@@ -330,20 +344,19 @@ def start(root: Path, job: Job, began: Callable[[], None] | None = None) -> int:
             secrets_in[job.key[0]] = sign_in(root, rec["run"], tid, job.key[1])
         prompt = brief(root, tid, job.words, [*values, *secrets_in.values()])
         before = _git(folder, "rev-parse", "HEAD").strip()
-        # what a push would show others, also commits an earlier run left in this copy
-        since = _git(folder, "merge-base", f"origin/{job.base}", "HEAD").strip() if job.base else before
         key = str(tickets.load(root, tid).get("key") or tid)
         rc = spare.run(
             folder, job.command, prompt.encode(), job.env, key, got=got, secrets_in=secrets_in, began=began
         )
         made = _git(folder, "rev-parse", "HEAD").strip() != before
         url = None
-        held = runs_itself(folder, since) if made else []
-        if held:
-            say(f"not pushed: the commits change {', '.join(held[:5])}. Read them in {folder} first.")
-            names = ", ".join(held[:3]) + (f" and {len(held) - 3} more" if len(held) > 3 else "")
-            yes = "Yes, check them and go on"
-            tickets.ask(root, tid, ASK_HELD.format(names=names[:150]), [yes, "No, leave it to me"], yes, BY)
+        # with a push: all it would add to origin, also commits an earlier run left in this copy
+        which = ("HEAD", "--not", "--remotes=origin") if job.push else (f"{before}..HEAD",)
+        held = runs_itself(folder, *which) if made else []
+        if held or (got.get("kept") and (made or _git(folder, "status", "--porcelain").strip())):
+            stay = True
+            _hold(root, tid, folder, held)
+            stay = False
         elif made and job.push and "out" in got:  # only when all of its work arrived
             url = pull_request(folder, got.get("out"), job.base)
         record(root, tid, got.get("out"), url, rc)
@@ -355,8 +368,9 @@ def start(root: Path, job: Job, began: Callable[[], None] | None = None) -> int:
     finally:
         with contextlib.suppress(Refused, OSError):
             runs.release(root, tid, rec["run"])
-        with contextlib.suppress(Refused, OSError, ValueError):
-            _back_in_line(root, tid, "ready" if got.get("began") else was)
+        if not stay:
+            with contextlib.suppress(Refused, OSError, ValueError):
+                _back_in_line(root, tid, "ready" if got.get("began") else was)
 
 
 def main(argv: list[str] | None = None) -> int:

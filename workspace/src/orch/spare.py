@@ -478,7 +478,15 @@ def replay(top: Path, back: Path) -> int:
     """Make the session's commits again in this folder, in order; how many. Raises ValueError or Refused at
     the first one that does not fit (the ones before it stay)."""
     done = 0
-    for d in sorted(p for p in back.iterdir() if p.is_dir()):
+    commits = sorted(p for p in back.iterdir() if p.is_dir())
+    for d in commits:  # every name of every commit first: a bad one means nothing at all is written
+        with tarfile.open(d / "files.tar") as tar:
+            for m in tar:
+                _safe_rel(m.name)
+        for x in (d / "deleted").read_text(encoding="utf-8").split("\0"):
+            if x:
+                _safe_rel(x)
+    for d in commits:
         gone = [str(_safe_rel(x)) for x in (d / "deleted").read_text(encoding="utf-8").split("\0") if x]
         for part in _chunks(gone):
             rc, _, err = _git(["rm", "-q", "-r", "--ignore-unmatch", "--", *map(_literal, part)], top)
@@ -618,7 +626,8 @@ def run(
     began: Callable[[], None] | None = None,
 ) -> int:
     """The session's exit code. `got["out"]` gets the folder with its `.spare-out` files, when it left any,
-    and `got["began"]` is True once a computer took it (`began` is called then). secrets_in: variables handed
+    and `got["began"]` is True once a computer took it (`began` is called then), `got["kept"]` when not
+    all of its work arrived. secrets_in: variables handed
     over by value (a sign-in from the key store, on an account the caller checked); this program's own
     environment never holds them."""
     top = _top(cwd)
@@ -696,6 +705,8 @@ def run(
                 return RC_KEY
             except (Refused, ValueError, OSError, tarfile.TarError) as e:
                 kept = True
+                if got is not None:
+                    got["kept"] = True
                 what = f"a file name that may not be written here: {e}" if type(e) is ValueError else str(e)
                 say(
                     f"not all of the session's work is here: {what}. It is kept on "

@@ -79,6 +79,18 @@ GUIDE_FILES = ("AGENTS.md", "CLAUDE.md")
 # Every file name (case-folded) an agent tool reads as its own guide, in any folder it works in.
 GUIDE_NAMES = AGENT_CONTROL_NAMES | {g.lower() for g in GUIDE_FILES} | {"agents.override.md", "gemini.md"}
 
+# Every name (case-folded path component) that can steer an agent tool which opens the folder: what came back
+# from another computer with one of these waits for a person (spare_ticket.runs_itself).
+STEERING_NAMES = GUIDE_NAMES | {
+    ".agents",
+    ".cursor",
+    ".cursorrules",
+    ".gemini",
+    ".mcp.json",
+    ".windsurf",
+    ".windsurfrules",
+}
+
 
 def outside_name(name: str) -> str:
     """The name a file from outside is saved under: one an agent tool would read as its guide gets

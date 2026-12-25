@@ -15,6 +15,7 @@ import pytest
 from test_spare import SSH
 
 from orch import runs, spare, spare_ticket, tickets, worktrees
+from orch.errors import Refused
 
 pytestmark = pytest.mark.skipif(
     os.name == "nt" or not shutil.which("git") or not shutil.which("tar"), reason="needs sh, git and tar"
@@ -99,6 +100,39 @@ def test_the_work_is_pushed_and_the_ticket_says_it_was_reported(world, monkeypat
     assert runs.read(proj, tid) is None  # the claim is over
 
 
+def t_status(proj, tid):
+    return tickets.load(proj, tid)["status"]
+
+
+def test_held_work_never_goes_back_in_line_without_its_question(world, monkeypatch):
+    _, proj, _, tid = world
+
+    def refused(*a, **kw):
+        raise Refused("no")
+
+    monkeypatch.setattr(tickets, "ask", refused)
+
+    assert start(world, monkeypatch, "--push", how="ci") == spare.RC_HOLD
+
+    assert t_status(proj, tid) == "active" and runs.read(proj, tid) is None
+
+
+def test_work_that_arrived_in_part_is_held_too(world, monkeypatch):
+    _, proj, origin, tid = world
+    real = spare.replay
+
+    def broken(top, back):
+        real(top, back)
+        raise Refused("the disk is full")
+
+    monkeypatch.setattr(spare, "replay", broken)
+
+    start(world, monkeypatch, "--push")
+
+    (q,) = tickets.load(proj, tid)["questions"]
+    assert spare_ticket.PARTLY in q["text"] and git(origin, "for-each-ref", "refs/heads/orch") == ""
+
+
 def test_files_that_run_by_themselves_are_not_pushed(world, monkeypatch, capsys):
     fake, proj, origin, tid = world
 
@@ -106,7 +140,7 @@ def test_files_that_run_by_themselves_are_not_pushed(world, monkeypatch, capsys)
 
     assert ".github/workflows/x.yml" in capsys.readouterr().err
     (q,) = tickets.load(proj, tid)["questions"]  # no helper goes on in that folder before a person said so
-    assert ".github/workflows/x.yml" in q["text"] and q.get("answer") is None
+    assert "by themselves" in q["text"] and q.get("answer") is None and t_status(proj, tid) == "waiting"
     assert git(origin, "for-each-ref", "refs/heads/orch") == "" and not (fake / "gh.log").exists()
     t = tickets.load(proj, tid)
     assert not t["checklist"][0].get("done") and t["status"] != "review"

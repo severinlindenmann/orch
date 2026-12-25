@@ -229,7 +229,15 @@ def test_a_helper_cannot_ask_for_it_and_only_a_token_is_a_sign_in(setup, monkeyp
 
 
 @pytest.mark.parametrize(
-    "path", [".claude/settings.json", "docs/AGENTS.md", ".github/workflows/x.yml", "a.mcp.json"]
+    "path",
+    [
+        ".claude/settings.json",
+        ".GitHub/workflows/x.yml",
+        ".agents/skills/x/SKILL.md",
+        "docs/AGENTS.md",
+        ".github/workflows/x.yml",
+        "a.mcp.json",
+    ],
 )
 def test_files_that_steer_a_helper_are_held(tmp_path, path):
     git(tmp_path, "init", "-q")
@@ -251,4 +259,4 @@ def test_files_that_steer_a_helper_are_held(tmp_path, path):
     git(tmp_path, "add", "-f", ".")
     git(tmp_path, *me)
 
-    assert spare_ticket.runs_itself(tmp_path, "HEAD~1") == ([] if path == "a.mcp.json" else [path])
+    assert spare_ticket.runs_itself(tmp_path, "HEAD~1..HEAD") == ([] if path == "a.mcp.json" else [path])
