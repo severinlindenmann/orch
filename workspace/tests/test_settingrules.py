@@ -76,6 +76,17 @@ def test_only_a_person_changes_safety_rules(proj, run, key, value):
     assert run("config", "set", key, value, *P)[0] == 0
 
 
+def test_use_of_the_weekly_budget_is_a_limit_a_helper_may_only_lower(proj, run):
+    """ORCH-5017: Settings > Limits sets it, so the table lists it with its value; the command keeps its own refusal."""
+    row = next(r for r in settingrules.table(proj) if r["key"] == "workflow.budget_cap_percent")
+    assert row["rule"] == settingrules.STRICTER and row["value"] == 100
+    assert run("config", "set", "workflow.budget_cap_percent", "80", *H)[0] == 0
+    assert run("config", "set", "workflow.budget_cap_percent", "90", *H)[0] == 2
+    assert config.budget_cap_percent(proj) == 80
+    assert run("config", "set", "workflow.budget_cap_percent", "90", *P)[0] == 0
+    assert next(r for r in settingrules.table(proj) if r["key"] == "workflow.budget_cap_percent")["value"] == 90
+
+
 def test_helper_setting_is_open(proj, run):
     assert run("config", "set", "workflow.decision_first", "on", *H)[0] == 0
     assert config.decision_first_on(proj)

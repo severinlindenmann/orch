@@ -1447,7 +1447,7 @@ def _space_lead(root: Path, sp: dict) -> dict | None:
 
 
 def load_places(root: Path) -> dict | None:
-    """{held, max}: the helpers holding a place against Settings > Helper > Helpers at once, as the core checks the
+    """{held, max}: the helpers holding a place against Settings > Limits > Never more than, as the core checks the
     limit (runs_live.places). None with an older core or an unreadable run folder: the page counts as before."""
     try:
         from orch import runs_live
@@ -2432,7 +2432,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "people_list": person_list(root),  # Settings, People: the workspace's person list (orch people)
         "agents_may_finish": agents_may_finish(root),
         "release_merge_on": release_merge_on(root),  # Settings: "Merge releases without my click"
-        "prepare_on_save": prepare_on_save_on(root),  # Settings: "Prepare tickets when I save" (ORCH-741)
+        "prepare_on_save": prepare_on_save_on(root),  # Settings > Limits: "Prepare new tickets when I save" (ORCH-741)
         "prepare_daily_limit": prepare_daily_limit(root),
         "prepare_cost": _prepare_cost(root),  # ORCH-3411: "about $0.50", next to the switch and on New ticket
         "auto_reviewer_on": auto_reviewer_on(root),  # ORCH-424: new tickets start without human review
@@ -2445,7 +2445,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "pull_requests": _has_pull_requests(root, rows),
         "copies": copies_mode(root),
         "copies_max": copies_max(root),
-        "live_max": live_max(root),  # Settings > Helper > Helpers at once: None = no limit (the default)
+        "live_max": live_max(root),  # Settings > Limits > Never more than: None = no limit (the default)
         "setting_rules": _setting_rules(root),  # ORCH-4150: who may change each setting, and its value
         "ask_when": _ask_when(root),  # ORCH-4150: When helpers ask you
         "helpers_now": _helpers_now(root),  # ORCH-4530: Now: 2 of 3 working, 1 in line: why

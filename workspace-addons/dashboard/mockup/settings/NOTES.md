@@ -52,6 +52,22 @@
 - Every page here is the product as it renders (click-through demo, 15 Dec) put into the mockup shell, with the
   workspace called Demo; the drafts that led here are in `draft-4146/`.
 
+## Limits: one name per setting, every cap in three cards (ORCH-5017, option A)
+
+- `settings-limits.html` has three cards under one line ("Every cap in one place. A helper may lower these; only you
+  raise them." said once, no "who may change it" line under each row): **Helpers** (Helpers working at once with its
+  "Now:" line, Never more than, Start tickets by themselves), **Money** (Use of the weekly budget with the week's use,
+  Where each account stops with Open Usage, Prepare new tickets when I save, Tickets prepared per day) and **This
+  computer** (Background tasks, Close a quiet live session after; Writes to GitHub per hour only with Pull requests
+  on, not in this demo). This replaces the layout notes of ORCH-4530 and ORCH-4150 below for the Limits page.
+- "Where each account stops" is a row with one line and the button Open Usage: the stops are set in one place, Change
+  rules on the Usage page (owner, ORCH-4914), so Limits holds no field for them. The prepare switch left Your helper
+  (`settings-helper.html`), which now ends with one line that points to Limits.
+- The five names are the same on Tickets > Queue (`board/queue.js`), in the core's refusals and in `docs/wording.md`:
+  Helpers working at once, Never more than, Start tickets by themselves, Prepare new tickets when I save, Use of the
+  weekly budget. "Helpers at once", "Start waiting tickets by budget", "Prepare tickets when I save" and "Prepare new
+  tickets right away" are gone.
+
 ## Helpers working at once (ORCH-4530, the owner's pick A)
 
 - Limits starts with one card after the budget: **Helpers working at once** (1 to 20, default 3: everything orch

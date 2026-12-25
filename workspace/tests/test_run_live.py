@@ -372,13 +372,13 @@ def test_stop_ends_the_session_and_the_agent_but_keeps_the_work(proj, run, lab):
 def test_a_set_limit_of_four_and_the_fifth_starts_when_one_closes(proj, run, lab, tmp_path, monkeypatch):
     _fake_claude(tmp_path, monkeypatch)
     _claude_live(proj)
-    config.set_live_max(proj, "4")  # Settings > Helper > Helpers at once
+    config.set_live_max(proj, "4")  # Settings > Limits > Never more than
     ids = [_ticket(run, f"T{i}") for i in range(5)]
     for tid in ids[:4]:
         assert run("run", "start", tid)[0] == 0
     code, out, err = run("run", "start", ids[4], "--json")
     assert code == 2 and json.loads(out)["pending"] is True and "4 helpers are working at once" in err
-    assert "Settings > Limits > Helpers at once" in err and "orch run stop" not in err
+    assert "Settings > Limits > Never more than" in err and "orch run stop" not in err
     assert runs.read(proj, ids[4]) is None
     assert [i["via"] for i in runs.undelivered(proj, ids[4])] == ["slots"]
     assert run("run", "stop", ids[0])[0] == 0  # a slot opens: the waiting ticket starts
