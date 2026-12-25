@@ -74,7 +74,8 @@ try {
     const call = async (method, p, body) => (await fetch(DIRECT + p, { method, headers: { 'X-Orch-Workspace': id, Authorization: 'Bearer ' + a.token, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) })).json().catch(() => null);
     await call('GET', '/v1/whoami'); await admin('PUT', `/admin/api/workspaces/${id}/web-app`, { on: true });
     const read = async () => { for (;;) { const r = await call('GET', '/v1/inbox'), items = (r.items || r).map((i) => i.message || i); if (!items.length) return got; got.push(...items.map((m) => (m.body && m.body.text) || '')); await call('POST', '/v1/inbox/ack', { ids: items.map((m) => m.id) }); } };
-    return { id, read };
+    const say = async (text) => { const r = await call('POST', '/v1/messages', { schema: 'orch.msg/1', id: 'm_' + crypto.randomBytes(8).toString('hex'), from: id, to: 'phones', type: 'text', created_at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), body: { text } }); if (!r || r.error) throw new Error('say: ' + JSON.stringify(r)); };
+    return { id, read, say };
   };
   const ws = await desk('Offer desk'), other = await desk('Front desk'), mia = await makePerson('Mia', { [ws.id]: 'member', [other.id]: 'member' });
 
@@ -109,7 +110,28 @@ try {
   await page.screenshot({ path: OUT + '/badline-1-waiting-390.png' });
   line.mode = 'ok'; const see = await arrived('Off', off, 'no connection, then back');
   await page.screenshot({ path: OUT + '/badline-2-back-390.png' });
-  known(see.join('|') === off.join('|'), 'ORCH-5844', 'texts that went out together show in the order they were written');
+  must(see.join('|') === off.join('|'), 'texts that went out together show in the order they were written');
+  await page.reload(); await page.locator('body[data-state=app]').waitFor(); await chat(ws); await until(async () => (await shown('Off')).length === 3);
+  must((await shown('Off')).join('|') === off.join('|'), 'and still so after the page is loaded again');
+
+  // 2b. more than 100 newer texts from everywhere: the person's own older ones come back when they scroll up (ORCH-5844)
+  for (let i = 1; i <= 130; i++) await ws.say(`Flood ${i}`);
+  await page.reload(); await page.locator('body[data-state=app]').waitFor(); await chat(ws);
+  must(await until(async () => (await shown('Flood')).length === 100), 'the chat opens with the newest 100 texts');
+  must((await shown('Off')).length === 0 && await page.locator('[data-older]').isVisible(), 'older ones are behind Earlier messages');
+  const pane = page.locator('#b-thread .b-scroll'), top = () => pane.evaluate((el) => el.scrollTop);
+  must(await until(async () => (await top()) > 1000), 'the chat opens at its end');
+  Object.assign(line, { delay: 1500, only: '/v1/phone/messages' });
+  await pane.evaluate((el) => { el.scrollTop = 0; });
+  must(await until(async () => (await page.locator('[data-older]').innerText()) === 'Loading earlier messages…', 1400), 'the row says that it loads');
+  for (const [w, h] of [[1920, 1080], [1280, 800], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); await pane.evaluate((el) => { el.scrollTop = 0; }); await page.screenshot({ path: OUT + `/badline-2b-loading-${w}.png` }); }
+  Object.assign(line, { delay: 0, only: null });
+  must(await until(async () => (await shown('Off')).join('|') === off.join('|')), 'scrolling up brings the older ones back, in order');
+  const flood = await shown('Flood'); must(flood.length === 130 && flood[0] === 'Flood 1' && flood[129] === 'Flood 130', 'and nothing between is missing or out of order');
+  must((await top()) > 300, 'what the person was reading stays in view');
+  await page.screenshot({ path: OUT + '/badline-2b-earlier-390.png' });
+  await ws.say('Flood 131'); must(await until(async () => (await shown('Flood')).length === 131), 'a new text comes in'); must((await shown('Off')).length === 3, 'and the older ones stay');
+  await page.locator('[data-back]').first().click(); await chat(ws);
 
   // 3. the relay is killed and started again
   await kill(); await send('Kill: call the supplier'); must(await until(async () => (await waiting()) === 1), 'relay killed: the text waits in the chat');

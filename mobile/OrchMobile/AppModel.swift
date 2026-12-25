@@ -190,6 +190,10 @@ final class AppModel {
     private(set) var held: [String: [PhoneMessage]] = [:]
     /// Ids of messages refused per workspace (a wrong, missing or changed signature, or the relay's copy differs).
     private(set) var notValid: [String: Set<String>] = [:]
+    /// Ids of messages per workspace that only "Accepted workspaces only" holds back (ORCH-5621): no envelope, from a
+    /// workspace the person has not accepted (an older orch). Nothing was changed, so they are counted apart from
+    /// `notValid`, and turning the switch off empties the count.
+    private(set) var needsUpdate: [String: Set<String>] = [:]
     /// "Accepted workspaces only" (Settings, ORCH-2517; contracts/msgsig.md): this phone's own switch, kept on this
     /// phone. On: a message without an envelope is not shown, from any workspace. No relay and no message can change
     /// it, only the person.
@@ -891,6 +895,9 @@ final class AppModel {
     private var firstSeen: [String: Date] = [:]
     private var arrival: [String: Int] = [:]
     private var arrivalCounter = 0
+    /// A text's place among those of the same second, oldest first, as the relay lists them (ORCH-5844): its times have
+    /// whole seconds, so texts that went out together had only their random ids to go by.
+    private var placeInSecond: [String: Int] = [:]
 
     private func rebuildGroups() {
         let sp = PerfSignpost.begin("AppModel.rebuildGroups"); defer { PerfSignpost.end(sp) }
@@ -942,7 +949,7 @@ final class AppModel {
                 if !(held[m.workspaceId]?.contains { $0.id == m.id } ?? false) { held[m.workspaceId, default: []].append(s) }
                 return nil
             default:
-                notValid[m.workspaceId, default: []].insert(m.id)
+                countNotShown(m.id, in: m.workspaceId, heldBackOnly: m.message.envelope == nil && accepted[m.message.from] == nil)
                 return nil
             }
         }
@@ -960,9 +967,21 @@ final class AppModel {
             case (.ok, let s?), (.unsigned, let s?): return Question(message: s, workspaceName: q.workspaceName)
             case (.held, _): return nil
             default:
-                notValid[q.message.from, default: []].insert(q.id)
+                countNotShown(q.id, in: q.message.from, heldBackOnly: q.message.envelope == nil && accepted[q.message.from] == nil)
                 return nil
             }
+        }
+    }
+
+    /// Counts a message that is not shown (ORCH-5621). `heldBackOnly`: it has no envelope and its workspace is not
+    /// accepted, so only the switch holds it back (without the switch it would show) and it is not "changed".
+    /// Everything else (a wrong or changed envelope, or none from an accepted workspace) is not valid.
+    private func countNotShown(_ id: String, in workspaceId: String, heldBackOnly: Bool) {
+        if heldBackOnly {
+            needsUpdate[workspaceId, default: []].insert(id)
+        } else {
+            notValid[workspaceId, default: []].insert(id)
+            if needsUpdate[workspaceId]?.remove(id) != nil, needsUpdate[workspaceId]?.isEmpty == true { needsUpdate[workspaceId] = nil }
         }
     }
 
@@ -985,6 +1004,8 @@ final class AppModel {
             messages = messages.filter { $0.fromPhone || $0.message.envelope != nil }
             questions = questions.filter { $0.message.envelope != nil }
             questionLog = questionLog.filter { $0.value.message.envelope != nil }
+        } else {
+            needsUpdate = [:]   // the switch alone held these back: they show with the refresh below
         }
         revision &+= 1
         Task { await refresh() }
@@ -1024,6 +1045,14 @@ final class AppModel {
 
     private func merge(_ items: [PhoneMessage]) {
         let sp = PerfSignpost.begin("AppModel.merge"); defer { PerfSignpost.end(sp) }
+        // The page's last second may go on in the next page: there a place already known stays.
+        var places: [String: Int] = [:], moved = false
+        for m in items.reversed() {
+            let at = m.message.createdAt, n = places[at, default: 0]
+            places[at] = n + 1
+            if let old = placeInSecond[m.id], old == n || at == items.last?.message.createdAt { continue }
+            if placeInSecond.updateValue(n, forKey: m.id) != nil { moved = true }
+        }
         let items = checked(items)
         for m in items.reversed() where arrival[m.id] == nil {
             arrival[m.id] = arrivalCounter
@@ -1034,7 +1063,7 @@ final class AppModel {
         // `messages` is sorted newest first; a poll that brings nothing new costs one dictionary lookup per item.
         var index = [String: Int](minimumCapacity: messages.count)
         for (i, m) in messages.enumerated() { index[m.id] = i }
-        var next = messages, touched: [PhoneMessage] = [], needsFullSort = false
+        var next = messages, touched: [PhoneMessage] = [], needsFullSort = moved
         var pendingInserts: [String: PhoneMessage] = [:]
         for m in items {
             if let i = index[m.id] {
@@ -1043,8 +1072,10 @@ final class AppModel {
                 next[i] = m; touched.append(m)
             } else { pendingInserts[m.id] = m }          // the last copy of an id in `items` wins
         }
-        if touched.isEmpty && pendingInserts.isEmpty { return }
-        func before(_ a: PhoneMessage, _ b: PhoneMessage) -> Bool { (a.message.createdAt, a.id) > (b.message.createdAt, b.id) }
+        if touched.isEmpty && pendingInserts.isEmpty && !moved { return }
+        func before(_ a: PhoneMessage, _ b: PhoneMessage) -> Bool {
+            (a.message.createdAt, placeInSecond[a.id] ?? 0, a.id) > (b.message.createdAt, placeInSecond[b.id] ?? 0, b.id)
+        }
         for m in pendingInserts.values {
             var lo = 0, hi = next.count
             while lo < hi { let mid = (lo + hi) / 2; if before(next[mid], m) { lo = mid + 1 } else { hi = mid } }
@@ -1217,7 +1248,7 @@ final class AppModel {
     /// Only the "Got it" lines, for the sent screen.
     func refreshUpdates() async {
         if let u = try? await client.updates() {
-            updates = u
+            if updates != u { updates = u }   // the same list again must not empty every prepared list (ORCH-4238)
             for qid in QuestionClosing.closedByTicket(questions: questions, updates: u, answers: answers, pending: Set(pendingAnswers.keys)) {
                 answers[qid] = ""; markAnsweredElsewhere(qid)
             }
@@ -1810,7 +1841,7 @@ final class AppModel {
         readState = ReadState(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)
         UserDefaults.standard.removeObject(forKey: HiddenQuestions.defaultsKey); NotificationCenter.default.post(name: .orchPhoneReset, object: nil)
-        held = [:]; notValid = [:]; verdicts.clear(); credentials = nil; invite = nil; inviteState = .none; incomingInvite = nil; inviteNeedsReplacement = false; workspaces = []; questions = []; questionLog = [:]; path = []; messages = []; updates = []; answers = [:]; answerSentAt = [:]; answeredElsewhere = []; answeredElsewhereAt = [:]; takenBackRefused = []; hasLoaded = false
+        held = [:]; notValid = [:]; needsUpdate = [:]; verdicts.clear(); credentials = nil; invite = nil; inviteState = .none; incomingInvite = nil; inviteNeedsReplacement = false; workspaces = []; questions = []; questionLog = [:]; path = []; messages = []; updates = []; answers = [:]; answerSentAt = [:]; answeredElsewhere = []; answeredElsewhereAt = [:]; takenBackRefused = []; hasLoaded = false
         pairedWorkspaces = []; lastUpdated = nil; message = nil; transportDown = false; tab = .chats; phase = .onboarding
         forgetWaiting()
     }
