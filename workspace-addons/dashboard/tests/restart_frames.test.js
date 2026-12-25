@@ -96,10 +96,10 @@ function retryEnv() {
   env.skeletons = [];
   env.loaded = new Set(['/addon/insights/#orch-frame=x']);
   const classes = new Set();
-  env.frame = {isConnected:true, contentWindow:{}, classes, classList:{add:c => classes.add(c)}, getAttribute:() => '/addon/insights/#orch-frame=x',
+  env.frame = {isConnected:true, contentWindow:{}, classes, classList:{add:c => classes.add(c), remove:c => classes.delete(c)}, getAttribute:() => '/addon/insights/#orch-frame=x',
     before:n => env.skeletons.push(n), replaceWith:() => { env.replaced++; }};
   const document = {querySelector:() => env.skeletons[0] || null, querySelectorAll:() => ({forEach:f => { env.skeletons.splice(0).forEach(f); }})};
-  new Function('globalThis', 'snapshot', 'frameShown', 'route', 'pageFrame', 'setTimeout', 'document', 'framesLoaded', 'skeletonFor', chunk)(
+  env.painted = new Function('globalThis', 'snapshot', 'frameShown', 'route', 'pageFrame', 'setTimeout', 'document', 'framesLoaded', 'skeletonFor', chunk + '\nreturn framePainted;')(
     {addEventListener:(n, f) => { if (n === 'message') env.listener = f; }}, false, () => env.frame,
     () => ({kind:'page', id:'insights', path:'', hash:env.hash}), () => ({}), f => env.timers.push(f), document, env.loaded,
     () => ({dataset:{}, remove() {}}));
@@ -152,4 +152,20 @@ test('a pass asked of the old run and answered after the restart is not used', a
   await new Promise(done => setTimeout(done, 0));
   await env.settle();
   assert.equal(env.api.framePass('insights').pass, 'n'.repeat(43));
+});
+
+test('the load of the starting page keeps the skeleton, the load of the real page takes it away', () => {
+  const env = retryEnv(), src = env.frame.getAttribute('src');
+  env.send({orch:'frame-starting'});  // the message comes first, then the frame's load
+  env.painted(env.frame, src);
+  assert.equal(env.skeletons.length, 1);
+  assert.ok(env.frame.classes.has('embed-loading'));
+  assert.ok(!env.loaded.has(src));
+  env.tick();
+  env.frame = {...env.frame};  // the next try: the add-on page itself
+  env.skeletons.push({remove() {}});
+  env.painted(env.frame, src);
+  assert.equal(env.skeletons.length, 0);
+  assert.ok(!env.frame.classes.has('embed-loading'));
+  assert.ok(env.loaded.has(src));
 });

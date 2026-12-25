@@ -42,6 +42,7 @@
   const DOES = { start_ticket: 'start a ticket here', make_ticket: 'make a ticket here', open_chat: 'open a chat with you' };
   const DOING = { start_ticket: 'start tickets', make_ticket: 'make tickets', open_chat: 'open chats' };
   function senderName(m) {
+    if (isDev(m.from) && !isMine(m.from)) return SOMEONE;
     if (isDev(m.from)) return m.via && m.via.by === 'browser' ? 'A browser of yours' : 'Your phone';
     const w = wsById(m.from);
     // the relay names the sender even when it is not on this browser's list; an older relay does not

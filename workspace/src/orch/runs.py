@@ -57,7 +57,7 @@ FINISHED = ("review", "done", "dropped")  # as runs_live.FINISHED
 LOCK_STALE_SECONDS = 30
 MAX_DRAIN_TURNS = 10
 HANG_AGAIN = (
-    "The agent hung before it could read the latest input; it is delivered again after a hang with the next "
+    "The helper hung before it could read the latest input; it is delivered again after a hang with the next "
     "start. Check if it already acted on it."
 )
 NOT_STARTED = "orch could not start the agent: "  # how a turn whose program never started begins (rc 127)
@@ -868,7 +868,7 @@ def _busy(rec: dict, why: str, queued: bool) -> Busy:
 
     when = net.when(rec.get("started_at"))  # local time, like orch run status
     return Busy(
-        f"An agent is already working on this ticket (started by {rec.get('by', 'someone')} {when}). "
+        f"A helper is already working on this ticket (started by {rec.get('by', 'someone')} {when}). "
         f"{why}".strip(),
         {
             "holder": {"by": rec.get("by"), "run": rec.get("run")},
@@ -942,7 +942,7 @@ def claim(
                     why = f'To give it more work: orch run send {_ref(ticket, tid)} "<what to do>"'
                 elif isinstance(cur.get("pid"), int):
                     why = (
-                        "Your request is saved; it goes in when the agent is done. "
+                        "Your request is saved; it goes in when the helper is done. "
                         f'To give it new information now: orch run send {_ref(ticket, tid)} "<text>"'
                     )
                 else:  # a claim made by hand (orch run claim): no process of orch's to look at (#2055)
@@ -1562,7 +1562,7 @@ def start_failure_reason(root: Path, rec: dict) -> str:
     with contextlib.suppress(Exception):
         binary = (adapters.load(name, root).get("detect") or {}).get("binary")
         if binary and not adapters.find_binary(binary):
-            return "agent command not found"
+            return "helper command not found"
     tail = ""
     log = rec.get("log")
     if log:
@@ -1673,7 +1673,7 @@ def check_start_timeout(root: Path, tid: str, at: float | None = None) -> str | 
         if rec.get("mode") == "live" and _live_pane_has_output(root, tid, rec, at):
             return None
         reason = start_failure_reason(root, rec)
-        text = f"Couldn't start the agent: {reason}"
+        text = f"Couldn't start the helper: {reason}"
         with locked(root, tid):  # decide and release in one step: a run that got its agent meanwhile stays
             cur = read(root, tid)
             if not cur or cur["run"] != rec["run"] or not _stuck(cur, at):
@@ -1771,7 +1771,7 @@ def _say_start_failed(root: Path, tid: str, rec: dict, text: str) -> None:
         with contextlib.suppress(OSError), open_log(root / rec["log"]) as f:
             f.write((text + "\n").encode("utf-8"))
             if detail:  # the agent's own last line, for the person who opens this log: redacted
-                f.write(("orch: the agent's last line was: " + detail + "\n").encode("utf-8"))
+                f.write(("orch: the helper's last line was: " + detail + "\n").encode("utf-8"))
     with contextlib.suppress(Exception):
         tickets.log(root, tid, text, "orch")
     if rec.get("prepare"):  # Prepare fails quietly: the ticket stays in Backlog as saved (ORCH-738)
@@ -3054,12 +3054,12 @@ def start(
         mode = "live" if live_ok else "oneshot"
         if not live_ok and a["capabilities"].get("interactive_tmux") and os.name != "nt":
             notes.append(
-                "tmux is not installed, so the agent works one step at a time: watch it in Focus. "
+                "tmux is not installed, so the helper works one step at a time: watch it in Focus. "
                 "For a live session you can open, install tmux (on a Mac: brew install tmux)."
             )
     elif mode == "live" and not live_ok:
         notes.append(
-            "A live session needs tmux and an agent that can run interactively; working one turn at a time."
+            "A live session needs tmux and a helper that can run interactively; working one turn at a time."
         )
         mode = "oneshot"
     # why a one-step run has no terminal to watch, on its record for every start (dashboard, CLI, Focus,
@@ -3896,7 +3896,7 @@ def _wrap(
         )
         if flags.get("hung"):  # no sign of life: stop it and start fresh once (its session was never saved)
             with contextlib.suppress(Exception):
-                said = f"The agent showed no sign of life for {round(watch)} seconds. orch stopped it and "
+                said = f"The helper showed no sign of life for {round(watch)} seconds. orch stopped it and "
                 tickets.log(root, tid, said + "started it again fresh.", "orch")
             p = plan(
                 root, tid, fresh=True, mode=mode, allow=allow, agent=name, items=turn_items,
@@ -3937,7 +3937,7 @@ def _wrap(
                 tickets.record_session(root, tid, name, sid, host())
             else:
                 with contextlib.suppress(Exception):
-                    tickets.log(root, tid, "Skipped recording an invalid agent session id.", "orch")
+                    tickets.log(root, tid, "Skipped recording an invalid session id.", "orch")
         turns += 1
         if rc == 0 and mode == "oneshot":
             _switch_turn(root, tid, run)  # ORCH-5710: moved up in this turn: the next one, on the new model
@@ -3954,7 +3954,7 @@ def _wrap(
             if turns == 1 and not resumed and not adapters.parse_session(name, out, root):  # never got going
                 with contextlib.suppress(Exception):
                     tickets.wait_for_start(
-                        root, tid, f"The agent stopped before it got going: {why}", f"agent:{name}"
+                        root, tid, f"The helper stopped before it got going: {why}", f"agent:{name}"
                     )
             with contextlib.suppress(Exception):
                 tickets.log(root, tid, f"The helper stopped with an error: {why}", f"agent:{name}")
@@ -4143,7 +4143,7 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
         said = (
             f"orch could not hand the API key to the helper: {e}"
             if isinstance(e, Refused)
-            else f"The agent could not be started: {e}"
+            else f"The helper could not be started: {e}"
         )
         print(said if isinstance(e, Refused) else f"orch could not start the agent: {e}", file=sys.stderr)
         if meter is not None:  # the session never ran: it cost nothing (not unknown)

@@ -917,7 +917,7 @@ def dispatch(args, root: Path) -> bool:
         rec = runs.read(root, tid)
         if rec and not run_id and isinstance(rec.get("pid"), int) and runs.snapshot(root, rec=rec).alive:
             raise Refused(
-                f"An agent process is working on {tid}. Only that run can release it (--run {rec['run']})."
+                f"A helper process is working on {tid}. Only that run can release it (--run {rec['run']})."
             )
         res = runs.release(root, tid, run_id)
         _out(args, res, "Released." if res["released"] else "Nothing to release.")
@@ -991,15 +991,16 @@ def dispatch(args, root: Path) -> bool:
         )
         for note in r["notes"]:
             print(note, file=sys.stderr)
-        how = "Continued the earlier conversation" if r["resumed"] else "Started fresh from the ticket"
-        where = "in a live session" if r["mode"] == "live" else f"Log: {r['log']}"
-        _out(
-            args,
-            r,
-            f"{how} ({r['agent']}). Run {r['run']}. {where}"
-            + (f" See it: orch run attach {runs_live.ref(root, tid)}" if r["mode"] == "live" else ""),
-        )
+        _out(args, r, _started_line(r, runs_live.ref(root, tid)))
     return True
+
+
+def _started_line(r: dict, name: str) -> str:
+    """What `orch run start` says after a start: whole sentences, and where to see the helper."""
+    how = "Continued the earlier conversation" if r["resumed"] else "Started fresh from the ticket"
+    if r["mode"] == "live":
+        return f"{how} ({r['agent']}), in a live session. Run {r['run']}. See it: orch run attach {name}"
+    return f"{how} ({r['agent']}). Run {r['run']}. Log: {r['log']}"
 
 
 def _credit(args) -> dict | None:

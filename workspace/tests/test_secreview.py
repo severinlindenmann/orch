@@ -963,7 +963,7 @@ def test_an_old_review_in_backlog_is_moved_to_ready(proj):
     e = {"tid": tid, "key": "SEC-2", "sha": "h2"}
     assert secreview._held_line(w, tid) == secreview.BACKLOG_LINE  # named while it sits there
     assert secreview._unpark(w, 2, e) == [
-        "#2: the security review SEC-2 was in Backlog; moved to Ready so it starts by itself"
+        "#2: the security review SEC-2 was in Backlog; moved to To do so it starts by itself"
     ]
     assert tickets.load(proj, tid)["status"] == "ready"
     assert secreview._unpark(w, 2, e) == []  # nothing to do the next time
@@ -992,6 +992,6 @@ def test_a_dry_run_only_says_it_would_move_the_review(proj):
     w = _real_world(proj)
     w.dry = True
     assert secreview._unpark(w, 2, {"tid": tid, "key": "SEC-2"}) == [
-        "#2: would move the security review SEC-2 from Backlog to Ready"
+        "#2: would move the security review SEC-2 from Backlog to To do"
     ]
     assert tickets.load(proj, tid)["status"] == "open"
