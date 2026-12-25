@@ -371,3 +371,12 @@ def test_a_stop_rule_says_which_ones_go():
 )
 def test_a_sentence_never_says_something_else_than_the_rule_does(watch, when, then, says):
     assert says in words.rule_sentence({"id": "r_abc123", "watch": watch, "when": when, "then": then})
+
+
+def test_a_hold_for_another_computers_disk_marks_that_disk_only():
+    status = json.loads((FIX / "m1-status.json").read_text(encoding="utf-8"))
+    status["computers"].append({**copy.deepcopy(status["computers"][0]), "id": "relay", "name": "relay"})
+    disk = status["computers"][0]["disks"][0]["id"]
+    status["holding"] = [{"rule": "r_x", "target": f"disk:relay/{disk}", "why": "Disk low on relay", "since": None}]
+    this, relay = page.from_api(status)["computers"]
+    assert not this["disks"][0]["held"] and relay["disks"][0]["held"]
