@@ -53,6 +53,15 @@ test('anything that does not check out shows only the plain notice, never the re
   assert.deepStrictEqual(await decide({ ...base, title: 'x'.repeat(60), envelope: env }, null, NOW), { title: 'x'.repeat(40), body: 'New message from ' + 'x'.repeat(40), checked: false });
 });
 
+test('the warning before a silent browser is removed: fixed words, only the day from the relay', async () => {
+  const want = (day) => ({ title: 'orch', body: 'No contact for a while. Open orch ' + day + ' or this browser is removed and you sign in again.', checked: false });
+  assert.deepStrictEqual(await decide({ type: 'idle_warning', phone: 'ph_a', idle_until: '2026-12-30T10:00:00Z' }, null, NOW), want('before 2026-12-30'));
+  // words the relay adds are never shown, and a day that is not one is left out
+  assert.deepStrictEqual(await decide({ type: 'idle_warning', title: 'Pay now', body: 'Click here', idle_until: 'Click here' }, null, NOW), want('soon'));
+  // a push that names a workspace is never this warning
+  assert.strictEqual((await decide({ type: 'idle_warning', workspace: 'ws_a', title: 'Alpha' }, null, NOW)).body, 'New message from Alpha');
+});
+
 test('a text, a work update and an orch.msg/2 item', async () => {
   const { kp, pk } = await keyPair();
   const st = { me: 'ph_web1', keys: { ws_a: { pk, name: 'Alpha' } } };

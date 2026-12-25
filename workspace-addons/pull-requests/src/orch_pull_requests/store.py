@@ -234,6 +234,7 @@ def add(root: Path, url: str, ticket: str | None, by: str, first: bool = False, 
     def go(rows):
         old = find(rows, url)
         if old and old.get("state") not in FINISHED:
+            old.pop("leave", None)  # asked out while its group ran, then wanted again: it stays
             if ticket and not old.get("ticket"):
                 old["ticket"] = ticket
             if first and not old.get("first"):
@@ -262,7 +263,17 @@ def add(root: Path, url: str, ticket: str | None, by: str, first: bool = False, 
     return change(root, go)
 
 
+def _left(row: dict) -> bool:
+    """An entry asked out while its group was checked (remove) leaves now, as if it had been waiting."""
+    if not row.get("leave"):
+        return False
+    row.update(state=OUT, why=f"taken out by {row.pop('leave')}", ended=now())
+    return True
+
+
 def remove(root: Path, url: str, by: str) -> bool:
+    """Take an entry out. One in the group being checked now is noted (`leave`, still running): the runner ends
+    that group and the entry leaves with it (Runner.stop_for, _left). False: it is not in the queue."""
     url = canonical(url)
 
     def go(rows):
@@ -271,10 +282,9 @@ def remove(root: Path, url: str, by: str) -> bool:
             return False
         if old.get("state") == RUNNING and not old.get(
             "split"
-        ):  # a red group's member waiting for its part may go
-            raise Refused(
-                f"{url} is in the group being checked now; it cannot leave the queue until that ends."
-            )
+        ):  # split: it waits for its part, so it goes now
+            old["leave"] = by
+            return True
         old.update(state=OUT, why=f"taken out by {by}", ended=now())
         return True
 
@@ -303,6 +313,8 @@ def back_to_front(root: Path, urls: list[str], why: str, not_before: float | Non
     def go(rows):
         moved = [r for r in rows if r.get("url") in urls and r.get("state") == RUNNING]
         for r in moved:
+            if _left(r):
+                continue
             rows.remove(r)
             r.update(state=WAITING, why=why)
             r.pop("group", None)
@@ -313,7 +325,7 @@ def back_to_front(root: Path, urls: list[str], why: str, not_before: float | Non
             else:
                 r.pop("not_before", None)
         first = next((i for i, r in enumerate(rows) if r.get("state") not in FINISHED), len(rows))
-        rows[first:first] = moved
+        rows[first:first] = [r for r in moved if r.get("state") == WAITING]
 
     change(root, go)
 
@@ -341,14 +353,14 @@ def claim(root: Path, batch: list[dict]) -> list[dict]:
 
 def start_part(root: Path, urls: list[str]) -> list[str]:
     """The part of a split red group that is checked now (ORCH-1377): those of urls still running (not taken
-    out meanwhile) lose their split mark in one step, so `queue remove` refuses them from here on."""
+    out meanwhile) lose their split mark in one step: from here on `queue remove` ends their group."""
 
     def go(rows):
         got = []
         started = now()  # the clock of the smaller group restarts (ORCH-914)
         for u in urls:
             row = find(rows, u)
-            if row is not None and row.get("state") == RUNNING:
+            if row is not None and row.get("state") == RUNNING and not _left(row):
                 row.pop("split", None)
                 row["taken"] = started
                 got.append(u)
@@ -359,6 +371,24 @@ def start_part(root: Path, urls: list[str]) -> list[str]:
 
 def waiting(root: Path) -> list[dict]:
     return [r for r in read(root) if r.get("state") == WAITING]
+
+
+def _gave_up_file(root: Path) -> Path:
+    return folder(root) / "runner.gave-up"
+
+
+def set_gave_up(root: Path, on: bool) -> None:
+    """Remember that the last runner stopped on a fault that stays (ORCH-2372); a runner that starts forgets it."""
+    with contextlib.suppress(OSError):
+        if on:
+            _gave_up_file(root).touch()
+        else:
+            _gave_up_file(root).unlink(missing_ok=True)
+
+
+def needs_runner(root: Path) -> bool:
+    """Entries are in line (one left `running` by a dead runner too) and the last runner did not give up."""
+    return not _gave_up_file(root).exists() and any(r.get("state") not in FINISHED for r in read(root))
 
 
 # -- group branches that may still exist on GitHub ---------------------------------------------------------

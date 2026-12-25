@@ -44,12 +44,19 @@
 
 ## Helpers working at once (ORCH-4530, the owner's pick A)
 
-- Limits starts with one card after the budget: **Helpers working at once** (1 to 10, default 3: everything orch
+- Limits starts with one card after the budget: **Helpers working at once** (1 to 20, default 3: everything orch
   starts by itself stops while this many work, the person's own counted; their own Start always goes) with the line
   "Now: 2 of 3 working, 1 in line: <why>", and under it **Start waiting tickets by budget** (no number of its own: up
   to the number above, fewer while the week runs ahead of pace).
 - Helpers at once (a hard limit on every start) shows only while one is set, so it can be taken off; the demo has
   none. "Helpers orch starts by itself" and "Helpers while on pace" are gone (one number now).
+
+- While Monitor holds new helpers because the processor or memory is full, one small line follows, here and beside Helpers
+  at once on the Queue tab: "This computer is busy: new helpers wait." (ORCH-4737; not drawn in the demo, which is calm).
+
+- While a switch that needs Automation is on (Start waiting tickets by budget, Accept small finished work, Check finished
+  work) and Automation does not run, the notice "Nothing starts by itself until Automation runs." stands under it with
+  Start Automation or Turn on Automation (ORCH-5761; drawn on `board/queue.html?state=stopped`).
 
 ## Terminal-only settings on the page (ORCH-4150)
 
@@ -74,12 +81,16 @@
 ## New parts (ORCH-4150 part B)
 
 - Limits starts with **Budget for this workspace**: one read-only line, "N % of this week's budget used, on pace"
-  while Usage reports the accounts, else "Each account has its own limit."; "Change in Usage" when Usage is on.
+  while Usage reports the accounts, else "Each account has its own stop or limit."; "Change in Usage" when Usage is on.
 - Your helper: **Model for each kind of work**, one row per kind (orch picks, or Small / Big / Biggest / Design
   model with the model's name). Only you. A model picked on a ticket still comes first.
+  When the chosen helper takes no model (Codex, your own command) the list is replaced by the one line "This tool uses
+  its own model." (ORCH-4891).
 - What helpers may do: **When helpers ask you**, the list helpers read before they ask (`.orch/ask-when.md`);
   orch's default list until you edit it; Edit (one rule per line), Save / Cancel, Back to orch's default list
-  (asks once, keeps a copy). Only you; a helper may only propose a line.
+  (asks once, keeps a copy). Only you; a helper may only propose a line. A file orch cannot read (not UTF-8, over
+  64 KB, a link) is named in place of the list, with what to do; only Back to orch's default list is offered then,
+  and no button at all for a link, a folder or a file that cannot be opened (ORCH-5451).
 
 ## settings-general.html — General (before layout M; kept for the history)
 
@@ -378,9 +389,9 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
 
 ## A check file that waits for the person (#1549)
 
-- `settings-helper.html` › What helpers need: "Databricks dev" says `Not approved yet` (warning tone) with one
-  `Approve` button; the window (`dialog-approve`) shows what the check runs with Copy, one line on what happens next,
-  `[Cancel] [Approve]`. Same window from the Home banner (`home.html?login=approve`).
+- `settings-helper.html` › What helpers need: "Databricks dev" says `Not allowed yet` (warning tone) with one
+  `Allow` button; the window (`dialog-approve`) shows what the check runs with Copy, one line on what happens next,
+  `[Cancel] [Allow]`. Same window from the Home banner (`home.html?login=approve`).
 
 ## Plain terminal switch in People, description once (ORCH-1684, 25 Nov)
 
@@ -474,10 +485,17 @@ the page is new work, not a move, and was not built here.
   (invite: "Work here" / "Work here and manage people"); an invite link works once for 24 hours; the first-person
   setup link and a recovery link work once for 10 minutes.
 
+## A part that did not load (ORCH-4856)
+
+- Allowed without asking, Signed-in devices and Password sign-in: one row in the part's own card (`.card-row`,
+  role alert): one plain sentence ("The list of allowed commands could not be loaded.") and **Try again**. Never
+  "None yet" for a list that was not read. The page asks again by itself at most once a minute.
+- When neither Sign-in read answered, only Signed-in devices says it; its Try again asks for both.
+
 ## Inbox (ORCH-4002)
 
-- `settings-inbox.html`: Settings > Inbox, one switch and level per source, locked until 30 decisions, with the
-  accepted count. Made from the running dashboard on sample data.
+- `settings-inbox.html`: Settings > Inbox, one switch and level per source, open from the start (ORCH-4547),
+  with the accepted count. Mail is shown just turned on: a source from outside says its safety note once. Made from the running dashboard on sample data.
 
 ## Made here (ORCH-4321)
 
@@ -488,3 +506,9 @@ the page is new work, not a move, and was not built here.
   (files and the diff) and Turn on again. The "Make your own" box of draft B is Later (concept section 9).
 - Turn on for such an add-on anywhere else (All add-ons, its settings page, its page while it is off) opens this card;
   the click there turns it on (ORCH-4743).
+
+## ORCH-5508: a damaged key of the encrypted copy
+
+- addon-detail-backup.html `?copy=damaged`: the warning names the way on and has one button, "Choose the folder"
+  (no Try again, no "Write down your recovery code", no Recovery code row). `?copy=renew` is the folder choice it
+  opens: "You see your new recovery code next".

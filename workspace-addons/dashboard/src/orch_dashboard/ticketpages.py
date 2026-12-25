@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 from orch.ticketindex import done_at
-from orch.ticketsearch import matches
+from orch.ticketsearch import key_match, matches
 from orch.ticketsearch import needle as _needle
 from orch.ticketsearch import search_text as _search_text
 
@@ -248,7 +248,8 @@ def index_listing(root: Path) -> list[tuple[dict, str]] | None:
 
 def page(rows: list[tuple[dict, str]], query: dict, me: str = "", login: str = "") -> dict:
     """One page of rows for the query (each value the first one given):
-    q       search words: a ticket number or words in the title, owner, note, description and tasks
+    q       search words: a ticket number or words in the title, owner, note, description, result and tasks
+            with their evidence; the ticket with that number comes first
     status  comma list of statuses (default: every status but dropped)
     who     the owner, one person however it is spelled (owner_key); mine=1: the person's own (or every non-helper ticket when nobody is known)
     group   a ticket id: that ticket and its parts
@@ -287,6 +288,8 @@ def page(rows: list[tuple[dict, str]], query: dict, me: str = "", login: str = "
             hits.append(row)
     if wanted == {"done"}:
         hits.sort(key=_done_at, reverse=True)
+    if needle:  # many results name a number: the ticket that has it is on the first page
+        hits.sort(key=lambda r: not key_match(r, needle))
     end = offset + limit
     return {
         "items": hits[offset:end],

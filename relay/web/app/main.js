@@ -132,6 +132,7 @@
     if (moreClick(e, el, d)) return; // step 4's parts (more.js)
     if (d.signin !== undefined) return signIn();
     if (d.connRetry !== undefined) { F.tries = 0; return feedLive(); }
+    if (d.older !== undefined) return loadOlder();
     if (d.tab) return setTab(d.tab);
     if (d.go) { $$('details[open]').forEach((x) => { x.open = false; }); if (d.go === 'settings' && matchMedia('(max-width:720px)').matches) return setTab('settings'); return go(d.go); }
     if (d.openChat) return go('chat', d.openChat);
@@ -302,7 +303,7 @@
     openFromHash();
     const me = await meWeb();
     if (me && me.kind === 'web') return startWeb(me, false);
-    if (me === OFFLINE && hadWeb()) return startOffline();
+    if (me === OFFLINE && keptWeb()) return startOffline();
     if (DEV && !DEV.web) { await startApp(false); return oldLinkNote(); }
     if (hadWeb()) return cut();
     setState(hadInvite ? 'used' : 'signin');

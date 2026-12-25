@@ -6,7 +6,6 @@
 
 const ROLE_TABS = ['overview', 'runs', 'schedule', 'chat', 'files', 'tasks', 'activity'];
 const ROLE_SHOWN = ['overview', 'runs', 'schedule', 'chat', 'files'];
-const ROLE_NOTE = 'For the next run: ';
 const ROLE_LIMITS = [30, 45, 60, 75, 90, 120, 180];
 const ROLE_REPEATS = [['every hour', 'Every hour'], ['every 3 hours', 'Every 3 hours'], ['every 6 hours', 'Every 6 hours'], ['every day at 03:00', 'Every day at 03:00'], ['every monday at 08:00', 'Every week, Monday 08:00']];
 const roleData = new Map();  // ticket id -> {at, busy, rev, data}
@@ -142,7 +141,7 @@ function roleNextStrip(t, sc) {
       paused ? h('strong', {className:'muted'}, 'None while paused') : next ? h('strong', {}, time(next), ' ', h('span', {className:'muted'}, roleIn(next) ? '· ' + roleIn(next) : '')) : h('strong', {className:'muted'}, 'Not planned')),
     h('div', {className:'role-fact grow'}, h('span', {className:'meta'}, 'Repeats'), h('strong', {}, clean(sc?.repeats || 'On a plan')),
       sc?.quick === 'on' ? h('span', {className:'meta muted'}, 'Quick check first. Skips when nothing changed.') : null),
-    ticketButton('Change the schedule', 'ghost sm', () => selectTicketTab(t.id, 'schedule'), {'data-key':'role-to-schedule'})));
+    ticketButton('Change when it runs', 'ghost sm', () => selectTicketTab(t.id, 'schedule'), {'data-key':'role-to-schedule'})));
 }
 function roleOverview(t, data, openQs) {
   const runs = data?.runs || [], last = runs.find(r => r.outcome !== 'running') || runs[0];
@@ -198,7 +197,7 @@ function roleSchedulePanel(t, data) {
   limit.value = sc.time_limit ? String(sc.time_limit) : 'none';
   limit.onchange = e => { const sel = e.currentTarget; roleAct(t, 'limit', sel.value, ok => { if (!ok) sel.value = fresh().time_limit ? String(fresh().time_limit) : 'none'; }); };
   const next = paused ? h('strong', {className:'muted'}, 'None while paused') : sc.next?.length ? h('strong', {}, sc.next.map(x => time(x)).join(' · ')) : h('strong', {className:'muted'}, 'Not planned');
-  return [h('h2', {}, 'Schedule'), h('p', {className:'muted'}, 'When it runs and how. A change counts from the next run.'),
+  return [h('h2', {}, 'Repeats'), h('p', {className:'muted'}, 'When it runs and how. A change counts from the next run.'),
     h('section', {className:'card', 'data-key':'role-schedule'},
       roleSettingRow('Runs by itself', [h('strong', {}, paused ? 'Paused' : 'On'), h('p', {className:'meta'}, paused ? 'It will not run until you turn it on.' : 'Nobody has to start it.')],
         sw(!paused, clean(t.title) + ' on or paused', 'role-switch', () => roleAct(t, 'toggle')), 'on'),
@@ -216,13 +215,6 @@ function roleChatRows(t, data) {
   const st = typeof state === 'object' && state ? state : {};
   const rows = liveChatModel(t, st.me || '', liveChatMine(st.runs?.[t.id], liveChatSent.get(t.id)))
     .filter(r => !(r.w === 'e' && r.text === 'The helper started'));  // the run card says it
-  for (const e of array(t.history)) {
-    const text = String(e?.text || '');
-    if (/^human:/.test(String(e?.by || '')) && text.startsWith(ROLE_NOTE)) {
-      rows.push({w:'y', text:text.slice(ROLE_NOTE.length), at:e.at, who:e.by === st.me ? '' : liveChatWho(e.by)});
-      rows.push({w:'e', text:'Saved for the next run', at:e.at});
-    }
-  }
   for (const r of data?.runs || []) if (r.at) rows.push({w:'run', run:r, at:r.at});
   return rows.map((r, n) => [r, n]).sort((a, b) => (liveChatTime(a[0].at) - liveChatTime(b[0].at)) || (a[1] - b[1])).map(x => x[0]);
 }
@@ -242,13 +234,19 @@ function roleChatPanel(t, data, openQs) {
   const thread = h('div', {className:'live-chat', role:'log', 'aria-label':'Runs and messages of ' + clean(t.title), tabindex:'0', 'data-key':'role-thread', 'data-role-thread':t.id},
     out.length ? out : h('p', {className:'meta live-chat-empty'}, 'No runs or messages yet.'),
     openQs.map(q => ticketQuestion(t, q)));
-  const input = h('input', {className:'input', type:'text', maxlength:'1500', 'aria-label':'Tell it something for the next run', placeholder:'Tell it something for the next run', 'data-key':'role-say-' + t.id});
-  const form = h('form', {className:'role-say', 'data-key':'role-say'}, input, h('button', {type:'submit', className:'btn primary sm'}, 'Send'));
+  // the words typed are the ticket's one draft, as in every other place of its chat (onechat.js)
+  const input = h('input', {className:'input', type:'text', maxlength:'1500', value:liveMsgDraft.get(t.id) || '', 'data-live-msg-text':t.id, 'aria-label':'Tell it something for the next run', placeholder:'Tell it something for the next run', 'data-key':'role-say-' + t.id});
+  input.addEventListener('input', () => oneDraft(t.id, input.value, input));
+  const form = h('form', {className:'role-say', 'data-key':'role-say'}, input, h('button', {type:'submit', className:'btn outline sm'}, 'Send to next run'));
   form.onsubmit = async e => {
     e.preventDefault();
     const input = e.currentTarget.querySelector('input'), text = input.value.trim(); if (!text) return;
-    const result = await act('log', {ticket:t.id, text:ROLE_NOTE + text});
-    if (result.ok) { input.value = ''; window.orch.toast('Saved. It reads this when the next run starts.', 'ok'); }
+    const send = e.currentTarget.querySelector('button');
+    if (send.disabled) return;  // Enter twice: one line
+    send.disabled = true;
+    let result;
+    try { result = await liveNextRunSend(t.id, text); } finally { send.disabled = false; }
+    if (result.ok) { if (input.value.trim() === text) { input.value = ''; oneDraft(t.id, ''); } window.orch.toast('Saved. It reads this when the next run starts.', 'ok'); }
     else window.orch.toast(typeof changeError === 'function' ? changeError(result) : 'Not saved. Try again.', 'error');
   };
   const next = data?.schedule?.next?.[0];
@@ -284,7 +282,7 @@ function roleDetail(t, run, parent, menu) {
   loadArtifacts(t, selected === 'files');
   const runsN = data?.runs?.length, filesN = ticketFileCount(t);
   const tabs = snapshot ? null : h('div', {className:'tabs ticket-tabs', role:'tablist', 'aria-label':'Role'},
-    [['overview', 'Overview', null], ['runs', 'Runs', runsN ?? null], ['schedule', 'Schedule', null], ['chat', 'Chat', null], ['files', 'Files', filesN]].map(([id, label, count]) =>
+    [['overview', 'Overview', null], ['runs', 'Runs', runsN ?? null], ['schedule', 'Repeats', null], ['chat', 'Chat', null], ['files', 'Files', filesN]].map(([id, label, count]) =>
       ticketButton([label, count != null ? ' ' : null, count != null ? h('span', {className:'tab-count'}, String(count)) : null], 'ghost', null,
         {id:'ticket-tab-' + id, role:'tab', 'aria-selected':String(selected === id), 'aria-controls':'ticket-panel-' + id, tabindex:selected === id ? '0' : '-1', 'data-action':'ticket-tab', 'data-ticket':t.id, 'data-tab':id, 'data-key':'ticket-tab-' + id})));
   const panel = (id, label, body, cls = '') => h('section', {id:'ticket-panel-' + id, role:snapshot ? null : 'tabpanel', 'aria-labelledby':snapshot || !ROLE_SHOWN.includes(id) ? null : 'ticket-tab-' + id, 'aria-label':ROLE_SHOWN.includes(id) ? null : label, className:'stack ticket-panel ' + cls, hidden:!snapshot && selected !== id, tabindex:'0'}, snapshot || !ROLE_SHOWN.includes(id) ? h('h2', {}, label) : null, body);
@@ -296,7 +294,7 @@ function roleDetail(t, run, parent, menu) {
       h('div', {className:'stack story'},
         panel('overview', 'Overview', roleOverview(t, data, openQs)),
         panel('runs', 'Runs', roleRunsPanel(t, data)),
-        panel('schedule', 'Schedule', roleSchedulePanel(t, data)),
+        panel('schedule', 'Repeats', roleSchedulePanel(t, data)),
         panel('chat', 'Chat', roleChatPanel(t, data, openQs), 'role-chat'),
         panel('files', 'Files', artifactsPanel(t)),
         panel('tasks', 'All tasks', card('tasks', 'Tasks', total ? done + ' of ' + total + ' done' : '', [total ? taskList(t) : emptyRow('No tasks yet.')])),

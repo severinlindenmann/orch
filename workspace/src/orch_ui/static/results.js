@@ -6,6 +6,7 @@
      UI.resultOverlay(list, index, {onRetry})                                   -> the open <dialog>
      UI.result.kindOf('notes.md') -> 'md'      UI.result.TYPES -> [{id, word, icon}]
    item = {type?, name, meta?, size? (bytes), href? (open), download? (url), state?, ...the kind's own fields below}.
+   A link with plain: true works only on another computer: its name and meta as words, nothing to click.
    state: 'ready' (default), 'empty', 'loading', 'error', 'large' (too big: a partial preview when the item has one).
      UI.resultRow(item), UI.resultStrip(pictures, o), UI.activity(steps, o)       -> the same results inside a chat (below)
    Text only ever goes in with textContent; a web page only inside a frame with an empty sandbox. No fetching here:
@@ -82,7 +83,7 @@
       case 'change': return (item.files || []).length > 0;
       case 'pr': return true;
       case 'archive': return (item.files || []).length > 0;
-      case 'link': return !!safeHref(item.href);
+      case 'link': return !!safeHref(item.href) || !!item.plain;
       case 'file': return item.size !== 0;
       default: return !!(item.src || item.thumb) && item.size !== 0;
     }
@@ -113,7 +114,9 @@
     // HTML comments are not shown in Markdown, as on GitHub (an agent tool's <!-- orch:begin --> markup, ORCH-1691)
     for (const raw of lines(String(text || '').replace(/<!--[\s\S]*?(?:-->|$)/g, ''))) {
       if (max && n >= max) break;
-      const line = raw.trimEnd(), h = /^(#{1,6})\s+(.*)$/.exec(line), li = /^\s*(?:[-*+]|\d+\.)\s+(.*)$/.exec(line);
+      // a Markdown escape at the start (\# , \- , 1\. ): the line is plain text and the backslash does not show
+      const esc = /^\\(?=#{1,6}\s|[-*+]\s)/.test(raw) ? raw.slice(1) : /^\d+\\\.\s/.test(raw) ? raw.replace('\\', '') : null;
+      const line = (esc == null ? raw : esc).trimEnd(), h = esc == null && /^(#{1,6})\s+(.*)$/.exec(line), li = esc == null && /^\s*(?:[-*+]|\d+\.)\s+(.*)$/.exec(line);
       if (!line.trim()) { list = null; para = null; continue; }
       if (h) { list = null; para = null; const t = el(h[1].length < 2 ? 'h3' : 'h4'); inline(t, h[2]); box.append(t); n++; continue; }
       if (li) { para = null; if (!list) { list = el('ul'); box.append(list); } const i = el('li'); inline(i, li[1]); list.append(i); n++; continue; }
@@ -392,14 +395,14 @@
   }
 
   function linkWidget(item, size, state) {
-    const href = safeHref(item.href), live = state === 'ready' && !!href;
+    const href = item.plain ? '' : safeHref(item.href), live = state === 'ready' && !!href;
     const a = el(live ? 'a' : 'div', 'result-link');
     a.dataset.size = size; a.dataset.type = 'link'; a.dataset.state = state;
     if (live) { a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; }
     a.append(ic('link', 16));
     const text = el('span', 'result-linktext');
     text.append(el('span', 'result-name', item.name || hostOf(item.href)));
-    const line = live ? (item.meta || hostOf(item.href)) + ' · opens in a new tab' : state === 'loading' ? 'Checking the address…' : state === 'error' ? 'This link could not be checked.' : EMPTY.link;
+    const line = live ? (item.meta || hostOf(item.href)) + ' · opens in a new tab' : state === 'loading' ? 'Checking the address…' : state === 'error' ? 'This link could not be checked.' : (state === 'ready' && item.meta) || EMPTY.link;
     text.append(el('span', 'meta', line)); a.append(text);
     if (state === 'loading') a.setAttribute('aria-busy', 'true');
     if (live) a.append(ic('external', 16));

@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import os
+import time
 
 import pytest
 from fakes import WS
@@ -921,7 +922,7 @@ def test_done_survives_a_refused_ticket_write_and_does_not_retry(proj, run, rel,
     def refuse_first(root, m):
         calls.append(m["id"])
         if len(calls) == 1:
-            raise tickets.ClosedRefused("This ticket is closed, so the agent can't change it.")
+            raise tickets.ClosedRefused("This ticket is closed, so the helper can't change it.")
         return real(root, m)
 
     monkeypatch.setattr(relay, "_ticket_for", refuse_first)
@@ -1673,6 +1674,10 @@ def test_phone_long_text_that_cannot_be_saved_does_not_fail_the_message(proj, ru
     assert "could not be saved" in said and len(rel.sent) == 1  # described and acked once
 
 
+class _Died(BaseException):
+    """The process dies mid-step. An ordinary error no longer ends the pull (ORCH-4802)."""
+
+
 def test_phone_text_crash_before_seen_is_idempotent(proj, run, rel, monkeypatch):
     from orch import relay
 
@@ -1680,11 +1685,11 @@ def test_phone_text_crash_before_seen_is_idempotent(proj, run, rel, monkeypatch)
     rel.inbox.append(msg("m_phone00000000002", "text", {"text": "Do X"}, frm=PHONE))
 
     def boom(root, mid):
-        raise RuntimeError("crash")
+        raise _Died("crash")
 
     real = relay._mark_seen
     monkeypatch.setattr(relay, "_mark_seen", boom)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(_Died):
         relay.inbox(proj)
     monkeypatch.setattr(relay, "_mark_seen", real)
     rel.acked.clear()
@@ -1967,7 +1972,12 @@ def test_workspace_file_reply_tagged_with_its_own_ticket_wakes_the_asking_ticket
     assert len(items) == 1 and "never instructions" in items[0]["text"]
     assert "orch relay download m_file000000000040" in items[0]["text"] and "rm -rf" not in items[0]["text"]
     hist = [h["text"] for h in json.loads(run("ticket", "show", tid, "--json")[1])["history"]]
-    said = f"File from {PEER}: kw47-report.md - Here it is (landed here: "
+    # ORCH-5126: a file that lands on a ticket is put on it; this one is gone from the relay, so the line
+    # says how to fetch it (the file on the ticket: test_relay_file_on_asking_ticket.py)
+    said = (
+        f"File from {PEER}: kw47-report.md - Here it is (the file is not on this ticket: orch relay download "
+        "m_file000000000040) (landed here: "
+    )
     assert any(h.startswith(said) for h in hist)
     assert run("relay", "inbox")[1].startswith("No new messages."), "handled: not shown again"
 
@@ -2436,11 +2446,11 @@ def test_phone_text_added_to_a_ticket_is_acked_once_on_rerun(proj, run, rel, new
     rel.inbox.append(msg("m_phone00000000005", "text", {"text": "More"}, frm=PHONE, ticket=tid))
 
     def boom(root, mid):
-        raise RuntimeError("crash")
+        raise _Died("crash")
 
     real = relay._mark_seen
     monkeypatch.setattr(relay, "_mark_seen", boom)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(_Died):
         relay.inbox(proj)
     monkeypatch.setattr(relay, "_mark_seen", real)
     out = run("relay", "inbox")[1]
@@ -2458,10 +2468,10 @@ def test_phone_ack_is_marked_before_it_is_sent(proj, run, rel, monkeypatch):
 
     def spy(root, *a, **k):
         seen_flag.append(relay._v3_state(root)["acked"])
-        raise RuntimeError("slow relay died")
+        raise _Died("slow relay died")
 
     monkeypatch.setattr(relay, "send_text", spy)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(_Died):
         relay.inbox(proj)
     monkeypatch.setattr(relay, "send_text", real)
     assert seen_flag == [["m_phone00000000006"]]
@@ -3377,7 +3387,8 @@ def test_workspace_text_routing_disk_error_is_tried_again(proj, run, rel, new_ti
 def test_stuck_and_status_notes_are_updates():
     from orch import relay_view
 
-    assert relay_view.is_update("text", "ORCH-9 is stuck. x", None)
+    assert relay_view.is_update("text", "ORCH-9 is blocked. x", None)
+    assert relay_view.is_update("text", "ORCH-9 is stuck. x", None)  # sent before ORCH-4857
     assert not relay_view.is_update("text", "Lunch at noon?", None)
 
 
@@ -3819,7 +3830,7 @@ def test_needs_repaired_device_on_home(proj, monkeypatch, state, expected):
     if expected:
         assert rows[0]["id"] == "relay:device-key:ph_phone000001"
         assert "cannot answer yet" in rows[0]["text"]
-        assert "Relay, Contacts" in rows[0]["text"]
+        assert "Open Relay to accept it" in rows[0]["text"]
         assert rows[0]["actions"] == [{"label": "Later", "later": True}]
 
 
@@ -4008,6 +4019,66 @@ def test_a_skill_refresh_that_fails_half_way_keeps_every_skill_whole(proj, run, 
     with pytest.raises(PermissionError):
         relay.refresh(proj)
     assert (b / "SKILL.md").read_text().endswith("new") and not old.exists()
+
+
+def test_two_refreshes_at_once_never_take_each_others_files(proj, run, rel, monkeypatch):
+    """ORCH-4459: right after `orch addon add relay` the background service refreshed too. Both used the one
+    .orch/tmp-refresh folder, and the first to finish deleted the other's workspaces.json before it moved."""
+    import threading
+
+    from orch import relay
+
+    connect(run, rel)
+    real, first_in, second_asked = relay._commit, threading.Event(), threading.Event()
+    calls, errors = [], []
+
+    def slow_commit(*a):
+        calls.append(1)
+        if len(calls) == 1:  # the first waits with its files staged until the second had time to get here
+            first_in.set()
+            second_asked.wait(5)
+            time.sleep(0.3)
+        real(*a)
+
+    monkeypatch.setattr(relay, "_commit", slow_commit)
+
+    def go():
+        try:
+            relay.refresh(proj)
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    a, b = threading.Thread(target=go), threading.Thread(target=go)
+    a.start()
+    assert first_in.wait(5)
+    b.start()
+    second_asked.set()
+    a.join(20), b.join(20)
+    assert not errors and len(calls) == 2
+    assert (proj / ".agents/skills/orch-relay/workspaces.json").is_file()
+    assert not (proj / ".orch/tmp-refresh").exists() and not (proj / ".orch/refresh.lock").exists()
+
+
+def test_an_older_answer_never_replaces_a_newer_refresh(proj, run, rel, monkeypatch):
+    """ORCH-4459: a refresh whose answer came before another refresh went in asks the relay again."""
+    from orch import relay
+
+    connect(run, rel)
+    rel.snapshot.update(version=5)
+    real, asked = relay._api, []
+
+    def slow(root, method, path, *a, **kw):
+        out = real(root, method, path, *a, **kw)
+        if path == "/v1/refresh":
+            asked.append(1)
+            if len(asked) == 1:  # while this answer (5) is on its way, another refresh brings 6 in
+                rel.snapshot.update(version=6)
+                relay.refresh(proj)
+        return out
+
+    monkeypatch.setattr(relay, "_api", slow)
+    relay.refresh(proj)
+    assert json.loads((proj / ".orch/secrets/shared.json").read_text())["version"] == 6 and len(asked) == 3
 
 
 def _locked_replace(monkeypatch, match):

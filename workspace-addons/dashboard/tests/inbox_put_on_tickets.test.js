@@ -42,7 +42,67 @@ test('each card says who put it there and links its ticket', () => {
   assert.match(text(c.inboxPutLine({batch:'b_thr333', items:[byAgent]}, false)), /Put there by itself/);
 });
 
+test('one drop on two tickets is a card per ticket, and Take back takes only that ticket’s items', () => {
+  const c = ctx();
+  const other = {...byAgent, ticket:{id:'t_bath22', key:'ORCH-13'}};
+  c.inboxUi.data.set('put', {groups:[{batch:'b_one111', items:[byHand, other, guessed]}]});
+  const groups = c.inboxGroups('mine');
+  assert.deepEqual(groups.map(g => g.items.map(it => it.id).join(' ')), [byHand.id + ' ' + guessed.id, other.id]);
+  assert.equal(new Set(groups.map(g => g.batch)).size, 2);  // each card has its own key
+  assert.ok(groups.every(g => g.drop === 'b_one111'));
+  const second = c.inboxPutLine(groups[1], false);
+  assert.match(text(second), /ORCH-13/);
+  assert.equal(all(second, n => n.attrs['data-inbox-act'] === 'back')[0].attrs['data-items'], other.id);
+});
+
 test('the empty tab says what shows there', () => {
   const c = ctx();
   assert.match(text(c.inboxEmpty('mine')), /Nothing was put on a ticket lately\./);
+});
+
+// ORCH-4547 (the owner on q1): Settings > Inbox is open from the start for every source
+const all = (n, test) => !n || typeof n === 'string' ? [] : [...(test(n) ? [n] : []), ...(n.children || []).flatMap(k => all(k, test))];
+function settings(data) {
+  const c = ctx();
+  Object.assign(c, {iconEl:() => null, skeletonFor:() => null, inboxLoad:async () => {}, inboxMeter:() => null});
+  c.inboxUi.data.set('waiting', {decisions:{}, sort_on:[], sure:{default:80, by_source:{}}, counts:{}, ...data});
+  const row = key => all(c.inboxSettingsPanel(), n => n.attrs['data-key'] === 'source-' + key)[0];
+  return {c, row};
+}
+
+test('no source is locked, with no decisions yet', () => {
+  const {row} = settings({});
+  for (const key of ['phone', 'computer', 'mail', 'webhook', 'apps']) {
+    const buttons = all(row(key), n => n.tag === 'button');
+    assert.equal(buttons.length, key === 'mail' || key === 'webhook' ? 1 : 5, key);
+    assert.ok(buttons.every(b => !b.attrs.disabled), key + ' is locked');
+    assert.doesNotMatch(text(row(key)), /unlock/);
+  }
+  assert.match(text(row('mail')), /Only a clear booking code/);
+});
+
+test('the safety note shows only in the row just turned on, and a lower level only after 30 decisions', () => {
+  const {c, row} = settings({sort_on:['mail', 'webhook'], decisions:{mail:{decided:5, accepted:5}, phone:{decided:30, accepted:29}}});
+  assert.doesNotMatch(text(row('mail')), /can be faked/);
+  assert.doesNotMatch(text(row('mail')), /lower the level/);
+  assert.match(text(row('phone')), /lower the level/);
+  c.inboxUi.note = 'mail';
+  assert.match(text(row('mail')), /A sender can be faked\./);
+  assert.doesNotMatch(text(row('webhook')), /can be faked/);
+});
+
+test('the page and the command say the same safety note', () => {
+  const py = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch/inbox_drop.py'), 'utf8');
+  const said = /OUTSIDE_NOTE = \(([\s\S]*?)\n\)/.exec(py)[1].match(/"[^"]*"/g).map(s => s.slice(1, -1)).join('');
+  assert.equal(vm.runInContext('INBOX_OUTSIDE_NOTE', ctx()), said);
+});
+
+test('each note has its own name for a screen reader: its first words, not only "Note" (ORCH-5422)', () => {
+  const c = ctx();
+  c.iconEl = () => null;
+  const g = {batch:'b_say111', items:[{id:'m_1', text:'Counter three\nmetres twenty', files:[]}, {id:'m_2', text:'Print the price list ' + 'and more '.repeat(20), files:[]}, {id:'m_3', files:[{name:'counter.txt'}], text:'def'}]};
+  const labels = i => (c.inboxTile(g, g.items[i], 'waiting').children || []).map(n => n.attrs['aria-label']);
+  assert.deepEqual(labels(0), ['Select Note: Counter three metres twenty', 'Open Note: Counter three metres twenty']);
+  assert.match(labels(1)[0], /^Select Note: Print the price list .{10,50}…$/, 'a long note is cut');
+  assert.deepEqual(labels(2), ['Select counter.txt', 'Open counter.txt'], 'a file keeps its name');
 });

@@ -14,7 +14,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from agentlib import run_agent, save_transcript, automation_agent_line, automation_once
 from lib import Fail, add_phone, check, http, scenario
 from scenarios_misc import phone
-from scenarios_pub import link_parts, opf1_decrypt
+from scenarios_pub import link_parts, open_blob
 from scenarios_ws import tload
 
 # ---- helpers -----------------------------------------------------------------------------------------
@@ -286,7 +286,7 @@ def ag_r6(e):
     dele = [m for m in inbox if m["type"] == "delegate" and m["id"] == mine[0]["id"]]
     check(dele and dele[0]["allowed"] is False, f"delegate should still wait for the human: {inbox}")
     # the human allows once; automation starts claude on the new ticket
-    e.orch("Reports", "relay", "allow", mine[0]["id"], "--once")
+    e.person_at_terminal("Reports", "relay", "allow", mine[0]["id"], "--once")
     automation_once(e, wsr, "AG-R6-3-automation")
     new = new_tickets(wsr, before_r)
     check(len(new) == 1, f"expected one new ticket in Reports, got {[t['title'] for t in new]}")
@@ -442,7 +442,7 @@ def ag_f1(e):
         _, fid, key = link_parts(link)
         blob = http("GET", f"{e.pub.url}/f/{fid}/blob")
         check(blob.status == 200, f"file blob {blob.status}")
-        hdr, body = opf1_decrypt(blob.body, key)
+        hdr, body = open_blob(blob.body, key)
         if body == report:
             opened += 1
     check(opened >= 1, "no published file decrypts to report.md (link opens + decrypt check)")
