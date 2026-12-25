@@ -175,6 +175,15 @@ def end_idle() -> None:
                 w.stop()
 
 
+def _end_unasked() -> None:
+    """The permanent process answers now: end this process's own workers that nobody asked for a while."""
+    with _COND:
+        for ws in _IDLE.values():
+            for w in [w for w in ws if time.monotonic() - w.used > SPARE_SECONDS]:
+                ws.remove(w)
+                w.stop()
+
+
 def _take(key: tuple, env: dict, timeout: float, most: int = MAX_WORKERS) -> _Worker | None:
     """An idle live worker for this environment, a new one while fewer than `most` are busy, else wait."""
     end = time.monotonic() + timeout
@@ -222,6 +231,7 @@ def run(root: Path, argv: list[str], *, timeout: float = 10.0, environ=None) -> 
 
     got = resident.ask(root, argv, timeout=timeout, environ=environ)
     if got is not None:
+        _end_unasked()
         return got
     return run_here(root, argv, timeout=timeout, environ=environ)
 

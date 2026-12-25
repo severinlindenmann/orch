@@ -352,3 +352,27 @@ def test_only_one_worker_stays_for_a_quiet_time(monkeypatch):
     readworker.end_idle()
     assert readworker._IDLE == {("a",): [newer, last], ("b",): [other]}
     assert old.stopped and not (newer.stopped or last.stopped or other.stopped)
+
+
+def test_a_callers_own_workers_end_once_the_shared_process_answers(proj, monkeypatch):
+    """ORCH-5790: a dashboard starts workers of its own until the workspace's permanent process runs. Then nobody
+    asked them any more, so nobody looked at how long they were idle: three of them, 280 MB, stayed for good."""
+    from orch import readworker, resident
+
+    class Worker:
+        used, stopped = time.monotonic() - 2 * readworker.SPARE_SECONDS, False
+
+        def stop(self):
+            self.stopped = True
+
+    mine, fresh = Worker(), Worker()
+    fresh.used = time.monotonic()
+    monkeypatch.setattr(readworker, "_IDLE", {("a",): [mine, fresh]})
+    monkeypatch.setattr(resident, "ask", lambda *a, **k: None)
+    monkeypatch.setattr(readworker, "run_here", lambda *a, **k: (0, "[]"))
+    readworker.run(proj, ["needs", "--json"])
+    assert not mine.stopped
+    monkeypatch.setattr(resident, "ask", lambda *a, **k: (0, "[]"))
+    assert readworker.run(proj, ["needs", "--json"]) == (0, "[]")
+    assert mine.stopped and not fresh.stopped
+    assert readworker.workers() == [fresh]

@@ -241,16 +241,20 @@ def _part(t: dict) -> dict:
 _kept: dict[str, object] = {}  # workspace -> the core's ticketindex.Kept of this process
 
 
-def _changed_only(root: Path, look: set[str]) -> dict[str, dict] | None:
-    """{id: _part} of the tickets a pass is about, by the core in this process: only files that changed since the
-    last pass are read (ORCH-5790). None: the lists are asked as before (another orch, an older core)."""
+def _changed_only(root: Path, look: set[str] | None) -> dict[str, dict] | None:
+    """{id: _part} of the tickets a pass is about (`look` None: of every ticket), by the core in this process: only
+    files that changed since the last pass are read, one at a time (ORCH-5790: the first pass held all 105 MB at
+    once, and the watcher kept that memory). None: the lists are asked as before (another orch, an older core)."""
     try:
         from orch import ticketindex
 
         if not _in_core(root):
             return None
         kept = _kept.setdefault(str(root), ticketindex.Kept(_part))
-        rows = kept.read(root, lambda r: open_ticket(r) or EXT in (r.get("ext") or ()) or r["id"] in look)
+        rows = kept.read(
+            root,
+            lambda r: look is None or open_ticket(r) or EXT in (r.get("ext") or ()) or r["id"] in look,
+        )
     except Exception:  # noqa: BLE001 - whatever went wrong, the lists get their chance
         return None
     return {t["id"]: t for t in rows}
@@ -262,7 +266,8 @@ def watched(root: Path, data: dict) -> list[dict] | None:
     was ever read. None as `tickets`. The first pass, without that list, reads every ticket once (ORCH-5741)."""
     look = data.get("look")
     if not isinstance(look, list):
-        return tickets(root)
+        every = _changed_only(root, None)
+        return tickets(root) if every is None else list(every.values())
     out = _changed_only(root, {x for x in look if isinstance(x, str)})
     if out is None:
         rows, own = _listed(root), _listed(root, "--all", "--ext", EXT)
