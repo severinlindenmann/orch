@@ -726,7 +726,7 @@ def network_problems(root: Path, name: str, pid: object) -> list[str]:
     from orch import config
 
     try:
-        table = config.read(root).get("dashboard")
+        table = config.read(root).get(name)
     except Refused:
         return []
     if not isinstance(table, dict) or not table.get("listen"):
