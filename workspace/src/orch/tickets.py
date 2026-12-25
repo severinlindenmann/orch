@@ -4794,7 +4794,6 @@ WONT_DO_AGENT = (
     ' (several steps: one question, "Mark steps c2 and c3 as won\'t do?" with --check c2 --check c3)'
 )
 
-_WONT_DO_Q_RE = re.compile(r"\bwon'?t do\b|\bskip\b", re.IGNORECASE)
 _TEST_WORD_RE = re.compile(
     r"\b(test|tests|tested|testing|pytest|try[- ]?out|trial|experiment)\b", re.IGNORECASE
 )
@@ -4840,7 +4839,7 @@ def _guard_question(
             )
     if (
         check is not None
-        and _WONT_DO_Q_RE.search(text)
+        and _asks_to_leave_out(text, check)
         and options
         and all(o.strip().lower() in {"yes", "no", "y", "n"} for o in options)
     ):
@@ -4850,7 +4849,7 @@ def _guard_question(
         )
     if (
         check is not None
-        and _WONT_WORDS_RE.search(text)
+        and _asks_to_leave_out(text, check)
         and any(isinstance(o, str) and _YES.fullmatch(o.strip()) for o in options or [])
         and not _wont_do_canon(check).fullmatch(text.strip())
     ):
@@ -4968,11 +4967,21 @@ def _follow_changed_answer(ticket: dict, old: dict, new: dict, by: str) -> None:
 _YES = re.compile(r"yes(?:\s*:.*)?", re.IGNORECASE | re.DOTALL)  # "yes", or "Yes: <why>" (#2309)
 
 
-# a question that asks to leave a step out, in any of the usual words (the guard in _guard_question)
 _WONT_WORDS_RE = re.compile(
-    r"\b(?:won['\u2019]?t[ _-](?:be )?do(?:ne)?|will not (?:be )?do(?:ne)?|skip(?:ped|ping)?)\b",
-    re.IGNORECASE,
+    r"\b(?:won['\u2019]?t[ _-](?:be )?do(?:ne)?|will not (?:be )?do(?:ne)?)\b", re.IGNORECASE
 )
+_SKIP_RE = re.compile(r"\bskip(?:ped|ping)?\b", re.IGNORECASE)
+
+
+def _asks_to_leave_out(text: str, cids: list[str]) -> bool:
+    """A question that asks to leave its step out (the guards in _guard_question): "won't do" in any of the
+    usual words, or "skip" together with the step itself ("c3", "step 3", "this step", "this item"). "Should
+    the wizard skip the intro page?" is about the product, not the step (ORCH-5467)."""
+    if _WONT_WORDS_RE.search(text):
+        return True
+    numbers = "|".join(re.escape(c.removeprefix("c")) for c in cids)
+    step = rf"\b(?:(?:this|these) (?:step|item|task)s?|c\d+|(?:step|item|task)s? (?:{numbers}))\b"
+    return bool(_SKIP_RE.search(text) and re.search(step, text, re.IGNORECASE))
 
 
 def checks_of(q: dict) -> list[str]:
