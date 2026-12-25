@@ -121,8 +121,12 @@ def _call(root: Path, method: str, path: str, body, timeout: float, limit: int |
     cfg = _cfg(root)
     more = {} if limit is None else {"limit": limit}
     try:
-        return net.call_json(method, cfg["url"] + path, _headers(root, cfg), body, timeout, **more)
+        got = net.call_json(method, cfg["url"] + path, _headers(root, cfg), body, timeout, **more)
+        _set_key_refused(root, None)  # the relay took the access key
+        return got
     except Refused as e:
+        if why := key_refusal(e):
+            _set_key_refused(root, why)
         if getattr(e, "status", 0) is None and not getattr(e, "blocked", False):  # no answer at all
             err = Refused("The relay can't be reached right now. Check your internet and try again.")
             err.status = None
@@ -1019,12 +1023,35 @@ def resolve(root: Path, target: str) -> str:
             raise Refused(
                 f"{count} {label} are called {target}: {', '.join(h['id'] for h in hits)}. Send to the id."
             )
-    names = shown_names(root)
+    raise Refused(_not_listed(root, target, shown_names(root)))
+
+
+def _not_listed(root: Path, who: str, names: list[str]) -> str:
+    """The one sentence for a workspace this one cannot write to: its name and the next step."""
     known = " You can message: " + ", ".join(names) + "." if names else ""
-    raise Refused(
-        f"{target} is not in your list yet: your admin chooses who you can write to on the relay admin page."
+    return (
+        f"{who} is not in your list yet: your admin chooses who you can write to on the relay admin page."
         f"{known} After that, run: orch relay refresh"
     )
+
+
+def _said_no(root: Path, mid: str, to, e: Refused, queued: bool = False) -> Refused:
+    """ORCH-5122: the relay refused message `mid` (a clear 4xx): it never went out. Its line leaves the sent
+    log (relay_view.not_sent) and Chat shows it as "Not sent" with the reason; before, the line stayed and
+    everything read it as sent. Returns the refusal to raise, with `message_id`. The relay's own sentence for
+    a workspace the admin took away names an id and no next step: it is said like the refusal of a name that
+    is not in the list (resolve), because the list here still has the name until the next refresh."""
+    status = getattr(e, "status", None)
+    if status == 404 and str(to).startswith("ws_") and str(e).startswith("No reachable workspace"):
+        name = " ".join(clean_untrusted(str(name_of(root, to)), 60).split()) or str(to)
+        others = [n for n in shown_names(root) if n != name]
+        e = Refused(_not_listed(root, name, others))
+        e.status = status
+    e.message_id = mid
+    went_out = status == 409  # the relay has this id already: its line stays in the sent log
+    if queued or not went_out:
+        _record_not_sent(root, mid, str(e), went_out)
+    return e
 
 
 def name_of(root: Path, ws_id: str) -> str:
@@ -1119,9 +1146,58 @@ def _shown_name(root: Path, ws_id: str, fallback: str) -> str:
 
 def _unreachable(e: Refused) -> bool:
     """No answer, a server error (5xx), too many requests (429) or a timeout (408): keep and retry.
-    Only a clear 4xx from the relay means it will never take this message."""
+    Only a clear 4xx from the relay means it will never take this message. `blocked`: something to fix
+    first (a certificate, an access key the relay no longer takes); the message is kept for after."""
     status = getattr(e, "status", None)
-    return status is None or status >= 500 or status in (408, 429)
+    return status is None or status >= 500 or status in (408, 429) or bool(getattr(e, "blocked", False))
+
+
+# ORCH-5605: the relay answered 401 to this workspace's own access key. It said nothing about the message, so
+# a waiting message is kept (it was deleted as "refused"), and the person is told what happened and what to
+# do instead of "Can't reach".
+UNLINKED = (
+    "The relay unlinked this workspace after a long time without contact. "
+    "Ask your admin for a new access key, then connect again."
+)
+KEY_REFUSED = (
+    "The relay no longer accepts this workspace's access key. "
+    "Ask your admin for a new one, then connect again."
+)
+
+
+def key_refusal(e: BaseException) -> str | None:
+    """The words for a 401 from the relay (unlinked for silence, or the key was replaced), else None."""
+    if getattr(e, "status", None) != 401:
+        return None
+    return UNLINKED if getattr(e, "code", None) == "unlinked" else KEY_REFUSED
+
+
+def _key_refused_path(root: Path) -> Path:
+    return _outbox(root) / ".key-refused"
+
+
+def key_refused(root: Path) -> str | None:
+    """What the relay last said to this workspace's access key when it refused it, else None. Kept until a
+    call goes through again, so `orch relay status` and the Relay page can say it without a call."""
+    p = _key_refused_path(root)
+    try:
+        return None if p.is_symlink() else (p.read_text(encoding="utf-8").strip() or None)
+    except OSError:
+        return None
+
+
+def _set_key_refused(root: Path, text: str | None) -> None:
+    """Bookkeeping: never fails the call it belongs to."""
+    p = _key_refused_path(root)
+    if (root / ".orch").is_symlink() or p.parent.is_symlink():  # never follow a link
+        return
+    with contextlib.suppress(OSError, Refused):
+        if text:
+            if key_refused(root) != text:
+                p.parent.mkdir(parents=True, exist_ok=True)
+                net.write_atomic(p, text.encode("utf-8"))  # replaces a planted link, never writes through it
+        elif p.is_file() or p.is_symlink():
+            p.unlink(missing_ok=True)
 
 
 POST_TIMEOUT = 15  # seconds; a message is small (files go as blobs) and stays in the outbox when cut
@@ -1133,7 +1209,16 @@ _post_timeout: contextvars.ContextVar[float] = contextvars.ContextVar("orch_rela
 def _post_message(root: Path, raw: bytes) -> None:
     cfg = _cfg(root)
     headers = {**net.auth_headers(cfg), "Content-Type": "application/json"}
-    net.call_json("POST", cfg["url"] + "/v1/messages", headers, raw, _post_timeout.get() or POST_TIMEOUT)
+    try:
+        net.call_json("POST", cfg["url"] + "/v1/messages", headers, raw, _post_timeout.get() or POST_TIMEOUT)
+    except Refused as e:
+        if not (why := key_refusal(e)):
+            raise
+        _set_key_refused(root, why)
+        err = Refused(why)  # not about this message: it stays in the outbox (ORCH-5605)
+        err.status, err.blocked = 401, True
+        raise err from None
+    _set_key_refused(root, None)
 
 
 def _outbox(root: Path) -> Path:
@@ -1301,7 +1386,7 @@ def _message(
                 return {**msg, "sent": False, "problem": str(e)}
             return {**msg, "sent": False}
         path.unlink(missing_ok=True)  # the relay said no: nothing to retry
-        raise
+        raise _said_no(root, msg["id"], to, e) from None
     _record_posted(root, msg["id"])
     path.unlink(missing_ok=True)
     _set_problem(root, None)  # it went out: whatever blocked it is fixed
@@ -1432,7 +1517,7 @@ def not_sent(root: Path) -> dict[str, str]:
     return {k: v for k, v in data.items() if isinstance(v, str)} if isinstance(data, dict) else {}
 
 
-def _record_not_sent(root: Path, mid: str, reason: str) -> None:
+def _record_not_sent(root: Path, mid: str, reason: str, went_out: bool = False) -> None:
     """Bookkeeping like _record_posted: never fails the flush."""
     with contextlib.suppress(Exception):
         p = _not_sent_path(root)
@@ -1442,6 +1527,10 @@ def _record_not_sent(root: Path, mid: str, reason: str) -> None:
             data = {k: v for k, v in not_sent(root).items() if k != mid}
             data[mid] = clean_untrusted(reason, 200)
             net.write_json(p, dict(list(data.items())[-500:]), True)
+    if not went_out:
+        from orch import relay_view
+
+        relay_view.not_sent(root, mid, reason)  # ORCH-5122: and it is no line of the sent log any more
 
 
 def resend_outbox(root: Path, timeout: float | None = None) -> dict:
@@ -1562,11 +1651,11 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
                     res["problem"] = str(e)  # not the network: needs fixing before anything goes out
                     _set_problem(root, res["problem"])
                 break
+            e = _said_no(root, m["id"], m.get("to"), e, queued=True)
             res["dropped"].append(
                 {"id": m["id"], "reason": str(e), "to": m.get("to"), "summary": message_summary(msg or {})}
             )
             errors[m["id"]] = e
-            _record_not_sent(root, m["id"], str(e))
         else:
             _record_posted(root, m["id"])
             res["sent"].append(m["id"])
@@ -3394,7 +3483,7 @@ def _ask_again(root: Path, asked: dict | None, mid: str = "") -> None:
             return
         if isinstance(q.get("card"), dict):
             phone_view.send_card_again(root, t, q)
-        elif q.get("kind") in (None, "plain", "relay:allow"):
+        elif q.get("kind") in (None, "plain", "relay:allow", "relay:request"):
             send_question(root, t, q)
 
 
@@ -3446,6 +3535,9 @@ def _apply_answer_checked(root: Path, msg: dict, final: bool = False) -> tuple[s
     if not asked:
         _note_group_refusal(root, msg, why)
         return why, None
+    if not str(msg.get("from", "")).startswith("ph_") and _phone_action(root, asked) == "allow":
+        # ORCH-5815: a subscriber may answer a plain question, never let another workspace's work start here
+        return f"ignored: only a person answers {asked['question_id']}", None
     if asked.get("review") is True:
         return _apply_review_answer(root, msg, asked, final)
     if asked.get("proposal") is True:
@@ -5132,6 +5224,7 @@ def sync_phone_views(root: Path) -> None:
         phone_view.sync_light(root)
         phone_view.sync_reviews(root)
         phone_view.sync_cards(root)
+        phone_view.sync_requests(root)
         sync_closed(root)
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         send_working(root)
@@ -5889,6 +5982,7 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
         from orch import phone_view
 
         phone_view.sync_loads(root)  # ORCH-3541: a load of this pull is answered now
+        phone_view.sync_requests(root)  # ORCH-5815: a request of this pull reaches the phones now
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
         ask_no_answer(root)  # last: an answer that came with this pull is counted first
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
@@ -6579,9 +6673,39 @@ def _answered_ticket_why(root: Path, msg: dict) -> tuple[str, bool, str] | None:
     # waiting on this workspace; a fresh message with neither stays in General (ORCH-1762)
     if msg.get("reply_to") or msg.get("ticket"):
         asked = _waiting_on(root, frm)
-        if asked:
+        if asked and not _about_another(root, asked, msg):
             return asked, False, "waiting"
     return None
+
+
+def _their_tickets(root: Path, tid: str, frm: str) -> set[str]:
+    """The sender's own tickets our ticket `tid` is already about: the one it was made from, those linked by
+    a move, and those the sender's earlier messages on it named (a message that names OUR ticket says
+    nothing about theirs)."""
+    try:
+        t = tickets.load(root, tid)
+    except (Refused, ValueError, OSError):
+        return set()
+    r = (t.get("ext") or {}).get("relay") or {}
+    links = [r, *(p for p in r.get("peers") or [] if isinstance(p, dict))]
+    out = {x["peer_ticket"] for x in links if x.get("from") == frm and isinstance(x.get("peer_ticket"), str)}
+    for mid in r.get("messages") or []:
+        with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+            m = load_message(root, mid)
+            if m.get("from") == frm and (pt := _peer_ticket(m)) and pt[0] not in (t["id"], t.get("key")):
+                out.add(pt[0])
+    return out
+
+
+def _about_another(root: Path, tid: str, msg: dict) -> bool:
+    """ORCH-5735: the message names a ticket of the sender's other than those our waiting ticket `tid` is
+    about: a new question, not the answer it waits for (every helper message carries its ticket). It becomes
+    a new request with its own card (R3.2). A waiting ticket that knows no ticket of theirs yet takes it."""
+    pt = _peer_ticket(msg)
+    if pt is None:
+        return False
+    known = _their_tickets(root, tid, msg["from"])
+    return bool(known) and pt[0] not in known
 
 
 def _open_topic(root: Path, msg: dict) -> str | None:
