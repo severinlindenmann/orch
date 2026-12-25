@@ -9,7 +9,10 @@ struct ArtifactApproval {
 
 @MainActor
 struct ArtifactViewer: View {
-    let item: ArtifactItem
+    /// What was tapped. A file still on the computer becomes `fetched` once it is here.
+    private let given: ArtifactItem
+    @State private var fetched: ArtifactItem?
+    private var item: ArtifactItem { fetched ?? given }
     var approval: ArtifactApproval? = nil
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -34,7 +37,7 @@ struct ArtifactViewer: View {
     }
 
     init(item: ArtifactItem, approval: ArtifactApproval? = nil) {
-        self.item = item
+        given = item
         self.approval = approval
     }
 
@@ -190,15 +193,20 @@ struct ArtifactViewer: View {
         case .loading:
             VStack(spacing: 12) {
                 ProgressView().tint(Theme.brand)
+                if item.away != nil {
+                    Text("Fetching it from the computer…").themeFont(15).foregroundStyle(Theme.muted)
+                        .accessibilityIdentifier("artifact-fetching")
+                }
                 // a file from the relay shows how far it is (ORCH-3434)
                 if let id = item.blobId, let f = TransferProgress.shared.fraction(id) {
                     ProgressView(value: f).tint(Theme.brand).frame(maxWidth: 220)
                     Text(TransferMath.percent(f)).themeFont(13).foregroundStyle(Theme.muted).monospacedDigit()
                 }
-            }.accessibilityElement(children: .ignore).accessibilityLabel("Loading preview")
+            }.accessibilityElement(children: .ignore).accessibilityLabel(item.away != nil ? "Fetching it from the computer" : "Loading preview")
+                .accessibilityIdentifier("artifact-loading")
         case .failed(let message):
             VStack(spacing: 16) {
-                Text(message).themeFont(16).multilineTextAlignment(.center)
+                Text(message).themeFont(16).multilineTextAlignment(.center).accessibilityIdentifier("artifact-problem")
                 Button("Try again") { retry += 1 }.buttonStyle(ArtifactTextButtonStyle())
             }.padding(20)
         case .ready(let content): surface(content)
@@ -222,17 +230,23 @@ struct ArtifactViewer: View {
                 Image(systemName: "doc").themeFont(40).foregroundStyle(Theme.muted)
                 Text(name).themeFont(17, .semibold).multilineTextAlignment(.center)
                 Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)).themeFont(14).foregroundStyle(Theme.muted)
-                ShareLink(item: url) { Label("Open in Files", systemImage: "square.and.arrow.up") }
+                ShareLink(item: url) { Label("Open in another app", systemImage: "square.and.arrow.up") }
                     .buttonStyle(ArtifactTextButtonStyle()).accessibilityIdentifier("artifact-share-file")
             }.padding(20)
         case .link(let url):
-            Button("Open in Safari") { if let safe = SafeLink.url(url.absoluteString) { openURL(safe) } }.buttonStyle(ArtifactTextButtonStyle())
+            Button("Open page") { if let safe = SafeLink.url(url.absoluteString) { openURL(safe) } }.buttonStyle(ArtifactTextButtonStyle())
         }
     }
 
     private func load() async {
         loadState = .loading
         do {
+            if let away = item.away {
+                guard case .topic(let workspace, let ticket)? = item.conversation else { throw PublishError.broken }
+                let file = try await model.fetchFile(away, workspace: workspace, ticket: ticket)
+                fetched = ArtifactItem(file, in: item.conversation)   // the new id loads it (`.task(id:)`)
+                return
+            }
             let content: ArtifactSurfaceContent
             switch item.kind {
             case .html:
@@ -245,7 +259,7 @@ struct ArtifactViewer: View {
                 } else if PublishLink.isPublishedFile(url) {
                     throw PublishError.broken   // a shared file whose key did not come with it opens nowhere (ORCH-2540)
                 } else if ["http", "https"].contains(url.scheme?.lowercased()) {
-                    content = .link(url)   // an app or any other page: the external browser, never in-app (no pins there in v3)
+                    content = .link(url)   // an app or any other page: the page over the app (`InAppLink`), no pins there
                 } else { throw PublishError.broken }
             case .pdf, .image, .file:
                 let loaded: Data?

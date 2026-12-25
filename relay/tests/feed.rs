@@ -1201,12 +1201,12 @@ async fn whoami_and_refresh_always_say_the_relay_serves_fanout() {
     let (s, me) = t.call(&w, "GET", "/v1/whoami", None).await;
     assert_eq!(
         (s, &me["serves"]),
-        (200, &json!(["fanout", "chat_seq", "push_copy"]))
+        (200, &json!(["fanout", "chat_seq", "push_copy", "stop_ticket"]))
     );
     let (s, snap) = t.call(&w, "GET", "/v1/refresh", None).await;
     assert_eq!(
         (s, &snap["serves"]),
-        (200, &json!(["fanout", "chat_seq", "push_copy"]))
+        (200, &json!(["fanout", "chat_seq", "push_copy", "stop_ticket"]))
     );
     let (s, _) = t
         .admin_json("PUT", "/admin/api/fanout", Some(json!({"on": false})))
@@ -1487,7 +1487,7 @@ async fn a_signed_note_keeps_the_hosts_seq_and_a_read_mark_up_to_it_is_taken() {
     let (s, me) = t.call(&a, "GET", "/v1/whoami", None).await;
     assert_eq!(
         (s, &me["serves"]),
-        (200, &json!(["fanout", "chat_seq", "push_copy"]))
+        (200, &json!(["fanout", "chat_seq", "push_copy", "stop_ticket"]))
     );
     // the item signed without `seq`, the host's `seq` on top
     let signed_note = |seq: i64| {
@@ -1721,4 +1721,96 @@ async fn files_of_a_v2_message_reach_its_receivers_and_a_phones_upload_stays() {
         200,
         "kept past 24 h"
     );
+}
+
+/// ORCH-5928 (message-standard.md §5.7): only a person's device stops a helper, only where the workspace says it
+/// can; the ticket view names the run.
+#[tokio::test]
+async fn a_device_stops_a_helper_and_nobody_else_does() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let b = t.add_ws("Management").await;
+    t.rules(json!([rule(&b, &a, [true, true, true, true])]))
+        .await;
+    let d = device(&t, &[&a], "phone", Some(7)).await;
+    let stop = |from: &str| {
+        let mut m = v2(
+            from,
+            &a.id,
+            "command",
+            "stop_ticket",
+            json!({"summary": "Stop the helper", "ticket": {"id": "t_aaaaaa", "owner": a.id},
+                "command": {"target": a.id, "title": "Stop the helper", "task": "",
+                    "ticket": {"id": "t_aaaaaa", "owner": a.id}, "run": "r_abc123"}}),
+        );
+        m["command"]["params_sha256"] = ms_params_sha(&m).into();
+        m
+    };
+    let says = |actions: Value| json!({"msg": {"versions": [1, 2], "actions": actions}});
+    let six = json!([
+        "message",
+        "files",
+        "request",
+        "open_chat",
+        "make_ticket",
+        "start_ticket"
+    ]);
+    let (s, v) = t.call(&a, "PATCH", "/v1/me", Some(says(six))).await;
+    assert_eq!(s, 200, "{v}");
+    // a workspace of an older version never gets a command it does not know
+    let (s, v) = dsend(&t, &d, &stop(&d.id)).await;
+    assert_eq!((s, v["error"].as_str()), (422, Some("needs_update")), "{v}");
+    let seven = json!([
+        "message",
+        "files",
+        "request",
+        "open_chat",
+        "make_ticket",
+        "start_ticket",
+        "stop_ticket"
+    ]);
+    let (s, v) = t.call(&a, "PATCH", "/v1/me", Some(says(seven))).await;
+    assert_eq!(s, 200, "{v}");
+    let cmd = stop(&d.id);
+    let (s, v) = dsend(&t, &d, &cmd).await;
+    assert_eq!(s, 201, "{v}");
+    // the same Stop again is the same message
+    let (s, _) = dsend(&t, &d, &cmd).await;
+    assert_eq!(s, 200);
+    let got: Vec<Value> = t
+        .inbox(&a)
+        .await
+        .into_iter()
+        .filter(|m| m["subtype"] == "stop_ticket")
+        .collect();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0]["command"]["run"], "r_abc123");
+    assert_eq!(got[0]["via"]["person"], format!("human:{}", d.id));
+    // the run is part of the check: another run under the same check is refused
+    let mut other = stop(&d.id);
+    other["command"]["run"] = "r_other1".into();
+    assert!(dsend(&t, &d, &other).await.0 >= 400);
+    // another workspace never stops a helper, whatever its rule allows
+    let (s, v) = post(&t, &b, &stop(&b.id)).await;
+    assert!(s == 403 || s == 422, "{s} {v}");
+    assert_eq!(
+        t.inbox(&a)
+            .await
+            .iter()
+            .filter(|m| m["subtype"] == "stop_ticket")
+            .count(),
+        1
+    );
+    // the workspace names the run it could stop
+    let view = v2(
+        &a.id,
+        "person",
+        "state",
+        "ticket",
+        json!({"ticket": {"id": "t_aaaaaa", "owner": a.id}, "state": {"rev": 1, "at": AT, "ticket_view": {
+            "title": "Photos", "status": "active", "light": true, "running": true,
+            "run": {"id": "r_abc123", "since": AT, "doing": "Renames photos"}}}}),
+    );
+    let (s, v) = post(&t, &a, &view).await;
+    assert_eq!(s, 201, "{v}");
 }
