@@ -72,7 +72,7 @@ fn who_json(st: &State, w: &Workspace) -> Value {
         "pending": db::Pending::json(&w.pending),
         "icon": w.icon, "color": w.color, "look_by": w.look_by, "show_on_shared_pages": w.show_on_shared_pages,
         "link_previews": w.link_previews,
-        "max_file_mb": st.cfg.max_file_mb, "default_days": default_days(st), "max_days": st.cfg.max_days,
+        "max_file_mb": st.cfg.max_file_mb, "file_formats": files::FORMATS, "default_days": default_days(st), "max_days": st.cfg.max_days,
         "own_domains": crate::domains::guide(st),
         // plain download links (ORCH-5069): the right is `rights.raw`
         "raw_max_mb": st.cfg.raw_max_mb, "raw_max_hours": crate::rawfiles::MAX_HOURS,
