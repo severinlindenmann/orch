@@ -8134,6 +8134,13 @@ def _to_chat_after_no(root: Path, mid: str, gid: str) -> None:
         runs.pending_add(root, gid, _by_relay(frm), "message", text, "relay", "p_" + mid[2:])
 
 
+def _own_receipt(said: str) -> bool:
+    """One of orch's fixed receipts, which say nothing of the sender's own. The sender picks `update.kind`,
+    so only the words decide."""
+    fixed = ("Delivered", "Working on it", IN_INBOX, READ, DECLINED, NOT_DELIVERED)
+    return said in fixed or _PASSED_ON.fullmatch(said) is not None
+
+
 def _note_peer_status(root: Path, msg: dict) -> tuple[str, str | None]:
     """Under relay.lock: a quiet status note of another workspace (ack, working, note) becomes one history
     line on the ticket it answers; no input, no helper run, never General. Idempotent by id."""
@@ -8157,7 +8164,7 @@ def _note_peer_status(root: Path, msg: dict) -> tuple[str, str | None]:
         r["messages"] = [*r.get("messages", []), mid][-50:]
         r["outside"] = True  # stays when the id drops off the list (dispatcher.refill)
         tickets.add_history(t, _by_relay(frm), line, "relay")
-        if kind == "note" and said:  # someone's words (ack and working are orch's own receipts): ORCH-5594
+        if said and not _own_receipt(said):  # someone's words, whatever kind the sender gave them: ORCH-5594
             inbox_drop.several(t, r, {frm})
 
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)

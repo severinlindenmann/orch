@@ -5,14 +5,12 @@ another workspace names it (ORCH-5760, ORCH-5860), giving a sent message its tic
 
 from __future__ import annotations
 
-import base64
 import json
 import threading
 import time
 
 import pytest
 from test_relay_answer_back import (
-    ASK,
     ME,
     OTHER,
     _file,
@@ -26,7 +24,7 @@ from test_relay_answer_back import (
 from test_relay_client import PEER, connect, msg
 from test_relay_hand_over_result import _taken
 
-from orch import inbox_drop, inbox_place, msgsig, relay, relay_view, runs, thanks, tickets
+from orch import inbox_drop, inbox_place, relay, relay_view, runs, thanks, tickets
 from orch.errors import Refused
 
 # ------------------------------------------------------------------ ORCH-5846
@@ -149,8 +147,18 @@ def test_a_handed_over_ticket_with_words_of_another_workspace_sends_nothing_back
     assert "Contoso says 42" not in json.dumps(gone)
 
 
-@pytest.mark.parametrize("kind, stops", [("note", True), ("ack", False)])
-def test_a_status_note_with_words_counts_and_a_receipt_does_not(proj, run, rel, kind, stops):
+@pytest.mark.parametrize(
+    "kind, words, stops",
+    [
+        ("note", "42, for you only", True),
+        ("working", "42, for you only", True),
+        ("working", "Working on it", False),
+        ("working", "Passed on to TST-4", False),
+        ("working", "Passed on to TST-4 and 42", True),
+        ("ack", "42, for you only", None),  # cut down to a receipt: its words never get on the ticket
+    ],
+)
+def test_a_status_note_with_words_counts_and_a_receipt_does_not(proj, run, rel, kind, words, stops):
     _listed(rel)
     rel.snapshot["workspaces"]["workspaces"].append(
         {**rel.snapshot["workspaces"]["workspaces"][0], "id": OTHER, "name": "Contoso"}
@@ -158,11 +166,12 @@ def test_a_status_note_with_words_counts_and_a_receipt_does_not(proj, run, rel, 
     connect(run, rel)
     tid = _taken(proj, run, rel)
     assert run("relay", "send", OTHER, "How many?", "--ticket", tid)[0] == 0
-    _text(rel, "m_asks000000000002", "42, for you only", ticket="t_other0001", reply_to=rel.sent[-1]["id"])
+    _text(rel, "m_asks000000000002", words, ticket="t_other0001", reply_to=rel.sent[-1]["id"])
     rel.inbox[-1]["from"] = OTHER
     rel.inbox[-1]["body"]["update"] = {"kind": kind}
     run("relay", "inbox")
-    assert (inbox_drop.SEVERAL in _history(proj, tid)) is stops
+    assert any(words in h for h in _history(proj, tid)) is (stops is not None)
+    assert (inbox_drop.SEVERAL in _history(proj, tid)) is bool(stops)
 
 
 def test_a_second_message_of_the_workspace_that_handed_it_over_keeps_the_result(proj, run, rel):
@@ -229,27 +238,25 @@ def test_a_send_while_a_message_gets_its_ticket_keeps_its_line(proj, run, rel, m
 # ------------------------------------------------------------------ ORCH-5859
 
 
-def _signed(to: str, created_ms: int) -> bytes:
-    signed = json.dumps({"id": ASK, "created_ms": created_ms}, separators=(",", ":")).encode()
-    env = {
-        "sig_v": 1,
-        "key_id": "0" * 16,
-        "signed": msgsig.b64url(signed),
-        "sig": base64.urlsafe_b64encode(b"\0" * 64).decode().rstrip("="),
-    }
-    return json.dumps({"id": ASK, "to": to, "envelope": env}).encode()
-
-
-def test_a_message_signed_with_a_clock_an_hour_ahead_is_not_called_sent():
+def test_a_message_from_a_clock_an_hour_ahead_is_not_called_sent(proj, run, rel):
+    _listed(rel)
+    connect(run, rel)
     now = int(time.time() * 1000)
+    assert run("relay", "send", PEER, "Hello there")[0] == 0
+    msg = rel.sent[-1]
+    assert msg["to"] == PEER and "envelope" in msg
+
+    def check(relay_ms, **change):
+        relay._refuse_wrong_clock(json.dumps({**msg, **change}).encode(), relay_ms)
+
     with pytest.raises(Refused, match="60 minutes ahead.*Set the clock") as e:
-        relay._refuse_wrong_clock(_signed(PEER, now + 3_600_000), now)
+        check(now - 3_600_000)
     assert e.value.status == 422 and not relay._unreachable(e.value)
-    relay._refuse_wrong_clock(_signed(PEER, now + 240_000), now)  # 4 minutes: the other side takes it
-    relay._refuse_wrong_clock(_signed(PEER, now - 3_600_000), now)
-    relay._refuse_wrong_clock(_signed("phones", now + 3_600_000), now)
-    relay._refuse_wrong_clock(_signed(PEER, now + 3_600_000), None)  # a relay that says no time
-    relay._refuse_wrong_clock(b'{"to": "ws_x"}', now)  # unsigned: the other side does not look at its time
+    check(now - 240_000)  # 4 minutes ahead: the other side takes it
+    check(now + 3_600_000)
+    check(now - 3_600_000, to="phones")
+    check(None)  # a relay that says no time
+    check(now - 3_600_000, envelope=None)  # the other side does not look at its time
 
 
 def test_the_sender_sees_not_sent_and_why(proj, run, rel, monkeypatch):
@@ -260,7 +267,6 @@ def test_the_sender_sees_not_sent_and_why(proj, run, rel, monkeypatch):
     build = relay._build_message
     monkeypatch.setattr(relay, "_build_message", lambda *a, **k: {**build(*a, **k), "created_at": ahead})
     code, out, err = run("relay", "send", PEER, "Hello there")
-    if "envelope" not in rel.sent[-1]:
-        pytest.skip("no signing key here")
+    assert "envelope" in rel.sent[-1]
     assert code != 0 and "minutes ahead" in out + err and "Set the clock" in out + err
     assert relay.outbox_list(proj) == [] and [e["id"] for e in relay_view._not_sent(proj)]
