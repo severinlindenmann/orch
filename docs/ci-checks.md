@@ -159,6 +159,13 @@ main as changed, so its paths filter sees the whole release, #2559). On a push t
 red part there (known red aside) opens the release keeper's red-develop ticket, to be fixed by a pull request first
 in the queue.
 
+The phone suite runs for the files the phone reads (filter `mobile` in `ci.yml`): `mobile/`, the vectors, the schemas
+of blocks, look, message and chat groups, the message and ticket examples, the JSON files of `contracts/review/` and
+its own workflow. Contract texts (`.md`) and other examples do not start it: from 18 to 25 Dec they started 124 of the
+181 phone runs of single pull requests, each about 30 minutes on one of GitHub's five Macs, while the CLI smoke of
+queue groups waited in the same line. `brand/tests/test_ci_phone_filter.py` goes red when a phone test reads a
+contract file the filter does not name. The nightly runs the full suite whatever changed.
+
 ¹ While Windows is known red, `scripts/touches_os_code.py --pr` answers `false` for every queue group and pull request, so the
 Windows parts run only on develop pushes, nightly and the release check (or a manual run with `windows=true`).
 Once Windows is green (KNOWN_RED empty), a queue group or a pull request into main that changes file, process or
