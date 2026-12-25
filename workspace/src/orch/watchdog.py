@@ -357,7 +357,10 @@ def _pass(root: Path, crashed: list[str], dry_run: bool, now: float, run: selfch
         res["ticket"] = tid
         status = _status(root, tid)
     if tid and st.get("started") is False and status in ("ready", "active"):
-        why = None if runs.running(root, tid) else _start(root, tid)
+        from orch import counts
+
+        helper = counts.live_runs(root).get(tid, {}).get("state", "dead") != "dead"
+        why = None if helper else _start(root, tid)
         st["started"] = res["started"] = why is None
         res["why"] = why
     net.write_json(_path(root), st)
