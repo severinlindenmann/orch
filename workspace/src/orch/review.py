@@ -1967,7 +1967,7 @@ def _merge_first(root: Path, tid: str, q: dict, d: dict, by: str, via: str) -> N
     if url is None or d.get("action") != "approve":
         return
     if not (by.startswith("human:") and (via == "phone" or not tickets.agent_tool())):
-        raise Refused("Only a person merges this. Ask the human to click Merge on the card.")
+        raise Refused("Only a person merges this. Ask the person to click Merge on the card.")
     from orch import ghmerge
 
     retry = ghmerge.RETRY_PHONE if via == "phone" else None  # the relay inbox waits for this answer
@@ -2219,7 +2219,7 @@ def _decide_check(
 ) -> dict:
     tid = ticket["id"]
     if not by.startswith("human:"):  # a verdict on a Test results card is a person's (label check)
-        raise Refused("Only a person can decide this. Ask the human to do it themselves.")
+        raise Refused("Only a person can decide this. Ask the person to do it themselves.")
     ownerpick.refuse_ticket(ticket, person)  # ORCH-582: a ticket with a draft is accepted only by a person
     if verdict not in VERDICTS:
         raise Refused(f"verdict is one of {', '.join(VERDICTS)}.")

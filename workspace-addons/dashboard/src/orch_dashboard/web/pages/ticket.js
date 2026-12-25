@@ -1517,7 +1517,7 @@ function ticketHistoryIsTechnical(entry) {
   const kind = String(entry.kind || entry.type || '').toLowerCase(), text = String(entry.text || '');
   if (/answer|verdict|review|created|done/.test(kind) || /^(Marked c\d+ as won't do|Marked as won't do|Created|Answered|Done|Check c\d+ done|Finished a task)|(?:->|to) done\b/i.test(text)) return false;
   if (ticketHistoryWho(entry) === 'People' && (/edit|status/.test(kind) || /^(Edited|Status|Patched status)/i.test(text))) return false;
-  return /claim|release|run|session|evidence/.test(kind) || /^(Claimed|Released|Run\b|Session\b|Added evidence|Evidence added|The agent is up|Waiting: the agent is not up)|^\S+ started$/i.test(text) ||
+  return /claim|release|run|session|evidence/.test(kind) || /^(Claimed|Released|Run\b|Session\b|Added evidence|Evidence added|The (?:agent|helper) is up|Waiting: the (?:agent|helper) is not up)|^\S+ started$/i.test(text) ||
     (ticketHistoryWho(entry) === 'System' && (/status/.test(kind) || /^(Status|Patched status)/i.test(text)));
 }
 function ticketHistoryEntries(t, actor = ticketHistoryActor, technical = ticketHistoryTechnical) {
@@ -1588,6 +1588,7 @@ function convLine(t, x) {
   if (x.kind === 'attached') return (ticketActor(x.by) || 'Someone') + ' added ' + (x.files.length === 1 ? shortName(x.files[0]) : x.files.length + ' files');
   if (x.kind === 'files') return 'Helper added ' + (x.files.length === 1 ? shortName(x.files[0].file) : x.files.length + ' files') + (x.label ? ' · ' + x.label : '');
   if (x.kind === 'run') return runLine(x.run);
+  if (x.kind === 'peer') return clean(x.peer.who) + (x.peer.name ? ' sent ' + (x.peer.file ? shortName(x.peer.file) : clean(x.peer.name)) + (x.peer.words ? ': ' : '') : ': ') + cutLine(x.peer.words, 140);
   const e = x.entry;
   return e.chat_message === true ? (isPerson(e) ? (ticketActor(e.by, e.person) || 'Someone') : 'Helper') + ': ' + cutLine(e.text, 140) : overviewSentence(e, x.view, t);
 }
@@ -1611,8 +1612,28 @@ function overviewLatest(t) {
 // own tab "Conversation" right beside Overview (owner picked this, 28 Nov); the Overview stays compact and ends with the
 // last three events and "Open the conversation".
 const QUESTION_LINE = /^(?:Asked|Answered) (q\d+)\b/, RESULT_LINE = /^Added file (.+)$/, TASK_DONE_LINE = /^Check (c\d+) done\b/, FILE_GROUP_MS = 10 * 60000;
+// ORCH-5126: what another workspace sent to this ticket is part of its conversation: their words as their message,
+// their file as a file to open. Before, only Activity had it, in the log's words. The line is core's
+// ("Message|File from <name>: ..."); what it says about where it landed is for Activity, not for a person reading along.
+const PEER_LINE = /^(Message|File) from ([^:]{1,100}): ([\s\S]*)$/, PEER_LANDED = /\s*\(landed (?:here|in Chat): [^()]*\)$/;
+const PEER_KEPT = /\s*\(on this ticket as (.+?)\)$/, PEER_OFF = /\s*\(the file is not on this ticket: [^()]*\)$/;
+// a task handed to another workspace: core's line for it, written by the sending side itself (never a helper's own note)
+const HANDED_LINE = /^Handed to (.+)$/, HANDED_VIA = /^relay$/, handedLine = e => HANDED_VIA.test(String(e?.via || '')) && HANDED_LINE.exec(String(e.text || '').trim());
+function convPeer(e, present) {
+  const m = /^agent:relay from ws_/.test(String(e?.by || '')) && PEER_LINE.exec(String(e.text || '').trim());
+  if (!m) return null;
+  let words = m[3].replace(PEER_LANDED, '');
+  if (m[1] === 'Message') return {who:m[2], words, name:'', file:null};
+  const kept = PEER_KEPT.exec(words), off = PEER_OFF.test(words);
+  words = words.replace(PEER_KEPT, '').replace(PEER_OFF, '');
+  // "<name>" or "<name> - <their words>" (core keeps " - " out of the name). Which file of this ticket it is comes
+  // from core's own ending alone: the name they sent never picks one.
+  const sent = words.split(' - ')[0];
+  return {who:m[2], words:words.slice(sent.length).replace(/^ - /, ''), name:kept ? kept[1] : sent, file:kept ? present.get(kept[1]) || null : null};
+}
 function convStoryLine(e) {
   const text = String(e?.text || '').trim();
+  if (handedLine(e)) return true;  // ORCH-5126: a task handed to another workspace
   if (e?.chat_message === true && text) return true;  // #1782: what the helper (or a person) said on the ticket
   if (/^(Created\b|Check c\d+ done\b|Marked c\d+ as won't do|Reopened c\d+|Sent back\b|Summary\b)/.test(text)) return true;
   const status = /^(?:Patched status \(status|Status) \w+ -> (\w+)/.exec(text);
@@ -1655,7 +1676,14 @@ function conversationEntries(t, files = []) {
   const events = [];
   for (const view of views) {
     const e = view.entry;
-    if (!e || drop.has(e) || !convStoryLine(e)) continue;
+    if (!e || drop.has(e)) continue;
+    const peer = convPeer(e, present);
+    if (peer) {  // their file belongs to their message: it is not also a file "the helper added" (5.)
+      if (peer.file) { if (owned.has('artifacts/' + peer.file.name)) peer.file = null; else owned.add('artifacts/' + peer.file.name); }
+      events.push({kind:'peer', at:timeOf(e.at), rank:2, idx:history.indexOf(e), entry:e, view, peer, files:[]});
+      continue;
+    }
+    if (!convStoryLine(e)) continue;
     const task = TASK_DONE_LINE.exec(String(e.text || '').trim())?.[1] || null;
     events.push({kind:'event', at:timeOf(e.at), rank:2, idx:history.indexOf(e), entry:e, view, task, files:[]});
   }
@@ -1736,6 +1764,14 @@ function convEntry(t, x) {
   if (x.kind === 'run') {
     return h('div', {className:'history-event', 'data-key':'history-run-' + x.run.id},
       h('div', {className:'history-event-line'}, h('span', {className:'history-dot', 'aria-hidden':'true'}), h('p', {className:'grow'}, runLine(x.run)), convTime(x)));
+  }
+  if (x.kind === 'peer') {
+    const p = x.peer;
+    return h('article', {className:'history-msg', 'data-key':'history-peer-' + x.idx},
+      h('div', {className:'history-msg-h'}, h('b', {}, clean(p.who)), h('span', {className:'tag'}, 'Workspace'), h('span', {className:'grow'}), convTime(x)),
+      p.name && !p.file ? h('p', {}, 'Sent a file: ' + clean(p.name)) : null,
+      p.words ? h('p', {className:'preserve-lines'}, clean(p.words)) : null,
+      p.file ? convFiles(t, [{kind:'artifacts', file:p.file}]) : null);
   }
   const e = x.entry, change = window.DashHelpers.historyChange(e);
   if (e.chat_message === true) {
@@ -1851,6 +1887,7 @@ function requestFiles(t, files = []) {
 }
 // "lume · <tool> started" reads as a sentence: "lume started the helper (<tool>)"
 const overviewSentence = (e, view, t) => view.sentence ? clean(view.sentence)
+  : handedLine(e) ? (ticketActor(e.by, e.person, t) || 'Someone') + ' handed a task to ' + clean(handedLine(e)[1])
   : (m => m && isPerson(e) ? (ticketActor(e.by, e.person) || 'Someone') + ' started the helper (' + clean(m[1]) + ')' : null)(/^(\S+) started$/.exec(String(e.text || '').trim()))
   || [ticketActor(e.by, e.person, t), clean(view.line)].filter(Boolean).join(' · ');
 const overviewPhone = via => via === 'phone' ? h('span', {className:'tag'}, 'Phone') : null;

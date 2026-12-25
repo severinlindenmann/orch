@@ -400,3 +400,10 @@ it.": no link, no status of a ticket here with the same key, no "not found", no 
 
 - `ticket-chat.html`: the ticket with its chat beside it; the line under the panel's head says it follows the page.
 - `ticket-chat-others.html`: Other chats with the filter. `ticket-chat-held.html`: words not sent yet hold the chat. `ticket-chat-question.html`: the card asks, the chat only says so.
+
+## A hand-over and its result on the asking ticket (ORCH-5126, 24 Dec 2026)
+
+- ticket-review.html (Conversation tab): a task handed to another workspace is one event line ("Claude handed a task
+  to Fernscout"); what that workspace sent back is its message, with its name and a Workspace tag (master
+  `.history-msg`, `.tag`). A file it sent is a file row inside that message and a row on the Files tab. Product:
+  `pages/ticket.js` (`convPeer`); core puts the file on the ticket (`relay._route_peer_text`).
