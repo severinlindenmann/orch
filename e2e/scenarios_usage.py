@@ -129,7 +129,7 @@ def usg1(e):
         check(rows["OpenAI credit"]["on"] is False, "the API credit was not turned off")
         check(maria["rule"]["ends"] is None, f"an end set and taken back before Save was saved: {maria['rule']}")
         hist = _history(e, ws)
-        for words in ("stops at 85% (5 hours)", "order 3 to 2", "turned off", "credit ends", "switching turned on"):
+        for words in ("stops at 85% (5 hours)", "order 3 to 2", "turned off", "credit ends", "Switching turned on"):
             check(words in hist, f"history has no line '{words}':\n{hist[:1200]}")
         check("150%" not in hist, f"the refused stop reached the history:\n{hist[:800]}")
 
@@ -141,10 +141,10 @@ def usg1(e):
         state.write_text(json.dumps(_state({1: 96, 2: 8, 3: 0}, active=1)))
         check(wait_for(lambda: "switch 3" in (fake / "calls.log").read_text(), 90),
               f"Usage never switched to backup: {(fake / 'calls.log').read_text()[-300:]}")
-        check(wait_for(lambda: "switched to backup" in _history(e, ws), 30), "no history line for the switch")
+        check(wait_for(lambda: "Switched to backup" in _history(e, ws), 30), "no history line for the switch")
         time.sleep(1)
         state.write_text(json.dumps(_state({1: 10, 2: 8, 3: 0}, active=3)))
-        check(wait_for(lambda: "switched to maria" in _history(e, ws), 420),
+        check(wait_for(lambda: "Switched to maria" in _history(e, ws), 420),
               f"Usage never switched back to maria:\n{_history(e, ws)[:600]}")
 
         # the warning: every account full or near its stop -> one row on Home, gone after Got it
@@ -158,7 +158,7 @@ def usg1(e):
         rc, out, err = e.sh([node, str(script), url, launch, "home", shots], env=env, timeout=300)
         check(rc == 0, f"browser half (home) failed: {(err or out)[-800:]}")
         check("Nothing needs you" in e.orch(ws, "usage", "needs")[1], "Got it on Home did not hide the warning")
-        check("warning seen" in _history(e, ws), "no history line for Got it")
+        check("Warning seen" in _history(e, ws), "no history line for Got it")
     finally:
         e.sh(["orch", "stop", "--all"], cwd=e.path_of(ws))
         if saved is None:

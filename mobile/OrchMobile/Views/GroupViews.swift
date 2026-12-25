@@ -82,7 +82,7 @@ enum GroupRoomRules {
     static func taskLabel(_ status: String, name: String) -> String {
         switch status {
         case "waiting_start": "Waiting for \(name) to start"
-        case "waiting_approval": "Waiting for approval"
+        case "waiting_approval": "Waiting for your OK"
         case "queued": "Queued"
         case "working": "Working"
         case "done": "Done"

@@ -4,6 +4,7 @@ device's signed answer or decision is checked again here before it is used (§12
 above every rev seen. Mobile mode is gone (D3)."""
 
 import base64
+import contextlib
 import json
 from pathlib import Path
 
@@ -289,6 +290,84 @@ def test_a_signed_device_answer_is_checked_applied_and_confirmed(proj, run, conn
     st = conn.sent[-1]
     assert st["to"] == "person" and st["state"]["of"] == req["id"]
     assert st["state"]["value"] == "answered" and st["state"]["rev"] == 4 and st["state"]["where"] == "phone"
+
+
+def test_a_question_takes_own_words_and_they_are_the_answer(proj, run, conn, new_ticket):  # noqa: F811
+    """ORCH-5780: the person may answer a plain question in their own words (`request.free_text`)."""
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    assert req["request"]["free_text"] is True
+    words = "Neither, take the blue ones\nfrom Meier"
+    m = _answer(req, "other")
+    m["answer"]["text"] = words
+    chatstate.apply(proj, _relay_state(req["id"], "answered", 1))
+    note = chatstate.apply(proj, _sign(key, m))
+    assert note.startswith("answered"), note
+    q = _qstate(proj, tid)
+    assert q["answer"] == words and q["via"] == "phone"
+    assert conn.sent[-1]["state"]["value"] == "answered"
+
+
+def test_a_device_discards_a_question(proj, run, conn, new_ticket):  # noqa: F811
+    """ORCH-5780: Discard on the feed is `body.discard` on an own-words answer; the question reads taken back
+    and every place gets the owner's reason."""
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    m = {**_answer(req, "other"), "body": {"discard": True}}
+    m["answer"]["text"] = "Discarded"
+    chatstate.apply(proj, _relay_state(req["id"], "answered", 1))
+    note = chatstate.apply(proj, _sign(key, m))
+    assert note.startswith("discarded"), note
+    q = _qstate(proj, tid)
+    assert q["taken_back"]["reason"] == tickets.DISCARDED
+    st = [x["state"] for x in conn.sent if (x.get("state") or {}).get("of") == req["id"]]
+    assert len(st) == 1  # told once
+    assert (st[0]["value"], st[0]["where"], st[0]["reason"]) == ("taken_back", "phone", tickets.DISCARDED)
+
+
+def test_a_discard_mark_on_a_picked_option_is_the_option(proj, run, conn, new_ticket):  # noqa: F811
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    chatstate.apply(proj, _sign(key, {**_answer(req), "body": {"discard": True}}))
+    assert _qstate(proj, tid)["answer"] == "Yes"
+
+
+def _question_v1(**body):
+    b = {"question_id": "q1", "text": "Which one?", "options": ["A", "B"], "recommended": "A", **body}
+    return {
+        "schema": "orch.msg/1",
+        "id": "m_aaaaaaaaaaaaaaaa",
+        "from": WS,
+        "to": "phones",
+        "type": "question",
+        "created_at": "2026-12-24T10:00:00Z",
+        "ticket": "t_7k3f9q",
+        "body": b,
+    }
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"question_id": "review-1", "review": True, "options": ["accept", "changes"], "recommended": None},
+        {"options": ["Allow once", "Always", "Ignore"], "recommended": None},
+        {"options": ["once", "always", "no"], "recommended": None, "allow_question": True},
+        {"scope": "Send mail"},
+        {"question_id": "proposal-m_aaaaaaaaaaaaaaaa", "proposal": "make_ticket"},
+    ],
+)
+def test_reviews_permissions_and_proposals_take_no_own_words(proj, body):
+    m = onesend.to_person(proj, _question_v1(**body))
+    assert m is not None and "free_text" not in m["request"]
+
+
+def test_the_pictures_of_the_options_go_with_the_request(proj):
+    pics = {"A": "a_000000000001", "B": "a_000000000002"}
+    m = onesend.to_person(proj, _question_v1(previews=pics))
+    assert m["body"]["previews"] == pics and m["request"]["free_text"] is True
 
 
 def test_an_answer_whose_signature_fails_is_not_used(proj, run, conn, new_ticket):  # noqa: F811
@@ -937,7 +1016,13 @@ PASTED_KEY = "sk-ant-" + "oat01-hXcAF5KQxgYUNzxtdje0KeKAF" + "BMYuQ7gJ79yy99aPv3
 
 
 def _orch_files(proj) -> str:
-    return "".join(p.read_text(encoding="utf-8") for p in (proj / ".orch").rglob("*") if p.is_file())
+    out = []
+    for p in (proj / ".orch").rglob("*"):
+        if p.is_file():
+            # a background start gives its .slot file back meanwhile
+            with contextlib.suppress(FileNotFoundError):
+                out.append(p.read_text(encoding="utf-8"))
+    return "".join(out)
 
 
 @pytest.mark.parametrize("helper", [False, True])  # `orch relay inbox` at a helper's session start too

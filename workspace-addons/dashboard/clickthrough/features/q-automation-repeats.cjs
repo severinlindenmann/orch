@@ -7,7 +7,7 @@ module.exports = {
   name: 'Automation: a repeat shows, Start now runs it, the Repeats switch stays off after a reload',
   covers: ['addon.act'],
   async run({ page, open, reload, act, must, text, orchAsPerson, addonOn, addonOff, until }) {
-    addonOn('automation');
+    await addonOn('automation');
     const title = 'Count the stock in the cellar';
     const tid = JSON.parse(orchAsPerson('ticket', 'new', title, '--json')).id;
     orchAsPerson('automation', 'script', 'add', 'say-stock', '--', 'echo', 'stock counted');

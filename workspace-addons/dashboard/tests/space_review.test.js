@@ -110,3 +110,91 @@ test('the router: a #review link to a Space card opens it in that Space\'s Revie
   assert.match(sp, /'Finish anyway'/);
   assert.doesNotMatch(sp, /plan-needs/, 'the Work tab has no Needs you list any more');
 });
+
+test('the Review tab of a Space has a page heading for a screen reader (ORCH-5422)', () => {
+  const fold = /className:'space-fold'[\s\S]*?space-fold-prog/.exec(read('pages/spaces.js'))[0];
+  assert.equal(fold.match(/h\('h1'/g)?.length, 1);
+  assert.match(fold, /h\('h1', \{className:'sr-only'\}, clean\(d\.name\)/);
+});
+
+// ---- ORCH-5456: the pages beside Home and Review that read the needs-you list (found after the merge of ORCH-4412) ----
+// ctx with pages/pulse.js and pages/livewall.js loaded on top of the real home.js / review.js
+function ctxWith(files, over = {}, more = {}) {
+  const c = ctx(over);
+  Object.assign(c, {route:() => ({kind:'pulse'}), setInterval:() => 0, clearInterval(){}, Date, ...more});
+  c.window.addEventListener = () => {};
+  for (const f of files) vm.runInContext(read(f), c);
+  return c;
+}
+const ONLY_SPACES = () => ({counts:{needs_you:{count:4, items:ITEMS.filter(i => i.space), outside:0, spaces:{[TRIP.id]:3, [OLD.id]:1}, stopped:0, queue:[]}}});
+
+test('ORCH-5456 Pulse: questions that wait only in Spaces are one row per Space, never "Nothing needs you now."', () => {
+  const c = ctxWith(['pages/pulse.js'], ONLY_SPACES());
+  c.needsList = () => ROWS.filter(r => r.ticket !== 't_tax001');
+  assert.equal(c.pulseNeedsItems().length, 0, 'nothing outside Spaces');
+  const el = c.pulseNeedsCard(c.pulseNeedsItems(), vm.runInContext('pulseSpaces()', c));
+  assert.equal(byKey(el, 'pulse-needs-none'), undefined, text(el));
+  assert.doesNotMatch(text(el), /Nothing needs you/);
+  assert.equal(text(byKey(el, 'pulse-needs-n')), '4', 'the card\'s number counts what waits in the Spaces');
+  assert.match(text(byKey(el, 'needs-space-' + TRIP.id)), /World Trip 2027.*3 waiting in this Space/);
+  assert.equal(byKey(el, 'needs-space-open-' + TRIP.id).attrs.href, '#space/' + TRIP.id + '/review');
+  // with nothing anywhere the card still says so
+  const none = ctxWith(['pages/pulse.js'], {counts:{needs_you:{count:0, items:[], stopped:0, queue:[]}}});
+  none.needsList = () => []; none.tickets = () => [];
+  assert.match(text(none.pulseNeedsCard(none.pulseNeedsItems(), vm.runInContext('pulseSpaces()', none))), /Nothing needs you now\./);
+});
+
+test('ORCH-5456 Pulse: the line above the card and the "Needs you" chip count what waits in the Spaces too', () => {
+  const c = ctxWith(['pages/pulse.js'], ONLY_SPACES());
+  c.needsList = () => ROWS.filter(r => r.ticket !== 't_tax001');
+  c.window.UI = {...c.window.UI, statusIcon:() => null, pageNotice:() => null, pageEmpty:o => h('div', {'data-key':o.dataKey}, o.title), state:() => null};
+  let since = null, chip = null;
+  Object.assign(c, {pulseTools:n => { chip = n.needs; return null; }, pulseMonitor:() => null});
+  vm.runInContext('pulseUi.state = "live"', c);
+  const page = c.pulsePage();
+  since = text(byKey(page, 'pulse-since'));
+  assert.match(since, /3 questions wait for you and 1 result is ready to check/);
+  assert.equal(chip, 4);
+  assert.equal(byKey(page, 'pulse-empty'), undefined, 'not "All quiet" while Spaces wait');
+});
+
+test('ORCH-5456 the wall: its needs-you tiles and its number hold the Space tickets too', () => {
+  const c = ctxWith(['pages/livewall.js']);
+  assert.deepEqual(JSON.parse(JSON.stringify(c.liveWallNeeds().map(n => n.id))).sort(), ['t_fly001', 't_hos001', 't_old001', 't_rep001', 't_tax001']);
+  assert.equal(c.liveWallNeeds().find(n => n.id === 't_rep001').word, 'Review');
+  assert.equal(c.liveWallNeedTotal(), 5, '1 outside, 3 and 1 in the two Spaces');
+  assert.equal(c.needsYouTotal(), 1, 'the Review badge stays the main Review\'s number');
+});
+
+test('ORCH-5456 search: a result to check in a Space opens that Space\'s Review, one outside the main Review', () => {
+  const {searchNeedRow} = require(path.join(WEB, 'pages/search.js'));
+  const rep = TICKETS.find(t => t.id === 't_rep001'), fly = TICKETS.find(t => t.id === 't_fly001');
+  assert.equal(searchNeedRow({ticket:rep.id, question:null}, 0, rep, 'PER-190', TRIP.id).href, '#space/' + TRIP.id + '/review');
+  assert.equal(searchNeedRow({ticket:rep.id, question:null}, 0, rep, 'PER-190', '').href, '#review');
+  const q = searchNeedRow({ticket:fly.id, question:'q1'}, 1, fly, 'PER-166', TRIP.id);
+  assert.deepEqual([q.kind, q.href, q.label, q.id], ['question', '#ticket/t_fly001', 'Flights to book now', 'need-1']);
+  // the palette asks the page which Space an item is in (pages/home.js itemSpace)
+  assert.match(read('pages/search.js'), /searchNeedRow\(i, n, t, key\(t\), typeof itemSpace === 'function' \? itemSpace\(i\) : '', clean\)/);
+});
+
+test('ORCH-5456 a Space\'s Review: a click on its ticket link remembers the scroll place like the main Review', () => {
+  let click = null;
+  const c = ctx();
+  const win = {...c.window, scrollY:340};
+  const c2 = vm.createContext({...c, window:win, route:() => ({kind:'space', id:TRIP.id, tab:'review'}), location:{hash:'#space/' + TRIP.id + '/review'},
+    document:{addEventListener:(type, fn) => { if (type === 'click' && !click) click = fn; }, getElementById:() => null, querySelector:() => null}});
+  vm.runInContext(read('pages/review.js') + '\n;globalThis.__keep = () => reviewKeepY;', c2);
+  const link = href => ({getAttribute:() => href, closest:() => null});
+  // a tiny stand-in for closest(): the listener's own selector list decides
+  const target = href => ({closest:sel => sel.includes('a[href') ? (sel.split(/,(?=a\[)/).some(one => {
+    const starts = /href\^="([^"]+)"/.exec(one), has = /href\*="([^"]+)"/.exec(one);
+    return starts && href.startsWith(starts[1]) && (!has || href.includes(has[1]));
+  }) ? link(href) : null) : null});
+  click({target:target('#space/' + TRIP.id + '/review?ticket=t_fly001')});
+  assert.equal(c2.__keep()?.y, 340, 'the Space Review link is not seen by the click listener');
+  vm.runInContext('reviewKeepY = null', c2);
+  click({target:target('#space/' + TRIP.id)});
+  assert.equal(c2.__keep(), null, 'a link to the Space\'s Work tab is not a Review link');
+  click({target:target('#review?ticket=t_tax001')});
+  assert.equal(c2.__keep()?.y, 340, 'the main Review link still counts');
+});

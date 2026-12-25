@@ -5,40 +5,39 @@
  "relay/web/portal.html": {
   "Signature": 2,
   "Signed": 1,
+  "approval": 1,
   "signature": 16,
   "signed": 3
  },
  "workspace-addons/automation/src/orch_automation/cli.py": {
-  "Scheduler": 3,
   "agent": 7,
   "agents": 2
  },
  "workspace-addons/automation/src/orch_automation/loop.py": {
-  "agent": 5
+  "agent": 4
  },
  "workspace-addons/automation/src/orch_automation/orchcli.py": {
-  "agent": 1
+  "agent": 1,
+  "approval": 1
  },
  "workspace-addons/automation/src/orch_automation/scripts.py": {
   "agent": 1
  },
  "workspace-addons/dashboard/src/orch_dashboard/actions.py": {
   "Sign": 2,
-  "agent": 3,
-  "agents": 1,
   "signed": 1
  },
  "workspace-addons/dashboard/src/orch_dashboard/notices.py": {
   "Agent": 1
- },
- "workspace-addons/dashboard/src/orch_dashboard/web/app.js": {
-  "agent": 1
  },
  "workspace-addons/dashboard/src/orch_dashboard/web/look-icons.js": {
   "agent": 1
  },
  "workspace-addons/dashboard/src/orch_dashboard/web/pages/home.js": {
   "agent": 1
+ },
+ "workspace-addons/dashboard/src/orch_dashboard/web/pages/report.js": {
+  "stuck": 1
  },
  "workspace-addons/factory/src/orch_factory/ask.py": {
   "Agents": 1
@@ -53,20 +52,17 @@
  "workspace-addons/insights/src/orch_insights/collector.py": {
   "Agent": 1
  },
- "workspace-addons/insights/src/orch_insights/lists.py": {
-  "agent": 1
- },
- "workspace-addons/insights/src/orch_insights/overview.py": {
-  "agent": 1
- },
- "workspace-addons/insights/src/orch_insights/settings.py": {
-  "agents": 1
- },
  "workspace-addons/lessons/src/orch_lessons/store.py": {
   "agent": 2
  },
+ "workspace-addons/monitor/src/orch_monitor/sample.py": {
+  "stuck": 1
+ },
  "workspace-addons/skills/src/orch_skills/cli.py": {
   "agent": 1
+ },
+ "workspace-addons/sync/src/orch_sync/incoming.py": {
+  "approval": 1
  },
  "workspace-addons/sync/src/orch_sync/step.py": {
   "Artifact": 1
@@ -78,7 +74,7 @@
   "agent": 1
  },
  "workspace/src/orch/adapters.py": {
-  "agent": 6,
+  "agent": 5,
   "agents": 2
  },
  "workspace/src/orch/addons.py": {
@@ -90,12 +86,15 @@
  "workspace/src/orch/chat.py": {
   "agent": 1
  },
- "workspace/src/orch/cli.py": {
-  "agent": 1
+ "workspace/src/orch/chat_groups.py": {
+  "approval": 2
+ },
+ "workspace/src/orch/cli_clients.py": {
+  "approval": 1
  },
  "workspace/src/orch/cli_config.py": {
-  "Agents": 1,
-  "agent": 5
+  "agent": 5,
+  "stuck": 1
  },
  "workspace/src/orch/cli_leave.py": {
   "agent": 2
@@ -106,11 +105,11 @@
  "workspace/src/orch/cli_review.py": {
   "agent": 1
  },
- "workspace/src/orch/cli_run.py": {
-  "agent": 1
- },
  "workspace/src/orch/config.py": {
   "agent": 4
+ },
+ "workspace/src/orch/diag_checks/relay_unreachable.py": {
+  "stuck": 1
  },
  "workspace/src/orch/doctorpass.py": {
   "agent": 1
@@ -120,6 +119,7 @@
   "agents": 3
  },
  "workspace/src/orch/init.py": {
+  "agent": 1,
   "agents": 1
  },
  "workspace/src/orch/jobs.py": {
@@ -135,6 +135,9 @@
  "workspace/src/orch/personid.py": {
   "agent": 2
  },
+ "workspace/src/orch/phone_stuck.py": {
+  "stuck": 3
+ },
  "workspace/src/orch/profile_propose.py": {
   "agent": 1,
   "agents": 2
@@ -147,13 +150,10 @@
  "workspace/src/orch/record_hook.py": {
   "agent": 1
  },
+ "workspace/src/orch/relay_view.py": {
+  "stuck": 1
+ },
  "workspace/src/orch/runs.py": {
-  "agent": 12
- },
- "workspace/src/orch/runs_live.py": {
-  "agent": 12
- },
- "workspace/src/orch/runwatch.py": {
   "agent": 1
  },
  "workspace/src/orch/secretrun.py": {
@@ -162,17 +162,10 @@
  "workspace/src/orch/sharedfolder.py": {
   "agent": 1
  },
- "workspace/src/orch/skillrender.py": {
-  "agent": 1
- },
- "workspace/src/orch/tickets.py": {
-  "agent": 5,
-  "agents": 1
- },
  "workspace/src/orch/webhookcheck.py": {
   "agent": 5
  },
- "workspace/src/orch/worktrees.py": {
-  "agent": 18
+ "workspace/src/orch_ui/static/gallery.html": {
+  "stuck": 1
  }
 }

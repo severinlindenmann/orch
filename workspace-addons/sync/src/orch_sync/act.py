@@ -87,8 +87,15 @@ def _not_synced(root, state):
             out.append({"name": Path(path).name[:120], "why": WHY.get(reason, "stays on this computer")})
         else:
             out.append({"name": line[:120], "why": ""})
-    out += [{"name": Path(p).name[:120], "why": SECRET_WHY} for p in left_out_names(root)]
+    out += [{"name": Path(p).name[:120], "why": _left_why(root, p)} for p in left_out_names(root)]
     return out[:50]
+
+
+def _left_why(root, path):
+    """Why a file a person left out was asked about: it could not be checked, or it may hold a password."""
+    entry = cli.read(root, "left-out").get(path)
+    unread = isinstance(entry, dict) and entry.get("why") == "cannot-check"
+    return cli.WHY_ERROR["cannot-check"] if unread else SECRET_WHY
 
 
 def pending_public(root):
@@ -308,8 +315,10 @@ def now(root, settings):
 
     loop.note(root, last_try=loop.iso(time.time()))
     result = run_once(root, "manual")
-    loop.note(root, last_error=None)
-    return {"last_error": result.get("last_error"), "last_ok": result.get("last_ok"), "text": "Synced."}
+    loop.note(root, last_error=loop.unsaved_error(root, result))
+    error = result.get("last_error")
+    text = f"Not synced: {problems.status_line(error) or error}" if error else "Synced."
+    return {"last_error": error, "last_ok": result.get("last_ok"), "text": text}
 
 
 def look_again(root, settings):
@@ -438,6 +447,13 @@ def act(root, settings, args):
             "paused": bool(result.get("paused")),
             "text": "Kept your version." if verb == "keep-mine" else "Kept the other version.",
         }
+    if verb == "include":
+        from .pause import resolve, unchecked
+
+        if not unchecked(root, target):  # a password case or a two-sided change has its own choices
+            raise repo.Refused("This file is not waiting for a choice")
+        result = resolve(root, target, "mine", args)
+        return {"paused": bool(result.get("paused")), "text": "Included."}
     if verb == "leave-out":
         from .pause import leave_out
 
