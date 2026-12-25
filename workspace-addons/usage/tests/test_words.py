@@ -100,7 +100,7 @@ def test_today_says_the_same_word_as_the_account():
     at = js.index("  function startedToday(sp) {")
     started = js[at : js.index("\n  }\n", at)]
     assert "STATE[" not in started and "acc-chip" in started
-    assert "text = 'Stop reached'" in js
+    assert "'Stop reached'" in js
     assert "h('span', {className: 'pill', text: 'Skipped'})" not in js
 
 

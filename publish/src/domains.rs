@@ -392,7 +392,8 @@ pub async fn recheck_proofs(st: &State) {
     if !enabled(st) {
         return;
     }
-    let due: Vec<DomainRow> = db::verified_domains(&st.db.lock().unwrap())
+    let rows = db::verified_domains(&st.db.lock().unwrap());
+    let due: Vec<DomainRow> = db::read_or_log("the own domains", rows)
         .unwrap_or_default()
         .into_iter()
         .filter(proof_due)
