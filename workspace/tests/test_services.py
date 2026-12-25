@@ -906,3 +906,25 @@ def test_a_damaged_consent_file_stops_no_running_process(svc, proj, run, monkeyp
 def test_no_consent_file_is_no_problem(svc, proj):
     addons.consent_path().unlink()
     assert addons.consent_problem(proj) is None
+
+
+def test_a_consent_file_held_for_a_moment_costs_no_answer(svc, proj, monkeypatch):
+    """Another program holds the file only for the first read: that read must not count as "no entries"."""
+    p = addons.consent_path()
+    whole = p.read_bytes()
+    real, reads = type(p).read_bytes, []
+
+    def held_once(self):
+        if self == p:
+            reads.append(1)
+            if len(reads) == 1:
+                raise PermissionError(13, "Permission denied")
+        return real(self)
+
+    for change in (addons.record_consent, addons.drop_consent):
+        reads.clear()
+        with monkeypatch.context() as m:
+            m.setattr(type(p), "read_bytes", held_once)
+            with pytest.raises(addons.Refused, match="Nothing was changed"):
+                change(proj, "hello")
+        assert p.read_bytes() == whole

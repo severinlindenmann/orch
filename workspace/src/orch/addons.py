@@ -2115,20 +2115,30 @@ def _went_off(root: Path, copies: list[Path] | None) -> list[str]:
     return sorted(n for n in listed(root) if not _stale_consent(root, n))
 
 
+def _record_words() -> str:
+    from orch import macfolders
+
+    return f"The record of the add-ons turned on on this computer ({macfolders.shown(consent_path())})"
+
+
+def _closed(why: str) -> dict:
+    return {
+        "kind": "closed",
+        "text": f"{_record_words()} cannot be opened: {why}. So every add-on shows as off.",
+        "fix": "Close the program that holds the file or make it readable for you, then try again.",
+        "off": [],
+    }
+
+
 def consent_problem(root: Path | None = None) -> dict | None:
     """{"kind", "text", "fix", "off"} when the record of the add-ons turned on on this computer cannot be read
     or is damaged, or was damaged and add-ons of this workspace are off since then; else None (ORCH-5696)."""
     from orch import macfolders
 
     _, why, raw = _read_consents()
-    what = f"The record of the add-ons turned on on this computer ({macfolders.shown(consent_path())})"
+    what = _record_words()
     if why and raw is None:
-        return {
-            "kind": "closed",
-            "text": f"{what} cannot be opened: {why}. So every add-on shows as off.",
-            "fix": "Close the program that holds the file or make it readable for you, then try again.",
-            "off": [],
-        }
+        return _closed(why)
     copies = _damaged_copies()
     if not why and not copies:
         return None
@@ -2151,12 +2161,14 @@ def consent_problem(root: Path | None = None) -> dict | None:
     return {"kind": "damaged" if why else "repaired", "text": text, "fix": fix, "off": off}
 
 
-def _consents_writable() -> None:
-    """Refuse a change while the record cannot be opened: saving would lose every entry in it."""
-    _, why, raw = _read_consents()
+def _consents_to_change() -> list[dict]:
+    """The entries, for a caller that saves them changed. Refused while the record cannot be opened: what is
+    saved then would lose every entry in it."""
+    entries, why, raw = _read_consents()
     if why and raw is None:
-        bad = consent_problem()
+        bad = _closed(why)
         raise Refused(f"{bad['text']} Nothing was changed. {bad['fix']}")
+    return entries
 
 
 def _keep_damaged() -> None:
@@ -2185,7 +2197,6 @@ def _keep_damaged() -> None:
 
 
 def _write_consents(items: list[dict]) -> None:
-    _consents_writable()
     consent_path().parent.mkdir(parents=True, exist_ok=True)
     _keep_damaged()
     _write_atomic(consent_path(), json.dumps(items, indent=2))
@@ -2446,7 +2457,7 @@ def record_consent(root: Path, name: str, reg: list[dict] | None = None) -> None
     # replace this workspace's record; prune records of workspaces that no longer exist
     keep = [
         e
-        for e in _consents()
+        for e in _consents_to_change()
         if isinstance(e.get("workspace"), str)
         and Path(e["workspace"]).is_dir()
         and not (e.get("workspace_id") == wid and e.get("name") == name)
@@ -2456,7 +2467,9 @@ def record_consent(root: Path, name: str, reg: list[dict] | None = None) -> None
 
 def drop_consent(root: Path, name: str) -> None:
     wid = workspace_id(root)
-    _write_consents([e for e in _consents() if not (e.get("workspace_id") == wid and e.get("name") == name)])
+    _write_consents(
+        [e for e in _consents_to_change() if not (e.get("workspace_id") == wid and e.get("name") == name)]
+    )
 
 
 def _stale_consent(root: Path, name: str) -> bool:
@@ -3574,7 +3587,7 @@ def remove(root: Path, name: str, purge: bool = False) -> None:
     a = listed(root)
     if name not in a:
         raise Refused(f"The {name} add-on is not turned on in this workspace.")
-    _consents_writable()  # before its process stops and its files go
+    _consents_to_change()  # before its process stops and its files go
     if purge:
         _purge_check(root, name)  # refuse before anything is changed
     m = discover().get(name) if consented(root, name) else None  # never run a package nobody turned on here
