@@ -582,7 +582,12 @@ function mountHomeResult(host) {
       locks.add(host.dataset.key);
       acceptHold(it, 'ok');
       const r = await reviewSendAnswer({id:c.id, digest:c.digest, verdict:'ok'});
-      if (!r.ok) { locks.delete(host.dataset.key); acceptRelease(it, false); return {status:0, message:clean(r.error?.message || 'Not saved. Try again.')}; }
+      if (!r.ok) {
+        locks.delete(host.dataset.key); acceptRelease(it, false);
+        const message = clean(r.error?.message || 'Not saved. Try again.');
+        window.orch.toast(message, 'error');  // stays when the row is mounted again from a changed result
+        return {status:0, message};
+      }
       setTimeout(async () => {
         window.orch.toast(word + ' · ' + title, 'ok');
         const row = host.closest('[data-need-row]');
@@ -594,6 +599,9 @@ function mountHomeResult(host) {
       }, 0);
       return {status:200, via:'dashboard'};
     }});
+  // A redraw leaves this host alone: when the result changed while Home is open the row is mounted again from the new card
+  // (label, title and digest together). An answer already on its way (Undo, sending) keeps the card the person clicked on.
+  mounted.stale = card => !!card && card.digest !== c.digest && !['pending', 'sending', 'sent'].includes(mounted.state.getState().phase);
   mounts.set(host, mounted);
 }
 async function reviewTermRun({id, digest}) {

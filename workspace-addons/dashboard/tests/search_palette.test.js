@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {searchGroups, searchHit, searchWorking, SEARCH_MAX} = require('../src/orch_dashboard/web/pages/search.js');
+const {searchGroups, searchHit, searchNeed, searchWorking, SEARCH_MAX} = require('../src/orch_dashboard/web/pages/search.js');
 
 const src = {
   needs:[{id:'need-0', label:'Which login button should stay?', key:'PIL-12', kind:'question', href:'#ticket/t_a'}, {id:'need-1', label:'Flyer is ready to check', key:'PIL-21', kind:'check', href:'#review'}],
@@ -64,4 +64,11 @@ test('the menu: Search row above the menu, Live under Review and out of the Add-
   assert.ok(html.indexOf('pages/search.js') < html.indexOf('src="app.js"'));
   assert.match(app, /navLink\('#review', 'Review'[^\n]*\n\s*liveNav\(navLink\),/);
   assert.match(app, /menuPages\(\)\.filter\(a => a\.page\?\.live_session !== true\)/);
+});
+
+test('a result the Reviewer left for the person is ready to check, like on Home; only stopped work says it stopped', () => {
+  assert.deepEqual(searchNeed({question:null, stopped:'reviewer:unsure'}, 'Flyer'), {check:true, label:'Flyer is ready to check'});
+  assert.deepEqual(searchNeed({question:null}, 'Flyer'), {check:true, label:'Flyer is ready to check'});
+  assert.deepEqual(searchNeed({question:null, stopped:'helper:failing'}, 'Flyer'), {check:false, label:'Flyer: the work stopped'});
+  assert.deepEqual(searchNeed({question:null, start:true}, 'Flyer'), {check:false, label:'Flyer: the helper could not start'});
 });
