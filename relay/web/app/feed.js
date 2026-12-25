@@ -95,7 +95,7 @@
   function personMark(chat) { let n = 0; for (const x of (F.marks.get(chat) || new Map()).values()) n = Math.max(n, x.upto); return n; }
   // While the feed is still read from the start the read marks are not all in yet: no count until they are.
   // The same for a workspace that came later, until its items are read (feedWiden).
-  const unreadOf = (ws, tid) => (F.filling && !F.kept) || (F.reach && !F.reach.has(ws)) ? 0 : v2Of(ws, tid).filter((m) => !isDev(m.from) && Number.isInteger(m.seq) && m.chat && m.seq > personMark(m.chat)).length;
+  const unreadOf = (ws, tid) => (F.filling && !F.kept) || (F.reach && !F.reach.has(ws)) ? 0 : Math.max((newsOf(ws, tid) || {}).unseen || 0, v2Of(ws, tid).filter((m) => !isDev(m.from) && Number.isInteger(m.seq) && m.chat && m.seq > personMark(m.chat)).length);
   // Tickets that so far reach this browser only as orch.msg/2 items join the list next to the old ones.
   function mergeV2Tickets() {
     for (const m of F.rows) {
@@ -327,6 +327,41 @@
     } finally { delete F.busy[k]; }
     redraw();
   }
+  // ---- news of a ticket (ORCH-5921, relay-api.md What rings): a ticket the person wrote in or started rings until it
+  // is done and seen, or 7 days after their last line. The relay keeps the list, this page shows and ends it. ----
+  const newsOf = (ws, tid) => (tid && V.settings && Array.isArray(V.settings.ticket_news) ? V.settings.ticket_news.find((n) => n.workspace === ws && n.ticket === tid) : null) || null;
+  // the row under the ticket's title: only while the news are on; after the tap it stays until the ticket is left
+  function newsRow(t) {
+    const on = !!newsOf(t.ws, t.ticket);
+    if (!on && V.newsOff !== t.id) return '';
+    return `<div class="x-team" data-news><span class="x-team-ic" aria-hidden="true">${ic('bell', 16)}</span><span class="grow meta" id="news-line">${on ? 'Until it is done and you have seen it, or 7 days after your last line.' : 'This ticket no longer rings. Questions and results to check still do.'}</span><button type="button" class="btn outline sm" data-news-set="${on ? 'off' : 'on'}" aria-describedby="news-line">${on ? 'News on' : 'News off'}</button></div>`;
+  }
+  async function newsPatch(t, body) {
+    const r = await api('PATCH', '/v1/phone/tickets/' + encodeURIComponent(t.ws) + '/' + encodeURIComponent(t.ticket), body);
+    if (V.settings) V.settings.ticket_news = r.ticket_news;
+  }
+  async function newsSet(on) {
+    const t = tById(V.id); if (!t || V.newsBusy) return;
+    V.newsBusy = true;
+    try { await newsPatch(t, { news: on }); V.newsOff = on ? null : t.id; } catch (x) { if (x instanceof Cut) return cut(); toast('News of this ticket did not change. Try again.', true); } finally { V.newsBusy = false; }
+    render();
+  }
+  // the open ticket is on screen: read here is read on every device of the person; without a connection the next draw tells it
+  function newsSeen() {
+    if (document.hidden || document.body.dataset.state !== 'app' || V.kind !== 'ticket' || V.newsBusy) return;
+    if (matchMedia('(max-width:720px)').matches && document.body.dataset.pane !== 'thread') return;
+    const t = tById(V.id), n = t && newsOf(t.ws, t.ticket); if (!n || !n.unseen) return;
+    V.newsBusy = true;
+    newsPatch(t, { seen: true }).then(() => { V.newsBusy = false; redraw(); }, (x) => { V.newsBusy = false; if (x instanceof Cut) cut(); });
+  }
+  // the list again with every read of the page: an own line turned a ticket on, or it got something new
+  async function newsLoad() {
+    if (!V.settings || !Array.isArray(V.settings.ticket_news) || V.newsBusy) return;
+    let s; try { s = await api('GET', '/v1/phone/settings'); } catch (x) { if (x instanceof Cut) cut(); return; }
+    if (V.newsBusy || !V.settings || !Array.isArray(s.ticket_news) || JSON.stringify(s.ticket_news) === JSON.stringify(V.settings.ticket_news)) return;
+    V.settings.ticket_news = s.ticket_news; redraw();
+  }
+
   // This browser's own read mark (§12.6): sent when an open conversation shows a line no device of this person and
   // no dashboard has read yet. Once per chat and line; a refusal is not retried until a newer line comes, a send that
   // did not get through (no connection, the relay busy) goes out again with the next draw.

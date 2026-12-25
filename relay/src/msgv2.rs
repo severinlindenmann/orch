@@ -1435,6 +1435,9 @@ pub fn push_form(m: &Value) -> Option<Value> {
         q["ticket"] = t.into();
         q["key"] = m["ticket"]["key"].clone();
     }
+    if let Some(st) = m["body"]["ticket_view"]["status"].as_str() {
+        q["status"] = st.into(); // ORCH-5921: "Done" rings only where the ticket's news are on (news.rs)
+    }
     // ORCH-3183: the phone shows a push's words only when the workspace's envelope over them checks out
     // (ORCH-1296). The envelope covers the whole message, so it rides along only when the message holds
     // nothing the push may not carry (§4.6: never details or links); the size check in `phone.rs` still drops

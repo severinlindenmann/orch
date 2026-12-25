@@ -983,23 +983,26 @@ def options(root: Path, msg: dict) -> list[str]:
     return ["Allow this task", f"Always allow tasks from {who or 'this workspace'}{where}", "Decline"]
 
 
-def question_text(root: Path, msg: dict) -> str:
-    """The card's words: the exact action, who asks, the title and the full task (§5.3)."""
+def question_text(root: Path, msg: dict, tid: str) -> str:
+    """The card's words: the exact action, who asks, the title and the full task (§5.3). `tid`: the card's
+    ticket, which keeps a task too long for the card in full (ORCH-5278)."""
     from orch import relay
 
     b = msg.get("body", {})
     peer = peer_name(root, msg)
     rec = record(root, msg) or {}
     if rec.get("action") == "open_chat":
-        return _open_chat_text(root, msg, rec, peer)
+        return _open_chat_text(root, msg, rec, peer, tid)
     does = "start a ticket here" if msg.get("type") == "start" else "make a ticket here"
     if rec.get("ticket"):
         does = "start a ticket that is already here"
     title = relay._task_of(msg)
-    task = relay.clean_untrusted(str(b.get("text") or ""), 600)
+    task, whole = relay.short_words(root, tid, msg["id"], b.get("text"), 600, lines=True)
     text = f"{peer[:1].upper()}{peer[1:]} wants to {does}: {title}"
     if task and task != title:
         text += f'\n\nTask: "{task}"'
+    if whole:
+        text += f"\n\n({relay.shortened(whole)})"
     text += (
         "\n\nIf you allow it, a helper here works on it as a ticket, with this workspace's files and tools."
     )
@@ -1035,7 +1038,7 @@ def _names(root: Path, ids: list[str]) -> str:
     return ", ".join(n or "a workspace" for n in names)
 
 
-def _open_chat_text(root: Path, msg: dict, rec: dict, peer: str) -> str:
+def _open_chat_text(root: Path, msg: dict, rec: dict, peer: str, tid: str) -> str:
     """The card of an open_chat: who asks, the exact change (a new chat here, or who joins which chat), the
     title and the full text (§5.3)."""
     from orch import relay
@@ -1050,9 +1053,11 @@ def _open_chat_text(root: Path, msg: dict, rec: dict, peer: str) -> str:
         text = f"{peer[:1].upper()}{peer[1:]} wants to open a chat here: {title}"
         after = "If you allow it, a new chat starts here and a helper here answers in it"
         after += f", with {who} in it too." if who else "."
-    task = relay.clean_untrusted(str(b.get("text") or ""), 600)
+    task, whole = relay.short_words(root, tid, msg["id"], b.get("text"), 600, lines=True)
     if task and task != title:
         text += f'\n\nText: "{task}"'
+    if whole:
+        text += f"\n\n({relay.shortened(whole)})"
     return text + "\n\n" + after
 
 

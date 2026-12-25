@@ -34,14 +34,19 @@ def _many(root, n, status="done", **kw):
 
 def _page(root, **q):
     ticketpages._POOL.clear()
-    return ticketpages.page(ticketpages.rows_for(root).rows(), {k: [str(v)] for k, v in q.items()})
+    return _full(root, {k: [str(v)] for k, v in q.items()})
+
+
+def _full(root, query, me="", login=""):
+    """The page as a search gives it: from the texts of every ticket file, not from the index."""
+    return ticketpages.filled(root, ticketpages.page(ticketpages.rows_for(root).rows(), query, me, login))
 
 
 def test_pages_through_finished_tickets(ws):
     _many(ws, 120)
     first = _page(ws, status="done", limit=50)
     assert first["total"] >= 120 and len(first["items"]) == 50 and first["next"] == 50
-    rest = ticketpages.page(ticketpages.rows_for(ws).rows(), {"status": ["done"], "offset": ["100"]})
+    rest = _full(ws, {"status": ["done"], "offset": ["100"]})
     ids = {t["id"] for t in first["items"]} | {t["id"] for t in rest["items"]}
     assert len(ids) == len(first["items"]) + len(rest["items"])  # no row twice
     assert rest["next"] is None
@@ -256,12 +261,12 @@ def test_only_changed_files_are_read_again(ws, monkeypatch):
     reads = []
     real = rows._read
     monkeypatch.setattr(rows, "_read", lambda p, s: reads.append(s) or real(p, s))
-    p = _write(ws, {**json.loads((ws / ".orch/tickets/t_bulk00003.json").read_text()), "title": "Renamed"})
+    p = _write(ws, {**json.loads((ws / ".orch/tickets/t_bulk00003.json").read_text()), "owner": "renamed"})
     os.utime(p, ns=(1, 1_000_000_000_000))
     rows.at = 0
     out = rows.rows()
     assert reads == ["t_bulk00003"]
-    assert any(r["title"] == "Renamed" for r, _ in out)
+    assert any(r["owner"] == "renamed" for r, _ in out)
 
 
 def test_hidden_and_broken_files_are_left_out(ws):
@@ -351,7 +356,7 @@ def test_page_from_the_index_is_the_page_of_the_full_read(ws):
         ticketpages._POOL.clear()
         quick = ticketpages.from_index(ws, query, "Severin", "lume")
         ticketpages._POOL.clear()
-        full = ticketpages.page(ticketpages.rows_for(ws).rows(), query, "Severin", "lume")
+        full = _full(ws, query, "Severin", "lume")
         assert quick is not None, q
         full = json.loads(json.dumps(full))
         for a, b in zip(quick["items"], full["items"], strict=False):
@@ -368,6 +373,24 @@ def test_first_tickets_page_reads_only_its_own_ticket_files(ws):
     assert ticketpages.rows_for(ws).read == ticketpages.PAGE
     json.loads(ticketpages.answer(ws, {"status": ["done"]}))  # the same page again: kept rows, no new read
     assert ticketpages.rows_for(ws).read == ticketpages.PAGE
+
+
+def test_only_the_rows_on_screen_stay_in_memory(ws, monkeypatch):
+    """ORCH-5741: the slim row of every ticket was kept after the start's warm-up (about 150 MB at 10,000
+    tickets). Now a ticket no page shows keeps its search text and the few fields a filter needs."""
+    _many(ws, 120, note="the invoice run")
+    ticketpages._POOL.clear()
+    monkeypatch.setattr(ticketpages, "KEEP_SHOWN", 60)
+    src = ticketpages.rows_for(ws)
+    src.rows()  # the warm-up
+    assert not src.shown
+    allowed = {*ticketpages._LITE, "children", "parts_done", "parts_total"}
+    assert all(set(row) <= allowed for _k, row, _t in src.files.values() if row is not None)
+    for offset in ("0", "50"):
+        got = json.loads(ticketpages.answer(ws, {"q": ["invoice"], "offset": [offset]}))
+        assert len(got["items"]) == 50 and got["total"] == 120
+        assert all(t["slim"] and t["title"].startswith("Bulk") for t in got["items"])
+    assert len(src.shown) == 60
 
 
 def test_a_search_still_reads_the_texts(ws):

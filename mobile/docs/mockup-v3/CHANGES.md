@@ -2,6 +2,10 @@
 - **Lock screen:** a question with two or three short options shows them as buttons when the notification is held, plus "Open the ticket". Face ID asks before an answer counts. Then the notification reads **Answered: Yes** / "Tap to take it back." for 8 s; after that "<workspace> is told.". Any other question (long options, details behind it, a permission) has no buttons and opens the app.
 - **Chat:** while a helper works, **Working ›** stands top right (picture phone-8). It opens a sheet: "The helper is working", what it does, since when and on which computer, and **Stop**. Then "Stopping…", then "Stopped at 14:03" with "What is done stays done." and **Continue**. Computer off: "Will stop when the computer is back.". Section 21 of the index has every state. Only who may start a ticket from the phone sees it.
 
+# 25 Dec News of a ticket (ORCH-5921)
+- A ticket you wrote in or started on the phone has one quiet line under its status: "Until it is done and you have seen it, or 7 days after your last line." and the button **News on**. One tap turns it off ("News off", a second tap takes it back while the ticket is open). Tickets you only opened have no line. It stays unread in the list until you have seen it.
+- Settings, Mute all: "You get a notification for questions, results to check, and tickets you wrote in or started here."
+
 # 24 Dec One word: Try again and Confirm (ORCH-5420)
 - A message that was not sent offers **Try again** and Discard (was Retry); the file viewer's button says **Confirm publishing** (was Approve publishing).
 

@@ -68,7 +68,7 @@ const fnOf = (file, ...names) => {
 };
 test('a ticket chat line with a typed name stands on the other side with that name, one without stays mine', () => {
   const deps = { V: { answeredQ: {}, answered: {} }, D: { questions: [] }, R, DEV: { web: false }, status: () => 'working', isReviewQ: () => false, isCard: () => false, cardOpen: () => false, v2Of: () => [], lines: () => [],
-    esc: (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), rich: String, when: () => '08:00', ic: () => '', badge: () => '', teamStrip: () => '', stopRow: () => '', composerHtml: () => '', olderRow: () => '', personAvatar: () => '', sentFiles: () => '', fileChip: () => '' };
+    esc: (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), rich: String, when: () => '08:00', ic: () => '', badge: () => '', teamStrip: () => '', newsRow: () => '', stopRow: () => '', composerHtml: () => '', olderRow: () => '', personAvatar: () => '', sentFiles: () => '', fileChip: () => '' };
   const ticketPane = new Function(...Object.keys(deps), fnOf('screens.js', 'bubble', 'ticketPane') + '\n  const linesHtml = (l) => l.map((x) => "@@" + bubble(x)).join("");\n  return ticketPane;')(...Object.values(deps));
   const say = (line) => { const h = ticketPane({ ws: WS, ticket: 't_1', title: 'Quote', view: { history_tail: [{ chat: true, at: '2026-12-24T08:00:00Z', who: 'Severin', ...line }] } }, { name: 'Print desk' }).split('@@')[1]; return { mine: / mine"/.test(h), from: (/msg-from">([^]*?)<\/span>/.exec(h) || [])[1] }; };
   assert.deepStrictEqual(say({ role: 'person', name: 'Anna', text: 'hi' }), { mine: false, from: 'Anna · not signed in' });
@@ -76,6 +76,22 @@ test('a ticket chat line with a typed name stands on the other side with that na
   assert.deepStrictEqual(say({ role: 'person', name: 'You', text: 'hi' }), { mine: false, from: 'You · not signed in' }, 'a typed name proves nothing');
   assert.deepStrictEqual(say({ role: 'person', text: 'hi' }), { mine: true, from: undefined });
   assert.deepStrictEqual(say({ role: 'agent', who: 'Claude', text: 'hi' }), { mine: false, from: 'Helper' });
+});
+test('the news row shows only while a ticket rings, and says off until the person leaves', () => {
+  const V = { settings: null, newsOff: null }, src = fs.readFileSync(path.join(__dirname, 'feed.js'), 'utf8');
+  const line = /^  const newsOf = .*$/m.exec(src)[0];
+  const { newsOf, newsRow } = new Function('V', 'ic', line + '\n' + fnOf('feed.js', 'newsRow') + '\n  return { newsOf, newsRow };')(V, () => '');
+  const t = { id: WS + '|t_pots01', ws: WS, ticket: 't_pots01' };
+  assert.strictEqual(newsRow(t), '', 'settings not read yet');
+  V.settings = { speak: 'auto' };
+  assert.strictEqual(newsRow(t), '', 'an older relay has no news');
+  V.settings.ticket_news = [{ workspace: WS, ticket: 't_pots01', until: '2027-01-01T00:00:00Z', unseen: 2 }];
+  assert.match(newsRow(t), /data-news-set="off"[^>]*>News on</);
+  assert.strictEqual(newsOf(WS, 't_pots01').unseen, 2);
+  assert.strictEqual(newsOf(WS, null), null, 'the workspace chat has none');
+  assert.strictEqual(newsRow({ ...t, ticket: 't_other1' }), '');
+  V.settings.ticket_news = []; V.newsOff = t.id;
+  assert.match(newsRow(t), /data-news-set="on"[^>]*>News off</);
 });
 test('opening the app clears an icon number the worker raised while it slept', async () => {
   const icon = { n: 0 }, kept = {}, P = { subOn: true, badge: -1, pushState: '' };
