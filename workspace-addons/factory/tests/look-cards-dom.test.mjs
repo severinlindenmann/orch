@@ -32,7 +32,7 @@ function kit({embedded = true} = {}) {
   win.parent = win;
   const doc = {documentElement: {dataset: {prefix: '/a/factory'}}, getElementById: () => new Node_('div'), createElement: t => new Node_(t), createTextNode: t => t};
   const head = js.slice(js.indexOf("'use strict';") + 13, js.indexOf('  function stopPage('));
-  const make = new Function('window', 'document', 'location', 'setTimeout', head + '\nreturn {lookCards};');
+  const make = new Function('window', 'document', 'location', 'setTimeout', head + '\nreturn {lookCards, waitWords};');
   return {...make(win, doc, {origin: 'http://x', hash: ''}, () => 0), posted, opened};
 }
 
@@ -138,4 +138,12 @@ test('W-056: initial failure has one Try again; later failures keep content and 
   await new Promise(r => setImmediate(r));
   assert.equal(k.notices.children.length, 0, 'unchanged home data still clears a failed refresh');
   assert.match(k.view.words(), /Last good page/);
+});
+
+test('a paused run says so in plain words, never a restart soon or a command (ORCH-5113)', () => {
+  const {waitWords} = kit();
+  const paused = waitWords({waiting: {kind: 'paused'}});
+  assert.equal(paused, 'Automation is paused, so nothing moves on right now. The run goes on by itself when automation is turned on again.');
+  assert.equal(waitWords({waiting: {kind: 'you', paused: true, task: 'Form'}}), 'Nothing moves on until you answer · Form and automation is turned on again.');
+  assert.match(waitWords({waiting: {kind: 'you'}}), /Your answer moves it on\.$/);
 });

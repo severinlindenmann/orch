@@ -71,9 +71,21 @@ pub fn open_item(key: &Key, kind: &str, name: &str, blob: &[u8]) -> Value {
 }
 
 fn dec(key: &Key, kind: &str, name: &str, blob: &[u8]) -> Value {
-    crypto::open(key, &aad(kind, name), blob)
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or(Value::Null)
+    try_dec(key, kind, name, blob).unwrap_or(Value::Null)
+}
+
+fn try_dec(key: &Key, kind: &str, name: &str, blob: &[u8]) -> Option<Value> {
+    crypto::open(key, &aad(kind, name), blob).and_then(|b| serde_json::from_slice(&b).ok())
+}
+
+/// One item for a refresh. An item that cannot be opened is left out and named in the log, never sent as null
+/// (ORCH-5033).
+fn dec_to_send(key: &Key, kind: &str, name: &str, blob: &[u8], ws: &str) -> Option<Value> {
+    let v = try_dec(key, kind, name, blob);
+    if v.is_none() {
+        tracing::warn!("shared {kind} item {name} cannot be opened, left out of the refresh of {ws}: save it again in the relay admin");
+    }
+    v
 }
 
 /// `GET /v1/refresh`: everything assigned to `me` plus the workspace directory.
@@ -84,11 +96,13 @@ pub fn snapshot(c: &Connection, key: &Key, me: &str) -> rusqlite::Result<Value> 
         .query_map([me], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, Vec<u8>>(2)?, r.get::<_, Option<Vec<u8>>>(3)?)))?
     {
         let (n, v, f, h) = r?;
-        let files = dec(key, "skills", &n, &f);
-        let header = match h {
-            Some(h) => dec(key, "skillhead", &n, &h),
-            None => skill_header(&files),
+        let Some(files) = dec_to_send(key, "skills", &n, &f, me) else {
+            continue;
         };
+        // the header only repeats what the files say: without a readable one it is made from them
+        let header = h
+            .and_then(|h| try_dec(key, "skillhead", &n, &h))
+            .unwrap_or_else(|| skill_header(&files));
         skills.push(json!({"name": n, "version": v, "shown_version": shown_version(&header, v),
             "header": header, "files": files}));
     }
@@ -98,8 +112,9 @@ pub fn snapshot(c: &Connection, key: &Key, me: &str) -> rusqlite::Result<Value> 
         .query_map([me], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?
     {
         let (n, b) = r?;
-        let v = dec(key, "mcp", &n, &b);
-        mcp.insert(n, v);
+        if let Some(v) = dec_to_send(key, "mcp", &n, &b, me) {
+            mcp.insert(n, v);
+        }
     }
     let mut creds = Map::new();
     for r in c
@@ -107,14 +122,15 @@ pub fn snapshot(c: &Connection, key: &Key, me: &str) -> rusqlite::Result<Value> 
         .query_map([me], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?
     {
         let (n, b) = r?;
-        let v = dec(key, "credentials", &n, &b);
-        creds.insert(n, v);
+        if let Some(v) = dec_to_send(key, "credentials", &n, &b, me) {
+            creds.insert(n, v);
+        }
     }
     // model gateways (ORCH-4377): only this workspace's own key, as `gateway-<name>`; none = not sent (revoked)
     creds.extend(crate::gateways::for_ws(c, key, me)?);
     Ok(
         json!({"version": store::version(c), "skills": skills, "mcp": mcp, "credentials": creds,
-        "workspaces": store::directory(c, me)?, "serves": crate::feed::serves(c)?}),
+        "workspaces": store::directory(c, key, me)?, "serves": crate::feed::serves(c)?}),
     )
 }
 

@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import orchcli
-from .cron import fmt
+from .cron import fmt, parse
 from .loop import KINDS, OPEN
 from .runner import load_state
 
@@ -36,7 +36,7 @@ def _failed_runs(root: Path) -> list[dict]:
 
 def rows(root: Path, now: datetime | None = None) -> list[dict]:
     now = now or datetime.now(UTC)
-    today = fmt(now)[:10]
+    today = now.astimezone().date()  # the person's day on this computer, as the Automation page counts it
     day_ago = fmt(now - timedelta(days=1))
     tickets = {t["id"]: t for t in orchcli.tickets(root)}
     state = load_state(root)
@@ -45,8 +45,12 @@ def rows(root: Path, now: datetime | None = None) -> list[dict]:
         t = tickets.get(r.get("ticket"))
         if t is None or t["status"] not in OPEN or r["at"] < day_ago:
             continue
-        if any(q.get("kind") in KINDS for q in t.get("questions") or []):
-            continue  # already a question: core shows it
+        if any(
+            q.get("kind") in KINDS and (q.get("answer") is None or str(q.get("asked_at") or "") >= r["at"])
+            for q in t.get("questions") or []
+        ):
+            continue  # a question about it: core shows it while open, and the person answered one asked since
+
         out.append(
             {
                 "id": f"automation:failed-{t['id']}-{r['at']}",
@@ -70,7 +74,7 @@ def rows(root: Path, now: datetime | None = None) -> list[dict]:
         starts = [
             s
             for s in (state.get(tid, {}).get("starts") or [])
-            if isinstance(s, str) and s[:10] == today and s > human
+            if isinstance(s, str) and s > human and (at := parse(s)) and at.astimezone().date() == today
         ]
         if len(starts) >= LOOP_WARN:
             out.append(

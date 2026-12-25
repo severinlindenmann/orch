@@ -151,12 +151,13 @@ the Working strip in `../sweep/d-ticket-states.html`; master: `.strip-plain`, `.
 - No Decisions tab (owner 15 Nov): the card answers sit under the ticket's questions ("Earlier answers"): "What applies now" first, then one record per answer, newest first (kit `UI.appliesNow` / `UI.answerRecord`).
 
 ## Report a problem (diagnostics D3, 15 Nov)
-`ticket-report.html` (`?s=page|form|busy|done|copied`): the "Report a problem" button in the top bar and its dialog (what happened, what you expected, a picture of the page, ticket text and helper conversation, Create report, Report ready with the checks, a line to paste, Ask a helper to investigate, Open folder). The button is in the top bar of every page; on a ticket page and in an add-on frame the dialog names that ticket or add-on. The form also takes "Anything else?", added pictures and files (pick, drop or paste, up to 10) and, only when the workspace is connected to a relay, the tick box "Send this report to the admin of <relay>"; Report ready then says "Sent to the admin of <relay>" (or "Not sent: <why>" with Try again; the report stays on this computer). Pictures (ORCH-3013): under the picker a line always says that orch cannot read what a picture shows; when the report is sent and a picture was added, an unticked box "Send the added pictures too: I checked that no password or key is visible in them" appears, and without that tick the report goes without the pictures ("Without the added picture: it stayed on this computer." on Report ready). The relay admin page that lists them (also called Report a problem) has no mockup: the relay admin portal is not part of this mockup set. The product's picture of the page is a snapshot of the page text with every typed value masked (no screenshot library).
+`ticket-report.html` (`?s=page|form|busy|done|copied`): the "Report a problem" button in the top bar and its dialog (what happened, what you expected, a picture of the page, ticket text and helper conversation, Create report, Report ready with the checks, a line to paste, Ask a helper to investigate, Open folder). The button is in the top bar of every page; on a ticket page and in an add-on frame the dialog names that ticket or add-on. The form also takes "Anything else?", added pictures and files (pick, drop or paste, up to 10) and, only when the workspace is connected to a relay, the tick box "Send this report to the admin of <relay>"; Report ready then says "Sent to the admin of <relay>" (or "Not sent: <why>" with Try again; the report stays on this computer). Pictures (ORCH-3013): under the picker a line always says that orch cannot read what a picture shows; when the report is sent and a picture was added, an unticked box "Send the added pictures too: I checked that no password or key is visible in them" appears, and without that tick the report goes without the pictures ("Without the added picture: it stayed on this computer." on Report ready). The same box appears for any added file orch cannot read as plain text, decided by the file's bytes as the server decides (a Windows log in UTF-16 or Windows-1252, a PDF), and the words then say "files" or "pictures and files" instead of "pictures" ("Without the added file: it stayed on this computer."; ORCH-5600). The relay admin page that lists them (also called Report a problem) has no mockup: the relay admin portal is not part of this mockup set. The product's picture of the page is a snapshot of the page text with every typed value masked (no screenshot library).
 
 A feature wish (ORCH-81, owner pick A, 16 Nov; `&about=feature`): the button keeps "Report a problem"; the dialog starts with a switch "A problem" / "A feature wish". For a wish the words become "What do you want?" / "Why would it help?", the page picture and ticket text rows are hidden (off), and Report ready says "Your feature wish is saved in this workspace." with only Close: a wish is sorted first, never handed to a helper from here. The relay admin page marks a shared wish with a "Feature wish" chip.
 
 - Properties: **Model** (ORCH-49). orch picks Sonnet or Opus before each start (shown as "Let orch decide (Opus)", the reason in the tooltip); a person picks Haiku, Sonnet, Opus or Fable, or hands it back. A running helper switches when its turn ends, else it applies from the next start. Haiku (fastest) and Fable (drafts) are only ever a person's choice (owner 17 Nov, ORCH-257); a ticket on Fable ends with one card of three or more drafts side by side. Shown in `ticket-working.html`.
 - A question with a card (16 Nov, ORCH-65; `ticket-question.html#card-question`): the question text and the card's pictures together (Today first on a choice, the suggested option marked), "Look and answer" opens Review at that card; the top line names the agent that asked ("Manager asks: …", the agent's own name), "Helper" only when none is known.
+- An ideas question (22 Dec, ORCH-4884; `ticket-question.html#ideas-question`): the question lists its ideas, one row each, and "Look and answer" opens its Review card, where they are sorted (Keep / Later / No).
 
 ## Released or only merged (ORCH-87, 17 Nov)
 
@@ -220,7 +221,7 @@ Saved from the real ticket page (draft ORCH-730 section 6, draft folder draft-74
 
 ## Role page (ORCH-827)
 `ticket-role.html`: a ticket that runs by itself, as the owner picked draft A2 on ORCH-812. Header chip "Runs by
-itself", Run now and Pause (Turn on while paused); tabs Overview · Runs · Schedule · Chat · Files. States by the
+itself", Run now and Pause (Turn on while paused); tabs Overview · Runs · Repeats · Chat · Files. States by the
 preview controls (`?state=running|question|paused`), tabs by `?tab=role-runs|role-schedule|role-chat|role-files`.
 About this role shows the same totals as the Automation page block "What the roles found": runs, findings, their
 tickets fixed / open / dropped, files nobody opened (unknown where nothing was measured). The look is in the master
@@ -368,9 +369,15 @@ and the toast offers Undo (`ticket-keys.js`), as `pages/ticket.js` does with `ti
 
 `?s=waiting`: status line "Starts when ORCH-12 is in Review.", the card "Claude starts by itself when ORCH-12 · … is in
 Review. It gets that ticket's summary and results.", "ORCH-12 is Working now.", Start now and Remove the wait.
+`?s=waiting&ref=ORCH-24` (ORCH-5104): the other ticket itself only waits: "ORCH-24 is Waiting now.", never Needs you.
 `?s=other`: the other ticket, "Next: ORCH-61 · … starts when this is in Review." `?s=dropped`: the core's one question
 "ORCH-12 was dropped. Start ORCH-61 anyway, or drop it too?" in the question card. Looks: kit `.wait-card` (`.next`);
 product `pages/ticket.js` ticketStartWhenCard (`starts-when.js` here).
+`?s=waiting&away=1` (ORCH-5470): the other ticket is in another workspace. Status line "Starts when ORCH-12 of Marketing is
+in Review.", the card "Claude starts by itself when ORCH-12 of Marketing is in Review. It gets that ticket's title and
+status." and "That ticket is in Marketing, not in this one. Marketing tells this workspace only when its person allowed
+it.": no link, no status of a ticket here with the same key, no "not found", no summary promised. A board tile says
+"Waits for: ORCH-12 of Marketing". Product: `pages/ticket.js` ticketStartWhenAwayCard, `helpers.js` waitOf.
 
 ## Drop place (ORCH-4281, owner picked draft A on 16 Dec)
 
@@ -384,3 +391,12 @@ product `pages/ticket.js` ticketStartWhenCard (`starts-when.js` here).
   (the box again with what was typed, the line selected), "Change name", "Cancel" (the old text stays). After the press the text says
   [key shop-admin] and the Keys row shows the key. Product: `pages/ticket.js` (`keepInline`), core `orch ticket edit
   --keep-key`.
+- 24 Dec 2026 (ORCH-5705): on a phone the Actions menu opens wholly inside the screen: it is a kit `menu-layer` menu, as
+  the Review card's More and Files › What is included. A long word (a file name, a link) wraps inside the answer card. A
+  ticket with two waits names both in its status line: "Waits until 1 May 2031, 08:00, or starts when ORCH-12 is Done."
+  Click-throughs: `l-phone-menus`, `a-files-about-menu`, `a-ticket-answer-long-word`, `a-ticket-two-waits`.
+
+## One chat (ORCH-4701, owner picked draft C)
+
+- `ticket-chat.html`: the ticket with its chat beside it; the line under the panel's head says it follows the page.
+- `ticket-chat-others.html`: Other chats with the filter. `ticket-chat-held.html`: words not sent yet hold the chat. `ticket-chat-question.html`: the card asks, the chat only says so.

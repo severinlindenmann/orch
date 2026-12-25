@@ -167,7 +167,7 @@ def start(root: Path) -> int:
         time.sleep(0.1)
     if proc.poll() is None:
         proc.terminate()  # our own child (never a pid read from a file)
-    raise RuntimeError("The scheduler did not start. See .orch/run/automation/automation.log")
+    raise RuntimeError("Automation did not start. See .orch/run/automation/automation.log")
 
 
 def stop(root: Path) -> str:

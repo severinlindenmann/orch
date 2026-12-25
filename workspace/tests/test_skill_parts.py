@@ -1,55 +1,127 @@
-"""The core skill = SKILL.md + topics/*.md; with no topic files it is exactly SKILL.md."""
+"""A skill = a short SKILL.md read whole at every start + topics/<page>.md read when needed (ORCH-4714)."""
 
+import itertools
+import re
 import shutil
 
 import pytest
 
-from orch import skills
+from orch import cardkinds, skillrender, skills, tickets
+
+CORE_MAX = 8192  # bytes: the owner's limit for the text every helper reads at every ticket start
+PAGE_MAX = 8192  # a page is one read too
+CORE = skills.packaged_skills_dir() / "orch"
+RELAY = skills.packaged_skills_dir().parent / "src/orch/builtin/relay/skills/orch-relay"
+RELAY_FACTS = ("workspaces", "files", "delegate", "start", "phones", "webhooks")
 
 
-def _copy_without_topics(tmp_path):
-    """The packaged core skill, minus any topic files lanes added meanwhile."""
-    own = skills.packaged_skills_dir() / "orch"
-    src = tmp_path / "skill"
-    shutil.copytree(own, src, ignore=shutil.ignore_patterns("topics"))
-    (src / "topics").mkdir()
-    return own, src
+def _relay_variants():
+    yield dict.fromkeys(("connected", *RELAY_FACTS), False)
+    for vals in itertools.product([False, True], repeat=len(RELAY_FACTS)):
+        yield {"connected": True, **dict(zip(RELAY_FACTS, vals, strict=True))}
 
 
-def test_without_topic_files_the_text_is_SKILL_md(tmp_path):
-    own, src = _copy_without_topics(tmp_path)
-    assert skills.skill_text(src).encode("utf-8") == (own / "SKILL.md").read_bytes()
+def _variants():
+    yield "orch", CORE, {}
+    for facts in _relay_variants():
+        yield "orch-relay", RELAY, facts
 
 
-def test_install_without_topics_is_SKILL_md_and_keeps_extra_files(tmp_path, proj):
-    own, src = _copy_without_topics(tmp_path)
-    skills.install_skill(proj, "orch", src)
-    dest = skills.harness_skill(proj, "orch")
-    assert (dest / "SKILL.md").read_bytes() == (own / "SKILL.md").read_bytes()
-    assert not (dest / "topics").exists()
-    (dest / "SKILL.md").write_text("stale")
-    (dest / "extra.txt").write_text("kept")
-    skills.install_skill(proj, "orch", src)
-    assert (dest / "SKILL.md").read_bytes() == (own / "SKILL.md").read_bytes()
-    assert (dest / "extra.txt").read_text() == "kept"
+def _named_pages(body: str) -> set[str]:
+    """The pages the "Before you | Read" table names."""
+    rows = [ln for ln in body.splitlines() if ln.startswith("| ") and not ln.startswith("| Before you")]
+    return {w for ln in rows for w in re.findall(r"`([a-z]+)`", ln.rsplit("|", 2)[1])}
 
 
-def test_topics_are_appended_in_sorted_order_and_installed(tmp_path, proj):
+def test_core_and_pages_stay_short_enough_for_one_read():
+    for name, src, facts in _variants():
+        body = skillrender.render_skill(src, facts)[0]
+        size = len(body.encode("utf-8"))
+        assert size <= CORE_MAX, f"{name} SKILL.md is {size} bytes: move the detail to a topics/ page"
+        for page, text in skillrender.render_topics(src, facts).items():
+            assert len(text.encode("utf-8")) <= PAGE_MAX, f"{name} topics/{page} is too long: split it"
+
+
+def test_the_table_names_exactly_the_pages_that_are_there():
+    for name, src, facts in _variants():
+        body = skillrender.render_skill(src, facts)[0]
+        there = {p.removesuffix(".md") for p in skillrender.render_topics(src, facts)}
+        assert _named_pages(body) == there, f"{name} {facts}"
+        if there:
+            assert f"`.agents/skills/{name}/topics/<page>.md`" in body
+
+
+def test_the_numbers_in_the_core_are_the_ones_orch_checks():
+    text = (CORE / "SKILL.md").read_text(encoding="utf-8")
+    assert f"over {cardkinds.QUESTION_WORDS_MAX} words" in text
+    assert f"over {tickets.EVIDENCE_SUMMARY_MAX} characters" in text
+
+
+def test_install_keeps_the_pages_apart_and_drops_old_ones(tmp_path, proj):
     src = tmp_path / "skill"
     (src / "topics").mkdir(parents=True)
     (src / "SKILL.md").write_bytes(b"head\r\n")
-    for name, data in [("50-b.md", b"b\n"), ("40-a.md", b"a\r\n"), ("note.txt", b"x")]:
-        (src / "topics" / name).write_bytes(data)
-    assert skills.skill_text(src) == "head\r\na\r\nb\n"
+    (src / "topics" / "a.md").write_bytes(b"a\r\n")
     skills.install_skill(proj, "orch-x", src)
     dest = skills.harness_skill(proj, "orch-x")
-    assert (dest / "SKILL.md").read_bytes() == b"head\r\na\r\nb\n" and not (dest / "topics").exists()
+    assert (dest / "SKILL.md").read_bytes() == b"head\r\n"
+    assert (dest / "topics" / "a.md").read_bytes() == b"a\r\n"
+    (dest / "extra.txt").write_text("kept")
+    (src / "topics" / "a.md").rename(src / "topics" / "b.md")
+    skills.install_skill(proj, "orch-x", src)
+    assert [p.name for p in (dest / "topics").iterdir()] == ["b.md"]
+    assert (dest / "extra.txt").read_text() == "kept"
 
 
-def test_packaged_skill_ships_the_topics_folder():
-    assert (skills.packaged_skills_dir() / "orch" / "topics").is_dir()
+def test_init_replaces_the_old_long_skill_and_helpers_reach_the_pages(proj, run):
+    dest = skills.harness_skill(proj, "orch")
+    assert run("init", "--yes")[0] == 0
+    shutil.rmtree(dest / "topics")
+    (dest / "SKILL.md").write_text("the old long text")
+    code, _, err = run("init", "--yes")
+    assert code == 0, err
+    assert (dest / "SKILL.md").read_bytes() == (CORE / "SKILL.md").read_bytes()
+    want = {p.name for p in (CORE / "topics").glob("*.md")}
+    for where in (dest, proj / ".agents/skills/orch"):
+        assert {p.name for p in (where / "topics").glob("*.md")} == want
 
 
-@pytest.mark.parametrize("name", ["SKILL.md"])
+def test_relay_pages_follow_what_is_on(proj, monkeypatch):
+    skills.install_skill(proj, "orch-relay", RELAY)
+    folder = skills.harness_skill(proj, "orch-relay") / "topics"
+    facts = dict.fromkeys(("connected", *RELAY_FACTS), True)
+    monkeypatch.setattr(skillrender, "facts_for", lambda *a: facts)
+
+    def pages():
+        return {p.stem for p in folder.glob("*.md")}
+
+    assert skillrender.render_installed(proj, "relay", RELAY)
+    assert {"group", "phones", "webhooks", "workspaces"} <= pages()
+    assert not any("{{" in p.read_text(encoding="utf-8") for p in folder.glob("*.md"))
+    assert not skillrender.render_installed(proj, "relay", RELAY)  # nothing new: nothing written
+    facts = {**facts, "phones": False}
+    assert skillrender.render_installed(proj, "relay", RELAY)
+    assert "phones" not in pages() and "webhooks" in pages()
+    facts = dict.fromkeys(facts, False)
+    assert skillrender.render_installed(proj, "relay", RELAY)
+    assert pages() == set()
+
+
+def test_pages_are_never_written_through_a_link(proj, tmp_path, monkeypatch):
+    from orch.errors import Refused
+
+    monkeypatch.setattr(skillrender, "facts_for", lambda *a: dict.fromkeys(("connected", *RELAY_FACTS), True))
+    dest = skills.harness_skill(proj, "orch-relay")
+    dest.mkdir(parents=True)
+    other = proj / "elsewhere"
+    other.mkdir()
+    (other / "mine.md").write_text("mine")
+    (dest / "topics").symlink_to(other, target_is_directory=True)
+    with pytest.raises(Refused, match="link"):
+        skillrender.render_installed(proj, "relay", RELAY)
+    assert [(p.name, p.read_text()) for p in other.iterdir()] == [("mine.md", "mine")]
+
+
+@pytest.mark.parametrize("name", ["SKILL.md", "AGENTS-block.md"])
 def test_core_skill_file_exists(name):
-    assert (skills.packaged_skills_dir() / "orch" / name).is_file()
+    assert (CORE / name).is_file()

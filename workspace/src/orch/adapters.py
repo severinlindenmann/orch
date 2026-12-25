@@ -14,17 +14,20 @@ import importlib
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
-from collections.abc import Mapping
+import unicodedata
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from orch import agentsdata, config, launchenv
+from orch import agentsdata, config, launchenv, procs
 from orch.errors import Refused
 from orch.session_ids import SESSION_ID_RE, valid_session_id
 
@@ -73,6 +76,16 @@ _warned: set[str] = set()
 AGENT_CONTROL_NAMES = frozenset({".claude", ".codex", "claude.md", "claude.local.md"})
 # The guide files agents read in a project, in the order a profile proposal reads them (profile_propose.py).
 GUIDE_FILES = ("AGENTS.md", "CLAUDE.md")
+# Every file name (case-folded) an agent tool reads as its own guide, in any folder it works in.
+GUIDE_NAMES = AGENT_CONTROL_NAMES | {g.lower() for g in GUIDE_FILES} | {"agents.override.md", "gemini.md"}
+
+
+def outside_name(name: str) -> str:
+    """The name a file from outside is saved under: one an agent tool would read as its guide gets
+    `received-` in front (ORCH-4702). Give it the FINAL name, after all cleaning: a name checked before the
+    cleaning can still turn into a guide's. Compared as a file system that ignores case sees it."""
+    seen = unicodedata.normalize("NFKC", name).casefold().strip(" .")
+    return f"received-{name}" if seen in GUIDE_NAMES else name
 
 
 def builtin_names() -> list[str]:
@@ -279,7 +292,7 @@ def find_binary(binary: str | None) -> str | None:
     if found or os.path.basename(binary) != binary:
         return found
     home = Path.home()
-    folders = [home / ".local" / "bin", home / ".npm-global" / "bin", home / ".bun" / "bin"]
+    folders = [home / ".local" / "bin", *launchenv.npm_dirs(home), home / ".bun" / "bin"]
     nvm = Path(os.environ.get("NVM_DIR") or home / ".nvm") / "versions" / "node"
     with contextlib.suppress(OSError):
         folders += [d / "bin" for d in sorted(nvm.iterdir(), reverse=True) if d.is_dir()]
@@ -490,12 +503,12 @@ def check_start_folder(name: str, root: Path) -> None:
 
 
 def permission_line(root: Path) -> str:
-    """One plain line saying what agents may do without asking here."""
+    """One plain line saying what helpers may do without asking here."""
     mode = config.permissions(root)
     words = {
-        "ask": "agents ask before editing files or running commands",
-        "auto": "agents work on their own and the tool checks risky steps",
-        "full": "agents never ask, even for risky steps",
+        "ask": "helpers ask before editing files or running commands",
+        "auto": "helpers work on their own and the tool checks risky steps",
+        "full": "helpers never ask, even for risky steps",
     }
     return f"Permissions {mode}: {words[mode]} (change: orch config set workspace.permissions ask|auto|full)"
 
@@ -709,18 +722,33 @@ def _is_orch_copy(p: Path) -> bool:
     return worktrees.is_orch_copy(p)
 
 
-def trust_folder(name: str, root: Path, environ: Mapping[str, str] | None = None) -> str:
+def _is_copy_folder_of(p: Path, workspace: Path | None) -> bool:
+    """`p` is exactly the ticket copy folder `workspace` has for the ticket `p` is named after."""
+    from orch import worktrees
+
+    if workspace is None:
+        return False
+    group = worktrees.group_for(workspace, p.name)
+    return group is not None and group.resolve() == p.resolve()
+
+
+def trust_folder(
+    name: str, root: Path, environ: Mapping[str, str] | None = None, *, copy_of: Path | None = None
+) -> str:
     """Before a live start: tell the tool this folder is trusted, when its adapter declares how (live.trust).
     Returns "set", "already", "none" (nothing declared) or "skipped" (file missing, unreadable or changing).
 
     Only the one key is set. The file belongs to the tool, which may write it at the same moment: read it,
-    merge, re-read just before an atomic replace and give up (never clobber) when it changed meanwhile."""
+    merge, re-read just before an atomic replace and give up (never clobber) when it changed meanwhile. All
+    under the tool's own lock (tool_lock): of two starts at once, none loses its entry (ORCH-5763)."""
     t = ((load(name, root).get("live") or {}).get("trust")) if name else None
     if not t:
         return "none"
     # only the workspace the person set up with `orch init` (its consent), or a separate copy of it that orch
-    # made (it has no .orch/tickets of its own: the copy leaves the tracked .orch out), never any other folder
-    if not (orch_folder(root) or _is_orch_copy(root)):
+    # made (it has no .orch/tickets of its own: the copy leaves the tracked .orch out), never another one.
+    # ORCH-5188: with `copy_of`, the ticket's own copy folder of that several-projects workspace, which is
+    # in no registry while it is still empty (worktrees.group_for checks its place and owner)
+    if not (orch_folder(root) or _is_orch_copy(root) or _is_copy_folder_of(root, copy_of)):
         return "skipped"
     env = os.environ if environ is None else environ
     base = Path(env.get(t.get("dir_env") or "", "") or env.get("HOME") or Path.home())
@@ -729,40 +757,125 @@ def trust_folder(name: str, root: Path, environ: Mapping[str, str] | None = None
     keys = [folder if k == "{folder}" else k for k in t["path"]]
     if f.is_symlink():
         return "skipped"  # never replace a link with a file
-    for _ in range(3):
-        try:
-            raw = f.read_bytes()
-            doc = json.loads(raw)
-        except (OSError, ValueError):
-            return "skipped"
-        if not isinstance(doc, dict):
-            return "skipped"
+    said = "skipped"
+
+    def mark(doc: dict) -> bool:
+        nonlocal said
         node = doc
         for k in keys[:-1]:
             nxt = node.get(k)
             if nxt is None:
                 nxt = node[k] = {}
             if not isinstance(nxt, dict):
-                return "skipped"
+                return False
             node = nxt
         if node.get(keys[-1]) is True:
-            return "already"
+            said = "already"
+            return False
         node[keys[-1]] = True
-        tmp = f.with_name(f".{f.name}.orch-{os.getpid()}.tmp")
+        return True
+
+    if not f.is_file():
+        return said
+    # most starts find the entry there: say so without taking the tool's lock
+    try:
+        node = json.loads(_read_busy(f))
+    except (OSError, ValueError):
+        return said
+    for k in keys:
+        node = node.get(k) if isinstance(node, dict) else None
+    if node is True:
+        return "already"
+    with tool_lock(f) as got:
+        return "set" if got and _change_json(f, mark) else said
+
+
+TOOL_LOCK_OLD = 60  # seconds after which a left-over lock folder beside a tool's file no longer counts
+TOOL_LOCK_WAIT = 3.0  # a start waits this long for the tool, or another start, to finish its write
+
+
+@contextlib.contextmanager
+def tool_lock(f: Path, wait: float | None = None):
+    """One writer at a time for a file that belongs to an agent tool: the tool's own lock, a folder
+    `<file>.lock` beside it, so the tool itself waits as well (ORCH-5763). Yields False when it could not be
+    had within `wait` seconds (TOOL_LOCK_WAIT): then nothing may be written. A lock left behind long ago is
+    taken over (_take_over)."""
+    lock = f.with_name(f.name + ".lock")
+    end = time.monotonic() + (TOOL_LOCK_WAIT if wait is None else wait)
+    got = False
+    while True:
+        try:
+            lock.mkdir()
+            got = True
+            break
+        except FileExistsError:
+            if _take_over(f, lock):
+                got = True
+                break
+        except OSError:  # Windows: a lock that is just being removed says "access denied" for a moment
+            if os.name != "nt":
+                break
+        if time.monotonic() >= end:
+            break
+        time.sleep(0.02)
+    try:
+        yield got
+    finally:
+        if got:
+            with contextlib.suppress(OSError):
+                lock.rmdir()
+
+
+def _take_over(f: Path, lock: Path) -> bool:
+    """Take a lock folder that was left behind. One orch writer at a time judges its age and replaces it:
+    two that both saw the old one would otherwise remove each other's new lock."""
+    with contextlib.suppress(OSError):
+        if time.time() - lock.stat().st_mtime < TOOL_LOCK_OLD:
+            return False
+        with procs.file_lock(f.with_name(f.name + ".orch-takeover"), wait=0) as alone:
+            if alone and time.time() - lock.stat().st_mtime >= TOOL_LOCK_OLD:
+                lock.rmdir()
+                lock.mkdir()
+                return True
+    return False
+
+
+def _read_busy(f: Path) -> bytes:
+    """The file's bytes. Windows refuses a read in the moment another start puts its own version in place:
+    waited out, or this start would give up without its entry (ORCH-5763)."""
+    return procs._wait_free(f.read_bytes)
+
+
+def _change_json(f: Path, change: Callable[[dict], bool], tries: int = 3) -> bool:
+    """Apply `change` to the JSON object in `f` (it returns False when there is nothing to write) and put the
+    file in place in one step. A file that is malformed stays untouched, one that changed meanwhile is read
+    again. The temporary name is this one write's own: two threads never share it (ORCH-5763)."""
+    for _ in range(tries):
+        try:
+            raw = _read_busy(f)
+            doc = json.loads(raw)
+        except (OSError, ValueError):
+            return False
+        if not isinstance(doc, dict) or not change(doc):
+            return False
+        tmp = f.with_name(f".{f.name}.orch-{secrets.token_hex(6)}.tmp")
         try:
             mode = f.stat().st_mode & 0o777
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-            with os.fdopen(fd, "w", encoding="utf-8") as out:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as out:
                 json.dump(doc, out, indent=2, ensure_ascii=False)
-            if f.read_bytes() != raw:
-                continue  # the tool wrote meanwhile: read again
-            os.replace(tmp, f)
-            return "set"
+            with contextlib.suppress(OSError):
+                os.chmod(tmp, mode)  # the file keeps its own mode, whatever the umask
+            if _read_busy(f) != raw:
+                continue  # written meanwhile: read again
+            procs.replace(tmp, f)
+            return True
         except OSError:
-            return "skipped"
+            return False
         finally:
-            tmp.unlink(missing_ok=True)
-    return "skipped"
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)
+    return False
 
 
 def _encode_folder(folder: Path) -> str:
@@ -801,11 +914,35 @@ def forget_folder(name: str, folder: Path, base: Path, environ: Mapping[str, str
         tr = (a.get("live") or {}).get("trust")
         if tr and tr.get("path", [None])[-2:-1] == ["{folder}"]:
             tb = Path(env.get(tr.get("dir_env") or "", "") or env.get("HOME") or Path.home())
-            if _drop_json_key(tb / tr["file"], [*tr["path"][:-2]], str(folder)):
+            if _forget_trust(tb / tr["file"], tr, folder):
                 done.append(f"{name}: trust entry")
+            if environ is None and tr.get("dir_env"):  # a start on a stored subscription marked it there too
+                from orch import acctrun
+
+                for d in acctrun.every_own_folder(name):
+                    if _forget_trust(d / tr["file"], tr, folder):
+                        done.append(f"{name}: trust entry of an account")
     except Exception:  # noqa: BLE001 - cleanup of traces is best effort
         pass
     return done
+
+
+def _forget_trust(f: Path, trust: dict, folder: Path) -> bool:
+    parents = [*trust["path"][:-2]]
+
+    def there() -> bool:  # most accounts never saw this copy: look before taking the tool's lock
+        try:
+            node = json.loads(_read_busy(f))
+        except (OSError, ValueError):
+            return False
+        for k in parents:
+            node = node.get(k) if isinstance(node, dict) else None
+        return isinstance(node, dict) and str(folder) in node
+
+    if f.is_symlink() or not there():
+        return False
+    with tool_lock(f) as got:
+        return got and _drop_json_key(f, parents, str(folder))
 
 
 def _rm_tree_nofollow(d: Path) -> bool:
@@ -819,33 +956,17 @@ def _drop_json_key(f: Path, parents: list[str], key: str) -> bool:
     replace after a re-read check; a link, a malformed file or a file that changed meanwhile: untouched."""
     if f.is_symlink() or not f.is_file():
         return False
-    for _ in range(3):
-        try:
-            raw = f.read_bytes()
-            doc = json.loads(raw)
-        except (OSError, ValueError):
-            return False
+
+    def drop(doc: dict) -> bool:
         node = doc
         for k in parents:
             node = node.get(k) if isinstance(node, dict) else None
         if not isinstance(node, dict) or key not in node:
             return False
         del node[key]
-        tmp = f.with_name(f".{f.name}.orch-{os.getpid()}.tmp")
-        try:
-            mode = f.stat().st_mode & 0o777
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-            with os.fdopen(fd, "w", encoding="utf-8") as out:
-                json.dump(doc, out, indent=2, ensure_ascii=False)
-            if f.read_bytes() != raw:
-                continue
-            os.replace(tmp, f)
-            return True
-        except OSError:
-            return False
-        finally:
-            tmp.unlink(missing_ok=True)
-    return False
+        return True
+
+    return _change_json(f, drop)
 
 
 def screen(name: str, root: Path | None, text: str, tid: str) -> dict | None:
@@ -1024,14 +1145,22 @@ RUN_ENV = ("ORCH_AGENT", "ORCH_RUN", "ORCH_TICKET", "ORCH_VIA")
 def human_environ(environ: Mapping[str, str]) -> dict:
     """environ without anything that says "an agent is running": every tool's detect variables and the run's
     ORCH_AGENT/RUN/TICKET/VIA. Used for what a person (a page click) or orch itself (a restart) starts, so
-    orch never counts it as the agent's. Add-ons call this one helper (no copies that drift apart)."""
-    names, prefixes = set(RUN_ENV), []
-    for a in _registry().values():
-        d = a.get("detect") or {}
+    orch never counts it as the agent's. Add-ons call this one helper (no copies that drift apart).
+    A tool's `env_settings` stay only when nothing says that tool is running: inside it they may be the run's
+    own (its key), so its whole prefix goes (ORCH-5286)."""
+    names, detects = set(RUN_ENV), [a.get("detect") or {} for a in _registry().values()]
+    for d in detects:
         names.update(d.get("env_any") or [])
-        if d.get("env_prefix"):
-            prefixes.append(d["env_prefix"])
-    return {k: v for k, v in environ.items() if k not in names and not k.startswith(tuple(prefixes))}
+    running = tuple(d["env_prefix"] for d in detects if any(_prefix_says_running(d, k) for k in environ))
+    return {k: v for k, v in environ.items() if k not in names and not k.startswith(running)}
+
+
+def _prefix_says_running(d: dict, name: str) -> bool:
+    """Whether a variable of this name says the tool (its `detect`) is running, by env_prefix. The settings a
+    person puts in their own shell (`env_settings`, such as a config folder) do not; any other name under the
+    prefix does, so a marker a newer version of the tool adds still counts (ORCH-5286)."""
+    prefix = d.get("env_prefix")
+    return bool(prefix) and name.startswith(prefix) and name not in (d.get("env_settings") or [])
 
 
 def detect_env(environ: Mapping[str, str]) -> str | None:
@@ -1042,8 +1171,7 @@ def detect_env(environ: Mapping[str, str]) -> str | None:
         d = a.get("detect") or {}
         if any(environ.get(k) for k in d.get("env_any") or []):
             return name
-        prefix = d.get("env_prefix")
-        if prefix and any(k.startswith(prefix) for k in environ):
+        if any(_prefix_says_running(d, k) for k in environ):
             return name
     return None
 

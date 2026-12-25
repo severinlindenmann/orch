@@ -216,11 +216,11 @@ struct ChatsListView: View {
         let name = WorkspaceAlias.name(for: summary.workspace)
         let now = MinuteClock.shared.now   // one shared clock, not one TimelineView per row (perf step 4)
         let line = WorkspacesListRules.preview(summary)
-        let unreachable = WorkspacesListRules.unreachable(summary.presence, now: now)
+        let unreachable = WorkspacesListRules.unreachable(model.presence(of: summary.id, now: now), now: now)
         let muted = model.notificationsMuted(workspace: summary.id, now: now)
         return NavigationLink(value: ChatRoute.workspace(summary.id)) {
             HStack(alignment: .top, spacing: 14) {
-                WorkspaceBadge(name: name, icon: summary.workspace.icon, color: summary.workspace.color, size: slim ? 40 : 52, lastSeen: .some(summary.workspace.lastSeen), id: summary.id)
+                WorkspaceBadge(name: name, icon: summary.workspace.icon, color: summary.workspace.color, size: slim ? 40 : 52, lastSeen: .some(model.lastSeen(of: summary.id)), id: summary.id)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(name).themeFont(17, .semibold).lineLimit(ChatsRowRules.titleLines(typeSize.isAccessibilitySize))
@@ -253,10 +253,14 @@ struct ChatsListView: View {
 
     /// "Mini GPS: App Store release: working…": the chat title bright, the line muted, "working…" in the brand colour.
     private func previewText(_ line: WorkspacesListRules.Preview, needsYou: Bool = false) -> Text {
-        var out = needsYou ? Text(WorkspacesListRules.needsYouPrefix).foregroundColor(Theme.warn) : Text("")
-        if let title = line.title { out = Text(title + ": ").foregroundColor(Theme.text) }
-        if line.working { return out + Text("working…").foregroundColor(Theme.brand) }
-        return out + Text(line.text).foregroundColor(Theme.muted)
+        WorkspacesListRules.parts(line, needsYou: needsYou).reduce(Text("")) { out, part in
+            switch part {
+            case .needsYou(let words): out + Text(words).foregroundColor(Theme.warn)
+            case .title(let words): out + Text(words).foregroundColor(Theme.text)
+            case .working(let words): out + Text(words).foregroundColor(Theme.brand)
+            case .line(let words): out + Text(words).foregroundColor(Theme.muted)
+            }
+        }
     }
 
     @ViewBuilder private func searchResults(_ result: ChatSearchResult) -> some View {
@@ -363,6 +367,17 @@ enum WorkspacesListRules {
     static let searchWait: Duration = .milliseconds(200)
     static func isBlank(_ query: String) -> Bool { query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     static let needsYouPrefix = "Needs your OK: "
+
+    /// One piece of a row's line, in the order it is shown; the view only picks the colour.
+    enum PreviewPart: Equatable { case needsYou(String), title(String), working(String), line(String) }
+    /// "Needs your OK: " comes first on a row that waits, also when the newest line is in a topic and its title
+    /// follows (ORCH-5517: the title used to replace the words).
+    static func parts(_ line: Preview, needsYou: Bool) -> [PreviewPart] {
+        var out: [PreviewPart] = needsYou ? [.needsYou(needsYouPrefix)] : []
+        if let title = line.title { out.append(.title(title + ": ")) }
+        out.append(line.working ? .working("working…") : .line(line.text))
+        return out
+    }
 
     static func filtered(_ summaries: [WorkspaceSummary], _ filter: WorkspaceFilter) -> [WorkspaceSummary] {
         switch filter {

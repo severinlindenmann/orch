@@ -7,11 +7,11 @@ Each pass
      run of
      every workflow on the repository's default branch, the newest finished push run there and the streak
      of
-     cancelled runs before it, open pull requests (age, the same files changed, conflicts), pull requests
-     merged
+     cancelled runs before it, open pull requests (age, the same files changed, conflicts; those waiting in
+     the merge queue are left out), open pull requests whose tickets are all closed, pull requests merged
      in the last 24 hours (open-to-merge time), runs that passed only on a re-run, open tickets with
      nearly the
-     same title, tickets that wait on each other.
+     same title (not sub-tickets of one parent), tickets that wait on each other.
   2. RED (a failed nightly, a failed push run on the default branch) and MISSED (a nightly that did not run in
      26 hours, was cancelled, or started 2 or more hours after its usual time, ORCH-454): one top ticket per
      red workflow, and one per CAUSE of missed nightlies (late, not run, cancelled, not finished; ORCH-3323:
@@ -44,7 +44,7 @@ import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import brake, cibusy, config, ghmerge, runs, tickets
+from orch import brake, cibusy, config, ghmerge, history, mergequeue, runs, tickets
 from orch import text as textmod
 from orch.errors import Refused
 
@@ -87,6 +87,7 @@ MAX_PR_FILES = 15  # pull requests whose files are read each pass (one GitHub re
 STATE_MAX = 256 * 1024
 NOTE_MAX = 1900
 DONE = {"done", "dropped"}
+PR_LINK = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+", re.I)
 RED = ("failure", "timed_out", "startup_failure")
 _UNSAFE = re.compile(r"[^A-Za-z0-9 _./()@:+#-]")
 
@@ -211,19 +212,24 @@ class GitHub:
     def branch(self) -> str:
         d = self._json(["repo", "view", self.repo, "--json", "defaultBranchRef"], repo_flag=False)
         name = ((d or {}).get("defaultBranchRef") or {}).get("name") if isinstance(d, dict) else None
-        return name if isinstance(name, str) and name else "main"
+        if not isinstance(name, str) or not name:
+            raise Refused("GitHub named no default branch")
+        return name
 
-    def runs(self, branch: str) -> list[dict]:
+    def runs(self, branch: str | None) -> list[dict]:
+        """The newest runs. branch None (its name could not be read): only the read over every branch."""
         base = ["run", "list", "--json", self.RUN_FIELDS]
         seen: set = set()
         out: list[dict] = []
-        for extra in (
-            ["--limit", "100"],  # every branch: re-runs
-            ["--branch", branch, "--event", "push", "--limit", "60"],
-            ["--branch", branch, "--event", "schedule", "--limit", "20"],
-            # the nightlies orch starts (ORCH-2792, ORCH-3132) share it with the live-check catch-ups
-            ["--branch", branch, "--event", "workflow_dispatch", "--limit", "60"],
-        ):
+        reads = [["--limit", "100"]]  # every branch: re-runs
+        if branch:
+            reads += [
+                ["--branch", branch, "--event", "push", "--limit", "60"],
+                ["--branch", branch, "--event", "schedule", "--limit", "20"],
+                # the nightlies orch starts (ORCH-2792, ORCH-3132) share it with the live-check catch-ups
+                ["--branch", branch, "--event", "workflow_dispatch", "--limit", "60"],
+            ]
+        for extra in reads:
             for r in self._json(base + extra) or []:
                 if isinstance(r, dict) and r.get("databaseId") not in seen:
                     seen.add(r.get("databaseId"))
@@ -233,10 +239,7 @@ class GitHub:
     def ci_waiting(self) -> dict:
         """Jobs waiting for a machine now and the highest count of the last day (orch.cibusy)."""
         now = cibusy.waiting(self.repo)
-        p = cibusy.peaks(self.repo)
-        days = sorted(p)[-2:]  # today and yesterday (UTC)
-        peak = max((p[d] for d in days), key=lambda v: v["n"], default=None)
-        return {"now": now, "peak": peak}
+        return {"now": now, "peak": recent_peak(cibusy.peaks(self.repo), datetime.now(UTC))}
 
     def failed_jobs(self, run_id) -> list[str]:
         d = self._json(["run", "view", str(run_id), "--json", "jobs"])
@@ -261,6 +264,13 @@ class GitHub:
 
 
 # ---------------------------------------------------------------- checks (pure: data in, findings out)
+
+
+def recent_peak(peaks: dict[str, dict], t: datetime) -> dict | None:
+    """The highest count of waiting jobs in the last 24 hours. The counts are kept per day, so yesterday's may
+    be 47 hours old: it is no news, and must not hide a smaller one of today."""
+    rows = [v for v in peaks.values() if (at := ts(v.get("at"))) and hours(t - at) <= 24]
+    return max(rows, key=lambda v: v["n"], default=None)
 
 
 def is_nightly(r: dict) -> bool:
@@ -333,10 +343,11 @@ def missed_nightlies(runs_: list[dict], branch: str, t: datetime) -> list[dict]:
     and was cancelled, and the 03:17 e2e did not run at all). Per workflow that had a scheduled run on the
     branch: no scheduled run for NIGHTLY_DUE_H hours, the newest one cancelled or skipped, still not finished
     NIGHTLY_STUCK_H hours after it was made, or made NIGHTLY_LATE_MIN or more after its usual time of day (the
-    earliest time of day among its runs: GitHub delays a schedule, it never runs one early). A workflow
-    scheduled more than once a day (two scheduled runs under NIGHTLY_MIN_GAP_H apart) is no nightly and is
-    skipped: its earliest time of day is no slot (ORCH-2468, hourly live-check read as 11 h late), and so is
-    one in MANY_A_DAY (ORCH-2962: GitHub delivered only one hourly live-check slot a day)."""
+    earliest time of day among its runs: GitHub delays a schedule, it never runs one early). A workflow with
+    two nightly runs under NIGHTLY_MIN_GAP_H apart is never late: its earliest time of day is no slot
+    (ORCH-2468, hourly live-check read as 11 h late). The other causes still count for it, as a nightly
+    started a second time by hand is such a pair too (ORCH-5658). A workflow in MANY_A_DAY is skipped
+    (ORCH-2962: GitHub delivered only one hourly live-check slot a day)."""
     sched = [r for r in runs_ if r.get("headBranch") == branch and is_nightly(r)]
     out: list[dict] = []
     for wf in sorted({str(r.get("workflowName") or "?") for r in sched}):
@@ -347,8 +358,9 @@ def missed_nightlies(runs_: list[dict], branch: str, t: datetime) -> list[dict]:
         made = [ts(r.get("createdAt")) for r in mine]
         if wf in MANY_A_DAY:
             continue
-        if any(hours(a - b) < NIGHTLY_MIN_GAP_H for a, b in zip(made, made[1:], strict=False)):  # type: ignore[operator]
-            continue
+        # two runs close together: no usual time of day to be late against. The other causes still count:
+        # a nightly started a second time by hand is such a pair too (ORCH-5658)
+        close = any(hours(a - b) < NIGHTLY_MIN_GAP_H for a, b in zip(made, made[1:], strict=False))  # type: ignore[operator]
         newest, when = mine[0], ts(mine[0].get("createdAt"))
         assert when is not None
         slot = min(_minute(ts(r.get("createdAt"))) for r in mine)  # type: ignore[arg-type]
@@ -363,7 +375,7 @@ def missed_nightlies(runs_: list[dict], branch: str, t: datetime) -> list[dict]:
         elif newest.get("status") != "completed" and hours(t - when) >= NIGHTLY_STUCK_H:
             cause = "stuck"
             why = f"the nightly run of {when.strftime('%d %b %H:%M')} UTC is still not finished"
-        elif len(mine) > 1 and late >= NIGHTLY_LATE_MIN:
+        elif len(mine) > 1 and not close and late >= NIGHTLY_LATE_MIN:
             cause = "late"
             why = (
                 f"the nightly run started {late // 60} h {late % 60:02d} min after its usual time "
@@ -445,12 +457,21 @@ QUEUE_PREFIX = "orch-queue/"  # merge-queue group branches repeat their member P
 # and the dashboard hub files. Two PRs that share only these are no finding; the merge queue orders them and
 # sends a real conflict back to its ticket (owner 17 Dec, ORCH-4358).
 SHARED = {"CLICKTHROUGH.md", "NOTES.md", "DESIGN.md", "SKILL.md", "gallery.html", "app.js", "data.py"}
+# ORCH-4523: the command list, the docs page samples, the decision log and the contracts are such files too
+SHARED |= {"cli.py", "docs-sample.js", "decisions.md"}
+SHARED_DIRS = ("contracts/",)
+HUB_PRS = 4  # a file this many open pull requests change is one everybody touches: it links none of them
+
+
+def _shared(path: str) -> bool:
+    return path.rsplit("/", 1)[-1] in SHARED or path.startswith(SHARED_DIRS)
 
 
 def overlaps(files: dict[int, list[str]]) -> list[dict]:
     """Open PRs that change the same file, one entry per cluster (PRs linked through any shared file), so a
-    file five PRs touch is one finding, not ten pairs. Files in SHARED do not link PRs."""
-    own = {n: {f for f in fs if f.rsplit("/", 1)[-1] not in SHARED} for n, fs in files.items()}
+    file three PRs touch is one finding, not three pairs. Files in SHARED or SHARED_DIRS, and files HUB_PRS or
+    more PRs change, do not link PRs."""
+    own = {n: {f for f in fs if not _shared(f)} for n, fs in files.items()}
     head = {n: n for n in own}
 
     def root(n: int) -> int:
@@ -463,7 +484,7 @@ def overlaps(files: dict[int, list[str]]) -> list[dict]:
     for n in sorted(own):
         for f in own[n]:
             by_file.setdefault(f, []).append(n)
-    common: dict[str, list[int]] = {f: ns for f, ns in by_file.items() if len(ns) > 1}
+    common: dict[str, list[int]] = {f: ns for f, ns in by_file.items() if 1 < len(ns) < HUB_PRS}
     for ns in common.values():
         for n in ns[1:]:
             head[root(n)] = root(ns[0])
@@ -511,12 +532,16 @@ def _ids(s: str) -> set[str]:
 
 
 def duplicates(rows: list[dict]) -> list[dict]:
+    """Open tickets with nearly the same title. Sub-tickets of one parent are no duplicates: they were split
+    on purpose and share a template (ORCH-4523: one ticket per slow page)."""
     open_ = [x for x in rows if (x.get("status") or "") not in DONE and x.get("title")]
     out = []
     for i, a in enumerate(open_):
         wa = _words(str(a["title"]))
         ia = _ids(str(a["title"]))
         for b in open_[i + 1 :]:
+            if a.get("parent") and a.get("parent") == b.get("parent"):
+                continue
             wb = _words(str(b["title"]))
             if len(wa) < 4 or len(wb) < 4:
                 continue
@@ -527,6 +552,21 @@ def duplicates(rows: list[dict]) -> list[dict]:
             sim = len(wa & wb) / len(wa | wb)
             if sim >= DUP_SIM:
                 out.append({"tickets": [a.get("key"), b.get("key")], "similarity": round(sim, 2)})
+    return out
+
+
+def closed_tickets(prs: list[dict], rows: list[dict]) -> list[dict]:
+    """Open pull requests whose tickets are all closed (Done or Won't do): the work never reached the branch
+    and nobody looks after it (ORCH-4523). One that an open ticket links too is in hand."""
+    by_url: dict[str, list[dict]] = {}
+    for x in rows:
+        for u in x.get("prs") or []:
+            by_url.setdefault(u, []).append(x)
+    out = []
+    for p in prs:
+        mine = by_url.get(p["link"]) or []
+        if mine and all((x.get("status") or "") in DONE for x in mine):
+            out.append({"number": p["number"], "tickets": [str(x.get("key") or x.get("id")) for x in mine]})
     return out
 
 
@@ -555,35 +595,45 @@ def waiting_cycles(rows: list[dict]) -> list[dict]:
     return out
 
 
-def survey(gh, rows: list[dict], live: int, t: datetime) -> dict:
-    """Every read and check of one pass. A read that fails is a line in s["errors"], never a crash."""
+def survey(gh, rows: list[dict], live: int, t: datetime, queue=None, last_branch: str | None = None) -> dict:
+    """Every read and check of one pass. A read that fails is a line in s["errors"], never a crash. queue: the
+    workspace's merge queue (mergequeue.Queue); the pull requests waiting in it are no finding. last_branch:
+    the default branch of the last pass that could read it, used when this one cannot (ORCH-5041); with none
+    s["branch"] is None and nothing is said about a branch: never a guessed name."""
     s: dict = {"errors": [], "repo": getattr(gh, "repo", "")}
+    branch: str | None
     try:
-        branch = str(gh.branch())
+        branch = s["branch_read"] = str(gh.branch())
     except Refused as e:
-        branch = "main"
-        s["errors"].append(f"the default branch could not be read: {e}")
-    s["branch"] = safe(branch, 100, spaces=False)
+        branch, s["branch_read"] = last_branch, None
+        did = (
+            f"{safe(branch, 100, spaces=False)} of the last good pass was checked"
+            if branch
+            else "so no branch was checked"
+        )
+        s["errors"].append(f"the default branch could not be read, {did}: {e}")
+    s["branch"] = safe(branch, 100, spaces=False) if branch else None
     try:
         runs_ = [r for r in gh.runs(branch) or [] if isinstance(r, dict)]
     except Refused as e:
         runs_ = []
         s["errors"].append(f"CI runs could not be read: {e}")
-    s["red"] = _clean_out(red_runs(runs_, branch, t))
+    on_branch = runs_ if branch else []
+    s["red"] = _clean_out(red_runs(on_branch, branch or "", t))
     for r in s["red"]:
         try:
             r["jobs"] = [safe(j, 60) for j in gh.failed_jobs(r["run"])][:10]
         except Refused:
             r["jobs"] = []
-    s["nightly"] = {safe(w, 60): safe(c, 20) for w, c in nightlies(runs_, branch).items()}
-    s["missed"] = _clean_out(missed_nightlies(runs_, branch, t))
+    s["nightly"] = {safe(w, 60): safe(c, 20) for w, c in nightlies(on_branch, branch or "").items()}
+    s["missed"] = _clean_out(missed_nightlies(on_branch, branch or "", t))
     ci_waiting = getattr(gh, "ci_waiting", None)
     try:
         s["ci_waiting"] = ci_waiting() if callable(ci_waiting) else None
     except (Refused, OSError, ValueError) as e:
         s["ci_waiting"] = None
         s["errors"].append(f"jobs waiting for a machine could not be counted: {e}")
-    s["cancel_streaks"] = _clean_out(cancel_streaks(runs_, branch, t))
+    s["cancel_streaks"] = _clean_out(cancel_streaks(on_branch, branch or "", t))
     s["reruns"] = _clean_out(reruns(runs_, t))
     try:
         prs = gh.prs()
@@ -591,13 +641,29 @@ def survey(gh, rows: list[dict], live: int, t: datetime) -> dict:
         prs = []
         s["errors"].append(f"pull requests could not be read: {e}")
     s["open_prs"] = len(prs)
+    try:
+        in_line = queue.waiting if queue is not None and prs else set()
+    except (Refused, OSError, ValueError) as e:
+        in_line = set()
+        s["errors"].append(str(e))
+    for p in prs:
+        p["link"] = f"https://github.com/{s['repo']}/pull/{p['number']}".lower()
+    s["queued"] = sorted(p["number"] for p in prs if p["link"] in in_line)
+    # the queue orders its own pull requests, checks them and sends a conflict back to the ticket
+    prs = [
+        p
+        for p in prs
+        if p["link"] not in in_line and not str(p.get("headRefName") or "").startswith(QUEUE_PREFIX)
+    ]
+    s["closed_tickets"] = closed_tickets(prs, rows)
     s["stale_prs"] = stale_prs(prs, t)
     files: dict[int, list[str]] = {}
-    for p in [p for p in prs if not str(p.get("headRefName") or "").startswith(QUEUE_PREFIX)][:MAX_PR_FILES]:
+    lost = {c["number"] for c in s["closed_tickets"]}  # said once, as that
+    for p in [p for p in prs if p["number"] not in lost][:MAX_PR_FILES]:
         with contextlib.suppress(Refused):
             files[p["number"]] = [safe(f, 160, spaces=False) for f in gh.pr_files(p["number"])]
     s["overlaps"] = overlaps(files)
-    s["conflicting"] = [p["number"] for p in prs if p.get("mergeable") == "CONFLICTING"]
+    s["conflicting"] = [p["number"] for p in prs if branch and p.get("mergeable") == "CONFLICTING"]
     try:
         s["merge"] = merge_times(gh.merged(), t)
     except Refused as e:
@@ -612,20 +678,42 @@ def survey(gh, rows: list[dict], live: int, t: datetime) -> dict:
 def judgement(s: dict) -> list[str]:
     """Findings that need a helper's judgement, as plain lines."""
     out = []
-    for p in s["stale_prs"]:
-        out.append(f"PR {p['number']} open {p['age_h']:.0f} h{' (draft)' if p['draft'] else ''}")
+    conflicting = set(s["conflicting"])
+    lost = {c["number"] for c in s.get("closed_tickets") or []}
+    for c in s.get("closed_tickets") or []:
+        many = len(c["tickets"]) > 1
+        out.append(
+            f"PR {c['number']} is still open but {_and(c['tickets'])} {'are' if many else 'is'} closed"
+            f"{', and it conflicts with ' + s['branch'] if c['number'] in conflicting else ''}: "
+            "merge it or close it"
+        )
+    old = [p for p in s["stale_prs"] if p["number"] not in lost]
+    if old:
+        out.append(
+            "open over a day: "
+            + ", ".join(
+                f"PR {p['number']} ({p['age_h']:.0f} h{', draft' if p['draft'] else ''})" for p in old
+            )
+        )
     for o in s["overlaps"]:
         out.append(
             f"PRs {_and(o['prs'])} overlap in {o['count']} file(s), "
             f"e.g. {', '.join(o['files'][:2])}: bundle them or merge in order"
         )
-    for n in s["conflicting"]:
+    stuck = [n for n in s["conflicting"] if n not in lost]
+    if stuck:
+        one = len(stuck) == 1
         out.append(
-            f"PR {n} conflicts with {s['branch']} (it gets no checks until {s['branch']} is merged in)"
+            f"PR{'' if one else 's'} {_and(stuck)} conflict{'s' if one else ''} with {s['branch']} "
+            f"({'it gets' if one else 'they get'} no checks until {s['branch']} is merged in)"
         )
-    for f in s["reruns"]:
+    if s["reruns"]:
         out.append(
-            f"{f['workflow']} on {f['branch']} passed only on attempt {f['attempt']} (run {f['run']}): flaky?"
+            "passed only on a later attempt, flaky? "
+            + ", ".join(
+                f"{f['workflow']} on {f['branch']} (attempt {f['attempt']}, run {f['run']})"
+                for f in s["reruns"]
+            )
         )
     for d in s["duplicates"]:
         out.append(
@@ -652,9 +740,14 @@ def judgement(s: dict) -> list[str]:
     return out
 
 
+def _ageless(line: str) -> str:
+    """A finding without the ages and hours that grow each pass."""
+    return re.sub(r"\d+(\.\d+)? h\b", "", line)
+
+
 def stable_fp(lines: list[str]) -> str:
     """Fingerprint of the findings without the ages and hours that grow each pass."""
-    norm = sorted(re.sub(r"\d+(\.\d+)? h\b", "", x) for x in lines)
+    norm = sorted(_ageless(x) for x in lines)
     return hashlib.sha256("\n".join(norm).encode()).hexdigest()[:16]
 
 
@@ -710,6 +803,8 @@ def _open(root: Path, ref: str | None) -> bool:
 
 
 def _start_top(root: Path, tid: str) -> str:
+    """Start a helper at once. The ticket was made in To do (`ready`, ORCH-5041): when the start is refused
+    the dispatcher starts it once a place is free (nothing starts a ticket in Backlog)."""
     try:
         runs.start(root, tid, BY, priority="high")
         return "started"
@@ -779,8 +874,9 @@ def handle_missed(
         )
         try:
             new = tickets.create(
-                root, title, BY, parent=role_id, fields={"note": note[:2000], "done_when": done_when}
-            )
+                root, title, BY, parent=role_id, ready=True,
+                fields={"note": note[:2000], "done_when": done_when},
+            )  # fmt: skip
         except Refused as e:
             done.append(f"could not open a ticket for {ckey}: {e}")
             continue
@@ -840,8 +936,9 @@ def handle_red(
             continue
         try:
             t = tickets.create(
-                root, title, BY, parent=role_id, fields={"note": note[:2000], "done_when": done_when}
-            )
+                root, title, BY, parent=role_id, ready=True,
+                fields={"note": note[:2000], "done_when": done_when},
+            )  # fmt: skip
         except Refused as e:
             done.append(f"could not open a ticket for {r['key']}: {e}")
             continue
@@ -864,6 +961,22 @@ REVIEW_NOTE = (
 )
 
 
+def _not_on(root: Path, ref: str, lines: list[str]) -> list[str]:
+    """The findings the role has not yet written on the ticket (ORCH-5041); all when it cannot be read."""
+    try:
+        hist = history.lines(root, tickets.load(root, tickets.resolve(root, ref)))
+    except (Refused, OSError, ValueError):
+        return lines
+    said = {
+        _ageless(x[2:])
+        for h in hist
+        if h.get("by") == BY
+        for x in str(h.get("text") or "").splitlines()
+        if x.startswith("- ")
+    }
+    return [x for x in lines if _ageless(x) not in said]
+
+
 def handle_review(root: Path, role_key: str, lines: list[str], st: dict, t: datetime, dry: bool) -> list[str]:
     """At most one review ticket a day, only when the findings changed; new findings go on the open one. The
     findings stay out of the ticket's note so the helper starts on the small model (Sonnet)."""
@@ -874,13 +987,16 @@ def handle_review(root: Path, role_key: str, lines: list[str], st: dict, t: date
     day = t.astimezone().strftime("%Y-%m-%d")
     if rv.get("fp") == fp:
         return []
-    findings = "Findings:\n- " + "\n- ".join(lines)
     if _open(root, rv.get("ticket")):
+        new = _not_on(root, rv["ticket"], lines)
         if not dry:
-            with contextlib.suppress(Refused, OSError):
-                tickets.log(root, tickets.resolve(root, rv["ticket"]), "New f" + findings[1:3000], BY)
+            if new:
+                with contextlib.suppress(Refused, OSError):
+                    line = "New findings:\n- " + "\n- ".join(new)
+                    tickets.log(root, tickets.resolve(root, rv["ticket"]), line[:3000], BY)
             st["review"] = {**rv, "fp": fp}
-        return [f"added the new findings to the open review ticket {rv['ticket']}"]
+        return [f"added {len(new)} new finding(s) to the open review ticket {rv['ticket']}"] if new else []
+    findings = "Findings:\n- " + "\n- ".join(lines)
     if rv.get("day") == day:
         return []
     title = f"Development expert review {day}"
@@ -890,7 +1006,7 @@ def handle_review(root: Path, role_key: str, lines: list[str], st: dict, t: date
         ]
     try:
         tk = tickets.create(
-            root, title, BY,
+            root, title, BY, ready=True,
             fields={"note": f"{REVIEW_NOTE} Role ticket: {role_key}.",
                     "done_when": "Every finding is fixed, proposed as a ticket, or named as no action",
                     "model_hint": "small"},
@@ -910,21 +1026,21 @@ def handle_review(root: Path, role_key: str, lines: list[str], st: dict, t: date
 
 
 def note_text(s: dict, changed: list[str], lines: list[str], t: datetime) -> str:
-    saw = [
-        f"red runs on {s['branch']}: "
-        + (", ".join(f"{r['workflow']} {r['kind']}" for r in s["red"]) or "none")
-    ]
+    saw = []
+    if s["branch"]:  # else the line in s["errors"] says that no branch was checked
+        reds = ", ".join(f"{r['workflow']} {r['kind']}" for r in s["red"]) or "none"
+        saw.append(f"red runs on {s['branch']}: {reds}")
     if s["nightly"]:
         saw.append("nightlies " + ", ".join(f"{w} {c}" for w, c in sorted(s["nightly"].items())))
     for m in s.get("missed") or []:
         saw.append(f"nightly {m['workflow']}: {m['why']}")
     cw = s.get("ci_waiting") or {}
     if cw.get("now") is not None or cw.get("peak"):
-        pk = cw.get("peak") or {}
-        saw.append(
-            f"jobs waiting for a machine: {cw.get('now', '?')} now, {pk.get('n', '?')} at most in 24 h"
-        )
-    saw.append(f"{s['open_prs']} open PR(s)")
+        pk = cw.get("peak")
+        most = f", {pk.get('n', '?')} at most in 24 h" if pk else ""
+        saw.append(f"jobs waiting for a machine: {cw.get('now', '?')} now{most}")
+    line = f", {len(s['queued'])} of them in the merge queue" if s.get("queued") else ""
+    saw.append(f"{s['open_prs']} open PR(s){line}")
     if s["merge"]:
         saw.append(f"{s['merge']['count']} merged in 24 h, median {s['merge']['median_h']} h open to merge")
     saw.append(f"{s['live']} helper(s) live")
@@ -958,8 +1074,18 @@ def _live(root: Path) -> int:
 
 
 def _rows(root: Path) -> list[dict]:
-    keep = ("id", "key", "title", "status", "waiting_on")
-    return [{k: t.get(k) for k in keep} for t in tickets.list_all(root)]
+    keep = ("id", "key", "title", "status", "waiting_on", "parent")
+    return [
+        {
+            **{k: t.get(k) for k in keep},
+            "prs": [
+                m[0].lower()  # without what follows the number (/files, #issuecomment-1)
+                for r in t.get("refs") or []
+                if isinstance(r, dict) and (m := PR_LINK.match(str(r.get("url") or "")))
+            ],
+        }
+        for t in tickets.list_all(root)
+    ]
 
 
 def run(
@@ -983,7 +1109,12 @@ def run(
     st = read_state(root)
     for key, tid in (known or {}).items():
         st.setdefault("red", {})[key] = {**(st.get("red", {}).get(key) or {}), "ticket": tid}
-    s = survey(gh or GitHub(name), _rows(root), _live(root), t)
+    gh = gh or GitHub(name)
+    good = st.get("default_branch")  # as GitHub named it, written only by a pass that could read it
+    last_branch = good.get("name") if isinstance(good, dict) and good.get("repo") == gh.repo else None
+    s = survey(gh, _rows(root), _live(root), t, mergequeue.Queue(root), last_branch)
+    if s["branch_read"]:
+        st["default_branch"] = {"repo": gh.repo, "name": s["branch_read"]}
     st["branch"] = s["branch"]
     lines = judgement(s)
     changed = handle_red(root, role_id, s["red"] + s["missed"], st, dry_run, t)

@@ -53,9 +53,13 @@ def goal_version(ticket: dict) -> str:
     return _sha(f"{ticket.get('description') or ''}\n\x00\n{ticket.get('done_when') or ''}")
 
 
-def _cut(words: str) -> str:
+def _cut(root: Path, words: str) -> str:
     words = " ".join(words.split())
-    return words if len(words) <= WORDS_MAX else words[: WORDS_MAX - 3].rstrip() + "..."
+    if len(words) <= WORDS_MAX:
+        return words
+    from orch import phone_results
+
+    return phone_results.cut_hidden(root, words, WORDS_MAX - 3).rstrip() + "..."
 
 
 def _rules_path(root: Path) -> Path:
@@ -143,7 +147,7 @@ def quote(root: Path, ticket: dict, ref: str) -> dict:
         "src": rec["src"],
         "by": rec["by"],
         "at": rec["at"],
-        "words": _cut(rec["words"]),
+        "words": _cut(root, rec["words"]),
         "version": _sha(rec["words"]),
         "goal": goal_version(ticket),
     }

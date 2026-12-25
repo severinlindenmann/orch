@@ -1,0 +1,346 @@
+"""Refusals that say the command that works, and how often each one happens (ORCH-4719).
+
+A helper that is refused tries again at once, so the command line prints one more line under the refusal:
+`Next: <command>`, with the ticket and the step it just used filled in (`fill`). The refusal's own text stays
+as it is: the dashboard and the phone show that text to people, and a shell command helps nobody there.
+
+`count` writes one line per refused command to `refusals.jsonl` in the orch home, which every workspace of
+this computer shares; `orch diag refusals` adds them up, so the most common ones can be fixed. A line holds
+only words of orch's own program: every part of the message that is not a piece of text in the code (a title,
+a name, a path, a number) becomes "…" (`template`). A repeated
+one is reported once where problem reports already go, with those words only (`due`, called by an add-on;
+ORCH-4728).
+`orch config set diag.enabled off` stops it, like the rest of the debug log.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import re
+import shlex
+import types
+from collections import Counter
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from orch import diag, statefile
+
+FILE = "refusals.jsonl"
+ROTATE_BYTES = 1_000_000  # then one older file is kept beside it
+TEXT_MAX = 240
+DAYS = 30
+TOLD = "refusals-told.json"  # in the orch home: refusal -> its number when it was reported
+DUE_TIMES, DUE_TICKETS = 5, 3  # so often, on so many tickets: a fault of orch, not of one helper
+
+_COMMAND = re.compile(
+    r"\borch (?:ask|wait|log|ref add|ticket [a-z-]+|check [a-z-]+) <(?:id|ticket)>(?: <step>)?"
+)
+
+
+# --- the command that works -----------------------------------------
+
+
+def names(args) -> dict[str, str]:
+    """The ticket and the step of the command that was typed, as typed (a key stays a key)."""
+    out = {}
+    if getattr(args, "cmd", None) in ("ticket", "check", "ask", "log", "wait", "ref"):
+        if isinstance(tid := getattr(args, "id", None), str):
+            out["ticket"] = tid
+        if isinstance(step := getattr(args, "check", None), str):
+            out["step"] = step
+    return out
+
+
+def fill(text: str, known: dict[str, str]) -> str:
+    """`orch check note <ticket> <step>` -> `orch check note WEB-12 c1`: only inside an orch command."""
+
+    def one(m: re.Match) -> str:
+        s = m[0]
+        if "ticket" in known:
+            s = re.sub(r"<(id|ticket)>", lambda _: shlex.quote(known["ticket"]), s)
+        if "step" in known:
+            s = s.replace("<step>", shlex.quote(known["step"]))
+        return s
+
+    return _COMMAND.sub(one, text)
+
+
+_typed: list[str] = []
+
+
+def typed(argv: list[str]) -> None:
+    """The command line keeps what was typed here, never on the parsed arguments: the Chat helper's allow list
+    reads those, and counts everything it does not know as a forbidden option."""
+    _typed[:] = argv
+
+
+def again(*, add=(), drop=(), rename=None) -> str:
+    """The typed command once more, corrected: options left out (`drop`: name -> takes a value), renamed or
+    added. "" when nothing was typed (a call from the dashboard)."""
+    argv = list(_typed)
+    if not argv:
+        return ""
+    drop, rename = dict(drop), dict(rename or {})
+    out, skip = [], False
+    for a in argv:
+        if skip:
+            skip = False
+            continue
+        flag, eq, value = a.partition("=")
+        if flag in drop:
+            skip = drop[flag] and not eq
+        elif flag in rename:
+            out.append(rename[flag] + eq + value)
+        else:
+            out.append(a)
+    return "orch " + shlex.join([*out, *add])
+
+
+# --- counting -------------------------------------------------------
+
+
+def _path() -> Path:
+    from orch import addons
+
+    return addons.home() / FILE
+
+
+def _strings(code: types.CodeType):
+    for c in code.co_consts:
+        if isinstance(c, str):
+            yield c
+        elif isinstance(c, types.CodeType):
+            yield from _strings(c)
+
+
+def _module_strings(g: dict):
+    for k, v in list(g.items()):
+        if issubclass(type(v), types.ModuleType):  # not isinstance(v, str): that alone loads a lazy module
+            continue
+        if isinstance(v, str):
+            if k.isupper():  # a constant; any other text of a module may be a value it read (a path, a name)
+                yield v
+        elif isinstance(v, types.FunctionType) and v.__globals__ is g:
+            yield from _strings(v.__code__)
+
+
+def _pieces(e: BaseException):
+    """The pieces of text the program itself holds where `e` was raised: (piece, shortest that counts). Short
+    ones count only from the functions the refusal came through; the rest of a module only with whole phrases,
+    so a person's word never looks like the program's."""
+    seen: set[int] = set()
+    exc: BaseException | None = e
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        tb = exc.__traceback__
+        while tb is not None:
+            f = tb.tb_frame
+            for s in _strings(f.f_code):
+                yield s, 4
+            g = f.f_globals
+            for mod in (g, *(vars(m) for m in list(g.values()) if _ours(m))):
+                if id(mod) not in seen:
+                    seen.add(id(mod))
+                    for s in _module_strings(mod):
+                        yield s, 9
+            tb = tb.tb_next
+        exc = exc.__cause__ or exc.__context__
+
+
+def _ours(m) -> bool:
+    # a lazy module nobody used yet has no part in the refusal; reading anything of it would load it
+    if not isinstance(m, types.ModuleType) or type(m).__name__ == "_LazyModule":
+        return False
+    return str(getattr(m, "__name__", "")).startswith("orch.")
+
+
+def template(e: BaseException) -> str:
+    """The message with everything that is not the program's own text as "…"."""
+    msg = str(e)
+    keep = bytearray(len(msg))
+    for s, least in _pieces(e):
+        for piece in re.split(r"\{[^{}]*\}|%[sd]", s):  # a text filled in later with .format or %
+            # one bare word ("title") proves nothing: a person's text may hold it too
+            if len(piece) < least or not re.search(r"[A-Za-z]", piece) or " " not in piece:
+                continue
+            at = msg.find(piece)
+            while at >= 0:
+                keep[at : at + len(piece)] = b"\1" * len(piece)
+                at = msg.find(piece, at + 1)
+    out = []
+    for k, c in zip(keep, msg, strict=True):
+        if k or c in " .,:;()'\"“”":
+            out.append(c)
+        elif not out or out[-1] != "…":
+            out.append("…")
+    text = " ".join("".join(out).split())
+    text = re.sub(r"…(?:[ .,:;]*…)+", "…", text)
+    return text if len(text) <= TEXT_MAX else text[: TEXT_MAX - 1].rstrip() + "…"
+
+
+def _ws_mark(root: Path | None) -> str:
+    return hashlib.sha256(os.path.realpath(root).encode("utf-8")).hexdigest()[:12]
+
+
+def _ticket_mark(root: Path | None, ticket: str) -> str:
+    """A ticket as the log knows it: a hash, never its key or title."""
+    return hashlib.sha256(f"{os.path.realpath(root)}\0{ticket}".encode()).hexdigest()[:12]
+
+
+def count(root: Path | None, command: str, e: BaseException | None) -> None:
+    """One refused command, written down. Never raises and never waits long: a missed line is no loss.
+    `e` None: an add-on's own program refused, which says its reason itself."""
+    with contextlib.suppress(Exception):
+        if not diag.enabled(root):
+            return
+        path = _path()
+        if not path.parent.is_dir():
+            return
+        row = {
+            "at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "ws": _ws_mark(root),
+            "cmd": command[:60],
+            "text": template(e) if e is not None else None,
+        }
+        if ticket := os.environ.get("ORCH_TICKET"):  # a helper's run: which refusals repeat on one ticket
+            row["ticket"] = _ticket_mark(root, ticket)
+        data = (json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8")
+        with statefile.locked(path.with_name(FILE + ".lock"), wait=0.1, stale_after=30):
+            # not there yet, or Windows while a reader has it open: write on, it turns over the next time
+            with contextlib.suppress(OSError):
+                if path.stat().st_size > ROTATE_BYTES:
+                    os.replace(path, path.with_name(FILE + ".1"))
+            flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT
+            flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+            fd = os.open(path, flags, 0o600)
+            try:
+                os.write(fd, data)
+            finally:
+                os.close(fd)
+
+
+def _rows(days: int):
+    """The readable lines of the last days, oldest first."""
+    since = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    path = _path()
+    for p in (path.with_name(FILE + ".1"), path):
+        try:
+            lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for ln in lines:
+            try:
+                r = json.loads(ln)
+                at, _ = r["at"], r["cmd"]
+            except (ValueError, KeyError, TypeError):
+                continue  # a broken line is skipped, the rest still counts
+            if isinstance(at, str) and at >= since:
+                yield r
+
+
+def here(root: Path, days: int) -> int:
+    """How many commands were refused in this workspace."""
+    mark = _ws_mark(root)
+    return sum(r.get("ws") == mark for r in _rows(days))
+
+
+def twice(root: Path, ticket: str, days: int = 7) -> list[str]:
+    """The refusals a helper met more than once on this ticket."""
+    mark = _ticket_mark(root, ticket)
+    seen = Counter(
+        r["text"] for r in _rows(days) if r.get("ticket") == mark and isinstance(r.get("text"), str)
+    )
+    return [text for text, n in seen.items() if n > 1]
+
+
+def due(limit: int = 3) -> list[dict]:
+    """Repeated refusals nobody was told of yet, marked as told: each once per computer, again when its number
+    doubled. Not told after all: `untold`."""
+    path = _path().with_name(TOLD)
+    if not path.parent.is_dir():
+        return []
+    with statefile.locked(path.with_name(TOLD + ".lock"), wait=2.0, stale_after=30):
+        told = _told(path)
+        out = [
+            {**r, "before": told.get(r["text"])}
+            for r in summary(limit=500)["refusals"]
+            if not r["text"].startswith("(orch ")  # an add-on's own refusal: there are no words to report
+            and r["times"] >= max(DUE_TIMES, 2 * told.get(r["text"], 0))
+            and r["tickets"] >= DUE_TICKETS
+        ][:limit]
+        if out:
+            _save_told(path, {**told, **{r["text"]: r["times"] for r in out}})
+    return out
+
+
+def untold(rows: list[dict]) -> None:
+    path = _path().with_name(TOLD)
+    with statefile.locked(path.with_name(TOLD + ".lock"), wait=2.0, stale_after=30):
+        told = _told(path) | {r["text"]: r["before"] for r in rows}  # as it was before `due`
+        _save_told(path, {k: v for k, v in told.items() if v})
+
+
+def _told(path: Path) -> dict[str, int]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, int)} if isinstance(data, dict) else {}
+
+
+def _save_told(path: Path, told: dict[str, int]) -> None:
+    tmp = path.with_name(f".{TOLD}.{os.getpid()}")
+    tmp.write_text(json.dumps(told, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def summary(days: int = DAYS, limit: int = 10) -> dict:
+    """How often each refusal happened in every workspace of this computer, the most common first."""
+    groups, total, spaces = {}, 0, set()
+    for r in _rows(days):
+        at, cmd, text = r["at"], str(r["cmd"]), r.get("text")
+        key = str(text) if text else f"(orch {cmd} says why itself)"
+        g = groups.setdefault(key, {"times": 0, "ws": set(), "tickets": set(), "cmds": Counter(), "last": at})
+        total += 1
+        g["times"] += 1
+        g["cmds"][cmd] += 1
+        g["last"] = max(g["last"], at)
+        if r.get("ws"):
+            g["ws"].add(r["ws"])
+            spaces.add(r["ws"])
+        if r.get("ticket"):
+            g["tickets"].add(r["ticket"])
+    top = sorted(groups.items(), key=lambda kv: (-kv[1]["times"], kv[0]))
+    return {
+        "days": days,
+        "total": total,
+        "workspaces": len(spaces),
+        "different": len(groups),
+        "refusals": [
+            {
+                "text": k,
+                "times": g["times"],
+                "workspaces": len(g["ws"]),
+                "tickets": len(g["tickets"]),
+                "commands": [c for c, _ in g["cmds"].most_common(3)],
+                "last": g["last"],
+            }
+            for k, g in top[:limit]
+        ],
+    }
+
+
+def text(res: dict) -> str:
+    if not res["total"]:
+        return f"No refused commands in the last {res['days']} days."
+    out = [
+        f"{res['total']} refused commands in the last {res['days']} days, "
+        f"{res['workspaces']} workspace(s) on this computer"
+    ]
+    for r in res["refusals"]:
+        out.append(f"{r['times']:>5}  {r['text']}")
+        out.append(f"       orch {', orch '.join(r['commands'])}; {r['workspaces']} workspace(s)")
+    return "\n".join(out)

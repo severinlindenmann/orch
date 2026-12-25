@@ -428,13 +428,25 @@ async fn purge_keeps_the_blob_while_the_message_is_there_and_removes_both_after(
         .to_string();
     {
         let c = t.app.db.lock().unwrap();
-        orch_relay::store::purge(&c, t.dir.path(), orch_relay::util::now() + 89 * DAY).unwrap();
+        orch_relay::store::purge(
+            &c,
+            &t.app.key,
+            t.dir.path(),
+            orch_relay::util::now() + 89 * DAY,
+        )
+        .unwrap();
     }
     assert_eq!(count(&t, "SELECT COUNT(*) FROM webhook_blobs"), 1);
     assert_eq!(fetch(&t, &a, &blob).await.status(), 200);
     {
         let c = t.app.db.lock().unwrap();
-        orch_relay::store::purge(&c, t.dir.path(), orch_relay::util::now() + 91 * DAY).unwrap();
+        orch_relay::store::purge(
+            &c,
+            &t.app.key,
+            t.dir.path(),
+            orch_relay::util::now() + 91 * DAY,
+        )
+        .unwrap();
     }
     assert_eq!(count(&t, "SELECT COUNT(*) FROM webhook_blobs"), 0);
     assert_eq!(count(&t, "SELECT COUNT(*) FROM blobs"), 0);

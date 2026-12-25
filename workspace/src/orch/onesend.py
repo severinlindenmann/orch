@@ -138,6 +138,18 @@ def _link_kept(link: str) -> str:
     return kept if len(kept) >= 7 else link[:7]
 
 
+def _whole_addresses(summary: str) -> str:
+    """The short line without the address its cut went through (ORCH-5778): a phone makes a link of what is
+    left of one, and it opens nowhere (half a view token, half a file key). The whole address is in the
+    details, which keep the whole text of a cut line. With nothing before it the word "link" stays."""
+    if len(summary) < 200 or not summary.endswith("…"):
+        return summary  # not cut (a kept `#k=…` in a short line stays as it is)
+    *_, last = [None, *_PUSH_LINK.finditer(summary)]
+    if last is None or last.end() < len(summary):
+        return summary
+    return (summary[: last.start()].rstrip(" (<[\"'") or "link") + "…"
+
+
 def _push_link(m: re.Match) -> str:
     link = m.group(0)
     return "link" + link[len(_link_kept(link)) :]
@@ -368,7 +380,34 @@ _TEXT_KEEP = (
     "proposal_result",
     "review_result",
 )
-_QUESTION_KEEP = ("card", "review", "round", "digest", "kind", "allow_question", "preview", "scope", "action")
+_QUESTION_KEEP = (
+    "card",
+    "review",
+    "round",
+    "digest",
+    "kind",
+    "allow_question",
+    "preview",
+    "previews",
+    "scope",
+    "action",
+)
+
+
+def takes_own_words(b: dict) -> bool:
+    """May the person answer this question in their own words (`request.free_text`, message-standard.md §6.2)?
+    Every plain question of a ticket (`q<n>`), as `orch answer` and the dashboard take them; never a review
+    round, a proposal or a permission (their options are the only answers that mean something)."""
+    labels = {str(o).lower() for o in b.get("options") or []}
+    permission = (
+        b.get("allow_question") or b.get("scope") or ("always" in labels and labels & {"once", "allow once"})
+    )
+    return bool(
+        re.fullmatch(r"q[0-9]{1,4}", str(b.get("question_id")))
+        and not b.get("review")
+        and not b.get("proposal")
+        and not permission
+    )
 
 
 def _decision_lines(b: dict) -> list[str]:
@@ -394,6 +433,23 @@ def _ticket_chat(own: str, tid: str) -> str:
     from orch import chatstate
 
     return chatstate.chat_id(own, tid)
+
+
+def _name_the_review(root: Path, m: dict, tid: str, b: dict) -> None:
+    """ORCH-5816: two tickets in Review read as two equal "Is this done?" cards. The summary names the ticket
+    (the title is hidden and cut already, relay.send_review_question) and the details say its one-line result,
+    hidden the same way; a result that cannot be shown safely is left out."""
+    from orch import relay
+
+    title = str(b.get("title") or "")
+    if title and title != "Ticket":
+        m["summary"], m["summary_source"] = fallback_summary(f"{b['text']} {title}"), "orch"
+    try:
+        said = tickets.load(root, tid).get("summary")
+    except (Refused, OSError, ValueError, KeyError):
+        return
+    if isinstance(said, str) and (line := relay._phone_line(root, said, 200)):
+        m["details"] = "\n".join([*filter(None, [m.get("details")]), line])[:65536]
 
 
 def to_person(root: Path, v1: dict) -> dict | None:
@@ -423,6 +479,8 @@ def to_person(root: Path, v1: dict) -> dict | None:
     if m is None:
         return None
     m["to"] = PERSON
+    if isinstance(m.get("summary"), str):
+        m["summary"] = _whole_addresses(m["summary"])
     if m.get("kind") == "message" and v1.get("type") == "text":
         keep = {k: b[k] for k in _TEXT_KEEP if k in b}
         if view is not None:
@@ -437,8 +495,12 @@ def to_person(root: Path, v1: dict) -> dict | None:
         keep = {k: b[k] for k in _QUESTION_KEEP if k in b}
         if keep:
             m["body"] = {**m["body"], **keep}
+        if takes_own_words(b):
+            m["request"]["free_text"] = True
         if lines := _decision_lines(b):  # the phone's request card shows summary and details only (ORCH-3055)
             m["details"] = "\n".join([*filter(None, [m.get("details")]), *lines])[:65536]
+        if b.get("review") is True and tid:
+            _name_the_review(root, m, tid, b)
     elif v1.get("type") == "text" and "taken_back" in b:
         m["state"]["rev"] = seen_rev(root, f"item:{m['state']['of']}") + 1
         m["state"]["where"] = "workspace"
@@ -872,11 +934,14 @@ def _as_v1_answer(root: Path, m: dict) -> dict | None:
         q = next(x for x in t["questions"] if x.get("id") == asked.get("question_id"))
     except (Refused, OSError, ValueError, KeyError, StopIteration):
         return None
-    labels = [str(o) for o in (q.get("options") or [])]
+    labels = [str(o) for o in (asked.get("options") or q.get("options") or [])]  # as they were sent
     by_id = dict(zip(option_ids(labels), labels, strict=False))
     text = by_id.get(str(a.get("option"))) if a.get("option") != "other" else a.get("text")
     if not isinstance(text, str) or not text.strip():
         return None
+    body = m.get("body") if isinstance(m.get("body"), dict) else {}
+    # Discard (message-standard.md §6.2): the same path as a Discard on the older route (relay._apply_discard)
+    discard = {"discard": True} if a.get("option") == "other" and body.get("discard") is True else {}
     return {
         "schema": "orch.msg/1",
         "id": m["id"],
@@ -890,6 +955,7 @@ def _as_v1_answer(root: Path, m: dict) -> dict | None:
             "question_id": asked.get("question_id"),
             "answer": text,
             "answered_by": f"human:{m['from']}",
+            **discard,
         },
     }
 
@@ -925,7 +991,9 @@ def device_answer(root: Path, m: dict) -> tuple[str, str | None]:
         owner_state(root, of, "answered", where, None, chat, tk)
         return "already answered here: the workspace's answer stands", None
     note, tid = relay._apply_answer(root, v1)
-    if tid:
+    if tid and v1["body"].get("discard"):  # closed without an answer: every place says why
+        owner_state(root, of, "taken_back", _where_of(m), tickets.DISCARDED, chat, tk)
+    elif tid:
         owner_state(root, of, "answered", _where_of(m), None, chat, tk)
     else:
         owner_state(root, of, "expired", "orch", not_accepted(note, _where_of(m)), chat, tk)
