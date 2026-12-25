@@ -177,8 +177,10 @@
     P.out = [...P.out, ...more.map((x) => ({ ...x, waits: true }))].sort((a, b) => a.at - b.at);
   }
   // Puts a text into the outbox and starts sending. convo: the chat whose box gets the words back if they are refused.
-  async function outboxAdd(req, files, convo) {
+  const picked = new Map(); // cid -> the files picked for a text, held by this page until the relay has the text
+  async function outboxAdd(req, files, convo, staged) {
     const it = { cid: req.client_id, dev: DEV.id, at: Date.now(), to: req.to, ticket: req.ticket || null, text: req.text || '', req, files, convo: convo || null, waits: P.offline };
+    if (staged && staged.length) picked.set(it.cid, staged);
     P.out.push(it);
     if (outKept()) await outDb('readwrite', (o) => o.put(it, it.cid)).catch(() => { /* full or private: it waits in this page */ });
     outboxFlush();
@@ -230,14 +232,24 @@
           }
         }
         await outDrop(it);
-        if (why) { back.push({ it, why }); P.gone.add(it.cid); if (it.convo) draftBack(it.convo, it.text); }
+        const held = picked.get(it.cid); picked.delete(it.cid);
+        if (why) {
+          back.push({ it, why, held }); P.gone.add(it.cid);
+          if (it.convo) draftBack(it.convo, it.text);
+          // back to be sent again, so they go up again too
+          if (it.convo && held) V.files[it.convo] = [...held.map(({ blob, ...s }) => s), ...(V.files[it.convo] || [])];
+        }
         outSay(it.cid, why ? 'refused' : 'sent');
       }
     } catch (x) { if (x instanceof Cut) { P.flushing = false; return cut(); } throw x; } finally { P.flushing = false; }
     // one line for both: the page shows one at a time, so "was sent" never covers a text that came back
     const said = [];
     if (late) said.push(late === 1 ? 'Your waiting text was sent.' : `Your ${late} waiting texts were sent.`);
-    if (back.length === 1) said.push(`A text could not be sent: “${firstLine(back[0].it.text).slice(0, 60)}”. ${back[0].why}${back[0].it.convo ? ' It is back in its message box.' : ''}`);
+    if (back.length === 1) {
+      const { it, why, held } = back[0];
+      const lost = !held && it.req && it.req.attachments; // a page loaded again no longer holds the files
+      said.push(`${it.text ? `A text could not be sent: “${firstLine(it.text).slice(0, 60)}”.` : 'A file could not be sent.'} ${why}${it.convo && (it.text || held) ? ' It is back in its message box.' : ''}${lost ? ' Pick the file again.' : ''}`);
+    }
     else if (back.length) said.push(`${back.length} texts could not be sent. ${back[0].why} They are back in their message boxes.`);
     if (said.length) toast(said.join(' '), !!back.length);
     if (sent) refresh(); else render();
@@ -252,7 +264,7 @@
     if (k && k.dev === DEV.id && k.chats) drafts = { ...k.chats, ...drafts };
   }
   function draftsSave() { if (outKept()) lsSet(DRAFTS, Object.keys(drafts).length ? JSON.stringify({ dev: DEV.id, chats: drafts }) : null); }
-  function draftsForget() { drafts = {}; V.files = {}; V.up = {}; P.sent = []; P.gone.clear(); outWait.clear(); lsSet(DRAFTS, null); }
+  function draftsForget() { picked.clear(); drafts = {}; V.files = {}; V.up = {}; P.sent = []; P.gone.clear(); outWait.clear(); lsSet(DRAFTS, null); }
   function draftPut(convo, text) {
     const d = drafts[convo], mentions = (d && d.mentions) || [];
     if (text || mentions.length) drafts[convo] = { text, mentions }; else delete drafts[convo];

@@ -61,7 +61,7 @@
       if (convo) { V.up[convo] = { all: staged.length, pictures: staged.filter((s) => mimeOf(s.file).startsWith('image/')).length }; render(); }
       try { const up = await upload(staged); body.attachments = up.attachments; files = up.files; } finally { delete V.up[convo]; }
     }
-    return outboxAdd(body, files, convo);
+    return outboxAdd(body, files, convo, staged);
   }
   const QUEUED_WORDS = 'No connection. Your text waits here and goes out by itself when the connection is back.';
   function sendError(x) {

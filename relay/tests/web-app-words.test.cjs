@@ -227,3 +227,16 @@ test('Send while it listens ends the recording and writes the words down', async
   await settle(() => box.value === 'spoken words', 'the words in the box');
   assert.strictEqual(r.texts.length, 0, 'read first, then sent');
 });
+
+for (const words of ['the plan', '']) {
+  test(`a refused send gives the picked file back${words ? ' with its words' : ', also with no words'}`, async () => {
+    const r = relay({ send: (b, json) => json(403, { error: 'not_allowed', message: 'This phone may not send to that workspace.' }) });
+    const page = await start({ net: r.net }), app = page.app;
+    app.go('chat', 'ws_a'); app.V.staged.push({ file: new Blob(['abc'], { type: 'image/png' }), name: 'a.png', size: 3 });
+    const box = page.one(BOX); box.value = words;
+    await page.submit('[data-composer]', { text: box });
+    await settle(() => page.toasts.length, 'a line that says it');
+    assert.deepStrictEqual(Array.from(app.V.staged, (s) => s.name), ['a.png']);
+    assert.match(page.toasts.at(-1), words ? /A text could not be sent: “the plan”.*It is back in its message box/ : /^A file could not be sent\..*It is back in its message box/);
+  });
+}
