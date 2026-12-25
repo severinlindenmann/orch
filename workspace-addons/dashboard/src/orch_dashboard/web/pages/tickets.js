@@ -218,7 +218,17 @@ function filterTickets(items, query, mine, me = '', person = '', view = '', grou
   const needle = String(query || '').trim().toLowerCase(), who = person ? ownerKey(person, me) : '';
   return items.filter(t => (!mine || (me ? String(t.owner || '') === me : !String(t.owner || '').startsWith('agent:'))) &&
     (!who || ownerKey(t.owner, me) === who) && (!group || t.id === group || t.parent === group) && (!view || inView(t, view)) &&
-    (!needle || keyMatch(t, needle) || [t.title, /^#?\d+$/.test(needle) ? '' : t.key, t.owner, t.note].some(value => String(value || '').toLowerCase().includes(needle))));
+    (!needle || keyMatch(t, needle) || wordMatch(t, needle)));
+}
+// ORCH-5782: people remember what came out, not the title. The same words as search_text in orch/ticketsearch.py: the
+// result and what a task's evidence says too, but no command line, path or link (only a note's ref is words). Evidence
+// is full of numbers: there only the whole number counts (58, not 358).
+function wordMatch(t, needle) {
+  const number = /^#?\d+$/.test(needle), list = v => Array.isArray(v) ? v.filter(Boolean) : [], tasks = list(t.checklist);
+  const has = v => typeof v === 'string' && v.toLowerCase().includes(needle);
+  if ([number ? '' : t.key, t.title, t.owner, t.note, t.description, t.summary].some(has) || Object.values(t.outcome || {}).some(has) || tasks.some(c => has(c.text))) return true;
+  const proof = number ? v => has(v) && new RegExp('(^|\\D)' + needle + '(?!\\d)').test(v) : has;
+  return tasks.some(c => list(c.evidence).some(e => proof(e.title) || proof(e.summary) || proof(e.text) || (e.type === 'note' && proof(e.ref))));
 }
 // ORCH-58: "58" or "ORCH-58" finds that ticket by its number (exact, so 58 is not ORCH-158); words search the text.
 // ORCH-236: the key typed without its dash ("orch58", "orch 58") finds it too.
@@ -1201,7 +1211,7 @@ function ticketTable(visible) {
       h('th', {className:'numeric'}, h('span', {className:'meta'}, window.DashHelpers.spendWords(total) || '–')), h('th', {colSpan:3})));
   }
   const heads = [[searchHead(unfiltered() ? Math.max(0, workCount() - (ticketSpaces ? 0 : spacesHidden())) : visible.length), ''], ['Due', ''], ['Tasks', ''], ['Time · cost', 'numeric'], ['Last change', ''], ['State', '']];
-  return h('div', {className:'table-wrap wide-only', 'data-key':'ticket-table'}, h('table', {className:'ticket-table'},
+  return h('div', {className:'table-wrap', 'data-key':'ticket-table'}, h('table', {className:'ticket-table'},
     h('thead', {}, h('tr', {}, pickAll(visible), heads.map(([label, cls]) => h('th', {scope:'col', className:cls || null}, label)), h('th', {scope:'col'}, h('span', {className:'sr-only'}, 'Actions')))),
     h('tbody', {}, body)));
 }
@@ -1361,9 +1371,9 @@ function shortFact(t, row) {
 }
 // The one thing on the right of a compact row: the state mark (O-15 C, W-022 C), never a button.
 function shortSide(t) { return ticketMark(t); }
-// W-022 C: `always` = the page area is under 900 px wide (a panel beside it, a small window): these rows are
-// the list then, at any screen width, and the table is not drawn.
-function phoneList(visible, always = false) {
+// W-022 C: drawn when the page area is under 900 px wide (a phone, a panel beside it, a small window), at any screen
+// width; the table is not drawn then.
+function phoneList(visible) {
   const rel = shelfReleases(visible), groups = ticketGroups(visible.filter(t => !rel.inRelease.has(t.id))), out = [];
   releaseFolds(rel.groups);
   const order = [...rel.groups, ...groupOrder().map(status => groups.find(g => g.status === status))];
@@ -1377,7 +1387,7 @@ function phoneList(visible, always = false) {
     const sec = window.UI.shortGroup({key:'short-' + status, title:isRel ? group.title + ' · ' + releaseCount(group) : group.title, icon:isRel ? (group.finished ? 'done' : 'todo') : SHORT_ICON[status], count:total, folded,
       onToggle:() => toggleGroup(status),
       rows:cut.map(row => ({key:typeof row.ticket.key === 'string' ? row.ticket.key : '', title:clean(row.ticket.title), href:ticketOpenHref(row.ticket), child:row.depth > 0,
-        fact:[window.DashHelpers.kindWord(row.ticket), spaceWord(row.ticket), partsWords(row.ticket), shortFact(row.ticket, row), row.parentMissing && !isRel ? partOfWords(row.ticket) : ''].filter(Boolean).join(' · '), side:shortSide(row.ticket), dataKey:'short-' + row.ticket.id})),
+        fact:[window.DashHelpers.kindWord(row.ticket), spaceWord(row.ticket), partsWords(row.ticket), shortFact(row.ticket, row), row.parentMissing && !isRel ? partOfWords(row.ticket) : ''].filter(Boolean).join(' · '), factWrap:window.DashHelpers.waitsOf(row.ticket).length > 1, side:shortSide(row.ticket), dataKey:'short-' + row.ticket.id})),
       more:!all && (cut.length < shownRows.length || fetchMore) ? {label:Math.max(shownRows.length - cut.length, total - cut.length) + ' more', onClick:() => { phoneMore.add(status); render(); }} : null});
     // ORCH-2627: a phone title wraps to two lines (widgets.css clamps it there, with …); the full title stays in the tooltip
     sec.querySelectorAll('.short-title').forEach(title => { if (!title.getAttribute('title')) title.setAttribute('title', title.textContent); });
@@ -1395,7 +1405,7 @@ function phoneList(visible, always = false) {
   }
   const more = searchMore();
   if (more) out.push(moreMark('phone-search', 0, more));
-  return h('div', {className:(always ? '' : 'phone-only ') + 'short-list', 'data-key':'ticket-short'}, out);
+  return h('div', {className:'short-list', 'data-key':'ticket-short'}, out);
 }
 /* ORCH-1081 (owner picked draft C, 20 Nov): the Calendar layout. Month = the weeks as rows (Mon-Fri and one Weekend
    cell; this week tallest, past weeks only "1 done"), Week = one full-width row per day with readable cards. Late
@@ -1556,17 +1566,19 @@ function list() {
   if (ticketView === 'board' && tickets().length) return fragment(top, h('div', {'data-key':'board-wide'}, board()));
   if (ticketView === 'calendar' && tickets().length) return fragment(top, calendarView(visible));
   // W-022 C: under 900 px of page area the list is the compact rows (name, one line of state, the state mark at the
-  // right edge), never a table that scrolls sideways
+  // right edge), never a table that scrolls sideways. One form only (ORCH-5752): the other one, drawn and hidden, made
+  // every open and every refresh of the list twice as long.
   const narrow = pageNarrow() && !!window.UI?.shortGroup;
-  return fragment(top, narrow ? phoneList(visible, true) : fragment(ticketTable(visible), bulkBar(visible), window.UI?.shortGroup ? phoneList(visible) : null));
+  return fragment(top, narrow ? phoneList(visible) : fragment(ticketTable(visible), bulkBar(visible)));
 }
 // The width of the page area (the window less the menu and a panel beside it). The list is drawn again when the
 // area crosses 900 px (a panel opens, the menu folds, the window is resized): only then, so nothing loops.
+// An area that has no width yet (not laid out) counts as wide as the window.
 const LIST_NARROW = 900;
 let narrowShown = false, narrowWatch = null;
 function pageNarrow() {
   const area = typeof document === 'object' && document.getElementById ? document.getElementById('content') : null;
-  const narrowNow = () => { const w = area?.clientWidth || 0; return w > 0 && w < LIST_NARROW; };
+  const narrowNow = () => { const w = area?.clientWidth || globalThis.innerWidth || 0; return w > 0 && w < LIST_NARROW; };
   if (area && !narrowWatch && typeof ResizeObserver === 'function') {
     narrowWatch = new ResizeObserver(() => {
       if (narrowNow() !== narrowShown && String(location.hash || '').split('?')[0] === '#tickets' && ticketView === 'list') render();

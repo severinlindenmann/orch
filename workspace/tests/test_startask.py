@@ -27,7 +27,7 @@ if sys.argv[1:2] == ["before-start"]:
     req = json.loads(sys.stdin.read())
     (root / "asked.json").write_text(json.dumps(req))
     p = root / "answer.txt"
-    text = p.read_text() if p.exists() else '{"go": true}'
+    text = p.read_text(encoding="utf-8") if p.exists() else '{"go": true}'
     if text == "crash":
         sys.exit(1)
     if text == "hang":
@@ -176,6 +176,18 @@ def test_unknown_tool_is_ignored_with_a_note(proj, asker):
     asker({"go": True, "agent": "not-here"})
     out, notes = startask.ask(proj, _new(proj), "agent:automation", None, "generic", False)
     assert out == {} and "not set up here" in notes[0]
+
+
+def test_an_answer_with_a_name_outside_the_code_page_is_taken(proj, asker, monkeypatch):
+    """ORCH-5619: on Windows the add-on's piped output took the code page (cp1252); an answer naming an
+    account outside it made the add-on's print fail, so the wait it asked for was lost and the helper ran."""
+    why = "Account \u7530\u4e2d is full until Mon 08:00."
+    asker(json.dumps({"go": False, "why": why}, ensure_ascii=False))
+    monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
+    with pytest.raises(startask.Wait) as e:
+        startask.ask(proj, _new(proj, "Report for \u7530\u4e2d"), "agent:automation", None, "generic", False)
+    assert e.value.why == why
+    assert json.loads((proj / "asked.json").read_text(encoding="utf-8"))["title"] == "Report for \u7530\u4e2d"
 
 
 @pytest.mark.parametrize("bad", ["crash", "not json", '{"go": "yes"}', "[1]"])

@@ -48,7 +48,6 @@ from .data import (
     load_services,
     load_state,
     patch_settings,
-    patch_ticket,
 )
 from .events import Revisions
 from .state_cache import StateCache
@@ -3354,7 +3353,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             person = self._frame is None and tokenlogin.current(self, need_page=False)
             said = SIGNIN_MSG if person else self._refused_text(SIGNIN_MSG)
             return self._send(403, said.encode(), "text/plain; charset=utf-8")
-        with _update.click():  # no automatic update starts during a person's click (or right after it)
+        # no automatic update starts during a person's click (or right after it), and no full build of the state
+        with _update.click(), self.server.state_cache.clicking():
             return self._act_run(body, op_name, session)
 
     def _token_person(self, body):
@@ -3546,9 +3546,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         ):
             # A click on one ticket (accept, answer, save, a task ...): the cached state with that ticket read again,
             # at once; the full build runs in the background (ORCH-102: a click waited seconds for it).
-            state = self.server.state_cache.patch(
-                lambda held: patch_ticket(self.root, self.orch_bin, held, tid)
-            )
+            state = self.server.state_cache.patch_click(tid)
         if state is None:
             look = self.server.state_cache.look()  # before the read: a change during it makes the copy stale
             state = load_state(self.root, orch_bin=self.orch_bin, fresh=True, with_settings=True)

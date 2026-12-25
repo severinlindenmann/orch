@@ -11,11 +11,11 @@
 .ticket-page .btn.icon{min-width:44px}
 .ticket-page .tabs{overflow-x:auto;flex-wrap:nowrap}
 .ticket-page .tabs button{white-space:nowrap}
-.ticket-page .next-step{padding:20px;border-left:3px solid var(--warning);display:grid;gap:16px}
+.ticket-page .next-step{padding:20px;border-left:3px solid var(--warning);display:grid;grid-template-columns:minmax(0,1fr);gap:16px;overflow-wrap:anywhere}  /* ORCH-5705: one long word (a file name, a link) wraps; it never widens the card past the screen */
 .ticket-page .next-step h2{font-size:20px;line-height:28px;margin:0}
 .ticket-page .next-step>.btn{justify-self:start}
 .ticket-eyeline{display:flex;gap:8px;align-items:center}
-.ticket-question{padding:16px 0;display:grid;gap:12px}
+.ticket-question{padding:16px 0;display:grid;grid-template-columns:minmax(0,1fr);gap:12px;overflow-wrap:anywhere}
 .ticket-phone{display:inline-flex;color:var(--text-muted);margin-left:6px;vertical-align:middle}
 .ticket-phone .ic-wrap,.ticket-phone svg{width:14px;height:14px}
 .ticket-warmth{display:inline-flex;align-items:center;gap:4px;color:var(--text-muted);font-size:12px;white-space:nowrap}

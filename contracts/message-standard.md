@@ -308,7 +308,19 @@ each state event a `rev` that only grows. Every other place applies events in `r
 value wins at the owner; a later one is refused with `409 already_answered` (or `already_decided`) and where it was
 settled. After `allowed` only the run goes on (`started`, `finished`, `failed`), or it ends before the start
 (`expired`, `taken_back`). An answer counts only from a listed respondent signed in as themself, with an option of
-that request (own words only where `free_text` is on), while it is open and not expired (`ms_answer`). Views show:
+that request (own words only where `free_text` is on), while it is open and not expired (`ms_answer`).
+
+**Own words and Discard (ORCH-5780).** A workspace sets `request.free_text` on every plain question of a ticket
+(`question_id` `q<n>`); never on a review round, a proposal or a permission. Own words are `answer: {option: "other",
+text}` (an option whose own id is `other` is answered the same way, with its label as `text`). **Discard** closes such a
+question without an answer: the same own-words answer with the plain line `Discarded` as `text`, and `body: {discard:
+true}`. The relay treats it as any own-words answer, so nothing changes there and an older relay takes it too. The
+workspace takes the path of `orch answer <ticket> q3 --discard` and sends the item state `taken_back` with the reason
+"Discarded by the person". `body.discard` next to a listed option is ignored. A device offers Discard only where
+`free_text` is on, so an older workspace never gets one; an older device ignores `free_text` and shows the options as
+before. `body.previews` (`{option label: attachment id}`) names the picture of an option, as in v1.
+
+Views show:
 
 | value | Label |
 |---|---|
@@ -458,7 +470,7 @@ phone + v1 workspace, group with both).
 | phone send | message note (or command when the phone starts a ticket) |
 | `file` | message file |
 | `question` (`q<n>`, review card, digest) | request question / pick (card kept in `body`) |
-| `question` review (`review-<n>`) | request review |
+| `question` review (`review-<n>`) | request review; to `person` its summary names the ticket ("Is this done? <title>", `summary_source: orch`) and its details are the ticket's one-line summary; the option labels stay `accept` / `changes` and a view says Accept / Ask for changes (ORCH-5816) |
 | `question` proposal make_ticket | request question from the General helper ("Make a ticket? Yes / No") |
 | `question` allow (group `allow_question`) | the command's card (no separate question) |
 | `answer` (workspace, phone, subscriber) | message answer (+ state item answered) |
