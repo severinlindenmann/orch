@@ -4053,7 +4053,7 @@ def _unverified(services, root: Path, name: str, pid: int) -> str | None:
         res = services._call(root, name, m, "status")
     except Exception:  # noqa: BLE001 - a forged folder must not break the update
         return "can't verify"
-    if res.get("running") is not True or res.get("pid") != pid:
+    if res.get("running") is not True or res.get("busy") is True or res.get("pid") != pid:
         return "can't verify"
     return None
 
