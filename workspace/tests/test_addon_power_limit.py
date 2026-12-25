@@ -61,8 +61,8 @@ OWN_RULE = {
         "attaches and waited for until it answers; it ends by itself when idle and no helper holds a key"
     ),
     ("monitor/src/orch_monitor/remote.py", "run_capped"): (
-        "one fixed read-only look at another computer, waited for (not detached), with a time limit that stops "
-        "its whole process group (ORCH-5503); Monitor runs one per computer, at most one a minute"
+        "one fixed read-only look at another computer, waited for (not detached), with a time limit that "
+        "stops its whole process group (ORCH-5503); Monitor runs one per computer, at most one a minute"
     ),
     ("pull-requests/src/orch_pull_requests/precheck.py", "_shell"): (
         "the person's own precheck command, waited for (not detached), with a time limit that stops its "
