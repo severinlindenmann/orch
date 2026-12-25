@@ -310,8 +310,11 @@ def describe(store, ticket):
     return {
         "order": ticket["id"],
         "title": ticket["title"],
-        # a closed order shows its ticket's status (done / dropped), never a stale "running" (#2739)
-        "stage": ticket["status"] if authority.closed(ticket) else ext.get("stage"),
+        # a closed order shows its ticket's status (done / dropped), never a stale "running" (#2739); a shipped one
+        # stays shipped (its ticket is closed by the shipping, ORCH-5115)
+        "stage": ticket["status"]
+        if authority.closed(ticket) and ext.get("stage") != "shipped"
+        else ext.get("stage"),
         "proposal": ext.get("proposal", {}).get("n"),
         "questions": [q for q in qs if q.get("answer") is None],
         "started": authority.from_ticket(store, ticket),
@@ -326,7 +329,7 @@ def listing(root):
     """Every order; one that cannot be read is listed with its problem instead of hiding the others."""
     store = Store(root)
     result = []
-    for t in orchcli.tickets(root):
+    for t in orchcli.own_tickets(root):
         if factory_ext(t).get("role") != "order":
             continue
         try:

@@ -426,7 +426,7 @@ def test_a_picked_key_that_is_not_here_starts_as_usual_with_a_note(gw_ws, monkey
     picked: dict = {}
     notes: list = []
     runs._ask_addons(root, tid, "agent:automation", "oneshot", "claude", False, notes, False, picked)
-    assert picked == {"account": "Databricks EU", "key": "usage-gateway-zzzzzz", "why": ""}
+    assert picked == {"account": "Databricks EU", "key": "usage-gateway-zzzzzz", "why": "", "by": "usage"}
     with pytest.raises(Refused, match="no key named"):
         keystart.check(root, "claude", picked, picked=True)
 
