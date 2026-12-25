@@ -42,6 +42,8 @@ def server(monkeypatch, new_id="f_new1") -> list:
     calls = []
 
     def api(root, method, path, body=None, **k):
+        if (method, path) == ("GET", "/v1/whoami"):  # what the server can do; sends no file, not counted
+            return {}
         calls.append((method, path.split("?")[0]))
         if method == "DELETE":
             return {}
