@@ -435,6 +435,7 @@ def oneshot_alive(root: Path, live: list[dict] | None = None) -> list[dict]:
     for r in records(root):
         if (
             r.get("mode") == "live"
+            or r.get("spare")  # it works on a spare computer (ORCH-5363)
             or runs.state(r) != "alive"
             or tickets.is_general(root, r["ticket"])
             or tickets.is_manager(root, r["ticket"])

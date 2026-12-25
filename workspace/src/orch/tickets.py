@@ -2436,7 +2436,7 @@ def answer_for_owner(root: Path, tid: str, qid: str, digest: str, why: str, away
         elif q.get("card") is not None or q.get("action") is not None or q.get("kind") not in (None, "plain"):
             raise Refused(f"{qid} waits for the owner.")
         if q.get(autoreview.OWNER_ONLY):
-            raise Refused(f"{qid} waits for the owner: they took it back from the Reviewer.")
+            raise Refused(f"{qid} waits for the owner: only a person answers it.")
         if "said" in q:  # ORCH-2183: the quote is checked again on the fresh ticket
             from orch import cardcontext
 
@@ -5856,6 +5856,7 @@ def ask(
     reuse_answer: bool = False,
     previewed: bool = False,
     instead_of: tuple[str, str, str] | None = None,
+    owner_only: bool = False,
 ) -> tuple[dict, dict]:
     """idea_words, triage (ORCH-4983): only from triagerules (its one card): each idea's own answers in
     place of Keep, Later and No, the last one changes nothing; a caller's --action can never carry them.
@@ -5864,6 +5865,8 @@ def ask(
     previewed (ORCH-4792, only the CLI for --preview and --scope): the phone shows more than the question
     holds. It is asked anew each time (an open one of the same helper makes room) and marked, so its answer
     never stands for a later question.
+    owner_only (ORCH-5363): only a person answers it, never the Reviewer, Away mode or a helper; written with
+    the question itself, so there is no moment without it.
     instead_of (ORCH-4722, only mergecards.renew): (question id, its digest, why): that open question is taken
     back in the same write, so the person always has exactly one of the two; refused when it changed.
     check: the step the question belongs to; several only for the one won't-do question about all of them.
@@ -6011,6 +6014,7 @@ def ask(
                 and old["text"] == text.strip()
                 and old["options"] == list(options)
                 and old.get("ideas") == ideas
+                and (old.get("owner_only") or not owner_only)
             ):
                 if card is not None and (old.get("card"), old.get("shown")) != (card, shown):
                     continue  # ORCH-5011: the same words on a changed draft: a new card, never the old one
@@ -6036,7 +6040,7 @@ def ask(
                 return NO_WRITE
         if plain and _agent_actor(by):  # the same question with other answers takes the place of the open one
             for old in ticket["questions"]:
-                own = old.get("asked_by") == by and checks_of(old) == cids
+                own = old.get("asked_by") == by and checks_of(old) == cids and not old.get("owner_only")
                 own = own and (old.get("from_ticket") or ticket["id"]) == (from_ticket or ticket["id"])
                 if own and old["answer"] is None and _plain_question(old) and _same_words(old["text"], text):
                     _settle_taken_back(ticket, old, ASKED_AGAIN, by, None)
@@ -6075,6 +6079,8 @@ def ask(
             q["facts"] = shown_facts
         if quoted:  # RULE A, as because (ORCH-2183)
             q["said"] = quoted
+        if owner_only:  # RULE A
+            q["owner_only"] = True
         if previewed:  # RULE A (ORCH-4792)
             q["previewed"] = True
         if due_at:  # RULE A (ORCH-2184)
@@ -6476,6 +6482,12 @@ def refuse_if_taken_back(q: dict) -> None:
         raise Refused(f"This question was taken back: {text[len(TAKEN_BACK) :]}")
 
 
+def _refuse_owner_only(q: dict, person: bool) -> None:
+    """ORCH-5363: a question marked owner_only is settled by a person's own click or terminal only."""
+    if q.get("owner_only") and not person:
+        raise Refused(f"{q['id']} waits for the owner: only a person answers it.")
+
+
 def _settle_taken_back(ticket: dict, q: dict, reason: str, by: str, via: str | None) -> None:
     """The one place a question becomes taken back (the caller releases the wait or sets a new one)."""
     q["taken_back"] = {"at": now(), "by": by, "reason": reason}
@@ -6515,6 +6527,8 @@ def take_back(
             refuse_if_taken_back(q)
         if q["answer"] is not None:
             raise Refused(f"{qid} is already answered, so it cannot be taken back.")
+        cli = (via or _env_via()) == "cli"
+        _refuse_owner_only(q, by.startswith("human:") and not (cli and agent_tool()))
         if expected_question_digest is not None and (
             expected_question_digest == QUESTION_UNENCODABLE or question_digest(q) != expected_question_digest
         ):
@@ -6614,6 +6628,7 @@ def answered_in_conversation(root: Path, tid: str, qid: str, words: str, by: str
             raise Refused(f"{qid} is already answered. See the ticket for the answer: orch ticket show {tid}")
         if q.get("action") or q.get("kind") not in (None, "plain"):
             raise Refused(f"{qid} does something when it is answered: the person answers it on the card.")
+        _refuse_owner_only(q, False)
         ownerpick.refuse_card(q, False)  # ORCH-5011: a draft is the person's own pick, as in `answer`
         if isinstance(q.get("card"), dict) and q["card"].get("kind") == "run":
             from orch import runcard
@@ -6714,6 +6729,7 @@ def answer(
             raise Refused(
                 "This card waits for the owner; only they answer it. Wait for it with: orch review wait <id>"
             )
+        _refuse_owner_only(q, person_click)
         ownerpick.refuse_card(q, person and str(by).startswith("human:"))
         if not ran and _claims_ran(q, text, decision):
             from orch import runcard
