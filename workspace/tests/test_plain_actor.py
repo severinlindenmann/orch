@@ -10,7 +10,7 @@ from fakes import WS
 from orch import config, keystore, tickets
 
 PEER = "ws_reports001"
-NO_HANDOFF = ("dashboard on this computer", "Waiting for your click", "Only a human can do this")
+NO_HANDOFF = ("dashboard on this computer", "Waiting for your click", "Only a person can do this")
 
 
 def _plain(out, err):

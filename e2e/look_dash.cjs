@@ -40,8 +40,8 @@ const WAIT = 60000;  // a computer busy with other helpers answers slowly (load 
       await p.click('[data-key=pf-edit]');
       await p.fill('[data-key=pf-description]', desc);
       await p.click('[data-key=pf-save]');
-      await p.waitForFunction(() => /Waiting for phone link/.test(document.querySelector('[data-testid=profile-relay-state]')?.textContent || ''), null, { timeout: WAIT })
-        // the words follow the owner's word list: the relay is the "phone link" on screen (ORCH-300)
+      await p.waitForFunction(() => /Waiting for the Relay owner/.test(document.querySelector('[data-testid=profile-relay-state]')?.textContent || ''), null, { timeout: WAIT })
+        // the words follow the owner's word list: the add-on is "Relay" on screen (ORCH-2166)
         .catch(async err => { throw new Error(err.message + '; relay line: ' + await p.textContent('[data-testid=profile-relay-state]').catch(() => '(none)') + '; profile: ' + (await p.textContent('[data-testid=settings-profile]').catch(() => '?')).replace(/\s+/g, ' ').slice(0, 300)); });
       out.pending = await p.textContent('[data-testid=profile-relay-state]');
       // shared pages switch off: on the sharing add-on's own Settings page (W-059, owner 28 Nov)

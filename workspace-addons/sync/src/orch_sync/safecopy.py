@@ -72,6 +72,19 @@ class NotThere(repo.Refused):
         self.plain = plain
 
 
+class KeyDamaged(repo.Refused):
+    """The key's file is there, but what is in it is not a key (ORCH-5508). Trying again never helps: the way on is
+    a new copy with a new key, which only a chosen folder starts (turn_on). `plain` says it for a page."""
+
+    def __init__(self):
+        way = "start a new copy with a new recovery code. The copies made so far still open with the code you wrote down."
+        super().__init__(
+            f"The key of the encrypted copy is damaged (.orch/secrets/{KEY}), so no new copy can be made. "
+            f"Run orch sync copy on <folder> to {way}"
+        )
+        self.plain = f"The key of the encrypted copy is damaged, so no new copy can be made. Choose the folder again to {way}"
+
+
 class Stopped(Exception):
     """The background process was asked to end; what is already in the folder is used by the next try."""
 
@@ -141,19 +154,36 @@ class Box:
             return None
 
 
-def _key(root, create=False):
+def _key(root, create=False, renew=False):
+    """The key, or None when there is none yet. renew: a damaged key's file is set aside under a new name (never
+    deleted: it may still hold the old code) and a new key is made; only turn_on asks for that."""
     repo.safe(root, f"secrets/{KEY}")  # no link on the way
     p = net.secrets_dir(Path(root)) / KEY
     if p.exists():
-        rec = net.read_json(p, None)
+        try:
+            text = p.read_text(encoding="utf-8")
+        except OSError:  # held by another program right now (antivirus, a sync app): the key itself is fine
+            raise repo.Refused(
+                f"The key of the encrypted copy can't be read right now: .orch/secrets/{KEY}. Try again."
+            ) from None
+        except ValueError:
+            text = ""
+        try:
+            rec = json.loads(text)
+        except ValueError:
+            rec = None
         if (
             isinstance(rec, dict)
             and isinstance(rec.get("code"), str)
             and re.fullmatch(r"[0-9a-f]{8}", str(rec.get("id")))
         ):
             return rec
-        # never replaced by a new one: the copies in the folder need the old code
-        raise repo.Refused(f"The key of the encrypted copy can't be read: .orch/secrets/{KEY}")
+        # never replaced by itself: the copies in the folder need the old code
+        if not (create and renew):
+            raise KeyDamaged
+        procs.replace(
+            p, p.with_name(f"sync-copy.damaged-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}.json")
+        )
     if not create:
         return None
     raw = base64.b32encode(os.urandom(CODE_BYTES)).decode()
@@ -282,7 +312,11 @@ def turn_on(root, folder, now=None):
         raise repo.Refused(
             "Pick a folder outside this workspace, so the copy survives when the workspace is lost."
         )
-    rec = _key(root, create=True)
+    try:
+        rec, renewed = _key(root, create=True), False
+    except KeyDamaged:
+        # the person chose a folder: the way on from a damaged key. Its file stays beside the new one.
+        rec, renewed = _key(root, create=True, renew=True), True
     target = _target(root, chosen, rec)
     try:
         target.mkdir(exist_ok=True)
@@ -290,13 +324,13 @@ def turn_on(root, folder, now=None):
     except OSError as e:
         raise repo.Refused(f"orch can't write in {chosen} ({e.strerror}). Pick another folder.") from None
     old = settings(root)
-    if not old or old["folder"] != str(chosen):
+    if renewed or not old or old["folder"] != str(chosen):
         _save(
             root,
             SETTINGS,
             {"folder": str(chosen), "since": _iso(now or time.time()), "place": place_name(chosen)},
         )
-        _save(root, STATE, {})  # a new place: the first copy there is due now
+        _save(root, STATE, {})  # a new place or a new key: the first copy there is due now
     return status(root)
 
 
@@ -330,18 +364,21 @@ def copying(root):
 
 def status(root):
     s, state = settings(root), _read(root, STATE)
+    damaged = False
     try:
-        rec, problem = _key(root), None
+        rec, error, problem = _key(root), None, None
     except (repo.Refused, OSError) as e:
-        rec, problem = None, str(e)
+        rec, error, problem, damaged = None, str(e), getattr(e, "plain", None), isinstance(e, KeyDamaged)
     return {
         "on": bool(s),
         "folder": s["folder"] if s else None,
         "since": s.get("since") if s else None,
         **{k: state.get(k) for k in ("last_ok", "last_try", "files", "bytes", "left_out")},
-        "last_error": problem or state.get("last_error"),
-        "problem": problem or state.get("problem") or state.get("last_error"),  # the same without a command
+        "last_error": error or state.get("last_error"),
+        # the same without a command
+        "problem": problem or error or state.get("problem") or state.get("last_error"),
         "code_seen": bool(rec and rec.get("seen")),
+        "key_damaged": damaged,  # no code to write down and nothing to try again: a new copy is the way on
     }
 
 

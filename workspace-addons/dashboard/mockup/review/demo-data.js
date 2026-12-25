@@ -167,6 +167,14 @@ window.SWIPE_ITEMS=[
    {id:'F',title:'Chocolate cake without flour',preview:{type:'doc',heading:'Chocolate cake without flour',paras:['For people who eat no gluten. 5.40 a slice.']}}]}},
  /* A design review as one set of cards (16 Nov, ORCH-65): the question text on the card, full-page pictures that fit the
     pane on a dark ground with a zoom per side, a marked suggestion, a choice with how it is today. */
+ /* ORCH-5197 (owner picked A on ORCH-5059): four questions of one ticket with the same words are one card (the kit's
+    UI.review.joinItems): a row each, one answer for all, or Answer alone. The ticket's two other questions are one row. */
+ ...[['31','Medium: an old price shows for a minute after a change'],['34','Medium: a long guest name breaks the voucher'],['36','Low: the allergen list is not sorted'],['38','Medium: the booking mail goes out twice when the page is reloaded']].map(([n,f],i)=>({id:'j'+(i+1),kind:'choice',kindLabel:'Question',icon:'comment',ticket:'DT-60',ticketId:'DT-60',ticketTitle:'Website releases',when:'today 11:2'+i,need:'Holds the next release',
+  title:'The check of pull request #'+n+' found a problem. Release the website anyway?',text:'The check of pull request #'+n+' found a problem. Release the website anyway?',ifWait:'The website stays as it is.',facts:[f],digest:'d'+n,
+  preview:{type:'options',options:[{id:'Keep waiting for the fix',title:'Keep waiting for the fix',suggested:true},{id:'Release anyway',title:'Release anyway'}]},
+  raw:{joint:{key:'DT-60:a',name:'Pull request #'+n,noun:'pull request',words:{text:['The check of ',' found a problem. Release the website anyway?'],because:[''],if_wait:['The website stays as it is.']}}}})),
+ {id:'j5',kind:'choice',kindLabel:'Question',icon:'comment',ticket:'DT-60',ticketId:'DT-60',ticketTitle:'Website releases',when:'today 11:30',need:'Holds the next release',title:'Which day should the new website go out?',preview:{type:'options',options:[{id:'Monday',title:'Monday',suggested:true},{id:'Friday',title:'Friday'}]}},
+ {id:'j6',kind:'choice',kindLabel:'Question',icon:'comment',ticket:'DT-60',ticketId:'DT-60',ticketTitle:'Website releases',when:'today 11:31',need:'Holds the next release',title:'Should guests get a mail about the new website?',preview:{type:'options',options:[{id:'Yes',title:'Yes'},{id:'No',title:'No',suggested:true}]}},
  {id:'g1',kind:'draft',kindLabel:'Draft',icon:'page',group:'Home look',ticket:'DT-50',ticketId:'DT-50',ticketTitle:'Home look',when:'today 11:02',title:'Home: one list of what needs you',
   text:'Now: Home shows questions, results to check and a factory start in three places, and the count on top does not match the list. Proposal: one list, most urgent first, each row with its picture and one button. The count on top is the length of this list.',
   why:'Found in the dashboard look review.',okLabel:'Build it',suggest:'ok',
@@ -253,6 +261,10 @@ window.SWIPE_ITEMS=[
  {id:'d10',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-50',ticketId:'DT-50',ticketTitle:'Summer party',when:'today 09:28',need:'2 of 3 sub-tickets still open',title:'The plan for the day is split into three sub-tickets',
   okLabel:'Close, leave 2 open',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'warn',title:'2 of 3 sub-tickets still open',text:'Order the food; Send the invitations'},suggest:'no',
   then:'The ticket is done. Its 2 open sub-tickets stay open.',preview:{type:'doc',progress:{done:1,total:1},steps:['Split the plan into sub-tickets']}},
+ /* ORCH-5893: a result whose pull request is not merged yet: the card suggests to wait (Later); Close it says what that means */
+ {id:'d11',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-51',ticketId:'DT-51',ticketTitle:'Order numbers in the export',when:'today 09:30',title:'The export keeps the order numbers',
+  okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'warn',title:'Pull request #12 is not merged yet',text:'Press Later and wait for the merge: the ticket then closes or comes back by itself.'},checkSuggest:'wait',
+  then:'The ticket is done, although pull request #12 is not merged yet. Nothing else starts. Nobody looks after the merge then.',preview:{type:'doc',progress:{done:1,total:1},steps:['Keep the order numbers in the export']}},
  {id:'d6',kind:'draft',kindLabel:'Draft',icon:'image',ticket:'DT-29',ticketId:'DT-29',ticketTitle:'Invoice export',task:'d6',about:'Design the export screen',when:'Thu 16:20',title:'Invoice export screen',
   why:'New screen for the October export.',okLabel:'Build it',
   then:'The helper builds the screen. You check it before it is used.',
@@ -281,7 +293,14 @@ window.SWIPE_ONE={id:'one1',kind:'choice',kindLabel:'Choose',icon:'cards',ticket
  const put=list=>list.forEach(it=>{const [n,i,l]=of(it);it.kindLabel=n;it.icon=i;it.lane=l;if(it.kind==='link')it.cardKind='put_live';it.laneName=LANE[l];
   if(it.kind==='check'&&it.preview&&it.preview.headline){it.title=it.preview.headline;delete it.preview.headline}});
  put(window.SWIPE_ITEMS);if(window.SWIPE_ONE)put([window.SWIPE_ONE]);
- window.SWIPE_ITEMS=window.SWIPE_ITEMS.map((it,i)=>[it,i]).sort((a,b)=>ORDER.indexOf(a[0].lane)-ORDER.indexOf(b[0].lane)||a[1]-b[1]).map(x=>x[0])})();
+ /* ORCH-5059: the list goes by what really waits (orch/attention.py waits_of: the asking ticket has an open step, another
+    ticket waits on it, or orch holds a release). Here: a card that says what it holds up is "Work waits", a result is
+    "Look at the result", a question nothing waits on is "Can wait". */
+ const WAITS={work:'Work waits',result:'Look at the result',can_wait:'Can wait'},WORDER=Object.keys(WAITS);
+ const waits=it=>it.lane==='look'?'result':it.kind==='stuck'||it.lane==='click'||it.need?'work':'can_wait';
+ const wput=list=>list.forEach(it=>{it.waits=waits(it);it.laneName=WAITS[it.waits];it.holds=it.waits==='work'?it.kind==='stuck'?'work stopped':it.lane==='click'?'holds a release':'holds a task':''});
+ wput(window.SWIPE_ITEMS);if(window.SWIPE_ONE)wput([window.SWIPE_ONE]);
+ window.SWIPE_ITEMS=window.SWIPE_ITEMS.map((it,i)=>[it,i]).sort((a,b)=>WORDER.indexOf(a[0].waits)-WORDER.indexOf(b[0].waits)||ORDER.indexOf(a[0].lane)-ORDER.indexOf(b[0].lane)||a[1]-b[1]).map(x=>x[0])})();
 
 /* Focused review C (ORCH-2184, owner's words of 26 Nov): each card's attention group as orch/attention.py gives it
    (Take your time: puts something live, you try it yourself, or its words name money, deleting, sending out, logins;
@@ -318,9 +337,9 @@ window.SWIPE_ONE={id:'one1',kind:'choice',kindLabel:'Choose',icon:'cards',ticket
    (?results=1): a row per ticket, Look opens one as its own card, One by one opens them all. */
 window.SWIPE_RESULTS=(()=>{const own=[['DT-81','Tickets page: the search field keeps its words after a reload','14 checks passed'],['DT-82','Phone: a long ticket title no longer pushes the status off the screen','The click-through on a phone passed'],['DT-83','orch doctor names the add-on that is out of date','6 checks passed'],
   ['DT-84','Usage page: the weekly bar counts the API credit once','88 checks passed'],['DT-85','Inbox: a mail with two attachments keeps both','9 checks passed'],['DT-86','The runner goes on with its group after a restart','21 checks passed']]
- .map(([ticket,ticketTitle,got])=>({id:'r-'+ticket,kind:'check',kindLabel:'Test results',icon:'check',lane:'look',laneName:'Look at the result',ticket,ticketId:ticket,ticketTitle,title:'Fixed, tests pass.',got,why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',
+ .map(([ticket,ticketTitle,got])=>({id:'r-'+ticket,kind:'check',kindLabel:'Test results',icon:'check',lane:'look',waits:'result',laneName:'Look at the result',ticket,ticketId:ticket,ticketTitle,title:'Fixed, tests pass.',got,why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',
   left:{tone:'ok',title:'All steps are done',text:'The one step is done.'},suggest:'ok',then:'The ticket is done. Nothing else starts.',attention:{group:'quick',name:'Quick look',why:'small and tested'}}));
- const list=rows=>({id:'core:results',kind:'results',kindLabel:'Results',icon:'check',lane:'look',laneName:'Look at the result',ticket:rows.length+' tickets',title:rows.length+' results are ready to close',listTitle:rows.length+' results ready to close',why:'For each one, everything you asked for is done and tested. None has a picture to look at.',rows,
+ const list=rows=>({id:'core:results',kind:'results',kindLabel:'Results',icon:'check',lane:'look',waits:'result',laneName:'Look at the result',ticket:rows.length+' tickets',title:rows.length+' results are ready to close',listTitle:rows.length+' results ready to close',why:'For each one, everything you asked for is done and tested. None has a picture to look at.',rows,
   okLabel:'Close all '+rows.length,noLabel:'One by one',suggest:'ok',left:{tone:'ok',title:'All steps are done on all '+rows.length,text:'Every step has its evidence.'},then:'The '+rows.length+' tickets are done. Nothing else starts. You can undo it.',noThen:'Opens that one as its own card, to comment or keep it working.',attention:{group:'quick',name:'Quick look',why:'finished, nothing to look at'}});
  const some=window.SWIPE_ITEMS.filter(it=>['o1','c41','s1'].includes(it.id)&&it.kind!=='stuck');
  return {items:[...some,list(own)],/* Look (a row) or One by one (null): what the deck holds then */look:(items,row)=>items.flatMap(it=>{if(!it.rows)return [it];const out=row?[row]:it.rows,rest=it.rows.filter(r=>!out.includes(r));return [...(rest.length>1?[list(rest)]:rest),...out]})}})();

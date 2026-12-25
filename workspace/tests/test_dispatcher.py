@@ -307,6 +307,8 @@ def test_the_budget_start_follows_the_one_number(proj, calm, starts):
     config.set_auto_max(proj, "4")  # saving the one number takes the old one away
     assert "dispatcher_helpers" not in (config.read(proj).get("workflow") or {})
     assert config.auto_max(proj) == 4 == dispatcher.target(proj, NOW)["target"]
+    config.set_auto_max(proj, "20")  # ORCH-4737: the top a person can choose reaches the budget start
+    assert dispatcher.target(proj, NOW)["target"] == 20
 
 
 def test_starts_up_to_the_target_and_logs_why(proj, calm, starts):
@@ -384,7 +386,7 @@ def test_config_keys(proj, run):
     code, out, _ = run("config", "set", "workflow.dispatcher", "on", "--by", "human:owner")
     assert code == 0 and "dispatcher keeps up to 3 helpers" in out
     assert config.dispatcher_on(proj)
-    code, _, err = run("config", "set", "workflow.dispatcher_helpers", "12")
+    code, _, err = run("config", "set", "workflow.dispatcher_helpers", "21")
     assert code == 2
     assert run("config", "set", "workflow.dispatcher_helpers", "\u0664", "--by", "agent:helper")[0] == 2
     code, _, err = run("config", "set", "workflow.dispatcher_helpers", "4", "--by", "agent:helper")
@@ -434,7 +436,7 @@ def test_refill_moves_backlog_to_ready_when_ready_is_low(proj, calm, starts):
     back = _ticket(proj, "Next work")
     res = dispatcher.run(proj, now=NOW)
     assert [c["ticket"] for c in res["promoted"]] == [back] and _status(proj, back) == "ready"
-    assert "moved to Ready: " + tickets.load(proj, back)["key"] in dispatcher.text(res)
+    assert "moved to To do: " + tickets.load(proj, back)["key"] in dispatcher.text(res)
     lines = [h for h in tickets.load(proj, back)["history"] if h.get("by") == dispatcher.BY]
     assert any("fewer than 3" in h["text"] for h in lines)
     assert [s[0] for s in starts] == ready[:1]  # the start follows the usual order
@@ -590,7 +592,7 @@ def test_refill_dry_run_only_says_it(proj, calm, starts):
     tid = _ticket(proj, "Work")
     res = dispatcher.run(proj, dry_run=True, now=NOW)
     assert [c["ticket"] for c in res["promoted"]] == [tid] and _status(proj, tid) == "open"
-    assert "would move to Ready: " in dispatcher.text(res, True)
+    assert "would move to To do: " in dispatcher.text(res, True)
 
 
 def test_refill_settings(proj, run):

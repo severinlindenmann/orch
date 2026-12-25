@@ -14,9 +14,10 @@ nothing is stored.
   ORCH-1741: a ticket in Review whose pull request the merge queue (or a working helper) still holds is not
   counted (its id is listed under "queue"), and a ticket's Check card gives way to its other card (an open
   question, a pull request to merge), so one ticket never shows two cards (`quiet`).
-  #2385: plus one per row of work that stopped (stuck.rows: a pull request left open, an idle helper, a stuck
-  ticket, a ticket the Reviewer was not sure about), as Home lists them; a "Reviewer not sure" row stands in
-  for that ticket's Check card, so the ticket is counted once.
+  #2385: plus one per row of work that stopped (stuck.rows: a pull request left open, an idle helper, a helper
+  that is gone with tasks open (ORCH-5709), a stuck ticket, a ticket the Reviewer was not sure about), as
+  Home lists them; a "Reviewer not sure" row stands in for that ticket's Check card, so the ticket is counted
+  once, as a result to review (ORCH-5711).
   ORCH-2431: a parked ticket (parked.py: in Backlog, or waiting on a time, a ticket or something outside) is
   never counted; it is In progress or Not started until it comes back.
   ORCH-4412: an item of a ticket in a Space carries that Space (`space`, read from the ticket, so a ticket
@@ -37,12 +38,22 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from orch import ticketindex
+
 OPEN_DONE = ("done", "dropped")
 WONT_DO = "won't do"  # the one word for a task that will not be done (never "skipped")
 HELPER_STATES = ("working", "starting", "you", "waiting", "idle", "stuck", "limit")
 WORKING = ("working", "starting")  # what "N working" counts
-# the needs rows of work that stopped (stuck.rows); each is one of the needs-you number (#2385)
-STOPPED_KINDS = ("helper:unmerged", "helper:idle", "helper:permission", "helper:failing", "reviewer:unsure")
+UNSURE = "reviewer:unsure"  # a result the Reviewer left for the person: a result to review, not stopped work
+# the needs rows of work that stopped (stuck.rows) and UNSURE; each is one of the needs-you number (#2385)
+STOPPED_KINDS = (
+    "helper:unmerged",
+    "helper:idle",
+    "helper:gone",  # ORCH-5709: a started ticket whose helper is gone with tasks open
+    "helper:permission",
+    "helper:failing",
+    UNSURE,
+)
 
 
 def _tasks(ticket: dict) -> list[dict]:
@@ -178,7 +189,7 @@ def needs_you_items(
         rows = by_ticket.get(t["id"], [])[:1] if t.get("status") not in OPEN_DONE and not asked else []
         for r in rows:
             out.append({"ticket": t["id"], "question": None, "stopped": r["kind"], "row": r["id"]})
-        unsure = any(r["kind"] == "reviewer:unsure" for r in rows)  # that row is its Check card
+        unsure = any(r["kind"] == UNSURE for r in rows)  # that row is its Check card
         if t.get("status") == "review" and t["id"] not in skip and not unsure:
             out.append({"ticket": t["id"], "question": None})
         elif failed_start(t) and not asked:  # its question is the row then, as on Home
@@ -188,6 +199,11 @@ def needs_you_items(
             for i in out[start:]:
                 i["space"] = sid
     return out
+
+
+def work_stopped(item: dict) -> bool:
+    """This item is work that stopped; a result the Reviewer left for the person is not (ORCH-5711)."""
+    return bool(item.get("stopped")) and item["stopped"] != UNSURE
 
 
 def failed_start(ticket: dict) -> bool:
@@ -204,7 +220,7 @@ def needs_you(tickets: list[dict], hidden: dict | None = None, stopped: list | N
     items = needs_you_items(tickets, hidden, stopped)
     questions = sum(1 for i in items if i["question"])
     failed = sum(1 for i in items if i.get("start"))
-    halted = sum(1 for i in items if i.get("stopped"))
+    halted = sum(1 for i in items if work_stopped(i))
     seen: list[str] = []
     per_space: dict[str, int] = {}
     for i in items:
@@ -349,7 +365,13 @@ def _broken_addon_rows(rows) -> list[dict]:
 
 
 def blocked(
-    need: dict, stuck_ids: list[str], logins=None, services=None, rows=None, why: dict | None = None
+    need: dict,
+    stuck_ids: list[str],
+    logins=None,
+    services=None,
+    rows=None,
+    why: dict | None = None,
+    signins=None,
 ) -> dict:
     """ORCH-3401, the ONE Blocked count: Home's Blocked now card and its "N blocked", Insights' "Blocked
     now" and `orch counts` "Blocked:" all read it. One item per thing that stops work, in Home's order: a
@@ -361,6 +383,9 @@ def blocked(
     items: list[dict] = []
     for i in stopped_logins(logins):
         items.append({"kind": "login", "name": str(i.get("name") or ""), "text": _login_words(i)})
+    for r in signins or []:  # a service helpers use whose sign-in ran out (mcpwaits.rows, ORCH-4619)
+        text = f"{r['label']} needs you to sign in again."
+        items.append({"kind": "signin", "name": r["name"], "text": text})
     names = stopped_services(services)
     if names:
         items.append({"kind": "service", "names": names})
@@ -370,7 +395,7 @@ def blocked(
     for i in need.get("items") or []:
         if i.get("start"):
             items.append({"kind": "start", "ticket": i["ticket"]})
-        elif i.get("stopped") and i["stopped"] != "reviewer:unsure":  # that one is a card of Review
+        elif work_stopped(i):  # a result the Reviewer left is a card of Review
             items.append({"kind": "stopped", "ticket": i["ticket"], "row": i.get("row")})
         else:
             continue
@@ -399,6 +424,7 @@ def working_now(root) -> int:
     return sum(1 for r in live_runs(root).values() if helper(r) in WORKING)
 
 
+@ticketindex.reuse()  # one look at the ticket files for the whole count
 def now(root) -> dict:
     """summary over every ticket (as shown) and every live run of this workspace: `orch counts`."""
     from orch import history, needs, stuck, tickets
@@ -412,11 +438,16 @@ def now(root) -> dict:
 
 
 def blocked_inputs(root) -> dict:
-    """{logins, services}: the last login check and the background add-ons of this workspace, the parts of the
+    """{logins, services, signins}: the last login check, the background add-ons and the services helpers use
+    whose sign-in ran out, the parts of the
     Blocked count no ticket holds (ORCH-3401). What cannot be read counts nothing."""
-    from orch import health, services
+    from orch import health, mcpwaits, services
 
-    logins = running = None
+    logins = running = signins = None
+    try:
+        signins = mcpwaits.rows(root)
+    except Exception:  # noqa: BLE001 - as below
+        pass
     try:
         logins = health.last(root)
     except Exception:  # noqa: BLE001 - never checked or a broken file: no login counts
@@ -425,7 +456,7 @@ def blocked_inputs(root) -> dict:
         running = services.workspace_rows(root)
     except Exception:  # noqa: BLE001 - as above
         pass
-    return dict(logins=logins, services=running)  # keywords of summary()
+    return dict(logins=logins, services=running, signins=signins)  # keywords of summary()
 
 
 def summary(
@@ -436,6 +467,7 @@ def summary(
     stopped: list | None = None,
     logins=None,
     services: list | None = None,
+    signins: list | None = None,
 ) -> dict:
     """Everything a page counts, from one pass: {needs_you, helpers: {state: n}, working, running, stuck,
     blocked, in_progress: [ids], not_started: [ids], tickets: {id: {step, progress, helper, stuck}}}.
@@ -480,7 +512,13 @@ def summary(
         "stuck": len(stuck_ids),
         "stuck_tickets": stuck_ids,
         "blocked": blocked(
-            need, stuck_ids, logins, services, stopped, {tid: per[tid]["stuck"] for tid in stuck_ids}
+            need,
+            stuck_ids,
+            logins,
+            services,
+            stopped,
+            {tid: per[tid]["stuck"] for tid in stuck_ids},
+            signins=signins,
         ),
         "tickets": per,
     }

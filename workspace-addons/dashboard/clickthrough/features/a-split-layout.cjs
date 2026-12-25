@@ -65,7 +65,7 @@ module.exports = {
   covers: ['page:home', 'page:tickets', 'page:review', 'page:new', 'page:docs', 'page:ticket'],
   async run({ page, ids, open, settle, must, shot, act, addonOn, addonOff, until, reload }) {
     // Insights on, its page started from the page as a person does (before the Focus panel is faked into the state)
-    addonOn('insights');
+    await addonOn('insights');
     await open('#home');
     await until(s => (s.addons || []).some(a => a.name === 'insights'), 'Insights on');
     await open('#addon/insights');

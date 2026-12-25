@@ -24,6 +24,9 @@ LEAD = 1.25  # the order changes only when another one loses this many times as 
 SHORT_FULL = 85.0  # % of the 5 hours that counts as no room for being first
 WEEK = timedelta(days=7)
 MIN_HOURS = 1.0  # right before a reset the hours left are near 0: count at least this many
+# said after a person moves a subscription (command line and Usage page): else the next look moves it back and
+# nobody knows why (ORCH-5411)
+KEEP_ORDER = "Usage orders subscriptions by itself. To keep your order: orch usage pace off"
 
 
 def is_on(root: Path) -> bool:

@@ -178,9 +178,29 @@ def _spawn(root: Path, d: Path) -> int:
     raise RuntimeError("The Factory watcher did not start. See .orch/run/factory/factory.log")
 
 
+STOP_WAIT = 5  # seconds a signalled watcher gets to end
+
+
+class StillRunning(RuntimeError):
+    """The watcher is ours and did not end: its record stays for status and the next stop (ORCH-5542)."""
+
+
+def _end(root: Path, rec: dict, pid: int) -> None:
+    """Signal the verified watcher. With the core: its one stop (on Windows also the real Python child of the
+    venv launcher); it raises RuntimeError when Windows refuses. A refused signal is judged by stop's wait."""
+    try:
+        from orch.procs import stop_tree
+    except ImportError:  # no orch in this Python (the add-on's own test env): signalled as before
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGTERM)
+        return
+    stop_tree(pid, verified=lambda: _verified(root, rec) == pid)
+
+
 def stop(root: Path) -> str:
     """'stopped', 'not running', or 'not verified' (a record that is not our watcher: nothing is signalled).
-    RuntimeError when .orch/run/factory is a link or not a folder."""
+    RuntimeError when .orch/run/factory is a link or not a folder; StillRunning when the watcher is still
+    alive after the stop (the signal was refused, or it did not end in time): the record is kept."""
     root = Path(root).resolve()
     d = _dir(root)  # a linked or blocked run folder: refused with what to do (not "a process is not ours")
     rec = runfiles.read_json(d / RECORD)
@@ -191,11 +211,17 @@ def stop(root: Path) -> str:
         runfiles.remove(d / RECORD)
         return "not verified"
     try:
-        os.kill(pid, signal.SIGTERM)
-    except OSError:
-        pass
-    end = time.time() + 2  # let it go first: its own cleanup removes the record, and a new start sees it gone
+        _end(root, rec, pid)
+    except RuntimeError as error:
+        raise StillRunning(f"The Factory watcher (pid {pid}) could not be stopped. {error}") from None
+    # let it go first: its own cleanup removes the record, and a new start sees it gone
+    end = time.time() + STOP_WAIT
     while alive(pid) and time.time() < end:
         time.sleep(0.05)
+    if _verified(root, rec) == pid:  # still our watcher, not merely a pid that lives
+        raise StillRunning(
+            f"The Factory watcher (pid {pid}) is still running: it could not be stopped. "
+            "Run orch factory stop again in a moment."
+        )
     runfiles.remove(d / RECORD)
     return "stopped"

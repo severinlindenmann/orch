@@ -47,7 +47,7 @@ def test_add_agent_and_choose_it(proj, run):
     code, out, _ = run("config", "get", "workspace.agent")
     assert out.strip() == "my-agent"
     code, out, err = run("config", "set", "workspace.agent", "nobody")
-    assert code == 2 and "No agent called 'nobody'" in err
+    assert code == 2 and "No helper called 'nobody'" in err
 
 
 def test_config_refuses_bad_input(proj, run):
@@ -157,8 +157,16 @@ def test_init_yes_says_when_no_helper_is_signed_in(proj, run, fake_path):
     _signed_out_claude(fake_path)
     code, out, err = run("init", "--yes")
     assert code == 0 and config.agent_name(proj) == "claude", (code, out, err)
-    assert "(not signed in yet: run claude auth login)" in out, out
+    # ORCH-4891: the line names the command to pick another helper, and no Settings page (R1.1)
+    line = "(not signed in yet: run claude auth login, or pick another helper: orch config agent <name>)"
+    assert line in out and "Settings >" not in out, out
     assert out.rstrip().endswith("Next: sign in to your helper first: claude auth login"), out
+
+
+def test_the_starter_task_names_the_settings_page_as_it_is_called():
+    from orch import init
+
+    assert "(Settings > This workspace)" in init.STARTER_NOTE and "General" not in init.STARTER_NOTE
 
 
 @pytest.mark.skipif(os.name == "nt", reason="shell script stubs")
@@ -294,7 +302,7 @@ def test_agents_test_not_installed_and_unknown(proj, run, capsys, fake_path):
     assert e.value.code == 1
     assert capsys.readouterr().out.strip() == "Codex is not installed."
     code, _, err = run("agents", "test", "nobody")
-    assert code == 2 and "No agent called" in err
+    assert code == 2 and "No helper called" in err
 
 
 RESERVED = [

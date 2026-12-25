@@ -42,7 +42,7 @@ module.exports = {
       await page.setViewportSize(was);
     };
     try {
-      addonOn('usage');
+      await addonOn('usage');
       slowOk(/\/addon\/usage\//);
       orchAsPerson('usage', 'list', '--json');
       orchAsPerson('usage', 'switching', 'on');

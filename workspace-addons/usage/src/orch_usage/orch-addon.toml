@@ -11,6 +11,7 @@ agents_block = "skills/orch-usage/AGENTS-block.md"
 gitignore = [".orch/addons/usage/"]
 background = true
 before_start = true
+before_start_required = "only_keys"          # while on, a start waits when Usage does not answer (ORCH-5454)
 needs = true                                # orch usage needs --json: the warnings, once each; which rule wins
 # The Chat shows Usage's "No room" line when a helper asked for room and got none
 chat_notes = [{ args = ["ask"], kind = "usage", take = "line", line = "No room" }]
@@ -21,6 +22,11 @@ group = "safe"
 can = "See what each account spent, and set its limits"
 until = "No limits on what helpers spend"
 turn_on = "person"
+
+# Its row in the setup check (orch doctor workspace, ORCH-4729)
+[[setup_check]]
+label = "Usage"
+args = ["setup-check", "--json"]
 
 [rule_area]
 id = "spending"

@@ -14,9 +14,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-pub fn init(c: &Connection) {
+pub fn init(c: &Connection) -> rusqlite::Result<()> {
     // Shared with the workspace gate (ORCH-1201): sha256 of the signed bytes, for duplicates and replays.
-    let _ = c.execute("ALTER TABLE messages ADD COLUMN sig_digest TEXT", []);
+    crate::store::add_column(c, "messages", "sig_digest TEXT")?;
+    Ok(())
 }
 
 pub enum Gate {

@@ -12,7 +12,7 @@ refresh`, and the key-store record inventory.py reads) and the workspace's own `
   mcpsignin.py), bound to the server's source, name and address.
 
 A helper tool never gets a server itself (ORCH-4618): it gets one local address per server on orch's own MCP
-door (mcpdoor.py), which holds the logins, starts the programs, blocks tools and logs the calls. How each
+door (mcpdoor.py), which holds every sign-in, starts the programs, blocks tools and logs the calls. How each
 tool is told is data (`mcp_handover` in agents/base.json); `hand_over` changes only the argv of one start and
 writes one per-run file (`.orch/run/mcp-<run>.json`, removed with the run's other files). The door opens after
 the start is planned, so both hold a placeholder until the run's wrapper fills them (`Door.fill`).
@@ -34,6 +34,7 @@ import tomllib
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from orch import agentsdata
 from orch.errors import Refused
 
 NAME_RE = re.compile(r"^[a-z0-9_-]{1,64}\Z")
@@ -41,7 +42,10 @@ MAX_SERVERS = 64
 SHORT = 16  # hex characters of the version a person sees and confirms (64 bits)
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 MAX_TABLE = 32 * 1024  # a config override longer than this would not fit a command line everywhere
-RECORD = "mcp"  # the key-store record that holds the person's OKs: {"ok": {name: version}}
+# the key-store record that holds the person's OKs and the servers turned off here (ORCH-5364):
+# {"ok": {name: version}, "off": [name]}
+RECORD = "mcp"
+OFF_WHY = "turned off here: no helper tool gets it"
 # what orch hands over; anything else needs a key. signin "computer": the program opens its own browser to
 # sign in (ORCH-4622), only shown, never handed over
 SHAPE_KEYS = {"command", "args", "url", "type", "label", "signin", "blocked_tools"}
@@ -191,6 +195,10 @@ def version(server: dict) -> str:
     return "sha256:" + hashlib.sha256(blob).hexdigest()
 
 
+# JSON allows half a character ("\ud800"); such text cannot be written down, so it has no version
+UNREADABLE = "its text is not readable (half a character)"
+
+
 def oks(root: Path) -> dict[str, str]:
     """{name: version} a person approved. A missing or unreadable record: none."""
     ok = _record(root).get("ok")
@@ -201,28 +209,68 @@ def oks(root: Path) -> dict[str, str]:
     )
 
 
+def off_here(root: Path) -> set[str]:
+    """The servers of orch's list a person turned off in this workspace on this computer (ORCH-5364): no
+    helper tool gets them, whatever switches the tool has itself. A missing or unreadable record: none."""
+    off = _record(root).get("off")
+    return {n for n in off if isinstance(n, str)} if isinstance(off, list) else set()
+
+
+def set_off(root: Path, name: str, off: bool) -> bool:
+    """Turn one server of orch's list off (or on again) for every helper tool here. True when it changed."""
+    rec = _record(root)
+    now = off_here(root)
+    if (name in now) == off:
+        return False
+    rec["off"] = sorted(now | {name} if off else now - {name})
+    _write_record(root, rec)
+    return True
+
+
+def denied_here(root: Path, name: str) -> bool:
+    """True when a tool's own switch file in this folder turns the whole server off (a tool's deny rule,
+    also one written before orch kept its own mark, or by hand). Which file and entry: adapter data only."""
+    for adapter in agentsdata.load()["adapters"].values():
+        switches = adapter.get("folder_switches") or {}
+        spec = switches.get("service") or {}
+        if switches.get("format") != "json" or "entry" not in spec:
+            continue
+        got = _read_json(Path(root) / switches["file"])
+        for key in spec["path"]:
+            got = got.get(key) if isinstance(got, dict) else None
+        if isinstance(got, list) and spec["entry"].replace("{server_id}", name) in got:
+            return True
+    return False
+
+
 def entries(root: Path) -> list[dict]:
     """Every server of both sources with its state, admin first, then by name:
-    {name, source: admin|workspace, state, why, server (the handed shape or None), version}.
-    state: on (handed over), needs-ok (a workspace entry without a person's OK for this version), shadowed (an
-    admin server has the name), bad-name, waits (needs a key or has an odd shape)."""
+    {name, source: admin|workspace, state, why, server (the shape, None when it cannot be handed), version}.
+    state: on (handed over), off (turned off here, set_off), needs-ok (a workspace entry without a person's OK
+    for this version), shadowed (an admin server has the name), bad-name, waits (needs a key or has an odd
+    shape)."""
     root = Path(root)
     admin = admin_servers(root)
     approved = oks(root)
+    off = off_here(root)
     out: list[dict] = []
     for source, table in (("admin", admin), ("workspace", workspace_servers(root))):
         for name in sorted(table):
             raw = table[name]
             e = {"name": name, "source": source, "state": "on", "why": None, "server": None, "version": None}
-            if isinstance(raw, dict):
-                e["version"] = version(raw)
-                if isinstance(raw.get("label"), str):
-                    e["label"] = raw["label"][:64]
-                if blocked(raw):
-                    e["blocked_tools"] = blocked(raw)
-                if raw.get("signin") == "computer" and raw.get("command"):
-                    e["own_signin"] = True
             got, why = shape(raw)
+            if isinstance(raw, dict):
+                try:
+                    e["version"] = version(raw)
+                except UnicodeEncodeError:  # no version, so no OK: this one waits, the others go on
+                    got, why = None, UNREADABLE
+                else:
+                    if isinstance(raw.get("label"), str):
+                        e["label"] = raw["label"][:64]
+                    if blocked(raw):
+                        e["blocked_tools"] = blocked(raw)
+                    if raw.get("signin") == "computer" and raw.get("command"):
+                        e["own_signin"] = True
             if not NAME_RE.match(name):
                 e.update(state="bad-name", why="a name uses lower-case letters, digits, dash and underscore")
             elif source == "workspace" and name in admin:
@@ -235,6 +283,8 @@ def entries(root: Path) -> list[dict]:
                 e.update(
                     state="needs-ok", why="new or changed: a person's OK is needed before helpers get it"
                 )
+            elif name in off or denied_here(root, name):
+                e.update(state="off", why=OFF_WHY, server=got)  # its shape stays: the sign-in is kept
             else:
                 e["server"] = got
             out.append(e)
@@ -336,6 +386,8 @@ def remove(root: Path, name: str) -> bool:
         doc["allow"].pop(name, None)
     _ws_write(root, doc)
     _set_ok(root, name, None)
+    if name not in admin_servers(root):  # a shadowed entry of an admin's name: the admin's stays off
+        set_off(root, name, False)
     return True
 
 
@@ -372,7 +424,10 @@ def approve(
         raise Refused(f"There is no workspace server named {name}.")
     if name in admin_servers(root):
         raise Refused(f"The relay admin shares a server named {name}; the admin's is used.")
-    v = version(raw)
+    try:
+        v = version(raw)
+    except UnicodeEncodeError:
+        raise Refused(f"{name} cannot get an OK: {UNREADABLE}. Fix it in .orch/mcp.json.") from None
     digest = v.removeprefix("sha256:")
     if seen is not None and not (
         len(seen) >= SHORT and hmac.compare_digest(digest[: len(seen)], seen.lower()[: len(digest)])
@@ -521,6 +576,8 @@ def _toml_str(s: str) -> str:
 def _toml(v) -> str:
     if isinstance(v, bool):
         return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v)
     if isinstance(v, str):
         return _toml_str(v)
     if isinstance(v, list):
@@ -675,7 +732,7 @@ def toml_table(names: list[str], run: str, own: dict[str, dict], strict: bool) -
     server of the same name would be merged with orch's (its keys and tool filters, or a tool that does not
     start at all), so orch's gets another name there. The run's key is named, never written (a command line is
     readable by other programs)."""
-    from orch import mcpdoor
+    from orch import mcpdoor, mcpwaits
 
     table: dict = {name: _off(server) for name, server in own.items()} if strict else {}
     renamed: dict[str, str] = {}
@@ -691,6 +748,7 @@ def toml_table(names: list[str], run: str, own: dict[str, dict], strict: bool) -
             "url": _door(run, name),
             "enabled": True,
             "bearer_token_env_var": mcpdoor.KEY_ENV,
+            "tool_timeout_sec": mcpwaits.WAIT + 300,  # a call may wait for the person to sign in again
         }
     return table, renamed
 
