@@ -1336,6 +1336,9 @@ class Runner:
             or e.get("proof")
             or e.get("red")
             or e.get("recheck")
+            or e.get(
+                "github_only"
+            )  # its own checks may lack what only GitHub's group run has (Windows parts)
             or not settings.merge_alone(self.root)
         ):
             # merge_alone off, or its group was red (ORCH-909) or ended before its verdict: its light checks never
@@ -1643,7 +1646,9 @@ class Runner:
                 local = res
             else:  # broken: this group is checked on GitHub as before
                 here = self.apart(inside, res)
-                if here:  # this branch is not used (tidy deletes it)
+                if here:  # this branch is not used (tidy deletes it); a row of its own, no group is counted
+                    localcheck.record(self.root, mode="apart", sha=sha, local=localcheck.BROKEN, secs=res.secs,
+                                     line=res.line, built_at=built)  # fmt: skip
                     return self.group(here, alone)
                 self.log(f"Local check of {sha[:12]}: {res.line}; this group is checked on GitHub.")
                 localcheck.record(self.root, mode="local", sha=sha, local=localcheck.BROKEN, secs=res.secs,

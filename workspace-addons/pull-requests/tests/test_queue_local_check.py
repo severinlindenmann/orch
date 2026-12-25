@@ -238,6 +238,7 @@ def test_a_handoff_sets_its_cause_apart_and_checks_the_others_here(ws):
     _handoff(r, git, ["src/runs.py"], seen)
     r.run()
     assert seen == [[1, 2, 3], [2, 3]]  # number 1 is known now: its own group starts no local check
+    assert [r["mode"] for r in localcheck.rows(ws)] == ["apart", "local", "local"]
     assert list(gh.groups.values()) == [[2, 3], [1]]
     assert localcheck.LOCAL_LINE in gh.bodies[0] and localcheck.LOCAL_LINE not in gh.bodies[1]
     assert set(states(ws).values()) == {"merged"}
@@ -252,6 +253,16 @@ def test_the_next_group_on_top_of_a_running_one_is_of_one_kind_too(ws):
     lead = runner.Lead(localcheck.REPO, "develop", url(500), "f" * 40, threading.Event())
     assert [e["number"] for e in r.next_batch(follow=lead)] == [1, 3]
     assert [e["number"] for e in r.next_batch(follow=lead)] == [2]
+
+
+def test_one_only_github_can_check_is_never_merged_on_its_own_checks_alone(ws):
+    _set(ws, group_check="local")
+    localcheck.keep_pattern(ws, "^mobile/")
+    _add(ws, 1)
+    gh = StatusHub({1: {**phone(), "fresh": True}})  # develop changed none of its files: else merged directly
+    r, _ = make(ws, gh, BuiltGit())
+    r.run()
+    assert list(gh.groups.values()) == [[1]] and gh.direct == [] and states(ws) == {1: "merged"}
 
 
 def test_a_new_commit_is_asked_again(ws):
@@ -281,7 +292,15 @@ def test_the_kept_paths_survive_a_bad_or_empty_pattern(ws):
     for bad in ("", "("):
         localcheck.keep_pattern(ws, bad)
         assert localcheck.github_paths(ws).pattern == "^mobile/"
-    localcheck._pattern_file(ws).write_text("", encoding="utf-8")
+    f = localcheck._pattern_file(ws)
+    os.utime(f, (time.time() - localcheck.PATTERN_SECS - 60,) * 2)
+    assert (
+        localcheck.github_paths(ws) is None
+    )  # too old: asked again, so one that matches too much never stays
+    localcheck.keep_pattern(ws, "^mobile/")
+    assert localcheck.github_paths(ws).pattern == "^mobile/"
+    assert [x.name for x in f.parent.iterdir() if x.name.startswith(".github-only-")] == []
+    f.write_text("", encoding="utf-8")
     assert localcheck.github_paths(ws) is None  # never one that matches every path
 
 

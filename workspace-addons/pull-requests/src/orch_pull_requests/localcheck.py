@@ -364,24 +364,41 @@ def _pattern_file(root: Path) -> Path:
     return store.folder(root) / "github-only-paths.txt"
 
 
+PATTERN_SECS = (
+    24 * 3600
+)  # kept paths older than this are asked again: a pattern that matches too much ends by itself
+
+
 def keep_pattern(root: Path, pattern: str) -> None:
-    """Remember the paths only GitHub can check for the next rounds; one that is no regular expression is not."""
+    """Remember the paths only GitHub can check for the next rounds; one that is no regular expression is not.
+    Written in one step: the thread that builds the next group reads it at the same time."""
     if not pattern:
         return
+    tmp = ""
     try:
         re.compile(pattern)
         f = _pattern_file(root)
-        if not f.is_file() or f.read_text(encoding="utf-8") != pattern:
-            f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text(pattern, encoding="utf-8")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=f.parent, prefix=".github-only-")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(pattern)
+        from orch import procs
+
+        procs.replace(tmp, f)
     except (OSError, ValueError, re.error):
-        pass
+        if tmp:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
 
 
 def github_paths(root: Path) -> re.Pattern[str] | None:
-    """The paths only GitHub can check, as the last local check told them; None before the first one."""
+    """The paths only GitHub can check, as the last local check told them; None when none did for a day (the next
+    group is then checked here and tells them again)."""
+    f = _pattern_file(root)
     try:
-        text = _pattern_file(root).read_text(encoding="utf-8")
+        if time.time() - f.stat().st_mtime > PATTERN_SECS:
+            return None
+        text = f.read_text(encoding="utf-8")
         return re.compile(text) if text else None  # an empty one would match every path
     except (OSError, ValueError, re.error):
         return None
