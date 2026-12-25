@@ -1380,18 +1380,21 @@ def _reinstall(
     consents: list[str] = (),
     restart: bool = True,
     start: list[str] = (),
+    swapped: bool = False,
 ) -> bool:
     """Reinstall orch with these add-ons, then (if `save`) store them as the registry and run the orch
     commands in `then` with the new code. Returns False when that happens later: on Windows orch can not
     replace its own files while it runs, so a finisher does it once this command has exited (winfinish.py).
     `consents`: add-ons whose consent (in `root`) this install recorded; the finisher drops them if it fails.
+    `swapped`: orch itself was already replaced before this command (the install script), so all that runs is
+    old code, whatever changes here.
     """
     from orch import addonjob, winfinish
 
     tool_env_change_ok()
     if not winfinish.needed():
         addonjob.progress("ready", "running")
-        files_before = _tool_files() if restart else None
+        files_before = _tool_files() if restart and not swapped else None  # None: restart everything
         # without add-ons the source turned out not to ship any more
         entries = _install_tool(entries, f"{done}; workspace {root}")
         only = _changed_addons(files_before, _tool_files()) if restart else None
@@ -4262,8 +4265,11 @@ def update(
         reg = _current_registry()
         if reg:
             names = ", ".join(e["name"] for e in reg)
-            if _reinstall(reg, save=True, then=[], root=root, done=f"add-ons installed again: {names}"):
+            done = f"add-ons installed again: {names}"
+            if _reinstall(reg, save=True, then=[], root=root, done=done, swapped=True):
                 print("Add-ons installed again: " + names)
+        elif lines := _restart_updated(root):  # no add-on to put back; a part of orch itself may run
+            _say("\n".join(lines))
         return []
     if not project_only:
         import time
