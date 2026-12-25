@@ -102,8 +102,8 @@
     }
     // own texts the host has not echoed yet: its copy names the text it came from (the words may differ, ORCH-5399)
     for (const it of D.messages) { const m = it.message; if (isDev(m.from) && m.to === g.host && m.ticket === g.ticket && !g.lines.some((l) => (l.origin ? l.origin === m.id : l.sender === 'you' && l.text === (m.body && m.body.text)))) items.push(bubble({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', delivered: it.delivered_at, id: m.id })); }
-    // texts written here without a connection (ORCH-5462), shown until they went out as in every other chat
-    for (const o of P.out) if (o.to === g.host && o.ticket === g.ticket) items.push(bubble({ k: 'me', at: new Date(o.at).toISOString(), text: o.text, queued: true }));
+    // texts on their way from here (ORCH-5839, ORCH-5462), shown as in every other chat until the relay's list or the host's copy has them
+    for (const o of outLines(g.host, g.ticket)) if (!D.messages.some((it) => it.message.id === o.id) && !g.lines.some((l) => (l.origin ? l.origin === o.id : l.sender === 'you' && l.text === o.text))) items.push(bubble(o));
     const mute = groupMuted(g), reply = R.groupReplyTo(g);
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to chats">${ic('chevron-right', 18)}</button><span class="wsb s32 x-grp" aria-hidden="true">${ic('users', 16)}</span>
       <div class="grow"><h1 class="truncate">${esc(g.title)}</h1><span class="meta truncate" data-group-members>${esc(R.stripText(g.members.map((m) => m.name)))}</span></div>
@@ -138,8 +138,8 @@
     if (!t || !c) return;
     $('#team').close();
     try {
-      const how = await sendText(t.ws, { text: R.addText(c.name), ticket: t.ticket, team: { add: wsId } }, [], cid());
-      toast(how === 'queued' ? QUEUED_WORDS : 'Asked ' + ((wsById(t.ws) || {}).name || 'the workspace') + ' to add ' + c.name + '. It shows here once it is in.');
+      const how = await sendText(t.ws, { text: R.addText(c.name), ticket: t.ticket, team: { add: wsId } }, []).then(outcome);
+      if (how !== 'refused') toast(how === 'queued' ? QUEUED_WORDS : 'Asked ' + ((wsById(t.ws) || {}).name || 'the workspace') + ' to add ' + c.name + '. It shows here once it is in.');
       await refresh();
     } catch (x) { sendError(x); }
   }
@@ -165,6 +165,7 @@
     if (!m || !inp) return;
     inp.value = R.mentionInsert(m.name, inp.value);
     if (!V.mentions.includes(wsId)) V.mentions.push(wsId);
+    draftKeep();
     mentionList(); inp.focus();
   }
   // What a ticket text carries for the team: the picked members still named in it.
@@ -343,11 +344,11 @@
     if (!fb) return;
     V.sending = true;
     try {
-      const how = await sendText(t.ws, { text: R.feedbackText(v.title, fb), ticket: t.ticket, feedback: fb }, [], cid());
+      const how = await sendText(t.ws, { text: R.feedbackText(v.title, fb), ticket: t.ticket, feedback: fb }, []).then(outcome);
       V.sending = false;
+      if (how === 'refused') return; // said already; the comments stay on the page
       toast(how === 'queued' ? QUEUED_WORDS : fb.verdict === 'approve' ? 'Sent: looks good.' : 'Your comments went to the ticket.');
-      V.pins = []; V.pinEdit = null;
-      closeView();
+      if (V.view === v) { V.pins = []; V.pinEdit = null; closeView(); } // the person may be in another chat by now
       await refresh();
     } catch (x) { sendError(x); }
   }
@@ -371,7 +372,7 @@
   const geoOk = () => !!(navigator.geolocation && window.isSecureContext);
   const geoButton = () => (geoOk() ? `<button type="button" class="btn ghost icon" data-locate aria-label="Share my location"${V.locating ? ' aria-busy="true" disabled' : ''}>${ic('target', 18)}</button>` : '');
   function locate() {
-    if (V.locating || V.sending) return;
+    if (V.locating) return;
     const t = V.kind === 'ticket' ? tById(V.id) : null, g = V.kind === 'group' ? groupByKey(V.id) : null;
     const to = g ? g.host : t ? t.ws : V.id;
     if (!to) return;
@@ -380,13 +381,13 @@
       V.locating = false;
       const loc = R.locationOf(p.coords.latitude, p.coords.longitude);
       if (!loc) { render(); return toast('The location could not be read. Try again.', true); }
-      V.sending = true;
       try {
         const fields = { location: loc, ...(g ? { ticket: g.ticket, reply_to: R.groupReplyTo(g) } : t ? { ticket: t.ticket } : {}) };
-        const how = await sendText(to, fields, [], cid());
-        V.sending = false; toast(how === 'queued' ? QUEUED_WORDS : 'Your location was sent once. It is not followed.');
+        const how = await sendText(to, fields, []).then(outcome);
+        if (how !== 'refused') toast(how === 'queued' ? QUEUED_WORDS : 'Your location was sent once. It is not followed.');
         await refresh();
       } catch (x) { sendError(x); }
+      render();
     }, (err) => {
       V.locating = false; render();
       toast(err && err.code === 1 ? 'This browser may not share the location. Allow it in the browser to send it.' : 'The location could not be read. Try again.', true);

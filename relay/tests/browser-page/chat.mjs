@@ -35,6 +35,10 @@ const wsSend = async (ws, msg) => {
     const phone = width === 390;
     const ctx = await browser.newContext({ viewport: { width, height: phone ? 844 : 800 }, hasTouch: phone, isMobile: phone, acceptDownloads: true });
     await ctx.route('https://example.com/**', (r) => r.fulfill({ contentType: 'text/plain', body: 'the offer' }));
+    await ctx.addInitScript(() => { // a microphone that is always there, no real one
+      navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [{ stop() {} }] });
+      window.MediaRecorder = class { static isTypeSupported() { return true; } start() {} stop() { setTimeout(() => { this.ondataavailable({ data: new Blob(['x']) }); this.onstop(); }, 50); } };
+    });
     const page = await ctx.newPage();
     page.on('pageerror', (e) => errors.push(String(e)));
     await page.goto(PUB + '/app');
@@ -44,6 +48,18 @@ const wsSend = async (ws, msg) => {
     await wsSend(ws, { to: 'phones', type: 'text', body: { text: `The offer is at ${link} - not at http://example.com/old or javascript:alert(1), <b>ok</b>?` } });
     await wsSend(ws, { to: 'phones', type: 'question', ticket: 't_aaaaaa', key: 'O-1', body: { question_id: 'q' + width, text: `Is https://example.com/price-${width} right?`, options: ['Yes', 'No'], recommended: 'Yes' } });
     await page.locator(`[data-open-chat="${ws.id}"]`).click();
+
+    // Send while it listens ends the recording and writes the words down; its hint is read in full (ORCH-5784)
+    await page.route('**/v1/phone/transcribe', (q) => q.fulfill({ contentType: 'application/json', body: '{"text":"Three laptops for the office"}' }));
+    await page.locator('#b-thread [data-mic]').click();
+    const hint = page.locator('#b-thread .x-rec .grow');
+    await hint.waitFor();
+    must(await hint.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth), `${width}: the listening hint is readable in full: ${await hint.innerText()}`);
+    await page.screenshot({ path: `${OUT}/chat-listening-${width}.png` });
+    await page.getByRole('button', { name: 'Send' }).click();
+    await page.waitForFunction(() => document.querySelector('#b-thread [data-composer] [name=text]').value === 'Three laptops for the office');
+    must(!(await hint.count()), `${width}: Send while it listens ends the recording and writes the words into the box`);
+    await page.locator('#b-thread [data-composer] [name=text]').fill('');
 
     // links
     const bubble = page.locator('.msg-bubble', { hasText: `meier-${width}` }).first();
@@ -83,8 +99,15 @@ const wsSend = async (ws, msg) => {
       { name: `notes-${width}.txt`, mimeType: 'text/plain', buffer: Buffer.from('the old offer\n') },
     ]);
     must((await box.inputValue()).includes('Second line.'), `${width}: the typed words stay while files are added`);
+    // a slow line: while the files go up this chat says so (ORCH-5839)
+    let goOn; const slow = new Promise((ok) => { goOn = ok; });
+    await page.route('**/v1/phone/blobs', async (q) => { await slow; await q.continue().catch(() => {}); });
     if (phone) await page.getByRole('button', { name: 'Send' }).click();
     else { await box.click(); await page.keyboard.press('Enter'); }
+    await page.locator('#b-thread [data-note]', { hasText: 'Your 2 files are going up…' }).waitFor();
+    must((await box.inputValue()).includes('Second line.'), `${width}: while files go up the chat says so and keeps the words`);
+    await page.screenshot({ path: `${OUT}/chat-goes-up-${width}.png` });
+    goOn(); await page.unroute('**/v1/phone/blobs');
     const mine = page.locator('.msg-row.mine', { has: page.locator(`[data-name="notes-${width}.txt"]`) }).first();
     await mine.waitFor({ timeout: 20000 });
     must((await mine.locator('.thread-line-text').innerText()).includes('first.\nSecond line.'), `${width}: the line break is in the sent message${phone ? '' : ' (Enter sent it)'}`);

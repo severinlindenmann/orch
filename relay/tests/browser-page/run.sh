@@ -50,4 +50,6 @@ node --test "$here/../../web/app/rules.test.js"
 node --test "$here/../../web/app/feed.test.js"
 # the worker's push check (ORCH-4142): plain cases, no browser
 node --test "$here/../../web/sw.test.js"
+# no word is lost to a bad line, a wrong clock or a reload (ORCH-5839), no browser
+node --test --test-timeout=20000 --test-force-exit "$here/../web-app-words.test.cjs"
 for s in ${ONLY:-webapp clickthrough screens install more walk places continue history chat updates badline}; do node "$here/$s.mjs"; done
