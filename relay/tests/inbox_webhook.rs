@@ -726,6 +726,33 @@ async fn a_fetched_file_leaves_the_disk_after_a_day_and_one_not_fetched_stays() 
 }
 
 #[tokio::test]
+async fn files_on_the_disk_never_pass_the_limit_the_oldest_fetched_one_goes_first() {
+    let _g = serial().await;
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let b = t.add_ws("B").await;
+    t.app.inbox_store_max.store(100, Relaxed);
+    let (_, url) = make_inbox(&t, &a, "permanent").await;
+    let (_, url_b) = make_inbox(&t, &b, "permanent").await;
+    let mut blobs = Vec::new();
+    for (w, u, n) in [(&b, &url_b, 90), (&a, &url, 40), (&a, &url, 40)] {
+        assert_eq!(put(&t, u, vec![b'a'; n]).await.status(), 202);
+        let blob = t.inbox(w).await[0]["body"]["file"]["blob_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        ack_all(&t, w).await;
+        assert_eq!(fetch(&t, w, &blob).await.status(), 200);
+        blobs.push(blob);
+    }
+    // 80 of 100 are fetched and still there: 30 more takes only the oldest of this workspace away
+    assert_eq!(put(&t, &url, vec![b'c'; 30]).await.status(), 202);
+    let there: Vec<bool> = blobs.iter().map(|b| t.app.blob_path(b).exists()).collect();
+    assert_eq!(there, [true, false, true]);
+    assert_eq!(fetch(&t, &a, &blobs[1]).await.status(), 404);
+}
+
+#[tokio::test]
 async fn files_acked_before_the_relay_kept_fetches_count_as_fetched_after_the_update() {
     let _g = serial().await;
     let t = start().await;
