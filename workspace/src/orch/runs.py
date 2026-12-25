@@ -1067,8 +1067,11 @@ def one_ticket(root: Path, tid: str) -> None:
         )
 
 
-def release(root: Path, tid: str, run: str | None = None, keep_if_pending: bool = False) -> dict:
-    """End a claim. With keep_if_pending the claim stays while input waits (the wrapper runs once more)."""
+def release(
+    root: Path, tid: str, run: str | None = None, keep_if_pending: bool = False, failed: bool = False
+) -> dict:
+    """End a claim. With keep_if_pending the claim stays while input waits (the wrapper runs once more).
+    `failed`: the run ended with an error; its record on the ticket says so (tickets.run_ended)."""
     with locked(root, tid):
         rec = read(root, tid)
         if not rec or (run and rec["run"] != run):
@@ -1080,7 +1083,7 @@ def release(root: Path, tid: str, run: str | None = None, keep_if_pending: bool 
         # the claim gone reads a finished record (ORCH-2215). The ticket write waits 5 s at most for its own
         # lock and nothing that holds that lock waits for this one.
         with contextlib.suppress(Exception):
-            tickets.run_ended(root, tid, rec["run"])
+            tickets.run_ended(root, tid, rec["run"], failed)
         with contextlib.suppress(Exception):  # ORCH-4721: finished, so this conversation is over
             if tickets.load(root, tid).get("status") in FINISHED:
                 tickets.end_sessions(root, tid)
@@ -1598,8 +1601,8 @@ def check_start_timeout(root: Path, tid: str, at: float | None = None) -> str | 
 
 def _retry_start(root: Path, tid: str, rec: dict, at: float) -> bool:
     """A start that only ran out of time is started again ONCE on its own (ORCH-3658): never a retry, a
-    prepare run or Chat. True when the new start is going (the ticket stays Working), else False (it waits
-    as before)."""
+    prepare run or Chat. True when the new start is going (the ticket stays Working) or waits in line for a
+    free helper place (ORCH-5512), else False (it waits as before)."""
     if rec.get("retry_of") or rec.get("prepare") or tickets.is_general(root, tid):
         return False
     st = start_state(rec, at)
@@ -1622,6 +1625,18 @@ def _retry_start(root: Path, tid: str, rec: dict, at: float) -> bool:
             _retry_of=rec["run"],
         )
     except Exception as e:  # noqa: BLE001 - the retry may be refused (limit, busy): the ticket then waits
+        if isinstance(e, Busy) and _retry_in_line(root, tid, rec["run"]):
+            # ORCH-5512: every helper place is taken, so the retry waits in line and starts by itself:
+            # nothing failed for the person. Like every start in line the ticket is not Working meanwhile.
+            said = (
+                f"The helper did not start within {int(st['waited_s'] or 0)} s; it waits in line and starts "
+                "once more by itself"
+            )
+            diag.log("run.start_retry_in_line", "info", root=root, ticket=tid, run=rec["run"])
+            if not settle(root, tid, "orch", ignore_input=True, text=said):
+                with contextlib.suppress(Exception):
+                    tickets.log(root, tid, said, "orch")
+            return True
         diag.log(
             "run.start_retry_refused", "warn", root=root, ticket=tid, run=rec["run"], why=e.__class__.__name__
         )
@@ -1634,6 +1649,16 @@ def _retry_start(root: Path, tid: str, rec: dict, at: float) -> bool:
             "orch",
         )
     return True
+
+
+def _retry_in_line(root: Path, tid: str, run: str) -> bool:
+    """The retry of `run` stands in line for a free helper place (its start is kept there with the mark)."""
+    with contextlib.suppress(Exception):
+        return any(
+            i.get("via") == "slots" and isinstance(i.get("start"), dict) and i["start"].get("retry_of") == run
+            for i in undelivered(root, tid)
+        )
+    return False
 
 
 def _stop_leftovers(root: Path, tid: str, rec: dict) -> None:
@@ -2716,6 +2741,7 @@ def _wait_for_tool(
     root: Path, tid: str, by: str, name: str, text: str | None, priority: str, mode: str,
     agent: str | None, fresh: bool, allow: list[str] | None, model: str | None = None,
     take_over: bool = False,
+    retry_of: str | None = None,
 ) -> None:  # fmt: skip
     """ORCH-4729: a start no person made waits in line while its helper tool is missing or signed out
     (toolhold.py): raises Busy with the reason, and the ticket says it once. Else nothing happens."""
@@ -2728,7 +2754,7 @@ def _wait_for_tool(
     runs_live._queue_for_slot(
         root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
         start={
-            **runs_live.again(mode, agent, fresh, allow, model=model, take_over=take_over),
+            **runs_live.again(mode, agent, fresh, allow, model=model, take_over=take_over, retry_of=retry_of),
             toolhold.HELD: True,
         },
     )  # fmt: skip
@@ -2854,7 +2880,7 @@ def start(
         how = mode or ("live" if runs_live.available(adapters.load(name, root)) else "oneshot")
         runs_live._queue_for_slot(
             root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
-            start=runs_live.again(how, agent, fresh, allow, model=model, take_over=over),
+            start=runs_live.again(how, agent, fresh, allow, model=model, take_over=over, retry_of=_retry_of),
         )  # fmt: skip
 
     if credit is None and asks:
@@ -2967,7 +2993,7 @@ def start(
         if why:
             runs_live._queue_for_slot(
                 root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
-                start=runs_live.again(mode, agent, fresh, allow, asked_credit, model, over),
+                start=runs_live.again(mode, agent, fresh, allow, asked_credit, model, over, _retry_of),
             )  # fmt: skip
             raise Busy(
                 f"{runs_live.ref(root, tid)} waits in line: {why}. It starts by itself when that passes.",
@@ -2992,7 +3018,7 @@ def start(
         return o
 
     if asks and credit is None and subscription is None:
-        _wait_for_tool(root, tid, by, name, text, priority, mode, agent, fresh, allow, model, over)
+        _wait_for_tool(root, tid, by, name, text, priority, mode, agent, fresh, allow, model, over, _retry_of)
     if mode == "live":
         notice = adapters.command_notice(name, mode, root)
         r = runs_live.start_live(
@@ -3006,7 +3032,7 @@ def start(
             priority=priority,
             model_hint=model_hint,
             over_limit=over_limit,
-            start=runs_live.again("live", agent, fresh, allow, asked_credit, model, over),
+            start=runs_live.again("live", agent, fresh, allow, asked_credit, model, over, _retry_of),
             start_opts=start_opts("live"),
             retry_of=_retry_of,
             credit=credit,
@@ -3030,7 +3056,7 @@ def start(
     def in_line(why: str | None = None) -> None:
         runs_live._queue_for_slot(
             root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
-            start=runs_live.again("oneshot", agent, fresh, allow, asked_credit, model, over),
+            start=runs_live.again("oneshot", agent, fresh, allow, asked_credit, model, over, _retry_of),
         )  # fmt: skip
 
     if hit:
@@ -3693,7 +3719,7 @@ def wrap(root: Path, run: str, tid: str, name: str, argv: list[str], **kw) -> in
             if rec and rec["run"] == run and _running(rec.get("agent_pid"), rec.get("agent_pid_started")):
                 kill_tree(rec["agent_pid"])
         with contextlib.suppress(Exception):
-            release(root, tid, run)
+            release(root, tid, run, failed=True)
         with contextlib.suppress(Exception):
             settle(root, tid, f"agent:{name}", ignore_input=True)
         raise
@@ -3891,7 +3917,7 @@ def _wrap(
             and not rec.get("prepare") and not crashed
             and not (rc == 127 and out.startswith(NOT_STARTED))
         )  # fmt: skip
-        if release(root, tid, run, keep_if_pending=drain)["released"]:
+        if release(root, tid, run, keep_if_pending=drain, failed=why is not None)["released"]:
             if key is not None and key["turns"]:  # what the run cost on its credit, or that it is unknown
                 with contextlib.suppress(Exception):
                     tickets.log(root, tid, keystart.end_line(credit, key["turns"]), f"agent:{name}")
@@ -4059,7 +4085,7 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
         with contextlib.suppress(Exception):
             tickets.wait_for_start(root, tid, said, f"agent:{name}")
         _close_door()
-        release(root, tid, run)
+        release(root, tid, run, failed=True)
         return 127 if isinstance(e, OSError) else 1
     finally:
         env = {}  # nothing below needs it; a key in it does not stay around in this frame
@@ -4100,10 +4126,11 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
     if new_session and rc == 0:
         tickets.record_session(root, tid, name, new_session, host())
     now = read(root, tid)
-    said = None
+    said, failed = None, False
     if now and now["run"] == run and not now.get("stop_requested"):  # a person sees it ended (not our Stop)
         said = "The live session ended."
-        if rc > 0:  # a signal (negative rc) is a plain end, not an error
+        failed = rc > 0  # a signal (negative rc) is a plain end, not an error
+        if failed:
             said = f"The live session ended with an error (exit code {rc})."
         with contextlib.suppress(Exception):
             tickets.log(root, tid, said, f"agent:{name}")
@@ -4115,7 +4142,7 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
             elif rc > 0 and rc not in crashstop.SIGNAL_CODES and tend.limit_of(root, now) is None:
                 crashstop.note(root, tid, now.get("started_at"), f"agent:{name}")
     again = bool(now and now["run"] == run and now.get("restart") and now.get("live_retry"))
-    release(root, tid, run)  # input still waiting stays in the pending file for the next start
+    release(root, tid, run, failed=failed)  # input still waiting stays in the pending file for the next start
     # no agent reads what waits now: Ready, the input stays queued (the automation host may start the next)
     settle(root, tid, f"agent:{name}", say=said is None, ignore_input=True)
     if again:  # orch ended the session itself (input not taken): start once more, one step at a time

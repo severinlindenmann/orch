@@ -24,6 +24,8 @@ protocol RelayAPI: Sendable {
     func settings() async throws -> PhoneSettings
     func muteAll(_ mute: Mute) async throws -> PhoneSettings
     func setGroupMute(_ key: GroupKey, mute: Mute) async throws -> GroupMute
+    /// News of one ticket on, off or seen (ORCH-5921); the answer is the person's whole list.
+    func setTicketNews(workspace: String, ticket: String, _ patch: TicketNewsPatch) async throws -> [TicketNews]
     func updateSettings(_ patch: SettingsPatch) async throws -> PhoneSettings
     /// Redeem an invitation code (an already paired phone gets more workspaces).
     func redeem(code: String) async throws -> RedeemResponse
@@ -233,6 +235,12 @@ struct URLSessionRelayClient: RelayAPI {
             throw RelayError.api(status: 404, code: "not_found", message: "Group not found.")
         }
         return try JSONCoding.decoder.decode(GroupMute.self, from: try await request("PATCH", "/v1/phone/groups/\(key.host)/\(key.id)", body: GroupMutePatch(mute: mute)))
+    }
+    func setTicketNews(workspace: String, ticket: String, _ patch: TicketNewsPatch) async throws -> [TicketNews] {
+        guard BlobID.isValid(workspace), BlobID.isValid(ticket) else {
+            throw RelayError.api(status: 404, code: "not_found", message: "No such ticket.")
+        }
+        return try JSONCoding.decoder.decode(TicketNewsList.self, from: try await request("PATCH", "/v1/phone/tickets/\(workspace)/\(ticket)", body: patch)).ticketNews
     }
     func updateSettings(_ patch: SettingsPatch) async throws -> PhoneSettings {
         try JSONCoding.decoder.decode(PhoneSettings.self, from: try await request("PATCH", "/v1/phone/settings", body: patch))
