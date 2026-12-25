@@ -47,7 +47,8 @@ test('on: the last and the next look, the three numbers, the tasks with only the
 test('what needs you: its words, one filled button, the answer goes the way of every question', async () => {
   const x = page(view({needs:[NEED, {...NEED, question:'q_2'}]})), p = x.managerPage();
   assert.equal(all(p, n => /btn sm primary/.test(n.attrs.className || '')).length, 1);
-  await x.mgClick({dataset:key(p, 'mgr-answer-q_1-1').attrs && {mgr:'answer', question:'q_1', answer:'Not now'}});
+  assert.equal(all(p, n => 'data-question' in n.attrs).length, 0, 'the question card draws itself into every [data-question]');
+  await x.mgClick({dataset:key(p, 'mgr-answer-q_1-1').attrs && {mgr:'answer', mgrQ:'q_1', answer:'Not now'}});
   assert.deepEqual(JSON.parse(JSON.stringify(x.sent)), [['answer', {ticket:'t_abc123', question:'q_1', digest:NEED.digest, answer:'Not now'}]]);
 });
 

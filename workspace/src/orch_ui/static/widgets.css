@@ -4290,6 +4290,7 @@ a.addon-tile:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
    the limit and the always-asks list. Its tasks are .may-row; .mgr-name opens one, .mgr-more is what stands under it. */
 .may-sum-h h2{margin:0;font-size:14px;line-height:20px}
 .mgr-onoff{display:flex;align-items:center;gap:8px;font-weight:500}
+.mgr-onoff .switch-text{margin-right:0}
 .mgr-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .mgr-stats .stat-value{font-size:20px;line-height:28px}
 .mgr-stats.is-off .stat-value{color:var(--text-muted)}

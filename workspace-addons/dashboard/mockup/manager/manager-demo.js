@@ -44,4 +44,4 @@ async function act(op, args) {  // what the click would change, here only on the
 }
 window.fetch = async () => { if (demoState === 'loading') return new Promise(() => {}); if (demoState === 'error') return {ok:false, status:503}; return {ok:true, json:async () => demoData}; };
 window.addEventListener('hashchange', render);
-window.managerDemo = () => { managerLoad(); render(); };
+document.addEventListener('DOMContentLoaded', () => { managerLoad(); render(); });  // after the library's deferred files

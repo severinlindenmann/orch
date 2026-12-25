@@ -89,7 +89,7 @@ function mgNeed(n, first) {
   const lock = 'q:' + n.question, busy = mgUi.busy.has(lock);
   return h('div', {className:'mgr-need', 'data-key':'mgr-need-' + n.question},
     h('div', {}, h('strong', {}, clean(n.text)), n.why ? h('p', {className:'muted'}, clean(n.why)) : null, mgArr(n.facts).map(f => h('p', {className:'meta'}, clean(f)))),
-    h('div', {className:'mgr-acts'}, mgArr(n.options).map((o, i) => h('button', {type:'button', className:'btn sm ' + (first && !i ? 'primary' : 'outline'), 'data-mgr':'answer', 'data-ticket':n.ticket, 'data-question':n.question, 'data-answer':o, 'data-key':'mgr-answer-' + n.question + '-' + i, disabled:busy}, clean(o))),
+    h('div', {className:'mgr-acts'}, mgArr(n.options).map((o, i) => h('button', {type:'button', className:'btn sm ' + (first && !i ? 'primary' : 'outline'), 'data-mgr':'answer', 'data-ticket':n.ticket, 'data-mgr-q':n.question, 'data-answer':o, 'data-key':'mgr-answer-' + n.question + '-' + i, disabled:busy}, clean(o))),
       n.key ? h('a', {className:'btn ghost sm', href:href(n.ticket), 'data-key':'mgr-open-' + n.question}, 'Open ' + clean(n.key)) : null));
 }
 function mgTask(d, t) {
@@ -200,7 +200,7 @@ async function mgClick(b) {
   if (k === 'look') return mgAct('look', 'manager.check', {task});
   if (k === 'undo') return mgAct('undo', 'manager.undo', {id:b.dataset.id}, 'Undone.');
   if (k === 'answer') {
-    const q = mgArr(d?.needs).find(n => n.question === b.dataset.question);
+    const q = mgArr(d?.needs).find(n => n.question === b.dataset.mgrQ);
     if (q) return mgAct('q:' + q.question, 'answer', {ticket:q.ticket, question:q.question, digest:q.digest, answer:b.dataset.answer}, 'Answered: ' + b.dataset.answer);
   }
   return null;
