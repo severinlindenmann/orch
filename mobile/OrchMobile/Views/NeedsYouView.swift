@@ -107,8 +107,7 @@ struct HoldCard: View {
     private var ticket: Ticket? { chat.ticket.flatMap { model.ticket(chat.workspace, $0) } }
     private var name: String { model.workspace(chat.workspace).map { WorkspaceAlias.name(for: $0) } ?? "Workspace" }
     private var kind: String {
-        if hold.item.command != nil { return "Request" }
-        return hold.item.question?.isAllow == true ? "Permission" : "Question"
+        hold.item.command != nil || hold.item.question?.isAllow == true ? "Permission" : "Question"
     }
 
     var body: some View {
