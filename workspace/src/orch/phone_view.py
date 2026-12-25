@@ -325,6 +325,28 @@ class _Hit:
         return self._span[1]
 
 
+# ORCH-5865 (issue 6574): `sorted(rows, key=lambda r: ...)` is Python's sort argument, no secret. Only the
+# name `key` with `=`, a lambda head with a parameter and a space after its colon (so the body is never the
+# matched value), and a short body that uses the parameter, holds no quoted text but field lookups and empty
+# strings, and has nothing random-looking.
+_SORT_KEY = re.compile(r"lambda\s++([A-Za-z_]\w*+)(?:\s*+,\s*+[A-Za-z_]\w*+)*+\s*+:(?=\s)")
+_LOOKUP = re.compile(r"""(?:\[|\.get\()\s*+(["'])[A-Za-z_]{1,40}+\1|(?<![\w"'])(?:""|'')(?![\w"'])""")
+_SORT_BODY_MAX = 200  # a longer rest of the line is judged as before; also keeps the scan linear
+
+
+def _sort_key_lambda(text: str, pos: int) -> bool:
+    """Does a sort key's lambda start at text[pos:]?"""
+    if (m := _SORT_KEY.match(text, pos)) is None:
+        return False
+    from orch import secretscan
+
+    body = text[m.end() : m.end() + _SORT_BODY_MAX + 1].split("\n", 1)[0]
+    if len(body) > _SORT_BODY_MAX or re.search(rf"\b{m.group(1)}\b", body) is None:
+        return False
+    rest = _LOOKUP.sub("", body)
+    return '"' not in rest and "'" not in rest and not secretscan._random_piece(body)
+
+
 class _KV:
     """The `name: value` scan (finditer/search/sub like a compiled regex). finditer and search look at the raw
     AND the NFKC form (a fullwidth name is caught); sub works on the text as given (redact normalizes)."""
@@ -335,6 +357,8 @@ class _KV:
         while (head := _KV_HEAD.search(text, pos)) is not None:
             pos = head.end()
             if not secret_name(head.group(1)):
+                continue
+            if head.group(1) == "key" and head.group("sep") == "=" and _sort_key_lambda(text, pos):
                 continue
             cookie = _TO_EOL.search(head.group(1)) is not None
             if _test_count(text, head) or (not cookie and _code_or_prose(text, head)):
