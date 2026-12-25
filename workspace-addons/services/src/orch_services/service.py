@@ -55,6 +55,8 @@ def _touch_alive(root: Path) -> None:
                 return
             d.mkdir(mode=0o700, exist_ok=True)
         p.touch()
+        now = time.time()  # the clock the core compares with, not the disk's
+        os.utime(p, (now, now))
 
 
 def _drop_alive(root: Path) -> None:
