@@ -2719,7 +2719,7 @@ def _apply_proposal_answer(root: Path, msg: dict, asked: dict) -> tuple[str, str
     ans = clean_untrusted(str(msg.get("body", {}).get("answer")), 2000).strip().casefold()
     if ans not in PROPOSAL_OPTIONS:
         return "ignored: not an answer to a ticket proposal", None
-    name = personid.not_an_id(re.sub(r"[^A-Za-z0-9_.@ -]", "_", str(phone.get("name") or "")).strip()[:64])
+    name = _phone_name(phone)
     by, via = people.phone_actor(frm) or f"human:{name or frm}", "phone"
     mid = str(msg.get("reply_to"))
     title = str(asked.get("title") or "a proposal")
@@ -3016,10 +3016,18 @@ def _send_closed(root: Path, qmid: str, tid: str, reason: str | None, at: float 
     return fixed["id"]
 
 
+def _phone_name(phone: dict) -> str:
+    """A phone's name as it may follow `human:` (the one name rule, ORCH-3473): Jürg's iPhone keeps its
+    letters and its apostrophe; "" for a name with nothing left or with the shape of an id."""
+    with contextlib.suppress(personid.BadName):
+        return personid.clean_name(str(phone.get("name") or ""))
+    return ""
+
+
 def _phone_by(phone: dict, frm: str) -> str:
     if actor := people.phone_actor(frm):  # the people list is on: the phone's person, never its name
         return actor
-    name = personid.not_an_id(re.sub(r"[^A-Za-z0-9_.@ -]", "_", str(phone.get("name") or "")).strip()[:64])
+    name = _phone_name(phone)
     return f"human:{name or frm}"
 
 
@@ -3348,7 +3356,7 @@ def _apply_review_answer(root: Path, msg: dict, asked: dict, final: bool = False
     ans = clean_untrusted(str(msg.get("body", {}).get("answer")), 2000).strip()
     if not ans:
         return "ignored: an empty review answer", None
-    name = personid.not_an_id(re.sub(r"[^A-Za-z0-9_.@ -]", "_", str(phone.get("name") or "")).strip()[:64])
+    name = _phone_name(phone)
     by, via = people.phone_actor(frm) or f"human:{name or frm}", "phone"
     if ans.casefold() == "changes":  # the option word alone says nothing to change
         with contextlib.suppress(Refused):
@@ -3476,7 +3484,7 @@ def _answer_by(msg: dict, asked: dict | None = None, root: Path | None = None) -
         asked is not None and asked.get("group") and not frm.startswith("ph_")
     ):  # we asked a group member: recorded by its id from the asked record, whatever the answer says
         shown = _shown_name(root, frm, frm) if root is not None and frm.startswith("ws_") else frm
-        safe = " ".join(re.sub(r"[^A-Za-z0-9_.@ -]", " ", shown).split())[: 63 - len(frm)].strip()
+        safe = " ".join(re.sub(r"[^\w.@' -]", " ", shown).split())[: 63 - len(frm)].strip()
         who = frm if not safe or shown == frm else f"{safe} {frm}"  # name + unique id
         by = f"human:{frm}" if frm.startswith("ph_") else f"agent:{who}"
     via = "phone" if frm.startswith("ph_") else "subscriber" if frm.startswith("sub_") else "relay"
