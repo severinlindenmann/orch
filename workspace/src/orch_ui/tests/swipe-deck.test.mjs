@@ -575,6 +575,15 @@ test('R4 A: a written comment makes Keep working the filled button, so Close it 
   assert.match(noBtn.textContent, /Keep working with your note/);
 });
 
+test('ORCH-5893: a pull request not merged yet: Later is the suggested button, Close it stays there and is not', () => {
+  const {host, d, noBtn, okBtn} = deck([check('a', {checkSuggest: 'wait', then: 'x', left: {tone: 'warn', title: 'Pull request #12 is not merged yet'}}), check('b', {checkSuggest: 'ok'})]);
+  const later = () => host.querySelector('.swipe-later');
+  assert.equal(later().classList.contains('suggested'), true);
+  assert.match(later().textContent, /Suggested/);
+  assert.equal(noBtn.classList.contains('suggested') || okBtn.classList.contains('suggested'), false);
+  assert.equal(okBtn.hidden, false); assert.notEqual(okBtn.getAttribute('aria-disabled'), 'true');
+});
+
 test('Reviewer mode propose: the card says what the Reviewer proposes', () => {
   const {host} = deck([check('a', {proposal: {verdict: 'back', why: 'a part is open'}, suggest: 'no'}), check('b')]);
   assert.ok(host.querySelectorAll('.swipe-why').some(n => n.textContent === 'The Reviewer proposes to send it back: a part is open'));
