@@ -94,4 +94,5 @@ def test_spaces_and_the_rule_log_stay_out_of_the_teams_git(proj, run):
     assert (
         list((proj / ".orch" / "spaces").glob("s_*.json")) and (proj / ".orch/rule-changes.jsonl").is_file()
     )
-    assert git(proj, "status", "--porcelain", "-uall").stdout == before
+    after = git(proj, "status", "--porcelain", "-uall").stdout
+    assert after == before and ".orch" not in after
