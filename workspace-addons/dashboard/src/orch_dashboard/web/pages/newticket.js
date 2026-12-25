@@ -167,12 +167,13 @@ function ticketStartWhen(row, after, changed, who) {
   let choices = ticketStartWhenChoices();
   if (!choices.length) return null;  // nothing to start after: no button
   const name = o => o.key || o.id, word = o => statusWord(o);  // the word of its own chip: one that only waits is Waiting (as ORCH-5104)
+  const manual = typeof state !== 'undefined' && state?.starts_waits === false;  // ORCH-5105: nothing here starts it by itself
   const toggle = button('＋ Start after a ticket', 'btn outline sm new-ticket-start-when', () => use(true, true));
   toggle.setAttribute('aria-expanded', 'false');
   const box = el('div', 'start-when'); box.id = 'new-ticket-start-when-' + serial; box.hidden = true;
   toggle.setAttribute('aria-controls', box.id);
   const head = el('div', 'start-when-head'), remove = button('Remove', 'btn ghost sm', () => use(false, false));
-  head.append(el('h3', '', 'Start by itself when'), remove);
+  head.append(el('h3', '', manual ? 'Wait until' : 'Start by itself when'), remove);
   const pick = el('select', 'input'), when = el('select', 'input');
   pick.id = box.id + '-ticket'; when.id = box.id + '-on';
   const fill = () => {  // on open: the list as it is now (a status may have changed since the page was built)
@@ -201,7 +202,8 @@ function ticketStartWhen(row, after, changed, who) {
     const o = other(), v = value(), helper = who();
     line.className = 'meta start-when-line' + (v?.now ? ' warn' : '');
     line.textContent = !o ? '' : v?.now ? name(o) + ' is already ' + (o.status === 'done' ? 'Done' : 'in Review') + ': ' + helper + ' starts as soon as you save.'
-      : name(o) + ' is ' + word(o) + ' now. This ticket waits; ' + helper + ' starts when ' + name(o) + ' ' + START_WHEN_ON[when.value] + ' and gets its summary and results.';
+      : name(o) + ' is ' + word(o) + ' now. This ticket waits' + (manual ? '. When ' + name(o) + ' ' + START_WHEN_ON[when.value] + ', open this ticket and press Start now.'
+        : '; ' + helper + ' starts when ' + name(o) + ' ' + START_WHEN_ON[when.value] + ' and gets its summary and results.');
     changed();
   };
   const use = (yes, moveTo) => {
@@ -719,7 +721,7 @@ function ticketForm(t, {host = null} = {}) {
         const sp = spacePick?.value === 'auto' && created.space && byOrch ? array(state?.spaces).find(x => x && x.id === created.space) : null;
         ticketSpaceAdded = sp ? {id:created.id, space:sp.id, name:sp.name, icon:sp.icon || ''} : null;
         if (onPage) { await launchInto(created); return; }
-        window.orch.toast(waitSent ? 'Saved. It starts by itself when ' + waitSent.label + '.' : startAfter ? (epicMade ? 'Ticket and its parts created' : 'Ticket created') : 'Saved. The ' + (epicMade ? 'ticket and its parts are' : 'ticket is') + ' open; start it when you are ready.', 'ok');
+        window.orch.toast(waitSent ? (state?.starts_waits === false ? 'Saved. It waits until ' : 'Saved. It starts by itself when ') + waitSent.label + '.' : startAfter ? (epicMade ? 'Ticket and its parts created' : 'Ticket created') : 'Saved. The ' + (epicMade ? 'ticket and its parts are' : 'ticket is') + ' open; start it when you are ready.', 'ok');
         window.orch.close(d);
         await startNow();
         if (typeof href === 'function') location.hash = href(created.id);  // Start now and Save ticket both open the new ticket

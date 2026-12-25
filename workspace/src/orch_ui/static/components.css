@@ -1045,6 +1045,56 @@ details.menu.menu-up>.menu-pop{top:auto;bottom:calc(100% + var(--s1))}
   .chat-page .work-step-b,.chat-page .chat-liveline .btn,.chat-page .chat-run-f .btn{min-height:var(--touch)}
 }
 @media (prefers-reduced-motion:reduce){.pulse-once,.work-step.is-new,.work[data-state=live],.chat-liveline,.term.chat-run,.live-ask.chat-ok,.chat-term,.work-step-d{animation:none}.work-h .ic,.work-step-b .ic{transition:none}}
+/* ---- The app of a connected server in an answer (ORCH-4673, draft D of ORCH-4672) ----
+   The allow card (.app-allow: addresses, three explained choices), the app's card (.app-card: orch's words first, then
+   the server's own title), one quiet line when it is not shown, the larger view beside the chat (the whole screen on
+   a phone), and the question before an app opens a link or changes something (dialog.app-question). */
+.app-parts{display:grid;gap:var(--s3);min-width:0;margin:var(--s2) 0}
+.report-card.app-card{width:100%;max-width:calc(var(--s9)*11);gap:0;padding:0;overflow:hidden}
+:is(.app-card,.app-side)>header{display:flex;align-items:center;gap:var(--s2);padding:var(--s2) var(--s2) var(--s2) var(--s3);border-bottom:1px solid var(--border);background:var(--surface-2)}
+:is(.app-card,.app-side)>header>.ic-wrap{flex:none;color:var(--text-muted)}
+:is(.app-card,.app-side)>header .btn{flex:none}
+.app-title{display:grid;flex:1;min-width:0}
+.app-title strong{overflow-wrap:anywhere}
+.app-load{display:grid;gap:var(--s3);margin:0;padding:var(--s4)}
+.app-load p{margin:0}
+.app-load .skeleton:last-child{height:calc(var(--s9)*2)}
+.app-card[data-phase=loading] .app-host{height:0;overflow:hidden}
+.chat-app-frame{display:block;width:100%;border:0;background:var(--surface);color-scheme:dark}
+.app-quiet{display:flex;align-items:center;gap:var(--s2);min-width:0;margin:0;color:var(--text-muted)}
+.app-quiet>span:nth-child(2){min-width:0;overflow-wrap:anywhere}
+.app-quiet :is(.btn,.ic-wrap){flex:none}
+.report-card.app-allow{width:100%;max-width:calc(var(--s9)*8);gap:var(--s3)}
+.app-allow p{margin:0;overflow-wrap:anywhere}
+.app-addr{display:grid;margin:0;padding:0;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-2);list-style:none}
+.app-addr li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--s1) var(--s2);padding:var(--s2) var(--s3);font-family:var(--font-mono);font-size:var(--fs-meta)}
+.app-addr li>span:nth-child(2){min-width:0;overflow-wrap:anywhere}
+.app-addr li+li{border-top:1px solid var(--border)}
+.app-addr-c{display:inline-flex;gap:var(--s1);font-family:var(--font-ui)}
+.app-pick{display:grid;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+.app-pick button{display:grid;gap:var(--space-0);min-height:var(--touch);padding:var(--s2) var(--s3);border:0;background:var(--surface-2);color:var(--text);font:inherit;text-align:left;cursor:pointer;transition:background-color var(--dur-fast) var(--ease-out)}
+.app-pick button+button{border-top:1px solid var(--border)}
+.app-pick button:hover{background:var(--surface-3)}
+.app-pick button:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
+.app-pick button:disabled{color:var(--text-muted);cursor:default}
+.app-question p{margin:0}
+.app-whole{max-height:min(320px,40dvh);margin:0;padding:var(--s3);overflow:auto;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-2);font-family:var(--font-mono);font-size:var(--fs-meta);overflow-wrap:anywhere}
+.app-whole dt{color:var(--text-muted)}
+.app-whole dd{margin:0;white-space:pre-wrap}
+.app-whole dd+dt{margin-top:var(--s2)}
+.chat-page.with-app{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.chat-page.with-app>.chat-list{display:none}
+.app-side{display:flex;flex-direction:column;min-width:0;min-height:0;border-left:1px solid var(--border);background:var(--surface);animation:orch-sheet var(--dur-slow) var(--ease-move)}
+.app-side-b{flex:1;min-height:0}
+.app-side-b>.chat-app-frame{height:100%}
+@media (max-width:720px){
+  .chat-page.with-app{grid-template-columns:minmax(0,1fr)}
+  .app-side{position:fixed;inset:0;z-index:51;padding-bottom:env(safe-area-inset-bottom);border:0;animation-name:orch-dialog}
+  .app-addr-c{grid-column:2}
+  :is(.app-card,.app-side)>header .btn,.app-quiet .btn{min-height:var(--touch)}
+  .app-side>header .btn.icon{min-width:var(--touch)}
+}
+@media (prefers-reduced-motion:reduce){.app-side{animation:none}.app-pick button{transition:none}}
 /* ---- Files and links of a chat (ORCH-4589, draft E of ORCH-4569, round 6 point 16) ----
    The button with its count in the chat's top line; the panel (Key files, Pages, Links) over the chat, beside it
    from 1600 px, a sheet from below on a phone (dialog.sheet-phone); a file row with See change; a link card; the

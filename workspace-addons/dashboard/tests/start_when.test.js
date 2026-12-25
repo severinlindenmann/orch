@@ -16,7 +16,7 @@ const nodes = n => n && typeof n === 'object' ? [n, ...(n.children || []).flatMa
 
 function ctx(all) {
   const calls = [], toasts = [];
-  const c = {h, clean:v => String(v ?? ''), href:id => '#ticket/' + id, tickets:() => all, questions:t => (t.questions || []).filter(q => q.answer == null),
+  const c = {h, array:v => Array.isArray(v) ? v : [], clean:v => String(v ?? ''), href:id => '#ticket/' + id, tickets:() => all, questions:t => (t.questions || []).filter(q => q.answer == null),
     state:{settings:{agents:[{name:'claude', label:'Claude', chosen:true}, {name:'codex', label:'Codex'}]}}, window:{DashHelpers:helpers, orch:{toast:(...x) => toasts.push(x)}},
     act:async (op, args) => { calls.push({op, args}); return {ok:true}; },
     ticketButton:(label, cls, click, attrs = {}) => { const b = h('button', {className:'btn ' + cls, ...attrs}, label); b.onclick = click; return b; }};
@@ -109,4 +109,39 @@ test('ORCH-5705: a ticket with several waits names each one, and each other tick
   assert.deepEqual(helpers.waitsOf({...both, waiting_on:{kind:'question', ref:'q1'}}), []);
   assert.deepEqual(helpers.waitsOf({...both, waiting_on:{kind:'external', ref:'x', start:true}}), []);
   assert.deepEqual(helpers.waitsOf({...both, status:'active', waiting_on:null}), []);
+});
+// ORCH-5105: no add-on here starts a waiting ticket (state.starts_waits false): no promise, then "can start now"
+test('nothing starts it by itself: the card says it waits, then that it can start now', () => {
+  const at = (all, t) => { const {c} = ctx(all); c.state.starts_waits = false; return c.ticketStartWhenCard(t); };
+  const card = at([other, waiting], waiting);
+  assert.equal(text(card.children[0]), 'This ticket waits until ORCH-12 · Pricing page is in Review. Then press Start now.');
+  assert.doesNotMatch(text(card) + card.attrs['aria-label'], /by itself/);
+  const over = {...other, status:'review'}, ready = at([over, waiting], waiting);
+  assert.equal(text(ready.children[0]), 'This ticket can start now.');
+  assert.equal(helpers.waitWords(waiting, [over], null, false), 'Can start now: ORCH-12 is in Review');
+  assert.match(text(at([other, waiting], other)), /waits until this is in Review\.$/);
+  const dropped = at([{...other, status:'dropped'}, waiting], waiting);
+  assert.match(text(dropped.children[0]), /was dropped\. Start this ticket anyway, or remove the wait\.$/);
+  // another workspace's ticket starts it when the word arrives: as before
+  assert.match(text(at([], {...waiting, waiting_on:{...waiting.waiting_on, workspace:'ws_x'}})), /starts by itself/);
+  assert.equal(helpers.waitWords(waiting, [other], null, false), 'Waits until ORCH-12 is in Review');
+  // several waits (ORCH-5705): none of them is promised either
+  const two = {...waiting, waits:[waiting.waiting_on, {kind:'pr', ref:'https://github.com/acme/shop/pull/7'}]};
+  assert.equal(helpers.waitWords(two, [other], null, false), 'Waits until ORCH-12 is in Review, or for pull request #7');
+  const merged = {...two, refs:[{url:'https://github.com/acme/shop/pull/7', status:'merged'}]};
+  assert.equal(helpers.waitWords(merged, [other], null, false), 'Waits until ORCH-12 is in Review, or can start now: pull request #7 is merged');
+});
+test('a pull request wait shows the card only when nothing starts it by itself', () => {
+  const url = 'https://github.com/o/r/pull/9', t = {...waiting, waiting_on:{kind:'pr', ref:url}, refs:[{url, status:'checks running'}]};
+  const {c} = ctx([t]);
+  assert.equal(c.ticketStartWhenCard(t), null);
+  c.state.starts_waits = false;
+  assert.equal(text(c.ticketStartWhenCard(t).children[0]), 'This ticket waits until the pull request is merged. Then press Start now.');
+  assert.equal(text(c.ticketStartWhenCard({...t, refs:[{url, status:'merged'}]}).children[0]), 'This ticket can start now.');
+  assert.equal(nodes(c.ticketStartWhenCard({...t, waiting_on:{kind:'pr', ref:'javascript:alert(1)'}})).some(n => n.tag === 'a'), false);
+  // another pull request whose number starts the same is not this one
+  const other90 = {...t, refs:[{url:url + '0', status:'merged'}, {url, status:'checks running'}]};
+  assert.match(text(c.ticketStartWhenCard(other90).children[0]), /waits until the pull request is merged/);
+  assert.equal(helpers.waitWords(other90, [], null, false), 'Waits for pull request #9');
+  assert.equal(helpers.waitWords({...t, refs:[{url, status:'merged'}]}, [], null, false), 'Can start now: pull request #9 is merged');
 });

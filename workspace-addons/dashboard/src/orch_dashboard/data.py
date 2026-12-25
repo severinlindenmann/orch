@@ -3198,12 +3198,22 @@ def catch_up(root: Path, orch_bin: str | None, state: dict) -> dict | None:
     return None if out is state else out
 
 
+def _starts_waits(root: Path) -> bool | None:
+    """The core's answer: does an add-on that is on here start waiting tickets? None with an older core."""
+    try:
+        from orch.startwhen import starts_waits
+    except ImportError:
+        return None
+    return starts_waits(root)
+
+
 def patch_settings(root: Path, orch_bin: str | None, state: dict, op: str) -> dict:
     """A Settings click's answer (ORCH-227): the last full state with the Settings values read again; everything
     else stays until the background build replaces it. Before, every choice
     waited for a full build and the page showed the old choice for 4 to 12 s."""
     out = dict(state)
     out["settings"] = load_settings(root, orch_bin)
+    out["starts_waits"] = _starts_waits(root)
     out["now"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     out["rev"] = state_rev(out)
     return out
@@ -3286,10 +3296,19 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     sessions = f_sessions.result() if f_sessions else []
     runs = load_runs(root, orch_bin, tickets, fresh, extra=[x["id"] for x in sessions]) if with_addons else {}
     groups = f_groups.result() if f_groups else None
-    look_ = _with_own_needs(f_look.result() if f_look else None, needs)
     settings = f_settings.result() if f_settings else None
     logins = load_logins(root) if with_settings else None
     signins = load_signins(root) if with_settings else []
+    counted = load_counts(
+        tickets,
+        runs,
+        root,
+        needs if isinstance(needs, list) else None,
+        logins=logins,
+        services=services,
+        signins=signins,
+    )
+    look_ = _with_own_needs(f_look.result() if f_look else None, counted)
     state = {
         "workspace": root.name,
         "who": actor_name(root),
@@ -3324,21 +3343,15 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "runs": runs,
         # ORCH-476: the one source of every number the pages show; ORCH-3401: with the stopped logins and add-ons
         # Home draws, so its Blocked now card and "N blocked" are the core's one Blocked count
-        "counts": load_counts(
-            tickets,
-            runs,
-            root,
-            needs if isinstance(needs, list) else None,
-            logins=logins,
-            services=services,
-            signins=signins,
-        ),
+        "counts": counted,
         # Sessions without a ticket (ORCH-364): empty helper, chat helper, plain terminal, Manager; live page only
         "sessions": shape_sessions(sessions, runs),
         # ORCH-818: the permission row of the Start choice and the pane header's mode; live page only
         "session_modes": load_session_modes(root, sessions) if with_settings else None,
         "groups": groups,  # group chats; snapshots carry none
         "look": look_,  # the live page only, never a snapshot
+        # ORCH-5105: false = nothing here starts a waiting ticket, so the pages say how to start it
+        "starts_waits": _starts_waits(root) if with_settings else None,
         "settings": settings,  # only the live local server: it holds the folder path
         # Home: the note after an automatic update (new version and what changed, or why it failed); live page only
         "auto_update_note": _auto_update_note() if with_settings else None,
@@ -3364,19 +3377,15 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     return state
 
 
-def _with_own_needs(look_: dict | None, needs) -> dict | None:
-    """The workspace list of the look with this workspace's count from the state's own needs list: `orch needs`
-    ran once for the state, not again for the list (ORCH-1621). A copy: the look is kept between builds."""
-    if (
-        not isinstance(look_, dict)
-        or not isinstance(look_.get("workspaces"), list)
-        or not isinstance(needs, list)
-    ):
+def _with_own_needs(look_: dict | None, counts) -> dict | None:
+    """The workspace list of the look with this workspace's number from the state's own counts, the one Home shows
+    (ORCH-5469): nothing is counted again for the list (ORCH-1621). A copy: the look is kept between builds."""
+    from .look import home_needs
+
+    n = home_needs(counts)
+    if not isinstance(look_, dict) or not isinstance(look_.get("workspaces"), list) or n is None:
         return look_
-    rows = [
-        {**w, "needs": len(needs)} if isinstance(w, dict) and w.get("here") else w
-        for w in look_["workspaces"]
-    ]
+    rows = [{**w, "needs": n} if isinstance(w, dict) and w.get("here") else w for w in look_["workspaces"]]
     return {**look_, "workspaces": rows}
 
 

@@ -2402,7 +2402,7 @@ function ticketStripModel(t, run, fresh) {
   if (q) return m('Waiting for your answer' + (at ? ' since ' + at : '') + '.');
   // ORCH-235: a dated or outside wait says what it waits for and until when, never "Needs you"
   // (a helper that waits has the same word, ORCH-4858: its own line further down says for what)
-  if (s.word === 'Waiting' && !s.helper) return {...m((clean(window.DashHelpers.waitWords(t, tickets(), v => localStamp(v))) || 'Waiting, with no date or reason given') + '.'), signin:t.waiting_on?.signin === true};
+  if (s.word === 'Waiting' && !s.helper) return {...m((clean(window.DashHelpers.waitWords(t, tickets(), v => localStamp(v), state?.starts_waits)) || 'Waiting, with no date or reason given') + '.'), signin:t.waiting_on?.signin === true};
   if (t.status === 'review') {
     // a person moved it to Check by hand: say who, never that a helper finished
     const moved = ticketMovedBy(t, 'review');
@@ -3269,14 +3269,19 @@ function startWhenLink(o, ref) {
 }
 function ticketStartWhenCard(t) {
   const w = t.waiting_on || {};
+  // ORCH-5105: nothing here starts a waiting ticket by itself: say that it waits, then that it can start now
+  const byHand = typeof state !== 'undefined' && state?.starts_waits === false, manual = byHand && !w.workspace;  // another workspace's ticket starts it on arrival
   let waits = null;  // a ticket in a chain both waits and has one waiting on it: both cards
-  if (t.status === 'waiting' && w.kind === 'ticket' && w.ref && !questions(t).length) {
+  if (t.status === 'waiting' && (w.kind === 'ticket' || (manual && w.kind === 'pr')) && w.ref && !questions(t).length) {
     // the helper that will start: the one the ticket was made for (owner agent:x), else the workspace's default
     const settings = typeof state !== 'undefined' ? state?.settings : null, owner = /^agent:(.+)$/.exec(t.owner || '');
     const who = window.DashHelpers.agentLabel(settings, owner ? {agent:owner[1]} : {});
     const other = tickets().find(o => startWhenSame(o, w.ref)), word = startWhenEvent(w);
+    const pr = w.kind === 'pr' ? window.DashHelpers.prOf(t, w.ref) : null;
+    const over = w.kind === 'pr' ? ['merged', 'closed'].includes(pr?.status)
+      : !!other && (w.on === 'done' ? other.status === 'done' : ['review', 'done', ...(w.on ? [] : ['dropped'])].includes(other.status));
     // ORCH-5104: the word of that ticket's own chip: one that only waits is Waiting, never Needs you
-    const now = other ? (other.key || other.id) + ' is ' + statusWord(other) + ' now.' : 'That ticket is not found here.';
+    const now = w.kind === 'pr' ? 'The pull request is ' + (pr?.status || 'open') + ' now.' : other ? (other.key || other.id) + ' is ' + statusWord(other) + ' now.' : 'That ticket is not found here.';
     const clear = async (start) => {
       const r = await act('ticket.patch', {ticket:t.id, data:{status:'ready'}, if_revision:t.revision});
       if (!r?.ok) return;
@@ -3284,8 +3289,10 @@ function ticketStartWhenCard(t) {
       const run = await act('run.start', {ticket:t.id}, {quiet:true});
       if (!run?.ok) window.orch.toast('The wait is removed, but the helper did not start: ' + (run?.text || 'try Start helper') + '.', 'error');
     };
-    waits = h('section', {className:'wait-card', 'aria-label':'Starts by itself', 'data-key':'start-when-' + t.id},
-      h('p', {}, (who === 'Helper' ? 'The helper' : who) + ' starts by itself when ', startWhenLink(other, w.ref), ' ' + word + '. It gets that ticket’s summary and results.'),
+    const thing = w.kind === 'pr' ? /^https:\/\//.test(w.ref) ? h('a', {href:w.ref, target:'_blank', rel:'noopener'}, 'the pull request') : 'the pull request' : startWhenLink(other, w.ref);
+    waits = h('section', {className:'wait-card', 'aria-label':manual ? 'Waiting' : 'Starts by itself', 'data-key':'start-when-' + t.id},
+      manual ? h('p', {}, ...(over ? ['This ticket can start now.'] : w.kind === 'ticket' && other?.status === 'dropped' ? [startWhenLink(other), ' was dropped. Start this ticket anyway, or remove the wait.'] : ['This ticket waits until ', thing, ' ' + (w.kind === 'pr' ? 'is merged' : word) + '. Then press Start now.']))
+      : h('p', {}, (who === 'Helper' ? 'The helper' : who) + ' starts by itself when ', startWhenLink(other, w.ref), ' ' + word + '. It gets that ticket’s summary and results.'),
       h('p', {className:'meta'}, now),
       h('div', {className:'actions'},
         ticketButton('Start now', 'sm outline', () => clear(true), {'data-action':'start-when-now'}),
@@ -3300,7 +3307,7 @@ function ticketStartWhenCard(t) {
   const words = [...new Set(next.map(o => startWhenEvent(onThis(o)).replace(/^is /, '')))].join(' or ');
   const links = next.flatMap((o, i) => [i ? ', ' : null, startWhenLink(o)]);
   const nextCard = h('section', {className:'wait-card next', 'aria-label':'Next', 'data-key':'start-when-next-' + t.id},
-    h('p', {}, 'Next: ', ...links, (next.length > 1 ? ' start' : ' starts') + ' when this is ' + words + '.'));
+    h('p', {}, 'Next: ', ...links, (byHand ? (next.length > 1 ? ' wait' : ' waits') + ' until this is ' : (next.length > 1 ? ' start' : ' starts') + ' when this is ') + words + '.'));
   return waits ? [waits, nextCard] : nextCard;
 }
 // ORCH-5470: the wait is on a ticket of another workspace (waiting_on.workspace, ORCH-4062). That ticket is not here:

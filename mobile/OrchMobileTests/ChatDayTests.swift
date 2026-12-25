@@ -65,8 +65,10 @@ final class ChatDayTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(TextBody.self, from: JSONEncoder().encode(body)), body)
         var incoming = body
         incoming.by = "you"; incoming.via = "phone"; incoming.phone = "ph_1"; incoming.day = "2026-11-08"
+        // the copy the phone keeps on disk (LocalSnapshot) holds them: a saved line keeps its side and its day
         let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(incoming)) as? [String: Any])
-        for field in ["by", "via", "phone", "day"] { XCTAssertNil(encoded[field]) }
+        for field in ["by", "via", "phone", "day"] { XCTAssertNotNil(encoded[field], field) }
+        XCTAssertEqual(try JSONDecoder().decode(TextBody.self, from: JSONEncoder().encode(incoming)), incoming)
         let input = ConversationInputs(messages: [message(body, from: "ph_1")])
         XCTAssertNil(ConversationBuilder.items(.general(workspace: "ws_a"), input).first?.day)
     }
