@@ -505,8 +505,10 @@ function problemLine(e) {
  *  was asked) and open Spaces (New ticket on Automatic put b-answer's and new-ticket's ticket into a Space an earlier
  *  one left open, and the Tickets list hides tickets of a Space). And helpers still running: with three of them Save
  *  ticket's own helper start is refused (422) in the next one.
- *  Also webhooks (group #6555): a-middle-width's was a third row in m-webhooks-page's list of two. The webhooks
- *  themselves are on the stand-in relay (endWebhooks), their calls and checks in files of the workspace.
+ *  Also every other file of the throw-away home (homeFiles, group #6555): tickets (a second lunch ticket: two rows for
+ *  e-chat-work), an add-on left on (a-middle-width's relay named in c-settings-setup-check), accounts at their limit
+ *  (f-usage-one-box: no helper for new-ticket-space), webhooks (a-middle-width's was a third row in m-webhooks-page's
+ *  list of two; the webhooks themselves are on the stand-in relay, see endWebhooks).
  *  seedState reads them right after the server started; restoreSeed puts them back after each click-through of the
  *  first round and names what it put back, so a click-through never depends on which ones ran before it on its lane
  *  (each passes alone on a fresh server: that is the second try). */
@@ -516,7 +518,52 @@ function seedState(srv) {
   const chat = path.join(srv.dir, 'Pilatus', '.orch', 'chat');
   return { git: fs.existsSync(path.join(srv.dir, 'Pilatus', '.git')), copies, copiesText: read(copies), read,
     chat, chatDays: chatDays(chat), files: SEED_FILES.map(([what, ...at]) => ({ what, file: path.join(srv.dir, ...at), was: read(path.join(srv.dir, ...at)) })),
-    spaces: openSpaces(srv) };
+    spaces: openSpaces(srv), home: homeFiles(srv.dir) };
+}
+
+/** Not put back file by file: what the running server and its helpers own (sessions, run records, the page's kept
+ *  state, logs, locks), and what restoreSeed puts back in its own way (git, Chat, Spaces). Paths in the home, `/` between. */
+const NOT_SEED = [/^orch\/keys\//, /^Pilatus\/\.git\//, /^Pilatus\/\.orch\/(diag|chat|spaces)\//,
+  /^Pilatus\/\.orch\/run\/(bg|dashboard|tickets)\//, /(^|\/)\.cache\//, /\.(lock|log|jsonl|sock|pid)$/, /^Pilatus\/\.orch\/run\/ticket-index\.json$/];
+
+/** The files of the throw-away home that are put back: path in it -> {size, at, mode, text} (text only with `read`). */
+function homeFiles(dir, read = true) {
+  const out = new Map();
+  const walk = rel => {
+    let list = [];
+    try { list = fs.readdirSync(path.join(dir, rel), { withFileTypes: true }); } catch (_) { return; }
+    for (const e of list) {
+      const at = rel ? `${rel}/${e.name}` : e.name;
+      if (NOT_SEED.some(x => x.test(e.isDirectory() ? at + '/' : at))) continue;
+      if (e.isDirectory()) { walk(at); continue; }
+      if (!e.isFile()) continue;
+      try {
+        const st = fs.statSync(path.join(dir, at));
+        out.set(at, { size: st.size, at: st.mtimeMs, mode: st.mode, text: read ? fs.readFileSync(path.join(dir, at)) : null });
+      } catch (_) { /* gone meanwhile */ }
+    }
+  };
+  walk('');
+  return out;
+}
+
+/** Put the files of the home back as `was` (homeFiles right after the start) has them; returns the paths. */
+function restoreHome(dir, was) {
+  const put = [], now = homeFiles(dir, false);
+  for (const at of now.keys()) if (!was.has(at)) { fs.rmSync(path.join(dir, at), { force: true }); put.push(at); }
+  for (const [at, f] of was) {
+    const is = now.get(at), file = path.join(dir, at);
+    if (is && is.size === f.size && is.at === f.at) continue;
+    if (!is || !fs.readFileSync(file).equals(f.text)) {
+      // beside it and renamed, so the server never reads half a file
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file + '.seed.lock', f.text, { mode: f.mode });
+      fs.renameSync(file + '.seed.lock', file);
+      put.push(at);
+    }
+    f.at = fs.statSync(file).mtimeMs;
+  }
+  return put;
 }
 
 /** small files put back whole after each click-through: [what the log calls it, path in the throw-away home] */
@@ -524,8 +571,6 @@ const SEED_FILES = [
   ['the workspace settings', 'Pilatus', '.orch', 'config.toml'],
   ['who the person is', 'orch', 'people.json'],
   ['the list of names', 'Pilatus', '.orch', 'run', 'dashboard', 'people.json'],
-  ...['webhook-log', 'webhook-gone', 'webhook-lists', 'webhook-checks', 'webhook-calls'].map(n =>
-    ['the webhooks', 'Pilatus', '.orch', 'run', 'relay', n + '.json']),
 ];
 
 /** the ids of the workspace's open Spaces */
@@ -627,7 +672,10 @@ function restoreSeed(srv, seed, file, log = console.log, tidy = tidyUp) {
       log(`        after ${file}: helpers or Spaces it left could not be ended: ${String(e.stderr || e.message).trim().split('\n').pop()}`);
     }
   }
-  if (put.length) log(`        after ${file}: ${[...new Set(put)].join(', ')}`);
+  // last: a helper that was stopped just now still wrote on its ticket
+  const files = restoreHome(srv.dir, seed.home);
+  if (files.length) put.push(`put ${files.length} file${files.length > 1 ? 's' : ''} back`);
+  if (put.length) log(`        after ${file}: ${put.join(', ')}`);
   return put;
 }
 
@@ -942,6 +990,6 @@ function verdict(results, features, unsteady = UNSTEADY) {
   return { failed, unsteady: shaky, missing, excused, code: failed.length || missing.length ? 1 : 0 };
 }
 
-module.exports = { cleanContext, args, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, runOne, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
+module.exports = { cleanContext, homeFiles, restoreHome, args, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, runOne, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
 
 if (require.main === module) main().then(c => process.exit(c), e => { console.error(e); process.exit(1); });
