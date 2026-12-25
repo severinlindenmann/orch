@@ -303,7 +303,8 @@ final class PerfWorkTests: XCTestCase {
         try moveLastContact(by: 60_000)
         let moved = try await work("l_poll_last_contact_moved_120_open") { await m.refresh(retry: false, quiet: true); try await settle() }
         XCTAssertEqual(moved["bubble_bodies"], 0, "no message changed: no bubble is drawn again")
-        XCTAssertEqual(m.workspaces.first?.lastSeen, workspaces.first?.lastSeen, "the poll brought the new last contact")
+        XCTAssertEqual(moved["cache_drops"], 0, "a moved last contact empties no prepared data")
+        XCTAssertEqual(m.lastSeen(of: wsId(0)), workspaces.first?.lastSeen, "the poll brought the new last contact")
 
         box!.insert(try newMessage(3))
         let arrived = try await work("m_new_message_120_open") { await m.refresh(retry: false, quiet: true); try await settle() }
@@ -319,12 +320,15 @@ final class PerfWorkTests: XCTestCase {
 
         // The same chat closed and opened again: nothing in it changed.
         window?.isHidden = true; window = nil
-        try await work("o_reopen_120_message_chat") { open(chat, m); try await drawn() }
+        let reopened = try await work("o_reopen_120_message_chat") { open(chat, m); try await drawn() }
+
+        XCTAssertGreaterThanOrEqual(reopened["bubble_bodies"] ?? 0, 120, "the whole chat is drawn again")
+        XCTAssertEqual(reopened["markdown_parses"], 0, "but no text is parsed a second time")
 
         // The once-a-minute read with the workspace list and the chat both read after it, as on the phone.
         _ = m.workspaceSummaries
         try moveLastContact(by: 120_000)
-        try await work("p_last_contact_moved_list_and_chat_read") {
+        let listed = try await work("p_last_contact_moved_list_and_chat_read") {
             await m.refresh(retry: false, quiet: true)
             _ = m.workspaceSummaries; _ = m.tickets; _ = m.conversationItems(chat)
             try await settle()
@@ -334,9 +338,12 @@ final class PerfWorkTests: XCTestCase {
         m.clock = { now }
         _ = m.workspaceSummaries; _ = m.tickets; _ = m.conversationItems(chat); _ = m.archivedCount
         m.clock = { now.addingTimeInterval(61) }
-        try await work("q_a_minute_passes_list_and_chat_read") {
+        let minute = try await work("q_a_minute_passes_list_and_chat_read") {
             _ = m.workspaceSummaries; _ = m.tickets; _ = m.conversationItems(chat); _ = m.archivedCount
         }
+        XCTAssertEqual(listed["cache_drops"], 0, "a moved last contact empties no prepared data")
+        XCTAssertEqual(minute["cache_drops"], 0, "a passing minute empties no prepared data")
+        XCTAssertLessThanOrEqual(minute["derived_builds"] ?? 9, 2, "only who is online and what archives itself is looked at again")
 
         let a = XCTAttachment(string: lines.joined(separator: "\n"))
         a.name = "perf-work-long-chat"; a.lifetime = .keepAlways
@@ -358,9 +365,11 @@ final class PerfWorkTests: XCTestCase {
         await m.refresh(retry: false)
         let chat = ConversationID.topic(workspace: wsId(0), ticket: ticket)
         XCTAssertEqual(m.conversationItems(chat).filter { $0.kind == .message }.count, 20)
-        try await work("r_open_20_long_texts") { open(chat, m); try await drawn() }
+        let long = try await work("r_open_20_long_texts") { open(chat, m); try await drawn() }
         window?.isHidden = true; window = nil
-        try await work("s_reopen_20_long_texts") { open(chat, m); try await drawn() }
+        let again = try await work("s_reopen_20_long_texts") { open(chat, m); try await drawn() }
+        XCTAssertGreaterThan(long["markdown_parses"] ?? 0, 0)
+        XCTAssertEqual(again["markdown_parses"], 0, "each text is parsed once and kept")
     }
 
     private func open(_ chat: ConversationID, _ m: AppModel) {

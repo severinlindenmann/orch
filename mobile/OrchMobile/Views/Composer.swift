@@ -61,9 +61,7 @@ struct Composer: View {
     @State private var playing = false
     @State private var playhead = 0.0
     @State private var playbackTask: Task<Void, Never>?
-    private struct DraftKey: Hashable { let target: SendTarget; let group: GroupKey? }
-    @MainActor private static var drafts: [DraftKey: String] = [:]
-    private func draftKey(_ target: SendTarget) -> DraftKey { DraftKey(target: target, group: groupKey) }
+    private func draftKey(_ target: SendTarget) -> DraftStore.Key { DraftStore.Key(target: target, group: groupKey) }
 
     init(target: SendTarget?, placeholder: String = "Message…", note: String? = nil, autoFocus: Bool = false,
          reply: Binding<ReplyPreview?>, currentReviewId: String? = nil, onSent: (() -> Void)? = nil,
@@ -130,7 +128,7 @@ struct Composer: View {
             .foregroundStyle(Theme.text).tint(Theme.brand)
             .onChange(of: cancellation) { _, _ in model.haptic(.warning) }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: hasAudio)
-            .task { text = target.flatMap { Self.drafts[draftKey($0)] } ?? ""; if autoFocus && target != nil { focused = true } }
+            .task { text = target.flatMap { model.drafts[draftKey($0)] } ?? ""; if autoFocus && target != nil { focused = true } }
             .onChange(of: reply?.answering?.id) { _, id in
                 if id != nil {
                     if savedDraft == nil { savedDraft = text }
@@ -143,10 +141,10 @@ struct Composer: View {
                 }
             }
             .onChange(of: text) { _, value in
-                if reply?.answering == nil, savedDraft == nil, let target { Self.drafts[draftKey(target)] = value }
+                if reply?.answering == nil, savedDraft == nil, let target { model.drafts[draftKey(target)] = value }
             }
             .onChange(of: target) { _, new in
-                let draft = new.flatMap { Self.drafts[draftKey($0)] } ?? ""
+                let draft = new.flatMap { model.drafts[draftKey($0)] } ?? ""
                 if reply?.answering != nil {
                     savedDraft = draft; reply = nil; restoreDraft()
                 }
@@ -337,13 +335,13 @@ struct Composer: View {
                 if reply?.answering?.id == q.id {
                     // The field stayed open while the answer went out: what was typed meanwhile stays, else the draft comes back.
                     if !ComposerRules.keepsTypedAfterAnswer(sent: typed, now: text) { text = "" }
-                    else { savedDraft = nil; Self.drafts[draftKey(target)] = text }
+                    else { savedDraft = nil; model.drafts[draftKey(target)] = text }
                     reply = nil; restoreDraft()
                 }
             } else {
                 let sent = text
                 let replyTo = reply?.messageId, quoted = reply
-                text = ""; Self.drafts[draftKey(target)] = nil; reply = nil
+                text = ""; model.drafts[draftKey(target)] = nil; reply = nil
                 var draft = MessageDraft(text: sent, replyTo: replyTo)
                 draft.keptKey = takeKept(for: sent)
                 let wasTagged = tagged
@@ -354,7 +352,7 @@ struct Composer: View {
                     if tagged.isEmpty { tagged = wasTagged }   // Send again keeps who was tagged
                     if keptKey == nil { keptKey = draft.keptKey }
                     // Never overwrite what was typed meanwhile. The quote comes back too, so Send again is the same message.
-                    if text.isEmpty { text = sent; Self.drafts[draftKey(target)] = sent; if reply == nil { reply = quoted } }
+                    if text.isEmpty { text = sent; model.drafts[draftKey(target)] = sent; if reply == nil { reply = quoted } }
                     throw error
                 }
             }
@@ -368,7 +366,7 @@ struct Composer: View {
         error = nil; micError = false
         let sent = text
         let replyTo = reply?.messageId, quoted = reply
-        text = ""; Self.drafts[draftKey(target)] = nil; reply = nil
+        text = ""; model.drafts[draftKey(target)] = nil; reply = nil
         var draft = MessageDraft(text: sent, replyTo: replyTo)
         draft.keptKey = takeKept(for: sent)
         let wasTagged = tagged
@@ -379,7 +377,7 @@ struct Composer: View {
         catch {
             if tagged.isEmpty { tagged = wasTagged }
             if keptKey == nil { keptKey = draft.keptKey }
-            if text.isEmpty { text = sent; Self.drafts[draftKey(target)] = sent; if reply == nil { reply = quoted } }
+            if text.isEmpty { text = sent; model.drafts[draftKey(target)] = sent; if reply == nil { reply = quoted } }
             self.error = error.localizedDescription
         }
     }
