@@ -639,7 +639,7 @@ struct MessageBubble: View {
     }
 }
 
-/// ORCH-4238: a bubble is drawn again only when what it shows changed (`.equatable()` in the chat). The closures are left
+/// ORCH-4238: a bubble is drawn again only when what it shows changed (`.steady()` in the chat). The closures are left
 /// out: the chat makes new ones on every draw, and they do the same for the same message. Without this one new message,
 /// a read mark or a step of a send drew every bubble of the chat again (a chat of up to 150 rows is drawn whole).
 extension MessageBubble: Equatable {

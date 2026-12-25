@@ -54,6 +54,17 @@ def test_domain_takes_only_plain_https_host_names(entry, want):
     assert core.domain(entry) == want
 
 
+@pytest.mark.parametrize("entry", ["0x7f.0x1", "https://0x7f.0.0.0x1", "https://0xa9.0xfe.0xa9.0xfe", "a.0x"])
+def test_an_address_written_as_hex_numbers_is_no_name(entry):
+    """A browser reads a name that ends in a number, also a hex one, as an address: 0x7f.0x1 is 127.0.0.1. It passed
+    as a name, so a server could declare this computer (or the network's own addresses) for its app (ORCH-5024,
+    second round)."""
+    assert core.domain(entry) is None
+    assert core.domain("0x7f.example.org") == "https://0x7f.example.org"  # a name that only starts so
+    assert "0x" not in mcpapps.policy({"csp": {"connectDomains": [entry]}})
+    assert mcpapps.allowlist({"csp": {"resourceDomains": [entry]}}) == "()"
+
+
 def test_domains_caps_and_drops():
     many = [f"https://h{i}.example.org" for i in range(20)] + ["https://h1.example.org", "nope"]
     taken, dropped = core.domains(many)

@@ -121,7 +121,8 @@ def _text(res: dict) -> str:
             f"orch relay problem share {res['ref']}"
         )
     if res["problems"]:
-        lines.append("Problems found: " + ", ".join(res["problems"]))
+        # what the checks of this computer found, never a word about the sending (ORCH-5919: `relay_refused`)
+        lines.append("Found on this computer, noted in the report: " + ", ".join(res["problems"]))
     return "\n".join(lines)
 
 

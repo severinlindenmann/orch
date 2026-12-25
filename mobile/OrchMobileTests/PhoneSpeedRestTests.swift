@@ -62,10 +62,10 @@ final class PhoneSpeedRestTests: XCTestCase {
         await m.refresh(retry: false)
         XCTAssertEqual(m.presence(of: "ws_a").isOnline, false)
         XCTAssertEqual(m.workspaceSummaries.first?.presence.isOnline, false)
-        let before = m.revision
+        let before = m.contentRevision
         seen.value = ISO8601DateFormatter().string(from: Date())
         await m.refresh(retry: false, quiet: true)
-        XCTAssertEqual(m.revision, before, "no list changed")
+        XCTAssertEqual(m.contentRevision, before, "no list changed")
         XCTAssertTrue(m.presence(of: "ws_a").isOnline, "but the dot is green")
         m.clock = { Date().addingTimeInterval(61) }
         XCTAssertEqual(m.workspaceSummaries.first?.presence.isOnline, true)

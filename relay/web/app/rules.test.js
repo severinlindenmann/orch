@@ -74,3 +74,20 @@ test('linkParts: a 64 KiB run of closing brackets does not freeze the page', () 
     assert.deepStrictEqual(parts.filter((p) => p.href).map((p) => p.href), [tail[0] === '(' ? 'https://x.ch/()' : 'https://x.ch/']);
   }
 });
+// ORCH-5400: the button that puts something live has one name, as on the Review page (review.js liveWord)
+test('reviewButtons: Merge, and a plain yes on a link card, say Put it live', () => {
+  const yes = (c) => R.reviewButtons(c)[0].label;
+  assert.strictEqual(yes({ kind: 'link', ok_label: 'Merge' }), 'Put it live');
+  assert.strictEqual(yes({ kind: 'draft', ok_label: 'Merge' }), 'Put it live');
+  assert.strictEqual(yes({ kind: 'link' }), 'Put it live');
+  assert.strictEqual(yes({ kind: 'link', ok_label: 'Send it' }), 'Send it');
+  assert.strictEqual(yes({ kind: 'draft', ok_label: 'Publish' }), 'Publish');
+});
+// ORCH-5399, ORCH-5459: the host's copies of a person's texts
+test('groupsOf: my devices are me, another person is not, a second copy is left out', () => {
+  const host = 'ws_aaaaaaaaaa', group = { id: 'grp_t_abc123', host, title: 'Launch', members: [{ ws: host, name: 'Alpha' }] };
+  const copy = (id, seq, origin) => ({ message: { id, from: host, to: 'phones', ticket: 't_abc123', created_at: '2026-12-15T10:0' + seq + ':00Z', body: { text: 'Text ' + seq, by: 'you', group: { ...group, seq }, origin } } });
+  const items = [copy('m1', 1, { id: 'o1', from: 'ph_browser' }), copy('m2', 2, { id: 'o2', from: 'ph_myphone' }), copy('m3', 3, { id: 'o3', from: 'ph_ben' }), copy('m4', 4, { id: 'o1', from: 'ph_browser' })];
+  const lines = R.groupsOf(items, { [host]: 'Alpha' }, ['ph_browser', 'ph_myphone'])[0].lines;
+  assert.deepStrictEqual(lines.map((l) => [l.sender, l.origin]), [['you', 'o1'], ['you', 'o2'], ['other', 'o3']]);
+});

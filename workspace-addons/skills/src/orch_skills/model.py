@@ -873,15 +873,20 @@ def _profiles(root: Path) -> dict:
     return {n: p for n, p in got.items() if isinstance(n, str) and isinstance(p, dict)}
 
 
-def logins(root: Path) -> list[dict]:
-    """One row per key profile (what helpers get: on = helpers may use it with any command, the switch of
-    `orch secret profile agents-enable|agents-disable`, kept per workspace), then keys no profile uses."""
+def _stored_keys(root: Path) -> list[dict]:
+    """The keys in the key store here (names, types and sources, never a value); none when it cannot be read."""
     try:
         from orch import inventory
 
-        keys = inventory.keys(root)
+        return inventory.keys(root)
     except Exception:  # noqa: BLE001
-        keys = []
+        return []
+
+
+def logins(root: Path) -> list[dict]:
+    """One row per key profile (what helpers get: on = helpers may use it with any command, the switch of
+    `orch secret profile agents-enable|agents-disable`, kept per workspace), then keys no profile uses."""
+    keys = _stored_keys(root)
     kind = {"token": "Key", "password": "Password", "key-file": "Key file", "json": "Key file"}
     used: set[str] = set()
     items = []
@@ -953,13 +958,14 @@ def build(root: Path, account_home: Path | None = None) -> dict:
         with contextlib.suppress(Exception), skill_bin.locked(root, wait=1.0):  # it is finished or undone
             skill_bin.recover(root, account_home)  # first; while another change runs, the next look does it
     lg = logins(root)
+    # `requires-logins` names a key; once a profile uses it, its row has the profile's name (google-sa-json), so
+    # the stored keys count by their own names too
+    known = {x["name"] for x in lg} | {k["name"] for k in _stored_keys(root)}
     data = {
         "schema": SCHEMA,
         "generated_at": now(),
         "tools": [t["label"] for t in _tools(root).values()],
-        "skills": skills(
-            root, account_home, {x["name"] for x in lg}, {x["name"] for x in lg if x.get("switch") == "key"}
-        ),
+        "skills": skills(root, account_home, known, {x["name"] for x in lg if x.get("switch") == "key"}),
         "instructions": instructions(root, account_home),
         "services": services(root, account_home),
         "services_checked_at": signin.read(root)["checked_at"],
