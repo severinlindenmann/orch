@@ -1483,6 +1483,12 @@ def _send(
         return None
 
 
+def _why(errors: list[str]) -> str:
+    """The reason of the first refusal `_send` collected ("<to>: <reason>"), as its own sentence."""
+    why = errors[0].split(": ", 1)[-1].strip() if errors else ""
+    return why or "The relay did not take it. Try again."
+
+
 # ---- host: groups ----------------------------------------------------------------------------------------
 
 
@@ -2485,11 +2491,12 @@ def ask(root: Path, tid: str, ws: str, qid: str, by: str = "agent:relay") -> dic
             "via": "helper",
             "question_kind": "info",
         }
-        msg = _send(root, ws, "question", body, tid, mid=mid)
+        errors: list[str] = []
+        msg = _send(root, ws, "question", body, tid, mid=mid, errors=errors)
     if msg is None:
-        raise Refused(
-            "The question could not be sent now. It is kept and goes out with the next relay command."
-        )
+        # None is a clear no (the relay's, or the check for secrets): nothing is kept, nothing goes out later.
+        # A relay that cannot be reached gives a message with sent False instead, and that one waits
+        raise Refused(f"The question was not sent. {_why(errors)}")
     asked = net.read_json(relay._asked_path(root), {})
     asked[mid] = {
         "ticket": tid,
@@ -4074,8 +4081,11 @@ def say_member(
         from orch import msgtrust
 
         # callers pass PERSON_VIA only after their own person check: marked as the person's words (ORCH-1202)
+        errors: list[str] = []
         with msgtrust.as_person(via == tickets.PERSON_VIA and tickets.agent_tool() is None):
-            msg = _send(root, host, "text", body, j.get("ticket"))
+            msg = _send(root, host, "text", body, j.get("ticket"), errors=errors)
+        if msg is None and errors:  # a clear no: the text is nowhere, so never "Written into the group"
+            raise Refused(f"Your text was not written into the group. {_why(errors)}")
         _own_sent(j, msg)
     return msg or {"sent": False}
 

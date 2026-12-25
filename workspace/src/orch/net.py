@@ -242,7 +242,10 @@ def call(
         err.status = e.code  # callers decide what is worth a retry
         err.code = why  # the server's own word for it ("unlinked", "not_allowed"), when it gave one
         raise err from None
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
+        # HTTPException: the answer was cut off in the middle (IncompleteRead: the server or a proxy closed
+        # the line before the whole body came, e.g. a restart). It is no OSError, and reached the person as a
+        # raw error; it counts as no answer, like every other broken connection
         reason = e.reason if isinstance(e, urllib.error.URLError) else e  # as _safe_to_retry
         if isinstance(reason, ssl.SSLCertVerificationError):
             # not the internet: the server is not who it says it is (or its certificate is broken)
