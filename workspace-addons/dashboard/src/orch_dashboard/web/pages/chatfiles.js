@@ -59,11 +59,13 @@ const chfMarks = messages => (Array.isArray(messages) ? messages : [])
   .filter(m => m && typeof m.chat === 'string' && Number.isFinite(chfMs(m.at)))
   .map(m => ({t:chfMs(m.at), chat:m.chat})).sort((a, b) => a.t - b.t);
 // Links written in an answer: [title](address) and bare addresses.
+// An address may hold one pair of brackets (…/Mercury_(planet)); Markdown stars around a bare one are not part of it.
+const CHF_MD_LINK = /\[([^\]\n]{1,200})\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g;
 function chfTextLinks(text) {
   const out = [], s = String(text || '');
-  for (const m of s.matchAll(/\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)/g)) out.push({title:m[1], url:m[2]});
-  const bare = s.replace(/\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)/g, ' ');
-  for (const m of bare.matchAll(/https?:\/\/[^\s<>"'`)\]}]+/g)) out.push({title:'', url:m[0].replace(/[.,:;!?]+$/, '')});
+  for (const m of s.matchAll(CHF_MD_LINK)) out.push({title:m[1], url:m[2]});
+  const bare = s.replace(CHF_MD_LINK, ' ');
+  for (const m of bare.matchAll(/https?:\/\/(?:[^\s<>"'`()\]}]|\([^\s<>"'`()]*\))+/g)) out.push({title:'', url:m[0].replace(/[.,:;!?*]+$/, '')});
   return out;
 }
 // Everything of one chat: {files, pages, links}. `messages`: every known helper-chat message ({id, chat, by, at,
