@@ -378,7 +378,7 @@ def test_a_set_limit_of_four_and_the_fifth_starts_when_one_closes(proj, run, lab
         assert run("run", "start", tid)[0] == 0
     code, out, err = run("run", "start", ids[4], "--json")
     assert code == 2 and json.loads(out)["pending"] is True and "4 helpers are working at once" in err
-    assert "Settings > Helper > Helpers at once" in err and "orch run stop" not in err
+    assert "Settings > Limits > Helpers at once" in err and "orch run stop" not in err
     assert runs.read(proj, ids[4]) is None
     assert [i["via"] for i in runs.undelivered(proj, ids[4])] == ["slots"]
     assert run("run", "stop", ids[0])[0] == 0  # a slot opens: the waiting ticket starts
@@ -537,6 +537,20 @@ def test_wrap_reads_only_its_own_env_file(proj, run, lab):
     assert code == 2 and other.exists()
 
 
+def test_an_environment_file_nobody_read_is_removed(proj):
+    """ORCH-5173: a session that never came up left the starter's whole environment in the run folder."""
+    d = proj / ".orch" / "run"
+    d.mkdir(parents=True, exist_ok=True)
+    old, new, other = d / "env-r_old.json", d / "env-r_new.json", d / "hooks-r_old.json"
+    for f in (old, new, other):
+        f.write_text("{}")
+    past = time.time() - runs_live.ENV_FILE_SECONDS - 5
+    os.utime(old, (past, past))
+    os.utime(other, (past, past))
+    runs_live.cleanup(proj)
+    assert not old.exists() and new.exists() and other.exists()  # a start going on now keeps its own
+
+
 def test_typed_text_has_no_control_characters():
     dirty = "ok\x1b[201~ rm -rf\x07 \x00done\x7f\x9b\tkeep\nline2"
     assert runs_live.clean(dirty) == "ok[201~ rm -rf done\tkeep\nline2"
@@ -642,7 +656,7 @@ def test_start_can_name_the_agent_for_one_run(proj, run, lab, tmp_path, monkeypa
     assert tickets.sessions_for(proj, tid, tickets.load(proj, tid), "claude", runs.host())
     assert config.agent_name(proj) == "fake"  # the folder's choice is unchanged
     code, _, err = run("run", "start", tid, "--agent", "nobody")
-    assert code == 2 and "No agent called 'nobody'" in err
+    assert code == 2 and "No helper called 'nobody'" in err
 
 
 @needs_tmux

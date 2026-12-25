@@ -62,14 +62,22 @@ def window(since=None, around=None, span=None, now=None) -> tuple[float, float]:
     now = time.time() if now is None else now
     if around:
         c = parse_time(around, "around")
-        w = duration(span or "2m", "window")
+        w = _at_most_a_year(duration(span or "2m", "window"), "window")
         return c - w, c + w
     if since:
         try:
-            return now - duration(since, "since"), now
+            back = duration(since, "since")
         except Refused:
             return parse_time(since, "since"), now
+        return now - _at_most_a_year(back, "since"), now
     return now - 2 * 3600, now
+
+
+def _at_most_a_year(seconds: float, what: str) -> float:
+    """A span no calendar holds (--since 999999999d) ended in a traceback (ORCH-5152)."""
+    if seconds > 365 * 86400:
+        raise Refused(f"--{what} is at most 365d.")
+    return seconds
 
 
 def _rec_item(e: dict) -> dict:
@@ -128,7 +136,10 @@ def query(
     now=None,
 ) -> dict:
     lo, hi = window(since, around, span, now)
-    n = DEFAULT_LIMIT if limit in (None, "") else int(limit)
+    try:
+        n = DEFAULT_LIMIT if limit in (None, "") else int(limit)
+    except (TypeError, ValueError):  # ORCH-5152: `--limit x` ended in a traceback
+        n = 0
     if not 1 <= n <= MAX_LIMIT:
         raise Refused(f"--limit must be between 1 and {MAX_LIMIT}.")
     if lvl is not None and lvl not in diag.LEVELS:

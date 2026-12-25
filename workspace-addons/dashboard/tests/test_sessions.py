@@ -1,6 +1,7 @@
 """ORCH-359: every session for the new Focus (wall, bar, panes) from one API, built from the cached state plus one
 read of the live screens."""
 
+import gzip
 import json
 import threading
 import time
@@ -164,6 +165,16 @@ def test_the_api_serves_the_sessions(tmp_path, screens):
         with pytest.raises(urllib.error.HTTPError) as e:
             urllib.request.urlopen(again)
         assert e.value.code == 304 and e.value.read() == b""
+        # a browser takes it compressed: the whole list goes out again whenever a minute counter moves
+        packed = urllib.request.Request(base + "/api/sessions?lines=3", headers={"Accept-Encoding": "gzip"})
+        with urllib.request.urlopen(packed) as r:
+            assert r.headers["Content-Encoding"] == "gzip" and r.headers["ETag"] != tag
+            gz_tag, small = r.headers["ETag"], r.read()
+        assert json.loads(gzip.decompress(small))["sessions"] == body["sessions"]
+        packed.add_header("If-None-Match", gz_tag)
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(packed)
+        assert e.value.code == 304
         other = urllib.request.Request(base + "/api/sessions?lines=3", headers={"If-None-Match": '"x"'})
         with urllib.request.urlopen(other) as r:
             assert r.status == 200

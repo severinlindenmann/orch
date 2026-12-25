@@ -82,7 +82,10 @@ def state(root: Path, ref: str) -> dict:
         st = json.loads((d / "state.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {"open": False}
-    if st.get("state") == "ready" and (d / "channel.json").exists():
+    if not isinstance(st, dict):
+        return {"open": False}
+    # a killed broker leaves "ready" behind: open only while its process runs, as the list says it (listing)
+    if st.get("state") == "ready" and (d / "channel.json").exists() and _alive(st.get("pid")):
         return {"open": True, "generation": str(st.get("generation", ""))[:32]}
     return {"open": False, "why": str(st.get("why", ""))[:200]}
 

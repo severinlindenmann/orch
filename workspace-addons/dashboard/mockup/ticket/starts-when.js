@@ -1,5 +1,5 @@
 // ORCH-4061 (owner picked variant C of draft ORCH-4055): the ticket page of a ticket that starts after another one.
-// ticket-starts-when.html?s=waiting|other|dropped. Product: pages/ticket.js ticketStartWhenCard; looks: kit .wait-card.
+// ticket-starts-when.html?s=waiting|other|dropped, and ?s=byhand|ready while nothing here starts it by itself (ORCH-5105). Product: pages/ticket.js ticketStartWhenCard; looks: kit .wait-card.
 // The dropped case is the core's one question (Start anyway / Drop it too) in the question card.
 (()=>{
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],P=new URLSearchParams(location.search);
@@ -10,7 +10,7 @@ const TICKETS={'ORCH-12':{key:'ORCH-12',title:'Pricing page for the spring sale'
   'ORCH-24':{key:'ORCH-24',title:'Newsletter pictures',status:'Waiting'},  // ORCH-5104: ?ref=ORCH-24, a ticket that itself only waits
   'ORCH-27':{key:'ORCH-27',title:'Old price table',status:"Won't do"}};  // ?ref=ORCH-27, a ticket that was dropped before orch asked about it
 const EVENTS={review:'is in Review',done:'is Done'};
-const s=['waiting','other','dropped'].includes(P.get('s'))?P.get('s'):'waiting';
+const s=['waiting','other','dropped','byhand','ready'].includes(P.get('s'))?P.get('s'):'waiting';
 const ref=TICKETS[P.get('ref')]||TICKETS['ORCH-12'],on=EVENTS[P.get('on')]?P.get('on'):'review';
 const me={key:'ORCH-61',title:'Write the sale newsletter with the new prices'};
 const h1=$('.ticket-heading h1'),state=$('.state-line'),story=$('.story');
@@ -32,6 +32,19 @@ if(s==='waiting'){
   card.append(p,mk('p','meta',ref.key+' is '+ref.status+' now.'),actions);
   const prog=$('.story-section .muted');if(prog)prog.textContent='No tasks yet. Claude plans the work when it starts.';
   const act=$('.activity-list span');if(act)act.textContent='Waiting on ticket '+ref.key+': starts when it is '+EVENTS[on].replace(/^is /,'')+'.';
+}
+if(s==='byhand'||s==='ready'){  // ORCH-5105: no promise when nothing here starts a waiting ticket
+  const ready=s==='ready';
+  heading(me.key,me.title,'○ Waiting',ready?'Can start now: '+ref.key+' '+EVENTS[on]+'.':'Waits until '+ref.key+' '+EVENTS[on]+'.');
+  card=mk('section','wait-card');card.setAttribute('aria-label','Waiting');
+  const p=mk('p');
+  if(ready)p.textContent='This ticket can start now.';
+  else p.append(document.createTextNode('This ticket waits until '),link(ref,'?s=other'),document.createTextNode(' '+EVENTS[on]+'. Then press Start now.'));
+  const actions=mk('div','actions');
+  actions.append(btn('Start now','outline',()=>{location.href='ticket-working.html'}),btn('Remove the wait','ghost',()=>{card.remove();heading(me.key,me.title,'○ To do','Not started yet.');toast('The wait is removed. The ticket is in To do.')}));
+  card.append(p,mk('p','meta',ref.key+' is '+(ready?'Review':ref.status)+' now.'),actions);
+  const prog=$('.story-section .muted');if(prog)prog.textContent='No tasks yet. Claude plans the work when it starts.';
+  const act=$('.activity-list span');if(act)act.textContent='Waiting on ticket '+ref.key+': can start when it is '+EVENTS[on].replace(/^is /,'')+'.';
 }
 if(s==='other'){
   heading(ref.key,ref.title,'● Working','Claude is on step 2 of 4');
@@ -68,5 +81,5 @@ function tidy(){
   window.UI?.select?.sync?.();
 }
 tidy();setTimeout(tidy,300);
-const pc=$('.preview-controls');if(pc){[['waiting','Waiting'],['other','The other ticket'],['dropped','Other was dropped']].forEach(([k,l])=>{const b=mk('button','',l);b.setAttribute('aria-pressed',String(k===s));b.onclick=()=>{location.search='?s='+k};pc.append(b)})}
+const pc=$('.preview-controls');if(pc){[['waiting','Waiting'],['other','The other ticket'],['dropped','Other was dropped'],['byhand','Started by hand'],['ready','Can start now']].forEach(([k,l])=>{const b=mk('button','',l);b.setAttribute('aria-pressed',String(k===s));b.onclick=()=>{location.search='?s='+k};pc.append(b)})}
 })();
