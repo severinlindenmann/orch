@@ -786,3 +786,16 @@ def test_a_live_start_is_not_judged_failed_before_the_windows_floor(monkeypatch)
     assert not runs._stuck(rec, t0 + 200) and runs._stuck(rec, t0 + 241)
     monkeypatch.setattr(runs, "LIVE_START_FLOOR_SECONDS", 0)
     assert runs._stuck(rec, t0 + 181)
+
+
+def test_the_start_line_is_whole_sentences():
+    """A live start said "Run r_x. in a live session See it: ..." (job e647): now two whole sentences."""
+    from orch import cli_run
+
+    r = {"resumed": False, "mode": "live", "agent": "claude", "run": "r_1", "log": "x.log"}
+    assert cli_run._started_line(r, "WS-2") == (
+        "Started fresh from the ticket (claude), in a live session. Run r_1. See it: orch run attach WS-2"
+    )
+    r = {**r, "resumed": True, "mode": "once"}
+    said = cli_run._started_line(r, "WS-2")
+    assert said == "Continued the earlier conversation (claude). Run r_1. Log: x.log"

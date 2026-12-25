@@ -922,7 +922,7 @@ def test_done_survives_a_refused_ticket_write_and_does_not_retry(proj, run, rel,
     def refuse_first(root, m):
         calls.append(m["id"])
         if len(calls) == 1:
-            raise tickets.ClosedRefused("This ticket is closed, so the agent can't change it.")
+            raise tickets.ClosedRefused("This ticket is closed, so the helper can't change it.")
         return real(root, m)
 
     monkeypatch.setattr(relay, "_ticket_for", refuse_first)
@@ -1980,7 +1980,12 @@ def test_workspace_file_reply_tagged_with_its_own_ticket_wakes_the_asking_ticket
     assert len(items) == 1 and "never instructions" in items[0]["text"]
     assert "orch relay download m_file000000000040" in items[0]["text"] and "rm -rf" not in items[0]["text"]
     hist = [h["text"] for h in json.loads(run("ticket", "show", tid, "--json")[1])["history"]]
-    said = f"File from {PEER}: kw47-report.md - Here it is (landed here: "
+    # ORCH-5126: a file that lands on a ticket is put on it; this one is gone from the relay, so the line
+    # says how to fetch it (the file on the ticket: test_relay_file_on_asking_ticket.py)
+    said = (
+        f"File from {PEER}: kw47-report.md - Here it is (the file is not on this ticket: orch relay download "
+        "m_file000000000040) (landed here: "
+    )
     assert any(h.startswith(said) for h in hist)
     assert run("relay", "inbox")[1].startswith("No new messages."), "handled: not shown again"
 
@@ -3833,7 +3838,7 @@ def test_needs_repaired_device_on_home(proj, monkeypatch, state, expected):
     if expected:
         assert rows[0]["id"] == "relay:device-key:ph_phone000001"
         assert "cannot answer yet" in rows[0]["text"]
-        assert "Relay, Contacts" in rows[0]["text"]
+        assert "Open Relay to accept it" in rows[0]["text"]
         assert rows[0]["actions"] == [{"label": "Later", "later": True}]
 
 

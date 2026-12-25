@@ -478,11 +478,12 @@ enum ConversationBuilder {
         let ix = p.ix
         var out: [ConvItem] = []
         let chat: Bool = if case .general = id { true } else { false }
-        for pm in p.messages[id] ?? [] { out.append(bubble(pm, ix, d, chat: chat)) }
+        for pm in (p.messages[id] ?? []).reversed() { out.append(bubble(pm, ix, d, chat: chat)) }   // the list is newest first
         let listed = p.listed[id.workspace] ?? []
         for o in p.outbox[id] ?? [] where !listed.contains(o.clientId) {
             out.append(queuedBubble(o))
         }
+        let texts = out.count
         for q in p.questions[id] ?? [] {
             var item = ConvItem(id: q.id, at: q.message.createdAt, side: .them, kind: .question, text: q.message.body.text)
             item.question = q; item.answer = d.answers[q.id]
@@ -505,7 +506,11 @@ enum ConversationBuilder {
             if case .general = id { item.unreadEligible = n.seq != nil; item.seq = n.seq }
             out.append(item)
         }
-        out.sort { ($0.at, $0.id) < ($1.at, $1.id) }
+        // Of the same second: the texts first, in the order they were written (ORCH-5844: their ids are random), the rest by id.
+        out = out.enumerated().sorted { a, b in
+            if a.element.at != b.element.at { return a.element.at < b.element.at }
+            return min(a.offset, b.offset) < texts ? a.offset < b.offset : a.element.id < b.element.id
+        }.map(\.element)
         if let cut = d.erased[ReadState.key(id)] { out.removeAll { $0.at <= cut } }
         if case .topic = id {
             let review = id.ticket.flatMap { p.ticket(id.workspace, $0) }.map { TopicStatus($0) == .review } ?? false
@@ -633,7 +638,8 @@ enum ConversationBuilder {
     static func summary(of w: Workspace, _ d: ConversationInputs, read: ReadState, _ p: Prepared) -> WorkspaceSummary {
         WorkspaceSummary(workspace: w, presence: w.presence(now: d.now), general: general(workspace: w.id, d, read: read, p),
                          topics: topics(workspace: w.id, d, read: read, p),
-                         openQuestions: ChatsRowRules.openQuestions(d.questions, answers: d.answers, workspace: w.id).count)
+                         openQuestions: ChatsRowRules.openQuestions(d.questions, answers: d.answers, workspace: w.id).count
+                             + p.requests.reduce(0) { n, place in place.key.workspace == w.id ? n + place.value.filter(\.needsOK).count : n })
     }
     static func order(_ summaries: [WorkspaceSummary]) -> [WorkspaceSummary] { summaries.sorted { ($0.lastAt ?? "") > ($1.lastAt ?? "") } }
 }
@@ -652,6 +658,8 @@ struct WorkspaceSummaryKey: Equatable {
     var erased: [String: String] = [:]
     var commands: [CommandCard] = []
     var requests: [RequestCard] = []
+    /// How many of `requests` still need the person's OK: one that expires changes the key by the clock alone.
+    var needsOK = 0
     var notes: [V2Message] = []
     /// Shared by all: which workspaces are known (V2 placement) and the read-aloud setting.
     var known: [String] = []
@@ -670,6 +678,7 @@ struct WorkspaceSummaryKey: Equatable {
         for o in d.outbox where keys[o.workspace] != nil { keys[o.workspace]!.outbox.append(o) }
         for c in d.commands { let ws = V2Place.conversation(c, workspaces: knownSet).workspace; keys[ws]?.commands.append(c) }
         for r in d.requests { let ws = V2Place.conversation(r.message, workspaces: knownSet).workspace; keys[ws]?.requests.append(r) }
+        for (w, k) in keys { keys[w]!.needsOK = k.requests.filter(\.needsOK).count }
         for n in d.notes { let ws = V2Place.conversation(n, workspaces: knownSet).workspace; keys[ws]?.notes.append(n) }   // receipts too: they move the ticks
         for (k, v) in read.seen { if let w = workspace(ofChatKey: k) { keys[w]?.read[k] = v } }
         for (k, v) in d.erased { if let w = workspace(ofChatKey: k) { keys[w]?.erased[k] = v } }
@@ -705,7 +714,7 @@ struct WorkspaceSummaryKey: Equatable {
             }) { keys[w]?.commands = s }
             for (w, s) in requests.slices(of: Placed(items: d.requests, known: known), split: { p in
                 let set = Set(p.known); return Self.group(p.items) { V2Place.conversation($0.message, workspaces: set).workspace }
-            }) { keys[w]?.requests = s }
+            }) { keys[w]?.requests = s; keys[w]?.needsOK = s.filter(\.needsOK).count }
             for (w, s) in notes.slices(of: Placed(items: d.notes, known: known), split: { p in
                 let set = Set(p.known); return Self.group(p.items) { V2Place.conversation($0, workspaces: set).workspace }
             }) { keys[w]?.notes = s }

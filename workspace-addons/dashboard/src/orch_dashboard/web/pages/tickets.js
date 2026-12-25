@@ -218,7 +218,17 @@ function filterTickets(items, query, mine, me = '', person = '', view = '', grou
   const needle = String(query || '').trim().toLowerCase(), who = person ? ownerKey(person, me) : '';
   return items.filter(t => (!mine || (me ? String(t.owner || '') === me : !String(t.owner || '').startsWith('agent:'))) &&
     (!who || ownerKey(t.owner, me) === who) && (!group || t.id === group || t.parent === group) && (!view || inView(t, view)) &&
-    (!needle || keyMatch(t, needle) || [t.title, /^#?\d+$/.test(needle) ? '' : t.key, t.owner, t.note].some(value => String(value || '').toLowerCase().includes(needle))));
+    (!needle || keyMatch(t, needle) || wordMatch(t, needle)));
+}
+// ORCH-5782: people remember what came out, not the title. The same words as search_text in orch/ticketsearch.py: the
+// result and what a task's evidence says too, but no command line, path or link (only a note's ref is words). Evidence
+// is full of numbers: there only the whole number counts (58, not 358).
+function wordMatch(t, needle) {
+  const number = /^#?\d+$/.test(needle), list = v => Array.isArray(v) ? v.filter(Boolean) : [], tasks = list(t.checklist);
+  const has = v => typeof v === 'string' && v.toLowerCase().includes(needle);
+  if ([number ? '' : t.key, t.title, t.owner, t.note, t.description, t.summary].some(has) || Object.values(t.outcome || {}).some(has) || tasks.some(c => has(c.text))) return true;
+  const proof = number ? v => has(v) && new RegExp('(^|\\D)' + needle + '(?!\\d)').test(v) : has;
+  return tasks.some(c => list(c.evidence).some(e => proof(e.title) || proof(e.summary) || proof(e.text) || (e.type === 'note' && proof(e.ref))));
 }
 // ORCH-58: "58" or "ORCH-58" finds that ticket by its number (exact, so 58 is not ORCH-158); words search the text.
 // ORCH-236: the key typed without its dash ("orch58", "orch 58") finds it too.
@@ -547,9 +557,11 @@ function ticketNext(t) {
   const text = ticketNextText(t);
   return text ? h('div', {className:'row ticket-next'}, h('span', {className:'meta'}, text)) : null;
 }
+// The row's "…" opens in the top layer (kit menu-layer, O-08): above its button when the room below is too small, so a
+// low row's menu never runs past the window or under the phone's bottom bar (ORCH-5356).
 function ticketMenu(t, scope) {
   if (snapshot) return null;
-  return h('details', {className:'menu status-menu', 'data-key':'status-menu-' + scope + '-' + t.id},
+  return h('details', {className:'menu menu-layer status-menu', 'data-key':'status-menu-' + scope + '-' + t.id},
     h('summary', {className:'btn ghost icon sm move-button', 'aria-label':'Actions for ' + clean(t.title)}, iconEl('more')),
     h('div', {className:'menu-pop', role:'menu', 'aria-label':'Ticket actions'}, ticketMenuStart(t, scope), h('a', {className:'menu-item', role:'menuitem', href:href(t.id)}, 'Open ticket'), statusItems(t, scope), keepOpenItem(t)));
 }
@@ -1044,17 +1056,28 @@ function offerStart(id) {
   if (!startButtonIn(start, ticketOf(id), look)) return;
   toastAction(toast, start);
 }
+/* ORCH-5893: the words about pull requests not merged yet, for one ticket or many; '' when there are none. */
+const unmergedOf = list => list.filter(t => t?.unmerged?.count > 0 && t.status !== 'done');
+function unmergedWords(list) {
+  const open = unmergedOf(list);
+  if (!open.length) return '';
+  const said = String(open[0].unmerged.text || '');
+  const what = list.length === 1 ? said[0].toUpperCase() + said.slice(1) + '. '
+    : (open.length === 1 ? '1 ticket has' : open.length + ' tickets have') + ' a pull request that is not merged yet: ' + open.slice(0, 3).map(t => t.key || clean(t.title)).join(', ') + (open.length > 3 ? ' and ' + (open.length - 3) + ' more' : '') + '. ';
+  return what + 'Nobody looks after the merge once the ticket is Done.';
+}
 /* ORCH-235: Done on a ticket whose sub-tickets are not all finished asks once (no typed word): "Mark Done anyway"
-   or Cancel. Resolves true to go on. */
-function confirmOpenKids(t, open) {
+   or Cancel. ORCH-5893: the same for a pull request not merged yet, in the same window. Resolves true to go on. */
+function confirmOpenKids(t, open, unmerged = '') {
   return new Promise(resolve => {
-    const {d, actions} = dialog('Mark Done with open sub-tickets?');
+    const {d, actions} = dialog(open.length ? 'Mark Done with open sub-tickets?' : 'Mark Done before the merge?');
     let yes = false;
     d.addEventListener('close', () => resolve(yes));
     const names = open.slice(0, 3).map(k => k.key || clean(k.title)).join(', ') + (open.length > 3 ? ' and ' + (open.length - 3) + ' more' : '');
     actions.append(button('Mark Done anyway', 'primary', () => { yes = true; window.orch.close(d); }));
     d.append(h('div', {className:'stack'}, h('p', {className:'meta'}, clean(t.title)),
-      h('p', {}, (open.length === 1 ? '1 sub-ticket is' : open.length + ' sub-tickets are') + ' not done yet: ' + names + '. ' + (open.length === 1 ? 'It stays open.' : 'They stay open.'))), actions);
+      open.length ? h('p', {}, (open.length === 1 ? '1 sub-ticket is' : open.length + ' sub-tickets are') + ' not done yet: ' + names + '. ' + (open.length === 1 ? 'It stays open.' : 'They stay open.')) : null,
+      unmerged ? h('p', {}, unmerged) : null), actions);
     d.showModal();
   });
 }
@@ -1069,7 +1092,8 @@ function toastAction(toast, button) {
 function moveTicket(id, status, undoing = false, extra = {}) {
   if (status === 'done' && !undoing && extra.quiet !== true && !extra.kids_ok) {
     const t = ticketOf(id), open = t && t.status !== 'done' && window.DashHelpers?.childrenOf ? window.DashHelpers.childrenOf(tickets(), t).filter(activeTicket) : [];
-    if (open.length && !snapshot) return confirmOpenKids(t, open).then(yes => yes ? moveTicket(id, status, false, {...extra, kids_ok:true}) : undefined);
+    const unmerged = t ? unmergedWords([t]) : '';
+    if ((open.length || unmerged) && !snapshot) return confirmOpenKids(t, open, unmerged).then(yes => yes ? moveTicket(id, status, false, {...extra, kids_ok:true}) : undefined);
   }
   if ('kids_ok' in extra) { extra = {...extra}; delete extra.kids_ok; }
   const quiet = extra.quiet === true;  // the caller shows one toast for a whole batch
@@ -1201,7 +1225,7 @@ function ticketTable(visible) {
       h('th', {className:'numeric'}, h('span', {className:'meta'}, window.DashHelpers.spendWords(total) || '–')), h('th', {colSpan:3})));
   }
   const heads = [[searchHead(unfiltered() ? Math.max(0, workCount() - (ticketSpaces ? 0 : spacesHidden())) : visible.length), ''], ['Due', ''], ['Tasks', ''], ['Time · cost', 'numeric'], ['Last change', ''], ['State', '']];
-  return h('div', {className:'table-wrap wide-only', 'data-key':'ticket-table'}, h('table', {className:'ticket-table'},
+  return h('div', {className:'table-wrap', 'data-key':'ticket-table'}, h('table', {className:'ticket-table'},
     h('thead', {}, h('tr', {}, pickAll(visible), heads.map(([label, cls]) => h('th', {scope:'col', className:cls || null}, label)), h('th', {scope:'col'}, h('span', {className:'sr-only'}, 'Actions')))),
     h('tbody', {}, body)));
 }
@@ -1310,8 +1334,8 @@ async function bulkStatus(lane) {
   const list = [...picked].map(ticketOf).filter(t => t && !(t.status === status && (lane !== 'dropped' || !t.superseded_by)));
   if (!list.length) { window.orch.toast('Nothing to change: the selected tickets are in ' + word + ' already', 'ok'); return; }
   if (status === 'done' && window.DashHelpers?.childrenOf) {
-    const open = list.flatMap(t => window.DashHelpers.childrenOf(tickets(), t)).filter(k => activeTicket(k) && !picked.has(k.id));
-    if (open.length && !await confirmOpenKids({title:ticketsWord(list.length) + ' selected'}, [...new Map(open.map(k => [k.id, k])).values()])) return;
+    const open = list.flatMap(t => window.DashHelpers.childrenOf(tickets(), t)).filter(k => activeTicket(k) && !picked.has(k.id)), unmerged = unmergedWords(list);
+    if ((open.length || unmerged) && !await confirmOpenKids({title:ticketsWord(list.length) + ' selected'}, [...new Map(open.map(k => [k.id, k])).values()], unmerged)) return;
   }
   const was = new Map(list.map(t => [t.id, {status:t.status, data:t.status === 'waiting' && t.waiting_on ? {waiting_on:t.waiting_on} : t.status === 'dropped' && t.superseded_by ? {superseded_by:t.superseded_by} : {}}]));
   const ok = await bulkRun(list, async t => { await moveTicket(t.id, status, false, {quiet:true, data:lane === 'dropped' && !t.superseded_by ? {} : more}); return ticketOf(t.id)?.status === status; });
@@ -1361,9 +1385,9 @@ function shortFact(t, row) {
 }
 // The one thing on the right of a compact row: the state mark (O-15 C, W-022 C), never a button.
 function shortSide(t) { return ticketMark(t); }
-// W-022 C: `always` = the page area is under 900 px wide (a panel beside it, a small window): these rows are
-// the list then, at any screen width, and the table is not drawn.
-function phoneList(visible, always = false) {
+// W-022 C: drawn when the page area is under 900 px wide (a phone, a panel beside it, a small window), at any screen
+// width; the table is not drawn then.
+function phoneList(visible) {
   const rel = shelfReleases(visible), groups = ticketGroups(visible.filter(t => !rel.inRelease.has(t.id))), out = [];
   releaseFolds(rel.groups);
   const order = [...rel.groups, ...groupOrder().map(status => groups.find(g => g.status === status))];
@@ -1377,7 +1401,7 @@ function phoneList(visible, always = false) {
     const sec = window.UI.shortGroup({key:'short-' + status, title:isRel ? group.title + ' · ' + releaseCount(group) : group.title, icon:isRel ? (group.finished ? 'done' : 'todo') : SHORT_ICON[status], count:total, folded,
       onToggle:() => toggleGroup(status),
       rows:cut.map(row => ({key:typeof row.ticket.key === 'string' ? row.ticket.key : '', title:clean(row.ticket.title), href:ticketOpenHref(row.ticket), child:row.depth > 0,
-        fact:[window.DashHelpers.kindWord(row.ticket), spaceWord(row.ticket), partsWords(row.ticket), shortFact(row.ticket, row), row.parentMissing && !isRel ? partOfWords(row.ticket) : ''].filter(Boolean).join(' · '), side:shortSide(row.ticket), dataKey:'short-' + row.ticket.id})),
+        fact:[window.DashHelpers.kindWord(row.ticket), spaceWord(row.ticket), partsWords(row.ticket), shortFact(row.ticket, row), row.parentMissing && !isRel ? partOfWords(row.ticket) : ''].filter(Boolean).join(' · '), factWrap:window.DashHelpers.waitsOf(row.ticket).length > 1, side:shortSide(row.ticket), dataKey:'short-' + row.ticket.id})),
       more:!all && (cut.length < shownRows.length || fetchMore) ? {label:Math.max(shownRows.length - cut.length, total - cut.length) + ' more', onClick:() => { phoneMore.add(status); render(); }} : null});
     // ORCH-2627: a phone title wraps to two lines (widgets.css clamps it there, with …); the full title stays in the tooltip
     sec.querySelectorAll('.short-title').forEach(title => { if (!title.getAttribute('title')) title.setAttribute('title', title.textContent); });
@@ -1395,7 +1419,7 @@ function phoneList(visible, always = false) {
   }
   const more = searchMore();
   if (more) out.push(moreMark('phone-search', 0, more));
-  return h('div', {className:(always ? '' : 'phone-only ') + 'short-list', 'data-key':'ticket-short'}, out);
+  return h('div', {className:'short-list', 'data-key':'ticket-short'}, out);
 }
 /* ORCH-1081 (owner picked draft C, 20 Nov): the Calendar layout. Month = the weeks as rows (Mon-Fri and one Weekend
    cell; this week tallest, past weeks only "1 done"), Week = one full-width row per day with readable cards. Late
@@ -1409,8 +1433,11 @@ const calTone = t => overdue(t) ? 'late' : shown(t).status === 'done' ? 'done' :
 const calWasDue = t => 'Was due ' + CAL().dayShort(CAL().dayOf(t.due)) + (CAL().time(t.due) ? ', ' + CAL().time(t.due) : '');
 // ORCH-4346: a Waiting ticket without a due date sits on the day it waits until; its time reads "Until 09:00".
 const calWake = t => CAL().dayOf(t.due) ? '' : CAL().wake(t, shown(t).status);
-const calUntil = t => calWake(t) ? 'Until ' + CAL().time(calWake(t)) : '';
-const calLabel = t => [[typeof t.key === 'string' ? t.key : '', clean(t.title)].filter(Boolean).join(' '), calWord(t), name(t.owner), overdue(t) ? calWasDue(t) : calWake(t) ? 'Until ' + CAL().dayShort(CAL().dayOf(calWake(t))) + ', ' + CAL().time(calWake(t)) : dueText(t)].filter(Boolean).join(', ');
+// ORCH-5663: a wake time that has passed reads "Due now", as the wait line does (ORCH-2523), never "Until" a time that is gone
+const calDueNow = t => !!calWake(t) && CAL().wakeDue(t, shown(t).status);
+const calUntil = t => !calWake(t) ? '' : calDueNow(t) ? 'Due now' : 'Until ' + CAL().time(calWake(t));
+const calUntilDay = (t, time = true) => (calDueNow(t) ? 'Due now, set for ' : 'Until ') + CAL().dayShort(CAL().dayOf(calWake(t))) + (time ? ', ' + CAL().time(calWake(t)) : '');
+const calLabel = t => [[typeof t.key === 'string' ? t.key : '', clean(t.title)].filter(Boolean).join(' '), calWord(t), name(t.owner), overdue(t) ? calWasDue(t) : calWake(t) ? calUntilDay(t) : dueText(t)].filter(Boolean).join(', ');
 const calKey = t => window.DashHelpers.keyTag(t, h);
 // A ticket as one line on a day: status icon, key and title, then time and person (with the status word on the phone).
 function calChip(t, o = {}) {
@@ -1430,7 +1457,7 @@ function calCard(t) {
 // A row of a day's whole list and of the phone groups (the master short row).
 const calRow = (t, fact, side = null) => ({key:typeof t.key === 'string' ? t.key : '', title:clean(t.title), href:href(t.id), fact:[spaceWord(t), fact].filter(Boolean).join(' · '), side, dataKey:'cal-row-' + t.id});
 const calLateRow = t => calRow(t, [name(t.owner), calWord(t), calWasDue(t)].filter(Boolean).join(' · '), chip('Late', 'danger'));
-const calDueRow = t => calRow(t, [name(t.owner), calWord(t), calWake(t) ? 'Waits until ' + CAL().time(calWake(t)) : CAL().time(t.due) ? 'Due ' + CAL().time(t.due) : ''].filter(Boolean).join(' · '),
+const calDueRow = t => calRow(t, [name(t.owner), calWord(t), calWake(t) ? (calDueNow(t) ? 'Due now, set for ' : 'Waits until ') + CAL().time(calWake(t)) : CAL().time(t.due) ? 'Due ' + CAL().time(t.due) : ''].filter(Boolean).join(' · '),
   calTone(t) === 'today' ? chip('Today', 'warning') : null);
 const calMore = (day, n) => h('button', {type:'button', className:'btn ghost xs cal-more', 'data-action':'cal-day', 'data-day':day, 'data-key':'cal-more-' + day}, '+' + n + ' more');
 const calNumText = day => CAL().num(day) === 1 ? '1 ' + CAL().dayShort(day).split(' ')[2] : String(CAL().num(day));
@@ -1482,7 +1509,7 @@ function calPhone(plan) {
     const days = w.days.filter(d => d.items.length);
     if (w.when === 'past' && plan.mode === 'month') {
       const ts = days.flatMap(d => d.items);
-      if (ts.length) out.push(calGroup('w' + w.mon, w.name === w.range ? w.range : w.name + ', ' + w.range, ts.map(t => calRow(t, [name(t.owner), calWord(t), (calWake(t) ? 'Until ' : 'Due ') + CAL().dayShort(CAL().dayOf(calWake(t) || t.due))].filter(Boolean).join(' · '))), true, 'done'));
+      if (ts.length) out.push(calGroup('w' + w.mon, w.name === w.range ? w.range : w.name + ', ' + w.range, ts.map(t => calRow(t, [name(t.owner), calWord(t), calWake(t) ? calUntilDay(t, false) : 'Due ' + CAL().dayShort(CAL().dayOf(t.due))].filter(Boolean).join(' · '))), true, 'done'));
       continue;
     }
     out.push(h('div', {className:'cal-pwk', 'data-key':'cal-pwk-' + w.mon}, h('h3', {}, w.name), w.name === w.range ? null : h('span', {className:'meta'}, w.range)));
@@ -1556,17 +1583,19 @@ function list() {
   if (ticketView === 'board' && tickets().length) return fragment(top, h('div', {'data-key':'board-wide'}, board()));
   if (ticketView === 'calendar' && tickets().length) return fragment(top, calendarView(visible));
   // W-022 C: under 900 px of page area the list is the compact rows (name, one line of state, the state mark at the
-  // right edge), never a table that scrolls sideways
+  // right edge), never a table that scrolls sideways. One form only (ORCH-5752): the other one, drawn and hidden, made
+  // every open and every refresh of the list twice as long.
   const narrow = pageNarrow() && !!window.UI?.shortGroup;
-  return fragment(top, narrow ? phoneList(visible, true) : fragment(ticketTable(visible), bulkBar(visible), window.UI?.shortGroup ? phoneList(visible) : null));
+  return fragment(top, narrow ? phoneList(visible) : fragment(ticketTable(visible), bulkBar(visible)));
 }
 // The width of the page area (the window less the menu and a panel beside it). The list is drawn again when the
 // area crosses 900 px (a panel opens, the menu folds, the window is resized): only then, so nothing loops.
+// An area that has no width yet (not laid out) counts as wide as the window.
 const LIST_NARROW = 900;
 let narrowShown = false, narrowWatch = null;
 function pageNarrow() {
   const area = typeof document === 'object' && document.getElementById ? document.getElementById('content') : null;
-  const narrowNow = () => { const w = area?.clientWidth || 0; return w > 0 && w < LIST_NARROW; };
+  const narrowNow = () => { const w = area?.clientWidth || globalThis.innerWidth || 0; return w > 0 && w < LIST_NARROW; };
   if (area && !narrowWatch && typeof ResizeObserver === 'function') {
     narrowWatch = new ResizeObserver(() => {
       if (narrowNow() !== narrowShown && String(location.hash || '').split('?')[0] === '#tickets' && ticketView === 'list') render();

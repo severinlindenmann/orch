@@ -1,8 +1,8 @@
 # Transcription: our own speech to text
 
-A small server (ours) that turns speech into text with a Whisper model running on our own machine, instead of
-sending voice to Deepgram. The relay uses it for phone and workspace voice when the admin sets it up; workspaces can
-also send long recordings (meetings) as encrypted jobs. API: `contracts/transcription-api.md`.
+A small server (ours) that turns speech into text with a Whisper model running on our own machine. It is the relay's
+only speech to text (ORCH-3437), for phone and workspace voice, once the admin sets it up; workspaces can also send
+long recordings (meetings) as encrypted jobs. API: `contracts/transcription-api.md`.
 
 ## What it runs
 
@@ -39,8 +39,8 @@ also send long recordings (meetings) as encrypted jobs. API: `contracts/transcri
    `orch-transcription token add ws_<id>` for a workspace that sends recordings itself. `token list`,
    `token remove <name>` (refused from the next request on; its jobs are deleted within a minute).
 5. Tell the relay: `PUT /admin/api/voice/service` with `{"url": "http://<private-network name>:8104", "token": "ort_…"}`
-   (relay admin token). From then on the relay sends voice to our service and never to Deepgram. `DELETE` the same
-   address to go back to Deepgram.
+   (relay admin token). From then on the relay sends voice to our service. `DELETE` the same address to turn
+   transcription off: the phone then uses its own speech recognition. Voice is never sent to another service.
 
 6. Workspaces with orch Companion (ORCH-2903), without typing an address or key in each: make one key for them,
    `orch-transcription token add workspaces`, and save it with the address on the relay admin page (Shared tools >

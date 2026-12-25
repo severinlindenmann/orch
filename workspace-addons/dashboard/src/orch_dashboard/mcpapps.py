@@ -42,7 +42,8 @@ MAX_DOMAINS = 16  # per list
 # One label: letters, digits and inner dashes; punycode (xn--) is refused so a look-alike name cannot pass as ASCII.
 _LABEL = r"(?!xn--)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _HOST = re.compile(rf"(?:\*\.)?{_LABEL}(?:\.{_LABEL})+")
-_TLD_NUM = re.compile(r".*\.[0-9]+")  # 10.0.0.1 and other number-only endings: an address, not a name
+# 10.0.0.1 and other endings that are a number: an address, not a name. A browser reads 0x7f.0x1 as 127.0.0.1.
+_TLD_NUM = re.compile(r".*\.(?:[0-9]+|0x[0-9a-f]*)")
 _LOCAL_END = (".localhost", ".local", ".internal", ".home.arpa", ".lan")
 
 NOT_FOUND = (404, b"not found", "text/plain; charset=utf-8", {})
