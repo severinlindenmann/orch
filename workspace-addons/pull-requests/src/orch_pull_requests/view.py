@@ -579,7 +579,10 @@ def build(
         every += [
             r
             for r in data["prs"].values()
-            if r.get("repo") == repo and r.get("number") in nums and r.get("state") == "OPEN" and not _queue_group(r)
+            if r.get("repo") == repo
+            and r.get("number") in nums
+            and r.get("state") == "OPEN"
+            and not _queue_group(r)
         ]
     queue = _queue_state(qrows, queue_alive, now)
     runs: list = []  # the live helper runs, read once and only when a red pull request with a ticket needs them

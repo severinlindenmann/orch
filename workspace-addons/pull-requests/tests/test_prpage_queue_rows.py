@@ -15,8 +15,11 @@ def table(v):
 
 def test_the_queues_own_group_pull_request_is_not_listed_or_counted(prws):
     add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}])
-    group = gql_pr(103, title="Merge queue: #1", checks=[
-        {"__typename": "CheckRun", "name": "suites", "status": "COMPLETED", "conclusion": "FAILURE"}])
+    group = gql_pr(
+        103,
+        title="Merge queue: #1",
+        checks=[{"__typename": "CheckRun", "name": "suites", "status": "COMPLETED", "conclusion": "FAILURE"}],
+    )
     group["headRefName"] = "orch-queue/develop-1798169755-505a95"
     poll.once(prws, fetch=FakeGitHub({"acme/app": [gql_pr(1), group]}))
     v = view.build(prws, running=True, queue_alive=True)
