@@ -73,17 +73,17 @@ fn takes_gzip(h: &HeaderMap) -> bool {
         })
 }
 
-struct Part {
+struct Part<'a> {
     bytes: Vec<u8>,
-    /// Sent as it is.
-    plain: bool,
+    /// The item these bytes are; none for the text between the items, which is sent as it is.
+    item: Option<&'a Value>,
 }
 
 /// The answer's JSON cut into its items and the text between them.
-fn parts(body: &Value) -> Vec<Part> {
+fn parts(body: &Value) -> Vec<Part<'_>> {
     let glue = |s: String| Part {
         bytes: s.into_bytes(),
-        plain: true,
+        item: None,
     };
     let Some(o) = body.as_object() else {
         return vec![glue(body.to_string())];
@@ -99,7 +99,7 @@ fn parts(body: &Value) -> Vec<Part> {
                     let comma = if n > 0 { "," } else { "" };
                     out.push(Part {
                         bytes: format!("{comma}{item}").into_bytes(),
-                        plain: holds_secret(item),
+                        item: Some(item),
                     });
                 }
                 out.push(glue("]".into()));
@@ -142,7 +142,8 @@ fn pack(parts: &[Part]) -> Vec<u8> {
     let mut z = Compress::new(Compression::default(), false);
     for p in parts {
         crc.update(&p.bytes);
-        match (!p.plain).then(|| squeeze(&mut z, &p.bytes)).flatten() {
+        let open = p.item.is_some_and(|i| !holds_secret(i));
+        match open.then(|| squeeze(&mut z, &p.bytes)).flatten() {
             Some(small) if small.len() < p.bytes.len() => out.extend(small),
             _ => store(&mut out, &p.bytes),
         }
@@ -153,19 +154,28 @@ fn pack(parts: &[Part]) -> Vec<u8> {
     out
 }
 
+/// How the compressor ends a full flush: the length of an empty stored block.
+const FLUSHED: [u8; 4] = [0, 0, 0xff, 0xff];
+
 /// `b` compressed alone (`z` starts empty) up to a byte boundary; None when the compressor gives up.
 fn squeeze(z: &mut Compress, b: &[u8]) -> Option<Vec<u8>> {
     z.reset();
     let mut out = Vec::with_capacity(b.len() / 2 + 64);
+    // A call that filled `out` leaves bytes waiting in the compressor. The next call may only hand those out and stop,
+    // with room left and the end of `b` not yet written: only a call with nothing waiting before it does the flush.
+    let mut waiting = false;
     loop {
         let read = z.total_in() as usize;
         z.compress_vec(&b[read..], &mut out, FlushCompress::Full)
             .ok()?;
-        // all read and room left over: the flush is complete
-        if z.total_in() as usize == b.len() && out.len() < out.capacity() {
-            return Some(out);
+        let full = out.len() == out.capacity();
+        if !full && !waiting && z.total_in() as usize == b.len() {
+            return out.ends_with(&FLUSHED).then_some(out);
         }
-        out.reserve(out.capacity().max(64));
+        if full {
+            out.reserve(out.capacity().max(64));
+        }
+        waiting = full;
     }
 }
 
@@ -211,6 +221,54 @@ mod tests {
             assert_eq!(open(&pack(&parts(&body))), body);
         }
         assert!(size(&[item(&long)]) < long.len() / 20);
+    }
+
+    /// Letters, digits and marks without a pattern, the same on every run.
+    fn random_text(n: usize) -> String {
+        let mut x = 0x2545_f491_4f6c_dd1d_u64;
+        (0..n)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (b'0' + (x >> 33) as u8 % 75) as char
+            })
+            .filter(|c| *c != '\\')
+            .collect()
+    }
+
+    /// The compressor closes a block about every 31 KB; an item that ends just behind one lost its end.
+    #[test]
+    fn an_item_that_ends_just_behind_a_block_reads_back_whole() {
+        let text = random_text(66_000);
+        let (mut broken, plain) = (vec![], Value::Null);
+        for n in (31_300..32_400).chain(62_900..64_300).step_by(7) {
+            let b = &text.as_bytes()[..n];
+            let part = |bytes: &[u8]| Part {
+                bytes: bytes.to_vec(),
+                item: Some(&plain),
+            };
+            let zip = pack(&[part(b), part(b"the next item")]);
+            let mut back = vec![];
+            let read = flate2::read::GzDecoder::new(&zip[..]).read_to_end(&mut back);
+            if read.is_err() || back != [b, b"the next item"].concat() {
+                broken.push(n);
+            }
+        }
+        assert!(broken.is_empty(), "{broken:?}");
+    }
+
+    /// One message full of links: every link once made the check copy the whole rest of the text (256 KB took 1.4 s in
+    /// a release build and far longer in a test build; now a few hundredths of a second here).
+    #[test]
+    fn a_text_full_of_links_is_checked_in_one_pass() {
+        let many = item(&"http://a ".repeat(256 * 1024 / 9));
+        let last = item(&("http://a ".repeat(256 * 1024 / 9) + "HTTPS://a/?k=1"));
+        let t = std::time::Instant::now();
+        assert!(!holds_secret(&many));
+        assert!(holds_secret(&last));
+        let took = t.elapsed();
+        assert!(took.as_secs() < 5, "{took:?}");
     }
 
     /// The attack itself: a sender repeats guesses of a secret next to it, in every place it can write to.

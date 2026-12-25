@@ -2067,13 +2067,15 @@ fn percent_decoded(b: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Where the next `http://` or `https://` link starts (any case).
+/// Where the next `http://` or `https://` link starts (any case). It stops at the first one and copies nothing, so
+/// going from link to link reads a text once, however many links it holds.
 fn link_start(s: &str) -> Option<usize> {
-    let l = s.to_ascii_lowercase(); // ASCII only: the byte positions stay the same
-    match (l.find("http://"), l.find("https://")) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    }
+    let b = s.as_bytes();
+    let at = |i: usize, p: &[u8]| {
+        b.get(i..i + p.len())
+            .is_some_and(|x| x.eq_ignore_ascii_case(p))
+    };
+    (0..b.len()).find(|&i| at(i, b"http://") || at(i, b"https://"))
 }
 
 /// The marks that end a sentence or close a bracket or quote around a link; they stay after "link".
