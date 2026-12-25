@@ -618,7 +618,8 @@ def add(
         def fn(s):
             _open(s)  # finished meanwhile
             for t in picked:
-                s["stage"][t["id"]] = st
+                if stage is not None or t["id"] not in s["stage"]:
+                    s["stage"][t["id"]] = st  # added again without --stage: it stays where the person put it
                 if t["id"] not in s["order"]:
                     s["order"].append(t["id"])
 
@@ -727,6 +728,8 @@ def move(
         elif st and s["stage"].get(tid) != st:
             s["stage"][tid], changed = st, True
         if before is not None:
+            if TODO_RE.match(bid):
+                _todo(s, bid)  # a to-do that is not there is refused, never kept in the order
             order = [x for x in s["order"] if x != tid]
             if bid not in order:
                 order.append(bid)
