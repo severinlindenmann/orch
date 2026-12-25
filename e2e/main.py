@@ -353,7 +353,7 @@ def main() -> int:
     ap.add_argument("--repo", required=True)
     ap.add_argument("--bins", default="")
     a = ap.parse_args()
-    import scenarios_ws, scenarios_addons, scenarios_pub, scenarios_rel, scenarios_misc, scenarios_v2, scenarios_phone_v3, scenarios_sim, scenarios_look, scenarios_sync, scenarios_factory, scenarios_lessons, scenarios_services, scenarios_usage, scenarios_queue, scenarios_auto, scenarios_people, scenarios_msgsig, scenarios_w2w, scenarios_fanout, scenarios_hard, scenarios_marketplace, scenarios_marketplace_git, scenarios_own_addon, scenarios_mac  # noqa: F401,E401
+    import scenarios_ws, scenarios_addons, scenarios_pub, scenarios_rel, scenarios_misc, scenarios_v2, scenarios_phone_v3, scenarios_sim, scenarios_look, scenarios_sync, scenarios_factory, scenarios_lessons, scenarios_services, scenarios_usage, scenarios_queue, scenarios_auto, scenarios_people, scenarios_msgsig, scenarios_w2w, scenarios_fanout, scenarios_hard, scenarios_marketplace, scenarios_marketplace_git, scenarios_own_addon, scenarios_mac, scenarios_story  # noqa: F401,E401
 
     ids = parts.select(a.what, REGISTRY, SMOKE, SMOKE_OFFLINE)
     for s in ids:

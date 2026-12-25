@@ -335,7 +335,7 @@ def _gh_plain(gh: str, args: list[str], timeout: int) -> subprocess.CompletedPro
         raise Refused("--merge needs the GitHub command line (gh) to read the pull request.") from None
 
 
-JSON_CHECKS = "state,isDraft,headRefOid,statusCheckRollup"
+JSON_CHECKS = "state,isDraft,baseRefName,headRefOid,statusCheckRollup"
 PASSED = ("SUCCESS", "SKIPPED", "NEUTRAL")
 
 
@@ -439,8 +439,8 @@ def checks(url: str) -> dict | None:
     """What GitHub says about a pull request now, read-only, with whatever login this process has:
     {"state": OPEN|MERGED|CLOSED, "head": <newest commit>, "green": <open, not a draft, checks passed>,
     "failed": <names of the failed checks once every check finished on an open pull request that is no draft,
-    else None>, "draft": <open and a draft>}. The quarantine workflow's checks do not count
-    (without_quarantine).
+    else None>, "draft": <open and a draft>, "base": <the branch it goes into, "" when not said>}. The
+    quarantine workflow's checks do not count (without_quarantine).
     None when it cannot be read (no gh, not signed in, no network): the caller then shows nothing."""
     gh = shutil.which("gh")
     if gh is None or not is_pr_url(url):
@@ -469,6 +469,7 @@ def checks(url: str) -> dict | None:
         "green": green,
         "failed": failed_names(rollup) if ready else None,
         "draft": data["state"] == "OPEN" and data.get("isDraft") is True,
+        "base": str(data.get("baseRefName") or ""),
     }
 
 

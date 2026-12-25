@@ -601,8 +601,10 @@ def next_seq(last, lines) -> int:
 
 
 def _ticket_lines(root: Path, m: dict) -> int:
-    """The chat lines of the ticket whose chat `m` is in (0 for General or a ticket of another workspace)."""
-    from orch import ticketchats
+    """The chat lines of the ticket whose chat `m` is in (0 for General or a ticket of another workspace). A
+    result is a line too, written only once it is sent (relay._record_phone_update): it counts already, or it
+    went out with the number of the line before it (ORCH-5919)."""
+    from orch import relay, ticketchats
 
     t = m.get("ticket") if isinstance(m.get("ticket"), dict) else {}
     tid = t.get("id")
@@ -611,9 +613,12 @@ def _ticket_lines(root: Path, m: dict) -> int:
     ):
         return 0
     try:
-        return len(ticketchats._chat_lines(root, tickets.load(root, tid)))
+        lines = len(ticketchats._chat_lines(root, tickets.load(root, tid)))
     except (Refused, OSError, ValueError, KeyError, TypeError):
         return 0
+    body = m.get("body") if isinstance(m.get("body"), dict) else {}
+    update = body.get("update") if isinstance(body.get("update"), dict) else {}
+    return lines + (update.get("kind") in relay.PHONE_CHAT_UPDATES)
 
 
 def _numbered(root: Path, m: dict) -> dict:

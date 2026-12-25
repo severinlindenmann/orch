@@ -107,11 +107,13 @@ def test_doctor_reports_the_broken_file(broken, run, monkeypatch, text):
 
 def test_an_index_from_before_learns_which_files_are_broken(broken, proj):
     tid, _, _ = broken(lambda good: "")
+    ticketindex._KEPT.clear()  # a new process: it writes what it read (ORCH-5741)
     ticketindex.rows(proj)
     ip = ticketindex.index_path(proj)
     data = json.loads(ip.read_text(encoding="utf-8"))
     del data["files"][tid]["broken"]  # an entry written by an orch before ORCH-2019
     ip.write_text(json.dumps(data), encoding="utf-8")
+    ticketindex._KEPT.clear()
     assert ticketindex.broken(proj) == [f"{tid}.json"]
 
 
