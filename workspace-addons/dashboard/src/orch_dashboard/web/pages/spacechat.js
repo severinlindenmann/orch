@@ -11,7 +11,7 @@
 const SC_KEY = 'orch.space.panes';
 const SC_MAX_PANES = 3;
 const SC_TEXT_MAX = 20000;
-const scUi = {mounted:new Map(), boxes:new Map(), draft:new Map(), cards:new Map(), leads:new Map()};
+const scUi = {mounted:new Map(), boxes:new Map(), cards:new Map(), leads:new Map()};
 const scArr = v => Array.isArray(v) ? v : [];
 
 // ---- layout (kept per browser and space)
@@ -171,16 +171,20 @@ function scNotOn(d, x, words, slim = false) {
 
 // ---- the message box (kit composer, kept per session so a draft and its files stay across redraws)
 function scComposer(sid, x, label, i = 0) {
-  const key = sid + ':' + x.s + ':' + i;  // one box per pane (the same helper may show in two)
-  const was = scUi.boxes.get(key);
-  if (was) return was;
-  const root = h('div', {className:'live-msg', 'data-key':'space-msg-' + x.s + '-' + i, 'data-toast-clear':''});
+  const key = sid + ':' + x.s + ':' + (x.tid || '') + ':' + i;  // one box per pane (the same helper may show in two)
+  const was = scUi.boxes.get(key), mine = x.tid || key;  // ORCH-4701: the words typed are the ticket's one draft (onechat.js)
+  if (was) {
+    const f = was.scComposer?.field, words = liveMsgDraft.get(mine) || '';
+    if (f && f !== document.activeElement && f.value !== words) f.value = words;
+    return was;
+  }
+  const root = h('div', {className:'live-msg composer-pill', 'data-key':'space-msg-' + x.s + '-' + i, 'data-toast-clear':''});
   const box = typeof FEEDBACK_BOX === 'object' ? FEEDBACK_BOX : {};
   const composer = window.UI.composer(root, {...box, voice:false, layout:'row', interrupt:false, enterSends:true, optimistic:true, sendingText:'',
     label:'Message to ' + label, placeholder:x.s === 'lead' ? 'Tell the lead helper what you need' : 'Message the helper on ' + (x.key || 'this ticket'),
-    attachLabel:'Add files', sendStyle:'primary', sendLabel:'Send', maxLength:SC_TEXT_MAX, emptyError:'Write something or add a file.', dropLabel:'Drop to add to the message',
-    draft:scUi.draft.get(key) || '', onDraft:v => { if (v) scUi.draft.set(key, v); else scUi.draft.delete(key); },
-    fieldAttrs:{'data-sc-text':x.s}, sendAttrs:{'data-key':'space-msg-send'},
+    attachLabel:'Add files', sendStyle:'outline', sendLabel:'Send', maxLength:SC_TEXT_MAX, emptyError:'Write something or add a file.', dropLabel:'Drop to add to the message',
+    draft:liveMsgDraft.get(mine) || '', onDraft:v => oneDraft(mine, v, root.scComposer?.field || null),
+    fieldAttrs:{'data-sc-text':x.s, 'data-live-msg-text':mine}, sendAttrs:{'data-key':'space-msg-send'},
     onSend:message => scSend(sid, x.s, message)});
   root.scComposer = composer;
   scUi.boxes.set(key, root);
@@ -255,7 +259,7 @@ async function scAnswer(b) {
 async function scStart(sid, s, btn) {
   if (btn) btn.disabled = true;
   const starter = window.UI?.startStarter;
-  const r = await (starter ? starter.start(s, [['run.start', {ticket:s}]]) : act('run.start', {ticket:s}));
+  const r = await (starter ? starter.start(s, [['run.start', {ticket:s}]], startSend) : act('run.start', {ticket:s}));
   if (btn) btn.disabled = false;
   if (r?.queued) window.orch.toast('The ticket waits in line for a free helper place.', 'info');
   else if (r && !r.ok && !r.again) window.orch.toast(r.text || 'The helper did not start. Try again.', 'error');

@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use orch_relay::speech::{self, Aura, FakeSpeaker, Settings, Speaker};
+use orch_relay::speech::{self, Aura, FakeSpeaker, Settings, SpeakError, Speaker};
 use orch_relay::{store, util};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -258,12 +258,15 @@ async fn admin_switch_and_deepgram_failure() {
         (503, "tts_off".into())
     );
     speech::set_enabled(&r.t.app.db.lock().unwrap(), true).unwrap();
-    *r.sp.result.lock().unwrap() = Err("boom".into());
+    *r.sp.result.lock().unwrap() = Err(SpeakError {
+        message: "boom".into(),
+        unpaid: true,
+    });
     assert_eq!(
         r.get(&id, None, 10.0, "auto").await.unwrap_err(),
         (502, "tts_failed".into())
     );
-    assert_eq!(r.used(), 0.0, "a failed generation costs nothing");
+    assert_eq!(r.used(), 0.0, "a refused generation costs nothing");
 }
 
 #[test]

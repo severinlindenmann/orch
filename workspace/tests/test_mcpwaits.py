@@ -106,9 +106,11 @@ def test_after_the_time_the_helper_goes_on_and_does_not_wait_again(ws, door, web
     got = ask(door, "docs", tool("read"))[1][0]
     assert "needs a person to sign in again" in json.dumps(got) and "at-1111" not in json.dumps(got)
     assert mcpwaits.rows(ws)[0]["waits"][0]["waiting"] is False  # the notice stays, in other words
+    # a second wait would take 30 s; a slow computer alone never needs that long
+    monkeypatch.setattr(mcpwaits, "WAIT", 30)
     began = time.monotonic()
     ask(door, "docs", tool("read"))
-    assert time.monotonic() - began < 0.25
+    assert time.monotonic() - began < 15
     _sign_in(ws)
     assert mcpwaits.rows(ws) == []
     assert ask(door, "docs", tool("read"))[1][0]["result"] == {"content": []}

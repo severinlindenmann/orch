@@ -575,6 +575,15 @@ test('R4 A: a written comment makes Keep working the filled button, so Close it 
   assert.match(noBtn.textContent, /Keep working with your note/);
 });
 
+test('ORCH-5893: a pull request not merged yet: Later is the suggested button, Close it stays there and is not', () => {
+  const {host, d, noBtn, okBtn} = deck([check('a', {checkSuggest: 'wait', then: 'x', left: {tone: 'warn', title: 'Pull request #12 is not merged yet'}}), check('b', {checkSuggest: 'ok'})]);
+  const later = () => host.querySelector('.swipe-later');
+  assert.equal(later().classList.contains('suggested'), true);
+  assert.match(later().textContent, /Suggested/);
+  assert.equal(noBtn.classList.contains('suggested') || okBtn.classList.contains('suggested'), false);
+  assert.equal(okBtn.hidden, false); assert.notEqual(okBtn.getAttribute('aria-disabled'), 'true');
+});
+
 test('Reviewer mode propose: the card says what the Reviewer proposes', () => {
   const {host} = deck([check('a', {proposal: {verdict: 'back', why: 'a part is open'}, suggest: 'no'}), check('b')]);
   assert.ok(host.querySelectorAll('.swipe-why').some(n => n.textContent === 'The Reviewer proposes to send it back: a part is open'));
@@ -596,6 +605,7 @@ test('decision first: You decide, If you wait and What matters lead the card; li
   assert.equal(card.children.indexOf(box), card.children.indexOf(head) + 1, 'the facts come right under the decision');
   const more = card.querySelector('.swipe-more');
   assert.ok(more, 'one More menu');
+  assert.ok(more.matches('.menu.menu-layer') && more.querySelector('.menu-pop'), 'it opens in the top layer, inside the screen (ORCH-5705)');
   assert.deepEqual(more.querySelectorAll('.menu-item').map(words).map(s => s.trim()), ['Mockup', 'Open']);
   assert.equal(card.querySelector('.swipe-foot-row').children.filter(x => x.tag === 'a').length, 0, 'no loose link buttons');
   assert.ok(host.querySelector('.swipe-act.ok'), 'the answers stay in the bar');
@@ -989,6 +999,12 @@ test('ORCH-3775: results count in plain words (no yes-word), one line per kind o
   assert.deepEqual(tallyLines(host), ['2 look good', '1 not done']);
   assert.doesNotMatch(host.querySelector('.swipe-done').textContent, /approv/i);
   assert.ok(noBtn);
+});
+test('ORCH-5634: a result closed with Close it counts as closed, never as "looks good"; a draft keeps its word', async () => {
+  const {host, okBtn} = deck([check('a'), draft('b')]);
+  okBtn.click(); await wait(160);
+  host.querySelector('.swipe-act.ok').click(); await wait(160);
+  assert.deepEqual(tallyLines(host), ['1 looks good', '1 closed']);
 });
 test('ORCH-3775: the finish card words of widgets.js hold no yes-word', () => {
   const src = readFileSync(new URL('../static/widgets.js', import.meta.url), 'utf8');
