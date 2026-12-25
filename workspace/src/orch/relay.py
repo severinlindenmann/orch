@@ -25,6 +25,7 @@ from orch import (
     harness,
     history,
     keystore,
+    msgsummary,
     net,
     people,
     personid,
@@ -4738,6 +4739,7 @@ def _continue(
             # ORCH-2551: the one way to answer in Chat, the same line as the helper's first prompt. With
             # several people it reaches the phones of the person who wrote this message, nobody else's.
             f'To answer in Chat: orch chat reply "<answer>" --ticket {tid} --reply-to {mid}. '
+            f"{msgsummary.HINT} "
             "You are this workspace's helper: you may make tickets, notes and answers, never sign, approve, "
             "close or delete anything.)"
         )
