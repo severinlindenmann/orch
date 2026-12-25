@@ -163,7 +163,7 @@ test('Sync card: open Backup settings, pick On this computer only, review, Save,
       await page.locator('[data-key="sync-line"]').filter({hasText: 'Backup is off: no copy is kept.'}).waitFor();
       const row = page.locator('[data-key="addon-detail-switch"]');
       await row.getByText('Choose below where to keep a copy.').waitFor();
-      assert.doesNotMatch(await page.locator('[data-key="settings-addon-detail"]').innerText(), /Backup is on|Keeps a copy/);
+      assert.doesNotMatch(await page.locator('[data-key="settings-addon-detail"]').innerText(), /(Backup|Sync) is on|Keeps a copy/);  // the sample data calls it Sync
       await shot(page, page.locator('[data-key="settings-addon-detail"]'), `no-place-${width}`);
       assert.equal(await noSideways(page), true, `no-place-${width}: no sideways scroll`);
       assert.deepEqual(errors, []);
