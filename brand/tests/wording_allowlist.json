@@ -49,7 +49,7 @@
  "workspace-addons/factory/src/orch_factory/flow.py": {
   "agent": 2
  },
- "workspace-addons/insights/src/orch_insights/collector.py": {
+ "workspace/src/orch/collect_streamjson.py": {
   "Agent": 1
  },
  "workspace-addons/lessons/src/orch_lessons/store.py": {

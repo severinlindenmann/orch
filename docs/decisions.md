@@ -545,6 +545,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   quiet minutes. A helper that only waits for GitHub, the merge queue or a review does not count in
   `workspace.auto_max`. The load hold ends when the 1-minute load is back under the limit, and Monitor's overload
   rule clears at 0.8 per core instead of 0.5. A start on a closed ticket is refused in plain words, never put in line.
+- 2026-12-22 (ORCH-4795, owner pick A on ORCH-4746): **Insights is the Work tab of Usage.** Usage has two tabs: Accounts
+  (opens first) and Work, read only when it is opened. The health check is on Skills; recording, sharing and deleting a
+  ticket's details are in Settings, This workspace, and belong to orch itself (the `insights.*` settings keep their names
+  and values). Insights ends as an add-on. A workspace that had only Insights gets one row on Home; orch never turns
+  Usage on by itself.
 - 2026-12-22 (ORCH-4652, part of ORCH-4528, owner): **the dispatcher may fill Ready from Backlog, off by default.** With
   `workflow.ready_low` set (0 = off) and fewer tickets than that ready to start, one pass moves up to
   `workflow.ready_fill` (default 8) from Backlog to Ready. It skips a person's ticket, titles that start with later,

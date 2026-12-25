@@ -1490,7 +1490,7 @@ def kind_human():
 
 
 # --- proposals (proposal.md) -----------------------------------------------------------------------------------------
-CHECKUP_ALLOWED = {("record", "query"), ("record", "tail"), ("record", "counts"), ("insights", "propose"), ("ticket", "list"),
+CHECKUP_ALLOWED = {("record", "query"), ("record", "tail"), ("record", "counts"), ("skills", "propose"), ("ticket", "list"),
                    ("ticket", "show"), ("conn", "list"), ("log", None), ("check", None)}
 SHELL_META = re.compile(r"[;&|`$<>\\\n(){}*?~]")
 
@@ -1525,7 +1525,7 @@ def change_sha256(change):
 
 
 def proposal_from_draft(draft, ctx):
-    """`orch insights propose` builds the stored proposal; the agent's draft supplies only its own fields. 'refused:<why>'."""
+    """`orch skills propose` builds the stored proposal; the agent's draft supplies only its own fields. 'refused:<why>'."""
     if _msgs(_w("proposal", "draft"), draft):
         return "refused:invalid"
     if ctx.get("checkup") is None:

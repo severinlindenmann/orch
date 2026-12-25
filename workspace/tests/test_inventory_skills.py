@@ -89,12 +89,12 @@ def test_counts_carry_the_inventory_and_list_unused_items(proj, capsys):
     assert {i["kind"] for i in only["items"]} == {"mcp"} and only["inventory"]["skills"]
 
 
-def test_insights_measures_connected_services_from_the_counts(proj, capsys):
-    """With the list in the counts, the Connected services tile is a number, not "Not measured yet"."""
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "workspace-addons" / "insights" / "src"))
-    from orch_insights.overview import build_overview
+def test_usage_measures_connections_from_the_counts(proj, capsys):
+    """With the list in the counts, Usage shows the connections, not "Not measured yet"."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "workspace-addons" / "usage" / "src"))
+    from orch_usage.lists import build
 
     (proj / ".mcp.json").write_text(json.dumps({"mcpServers": {"drive": {"command": "npx"}}}))
-    view = build_overview(counts(capsys))
+    view = build(counts(capsys))
     assert "error" not in view, view
-    assert view["tabs"]["connections"] == {"count": 1, "known": True}
+    assert view["connections_known"] and [c["name"] for c in view["connections"]] == ["Drive"]

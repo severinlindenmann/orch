@@ -1,4 +1,4 @@
-"""Opening a page (dashboard, Insights) from the CLI: the one-time launch token, the resume cookie that
+"""Opening the dashboard from the CLI: the one-time launch token, the resume cookie that
 keeps an open tab logged in across a restart, the browser opener and the update status the page shows.
 
 This is the login of a page session: the person opens the page from orch, the token in the link's fragment
@@ -27,21 +27,7 @@ def key_dir(root: Path, create: bool = True) -> Path:
     return orch_home.key_dir(root, create=create)
 
 
-LAUNCH_SERVERS = ("dashboard", "insights")
-_ALWAYS_SHIPPED = ("dashboard",)  # every other launch server needs its add-on shipped by this orch
-
-
-def launch_server_ok(server) -> bool:
-    """A launch server orch can start a page session for: the dashboard as before; any other one
-    (Insights) only once this orch ships its add-on (addons.SHIPPED_ADDONS: a shipped manifest), never on the
-    name alone."""
-    if server not in LAUNCH_SERVERS:
-        return False
-    if server in _ALWAYS_SHIPPED:
-        return True
-    from orch import addons
-
-    return server in addons.SHIPPED_ADDONS
+LAUNCH_SERVERS = ("dashboard",)  # the page servers orch can start a page session for
 
 
 def is_test_workspace(root: Path) -> bool:
@@ -151,7 +137,7 @@ def write_launch_token(
     `life` seconds). Returned to the code that opens the browser at `#launch=<token>` (a URL fragment) or, for
     a person, printed by `orch start --print-launch-url`; never logged. On None, `why` gets the reason a
     person can act on (the orch folder refused), when there is one."""
-    if not launch_server_ok(server):
+    if server not in LAUNCH_SERVERS:
         raise Refused("Unknown page server.")  # a local or marketplace add-on never gets a launch token
     try:
         d = orch_home.key_dir(root)
@@ -171,7 +157,7 @@ def consume_launch_token(root: Path, server: str, token: str) -> bool:
     read. A wrong token leaves it (ORCH-3724): any well-formed POST /session used to burn the person's
     pending one-time link, which then said "already used". Guessing stays hopeless (144 random bits, a short
     life)."""
-    if not launch_server_ok(server):
+    if server not in LAUNCH_SERVERS:
         return False
     try:
         d = orch_home.key_dir(root, create=False)

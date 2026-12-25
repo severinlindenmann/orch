@@ -850,6 +850,11 @@ SETTING_CHOICES = {
     "workflow.dispatcher": ("on", "off"),
     "workflow.sort": ("suggest", "off"),
     "diag.report_tickets": ("on", "off"),
+    # This workspace > What helpers did (ORCH-4795): the values of orch.config RETENTION_ALLOWED and the two switches
+    "insights.keep_days": ("30", "90", "365"),
+    "insights.max_mb": ("512", "1024", "2048", "4096"),
+    "insights.share_counts": ("on", "off"),
+    "insights.share_names": ("on", "off"),
     # Your helper > Model for each kind of work: "auto" = orch picks from the ticket's text
     **{f"notify.{k}": ("on", "off") for k in ("questions", "budget", "logins")},
     **{
@@ -891,6 +896,13 @@ def _setting_set(a):
     else:
         raise BadRequest("This setting cannot be changed here.")
     return ["config", "set", key], [], [v]
+
+
+def _record_delete(a):
+    """This workspace > What helpers did (ORCH-4795): delete what one ticket's helpers did, step by step; the ticket
+    and the counts stay. `orch record delete-detail <ticket>`, a person's own decision."""
+    _only(a, ("ticket",))
+    return ["record", "delete-detail", _tid(a.get("ticket"))], [], []
 
 
 ASK_WHEN_LINES, ASK_WHEN_LINE = 30, 200
@@ -2178,6 +2190,15 @@ def _addon_set(a):
     return (["addon", "add", name], ["--yes"], []) if a["on"] else (["addon", "remove", name], [], [])
 
 
+def _addon_dismiss(a):
+    """Home's row about an add-on that became part of another one (ORCH-4795), Not now: it never comes back."""
+    _only(a, ("name",))
+    name = a.get("name")
+    if not (isinstance(name, str) and ADDON.fullmatch(name)):
+        raise BadRequest("That is not an add-on.")
+    return ["addon", "dismiss", name], [], []
+
+
 def _addon_uninstall(a):
     """Uninstall an add-on: `orch addon uninstall <name>` (the same CLI path as the terminal)."""
     _only(a, ("name",))
@@ -2893,6 +2914,7 @@ OPS = {
     "workspace.propose": _workspace_propose,
     "addon.set": _addon_set,
     "addon.uninstall": _addon_uninstall,
+    "addon.dismiss": _addon_dismiss,
     "share.set": _share_set,
     "private.move": _private_move,
     "private.allow": _private_allow,
@@ -2920,6 +2942,7 @@ OPS = {
     "review.undo": _review_undo,
     "live.set": _live_set,
     "setting.set": _setting_set,
+    "record.delete": _record_delete,
     "askwhen.set": _ask_when_set,
     "askwhen.reset": _ask_when_reset,
     "diag.set": _diag_set,

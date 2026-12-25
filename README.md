@@ -323,9 +323,8 @@ Turn one on with `orch addon add <name>`, off with `orch addon remove <name>`. `
 | 🧠 | **lessons** | Helpers remember what they learned here |
 | 📥 | **context** | Mails, notes and pasted text kept here, linked to tickets; you decide where each one goes (preview) |
 | 📈 | **monitor** | Watches this computer's processor, memory and disks and the programs helpers start ([guide](docs/monitor.md)) |
-| 📊 | **insights** | What your helpers used in the last 30 days |
-| 💳 | **usage** | The accounts your helpers spend on, their limits and order |
-| 🛠️ | **skills** | Everything your helpers get here, and what is turned off |
+| 💳 | **usage** | The accounts your helpers spend on, their limits and order, and what the helpers did |
+| 🛠️ | **skills** | Everything your helpers get here, what is turned off, and a health check |
 | ⚙️ | **services** | Keep background jobs running (a web preview, a watcher) |
 | 🌐 | **browse** | Helpers read public web pages in a private browser |
 | 🗒️ | **personal** | Your notes, meetings, calendar and mail, shared with helpers only by your rules (preview) |

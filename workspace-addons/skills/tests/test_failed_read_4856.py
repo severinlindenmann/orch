@@ -35,6 +35,7 @@ const ctx = vm.createContext({document, window, Node: N, location: {href: 'http:
     return {ok: +status < 400, status: +status, text: async () => body, json: async () => JSON.parse(body)};
   }});
 vm.runInContext(fs.readFileSync(kit, 'utf8'), ctx);
+vm.runInContext(fs.readFileSync(page.replace('skills.js', 'health.js'), 'utf8'), ctx);  // index.html loads it first
 vm.runInContext(fs.readFileSync(page, 'utf8'), ctx);
 setTimeout(() => process.stdout.write(JSON.stringify({text: ids['error-text'].textContent, shown: !ids.error.hidden, loaded: !ids.loaded.hidden})), 30);
 """

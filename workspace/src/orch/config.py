@@ -478,7 +478,7 @@ def _reserved(
     return value if isinstance(value, bool) or not positive or value > 0 else default
 
 
-# Retention settings (Insights > Settings): a number, not a switch. A file value is snapped DOWN to the
+# Retention settings (Settings, This workspace): a number, not a switch. A file value is snapped DOWN to the
 # allowed list and never below the floor (30 days / 512 MB), so an edit of config.toml can never make
 # pruning delete nearly the whole record.
 RETENTION_DEFAULTS = {"insights.keep_days": 90, "insights.max_mb": 2048}
@@ -677,11 +677,6 @@ def insights_value(root: Path, setting: str) -> bool | int:
 def insights_text(value: bool | int) -> str:
     """How a value is written in a command: on/off, or the number."""
     return ("on" if value else "off") if isinstance(value, bool) else str(value)
-
-
-def insights_target(setting: str, value: bool | int) -> str:
-    """`key=value`: still named by the Insights page (removed with the page's own clean-up)."""
-    return f"{setting}={insights_text(value)}"
 
 
 def _same_text(setting: str, text: str, current: bool | int) -> bool:

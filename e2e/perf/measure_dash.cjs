@@ -50,7 +50,7 @@ const PAGES = [
   ['One ticket', '#ticket/' + ticketId],
   ['Focus', '#addon/focus'],
   ['Factory', '#addon/factory'],
-  ['Insights', '#addon/insights'],
+  ['Usage', '#addon/usage#work'],
 ];
 // --addons: every page a person opens from the menu (ORCH-3584)
 const CORE = [

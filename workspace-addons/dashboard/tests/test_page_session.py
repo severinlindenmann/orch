@@ -575,6 +575,8 @@ def test_update_result_is_shown_to_a_session_once(live):
 
 TID = "t_abcdef"
 ACT_ARGS = {
+    "addon.dismiss": {"name": "insights"},
+    "record.delete": {"ticket": "t_abcdef"},
     "copies.ask-update": {"ticket": "t_abcdef"},
     "link.extend": {"id": "f_abc", "days": 3},
     "link.stop": {"id": "f_abc"},

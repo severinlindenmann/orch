@@ -63,7 +63,7 @@ def test_the_merge_queue_fails_on_failed_reads_and_regressions_only():
 
 def test_every_menu_addon_page_is_measured():
     pt = _page_times()
-    assert {"factory", "files", "insights", "skills", "usage", "focus"} <= set(pt.PAGE_ADDONS)
+    assert {"factory", "files", "skills", "usage", "focus"} <= set(pt.PAGE_ADDONS)
     script = (PERF / "measure_dash.cjs").read_text(encoding="utf-8")
     for page in ("#docs", "#settings", "#chat", "#review", "#home"):
         assert f"'{page}'" in script

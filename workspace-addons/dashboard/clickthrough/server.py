@@ -190,7 +190,6 @@ def seed() -> dict:
         "sync",
         "automation",
         "browse",
-        "insights",
         "skills",
         "usage",
     ]

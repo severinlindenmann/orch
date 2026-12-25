@@ -48,7 +48,7 @@ sys.path.insert(0, str(HERE))
 
 import baseline  # noqa: E402  (the same seeding and dashboard measuring as the baseline table)
 
-PAGES_ADDONS = ("dashboard", "focus", "factory", "insights")
+PAGES_ADDONS = ("dashboard", "focus", "factory", "usage")
 # R8.3: fail only on a regression of more than 30% against develop. Below the floor a difference is runner noise.
 REGRESSION = 1.3
 FLOOR_SECONDS = 0.2

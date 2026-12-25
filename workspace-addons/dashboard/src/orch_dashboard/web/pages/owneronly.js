@@ -29,6 +29,7 @@ const OWNER_CONTROLS = [
   ['[data-live-here-run], [data-live-run], [data-live-job-allow]', 'chat.term'],
   ['[data-key^="review-switch-"]', 'reviewer.set'],
   ['[data-key^="addons-on-"], [data-action="addon-catalog"]', 'addon.set'],
+  ['[data-key^="need-core:moved:"] button', 'addon.dismiss'],
   ['[data-chat-key="show"], [data-chat-key="copy"], [data-chat-key^="delete"], [data-chat-key="undo"]', 'chat.key.show'],
   ['[data-key^="role-setting-"] button, [data-key^="role-setting-"] select, [data-key^="role-setting-"] input', 'schedule'],
   ['[data-browse-act="open"], [data-browse-act="add"], [data-browse-act="confirm"], [data-browse-act="remove"]', 'browse.take'],

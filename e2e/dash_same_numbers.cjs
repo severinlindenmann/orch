@@ -13,7 +13,7 @@
 //   - Helpers (Home): the summary equals the rows, a ticket marked Working with no process has no row, and the
 //     step of a helper equals the core's step (a won't-do task counts) and the ticket page's tasks;
 //   - the ticket page: its progress line equals its task rows, and a task that will not be done says "Won't do";
-//   - Insights (its own server, the core's Stuck count): never "All good" beside "Blocked now" above 0.
+//   - the Work part of Usage (its own server, the core's Stuck count): "Blocked now" lists as many as it says.
 // The state is the shared fake workspace of the dashboard tests (state-chat-settings.json) with Review cards added.
 // Real dashboard web files in Chromium (own browser, mock keychain), every request answered in memory.
 // usage: [PW_DIR=..] [SHOTS_DIR=..] node --test e2e/dash_same_numbers.cjs
@@ -68,7 +68,7 @@ function makeState() {
   const failed = s.tickets.find(t => t.key === 'PIL-81');
   Object.assign(failed, {status: 'waiting', waiting_on: {kind: 'external', ref: 'Not logged in', start: true}, questions: []});
   // #2385: a step whose check failed twice in a row (stuck.py helper:failing): a row of Home's Needs you, so the core's
-  // number counts it too (Focus, Insights and `orch counts` said less than Home while something was stuck)
+  // number counts it too (Focus, Usage and `orch counts` said less than Home while something was stuck)
   const failing = s.tickets.find(t => t.key === 'PIL-55');
   const run = at => ({type: 'command', ref: 'make check', exit: 1, at});
   failing.checklist = [{id: 'c1', text: 'Check the backups', evidence: [run('2026-11-13T08:00:00Z'), run('2026-11-13T08:05:00Z')]}];
@@ -311,22 +311,21 @@ test('same numbers: every page shows the same count, date and state for the same
     noise('phone menu button', /\d/.test(phoneChrome.menuButton) ? phoneChrome.menuButton : '');
     await phone.close();
 
-    // ---- ORCH-476: Insights on its own fixture server; "Blocked now" is the core's Stuck count (one stuck ticket)
+    // ---- ORCH-476: Usage on its own fixture server; "Blocked now" is the core's Stuck count (one stuck ticket)
     const {start: startFixture} = require('./focus_insights_shots.cjs');
-    const ins = await startFixture('workspace-addons/insights', 'e2e/focus_insights/insights_server.py', 'insights-same');
-    let insights;
+    const ins = await startFixture('workspace-addons/usage', 'e2e/focus_insights/usage_server.py', 'usage-same');
+    let work;
     try {
       const ic = await browser.newContext({viewport: {width: 1280, height: 900}});
       const ip = await ic.newPage();
-      ip.on('pageerror', e => errors.push('insights: ' + String(e).slice(0, 160)));
-      await ip.goto(ins.base + '/');
-      await ip.waitForFunction(() => /Blocked now/.test(document.getElementById('team-stats')?.innerText || '') && !document.getElementById('health')?.hidden, null, {timeout: 30_000});
-      insights = await ip.evaluate(() => {
-        const tile = [...document.querySelectorAll('#team-stats > *')].find(e => /Blocked now/.test(e.innerText));
-        return {stuck: tile ? Number((/(\d+)/.exec(tile.innerText.replace('Blocked now', '')) || [])[1]) : null,
-          health: document.getElementById('health').innerText.trim(), cards: document.querySelectorAll('#needs > *').length};
+      ip.on('pageerror', e => errors.push('usage: ' + String(e).slice(0, 160)));
+      await ip.goto(ins.base + '/#work');
+      await ip.waitForFunction(() => /Blocked now/.test(document.getElementById('week')?.innerText || ''), null, {timeout: 30_000});
+      work = await ip.evaluate(() => {
+        const head = [...document.querySelectorAll('#week .list-row.is-head')].find(e => /Blocked now/.test(e.innerText));
+        return {stuck: Number((/(\d+)/.exec(head.innerText.replace('Blocked now', '')) || [])[1] || 0), rows: document.querySelectorAll('#week .badge.attn').length};
       });
-      await ip.screenshot({path: path.join(OUT, 'insights.png')});
+      await ip.screenshot({path: path.join(OUT, 'usage-work.png')});
       await ic.close();
     } finally { ins.stop(); }
 
@@ -381,9 +380,8 @@ test('same numbers: every page shows the same count, date and state for the same
     if (byWord('Done') !== prog.done || byWord("Won't do") !== prog.wont_do || byWord('Working') !== prog.doing) problems.push(`ticket page PIL-2: task rows ${JSON.stringify(tasksPage.words)} do not match its progress "${tasksPage.line}"`);
     if (tasksPage.skipped) problems.push('ticket page PIL-2: says "skipped"; the word is "Won\'t do"');
     if (pil80.status !== 'active' || state.counts.tickets[pil80.id].helper !== null) problems.push('PIL-80: the core gives a ticket with no process a helper');
-    if (insights.stuck !== 1) problems.push(`Insights: "Blocked now" says ${insights.stuck}, the core counts 1 stuck ticket`);
-    if (insights.stuck && /All good/.test(insights.health)) problems.push(`Insights: "${insights.health}" beside "Blocked now ${insights.stuck}"`);
-    else if (insights.stuck && int(insights.health) < insights.stuck) problems.push(`Insights: "${insights.health}" counts fewer than the ${insights.stuck} stuck`);
+    if (work.stuck !== 1) problems.push(`Usage: "Blocked now" says ${work.stuck}, the core counts 1 stuck ticket`);
+    if (work.rows !== work.stuck) problems.push(`Usage: "Blocked now ${work.stuck}" lists ${work.rows}`);
     assert.deepEqual(errors, [], 'page errors');
     assert.deepEqual(problems, [], 'screenshots in ' + OUT);
     return;

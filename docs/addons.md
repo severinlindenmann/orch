@@ -13,8 +13,7 @@ publish and relay are built into orch (no separate package) but are also off unt
 | pull-requests | Open pull requests with their checks on each ticket; merge when green and the merge queue |
 | files | Browse and search every file in the workspace |
 | lessons | Helpers remember what they learned here |
-| insights | See what your helpers used in the last 30 days |
-| usage | The accounts your helpers spend on, their limits and order |
+| usage | The accounts your helpers spend on, their limits and order, and what the helpers did |
 | skills | Everything your helpers get here, and what is turned off |
 | services | Keep background jobs (a web preview, a watcher) running |
 | browse | Helpers read public web pages in a private browser |
@@ -207,18 +206,6 @@ $ orch start                        # the watcher wakes your agent when you answ
 $ orch factory list                 # orders and what waits for you
 ```
 
-## Insights
-
-A read-only page that shows, for the last 30 days, how often your helpers used skills, connected services and keys, and
-where they failed. It never shows a key. Its **Health check** card lets a helper propose fixes; nothing changes until you
-press **Accept**, and **Undo** takes it back.
-
-```sh
-$ orch addon add insights --yes
-$ orch insights open               # opens the page; --no-open only prints the address
-$ orch insights status
-```
-
 ## Usage
 
 Every place your helpers can spend is an **account**: a subscription, or an API credit. Each has one or two limits (in %
@@ -231,6 +218,7 @@ $ orch usage list
 $ orch usage limit <account> 70%
 $ orch usage order <account> 1
 $ orch usage history
+$ orch usage week                   # done in the last 7 days, and what is blocked now
 ```
 
 A helper asks `orch usage ask <kind of work>` before heavy work; with "No room" it waits and says so on the ticket.
@@ -249,6 +237,11 @@ A helper asks `orch usage ask <kind of work>` before heavy work; with "No room" 
   days, and only while nobody changed the rule since).
 - **At most one plain box** stands above the accounts. When every account is full it says until when ("All 3 accounts
   are full until today 21:53"), that helpers wait and go on by themselves, and offers Add an API key.
+
+The page has two tabs. **Accounts** is the list above. **Work** shows what the helpers did: tickets, helper time and cost
+by person, the last 7 days, what is blocked now, and which skills, connections and keys were used in the last 30 days. It
+never shows a key. What is recorded, for how long, and what the counts may share is in Settings, This workspace. (This was
+the Insights add-on.)
 
 ## Skills
 
@@ -272,7 +265,11 @@ $ orch addon add skills --yes
 $ orch skills list
 $ orch skills off <id>
 $ orch skills history
+$ orch skills checkup start         # a helper looks for skills that fail or need a fix
 ```
+
+The **Health check** card on the page lets a helper propose fixes; nothing changes until you press **Accept**, and **Undo**
+takes it back.
 
 ## Services
 

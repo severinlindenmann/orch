@@ -62,7 +62,7 @@ TOP_KEYS = frozenset(
     "ticket_fields acts ticket_ext_inert selfcheck setup_check checks_own_stop before_start docs "
     "before_start_required ticket_text "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
-    "ticket_panel rule_area starts_waiting".split()
+    "ticket_panel rule_area starts_waiting replaces".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
 # marked when an update adds one. Declared, not enforced: an add-on runs as the person.
@@ -143,8 +143,9 @@ def tier_of(name: str) -> dict:
 # Add-ons orch shipped once and took away (Sheets: owner, 14 Dec, ORCH-4130). A workspace that still lists
 # one loses it on update (_retire_removed): its skill and its block in the instruction files go and it leaves
 # the workspace's add-on list. The person's own files (the sheets/ folder) and the add-on's folder under
-# .orch/addons stay as they are.
-REMOVED_ADDONS = ("sheets",)
+# .orch/addons stay as they are. One whose parts went into other add-ons (Insights, ORCH-4795) is named in
+# their manifests (`[replaces.<name>]`, addonmoved.py).
+REMOVED_ADDONS = ("sheets", "insights")
 
 
 # ---------------------------------------------------------------- sources
@@ -1735,6 +1736,30 @@ def _check_rule_area(m: dict) -> None:
             raise _bad(f'rule_area {key} is the command after orch <name>, e.g. ["rules", "now"]')
 
 
+def _check_replaces(m: dict) -> None:
+    """[replaces.<old name>] (ORCH-4795): this add-on took over a part of one that left orch. commands = the
+    old commands it answers for one release; title and text = the Home row of a workspace that had only the
+    old one."""
+    r = m.get("replaces")
+    if r is None:
+        return
+    if not isinstance(r, dict) or not r or not all(NAME_RE.match(n) for n in r):
+        raise _bad("[replaces.<name>] names an add-on that left orch")
+    for spec in r.values():
+        if not isinstance(spec, dict) or set(spec) - {"commands", "title", "text"}:
+            raise _bad("[replaces.<name>] has commands, title and text")
+        cmds = spec.setdefault("commands", [])
+        if (
+            not isinstance(cmds, list)
+            or len(cmds) > 8
+            or not all(isinstance(c, str) and re.fullmatch(r"[a-z][a-z-]{0,20}", c) for c in cmds)
+        ):
+            raise _bad("[replaces.<name>] commands is a short list of command words")
+        for key, n in (("title", 60), ("text", 200)):
+            if key in spec and not _text_ok(spec[key], n):
+                raise _bad(f"[replaces.<name>] {key} is at most {n} plain characters")
+
+
 def parse_manifest(file: Path, core: bool = False) -> dict:
     """Validate orch-addon.toml (addon-manifest.schema.json) and the paths it names. Never runs add-on code.
     Returns the manifest plus `dir` (its folder). Refused when anything is off."""
@@ -1818,6 +1843,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         d["order"] = order
     _check_about(m)
     _check_rule_area(m)
+    _check_replaces(m)
     _check_permissions(m)
     _check_places(m)
     if "min_orch" in m and not (isinstance(m["min_orch"], str) and MIN_ORCH_RE.fullmatch(m["min_orch"])):
@@ -3415,6 +3441,9 @@ def _activate(root: Path, name: str) -> None:
     prev = a.get(name, {})
     a[name] = {"version": m["version"], "activated_at": prev.get("activated_at") or _now()}
     _save_active(root, a)
+    from orch import addonmoved
+
+    addonmoved.turned_on(root, name)
     skillrender.refresh_skills(root)
     for line in run_setup(root, [name]):
         _say(line)
@@ -3569,17 +3598,20 @@ def _retire_removed(root: Path) -> list[str]:
     """Turn off, in this workspace, every add-on of REMOVED_ADDONS it still lists (ORCH-4130). Nothing of the
     person's is deleted: their files and the add-on's folder under .orch/addons stay (that folder may hold the
     keys of a shared link; orch keeps .orch/addons out of git). Lines for the person."""
+    from orch import addonmoved
+
     a = listed(root)
     gone = [n for n in REMOVED_ADDONS if n in a and n not in discover()]
     lines: list[str] = []
+    here = set(active(root)) if gone else set()  # turned on by this person on this computer
     for n in gone:
         _remove_skill_folders(root, n)
         skills.remove_block(root, n, addon=True)
         del a[n]
         drop_consent(root, n)
-        lines.append(
+        lines += addonmoved.retired(root, n, here) or [
             f"The {n} add-on is no longer part of orch and was turned off here. Your files stay as they are."
-        )
+        ]
         apps = _shared_apps(root, n)
         if apps:
             lines.append(

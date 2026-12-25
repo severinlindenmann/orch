@@ -1834,6 +1834,36 @@ def test_copies_set_builds_one_config_set_argv_and_refuses_odd_values():
             build_argv("copies.set", bad)
 
 
+def test_what_helpers_did_and_the_moved_row_build_their_one_command():
+    """ORCH-4795: the Insights settings, a ticket's details and Home's Not now go through the dashboard now."""
+    from orch_dashboard.actions import BadRequest, build_argv
+
+    for key, ok, bad in (
+        ("insights.keep_days", ("30", "90", "365"), ("7", 30, "")),
+        ("insights.max_mb", ("512", "1024", "2048", "4096"), ("1", "9999")),
+        ("insights.share_counts", ("on", "off"), ("true", True)),
+        ("insights.share_names", ("on", "off"), ("--by", None)),
+    ):
+        for v in ok:
+            argv = build_argv("setting.set", {"key": key, "value": v})
+            assert argv[:3] == ["config", "set", key] and argv[-1] == v
+        for v in bad:
+            with pytest.raises(BadRequest):
+                build_argv("setting.set", {"key": key, "value": v})
+    argv = build_argv("record.delete", {"ticket": "t_abc123"})
+    assert argv[:3] == ["record", "delete-detail", "t_abc123"]
+    assert build_argv("addon.dismiss", {"name": "insights"})[:3] == ["addon", "dismiss", "insights"]
+    for op, bad in (
+        ("record.delete", {"ticket": "--all"}),
+        ("record.delete", {}),
+        ("record.delete", {"ticket": "t_abc123", "by": "x"}),
+        ("addon.dismiss", {"name": "../x"}),
+        ("addon.dismiss", {"name": "--json"}),
+    ):
+        with pytest.raises(BadRequest):
+            build_argv(op, bad)
+
+
 def test_live_set_builds_the_helpers_at_once_argv_and_refuses_odd_values():
     """ORCH-16: Settings > Helper > Helpers at once: null = no limit, 2 to 20 a number."""
     from orch_dashboard.actions import BadRequest, build_argv

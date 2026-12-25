@@ -85,7 +85,7 @@ for h, key, title, model, on, why in [
       // the cards say one word: stops at, no stop, Stop reached
       const tile = id => frame.locator(`.usage-tile[data-acc="${id}"]`);
       const card = await tile(north).innerText();
-      must(/Stop reached until \S/.test(card) && /5 hours 74% stops at 70%/.test(card) && /Week 61% no stop/.test(card) && /Fable 48% stops at 48%/.test(card), 'the card does not say where NORTHWIND stops: ' + card);
+      must(/Stop reached until \S/.test(card) && /5 hours 74% stops at 70%/.test(card) && /This week\s+61% of 100%/.test(card) && /Fable 48% stops at 48%/.test(card), 'the card does not say where NORTHWIND stops: ' + card);
       const said = await frame.locator('body').innerText();
       must(!/switches at|At its stop|takes helpers up to|own limit|How work is spread/i.test(said), 'the page still has an old word for a stop, or the spread');
       await shot('usage');
@@ -124,7 +124,7 @@ for h, key, title, model, on, why in [
       await frame.locator('#edit').waitFor({ state: 'visible', timeout: 30000 });
       await reload();
       await frame.locator('[data-key="usage-started-today"]').waitFor({ timeout: 30000 });
-      must(/Week 61% stops at 80%/.test(await tile(north).innerText()), 'the week stop is gone after a reload');
+      must(/This week\s+61% of 80%/.test(await tile(north).innerText()), 'the week stop is gone after a reload');
       must(/5 hours 12% stops at 90% \(default\)/.test(await tile(harbor).innerText()), 'the emptied 5 hours stop does not say its default');
       must(/NORTHWIND: stops at 80% \(week\)/.test(await frame.locator('body').innerText()), 'the history does not say where NORTHWIND stops');
       await frame.locator('#edit').click();
@@ -134,7 +134,7 @@ for h, key, title, model, on, why in [
       await field(north, 'week').fill('');
       await frame.locator('[data-f=bar-save]').click();
       await frame.locator('#edit').waitFor({ state: 'visible', timeout: 30000 });
-      must(/Week 61% no stop/.test(await tile(north).innerText()), 'the week stop did not go back to no stop');
+      must(/This week\s+61% of 100%/.test(await tile(north).innerText()), 'the week stop did not go back to no stop');
 
       const text = await frame.locator('[data-key="usage-started-today"]').innerText();
       must(/4 helpers/.test(text) && /DM1-47/.test(text) && /HARBOR is next and had room/.test(text), 'Started today does not list the helpers with why');

@@ -27,7 +27,6 @@ THROUGH_THE_DOOR = {
     # background_start: ends by itself (ORCH-4755)
     ("files/src/orch_files/service.py", "refresh_in_background"),
     ("files/src/orch_files/service.py", "_start"),
-    ("insights/src/orch_insights/service.py", "_start"),
     ("monitor/src/orch_monitor/service.py", "start"),
     ("personal/src/orch_personal/service.py", "_start"),
     ("pull-requests/src/orch_pull_requests/cli.py", "start_runner"),

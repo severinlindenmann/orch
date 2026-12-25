@@ -23,8 +23,7 @@ relay-api.md (Usage counts and policy).
   (`orch relay refresh` keeps the snapshot's `policy` in `.orch/secrets/policy.json`; `orch relay connect` clears it once
   the new connection is saved, a failed connect leaves the current one's policy). On `orch relay connect`
   a one-time notice says: "Daily counts go to your admin: how often skills, connections and keys are used. No text, no chats.
-  This workspace's own names stay hidden. Turn it off in Insights > Settings." Insights shows a chip "Sharing counts with
-  your admin" while it is on.
+  This workspace's own names stay hidden. Turn it off in Settings, This workspace." Settings says while it is on.
 - **What is sent**: one `orch.usage/1` body per closed UTC day (never today; a day closes at 01:00 UTC), built from the
   counts: per item `kind`, `source`, `uses`, `runs`, `ok`, `failed`, `refused`, plus the day's `runs` and `tickets`. No text,
   no ticket titles, no chats, no key values, no versions, no file paths. The schema has no field for text.
@@ -58,6 +57,6 @@ relay-api.md (Usage counts and policy).
 ## Admin portal
 
 The portal renders every name with `textContent` (names are workspace-chosen text).
-Insights for the admin: per shared skill / connection / key, "used in 6 of 9 workspaces this week, 3 refusals", own names
-shown as "own skill (hidden)". Buttons in a workspace's Insights that ask the admin ("Ask admin", "Send to admin") appear only
+The numbers for the admin: per shared skill / connection / key, "used in 6 of 9 workspaces this week, 3 refusals", own names
+shown as "own skill (hidden)". Buttons in a workspace's Usage page that ask the admin ("Ask admin", "Send to admin") appear only
 when a relay is connected.

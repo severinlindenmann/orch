@@ -14,6 +14,10 @@ gitignore = [".orch/addons/skills/", ".orch/skills-off.json", ".orch/skills-remo
 background = true
 needs = true                              # one quiet note: shared skills new or changed since the last OK (ORCH-4114)
 
+# ORCH-4795: the health check of Insights is on this page now (addonmoved.py)
+[replaces.insights]
+commands = ["checkup", "propose"]         # orch insights checkup -> orch skills checkup, for one release
+
 # How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
 [about]
 group = "helper"
@@ -77,4 +81,29 @@ who = "people"
 
 [acts.new]
 summary = "Make a new draft skill in this workspace"
+who = "people"
+
+# The Health check card (ORCH-4795): start (target `health`), weekly (target on or off), the rest take a proposal's id.
+[acts.health-start]
+summary = "Run a health check: a helper reads the last 30 days and proposes fixes"
+who = "people"
+
+[acts.health-weekly]
+summary = "Run a health check every Monday, or stop"
+who = "people"
+
+[acts.health-test]
+summary = "Try a proposal in a copy; nothing changes in the workspace"
+who = "people"
+
+[acts.health-accept]
+summary = "Accept a tested proposal: the skill's files change"
+who = "people"
+
+[acts.health-undo]
+summary = "Undo an accepted proposal"
+who = "people"
+
+[acts.health-dismiss]
+summary = "Dismiss a proposal"
 who = "people"

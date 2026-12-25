@@ -648,6 +648,7 @@ HINTS = {
     "addon add": _addon_add,
     "addon remove": "orch addon list",
     "addon uninstall": "orch addon list",
+    "addon dismiss": "orch addon list",
     "addon list": "turn one on with: orch addon add <name>",
     "addon outdated": "read what changes first: orch addon update <name> --preview",
     "addon update": "check it still works: orch addon list",

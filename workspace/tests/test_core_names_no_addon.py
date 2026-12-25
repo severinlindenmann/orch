@@ -56,7 +56,7 @@ ALLOW = {
         "dashboard": "r-1119-1255-ws-8: the names list stays where the dashboard kept it "
         "(.orch/run/dashboard/people.json) so no name is lost; a folder name, not the package"
     },
-    "orch/config.py": {"focus": _FOLLOW_UP, "insights": _FOLLOW_UP},
+    "orch/config.py": {"focus": _FOLLOW_UP},
     "orch/settingsfile.py": {"focus": _FOLLOW_UP, "insights": _FOLLOW_UP},  # config.toml section names
     "orch/history.py": {"sync": _FOLLOW_UP},
     "orch/chat.py": {"automation": _FOLLOW_UP},
@@ -72,12 +72,13 @@ ALLOW = {
     "orch/tickets.py": {
         "dashboard": "PERSON_VIA: the one named compat constant (wire value of contracts/chat-groups.md)",
     },
-    "orch/pagesession.py": {"dashboard": _GONE, "insights": _GONE},
-    "orch/pagelaunch.py": {"dashboard": _GONE, "insights": _GONE},
+    "orch/pagesession.py": {"dashboard": _GONE},
+    "orch/pagelaunch.py": {"dashboard": _GONE},
     "orch/syncgate.py": {"sync": _GONE},
     "orch/adapters.py": {"usage": _TOKENS},
     "orch/cli_record.py": {"skills": _SKILLS, "usage": _TOKENS},
     "orch/collect_execjson.py": {"usage": _TOKENS},
+    "orch/collect_streamjson.py": {"usage": _TOKENS},
     "orch/chatmeter.py": {"usage": _TOKENS},
     "orch/keystart.py": {"usage": _TOKENS},
     "orch/livespend.py": {"usage": _TOKENS},

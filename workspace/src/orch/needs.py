@@ -365,6 +365,9 @@ def core_rows(root: Path, now: str | None = None, only: str | None = None) -> li
                     "cli": "orch start",
                 }
             )
+    from orch import addonmoved
+
+    rows += addonmoved.rows(root, now)  # an add-on that is part of another one now (ORCH-4795)
     return rows
 
 

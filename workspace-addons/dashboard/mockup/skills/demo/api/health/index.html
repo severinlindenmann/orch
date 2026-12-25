@@ -1,0 +1,52 @@
+{
+ "available": true,
+ "usage": true,
+ "last": {
+  "ticket": "t_demo60",
+  "at": "2026-12-21T08:12:00Z",
+  "runs": 41,
+  "tickets": 12,
+  "answered": true,
+  "found": 2
+ },
+ "running": false,
+ "weekly": "off",
+ "proposals": [
+  {
+   "id": "pr_demo0001",
+   "kind": "skill.fix",
+   "title": "Invoice export: check the date before exporting",
+   "plain": "The export fails when the date is missing. The skill now checks the date first and asks for it.",
+   "likely": false,
+   "status": "tested",
+   "tests": {
+    "state": "passed",
+    "cases_passed": 2,
+    "cases": 2
+   },
+   "target": {
+    "kind": "skill",
+    "name": "invoice-export",
+    "source": "workspace"
+   }
+  },
+  {
+   "id": "pr_demo0002",
+   "kind": "key.ask_admin",
+   "title": "The payments key is refused for refunds",
+   "plain": "The key may read payments but not refund them. Your admin can allow it.",
+   "likely": false,
+   "status": "proposed",
+   "tests": {
+    "state": "not_run",
+    "cases_passed": 0,
+    "cases": 0
+   },
+   "target": {
+    "kind": "key",
+    "name": "payments",
+    "source": "admin"
+   }
+  }
+ ]
+}

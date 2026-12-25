@@ -1,4 +1,4 @@
-"""#539: every route of the page servers (dashboard, Insights) that acts with the page
+"""#539: every route of the page server (the dashboard) that acts with the page
 session goes through the ONE rule, PageSession.authed / can_act (cookie + page secret). This test enumerates
 the gate calls of each server by AST, so a new route that checks the cookie some other way, or a new gate in
 an unexpected handler, fails here and must be added to the list on purpose."""
@@ -11,7 +11,6 @@ import pytest
 ADDONS = Path(__file__).resolve().parents[2] / "workspace-addons"
 SERVERS = {
     "dashboard": ADDONS / "dashboard/src/orch_dashboard/server.py",
-    "insights": ADDONS / "insights/src/orch_insights/server.py",
 }
 # (enclosing method, gate) pairs: the complete list of places a server asks the session.
 EXPECTED = {
@@ -22,14 +21,8 @@ EXPECTED = {
         ("_signed_in", "cookie_ok"),  # READS under a host name that is not this computer's (a proxy in front)
         ("_session_post", "launch"),
     },
-    "insights": {
-        ("_can_act", "can_act"),  # settings view flag and every /api/act click
-        ("_can_act", "vouched"),  # behind the dashboard: its word for the person
-        ("_fence", "cookie_ok"),  # any host name once signed in
-        ("_session_post", "launch"),
-    },
 }
-GUARDS = {"authed", "can_act", "launch", "cookie_ok", "vouched"}
+GUARDS = {"authed", "can_act", "launch", "cookie_ok"}
 
 
 def _gates(path: Path) -> tuple[set, list[str]]:

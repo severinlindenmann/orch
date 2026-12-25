@@ -276,3 +276,13 @@ test('the layer puts the keyboard back into the pane after a repaint, until the 
   assert.match(layerSrc, /tabindex:'-1', 'aria-label'/, 'the pane can take the keyboard');
   assert.match(layerSrc, /liveLayerPad\(\);\n  liveLayerTake\(\);/, 'every paint');
 });
+// ORCH-4795: Insights is the Work part of Usage. A saved link opens that; with Usage off, its place in Settings.
+test('an old Insights link opens the Work part of Usage, or its place in Settings', () => {
+  const USAGE = {name:'usage', page:{path:'/'}, dashboard:{label:'Usage'}};
+  for (const old of ['#addon/insights', '#addon/insights/settings', '#addon/insights#x']) {
+    assert.deepEqual({...route(old, [USAGE])}, {kind:'page', id:'usage', path:'', inner:'work', hash:'#addon/usage#work'}, old);
+    assert.deepEqual({...route(old, [OTHER])}, {kind:'settings', hash:'#settings', tab:'addons', addon:'usage'}, old);
+  }
+  assert.equal(route('#addon/insights', [{name:'insights', page:{path:'/'}, dashboard:{label:'Mine'}}]).id, 'insights', 'an own add-on of that name keeps its address');
+  assert.deepEqual({...route('#addon/usage#work', [USAGE])}, {kind:'page', id:'usage', path:'', inner:'work', hash:'#addon/usage#work'});
+});

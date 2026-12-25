@@ -597,18 +597,25 @@ def reminder_doc(name: str, root: Path | None = None) -> dict | None:
     return {"hooks": hooks}
 
 
+# The output formats orch reads itself (ORCH-4795: what a helper did is recorded with every add-on off). An
+# add-on that is on and names the same format in its `event_formats` goes first.
+COLLECTORS = {
+    "claude-stream-json/1": "orch.collect_streamjson",
+    "claude-transcript/1": "orch.collect_streamjson",
+}
+
+
 def _collector_module(adapter: dict, mode: str, root: Path | None) -> str | None:
     fmt = (adapter.get(mode) or {}).get("events")
     if root is None or not fmt:
         return None
     from orch import addons
 
-    if not addons.activation_path(root).is_file():
-        return None
-    for _, manifest in sorted(addons.active_manifests(root).items()):
-        if fmt in manifest.get("event_formats", ()):
-            return f"{manifest['run']}.collector"
-    return None
+    if addons.activation_path(root).is_file():
+        for _, manifest in sorted(addons.active_manifests(root).items()):
+            if fmt in manifest.get("event_formats", ()):
+                return f"{manifest['run']}.collector"
+    return COLLECTORS.get(fmt)
 
 
 def collector(name: str, root: Path | None = None):

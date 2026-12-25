@@ -296,11 +296,11 @@ def test_the_e2e_smoke_runs_next_to_the_others_when_ci_would_run_it():
     assert 'what == "smoke-offline"' in (ROOT / "e2e" / "parts.py").read_text(encoding="utf-8")
 
 
-def test_the_page_smoke_runs_only_when_the_group_touches_focus_or_insights():
+def test_the_page_smoke_runs_only_when_the_group_touches_focus_or_usage():
     name = light.PAGE_SMOKE_STEP["name"]
     for f in (
         "workspace-addons/focus/src/x.js",
-        "workspace-addons/insights/x.py",
+        "workspace-addons/usage/x.py",
         "e2e/focus_insights_shots.cjs",
         "e2e/focus_d/steps.cjs",  # group 2409 of 21 Nov: red on GitHub in the Focus click-through
         "e2e/dash_sync_card.cjs",
@@ -506,7 +506,7 @@ def test_the_short_add_on_suites_share_one_runner_and_light_still_finds_each():
     import re
 
     jobs = dict(re.findall(r"(?m)^  ([A-Za-z0-9_-]+):\n((?:(?!  \S).*\n|\n)*)", ADDONS_YML + "\n"))
-    small = ("automation", "focus", "insights", "lessons", "files", "pull-requests", "usage", "skills")
+    small = ("automation", "focus", "lessons", "files", "pull-requests", "usage", "skills")
     for name in (*small, "tool-name-scan"):
         assert name not in jobs, name
     body = jobs["small-addons"]

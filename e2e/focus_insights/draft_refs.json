@@ -1,23 +1,7 @@
 {
   "_comment": "screen name (SCREENS in e2e/focus_insights_shots.cjs) -> owner-decided draft reference, relative to ~/orch-dev/state/drafts-to-build/02-livemap-insights/draft/final/. null = no picture in the draft (see the note).",
-  "insights-overview": {
-    "image": "img2/ins-overview.png",
-    "note": "Overview: needs-a-look cards (max 3), Skills / Connections / Keys tabs"
-  },
-  "insights-connections": {
-    "image": "img2/ins-overview.png",
-    "note": "Connections list (tab of the overview; draft insights-handover/ui screen overview)"
-  },
-  "insights-keys": {
+  "usage-work": {
     "image": null,
-    "note": "Keys list: draft/final/index.html, Insights Keys table (names only, never values)"
-  },
-  "insights-detail": {
-    "image": "img2/ins-sugg.png",
-    "note": "Detail panel of one row (draft insights-handover/ui detail screen); read only in v1"
-  },
-  "insights-settings": {
-    "image": null,
-    "note": "Settings: draft/final/index.html, Insights settings table (record, keep full detail, sharing); delete detail per ticket"
+    "note": "ORCH-4746 draft A, Two tabs (picked 22 Dec): the Work part; the mockup is workspace-addons/dashboard/mockup/usage/usage.html (Work tab)"
   }
 }

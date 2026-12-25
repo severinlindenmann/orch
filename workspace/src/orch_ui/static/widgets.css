@@ -3877,6 +3877,17 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .usage-tile-m{display:flex;align-items:center;gap:var(--s3);min-width:0}
 .usage-tl{display:grid;font-size:13px;line-height:18px;min-width:0}
 .usage-money{color:var(--text);font-weight:500}
+/* ORCH-4795 (owner picked draft A, 22 Dec): .usage-week is a subscription's week against its budget, one line and a bar
+   (.is-over: at or past it). .is-total: the last row of a table that adds the others up. .list-row.is-head: a heading
+   line inside a card, above its rows. .segmented.push and .btn.push: at the far end of a card's heading line. */
+.usage-week{display:grid;gap:var(--s1);margin-top:var(--s2);font-size:13px;line-height:18px}
+.usage-week-t{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 var(--s2)}
+.usage-week.is-over .progress>span{background:var(--warning)}
+.blk-table.data-table tr.is-total td{font-weight:600;border-top:1px solid var(--border-strong)}
+.list-row.is-head{flex-wrap:wrap;border-top:1px solid var(--border)}
+.list-row.is-head strong{flex:1 0 auto}
+.card-h>.push{margin-left:auto}
+@media(max-width:720px){.blk-table.data-table tr.is-total td{border-top:0}.card-h>.segmented.push{margin-left:0}}
 .usage-ring{--p:0;flex:none;display:grid;place-items:center;width:var(--s9);height:var(--s9);border-radius:50%;background:conic-gradient(var(--brand) calc(var(--p) * 1%),var(--surface-3) 0)}
 .usage-ring.is-near{background:conic-gradient(var(--warning) calc(var(--p) * 1%),var(--surface-3) 0)}
 .usage-ring>span{display:grid;place-items:center;width:calc(var(--s9) - 12px);height:calc(var(--s9) - 12px);border-radius:50%;background:var(--surface);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}

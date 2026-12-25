@@ -2477,71 +2477,6 @@ window.DOCS_SAMPLE = {
    "background": false
   },
   {
-   "id": "insights",
-   "icon": "chart",
-   "title": "Insights",
-   "one": "Which skills, connections and keys helpers used in the last 30 days, and where they failed.",
-   "steps": [
-    {
-     "who": "orch",
-     "text": "Counts what helpers used; never shows a key"
-    },
-    {
-     "who": "you",
-     "text": "Optional: Run a check-up"
-    },
-    {
-     "who": "helper",
-     "text": "A read-only helper proposes fixes with evidence"
-    },
-    {
-     "who": "orch",
-     "text": "Test it in a throwaway copy"
-    },
-    {
-     "who": "you",
-     "text": "Accept, Reject, or Roll back later",
-     "end": true
-    }
-   ],
-   "good": [
-    "\"Not measured yet\" is not zero: no run was recorded."
-   ],
-   "related": [
-    "lessons"
-   ],
-   "tech": {
-    "cmds": [
-     [
-      "orch insights open",
-      "the read-only page"
-     ],
-     [
-      "orch insights week",
-      "the last 7 days: done, blocked, time to done"
-     ],
-     [
-      "orch insights checkup start",
-      "run the weekly check-up now"
-     ]
-    ],
-    "files": [
-     [
-      ".orch/insights/",
-      "the counts (no content)"
-     ]
-    ],
-    "live": [
-     "self"
-    ]
-   },
-   "group": "addon",
-   "addon": "insights",
-   "on": true,
-   "running": true,
-   "background": true
-  },
-  {
    "id": "lessons",
    "icon": "note",
    "title": "Lessons",
@@ -2977,10 +2912,11 @@ window.DOCS_SAMPLE = {
     "Off never deletes a file. On removes only the lines orch wrote; a line written by hand stays.",
     "In a workspace several people share, personal skills start off for helpers. Turn on the ones you need.",
     "No AI call: the list and the switches are a program on this computer.",
+    "Health check (on the page): a read-only helper looks at the last 30 days and proposes fixes with evidence. Test one in a throwaway copy, then Accept or Dismiss it; Undo takes an accepted one back.",
     "Apps in Chat: a connected service that can show a small app has its own switch. On: it shows without asking, until it wants a new address. Off: Chat asks you first."
    ],
    "related": [
-    "insights",
+    "usage",
     "helper-run",
     "addons-plug",
     "safety"
@@ -2993,11 +2929,7 @@ window.DOCS_SAMPLE = {
      ],
      [
       "orch skills off <id>",
-      "turn one off in this workspace (a person only)"
-     ],
-     [
-      "orch skills on <id>",
-      "turn it on again (a person only)"
+      "turn one off here; orch skills on turns it on again (a person only)"
      ],
      [
       "orch skills new <name>",
@@ -3006,6 +2938,10 @@ window.DOCS_SAMPLE = {
      [
       "orch skills bin",
       "deleted skills you can restore"
+     ],
+     [
+      "orch skills checkup start",
+      "run a health check now"
      ],
      [
       "orch skills history",
@@ -3110,7 +3046,7 @@ window.DOCS_SAMPLE = {
    "id": "usage",
    "icon": "bolt",
    "title": "Usage",
-   "one": "The accounts helpers spend on, where each one stops, their order, and switching before one runs out.",
+   "one": "The accounts helpers spend on, where each one stops, their order, switching before one runs out, and what helpers did with them.",
    "steps": [
     {
      "who": "you",
@@ -3147,16 +3083,22 @@ window.DOCS_SAMPLE = {
    "good": [
     "Usage keeps only names, numbers and rules, never a login. Where a subscription stops is a percent, set with Change rules on the Usage page; an empty 5 hours field means 90%.",
     "With one account per helper the computer's login is never switched: each helper starts on the first account with room, and the page names the one the next helper starts on.",
+    "The Work tab shows helper time and cost by person, the last 7 days, and the skills, connections and keys used. The cost is at list price, not a bill. \"Not measured yet\" is not zero.",
     "A ChatGPT plan and GitHub Copilot can be shown too, read only: turn each on with Show on the page. Helpers never start on them, and when one cannot be read it says Not readable."
    ],
    "related": [
-    "models"
+    "models",
+    "skills"
    ],
    "tech": {
     "cmds": [
      [
       "orch usage list",
       "accounts, where each one stops, and the order"
+     ],
+     [
+      "orch usage week",
+      "the last 7 days: done, blocked, time to done"
      ],
      [
       "orch usage history",

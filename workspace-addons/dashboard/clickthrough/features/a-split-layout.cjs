@@ -5,7 +5,7 @@
 // marked narrow (body[data-live-narrow]) whenever it is under 900 px, which is what the narrow layouts key on.
 // Framed add-on pages lay out for their frame by themselves (their window is the frame); what they need from the
 // shell is checked here too: the frame is told that the window is wide, so it keeps desktop control sizes (W-006).
-// One framed page is opened as well, Insights (ORCH-3010): its frame never scrolls sideways and every column of its
+// One framed page is opened as well, the Work part of Usage (ORCH-3010, ORCH-4795): its frame never scrolls sideways and every column of its
 // "By person" table is inside the table's box (it was 560 px wide in a 525 px box: "Cost" read "C").
 // The Focus add-on and one open session are the page's own state (no helper can run here), as in f-helpers-menu.
 const LIVE = { name: 'focus', label: 'Focus', icon: 'target', active: true, removable: true, shipped: false,
@@ -46,11 +46,11 @@ const MEASURE = () => {
     title: h1 && seen(h1) && !h1.closest('.ui-docs, .ticket-page, .chat-page') && !main.querySelector('.page-back') ? Math.round(h1.getBoundingClientRect().top) : null };
 };
 
-/** What is wrong inside the framed Insights page (run in its frame): nothing is cut sideways. */
+/** What is wrong inside the framed Usage page, its Work part (run in its frame): nothing is cut sideways. */
 const MEASURE_FRAME = () => {
   const problems = [], doc = document.documentElement, people = document.getElementById('people');
-  if (doc.scrollWidth > doc.clientWidth + 1) problems.push(`the Insights frame scrolls sideways by ${doc.scrollWidth - doc.clientWidth} px`);
-  if (!people || people.hidden || !people.querySelector('tbody tr')) return { problems: [...problems, 'Insights shows no "By person" table'] };
+  if (doc.scrollWidth > doc.clientWidth + 1) problems.push(`the Usage frame scrolls sideways by ${doc.scrollWidth - doc.clientWidth} px`);
+  if (!people || people.hidden || !people.querySelector('tbody tr')) return { problems: [...problems, 'Usage shows no "By person" table'] };
   const wrap = people.querySelector('.table-wrap'), box = wrap.getBoundingClientRect();
   if (wrap.scrollWidth > wrap.clientWidth + 1) problems.push(`the "By person" table is ${wrap.scrollWidth} px in a ${wrap.clientWidth} px box`);
   for (const td of people.querySelectorAll('tbody td')) {
@@ -64,15 +64,15 @@ module.exports = {
   name: 'Split layout: beside the Focus panel at 40 % every page fits its page area, menu open and closed, at 1440, 1920 and 1280',
   covers: ['page:home', 'page:tickets', 'page:review', 'page:new', 'page:docs', 'page:ticket'],
   async run({ page, ids, open, settle, must, shot, act, addonOn, addonOff, until, reload }) {
-    // Insights on, its page started from the page as a person does (before the Focus panel is faked into the state)
-    await addonOn('insights');
+    // Usage on, its page started from the page as a person does (before the Focus panel is faked into the state)
+    await addonOn('usage');
     await open('#home');
-    await until(s => (s.addons || []).some(a => a.name === 'insights'), 'Insights on');
-    await open('#addon/insights');
+    await until(s => (s.addons || []).some(a => a.name === 'usage'), 'Usage on');
+    await open('#addon/usage#work');
     const start = page.locator('[data-key="page-start"]');
     await start.waitFor({ timeout: 60000 });
     await act('addon.start', () => start.click());
-    await until(s => (s.services || []).some(x => x.addon === 'insights' && x.running === true), 'Insights running');
+    await until(s => (s.services || []).some(x => x.addon === 'usage' && x.running === true), 'Usage running');
     await reload();
     const sess = { id: SESSION, key: '', title: 'Plain terminal', kind: 'terminal', name: null, pinned: true, parent: null, small: [], status: 'idle', word: 'Open',
       detail: '', waiting_on: [], question: null, tool: '', model: '', mode: 'live', opened_at: null, open_seconds: 600, idle_seconds: 180, closes_in_seconds: null,
@@ -93,7 +93,7 @@ module.exports = {
     await page.route(/\/api\/sessions\/t_[a-z0-9]+$/, route => route.fulfill({ json: { available: true, sessions: [] } }));
     await page.route('**/addon/focus/**', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Focus</title><main>Focus</main>' }));
 
-    const pages = [['home', '#home'], ['tickets', '#tickets'], ['review', '#review'], ['new', '#new'], ['docs', '#docs'], ['ticket', '#ticket/' + ids.lunch], ['insights', '#addon/insights']];
+    const pages = [['home', '#home'], ['tickets', '#tickets'], ['review', '#review'], ['new', '#new'], ['docs', '#docs'], ['ticket', '#ticket/' + ids.lunch], ['usage', '#addon/usage#work']];
     const problems = [];
     const was = page.viewportSize();
     for (const [w, h] of SIZES) {
@@ -130,10 +130,10 @@ module.exports = {
           if (m.room >= 900 && m.narrow) problems.push(`${where}: the page area is ${m.room} px but is marked narrow`);
           if (m.title != null) titles.push([name, m.title]);
           bars.push([name, m.barH]);
-          if (name === 'insights') {
+          if (name === 'usage') {
             const frame = page.frameLocator('iframe.embed');
             await frame.locator('#people tbody tr').first().waitFor({ timeout: 30000 }).catch(() => {});
-            const inside = await frame.locator('body').evaluate(MEASURE_FRAME).catch(e => ({ problems: ['the Insights frame could not be read: ' + String(e).slice(0, 120)] }));
+            const inside = await frame.locator('body').evaluate(MEASURE_FRAME).catch(e => ({ problems: ['the Usage frame could not be read: ' + String(e).slice(0, 120)] }));
             for (const p of inside.problems) problems.push(`${where}: ${p}`);
           }
           if (w === 1440) await shot(`${nav}-${name}`).catch(() => {});
@@ -146,7 +146,7 @@ module.exports = {
     }
     await page.setViewportSize(was);
     await page.evaluate(() => { try { Object.keys(localStorage).filter(k => k.indexOf('orch.live.layer') === 0 || k === 'orch.nav.side').forEach(k => localStorage.removeItem(k)); } catch (e) { /* none */ } });
-    await addonOff('insights');   // off again, as the next click-through expects
+    await addonOff('usage');   // off again, as the next click-through expects
     must(!problems.length, `${problems.length} layout problems beside the panel:\n  ${problems.join('\n  ')}`);
   },
 };

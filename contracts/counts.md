@@ -1,6 +1,6 @@
 # Counts: `orch record counts --json` (`orch.counts/1`)
 
-The one API Insights, the check-up and the daily upload read. Counts live in the core (a rebuildable index over the record),
+The one API the Work part of Usage, the check-up and the daily upload read. Counts live in the core (a rebuildable index over the record),
 never in an add-on.
 
 Schema: `counts.schema.json` (`$defs/answer`, `day_file`, `item`). Examples: `examples/counts/`, `examples/counts-day/`.
@@ -40,7 +40,7 @@ collector that reads the tool's output (`adapters.collector`; the stream-json co
 (`mcp`), built-in tool and helper start); a `key` use is written by orch itself in every run.
 A run of another tool counts the kinds it used, and `key`.
 
-`days`: runs per UTC day of the window, every day listed (0 included), oldest first; the Insights chart draws it.
+`days`: runs per UTC day of the window, every day listed (0 included), oldest first; for a chart.
 
 `coverage`: runs whose steps were all `full` vs runs with any `partial` step. `since` = recording since. `sharing` = the state
 of the daily upload (usage-counts.md): `on`, `off` (this workspace), `off_by_admin`, `not_connected`; `names`; `last_sent`;
@@ -56,5 +56,5 @@ is listed with the plain-language record message (activity.md, Integrity).
 
 `lost: {lines, reasons, errors}` (ORCH-189): hook lines of proven runs in the window that were not written
 (alerts/hook-lost-<day>.jsonl, `trimmed` left out), by reason and, for `hider_off`, by the error type that turned
-recording off (never its message). Insights says so when it is above 0: a record that counts nothing is then
+recording off (never its message). Usage says so when it is above 0: a record that counts nothing is then
 not "nothing was used".

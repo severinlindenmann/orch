@@ -84,43 +84,35 @@ def test_a_session_older_than_its_life_is_not_kept(tws):
     assert b.cookie != a.cookie
 
 
-def test_the_dashboard_vouches_only_with_the_private_key(tws):
-    key = pagesession.vouch_key(tws, create=True)
-    assert key and pagesession.vouch_key(tws) == key  # made once, then the same
-    f = pagesession.PageSession(tws, "insights", 8430)
-    f.active = True
-    assert f.can_act({pagesession.VOUCH_HEADER: key, "X-Forwarded-Prefix": "/addon/insights"}, 8430)
-    assert not f.can_act({pagesession.VOUCH_HEADER: key + "x"}, 8430)
-    assert not f.can_act({pagesession.VOUCH_HEADER: ""}, 8430)
-    d = pagesession.PageSession(tws, "dashboard", 8420)
-    d.active = True
-    assert not d.can_act({pagesession.VOUCH_HEADER: key}, 8420)  # the dashboard never takes its own word
-    f.active = False  # a server started by an agent never acts as the person
-    assert not f.can_act({pagesession.VOUCH_HEADER: key}, 8430)
-
-
-def test_every_read_needs_the_sign_in_and_the_read_word_never_acts(tws):
-    """ORCH-481 (owner 18 Nov): a read needs the cookie or the dashboard's word, on any host name, this
-    computer's own too. The read word is made from the vouch key, differs from it and never acts."""
-    f = pagesession.PageSession(tws, "insights", 8430)
-    f.active = True
-    for host in ("127.0.0.1:8430", "localhost:8430", "[::1]:8430", "orch.team.example"):
-        assert not f.may_read({"Host": host}, 8430)
-        assert f.may_read({"Host": host, "Cookie": f"{f.cookie_name(8430)}={f.cookie}"}, 8430)
+def test_the_vouch_keys_are_two_private_words_and_the_dashboard_never_takes_them(tws):
+    """An add-on's page server compares them (its own tests); the dashboard acts and reads only with its
+    session."""
     key = pagesession.vouch_key(tws, create=True)
     read = pagesession.read_vouch_key(tws)
+    assert key and pagesession.vouch_key(tws) == key  # made once, then the same
     assert read and read != key and pagesession.read_vouch_key(tws) == read
-    assert f.may_read({pagesession.READ_VOUCH_HEADER: read}, 8430)
-    assert f.may_read({pagesession.VOUCH_HEADER: key}, 8430)
-    assert not f.may_read({pagesession.READ_VOUCH_HEADER: key}, 8430)
-    assert not f.may_read({pagesession.READ_VOUCH_HEADER: read + "x"}, 8430)
-    assert not f.can_act({pagesession.READ_VOUCH_HEADER: read}, 8430)
-    assert not f.can_act({pagesession.VOUCH_HEADER: read}, 8430)
     d = pagesession.PageSession(tws, "dashboard", 8420)
     d.active = True
-    assert not d.may_read({pagesession.READ_VOUCH_HEADER: read}, 8420)  # never its own word
-    f.active = False  # a server started by an agent: nobody signs in, so nobody reads
-    assert not f.may_read({"Cookie": f"{f.cookie_name(8430)}={f.cookie}"}, 8430)
+    for headers in ({pagesession.VOUCH_HEADER: key}, {pagesession.READ_VOUCH_HEADER: read}):
+        assert not d.can_act(headers, 8420) and not d.may_read(headers, 8420)
+
+
+def test_every_read_needs_the_sign_in(tws):
+    """ORCH-481 (owner 18 Nov): a read needs the cookie on any host name, this computer's own too."""
+    d = pagesession.PageSession(tws, "dashboard", 8420)
+    d.active = True
+    for host in ("127.0.0.1:8420", "localhost:8420", "[::1]:8420", "orch.team.example"):
+        assert not d.may_read({"Host": host}, 8420)
+        assert d.may_read({"Host": host, "Cookie": f"{d.cookie_name(8420)}={d.cookie}"}, 8420)
+    d.active = False  # a server started by an agent: nobody signs in, so nobody reads
+    assert not d.may_read({"Cookie": f"{d.cookie_name(8420)}={d.cookie}"}, 8420)
+
+
+def test_an_add_on_has_no_sign_in_of_its_own(tws):
+    with pytest.raises(ValueError):
+        pagesession.PageSession(tws, "usage")
+    with pytest.raises(pagelaunch.Refused):
+        pagelaunch.write_launch_token(tws, "usage")
 
 
 # The texts and checks the owner ruled out. A product file that brings one back fails here.
@@ -163,34 +155,3 @@ def test_rotate_ends_the_shared_session_and_keeps_the_new_one(tws):
     w.active = False  # a watch-only server never changes the kept session
     w.rotate()
     assert pagesession.load_kept_session(tws, "dashboard", 8420) == (a.cookie, a.secret)
-
-
-def test_sign_out_everywhere_ends_insights_across_processes(tws, monkeypatch):
-    import os
-    import subprocess
-
-    from orch import dashlogin, tickets
-
-    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
-    insights = pagesession.PageSession(tws, "insights")
-    token = pagelaunch.write_launch_token(tws, "insights")
-    assert insights.launch(token)
-    old = _person(insights, 8430)
-    assert insights.can_act(old, 8430) and insights.may_read(old, 8430)
-    # A different process owns the dashboard; no shared Python object or in-memory callback.
-    code = (
-        "import sys; from pathlib import Path; from orch import addons, dashlogin; "
-        "root = Path(sys.argv[1]); addons.real_home = lambda: root.parents[1]; "
-        "dashlogin.end_all(root)"
-    )
-    env = {**os.environ, "PYTHONPATH": str(REPO / "workspace" / "src")}
-    subprocess.run([sys.executable, "-c", code, str(tws)], env=env, check=True, timeout=10)
-    assert not insights.can_act(old, 8430)
-    assert not insights.may_read(old, 8430)
-    fresh = pagelaunch.write_launch_token(tws, "insights")
-    assert insights.launch(fresh)
-    assert insights.can_act(_person(insights, 8430), 8430)
-    assert not insights.can_act(old, 8430)
-    assert not insights.may_read(old, 8430)
-    dashlogin.end_all(tws)
-    assert not insights.can_act(_person(insights, 8430), 8430)

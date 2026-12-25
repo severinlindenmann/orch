@@ -148,19 +148,19 @@ GITHUB_ONLY = re.compile(
     r"|workspace/src/orch/templates/|" + W2W + "|" + SERVER_CONTRACTS + ")"
 )
 GITHUB_ONLY_EXIT = 2  # the local check's code for broken: the group is checked on GitHub as before
-# Focus or Insights, or a script the page smoke itself runs (group 2409 of 21 Nov: red in e2e/focus_d/ on GitHub),
+# Focus or Usage, or a script the page smoke itself runs (group 2409 of 21 Nov: red in e2e/focus_d/ on GitHub),
 # or the dashboard's own code: Focus is served by the dashboard (its Chat, sessions, live panes), and group 2718 of
 # 23 Nov changed only the dashboard's Chat data and was red on GitHub in the Focus Chat step
 GROUP_PAGE_SMOKE = re.compile(
-    r"^(workspace-addons/(focus|insights)/|workspace-addons/dashboard/src/"
+    r"^(workspace-addons/(focus|usage)/|workspace-addons/dashboard/src/"
     r"|e2e/(focus_insights|focus_d/|headless\.cjs$|dash_[^/]+\.cjs$))"
 )
 # Playwright in a folder of the check's own home, never a global install on a shared Mac. The browser goes to
 # PLAYWRIGHT_BROWSERS_PATH when the runner sets it (then it is kept between checks); else it is downloaded into the
-# throwaway home each time (about a minute; only groups that touch Focus or Insights run this)
+# throwaway home each time (about a minute; only groups that touch Focus or Usage run this)
 PAGE_SMOKE_PARTS = ("pages", "focus-1", "focus-2")  # e2e/focus_insights_smoke.cjs --part, together all of it
 PAGE_SMOKE_STEP = {
-    "name": "Focus and Insights pages load in a browser",
+    "name": "Focus and Usage pages load in a browser",
     "cwd": ".",
     "cmd": 'P="$HOME/.orch-check-pw" && npm install -s --no-audit --no-fund --prefix "$P" playwright@'
     + PLAYWRIGHT
@@ -417,7 +417,7 @@ def plan(
             )
         steps.append({"name": f"add-on {name}", "cwd": f"workspace-addons/{name}", "cmd": cmd})
     clicks = sorted({m.group(1) for f in files if (m := CLICK.match(f))})
-    # The Focus and Insights page smoke (e2e/focus_insights_smoke.cjs, with the whole Focus click-through: about
+    # The Focus and Usage page smoke (e2e/focus_insights_smoke.cjs, with the whole Focus click-through: about
     # 6 minutes) is not a step here: it runs in the queue group (addons.yml page-smoke, ORCH-1118 q6).
     if clicks:  # the browser only when a click-through of this pull request needs it (about a minute)
         steps.append(

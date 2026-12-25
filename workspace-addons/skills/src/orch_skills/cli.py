@@ -1,4 +1,4 @@
-"""orch skills list|on|off|remove|restore|check|delete|new|bin|history|needs|seen|act|run|start|stop|status (contract: contracts/addons/skills/README.md)."""
+"""orch skills list|on|off|remove|restore|check|delete|new|bin|history|checkup|propose|needs|seen|act|run|start|stop|status (contract: contracts/addons/skills/README.md)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ import time
 from pathlib import Path
 
 from . import bin as skill_bin
-from . import changes, model
+from . import changes, checkup, model
+from . import checkup_core as cc
 from .switches import Refused
 
 VERBS = ("on", "off")
@@ -21,6 +22,15 @@ APP_VERBS = ("apps-on", "apps-off")  # a service's app in a Chat answer: shows w
 APP_TARGET = re.compile(r"apps:([A-Za-z0-9_][A-Za-z0-9_.-]{0,119}):([0-9a-f]{16})")  # the code: what the person saw
 BIN_VERBS = ("delete", "new")  # a workspace or computer skill into the bin; a new draft skill (restore: bin ids too)
 NEW_TARGET = re.compile(r"skill:workspace:[a-z0-9-]{1,64}")
+# The health check's clicks (ORCH-4795): act verb -> the `orch skills checkup` word it runs
+HEALTH = {
+    "health-start": "start",
+    "health-weekly": "weekly",
+    "health-test": "test",
+    "health-accept": "accept",
+    "health-undo": "rollback",
+    "health-dismiss": "reject",
+}
 HISTORY_WORD = {
     "on": "turned on",
     "off": "turned off",
@@ -403,6 +413,79 @@ def _bin_text(rows: list[dict]) -> str:
     return "In the bin (nothing is removed by itself):\n" + "\n".join(lines) + "\nNext: orch skills restore <id>"
 
 
+def _checkup_run(root: Path, verb: str, target: str | None) -> dict:
+    """One `orch skills checkup <verb>`; Refused in plain words."""
+    try:
+        if verb == "done":
+            return cc.done(root)
+        if verb == "propose":
+            try:
+                draft = json.loads(target if target is not None else sys.stdin.read(1_000_000))
+            except ValueError:
+                raise cc.CheckupError("The proposal is not valid JSON.", "invalid") from None
+            return cc.propose(root, draft)
+        if verb in ("start", "list"):
+            return cc.start(root) if verb == "start" else cc.listing(root)
+        if verb == "weekly":
+            return cc.weekly(root, target == "on")
+        do = {
+            "show": cc.show,
+            "test": cc.run_test,
+            "accept": cc.accept,
+            "rollback": cc.rollback,
+            "reject": cc.reject,
+        }
+        return do[verb](root, target)
+    except cc.CheckupError:
+        raise
+    except OSError:  # a read-only or locked folder: a plain refusal, never a traceback
+        raise cc.CheckupError(
+            "The .orch/insights folder cannot be written; make it writable and try again.", "not_available"
+        ) from None
+    except ValueError:  # an unreadable file there; never reported as a bad proposal
+        raise cc.CheckupError(
+            "A file in .orch/insights cannot be read; check it and try again.", "not_available"
+        ) from None
+
+
+_PERSON_DECIDES = ("accept", "rollback", "reject", "weekly")  # a helper reads, tests and proposes, nothing else
+
+
+def _only_a_person(args) -> None:
+    if _a_helper_runs_this() or not _actor(getattr(args, "by", None)).startswith("human:"):
+        raise Refused("Only a person decides about a health check. Ask the person to use the Skills page.")
+
+
+def _checkup(args, root: Path) -> int:
+    """`orch skills checkup <verb>` and `orch skills propose` (a health check's helper sends one proposal)."""
+    verb = args.verb if args.cmd == "checkup" else "done" if args.done else "propose"
+    if verb in _PERSON_DECIDES:
+        _only_a_person(args)
+    target = args.draft if verb == "propose" else getattr(args, "state", None) or getattr(args, "id", None)
+    try:
+        res = _checkup_run(root, verb, target)
+    except cc.CheckupError as e:
+        print(json.dumps({"error": str(e), "code": e.code}) if args.json else f"Refused: {e}")
+        return 2
+    print(json.dumps(res, ensure_ascii=False) if args.json else json.dumps(res, indent=2, ensure_ascii=False))
+    return 0
+
+
+def _health_act(args, root: Path) -> int:
+    """A click on the Health check card, run by the dashboard as the person."""
+    _only_a_person(args)
+    t, verb = args.target or "", HEALTH[args.verb]
+    ok = {"start": t == "health", "weekly": t in ("on", "off")}.get(verb, bool(checkup.PROPOSAL.fullmatch(t)))
+    if not ok:
+        raise Refused("That is not something Skills can change. Reload the page and try again.")
+    try:
+        res = _checkup_run(root, verb, t)
+    except cc.CheckupError as e:
+        raise Refused(str(e)) from None
+    changed = res.get("result") != "busy"
+    return _emit(args, {"changed": changed}, "Done." if changed else "A health check is already running.")
+
+
 def _loop(args, root: Path) -> int:
     from . import server, service
 
@@ -487,8 +570,10 @@ def run(args) -> int:
         )
         return _emit(args, {"history": rows}, text or "No changes yet.")
     if args.cmd == "needs":
-        rows = changes.needs_rows(root, _arrival_logger(root))
+        rows = changes.needs_rows(root, _arrival_logger(root)) + checkup.needs_rows(root)
         return _emit(args, rows, "\n".join(f"{r['title']}: {r['text']}" for r in rows) or "Nothing new.")
+    if args.cmd in ("checkup", "propose"):
+        return _checkup(args, root)
     if args.cmd == "seen":
         return _seen(args, root)
     if args.cmd in ("on", "off"):
@@ -551,6 +636,19 @@ def main(argv=None) -> int:
         s = p(name, help=words)
         s.add_argument("target", metavar="name" if name == "new" else "id")
         s.add_argument("--by")
+    check = sub.add_parser("checkup", help="the health check: a helper reads the last 30 days and proposes fixes")
+    check = check.add_subparsers(dest="verb", required=True)
+    for verb in ("start", "list", "show", "test", "accept", "rollback", "reject", "weekly"):
+        s = check.add_parser(verb)
+        s.add_argument("--json", action="store_true")
+        if verb == "weekly":
+            s.add_argument("state", choices=("on", "off"))
+        elif verb not in ("start", "list"):
+            s.add_argument("id")
+    s = p("propose", help="a health check's helper sends one proposal (JSON)")
+    what = s.add_mutually_exclusive_group()
+    what.add_argument("--draft")
+    what.add_argument("--done", action="store_true", help="the check is finished, also with nothing to propose")
     s = p("act", help=argparse.SUPPRESS)
     s.add_argument("verb")
     s.add_argument("target")
@@ -575,6 +673,8 @@ def main(argv=None) -> int:
                     raise Refused("That is not something Skills can change. Reload the page and try again.")
                 args.cmd = "seen"
                 return run(args)
+            if args.verb in HEALTH:
+                return _health_act(args, _root(args.dir))
             if args.verb not in VERBS + OTHER + BIN_VERBS + APP_VERBS:
                 raise Refused(f"Skills has no '{args.verb}' action.")
             t = args.target or ""

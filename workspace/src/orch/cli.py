@@ -3384,6 +3384,13 @@ def _main(argv: list[str] | None, watchdog) -> int:
                 raise Refused(addons.not_on_message(root, argv[0]))
             from orch import addonown
 
+            if (  # it left orch and another add-on answers its commands for one release (ORCH-4795)
+                argv[0] in addons.REMOVED_ADDONS and root is not None and not addonown.is_own(root, argv[0])
+            ):
+                from orch import addonmoved
+
+                if addonmoved.successors(argv[0]):
+                    return addonmoved.dispatch(root, argv[0], argv[1:])
             if addonown.is_own(root, argv[0]):  # made here, not on (or changed): say how (ORCH-4321)
                 raise Refused(addons.not_on_message(root, argv[0]))
         args = parser.parse_args(argv)

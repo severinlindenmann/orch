@@ -540,12 +540,9 @@ def end_all(root: Path) -> int:
         d = _dir(root, create=False)
     except (Refused, OSError):
         return 0
-    from orch.pagesession import end_insights_session
-
     with orch_home._key_lock(d):
         n = len(_load(d, _SESSIONS, "sessions"))
-        _save(d, _SESSIONS, "sessions", [])  # first: a failed insights write never keeps a browser in
-        end_insights_session(root)
+        _save(d, _SESSIONS, "sessions", [])
     return n
 
 

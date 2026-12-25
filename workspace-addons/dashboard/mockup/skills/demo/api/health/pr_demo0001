@@ -1,0 +1,26 @@
+{
+ "id": "pr_demo0001",
+ "kind": "skill.fix",
+ "title": "Invoice export: check the date before exporting",
+ "plain": "The export fails when the date is missing. The skill now checks the date first and asks for it.",
+ "likely": false,
+ "status": "tested",
+ "tests": {
+  "state": "passed",
+  "cases_passed": 2,
+  "cases": 2
+ },
+ "target": {
+  "kind": "skill",
+  "name": "invoice-export",
+  "source": "workspace"
+ },
+ "hashed": true,
+ "diff": [
+  {
+   "path": "invoice-export/SKILL.md",
+   "before_text": "1. Export the invoices.\n",
+   "after": "1. Check that every invoice has a date. Ask when one is missing.\n2. Export the invoices.\n"
+  }
+ ]
+}

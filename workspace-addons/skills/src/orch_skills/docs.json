@@ -56,10 +56,11 @@
     "Off never deletes a file. On removes only the lines orch wrote; a line written by hand stays.",
     "In a workspace several people share, personal skills start off for helpers. Turn on the ones you need.",
     "No AI call: the list and the switches are a program on this computer.",
+    "Health check (on the page): a read-only helper looks at the last 30 days and proposes fixes with evidence. Test one in a throwaway copy, then Accept or Dismiss it; Undo takes an accepted one back.",
     "Apps in Chat: a connected service that can show a small app has its own switch. On: it shows without asking, until it wants a new address. Off: Chat asks you first."
    ],
    "related": [
-    "insights",
+    "usage",
     "helper-run",
     "addons-plug",
     "safety"
@@ -72,11 +73,7 @@
      ],
      [
       "orch skills off <id>",
-      "turn one off in this workspace (a person only)"
-     ],
-     [
-      "orch skills on <id>",
-      "turn it on again (a person only)"
+      "turn one off here; orch skills on turns it on again (a person only)"
      ],
      [
       "orch skills new <name>",
@@ -85,6 +82,10 @@
      [
       "orch skills bin",
       "deleted skills you can restore"
+     ],
+     [
+      "orch skills checkup start",
+      "run a health check now"
      ],
      [
       "orch skills history",

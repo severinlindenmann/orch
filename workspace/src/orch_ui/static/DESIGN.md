@@ -117,7 +117,7 @@ card with the before and after pictures.
 | Keyboard path by real key presses: a modal dialog takes focus, keeps Tab and Shift+Tab inside with a focus mark, closes on Escape and gives focus back to its opener (or the menu button when the opener was a menu item); a menu opens with Enter, ArrowDown moves into it, Escape closes it with focus back on its button, Tab out closes it; arrow keys move between tabs and choose one | H3, H4 | same |
 | With reduced motion asked for, no animation or transition still runs | H10 | same |
 | Rendered text at least 4.5:1 (large 3:1) against the colour behind it | H1 | same |
-| No console error, uncaught exception or failed request on the gallery and on every Insights and dashboard screen | (load health) | same, and `e2e/focus_insights_smoke.cjs` |
+| No console error, uncaught exception or failed request on the gallery and on every Usage and dashboard screen | (load health) | same, and `e2e/focus_insights_smoke.cjs` |
 | A planted page with one fault of each kind must trip every check above (the checks cannot go blind) | — | `ux_checks.cjs --selftest` |
 | Every text token on every surface 4.5:1; status text on its soft colour; text on filled buttons; control borders and the focus colour 3:1 on every surface | H1, H2 | `brand/tests/test_contrast.py` (job `brand`) |
 | No new stylesheet, `<style>` block or hex colour outside the master | A1 | `scripts/check_style.py` |
@@ -197,7 +197,7 @@ the first rows without any extra work.
 - SX-14 List row: 40-48 px, one line, [status icon] title · owner avatar · one time fact · attention marker; the row is
   the click target, the single action appears on hover/focus and always in the group header; no "…" per row.
 - SX-15 Card: 20 px padding, title 16/24, optional meta right (time only), one action in the footer row; cards hold
-  previews or grouped content, never a single sentence (Autopilot off, Finished today, Insights empty).
+  previews or grouped content, never a single sentence (Autopilot off, Finished today, no work yet).
 - SX-16 Skeletons: every route and every add-on frame holds a skeleton shaped like its final layout within 100 ms
   (BP-61/62); it fades in only after 300 ms (`.skeleton-page`, `.skeleton-late` in motion.css), so a fast load never
   flashes grey and a slow one never shows a blank or jumps; never text + bars together (a small region uses skeleton
@@ -387,7 +387,7 @@ Two levels only. Level 1 answers “What is happening, why does it matter, what 
 | Board / list | Title, status, named person/helper, one update/ETA fact, attention reason when needed, at most one 64 px result thumbnail. | Description, steps, full file set, properties. A peek retains selected row and scroll. |
 | Ticket detail | Title, status, who, next action, reason if blocked, elapsed/ETA. Story: request → steps → results → next step. | Raw timestamps, IDs, costs and logs in Details. History defaults to three events; completed steps one line each. |
 | Focus | Current step, who is working, elapsed time, steps completed, latest result and the one action needed. | Full transcript, logs, older steps. Updates do not steal scroll; show “N new” when reading earlier work. |
-| Insights | 3–5 meaningful KPIs with period deltas; 1–2 labelled charts; one shared time-range control. | Breakdown tables, individual helpers, raw values. No empty chart shell or fake zero. |
+| Usage, Work | Three cards: by person with Everyone last, the last 7 days with what is blocked, and what was used. No number tiles, no chart. | What cost most, skills, connections and keys. No fake zero: “–” when it is not known. |
 | Automation | What will happen, next time, on/off state, last outcome, action for a failure. | Schedule rule, older runs and advanced conditions. |
 | Notes / chat | Note title or conversation, useful excerpt, author/helper, last change; the current message and reply action. | Earlier conversation, file collection, source details. Preview attached files in context. |
 | Sync / Shared links / Contacts | Connection or sharing state, destination/person, last success, next needed action. | Storage path, technical connection facts, detailed history and advanced sharing options. Never put secrets in a preview. |

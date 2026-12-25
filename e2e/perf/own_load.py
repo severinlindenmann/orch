@@ -40,7 +40,7 @@ sys.path.insert(0, str(HERE))
 import baseline  # noqa: E402
 import check_limits  # noqa: E402  (the same 30% and the same job summary)
 
-ADDONS = ("dashboard", "factory", "automation", "pull-requests", "monitor", "insights")
+ADDONS = ("dashboard", "factory", "automation", "pull-requests", "monitor", "usage")
 SETTLE = 90  # seconds after the start: the first reading of every ticket is not what a day costs
 SAMPLE = 5
 # (key, what the table says, unit, a difference below this is noise)

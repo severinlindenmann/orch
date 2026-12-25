@@ -33,8 +33,9 @@ const window = {UI};
 window.parent = window;
 const search = 'tab=' + tab + (show ? '&show=' + show : '');
 const ctx = vm.createContext({document, window, location: {search: '?' + search, href: 'http://x/?' + search, origin: 'http://x'},
-  history: {replaceState() {}, state: null}, URL, URLSearchParams, addEventListener() {}, console, setTimeout,
+  history: {replaceState() {}, state: null}, URL, URLSearchParams, addEventListener() {}, console, setTimeout, clearTimeout,
   fetch: async () => ({ok: true, json: async () => JSON.parse(model)})});
+vm.runInContext(fs.readFileSync(file.replace('skills.js', 'health.js'), 'utf8'), ctx);  // as index.html loads them
 vm.runInContext(fs.readFileSync(file, 'utf8'), ctx);
 setTimeout(() => {
   if (query) {

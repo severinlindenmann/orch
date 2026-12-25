@@ -1,4 +1,4 @@
-"""The login of the orch-shipped page servers (dashboard, Insights).
+"""The login of the dashboard, the one page server a person signs in to.
 
 The login is the ONLY check (owner rule, 16 Nov): once a person signed in with a one-time sign-in link, every
 action of the page works from any computer: the same one, another one through a proxy, a headless server.
@@ -9,9 +9,10 @@ header. The cookie alone is never enough: browsers send a host's cookies to ever
 another local page could replay it. The secret is handed to the page once, in the body of the sign-in answer
 (never in a cookie, the HTML or a URL) and lives in the browser's localStorage (per origin, so per host and
 port; every tab of the browser shares it). The session is kept in the private key folder, so it survives a
-restart or an update of the server for SESSION_LIFE. Behind the dashboard, an add-on page server
-(Insights) also accepts the dashboard's word for the person (VOUCH_HEADER with the workspace's private vouch
-key). The core is run as `sys.executable -I -m orch`, never through ORCH_BIN or PATH.
+restart or an update of the server for SESSION_LIFE. An add-on page behind the dashboard has no sign-in of
+its own: it takes the dashboard's word for the person (VOUCH_HEADER with the workspace's private vouch key,
+compared in the add-on's server). The core is run as `sys.executable -I -m orch`, never through ORCH_BIN or
+PATH.
 
 Reads need the sign-in too (ORCH-481, owner 18 Nov): every data read, this computer's own address included,
 needs the session cookie (may_read). Only the page shell and its program files open without it. Ticket files
@@ -42,7 +43,7 @@ from orch.errors import Refused
 PAGE_HEADER = "X-Orch-Page"  # the header that carries the page secret (the second half of a page session)
 SELF = procs.SELF  # the orch_bin value that means "this Python, `-I -m orch`"
 COOKIE_PREFIX = "orch_page"
-SERVERS = ("dashboard", "insights")
+SERVERS = ("dashboard",)
 _SERVER_NAME_RE = re.compile(r"[a-z0-9_]{1,32}")
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{20,64}")
 LOGIN_LINE = "run orch login in your own terminal, or click Open dashboard in the orch menu"  # ORCH-3032
@@ -168,7 +169,7 @@ def keep_session(root: Path, server: str, port: int | None, cookie: str, secret:
     """Keep the session in the private key folder (0600): a restart or an update logs nobody out."""
     from orch import home as orch_home
 
-    if port is None:  # a server that does not keep its session (Insights: its secret lives in memory only)
+    if port is None:  # a server that does not keep its session (its secret lives in memory only)
         return
     with contextlib.suppress(Exception):
         orch_home._write_private(
@@ -180,27 +181,6 @@ def _drop_resume(root: Path, server: str) -> None:
     """An ended shared session never comes back: spend a resume file armed with the old pair."""
     with contextlib.suppress(Exception):
         pagelaunch.take_resume_session(root, server)
-
-
-_INSIGHTS_END = "insights-session-ended.key"
-
-
-def _insights_generation(root: Path) -> str:
-    from orch import home as orch_home
-
-    try:
-        return orch_home._read_guarded(pagelaunch.key_dir(root) / _INSIGHTS_END).decode("ascii")
-    except FileNotFoundError:
-        return ""
-    except (OSError, Refused, UnicodeError):
-        return "unreadable"
-
-
-def end_insights_session(root: Path) -> None:
-    """Signal the separate Insights process through the existing private key folder."""
-    from orch import home as orch_home
-
-    orch_home._write_private(pagelaunch.key_dir(root) / _INSIGHTS_END, secrets.token_urlsafe(32))
 
 
 def vouch_key(root: Path, create: bool = False) -> str | None:
@@ -278,7 +258,6 @@ class PageSession:
         # "link"), so each device can be listed and signed out on its own and stays signed in 30 days from
         # its last use
         self.records = server == "dashboard" and port is not None
-        self._insights_generation = _insights_generation(root) if server == "insights" else ""
         # cookie -> page secret of a record made by launch(), until the answer hands it out
         self._minted: dict[str, str] = {}
         self._from: dict[str, str] = {}  # launch token digest -> the record it made (a second use ends it)
@@ -345,13 +324,6 @@ class PageSession:
             if not pagelaunch.consume_launch_token(self.root, self.server, token):
                 return KEPT if held() is not None else None
             self.spent.add(digest)
-            if self.server == "insights":
-                # A fresh sign-in after Sign out everywhere gets a new pair, never the ended one.
-                generation = _insights_generation(self.root)
-                if generation != self._insights_generation:
-                    self.cookie = secrets.token_urlsafe(32)
-                    self.secret = secrets.token_urlsafe(32)
-                    self._insights_generation = generation
             self.revoked = False
             if self.records:
                 current = self._link_cookie(headers, port) if held() is not None else None
@@ -419,19 +391,11 @@ class PageSession:
     def set_cookie(self, port: int, value: str) -> str:
         return set_cookie_header(self.server, port, value)
 
-    def _shared_ended(self) -> bool:
-        return self.server == "insights" and (
-            (generation := _insights_generation(self.root)) == "unreadable"
-            or generation != self._insights_generation
-        )
-
     def authed(self, headers, port: int) -> bool:
         """A page session = THIS server's cookie on THIS port AND the page secret in PAGE_HEADER, both
         compared in constant time. A cookie alone (another loopback server's, or one replayed from a foreign
         local page) is no session. This is the one place the rule lives: every route that acts with
         the session asks authed() or can_act()."""
-        if self._shared_ended():
-            return False
         sent = headers.get(PAGE_HEADER) or ""
         if not isinstance(sent, str) or not hmac.compare_digest(sent.encode(), self.secret.encode()):
             return self.record(headers, port) is not None
@@ -460,7 +424,7 @@ class PageSession:
     def cookie_ok(self, headers, port: int) -> bool:
         """This server's cookie with the current value (no page secret): enough for a READ under a host name
         that is not this computer's (a proxy): only a browser that signed in at that name holds it."""
-        if not self.active or self._shared_ended():
+        if not self.active:
             return False
         try:
             c = SimpleCookie(headers.get("Cookie") or "").get(self.cookie_name(port))
@@ -470,34 +434,15 @@ class PageSession:
             return True
         return self.record(headers, port, need_page=False) is not None
 
-    def vouched(self, headers) -> bool:
-        """The dashboard in front of this add-on page vouches that the person sent this (VOUCH_HEADER)."""
-        sent = headers.get(VOUCH_HEADER) or ""
-        if not self.active or self.server == "dashboard" or not isinstance(sent, str) or not sent:
-            return False
-        key = vouch_key(self.root)
-        return bool(key) and hmac.compare_digest(sent.encode(), key.encode())
-
-    def read_vouched(self, headers) -> bool:
-        """The dashboard in front of this add-on page vouches that a signed-in person reads this."""
-        sent = headers.get(READ_VOUCH_HEADER) or ""
-        if not self.active or self.server == "dashboard" or not isinstance(sent, str) or not sent:
-            return False
-        key = read_vouch_key(self.root)
-        return bool(key) and hmac.compare_digest(sent.encode(), key.encode())
-
     def may_read(self, headers, port: int) -> bool:
-        """A data read: this server's session cookie, or the dashboard's word for the person (to act or to
-        read). Where the request comes from does not matter: this computer's own address proves nothing
-        (ORCH-481)."""
-        return self.active and (
-            self.cookie_ok(headers, port) or self.vouched(headers) or self.read_vouched(headers)
-        )
+        """A data read: this server's session cookie. Where the request comes from does not matter: this
+        computer's own address proves nothing (ORCH-481)."""
+        return self.cookie_ok(headers, port)
 
     def can_act(self, headers, port: int) -> bool:
-        """The person's session: cookie + page secret, or the dashboard's word for it. Where the request comes
-        from (this computer, a proxy, another computer) does not matter: the sign-in is the ONLY check."""
-        return self.active and (self.authed(headers, port) or self.vouched(headers))
+        """The person's session: cookie + page secret. Where the request comes from (this computer, a proxy,
+        another computer) does not matter: the sign-in is the ONLY check."""
+        return self.active and self.authed(headers, port)
 
 
 def run_core(

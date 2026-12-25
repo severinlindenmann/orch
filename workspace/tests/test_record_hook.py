@@ -1128,7 +1128,9 @@ def _fake_agent(tmp_path, root):
     return [sys.executable, str(script)], seen
 
 
-def test_fake_helper_before_during_and_after_collector_install(proj, install_collector, monkeypatch):
+def test_a_helpers_steps_are_recorded_with_no_addon_at_all(proj, monkeypatch):
+    """ORCH-4795: orch reads Claude's output itself, so the counts go on when the page that shows them is
+    off."""
     from orch import adapters, addons, config
 
     argv, seen = _fake_agent(proj, proj)
@@ -1142,29 +1144,17 @@ def test_fake_helper_before_during_and_after_collector_install(proj, install_col
         record_hook.hook(proj, line(id="generic-step"), environ={"ORCH_RUN": run, "ORCH_TICKET": tid})
         assert runs.wrap(proj, run, tid, name, command) == 0
         assert json.loads(seen.read_text())["ORCH_RUN"] == run
-        return run, events(proj, run)
+        return events(proj, run)
 
     with hider.use_hider(hider.Hider({"deploy-key": SECRET})):
-        assert adapters.collector("claude") is adapters.live_collector("claude") is None
-        for phase in ("bare", "active", "removed"):
-            if phase == "active":
-                install_collector(proj)
-            elif phase == "removed":
-                addons._save_registry([])
-                assert adapters.collector("claude", proj) is None  # still listed, package removed
-                addons.remove(proj, "insights")
-            active = phase == "active"
-            assert (adapters.collector("claude", proj) is not None) == active
-            assert (adapters.live_collector("claude", proj) is not None) == active
-            _, plain = turn("plain", adapters.render("plain", "fresh", "oneshot", {"prompt": "work"}, proj))
-            assert [e["id"] for e in plain] == ["generic-step"]
-            run, rows = turn("claude", argv)
-            if active:
-                assert [e["id"] for e in rows if e["kind"] == "step"] == ["generic-step", TOOL_ID, TOOL_ID]
-                saved_run, saved = run, rows
-            else:
-                assert [e["id"] for e in rows] == ["generic-step"]
-        assert events(proj, saved_run) == saved
+        assert adapters.collector("claude") is adapters.live_collector("claude") is None  # no workspace
+        assert addons.active_manifests(proj) == {}
+        assert adapters.collector("claude", proj) is adapters.live_collector("claude", proj) is not None
+        assert adapters.collector("plain", proj) is None  # a tool whose output orch cannot read
+        plain = turn("plain", adapters.render("plain", "fresh", "oneshot", {"prompt": "work"}, proj))
+        assert [e["id"] for e in plain] == ["generic-step"]
+        rows = turn("claude", argv)
+        assert [e["id"] for e in rows if e["kind"] == "step"] == ["generic-step", TOOL_ID, TOOL_ID]
 
 
 @pytest.mark.skipif(
@@ -1889,7 +1879,7 @@ def test_the_installed_orch_script_never_fails_a_hook(tmp_path, case):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="no process-tree proof on Windows yet (TODO W2b 1.7: VM proof)")
-def test_the_installed_orch_script_records_a_tool_call(proj, subprocess_home, tmp_path, install_collector):
+def test_the_installed_orch_script_records_a_tool_call(proj, subprocess_home, tmp_path):
     """T2: the installed `orch` script, as the wiring runs it, really writes. A tool's Pre- and PostToolUse
     payloads from inside a live run land in the run record: exit 0, nothing on stdout, nothing on stderr (not
     the guard's "nothing was recorded"). The other console tests pass whether the hook records or not. A child
@@ -1915,7 +1905,6 @@ def test_the_installed_orch_script_records_a_tool_call(proj, subprocess_home, tm
         env = _hook_env(
             ORCH_ROOT=str(root), ORCH_RUN=rec["run"], ORCH_TICKET=t["id"], ORCH_AGENT="claude",
             HOME=str(home), USERPROFILE=str(home),
-            PYTHONPATH=install_collector(root),
         )  # fmt: skip
         inp = {"file_path": "notes.txt", "note": SECRET}
         for event in ("PreToolUse", "PostToolUse"):

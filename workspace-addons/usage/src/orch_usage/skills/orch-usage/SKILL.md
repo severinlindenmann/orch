@@ -1,6 +1,6 @@
 ---
 name: orch-usage
-description: Use when the person asks how far a subscription or API credit is used, which account is in use, whether Usage switches by itself, or asks to change an account's limit, period, order, on/off or a temporary rule, one limit over several accounts, which model a kind of work may use, to add or remove an API credit or helper tool, or to set what is left on one. Usage keeps only labels, names, numbers, rules and a history, never a login or key. Not for buying or topping up credit.
+description: Use when the person asks what the helpers did (tickets done, helper time and cost by person, skills, connections or keys used, failing or never used, "Not measured yet"), how far a subscription or API credit is used, which account is in use, or asks to change an account's limit, period, order, on/off, a temporary rule or its models, to add or remove an API credit or helper tool, or to set what is left on one. Usage never keeps a login or key. Not for buying or topping up credit.
 metadata:
   owner: "orch"
   status: "active"
@@ -28,6 +28,26 @@ The person sees and changes the same on the Usage page of the dashboard; its cli
 
 When an account is past 80% of its stop or limit, `list` prints one `Warning:` line with the fix (the Usage page shows the
 same line); tell the person, change a rule only when they ask.
+
+**What the helpers did** (the Work tab of the page; read only, it never shows a key value)
+
+    orch usage week                     # the last 7 days: tickets done, blocked now, time to done
+    orch tokens --days 30               # helper time and cost at list price, by ticket and person
+    orch record counts --days 30 --json # skills, connections and keys: how often used, where they failed
+
+A ticket counts as done when it moved to Done in the last 7 days (epics and releases not counted). The cost is at list
+price, not a bill: work on a subscription costs nothing extra. "Can't tell yet" is not zero.
+
+**It says "Not measured yet" or shows no work**
+
+Every helper run orch starts is recorded by itself; nothing needs to be set up. Look at the counts:
+- `runs` is 0 and `since` is empty: no helper run was recorded yet; it fills after the first one.
+- `lost.lines` above 0: helper actions were not recorded (`lost.reasons` says why). Before release 34, a workspace
+  without stored keys never recorded; update orch, and the counts fill from then on.
+- `inventory.skills` / `inventory.connections` empty: orch found no skill in `.agents/skills` or the helper tool's
+  own skill folder, and no connection in `.orch/mcp.json` or the helper tool's own settings.
+
+How long the details are kept and what is shared is the person's choice: Settings, This workspace, What helpers did.
 
 **Change a rule** (only what the person asked for)
 

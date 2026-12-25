@@ -130,7 +130,7 @@ def test_an_addon_docs_change_runs_the_docs_test_not_its_suite():
     ]
     steps = light.plan(files, TEXTS, ADDONS | {"focus"}, docs=frozenset(files))
     assert "add-on sync" not in names(steps) and "add-on focus" not in names(steps)
-    assert "Focus and Insights pages load in a browser" not in names(steps)
+    assert "Focus and Usage pages load in a browser" not in names(steps)
     docs = next(s for s in steps if s["name"] == "add-on documentation files (orch's docs test)")
     assert docs["cwd"] == "workspace" and docs["cmd"].endswith("tests/test_docs.py")
     assert "generated files are current (shipped_addons.json)" in names(steps)
@@ -187,11 +187,11 @@ def test_a_page_library_change_with_a_dashboard_skill_change_runs_the_whole_dash
     assert "add-on dashboard" in names(steps)
 
 
-def test_a_focus_or_insights_skill_change_starts_no_browser():
-    for name in ("focus", "insights"):
+def test_a_focus_or_usage_skill_change_starts_no_browser():
+    for name in ("focus", "usage"):
         f = f"workspace-addons/{name}/src/orch_{name}/skills/orch-{name}/SKILL.md"
         assert not any("browser" in n or "Chromium" in n for n in names(light.plan([f], TEXTS, ADDONS, ADDON_TEXTS)))
-    # A Focus or Insights page change runs its browser smoke in the queue group (addons.yml page-smoke, ORCH-1118 q6).
+    # A Focus or Usage page change runs its browser smoke in the queue group (addons.yml page-smoke, ORCH-1118 q6).
 
 
 def test_without_addon_texts_a_skill_change_runs_the_whole_suite():
@@ -314,12 +314,12 @@ def test_a_changed_click_through_runs_itself_in_a_browser():
     assert not any(n.startswith("dashboard: the") for n in names(light.plan([gone], TEXTS, ADDONS)))
 
 
-def test_a_focus_or_insights_change_loads_their_pages_in_the_queue_group_only():
+def test_a_focus_or_usage_change_loads_their_pages_in_the_queue_group_only():
     """ORCH-1118 q6 (owner 24 Nov): the page smoke (the whole Focus click-through, about 6 minutes) left the ready pull
     request; it runs in the queue group (addons.yml page-smoke), neither in the light job nor as a job of ci.yml."""
     for f in (
         "workspace-addons/focus/src/x.py",
-        "workspace-addons/insights/web/a.js",
+        "workspace-addons/usage/web/a.js",
         "e2e/focus_insights_smoke.cjs",
     ):
         steps = names(light.plan([f], TEXTS, ADDONS))

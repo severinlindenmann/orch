@@ -45,8 +45,8 @@ Schema: `human-proof.schema.json` (`$defs/payload`, `$defs/settings_record`). Ve
    a real workspace never uses an env-chosen home; the nonce store and `human-settings.json` live there too) (32 random bytes, hex, 0600, in the key
    folder of secrets.md, under its rights checks and the agent deny rules). It is never put in argv, in any environment
    variable, in the workspace or in a log.
-2. **Who holds it.** Only the page servers a person starts (dashboard, Insights) read it, at start, into memory. They refuse
-   to start when an agent tool is in their environment, and they never pass it to a child (agent runs, add-on commands
+2. **Who holds it.** Only the page server a person starts (the dashboard) reads it, at start, into memory. It refuses
+   to start when an agent tool is in its environment, and it never passes it to a child (agent runs, add-on commands
    get a cleaned environment as today).
 3. **Page session.** The session cookie is bootstrapped only from a **one-time launch token**: when a person starts or
    opens the page (`orch start`, the dashboard's Open button, the CLI hand-off below), the core writes a random token to
@@ -56,7 +56,7 @@ Schema: `human-proof.schema.json` (`$defs/payload`, `$defs/settings_record`). Ve
    SameSite=Strict; Path=/`, new on every server start). A first GET without a token gets a read-only page and no cookie.
    The cookie is named per server AND per port, `orch_page_<server>_<port>` (`pageproof.cookie_name`; server name
    `[a-z0-9_]`, port an integer): cookies on 127.0.0.1 reach every loopback port, so one shared name would let opening
-   Insights log the dashboard out. A server reads only its own name; another server's cookie is no session.
+   one page log another out. A server reads only its own name; another server's cookie is no session.
    **The cookie alone is never a session (#539).** The browser still sends every cookie of 127.0.0.1 to every loopback
    port, so any local page or dev server the person visits receives the value. The `/session` answer therefore also
    carries a **page secret** (`PageSession.secret`, 32 random bytes, new on every server start and on a revoking reuse of a
@@ -68,15 +68,13 @@ Schema: `human-proof.schema.json` (`$defs/payload`, `$defs/settings_record`). Ve
    **Mint routes exist only on the loopback listener**; every request, GET included, must carry `Host: 127.0.0.1:<port>` or
    `localhost:<port>`; any `X-Forwarded-*` or `Forwarded` header, or a request that arrived through a remote-access path
    (relay or any proxy, even when the peer is 127.0.0.1), never gets a proof: it is watch-only. Origin is checked on POST as today.
-   **Servers that may hold the key:** only the orch-shipped page servers of the dashboard and Insights add-ons
-   (`workspace-addons/dashboard`, `workspace-addons/insights`, installed from orch's own source;
-   the core checks the installed manifest hash against the shipped one before it writes a launch token for them;
-   `humanproof.LAUNCH_SERVERS`, `pageproof.SERVERS`). A local or marketplace add-on never gets a launch token. (The key
-   file itself is protected only by Level 1, below.) The dashboard is a named proof server for the Insights page it embeds (v1: Insights runs embedded under the dashboard); a standalone Insights page server
-   keeps its own session and mints `insights.settings` and `record.delete_detail` proofs from it, and ONLY those
-   (`pageproof.SERVER_OPS`, checked at mint time; the dashboard is not limited by it). Its `insights.settings`
-   target is built by `config.insights_target`, the one form the core checks. Until this orch ships the Insights add-on
-   (`addons.SHIPPED_ADDONS`), no launch token is written or accepted for `insights`.
+   **Servers that may hold the key:** only the orch-shipped page server of the dashboard (`workspace-addons/dashboard`,
+   installed from orch's own source; `pagelaunch.LAUNCH_SERVERS`, `pagesession.SERVERS`). No other add-on, shipped, local or
+   from the marketplace, ever gets a launch token. (The key file itself is protected only by Level 1, below.)
+   **Where the Insights clicks went (ORCH-4795, 22 Dec 2026):** Insights was the second server on this list until it went
+   into Usage and Skills. Its person-only clicks are the dashboard's now: `insights.settings` and `record.delete_detail`
+   are in Settings, This workspace, and the health check's Accept, Undo and Reject are `[acts]` of the Skills add-on that
+   the dashboard runs as the signed-in person (addon-manifest.md). The Usage and Skills page servers only read.
 4. **Mint.** For a human-only click the server builds `payload = {op, target, by, iat, exp, nonce}` (`$defs/payload`):
    `op` from the fixed table below, `target` the exact ticket / run / setting / key / connection / proposal, `by` =
    `human:<user>` of the OS account the server runs as, `exp − iat ≤ 60 s`, `nonce` 16 random bytes. Proof =
@@ -243,7 +241,7 @@ it can ask for a hand-off, which the person sees as a request from a command and
 
 ## Human-only actions (every op that trusts person detection or env today)
 
-Minted by: **page** = the local dashboard (Focus is drawn by it) or Insights page (proof on stdin, steps 3–6); **phone** = the relay channel (above);
+Minted by: **page** = the local dashboard (Focus is drawn by it; proof on stdin, steps 3–6); **phone** = the relay channel (above);
 **terminal** = the CLI hand-off to the page. Vector class: every op is covered by the same `verify` vectors (forged
 flags, missing, expired, other target, other op, replay, other key, tampered, untrusted home, dev on real); the op-specific
 rows add a named case.
@@ -252,10 +250,10 @@ rows add a named case.
 |---|---|---|---|---|
 | `run.takeover`, `run.type`, `run.release` | Session tab: Type in the session / Hand back (keys follow the proof on stdin) | ticket | page | screen `takeover` |
 | `focus.settings` | Settings > Add-ons > Focus: `live_session` / `session_typing` on | setting | page | `settle` |
-| `insights.settings` | Insights > Settings: `share_names`, `share_counts` on, `keep_days`, `max_mb` up; `orch config set insights.<key> … --proof-stdin` (the core decides what widens; lowering and the same value need no proof) | `<setting>=<value>`, value-bound (`insights.share_names=on`, `insights.keep_days=365`, `insights.max_mb=4096`) | page | `settle` |
+| `insights.settings` | Settings, This workspace: `share_names`, `share_counts` on, `keep_days`, `max_mb` up; `orch config set insights.<key> … --proof-stdin` (the core decides what widens; lowering and the same value need no proof) | `<setting>=<value>`, value-bound (`insights.share_names=on`, `insights.keep_days=365`, `insights.max_mb=4096`) | page | `settle` |
 | `record.delete_detail` | Delete detail for this ticket: `orch record delete-detail <ticket> --proof-stdin --json` (an agent is refused before anything else) | ticket | page, terminal | `verify` delete detail |
 | `secret.add`, `secret.remove`, `secret.profile` | key store and profiles, incl. `allow_get`, `agents_may_env` | key / profile (`<profile>`, `<profile>:remove`, `<profile>:allow_get`, `<profile>:agents_may_env`, `<profile>:use:<sha256 of mode and command words>` = a person's own `orch secret env/file/exec/get --proof-stdin <profile>` call, bound to that exact mode and command (minted by the person's key, dev-proof today; the dashboard card that binds the proof to the command follows); any other caller is agent-level; switching a flag off needs no proof) | page, terminal | `verify` key profile, `settle` allow_get; a `profile set` also records the body MAC `profile1.<ws>.<profile>.<canon {env,files,set,run,extra, real_home when true}>` as the current entry of the ledger `profile.json` (tombstoned by `profile remove`; secrets.md, profile body) |
-| `conn.allow` | Allow in the Used tab / Insights | connection | page, terminal | `verify` conn allow, inventory `allowed` |
+| `conn.allow` | Allow in the Used tab | connection | page, terminal | `verify` conn allow, inventory `allowed` |
 | `checkup.accept`, `checkup.rollback`, `checkup.send_to_admin`, `checkup.reject` | proposal buttons | `<id>@<hash>` (proposal.md) / id | page | proposal `steps` |
 | `ticket.verdict` | Looks good / Send back (dashboard, Focus); phone review; `orch ticket status <id> done` and `ticket patch` with a status (cli.py `_is_verdict` is the one decision, `_verdict_who` the one gate) | ticket | page, terminal, phone | `verify` ticket verdict; `verdict` (what makes it Done) |
 | `ticket.answer` | answering a Needs-you question | `<ticket>:<question>:<digest>` (digest: sha256 hex of the question as shown, `tickets.question_digest`) | page, phone | `verify` ticket answer |
