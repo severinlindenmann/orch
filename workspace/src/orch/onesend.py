@@ -138,6 +138,18 @@ def _link_kept(link: str) -> str:
     return kept if len(kept) >= 7 else link[:7]
 
 
+def _whole_addresses(summary: str) -> str:
+    """The short line without the address its cut went through (ORCH-5778): a phone makes a link of what is
+    left of one, and it opens nowhere (half a view token, half a file key). The whole address is in the
+    details, which keep the whole text of a cut line. With nothing before it the word "link" stays."""
+    if len(summary) < 200 or not summary.endswith("…"):
+        return summary  # not cut (a kept `#k=…` in a short line stays as it is)
+    *_, last = [None, *_PUSH_LINK.finditer(summary)]
+    if last is None or last.end() < len(summary):
+        return summary
+    return (summary[: last.start()].rstrip(" (<[\"'") or "link") + "…"
+
+
 def _push_link(m: re.Match) -> str:
     link = m.group(0)
     return "link" + link[len(_link_kept(link)) :]
@@ -450,6 +462,8 @@ def to_person(root: Path, v1: dict) -> dict | None:
     if m is None:
         return None
     m["to"] = PERSON
+    if isinstance(m.get("summary"), str):
+        m["summary"] = _whole_addresses(m["summary"])
     if m.get("kind") == "message" and v1.get("type") == "text":
         keep = {k: b[k] for k in _TEXT_KEEP if k in b}
         if view is not None:

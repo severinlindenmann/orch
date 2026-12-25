@@ -50,6 +50,23 @@ final class DraftAPart2UITests: XCTestCase {
         let a = XCTAttachment(screenshot: app.screenshot()); a.name = "feed-request-answered"; a.lifetime = .keepAlways; add(a)
     }
 
+    /// ORCH-5792: an address in a question is a link, and a ticket key named in it opens that ticket.
+    func testAQuestionsLinkAndTicketKeyOpen() {
+        let app = launch(["-mockFeed", "YES", "-open", "general:ws_pilatus001"])
+        let card = app.descendants(matching: .any)["request-m_mockrequest00001"]
+        XCTAssertTrue(card.waitForExistence(timeout: 15))
+        app.revealWhole(card)
+        let a = XCTAttachment(screenshot: app.screenshot()); a.name = "feed-request-links"; a.lifetime = .keepAlways; add(a)
+        XCTAssertTrue(app.links.firstMatch.exists, "the address in the question is a link")
+        let key = app.buttons["chip-PIL-12"]
+        XCTAssertTrue(key.exists, "the ticket key is a button")
+        let before = app.staticTexts["chat-title"].label
+        key.tap()
+        let opened = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", before), object: app.staticTexts["chat-title"].firstMatch)
+        XCTAssertEqual(XCTWaiter.wait(for: [opened], timeout: 10), .completed, "the ticket's chat opened")
+        let b = XCTAttachment(screenshot: app.screenshot()); b.name = "feed-request-ticket-opened"; b.lifetime = .keepAlways; add(b)
+    }
+
     func testMoreSpellsOutTheAlwaysScope() {
         let app = launch(["-open", "general:ws_pilatus001"])
         let more = app.buttons["command-more"]

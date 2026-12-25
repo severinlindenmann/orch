@@ -1214,7 +1214,7 @@ enum MockV2 {
             "schema": .string(V2.schema), "id": .string(requestId), "from": .string(from), "to": .string("person"),
             "chat": .string(V2.generalChat(from)), "created_at": .string(V2.now()), "kind": .string("request"),
             "subtype": .string("question"), "summary": .string("Plan ready. Start work?"),
-            "details": .string("The plan has three steps. The first one changes the backup job."),
+            "details": .string("The plan has three steps. The first one changes the backup job. PIL-12 waits for it. The plan: https://docs.example.com/plan"),
             "request": .object(["options": .array([
                 .object(["id": .string("start"), "label": .string("Start work"), "recommended": .bool(true)]),
                 .object(["id": .string("wait"), "label": .string("Wait")])]),

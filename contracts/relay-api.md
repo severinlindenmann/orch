@@ -777,7 +777,8 @@ why}`; `why` = `local` not meant for the phone (never read or uploaded), `kind` 
 check cannot read it, `secret` (the name is kept so the person knows which file to open on the computer; no content goes),
 `size` over the budget, `count` over 50), with `files_total`. The phone shows an `away` row as On the computer only and never
 downloads it; attachments download only when tapped (`GET /v1/phone/blobs/<id>`). Any other ticket (or a phone it does not
-list) gets no answer; the phone shows "Loading…" without a page and "Computer not reachable" after 30
+list) gets no answer. The workspace answers in the call that waits for the relay (`orch relay inbox --since`), not in its next
+automation pass; the phone shows "Loading…" without a page and "Computer not reachable" after 30
 seconds, and asks again at most once a minute per ticket.
 
 *Share into the Inbox (ORCH-4004; message.schema.json body `drop`, local-files.md The Inbox).* The phone's "Send to orch"
@@ -892,6 +893,7 @@ pushed as before, except a text with `body.proposal_result`, `body.review_result
 **Text push budget** (per sending workspace and phone, kept in the relay's memory): at most 1 text push per 10 s and 30 per hour
 window (the window starts with the first push after the last one ended) for each (workspace, phone) pair; a text over the budget is still stored and listed, only its push is skipped.
 Questions are not limited by it. The budget applies after the update-kind filter (quiet kinds never use it up).
+**One ticket in Review, one push:** a ticket that enters Review sends a `result` text ("Ready for your review: …") and then its review question (`body.review`). The question is not pushed to a phone that got the push of that ticket's `result` text in the 10 minutes before; a phone that did not (text budget) gets the push of the question. In the old format (`orch.msg/1`) the review question is never pushed. Stored and listed as usual.
 **Ticket key**: a message may carry `key` (the display key of its `ticket`, e.g. `DM1-12`, message.schema.json). A `key` that does not match `^[A-Z0-9]{2,4}-[1-9][0-9]{0,8}$` is dropped
 on intake (the message is kept, without a key). The relay keeps a valid key
 like any top-level field (so `/v1/phone/questions` and `/v1/phone/messages` show it in `message.key`), copies the question's

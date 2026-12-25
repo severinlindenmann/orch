@@ -671,7 +671,7 @@ struct ConversationView: View {
            PublishLink(keyed) != nil {
             keyless.url = keyed; found = keyless
         }
-        guard let item = found else { return }
+        guard let item = found ?? MessageLinks.sharedPage(id) else { return }
         if item.kind == ArtifactItem.Kind.link { if let url = item.safeLinkURL { openURL(url) } } else { viewing = item }
     }
     /// General today, once earlier days exist: "Today · fresh start"; a tap says what the helper forgets.
@@ -723,7 +723,8 @@ struct ConversationView: View {
         } else if let card = item.request {
             RequestCardView(card: card, onWriteOwn: { request in
                 reply = ReplyPreview(messageId: request.id, title: "Answer:", quote: request.title, request: request)
-            }, onOpenArtifact: openArtifact, position: ConversationRules.openPosition(of: item.id, in: items)).disabled(historyDay != nil)
+            }, onOpenArtifact: openArtifact, position: ConversationRules.openPosition(of: item.id, in: items),
+                            attachments: ticket?.view?.attachments ?? []).disabled(historyDay != nil)
         } else if let question = item.question, question.isMakeTicket {
             MakeTicketCard(question: question, answer: item.answer).disabled(historyDay != nil)
         } else if item.kind == .question && historyDay == nil {
@@ -747,7 +748,9 @@ struct ConversationView: View {
                     MessageBubble(item: item, conversationId: resolved, conversationLanguage: language, workspaceName: workspaceName,
                                   quotedText: item.replyTo.flatMap { key in items.first { $0.id == key }?.preview },
                                   onRetry: historyDay == nil ? retry : nil, onDiscard: historyDay == nil ? discard : nil, onOpenArtifact: openArtifact, attachments: ticket?.view?.attachments ?? [], onReply: canReply ? replyHere : nil, waitNote: wait,
-                                  hugsContent: MessageBubble.hugs(item))
+                                  hugsContent: MessageBubble.hugs(item), readOnly: historyDay != nil,
+                                  day: Calendar.current.startOfDay(for: Date()))
+                        .equatable()
                 }
             }
         }

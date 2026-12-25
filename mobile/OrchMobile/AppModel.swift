@@ -200,6 +200,10 @@ final class AppModel {
     private(set) var held: [String: [PhoneMessage]] = [:]
     /// Ids of messages refused per workspace (a wrong, missing or changed signature, or the relay's copy differs).
     private(set) var notValid: [String: Set<String>] = [:]
+    /// Ids of messages per workspace that only "Accepted workspaces only" holds back (ORCH-5621): no envelope, from a
+    /// workspace the person has not accepted (an older orch). Nothing was changed, so they are counted apart from
+    /// `notValid`, and turning the switch off empties the count.
+    private(set) var needsUpdate: [String: Set<String>] = [:]
     /// "Accepted workspaces only" (Settings, ORCH-2517; contracts/msgsig.md): this phone's own switch, kept on this
     /// phone. On: a message without an envelope is not shown, from any workspace. No relay and no message can change
     /// it, only the person.
@@ -972,7 +976,7 @@ final class AppModel {
                 if !(held[m.workspaceId]?.contains { $0.id == m.id } ?? false) { held[m.workspaceId, default: []].append(s) }
                 return nil
             default:
-                notValid[m.workspaceId, default: []].insert(m.id)
+                countNotShown(m.id, in: m.workspaceId, heldBackOnly: m.message.envelope == nil && accepted[m.message.from] == nil)
                 return nil
             }
         }
@@ -990,9 +994,21 @@ final class AppModel {
             case (.ok, let s?), (.unsigned, let s?): return Question(message: s, workspaceName: q.workspaceName)
             case (.held, _): return nil
             default:
-                notValid[q.message.from, default: []].insert(q.id)
+                countNotShown(q.id, in: q.message.from, heldBackOnly: q.message.envelope == nil && accepted[q.message.from] == nil)
                 return nil
             }
+        }
+    }
+
+    /// Counts a message that is not shown (ORCH-5621). `heldBackOnly`: it has no envelope and its workspace is not
+    /// accepted, so only the switch holds it back (without the switch it would show) and it is not "changed".
+    /// Everything else (a wrong or changed envelope, or none from an accepted workspace) is not valid.
+    private func countNotShown(_ id: String, in workspaceId: String, heldBackOnly: Bool) {
+        if heldBackOnly {
+            needsUpdate[workspaceId, default: []].insert(id)
+        } else {
+            notValid[workspaceId, default: []].insert(id)
+            if needsUpdate[workspaceId]?.remove(id) != nil, needsUpdate[workspaceId]?.isEmpty == true { needsUpdate[workspaceId] = nil }
         }
     }
 
@@ -1016,6 +1032,8 @@ final class AppModel {
             questions = questions.filter { $0.message.envelope != nil }
             questionLog = questionLog.filter { $0.value.message.envelope != nil }
             var fold = v2; fold.dropUnsigned(feedKeys); setV2(fold)
+        } else {
+            needsUpdate = [:]   // the switch alone held these back: they show with the refresh below
         }
         feedReread = true   // on: checked ticket pages only; off: unchecked items of workspaces not accepted yet come back
         revision &+= 1
@@ -1251,7 +1269,7 @@ final class AppModel {
     /// Only the "Got it" lines, for the sent screen.
     func refreshUpdates() async {
         if let u = try? await client.updates() {
-            updates = u
+            if updates != u { updates = u }   // the same list again must not empty every prepared list (ORCH-4238)
             for qid in QuestionClosing.closedByTicket(questions: questions, updates: u, answers: answers, pending: Set(pendingAnswers.keys)) {
                 answers[qid] = ""; markAnsweredElsewhere(qid)
             }
@@ -1844,7 +1862,7 @@ final class AppModel {
         readState = ReadState(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)
         UserDefaults.standard.removeObject(forKey: HiddenQuestions.defaultsKey); NotificationCenter.default.post(name: .orchPhoneReset, object: nil)
-        held = [:]; notValid = [:]; verdicts.clear(); credentials = nil; invite = nil; inviteState = .none; incomingInvite = nil; inviteNeedsReplacement = false; workspaces = []; questions = []; questionLog = [:]; path = []; messages = []; updates = []; answers = [:]; answerSentAt = [:]; answeredElsewhere = []; answeredElsewhereAt = [:]; takenBackRefused = []; hasLoaded = false
+        held = [:]; notValid = [:]; needsUpdate = [:]; verdicts.clear(); credentials = nil; invite = nil; inviteState = .none; incomingInvite = nil; inviteNeedsReplacement = false; workspaces = []; questions = []; questionLog = [:]; path = []; messages = []; updates = []; answers = [:]; answerSentAt = [:]; answeredElsewhere = []; answeredElsewhereAt = [:]; takenBackRefused = []; hasLoaded = false
         pairedWorkspaces = []; lastUpdated = nil; message = nil; transportDown = false; tab = .chats; phase = .onboarding
         forgetWaiting()
     }
