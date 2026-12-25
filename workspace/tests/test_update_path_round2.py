@@ -135,5 +135,5 @@ def test_without_a_request_an_unknown_version_starts_nothing(asked):
     updaterequest._save([])
     autoupdate.set_enabled(True)
     calls = []
-    assert autoupdate.tick(asked.root, lambda: calls.append(1) or 1, now=time.time()) == "current"
+    assert autoupdate.tick(asked.root, lambda: calls.append(1) or 1, now=time.time()) == "unknown"
     assert calls == []
