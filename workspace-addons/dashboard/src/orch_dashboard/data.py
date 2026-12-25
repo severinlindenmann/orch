@@ -2416,6 +2416,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         workspace_description,
         workspace_name,
     )
+    from orch.settingsfile import problem as file_problem
 
     try:  # read-only look: the entry `orch share on` writes (a link is never followed)
         f = root / "AGENTS.md"
@@ -2427,6 +2428,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
     except (OSError, ValueError):
         share = False
     return {
+        "file_problem": file_problem(root),  # ORCH-5110: config.toml cannot be read: no helper list, no saves
         "people_list": person_list(root),  # Settings, People: the workspace's person list (orch people)
         "agents_may_finish": agents_may_finish(root),
         "release_merge_on": release_merge_on(root),  # Settings: "Merge releases without my click"
@@ -2958,6 +2960,27 @@ def read_ticket(root: Path, orch_bin: str | None, tid: str, live: dict | None = 
     return _own_link_keys(root, t, in_text=True)
 
 
+def load_broken_files(root: Path) -> list[dict]:
+    """ORCH-5108: [{file, text}] of the ticket files that hold no valid JSON, with the core's own sentence (what
+    is broken and how to fix it). Empty with an older core."""
+    try:
+        from orch import tickets
+
+        return tickets.broken_files(root)
+    except Exception:  # noqa: BLE001 - an older core or an unreadable folder: the page never fails on this
+        return []
+
+
+def broken_ticket(root: Path, ref: str) -> dict | None:
+    """ORCH-5108: {text, sure} when a broken ticket file is why this id or key was not found, else None."""
+    try:
+        from orch import tickets
+
+        return tickets.broken_ticket(root, ref)
+    except Exception:  # noqa: BLE001 - as above
+        return None
+
+
 def load_parked(root: Path, orch_bin: str | None) -> list[dict]:
     """ORCH-2431: what is parked (`orch needs --parked --json`): the tickets that ask nothing until they come
     back, with the reason. Empty with an older core."""
@@ -3196,12 +3219,22 @@ def catch_up(root: Path, orch_bin: str | None, state: dict) -> dict | None:
     return None if out is state else out
 
 
+def _starts_waits(root: Path) -> bool | None:
+    """The core's answer: does an add-on that is on here start waiting tickets? None with an older core."""
+    try:
+        from orch.startwhen import starts_waits
+    except ImportError:
+        return None
+    return starts_waits(root)
+
+
 def patch_settings(root: Path, orch_bin: str | None, state: dict, op: str) -> dict:
     """A Settings click's answer (ORCH-227): the last full state with the Settings values read again; everything
     else stays until the background build replaces it. Before, every choice
     waited for a full build and the page showed the old choice for 4 to 12 s."""
     out = dict(state)
     out["settings"] = load_settings(root, orch_bin)
+    out["starts_waits"] = _starts_waits(root)
     out["now"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     out["rev"] = state_rev(out)
     return out
@@ -3284,10 +3317,19 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     sessions = f_sessions.result() if f_sessions else []
     runs = load_runs(root, orch_bin, tickets, fresh, extra=[x["id"] for x in sessions]) if with_addons else {}
     groups = f_groups.result() if f_groups else None
-    look_ = _with_own_needs(f_look.result() if f_look else None, needs)
     settings = f_settings.result() if f_settings else None
     logins = load_logins(root) if with_settings else None
     signins = load_signins(root) if with_settings else []
+    counted = load_counts(
+        tickets,
+        runs,
+        root,
+        needs if isinstance(needs, list) else None,
+        logins=logins,
+        services=services,
+        signins=signins,
+    )
+    look_ = _with_own_needs(f_look.result() if f_look else None, counted)
     state = {
         "workspace": root.name,
         "who": actor_name(root),
@@ -3304,6 +3346,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "ticket_counts": counts,
         "spaces": load_spaces(root),  # ORCH-4223: Show menu and Space chips on the Tickets page
         "skipped": skipped,
+        # ORCH-5108: the ticket files no list can show, for the banner on Home and Tickets; live page only
+        "broken_files": load_broken_files(root) if with_settings else [],
         "addons": addons,
         "general": general,  # snapshots carry no phone chat
         # Chat (former General): helper name, today's texts with cards, the strip counts, the History list.
@@ -3322,21 +3366,15 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "runs": runs,
         # ORCH-476: the one source of every number the pages show; ORCH-3401: with the stopped logins and add-ons
         # Home draws, so its Blocked now card and "N blocked" are the core's one Blocked count
-        "counts": load_counts(
-            tickets,
-            runs,
-            root,
-            needs if isinstance(needs, list) else None,
-            logins=logins,
-            services=services,
-            signins=signins,
-        ),
+        "counts": counted,
         # Sessions without a ticket (ORCH-364): empty helper, chat helper, plain terminal, Manager; live page only
         "sessions": shape_sessions(sessions, runs),
         # ORCH-818: the permission row of the Start choice and the pane header's mode; live page only
         "session_modes": load_session_modes(root, sessions) if with_settings else None,
         "groups": groups,  # group chats; snapshots carry none
         "look": look_,  # the live page only, never a snapshot
+        # ORCH-5105: false = nothing here starts a waiting ticket, so the pages say how to start it
+        "starts_waits": _starts_waits(root) if with_settings else None,
         "settings": settings,  # only the live local server: it holds the folder path
         # Home: the note after an automatic update (new version and what changed, or why it failed); live page only
         "auto_update_note": _auto_update_note() if with_settings else None,
@@ -3362,19 +3400,15 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     return state
 
 
-def _with_own_needs(look_: dict | None, needs) -> dict | None:
-    """The workspace list of the look with this workspace's count from the state's own needs list: `orch needs`
-    ran once for the state, not again for the list (ORCH-1621). A copy: the look is kept between builds."""
-    if (
-        not isinstance(look_, dict)
-        or not isinstance(look_.get("workspaces"), list)
-        or not isinstance(needs, list)
-    ):
+def _with_own_needs(look_: dict | None, counts) -> dict | None:
+    """The workspace list of the look with this workspace's number from the state's own counts, the one Home shows
+    (ORCH-5469): nothing is counted again for the list (ORCH-1621). A copy: the look is kept between builds."""
+    from .look import home_needs
+
+    n = home_needs(counts)
+    if not isinstance(look_, dict) or not isinstance(look_.get("workspaces"), list) or n is None:
         return look_
-    rows = [
-        {**w, "needs": len(needs)} if isinstance(w, dict) and w.get("here") else w
-        for w in look_["workspaces"]
-    ]
+    rows = [{**w, "needs": n} if isinstance(w, dict) and w.get("here") else w for w in look_["workspaces"]]
     return {**look_, "workspaces": rows}
 
 
@@ -3710,7 +3744,8 @@ def _chat_fingerprint(root: Path) -> tuple:
     # who can be messaged changes when an add-on is turned on or off or a connection is made: the add-on list and
     # the connection files in .orch/secrets (time and size only, never read). Without them a contacts list read
     # before the connection stayed for CHAT_TTL and a ticket chat showed no + Add (ORCH-1652).
-    paths = [root / ".orch" / "addons.json"]
+    # A removed connection shows in an add-on's own list in its skill folder (ORCH-5123).
+    paths = [root / ".orch" / "addons.json", *root.glob(".agents/skills/*/workspaces.json")]
     try:
         with os.scandir(root / ".orch" / "secrets") as it:
             paths += [Path(e.path) for e in it if e.name.endswith(".json")]

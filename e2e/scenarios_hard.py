@@ -124,5 +124,5 @@ def msg_night(e, f: Fan):
         check(ends[0].get("where") == ends[1].get("where"), f"tie {k}: the two phones differ: {ends}")
         if stands == "Blue" and said["phone"] in (200, 201):  # the phone's Red was taken, the computer's Blue counts
             told.append("Blue" in json.dumps([m for m in a.items if m.get("reply_to") == it["id"] or (m.get("state") or {}).get("of") == it["id"]]))
-    note = known(e, all(told), TIE_TICKET, "the phone is never told that the computer's answer counts and not its own") if told else ""
-    return f"25 texts of one night: one ticket each; two ties: one answer stands ({len(told)} won by the computer)" + note
+    check(all(told), f"{TIE_TICKET}: the phone is not told that the computer's answer counts and not its own")
+    return f"25 texts of one night: one ticket each; two ties: one answer stands ({len(told)} won by the computer)"

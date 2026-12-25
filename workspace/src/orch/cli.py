@@ -458,6 +458,11 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
             out.append(
                 "Waiting for: " + ("an answer" if w["kind"] == "question" else f"{w['kind']} {w['ref']}")
             )
+        if root is not None:
+            from orch import startwhen
+
+            if line := startwhen.start_line(root, t):  # ORCH-5105: no promise when nothing starts it
+                out.append(line)
     more = [w for w in tickets.waits_of(t) if w != t.get("waiting_on")]
     if more:  # ORCH-4656: every other wait it keeps (any one wakes it)
         lead = "Also waiting " if t.get("status") == "waiting" else "Waits again after this run "
@@ -888,8 +893,7 @@ def _ticket_parsers(sub, common):
     x.add_argument(
         "--start-when",
         metavar="KEY",
-        help="it waits and starts by itself when this other ticket is in Review (or Done, with --event "
-        "done); no Prepare",
+        help="it waits until this other ticket is in Review (or Done, with --event done); no Prepare",
     )
     x.add_argument(
         "--event", choices=("review", "done"), help="with --start-when: in Review (default) or Done"
@@ -1746,6 +1750,7 @@ def run(args: argparse.Namespace) -> None:
         new = init_mod.is_new(root)  # before anything is written
         warns: list[str] = []
         lines = init_mod.init(root, args.code, new, warns)  # local tickets work from here on
+        first = init_mod.first_run(root, new)  # also the run after a first one that was stopped at a question
         text = [init_mod.READY, *warns]  # the other facts: --json and orch doctor
 
         def shown() -> None:  # a person in a terminal reads what is in place before the next question
@@ -1760,12 +1765,13 @@ def run(args: argparse.Namespace) -> None:
             args._signin_first = init_mod.picked_signed_out(root)
             more: list[str] = []
             start = None
-            if new and (asking if args.starter is None else args.starter):
+            if first and (asking if args.starter is None else args.starter):
                 t = init_mod.starter(root, by())
                 start = t["key"]
                 more.append(
                     f'Starter task {start} "{t["title"]}": your helper fills in the workspace profile'
                 )
+            init_mod.first_run_over(root)  # the starter task is decided: a later init adds none
             text += [agent, init_mod.tickets_line(root), *more]
             on = []
             if args.recommended:
@@ -1813,7 +1819,8 @@ def run(args: argparse.Namespace) -> None:
     elif cmd == "tokens":
         from orch import usage
 
-        data = usage.workspace_usage(root, max(args.days, 1))
+        # ORCH-5152: a number no calendar holds (--days 99999999999) ended in a traceback: 100 years is all
+        data = usage.workspace_usage(root, min(max(args.days, 1), 36500))
         _out(args, data, usage.text(data))
     elif cmd == "changes":
         from orch import changes
@@ -2022,7 +2029,7 @@ def run(args: argparse.Namespace) -> None:
                 if args.keep_key
                 else ""
             )
-            + (f". {_start_when_line(root, start_when)}" if start_when else "")
+            + (f". {_start_when_line(root, start_when, t)}" if start_when else "")
             + (f". {watch_line}" if watch_line else "")
             + (f". {bound_line}." if bound_line else ""),
         )
@@ -2397,18 +2404,6 @@ def run(args: argparse.Namespace) -> None:
             getattr(args, "workspace", None),
             getattr(args, "also", False),
         )
-        later = ""  # ORCH-4802: orch alone starts nothing; say what to do when no helper comes
-        from orch import tend
-
-        if (
-            not args.clear
-            and str(args.on or "").startswith(("ticket:", "pr:"))
-            and not tend.wakes_running(root)
-        ):
-            later = (
-                ". If no helper starts it when that is over, `orch needs` lists it; start it with: "
-                f"orch run start {t.get('key') or t['id']}"
-            )
         _out(
             args,
             t,
@@ -2428,7 +2423,7 @@ def run(args: argparse.Namespace) -> None:
                     else ""
                 )
             )
-            + later,
+            + _wait_start(root, t, args),
         )
     elif cmd == "check" and sub == "add":
         t, c = tickets.check_add(root, args.id, args.text, by(), args.covers)
@@ -3059,6 +3054,25 @@ def _ref(args, root: Path, by) -> None:
         )
 
 
+def _wait_start(root: Path, t: dict, args) -> str:
+    """How the ticket starts once its wait is over: nothing here starts it by itself (ORCH-5105), or what does
+    is not running just now (ORCH-4802)."""
+    from orch import startwhen, tend
+
+    if tend.wakes_running(root):
+        return ""
+    if line := startwhen.start_line(root, t):
+        over = startwhen.ready_why(root, t)
+        return f". {line}" + ("" if over else " (`orch needs` lists it when that is over)")
+    on = str(args.on or "")
+    if args.clear or getattr(args, "workspace", None) or not on.startswith(("ticket:", "pr:")):
+        return ""
+    return (
+        ". If no helper starts it when that is over, `orch needs` lists it; start it with: "
+        f"orch run start {t.get('key') or t['id']}"
+    )
+
+
 def _wait_said(root: Path, t: dict, args) -> str:
     """ORCH-4656: what `orch wait` left: cleared, or every wait the ticket keeps now."""
     ws = tickets.waits_of(t)
@@ -3116,6 +3130,8 @@ _TICKET_ARGS = {
     *{(c, "id") for c in ("ticket", "check", "log", "ask", "answer", "ref", "ext", "wait")},
     ("ticket", "parent"),
     ("ticket", "ids"),  # orch ticket order <lane> <id> ...
+    ("copy", "ticket"),  # ORCH-5152: `orch copy update TP-1`, as the skill tells a helper to run it
+    ("people", "ticket"),  # orch people may-start <ticket>
     ("run", "ticket"),
     ("relay", "ticket"),
     ("diag", "ticket"),
@@ -3164,7 +3180,7 @@ def _resolve_keys(args: argparse.Namespace, root: Path | None) -> None:
             raise
 
 
-def _start_when_line(root: Path, w: dict) -> str:
+def _start_when_line(root: Path, w: dict, t: dict) -> str:
     from orch import startwhen
 
     if w.get("workspace"):
@@ -3176,6 +3192,8 @@ def _start_when_line(root: Path, w: dict) -> str:
         name = other.get("key") or other["id"]
     except Exception:  # noqa: BLE001 - the stored ref then
         name = w["ref"]
+    if not startwhen.starts_waits(root):  # ORCH-5105
+        return f"Waiting until {name} is {startwhen.event_words(w)}. {startwhen.start_line(root, t)}"
     return f"Waiting: it starts by itself when {name} is {startwhen.event_words(w)}"
 
 

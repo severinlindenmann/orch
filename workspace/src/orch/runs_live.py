@@ -786,13 +786,17 @@ def again(
     credit: dict | None = None,
     model: str | None = None,
     take_over: bool = False,
+    retry_of: str | None = None,
 ) -> dict:
     """How a start that waits in line starts once a place is free (ORCH-1677): its mode, and the tool, fresh,
     --allow, API key choice and model only when the start named them. Names and words only, never a key's
-    value. take_over (ORCH-5661): the start may go next to a live session outside orch, as it was asked."""
+    value. take_over (ORCH-5661): the start may go next to a live session outside orch, as it was asked.
+    retry_of: it is the one retry of that run (ORCH-5512), so the start from the line is not retried again."""
     out: dict = {"mode": mode}
     if take_over:
         out["take_over"] = True
+    if retry_of:
+        out["retry_of"] = retry_of
     if model:
         out["model"] = model
     if agent:
@@ -3089,12 +3093,27 @@ def stop_not_allowed(root: Path, people_ids=(), phones=()) -> list[str]:
     return done
 
 
+ENV_FILE_SECONDS = (
+    600  # the wrapper reads and removes its environment file first thing; past this nobody will
+)
+
+
+def drop_unread_env_files(root: Path) -> None:
+    """Remove the environment file of a live start whose session never came up (ORCH-5173): it holds the
+    starter's whole environment, keys included, and only the wrapper or the release removed it."""
+    for f in runs.run_dir(root).glob("env-*.json"):
+        with contextlib.suppress(OSError):
+            if time.time() - f.lstat().st_mtime > ENV_FILE_SECONDS:
+                f.unlink()
+
+
 def cleanup(root: Path) -> list[str]:
     """Close live sessions that have waited (idle, or for a person) for more than the limit, and remove tmux
     sessions whose claim is gone (no daemon: this runs on every `orch run` call). The limit is [workspace]
     live_idle_minutes, an hour by default (the tool's prompt cache is gone by then), and FINISHED_IDLE_SECONDS
     once the ticket is in Review, Done or Dropped (ORCH-4721). The session id stays on the ticket: Continue
     resumes it, unless the ticket was finished or it was idle for a day (runs._session_over)."""
+    drop_unread_env_files(root)
     limit = idle_seconds(root)
     closed = []
     for rec in records(root):
@@ -3196,7 +3215,7 @@ def check_starting(
             scr = None  # the wrapper answers it (or already did: the tool is still redrawing)
         elif not scr.get("folder") or _names_own_folder(
             root,
-            pane.stdout,
+            scr.get("named"),
             runs.workdir_for(root, rec, rec.get("ticket")),
             rec.get("ticket") if scr["folder"] == "added" else None,
         ):
@@ -3243,12 +3262,14 @@ def _note_screen(root: Path, tid: str, run: str) -> None:
             runs._write(root, cur)
 
 
-def _names_own_folder(root: Path, text: str, work: Path | None = None, added_for: str | None = None) -> bool:
-    """The screen names a folder orch itself set up for this run: the folder it works in, or with `added_for`
-    (a ticket; the screen asks about an added folder, ORCH-5695) only that ticket's own copy folder, which
-    orch made and hands to the tool as an added folder. Any other folder on the screen is the person's to
-    answer."""
-    if not adapters.orch_folder(root):
+def _names_own_folder(
+    root: Path, named: str | None, work: Path | None = None, added_for: str | None = None
+) -> bool:
+    """The folder the screen asks about (`named`, from adapters.screen: the whole path, unwrapped) is one orch
+    itself set up for this run: the folder it works in, or with `added_for` (a ticket; the screen asks about
+    an added folder, ORCH-5695) only that ticket's own copy folder, which orch made and hands to the tool as
+    an added folder. Any other folder is the person's to answer."""
+    if not named or not adapters.orch_folder(root):
         return False
     own = work or root
     if added_for is not None:
@@ -3257,9 +3278,8 @@ def _names_own_folder(root: Path, text: str, work: Path | None = None, added_for
         own = worktrees.group_for(root, added_for)
         if own is None:
             return False
-    lines = [ln.strip() for ln in text.splitlines()]
-    joined = lines + [a + b for a, b in zip(lines, lines[1:], strict=False)]  # a long path may wrap
-    return bool({str(own), str(own.resolve())} & set(joined))  # the whole line, not a part of a path
+    # the whole path or nothing: a path that wrapped at one of its own spaces does not match, a person answers
+    return named in {str(own), str(own.resolve())}
 
 
 def trust_start_folders(root: Path, tid: str, name: str, work: Path, sub: dict | None = None) -> list[str]:
@@ -3523,6 +3543,8 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
                     kw["model"] = s["model"]
                 if _takes_over(items):
                     kw["take_over"] = True  # ORCH-5661: the take-over it was asked with
+                if isinstance(s.get("retry_of"), str):
+                    kw["_retry_of"] = s["retry_of"]  # ORCH-5512: the one retry stays the only one
                 runs.start(root, tid, items[0]["by"], **kw)
             started.append(tid)
         if quick and tid not in started and (name := _start_held_by(root, tid)):
