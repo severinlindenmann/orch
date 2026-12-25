@@ -227,6 +227,7 @@
     if (go && typeof nx.run === 'function') go.addEventListener('click', () => nx.run(state));
     const root = el('div', {className: 'term', 'data-typing': 'off', 'data-state': 'loading'}, bar, screen, loading, note, go);
 
+    let pressed = false;  // a press outside that stopped typing, the button still down
     let state = 'loading', live = false, typing = false, allowed = false, ownerOnly = false, canType = true, taken = false, escAt = 0, escTimer = null;
     let stick = true, autoTop = -1, followAsked = false;
     let out = '', timer = null, chain = Promise.resolve(), gen = 0, sizeTimer = null, sent = '', lastFocus = null;
@@ -340,7 +341,7 @@
       const shown = live ? (taken || !(allowed && canType) ? w : '') : (state === 'loading' || state === 'error') && xt ? w : '';
       if (say.textContent !== shown) say.textContent = shown;
       say.hidden = !shown;
-      sw.hidden = !(live && allowed && canType && typing);  // lit only while your keys go there (owner pick B a)
+      sw.hidden = !(live && allowed && canType && (typing || pressed));  // lit only while your keys go there (owner pick B a)
       sw.setAttribute('title', w);
       if (turnOn) turnOn.hidden = !(live && !allowed && !ownerOnly);
       sw.setAttribute('aria-pressed', String(typing));
@@ -498,8 +499,14 @@
       setTyping(true);
     });
     /* a click anywhere outside the screen (and its tools) stops typing */
-    const outside = e => { if (typing && !root.contains(e.target) && !tools.contains(e.target)) setTyping(false); };
-    if (typeof document === 'object' && typeof document.addEventListener === 'function') document.addEventListener('pointerdown', outside, true);
+    const outside = e => {
+      if (!typing || root.contains(e.target) || tools.contains(e.target)) return;
+      pressed = true;  // the icon keeps its place until the click is done: the buttons beside it do not move under the mouse
+      setTyping(false);
+    };
+    const released = () => { if (pressed) setTimeout(() => { pressed = false; words(); }, 60); };
+    const OUTSIDE = [['pointerdown', outside], ['pointerup', released], ['pointercancel', released]];
+    if (typeof document === 'object' && typeof document.addEventListener === 'function') OUTSIDE.forEach(([t, f]) => document.addEventListener(t, f, true));
     sw.addEventListener('click', e => { e.preventDefault(); setTyping(!typing); });
     /* Copy says what it copies (ORCH-2199): the selection when there is one, else all of the screen's text */
     const COPY_SEL = 'Copy selection', COPY_ALL = 'Copy all';
@@ -644,7 +651,7 @@
       dispose() {
         setTyping(false);
         clearTimeout(lateTimer); lateTimer = null;
-        if (typeof document === 'object' && typeof document.removeEventListener === 'function') document.removeEventListener('pointerdown', outside, true);
+        if (typeof document === 'object' && typeof document.removeEventListener === 'function') OUTSIDE.forEach(([t, f]) => document.removeEventListener(t, f, true));
         if (watcher) watcher.disconnect();
         if (typeof window === 'object' && typeof window.removeEventListener === 'function') window.removeEventListener('focus', seen);
         if (typeof document === 'object' && typeof document.removeEventListener === 'function') document.removeEventListener('visibilitychange', seen);

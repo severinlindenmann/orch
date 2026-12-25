@@ -31,7 +31,7 @@ module.exports = {
     const hook = JSON.parse(orchAsPerson('relay', 'webhook', 'new', '--permanent', '--ticket', tid, '--json'));
     python(['import sys', 'from pathlib import Path', 'from orch import webhooklog',
       'webhooklog.note(Path(sys.argv[1]), {"id": "m_mid000000000", "type": "webhook", "from": "webhook:" + sys.argv[2], "body": {"payload": "Name: Customer"}})'].join('\n'), workspace, hook.id);
-    addonOn('insights');  // an add-on with a page has a tile that is a link
+    await addonOn('insights');  // an add-on with a page has a tile that is a link
     await open('#home');
     await until(s => (s.spaces || []).some(x => x.id === sid), 'the Space');
     await open('#webhooks');

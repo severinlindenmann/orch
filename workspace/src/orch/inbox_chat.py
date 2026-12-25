@@ -162,6 +162,10 @@ def view(
         )
     elif moved and by_you:
         out.update(why="kept in Chat by you", best_guess=False)
+    elif item.get("source") == "workspace" and reason == "chat" and item.get("type") == "text":
+        # ORCH-5124: what another workspace wrote and orch kept in Chat (a chat line, an answer to a text
+        # sent for no ticket): one quiet line with Move, so the person makes a ticket of it when it is work
+        out.update(why="no ticket", best_guess=False)
     else:
         return None
     if "unsure" not in out:  # Move's suggestions: the best tickets other than where it is

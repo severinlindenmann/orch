@@ -463,7 +463,7 @@ values are `"relay"` and `"publish"`; each checks the saved connection locally, 
 Keep `SKILL.md` short: rare parts go in `topics/<page>.md` next to it, and `SKILL.md` says when to read which page. Pages
 may hold the same tags; a page that renders empty (its feature is off) is not installed.
 Core renders it (`skillrender`) when an add-on is added or removed and when the relay or publish connection changes;
-it writes only on change and prints "Skills updated; they apply from the next agent session." A skill with no
+it writes only on change and prints "Skills updated; helpers use them from their next session." A skill with no
 `{{` is copied as is. Every skill has the parts "When to use", "Recipes", "Rules"; the AGENTS block is a heading plus at
 most 3 lines. `workspace/tests/test_skills_lint.py` checks all of this for every shipped skill and every fact combination.
 
@@ -475,6 +475,9 @@ A boolean property may carry `"x-orch-off": true|false`: the value that switches
 dropped ticket a helper may still write those fields to that value (nothing else), so it can switch a repeat off there.
 It may also remove the planned next start (`next_run`, `each_run`), and the whole block unless a field whose off value is
 `true` is set (an absent `true`-off field reads as on, an absent `false`-off field as off).
+A property may carry `"x-orch-bookkeeping": true`: a field the add-on writes by itself at every run (its last and next
+run). A write by the add-on itself (`agent:<name>`) that changes only such fields adds no line to the ticket's history;
+any other change, and any write by a person or another agent, still adds one.
 Waiting is core (`waiting_on {kind: time|ticket|question|external, until?, ref?}`): the core records it and never promises
 that something wakes the ticket; an add-on (the scheduler) may wake `kind: time` tickets.
 
@@ -493,7 +496,7 @@ Web references keep `{kind, url, title?, status?, seen_at?, thumb?, at, by}`. Th
 address pattern, or is `url`. `workspace/src/orch/refs.py` chooses the display:
 1. An active add-on kind supplies its label and icon.
 2. Otherwise the known-sites table supplies the site's name and icon.
-3. Otherwise it shows "Reference" and the short address.
+3. Otherwise it shows "Link" and the short address.
 
 A stored `status` is shown for every web reference (first letter upper case), after the site's name (`GitHub · Open`),
 not only for an add-on kind.

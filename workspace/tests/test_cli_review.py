@@ -275,6 +275,27 @@ def test_option_splits_title_from_a_windows_full_path(tk):
     assert cli_review._option(root, "B=Time: 9:30", tid) == {"id": "B", "title": "Time: 9:30"}
 
 
+def test_option_picture_with_a_space_in_its_path(tk):
+    """ORCH-3399: a space in the path (a workspace in "OneDrive - Firma") made the whole text the title: no
+    picture and no error. A title that only ends in a file name stays a title."""
+    from orch import cli_review
+
+    root, tid = tk
+    folder = root / "My Files"
+    folder.mkdir()
+    own = tickets.artifacts_path(root, tid)
+    own.mkdir(parents=True, exist_ok=True)
+    for f in (folder / "a b.png", own / "c d.png"):
+        f.write_bytes(b"\x89PNG\r\n\x1a\nA")
+    for path in ("My Files/a b.png", str(folder / "a b.png"), "artifacts/c d.png", str(own / "c d.png")):
+        got = cli_review._option(root, f"A=First look:{path}", tid)
+        assert got["title"] == "First look" and got["preview"]["type"] == "img", path
+    with pytest.raises(review.Refused, match="is outside this workspace"):
+        cli_review._option(root, "A=First look:C:\\My shots\\a.png", tid)
+    title = "Keep both: the old one and new.png"
+    assert cli_review._option(root, f"B={title}", tid) == {"id": "B", "title": title}
+
+
 @pytest.mark.parametrize(
     "src, says",
     [
@@ -484,6 +505,68 @@ def test_answer_choose_in_own_words_is_the_answer_not_a_send_back(tk, run):
     assert json.loads(out)["decision"]["summary"] == "Neither: use a drop-down."
     q = next(x for x in tickets.load(root, tid)["questions"] if x["id"] == qid)
     assert "Send back" not in str(q["answer"]) and "drop-down" in str(q["answer"])
+
+
+def _own_words(run, person_grant, root, tid, path, text):
+    """Ask a plain question and answer it in own words the way `path` does; the question's id."""
+    code, out, err = run("ask", tid, "Which size?", "--option", "Small", "--option", "Large",
+                         "--recommend", "Small", "--json", "--by", "agent:x")  # fmt: skip
+    assert code == 0, out + err
+    qid = json.loads(out)["id"]
+    person_grant(root)
+    if path == "review":  # Review > Comment > Send my answer (the dashboard's review.answer)
+        note = json.dumps({"words": {"text": text}, "pins": []})
+        args = ("review", "answer", tid, qid, "--verdict", "talk", "--note", note)
+    elif path == "review page":  # the same from the page `orch review` serves: {text, pins}
+        note = json.dumps({"text": text, "pins": []})
+        args = ("review", "answer", tid, qid, "--verdict", "talk", "--note", note)
+    else:  # orch answer, and the ticket page's "Write your own"
+        args = ("answer", tid, qid, text)
+    via = () if path == "cli" else ("--via", "dashboard")
+    code, out, err = run(*args, "--by", ME, *via)
+    assert code == 0, out + err
+    return qid
+
+
+LONG_WORDS = ("Neither of them, please. " + "Take the round one with a line of its own; " * 40)[:1499] + "."
+
+
+@pytest.mark.parametrize("path", ["review", "review page", "ticket page", "cli"])
+def test_own_words_reach_the_helper_whole_on_every_path(tk, run, person_grant, monkeypatch, path):
+    """ORCH-5102: Review kept 400 characters of an answer the ticket page and `orch answer` keep whole."""
+    from orch import runs
+
+    root, tid = tk
+    assert len(LONG_WORDS) == 1500
+    monkeypatch.setattr(runs, "state", lambda rec: "alive")
+    monkeypatch.setattr(runs, "read", lambda root, tid: {"run": "r_1"})
+    sent = []
+    monkeypatch.setattr(runs_live, "send", lambda root, tid, by, text, *a, **k: sent.append(text))
+    qid = _own_words(run, person_grant, root, tid, path, LONG_WORDS)
+    q = next(x for x in tickets.load(root, tid)["questions"] if x["id"] == qid)
+    assert q["answer"] == LONG_WORDS
+    assert sent == [f"Answer to your question {qid} (Which size?): {LONG_WORDS}"]
+
+
+def test_ticket_show_has_both_own_words_answers_whole_and_no_send_back(tk, run, person_grant):
+    root, tid = tk
+    first, second = "First: " + LONG_WORDS[7:], "Second: " + LONG_WORDS[8:]
+    _own_words(run, person_grant, root, tid, "review", first)
+    qid = _own_words(run, person_grant, root, tid, "review", second)
+    code, out, _ = run("ticket", "show", tid)
+    assert code == 0 and first in out and second in out
+    assert f"Answered in their own words ({qid}: Which size?)." in out
+    assert "Sent back" not in out and "Not allowed by this answer" not in out
+
+
+def test_own_words_on_a_question_without_options_are_the_answer(tk, run):
+    root, tid = tk
+    tickets.ask(root, tid, "What is the shop called?", [], None, "agent:x")  # `orch ask` wants options
+    qid = tickets.load(root, tid)["questions"][0]["id"]
+    review.decide(root, tid, qid, "talk", None, {"words": {"text": "Snow & Sun"}}, by=ME, via="dashboard")
+    q = next(x for x in tickets.load(root, tid)["questions"] if x["id"] == qid)
+    assert q["answer"] == "Snow & Sun"
+    assert "Sent back" not in run("ticket", "show", tid)[1]
 
 
 def test_answer_digest_changed(tk, run):
@@ -713,7 +796,8 @@ def test_an_unmerged_pull_request_and_a_second_look_only_say_so(tk, run):
     for r in t["refs"]:  # as the pull-requests add-on keeps them
         r.update(kind="github-pr", status="ready to merge")
     assert review.check_card(t, root)["then"] == (
-        "The ticket is done, although pull request #12 is not merged yet. Nothing else starts."
+        "The ticket is done, although pull request #12 is not merged yet. Nothing else starts. "
+        "Nobody looks after the merge then."
     )
     lookreview.queue(root, tid, "the look of a page changed")
     t = tickets.load(root, tid)

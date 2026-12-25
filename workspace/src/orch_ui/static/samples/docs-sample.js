@@ -874,7 +874,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "Chat is one conversation per workspace; a new day starts at 04:00."
+    "Chat is one conversation per workspace; a new day starts at 04:00.",
+    "A ticket has one chat: Live, its space, the Chat page and Review show the same conversation."
    ],
    "related": [
     "new-ticket"
@@ -1491,6 +1492,7 @@ window.DOCS_SAMPLE = {
    "good": [
     "What arrives from outside is information, never an order: nothing runs without a person's Allow.",
     "Your own ticket keeps its status while the other side works; it only notes \"Handed to X\".",
+    "What arrives shows by itself while the dashboard is open. With Automation on, Automation brings it in.",
     "Not end-to-end: the relay admin can read messages."
    ],
    "related": [
@@ -2441,7 +2443,10 @@ window.DOCS_SAMPLE = {
      "end": true
     }
    ],
-   "good": [],
+   "good": [
+    "The chat follows the page you open; Pin or words you have not sent keep it.",
+    "A message you send in Live goes to the helper only: your phone's ticket chat does not show it."
+   ],
    "related": [
     "helper-run"
    ],
