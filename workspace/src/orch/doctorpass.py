@@ -991,7 +991,7 @@ def _hold(root: Path, cfg: dict, free: float, mem: dict) -> str | None:
     if free >= d["resume_gb"] and mem.get("paused"):
         mem["paused"] = False
         if rec and rec.get("by") == BY:
-            brake.resume(root)
+            brake.resume(root, BY)
             return "resumed"
     return None
 

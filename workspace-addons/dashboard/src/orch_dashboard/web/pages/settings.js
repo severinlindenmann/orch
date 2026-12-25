@@ -278,6 +278,7 @@ function reviewerCard(settings) {
       h('div', {className:'grow'}, settingsText('h3', {}, 'Accept small finished work for me'),
         settingsText('p', {className:'meta'}, 'Merged work where all tests passed and no change to looks, words or rules is marked Done for you. You see it on Review and can send any back.')),
       h('span', {className:'switch-text', 'aria-hidden':'true'}, settings.reviewer_on ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-label':'Accept small finished work for me', 'aria-checked':!!settings.reviewer_on, 'data-key':'settings-switch-reviewer', 'data-action':'reviewer-set', disabled:snapshot || settingsBusy.has('reviewer')})),
+      settings.reviewer_on && settings.passes_run === false ? h('div', {className:'card-row'}, h('div', {className:'grow'}, autoIdle('Nothing is accepted by itself', 'settings-reviewer-idle'))) : null,
       reviewerKindsRow(settings)));
 }
 // ORCH-645: which kinds of tickets it accepts by itself (the helper sets a ticket's kind). Draft or design is shown
@@ -715,11 +716,28 @@ function syncPlaceWords(card) {
   if (card.mode === 'remote') return 'Your storage (no address yet)';
   return card.mode === 'local' ? 'This computer only' : 'Off';
 }
+// ORCH-5508: the encrypted copy in the Backup page's words: where it is and its last good time. While it fails the
+// line never reads as if all were well; the problem itself is copyPageProblem.
+function copyWords(copy) {
+  const where = 'Encrypted copy in ' + (copy.place || 'your folder'), when = syncWhen(copy.last_ok);
+  if (copy.shown === 'problem') return where + (when ? ': the last good copy is from ' + when + '.' : ': not made yet.');
+  return where + ', last time ' + (when || 'not yet') + '.';
+}
+// The copy's problem on the Backup page itself, with the one button that helps: Try again, or, when the key is
+// damaged and trying again never helps, the way to Backup settings where a new copy starts.
+function copyPageProblem(card) {
+  const copy = card?.copy;
+  if (!copy?.on || copy.shown !== 'problem') return null;
+  const go = snapshot ? null : copy.key_damaged ? h('a', {className:'btn primary sm', href:addonSettingsPlace(SYNC), 'data-key':'copy-page-settings'}, 'Open Backup settings')
+    : copyButton('Try again', 'primary sm', 'copy-page-retry', () => copyClick('copy-now'));
+  return h('div', {className:'banner error', role:'alert', 'data-key':'copy-page-problem'},
+    h('div', {className:'grow'}, h('strong', {}, 'The encrypted copy was not made.'), h('p', {}, String(copy.problem || 'The copy was not made. Try again.'))), go);
+}
 function syncInfoLine(card, withLink = true) {
   if (!card) return null;
   const link = withLink && !snapshot ? h('a', {className:'btn ghost sm', href:addonSettingsPlace(SYNC), 'data-key':'sync-settings-link'}, 'Backup settings →') : null;
   // ORCH-5201: the encrypted copy runs on its own, also while the other copy is off
-  if (card.mode === 'off' && card.copy?.on) return !withLink ? null : h('p', {className:'status-line', 'data-key':'sync-line'}, h('span', {}, 'Encrypted copy in ' + (card.copy.place || 'your folder') + ', last time ' + (syncWhen(card.copy.last_ok) || 'not yet') + '.'), link);
+  if (card.mode === 'off' && card.copy?.on) return !withLink ? null : h('p', {className:'status-line', 'data-key':'sync-line'}, h('span', {}, copyWords(card.copy)), link);
   // ORCH-3746 (UX audit 10 Dec): off is the master page-empty card with one button, not a quiet line beside the
   // page's own Settings button.
   // In Backup settings (withLink false) the choice sits right below, so the plain line stays there.
@@ -728,12 +746,13 @@ function syncInfoLine(card, withLink = true) {
     h('h2', {}, 'Backup is off'),
     h('p', {}, 'No copy of your tickets and their files is kept. Turn it on to keep one on this computer or on your own storage.'),
     !snapshot ? h('div', {className:'page-empty-step'}, h('a', {className:'btn primary', href:addonSettingsPlace(SYNC), 'data-key':'sync-turn-on'}, 'Turn on backup')) : null);
-  const place = card.mode === 'remote' && card.remote ? 'your storage at ' + (syncHost(card.remote) || 'the address you gave') : card.mode === 'remote' ? 'this computer (no storage address yet)' : 'this computer only';
-  return h('p', {className:'status-line', 'data-key':'sync-line'}, h('span', {}, 'Backed up to ' + place + ', last time ' + (syncWhen(card.last_ok) || 'not yet') + '.'), link);
+  const place = card.mode === 'remote' && card.remote ? 'your storage at ' + (syncHost(card.remote) || 'the address you gave') : card.mode === 'remote' ? 'this computer (no storage address yet)' : card.copy?.on ? 'this computer' : 'this computer only';
+  // in Backup settings (withLink false) the encrypted copy's own card sits right below and says it
+  return h('p', {className:'status-line', 'data-key':'sync-line'}, h('span', {}, 'Backed up to ' + place + ', last time ' + (syncWhen(card.last_ok) || 'not yet') + '.' + (withLink && card.copy?.on ? ' ' + copyWords(card.copy) : '')), link);
 }
 function syncInfo(card) {
   if (!card || card.mode === 'off') return null;
-  const c = card.counts || {tickets:0, files:0, bytes:0}, remote = card.mode === 'remote' && card.remote;
+  const c = card.counts || {tickets:0, files:0, bytes:0}, remote = card.mode === 'remote' && card.remote, copy = card.copy?.on ? card.copy : null;
   const box = (key, title, ...body) => h('section', {className:'card', 'data-key':key}, h('header', {className:'card-h'}, h('h3', {}, title)), h('div', {className:'card-row sync-info-body'}, h('div', {className:'stack'}, ...body)));
   const failed = card.shown === 'offline' || (card.last_error && card.shown !== 'paused' && card.shown !== 'syncing');
   const banner = failed ? h('div', {className:'banner error', role:'alert', 'data-key':'sync-error'},
@@ -744,10 +763,10 @@ function syncInfo(card) {
   return h('div', {className:'stack', 'data-key':'sync-info'}, banner,
     h('div', {className:'grid-3'},
       box('sync-where-info', 'Backup destination',
-        h('strong', {}, remote ? 'Your storage repository' : card.mode === 'remote' ? 'Choose a storage address in Backup settings' : 'Workspace folder only'),
+        h('strong', {}, remote ? 'Your storage repository' : card.mode === 'remote' ? 'Choose a storage address in Backup settings' : copy ? 'Workspace folder' : 'Workspace folder only'),
         remote ? h('div', {className:'more-text'}, h('p', {className:'meta'}, card.remote)) : null,
         h('div', {className:'more-text'}, h('p', {className:'meta'}, 'Local history: ' + (card.folder_path || (card.folder ? card.folder + '/.orch' : 'the workspace’s .orch folder')))),
-        !remote ? h('p', {className:'meta'}, 'No backup on another device.') : null),
+        copy ? h('p', {className:'meta', 'data-key':'sync-copy-info'}, copyWords(copy)) : !remote ? h('p', {className:'meta'}, 'No backup on another device.') : null),
       box('sync-what-info', 'What is backed up', h('strong', {}, 'Tickets and their attached files'),
         h('p', {className:'meta'}, 'Saved locally: ' + c.tickets + (c.tickets === 1 ? ' ticket · ' : ' tickets · ') + c.files + (c.files === 1 ? ' file · ' : ' files · ') + syncSize(c.bytes)),
         h('p', {className:'meta'}, 'Other workspace files, settings, passwords and keys are not included.' + (array(card.not_synced).length ? ' Skipped files are listed below.' : ''))),
@@ -956,21 +975,22 @@ function copyChooseBody(copy) {
     copyUi.error ? h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-error'}, h('p', {}, copyUi.error)) : null,
     h('div', {className:'sync-review', role:'group', 'aria-label':copy.on ? 'Change the folder' : 'Turn on the encrypted copy', 'data-key':'copy-review'},
       h('p', {}, 'The first copy starts now, then once a day. Settings, passwords and keys stay out. '
-        + (copy.code_seen ? 'Your recovery code stays the same.' : 'You see your recovery code next: have a pen or your password manager ready.')),
+        + (copy.code_seen ? 'Your recovery code stays the same.' : 'You see your ' + (copy.key_damaged ? 'new ' : '') + 'recovery code next: have a pen or your password manager ready.')),
       h('div', {className:'row'}, copyButton('Cancel', 'quiet', 'copy-cancel', () => { copyUi.choose = null; copyUi.error = ''; render(); }),
         copyButton(copy.on ? 'Use this folder' : 'Turn on', 'primary', 'copy-turn-on', copyTurnOn, !copyFolder())))];
 }
 function copyOnBody(copy) {
   const row = (key, title, says, action) => h('div', {className:'card-row set-item', 'data-key':key}, h('div', {className:'grow'}, h('h3', {}, title), h('p', {className:'meta'}, says)), action || null);
-  const copying = copy.shown === 'copying', problem = copy.shown === 'problem';
+  const copying = copy.shown === 'copying', problem = copy.shown === 'problem', damaged = !!copy.key_damaged;
   const show = () => copyButton('Show code', 'outline sm', 'copy-code-show', copyShowCode);
   const days = Math.floor((now() - new Date(copy.last_ok)) / 864e5);
   const last = copy.last_ok ? capitalise(time(copy.last_ok)) + (problem && days > 1 ? ', ' + days + ' days ago' : '') + ' · ' + Number(copy.files || 0).toLocaleString('en-US') + (copy.files === 1 ? ' file' : ' files') + ' · ' + syncSize(copy.bytes) + '. The last 14 days stay.' : '';
   const left = copy.last_ok && copy.left_out ? ' Left out: ' + copy.left_out + (copy.left_out === 1 ? ' file' : ' files') + ' that may be a key or a link.' : '';
   return [
     problem ? h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-problem'}, h('p', {}, String(copy.problem || 'The copy was not made. Try again.')),
-      h('div', {className:'row'}, copyButton('Try again', '', 'copy-retry', () => copyClick('copy-now')))) : null,
-    copy.code_seen ? null : h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-unwritten'}, h('p', {}, 'Write down your recovery code. If this computer is lost, only this code opens the copy.'), h('div', {className:'row'}, show())),
+      // ORCH-5508: a damaged key never gets better by trying again; the way on is the folder choice (a new copy, a new code)
+      h('div', {className:'row'}, damaged ? copyButton('Choose the folder', '', 'copy-new', copyChoose) : copyButton('Try again', '', 'copy-retry', () => copyClick('copy-now')))) : null,
+    copy.code_seen || damaged ? null : h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-unwritten'}, h('p', {}, 'Write down your recovery code. If this computer is lost, only this code opens the copy.'), h('div', {className:'row'}, show())),
     copy.last_ok ? row('copy-last', 'Last good copy', last + left, copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now')))
       : row('copy-last', 'First copy', copying ? 'It is being made now. You can keep working.' : 'Not made yet.' + (syncUi.card?.running === false ? ' Backup is not running. Turn Backup off and on.' : ''), copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now'))),
     row('copy-folder', 'Folder', String(copy.place || copy.folder || ''), copyButton('Change', 'outline sm', 'copy-change', copyChoose)),
@@ -1665,6 +1685,7 @@ async function settingsSend(op, args, key, run) {
   if (!result.ok) window.orch.toast(result.text, 'error');
   else if (op === 'addon.set') window.orch.toast(args.on ? 'Turned on.' : 'Turned off.', 'ok');
   render();
+  addonCatchUp();
   return result;
 }
 // The review step: the control opens the panel and the keyboard moves into it; Cancel or Escape closes it and the
@@ -1716,14 +1737,21 @@ const addonLabel = a => a?.dashboard?.label || a?.label || a?.name || 'Add-on';
 // A page served by the add-on's background service: while that service is stopped the page shows why and a Start
 // button (addon.start, like Start now in the catalogue) instead of the proxy's bare "not found".
 function pageStopped(r) {
-  const svc = array(state?.services).filter(s => s && s.addon === r.id);
-  if (snapshot || !svc.length || svc.some(s => s.running === true)) return null;
-  const a = addons().find(a => a.name === r.id), label = addonLabel(a);
-  const fresh = svc.every(s => s.last_seen === null);  // ORCH-4912: just turned on, never ran here: nothing stopped
+  const notice = stoppedNotice(r.id);
+  if (!notice) return null;
+  const a = addons().find(a => a.name === r.id);
   // D5 (26 Nov): the page keeps its name; one notice under it says what happened, what still works, one green button.
-  return fragment(heading(addonTitle(a), a?.dashboard?.subtitle || '', {settings:addonSettingsHref(r.id)}),
-    pageNotice({what:label + (fresh ? ' is not started yet.' : ' has stopped.'), still:fresh ? 'Your tickets and everything else work without it.' : 'Its work waits. Your tickets and everything else still work.', dataKey:'page-stopped',
-      action:h('button', {type:'button', className:'btn primary sm', 'data-action':'start', 'data-key':'page-start'}, 'Start ' + label)}));
+  return fragment(heading(addonTitle(a), a?.dashboard?.subtitle || '', {settings:addonSettingsHref(r.id)}), notice);
+}
+// The same notice on a page drawn from a view, above what it last knew (ORCH-5049). `view`: like Home, one that is off
+// on purpose (idle) has not stopped.
+function stoppedNotice(id, view = false) {
+  const svc = array(state?.services).filter(s => s && s.addon === id);
+  if (snapshot || !svc.length || svc.some(s => s.running === true || (view && s.idle))) return null;
+  const label = addonLabel(addons().find(a => a.name === id));
+  const fresh = svc.every(s => s.last_seen === null);  // ORCH-4912: just turned on, never ran here: nothing stopped
+  return pageNotice({what:label + (fresh ? ' is not started yet.' : ' has stopped.'), still:fresh ? 'Your tickets and everything else work without it.' : 'Its work waits. Your tickets and everything else still work.', dataKey:'page-stopped',
+    action:h('button', {type:'button', className:'btn primary sm', 'data-action':'start', 'data-name':id, 'data-key':'page-start'}, 'Start ' + label)});
 }
 // D5 (26 Nov): the one notice, from the master (UI.pageNotice): what happened, what still works, one button.
 function pageNotice({what, still = '', action = null, tone = 'attn', dataKey = null}) {
@@ -1793,8 +1821,8 @@ function pageFrame(r) {
   const frame = h('iframe', {className:'embed' + (shellAddons.has(r.id) ? ' embed-shell' : ''), 'data-key':'embed', src, title:addonLabel(addons().find(a => a.name === r.id)), allow:'fullscreen', sandbox:shipped ? SHIPPED_SANDBOX : 'allow-scripts'});  // allow alone: both log a warning (ORCH-186)
   frame.addEventListener('load', () => frameTakesKeys(frame));
   // A skeleton shows until the add-on page has painted, then goes (no blank frame on add-on switch).
-  const skeleton = framesLoaded.has(src) ? null : skeletonFor('page'), done = () => { framesLoaded.add(src); document.querySelectorAll('[data-key="embed-skeleton"]').forEach(n => n.remove()); };
-  if (skeleton) { skeleton.dataset.key = 'embed-skeleton'; frame.addEventListener('load', done, {once:true}); frame.classList.add('embed-loading'); frame.addEventListener('load', () => frame.classList.remove('embed-loading'), {once:true}); frameSlow(frame, src); }
+  const skeleton = framesLoaded.has(src) ? null : skeletonFor('page');
+  if (skeleton) { skeleton.dataset.key = 'embed-skeleton'; frame.classList.add('embed-loading'); frame.addEventListener('load', () => framePainted(frame, src), {once:true}); frameSlow(frame, src); }
   return fragment(frameSlowNotice(r, src), skeleton, frame);
 }
 // D5 (26 Nov): a page that takes too long says so in the one notice, with Try again, instead of grey bars that never end.
@@ -1851,6 +1879,14 @@ const framesLoaded = new Set();
 // page's skeleton shows (the starting page itself is empty). At most FRAME_RETRIES times per address within 5
 // minutes; after that the skeleton stays until the person opens the page again.
 const FRAME_RETRY_MS = 2000, FRAME_RETRIES = 30, frameRetries = new Map(), frameRetrying = new WeakSet();
+// The frame loaded: the skeleton goes. Not for the starting page: its message comes before its load, and without the
+// skeleton its empty document is a white area until the next try (ORCH-5477).
+function framePainted(frame, src) {
+  if (frameRetrying.has(frame)) return;
+  framesLoaded.add(src);
+  document.querySelectorAll('[data-key="embed-skeleton"]').forEach(n => n.remove());
+  frame.classList.remove('embed-loading');
+}
 globalThis.addEventListener?.('message', e => {
   const frame = frameShown(), r = route();
   if (snapshot || e.origin !== 'null' || e.data?.orch !== 'frame-starting' || r.kind !== 'page' || !frame || e.source !== frame.contentWindow) return;
@@ -1971,7 +2007,7 @@ function addonTab(id) {
     const waiting = syncUi.card ? null : syncUi.failed
       ? pageNotice({tone:'error', what:'Can’t read the backup setting right now.', still:'Nothing was changed.', action:(() => { const b = button('Try again', 'primary sm', () => { syncUi.failed = false; render(); return syncLoad(); }); b.dataset.key = 'sync-unread-retry'; return b; })(), dataKey:'sync-unread'})
       : h('p', {className:'meta', role:'status', 'data-key':'sync-unread'}, 'Reading the backup setting…');
-    return fragment(heading(addonTitle(a), a?.dashboard?.subtitle || '', {settings:addonSettingsHref(id)}), h('div', {className:'settings stack', 'data-key':'sync-page'}, h('div', {className:'stack'}, waiting, syncInfoLine(syncUi.card), syncInfo(syncUi.card), syncPageNeeds(syncUi.card))));
+    return fragment(heading(addonTitle(a), a?.dashboard?.subtitle || '', {settings:addonSettingsHref(id)}), h('div', {className:'settings stack', 'data-key':'sync-page'}, h('div', {className:'stack'}, waiting, syncInfoLine(syncUi.card), copyPageProblem(syncUi.card), syncInfo(syncUi.card), syncPageNeeds(syncUi.card))));
   }
   // The Browser page (panel "browser", ORCH-1494): every helper's browser, drawn here (pages/livebrowse.js).
   if (panelOf(id) === 'browser' && typeof browserListPage === 'function') return browserListPage(addons().find(a => a.name === id));
@@ -2010,7 +2046,9 @@ function addonBody(a, res) {
   // ORCH-3772: late is the calm word in the top bar (click: try again); the page keeps what it shows and does not move.
   slowNote('page:' + location.hash, res.state === 'stale' && !snapshot ? {word:addonLabel(a) + ' is slow', title:'What you see is from ' + time(res.as_of) + '.' + (res.message ? ' ' + clean(res.message) : ''),
     again:() => loadAddon(a.name, true)} : null);
-  return fragment(res.state === 'stale' ? null : addonNotice(res.view), h('div', {id:'addon-blocks'}));
+  // One notice: while its background work has stopped that is the one, unless the view offers its own Start.
+  const stopped = res.view.button?.action?.op === 'addon.start' && res.state !== 'stale' ? null : stoppedNotice(a.name, true);
+  return fragment(stopped || (res.state === 'stale' ? null : addonNotice(res.view)), h('div', {id:'addon-blocks'}));
 }
 // D5: a warning notice without a button of its own takes the heading's link (to a page of the dashboard) as its one
 // green button, so what to do sits with what happened (Relay: "Connect Relay").
@@ -2048,7 +2086,7 @@ function addonNotice(view) {
   if (split) return h('p', {className:'status-line'}, h('span', {className:'badge done'}, '● ' + clean(split[1])), h('span', {}, clean(split[2])));
   const op = b?.action?.op;
   if (snapshot || (op !== 'addon.start' && op !== 'addon.refresh')) return view.notice_tone === 'bad' || ['warn', 'needs-you'].includes(view.notice_tone) ? pageNotice({tone:view.notice_tone === 'bad' ? 'error' : 'attn', ...noticeParts(view.notice)}) : h('p', {className:tone}, clean(view.notice));
-  return pageNotice({tone:view.notice_tone === 'bad' ? 'error' : 'attn', ...noticeParts(view.notice), action:h('button', {type:'button', className:'btn primary sm', 'data-action':op === 'addon.start' ? 'start' : 'retry-addon'}, clean(b.label))});
+  return pageNotice({tone:view.notice_tone === 'bad' ? 'error' : 'attn', ...noticeParts(view.notice), action:h('button', {type:'button', className:'btn primary sm', 'data-action':op === 'addon.start' ? 'start' : 'retry-addon', ...(op === 'addon.start' ? {'data-name':shownAddon()} : {})}, clean(b.label))});
 }
 let pendingRepeat = null;  // {addon, tid, title, plan, removing, savedAt}: the repeat being saved or removed, shown as a row
 // The cells of that row: "DEM-9 · Weekly report · Saving…" first, the new plan in the second cell (one line when one cell).
@@ -2063,6 +2101,7 @@ function paintAddon(id) {
   if (!host || host.dataset.name !== id || !a) return;
   const scroll = [window.scrollX, window.scrollY];
   addonRoomWas = OrchBlocks.roomNarrow();
+  addonStoppedWas = !!stoppedNotice(id, true);
   const template = addonBody(a, addonViews[id]);
   const blocks = template.querySelector('#addon-blocks');
   if (blocks) {
@@ -2108,7 +2147,7 @@ function paintAddon(id) {
 // W-051, O-25 (owner 28 Nov): an add-on's rows have a two-line form for a page area under 900 px (blocks.js). When the
 // room crosses that line (the right panel opens, closes or the window changes) the page on screen is drawn again from
 // the view it already has: no request, at most one paint per crossing.
-let addonRoomWas = null;
+let addonRoomWas = null, addonStoppedWas = false;  // addonStoppedWas: the page was painted with its background work stopped
 function addonRoomChanged() {
   const narrow = OrchBlocks.roomNarrow();
   if (narrow === addonRoomWas) return;
@@ -2121,9 +2160,17 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   window.addEventListener('resize', addonRoomChanged);
 }
 const addonAgain = new Set();
+const addonSkipped = new Set();  // loads held back while an add-on was being turned on or off
+// ORCH-5049: that change is done, so the page on screen asks now, not at its next 15 s turn (it showed loading bars until then).
+function addonCatchUp() {
+  if (!addonSkipped.size || addonChanging()) return;
+  const id = shownAddon(), held = addonSkipped.has(id);
+  addonSkipped.clear();
+  if (held && !addonBusy.has(id)) loadAddon(id);
+}
 async function loadAddon(id, manual = false) {
   if (addonBusy.has(id)) { addonAgain.add(id); return; }  // a load is under way: it may predate this change, so one more follows it
-  if (addonChanging()) return;
+  if (addonChanging()) { addonSkipped.add(id); return; }
   if (!snapshot && state && !addons().some(a => a.name === id)) return;  // turned off or removed: nothing to ask
   addonBusy.add(id);
   const asked = Date.now();  // a load asked after a repeat was stored has it: the waiting row can go (ORCH-1006)
@@ -2158,6 +2205,17 @@ const warmable = id => { const a = addons().find(a => a.name === id); return !!a
 async function warmAddonView(id) {
   if (snapshot || addonViews[id] || addonBusy.has(id) || !warmable(id)) return;
   await loadAddon(id);
+}
+// ORCH-5049: Turn on is answered, but the page still waits some seconds for a restart that often never comes: the page
+// on screen reads its view once meanwhile. A restart that cuts it off is no error; addonCatchUp asks after the wait.
+async function addonPeek(id) {
+  if (snapshot || shownAddon() !== id) return;
+  try {
+    const res = await fetch('/api/addon/' + encodeURIComponent(id), {cache:'no-store'}), got = res.ok ? await res.json() : null;
+    if (!got?.view || got.state === 'error' || !addonChanging()) return;
+    addonViews[id] = got;
+    if (shownAddon() === id) paintAddon(id);
+  } catch (_) { /* restarting: asked again after it */ }
 }
 function startAddon(id) {
   clearInterval(addonTimer);
@@ -2788,7 +2846,8 @@ function appVariables(app, d, down) {
     const label = add.textContent; add.textContent = 'Saving…';
     const result = await act('app.env.set', {name:app.name, var:name, value});
     busy = false; add.textContent = label;
-    if (!result.ok) { fail(result.text || 'That did not work. Try again.'); check(); return; }
+    // a refusal changed nothing; a saved value the app did not start with (ORCH-5610) is in the list: read it again
+    if (!result.ok) { fail(result.text || 'That did not work. Try again.'); await load(); return; }
     nameIn.value = ''; valueIn.value = '';
     const running = app.status === 'running';
     window.orch.toast('Saved ' + name + '. ' + (running ? app.name + ' restarted and uses it now.' : 'It applies when ' + app.name + ' starts.'), 'ok');

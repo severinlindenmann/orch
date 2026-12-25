@@ -295,6 +295,41 @@ def test_a_wait_core_did_not_start_is_asked_about_again_only_after_ten_minutes(w
     assert len(_wakes_calls(ws)) == 2
 
 
+def test_a_started_ticket_whose_helper_is_gone_with_tasks_open_asks_core_to_continue_it(ws):
+    """ORCH-5709: the helper ended with tasks open and the ticket stood in To do: the pass asks core, which
+    continues it once. A plain To do ticket, one that asks, one only just stopped and one that stopped over
+    a day ago ask nothing."""
+    step = {"id": "c1", "text": "write it", "done": False, "evidence": []}
+    gone = {"status": "ready", "started": True, "checklist": [step], "updated_at": "2026-11-04T07:58:00Z"}
+    add_ticket(ws, "t_plain001", status="ready", checklist=[step], updated_at="2026-11-04T07:58:00Z")
+    add_ticket(ws, "t_asked001", **{**gone, "questions": [{"id": "q1", "text": "?", "answer": None}]})
+    add_ticket(ws, "t_fresh001", **{**gone, "updated_at": "2026-11-04T07:59:50Z"})
+    add_ticket(ws, "t_old00001", **{**gone, "updated_at": "2026-11-02T07:00:00Z"})
+    add_ticket(ws, "t_done0001", **{**gone, "checklist": [{**step, "done": True}]})
+    add_ticket(ws, "t_work0001", **{**gone, "status": "active"})  # no dead helper on record: it works
+    s = Scheduler(ws)
+    assert s.tick(T(8)) == [] and _wakes_calls(ws) == []
+    add_ticket(ws, "t_gone0001", **gone)
+    (ws / "tend-wakes.json").write_text(
+        json.dumps(
+            {
+                "paused": False,
+                "queue": [],
+                "actions": [{"ticket": "t_gone0001", "action": "continue", "done": True}],
+            }
+        )
+    )
+    assert s.tick(T(8)) == ["t_gone0001"] and len(_wakes_calls(ws)) == 1
+    # core did nothing more (its row is for a person now): not a process every pass
+    (ws / "tend-wakes.json").write_text(json.dumps({"paused": False, "queue": [], "actions": []}))
+    s.tick(T(8, 1))
+    s.tick(T(8, 2))
+    assert len(_wakes_calls(ws)) == 2
+    add_ticket(ws, "t_gone0001", **{**gone, "updated_at": "2026-11-04T08:04:00Z"})  # it stopped again later
+    s.tick(T(8, 5))
+    assert len(_wakes_calls(ws)) == 3
+
+
 def _in_line(ws, tid, **more):
     d = ws / ".orch" / "run" / "pending"
     d.mkdir(parents=True, exist_ok=True)
@@ -1097,3 +1132,32 @@ def test_every_pass_drops_kept_passwords_whose_time_is_over(ws, tmp_path, monkey
     s.tick(datetime(2099, 1, 2, tzinfo=UTC))
     assert pw not in (store / f"{ref}.json").read_text()
     assert pw in (store / f"{kept}.json").read_text()
+
+
+def test_a_full_disk_never_ends_the_loop(ws, monkeypatch):
+    """The pass fails and its line cannot be written to the log either (the same full disk): the loop ended there
+    and stayed ended after there was space again."""
+    import errno
+    import sys
+
+    class FullLog:
+        def write(self, text):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        flush = write
+
+    passes = []
+
+    def tick(self, now):
+        passes.append(now)
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def sleep(secs):
+        if len(passes) == 3:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(Scheduler, "tick", tick)
+    monkeypatch.setattr(sys, "stdout", FullLog())
+    with contextlib.suppress(KeyboardInterrupt):
+        Scheduler(ws).run_forever(sleep=sleep)
+    assert len(passes) == 3

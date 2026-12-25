@@ -1,8 +1,25 @@
 'use strict';
 // Classic-script page: rendering is side-effect free; events own requests and UI state.
-// The thread is open by default (on a narrow screen "‹ Chats" goes back to the list).
+// The thread is open by default (on a narrow screen "‹ Chat" goes back to the list).
+// A half-written text stays in this browser across a reload, for every conversation written here (ORCH-5724: a
+// workspace conversation lost it). Every write to chatUi.drafts[id] is kept, an emptied one (sent) is dropped; the
+// helper's chats keep theirs per chat (pages/helperchats.js), so 'chat' is left out.
+const CHAT_DRAFTS = 'orch.chat.thread-drafts';
+function chatDraftsKept() {
+  let store = null, kept = null;
+  try { store = typeof localStorage === 'object' ? localStorage : null; kept = JSON.parse(store?.getItem(CHAT_DRAFTS) || 'null'); } catch { kept = null; }
+  const drafts = Object.create(null);
+  for (const [id, text] of Object.entries(kept && typeof kept === 'object' ? kept : {})) if (typeof text === 'string' && text) drafts[id] = text;
+  return new Proxy(drafts, {set(all, id, text) {
+    all[id] = text;
+    if (id === 'chat') return true;
+    const keep = Object.entries(all).filter(([k, v]) => k !== 'chat' && typeof v === 'string' && v.trim()).slice(-50);
+    try { store?.setItem(CHAT_DRAFTS, JSON.stringify(Object.fromEntries(keep))); } catch { /* a private window: kept for this page only */ }
+    return true;
+  }});
+}
 let chatUi = {open:'chat', agentConversation:false, newConversation:false, day:null, listOpen:false, sheet:null, filter:'all', search:'', historySearch:'', menu:false,
-  drafts:Object.create(null), folds:new Set(), reader:null, sending:new Set(), outgoing:new Map(), pending:new Map(), files:new Set(), historyFocus:null, past:[], failed:[], outFiles:[]};
+  drafts:chatDraftsKept(), folds:new Set(), reader:null, sending:new Set(), outgoing:new Map(), pending:new Map(), files:new Set(), historyFocus:null, past:[], failed:[], outFiles:[]};
 let chatDays = {status:'idle', rows:[]}, chatArchive = new Map();
 const chatScroll = new WeakMap();
 const chatObjects = value => array(value).filter(v => v && typeof v === 'object');
@@ -123,6 +140,10 @@ const chatLink = id => '#ticket/' + encodeURIComponent(String(id || ''));
 function chatHttp(value) { try { const url = new URL(value); return /^https?:$/.test(url.protocol) ? url.href : null; } catch { return null; } }
 // O-18 (owner, 28 Nov): the number is what OTHER workspaces wrote and you have not opened yet. Nothing that started
 // in this workspace counts (your own lines, your helper's, a question: that one waits in Review).
+// A helper's answer nobody opened yet shows as a dot, not a number, on every page (ORCH-5724): at Chat in the menu,
+// on the phone's More and in the tab title. pages/helperchats.js knows the helper's chats and fills this in.
+function chatNewAnswer() { return false; }
+function chatTitleMark() { return chatNewAnswer() ? '● ' : ''; }
 function chatBadge() {
   const count = chatGroups().reduce((sum, g) => sum + chatCount(g.unread), 0) + (typeof chatDmUnreadAll === 'function' ? chatDmUnreadAll() : 0);
   return count ? h('span', {className:'count', 'aria-label':count + ' unread'}, count) : null;
@@ -233,7 +254,7 @@ function chatOpenAgent() {
   if (snapshot) return;
   chatUi.agentConversation = false; chatUi.newConversation = false; // the existing helper conversation, with its history
   chatUi.open = 'chat'; chatUi.day = null; chatUi.listOpen = false; chatUi.sheet = null; chatUi.filter = 'all';
-  location.hash = '#chat'; render();
+  chatGoTop(); render();
 }
 function chatConversation() {
   const messages = chatObjects(state?.chat?.messages);
@@ -845,7 +866,7 @@ function chatSheet(g, readOnly) {
     chatText('footer', 'chat-muted', 'Only workspaces connected to ' + host + ' can be added. A removed workspace keeps what it already received.'));
 }
 // The frame (option A): the list beside the open conversation, full height, no page title; the message box stays at
-// the bottom. On a phone the list and the conversation are two screens ("‹ Chats" goes back).
+// the bottom. On a phone the list and the conversation are two screens ("‹ Chat" goes back).
 function chatPage() {
   const g = chatGroup();
   const page = h('section', {className:'chat-page chat-frame' + (chatUi.listOpen ? ' chat-list-open' : ' chat-thread-open'), 'data-key':'chat-page'}, chatList(),
@@ -1067,7 +1088,7 @@ new MutationObserver(() => {
 
 // Workspace DMs are a separate layer, so group/Chat changes can merge independently.
 const chatDm = {contacts:[], threads:new Map(), pending:new Map(), loading:false, loaded:false, picker:null, error:false, lastFetch:-Infinity, timer:null,
-  lastPeek:-Infinity, peeking:false, quiet:false, want:null};
+  lastPeek:-Infinity, peeking:false, quiet:false, want:null, watch:null};
 // How often an open workspace thread looks for new texts (relay delivery is ~1 s; R8.3 wants the screen within 2 s).
 const CHAT_DM_POLL = 2000;
 const chatDmId = id => typeof id === 'string' && /^ws_[a-z0-9]{10}$/.test(id);
@@ -1100,12 +1121,22 @@ function chatDmMessages(ws) {
 // Opened here: {workspace: its newest time then}; hidden until the next read of the contacts has the mark.
 const chatDmReadNow = new Map();
 function chatDmUnread(c) {
-  if (!c || chatUi.open === c.ws) return 0;
+  // on screen only while the Chat page is: a line that comes after you left for another page counts (ORCH-5724)
+  if (!c || (chatUi.open === c.ws && (typeof route !== 'function' || route().kind === 'chat'))) return 0;
   const seen = chatDmReadNow.get(c.ws);
   if (seen !== undefined && (!chatCount(c.unread) || c.last_at !== seen)) chatDmReadNow.delete(c.ws);
   return chatDmReadNow.has(c.ws) ? 0 : chatCount(c.unread);
 }
-const chatDmUnreadAll = () => { chatDmPeek(); return chatDm.contacts.reduce((n, c) => n + chatDmUnread(c), 0); };
+const chatDmCount = () => chatDm.contacts.reduce((n, c) => n + chatDmUnread(c), 0);
+const chatDmUnreadAll = () => { chatDmPeek(); const n = chatDmCount(); chatDmWatch(n); return n; };
+// ORCH-5723: a number that shows is looked at again every 5 s, so a conversation read on another open page or device
+// loses its number here too, without a click (it stayed for good on a page that had nothing else to draw). One timer,
+// only while a number shows: with none left it ends by itself and the look is the one a minute below again.
+const CHAT_DM_WATCH = 5000;
+function chatDmWatch(n) {
+  if (!n || chatDm.watch || snapshot || typeof setTimeout !== 'function') return;
+  chatDm.watch = setTimeout(() => { chatDm.watch = null; if (chatDmCount()) { chatDmPeek(true); chatDmWatch(1); } }, CHAT_DM_WATCH);
+}
 async function chatDmMarkRead(ws) {
   const c = chatDmContact(ws);
   if (snapshot || !c || !chatCount(c.unread) || chatDmReadNow.get(ws) === c.last_at) return;  // nothing new, or sent: no write
@@ -1114,19 +1145,25 @@ async function chatDmMarkRead(ws) {
 }
 // The menu's Chat number away from the Chat page: one quiet look at the contacts, at most once a minute, never while
 // a look runs, the tab is hidden or nothing is connected (an empty answer ends the looks until Chat is opened).
+// ORCH-5724: a line from another workspace makes no ticket and no card (ORCH-5124), so nothing else says it came: the
+// state's dm_mark changes with it, and a new mark is looked at once, whatever the minute or an empty answer say.
 const CHAT_DM_PEEK = 60000;
-function chatDmPeek() {
-  if (snapshot || chatDm.peeking || chatDm.quiet || typeof fetch !== 'function' || (typeof document === 'object' && document.hidden)) return;
+function chatDmPeek(now = false) {
+  const mark = state?.dm_mark || '', news = !!mark && mark !== chatDm.mark;
+  if (snapshot || chatDm.peeking || (chatDm.quiet && !news) || typeof fetch !== 'function' || (typeof document === 'object' && document.hidden)) return;
   if (typeof route === 'function' && route().kind === 'chat') return;  // the Chat page reads the contacts itself
-  if (Date.now() - chatDm.lastPeek < CHAT_DM_PEEK) return;
-  chatDm.lastPeek = Date.now(); chatDm.peeking = true;
+  if (!now && !news && Date.now() - chatDm.lastPeek < CHAT_DM_PEEK) return;
+  chatDm.lastPeek = Date.now(); chatDm.peeking = true; chatDm.mark = mark;
   const before = chatDm.contacts.reduce((n, c) => n + chatDmUnread(c), 0);
   fetch('/api/chat/contacts').then(r => r.ok ? r.json() : null).then(list => {
     if (!Array.isArray(list)) { chatDm.quiet = true; return; }
     chatDm.contacts = chatObjects(list).filter(c => chatDmId(c.ws)); chatDm.loaded = true;
-    if (!chatDm.contacts.length) chatDm.quiet = true;
+    chatDm.quiet = !chatDm.contacts.length;
     if (chatDm.contacts.reduce((n, c) => n + chatDmUnread(c), 0) !== before) render();
-  }).catch(() => { chatDm.quiet = true; }).finally(() => { chatDm.peeking = false; });
+  }).catch(() => { /* not reachable now: the next look asks again */ }).finally(() => {
+    chatDm.peeking = false;
+    if ((state?.dm_mark || '') !== mark) chatDmPeek();  // another line came while this look ran
+  });
 }
 async function chatDmLoad(force = false) {
   if (snapshot || typeof route !== 'function' || route().kind !== 'chat' || document.hidden) return;  // a hidden tab does not poll
@@ -1191,7 +1228,7 @@ function chatSayOpen(e) {
   const req = chatSayRequest(e); if (!req) return;
   if (!(chatUi.drafts.chat || '').trim()) chatUi.drafts.chat = req.text;
   chatUi.open = 'chat'; chatUi.listOpen = false; chatUi.filter = 'all';
-  location.hash = '#chat';
+  chatGoTop();
 }
 window.addEventListener('message', chatSayOpen);
 // #chat/<workspace>/<message> (a row of the Relay page's log, W-055) opens that conversation and the message in full.
@@ -1240,6 +1277,18 @@ if (typeof document === 'object') document.addEventListener?.('click', async eve
   if (!(await chatDmPeekMessage(link[1], link[2]))) location.hash = a.getAttribute('href');
 });
 document.addEventListener?.('visibilitychange', () => { if (!document.hidden && chatDmId(chatUi.open)) chatDmLoad(); });
+// On a phone the list and the conversation are two screens. Back from a conversation's address (#chat/<id>) to #chat
+// shows the list, as "‹ Chat" does (ORCH-5724: the address changed and the screen kept the conversation). A step to
+// #chat made on purpose (New chat, your helper's chat: chatGoTop) keeps the conversation on screen. On a wide screen
+// both are always there, so nothing changes.
+function chatGoTop() { if (location.hash !== '#chat') { chatUi.onPurpose = true; location.hash = '#chat'; } }
+function chatBackToList(event) {
+  const onPurpose = chatUi.onPurpose, from = String(event?.oldURL || ''), at = from.indexOf('#');
+  chatUi.onPurpose = false;
+  if (/^#chat\/./.test(location.hash)) chatUi.listOpen = false;
+  else if (location.hash === '#chat' && !onPurpose && at >= 0 && /^#chat\/./.test(from.slice(at))) chatUi.listOpen = true;
+}
+window.addEventListener('hashchange', chatBackToList);
 window.addEventListener('hashchange', chatDmRoute);
 window.addEventListener('orch:state', chatDmRoute);
 window.addEventListener('DOMContentLoaded', chatDmRoute);
@@ -1342,13 +1391,23 @@ function chatDmAnswers(ws, m, byId) {
   return h('p', {className:'msg-state chat-answers', 'data-key':'message-' + m.id + '-answers'},
     h('a', {href:'#chat/' + ws + '/' + (ours.relay_id || ours.id)}, 'Answers your message' + (words ? ': ' + clean(words.length > 60 ? words.slice(0, 59) + '…' : words) : '')));
 }
+// ORCH-5126: a file the other workspace sent is a link that saves it with one click. It was a plain span that looked
+// like a link and did nothing, and the page named no other way to the file. Always a download (data from outside).
+// A file sent from here stays a label: it is the person's own file, in their own folder.
+function chatDmFile(m, mine) {
+  const label = clean(m.file.name) + (m.file.size ? ' · ' + clean(m.file.size) : '');
+  if (mine || snapshot || !/^m_[a-z0-9]{10,64}$/.test(String(m.id || ''))) return chatText('span', 'chat-file-chip', label);
+  return h('a', {className:'chat-file-chip', href:'/api/chat/file/' + m.id, download:String(m.file.name || 'file'), 'data-key':'message-' + m.id + '-file',
+    'aria-label':'Save the file ' + clean(m.file.name)}, label);
+}
 function chatDmLine(m, prev, c, title, last, byId) {
   const who = chatDmWho(m, title), before = prev ? chatDmWho(prev, title) : null, at = m.shown_at || m.at, key = 'message-' + m.id;
   const grouped = before && before.name === who.name && Math.abs((Date.parse(at) || 0) - (Date.parse(prev.shown_at || prev.at) || 0)) < CHAT_GROUP_MS;
   const typed = m.by === 'you', status = m.status && typeof m.status.label === 'string' ? m.status : null, warn = status?.tone === 'warn';
+  // ORCH-5122: a warning under a message can be a sentence ("Not sent: <why>"): it wraps beside its dot, not under it.
   const state = typed && m.state === 'failed' ? h('p', {className:'msg-state failed chat-delivery'}, 'Not sent. Check the connection.', chatButton('Try again', 'retry-send', {className:'btn outline sm', 'data-id':m.id}))
     : typed && m.state !== 'delivered' ? h('p', {className:'msg-state chat-delivery'}, 'Sending…')
-    : who.mine && status && !m.task && (warn || last || !['Sent', 'Delivered'].includes(status.label)) ? h('p', {className:'msg-state chat-delivery' + (warn ? ' saved' : '')}, clean(status.label),
+    : who.mine && status && !m.task && (warn || last || !['Sent', 'Delivered'].includes(status.label)) ? h('p', {className:'msg-state chat-delivery' + (warn ? ' saved' : '')}, warn ? h('span', {className:'grow'}, clean(status.label)) : clean(status.label),
       status.label === 'Answered' ? fragment(' · ', chatDmAnswerLink(chatUi.open, m)) : null)
     : typed && last ? h('p', {className:'msg-state chat-delivery'}, 'Delivered') : null;
   // ORCH-3471: a text from the other workspace that orch sorted shows the Sorted for you line with Move in place of 'Picked up'
@@ -1362,7 +1421,7 @@ function chatDmLine(m, prev, c, title, last, byId) {
     who.mine ? chatAvatar(who.helper ? 'Helper' : 'You', who.helper) : chatAvatar(c || title),
     h('div', {className:'thread-line-body'}, grouped ? null : h('div', {className:'thread-line-head'}, who.name, chatText('span', 'meta', at ? time(at) : '')),
       typeof m.text === 'string' && m.text ? chatBody(m.text, {helper:who.helper, who:who.name, when:at ? time(at) : '', key, cut:m.cut, status:who.mine ? status : null, note:m.note, detail:m.detail}) : null,
-      m.file ? chatText('span', 'chat-file-chip', clean(m.file.name) + (m.file.size ? ' · ' + clean(m.file.size) : '')) : null,
+      m.file ? chatDmFile(m, who.mine) : null,
       task, state, note, sorted, who.mine ? null : chatDmAnswers(chatUi.open, m, byId)));
 }
 // One id map per render (a line looks up the message a reply answers); both our own id and the relay's id find it.
