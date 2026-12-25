@@ -10,6 +10,7 @@ name: e2e-w2w
 # ORCH-2835: the relay fan-out flows MSG-K (owner offline, re-check, override) and MSG-L (no legacy, pending until the
 # cut-over) run here too; MSG-I and MSG-J need a browser and run in e2e.yml (nightly, or dispatched on a branch).
 # ORCH-2872: MSG-N (a workspace takes another workspace's orch.msg/2 with its envelope, and the fan-out copies).
+# ORCH-5607: MSG-O (Accept tapped on a review round from a device: the ticket leaves Review).
 on:
   workflow_call:
 permissions:
@@ -32,6 +33,6 @@ jobs:
             relay
           shared-key: e2e-w2w
           save-if: ${{ github.ref == 'refs/heads/develop' }}
-      - name: Flows MSG-A to MSG-N
+      - name: Flows MSG-A to MSG-O
         timeout-minutes: 25
-        run: e2e/run.sh MSG-A,MSG-B,MSG-C,MSG-D,MSG-E,MSG-F,MSG-G,MSG-H,MSG-K,MSG-L,MSG-N,MSG-CHAT --mode local
+        run: e2e/run.sh MSG-A,MSG-B,MSG-C,MSG-D,MSG-E,MSG-F,MSG-G,MSG-H,MSG-K,MSG-L,MSG-N,MSG-O,MSG-CHAT --mode local

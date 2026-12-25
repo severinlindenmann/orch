@@ -12,9 +12,20 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fakes import WS
-from test_phone_proposal import PHONE, conn  # noqa: F401  (the fixture)
+from test_phone_proposal import PHONE, conn, propose  # noqa: F401  (the fixture)
 
-from orch import chatstate, commands, keystore, msgsig, msgtrust, onesend, people, relay, tickets
+from orch import (
+    chatstate,
+    commands,
+    keystore,
+    msgsig,
+    msgtrust,
+    onesend,
+    people,
+    phone_view,
+    relay,
+    tickets,
+)
 
 _C = Path(__file__).resolve().parents[2] / "contracts"
 VEC = json.loads((_C / "vectors" / "message-standard-v1.json").read_text(encoding="utf-8"))
@@ -1045,3 +1056,152 @@ def test_a_pasted_key_leaves_the_saved_phone_answer(proj, run, conn, new_ticket,
     assert PASTED_KEY not in _orch_files(proj) and PASTED_KEY not in str(out)
     saved = (proj / ".orch" / "inbox" / f"{signed['id']}.json").read_text(encoding="utf-8")
     assert "[key api-key]" in saved and '"signed"' not in saved
+
+
+# ---- ORCH-5607: a review round and a ticket proposal answered on a device ----------------------------
+# Both leave as requests to `person`. onesend._as_v1_answer only knew real ticket questions: a review
+# round (review-N, in no ticket's question list) and a proposal (no ticket) came back as "The workspace did
+# not accept it". The device's message is built as MessageV2.swift V2Build.answer makes it and as the relay
+# hands it on (relay/src/feed.rs settle: `by`, `via`, the envelope).
+
+
+def _tap(key, req, option_id, text=None):
+    o = next(x for x in req["request"]["options"] if x["id"] == option_id)
+    ans = {"option": o["id"], "label": o["label"], "client_id": "8f14e45f-ceea-4e7a-9c3b-1f6c2b3a4d5e"}
+    if text is not None:
+        ans["text"] = text
+    m = {
+        "schema": "orch.msg/2",
+        "id": relay.new_id(),
+        "from": PHONE,
+        "to": req["from"],
+        "chat": req["chat"],
+        "created_at": "2026-12-02T10:01:00Z",
+        "kind": "message",
+        "subtype": "answer",
+        "reply_to": req["id"],
+        "summary": o["label"],
+        "answer": ans,
+    }
+    if "ticket" in req:
+        m["ticket"] = req["ticket"]
+    out = _sign(key, m)  # the device's envelope over exactly these bytes, and the relay's `via`
+    return {**out, "answer": {**ans, "by": f"human:{PHONE}"}}
+
+
+def _deliver(run, conn, *msgs):  # noqa: F811
+    conn.inbox += list(msgs)
+    code, _, err = run("relay", "inbox", "--json")  # the real inbound path
+    assert code == 0, err
+
+
+def _round_states(conn, of):  # noqa: F811
+    return [
+        (m["state"]["value"], m["state"].get("where"), m["state"].get("reason"))
+        for m in conn.sent
+        if m.get("kind") == "state" and m.get("state", {}).get("of") == of
+    ]
+
+
+def _review_round(proj, run, conn, new_ticket):  # noqa: F811
+    """A ticket in Review whose round went out the real way: (ticket id, the request, the device key)."""
+    _serve(proj, conn, run, "fanout", "chat_seq")
+    key = _phone_key(proj, conn, run)
+    tid = new_ticket("Make the html")
+    tickets.set_status(proj, tid, "review", "human:t")
+    n = len(conn.sent)
+    assert phone_view.sync_reviews(proj) == [tid]
+    (req,) = [m for m in conn.sent[n:] if m.get("kind") == "request"]
+    assert req["to"] == "person" and req["subtype"] == "review"
+    assert [o["id"] for o in req["request"]["options"]] == ["accept", "changes"]
+    return tid, req, key
+
+
+def test_accept_on_a_review_round_from_a_device_moves_the_ticket_on(proj, run, conn, new_ticket):  # noqa: F811
+    tid, req, key = _review_round(proj, run, conn, new_ticket)
+    _deliver(run, conn, _relay_state(req["id"], "answered", 2), _tap(key, req, "accept"))
+    t = tickets.load(proj, tid)
+    assert t["status"] == "done", t["status"]  # as the v1 review answer does (test_phone_review)
+    assert _round_states(conn, req["id"]) == [("answered", "phone", None)]
+
+
+def test_changes_with_the_persons_words_sends_the_ticket_back_with_them(proj, run, conn, new_ticket):  # noqa: F811
+    tid, req, key = _review_round(proj, run, conn, new_ticket)
+    words = "Make the title bigger"
+    _deliver(run, conn, _relay_state(req["id"], "answered", 2), _tap(key, req, "changes", words))
+    t = tickets.load(proj, tid)
+    assert t["status"] != "review", t["status"]
+    assert words in json.dumps(t), "the person's words are not on the ticket"
+    assert _round_states(conn, req["id"]) == [("answered", "phone", None)]
+
+
+def test_a_bare_changes_sends_nothing_back_and_is_not_called_answered(proj, run, conn, new_ticket):  # noqa: F811
+    # the v1 rule (relay-api.md Review question): the option word alone says nothing to change
+    tid, req, key = _review_round(proj, run, conn, new_ticket)
+    _deliver(run, conn, _relay_state(req["id"], "answered", 2), _tap(key, req, "changes"))
+    assert tickets.load(proj, tid)["status"] == "review"
+    assert [s[0] for s in _round_states(conn, req["id"])] == ["expired"]
+
+
+def test_an_option_that_is_not_of_the_round_is_refused(proj, run, conn, new_ticket):  # noqa: F811
+    tid, req, key = _review_round(proj, run, conn, new_ticket)
+    a = _tap(key, req, "accept")
+    assert onesend._as_v1_answer(proj, {**a, "answer": {"option": "make"}}) is None
+    for option in ("make", "bogus"):  # words beside it do not make it "Ask for changes"
+        answer = {"option": option, "text": "rewrite everything"}
+        assert onesend._as_v1_answer(proj, {**a, "answer": answer}) is None
+    assert tickets.load(proj, tid)["status"] == "review"
+
+
+def _proposal(proj, run, conn):  # noqa: F811
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    n = len(conn.sent)
+    propose(proj, "Book the hall")  # the real send path
+    req = next(m for m in conn.sent[n:] if m.get("kind") == "request")
+    assert "ticket" not in req and [o["id"] for o in req["request"]["options"]] == ["make", "not_now"]
+    return req, key
+
+
+def test_make_on_a_ticket_proposal_from_a_device_makes_the_ticket(proj, run, conn):  # noqa: F811
+    req, key = _proposal(proj, run, conn)
+    before = {t["id"] for t in tickets.list_all(proj)}
+    _deliver(run, conn, _tap(key, req, "make"))
+    made = [t for t in tickets.list_all(proj) if t["id"] not in before]
+    assert [t["title"] for t in made] == ["Book the hall"]
+    assert _round_states(conn, req["id"]) == [("answered", "phone", None)]
+
+
+def test_not_now_on_a_ticket_proposal_is_an_answer_and_makes_nothing(proj, run, conn):  # noqa: F811
+    req, key = _proposal(proj, run, conn)
+    before = len(tickets.list_all(proj))
+    _deliver(run, conn, _tap(key, req, "not_now"))
+    assert len(tickets.list_all(proj)) == before
+    assert _round_states(conn, req["id"]) == [("answered", "phone", None)]
+
+
+@pytest.mark.parametrize("option", ["accept", "changes"])
+def test_a_review_answer_before_the_relay_fans_out_is_not_used(proj, run, conn, new_ticket, option):  # noqa: F811
+    tid, req, key = _review_round(proj, run, conn, new_ticket)
+    conn.snapshot.pop("serves")
+    assert run("relay", "refresh")[0] == 0
+    note, got = onesend.device_answer(proj, _tap(key, req, option, "Make it bigger"))
+    assert got is None and "before the relay fans out" in note
+    assert tickets.load(proj, tid)["status"] == "review"
+
+
+def test_an_agent_session_never_applies_a_person_only_answer(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
+    # as on the old path (test_phone_review): the person's decision waits for the workspace's own process
+    tid, req, key = _review_round(proj, run, conn, new_ticket)
+    propose(proj, "Book the hall")
+    preq = [m for m in conn.sent if m.get("kind") == "request" and "ticket" not in m][-1]
+    before = len(tickets.list_all(proj))
+    monkeypatch.setenv("CLAUDECODE", "1")
+    _deliver(run, conn, _tap(key, req, "accept"), _tap(key, preq, "make"))
+    assert tickets.load(proj, tid)["status"] == "review" and len(tickets.list_all(proj)) == before
+    assert not _round_states(conn, req["id"]) and not _round_states(conn, preq["id"])
+    monkeypatch.delenv("CLAUDECODE")
+    assert run("relay", "inbox", "--json")[0] == 0  # the workspace's own pull: both are used now
+    assert tickets.load(proj, tid)["status"] == "done" and len(tickets.list_all(proj)) == before + 1
+    assert _round_states(conn, req["id"]) == [("answered", "phone", None)]
+    assert _round_states(conn, preq["id"]) == [("answered", "phone", None)]
