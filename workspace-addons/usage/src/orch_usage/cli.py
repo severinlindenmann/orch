@@ -1358,6 +1358,8 @@ def _manager_cmd(args, root: Path, who: str) -> int:
             json.dumps({"found": [{"key": row["account"], "line": line}] if row else []}, ensure_ascii=False)
         )
         return 0
+    if who.startswith("agent:") or _helper_run():
+        raise Refused("Only a person says yes to this. The Manager asks them.")
     if not args.account:
         raise Refused("Name the account: orch usage manager first <account>")
     row = evenpace.move(root, who, found, _now(), args.account)

@@ -20,8 +20,8 @@ While the Manager is on this is one of its tasks (managerparts): on Alone it wor
 Asks first a pass only looks, and what would have opened a ticket waits in `pending` (open_pending, on a yes).
 
 State: .orch/run/watchdog.json {"at", "ticket", "started", "down": [keys], "problems": {key: {"title",
-"ticket", "at"}}, "pending": {key: {"title", "at"}}}. What a check prints is data: one capped line, quoted as
-such in the ticket.
+"ticket", "at"}}, "pending": {key: {"title", "at"}}, "yes": the person said yes
+to the ticket}. What a check prints is data: one capped line, quoted as such in the ticket.
 """
 
 from __future__ import annotations
@@ -339,9 +339,12 @@ def _pass(root: Path, crashed: list[str], dry_run: bool, now: float, run: selfch
     }
     if not enabled(root):  # the Manager says or asks (only_looks): nothing is opened
         st["pending"] = pending | {p["key"]: {"title": p["title"], "at": now} for p in new}
-        _hand_over(root, st, [], now, is_open, res)  # a helper the person said yes to may still have to start
+        if st.get("yes") is True:  # the helper the person said yes to may still have to start
+            _hand_over(root, st, [], now, is_open, res)
+        else:
+            net.write_json(_path(root), st)
         return res
-    st["pending"] = {}
+    st["pending"], st["yes"] = {}, False
     _hand_over(root, st, new, now, is_open, res)
     return res
 
@@ -355,7 +358,7 @@ def open_pending(root: Path, now: float | None = None) -> dict:
         new = [{"key": k, "title": plain(v.get("title"))} for k, v in st["pending"].items()]
         if new:
             status = _status(root, st.get("ticket"))
-            st["pending"] = {}
+            st["pending"], st["yes"] = {}, True
             is_open = status is not None and status not in CLOSED
             _hand_over(root, st, new, time.time() if now is None else now, is_open, res)
     return res

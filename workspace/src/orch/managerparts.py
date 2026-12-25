@@ -82,8 +82,14 @@ def account_check(root: Path, now: float) -> list[tuple[str, str]]:
     ]
 
 
-def account_no(root: Path, t: dict, wish: dict) -> str | None:
+def _same_run(root: Path, t: dict, wish: dict) -> dict | None:
+    """The run the wish is about, while it is still the ticket's: a yes never covers a later one."""
     rec = runs.read(root, t["id"])
+    return rec if rec and wish.get("key") == f"{t['id']}:account:{rec['run']}" else None
+
+
+def account_no(root: Path, t: dict, wish: dict) -> str | None:
+    rec = _same_run(root, t, wish)
     if rec and runs.state(rec) == "alive" and _asks_account(root, rec):
         return None
     return "its helper no longer waits at that question"
@@ -92,7 +98,7 @@ def account_no(root: Path, t: dict, wish: dict) -> str | None:
 def account_do(root: Path, t: dict, wish: dict) -> str:
     from orch import runs_live
 
-    rec = runs.read(root, t["id"])
+    rec = _same_run(root, t, wish)
     line = runs_live.answer_account(root, t["id"], rec["run"]) if rec else None
     if not line:
         raise Refused("The question is gone, or someone is answering it.")
@@ -111,15 +117,20 @@ def git_check(root: Path, now: float) -> list[tuple[str, str]]:
 
     out = []
     for rec, t in _live(root):
-        if old := _old_git(rec):
-            span = runwatch.span(max(g["seconds"] or 0 for g in old))
-            out.append((f"{t['id']}:git:{old[0]['pid']}", f"{t.get('key')}: a git step hangs for {span}"))
+        for g in _old_git(rec):
+            span = runwatch.span(g["seconds"] or 0)
+            out.append((f"{t['id']}:git:{g['pid']}", f"{t.get('key')}: a git step hangs for {span}"))
     return out
+
+
+def _named(rec: dict, t: dict, wish: dict) -> list[dict]:
+    """The hung git step the wish names (its process), if it still hangs: a yes never covers another one."""
+    return [g for g in _old_git(rec) if wish.get("key") == f"{t['id']}:git:{g['pid']}"]
 
 
 def git_no(root: Path, t: dict, wish: dict) -> str | None:
     rec = runs.read(root, t["id"])
-    if rec and runs.state(rec) == "alive" and _old_git(rec):
+    if rec and runs.state(rec) == "alive" and _named(rec, t, wish):
         return None
     return "no git step of its helper hangs any more"
 
@@ -128,7 +139,7 @@ def git_do(root: Path, t: dict, wish: dict) -> str:
     from orch import tend
 
     rec = runs.read(root, t["id"])
-    stopped = tend._stop_seen(_old_git(rec), _old_git(rec)) if rec else []
+    stopped = tend._stop_seen(_named(rec, t, wish), _old_git(rec)) if rec else []
     if not stopped:
         raise Refused("It ended by itself.")
     return f"Stopped a hung git step of its helper (running {', '.join(stopped)})"
@@ -174,7 +185,7 @@ def watchdog_want(root: Path, now: float, found: list[tuple[str, str]]) -> list[
     new = watchdog.load_state(root)["pending"]
     if not new:
         return []
-    key, first = next((k, v["title"]) for k, v in new.items())
+    key, first = next((k, str(v.get("title") or "")) for k, v in new.items())
     more = f" (and {len(new) - 1} more)" if len(new) > 1 else ""
     why = "Something orch depends on failed."
     return [{"action": "watchdog", "key": key, "say": first[:120] + more, "why": why}]
@@ -251,7 +262,7 @@ def _look(name: str, row: dict, root: Path, now: float) -> list[tuple[str, str]]
 def _want(name: str, row: dict, root: Path, now: float, found: list[tuple[str, str]]) -> list[dict]:
     return [
         {"action": "part", "part": f"{name}-{row['id']}", "key": k, "say": line, "why": row["does"]}
-        for k, line in found[:1]
+        for k, line in found
     ]
 
 
@@ -273,7 +284,10 @@ def part_do(root: Path, t: dict | None, wish: dict) -> str:
     if found is None:
         raise Refused("This is turned off here.")
     name, row = found
-    rc, said = _run(root, name, [*row["do"], str(wish.get("key"))])
+    key = str(wish.get("key") or "")
+    if not key or key.startswith("-"):  # it would be read as an option
+        raise Refused("This cannot be done.")
+    rc, said = _run(root, name, [*row["do"], key])
     line = " ".join(said.split())[:LINE_MAX]
     if rc:
         raise Refused(line or "It is no longer so.")

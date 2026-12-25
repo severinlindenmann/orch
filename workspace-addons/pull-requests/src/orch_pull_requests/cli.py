@@ -403,6 +403,13 @@ def _daily_cmd(args, root: Path) -> int:
     """daily-summary on|off|status: one summary card on Review a day, after 07:00."""
     from . import daily
 
+    if args.state == "on":
+        from orch import managerrights, managerservice, tickets
+
+        if managerservice.is_on(root):  # it is then what the Manager may do alone: the owner's choice
+            tool = tickets.agent_tool()
+            by = f"agent:{tool}" if tool else tickets.current_actor(args.by)
+            managerrights.owner_only(root, by)
     on = daily.set_on(root, args.state == "on") if args.state in ("on", "off") else daily.is_on(root)
     text = (
         "Daily summary: on. Once a day after 07:00 one card on Review: merged pull requests, open tickets and "

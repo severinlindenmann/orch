@@ -163,6 +163,15 @@ def test_on_ask_it_waits_for_the_yes(proj, helper, git, question, task):
     assert git == ([41] if task == "git" else []) and question == ([] if task == "git" else [helper["id"]])
 
 
+def test_a_yes_never_covers_another_git_step(proj, helper, git, monkeypatch):
+    managerrights.set_level(proj, "git", "ask", ME)
+    _look(proj, "git")
+    other = [{"pid": 99, "wrapper": 40, "seconds": 25 * 60}]
+    monkeypatch.setattr(runwatch, "tool_git", lambda pid, table: other)
+    _yes(proj, helper["id"])
+    assert git == []
+
+
 def test_on_tell_it_is_said_once(proj, helper, git):
     managerrights.set_level(proj, "git", "tell", ME)
     assert _look(proj, "git")["did"][0]["how"] == "told" and _look(proj, "git")["did"] == []
@@ -266,6 +275,18 @@ def test_the_watchdog_on_ask_opens_it_after_the_yes(proj, broken):
     _yes(proj, tickets.manager_id(proj))
     (t,) = _watchdog_tickets(proj)
     assert broken[1] == [t["id"]]
+
+
+def test_a_look_starts_no_helper_nobody_said_yes_to(proj, broken, monkeypatch):
+    """Alone could not start the helper; then the owner set it to Tells me."""
+    parts, starts = broken
+    managerrights.set_level(proj, "watchdog", "alone", ME)
+    with monkeypatch.context() as m:
+        m.setattr(runs, "start", lambda *a, **k: (_ for _ in ()).throw(Refused("no place")))
+        _look(proj, "watchdog"), _look(proj, "watchdog")
+    managerrights.set_level(proj, "watchdog", "tell", ME)
+    _look(proj, "watchdog")
+    assert len(_watchdog_tickets(proj)) == 1 and starts == []
 
 
 def test_the_watchdog_question_ends_when_the_problem_is_gone(proj, broken):

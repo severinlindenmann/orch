@@ -230,6 +230,7 @@ def test_the_managers_task_finds_the_move_and_makes_it_after_a_yes(cli, switcher
     switching.look(ws, T0)  # Usage knows the accounts by now
     (f,) = json.loads(cli("manager", "look")[1])["found"]
     assert f["line"].startswith("Use TEAMCO first: ") and labels(ws)[0] == "first"
+    assert "Only a person" in cli("manager", "first", f["key"], "--by", "agent:claude")[2]
     code, _, err = cli("manager", "first", "acc_other", *ME)
     assert code == 2 and "right already" in err and labels(ws)[0] == "first"
     code, out, _ = cli("manager", "first", f["key"], *ME)

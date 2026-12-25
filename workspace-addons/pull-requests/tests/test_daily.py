@@ -283,3 +283,15 @@ def test_the_card_goes_on_the_managers_record(ws, on, monkeypatch):
     tid = daily.tend(ws, Hub(), at(22, 7))
     daily.tend(ws, Hub(), at(22, 8))
     assert said == [("pull-requests-daily", tid)]
+
+
+def test_a_helper_does_not_turn_it_on_while_the_manager_is_on(ws, on, monkeypatch, capsys):
+    """Its switch is then what the Manager may do alone."""
+    from orch import managerservice
+
+    daily.set_on(ws, False)
+    monkeypatch.setattr(cli, "_root", lambda *_: ws)
+    monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
+    assert cli.main(["daily-summary", "on"]) == 0 and daily.set_on(ws, False) is False
+    monkeypatch.setattr(managerservice, "is_on", lambda root: True)
+    assert cli.main(["daily-summary", "on", "--by", "human:anna"]) != 0 and daily.is_on(ws) is False
