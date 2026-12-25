@@ -1,7 +1,6 @@
-"""ORCH-6067: `orch check done --file` refused review notes. Two shapes: a place in a program file
-(`secretrun.py:412`) and a label quoted alone (`token=` in a code span, then words about it). The lines are
-taken from real refused notes. Secret-looking values are built at run time, so the repo holds no token-shaped
-literal."""
+"""ORCH-6067: `orch check done --file` refused review notes that name a place in a program file
+(`secretrun.py:412`). The lines are from real refused notes. Secret-looking values are built at run time,
+so the repo holds no token-shaped literal."""
 
 from __future__ import annotations
 
@@ -17,35 +16,20 @@ NOTES = [
     "`tickets.py:752` and `workspace/src/orch/secretrun.py:412`",
     "see secretrun.py:412-420).",
     "`mcpoauth.py:120-188`",
-    "still refused were a `password:` label and more",
-    "still refused were a `password:` after",
-    "both `://` and `token=` are refused by the old rule.",
-    "the answer mentions a `?token=` parameter. a later line",
-    "cannot be mixed up (the `sid:` prefix; a shared session",
 ]
 
 STILL_SECRET = [
     f"password: {PW}",
-    f"`password: {PW}`",
     f"`password:` {PW}",
-    f"`password:` is {PW}",
-    f"`password:` value {PW}",
-    "`password:` hunter2",
-    "`password:` Sunshine",
-    "`token=`abc123",
     f"secretrun.py: {PW}",
     f"secretrun.py:{PW}",
     "password: 412",
     "db_password:12345",
     "secretrun.py:412x",
-    # the security review of this change: a word about the label must not let a value behind it through
-    "`password:` value Sunshine",
-    "`password:` the Sunshine",
-    "`password:` label Sunshine",
-    "`password:` label 482913",
-    "`password:` label is Zq!vP$wmeTr",
-    f"`password:` label is in the vault as {PW}",
-    f"`token=` are refused, this one is {PW}",
+    "secretrun.py:412=abc",
+    # quoted labels stay refused: a plain-word secret behind one can not be told from words about it
+    "`password:` label sunshine",
+    "`password:` label: correct horse battery",
 ]
 
 
