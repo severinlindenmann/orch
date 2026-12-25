@@ -27,6 +27,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 from datetime import UTC, datetime
@@ -1978,9 +1979,13 @@ def shipped_recommended(fetch: bool = True) -> dict[str, dict]:
     return {n: m for n, m in shipped_available(fetch).items() if m.get("recommended")}
 
 
+_CACHE_RESET = threading.Lock()
+
+
 def discover() -> dict[str, dict]:
     """Every installed add-on with a valid manifest, by name (the built-in core ones included)."""
-    importlib.invalidate_caches()
+    with _CACHE_RESET:  # two threads in it at once: a KeyError inside Python now and then (ORCH-5775)
+        importlib.invalidate_caches()
     eps = _entry_points()
     eps = list(eps.items()) if isinstance(eps, dict) else list(eps)
     names = [n for n, _ in eps]
@@ -4010,7 +4015,6 @@ def _restart_updated(root: Path | None = None, only: set[str] | None = None, aga
     if not by_ws:
         return retired + skipped
     import signal
-    import threading
 
     # The caller may be one of the services we stop (e.g. the dashboard started this update): the terminal or
     # pipe goes away with it. Survive SIGHUP in this process only for the restart (services.start resets it

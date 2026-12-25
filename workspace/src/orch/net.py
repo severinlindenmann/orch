@@ -180,6 +180,11 @@ def _status_text(url: str, code: int) -> str:
     """The refusal for an error answer that carries no message of its own. A gateway answer names the address
     and the likely causes (server move 19 Nov, ORCH-1026: a stale DNS cache sent the relay to an old proxy for
     30 minutes)."""
+    if code == 401:
+        return (
+            "The server answered 401: it did not accept the token. "
+            "Ask whoever runs the server for a new one, then connect again."
+        )
     if code not in GATEWAY:
         return f"The server answered {code}."
     host = urllib.parse.urlsplit(url).hostname or url
@@ -432,7 +437,10 @@ def connect_service(root: Path, name: str, skill: str, url: str, workspace: str,
 
     url = clean_url(url)
     if not token.startswith(prefix):
-        raise Refused(f"That token does not look right (it starts with {prefix}).")
+        raise Refused(
+            f"That token does not look right: a right one starts with {prefix}. "
+            "Copy the whole token and try again."
+        )
     ensure_init(root)
     hdrs = _with_version({"X-Orch-Workspace": workspace, "Authorization": f"Bearer {token}"})
     _, who = call_json("GET", url + "/v1/whoami", hdrs, timeout=30)

@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import textwrap
+import time
 from pathlib import Path
 
 import pytest
@@ -1852,3 +1853,26 @@ def test_a_people_act_reads_both_forms_of_by(proj, monkeypatch):
         with pytest.raises(Refused, match="Only a person"):
             addons._people_only("x", act, "on", argv)
     addons._people_only("x", act, "on", ["act", "on", "--by=human:anna"])
+
+
+def test_discover_runs_its_cache_reset_one_at_a_time(monkeypatch):
+    """ORCH-5775: Python's importlib.invalidate_caches() deletes from a shared dict while it walks a copy; two
+    threads in it at once ended now and then in a KeyError and the dashboard's first build fell back."""
+    import importlib
+    import threading
+
+    inside, most = [], []
+
+    def slow():
+        inside.append(1)
+        most.append(len(inside))
+        time.sleep(0.02)
+        inside.pop()
+
+    monkeypatch.setattr(importlib, "invalidate_caches", slow)
+    threads = [threading.Thread(target=addons.discover) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(most) == 6 and max(most) == 1

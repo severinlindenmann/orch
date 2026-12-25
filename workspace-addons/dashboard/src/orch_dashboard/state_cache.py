@@ -88,6 +88,11 @@ def _code_mark() -> str:
     return f"{st.st_mtime_ns}-{st.st_size}"
 
 
+# The code this process runs: taken once at the start. `orch update` changes the files under a dashboard that still
+# runs, and its copies have the old code's shape (ORCH-5775).
+_CODE = _code_mark()
+
+
 def _addons_mark(root: Path) -> list:
     """Which add-ons were on when a copy was made: `orch addon add|remove` while the page was stopped changes the
     tabs, and the last run's copy would show a removed add-on's tab until the first build (e2e A8, ORCH-4369)."""
@@ -128,7 +133,7 @@ def write_saved(root: Path, state: dict, addons: list | None = None) -> None:
     addons: _addons_mark from before the copy was built (None: now). An add-on added since then is not in the
     copy, so the next start must see that it is old."""
     doc = {
-        "code": _code_mark(),
+        "code": _CODE,
         "addons": _addons_mark(root) if addons is None else addons,
         "at": time.time(),
         "state": state,

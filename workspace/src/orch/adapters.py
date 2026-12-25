@@ -305,6 +305,23 @@ def find_binary(binary: str | None) -> str | None:
     return None
 
 
+def missing_program(a: dict, mode: str, root: Path) -> str | None:
+    """The program of the person's own command when it is nowhere on this computer, else None (ORCH-5111).
+    `a`: a loaded adapter. A built-in tool says itself that it is missing (health, toolhold)."""
+    tpl = (a.get(mode) or {}).get("fresh")
+    if not isinstance(tpl, str):
+        return None
+    try:
+        words = split_command((a["command"] if tpl == "{command}" else a["interactive"]) or "")
+    except ValueError:  # an open quote: the start says so
+        return None
+    if not words or "{prompt}" in words[0]:
+        return None
+    # a helper starts in the workspace folder, so a path like ./agent.sh counts from there
+    here = root / words[0] if os.path.basename(words[0]) != words[0] else words[0]
+    return None if find_binary(str(here)) else words[0]
+
+
 def direct_program(binary: str) -> str:
     """Resolve Windows programs before carrying prompt text; batch shims invoke cmd.exe."""
     if not _is_windows():

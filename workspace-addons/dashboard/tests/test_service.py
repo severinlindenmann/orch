@@ -2,6 +2,7 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -827,3 +828,15 @@ def test_a_start_that_cannot_spawn_leaves_no_ready_file(ws, monkeypatch):
     with pytest.raises(OSError, match="no more processes"):
         service.start(ws, port=_free_port())
     assert not list(_rundir(ws).glob("ready-*"))
+
+
+def test_stop_of_a_crashed_dashboard_says_it_was_not_running(ws, kills, capsys):
+    """ORCH-5249: the recorded process is gone (crash, restart of the computer); stop said that a file names
+    a process that is not this dashboard."""
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    rec = {"pid": p.pid, "port": _free_port(), "nonce": "a" * 32, "started": "gone"}
+    service.runfiles.write_json(service._dir(ws) / "server.json", rec)
+    assert main(["--dir", str(ws), "stop"]) == 0
+    assert "was not running" in capsys.readouterr().out
+    assert kills == [] and not (service._dir(ws) / "server.json").exists()

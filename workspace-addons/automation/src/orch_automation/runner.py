@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import sys
 import tempfile
 import time
 import tomllib
@@ -82,6 +83,11 @@ def _read_for_update(d: Path) -> dict:
     if isinstance(st, dict):
         return st
     _replace(p, d / "state.json.broken")
+    print(
+        "Automation could not read its state.json and started a new one; the old file is kept as "
+        "state.json.broken in .orch/addons/automation.",
+        file=sys.stderr,
+    )
     return {}
 
 
