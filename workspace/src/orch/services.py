@@ -188,6 +188,10 @@ def running(strict: bool = False) -> list[dict]:
         return []
     alive = [e for e in entries if pid_alive(e["pid"])]
     if len(alive) != len(entries):
+        up = {(e["workspace"], e["addon"]) for e in alive}
+        for e in entries:
+            if (e["workspace"], e["addon"]) not in up:
+                _drop_heartbeat(Path(e["workspace"]), e["addon"])
         with contextlib.suppress(OSError):  # only tidying (a full disk): they drop on a later look
             _save(alive)
     return alive
@@ -723,6 +727,15 @@ def problem_lines(row: dict) -> list[str]:
 
 
 HEARTBEAT_MAX_S = 120  # an add-on loop that touched its heartbeat file this recently is alive
+_HEARTBEAT_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
+
+
+def _drop_heartbeat(root: Path, name: str) -> None:
+    """ORCH-5109: a listed process is gone, so the heartbeat it left behind counts no more (it read as running
+    for two more minutes). A loop started by hand beside it touches the file again with its next round."""
+    if _HEARTBEAT_NAME.fullmatch(name):
+        with contextlib.suppress(OSError):
+            root.joinpath(".orch", "run", name, "alive").unlink()
 
 
 def _heartbeat(root: Path, name: str) -> bool:
@@ -730,7 +743,7 @@ def _heartbeat(root: Path, name: str) -> bool:
     running services. An add-on loop may touch `.orch/run/<add-on>/alive` while it works: younger than
     HEARTBEAT_MAX_S means alive. A few seconds "in the
     future" count as now (Windows: a file's time can be a little ahead of time.time())."""
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", name):
+    if not _HEARTBEAT_NAME.fullmatch(name):
         return False
     try:
         age = time.time() - root.joinpath(".orch", "run", name, "alive").stat().st_mtime
