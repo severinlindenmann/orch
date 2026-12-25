@@ -99,6 +99,8 @@ struct ConvItem: Identifiable, Equatable, Sendable {
     /// Show the play button: `speak` set and the setting is not `never`, or the setting is `always`.
     var canPlay: Bool = false
     var replyTo: String? = nil
+    /// The helper's first ticket chat line after the person's own: an answer to it, so it counts as unread.
+    var answersMe: Bool = false
     var receipt: Receipt? = nil
     /// With receipt .started: when the workspace last acked or picked up this text (the General "is working…" line times out from here).
     var workingSince: String? = nil
@@ -229,7 +231,7 @@ extension ReadState {
     static func counts(_ item: ConvItem, topic: Bool) -> Bool {
         guard item.unreadEligible else { return false }
         guard topic, item.kind == .message else { return true }
-        return item.label != nil || item.replyTo != nil || item.typedName || item.senderWs != nil
+        return item.label != nil || item.replyTo != nil || item.answersMe || item.typedName || item.senderWs != nil
     }
     static func generalKey(_ ws: String) -> String { "g:" + ws }
     static func key(_ id: ConversationID) -> String {
@@ -522,11 +524,14 @@ enum ConversationBuilder {
         guard let t = ticket else { return [] }
         let ids = Set(shown.map(\.id) + shown.compactMap(\.originId))
         var out: [ConvItem] = []
+        var asked = false   // the person wrote last: the helper's next line answers them (a ticket line names no reply)
         for line in t.view?.historyTail ?? [] where line.chat {
             guard let at = line.at, !line.text.isEmpty else { continue }
-            if let mid = line.messageId, ids.contains(mid) { continue }
             let person = (line.role ?? "").lowercased() == "person"
             let side: ConvItem.Side = person && line.name == nil ? .me : .them
+            let answers = asked && !person
+            asked = side == .me || (asked && person)
+            if let mid = line.messageId, ids.contains(mid) { continue }
             // An old line without an id: shown once when the phone already has the same text from the same side.
             if line.messageId == nil, shown.contains(where: { $0.side == side && $0.text == line.text }) { continue }
             var item = ConvItem(id: line.messageId ?? ("chat-" + line.id), at: at, side: side, text: line.text)
@@ -535,6 +540,7 @@ enum ConversationBuilder {
                 else { item.sender = line.by.flatMap { $0.isEmpty ? nil : $0 } }
             }
             if side == .me { item.receipt = .delivered }
+            item.answersMe = answers
             out.append(item)
         }
         return out
