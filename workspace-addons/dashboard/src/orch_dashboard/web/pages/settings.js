@@ -60,7 +60,7 @@ function addonSummary(addon) {
 function addonFacts(addon) {
   const d = addon.detail, rows = [];
   const row = (label, value) => h('div', {}, h('dt', {}, label), h('dd', {}, value));
-  rows.push(row('Address', [settingsText('span', {className:'mono'}, d.address), h('button', {type:'button', className:'ad-more', 'data-copy':d.address}, 'Copy')]));
+  rows.push(row('Address', [settingsText('span', {className:'mono'}, d.address), h('button', {type:'button', className:'ad-more', 'data-copy-text':d.address}, 'Copy')]));
   rows.push(row('Status', h('span', {className:'on-dot'}, 'Connected')));
   const ws = array(d.workspaces);
   if (ws.length) rows.push(row('Can talk to', ws.map(w => h('span', {className:w.online ? 'on-dot' : 'off-dot'}, settingsText('span', {}, w.name), settingsText('span', {className:'meta'}, ' · ' + (w.online ? 'Reachable from your phone' : 'Not reachable from your phone'))))));
@@ -1303,7 +1303,7 @@ function settingsPage() {
       // Folder: its name plainly and Copy path; the full path only on hover (ORCH-1693: no raw path at first level).
       h('div', {className:'card-row name-row folder-row'}, h('span', {className:'set-label'}, 'Folder'), h('div', {className:'grow set-ctl'},
         settingsText('strong', {title:String(settings.folder || ''), 'data-key':'settings-folder-name'}, folderName(settings.folder) || state.workspace)),
-        snapshot || !settings.folder ? null : settingsText('button', {type:'button', className:'btn outline sm', 'data-copy':String(settings.folder), 'data-key':'settings-copy-path'}, 'Copy path'))))]),
+        snapshot || !settings.folder ? null : settingsText('button', {type:'button', className:'btn outline sm', 'data-copy-text':String(settings.folder), 'data-key':'settings-copy-path'}, 'Copy path'))))]),
     panel('rules', settingsTab === 'rules' && typeof settingsRulesPage === 'function' ? settingsRulesPage(settings) : []),
     // ORCH-4150: Limits and Safety rules (pages/settings-limits.js); Helpers at once moved from Your helper to Limits
     panel('limits', settingsTab === 'limits' && typeof settingsLimitsPage === 'function' ? settingsLimitsPage(settings) : []),
