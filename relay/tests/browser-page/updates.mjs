@@ -110,6 +110,14 @@ try {
     await page.getByRole('heading', { name: 'Offer for Meier AG', level: 1 }).waitFor();
     await both('light-feed', whole);
   });
+  await part('read mark', async () => {
+    let tries = 0;
+    await page.route('**/v1/feed/messages', (r) => (r.request().postDataJSON().subtype === 'read' && ++tries === 1 ? r.abort() : r.continue()));
+    await v2(desk, 't_feed01', { kind: 'message', subtype: 'note', summary: 'The prices are in.' });
+    await waitFor(() => tries >= 2, 'the read mark goes out again', 20000);
+    must(true, 'a read mark that did not get through goes out again');
+    await page.unroute('**/v1/feed/messages');
+  });
   await part('light update, old format', async () => {
     const send = (text, title, view) => v1(desk, { type: 'text', ticket: 't_old001', key: 'UP-2', body: { text, update: { kind: 'note', title }, ticket_view: view } });
     await send('Started.', 'Offer for Keller', fullView('Offer for Keller'));
