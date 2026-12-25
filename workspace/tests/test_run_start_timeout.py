@@ -541,7 +541,7 @@ def test_a_retry_that_waits_in_line_is_not_a_failed_start_and_stays_the_only_ret
     assert runs.read(proj, tid)["retry_of"] == old["run"]
     # it runs out of time too: now the reason, and no third start
     _edit(proj, tid, started_at=_ago(90))
-    text = "Couldn't start the agent: it did not start in time"
+    text = "Couldn't start the helper: it did not start in time"
     assert runs.check_start_timeout(proj, tid) == text
     assert len(started) == 1 and runs.read(proj, tid) is None
     t = tickets.load(proj, tid)
@@ -592,6 +592,6 @@ def test_a_busy_retry_that_is_not_in_line_still_says_why(proj, new_ticket, monke
     monkeypatch.setattr(runs, "start", busy)
     monkeypatch.setattr(runs, "_retry_start", _real_retry_start)
     text = runs.check_start_timeout(proj, tid)
-    assert text == "Couldn't start the agent: it did not start in time"
+    assert text == "Couldn't start the helper: it did not start in time"
     t = tickets.load(proj, tid)
     assert t["status"] == "waiting" and t["waiting_on"]["ref"] == text
