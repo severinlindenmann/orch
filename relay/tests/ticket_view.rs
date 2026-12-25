@@ -388,6 +388,10 @@ async fn files_of_a_page_to_person_open_on_the_own_phone_only() {
     let (s, _) = t.call(&b, "GET", &format!("/v1/blobs/{mine}"), None).await;
     assert_eq!(s, 404, "another workspace");
     send_page(&t, &a, 2, json!([])).await;
-    assert_eq!(phone_blob(&t, &pa, &mine).await.0, 200, "after a newer page");
+    assert_eq!(
+        phone_blob(&t, &pa, &mine).await.0,
+        200,
+        "after a newer page"
+    );
     assert_eq!(phone_blob(&t, &pb, &mine).await.0, 404);
 }
