@@ -590,7 +590,7 @@
   // ORCH-4923: an outside link clicked in a ticket's web page. The frame may open no tab itself (it would have to leave
   // its sandbox, and could then open the dashboard), so it sends the address here. Opened only for one of our own page
   // frames, right after a click, only a web address on another origin, with no handle back.
-  addEventListener('message', e => {
+  window.addEventListener?.('message', e => {
     const to = e.data && e.data.orchOpenLink;
     if (typeof to !== 'string' || !navigator.userActivation?.isActive) return;
     if (![...document.querySelectorAll('iframe')].some(f => f.contentWindow === e.source && String(f.getAttribute('src')).startsWith('/view/'))) return;
