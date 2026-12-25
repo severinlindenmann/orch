@@ -385,11 +385,12 @@ def next_key(root: Path) -> str:
         last = _counter_last(root)
         from orch import ticketindex
 
-        for t in ticketindex.rows(root):  # the keys from the index, not every ticket file (ORCH-521)
-            m = _KEY_RE.match(str(t.get("key") or ""))
-            if m:
-                last = max(last, int(m.group(2)))
-        last = max(last, _highest_in_unlisted(root))  # a broken file still holds its number (ORCH-3978)
+        with ticketindex.reuse():  # one look at the ticket files for both reads (ORCH-5826)
+            for t in ticketindex.rows(root):  # the keys from the index, not every ticket file (ORCH-521)
+                m = _KEY_RE.match(str(t.get("key") or ""))
+                if m:
+                    last = max(last, int(m.group(2)))
+            last = max(last, _highest_in_unlisted(root))  # a broken file still holds its number (ORCH-3978)
         n = last + 1
         tmp = p.with_name(f"{p.name}.{secrets.token_hex(4)}.tmp")
         try:

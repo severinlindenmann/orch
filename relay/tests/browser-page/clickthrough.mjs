@@ -188,7 +188,8 @@ async function oneFilledPerPage(browser, stage) {
   await openW(page, ws.id);
   await page.getByRole('button', { name: 'Old ticket question?' }).count(); // render
   must((await page.locator('[data-composer] [name=text]').inputValue()) === '', 'draft did not follow into another conversation');
-  await page.getByText('Old ticket question?').waitFor();
+  // the card's heading: the chat list's preview can hold the same words by now
+  await page.getByRole('heading', { name: 'Old ticket question?' }).waitFor();
   must(true, 'question without a listed ticket shown in the workspace conversation');
   // Opening a long chat from another chat starts at its newest message; a redraw of the same chat keeps the scroll (ORCH-3424).
   for (let i = 1; i <= 30; i++) await wsSend(ws, { to: 'phones', type: 'text', ticket: 't_dddddd', key: 'ORCH-60', body: { text: 'Long chat line ' + i + ': ' + 'a note with enough words to take up a line or two in the thread. '.repeat(3), update: { kind: 'note', title: 'Long chat' }, ticket_view: view('Long chat', 'active', 1, 2) } });
