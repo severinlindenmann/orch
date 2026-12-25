@@ -212,7 +212,7 @@ struct GroupRoomView: View {
                                          text: message.text, label: phoneLabel(message.sender)),
                           conversationId: .topic(workspace: key.host, ticket: group.ticket ?? ""),
                           conversationLanguage: "en", workspaceName: senderName(message.sender, group: group),
-                          quotedText: nil, onRetry: nil, onDiscard: nil, onOpenArtifact: { _ in }, hugsContent: true)
+                          quotedText: nil, onRetry: nil, onDiscard: nil, onOpenArtifact: { viewer = MessageLinks.sharedPage($0) }, hugsContent: true)
         }
         if let task = message.task, GroupRoomRules.showsTaskCard(message, group: group) { GroupTaskView(task: group.tasks[task.delegate] ?? task, group: group) }
         ForEach(message.ticketView?.attachments.filter { message.sharedFiles.contains($0.blobId ?? "") } ?? []) { attachment in
