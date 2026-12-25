@@ -68,15 +68,20 @@ extension AppModel {
         TicketFindRules.nothing(ticketFind.flatMap { $0.words == TicketFindRules.words(query) ? $0 : nil })
     }
 
-    /// Opens a ticket a computer found. One the phone does not know gets its short line first (as a finished ticket it let
-    /// go of, ORCH-5789): the title is there at once, and Load on open asks the computer for the page.
+    /// Opens a ticket a computer found, in the Workspaces stack.
     func openFound(_ h: FoundTicket) {
+        learnFound(h)
+        path.append(.ticket(workspace: h.workspace, ticket: h.ticket))
+    }
+
+    /// A found ticket the phone does not know gets its short line first (as a finished ticket it let go of, ORCH-5789):
+    /// the title is there at once, and Load on open asks the computer for the page.
+    func learnFound(_ h: FoundTicket) {
         if ticket(h.workspace, h.ticket) == nil {
             var f = v2
             f.old = (f.old ?? [:]).merging([h.id: OldTicket(title: h.title, key: h.key, status: h.status, kind: "note", at: h.at,
                                                             workspaceName: workspace(h.workspace)?.name ?? "", rev: nil)]) { mine, _ in mine }
             setV2(f)
         }
-        path.append(.ticket(workspace: h.workspace, ticket: h.ticket))
     }
 }

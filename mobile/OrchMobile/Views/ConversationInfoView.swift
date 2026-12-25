@@ -99,6 +99,7 @@ struct ConversationInfoView: View {
                     }
                 } else {
                     header
+                    pinRow
                     mediaCard(all, total: counts.values.reduce(0, +))
                     resultsSection
                     membersSection
@@ -124,6 +125,22 @@ struct ConversationInfoView: View {
         )) {
             Button("OK", role: .cancel) { fileError = nil }
         } message: { Text(fileError ?? "Please try again.") }
+    }
+
+    /// Pins the ticket to the top of the Tickets tab (ORCH-5923). A chat without a ticket has nothing to pin.
+    @ViewBuilder private var pinRow: some View {
+        if let id = conversation.ticket {
+            let pinned = model.isPinned(conversation.workspace, id)
+            Button { model.togglePin(conversation.workspace, id) } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: pinned ? "pin.slash" : "pin").themeFont(18).frame(width: 36, height: 36)
+                        .background(Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous)).accessibilityHidden(true)
+                    Text(pinned ? TicketTabRules.unpin : TicketTabRules.pin).themeFont(17)
+                    Spacer(minLength: 4)
+                }.padding(.horizontal, 14).frame(minHeight: 56).contentShape(Rectangle())
+                    .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
+            }.buttonStyle(PressStyle()).foregroundStyle(Theme.text).accessibilityIdentifier("info-pin")
+        }
     }
 
     /// "Media, links and files · 10 ›" with the newest four as tiles; the count comes from what was shared, never from text.

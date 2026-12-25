@@ -159,6 +159,8 @@ final class AppModel {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(v2Choices), forKey: "v2Choices") }
     }
     /// The read mark (chat lines) last sent per ticket chat key, so the same mark is not sent twice.
+    /// The tickets pinned on this phone, newest first (the Tickets tab, ORCH-5923; TicketPins.swift).
+    var ticketPins: [PinnedTicket] = TicketTabRules.load() { didSet { TicketTabRules.save(ticketPins) } }
     var v2ReadSent: [String: Int] = UserDefaults.standard.dictionary(forKey: "v2ReadSent") as? [String: Int] ?? [:]
     /// Read marks from the workspaces already applied here, per chat id.
     var v2ReadApplied: [String: Int] = [:]
@@ -1713,6 +1715,7 @@ final class AppModel {
             workspaces.removeAll { $0.id == workspaceId }
             messages.removeAll { $0.workspaceId == workspaceId }; updates.removeAll { $0.workspace == workspaceId }
             questions.removeAll { $0.message.from == workspaceId }; questionLog = questionLog.filter { $0.value.message.from != workspaceId }
+            ticketPins.removeAll { $0.workspace == workspaceId }
             for i in outbox.items where i.workspace == workspaceId { outbox.discard(i.clientId) }
             path = []; message = nil
         } catch { handle(error) }
@@ -1938,6 +1941,7 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
         UserDefaults.standard.removeObject(forKey: "v2KeptCommands")
         UserDefaults.standard.removeObject(forKey: "chatOutbox")
+        ticketPins = []
         reads.clear(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)
         UserDefaults.standard.removeObject(forKey: HiddenQuestions.defaultsKey); NotificationCenter.default.post(name: .orchPhoneReset, object: nil)

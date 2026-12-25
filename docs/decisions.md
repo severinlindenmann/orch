@@ -6,7 +6,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-25 (ORCH-5778 q3, owner picked A; ORCH-5923): **the phone finds every ticket.** Its search also asks the
   computers that are on; what they find joins the phone's own hits and opens like any ticket, and a computer that is
   off is named. Only key, title, state and time of a hit leave the computer; hidden tickets never do. A Tickets tab
-  with this search comes with ORCH-5922.
+  with this search lists pinned and recent tickets of all workspaces; pins stay on the phone, the 20 most recently
+  changed ones are Recent.
 - 2026-12-23 (ORCH-5290, owner pick A on q1): **a test instance has its own personal skills folder.** A dev or
   test install with `ORCH_HOME_STRICT` and `ORCH_HOME` under `<account home>/.orch-test` shows and changes the agent
   tools' personal files of its own `HOME` there, never the account's. Every other start keeps the account's home.
@@ -589,6 +590,6 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   a ticket), or the answer to the one ticket that waits for it; an answer never makes a ticket. A helper's text, a
   file and a handed-over task stay requests with their card. No switch (`docs/relay.md`).
 - 2026-12-25 (ORCH-5922, owner pick A on card 2 of ORCH-5778): **the phone's first place is Needs you.** The bottom
-  bar is Needs you, Workspaces, Inbox. It lists every workspace's questions, then results to check, and questions are
+  bar is Needs you, Workspaces, Inbox (Tickets joined it with ORCH-5923). It lists every workspace's questions, then results to check, and questions are
   answered on the card. It replaces the Start tab (ORCH-3542 D1: pins and dashboard are a row on the workspace's
   screen; the phone no longer hides workspaces) and the filters of a long Workspaces list (ORCH-3434 B).

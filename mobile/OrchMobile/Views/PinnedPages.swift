@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The places of the bottom bar.
 enum MainTab: String, Hashable {
-    case needs, chats, inbox
+    case needs, tickets, chats, inbox
     static func first(_ defaults: UserDefaults) -> MainTab {
         let name = defaults.string(forKey: "startTab") ?? defaults.string(forKey: "homeTab") ?? ""
         return name == "settings" ? .chats : MainTab(rawValue: name) ?? .needs

@@ -1,7 +1,10 @@
 # 25 Dec The search also asks the computers (ORCH-5923, owner's pick A on ORCH-5778)
 - Search: under the phone's own hits comes **Older, from your computers**: tickets the phone no longer holds, each with its key, workspace and "Done 14 Mar". The phone's hits are there at once; the others join when a computer answers ("Asking Fernscout…"). A tap opens the ticket and loads its page.
 - Said by name in one line: a computer that is off ("Bakery Huber is off, so its older tickets are not searched."), one that did not answer (with **Try again**), one that needs an orch update; a server that needs an update.
-- Seen in `phone/` under "2 · Search". The Tickets tab of the same pick comes with ORCH-5922.
+- Bottom bar: Needs you, **Tickets**, Workspaces, Inbox. Tickets lists **Pinned** and the 20 most recently changed tickets of all workspaces (**Recent**); one tap opens one and Back returns there.
+- Its search shows **On this phone** first, then Older, from your computers.
+- **Pin this ticket** / **Unpin**: on the ticket's info page, or by holding a row in Tickets. Pins stay on this phone.
+- Seen in `phone/` under "2 · Search".
 
 # 25 Dec Needs you, the first place in the bottom bar (ORCH-5922)
 - Bottom bar: **Needs you** (with a count), Workspaces, Inbox. The app opens on Needs you. The Start tab is gone.

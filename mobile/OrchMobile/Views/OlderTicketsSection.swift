@@ -5,6 +5,8 @@ import SwiftUI
 struct OlderTicketsSection: View {
     let query: String
     let hits: [FoundTicket]
+    /// The screen that shows the search opens a hit in its own stack; nil = in the Workspaces stack.
+    var open: ((FoundTicket) -> Void)? = nil
     @Environment(AppModel.self) private var model
     @State private var asked = 0
 
@@ -27,7 +29,7 @@ struct OlderTicketsSection: View {
     }
 
     private func row(_ h: FoundTicket) -> some View {
-        Button { model.openFound(h) } label: {
+        Button { if let open { open(h) } else { model.openFound(h) } } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(TitleTags.clean(h.title)).themeFont(16, .semibold).lineLimit(3)

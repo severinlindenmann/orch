@@ -252,7 +252,7 @@ function needs() {
 function tabs(on) {
   const n = needs(), count = n.holds.length + n.results.length;
   const tab = (id, href, label, badge) => `<a href="${href}" class="${on === id ? 'on' : ''}">${label}${badge ? `<span class="w-ub">${badge}</span>` : ''}</a>`;
-  return `<nav class="w-tabs">${tab('needs', '#/needs', 'Needs you', count)}${tab('home', '#/', 'Workspaces')}${tab('inbox', '#/needs', 'Inbox')}</nav>`;
+  return `<nav class="w-tabs">${tab('needs', '#/needs', 'Needs you', count)}${tab('tickets', '#/tickets', 'Tickets')}${tab('home', '#/', 'Workspaces')}${tab('inbox', '#/needs', 'Inbox')}</nav>`;
 }
 function scrNeeds() {
   const { holds, results } = needs();
@@ -338,6 +338,22 @@ function results(q) {
 function scrSearch(q) {
   return `<div class="w-scr"><header class="w-nb w-nbsearch"><div class="w-nbrow">${searchField(`id="q" value="${esc(q)}"`)}<a class="w-cancel" data-back href="#/">Cancel</a></div></header>
   <div class="w-body" id="results">${results(q)}</div></div>`;
+}
+
+/* ORCH-5923: the Tickets tab. Pinned, then recent tickets of all workspaces; `?q=` searches them and the computers. */
+const PINNED = new Set(['fern-18']);
+const tkRow = (c, q) => `<a class="w-row w-hit" href="#/chat/${c.id}"><span class="w-rc"><span class="w-r1"><b>${q ? hl(c.title, q) : esc(c.title)}</b></span><span class="w-r2"><span class="w-pv one">${c.key} · ${esc(ws(c.ws).name)} · ${STATUS[c.status]}</span></span></span></a>`;
+const tkList = (title, list, q) => list.length ? `<h3 class="w-sec">${title}</h3><div class="w-list">${list.map(c => tkRow(c, q)).join('')}</div>` : '';
+function scrTickets(q) {
+  q = q.trim();
+  const all = WS.flatMap(w => chatsOf(w.id)).filter(c => c.key && STATUS[c.status]);
+  let body;
+  if (q.length < 2) body = tkList('Pinned', all.filter(c => PINNED.has(c.id))) + tkList('Recent', all.filter(c => !PINNED.has(c.id)).slice(0, 20));
+  else {
+    const here = all.filter(c => (c.key + ' ' + c.title).toLowerCase().includes(q.toLowerCase())), old = older(q);
+    body = tkList('On this phone', here, q) + (here.length || old.n ? '' : '<p class="w-foot">No match on this phone or the computers that answered.</p>') + old.html;
+  }
+  return `<div class="w-scr"><header class="w-nb"><h1 class="w-lt">Tickets</h1></header><div class="w-body"><label class="w-search" style="margin:4px 16px">${ic('search')}<input type="search" id="tq" placeholder="Search tickets" aria-label="Search tickets" autocomplete="off" value="${esc(q)}"></label>${body}</div>${tabs('tickets')}</div>`;
 }
 
 /* ---------- conversation ---------- */
@@ -473,6 +489,7 @@ function scrInfo(id) {
   return `<div class="w-scr w-info"><header class="w-cb w-plainbar">${backLink('#/chat/' + id)}<b class="w-ctitle">Chat info</b><span class="w-vsp"></span></header>
   <div class="w-body"><div class="w-hero1">${chatAv(c, 'xxl')}<h2>${esc(c.title)}</h2><p>${c.key} · ${esc(w.name)}</p><p class="w-st w-st-${c.status}">${STATUS[c.status]}</p></div>
   <div class="w-card"><a class="w-cell" href="#/media/${id}/media"><span class="w-celli w-hue-b">${ic('image')}</span><span>Media, links and files</span><em>${all.length}</em>${ic('next', 'w-chev')}</a>${strip}</div>
+  <div class="w-card"><div class="w-cell"><span class="w-celli w-hue-a">${ic('plus')}</span><span>${PINNED.has(id) ? 'Unpin' : 'Pin this ticket'}</span></div></div>
   <div class="w-card"><div class="w-cell"><span class="w-celli w-hue-e">${ic('belloff')}</span><span>Mute this chat</span>${toggle(muted, 'mute" data-id="' + id, 'Mute this chat')}</div></div>
   <h3 class="w-glabel">${c.members.length} in this chat</h3>
   <div class="w-card"><a class="w-cell w-addrow" href="#/add/${id}"><span class="w-celli w-hue-a">${ic('plus')}</span><span>Add workspace or person</span></a>${memberRows(c)}</div>
@@ -1025,7 +1042,7 @@ function renderDesk(keep) {
 /* ---------- screen index (outside the phone) ---------- */
 const INDEX = [
   ['1 · Workspaces', [['Workspaces list', '#/'], ['Offline workspace', '#/ws/huber']]],
-  ['2 · Search', [['Search, hits highlighted; older tickets from the computers', '#/search?q=release'], ['Search, still asking the computers', '#/search?q=release&ask=1'], ['Search, nothing found', '#/search?q=zebra'], ['Search, before typing', '#/search']]],
+  ['2 · Search', [['Tickets tab: pinned and recent', '#/tickets'], ['Tickets tab, searching', '#/tickets?q=release'], ['Search, hits highlighted; older tickets from the computers', '#/search?q=release'], ['Search, still asking the computers', '#/search?q=release&ask=1'], ['Search, nothing found', '#/search?q=zebra'], ['Search, before typing', '#/search']]],
   ['3 · Chats of a workspace', [['Fernscout chats', '#/ws/fern'], ['ORCH Development chats', '#/ws/orch']]],
   ['4 · Conversation', [['Messages and ticks', '#/chat/fern-20?at=top'], ['Steps progress', '#/chat/fern-20?at=voice'], ['Helper is working', '#/chat/fern-20'], ['Keyboard open in a chat', '#/chat/fern-20?kb=1']]],
   ['5 · Questions in the chat', [['Answered + Undo', '#/chat/orch-2516?at=top'], ['Yes / No, A / B / C, free answer', '#/chat/orch-2516'], ['Free answer in the normal field', '#/chat/orch-2516?reply=q4']]],
@@ -1074,6 +1091,7 @@ function render(keep, quiet) {
     switch (s[0] || 'home') {
       case 'home': html = scrHome(); break;
       case 'needs': html = scrNeeds(); break;
+      case 'tickets': html = scrTickets(r.q.get('q') || ''); break;
       case 'ws': if (!keep) state.sheet = r.q.get('sheet') === 'wsplus' ? 'wsplus' : null; html = scrWs(s[1]); break;
       case 'search': html = scrSearch(r.q.get('q') || ''); break;
       case 'chat':

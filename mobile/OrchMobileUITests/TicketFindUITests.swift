@@ -13,7 +13,7 @@ final class TicketFindUITests: XCTestCase {
 
     func testAnOldTicketIsFoundOnAComputerAndOpens() {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-mockFind", "YES"]
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-mockFind", "YES"]
         app.launch()
         let search = app.textFields["chat-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 20))
@@ -25,5 +25,36 @@ final class TicketFindUITests: XCTestCase {
         hit.tap()
         XCTAssertTrue(app.staticTexts["Flower order 2025, which supplier"].firstMatch.waitForExistence(timeout: 10), "the ticket opens")
         snap(app, "02-opened")
+    }
+
+    /// The Tickets tab: recent tickets before typing, a found old ticket opens in the tab's own stack, and pinning it
+    /// puts it on top.
+    func testTheTicketsTabFindsOpensAndPins() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-mockFind", "YES", "-startTab", "tickets"]
+        app.launch()
+        let search = app.textFields["ticket-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tickets-recent-'")).firstMatch.waitForExistence(timeout: 15), "recent tickets")
+        snap(app, "03-tickets-recent")
+        search.tap(); search.typeText("flower")
+        let hit = app.buttons["found-ws_pilatus001|t_flower8"]
+        XCTAssertTrue(hit.waitForExistence(timeout: 15), "found on the computer")
+        snap(app, "04-tickets-search")
+        hit.tap()
+        let info = app.buttons["chat-info"]
+        XCTAssertTrue(info.waitForExistence(timeout: 10), "the ticket opens")
+        info.tap()
+        let pin = app.buttons["info-pin"]
+        XCTAssertTrue(pin.waitForExistence(timeout: 10))
+        pin.tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(info.waitForExistence(timeout: 10))
+        app.navigationBars.buttons.firstMatch.tap()
+        let clear = app.buttons["Clear search"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 10), "Back returns to the Tickets tab")
+        clear.tap()
+        XCTAssertTrue(app.buttons["tickets-pinned-ws_pilatus001|t_flower8"].waitForExistence(timeout: 10), "pinned on top")
+        snap(app, "05-tickets-pinned")
     }
 }

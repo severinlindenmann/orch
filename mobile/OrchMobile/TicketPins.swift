@@ -1,0 +1,63 @@
+import Foundation
+
+// The Tickets tab (ORCH-5923): the tickets the person pinned on this phone, then the recent ones of all workspaces.
+// This file is the pure part and the pins; Views/TicketsView.swift shows it.
+
+/// A pinned ticket. Its title is kept, so it stays listed and opens after the phone let go of the ticket itself.
+struct PinnedTicket: Codable, Equatable, Sendable, Identifiable {
+    var workspace: String
+    var ticket: String
+    var key: String?
+    var title: String
+    var id: String { workspace + "|" + ticket }
+}
+
+enum TicketTabRules {
+    static let title = "Tickets"
+    static let searchPlaceholder = "Search tickets"
+    static let pinned = "Pinned", recent = "Recent", onThisPhone = "On this phone"
+    static let empty = "No tickets yet."
+    static let pin = "Pin this ticket", unpin = "Unpin"
+    static let recentLimit = 20
+
+    static let defaultsKey = "ticketPins"
+    static func load(_ defaults: UserDefaults = .standard) -> [PinnedTicket] {
+        defaults.data(forKey: defaultsKey).flatMap { try? JSONDecoder().decode([PinnedTicket].self, from: $0) } ?? []
+    }
+    static func save(_ pins: [PinnedTicket], _ defaults: UserDefaults = .standard) {
+        if pins.isEmpty { defaults.removeObject(forKey: defaultsKey) }
+        else { defaults.set(try? JSONEncoder().encode(pins), forKey: defaultsKey) }
+    }
+
+    /// Newest first, across all workspaces: no pinned one (it is above), no chat without a ticket, none twice and none the
+    /// person deleted on this phone since its last change.
+    static func recentTickets(_ tickets: [Ticket], pins: [PinnedTicket], erased: [String: String]) -> [Ticket] {
+        var seen = Set(pins.map(\.id))
+        return Array(tickets.sorted { ($0.at, $1.id) > ($1.at, $0.id) }.lazy.filter { t in
+            guard let id = t.ticket, t.at > (erased[ReadState.ticketKey(t.workspace, id)] ?? "") else { return false }
+            return seen.insert(t.workspace + "|" + id).inserted
+        }.prefix(recentLimit))
+    }
+
+    /// "PIL-31 · Pilatus · Working on it"
+    static func line(key: String?, workspace: String, state: String) -> String {
+        [key ?? "", workspace, state].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+extension AppModel {
+    var recentTickets: [Ticket] {
+        TicketTabRules.recentTickets(chatRooms.flatMap(\.tickets).map(\.ticket), pins: ticketPins, erased: chatData.erased)
+    }
+
+    func isPinned(_ workspaceId: String, _ ticketId: String) -> Bool {
+        ticketPins.contains { $0.workspace == workspaceId && $0.ticket == ticketId }
+    }
+
+    /// The newest pin is the first one.
+    func togglePin(_ workspaceId: String, _ ticketId: String) {
+        if isPinned(workspaceId, ticketId) { ticketPins.removeAll { $0.workspace == workspaceId && $0.ticket == ticketId }; return }
+        let t = ticket(workspaceId, ticketId)
+        ticketPins.insert(PinnedTicket(workspace: workspaceId, ticket: ticketId, key: t?.key, title: t?.displayTitle ?? "Topic"), at: 0)
+    }
+}

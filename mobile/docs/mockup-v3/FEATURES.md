@@ -14,6 +14,8 @@
 
 **Tab bar**: "Chats" (unread badge total) · "Settings".
 
+**Tickets tab** (ORCH-5923): search "Search tickets" (On this phone; Older, from your computers). Before typing: Pinned, then Recent (20, newest change first) of all workspaces; a row is title and KEY · workspace · state; holding it pins or unpins, as does "Pin this ticket" on the info page. Empty "No tickets yet."
+
 **Chats tab**: search "Search chats and messages" (sections WORKSPACES · CHATS · MESSAGES; empty "No match on this phone."; since ORCH-5923 also "Older, from your computers"). Chips "All", "Needs you", "Workspaces", "Tickets" ("N questions waiting"). Empty "Nothing needs you right now." / "Nothing here yet." Pull to refresh.
 Workspace row: avatar, name, amber dot if open questions, time, last line, unread. Indented ticket rows: status dot (amber needs you / green working / grey done), KEY (PIL-12), title, unread, state line ("Waiting for your answer" / "Working on it" / "Done — …" / "Did not work — …" / "Stopped").
 No workspaces: "No chats yet" / "Pair a workspace to bring your work here." / "Pair a workspace". Loading skeleton rows. Floating "New chat" (pencil).
