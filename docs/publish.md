@@ -702,8 +702,11 @@ How HTML stays safe (for security review):
   reach the internet, like any web page the user opens, but it holds nothing but its own content).
 - Inside the frame, `frame.js` writes the page with `document.write` and serves the folder's files: relative `src`,
   `href`, CSS `url()` and `@import` become blob: URLs, and `fetch()` / `XMLHttpRequest` of a relative path answer
-  from the folder. Links to other pages of the folder open them in the frame; links to other sites (`http(s):`, `//`,
-  `mailto:`, `tel:`), also ones the page's script makes later, get `target="_blank" rel="noopener noreferrer"`.
+  from the folder. Links are sorted when they are clicked, so ones the page's script makes later count too (ORCH-4822):
+  another page of the folder opens in the frame (a link to a folder is its `index.html`), any other file downloads (a
+  tab of its own would inherit the frame's sandbox, and Chrome shows no PDF there), `#part` scrolls, a file that is
+  not in the folder says so on the page; links to other sites (`http(s):`, `//`, `mailto:`, `tel:`) get
+  `target="_blank" rel="noopener noreferrer"`. A script that sets `location` to a file of the folder is not covered.
   Not supported: ES module imports between files (`import "./x.js"`), service workers.
 - The PDF frame is not sandboxed (Chrome's viewer refuses sandboxed frames). It is shown only when the bytes start
   with `%PDF-` (else the download card), and its blob is always typed `application/pdf` by the page, never by the
