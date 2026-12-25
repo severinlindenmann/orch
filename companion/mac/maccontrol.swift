@@ -9,7 +9,7 @@ import Foundation
 // batch (fail closed): the session runs and is calm (no input of the person for 100 ms), the front app is one of the
 // session's apps and never on the never-list, a browser's front tab is on one of the session's sites, the element
 // under a click or the focused element belongs to that app's own process, and before every key no secure input, no
-// password field, a readable focus and the same field the typing began in. Pure parts: --mac-selftest.
+// password field, a readable focus, the same field the typing began in and no open menu. Pure parts: --mac-selftest.
 
 // MARK: - pure parts
 
@@ -94,6 +94,28 @@ func macParseKey(_ s: String) -> MacKey? {
     let k = MacKey(code: code, flags: flags, name: last)
     return macKeyAllowed(k) ? k : nil
 }
+
+/// Whether the app `pid` shows a menu (a context menu, a pop-up button's list, a menu of the menu bar): a window of
+/// its own at the pop-up menu level. The focus check cannot tell: the text field stays focused under an open menu
+/// while arrows and Return go to the menu (tried on macOS 27.0.1, ORCH-5004). No window list = open (fail closed).
+func macMenuOpen(_ windows: [[String: Any]]?, pid: pid_t) -> Bool {
+    guard let windows = windows else { return true }
+    let level = Int(CGWindowLevelForKey(.popUpMenuWindow))
+    return windows.contains {
+        ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid && ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == level
+    }
+}
+
+/// Why a key is not sent, or nil. Keys would go to an open menu, whose entries reach other apps (Services: Shortcuts,
+/// Quick Actions). After a right-click they wait for a click or escape, because a slow app's menu may not be on screen
+/// yet. Plain escape always passes: it only closes. `key` is nil for typed text.
+func macKeyHeld(_ key: MacKey?, menuOpen: Bool, rightClicked: Bool) -> String? {
+    if let k = key, k.name == "escape", k.flags.isEmpty { return nil }
+    return menuOpen || rightClicked ? "menu_open" : nil
+}
+
+/// Seconds between a posted click or key and the next step's checks, so what it opened is there to be seen.
+func macSettle(rightClick: Bool) -> Double { rightClick ? 0.5 : 0.3 }
 
 func macParsePoint(_ v: MS.JSON?) -> MacPoint? {
     guard let o = v?.object else { return nil }
@@ -407,6 +429,8 @@ private func axIsSecure(_ e: AXUIElement) -> Bool {
 final class MacControl: MacControlHandler {
     private var elements: [String: AXUIElement] = [:]  // ids of the latest screen read of the session
     private var elementsSid = ""
+    private var rightClicked = false  // a right-click with no later click or escape: keys wait
+    private var settled = 0.0  // monotonic time before which the next step is not checked
     var activity: (MacActivity) -> Void = { _ in }
     /// The link's own state, read before every event (rule, switch, workspace still ticked and its key unchanged):
     /// a stop from the menu or the rule reaches a running batch at once (nil = still allowed).
@@ -423,7 +447,7 @@ final class MacControl: MacControlHandler {
         guard !busy else { return .failed("busy") }
         busy = true
         defer { busy = false }
-        if elementsSid != s.sid { elements = [:]; elementsSid = s.sid; prepareApps(s) }
+        if elementsSid != s.sid { elements = [:]; elementsSid = s.sid; rightClicked = false; settled = 0; prepareApps(s) }
         if r.action == "mac.screen_read" {
             let depth = Int(r.args["depth"]?.int ?? 12)
             guard Set(r.args.keys).isSubset(of: ["sid", "depth"]), (1...30).contains(depth) else { return .failed("bad_args") }
@@ -582,6 +606,18 @@ final class MacControl: MacControlHandler {
         return (e, nil)
     }
 
+    private func keyHeld(_ key: MacKey?, pid: pid_t) -> String? {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+        return macKeyHeld(key, menuOpen: macMenuOpen(windows, pid: pid), rightClicked: rightClicked)
+    }
+
+    /// A click or key was posted: the app gets this long to act on it before the next check looks.
+    private func posted(rightClick: Bool = false) { settled = max(settled, macMono() + macSettle(rightClick: rightClick)) }
+
+    @MainActor private func settle() {
+        while macMono() < settled { RunLoop.main.run(until: Date(timeIntervalSinceNow: min(0.05, settled - macMono()))) }
+    }
+
     // MARK: steps
 
     @MainActor private func perform(_ st: MacStep, _ s: MacSession, core: MacSessionCore, typed: inout Int, what: inout [String]) -> String? {
@@ -590,6 +626,7 @@ final class MacControl: MacControlHandler {
             while Date() < until { RunLoop.main.run(until: min(until, Date(timeIntervalSinceNow: 0.05))); if core.running?.sid != s.sid { return "stopped" } }
             return nil
         }
+        settle()
         if let why = frontCheck(s, core: core) { return why }
         var pid: pid_t?
         switch st {
@@ -598,22 +635,28 @@ final class MacControl: MacControlHandler {
             if let why = eventCheck(s, core: core, frontPid: &pid) { return why }
             guard pointOwned(p, pid: pid!) else { return "app_not_allowed" }
             for n in 1...count {
+                // a menu from the first right-click would sit under the second one
+                if button == "right", n > 1 { settle() }
                 if let why = eventCheck(s, core: core, frontPid: &pid) { return why }
                 guard pointOwned(p, pid: pid!) else { return "app_not_allowed" }
                 post(mouse: button == "right" ? .rightMouseDown : .leftMouseDown, at: p, clicks: n, s)
                 post(mouse: button == "right" ? .rightMouseUp : .leftMouseUp, at: p, clicks: n, s)
+                rightClicked = button == "right"
+                posted(rightClick: rightClicked)
             }
             what.append(button == "right" ? "right-clicked" : "clicked")
         case let .type(text):
             if let why = eventCheck(s, core: core, frontPid: &pid) { return why }
             let (start, why0) = focusCheck(pid: pid!)
             guard let field = start else { return why0 }
+            if let why = keyHeld(nil, pid: pid!) { return why }
             if isBrowserFront(), !inWebPage(field) { return "not_in_page" }
             for (n, ch) in text.enumerated() {
                 if let why = eventCheck(s, core: core, frontPid: &pid, site: n % 20 == 0 || ch == "\n") { return why }
                 let (now, why) = focusCheck(pid: pid!)
                 guard let f = now else { return why }
                 guard CFEqual(f, field) else { return "focus_changed" }
+                if let why = keyHeld(nil, pid: pid!) { return why }
                 let u = Array(String(ch).utf16)
                 for down in [true, false] {
                     guard let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { return "post_failed" }
@@ -622,11 +665,14 @@ final class MacControl: MacControlHandler {
                     e.post(tap: .cghidEventTap)
                 }
                 typed += 1
+                // a new line can act like Return, and open something
+                if ch == "\n" { posted(); settle() }
             }
         case let .press(k):
             if let why = eventCheck(s, core: core, frontPid: &pid) { return why }
             let (focused, fwhy) = focusCheck(pid: pid!)
             guard let fe = focused else { return fwhy }
+            if let why = keyHeld(k, pid: pid!) { return why }
             if isBrowserFront() {
                 if macBrowserKeyRefused(k) { return "key_refused" }
                 if !inWebPage(fe) { return "not_in_page" }
@@ -637,6 +683,8 @@ final class MacControl: MacControlHandler {
                 stamp(e, s)
                 e.post(tap: .cghidEventTap)
             }
+            if k.name == "escape", k.flags.isEmpty { rightClicked = false }
+            posted()
             what.append("pressed \(k.name)")
         case let .scroll(target, dx, dy):
             guard let p = point(target) else { return "no_element" }
@@ -652,6 +700,8 @@ final class MacControl: MacControlHandler {
             if let why = eventCheck(s, core: core, frontPid: &pid) { return why }
             guard pointOwned(a, pid: pid!), pointOwned(b, pid: pid!) else { return "app_not_allowed" }
             post(mouse: .leftMouseDown, at: a, clicks: 1, s)
+            rightClicked = false
+            posted()
             var last = a
             for i in 1...10 {
                 if let why = eventCheck(s, core: core, frontPid: &pid) {
@@ -812,6 +862,19 @@ func macControlSelftest(_ check: (Bool, String) -> Void) {
     check(macHideCodes("Total 2027: 1250 CHF", context: "Offer") == "Total 2027: 1250 CHF", "codes: numbers without a code word stay")
     check(macBrowserKeyRefused(macParseKey("cmd+l")!) && macBrowserKeyRefused(macParseKey("cmd+t")!) && macBrowserKeyRefused(macParseKey("cmd+[")!)
           && !macBrowserKeyRefused(macParseKey("cmd+c")!), "browser: keys that leave the page are refused")
+    let popUp = Int(CGWindowLevelForKey(.popUpMenuWindow))
+    func win(_ pid: Int32, _ layer: Int) -> [String: Any] { [kCGWindowOwnerPID as String: NSNumber(value: pid), kCGWindowLayer as String: NSNumber(value: layer)] }
+    check(macMenuOpen([win(7, 0), win(7, popUp)], pid: 7), "menu: the app's open menu is seen")
+    check(!macMenuOpen([win(7, 0), win(8, popUp)], pid: 7), "menu: another app's menu and a normal window are not")
+    check(macMenuOpen(nil, pid: 7), "menu: no window list counts as open")
+    for name in ["down", "up", "right", "return", "space", "a", "shift+tab", "cmd+a", "shift+escape"] {
+        check(macKeyHeld(macParseKey(name)!, menuOpen: true, rightClicked: false) == "menu_open", "menu: \(name) not sent into an open menu")
+    }
+    check(macKeyHeld(nil, menuOpen: true, rightClicked: false) == "menu_open", "menu: no typing into an open menu")
+    check(macKeyHeld(macParseKey("down")!, menuOpen: false, rightClicked: true) == "menu_open", "menu: keys wait after a right-click")
+    check(macKeyHeld(macParseKey("escape")!, menuOpen: true, rightClicked: true) == nil, "menu: escape closes it")
+    check(macKeyHeld(macParseKey("down")!, menuOpen: false, rightClicked: false) == nil && macKeyHeld(nil, menuOpen: false, rightClicked: false) == nil,
+          "menu: keys pass without one")
     check(macCleanAddress("https://u:p@helvetia.ch/offer?token=abc#x") == "https://helvetia.ch/offer", "address: no query, fragment or sign-in")
     check(macRedact("a\tZq8vL2mN4pR7sT1uW3xY6aB9cD\nb") == "a\t[hidden]\nb", "redact: tabs and new lines split words too")
     check(macRedact("api_key:\"Zq8vL2mN4pR7sT1uW3xY6aB9cD\",") == "[hidden]", "redact: a token in quotes after a colon")
