@@ -996,6 +996,12 @@ def _env_text(r: dict, did: str) -> str:
     now = f"{r['name']} has " + (", ".join(names) if names else "no variables") + "."
     if r.get("status") == "running":
         now += " It restarted and uses them now."
+    elif did and r.get("status") == "failed":  # the restart did not pass its health check (ORCH-5610)
+        now += (
+            f" It did not start after the change and is down now. Set the variables it needs"
+            f" (orch publish env set {r['name']} NAME), then start it: orch publish restart {r['name']}."
+            " Its log shows when you deploy it again: orch publish app <folder>."
+        )
     elif did and r.get("status"):
         now += f" It is {r['status']}: they apply when it starts."
     return f"{did} {now}".strip()
@@ -1045,6 +1051,22 @@ _CARD_WORDS = {
     "in": "messages and files only to here",
     "none": "no messages or files",
 }
+_WAY_WORDS = {"both": "both ways", "out": "only from here", "in": "only to here"}
+
+
+def _card_words(card: dict) -> str:
+    """One workspace card's line: what may be sent, and which way (ORCH-5368: texts without files)."""
+    m = card.get("messages")
+    f = card.get("files", m)
+    if m == f:
+        return _CARD_WORDS.get(m, "")
+    if f == "none":
+        return f"messages {_WAY_WORDS.get(m, '')}, no files"
+    if m == "none":
+        return f"files {_WAY_WORDS.get(f, '')}, no messages"
+    return f"messages {_WAY_WORDS.get(m, '')}, files {_WAY_WORDS.get(f, '')}"
+
+
 _STATE_WORDS = {
     "accepted": "Accepted",
     # RP3 A: nobody has to accept a workspace the admin paired; the old "Not accepted yet" read like a to-do
@@ -1310,10 +1332,18 @@ def _run_relay(args, root: Path, out) -> None:
                 )
             except (Refused, OSError, TimeoutError) as e:
                 st["reachable"], st["error"] = False, str(e)
-                text = (
-                    f"Can't reach {_host(st['url'])} right now. "
-                    "Messages wait here and go out by themselves. Local work is not affected."
-                )
+                if why := relay.key_refusal(e):  # ORCH-5605: it answered, and no longer takes the access key
+                    st["key_refused"], st["unlinked"] = True, why == relay.UNLINKED
+                    text = (
+                        f"Not connected to {_host(st['url'])} any more. {why} "
+                        "To connect: orch relay connect --paste (the admin's text). "
+                        "Messages wait here until then. Local work is not affected."
+                    )
+                else:
+                    text = (
+                        f"Can't reach {_host(st['url'])} right now. "
+                        "Messages wait here and go out by themselves. Local work is not affected."
+                    )
         fp = _own_fingerprint(root)
         if fp:
             st["fingerprint"] = fp
@@ -1322,7 +1352,7 @@ def _run_relay(args, root: Path, out) -> None:
             st["idle_notices"] = idle
             text += "".join(f"\n{x['text']}" for x in idle)
         if st["configured"] and (n := len(relay.outbox_list(root))):  # queued stays visible (R1.1, R3.1)
-            st["waiting"], problem = n, relay.outbox_problem(root)
+            st["waiting"], problem = n, relay.outbox_problem(root) or relay.key_refused(root)
             text += f"\n{n} message{'s' if n != 1 else ''} not sent yet: " + (
                 f"{problem} They go out once this is fixed."
                 if problem
@@ -1346,7 +1376,7 @@ def _run_relay(args, root: Path, out) -> None:
             if b["type"] == "list"
             else f"{i['name']}  {i.get('last', '')}".strip()
             if b["type"] == "conversations"
-            else f"{i['name']}  {_CARD_WORDS.get(i['messages'], '')}".strip()
+            else f"{i['name']}  {_card_words(i)}".strip()
             if b["type"] == "workspaces"  # ORCH-4229: one line per workspace card
             else f"{i['name']}  {i['fingerprint']}  {_STATE_WORDS.get(i['state'], i['state'])}"
             for b in v["blocks"]
@@ -1687,7 +1717,15 @@ def _build_send(root: Path, args, sub: str, t: str | None) -> dict:
     """send, delegate and start: one path for a real send and for --dry-run (relay.dry_run())."""
     if sub == "delegate":
         return relay.send_delegate(
-            root, args.workspace, args.title, args.text, args.check, t, args.group, args.full
+            root,
+            args.workspace,
+            args.title,
+            args.text,
+            args.check,
+            t,
+            args.group,
+            args.full,
+            by=tickets.acting_by(args),
         )
     if sub == "start":
         return relay.send_start(root, args.workspace, args.key, args.text, t)
@@ -1929,7 +1967,7 @@ def _inbox_line(i: dict, root: Path) -> str:
     }.get(m["type"], lambda: "")()
     if m["type"] in ("delegate", "start"):
         al = i["allowed"]
-        hint = f"[not allowed yet - ask the human to run: orch relay allow {m['id']} --once|--permanent]"
+        hint = f"[not allowed yet - ask the person to run: orch relay allow {m['id']} --once|--permanent]"
         detail += f"  [allowed: {al}]" if al else f"  {hint}"
     return f"{head}: {detail}{tail}".replace(": " + tail, tail)
 

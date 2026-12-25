@@ -85,6 +85,20 @@ def test_an_old_answer_or_a_repeat_asks_anew(tk, run, monkeypatch):
     assert tickets.standing_answer(root, t, same) is None
 
 
+def test_an_answer_dated_in_the_future_does_not_count(tk, run, monkeypatch):
+    """ORCH-5070: an old yes given a later date must not count again."""
+    root, tid = tk
+    same = {"text": "Publish the post?", "options": ["Yes", "No"]}
+    ask(run, tid, *same.values())
+    answer(root, tid, "q1", "Yes")
+    t = tickets.load(root, tid)
+    at = t["questions"][0]["answered_at"]
+    monkeypatch.setattr(tickets, "now", lambda: at)
+    assert tickets.standing_answer(root, t, same)["id"] == "q1"
+    t["questions"][0]["answered_at"] = "2099-01-01T00:00:00Z"
+    assert tickets.standing_answer(root, t, same) is None
+
+
 def test_an_answer_orch_cannot_prove_does_not_count(tk, run, monkeypatch):
     root, tid = tk
     same = {"text": "Publish the post?", "options": ["Yes", "No"]}
@@ -214,6 +228,15 @@ def test_a_yes_never_covers_a_preview_the_person_did_not_see(tk, run, phone, val
         (("Yes, just once", "Not now"), True),
         (("Allow once", "Cancel"), True),
         (("Allow once", "Allow daily"), True),
+        (("Only this time", "No"), True),
+        (("Yes, one-time", "No"), True),
+        (("Einmal", "Immer", "Nein"), True),
+        (("Einmalig erlauben", "Ablehnen"), True),
+        (("Ja, nur dieses Mal", "Nein"), True),
+        (("Nur diesmal", "Nein"), True),
+        (("Yes", "Not this time"), False),
+        (("Ja", "Nein"), False),
+        (("Einmal", "Täglich", "Wöchentlich"), False),
         (("Once", "Daily", "Weekly"), False),
         (("Yes", "No"), False),
     ],

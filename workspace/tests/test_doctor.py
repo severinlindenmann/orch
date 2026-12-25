@@ -335,3 +335,82 @@ def test_doctor_names_no_dashboard_button_where_the_dashboard_is_off(proj, run, 
     monkeypatch.setattr(cli_leave, "addon_checks", lambda root: [])
     (r,) = [r for r in _problems(proj) if r["name"] == "login claude"]
     assert r["next"] == "Press Sign in on dashboard Home, or open a terminal and run: claude auth login", r
+
+
+def _settings(proj, text):
+    (proj / ".orch/config.toml").write_text(text, encoding="utf-8")
+
+
+def _checks_now(run):
+    code, out, err = run("doctor", "--json")
+    assert code == 0, err
+    return [r for r in json.loads(out)["checks"] if not r["ok"]], json.loads(out)["checks"]
+
+
+def test_a_settings_file_that_cannot_be_read_is_one_row_of_the_check_list(proj, run):
+    """ORCH-5110: doctor printed one Refused line and no check list."""
+    assert run("init")[0] == 0
+    before = [r for r in _checks_now(run)[1] if r["name"] != "setup"]  # those rows say what the file holds
+    _settings(proj, '[workspace\nagent = "claude"\n')
+    bad, rows = _checks_now(run)
+    assert [r["name"] for r in bad] == ["settings file"], bad
+    assert bad[0]["fact"] == "The settings file .orch/config.toml cannot be read: line 1 is not valid."
+    assert "Correct line 1" in bad[0]["next"]
+    assert len(rows) == len(before) + 1  # every other check still ran
+    code, out, _ = run("doctor")
+    assert code == 0 and "1 thing to fix." in out and "orch is set up in this folder" in out
+    (proj / ".orch/config.toml").write_bytes(b'[workspace]\nname = "\xff"\n')
+    assert "UTF-8" in _checks_now(run)[0][0]["next"]
+
+
+def test_a_setting_orch_does_not_use_is_a_problem(proj, run):
+    assert run("init")[0] == 0
+    _settings(
+        proj, '[workspace]\nauto_max = "many"\nlive_max = 0\n[workflow]\nreviewer = "on"\n[mine]\nx = 1\n'
+    )
+    bad, _ = _checks_now(run)
+    assert [r["name"] for r in bad] == ["setting workspace.auto_max", "setting workflow.reviewer"]
+    assert bad[0]["fact"] == (
+        "orch does not use auto_max under [workspace] in .orch/config.toml: "
+        "it must be a whole number from 1 to 20."
+    )
+    _settings(proj, "[workspace]\nauto_max = 21\n")
+    assert [r["name"] for r in _checks_now(run)[0]] == ["setting workspace.auto_max"]
+    _settings(proj, "[workspace]\nauto_max = 2\n")
+    assert _checks_now(run)[0] == []
+
+
+def test_every_setting_kept_in_the_file_has_a_check():
+    """A new `orch config` key gets its rule in settingsfile.checks, or a place here: kept per computer."""
+    from orch import cli_config, config, settingsfile
+
+    elsewhere = {
+        "workspace.tool_mcp",
+        "workspace.account_connectors",
+        "workspace.personal_skills",
+        "workspace.permissions",
+        "workflow.copies",
+        "workflow.copies_max",
+        "workflow.copy_setup",
+        "diag.enabled",
+        "update.auto",
+        "github.accounts",
+        *cli_config.ghlimit.SETTING_KEYS,
+    }
+    here = {".".join(config.INSIGHTS_KEYS.get(k, (k,))) for k in set(cli_config.KEYS) - elsewhere}
+    assert here <= {".".join(k) for k in settingsfile.checks()}
+
+
+def test_what_orch_config_set_writes_is_never_a_problem(proj, run):
+    from orch import config, settingsfile
+
+    assert run("init")[0] == 0
+    config.set_reviewer_kinds(proj, "none")
+    config.set_sort_on(proj, "none")
+    config.set_sort_sure(proj, "80, phone:70")
+    config.set_quiet_hours(proj, "22:00-07:00")
+    config.set_background_load(proj, "2")
+    config.set_workspace_tags(proj, "a,b")
+    config.set_model_rule(proj, "bug", "opus")
+    config.set_code(proj, "abc")
+    assert settingsfile.ignored(proj) == []

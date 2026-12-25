@@ -49,14 +49,7 @@ pub const MAX_STREAMS: u32 = 2;
 /// Rows stored before it keep working through the old routes (read-only history for the new ones).
 pub fn init(c: &Connection) -> rusqlite::Result<()> {
     for col in ["chat TEXT", "chat_seq INTEGER"] {
-        let has: bool = c.query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name=?1",
-            [col.split(' ').next().unwrap()],
-            |r| r.get::<_, i64>(0).map(|n| n > 0),
-        )?;
-        if !has {
-            c.execute(&format!("ALTER TABLE messages ADD COLUMN {col}"), [])?;
-        }
+        crate::store::add_column(c, "messages", col)?;
     }
     c.execute_batch(
         "CREATE INDEX IF NOT EXISTS msg_chat ON messages(chat, chat_seq);
@@ -81,11 +74,14 @@ pub fn purge(c: &Connection) -> rusqlite::Result<usize> {
     c.execute(
         "DELETE FROM ticket_snaps WHERE seq NOT IN (SELECT seq FROM messages)",
         [],
-    )?;
-    c.execute(
-        "DELETE FROM fan_rows WHERE seq NOT IN (SELECT seq FROM messages)",
-        [],
     )
+    .and_then(|_| {
+        c.execute(
+            "DELETE FROM fan_rows WHERE seq NOT IN (SELECT seq FROM messages)",
+            [],
+        )
+    })
+    .inspect_err(|e| tracing::warn!("purge of the feed failed: {e}"))
 }
 
 /// Routes with workspace auth (public listener).
@@ -697,6 +693,7 @@ fn ws_read(
                 taken.refuse_other()?;
                 m["via"] = json!({"by": "workspace"});
                 store_checked(c, key, &mut m, digest, chk)?;
+                crate::news::kept(crate::news::dashboard_read(c, me, &chat_id));
                 Ok(m)
             }
         }
@@ -788,6 +785,10 @@ async fn device_send(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> 
         if !list.contains(&to) {
             return Err(not_allowed("That workspace is not on this device's list."));
         }
+        // ORCH-2798: nothing is stored (or settled) for an unlinked workspace
+        if crate::idle::unlinked(&c, &to) {
+            return Err(not_allowed(crate::idle::unlinked_refusal(&c, &to)));
+        }
         let signed_digest = check_device_sig(&c, &pid, &msg, env.as_ref())?;
         let mid = s(&msg, "id").to_string();
         msgv2::check_shape(&msg)?;
@@ -828,6 +829,7 @@ async fn device_send(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> 
                     Out::V2(mut m) => {
                         m["envelope"] = env;
                         store_once(&c, &app.key, &m, &digest)?;
+                        crate::news::kept(crate::news::own_line(&c, &pid, &m));
                         (StatusCode::CREATED, Json(json!({"id": m["id"]}))).into_response()
                     }
                     Out::V1(_) => {
@@ -883,6 +885,7 @@ fn device_read(
                 m["via"] = json!({"by": kind, "person": reader, "verified": true});
                 m["envelope"] = env;
                 store_once(c, key, &m, digest)?;
+                crate::news::kept(crate::news::chat_read(c, pid, s(&m, "to"), &chat_id));
                 (
                     StatusCode::CREATED,
                     Json(json!({"id": m["id"], "read_up_to": n})),
@@ -1070,6 +1073,16 @@ fn settle(
         "INSERT INTO phone_client_ids(phone,client_id,msg_id) VALUES(?1,?2,?3)",
         params![pid, cid, w["id"].as_str()],
     )?;
+    if !is_cmd {
+        let accepts = s(&item, "subtype") == "review" && s(&w["answer"], "option") == "accept";
+        crate::news::kept(crate::news::own_answer(
+            &tx,
+            pid,
+            &owner,
+            item["ticket"]["id"].as_str(),
+            accepts,
+        ));
+    }
     // the relay's own state of the item, from its owner, labelled by the `relay` envelope field (§12.3)
     let mut state = json!({"of": rt});
     for (k, v) in st.as_object().unwrap() {
@@ -1160,7 +1173,7 @@ async fn feed(
     State(app): State<AppState>,
     h: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> Res<Json<Value>> {
+) -> Res<crate::packed::Packed> {
     let limit = q
         .get("limit")
         .and_then(|l| l.parse::<usize>().ok())
@@ -1170,7 +1183,8 @@ async fn feed(
     let c = app.db.lock().unwrap();
     let (pid, _, _) = auth::phone(&c, &h)?;
     let (items, next, more) = page(&c, &app.key, &pid, after, limit)?;
-    Ok(Json(
+    Ok(crate::packed::packed(
+        &h,
         json!({"items": items, "next": next.map(encode_cursor), "more": more}),
     ))
 }
@@ -1258,6 +1272,7 @@ async fn live(
         app: app.clone(),
         id: pid.clone(),
     };
+    let stopping = app.stopping();
     let body = futures_util::stream::unfold(
         (start, seen, std::collections::VecDeque::<Value>::new()),
         move |(mut cursor, mut seen, mut queue)| {
@@ -1313,6 +1328,7 @@ async fn live(
             }
         },
     )
+    .take_until(stopping)
     .map(move |item| {
         let _open = &slot;
         if item.is_null() {

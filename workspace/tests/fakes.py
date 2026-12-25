@@ -109,6 +109,7 @@ def make_publish() -> Fake:
         {
             "rights": {"files": True, "apps": True, "permanent": False, "public": False, "raw": False},
             "max_file_mb": 100,
+            "file_formats": ["OPF1", "OPF2"],
             "raw_max_mb": 200,
             "raw_max_hours": 168,
             "default_days": 7,

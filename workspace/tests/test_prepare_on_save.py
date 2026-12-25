@@ -279,6 +279,31 @@ def test_a_start_while_prepare_runs_goes_on_into_the_work_in_the_same_run(proj, 
     assert any(x.endswith("started") for x in _texts(proj, tid))
 
 
+@pytest.mark.parametrize("start_waits", [True, False])
+def test_a_finished_prepare_is_never_called_a_stop(proj, run, helper, monkeypatch, start_waits):
+    """ORCH-5711: the page's Start sets the ticket Working while Prepare still runs. Prepare then ended well
+    and the history said "The helper stopped before the work was finished. Continue goes on ..."."""
+    helper("tidy")
+    tid = _new(run)
+    real = runs._prepare_end
+
+    def end(root, t, r, rc, by, spent):
+        tickets.set_status(root, t, "active", "human:t")
+        if start_waits:
+            assert run("run", "start", t, "--mode", "oneshot", "--by", "human:t")[0] == 2
+        real(root, t, r, rc, by, spent)
+
+    monkeypatch.setattr(runs, "_prepare_end", end)
+    monkeypatch.setattr(runs_live, "start_waiting", lambda root: None)  # only how this run ends
+    rec = runs.claim(proj, tid, "human:t", "fake", "oneshot", prepare=True)
+    p = runs.plan(proj, tid, mode="oneshot", agent="fake", prepare=True)
+    assert runs.wrap(proj, rec["run"], tid, "fake", p["argv"], stdin=p["stdin"]) == 0
+    assert tickets.load(proj, tid)["status"] == "ready"  # no helper is on it any more
+    assert tickets.STOPPED_TEXT not in _texts(proj, tid)
+    # a Start that waits in line begins by itself: only without one does the history ask for a press
+    assert (tickets.NOT_STARTED_TEXT in _texts(proj, tid)) is not start_waits
+
+
 def test_a_start_during_a_prepare_that_failed_stays_queued_for_a_normal_start(proj, run, helper, monkeypatch):
     helper("nothing")
     tid = _new(run)

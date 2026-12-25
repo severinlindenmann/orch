@@ -12,7 +12,8 @@
 # serialized by a second lock (<name>.reap), so two waiters never both remove it.
 set -u
 D=${ORCH_LOCK_DIR:-/Users/Shared/orch-locks}
-num() { case $1 in (''|*[!0-9.]*) echo "$2";; (*) echo "$1";; esac; }   # plain numbers only: never bash arithmetic on text
+# plain numbers only (12 or 0.5; not .5, 5. or 1.2.3): never bash arithmetic or sleep on anything else
+num() { case $1 in (''|*[!0-9.]*|.*|*.|*.*.*) echo "$2";; (*) echo "$1";; esac; }
 TTL=$(( $(num "${ORCH_LOCK_TTL_MIN:-}" 150 | cut -d. -f1) * 60 )); WAIT=$(num "${ORCH_LOCK_WAIT_SECS:-}" 7200 | cut -d. -f1)
 POLL=$(num "${ORCH_LOCK_POLL_SECS:-}" 5)
 CALLER_UMASK=$(umask); umask 007   # lock dirs and holder files: owner and group only

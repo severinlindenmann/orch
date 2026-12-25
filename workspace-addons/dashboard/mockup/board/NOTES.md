@@ -185,6 +185,9 @@ open the Prepare states of the ticket page (`../ticket/ticket-prepared.html`, `.
 - Save ticket is the filled button and the default for Enter with Cmd or Ctrl. With a helper: "Save ticket puts it in Tickets. Your helper may prepare it with a short plan; no work starts." (prepare on save off: "… as you wrote it. Nothing starts.") and "Start now has your helper begin the work at once. This uses its time and may cost money." Start now is outlined, never the default.
 - Preview pill "No helper" (`?helper=none`): no Start now, no Helper row, and "Save ticket puts it in Tickets. No helper is set up yet, so nothing is prepared or started now. Set up a helper".
 
+- `?helper=badsettings` (ORCH-5110): `.orch/config.toml` cannot be read. The line under Save names the file, the line and
+  the fix, and says a ticket cannot be saved until then.
+
 ### new.html: option A (ORCH-2162, owner 25 Nov)
 - Two columns from 1000 px: left the request, its files in a row (each chip with its kind), Add files and Split into
   parts, the parts as short "Part 1, Part 2" rows, then Save ticket and Start now side by side with one line each and
@@ -199,6 +202,7 @@ open the Prepare states of the ticket page (`../ticket/ticket-prepared.html`, `.
 
 - Each row has a checkbox in a first column; the box in the header picks every shown row (mixed when only some are).
 - While rows are picked, the bar from the master (`UI.bulkBar`) stays at the foot of the screen: "3 selected", Status, Priority, Epic (menus that open upwards), Clear. One click sets it for all of them; one notice with Undo.
+- By keyboard (ORCH-5117): the next Tab stop after a ticked box is "Change 2 tickets" (seen only while it has the focus); Enter goes to the bar. Escape unticks all and the focus is back on the row.
 - Status offers Backlog, To do, Working, Review, Done and Won't do. Waiting and Superseded ask something per ticket and stay on each ticket's Move to.
 - Wide screens only: the phone list has no checkboxes. Open `list.html?pick=2` to see two rows picked.
 
@@ -253,3 +257,5 @@ so the CLI, the page and the phone say the same thing.
   first, "ORCH-12 · title · status"), When it (is in Review / is Done), Remove, one line what happens; Save ticket
   becomes Save and wait ("Nothing starts now. When it starts it may cost money.") and Start now steps aside. The other
   ticket already in Review: the line warns and Save reads Save and start. Looks: kit `.start-when`.
+- 24 Dec 2026 (ORCH-5705): a ticket with two waits names both in the list; on a phone the line wraps (kit short row
+  `factWrap`) and is never cut.

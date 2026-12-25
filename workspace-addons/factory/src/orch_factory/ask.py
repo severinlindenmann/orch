@@ -121,7 +121,7 @@ def _read(store, order, name):
     from .pageapi import MAX_IMAGE, _read_regular
 
     try:
-        data = _read_regular(store.path(f"stops/{order}/{name}"), MAX_IMAGE)
+        data = _read_regular(store.path(f"stops/{order}/{name}"), MAX_IMAGE, store.root)
     except (OSError, Refused):
         return None
     return data if len(data) <= MAX_IMAGE else None
@@ -174,7 +174,7 @@ def ask(root, order, n, ws, items, by, pictures=True):
     store = Store(root)
     with store.locked():
         ticket = commands.order_ticket(root, order)
-        tickets = orchcli.tickets(root)
+        tickets = orchcli.own_tickets(root)
         d = flow.started_state(root, store, ticket, tickets)
         order = d["tid"]
         e = d["open"]
