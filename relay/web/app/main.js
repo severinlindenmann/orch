@@ -281,6 +281,8 @@
       if (how === 'queued') { V.sending = false; toast(QUEUED_WORDS); render(); }
       V.staged = V.staged.filter((x) => !staged.includes(x));
       const box = V.kind + ':' + V.id === convo ? $('[data-composer] [name=text]') : null; if (box) { box.value = ''; box.readOnly = false; growBox(); }
+      // what I sent shows: a high message box had pushed the end of the chat out of view (or I was reading further up)
+      const sc = box && $('#b-thread .b-scroll'); if (sc) sc.scrollTop = sc.scrollHeight;
       V.sending = false;
       await refresh();
       const inp = $('[data-composer] [name=text]'); if (inp) inp.focus();

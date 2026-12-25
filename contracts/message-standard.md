@@ -650,7 +650,7 @@ decision from its inbox and checks the signature against the device key **it** a
 | Owner's check | It sends |
 |---|---|
 | Agrees | the same value as owner state, `rev` above every rev it saw, and acts (answer read, command run) |
-| Settled here first (dashboard answer, Take back, the helper moved on) | its own value, higher `rev`; it does not act |
+| Settled here first (dashboard answer, Take back, the helper moved on) | its own value, higher `rev`; it does not act. When another answer stands than the device's: `reason` "The answer that counts: …" (200 characters at most), so the device shows that one and no longer its own |
 | Key not accepted here, or the signature fails | `refused` (command) / `expired` (request), `where: orch`, reason "Could not check who answered" |
 | The person may not decide or answer here | the same, reason "The workspace did not accept it"; for an answer the people list refused, followed by why and who can change it (": this browser is not tied to a person yet; the owner ties it in Settings, People."), 200 characters at most |
 
