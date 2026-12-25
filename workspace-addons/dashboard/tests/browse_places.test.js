@@ -107,7 +107,8 @@ test('the list is read and the page painted again only when it changed', async (
   on = true;
 });
 
-test('the Browser page: live ones with their preview, ended today as links, else one empty state', () => {
+test('the Browser page: live ones with their preview, ended today as links, else one empty state', t => {
+  t.mock.timers.enable({apis:['Date'], now:new Date(2026, 11, 25, 12).getTime()});  // noon: a minute ago is today (ORCH-5814)
   const now = Date.now() / 1000, a = {name: 'browse', dashboard: {label: 'Browser'}};
   lb.browseList.doc = {on: true, browsers: [
     {ticket: 't_abc123', open: true, generation: '0123456789abcdef', started: now},
