@@ -2498,6 +2498,10 @@ def ask(root: Path, tid: str, ws: str, qid: str, by: str = "agent:relay") -> dic
         "group": gid,
         "question_digest": tickets.question_digest(q),  # the question as it was sent
     }
+    if tickets._helper_tool():
+        # ORCH-5171: a helper handed the person's question on, the person did not choose this workspace for
+        # it: the member's answer is kept as a note and the question stays open for the person
+        asked[mid]["for_person"] = True
     net.write_json(relay._asked_path(root), asked, True)
     _history(root, tid, by, f"Asked {ws} (group): {q['text']}"[:2000])
     return msg
@@ -3065,6 +3069,22 @@ def note_answer_kept(root: Path, asked: dict, m: dict) -> None:
             lambda t: tickets.add_history(t, who, f"Late answer to {asked['question_id']}: {text}", "relay"),
             by=who,
         )
+
+
+def note_answer_for_person(root: Path, asked: dict, m: dict) -> None:
+    """ORCH-5171: a member's answer to a question a helper handed on. One line in the ticket's history (once
+    per question and sender); the question stays open, since only the person answers their own question."""
+    with contextlib.suppress(Refused, OSError):
+        text = clean_untrusted(str(m["body"].get("answer", "")), 500)
+        who = f"agent:{_line(m['from'], 60)}"
+        head = f"Answer from {_line(m['from'], 60)} to {asked['question_id']} (a note, "
+
+        def add(t):
+            if any(str(h.get("text", "")).startswith(head) for h in history.lines(root, t)):
+                return
+            tickets.add_history(t, who, f"{head}only the person answers this question): {text}", "relay")
+
+        tickets.apply_op(root, asked["ticket"], add, by=who)
 
 
 def note_answer_refused(root: Path, asked: dict, m: dict, why: str) -> None:

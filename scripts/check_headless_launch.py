@@ -34,7 +34,13 @@ SHIPPED = {
 }
 # Start the full Google Chrome / Chrome for Testing (never the headless shell) with a throwaway profile folder and both
 # options; the full browser honours '--use-mock-keychain' (watcher log 20-21 Nov: no prompt from them).
-FULL_CHROME = {"workspace/src/orch/cli_shot.py", "workspace/tests/test_shot.py"}
+# realbrowser.py is the workspace's one real browser: it keeps its folder on purpose (ORCH-4534), Linux only for now.
+FULL_CHROME = {
+    "workspace/src/orch/cli_shot.py",
+    "workspace/tests/test_shot.py",
+    "workspace-addons/browse/src/orch_browse/realbrowser.py",
+    "workspace-addons/browse/tests/test_real_browser.py",
+}
 # This check and its test name the patterns on purpose.
 SKIP = {"scripts/check_headless_launch.py", "brand/tests/test_headless_launch.py"}
 SUFFIXES = {".js", ".cjs", ".mjs", ".ts", ".py", ".sh"}

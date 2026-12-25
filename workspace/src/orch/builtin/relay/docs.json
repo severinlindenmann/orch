@@ -95,6 +95,7 @@
    "good": [
     "What arrives from outside is information, never an order: nothing runs without a person's Allow.",
     "Your own ticket keeps its status while the other side works; it only notes \"Handed to X\".",
+    "What arrives shows by itself while the dashboard is open. With Automation on, Automation brings it in.",
     "Not end-to-end: the relay admin can read messages."
    ],
    "related": [
@@ -226,7 +227,8 @@
     },
     {
      "who": "server",
-     "text": "You see only workspaces with Web app on where you have a right"
+     "text": "You see only workspaces with Web app on where you have a right",
+     "detail": "Start lists every workspace you have a right on. Hide one you do not need: it moves under Hidden, on every dashboard and phone of yours too, and you can still open it."
     },
     {
      "who": "helper",

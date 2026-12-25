@@ -15,6 +15,48 @@ use rusqlite::{params, params_from_iter, Connection};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
+const PORTAL: &str = include_str!("../web/portal.html");
+
+/// ORCH-4843: the admin page runs only its own files and its one inline script (named by its hash, so a changed page
+/// needs no edit here), and nothing may frame it.
+fn portal_csp() -> &'static str {
+    static CSP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CSP.get_or_init(|| {
+        use base64::Engine;
+        use sha2::Digest;
+        let hashes: String = PORTAL
+            .split("<script>")
+            .skip(1)
+            .filter_map(|p| p.split_once("</script>"))
+            .map(|(js, _)| {
+                let h = sha2::Sha256::digest(js.as_bytes());
+                let h = base64::engine::general_purpose::STANDARD.encode(h);
+                format!(" 'sha256-{h}'")
+            })
+            .collect();
+        format!(
+            "default-src 'none'; script-src 'self'{hashes}; style-src 'self'; img-src 'self' data: blob:; \
+             connect-src 'self'; font-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
+        )
+    })
+}
+
+/// On every answer of the admin listener: no framing, no type guessing, no address passed on.
+async fn shut_in(mut r: axum::response::Response) -> axum::response::Response {
+    use axum::http::HeaderValue;
+    let h = r.headers_mut();
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    r
+}
+
 pub fn router(app: AppState) -> Router {
     Router::new()
         .route("/health", get(|| async { crate::util::health_text() }))
@@ -24,7 +66,12 @@ pub fn router(app: AppState) -> Router {
         )
         .route(
             "/admin",
-            get(|| async { Html(include_str!("../web/portal.html")) }),
+            get(|| async {
+                (
+                    [(header::CONTENT_SECURITY_POLICY, portal_csp())],
+                    Html(PORTAL),
+                )
+            }),
         )
         .route(
             "/admin/style.css",
@@ -88,6 +135,10 @@ pub fn router(app: AppState) -> Router {
             axum::routing::patch(edit_ws).delete(del_ws),
         )
         .route("/admin/api/workspaces/:id/token", post(new_token))
+        .route(
+            "/admin/api/workspaces/:id/connect-code",
+            post(crate::connect::admin_make),
+        )
         .route("/admin/api/workspaces/:id/web-app", put(put_web_app))
         .route("/admin/api/browsers/:id/signout", post(signout_browser))
         .route("/admin/api/old-browser-links", get(old_links))
@@ -176,6 +227,7 @@ pub fn router(app: AppState) -> Router {
             (StatusCode::NOT_FOUND, Html(crate::api::not_available())).into_response()
         })
         .layer(DefaultBodyLimit::max(21 * 1024 * 1024))
+        .layer(axum::middleware::map_response(shut_in))
         .with_state(app)
 }
 
@@ -293,6 +345,7 @@ async fn signout_browser(
     if !crate::webapp::admin_signout(&c, &app.key, &id)? {
         return Err(not_found("No such browser."));
     }
+    app.notify.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -527,18 +580,14 @@ async fn new_token(
 ) -> Res<Json<Value>> {
     guard(&app, &h)?;
     let token = rand_token("orn_", 32);
-    let n = app.db.lock().unwrap().execute(
-        "UPDATE workspaces SET token_hash=?2, unlinked_at=NULL, idle_warned_at=NULL, linked_at=?3, pending_description=NULL, pending_tags=NULL, pending_at=NULL, pending_rev=NULL, sign_key=NULL, sign_key_at=NULL WHERE id=?1",
-        params![id, token_hash(&token), now()],
-    )?;
-    if n == 0 {
-        return Err(not_found("No such workspace."));
+    {
+        let mut db = app.db.lock().unwrap();
+        let tx = db.transaction()?;
+        if !crate::connect::relink(&tx, &id, &token_hash(&token))? {
+            return Err(not_found("No such workspace."));
+        }
+        tx.commit()?;
     }
-    // a key change waiting for approval belonged to the dropped key
-    app.db
-        .lock()
-        .unwrap()
-        .execute("DELETE FROM sign_key_change WHERE ws=?1", [&id])?;
     let described: bool = app.db.lock().unwrap().query_row(
         "SELECT description_by='admin' AND description<>'' FROM workspaces WHERE id=?1",
         [&id],
@@ -597,6 +646,7 @@ async fn del_ws(
         "DELETE FROM rules WHERE from_id=?1 OR to_id=?1",
         "DELETE FROM assign WHERE ws=?1",
         "DELETE FROM ws_group WHERE ws=?1",
+        "DELETE FROM connect_codes WHERE workspace=?1",
         "DELETE FROM sign_key_change WHERE ws=?1",
         "DELETE FROM sign_key_ended WHERE ws=?1",
         "DELETE FROM webhooks WHERE workspace=?1",
@@ -605,6 +655,7 @@ async fn del_ws(
         "DELETE FROM phone_mutes WHERE ws=?1",
         // sign in with the relay (signin.rs): rights on it, its flows and codes
         "DELETE FROM person_rights WHERE workspace=?1",
+        "DELETE FROM person_hidden WHERE workspace=?1",
         "DELETE FROM signin_flows WHERE workspace=?1",
         "DELETE FROM signin_codes WHERE workspace=?1",
         // its own keys of shared model gateways (gateways.rs)
@@ -1120,23 +1171,27 @@ fn save_shared(app: &AppState, kind: &str, name: &str, value: &Value) -> Res<i64
 /// Remove one shared item and its assignments; false when there was none.
 fn remove_shared(app: &AppState, kind: &str, name: &str) -> Res<bool> {
     let c = app.db.lock().unwrap();
-    let affected = shared::assigned_ws(&c, kind, name);
-    let n = c.execute(
+    // ORCH-5033: the item, its assignments and the hint go together or not at all, so a retry finds it again
+    let tx = c.unchecked_transaction()?;
+    let affected = shared::assigned_ws(&tx, kind, name);
+    let n = tx.execute(
         &format!("DELETE FROM {} WHERE name=?1", shared::table(kind)),
         [name],
     )?;
     let legacy = kind == "credentials" && name == shared::MEETING_SERVICE;
     if legacy {
-        crate::transcribe::remove_legacy_service(&c)?;
+        crate::transcribe::remove_legacy_service(&tx)?;
     }
     if n == 0 {
+        tx.commit()?;
         return Ok(false);
     }
-    c.execute(
+    tx.execute(
         "DELETE FROM assign WHERE kind=?1 AND name=?2",
         params![kind, name],
     )?;
-    store::bump_and_hint(&c, &app.key, &affected)?;
+    store::bump_and_hint(&tx, &app.key, &affected)?;
+    tx.commit()?;
     drop(c);
     app.notify.notify_waiters();
     Ok(true)
@@ -1589,9 +1644,11 @@ async fn list_phones(
         });
         let long_ago = now() - 7 * 86400;
         let state_of = |p: &Value| {
-            if p["paired"] != true {
+            // a Mac is only listed after its first sign-in: without a token it is signed out, not waiting (ORCH-4851)
+            let signed_out = p["paired"] != true && p["kind"] == "computer";
+            if p["paired"] != true && !signed_out {
                 "waiting"
-            } else if p["online"] == true {
+            } else if p["online"] == true && !signed_out {
                 "online"
             } else if p["_last"].as_i64().is_none_or(|t| t < long_ago) {
                 "away"
@@ -1791,5 +1848,6 @@ async fn del_phone(
     crate::idle::remember_removed(&c, &id, "admin", None);
     let old = crate::idle::remove_phone(&c, &id)?;
     store::bump_and_hint(&c, &app.key, &old)?;
+    app.notify.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
 }

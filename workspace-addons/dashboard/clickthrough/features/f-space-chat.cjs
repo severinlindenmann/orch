@@ -13,6 +13,9 @@ module.exports = {
     must(/^t_/.test(tid || ''), 'the ticket of the space was not made');
     orch('ticket', 'new', 'Stripe as the second step', '--space', sp.id);
     orch('ask', tid, 'Which payment provider first?', '--option', 'Twint first', '--option', 'Stripe first', '--recommend', 'Twint first');
+    // after a reload the Space is read again, behind a skeleton reload() does not know: wait for the panes themselves,
+    // else they are counted while there are none yet (ORCH-5879)
+    const again = async () => { await reload(); await page.locator('.space-chat-area .pane').first().waitFor(); };
 
     await open('#space/' + sp.id + '/chat');
     await seen(['Lead helper', 'Which payment provider first?']);
@@ -24,7 +27,7 @@ module.exports = {
     await page.waitForTimeout(1500);
     const card = page.locator('.report-card', { hasText: 'Which payment provider first?' });
     await act('answer', () => card.getByRole('button', { name: 'Twint first' }).click());
-    await reload();
+    await again();
     await seen(['Answered: Twint first']);
 
     // start the lead helper, then write to it with a file
@@ -34,27 +37,27 @@ module.exports = {
       buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
     await box.getByRole('textbox').fill('The shelf is on the left wall.');
     await act('run.send', () => box.getByRole('button', { name: 'Send' }).click());
-    await reload();
+    await again();
     await seen(['The shelf is on the left wall.']);
 
     // Swap sides: the terminal goes left
     const views = async () => page.locator('.space-chat-area .pane').evaluateAll(ps => ps.map(p => p.querySelector('[aria-pressed=true]')?.textContent || ''));
     must((await views()).join(',') === 'Chat,Terminal', 'the panes are not chat left, terminal right');
     await page.getByRole('button', { name: 'Swap sides' }).click();
-    await reload();
+    await again();
     must((await views()).join(',') === 'Terminal,Chat', 'Swap sides did not stay after a reload');
 
     // One pane, then side by side again
     await page.getByRole('button', { name: 'One pane' }).click();
-    await reload();
+    await again();
     must(await page.locator('.space-chat-area .pane').count() === 1, 'One pane did not stay after a reload');
     await page.getByRole('button', { name: 'Side by side' }).click();
-    await reload();
+    await again();
     must(await page.locator('.space-chat-area .pane').count() === 2, 'Side by side did not come back');
 
     // the first pane shows the chat again
     await page.locator('.space-chat-area .pane').first().getByRole('button', { name: 'Chat' }).click();
-    await reload();
+    await again();
     must((await views())[0] === 'Chat', 'the pane did not keep Chat after a reload');
 
     // the picker of the second pane: the space's second ticket has no helper yet, a click starts one there
@@ -62,7 +65,7 @@ module.exports = {
     await second.locator('.pane-pick > summary').click();
     await seen(['Start a helper here']);
     await act('run.start', () => second.getByRole('menuitem', { name: /Stripe as the second step/ }).click());
-    await reload();
+    await again();
     must((await page.locator('.space-chat-area .pane').nth(1).locator('.pane-pick > summary').innerText()).includes('Stripe as the second step'),
       'the picked ticket is not in the second pane after a reload');
   },

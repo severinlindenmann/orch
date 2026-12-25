@@ -232,6 +232,14 @@ function stoppedPage(services, snap = false) {
 const text = n => n == null ? '' : typeof n === 'string' ? n : (n.kids || []).map(text).join('');
 const find = (n, key) => !n || typeof n === 'string' ? null : n.props?.['data-key'] === key ? n : (n.kids || []).map(k => find(k, key)).find(Boolean) || null;
 
+test('a background add-on that never ran says it is not started yet (ORCH-4912)', () => {
+  const notice = find(stoppedPage([{addon: 'factory', running: false, last_seen: null}]), 'page-stopped');
+  assert.match(text(notice), /^Factory is not started yet\. Your tickets and everything else work without it\./);
+  assert.doesNotMatch(text(notice), /stopped/);
+  assert.equal(text(find(notice, 'page-start')), 'Start Factory');
+  assert.match(text(stoppedPage([{addon: 'factory', running: false, last_seen: '2026-12-22T10:00:00Z'}])), /Factory has stopped/);
+});
+
 test('a stopped background add-on page keeps its name and says so in the one notice, with Start (D5)', () => {
   const page = stoppedPage([{addon: 'factory', running: false}]);
   assert.equal(text(find(page, 'heading').kids[0]), 'Factory', 'the page keeps its name');
@@ -240,6 +248,7 @@ test('a stopped background add-on page keeps its name and says so in the one not
   assert.match(text(notice), /^Factory has stopped\. Its work waits\. Your tickets and everything else still work\./);
   const start = find(page, 'page-start');
   assert.equal(start.props['data-action'], 'start');
+  assert.equal(start.props['data-name'], 'factory');
   assert.match(start.props.className, /btn primary/);
   assert.equal(text(start), 'Start Factory');
 });

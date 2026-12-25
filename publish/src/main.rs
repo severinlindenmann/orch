@@ -46,6 +46,7 @@ async fn bind(addr: &str) -> Result<tokio::net::TcpListener, String> {
 }
 
 async fn serve(allow_root: bool) -> Result<(), String> {
+    let sandbox = orch_publish::config::sandbox()?;
     cli::check_root(allow_root, cli::is_root())?;
     let stop_signal = shutdown_signal();
     tokio::pin!(stop_signal);
@@ -106,13 +107,22 @@ async fn serve(allow_root: bool) -> Result<(), String> {
     let st = new_state(cfg).map_err(|e| format!("cannot open the data folder: {e}"))?;
     // a stop during the start-up sweep (engine commands that may hang) ends the server at once: no app runs yet
     tokio::select! {
-        _ = orch_publish::sweep_containers_at_start(&st) => {}
+        _ = async {
+            orch_publish::sweep_containers_at_start(&st).await;
+            orch_publish::sweep_leftovers_at_start(&st).await;
+        } => {}
         sig = &mut stop_signal => {
             tracing::info!("orch-publish: {sig} while starting, exiting");
             return Ok(());
         }
     }
-    tracing::info!("orch-publish: public {listen}, admin {admin_listen}");
+    if sandbox == orch_publish::config::Sandbox::Plain {
+        tracing::warn!(
+            "apps run without a sandbox, with this server's own rights (development only). \
+             Set ORCH_PUBLISH_SANDBOX=container on a real server."
+        );
+    }
+    tracing::info!("orch-publish: public {listen}, admin {admin_listen}, app sandbox {sandbox}");
     start_background(st.clone());
     let st_stop = st.clone();
     // with the caller's address: the proxy's question about an own domain is answered only on this machine
