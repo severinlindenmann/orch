@@ -108,7 +108,8 @@ transcript through `orch workspace companion send` once (`sent.json`). A failed 
 30 min, then an hour before the next try.
 A new ticket orch made is kept in `ticket.json` at once, so a later try after a failed delivery puts the transcript
 on it and never makes a second one; the reason of a failed delivery is kept in `delivery-problem.json` and shown in
-Recordings ("Not on Pilatus yet: …") until a try goes through (ORCH-3432). A call picked for several workspaces
+Recordings ("Not on Pilatus yet: …") until a try goes through (ORCH-3432). A transcript that goes to a workspace
+on another computer does the same with `send-problem.json` ("Not sent to develop Mac yet: …", ORCH-5635). A call picked for several workspaces
 waits while one of them is not running, rather than going to another one's transcription service.
 `--deliver-once` runs one such round and prints each meeting (tests and support).
 
@@ -165,7 +166,7 @@ Mac uses up. The app looks once a day (ORCH-3044); with the file read, the API's
 a week, so a file that was not updated never hides a newer release for long. The list is asked at once when the
 file is missing or broken; when GitHub refuses that ask, the file's answer stands ("Up to date"), and only when both
 fail the menu says why (no internet, GitHub is busy, could not look) and tries again in an hour. Either way the signature check decides; the inputs come from Proton Pass and are listed at the top of the script.
-Checks: `orch-companion --selftest` (call state machine), `--diagnose [secs]` (every audio process with its bundle
+Checks: `orch-companion --selftest` (call state machine), `--mac-selftest contracts/vectors` (This Mac: crypto, rules, sessions, and requests, cards, ticks and sign-in against a played relay, no network), `--diagnose [secs]` (every audio process with its bundle
 id and microphone state: use it on a Mac with Teams to see which process holds the microphone in a call),
 `--fake-audio` (two sine tones instead of microphone and tap), `--render-ask out.png` / `--render-setup out.png` (the question / the first-run window as a picture, never shown), `--headless --fake-input FILE` with lines
 `<seconds> <bundle-id> on|off` or `<seconds> answer yes|no` or `<seconds> join` (tests; `ORCH_COMPANION_HOME` moves the

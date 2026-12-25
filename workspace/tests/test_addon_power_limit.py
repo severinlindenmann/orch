@@ -56,6 +56,10 @@ OWN_RULE = {
         "one browser broker per ticket (its state file), started by a browse command on that ticket and "
         "waited for until it answers; it ends by itself when idle"
     ),
+    ("browse/src/orch_browse/shared.py", "_spawn"): (
+        "the workspace's one real browser where Services is off (its folder's lock), started when a helper "
+        "attaches and waited for until it answers; it ends by itself when idle and no helper holds a key"
+    ),
     ("pull-requests/src/orch_pull_requests/precheck.py", "_shell"): (
         "the person's own precheck command, waited for (not detached), with a time limit that stops its "
         "whole process group"

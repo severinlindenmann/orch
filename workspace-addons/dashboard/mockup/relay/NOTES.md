@@ -262,3 +262,9 @@ Product-source preview also covers the chosen c305 wording, field errors, dirty 
   messages and files both ways, You may / They may for giving tasks and starting work, last message, Open in Chat) and
   the phones in a row below. Looks: master `widgets.css` `.wsc-*`, gallery "Workspace contact cards". The draft
   folders of ORCH-4219 were never committed and are gone.
+
+## 24 Dec 2026 — the relay gives no answer (ORCH-5125)
+
+`relay.html?state=away`: the status reads "Not reachable", one notice says messages wait and go out by
+themselves, and no workspace or phone card says online or offline. No new component. Mirrors relay_view.py and
+blocks.js (`unreachable`).
