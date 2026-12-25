@@ -8,10 +8,19 @@ import urllib.request
 
 import pytest
 from conftest import write
+from orch import pagesession
 
 from orch_files import cli, extract, index, preview, server, walk
 
 WAIT = 60
+
+
+@pytest.fixture(autouse=True)
+def _vouch_key(monkeypatch):
+    """The workspace's private vouch key, without a real key folder (as in test_server)."""
+    monkeypatch.setattr(
+        pagesession, "vouch_key", lambda root, create=False: "workspace-vouch-key-" + "k" * 30
+    )
 
 
 @pytest.fixture
@@ -26,7 +35,10 @@ def srv(built):
 
 def get(s, path):
     port = s.server_address[1]
-    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers={"Host": f"127.0.0.1:{port}"})
+    signed_in = {pagesession.VOUCH_HEADER: pagesession.vouch_key(s.indexer.root)}
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}", headers={"Host": f"127.0.0.1:{port}", **signed_in}
+    )
     try:
         with urllib.request.urlopen(req, timeout=WAIT) as r:
             return r.status, r.read()
