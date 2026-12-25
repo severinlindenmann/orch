@@ -1104,11 +1104,8 @@ class Scheduler:
                     f"{t.get('id')}: pass failed: {type(error).__name__}: {' '.join(str(error).split())}",
                     flush=True,
                 )
-        started += [t for t in self.start_waits(now, rows) if t not in started]
-        self.own_passes(now, rows)
-        self.doctor_soon(now)
-        self.skill_reviews(now)
-        self.triage(now)
+        # ORCH-6165: what arrived comes first. A helper that ended after asking another workspace is started here
+        # with the answer; continued first (below) it found nothing, and the answer then waited for a later pass
         force = self.wake.is_set()
         self.wake.clear()
         if self._inbox_due(now, force):
@@ -1118,6 +1115,11 @@ class Scheduler:
             started += self.peer_pickups(now, skip=started)
             started += self.released_webhooks(now, skip=started)
             self.sort_guesses()
+        started += [t for t in self.start_waits(now, rows) if t not in started]
+        self.own_passes(now, rows)
+        self.doctor_soon(now)
+        self.skill_reviews(now)
+        self.triage(now)
         started += self.report_tickets(now, skip=started)
         return started
 
