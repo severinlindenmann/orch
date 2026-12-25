@@ -566,13 +566,13 @@ function needQuestionRow(item, fill) {
 // A result to check: the card's own OK word (Close it) answers it through the Review page's path (review.answer, after the
 // same 5 s Undo); Comment opens its card on Review. A card that cannot be closed yet (a question still open) opens there.
 // So does one the card itself would keep working on (ORCH-5634: its suggest is 'no', a step left, a part without proof,
-// no picture of the result): the row says what is left and never offers a one-tap Close it.
+// no picture of the result), or whose pull request is not merged yet (ORCH-5893, 'wait'): the row says what is left and never offers a one-tap Close it.
 function needResultRow(item, fill) {
   const t = ticketOf(item.ticket);
   if (!t) return null;
   // the card's short need ("A part you asked for may be missing") when it has one; its long ask names Review's buttons
   const id = 'core:review:' + t.id, card = reviewCardOf(id), need = clean(card?.card?.need || '').replace(/\.?$/, '.');
-  const open = card?.card?.suggest === 'no', left = open ? clean(card.card.left?.title || '').replace(/\.?$/, '.') : '';
+  const open = ['no', 'wait'].includes(card?.card?.suggest), left = open ? clean(card.card.left?.title || '').replace(/\.?$/, '.') : '';
   const here = !snapshot && card && !card.card?.blocked && !open && typeof card.digest === 'string';
   const side = here ? [h('div', {'data-result':id, 'data-fill':fill ? '1' : null, 'data-key':'need-close-' + id}),
     h('a', {className:'btn outline sm', href:needAddress(id), 'data-key':'need-comment-' + id}, 'Comment')]
