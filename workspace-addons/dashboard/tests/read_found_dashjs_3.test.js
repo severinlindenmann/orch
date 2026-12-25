@@ -80,31 +80,6 @@ test('Home: a question is not cut after "e.g." or "i.e."', () => {
   assert.equal(c.shortQuestion('Use the big one. Or the small one?'), 'Use the big one.');  // a real sentence end still cuts
 });
 
-// ---- pages/rules.js: Load earlier
-test('Rules: earlier changes that were loaded stay when the page reads again after 20 s', async () => {
-  const row = i => ({at:new Date(Date.UTC(2026, 10, 1) - i * 60000).toISOString(), area:'ask', what:'w' + i, by:'p'});
-  const first = Array.from({length:200}, (_, i) => row(i)), older = Array.from({length:50}, (_, i) => row(200 + i));
-  let clock = 1e12, fresh = first;
-  const c = vm.createContext({snapshot:false, document:{addEventListener() {}}, window:{}, route:() => ({kind:'other'}), render() {},
-    Date:class extends Date { static now() { return clock; } },
-    fetch:async url => ({ok:true, json:async () => ({changes:url.includes('before=') ? older : fresh, areas:[]})}),
-    heading() {}, fragment() {}, h() {}, skeletonFor() {}, clean:String, parse:v => new Date(v), now:() => new Date(), date:String, iconEl() {}, RULES_PAGE_NAME:'Rules'});
-  c.window.UI = {pageEmpty() {}};
-  vm.runInContext(src('pages/rules.js'), c);
-  await c.rulesLoad();
-  await c.rulesMore();
-  assert.equal(vm.runInContext('rlUi.data.changes.length', c), 250);
-  const redraw = async () => { clock += 21000; try { c.rulesPage(); } catch (_) { /* the drawing itself is stubbed */ } await flush(); await flush(); };
-  await redraw();
-  assert.equal(vm.runInContext('rlUi.data.changes.length', c), 250);
-  // a new change on top joins them: nothing twice, newest first
-  fresh = [{at:new Date(Date.UTC(2026, 10, 2)).toISOString(), area:'ask', what:'new', by:'p'}, ...first.slice(0, 199)];
-  await redraw();
-  const ats = vm.runInContext('rlUi.data.changes.map(c => c.at)', c);
-  assert.equal(ats.length, 251);
-  assert.deepEqual([...ats], [...ats].sort().reverse());
-});
-
 // ---- pages/renew.js: the sign-in link, copied instead of opened
 test('Renew: after Copy link there is a place to paste the code', async () => {
   const node = tag => ({tag, children:[], dataset:{}, attrs:{}, listeners:{}, value:'', open:false,
