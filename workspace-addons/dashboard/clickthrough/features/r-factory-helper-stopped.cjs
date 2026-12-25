@@ -4,7 +4,7 @@ module.exports = {
   name: 'Factory: a helper that stopped before the first draft is started again from the order',
   covers: ['run.start'],
   async run({ page, open, reload, act, must, shot, orch, orchAsPerson, addonOn, addonOff, until, slowOk }) {
-    addonOn('factory');
+    await addonOn('factory');
     slowOk(/^\/addon\/factory\/api\/(order\/t_[a-z0-9]+(\/draft\/\d+)?|home)$/);
     await open('#home');
     await until(s => (s.addons || []).some(a => a.name === 'factory'), 'Factory on');
@@ -26,6 +26,9 @@ module.exports = {
     }
     must(order, 'no order was made from the idea');
     const running = () => JSON.parse(orch('run', 'status', order, '--json')).running === true;
+    // the order is there before its helper starts: "not running" counts as ended only after the start was seen
+    for (let i = 0; i < 30 && !running(); i++) await page.waitForTimeout(500);
+    must(running(), 'the stand-in helper did not start on the new order');
     for (let i = 0; i < 90 && running(); i++) await page.waitForTimeout(1000);   // it ends by itself, without a draft
     must(!running(), 'the stand-in helper did not end');
 
