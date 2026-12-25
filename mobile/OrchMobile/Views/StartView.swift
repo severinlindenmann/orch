@@ -40,7 +40,7 @@ struct StartView: View {
                             .accessibilityIdentifier("start-empty")
                     }
                     TapProblemLine()
-                    ForEach(rows) { row in hideable(row).transition(.opacity.combined(with: .move(edge: .leading))) }
+                    ForEach(rows) { row in hideable(row).transition(.opacity) }
                     if !away.isEmpty { awayList }
                     if StartRules.showsPrivateHint(reach.filter { dotIds.contains($0.key) }) {
                         Text(StartRules.privateHint).themeFont(13).foregroundStyle(Theme.muted)
