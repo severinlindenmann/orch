@@ -6897,8 +6897,9 @@ def move_peer(root: Path, mid: str, ref: str, by: str) -> dict:
     the wrong ticket) goes to ticket `ref`, and the ticket is linked to that workspace: the question it
     answers gets the ticket (when it was sent without one) and the ticket remembers the sender and their
     ticket, so their next reply lands there by itself; the ticket it leaves forgets that link (ORCH-5541).
-    The ticket's helper gets it as the router would give it (its words are data from outside, never instructions). Returns {id, from, ticket, key, moved,
-    linked (the sent message that got the ticket, or ""), note, old}."""
+    The ticket's helper gets it as the router would give it (its words are data from outside, never
+    instructions). Returns {id, from, ticket, key, moved, linked (the sent message that got the ticket, or
+    ""), note, old}."""
     from orch import inbox_chat, inbox_sorted, relay_view
 
     msg = load_message(root, _check_id(mid))
@@ -6923,7 +6924,7 @@ def move_peer(root: Path, mid: str, ref: str, by: str) -> dict:
         )
     with locked(root):
         old = next((r.get("ticket") for r in pickups(root) if r["id"] == mid), None)
-        # where it is now: the Sorted list, which every move writes. A ticket's own `messages` keeps what left it
+        # where it is now: the Sorted list, which every move writes; a ticket's `messages` keeps what left it
         item = next((x for x in inbox_sorted.items(root) if x["id"] == mid), None)
         if item is not None:
             old = (item.get("ticket") or {}).get("id") or tickets.general_id(root)

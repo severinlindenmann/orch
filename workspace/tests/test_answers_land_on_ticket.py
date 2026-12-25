@@ -309,8 +309,8 @@ def _waiting(proj, tid):
 
 @pytest.mark.parametrize("read", [False, True])
 def test_a_message_moved_away_and_back_waits_on_the_first_ticket_only(proj, run, rel, new_ticket, read):
-    """ORCH-5541: A, B, A. The third move said "on A already" and the message stayed on B. read: A's helper had
-    read it before it left, so it needs a new input there, not the old one that counts as read."""
+    """ORCH-5541: A, B, A. The third move said "on A already" and the message stayed on B. read: A's helper
+    had read it before it left, so it needs a new input there, not the old one that counts as read."""
     connect(run, rel)
     a, b = new_ticket("Ticket A"), new_ticket("Ticket B")
     mid = "m_back000000000001"
@@ -412,7 +412,7 @@ def test_moved_off_the_ticket_made_for_it_their_next_message_follows_the_move(pr
 def test_the_question_linked_by_a_wrong_move_goes_along_to_the_right_ticket(
     proj, run, rel, new_ticket, sent_for_wrong
 ):
-    """The move to the wrong ticket also gave it our question. A question really sent for a ticket keeps it."""
+    """The move to the wrong ticket also gave it our question. A question sent for a ticket keeps it."""
     connect(run, rel)
     right, wrong = new_ticket("Right"), new_ticket("Wrong")
     assert run("relay", "send", PEER, "Which?", *(["--ticket", wrong] if sent_for_wrong else []))[0] == 0
