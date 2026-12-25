@@ -27,6 +27,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from orch import diag, statefile
+from orch.errors import Taken
 
 FILE = "refusals.jsonl"
 ROTATE_BYTES = 1_000_000  # then one older file is kept beside it
@@ -194,7 +195,7 @@ def count(root: Path | None, command: str, e: BaseException | None) -> None:
     """One refused command, written down. Never raises and never waits long: a missed line is no loss.
     `e` None: an add-on's own program refused, which says its reason itself."""
     with contextlib.suppress(Exception):
-        if not diag.enabled(root):
+        if isinstance(e, Taken) or not diag.enabled(root):  # waiting one's turn is no fault
             return
         path = _path()
         if not path.parent.is_dir():
