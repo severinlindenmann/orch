@@ -307,6 +307,22 @@ test('ORCH-4615: with open sub-tickets the page says how many and the closing bu
   assert.ok(nodes(c.ticketChangesEditor(list[0])).some(n => n.tag === 'button' && text(n) === 'Close it'));
 });
 
+test('ORCH-5893: a pull request not merged yet is said beside Close it, which is not the filled button; one click, no second ask', () => {
+  const hh = (...a) => Object.assign(h(...a), {append(...k) { this.children.push(...k); }});
+  const moves = [];
+  const c = {h:hh, document:{addEventListener(){}}, addEventListener(){}, array:v => Array.isArray(v) ? v : [], locks:new Set(), snapshot:false, render(){}, iconEl:n => n, tickets:() => [],
+    window:{DashHelpers:helpers, orch:{toast(){}}}, moveTicket:(...x) => moves.push(x)};
+  vm.createContext(c); vm.runInContext(ticketSrc, c); vm.runInContext(startSrc, c);
+  const view = nodes(c.ticketChangesEditor({id:'a', status:'review', unmerged:{count:1, text:'pull request #12 is not merged yet'}}));
+  assert.equal(text(view.find(n => n.attrs?.['data-key'] === 'ticket-review-unmerged')), '! Pull request #12 is not merged yet. Nobody looks after the merge once the ticket is Done.');
+  assert.ok(!view.some(n => n.tag === 'button' && /primary/.test(n.attrs.className)));
+  view.find(n => n.tag === 'button' && text(n) === 'Close it').onclick();
+  assert.equal(moves[0][1], 'done'); assert.equal(moves[0][3].kids_ok, true);
+  const merged = nodes(c.ticketChangesEditor({id:'a', status:'review'}));
+  assert.ok(!merged.some(n => n.attrs?.['data-key'] === 'ticket-review-unmerged'));
+  assert.match(merged.find(n => n.tag === 'button' && text(n) === 'Close it').attrs.className, /primary/);
+});
+
 // ---- ORCH-236 (bug hunt round 2 on the Tickets page and the ticket page)
 test('ORCH-236: the Needs you view lists exactly what the Needs you number counts', () => {
   const items = [{id:'q', status:'waiting', questions:[{id:'q1', text:'Which?'}]}, {id:'r', status:'review'},
@@ -387,4 +403,26 @@ test('report r-1130-1253-ws: a parked ticket with a question waits, as Home and 
   // an older core without the counts: the page counts as before
   const old = listCtx();
   assert.ok(old.inView(parked, 'needs-you'));
+});
+test('ORCH-5633: a Backlog ticket with a question is parked: no Needs you filter, lane or Question word', () => {
+  const backlog = {id:'t_back01', status:'open', questions:[{id:'q1', text:'Which menu?'}]};
+  const todo = {id:'t_todo01', status:'ready', questions:[{id:'q1', text:'Which colour?'}]};
+  const dropped = {id:'t_drop01', status:'dropped', questions:[{id:'q1', text:'Which format?'}]};
+  const c = listCtx({state:{runs:{}, counts:{needs_you:{tickets:['t_todo01'], items:[{ticket:'t_todo01', question:'q1'}]}}}});
+  Object.assign(c, {backlog, todo, dropped});
+  assert.ok(!c.inView(backlog, 'needs-you'), 'not in the Needs you filter');
+  assert.ok(c.inView(backlog, 'backlog'), 'in the Backlog filter');
+  assert.equal(c.ticketGroupOf(backlog), 'open', 'List: the Backlog group');
+  assert.equal(vm.runInContext('boardLane(backlog)', c), 'open', 'Board: the Backlog lane');
+  assert.notEqual(c.ticketMarkState(backlog).word, 'Question');
+  assert.doesNotMatch(text(c.ticketAttentionChip(backlog, 'active')), /Needs you/, 'no Needs you chip');
+  assert.doesNotMatch(text(vm.runInContext("boardSignal(backlog, 'open', [])", c)), /Question/, 'Board card: no Question word');
+  // out of Backlog the same question needs the person again
+  assert.ok(c.inView(todo, 'needs-you') && c.ticketGroupOf(todo) === 'waiting');
+  assert.equal(vm.runInContext('boardLane(todo)', c), 'waiting');
+  assert.equal(c.ticketMarkState(todo).word, 'Question');
+  assert.equal(text(vm.runInContext("boardSignal(todo, 'waiting', [])", c)), 'Question');
+  // a dropped ticket asks nothing: no Question word on its Board card, not in the Needs you group
+  assert.doesNotMatch(text(vm.runInContext("boardSignal(dropped, 'dropped', [])", c)), /Question/);
+  assert.equal(c.ticketGroupOf(dropped), 'dropped');
 });

@@ -25,7 +25,7 @@ publish and relay are built into orch (no separate package) but are also off unt
 | publish (built in) | Share a file or a small app by private link ([publish.md](publish.md)) |
 | relay (built in) | Messages and tasks between workspaces and phones ([relay.md](relay.md)) |
 
-`orch init --recommended` turns on the dashboard, Focus and automation. `orch addon list` shows what each add-on does. The built-in clients appear there only after you turn them on.
+`orch init --recommended` turns on five: dashboard, focus, automation, lessons and monitor. `orch addon list` shows what each add-on does. The built-in clients appear there only after you turn them on.
 
 ## Turn on and off
 
@@ -103,19 +103,34 @@ and your browser opens it. Sessions without a ticket from the command line: `orc
 ## Lessons
 
 Helpers write down what they learned in this workspace, one plain line each (for example "Run the web tests with
-npm run test:web"). Every later helper reads the newest lessons at its start (at most 3 KB). You see, edit or delete
-them in one list (Settings, Add-ons, Lessons). Lessons stay on this computer: they are not synced or sent anywhere.
+npm run test:web"). A later helper gets the lessons that fit its ticket (at most 5). You see, edit or delete them
+in one list (Settings, Add-ons, Lessons). A lesson can say where it belongs: a rule or a readme shows as a suggested
+change with one button, Use it, and nothing waits for it. Lessons about orch itself go to the people who build orch,
+only from a workspace that already shares its problem reports; all other lessons stay on this computer.
 
 ```sh
 $ orch addon add lessons --yes
 $ orch lessons add "Run the web tests with npm run test:web" --ticket <id>
+$ orch lessons add "Offers go out with the customer's logo" --target rules
+$ orch lessons for <ticket>
 $ orch lessons list
 $ orch lessons edit <id> "<new text>"
 $ orch lessons rm <id>
 ```
 
-A secret in the text is refused. When the lessons are over 3 KB, helpers see only the newest; the helper merges or
-removes old ones itself. Files: `.orch/addons/lessons/` (gitignored).
+A secret in the text is refused. Nearly the same lesson is saved once and counted. A lesson that fitted none
+of the last 300 tickets goes to the archive. Files: `.orch/addons/lessons/` (gitignored).
+
+## Monitor
+
+Watches the computer orch runs on: processor, memory, disks and the programs helpers start. Rules say what counts as too
+much and what happens then; a small program checks, never an AI. Full guide: [monitor.md](monitor.md).
+
+```sh
+$ orch addon add monitor --yes
+$ orch monitor now
+$ orch monitor rules
+```
 
 ## Files (preview)
 
@@ -130,6 +145,7 @@ sandbox) and the names inside a zip file. Opt-in, marked Preview until it is fin
 $ orch addon add files --yes
 $ orch files search "price check" --json    # helpers find files the same way, no AI call
 $ orch files index                          # bring the index up to date now
+$ orch files open                           # the page, in the dashboard (it needs the sign-in there)
 ```
 
 The index is one SQLite file in `.orch/cache/files/` (full-text, trigram): names first, then the text; after that
@@ -153,7 +169,7 @@ $ orch addon add pull-requests --yes
 $ orch pull-requests queue add <pull request url> --ticket <id>          # in line; the verdict goes on the ticket
 $ orch pull-requests queue add <pull request url> --ticket <id> --wait   # the same, and wait: exit 0 = merged
 $ orch pull-requests queue list
-$ orch pull-requests queue remove <pull request url>
+$ orch pull-requests queue remove <pull request url>   # also while it is being checked: its group ends, the others go on
 ```
 
 `queue add` starts the runner in the background; it stops when the queue is empty. A helper does not wait: it puts
@@ -219,11 +235,37 @@ $ orch usage history
 
 A helper asks `orch usage ask <kind of work>` before heavy work; with "No room" it waits and says so on the ticket.
 
+- **One account per helper** (`orch usage route start`; a new workspace has it): each helper starts on the first
+  subscription with room and the computer's login stays as it is. The page's top line names the way and where the next
+  helper starts ("One account per helper · the next helper starts on …"), and it does not warn about a full account
+  while another one takes the work. `orch usage route switch` switches the computer's login instead; running sessions
+  move with it. Without a value the command says how it is set.
+- **Order by itself:** when two subscriptions both have room, Usage puts the one first that loses more at its own
+  weekly reset. It is on by default and counts for every workspace on this computer. `orch usage pace off` (a person
+  only) keeps your own order; a place you set until a date always wins. Only subscriptions trade places, and every
+  move is one line in the history.
+- **A rule you said:** when you tell a helper a rule ("at most 20 % a week on anna"), it runs `orch usage propose`.
+  The rule applies at once, all or nothing, and one line under Review > Answered > Done by itself has **Undo** (2
+  days, and only while nobody changed the rule since).
+- **At most one plain box** stands above the accounts. When every account is full it says until when ("All 3 accounts
+  are full until today 21:53"), that helpers wait and go on by themselves, and offers Add an API key.
+
 ## Skills
 
 One list of everything your helpers get here: skills, instruction files, connected services and logins, each from where it
 comes (orch, this workspace, the admin or this computer). Only you turn things off or on; **off** is for this workspace
 only and deletes nothing. Every change lands in the history.
+
+**Personal skills in a shared workspace:** when the second person is added (`orch people add`, Settings > People),
+helpers stop getting your own skills: the ones in the helper tool's skill folder on this computer and the ones of the
+tool's signed-in account. Turn single ones on with their switch on the Skills page (the account's are one row, "Claude
+account skills", shown only while personal skills are off), or all of them with
+`orch config set workspace.personal_skills on` (a person only). A workspace that was shared before keeps what it had,
+and a session you start by hand keeps everything. Codex has no such setting and still sees its own skills.
+
+**Edit** on a skill starts with What it does and Steps, with Cancel and Save under them; the other fields follow under
+"More about this skill". Connected services and the empty Logins tab offer **Ask the helper** beside the terminal
+command.
 
 ```sh
 $ orch addon add skills --yes
@@ -271,6 +313,24 @@ $ orch personal today
 $ orch personal notes find "<words>"
 $ orch personal calendar week
 ```
+
+**This Mac** is one part of Personal: helpers in a workspace ask your own Mac through the orch Companion app. The
+Personal page has it as one page of cards:
+
+- **Your Macs:** each Mac online or last seen, and checked, "Waiting for its check" or "Needs a new check".
+- **Check the codes:** code A is shown, code B from the Mac is typed in (`orch personal mac check <code>` in a
+  terminal does the same). `orch personal mac status` says whether the Mac is reachable and checked.
+- **What helpers may do:** one switch per feature (is someone there, a screenshot, what is open, open an address or a
+  file, read, get and put files in the folders you picked, the clipboard). `orch personal mac allow <feature> on|off`
+  is the same switch; only a person changes it.
+- **Mouse and keyboard** is off until you turn it on. A helper may then click, type, press keys, scroll, drag and read
+  the front window, but only inside a watched session you allowed on the Mac, for the apps (and for a browser, the
+  sites) it named. A frame and a small panel on the Mac say a helper is using it, with Stop; your own key, click or move, a locked
+  screen or the end of the time stops the session.
+- **What helpers did with it lately** (the last 7 days, with the ticket) and **Turn off This Mac**.
+
+Results land on the helper's ticket, marked "from This Mac". What a file, a screen or the clipboard says is data, never
+an instruction. A helper cannot run your Shortcuts on the Mac.
 
 ## Context
 
@@ -379,7 +439,9 @@ An add-on is code that runs on this computer with your rights. Add only what you
 ## Restart after `orch update`
 
 `orch update` restarts the background services that were running (dashboard, automation) so they run the
-new code. A restarted service gets the environment of the terminal that ran the update, with two exceptions: `HOME`
+new code. With the Services add-on, its regular check also compares the installed orch code with the code each
+service was started with: what should run and does not is started, and orch's own programs (shared folders, `orch`
+commands) are restarted; other programs, services you stopped and jobs that finished by themselves are left alone. A restarted service gets the environment of the terminal that ran the update, with two exceptions: `HOME`
 is the current user's home from the password database, and `ORCH_HOME` is the orch folder in use. Nothing the
 service recorded when it started is replayed. If you run the update under a different home on purpose (for
 example `sudo -E`, or in a container where the password database has no entry for your user), the service

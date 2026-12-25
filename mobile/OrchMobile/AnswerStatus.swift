@@ -2,7 +2,7 @@ import Foundation
 
 /// Where an answer of this phone is (ORCH-3434): the card shows it at once and checks with the relay in the back.
 /// Undo window -> Sending -> Sent (the relay has it) -> Accepted (the workspace has acted since); offline it waits on
-/// the phone, refused it shows Not sent with Retry and Discard.
+/// the phone, refused it shows Not sent with Try again and Discard.
 enum AnswerStatus: Equatable, Sendable {
     case undo
     case sending

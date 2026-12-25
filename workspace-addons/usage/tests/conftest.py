@@ -21,8 +21,9 @@ def pytest_sessionfinish(session, exitstatus):
     check_real_home(session)
 
 
-def switcher_data(active=1, first=(97.0, 80.0), second=(0.0, 78.0), third=(23.0, 44.0)):
-    """What `cswap list --json` answers, with made-up addresses (never real ones)."""
+def switcher_data(active=1, first=(97.0, 80.0), second=(0.0, 78.0), third=(23.0, 44.0), back=None):
+    """What `cswap list --json` answers, with made-up addresses (never real ones). back: when every window starts
+    again; without it fixed times that are over by now."""
 
     def acct(n, addr, org, is_org, h, w):
         return {
@@ -34,8 +35,12 @@ def switcher_data(active=1, first=(97.0, 80.0), second=(0.0, 78.0), third=(23.0,
             "active": n == active,
             "usageStatus": "ok",
             "usage": {
-                "fiveHour": {"pct": h, "resetsAt": "2026-11-16T19:29:59.99+00:00"},
-                "sevenDay": {"pct": w, "resetsAt": "2026-11-18T19:59:59.99+00:00", "willLastToReset": False},
+                "fiveHour": {"pct": h, "resetsAt": back or "2026-11-16T19:29:59.99+00:00"},
+                "sevenDay": {
+                    "pct": w,
+                    "resetsAt": back or "2026-11-18T19:59:59.99+00:00",
+                    "willLastToReset": False,
+                },
             },
             "threshold": 99.9,
             "loginExpiresAt": "2026-11-17T21:03:10Z",
@@ -169,6 +174,11 @@ def switcher(tmp_path, monkeypatch):
             cur = json.loads(answer.read_text())
             act = active if active is not None else cur["activeAccountNumber"]
             data = switcher_data(active=act, **acc)
+            answer.write_text(json.dumps(data), encoding="utf-8")
+
+        @staticmethod
+        def no_accounts():
+            data = {"schemaVersion": 1, "activeAccountNumber": None, "accounts": []}
             answer.write_text(json.dumps(data), encoding="utf-8")
 
         @staticmethod

@@ -135,6 +135,10 @@ pub fn router(app: AppState) -> Router {
             axum::routing::patch(edit_ws).delete(del_ws),
         )
         .route("/admin/api/workspaces/:id/token", post(new_token))
+        .route(
+            "/admin/api/workspaces/:id/connect-code",
+            post(crate::connect::admin_make),
+        )
         .route("/admin/api/workspaces/:id/web-app", put(put_web_app))
         .route("/admin/api/browsers/:id/signout", post(signout_browser))
         .route("/admin/api/old-browser-links", get(old_links))
@@ -341,6 +345,7 @@ async fn signout_browser(
     if !crate::webapp::admin_signout(&c, &app.key, &id)? {
         return Err(not_found("No such browser."));
     }
+    app.notify.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -575,18 +580,14 @@ async fn new_token(
 ) -> Res<Json<Value>> {
     guard(&app, &h)?;
     let token = rand_token("orn_", 32);
-    let n = app.db.lock().unwrap().execute(
-        "UPDATE workspaces SET token_hash=?2, unlinked_at=NULL, idle_warned_at=NULL, linked_at=?3, pending_description=NULL, pending_tags=NULL, pending_at=NULL, pending_rev=NULL, sign_key=NULL, sign_key_at=NULL WHERE id=?1",
-        params![id, token_hash(&token), now()],
-    )?;
-    if n == 0 {
-        return Err(not_found("No such workspace."));
+    {
+        let mut db = app.db.lock().unwrap();
+        let tx = db.transaction()?;
+        if !crate::connect::relink(&tx, &id, &token_hash(&token))? {
+            return Err(not_found("No such workspace."));
+        }
+        tx.commit()?;
     }
-    // a key change waiting for approval belonged to the dropped key
-    app.db
-        .lock()
-        .unwrap()
-        .execute("DELETE FROM sign_key_change WHERE ws=?1", [&id])?;
     let described: bool = app.db.lock().unwrap().query_row(
         "SELECT description_by='admin' AND description<>'' FROM workspaces WHERE id=?1",
         [&id],
@@ -645,6 +646,7 @@ async fn del_ws(
         "DELETE FROM rules WHERE from_id=?1 OR to_id=?1",
         "DELETE FROM assign WHERE ws=?1",
         "DELETE FROM ws_group WHERE ws=?1",
+        "DELETE FROM connect_codes WHERE workspace=?1",
         "DELETE FROM sign_key_change WHERE ws=?1",
         "DELETE FROM sign_key_ended WHERE ws=?1",
         "DELETE FROM webhooks WHERE workspace=?1",
@@ -1169,23 +1171,27 @@ fn save_shared(app: &AppState, kind: &str, name: &str, value: &Value) -> Res<i64
 /// Remove one shared item and its assignments; false when there was none.
 fn remove_shared(app: &AppState, kind: &str, name: &str) -> Res<bool> {
     let c = app.db.lock().unwrap();
-    let affected = shared::assigned_ws(&c, kind, name);
-    let n = c.execute(
+    // ORCH-5033: the item, its assignments and the hint go together or not at all, so a retry finds it again
+    let tx = c.unchecked_transaction()?;
+    let affected = shared::assigned_ws(&tx, kind, name);
+    let n = tx.execute(
         &format!("DELETE FROM {} WHERE name=?1", shared::table(kind)),
         [name],
     )?;
     let legacy = kind == "credentials" && name == shared::MEETING_SERVICE;
     if legacy {
-        crate::transcribe::remove_legacy_service(&c)?;
+        crate::transcribe::remove_legacy_service(&tx)?;
     }
     if n == 0 {
+        tx.commit()?;
         return Ok(false);
     }
-    c.execute(
+    tx.execute(
         "DELETE FROM assign WHERE kind=?1 AND name=?2",
         params![kind, name],
     )?;
-    store::bump_and_hint(&c, &app.key, &affected)?;
+    store::bump_and_hint(&tx, &app.key, &affected)?;
+    tx.commit()?;
     drop(c);
     app.notify.notify_waiters();
     Ok(true)
@@ -1638,9 +1644,11 @@ async fn list_phones(
         });
         let long_ago = now() - 7 * 86400;
         let state_of = |p: &Value| {
-            if p["paired"] != true {
+            // a Mac is only listed after its first sign-in: without a token it is signed out, not waiting (ORCH-4851)
+            let signed_out = p["paired"] != true && p["kind"] == "computer";
+            if p["paired"] != true && !signed_out {
                 "waiting"
-            } else if p["online"] == true {
+            } else if p["online"] == true && !signed_out {
                 "online"
             } else if p["_last"].as_i64().is_none_or(|t| t < long_ago) {
                 "away"
@@ -1840,5 +1848,6 @@ async fn del_phone(
     crate::idle::remember_removed(&c, &id, "admin", None);
     let old = crate::idle::remove_phone(&c, &id)?;
     store::bump_and_hint(&c, &app.key, &old)?;
+    app.notify.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
 }

@@ -83,12 +83,13 @@ def found(root: Path, *, account_home: Path | None = None, environ: dict | None 
 
 def _same(there: dict, row: dict) -> bool:
     """The workspace list has this very server under this name already, blocked tools aside."""
-    mine = {k: v for k, v in (there.get(row["as"]) or {}).items() if k != "blocked_tools"}
+    mine = there.get(row["as"]) or {}
     return bool(mine) and row["entry"] is not None and _shape(mine) == _shape(row["entry"])
 
 
 def _shape(entry: dict):
-    return mcplist.shape(entry)[0]
+    """The server an entry stands for, its blocked tools aside."""
+    return mcplist.shape({k: v for k, v in entry.items() if k != "blocked_tools"})[0]
 
 
 def slug(name: str) -> str:
@@ -108,6 +109,12 @@ def _names(words) -> str:
     return ", ".join(clean[:4]) + (f" and {len(clean) - 4} more" if len(clean) > 4 else "")
 
 
+def _is_address(raw: dict) -> bool:
+    """Whether a tool's entry names an address. An empty value says nothing (plan drops it), so a program
+    with `"url": []` beside it is a program."""
+    return raw.get("url") not in (None, {}, [], "")
+
+
 def plan(root: Path, name: str, raw: dict, env: dict) -> dict:
     """{as, entry, key, need, own_signin, off, dropped, why} for one server of a tool. entry: what the list
     gets, None when it cannot move (why, in plain words). key: {value, header} or {value, env}. need: the name
@@ -122,15 +129,20 @@ def plan(root: Path, name: str, raw: dict, env: dict) -> dict:
         "dropped": sorted(k for k in raw if k in DROPPED),
         "why": None,
     }
-    http = raw.get("url") is not None
+    http = _is_address(raw)
     skip = DROPPED | SWITCHES | (HEADER_KEYS if http else ENV_KEYS)
     if raw.get("tools") == ["*"]:
         skip = skip | {"tools"}
-    limits = {k for k in raw if k in ("tools", "enabled_tools", "disabled_tools")} - skip
-    if limits:
-        # moved without its limit, helpers could use more of the server than the person allowed
+    # tools turned off by their exact names are kept as the entry's blocked tools (ORCH-5410); a list of the
+    # allowed ones is not: moved without it, helpers could use more of the server than the person allowed
+    if {k for k in raw if k in ("tools", "enabled_tools")} - skip:
         out["why"] = "it limits which of its tools may be used, and orch cannot keep that limit yet"
         return out
+    off = mcplist.blocked({"blocked_tools": raw.get("disabled_tools", [])})
+    if off is None:
+        out["why"] = f"it turns tools off, and orch keeps only up to {mcplist.MAX_BLOCKED} exact tool names"
+        return out
+    skip = skip | {"disabled_tools"}
     # an empty value says nothing (one tool writes "env": {}); a key field of the other kind is an odd entry
     entry = {k: v for k, v in raw.items() if k not in skip and v not in (None, {}, [], "")}
     if entry.get("type") in ("streamable-http", "streamable_http"):
@@ -159,6 +171,8 @@ def plan(root: Path, name: str, raw: dict, env: dict) -> dict:
         out["why"] = why
         return out
     out["own_signin"] = out["own_signin"] and not (key or need)
+    if off:
+        entry["blocked_tools"] = off
     out.update(entry=entry, key=key, need=need)
     return out
 
@@ -299,7 +313,7 @@ def public(row: dict) -> dict:
     from orch import inventory
 
     raw = row["raw"]
-    http = raw.get("url") is not None
+    http = _is_address(raw)
     k = row["key"]
     return {
         "name": row["name"],
@@ -346,7 +360,9 @@ def choose(rows: list[dict], name: str, tool: str | None) -> dict:
     first = next((r for r in ok if r["key"] and not r["folder"]), ok[0])
     for r in ok:
         other_key = r["key"] and first["key"] and r["key"] != first["key"]
-        if r["why"] is None and (_shape(r["entry"]) != _shape(first["entry"]) or other_key):
+        # the blocked tools count here: never quietly the tool's entry that blocks fewer
+        differs = r["why"] is None and mcplist.shape(r["entry"])[0] != mcplist.shape(first["entry"])[0]
+        if differs or (r["why"] is None and other_key):
             which = " or ".join(f"--from {t}" for t in sorted({x["tool"] for x in ok}))
             raise Refused(f"{_names([name])} is set up differently in more than one tool. Say which: {which}")
     return first
@@ -400,7 +416,13 @@ def move(
                 f"The blocked tools of {new} in the workspace list cannot be read. Nothing was moved."
             )
         if old and old.get("blocked_tools"):  # moving a server in again never unblocks a tool
-            row["entry"] = {**row["entry"], "blocked_tools": old["blocked_tools"]}
+            both = [*old["blocked_tools"], *row["entry"].get("blocked_tools", [])]
+            row["entry"] = {**row["entry"], "blocked_tools": list(dict.fromkeys(both))}
+            if mcplist.blocked(row["entry"]) is None:
+                raise Refused(
+                    f"{new} would block more than {mcplist.MAX_BLOCKED} tools, and the list holds no more. "
+                    "Nothing was moved."
+                )
         row["own_signin"] = own_signin or row["own_signin"] or (old or {}).get("signin") == "computer"
         if row["own_signin"]:
             row["entry"]["signin"] = "computer"

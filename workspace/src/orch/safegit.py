@@ -436,15 +436,71 @@ def _kill(p, lock) -> bool:
     return ok
 
 
+def _wait_unreaped(p, timeout) -> bool:
+    """Wait until git has ended WITHOUT reaping it, so its process group can still be killed safely
+    afterwards (_kill). True = git has ended (or was reaped by the plain wait below); False = the time ran
+    out. POSIX: os.waitid(WNOWAIT) where Python has it, else a kqueue exit event (macOS before Python 3.13).
+    Windows, and a POSIX with neither: a plain wait, which reaps. There a child git left behind is only
+    stopped when it holds git's output (taskkill cannot walk the tree of a git that is gone)."""
+    pid = getattr(p, "pid", None)
+    if os.name != "nt" and isinstance(pid, int) and pid > 1 and p.returncode is None:
+        end = None if timeout is None else time.monotonic() + timeout
+        if hasattr(os, "waitid"):
+            try:
+                if end is None:
+                    os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+                    return True
+                delay = 0.0005
+                while os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is None:
+                    left = end - time.monotonic()
+                    if left <= 0:
+                        return False
+                    time.sleep(min(delay, left))
+                    delay = min(delay * 2, 0.05)
+                return True
+            except OSError:  # ECHILD: somebody reaped it already; the plain wait below settles it
+                pass
+        else:
+            import select
+
+            if hasattr(select, "kqueue"):
+                try:
+                    kq = select.kqueue()
+                    try:
+                        ev = select.kevent(
+                            pid,
+                            filter=select.KQ_FILTER_PROC,
+                            flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                            fflags=select.KQ_NOTE_EXIT,
+                        )
+                        return bool(
+                            kq.control([ev], 1, None if end is None else max(0.0, end - time.monotonic()))
+                        )
+                    finally:
+                        kq.close()
+                except ProcessLookupError:  # no event for a git that has already ended (it is ours, unreaped)
+                    return True
+                except OSError:
+                    pass
+    try:
+        p.wait(timeout)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
 def _stream(argv, cwd, env_, timeout, data, max_bytes):
     """(rc, stdout, stderr) reading stdout WHILE git runs: past `max_bytes` the child is killed at once
     (rc TOO_LONG); on timeout it is killed and subprocess.TimeoutExpired is raised. stderr is drained on a
     thread and only its first STDERR_KEEP bytes are kept, so a chatty git cannot fill the pipe or memory.
-    Order (portable, nothing platform-specific to wait with): wait for both readers to reach EOF, bounded
-    by the timeout; then ALWAYS kill git's whole process group before git is reaped; then reap. If a reader
-    is still running after that, the call FAILS (124) with no output: data is only returned once every
-    reader is finished. Windows: no Job object; the tree goes with `taskkill /T /F` (full path); without a
-    findable taskkill the call fails closed (124)."""
+    Order: wait for both readers to reach EOF, bounded by the timeout; give git the rest of its time to end
+    by itself, without reaping it (_wait_unreaped); then ALWAYS kill git's whole process group before git
+    is reaped; then reap. So on POSIX nothing git started in its group outlives the call, also after a
+    normal end (what detaches into its own session, like git's background clean-up, is not in the group).
+    If a reader is still running after that, the call FAILS (124) with no output: data is only returned
+    once every reader is finished. Windows: no Job object; after a normal end git is gone and only a child
+    that still holds git's output is stopped (the call then times out); the tree goes with `taskkill /T /F`
+    (full path); without a findable taskkill the call fails closed (124)."""
     p = _spawn(
         argv,
         cwd=cwd,
@@ -504,12 +560,11 @@ def _stream(argv, cwd, env_, timeout, data, max_bytes):
         if not timed_out and not over.is_set():
             # EOF on the pipes is not "git has finished" (a write or merge may still be ending): give git
             # the rest of its time to exit by itself before the kill below
-            try:
-                p.wait(None if end is None else max(0.0, end - time.monotonic()))
-            except subprocess.TimeoutExpired:
+            # (ORCH-5597: without reaping it, or the kill below would skip what git left running)
+            if not _wait_unreaped(p, None if end is None else max(0.0, end - time.monotonic())):
                 timed_out = True
     finally:
-        killed = _kill(p, lock)  # always: also after a normal end, while git is still unreaped
+        killed = _kill(p, lock)  # always: also after a normal end, while git is still unreaped (POSIX)
         with lock:
             try:
                 p.wait(timeout=10)  # never unbounded: a git that survives the kill must not hold the caller
