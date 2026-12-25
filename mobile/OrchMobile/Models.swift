@@ -64,6 +64,8 @@ struct Workspace: Codable, Sendable, Equatable, Identifiable {
     /// pinned in Publish (relay `dashboard_url`, `pins`). nil from an older relay = none.
     var dashboardUrl: String? = nil
     var pins: [WorkspacePin]? = nil
+    /// ORCH-4228: the workspace's open Spaces (relay `spaces`), oldest first. nil from an older relay = none.
+    var spaces: [WorkspaceSpace]? = nil
     /// ORCH-4525: the person hid this workspace from their lists (kept on the relay, the same on every surface).
     /// nil from an older relay = shown, and Hide is not offered.
     var hidden: Bool? = nil
@@ -102,6 +104,7 @@ extension Workspace {
         outdated = try? c.decodeIfPresent(Bool.self, forKey: .outdated)
         dashboardUrl = try? c.decodeIfPresent(String.self, forKey: .dashboardUrl)
         pins = try? c.decodeIfPresent([WorkspacePin].self, forKey: .pins)
+        spaces = (try? c.decodeIfPresent([WorkspaceSpace.Lossy].self, forKey: .spaces)).map(WorkspaceSpace.usable)
         hidden = try? c.decodeIfPresent(Bool.self, forKey: .hidden)
     }
 }
@@ -141,7 +144,7 @@ struct QuestionBody: Codable, Sendable, Equatable {
     var ifWait: String? = nil
     var facts: [String]? = nil
     /// ORCH-4413 (relay-api.md "Questions"): the Space the question's ticket is in. The workspace screen shows the open
-    /// questions of one Space as one row (`SpaceQuestionRules`). Until ORCH-4228 (Spaces on the phone) replaces it.
+    /// questions of a Space inside it (Spaces.swift), or as one row when the workspace sends no Space list (`SpaceQuestionRules`).
     var space: SpaceRef? = nil
 }
 

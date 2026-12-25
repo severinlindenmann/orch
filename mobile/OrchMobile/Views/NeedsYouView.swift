@@ -32,7 +32,10 @@ struct NeedsYouView: View {
                     }
                     if !list.holds.isEmpty {
                         Eyebrow(text: NeedsYouRules.holdsTitle)
-                        ForEach(list.holds) { hold in card(hold).transition(slide) }
+                        ForEach(list.holds) { hold in
+                            HoldCard(hold: hold, onOpen: { open(hold.conversation) }, onWriteOwn: { open(hold.conversation, reply: $0) },
+                                     onOpenArtifact: { openArtifact($0, in: hold.conversation) }).transition(slide)
+                        }
                     }
                     if !list.results.isEmpty {
                         Eyebrow(text: NeedsYouRules.resultsTitle).padding(.top, 8)
@@ -74,12 +77,52 @@ struct NeedsYouView: View {
         if item.kind == ArtifactItem.Kind.link { if let url = item.safeLinkURL { openURL(url) } } else { viewing = item }
     }
 
-    /// "Question · Pilatus · PIL-44" with the ticket's title under it; a tap opens the chat.
-    private func heading(_ kind: String, _ hold: NeedsYouRules.Hold) -> some View {
-        let ticket = hold.conversation.ticket.flatMap { model.ticket(hold.conversation.workspace, $0) }
-        let line = NeedsYouRules.place(kind, workspace: name(hold.conversation.workspace),
-                                       key: hold.item.question?.message.key ?? ticket?.key)
-        return Button { open(hold.conversation) } label: {
+    private func resultCard(_ result: NeedsYouRules.Result) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(NeedsYouRules.place("Result", workspace: name(result.workspace), key: result.key))
+                .themeFont(13).foregroundStyle(Theme.muted)
+            Text(result.title).themeFont(17, .semibold).fixedSize(horizontal: false, vertical: true)
+            Button(NeedsYouRules.openResult) { open(.topic(workspace: result.workspace, ticket: result.ticket)) }
+                .buttonStyle(ChoiceButtonStyle(primary: true))
+                .accessibilityIdentifier("needs-result-\(result.id)")
+        }
+        .cardFrame(waits: false)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// One card that holds up work: "Question · Pilatus · PIL-44" with the ticket's title under it (a tap opens the chat),
+/// then the chat's own card without its frame. On Needs you and in the Needs you part of a Space.
+struct HoldCard: View {
+    let hold: NeedsYouRules.Hold
+    /// Inside its Space: the heading names neither the workspace nor the Space again.
+    var inSpace = false
+    let onOpen: () -> Void
+    let onWriteOwn: (ReplyPreview) -> Void
+    let onOpenArtifact: (String) -> Void
+    @Environment(AppModel.self) private var model
+    @AppStorage("workspaceAliasRevision") private var aliasRevision = 0
+
+    private var chat: ConversationID { hold.conversation }
+    private var ticket: Ticket? { chat.ticket.flatMap { model.ticket(chat.workspace, $0) } }
+    private var name: String { model.workspace(chat.workspace).map { WorkspaceAlias.name(for: $0) } ?? "Workspace" }
+    private var kind: String {
+        if hold.item.command != nil { return "Request" }
+        return hold.item.question?.isAllow == true ? "Permission" : "Question"
+    }
+
+    var body: some View {
+        let _ = aliasRevision
+        VStack(alignment: .leading, spacing: 8) {
+            heading
+            content.environment(\.insideCard, true)
+        }.cardFrame(waits: true).accessibilityElement(children: .contain)
+    }
+
+    private var heading: some View {
+        let key = hold.item.ticketKey ?? ticket?.key
+        let line = NeedsYouRules.place(kind, workspace: inSpace ? "" : name, key: inSpace ? key : hold.space?.name ?? key)
+        return Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(line).themeFont(13, .semibold).foregroundStyle(Theme.warn)
@@ -95,47 +138,20 @@ struct NeedsYouView: View {
         .accessibilityIdentifier("needs-open-\(hold.id)")
     }
 
-    /// One card: the heading, then the chat's own card without its frame.
-    private func card(_ hold: NeedsYouRules.Hold) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            heading(kind(hold), hold)
-            content(hold).environment(\.insideCard, true)
-        }.cardFrame(waits: true).accessibilityElement(children: .contain)
-    }
-
-    private func kind(_ hold: NeedsYouRules.Hold) -> String {
-        if hold.item.command != nil { return "Request" }
-        return hold.item.question?.isAllow == true ? "Permission" : "Question"
-    }
-
-    @ViewBuilder private func content(_ hold: NeedsYouRules.Hold) -> some View {
-        let chat = hold.conversation
+    @ViewBuilder private var content: some View {
         if let command = hold.item.command {
             CommandCardView(card: command, here: command.target == chat.workspace)
         } else if let request = hold.item.request {
             RequestCardView(card: request, onWriteOwn: { r in
-                open(chat, reply: ReplyPreview(messageId: r.id, title: "Answer:", quote: r.title, request: r))
-            }, onOpenArtifact: { openArtifact($0, in: chat) },
-                            attachments: chat.ticket.flatMap { model.ticket(chat.workspace, $0)?.view?.attachments } ?? [])
+                onWriteOwn(ReplyPreview(messageId: r.id, title: "Answer:", quote: r.title, request: r))
+            }, onOpenArtifact: onOpenArtifact, attachments: ticket?.view?.attachments ?? [])
         } else if hold.item.question != nil {
             QuestionCard(item: hold.item, conversationId: chat, onReply: { q in
-                open(chat, reply: ReplyPreview(messageId: q.id, title: "Answering \(name(chat.workspace))", quote: q.message.body.text))
+                onWriteOwn(ReplyPreview(messageId: q.id, title: "Answering \(name)", quote: q.message.body.text,
+                                        answering: inSpace ? q : nil))   // in a Space the message box writes to its lead, not to this ticket
             }, onWriteOwn: { q in
-                open(chat, reply: ReplyPreview(messageId: q.id, title: "Answer:", quote: q.message.body.text, answering: q))
-            }, onOpenArtifact: { openArtifact($0, in: chat) })
+                onWriteOwn(ReplyPreview(messageId: q.id, title: "Answer:", quote: q.message.body.text, answering: q))
+            }, onOpenArtifact: onOpenArtifact)
         }
-    }
-
-    private func resultCard(_ result: NeedsYouRules.Result) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(NeedsYouRules.place("Result", workspace: name(result.workspace), key: result.key))
-                .themeFont(13).foregroundStyle(Theme.muted)
-            Text(result.title).themeFont(17, .semibold).fixedSize(horizontal: false, vertical: true)
-            Button(NeedsYouRules.openResult) { open(.topic(workspace: result.workspace, ticket: result.ticket)) }
-                .buttonStyle(ChoiceButtonStyle(primary: true))
-                .accessibilityIdentifier("needs-result-\(result.id)")
-        }
-        .cardFrame(waits: false)
-        .accessibilityElement(children: .contain)
     }
 }

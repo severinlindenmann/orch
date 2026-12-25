@@ -391,6 +391,7 @@ _QUESTION_KEEP = (
     "previews",
     "scope",
     "action",
+    "space",  # ORCH-4228: the Space of the ticket, so the phone shows the question in it
 )
 
 

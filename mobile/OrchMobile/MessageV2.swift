@@ -390,6 +390,11 @@ struct RequestCard: Codable, Equatable, Sendable, Identifiable {
     }
     /// The ticket file that shows an option (`body.previews`, as on the older card).
     func previewId(for option: Option) -> String? { message.raw["body"]?["previews"]?[option.label]?.string }
+    /// The Space the question's ticket is in (`body.space`, as on the older card; ORCH-4228).
+    var space: SpaceRef? {
+        guard let s = message.raw["body"]?["space"], let id = s["id"]?.string, let name = s["name"]?.string else { return nil }
+        return SpaceQuestionRules.usable(SpaceRef(id: id, name: name))
+    }
     /// Counts as a question that needs the person's OK (ORCH-5781): open, and no review round (the Review bar has those)
     /// or offer to make a ticket.
     var needsOK: Bool { !isReview && message.raw["body"]?["proposal"] == nil && isOpen }

@@ -207,6 +207,8 @@ struct ConversationInputs: Sendable {
     /// Requests and notes a workspace sent to its person through the feed (§12.1).
     var requests: [RequestCard] = []
     var notes: [V2Message] = []
+    /// "<workspace>|<ticket>" of every Space's chat (ORCH-4228): it is in its Space, never a row among the chats.
+    var spaceChats: Set<String> = []
 }
 
 extension ReadState {
@@ -589,7 +591,7 @@ enum ConversationBuilder {
     static func topics(workspace ws: String, _ d: ConversationInputs, read: ReadState) -> [TopicSummary] { topics(workspace: ws, d, read: read, prepare(d)) }
     static func topics(workspace ws: String, _ d: ConversationInputs, read: ReadState, _ p: Prepared) -> [TopicSummary] {
         var out: [TopicSummary] = []
-        for t in p.workspaceTickets[ws] ?? [] {
+        for t in p.workspaceTickets[ws] ?? [] where !d.spaceChats.contains(ws + "|" + t.ticket!) {
             let id = ConversationID.topic(workspace: ws, ticket: t.ticket!)
             let its = items(id, d, p)
             if its.isEmpty, d.erased[ReadState.key(id)] != nil { continue }   // deleted on this phone, nothing new since

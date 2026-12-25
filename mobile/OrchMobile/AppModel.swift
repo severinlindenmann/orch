@@ -39,7 +39,16 @@ final class AppModel {
     /// Perf tests: forget the per-workspace summaries too, so the next read is a full rebuild.
     func dropSummaryMemoForTests() { summaryMemo = [:]; summaryKeys = WorkspaceSummaryKey.Memo(); ticketsMemo.drop(); contentRevision &+= 1 }
     #endif
-    private(set) var workspaces: [Workspace] = [] { didSet { contentRevision &+= 1; rebuildGroups() } }
+    private(set) var workspaces: [Workspace] = [] { didSet { contentRevision &+= 1; rebuildGroups(); rememberSpaceChats() } }
+    /// "<workspace>|<ticket>" of every Space chat this phone was told of: also after the Space is finished and left the
+    /// list its chat never turns into a ticket row (ORCH-4228).
+    private(set) var spaceChats = Set(UserDefaults.standard.stringArray(forKey: "spaceChats") ?? []) { didSet { contentRevision &+= 1 } }
+    private func rememberSpaceChats() {
+        let all = spaceChats.union(SpaceRules.chatKeys(workspaces))
+        guard all != spaceChats else { return }
+        spaceChats = all
+        UserDefaults.standard.set(all.sorted(), forKey: "spaceChats")
+    }
     /// Workspace id -> when it was last heard from (ORCH-4238). It moves with every read of the list, so it is kept apart
     /// from `workspaces`: there it emptied all prepared data and redrew every screen once a minute. Read `lastSeen(of:)`;
     /// the `lastSeen` inside `workspaces` is the one from its last other change.
@@ -588,10 +597,10 @@ final class AppModel {
     /// Everything the chat views draw from.
     var chatData: ChatData { cached(\.chatData) { buildChatData() } }
     private func buildChatData() -> ChatData {
-        ChatData(workspaces: workspaces, messages: messages, tickets: tickets,
+        ChatData(workspaces: workspaces, messages: messages, tickets: tickets.filter { !isSpaceChat($0.workspace, $0.ticket) },
                  questions: questionLog.values.sorted { $0.message.createdAt < $1.message.createdAt }.map { $0 }, answers: answers,
                  outbox: outbox.items.filter { $0.kind == .send && $0.text != nil }.map { QueuedText(id: $0.clientId, workspace: $0.workspace, ticket: $0.ticket, text: $0.text ?? "", at: $0.createdAt, phone: $0.phone) },
-                 erased: archive.erased, old: v2.old ?? [:])
+                 erased: archive.erased, old: (v2.old ?? [:]).filter { !spaceChats.contains($0.key) })
     }
     var chatRooms: [RoomRow] { cached(\.rooms, marks: true) { ChatBuilder.rooms(chatData, read: readState) } }
     var totalUnread: Int { chatRooms.reduce(0) { $0 + $1.unread } }
@@ -1434,7 +1443,7 @@ final class AppModel {
             ConversationInputs(workspaces: workspaces, messages: messages, tickets: tickets, questions: chatData.questions, answers: answers,
                                outbox: outbox.items, speak: settings.speak, erased: archive.erased,
                                commands: v2Commands.value(v2.commands), requests: v2Requests.value(v2.requests),
-                               notes: v2Notes.value(v2.notes))
+                               notes: v2Notes.value(v2.notes), spaceChats: spaceChats)
         }
     }
     /// The workspace list: presence, General and topics with status, unread, "Starting topic…".
@@ -1939,7 +1948,7 @@ final class AppModel {
         reads.clear(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)
         UserDefaults.standard.removeObject(forKey: HiddenQuestions.defaultsKey); NotificationCenter.default.post(name: .orchPhoneReset, object: nil)
-        held = [:]; notValid = [:]; needsUpdate = [:]; verdicts.clear(); credentials = nil; invite = nil; inviteState = .none; incomingInvite = nil; inviteNeedsReplacement = false; workspaces = []; questions = []; questionLog = [:]; path = []; messages = []; updates = []; answers = [:]; answerSentAt = [:]; answeredElsewhere = []; answeredElsewhereAt = [:]; takenBackRefused = []; hasLoaded = false
+        held = [:]; notValid = [:]; needsUpdate = [:]; verdicts.clear(); credentials = nil; invite = nil; inviteState = .none; incomingInvite = nil; inviteNeedsReplacement = false; workspaces = []; spaceChats = []; UserDefaults.standard.removeObject(forKey: "spaceChats"); questions = []; questionLog = [:]; path = []; messages = []; updates = []; answers = [:]; answerSentAt = [:]; answeredElsewhere = []; answeredElsewhereAt = [:]; takenBackRefused = []; hasLoaded = false
         pairedWorkspaces = []; lastUpdated = nil; message = nil; transportDown = false; tab = .chats; phase = .onboarding
         forgetWaiting()
     }
