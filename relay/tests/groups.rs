@@ -541,11 +541,7 @@ async fn talk_can_be_limited_for_one_pair_of_a_group() {
     assert_eq!(peers(snap(&t, &a).await), ["Development"]);
     assert_eq!(peers(snap(&t, &b).await), ["Development"]);
     assert_eq!(peers(snap(&t, &c).await), ["Fernscout", "Viki"]);
-    let msg = |to: &Ws| {
-        json!({"schema": "orch.msg/1", "id": "m_limit00000000001", "to": to.id, "type": "text",
-            "body": {"text": "hello"}, "created_at": "2026-12-25T10:00:00Z"})
-    };
-    let (s, v) = t.call(&a, "POST", "/v1/messages", Some(msg(&b))).await;
+    let (s, v) = t.send(&a, &b.id, "text", json!({"text": "hello"})).await;
     assert_eq!(s, 404, "{v}"); // like a workspace it has no rule with: not even its name is revealed
 
     // a pair rule still counts: the limit is about the group only
@@ -553,7 +549,7 @@ async fn talk_can_be_limited_for_one_pair_of_a_group() {
         "delegate": false, "start": false}]});
     let (s, v) = t.admin_json("PUT", "/admin/api/rules", Some(rules)).await;
     assert_eq!(s, 200, "{v}");
-    let (s, v) = t.call(&a, "POST", "/v1/messages", Some(msg(&b))).await;
+    let (s, v) = t.send(&a, &b.id, "text", json!({"text": "hello"})).await;
     assert_eq!(s, 201, "{v}");
     let (s, v) = t
         .admin_json("PUT", "/admin/api/rules", Some(json!({"rules": []})))
