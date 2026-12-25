@@ -495,20 +495,18 @@ final class PerfWorkTests: XCTestCase {
         w.rootViewController = UIHostingController(rootView: ChatsListView().environment(m).environment(HiddenQuestions()))
         w.makeKeyAndVisible(); window = w
         for _ in 0..<50 where PerfCount.value(.listRow) == 0 { try await Task.sleep(for: .milliseconds(100)) }
-        try await settle()
+        // The first list of a fresh app is drawn in more than one go: count only once a whole second drew no row.
+        var rows = -1
+        for _ in 0..<10 where rows != PerfCount.value(.listRow) { rows = PerfCount.value(.listRow); try await Task.sleep(for: .seconds(1)) }
         let listRead = try await work("u_read_mark_list_open") {
             m.markRead(.topic(workspace: wsId(3), ticket: "t_pwork3x3")); try await settle()
         }
-        func row() -> String {
-            guard let s = m.workspaceSummaries.first(where: { $0.id == wsId(0) }) else { return "no row" }
-            return "at=\(s.lastAt ?? "-") unread=\(s.unread) line=\(WorkspacesListRules.preview(s).text.prefix(30)) order=\(m.workspaceSummaries.map { String($0.id.suffix(1)) }.joined())"
-        }
-        let rowBefore = row()
-        box!.insert(try newMessage(4))
+        // A chat with a ticket (its question made one): the list shows only those, the big chat above has none.
+        let words = "The new line of the first workspace"
+        box!.insert(try sealedMessage(10_004, workspace: 0, ticket: "t_pwork0x0", minutesAgo: 0, words: words))
         let listNew = try await work("v_new_message_list_open") { await m.refresh(retry: false, quiet: true); try await settle() }
-        let rowAfter = row()
-        try await Task.sleep(for: .seconds(2))
-        print("PERFROW before \(rowBefore) | after \(rowAfter) | rows drawn 2 s later: \(PerfCount.value(.listRow))")
+        let shown = try XCTUnwrap(m.workspaceSummaries.first { $0.id == wsId(0) })
+        XCTAssertEqual(WorkspacesListRules.preview(shown).text, words, "the row has something new to show")
 
         XCTAssertEqual(elsewhere["chat_bodies"], 0, "a read mark in another chat does not redraw the open one")
         XCTAssertEqual(elsewhere["bubble_bodies"], 0)
