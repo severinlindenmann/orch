@@ -30,6 +30,9 @@ SAFETY_AGE = 120.0
 # 3 s keeps the 120 s. A changed file or a click still builds at once. 40, not 20 (ORCH-5790): with nothing going on
 # this refresh alone was half of what all of orch may use at rest.
 SAFETY_COST = 40
+# ... and 1/IDLE_SAFETY_COST once nobody clicked for IDLE_AFTER seconds (ORCH-5790): with nothing changed, this
+# refresh was nearly all the dashboard did at rest. The next click is back at SAFETY_COST.
+IDLE_SAFETY_COST = 100
 # rest between two background builds: helpers that change files every second do not keep a build running
 # without a pause (one build is a dozen `orch` processes)
 MIN_GAP = 0.5
@@ -302,8 +305,9 @@ class StateCache:
         return bool(tickets) and seen == tickets
 
     def _safety_age(self):
-        """How old the copy may get with a watcher and no change: SAFETY_AGE, longer after a costly build."""
-        return max(SAFETY_AGE, SAFETY_COST * self.took)
+        """How old the copy may get with a watcher and no change: SAFETY_AGE, longer after a costly build and longer
+        still while nobody uses the page."""
+        return max(SAFETY_AGE, (IDLE_SAFETY_COST if self.idle() else SAFETY_COST) * self.took)
 
     def _store(self, state, sig, began=None, addons=None, gen=None):
         with self.lock:

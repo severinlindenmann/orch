@@ -1560,10 +1560,10 @@ def _hidden_files(root: Path) -> list[Path]:
     try:
         from orch import ticketindex
 
-        rows = ticketindex.rows(root, include_hidden=True)
+        hidden, _unknown = ticketindex.hidden_or_unknown(root)  # copies no row (ORCH-5790)
     except Exception:  # noqa: BLE001 - no index (or a broken one): every file, as before
         return _json_files(folder)
-    names = sorted(f"{r['id']}.json" for r in rows if r.get("hidden") and isinstance(r.get("id"), str))
+    names = sorted(f"{tid}.json" for tid in hidden)
     return [p for p in (folder / n for n in names) if p.is_file() and not p.is_symlink()]
 
 
