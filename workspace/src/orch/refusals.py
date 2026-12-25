@@ -15,6 +15,7 @@ ORCH-4728).
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import hashlib
 import json
@@ -31,6 +32,8 @@ from orch import diag, statefile
 FILE = "refusals.jsonl"
 ROTATE_BYTES = 1_000_000  # then one older file is kept beside it
 TEXT_MAX = 240
+TYPED_MAX = 200  # one refused command's shape
+TYPED_SHOWN = 3  # the most common shapes of one refusal
 DAYS = 30
 TOLD = "refusals-told.json"  # in the orch home: refusal -> its number when it was reported
 DUE_TIMES, DUE_TICKETS = 5, 3  # so often, on so many tickets: a fault of orch, not of one helper
@@ -190,7 +193,51 @@ def _ticket_mark(root: Path | None, ticket: str) -> str:
     return hashlib.sha256(f"{os.path.realpath(root)}\0{ticket}".encode()).hexdigest()[:12]
 
 
-def count(root: Path | None, command: str, e: BaseException | None) -> None:
+def shape(parser: argparse.ArgumentParser, argv: list[str]) -> str:
+    """The typed command in orch's own words only: command words, option names and fixed choices (and the kind
+    in `--on pr:…`). Every other word, which may be a name, a path or a text, is "…" (ORCH-6114). No "…"
+    follows an option's name: the secret check reads `--token …` as a token and refuses the report."""
+    out, node, taking = ["orch"], parser, None  # taking: the option that reads the next word
+
+    def word(value: str, action) -> str:
+        if action is not None and action.choices and value in action.choices:
+            return value
+        kind = re.match(r"(pr|ticket|question):", value)
+        return kind[0] + "…" if kind and action is not None and "--on" in action.option_strings else "…"
+
+    for a in argv:
+        flag, eq, value = a.partition("=")
+        action = node._option_string_actions.get(flag) if a.startswith("-") else None
+        sub = next((x for x in node._actions if isinstance(x, argparse._SubParsersAction)), None)
+        if a == "--":  # all after it is another program's command line
+            out += ["--", "…"]
+            break
+        if action is not None:
+            out.append(flag)
+            if eq:
+                out.append(word(value, action))
+            taking = action if not eq and action.nargs != 0 else None
+        elif taking is not None and not a.startswith("-"):
+            out.append(word(a, taking))
+            if taking.nargs not in ("*", "+"):
+                taking = None
+        elif sub is not None and a in sub.choices:
+            out.append(a)
+            node = sub.choices[a]
+        else:
+            fixed = [x for x in node._actions if not x.option_strings and x.choices and x is not sub]
+            out.append(next((a for x in fixed if a in x.choices), "…"))
+    text = re.sub(r"…(?: …)+", "…", " ".join(out))
+    text = re.sub(r"(?<!\S)(--?[A-Za-z][\w-]*) …(?!\S)", r"\1", text)
+    return text if len(text) <= TYPED_MAX else text[: TYPED_MAX - 1].rstrip() + "…"
+
+
+def count(
+    root: Path | None,
+    command: str,
+    e: BaseException | None,
+    typed: tuple[argparse.ArgumentParser, list[str]] | None = None,
+) -> None:
     """One refused command, written down. Never raises and never waits long: a missed line is no loss.
     `e` None: an add-on's own program refused, which says its reason itself."""
     with contextlib.suppress(Exception):
@@ -205,6 +252,9 @@ def count(root: Path | None, command: str, e: BaseException | None) -> None:
             "cmd": command[:60],
             "text": template(e) if e is not None else None,
         }
+        if typed is not None:
+            with contextlib.suppress(Exception):  # without its shape the refusal still counts
+                row["typed"] = shape(*typed)
         if ticket := os.environ.get("ORCH_TICKET"):  # a helper's run: which refusals repeat on one ticket
             row["ticket"] = _ticket_mark(root, ticket)
         data = (json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8")
@@ -271,9 +321,26 @@ def due(limit: int = 3) -> list[dict]:
             and r["times"] >= max(DUE_TIMES, 2 * told.get(r["text"], 0))
             and r["tickets"] >= DUE_TICKETS
         ][:limit]
+        out = [{**r, "typed": _typed_of(r["text"])} for r in out]
         if out:
             _save_told(path, {**told, **{r["text"]: r["times"] for r in out}})
     return out
+
+
+def _typed_of(text: str) -> list[str]:
+    """The most common command shapes that met this refusal, each with its number."""
+    seen = Counter(
+        r["typed"] for r in _rows(DAYS) if r.get("text") == text and isinstance(r.get("typed"), str)
+    )
+    return [f"{n}x {line}" for line, n in seen.most_common(TYPED_SHOWN)]
+
+
+def typed_said(rows: list[dict]) -> str | None:
+    """The refused commands of the refusals in a report, or None for rows written without them."""
+    out = [
+        f"Refused commands for: {r['text'][:100]}\n" + "\n".join(r["typed"]) for r in rows if r.get("typed")
+    ]
+    return "\n\n".join(out) or None
 
 
 def untold(rows: list[dict]) -> None:
