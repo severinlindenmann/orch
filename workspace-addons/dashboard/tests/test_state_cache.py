@@ -655,7 +655,8 @@ def test_a_copy_kept_before_an_add_on_was_added_or_removed_is_never_served(ws):
     assert state_cache.read_saved(ws)["state"]["rev"] == "new"
 
 
-def test_a_copy_built_before_an_add_on_was_added_is_never_served(ws, monkeypatch):
+@pytest.mark.parametrize("in_background", [False, True])
+def test_a_copy_built_before_an_add_on_was_added_is_never_served(ws, monkeypatch, in_background):
     """`orch addon add dashboard` starts the dashboard, and `orch addon add automation` comes while its first build
     runs or before the copy is written: the copy has the old tabs, so it carries the add-ons of its build (e2e A8)."""
     on = ws / ".orch" / "addons.json"
@@ -667,9 +668,12 @@ def test_a_copy_built_before_an_add_on_was_added_is_never_served(ws, monkeypatch
 
     monkeypatch.setattr(state_cache, "load_state", build)
     cache = state_cache.StateCache(ws, "orch")
-    cache.get(request=False)
+    if in_background:
+        cache.kick()  # the builder's own way to store a build (_store_build)
+    else:
+        cache.get(request=False)
     until = time.monotonic() + 5
-    while cache.saving and time.monotonic() < until:
+    while (cache.saving or not state_cache._saved_path(ws).is_file()) and time.monotonic() < until:
         time.sleep(0.01)
     assert state_cache._saved_path(ws).is_file()
     assert state_cache.read_saved(ws) is None
