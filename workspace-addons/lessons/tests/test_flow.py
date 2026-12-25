@@ -334,9 +334,9 @@ def test_repeated_refusals_are_reported_with_the_next_lesson(cli, ws, monkeypatc
     fail.append(False)
     jrun(cli, "add", "Parking tickets are paid at the desk.")
     jrun(cli, "add", "Plants get water on every Monday.")
-    assert sent == ["Refused again and again: 7 times (5 by helpers, on 4 tickets): Ticket … is closed."] * 2 and back == [
-        row
-    ]
+    assert sent == [
+        "Refused again and again: 7 times (5 by helpers, on 4 tickets): Ticket … is closed."
+    ] * 2 and back == [row]
     text = view.build(ws)["blocks"][-1]["text"]
     assert text == "Last 7 days: 3 new, 9 refused commands, 1 sent to orch."
 

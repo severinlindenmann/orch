@@ -303,7 +303,8 @@ def summary(days: int = DAYS, limit: int = 10) -> dict:
     for r in _rows(days):
         at, cmd, text = r["at"], str(r["cmd"]), r.get("text")
         key = str(text) if text else f"(orch {cmd} says why itself)"
-        g = groups.setdefault(key, {"times": 0, "ws": set(), "tickets": set(), "by_helpers": 0, "cmds": Counter(), "last": at})
+        new = {"times": 0, "by_helpers": 0, "ws": set(), "tickets": set(), "cmds": Counter(), "last": at}
+        g = groups.setdefault(key, new)
         total += 1
         g["times"] += 1
         g["cmds"][cmd] += 1
