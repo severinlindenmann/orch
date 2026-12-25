@@ -37,7 +37,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from orch import history, inbox_sorted, tickets
-from orch.errors import Refused
+from orch.errors import LockBusy, Refused
 from orch.text import clean_untrusted
 
 OWN = ("computer", "phone")  # a person's own ways in: may name a ticket and start work
@@ -353,9 +353,13 @@ def drop(
             msg["ticket"] = _msg_ticket
         _write_message(root, msg)
         if again and rows[mid].get("reason") not in BIN:
-            inbox_sorted.place(root, {**rows[mid], **line}, None, "drop", by=by)
+            saved = inbox_sorted.place(root, {**rows[mid], **line}, None, "drop", by=by)
         else:
-            inbox_sorted.add_drop(root, line)
+            saved = inbox_sorted.add_drop(root, line)
+        if saved is None and (again or mid not in _rows(root)):
+            # the list was busy or could not be written: no row, so the item shows nowhere. Said as it is
+            # (the sender, or the next relay pull, tries again; the files written above are taken as a retry)
+            raise LockBusy("The Inbox is busy right now: this was not saved. Try again in a moment.")
         out.append({"id": mid, "new": True, **({"name": name} if name else {})})
     res: dict = {"batch": batch, "source": source, "items": out}
     if tid:

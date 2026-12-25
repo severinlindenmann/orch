@@ -168,7 +168,7 @@ def _shape(server: dict) -> tuple[dict | None, str | None]:
             return None, "its address is not an https address"
         if "$" in url:  # the tool fills ${VAR} from the run's settings: it could carry another server's key
             return None, "its address holds a $ (a variable the tool would fill)"
-        out = {"url": url}
+        out = {"url": url.strip()}  # as the sign-in is bound to it (mcpsignin.where)
         if server.get("type") in ("sse", "http"):
             out["type"] = server["type"]
         return out, None
@@ -193,8 +193,12 @@ def _shape(server: dict) -> tuple[dict | None, str | None]:
 
 
 def _https(url: str) -> bool:
+    u = url.strip()
+    if re.search(r"\s", u):  # a blank inside: no program opens it
+        return False
     try:
-        parts = urlsplit(url.strip())
+        parts = urlsplit(u)
+        _ = parts.port  # a port that is no port raises here
     except ValueError:
         return False
     return parts.scheme == "https" and bool(parts.hostname) and not parts.username and not parts.password
