@@ -913,6 +913,7 @@
   "ticket_fields_section": null,
   "ticket_links": [],
   "ticket_panel": [],
+  "ticket_text": false,
   "ticket_view": [],
   "version": "0.1.0"
  },
