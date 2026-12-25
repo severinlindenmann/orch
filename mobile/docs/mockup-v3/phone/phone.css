@@ -723,3 +723,18 @@ body.d2516a.w-desk .w-dright .w-readfoot{background:var(--sidebar)}
 body.d2516a.w-desk button.w-dswitch{min-height:0;min-width:0}
 body.d2516a .w-dgrid.w-dwide{grid-template-columns:clamp(280px,22vw,360px) minmax(0,1fr) 560px}
 @media(min-width:1600px){body.d2516a.w-desk .w-bb{max-width:820px}body.d2516a.w-desk .w-bb.w-mdbb{width:820px}body.d2516a.w-desk .w-dcol{max-width:1040px}}
+
+/* ORCH-5922: the bottom bar, the Needs you cards and a workspace's pinned row */
+body.d2516a .w-tabs{display:flex;justify-content:space-around;padding:8px 8px 22px;background:var(--surface);border-top:1px solid var(--border)}
+body.d2516a .w-tabs a{display:flex;align-items:center;gap:6px;min-height:44px;color:var(--muted);font-size:14px}
+body.d2516a .w-tabs a.on{color:var(--brand)}
+body.d2516a .w-need{padding:14px;display:flex;flex-direction:column;gap:6px}
+body.d2516a .w-need>a{display:flex;flex-direction:column;gap:4px;color:var(--text)}
+body.d2516a .w-needbtns{display:flex;flex-wrap:wrap;gap:8px}
+body.d2516a .w-needh{margin:18px 16px 0;font-size:13px;color:var(--muted);text-transform:uppercase}
+body.d2516a .w-pins{display:flex;gap:8px;overflow-x:auto;padding:4px 16px 8px}
+body.d2516a .w-need.w-holds{border:1px solid var(--warning)}
+body.d2516a .w-needfoot{display:flex;align-items:center;gap:20px;min-height:44px;font-size:15px;color:var(--muted)}
+body.d2516a .w-needfoot a{color:var(--brand)}
+body.d2516a .w-needfoot time{margin-left:auto;font-size:13px}
+body.d2516a .w-needfoot>*{display:block;line-height:44px;min-height:0;height:44px;margin-top:0;margin-bottom:0;padding:0}

@@ -580,3 +580,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   types in Chat to another workspace for no ticket is a chat line there (no ticket, no card, no helper; Move makes
   a ticket), or the answer to the one ticket that waits for it; an answer never makes a ticket. A helper's text, a
   file and a handed-over task stay requests with their card. No switch (`docs/relay.md`).
+- 2026-12-25 (ORCH-5922, owner pick A on card 2 of ORCH-5778): **the phone's first place is Needs you.** The bottom
+  bar is Needs you, Workspaces, Inbox. It lists every workspace's questions, then results to check, and questions are
+  answered on the card. It replaces the Start tab (ORCH-3542 D1: pins and dashboard are a row on the workspace's
+  screen; the phone no longer hides workspaces) and the filters of a long Workspaces list (ORCH-3434 B).

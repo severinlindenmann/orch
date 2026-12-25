@@ -1,3 +1,9 @@
+# 25 Dec Needs you, the first place in the bottom bar (ORCH-5922)
+- Bottom bar: **Needs you** (with a count), Workspaces, Inbox. The app opens on Needs you. The Start tab is gone.
+- Needs you lists every workspace's questions, requests and commands under **Holds up work** (oldest first), then **Results to check**. A question is answered on its card and the card slides out; "Open the result" opens the ticket, where Accept and Ask for changes are. Empty: "Nothing needs you."
+- A workspace's dashboard and pinned pages are one row on its screen. Hiding a workspace from Start is no longer on the phone.
+- The All / Needs your OK / Unread filters of a long Workspaces list are gone; the slim rows from six workspaces on stay.
+
 # 24 Dec One word: Try again and Confirm (ORCH-5420)
 - A message that was not sent offers **Try again** and Discard (was Retry); the file viewer's button says **Confirm publishing** (was Approve publishing).
 
