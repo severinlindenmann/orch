@@ -97,11 +97,11 @@
   const FILE_WHY = {
     secret: 'It may hold a password or key, so it stays on the computer.', size: 'It is too big to send. Open it on the computer.',
     unreadable: 'This kind of file stays on the computer.', old: 'This computer needs a newer orch to send it.',
-    gone: 'This file is no longer on the ticket.', silent: 'Computer not reachable. Try again.',
+    gone: 'This file is no longer on the ticket.', silent: 'Computer not reachable. Try again.', relay: 'This relay needs an update to send single files.',
   };
   // What the browser plays itself: [kind, type] by the file's name.
   const MEDIA = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav' };
-  function mediaOf(name) { const type = MEDIA[String(name || '').split('.').pop().toLowerCase()]; return type ? [type.split('/')[0], type] : null; }
+  function mediaOf(name) { const ext = String(name || '').split('.').pop().toLowerCase(), type = Object.hasOwn(MEDIA, ext) && MEDIA[ext]; return type ? [type.split('/')[0], type] : null; }
 
   // One name for the click that puts something live, as on the Review page (review.js liveWord, ORCH-4896). Only the
   // word that shows: the answer that is sent keeps the card's own label.

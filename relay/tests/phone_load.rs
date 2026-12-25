@@ -5,6 +5,7 @@ mod common;
 use common::*;
 use serde_json::json;
 
+const OTHER: &str = "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0e";
 const CID: &str = "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d";
 
 #[tokio::test]
@@ -87,15 +88,15 @@ async fn a_tapped_file_rides_beside_load_and_never_alone() {
     for (why, body) in [
         (
             "without load",
-            json!({"to": w.id, "client_id": CID, "ticket": "t_q3sum1", "load_file": file}),
+            json!({"to": w.id, "client_id": OTHER, "ticket": "t_q3sum1", "load_file": file}),
         ),
         (
             "beside a text",
-            json!({"to": w.id, "client_id": CID, "ticket": "t_q3sum1", "text": "hi", "load_file": file}),
+            json!({"to": w.id, "client_id": OTHER, "ticket": "t_q3sum1", "text": "hi", "load_file": file}),
         ),
         (
             "a path",
-            json!({"to": w.id, "client_id": CID, "ticket": "t_q3sum1", "load": true, "load_file": {"name": "a", "path": "/a"}}),
+            json!({"to": w.id, "client_id": OTHER, "ticket": "t_q3sum1", "load": true, "load_file": {"name": "a", "path": "/a"}}),
         ),
     ] {
         let (s, v) = t.phone(&p, "POST", "/v1/phone/send", Some(body)).await;

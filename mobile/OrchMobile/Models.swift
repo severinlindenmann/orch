@@ -841,7 +841,16 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
         var size: Int? = nil
         var at: String? = nil
         var why: String = "kind"
+
+        /// ORCH-5924/5925: a tap fetches it from the computer. One the check of the computer keeps back (it may hold a
+        /// password, nothing can read it) stays there; the row says why.
+        var canFetch: Bool { why != "secret" && why != "unreadable" && (size ?? 0) <= SendRequest.maxBlobBytes }
+        /// The name in a message as something to tap (`ArtifactMentions`), like the files that are here.
+        var mention: Attachment { Attachment(kind: "away", name: name, size: size, at: at) }
+        var id: String { mention.id }
     }
+    /// The files a message may name: the ones that are here first, then the ones a tap fetches.
+    var tappable: [Attachment] { attachments + away.filter(\.canFetch).map(\.mention) }
 
     init(title: String? = nil, status: String? = nil, agent: String? = nil, summary: String? = nil, checklist: [Task] = [],
          running: Bool? = nil, started: Bool? = nil, attachments: [Attachment] = [], historyTail: [Line] = [], refs: [TicketRef] = [], results: [TicketResult] = [], light: Bool? = nil,
@@ -1206,6 +1215,9 @@ struct SendRequest: Codable, Sendable, Equatable {
     var move: ItemMove? = nil
     /// Load on open (ORCH-3541): the person opened this ticket; the workspace sends its full page. Only with a ticket.
     var load: Bool? = nil
+    /// The one file of that ticket the person tapped (ORCH-5924): its name as the ticket's page wrote it. Only with `load`.
+    var loadFile: LoadFile? = nil
+    struct LoadFile: Codable, Sendable, Equatable { let name: String; var at: String? = nil }
     /// An extra take of the new topic `replyTo` started, sent before its ack (ORCH-3546). Only with replyTo, no ticket, no general.
     var join: Bool? = nil
     /// Send to orch (ORCH-4004): what the person shared from another app goes to the workspace's Inbox, never to a helper
@@ -1238,6 +1250,7 @@ struct SendRequest: Codable, Sendable, Equatable {
             guard j, ticket == nil, general != true, let r = replyTo, r.range(of: "^m_[a-z0-9]{1,32}$", options: .regularExpression) != nil,
                   move == nil, load == nil, feedback == nil, team == nil, humanReview == nil else { throw Problem.badJoin }
         }
+        if let f = loadFile, load != true || f.name.isEmpty || f.name.count > 255 { throw Problem.badLoad }
         if let l = load {
             guard l, let t = ticket, t.range(of: "^t_[a-z0-9]{6,16}$", options: .regularExpression) != nil, general != true,
                   replyTo == nil, text == nil, attachments == nil, voice == nil, location == nil, feedback == nil, team == nil,

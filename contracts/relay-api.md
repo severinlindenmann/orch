@@ -806,8 +806,10 @@ only when tapped (`GET /v1/phone/blobs/<id>`).
 **PDF, video, sound, Office and zip files, and pictures the check cannot read whole (ORCH-5925, owner 25 Dec):** the inside of
 these cannot be checked for passwords; what is readable in them is (the check of a file sent directly, also inside a zip).
 They are on a `ticket_view` only when it goes to the person's own signed-in devices: to one `ph_…` of the workspace, or through
-a relay that serves §12 (`person`). Never on a page a group, another workspace or a subscriber gets. Over 8 MB they go only on a
-tap.
+a relay that serves §12 (`person`). Never on a page a group, another workspace or a subscriber gets. Over 4 MB they go only on a
+tap. The file must be what its extension says (its first bytes); any other stays `unreadable`. "Own signed-in devices" are
+all devices paired with the workspace, as for every page and whole link (ORCH-3539): two people who pair their phones with
+one workspace see the same tickets and files.
 **A tap on a name (ORCH-5924):** the phone sends the same load with `load_file: {name, at?}`, the row's own values. The
 workspace looks among the ticket's own files for that name (never a path), and answers with the full page, quiet as every
 load: the file is its first attachment, or an `away` row says why it may not go (`secret`, `size` over 25 MB, `unreadable`).

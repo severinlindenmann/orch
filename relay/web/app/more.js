@@ -394,8 +394,8 @@
     const rows = Array.isArray(v.away) ? v.away : [], rest = (v.files_total || 0) - (v.attachments || []).filter((a) => a.blob_id).length - rows.length;
     if (!rows.length) return '';
     const row = (f, i) => {
-      const s = FILE_ASKED.get(rowKey(t, f)), never = f.why === 'secret' || f.why === 'unreadable';
-      const words = s === 'wait' ? 'Fetching it from the computer…' : R.FILE_WHY[s || (never ? f.why : '')] || 'On the computer · tap to open';
+      const s = FILE_ASKED.get(rowKey(t, f)), huge = f.size > 25 * 1024 * 1024, never = f.why === 'secret' || f.why === 'unreadable' || huge;
+      const words = s === 'wait' ? 'Fetching it from the computer…' : R.FILE_WHY[s || (huge ? 'size' : never ? f.why : '')] || 'On the computer · tap to open';
       return `<button type="button" class="file-chip msg-file" data-fetch="${i}" data-fetch-ticket="${esc(t.id)}"${never || s === 'wait' ? ' disabled' : ''}${s === 'wait' ? ' aria-busy="true"' : ''}><span class="file-type">${esc((String(f.name).split('.').pop() || 'file').slice(0, 4).toUpperCase())}</span><span class="x-file-words"><strong class="truncate">${esc(f.name)}</strong><span class="meta">${esc(words)}</span></span></button>`;
     };
     return `<section class="x-sec" aria-labelledby="aw-h"><h2 id="aw-h" class="x-h2">On the computer</h2><div class="msg-files">${rows.map(row).join('')}</div>${rest > 0 ? `<p class="meta">${rest} older ${rest === 1 ? 'file is' : 'files are'} only on the computer.</p>` : ''}</section>`;
@@ -425,7 +425,7 @@
         if (Date.now() - seen.at > 8000) return say(R.askedLast(p.view, f));
       }
       say('silent');
-    } catch (x) { say('silent'); if (x instanceof Cut) cut(); }
+    } catch (x) { say(x && x.status === 422 ? 'relay' : 'silent'); if (x instanceof Cut) cut(); }
   }
 
   // ---- location: asked only after a click, sent once ----

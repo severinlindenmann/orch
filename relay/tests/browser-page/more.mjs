@@ -298,7 +298,7 @@ try {
     await sendPage(here, [...names.filter((x) => !here.some((h) => h.name === x)).map((x) => onPc(x)), onPc('keys.txt', 'secret')]);
   };
   await tap('start-page-390.png', png, 'image');
-  await page.waitForFunction(() => { const i = document.querySelector('.x-view-pic'); return i && i.complete && i.naturalWidth > 0; });
+  await page.waitForFunction(() => { const i = document.querySelector('.x-view-pic'); return i && i.complete && i.naturalWidth > 0; }).catch(async (e) => { await shot('files-stuck'); log('STUCK', (await page.locator('#b-thread').innerText()).slice(0, 900)); log(JSON.stringify((await wsCall(dev, 'GET', '/v1/inbox')).items?.length)); throw e; });
   must((await page.locator('#b-thread h1').textContent()) === 'start-page-390.png', 'the picture opens by itself');
   await page.locator('[data-view-close]').click();
   await tap('walk.mp4', Buffer.from('00000018667479706d703432000000006d7034326d703431', 'hex'));

@@ -179,7 +179,7 @@ def test_a_photo_goes_with_its_location(proj, run, new_ticket, conn):
 
 
 def test_a_jpeg_artifact_goes_to_the_own_phones_and_never_into_a_shared_page(proj, run, new_ticket, conn):
-    """ORCH-3689 kept a named JPEG here because the check can't read it whole. Since the owner's pick of 25 Dec
+    """ORCH-3689 kept a named JPEG here because the check can't read it whole. Since the owner's pick (25 Dec)
     (ORCH-5924) it goes to the person's own phones; a page for anyone else still refuses it."""
     data = jpeg_with_exif()
     tid = new_ticket("Site visit")
@@ -570,3 +570,94 @@ def test_two_files_of_one_name_are_told_apart_by_their_time(proj, new_ticket, co
     phone_view.sync_open(proj)
     page = tap(proj, conn, tid, "shot.png", at="2026-12-01T09:00:00Z")
     assert [conn.blobs[a["blob_id"]] for a in page["attachments"]] == [png_with_text()]
+
+
+def test_a_key_under_another_name_stays_on_the_computer(proj, new_ticket, conn):
+    """Only what the extension says goes: a raw key called slides or a key store called PDF is neither."""
+    tid = new_ticket("Names")
+    der = b"\x30\x82\x04\xa3\x02\x01\x00\x02\x82\x01\x01\x00\xff\xfe" + bytes(range(256))
+    for i, name in enumerate(("server.key", "cert.pdf", "store.zip", "memo.mp3", "walk.mp4", "shot.heic")):
+        artifact(proj, tid, name, der)
+        phone_view.sync_open(proj)
+        page = tap(proj, conn, tid, name, f"m_{i}")
+        assert next(a["why"] for a in page["away"] if a["name"] == name) == "unreadable", name
+        assert page["attachments"] == [], name
+    assert conn.blobs == {}
+
+
+def test_a_fetched_video_is_checked_once_not_for_every_page(proj, new_ticket, conn, monkeypatch):
+    from orch import relay
+
+    tid = new_ticket("Walk")
+    artifact(proj, tid, "walk.mp4", KINDS["walk.mp4"])
+    phone_view.sync_open(proj)
+    reads, real = [], relay.scan_blob
+    monkeypatch.setattr(
+        relay, "scan_blob", lambda data, *a, **k: reads.append(len(data)) or real(data, *a, **k)
+    )
+    tap(proj, conn, tid, "walk.mp4")
+    assert len(reads) == 1
+    tickets.log(proj, tid, "A new line", "agent:t")
+    phone_view.queue_load(proj, tid, PHONE, "m_2")
+    assert phone_view.sync_loads(proj) == [tid]
+    assert [a["name"] for a in full_pages(conn, tid)[-1]["attachments"]] == ["walk.mp4"] and len(reads) == 1
+    assert phone_view.view_for(proj, tid, full=True)["attachments"] == [], (
+        "a page for others is not helped by it"
+    )
+
+
+def test_nothing_unreadable_goes_while_the_stored_keys_can_not_be_read(proj, new_ticket, conn, monkeypatch):
+    from orch import phone_results
+
+    root_ok = phone_view._scan_verdict(proj, KINDS["walk.mp4"], "walk.mp4", own=True)
+    monkeypatch.setattr(phone_results, "value_hider", lambda root: None)
+    assert (root_ok, phone_view._scan_verdict(proj, KINDS["walk.mp4"], "walk.mp4", own=True)) == (
+        "ok",
+        "unknown",
+    )
+
+
+def test_a_locked_file_in_a_zip_never_hides_the_next_one(proj, new_ticket, conn):
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("a.txt", "locked")
+        z.writestr("b.txt", "token = ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8")
+    data = bytearray(buf.getvalue())
+    data[data.index(b"PK\x01\x02") + 8] |= 1  # the first file says it is encrypted
+    data[6] |= 1
+    assert phone_view._scan_verdict(proj, bytes(data), "pack.zip", own=True) == "secret"
+
+
+def test_a_text_called_pdf_still_passes_the_check_on_the_way_out(proj, new_ticket, conn, monkeypatch):
+    from orch import relay
+
+    tid = new_ticket("Text")
+    artifact(proj, tid, "words.pdf", b"only words")
+    phone_view.sync_open(proj)
+    out, real = [], relay._api
+    monkeypatch.setattr(
+        relay, "_api", lambda root, m, path, *a, **k: out.append(path) or real(root, m, path, *a, **k)
+    )
+    tap(proj, conn, tid, "words.pdf")
+    assert ("/v1/blobs" in out) == bool(conn.blobs), "no short cut for a file that is not what its name says"
+
+
+def test_broken_files_in_a_zip_use_up_the_unpack_budget():
+    import io
+    import zipfile
+
+    from orch import secretscan
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for i in range(4):
+            z.writestr(f"{i}.txt", b"x" * 200_000)
+    data = bytearray(buf.getvalue())
+    at = -1
+    while (at := data.find(b"PK\x01\x02", at + 1)) >= 0:
+        data[at + 16] ^= 1  # a wrong checksum: read to the end, then refused
+    with pytest.raises(OverflowError):
+        list(secretscan._unpacked(bytes(data), [450_000]))

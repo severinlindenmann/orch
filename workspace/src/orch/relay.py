@@ -2008,7 +2008,7 @@ def send_text(
         view = False  # the phone page of a ticket is built (and uploaded) only for a real send
     elif view is None:
         view = to_phone and update in phone_view.SEND_KINDS
-    # ORCH-5925: a PDF, video or sound file goes along only to the person's own phones (as the link keys below)
+    # ORCH-5925: a PDF, video or sound file goes along only to the own phones (as the link keys below)
     own = to_phone and (own_phone(root, to) or onesend.serves(root))
     if isinstance(view, dict):  # a ready (light) snapshot
         tv = view
@@ -2022,6 +2022,8 @@ def send_text(
     # §12 (D3): with the relay fanning out, the one item to `person` goes to the person's own devices only;
     # subscriber events never carry a body (message-standard.md §12.7), so the keys ride in it, no copies
     fanout = to_phone and onesend.serves(root)
+    if own and tv and not isinstance(view, dict) and not (own_phone(root, to) or fanout):
+        tv = phone_view.view_for(root, ticket)  # the relay stopped fanning out while the files went up
     if tv and (own_phone(root, to) or fanout):
         # A1: whole links (also in text, app tokens) only to the own phones; with fan-out a send to all
         # `phones` keeps the ORCH-2540 file keys in link addresses (subscriber events carry no body)

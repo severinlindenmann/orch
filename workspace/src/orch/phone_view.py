@@ -1176,13 +1176,16 @@ LOAD_COOLDOWN = 30  # seconds: the same ticket to the same phone again is not re
 # once-a-minute limit on the phone is not a limit here (a phone can be changed or replaced)
 ASKED_KEEP = 20  # files of one ticket the person asked for by a tap that stay on its page (newest first)
 ASKED_TICKETS = 200  # tickets with such files
-EAGER_MAX = 8 * 1024 * 1024  # a bigger PDF, video, sound or office file goes only on a tap: no result waits for it
-# Kinds the check can not read whole that still go to the person's OWN signed-in phones (ORCH-5924, ORCH-5925: the
-# owner accepted it on 25 Dec). Any other unreadable file (a key store, a database, a program) stays here.
+# a bigger PDF, video, sound or office file goes only on a tap: no result waits for its check
+EAGER_MAX = 4 * 1024 * 1024
+# Kinds the check can not read whole that still go to the person's OWN signed-in phones (ORCH-5924, ORCH-5925:
+# the owner accepted it on 25 Dec). Any other unreadable file (a key store, a database, a program) stays here.
 _OWN_FILE_EXT = {
     *(".pdf", ".zip", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".key", ".numbers", ".pages"),
     *(".odt", ".ods", ".odp", ".mp4", ".mov", ".m4v", ".mp3", ".m4a", ".aac", ".wav", ".caf", ".aiff"),
 }  # fmt: skip
+_ZIPPED = {".zip", ".docx", ".xlsx", ".pptx", ".key", ".numbers", ".pages", ".odt", ".ods", ".odp"}
+_MP4_BOXES = {b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip"}
 _OFFICE_EXT = {
     ".pdf",
     ".zip",
@@ -1209,8 +1212,49 @@ def _away_why(data: bytes, name: str, verdict: str) -> str:
     return "unreadable"
 
 
+def _own_kind(data: bytes, name: str) -> bool:
+    """The file is what its extension says, by its first bytes: a key store called cert.pdf or a raw
+    server.key is no PDF and no slides, so it stays here like every file nothing can read (ORCH-5925)."""
+    ext = Path(name).suffix.lower()
+    if not _own_ext(name):
+        mp4 = data[4:8] == b"ftyp"
+        return ext in IMAGE_EXT and (_is_image(data, name) or (ext in (".heic", ".heif") and mp4))
+    if ext == ".pdf":
+        return b"%PDF-" in data[:1024]
+    if ext in _ZIPPED:
+        return data[:4] in (b"PK\x03\x04", b"PK\x05\x06")
+    if ext in (".doc", ".xls", ".ppt"):
+        return data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+    if ext in (".mp4", ".m4v", ".m4a", ".mov"):
+        return data[4:8] in _MP4_BOXES
+    if ext in (".mp3", ".aac"):
+        return data.startswith(b"ID3") or (data[:1] == b"\xff" and data[1:2] >= b"\xe0")
+    head = {".wav": b"RIFF", ".caf": b"caff", ".aiff": b"FORM"}[ext]
+    return data.startswith(head)
+
+
+def _own_ext(name: str) -> bool:
+    return Path(name).suffix.lower() in _OWN_FILE_EXT
+
+
+def _own_checked(data: bytes, name: str) -> bool:
+    """With `own`, _scan_verdict ran the check of a file sent directly (relay.scan_blob) on these bytes."""
+    return _own_ext(name) and _own_kind(data, name)
+
+
+def _own_known(root: Path, data: bytes, state: dict | None) -> bool:
+    """These very bytes passed the check for the own phones and are on the relay already: a big video is read
+    once, not again for every page of its ticket (the check takes about a second per MB)."""
+    from orch import macheld
+
+    got = ((state or {}).get("blobs") or {}).get(blob_scope(root) + hashlib.sha256(data).hexdigest())
+    if not (isinstance(got, dict) and got.get("own") is True):
+        return False
+    return time.time() - got.get("at", 0) < BLOB_DAYS * 86400 and not macheld.held(root, data)
+
+
 def _too_big_unasked(data: bytes, name: str) -> bool:
-    return len(data) > EAGER_MAX and Path(name).suffix.lower() in _OWN_FILE_EXT
+    return len(data) > EAGER_MAX and _own_ext(name)
 
 
 def _asked_refs(root: Path, ticket: dict, file: dict) -> list[str]:
@@ -1238,13 +1282,15 @@ def _asked(state: dict | None, tid: str) -> list[str]:
 
 
 def _full_copy(
-    root: Path, data: bytes, name: str, photo_ok: bool = False, own: bool = False
+    root: Path, data: bytes, name: str, photo_ok: bool = False, own: bool = False, state: dict | None = None
 ) -> tuple[bytes | None, str]:
     """(bytes to send, verdict) for a file of a full view (Load on open): every file goes as it is, with its
     metadata (Exif, XMP, location, PNG text chunks: owner 11 Dec, ORCH-3998), after the scan read it. The
     photo rule is the normal copy's (ORCH-3689): a plain JPEG photo (_photo_verdict) goes only as proof
     (photo_ok), a named artifact the scan can't read stays away as in the normal snapshot. No ticket log
     line: the view lists a refused file in `away` instead."""
+    if own and _own_known(root, data, state):
+        return data, "ok"
     verdict = _scan_verdict(root, data, name, photo_ok=photo_ok, own=own)
     return (data if verdict == "ok" else None), verdict
 
@@ -1469,9 +1515,9 @@ def _photo_verdict(data: bytes) -> str:
 def _scan_verdict(root: Path, data: bytes, name: str, photo_ok: bool = False, own: bool = False) -> str:
     """ok / secret / unknown / mac: the verdict of the one secret check (_scan), with no side effect.
     `mac`: the file came from This Mac and stays on the workspace (mac.md §2.1, ORCH-4452).
-    `own`: the file goes to the person's own signed-in phones and nowhere else. A picture, PDF, video, sound or
-    office file the check can not read whole then passes the check of a file sent directly (relay.scan_blob:
-    everything readable in it, also inside a zip) instead of staying here (ORCH-5925)."""
+    `own`: the file goes to the person's own signed-in phones and nowhere else. A picture, PDF, video, sound
+    or office file the check can not read whole then passes the check of a file sent directly
+    (relay.scan_blob: everything readable in it, also inside a zip) instead of staying here (ORCH-5925)."""
     from orch import macheld
 
     if macheld.held(root, data):
@@ -1482,14 +1528,20 @@ def _scan_verdict(root: Path, data: bytes, name: str, photo_ok: bool = False, ow
         verdict, texts = "unknown", []
     if verdict == "unknown" and photo_ok and _is_image(data, name):
         verdict = _photo_verdict(data)
-    if verdict == "unknown" and own and Path(name).suffix.lower() in _OWN_FILE_EXT | IMAGE_EXT:
+    if own and (verdict == "unknown" or (verdict == "ok" and _own_ext(name))) and _own_kind(data, name):
         from orch import relay
 
+        try:
+            if phone_results.value_hider(root) is None:
+                return "unknown"  # the stored keys can not be read, so nothing can be compared with them
+        except Exception:  # noqa: BLE001 - never a pass
+            return "unknown"
         try:
             relay.scan_blob(data, root=root, name=name)
         except Refused:
             return "secret"
-        return "ok"
+        if verdict == "unknown":
+            return "ok"
     if verdict == "ok" and _holds_stored_value(root, data, texts):
         verdict = "secret"  # the exact value of a stored key, whatever the label (or none)
     return verdict
@@ -1521,6 +1573,8 @@ def _scan(
     structurally plain and neither its bytes nor its metadata hold a secret (_photo_verdict)."""
     if own and _too_big_unasked(data, name):
         return False  # the ticket's page on the phone lists it; a tap fetches it
+    if own and _own_known(root, data, state):
+        return True
     verdict = _scan_verdict(root, data, name, photo_ok, own)
     if verdict == "ok":
         return True
@@ -1581,21 +1635,26 @@ def blob_ids_in(doc) -> set[str]:
     return out
 
 
-def _upload(root: Path, data: bytes, state: dict) -> dict | None:
-    """Upload a proof file once (cached by relay, workspace, content): {blob_id, size} or None."""
+def _upload(root: Path, data: bytes, state: dict, own: bool = False) -> dict | None:
+    """Upload a proof file once (cached by relay, workspace, content): {blob_id, size} or None.
+    own: the page goes to the own phones only and `data` just passed that check (_scan_verdict), or did
+    before (_own_known): remembered with the blob, and not read a second time on the way out."""
     from orch import relay
 
     sha = blob_scope(root) + hashlib.sha256(data).hexdigest()
     got = state["blobs"].get(sha)
     if got and time.time() - got.get("at", 0) < BLOB_DAYS * 86400:
+        if own:
+            got["own"] = True
         return got
     try:
-        blob = relay._api(root, "POST", "/v1/blobs", data, 300)[1]
+        send = relay._call if own else relay._api
+        blob = send(root, "POST", "/v1/blobs", data, 300)[1]
     except Refused:
         return None
     if not isinstance(blob, dict) or blob.get("sha256") != sha[-64:] or blob.get("size") != len(data):
         return None
-    got = {"blob_id": blob["blob_id"], "size": len(data), "at": time.time()}
+    got = {"blob_id": blob["blob_id"], "size": len(data), "at": time.time(), **({"own": True} if own else {})}
     state["blobs"][sha] = got
     return got
 
@@ -2045,8 +2104,8 @@ def attachments(
     the ticket is added to `away` (name, size, why) instead of left out silently. A file not meant for the
     phone (other proof, unnamed artifacts) is read and uploaded there only when the person tapped its name
     (state["asked"], ORCH-5924): why `local` (review ORCH-3625).
-    own: the page goes to the person's own signed-in phones only, so the kinds the check can not read whole go too
-    (_scan_verdict). Never set for a page that reaches a group, another workspace or a subscriber."""
+    own: the page goes to the person's own signed-in phones only, so the kinds the check can not read whole go
+    too (_scan_verdict). Never set for a page that reaches a group, another workspace or a subscriber."""
     tid = ticket["id"]
     at0 = ticket["updated_at"] if _TIME.fullmatch(str(ticket.get("updated_at"))) else tickets.now()
     out: list[dict] = []
@@ -2073,7 +2132,7 @@ def attachments(
                 if own and _too_big_unasked(f[1], f[0]):
                     away.append(_away_row(f[0], len(f[1]), at, "size"))
                     continue
-                data, verdict = _full_copy(root, f[1], f[0], photo_ok=True, own=own)
+                data, verdict = _full_copy(root, f[1], f[0], photo_ok=True, own=own, state=state)
                 if data is None:
                     away.append(_away_row(f[0], len(f[1]), at, _away_why(f[1], f[0], verdict)))
                     continue
@@ -2084,7 +2143,11 @@ def attachments(
                 ok = True
             else:
                 ok = bool(f and _scan(root, tid, f[1], f[0], state, photo_ok=True, own=own))
-            b = _upload(root, f[1], state) if (f and ok and upload and state is not None) else None
+            b = (
+                _upload(root, f[1], state, own=own and _own_checked(f[1], f[0]))
+                if (f and ok and upload and state is not None)
+                else None
+            )
             if not b:
                 continue
             sent_bytes += len(f[1]) if full else 0
@@ -2179,7 +2242,8 @@ def attachments(
             if own and _too_big_unasked(data, name):
                 away.append(_away_row(name, len(data), mtimes.get(name), "size"))
                 continue
-            sent, verdict = _full_copy(root, data, name, own=own)  # no photo rule: as _scan below (ORCH-3689)
+            # no photo rule: as _scan below (ORCH-3689)
+            sent, verdict = _full_copy(root, data, name, own=own, state=state)
             if sent is None:
                 away.append(_away_row(name, len(data), mtimes.get(name), _away_why(data, name, verdict)))
                 continue
@@ -2189,7 +2253,11 @@ def attachments(
         sha = hashlib.sha256(data).hexdigest()
         if sha in evidence_hashes:  # the same content is already in the view (evidence or an artifact)
             continue
-        b = _upload(root, data, state) if upload and state is not None else None
+        b = (
+            _upload(root, data, state, own=own and _own_checked(data, name))
+            if upload and state is not None
+            else None
+        )
         if not b:
             continue
         artifact_bytes += len(data)
@@ -2217,9 +2285,9 @@ def attachments(
 
 
 def _asked_rows(root: Path, ticket: dict, state: dict | None, away: list[dict]) -> tuple[list[dict], set]:
-    """(attachments, their ids) for the files the person fetched by a tap (_asked), newest tap first, outside the
-    page's budget: each was asked for by name. One that may not go is named in `away` with the reason, never
-    `local` (that would say the computer did not understand the tap)."""
+    """(attachments, their ids) for the files the person fetched by a tap (_asked), newest tap first, outside
+    the page's budget: each was asked for by name. One that may not go is named in `away` with the reason,
+    never `local` (that would say the computer did not understand the tap)."""
     tid, rows, ids = ticket["id"], [], set()
     at0 = ticket["updated_at"] if _TIME.fullmatch(str(ticket.get("updated_at"))) else tickets.now()
     times = {f"artifacts/{a['name']}": a.get("mtime") for a in tickets.artifacts_list(root, tid)}
@@ -2241,8 +2309,12 @@ def _asked_rows(root: Path, ticket: dict, state: dict | None, away: list[dict]) 
         if data is None:
             continue
         ids.add(aid)
-        sent, verdict = _full_copy(root, data, name, photo_ok=True, own=True)
-        b = _upload(root, sent, state) if sent is not None and state is not None else None
+        sent, verdict = _full_copy(root, data, name, photo_ok=True, own=True, state=state)
+        b = (
+            _upload(root, sent, state, own=_own_checked(sent, name))
+            if sent is not None and state is not None
+            else None
+        )
         if not b:
             away.append(_away_row(name, len(data), at, "secret" if verdict == "secret" else "unreadable"))
             continue
@@ -2640,7 +2712,7 @@ def view_for(root: Path, tid: str, full: bool = False, own: bool = False) -> dic
 def queue_load(root: Path, tid: str, phone: str, mid: str, file=None) -> str:
     """Load on open (ORCH-3541): a phone asked for the full page of a ticket here. Kept for sync_loads,
     which answers outside the relay lock (uploads take time). One entry per ticket, phone and file (newest ask
-    wins). file (ORCH-5924): {name, at?} of the row in `away` the person tapped. Returns the note for the inbox."""
+    wins). file (ORCH-5924): {name, at?} of the row in `away` the person tapped. Returns the inbox note."""
     if not (re.fullmatch(r"t_[a-z0-9]{6,16}", tid) and re.fullmatch(r"ph_[a-z0-9]{10}", phone)):
         return "refused: not a load"
     ask = None
@@ -2688,7 +2760,12 @@ def sync_loads(root: Path, now: float | None = None) -> list[str]:
             continue
         key = f"{tid} {ph}"
         rev = _ticket_rev(root, tid)
-        if not x.get("file") and _sent_lately(recent.get(key), now) and rev is not None and recent[key][1] == rev:
+        if (
+            not x.get("file")
+            and _sent_lately(recent.get(key), now)
+            and rev is not None
+            and recent[key][1] == rev
+        ):
             # ORCH-3689: that phone got this page moments ago and the ticket has not changed since (every
             # other snapshot of it goes out on a change, so it is still the newest one on the relay): no
             # second read and scan of up to 50 files / 20 MB
