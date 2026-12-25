@@ -892,12 +892,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             body = packed
         return self._send(200, body, ctype, hdr, csp=csp)
 
-    def _send_json_tagged(self, body: bytes):
+    def _send_json_tagged(self, body: bytes, seen: bytes | None = None):
         """JSON the page reads again and again (ORCH-3977): tagged by its content hash, so an unchanged answer is a 304
-        with no body; gzip-compressed when accepted (its own tag, as _send_static). Never kept without asking."""
+        with no body; gzip-compressed when accepted (its own tag, as _send_static). Never kept without asking.
+        seen: what the tag is taken over instead, when the answer also holds values that move by themselves."""
         import gzip
 
-        tag = content_tag(body)
+        tag = content_tag(body if seen is None else seen)
         packed = (
             gzip.compress(body, compresslevel=5)
             if len(body) > GZIP_MIN and _accepts_gzip(self.headers.get("Accept-Encoding"))
@@ -1826,15 +1827,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 {k: (v // 60 if k.endswith("_seconds") and isinstance(v, int) else v) for k, v in x.items()}
                 for x in body["sessions"]
             ]
-            tag = (
-                '"'
-                + hashlib.blake2b(json.dumps(stable, sort_keys=True).encode(), digest_size=12).hexdigest()
-                + '"'
+            return self._send_json_tagged(
+                json.dumps(body).encode(), json.dumps(stable, sort_keys=True).encode()
             )
-            hdr = {"ETag": tag, "Cache-Control": "private, no-cache"}
-            if tag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
-                return self._send(304, b"", "application/json", hdr)
-            return self._send(200, json.dumps(body).encode(), "application/json", hdr)
         if path == "/api/events":
             return self._events()
         if path == "/api/activity":  # the workspace's activity since a time, and live (ORCH-4231)
@@ -2014,6 +2009,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
+        m = re.fullmatch(r"/api/chat/file/(m_[a-z0-9]{10,64})", path)
+        if m:  # ORCH-5126: the file another workspace sent in a conversation, saved with one click
+            return self._chat_peer_file(m.group(1))
         m = re.fullmatch(r"/api/inbox/file/(m_[a-z0-9]{16})/([^/]{1,200})", path)
         if m:  # one item's file: pictures inline, everything else only as a download (safe previews)
             return self._inbox_file(m.group(1), unquote(m.group(2)))
@@ -2085,7 +2083,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             # waited 0.4-1.5 s for them on GitHub's runners
             ids = (parse_qs(query).get("ids") or [""])[0].split(",")
             got = sessionlist.listings(self.root, self.orch_bin, ids)
-            return self._send(200, json.dumps({"lists": got}).encode(), "application/json")
+            return self._send_json_tagged(json.dumps({"lists": got}).encode())
         m = re.fullmatch(r"/api/sessions/(t_[a-z0-9]{6,16})", path)
         if m:  # the ticket's earlier sessions for a History tab (orch lists them); no conversation text here
             return self._send(
@@ -3147,6 +3145,24 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             "Cache-Control": "private, no-store",
         }
         return self._send(200, raw, mime if inline else "application/octet-stream", hdr)
+
+    def _chat_peer_file(self, mid: str):
+        """ORCH-5126: the file another workspace sent with a message of a conversation, for the chip in Chat.
+        Always a download, never shown or run on the page: it is data from outside."""
+        from .mobile import peer_file
+
+        got = peer_file(self.root, mid)
+        if got is None:
+            gone = "This file can no longer be fetched. Ask the workspace to send it again."
+            return self._send(404, gone.encode(), "text/plain; charset=utf-8", {"Cache-Control": "no-store"})
+        name, raw = got
+        hdr = {
+            "Content-Disposition": ticketfiles.download_disposition(name),
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+            "Cache-Control": "private, no-store",
+        }
+        return self._send(200, raw, "application/octet-stream", hdr)
 
     def _space_file(self, sid: str, name: str, download: bool = False):
         """ORCH-4224: a to-do's file in its space's folder, byte for byte. Only a picture is shown inline (sandboxed,

@@ -716,11 +716,28 @@ function syncPlaceWords(card) {
   if (card.mode === 'remote') return 'Your storage (no address yet)';
   return card.mode === 'local' ? 'This computer only' : 'Off';
 }
+// ORCH-5508: the encrypted copy in the Backup page's words: where it is and its last good time. While it fails the
+// line never reads as if all were well; the problem itself is copyPageProblem.
+function copyWords(copy) {
+  const where = 'Encrypted copy in ' + (copy.place || 'your folder'), when = syncWhen(copy.last_ok);
+  if (copy.shown === 'problem') return where + (when ? ': the last good copy is from ' + when + '.' : ': not made yet.');
+  return where + ', last time ' + (when || 'not yet') + '.';
+}
+// The copy's problem on the Backup page itself, with the one button that helps: Try again, or, when the key is
+// damaged and trying again never helps, the way to Backup settings where a new copy starts.
+function copyPageProblem(card) {
+  const copy = card?.copy;
+  if (!copy?.on || copy.shown !== 'problem') return null;
+  const go = snapshot ? null : copy.key_damaged ? h('a', {className:'btn primary sm', href:addonSettingsPlace(SYNC), 'data-key':'copy-page-settings'}, 'Open Backup settings')
+    : copyButton('Try again', 'primary sm', 'copy-page-retry', () => copyClick('copy-now'));
+  return h('div', {className:'banner error', role:'alert', 'data-key':'copy-page-problem'},
+    h('div', {className:'grow'}, h('strong', {}, 'The encrypted copy was not made.'), h('p', {}, String(copy.problem || 'The copy was not made. Try again.'))), go);
+}
 function syncInfoLine(card, withLink = true) {
   if (!card) return null;
   const link = withLink && !snapshot ? h('a', {className:'btn ghost sm', href:addonSettingsPlace(SYNC), 'data-key':'sync-settings-link'}, 'Backup settings →') : null;
   // ORCH-5201: the encrypted copy runs on its own, also while the other copy is off
-  if (card.mode === 'off' && card.copy?.on) return !withLink ? null : h('p', {className:'status-line', 'data-key':'sync-line'}, h('span', {}, 'Encrypted copy in ' + (card.copy.place || 'your folder') + ', last time ' + (syncWhen(card.copy.last_ok) || 'not yet') + '.'), link);
+  if (card.mode === 'off' && card.copy?.on) return !withLink ? null : h('p', {className:'status-line', 'data-key':'sync-line'}, h('span', {}, copyWords(card.copy)), link);
   // ORCH-3746 (UX audit 10 Dec): off is the master page-empty card with one button, not a quiet line beside the
   // page's own Settings button.
   // In Backup settings (withLink false) the choice sits right below, so the plain line stays there.
@@ -729,12 +746,13 @@ function syncInfoLine(card, withLink = true) {
     h('h2', {}, 'Backup is off'),
     h('p', {}, 'No copy of your tickets and their files is kept. Turn it on to keep one on this computer or on your own storage.'),
     !snapshot ? h('div', {className:'page-empty-step'}, h('a', {className:'btn primary', href:addonSettingsPlace(SYNC), 'data-key':'sync-turn-on'}, 'Turn on backup')) : null);
-  const place = card.mode === 'remote' && card.remote ? 'your storage at ' + (syncHost(card.remote) || 'the address you gave') : card.mode === 'remote' ? 'this computer (no storage address yet)' : 'this computer only';
-  return h('p', {className:'status-line', 'data-key':'sync-line'}, h('span', {}, 'Backed up to ' + place + ', last time ' + (syncWhen(card.last_ok) || 'not yet') + '.'), link);
+  const place = card.mode === 'remote' && card.remote ? 'your storage at ' + (syncHost(card.remote) || 'the address you gave') : card.mode === 'remote' ? 'this computer (no storage address yet)' : card.copy?.on ? 'this computer' : 'this computer only';
+  // in Backup settings (withLink false) the encrypted copy's own card sits right below and says it
+  return h('p', {className:'status-line', 'data-key':'sync-line'}, h('span', {}, 'Backed up to ' + place + ', last time ' + (syncWhen(card.last_ok) || 'not yet') + '.' + (withLink && card.copy?.on ? ' ' + copyWords(card.copy) : '')), link);
 }
 function syncInfo(card) {
   if (!card || card.mode === 'off') return null;
-  const c = card.counts || {tickets:0, files:0, bytes:0}, remote = card.mode === 'remote' && card.remote;
+  const c = card.counts || {tickets:0, files:0, bytes:0}, remote = card.mode === 'remote' && card.remote, copy = card.copy?.on ? card.copy : null;
   const box = (key, title, ...body) => h('section', {className:'card', 'data-key':key}, h('header', {className:'card-h'}, h('h3', {}, title)), h('div', {className:'card-row sync-info-body'}, h('div', {className:'stack'}, ...body)));
   const failed = card.shown === 'offline' || (card.last_error && card.shown !== 'paused' && card.shown !== 'syncing');
   const banner = failed ? h('div', {className:'banner error', role:'alert', 'data-key':'sync-error'},
@@ -745,10 +763,10 @@ function syncInfo(card) {
   return h('div', {className:'stack', 'data-key':'sync-info'}, banner,
     h('div', {className:'grid-3'},
       box('sync-where-info', 'Backup destination',
-        h('strong', {}, remote ? 'Your storage repository' : card.mode === 'remote' ? 'Choose a storage address in Backup settings' : 'Workspace folder only'),
+        h('strong', {}, remote ? 'Your storage repository' : card.mode === 'remote' ? 'Choose a storage address in Backup settings' : copy ? 'Workspace folder' : 'Workspace folder only'),
         remote ? h('div', {className:'more-text'}, h('p', {className:'meta'}, card.remote)) : null,
         h('div', {className:'more-text'}, h('p', {className:'meta'}, 'Local history: ' + (card.folder_path || (card.folder ? card.folder + '/.orch' : 'the workspace’s .orch folder')))),
-        !remote ? h('p', {className:'meta'}, 'No backup on another device.') : null),
+        copy ? h('p', {className:'meta', 'data-key':'sync-copy-info'}, copyWords(copy)) : !remote ? h('p', {className:'meta'}, 'No backup on another device.') : null),
       box('sync-what-info', 'What is backed up', h('strong', {}, 'Tickets and their attached files'),
         h('p', {className:'meta'}, 'Saved locally: ' + c.tickets + (c.tickets === 1 ? ' ticket · ' : ' tickets · ') + c.files + (c.files === 1 ? ' file · ' : ' files · ') + syncSize(c.bytes)),
         h('p', {className:'meta'}, 'Other workspace files, settings, passwords and keys are not included.' + (array(card.not_synced).length ? ' Skipped files are listed below.' : ''))),
@@ -957,21 +975,22 @@ function copyChooseBody(copy) {
     copyUi.error ? h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-error'}, h('p', {}, copyUi.error)) : null,
     h('div', {className:'sync-review', role:'group', 'aria-label':copy.on ? 'Change the folder' : 'Turn on the encrypted copy', 'data-key':'copy-review'},
       h('p', {}, 'The first copy starts now, then once a day. Settings, passwords and keys stay out. '
-        + (copy.code_seen ? 'Your recovery code stays the same.' : 'You see your recovery code next: have a pen or your password manager ready.')),
+        + (copy.code_seen ? 'Your recovery code stays the same.' : 'You see your ' + (copy.key_damaged ? 'new ' : '') + 'recovery code next: have a pen or your password manager ready.')),
       h('div', {className:'row'}, copyButton('Cancel', 'quiet', 'copy-cancel', () => { copyUi.choose = null; copyUi.error = ''; render(); }),
         copyButton(copy.on ? 'Use this folder' : 'Turn on', 'primary', 'copy-turn-on', copyTurnOn, !copyFolder())))];
 }
 function copyOnBody(copy) {
   const row = (key, title, says, action) => h('div', {className:'card-row set-item', 'data-key':key}, h('div', {className:'grow'}, h('h3', {}, title), h('p', {className:'meta'}, says)), action || null);
-  const copying = copy.shown === 'copying', problem = copy.shown === 'problem';
+  const copying = copy.shown === 'copying', problem = copy.shown === 'problem', damaged = !!copy.key_damaged;
   const show = () => copyButton('Show code', 'outline sm', 'copy-code-show', copyShowCode);
   const days = Math.floor((now() - new Date(copy.last_ok)) / 864e5);
   const last = copy.last_ok ? capitalise(time(copy.last_ok)) + (problem && days > 1 ? ', ' + days + ' days ago' : '') + ' · ' + Number(copy.files || 0).toLocaleString('en-US') + (copy.files === 1 ? ' file' : ' files') + ' · ' + syncSize(copy.bytes) + '. The last 14 days stay.' : '';
   const left = copy.last_ok && copy.left_out ? ' Left out: ' + copy.left_out + (copy.left_out === 1 ? ' file' : ' files') + ' that may be a key or a link.' : '';
   return [
     problem ? h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-problem'}, h('p', {}, String(copy.problem || 'The copy was not made. Try again.')),
-      h('div', {className:'row'}, copyButton('Try again', '', 'copy-retry', () => copyClick('copy-now')))) : null,
-    copy.code_seen ? null : h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-unwritten'}, h('p', {}, 'Write down your recovery code. If this computer is lost, only this code opens the copy.'), h('div', {className:'row'}, show())),
+      // ORCH-5508: a damaged key never gets better by trying again; the way on is the folder choice (a new copy, a new code)
+      h('div', {className:'row'}, damaged ? copyButton('Choose the folder', '', 'copy-new', copyChoose) : copyButton('Try again', '', 'copy-retry', () => copyClick('copy-now')))) : null,
+    copy.code_seen || damaged ? null : h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-unwritten'}, h('p', {}, 'Write down your recovery code. If this computer is lost, only this code opens the copy.'), h('div', {className:'row'}, show())),
     copy.last_ok ? row('copy-last', 'Last good copy', last + left, copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now')))
       : row('copy-last', 'First copy', copying ? 'It is being made now. You can keep working.' : 'Not made yet.' + (syncUi.card?.running === false ? ' Backup is not running. Turn Backup off and on.' : ''), copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now'))),
     row('copy-folder', 'Folder', String(copy.place || copy.folder || ''), copyButton('Change', 'outline sm', 'copy-change', copyChoose)),
@@ -1803,8 +1822,8 @@ function pageFrame(r) {
   const frame = h('iframe', {className:'embed' + (shellAddons.has(r.id) ? ' embed-shell' : ''), 'data-key':'embed', src, title:addonLabel(addons().find(a => a.name === r.id)), allow:'fullscreen', sandbox:shipped ? SHIPPED_SANDBOX : 'allow-scripts'});  // allow alone: both log a warning (ORCH-186)
   frame.addEventListener('load', () => frameTakesKeys(frame));
   // A skeleton shows until the add-on page has painted, then goes (no blank frame on add-on switch).
-  const skeleton = framesLoaded.has(src) ? null : skeletonFor('page'), done = () => { framesLoaded.add(src); document.querySelectorAll('[data-key="embed-skeleton"]').forEach(n => n.remove()); };
-  if (skeleton) { skeleton.dataset.key = 'embed-skeleton'; frame.addEventListener('load', done, {once:true}); frame.classList.add('embed-loading'); frame.addEventListener('load', () => frame.classList.remove('embed-loading'), {once:true}); frameSlow(frame, src); }
+  const skeleton = framesLoaded.has(src) ? null : skeletonFor('page');
+  if (skeleton) { skeleton.dataset.key = 'embed-skeleton'; frame.classList.add('embed-loading'); frame.addEventListener('load', () => framePainted(frame, src), {once:true}); frameSlow(frame, src); }
   return fragment(frameSlowNotice(r, src), skeleton, frame);
 }
 // D5 (26 Nov): a page that takes too long says so in the one notice, with Try again, instead of grey bars that never end.
@@ -1861,6 +1880,14 @@ const framesLoaded = new Set();
 // page's skeleton shows (the starting page itself is empty). At most FRAME_RETRIES times per address within 5
 // minutes; after that the skeleton stays until the person opens the page again.
 const FRAME_RETRY_MS = 2000, FRAME_RETRIES = 30, frameRetries = new Map(), frameRetrying = new WeakSet();
+// The frame loaded: the skeleton goes. Not for the starting page: its message comes before its load, and without the
+// skeleton its empty document is a white area until the next try (ORCH-5477).
+function framePainted(frame, src) {
+  if (frameRetrying.has(frame)) return;
+  framesLoaded.add(src);
+  document.querySelectorAll('[data-key="embed-skeleton"]').forEach(n => n.remove());
+  frame.classList.remove('embed-loading');
+}
 globalThis.addEventListener?.('message', e => {
   const frame = frameShown(), r = route();
   if (snapshot || e.origin !== 'null' || e.data?.orch !== 'frame-starting' || r.kind !== 'page' || !frame || e.source !== frame.contentWindow) return;
@@ -1981,7 +2008,7 @@ function addonTab(id) {
     const waiting = syncUi.card ? null : syncUi.failed
       ? pageNotice({tone:'error', what:'Can’t read the backup setting right now.', still:'Nothing was changed.', action:(() => { const b = button('Try again', 'primary sm', () => { syncUi.failed = false; render(); return syncLoad(); }); b.dataset.key = 'sync-unread-retry'; return b; })(), dataKey:'sync-unread'})
       : h('p', {className:'meta', role:'status', 'data-key':'sync-unread'}, 'Reading the backup setting…');
-    return fragment(heading(addonTitle(a), a?.dashboard?.subtitle || '', {settings:addonSettingsHref(id)}), h('div', {className:'settings stack', 'data-key':'sync-page'}, h('div', {className:'stack'}, waiting, syncInfoLine(syncUi.card), syncInfo(syncUi.card), syncPageNeeds(syncUi.card))));
+    return fragment(heading(addonTitle(a), a?.dashboard?.subtitle || '', {settings:addonSettingsHref(id)}), h('div', {className:'settings stack', 'data-key':'sync-page'}, h('div', {className:'stack'}, waiting, syncInfoLine(syncUi.card), copyPageProblem(syncUi.card), syncInfo(syncUi.card), syncPageNeeds(syncUi.card))));
   }
   // The Browser page (panel "browser", ORCH-1494): every helper's browser, drawn here (pages/livebrowse.js).
   if (panelOf(id) === 'browser' && typeof browserListPage === 'function') return browserListPage(addons().find(a => a.name === id));

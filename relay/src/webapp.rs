@@ -1392,8 +1392,10 @@ async fn me(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
         .iter()
         .filter_map(|w| store::ws_name(&c, w).map(|n| json!({"id": w, "name": n})))
         .collect();
+    // the person's own devices, this one included, so the page tells their lines from another person's (ORCH-5459)
+    let own = reads(&c, &dev)?.ids;
     Ok(Json(
-        json!({"kind": "web", "device": dev, "name": dname, "person": pname, "shared": shared,
+        json!({"kind": "web", "device": dev, "devices": own, "name": dname, "person": pname, "shared": shared,
         "has_key": key.is_some(), "stepped_up": stepped_up(&c, &dev), "workspaces": ws,
         "push_key": crate::webpush::vapid_public(&app.key), "push_on": push_on_for(&c, &dev)}),
     ))
