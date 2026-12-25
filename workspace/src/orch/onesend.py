@@ -408,6 +408,23 @@ def _ticket_chat(own: str, tid: str) -> str:
     return chatstate.chat_id(own, tid)
 
 
+def _name_the_review(root: Path, m: dict, tid: str, b: dict) -> None:
+    """ORCH-5816: two tickets in Review read as two equal "Is this done?" cards. The summary names the ticket
+    (the title is hidden and cut already, relay.send_review_question) and the details say its one-line result,
+    hidden the same way; a result that cannot be shown safely is left out."""
+    from orch import relay
+
+    title = str(b.get("title") or "")
+    if title and title != "Ticket":
+        m["summary"], m["summary_source"] = fallback_summary(f"{b['text']} {title}"), "orch"
+    try:
+        said = tickets.load(root, tid).get("summary")
+    except (Refused, OSError, ValueError, KeyError):
+        return
+    if isinstance(said, str) and (line := relay._phone_line(root, said, 200)):
+        m["details"] = "\n".join([*filter(None, [m.get("details")]), line])[:65536]
+
+
 def to_person(root: Path, v1: dict) -> dict | None:
     """A v1 message from this workspace to `phones` or one phone, as the one v2 item to `person` (§12.1, D3:
     every device). Fields `up` drops that the views need are kept in `body`. None: this message has no v2 form
@@ -453,6 +470,8 @@ def to_person(root: Path, v1: dict) -> dict | None:
             m["body"] = {**m["body"], **keep}
         if lines := _decision_lines(b):  # the phone's request card shows summary and details only (ORCH-3055)
             m["details"] = "\n".join([*filter(None, [m.get("details")]), *lines])[:65536]
+        if b.get("review") is True and tid:
+            _name_the_review(root, m, tid, b)
     elif v1.get("type") == "text" and "taken_back" in b:
         m["state"]["rev"] = seen_rev(root, f"item:{m['state']['of']}") + 1
         m["state"]["where"] = "workspace"
