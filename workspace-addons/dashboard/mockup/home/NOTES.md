@@ -128,7 +128,7 @@ Home: the question is body text; answering moves the card out, the next one in, 
 
 ## Home after the walk of 28 Nov (O-01 D, CX-01, W-017, W-054 A)
 
-- `home.html`: blocked work first ("Blocked now": one line and one action per row: a sign-in that stopped, a service work depends on, a helper that could not start, a merge that waits, a helper that waits for an OK). Questions and results are one line that opens Review ("8 questions and 18 results wait in Review"); no question or result card on Home. The numbers are one row. Finished is the five newest titles with one short result each. No "What changed", "In progress" or "Not started" card.
+- `home.html`: blocked work first ("Blocked now": one line and one action per row: a sign-in that stopped, a service work depends on, a helper that could not start, a merge that waits, a helper that is gone with tasks open on a started ticket (Continue, ORCH-5709), a helper that waits for an OK). Questions and results are one line that opens Review ("8 questions and 18 results wait in Review"); no question or result card on Home. The numbers are one row. Finished is the five newest titles with one short result each. No "What changed", "In progress" or "Not started" card.
 - Helpers (CX-01): a finished ticket with nothing running reads "Finished" with Open ticket; one whose process still runs says "Ticket finished; helper still running" and keeps Stop; a run that cannot be read says "Not known".
 - Preview controls: Loaded, Loading, Day one (the Start here card, ORCH-4898), Blocked, Nothing blocked. `?paused` shows the calm line of a paused automation, `?line` the full start line, `?login=soon` a login that runs out soon (quiet row at the foot).
 - The rows use the product's own page sheet (`pages/home.css`), linked like `chat.html` links its page sheet.
@@ -151,3 +151,9 @@ Home: the question is body text; answering moves the card out, the next one in, 
   ticket) until the first ticket exists; `&helper=ready` shows it with the helper signed in. The next open step has the
   one filled button. The sign-in is a step here, so Blocked now does not repeat it. No setting; the card goes by itself.
 - Not drawn here: "Set up a helper" (no helper on this computer) and "orch is checking the sign-in." (no button yet).
+
+## 23 Dec 2026 (ORCH-5108, a ticket file orch cannot read)
+
+- `?broken` (here and on `board/list.html`): one banner above the page names the broken ticket file and how to fix it, in
+  the CLI's own sentence; it goes away when the file is whole again or deleted. Up to three files, then "And 2 more".
+- `ticket/*.html?missing=broken`: the ticket's own page says it can't be read and why, instead of "This ticket is not here".

@@ -53,6 +53,11 @@ impl ApiError {
         tracing::error!("internal error: {m}");
         Self::new(500, "internal", "Something went wrong on the server.")
     }
+    /// A change that could not be saved: the cause goes to the log, the caller reads what is still true and what to do.
+    pub fn not_saved(cause: impl std::fmt::Display, m: &str) -> Self {
+        tracing::error!("not saved: {cause}");
+        Self::new(500, "internal", m)
+    }
     pub fn with_output(mut self, o: String) -> Self {
         self.output = Some(o);
         self
@@ -66,6 +71,32 @@ impl IntoResponse for ApiError {
             b["output"] = json!(o);
         }
         (self.status, Json(b)).into_response()
+    }
+}
+
+/// The values after `?`, as `axum::extract::Query` reads them, but a value that does not fit (`?limit=many`)
+/// is answered in the API's own error form (contracts/common.md), not with the framework's line of plain text.
+pub struct Query<T>(pub T);
+
+#[axum::async_trait]
+impl<T, S> axum::extract::FromRequestParts<S> for Query<T>
+where
+    T: serde::de::DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        axum::extract::Query::<T>::try_from_uri(&parts.uri)
+            .map(|q| Query(q.0))
+            .map_err(|_| {
+                ApiError::invalid(
+                    "A value after the ? in the address is not valid: limit, days and size are whole numbers.",
+                )
+            })
     }
 }
 

@@ -568,8 +568,14 @@
     if (!setup) return card;
     const c = setup.companion, svc = setup.service;
     const turnOn = label => button(label, 'btn primary sm', () => meetAct('meet_companion', {}, () => 'orch Companion is on.'));
+    // ORCH-5635: orch Companion is a Mac app. A workspace on Windows or Linux says so and offers nothing to turn on.
+    if (setup.mac === false) {
+      card.append(recordRow('orch Companion', el('p', 'meta', 'Needs a Mac: orch Companion records calls on a Mac, and this workspace does not run on one.')));
+      return card;
+    }
     if (c === 'missing') card.append(recordRow('orch Companion', el('p', 'meta', 'Not set up. It asks before each call and records only after you say everyone agreed.'), turnOn('Add and turn on')));
     else if (c === 'off') card.append(recordRow('orch Companion', el('p', 'meta', 'Added, turned off.'), turnOn('Turn on')));
+    else if (c === 'changed') card.append(recordRow('orch Companion', el('p', 'meta', 'Stopped: it changed since you turned it on. Turn it on again if you made the change.'), turnOn('Turn on')));
     else if (setup.companion_seen) card.append(recordRow('orch Companion', el('p', 'meta', 'On: watching for calls on this Mac.')));
     else card.append(recordRow('orch Companion', el('p', 'meta', 'On, but orch Companion is not open on this Mac. Open it, or download it first.'), Object.assign(link(COMPANION_PAGE, 'btn primary sm', 'Download orch Companion'), {target: '_blank', rel: 'noopener noreferrer'})));
     const turnOff = button('Turn off', 'btn outline sm', () => meetAct('meet_service', {off: true}, () => 'The transcription service is off. Recordings stay on your Mac.'));
@@ -624,6 +630,7 @@
     panel.append(el('div', 'row between', el('h2', null, m.title), el('span', 'meta', meetWhen(m) + (m.arrived ? ' · arrived ' + when(m.arrived) : ''))));
     if (m.people.length) panel.append(el('p', 'meta', m.people.join(', ') + ' and you'));
     if (m.consent && m.consent.at && clock(m.consent.at)) panel.append(el('p', 'meta', 'You said everyone agreed at ' + clock(m.consent.at) + '.'));
+    if (m.cut_words) panel.append(el('p', 'meta', m.cut_words));  // the recording broke off: this is a part of the meeting (ORCH-5498)
     panel.append(el('h3', null, 'Summary'), el('p', m.summary ? 'reading' : 'muted', m.summary || 'No summary yet.'));
     const open = m.steps.filter(s => !s.ticket);
     panel.append(el('h3', null, open.length ? 'Next steps, proposed as tickets' : 'Next steps'));

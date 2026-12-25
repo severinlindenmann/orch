@@ -265,9 +265,12 @@
     const w = order.waiting, task = w && w.task ? ' · ' + text(w.task) : '';
     if (!w || typeof w !== 'object' || w.kind === 'starting') return '';
     // one line: why nothing moves, then what moves it on (owner, ORCH-277)
+    if (w.kind === 'you' && w.paused) return 'Nothing moves on until you answer' + task + ' and automation is turned on again.';
     if (w.kind === 'you') return 'Nothing moves on until you answer' + task + '. Your answer moves it on.';
     if (w.kind === 'time' && parseWhen(w.until)) return 'Waiting until ' + when(w.until) + task + '. It goes on by itself then.';
     if (w.kind === 'time' || w.kind === 'ticket') return 'Waiting for another task to finish' + task + '. It goes on by itself then.';
+    // how it is turned on again is in the notice above (pausedNotice())
+    if (w.kind === 'paused') return 'Automation is paused, so nothing moves on right now. The run goes on by itself when automation is turned on again.';
     if (w.kind === 'held') return 'Your helper has not started yet' + (w.why ? ': ' + noIso(w.why) : '.');
     // the same plain reason on the list and the order; what to do is said once, in the notice above (stopped())
     if (w.kind === 'watcher') return "The workspace's Factory process is not running, so the run cannot advance.";
@@ -378,6 +381,8 @@
   // (its own proven "send to the agent" click, the same as typing on the ticket) and starts the agent when none works.
   const PLAN_TEXT = 'Now plan the run: propose the whole run for this order (orch factory propose).';
   const toAgent = (order, words) => askDashboard({type: 'orch.send', ticket: order, text: words});
+  // One word for an order's state on every Factory page (ORCH-5112): your Not now to a run reads Saved for later.
+  const phaseWord = phase => phase === 'parked' ? 'Saved for later' : capital(phase);
   // Start on a parked order (ORCH-277): one click asks the dashboard to run the add-on's start act as YOU; Factory asks
   // the same proposal again and the dashboard opens that question in its own card, where you press Start.
   function parkedCard(order) {
@@ -598,7 +603,7 @@
     section(secondary, 'Shipped', shipped, o => card('✓ ' + text(o.title), badge('Shipped'), tail(orderLink(o))));
     if (shipped.length) secondary.append(meta('Shipped orders are listed from the workspace record; shipment dates are not available yet.'));
     section(secondary, 'Saved ideas', orders.filter(o => (o.phase === 'draft' && !draftWaiting(o)) || ['edit','parked','cancelled','broken'].includes(o.phase)),
-      o => card(o.title, ...(o.phase === 'draft' ? draftState(o, orderLink(o)) : [badge(capital(o.phase)), tail(orderLink(o))])));
+      o => card(o.title, ...(o.phase === 'draft' ? draftState(o, orderLink(o)) : [badge(phaseWord(o.phase)), tail(orderLink(o))])));
     const filled = [primary, secondary].filter(col => col.childNodes.length);
     if (filled.length === 2) view.append(group('f-grid', primary, secondary));
     else if (filled.length) view.append(filled[0]);
@@ -655,8 +660,15 @@
   }
   function proposal(order) {
     const data = order.proposal;
-    view.append(toOrder(heading(data?.title || order.title, data?.kind === 'autopilot' ? 'Autopilot proposal · ' + text(data.goal) : 'Run proposal · review the whole run before answering', orderLink(order, 'Run details')), order));
-    if (!data) { view.append(card('No plan yet', p('Your helper is still planning this order.'), answer(order))); return; }
+    if (!data) {
+      view.append(toOrder(heading(order.title, 'Run proposal'), order),
+        card('No plan yet', p('This order has no run proposal yet. The order page says what comes next.'), group('actions', orderLink(order))));
+      return;
+    }
+    const about = data.kind === 'autopilot' ? 'Autopilot proposal · ' + text(data.goal) : 'Run proposal' + (order.open ? ' · review the whole run before answering' : '');
+    view.append(toOrder(heading(data.title || order.title, about + (order.phase === 'parked' ? ' · ' + phaseWord('parked') : ''), orderLink(order, 'Run details')), order));
+    // The page ends with what you can do now: answer the open question, or start a run you saved for later; else nothing.
+    const next = order.open ? [answer(order)] : order.phase === 'parked' ? [parkedCard(order)] : [];
     if (data.kind === 'autopilot') {
       const l = data.limits || {};
       const parts = [];
@@ -666,9 +678,10 @@
       view.append(node('p', parts.join(' · '), 'f-summary'),
         group('grid-2', card('May decide', list(array(data.may_decide).map(x => mayDecide[x] || capital(x))), ...(array(data.examples).length ? [meta('Examples: ' + array(data.examples).join('; '))] : [])),
           card('Always asks you', list(alwaysAsks))),
-        card('Limits & duration', limits(data.limits)), card('Done means', list(data.done_means)), answer(order)); return;
+        card('Limits & duration', limits(data.limits)), card('Done means', list(data.done_means)), ...next); return;
     }
-    const time = data.time || {}, b = data.budget || {};
+    // the planned time only while the run waits for your Start or runs, as order.eta (ORCH-5112)
+    const time = {...data.time, ...(['proposed', 'started'].includes(order.phase) ? {} : {eta_from: null, eta_to: null})}, b = data.budget || {};
     view.append(p(data.goal));
     const summary = [];
     if (time.active_min != null) summary.push('~' + duration(time.active_min));
@@ -690,7 +703,7 @@
     for (const a of array(data.assumptions)) assumptions.append(group('row', ...(a.uncertain ? [badge('Unsure')] : []), p(a.text)));
     if (!array(data.assumptions).length) assumptions.append(meta('No assumptions recorded.'));
     assumptions.append(meta('Resolve unsure assumptions on the ticket before Start.'));
-    view.append(assumptions, answer(order));
+    view.append(assumptions, ...next);
     // The whole plan, shown plainly lower down (no Details toggle); stages and team are in the cards above.
     const plan = card('The whole plan', node('h3', 'Tasks'), list(array(data.tasks).map(t => text(t.title) + ' · ' + roleName(t.role) + ' · ' + capital(t.stage)), 'No tasks planned yet.'));
     if (array(data.skipped).length) plan.append(node('h3', 'Skipped stages'), list(data.skipped.map(s => capital(s.stage) + ' — ' + text(s.why))));
@@ -712,20 +725,27 @@
     return group('actions', button, status);
   }
   function tiny(order) { return card('Changed during the run', list(array(order.tiny).map(t => text(t.what) + ' · +' + text(t.minutes) + ' min'), 'Nothing changed during the run.')); }
-  const statusWord = {open: 'open', todo: 'not started', doing: 'working', active: 'working', waiting: 'waiting', done: 'done', blocked: 'blocked'};
-  function orderPage(order) {
-    const phase = order.phase === 'started' ? (waitWords(order) ? 'Waiting' : 'Running') : capital(order.phase);
-    view.append(inner(heading(order.title, [phase, order.stage ? 'Stage: ' + stageName(order, order.stage) : '', order.eta ? 'Ready around ' + when(order.eta) : ''].filter(Boolean).join(' · '), orderLink(order, 'Read proposal', '/proposal')), 'Factory', '#/'));
+  // Every ticket status in plain words (ORCH-5112); one this page does not know shows no word, never the raw one.
+  const statusWord = {open: 'not started', todo: 'not started', ready: 'to do', doing: 'working', active: 'working', waiting: 'waiting', review: 'in review', done: 'done', dropped: "won't do", blocked: 'blocked'};
+  // ORCH-5055: an order that is still an idea or a draft shows only what has content; one line names what comes later.
+  const andWords = names => names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+  function orderPage(order, idea) {
+    const isDraft = order.phase === 'draft', later = [];
+    const has = (name, filled) => { if (isDraft && !filled && !later.includes(name)) later.push(name); return !isDraft || filled; };
+    const phase = order.phase === 'started' ? (waitWords(order) ? 'Waiting' : 'Running') : phaseWord(order.phase);
+    view.append(inner(heading(order.title, [phase, order.stage && order.phase !== 'shipped' ? 'Stage: ' + stageName(order, order.stage) : '', order.eta ? 'Ready around ' + when(order.eta) : ''].filter(Boolean).join(' · '), ...(order.proposal ? [orderLink(order, 'Read proposal', '/proposal')] : [])), 'Factory', '#/'));
     if (order.kind === 'autopilot') {
       view.append(card('Autopilot order', p('Your helper answers routine pauses. Putting it live still asks you.'),
         group('actions', link('What it decided', '#/autopilot'), ticket(order.id, 'Open order ticket', false))));
     }
     const lineCard = card('Stages', stages(order), ...waitNote(order), ...startingNote(order), ...(order.kind === 'run' && order.phase === 'started' ? [nextStop(order)].filter(Boolean) : []));
     // the stage review sits right under the line (ORCH-335): on a phone it comes before the long lists, not after them
-    const main = group('stack', lineCard, ...reviews(order).map(r => reviewCard(order, r, false)), card('Time + budget', budget(order), ...(order.due ? [meta('Due ' + when(order.due))] : [])));
+    const b = order.budget || {};
+    const main = group('stack', ...(has('stages', array(order.line).length || waitWords(order) || order.starting) ? [lineCard] : []), ...reviews(order).map(r => reviewCard(order, r, false)),
+      ...(has('time and budget', (b.used != null && Number(b.cap) > 0) || order.due) ? [card('Time + budget', budget(order), ...(order.due ? [meta('Due ' + when(order.due))] : []))] : []));
     const crew = card('Team now');
     for (const c of array(order.crew)) {
-      const label = c.with ? [roleName(c.role), c.with.name, c.with.words].filter(Boolean).join(' · ') : [roleName(c.role), c.agent ? toolName(c.agent) : '', statusWord[c.status] || c.status].filter(Boolean).join(' · ');
+      const label = c.with ? [roleName(c.role), c.with.name, c.with.words].filter(Boolean).join(' · ') : [roleName(c.role), c.agent ? toolName(c.agent) : '', statusWord[c.status]].filter(Boolean).join(' · ');
       const row = group('f-record f-crew');
       if (validId(c.ticket)) { const a = link(label + ' ↗', '/#ticket/' + c.ticket); a.className = 'f-crewlink'; a.title = c.title || ''; row.append(a); } else row.append(node('span', label));
       row.append(meta(c.title));
@@ -733,16 +753,17 @@
       crew.append(row);
     }
     if (!array(order.crew).length) crew.append(meta('Nobody assigned yet.'));
-    main.append(crew, tiny(order));
+    if (has('team', array(order.crew).length)) main.append(crew);
+    if (has('changes', array(order.tiny).length)) main.append(tiny(order));
     const timeline = node('ol', null, 'f-timeline');
     for (const a of array(order.activity)) { const li = node('li'); li.append(meta(when(a.at)), p(noIso(a.text))); timeline.append(li); }
-    main.append(card('Activity', timeline.children.length ? timeline : meta('No activity recorded.')));
+    if (has('activity', timeline.children.length)) main.append(card('Activity', timeline.children.length ? timeline : meta('No activity recorded.')));
     const aside = group('stack');
     if (order.phase === 'draft') {  // the same rule as Factory home and the draft page (draftWaiting)
       const c = draftWaiting(order)
         ? card('Your draft is ready', meta('Read the draft, then plan the run or ask for changes.'),
           tail(orderLink(order, 'Read draft', '/draft')), draftActions(order, render))
-        : card('Draft', ...draftState(order));
+        : card('Draft', ...draftState(order, ...(validId(order.id) && !order.needs_helper ? [ticket(order.id, 'Open the ticket', false)] : [])));
       if (draftWaiting(order)) c.classList.add('f-attention');
       aside.append(c);
     }
@@ -756,13 +777,20 @@
     const changes = card('Changes');
     for (const c of array(order.changes)) changes.append(group('f-record', badge(capital(c.state)), node('h3', c.title), meta('+' + text(c.adds_min) + ' min'), ...(c.state === 'open' ? [group('actions', decide(order))] : [])));
     if (!array(order.changes).length) changes.append(meta('No changes proposed.'));
-    aside.append(changes);
+    if (has('changes', array(order.changes).length)) aside.append(changes);
     const stops = card('Pauses');
     const stateWord = {open: 'waiting for you', decided: 'decided by your helper', answered: 'answered', ignored: 'not counted'};
     for (const s of array(order.stops)) if (validVersion(s.n)) stops.append(group('f-record', orderLink(order, stageName(order, s.stage) + ' · round ' + s.n, '/stop/' + s.n), meta([stateWord[s.state] || s.state, s.answer].filter(Boolean).join(' · '))));
     if (!stops.querySelector('a')) stops.append(meta('No checks yet.'));
-    aside.append(stops, card('Drafts', draftTabs(order)));
-    view.append(group('f-order', main, aside));
+    if (has('pauses', stops.querySelector('a'))) aside.append(stops);
+    const own = String(idea?.text || '').trim(), first = array(order.drafts).find(d => Number(d.v) === 1);
+    aside.append(own
+      ? card('Your idea', p(own), meta(['Version 1', first?.at ? when(first.at) : ''].filter(Boolean).join(' · ')))
+      : card('Drafts', draftTabs(order)));
+    if (!isDraft) { view.append(group('f-order', main, aside)); return; }
+    // one column: where it stands first, then whatever the order already has
+    view.append(group('stack', ...aside.children, ...main.children));
+    if (later.length) view.append(meta(capital(andWords(later)) + ' show here once ' + (draftWaiting(order) ? 'the run is planned.' : 'the draft is there.')));
   }
   function imageName(value) {
     // The API also accepts an explicit stop-round folder (for example s1/before.png).
@@ -917,7 +945,7 @@
   }
   function stopPage(order, round, reach = []) {
     const stop = array(order.stops).find(s => String(s.n) === round);
-    if (!stop) throw new Error('Stop not found');
+    if (!stop) throw Object.assign(new Error('Stop not found'), {gone: true});
     const data = stop.data || {};
     const canAsk = stop.state === 'open' && embedded() && reach.length > 0 && validId(order.id);
     const ask = canAsk ? node('button', 'Ask another workspace', 'btn outline sm f-btn') : null;
@@ -984,10 +1012,20 @@
     box.dataset.key = 'factory-stopped';
     return box;
   }
+  // Automation is paused in this workspace (ORCH-5113): the same words as the dashboard's own line on Home, and the way
+  // there: its Turn on is the one control, Factory has no second one.
+  function pausedNotice(paused) {
+    const why = text(paused.reason || '').replace(/[.\s]+$/, '');
+    const what = p(); what.append(node('strong', 'Automation is paused' + (why ? ': ' + why : '') + '.'), ' Nothing starts by itself.');
+    const box = group('banner attn', group('grow', what), link('Turn it on from Home', '/#home'));
+    box.dataset.key = 'factory-paused';
+    return box;
+  }
   // The notices are a live region: they are replaced only when their words change, so an update never says them again.
   function showNotices(homeData, ...data) {
     const next = [];
     if (homeData.day_limit?.warning) next.push(node('p', homeData.day_limit.warning, 'f-banner'));
+    if (homeData.paused) next.push(pausedNotice(homeData.paused));
     if (homeData.watcher === false) next.push(stopped(homeData.workspace));
     if ([homeData, ...data].some(d => d?.stale === true)) next.push(node('p', 'This may not show the latest changes yet. It updates by itself when Factory answers again.', 'f-banner'));
     if (next.map(n => n.textContent).join('\n') !== [...notices.children].map(n => n.textContent).join('\n')) notices.replaceChildren(...next);
@@ -1043,6 +1081,17 @@
     refreshFailed = true;
     if (!notices.contains(updating)) notices.append(updating);
   }
+  // What could not be shown. Gone (404, an unknown address): reading it again cannot help, so the way back is the one
+  // step. Anything else: Try again, and the way back when this is not the Factory home (ORCH-5112).
+  function failed(error) {
+    const back = primary => link('Back to Factory', '#/', primary), atHome = ['', '#/', '#content'].includes(location.hash);
+    // on the Factory home itself the way back leads nowhere, so there it is always Try again
+    if ((error?.gone || error?.status === 404) && !atHome) return error.order
+      ? card('This order no longer exists', p('It was deleted, or the link is wrong. Factory shows every order there is.'), group('actions', back(true)))
+      : card('This page does not exist', p('The link is old or wrong. Factory shows every order there is.'), group('actions', back(true)));
+    const retry = node('button', 'Try again', 'btn primary'); retry.type = 'button'; retry.addEventListener('click', render);
+    return card('Factory could not load this page', p('Factory did not answer in time. Try again.'), group('actions', retry, ...(atHome ? [] : [back(false)])));
+  }
   // render() is a deliberate visit (a link, Back, Try again): the loading frame, the motion, focus on the heading.
   // render(true) is a background update: the page stays as it is while it reads, then changes in place (ORCH-2046).
   async function render(quiet) {
@@ -1080,8 +1129,8 @@
         showNoticesNow(homeData, data); draw = () => autopilot(data);
       } else {
         const match = /^#\/order\/(t_[a-z0-9]{6,16})(?:\/(proposal)|\/(stop)\/([1-9][0-9]*)|\/(draft)(?:\/([1-9][0-9]*))?)?$/.exec(hash);
-        if (!match || !validId(match[1]) || (match[4] && !validVersion(match[4])) || (match[6] && !validVersion(match[6]))) throw new Error('Unknown route');
-        const order = await read('/api/order/' + match[1], signal);
+        if (!match || !validId(match[1]) || (match[4] && !validVersion(match[4])) || (match[6] && !validVersion(match[6]))) throw Object.assign(new Error('Unknown route'), {gone: true});
+        const order = await read('/api/order/' + match[1], signal).catch(error => { error.order = true; throw error; });
         if (serial !== request) return;
         if (order.id !== match[1]) throw new Error('Order reference mismatch');
         showNoticesNow(homeData, order);
@@ -1101,7 +1150,13 @@
           // an empty draft says so in words, never an empty box (bug hunt 17 Nov)
           const body = typeof draft.text === 'string' && draft.text.trim() ? node('pre', draft.text, 'card f-draft') : card('This draft is empty', meta('Nothing has been written in this version yet.'));
           draw = () => view.append(toOrder(heading(order.title, 'Draft · version ' + version, orderLink(order)), order), draftTabs(order, version), ...questionCards(order), body, ...(draft.truncated ? [meta('This draft is too long to show in full here. The end is cut off.')] : []), ...(draftWaiting(order) ? [draftActions(order)] : order.phase === 'draft' ? draftState(order) : []));
-        } else draw = () => orderPage(order);
+        } else {
+          // ORCH-5055: while there is no draft from your helper yet, the page shows your own words (version 1)
+          const own = order.phase === 'draft' && order.agent_draft !== true && array(order.drafts).some(d => Number(d.v) === 1)
+            ? await read('/api/order/' + match[1] + '/draft/1', signal).catch(() => null) : null;
+          if (serial !== request) return;
+          draw = () => orderPage(order, own);
+        }
       }
       if (serial !== request) return;
       const before = titles;
@@ -1126,8 +1181,7 @@
         view.replaceChildren(card('Sign in to see Factory', p('Open Factory from the orch dashboard with your sign-in link.')));
         return;
       }
-      const retry = node('button', 'Try again', 'btn primary'); retry.type = 'button'; retry.addEventListener('click', render);
-      const box = card('Factory could not load this page', p('Factory did not answer in time, or this page no longer exists. Try again.'), group('actions', retry)); box.setAttribute('role','alert');
+      const box = failed(error); box.setAttribute('role','alert');
       view.replaceChildren(box);
     } finally {
       clearTimeout(timeout);

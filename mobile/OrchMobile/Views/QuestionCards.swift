@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct QuestionCard: View {
+struct QuestionCard: View, Equatable {
     let item: ConvItem
     let conversationId: ConversationID
     var onReply: (Question) -> Void
@@ -11,6 +11,12 @@ struct QuestionCard: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showOther = false
+    /// The closures do the same for the same question, so they are left out (ORCH-4238). What the card reads from the
+    /// model (pending answer, ticks, undo) redraws it by itself.
+    nonisolated static func == (a: QuestionCard, b: QuestionCard) -> Bool {
+        a.item == b.item && a.conversationId == b.conversationId && a.isStale == b.isStale
+            && a.position?.n == b.position?.n && a.position?.of == b.position?.of
+    }
 
     var body: some View {
         if let q = item.question {
@@ -47,7 +53,7 @@ struct QuestionCard: View {
                     if let status, status == .sent || status == .accepted { AnswerStatusLine(status: status) }
                 } else if let answer = model.pendingAnswers[q.id], !model.sendingAnswers.contains(q.id) {
                     selectedChip(q, answer: answer)
-                    UndoCountdown(answer: label(q, answer), seconds: undoSeconds, start: model.pendingAnswerAt[q.id] ?? Date(),
+                    UndoCountdown(answer: label(q, answer), seconds: model.undoSeconds, start: model.pendingAnswerAt[q.id] ?? Date(),
                                   undoId: "undo-\(q.id)") { model.undoAnswer(q) }.id(answer)
                 } else if let answer = chosen {
                     selectedChip(q, answer: answer)
@@ -86,10 +92,6 @@ struct QuestionCard: View {
     /// The card's ticket through the model's index (one lookup, not a scan of every ticket per draw; ORCH-3434).
     private func cardTicket(_ q: Question) -> Ticket? {
         (q.message.ticket ?? conversationId.ticket).flatMap { model.ticket(q.message.from, $0) }
-    }
-
-    private var undoSeconds: Double {
-        Double(model.undoDelay.components.seconds) + Double(model.undoDelay.components.attoseconds) / 1e18
     }
 
     @ViewBuilder private func options(_ q: Question) -> some View {
@@ -177,9 +179,7 @@ struct QuestionCard: View {
             .accessibilityValue(pending == option ? "Selected" : "").accessibilityIdentifier("answer-\(option)")
     }
 
-    private func previewHeading(_ option: String) -> String {
-        option.hasPrefix("Version ") ? String(option.dropFirst("Version ".count)) : option
-    }
+    private func previewHeading(_ option: String) -> String { QuestionCardRules.previewHeading(option) }
 
     /// A full-row button; "Suggested" is a small tag above it, never inside it.
     private func optionButton(_ q: Question, option: String, title: String? = nil, primary: Bool = false) -> some View {
@@ -258,19 +258,30 @@ struct QuestionCard: View {
     }
 
     private func preview(_ q: Question, id: String, suggested: Bool) -> some View {
-        let artifact = attachment(q, id: id)
-        return VStack(alignment: .leading, spacing: 0) {
-            Group {
+        OptionPreview(artifact: attachment(q, id: id), id: id, suggested: suggested, onOpen: onOpenArtifact)
+    }
+}
+
+/// The picture of one option (a file of the ticket) with its name and Open: on the older card and on a feed request.
+struct OptionPreview: View {
+    let artifact: TicketSnapshot.Attachment?
+    let id: String
+    let suggested: Bool
+    var onOpen: (String) -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // on top of a clear box: a wide picture fills its column and never makes it wider (it covered the next option)
+            Color.clear.frame(maxWidth: .infinity).frame(height: 160).overlay {
                 if let blob = artifact?.blobId, !blob.isEmpty { BlobImage(id: blob) }
                 else {
                     Text("Preview").themeFont(15).foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.surface3)
                 }
-            }.frame(height: 160).clipped().accessibilityHidden(true)
+            }.clipped().accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(artifact?.label ?? "Preview").themeFont(15, .semibold)
                 Text("Web page preview").themeFont(13).foregroundStyle(Theme.muted)
-                Button { onOpenArtifact(id) } label: {
+                Button { onOpen(id) } label: {
                     Text("Open ↗").themeFont(13, .semibold).foregroundStyle(Theme.brand)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                 }.accessibilityLabel("Open \(artifact?.label ?? "preview")").accessibilityIdentifier("question-preview-\(id)")
@@ -305,6 +316,10 @@ enum QuestionCardRules {
     static let acronyms: Set<String> = ["JSON", "HTML", "UUID", "CSV", "API", "URL", "PDF", "XML", "SQL", "HTTP", "HTTPS",
                                         "YAML", "UTC", "ISO", "ID", "UI", "CSS", "SVG", "PNG", "JPEG", "JPG", "GIF", "ZIP", "TXT", "AI", "OK"]
 
+    static func previewHeading(_ option: String) -> String {
+        option.hasPrefix("Version ") ? String(option.dropFirst("Version ".count)) : option
+    }
+
     static let notSent = "Not sent"
     static let tryAgain = "Try again"
 
@@ -332,6 +347,7 @@ enum QuestionCardRules {
     /// What a button reads for an option: the allow wording for permissions, otherwise `optionText` among the card's options.
     static func label(_ q: Question, _ option: String) -> String {
         if q.isAllow { return option == "No" ? "Don't allow" : q.label(option) }
+        if let card = q.message.body.card, q.message.body.options.isEmpty { return ReviewCard.liveWord(option, link: card.kind == .link) }
         return optionText(option, among: q.message.body.options)
     }
 

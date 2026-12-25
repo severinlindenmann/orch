@@ -560,7 +560,7 @@ test('ORCH-1643: a suggested answer is highlighted only with the helper\'s reaso
 test('ORCH-1643: a layer never placed opens on the right on a desktop under 1600 px (the page keeps its height), at the bottom at 1920 and on a phone; a saved place wins', () => {
   const {liveLayerFirstPlace, liveLayerRead, LIVE_LAYER_KEY} = load();
   assert.equal(liveLayerFirstPlace(1280, false), 'right');
-  assert.equal(liveLayerFirstPlace(1920, false), 'bottom');
+  assert.equal(liveLayerFirstPlace(1920, false), 'right');  // ORCH-4701: the chat comes along at the right
   assert.equal(liveLayerFirstPlace(390, true), 'bottom');
   assert.equal(liveLayerRead(null, '', 'right').last, 'right');
   const st = {getItem:() => JSON.stringify({mode:'bar', last:'bottom', panes:[]})};
@@ -773,6 +773,29 @@ test('W-047: the session takes the starting pane\'s place; a reload drops the st
   assert.equal(s1.cur, 'sess-9');
   const store = {getItem: () => JSON.stringify(s0)};
   assert.equal(JSON.stringify(L.liveLayerRead(store).panes), '["ORCH-1"]');
+});
+
+// ORCH-5492: Split right / Split down offers a new Plain terminal only where the bar's New does (ORCH-3738): with
+// 'Let me type into the plain terminal' off it could only be watched. Run with the bar's own filter, not a copy.
+test('ORCH-5492: the Split menu has a Plain terminal only when typing into it is turned on', () => {
+  const bar = require('../src/orch_dashboard/web/pages/livebar.js');
+  const start = source.indexOf('const liveSplitPlain ='), end = source.indexOf('let liveSplitWant');
+  assert.ok(start > 0 && end > start);
+  const flat = c => c.flat(Infinity).filter(x => x != null && x !== false);
+  const ctx = {h:(tag, attrs, ...children) => ({tag, attrs, children:flat(children)}), fragment:(...children) => flat(children), liveIc:() => null,
+    liveBarNewKinds:bar.liveBarNewKinds, liveBesideNote:() => 'four', LIVE_MAX:4, liveLayerSession:() => null, clean:x => x, state:{settings:{}}};
+  vm.createContext(ctx); vm.runInContext(source.slice(start, end) + ';this.menu = liveSplitMenu;', ctx);
+  const keys = () => flat(ctx.menu('split:right:ORCH-1', 'ORCH-1', 'ORCH-1 Demo', [], '').children).map(x => x.attrs?.['data-key']).filter(Boolean);
+  assert.deepEqual(keys(), ['live-split-chat', 'live-split-term'], 'setting off (the default): no Plain terminal');
+  ctx.state = {settings:{terminal_typing_on:'yes'}};
+  assert.deepEqual(keys(), ['live-split-chat', 'live-split-term'], 'only a real true turns it on');
+  ctx.state = null;
+  assert.deepEqual(keys(), ['live-split-chat', 'live-split-term'], 'no state yet: no Plain terminal');
+  ctx.state = {settings:{terminal_typing_on:true}};
+  assert.deepEqual(keys(), ['live-split-chat', 'live-split-term', 'live-split-plain'], 'setting on: Plain terminal is the last row');
+  // a click that still arrives (an old menu on screen while the setting went off) starts nothing
+  const act = source.slice(source.indexOf("else if (act === 'split-new') {"), source.indexOf("else if (act === 'select')"));
+  assert.match(act, /if \(liveSplitPlain\(\) && window\.LiveNew\?\.start\) window\.LiveNew\.start\('terminal'\); else liveSplitWant = null;/);
 });
 
 test('W-048: five named choices remain visible and unavailable placements explain why', () => {

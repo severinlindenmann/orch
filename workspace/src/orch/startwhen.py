@@ -8,7 +8,9 @@ The wait is the existing one, `waiting_on {kind: ticket, ref}`, with two more fi
 Dropped is never a hit for a wait with `on`: the waiting ticket stays Waiting and gets one question with
 "Start anyway" and "Drop it too" (kind QUESTION_KIND). An unknown ref gives the same question after a day,
 with "Start anyway" and "Remove the wait". Once asked, the ticket waits on that question, so the watcher
-never asks twice. The answer is acted on here (after_answer), never by a helper.
+never asks twice. The answer is acted on here (after_answer), never by a helper. An answer in the person's own
+words (none of the answers) does nothing: the ticket keeps waiting and the same question is asked again, with
+one line that says so (ORCH-5397).
 
 Setting a wait refuses: waiting on itself, on a Dropped ticket, a loop (the other ticket already waits on
 this one, directly or through others), and a wait whose event already happened (nothing to wait for).
@@ -124,7 +126,56 @@ def note(w: dict, root: Path | None = None) -> str:
         return watch.note(root, w)
     other = _load(root, str(w["ref"])) if root is not None else None
     name = _key(other) if other else w["ref"]
-    return f"Waiting on ticket {name}: starts when it is {event_words(w)}"
+    starts = "starts" if root is None or starts_waits(root) else "can start"
+    return f"Waiting on ticket {name}: {starts} when it is {event_words(w)}"
+
+
+# ---------------------------------------------------------------- who starts it (ORCH-5105)
+
+
+def starts_waits(root: Path) -> bool:
+    """True while an add-on that is on here starts waiting tickets (manifest `starts_waiting`). Without one
+    nothing looks at the waits, so no words may promise a start."""
+    from orch import addons
+
+    try:
+        return any(m.get("starts_waiting") is True for m in addons.active_manifests(root).values())
+    except Exception:  # noqa: BLE001 - unreadable: promise nothing
+        return False
+
+
+def ready_why(root: Path, t: dict) -> str | None:
+    """Why this waiting ticket can start now ("PIL-6 is in Review"), by the watcher's own rule, else None."""
+    from orch import runs, tend, tickets
+
+    ws = [w for w in tickets.active_waits(t) if w.get("kind") in ("ticket", "pr")]
+    if not ws or runs.read(root, t["id"]):
+        return None
+    rows = [r for r in (tend._wake_row(root, t, w) for w in ws) if r is not None]
+    row = next((r for r in rows if r["action"] == "wake"), rows[0] if rows else None)
+    return None if row is None else over_words(row)
+
+
+def over_words(row: dict) -> str:
+    """A wait that is over (a row of tend._wake_row) in words: "PIL-6 is in Review"."""
+    if row["action"] == "ask":
+        return f"{row['other']} " + ("was dropped" if row["why"] == "dropped" else "is not found")
+    word = row["other_status"] if row.get("kind") == "pr" else WORDS.get(row["other_status"], "finished")
+    return f"{row['other']} is {word}"
+
+
+def start_line(root: Path, t: dict) -> str | None:
+    """What a person or helper does about a ticket that waits on a ticket or a pull request, or None while
+    an add-on starts it (or it waits on nothing of the kind; another workspace's ticket starts on arrival)."""
+    from orch import tickets
+
+    ws = [w for w in tickets.active_waits(t) if w.get("kind") in ("ticket", "pr") and not w.get("workspace")]
+    if not ws or starts_waits(root):
+        return None
+    why = ready_why(root, t)
+    if why:
+        return f"It can start now, {why}: orch run start {_key(t)}"
+    return f"Nothing starts it by itself here, so start it then: orch run start {_key(t)}"
 
 
 # ---------------------------------------------------------------- the watcher's pass
@@ -203,6 +254,19 @@ def question(t: dict, why: str, other: str) -> tuple[str, list[str]]:
     if why == "dropped":
         return f"{other} was dropped. Start {key} anyway, or drop it too?", [START, DROP]
     return f"{other} is not found. Start {key} anyway, or remove the wait?", [START, REMOVE]
+
+
+NOTHING_STARTED = "Nothing was started"
+
+
+def nothing_started(t: dict, q: dict) -> str:
+    """ORCH-5397: the line for an answer that is none of the question's answers (tickets.answer asks the
+    same question again as `q`): what happened, and which answers do something."""
+    a, b = q["options"]
+    return (
+        f"{NOTHING_STARTED}: {_key(t)} still waits. "
+        f'Only "{a}" or "{b}" do something; asked again as {q["id"]}.'
+    )
 
 
 def ask(root: Path, t: dict, w: dict, why: str, other: str, by: str) -> bool:

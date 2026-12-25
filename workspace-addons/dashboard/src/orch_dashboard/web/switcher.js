@@ -115,13 +115,17 @@
       const res = await fetch('/api/places', {cache: 'no-store'});
       if (before !== relChange) relAt = 0;  // ask again at the next open
       else if (res.ok) {  // a Hide or Show ran meanwhile: this list may be from before it
-        rel = takeRel(await res.json()); relAt = rel && Array.isArray(rel.relay) ? now() : 0; if (menu) draw(); }  // no list yet: ask again at the next open
+        rel = takeRel(await res.json()); relAt = rel && Array.isArray(rel.relay) ? now() : 0; redraw(); }  // no list yet: ask again at the next open
     } catch (_) { /* no list: the menu stays as it is */ } finally { relBusy = false; }
   }
   const relayMode = () => !!(P && rel && Array.isArray(rel.relay) && rel.relay.length);
   const pageLocal = () => P.isLocal(location.origin);
+  // This workspace's number is Home's own (home.js needsYouTotal), never a second count (ORCH-5469); a page without Home
+  // (the mockup) shows the list's number
   function hereNeeds() {
-    try { const list = lastState && Array.isArray(lastState.needs) ? window.DashHelpers.uniqueNeeds(lastState.needs) : null; return list ? list.length : null; } catch (_) { return null; }
+    if (lastState && typeof needsYouTotal === 'function') return needsYouTotal();
+    const w = ((look && look.workspaces) || []).find(x => x.here);
+    return w && Number.isInteger(w.needs) ? w.needs : null;
   }
   const NOT_SECURE = 'This address is not encrypted (http). Others on the network could read it.';
   const LABEL = {relay: () => 'From your relay', computer: () => 'On ' + rel.computer, saved: () => 'Saved in this browser'};
@@ -310,8 +314,9 @@
     const label = w.here && typeof L.name === 'function' && L.name() ? L.name() : w.name;
     const folder = typeof w.folder === 'string' && w.folder && w.folder !== label ? w.folder : null;
     const state = w.here ? 'Current' : !w.url ? 'Not running' : typeof w.type === 'string' && w.type.trim() ? w.type : null;
-    const needs = Number.isInteger(w.needs) && w.needs > 0
-      ? n('span', {className: 'sw-needs'}, w.needs + (w.needs === 1 ? ' needs you' : ' need you')) : null;
+    const waits = w.here ? hereNeeds() : w.needs;
+    const needs = Number.isInteger(waits) && waits > 0
+      ? n('span', {className: 'sw-needs'}, waits + (waits === 1 ? ' needs you' : ' need you')) : null;
     const sub = state || needs || folder ? n('span', {className: 'meta'}, [folder, state].filter(Boolean).join(' · '), (folder || state) && needs ? ' · ' : null, needs) : null;
     const details = n('span', {className: 'grow sw-item-details'}, n('span', {className: 'ws-item-name'}, label), sub);
     const status = w.here ? n('span', {className: 'sw-item-status'}, n('span', {className: 'sw-tick', 'aria-hidden': 'true'}, '✓')) : null;
@@ -535,6 +540,20 @@
     menu.replaceChildren(...kids.flat().filter(Boolean));
     menu.style.top = box.offsetTop + box.offsetHeight + 4 + 'px';
     if (S.rowMenu) placeRowMenu();
+  }
+
+  // The list arrived while the menu is open: draw() replaces every row, so the keyboard focus goes back to the same entry
+  // (or the first one), never to the page (ORCH-5118). A step or a rename does not show the list: the way back draws it.
+  function redraw() {
+    if (!menu || S.step || S.renaming) return;
+    const was = menu.contains(document.activeElement) ? document.activeElement : null;
+    const same = x => x.getAttribute('aria-current') || x.getAttribute('href') || x.getAttribute('aria-label') || x.textContent;
+    const key = was && same(was), caret = was && was.matches('input') ? [was.selectionStart, was.selectionEnd] : null;
+    draw();
+    if (!was || S.rowMenu) return;  // an open "…" menu takes the focus itself
+    const to = [...menu.querySelectorAll('[role=menuitem], button, a, input')].find(x => same(x) === key) || menu.querySelector('[role=menuitem]');
+    to?.focus({preventScroll: true});
+    if (caret && to?.matches('input')) to.setSelectionRange(...caret);
   }
 
   function toggle() {

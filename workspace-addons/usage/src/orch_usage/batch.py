@@ -92,7 +92,8 @@ def parse(text: str) -> list[tuple[str, str]]:
 
 def save(root: Path, who: str, rev: str, text: str, run) -> dict:
     """Run every change in order. `run(words)` runs one CLI command and returns (exit code, its JSON answer).
-    Answers {"saved": n, "of": total, "revision", "changed", "refused": None | {"index", "error"}}."""
+    Answers {"saved": n, "of": total, "revision", "changed", "refused": None | {"index", "error"}, "hints": [...]}.
+    `hints`: what a saved change's own answer tells the person on top (each sentence once), for the page to show."""
     if rev != revision(root):
         raise Refused("Usage changed since the page was opened. Reload it, then make your changes again.")
     changes = parse(text)
@@ -103,6 +104,7 @@ def save(root: Path, who: str, rev: str, text: str, run) -> dict:
         if verb not in _NO_ACCOUNT:
             store.find(accounts, target.split(":", 1)[0])  # refused: that account is not there (any more)
     saved, refused, changed = 0, None, False
+    hints: list[str] = []
     for i, (verb, target) in enumerate(changes):
         words = acts.argv_for(
             root, verb, target, who
@@ -116,12 +118,16 @@ def save(root: Path, who: str, rev: str, text: str, run) -> dict:
             break
         saved += 1
         changed = changed or (answer or {}).get("changed", True) is not False
+        hint = (answer or {}).get("hint")
+        if isinstance(hint, str) and hint and hint not in hints:
+            hints.append(hint)
     return {
         "saved": saved,
         "of": len(changes),
         "revision": revision(root),
         "changed": changed,
         "refused": refused,
+        "hints": hints,
     }
 
 

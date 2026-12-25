@@ -65,6 +65,13 @@ impl Pusher for FakePusher {
     }
 }
 
+/// News of one ticket replace each other on the phone (ORCH-5921): one id per ticket, at most 64 bytes (Apple's limit).
+pub fn collapse_id(payload: &Value) -> Option<String> {
+    let (ws, t) = (payload["workspace"].as_str()?, payload["ticket"].as_str()?);
+    payload["news"].as_i64()?;
+    Some(format!("news:{ws}:{t}")).filter(|id| id.len() <= 64)
+}
+
 #[derive(Clone)]
 pub struct ApnsConfig {
     pub key_file: String,
@@ -126,12 +133,16 @@ impl Pusher for ApnsPusher {
         } else {
             "api.push.apple.com"
         };
-        let r = self
+        let mut req = self
             .client
             .post(format!("https://{host}/3/device/{device_token}"))
             .header("authorization", format!("bearer {}", self.token()?))
             .header("apns-topic", &self.cfg.topic)
-            .header("apns-push-type", "alert")
+            .header("apns-push-type", "alert");
+        if let Some(id) = collapse_id(payload) {
+            req = req.header("apns-collapse-id", id);
+        }
+        let r = req
             .json(payload)
             .send()
             .await

@@ -188,6 +188,14 @@ def test_the_senders_ticket_and_relay_page_show_passed_on(proj, run, rel, new_ti
     assert "On their ticket RPT-12" in run("ticket", "show", tid)[1]
 
 
+def test_the_skill_quotes_the_history_line_orch_writes():
+    """ORCH-5620: the skill still quoted the wire text ("Passed on to ORCH-12") as our history line."""
+    label = relay.receipt_label({"state": "passed_on", "where": "ORCH-12"})
+    skill = Path(relay.__file__).parent / "builtin/relay/skills/orch-relay/topics/arrived.md"
+    text = skill.read_text(encoding="utf-8")
+    assert f'"Message to Reports: {label}"' in text and "Message to Reports: Passed on to" not in text
+
+
 def test_delivered_then_passed_on_and_never_back(proj, run, rel, new_ticket):
     _listed(rel)
     connect(run, rel)
@@ -374,6 +382,91 @@ def test_group_copies_status_notes_and_old_log_lines_are_never_asked_about(proj,
     assert relay.no_answer(proj) == [] and _no_answer_questions(proj, tid) == []
 
 
+def _answer(proj, run, rel, tid, n: int, days: float, text="Here they are") -> str:
+    """The other workspace wrote on the ticket `days` ago."""
+    mid = f"m_text000000000{n}"
+    rel.inbox.append(msg(mid, "text", {"text": text}, ticket=tid))
+    run("relay", "inbox")
+    p = relay._pickups_path(proj)
+    rows = json.loads(p.read_text("utf-8"))
+    at = dt.datetime.now(dt.UTC) - dt.timedelta(days=days)
+    rows[mid]["at"] = at.strftime("%Y-%m-%dT%H:%M:%SZ")
+    p.write_text(json.dumps(rows), "utf-8")
+    return mid
+
+
+def _watched(proj, mid: str) -> bool:
+    return next(e for e in relay_view._sent(proj) if e["id"] == mid).get("watch") is True
+
+
+def test_a_thank_you_after_their_answer_asks_nothing(proj, run, rel, new_ticket):
+    """ORCH-5079: the closing thank-you came after the answer and nobody answers it: not a missing answer."""
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("Ask them")
+    first = _send(run, tid)
+    _age_sent(proj, first, 17)
+    _answer(proj, run, rel, tid, 180, 16.5)
+    thanks = _send(run, tid, "Thank you, received. See https://example.com/list?page=2")
+    _age_sent(proj, thanks, 16)
+    run("relay", "inbox")
+    assert relay.no_answer(proj) == [] and _no_answer_questions(proj, tid) == []
+
+
+def test_a_reply_to_their_message_asks_nothing(proj, run, rel, new_ticket):
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("They ask us")
+    _send(run, tid)
+    theirs = _answer(proj, run, rel, tid, 181, 1, "Which list do you mean?")
+    relay._pickups_path(proj).write_text("{}", "utf-8")  # the list is short: an old message drops out of it
+    code, out, err = run(
+        "relay", "send", PEER, "The one from May.", "--ticket", tid, "--reply-to", theirs, "--json"
+    )
+    assert code == 0, err
+    assert not _watched(proj, json.loads(out)["id"])
+
+
+def test_a_new_question_after_their_answer_is_still_asked_about(proj, run, rel, new_ticket):
+    """ORCH-5079: a second question stays watched, also when a line without a question follows it."""
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("Ask them")
+    first = _send(run, tid)
+    _age_sent(proj, first, 9)
+    _answer(proj, run, rel, tid, 182, 8)
+    # the question mark stands behind the 120 characters the short line of the sent log keeps
+    second = _send(run, tid, "Thank you. " + "The numbers look right to us. " * 6 + "Which month is missing?")
+    after = _send(run, tid, "We go on with the other months.")
+    assert _watched(proj, second) and not _watched(proj, after)
+    _age_sent(proj, second, 4.2)
+    _age_sent(proj, after, 4.1)
+    run("relay", "inbox")
+    (q,) = _no_answer_questions(proj, tid)
+    assert q["text"].startswith("No answer from Reports for 4 days.")
+
+
+def test_a_question_mark_right_after_a_web_address_counts(proj, run, rel, new_ticket):
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("Ask them")
+    _send(run, tid)
+    _answer(proj, run, rel, tid, 184, 1)
+    for text in ("Can you check https://example.com/list?", "Is it right (https://example.com/a)?"):
+        assert _watched(proj, _send(run, tid, text)), text
+
+
+def test_a_first_message_without_a_question_mark_is_still_asked_about(proj, run, rel, new_ticket):
+    _listed(rel)
+    connect(run, rel)
+    tid, other = new_ticket("Ask them"), new_ticket("Another one")
+    _answer(proj, run, rel, other, 183, 5)  # an answer on another ticket says nothing about this one
+    mid = _send(run, tid, "Please send us the numbers.")
+    _age_sent(proj, mid, 4.2)
+    run("relay", "inbox")
+    assert len(_no_answer_questions(proj, tid)) == 1
+
+
 # ---------------------------------------------------------------- Decline tells the sender (ORCH-2189, RP4 A)
 
 
@@ -554,3 +647,86 @@ def test_only_the_workspace_we_wrote_to_can_say_it_was_read(proj, run, rel):
     run("relay", "inbox")
     assert relay.receipts(proj)["read"] == {}
     assert _conversation(proj)["Only for Reports"]["status"]["label"] != "Read"
+
+
+# ------------------------------------------------- ORCH-5722: a declined task goes back to the asking ticket
+
+
+def _declined(run, rel, tid, mid="m_text000000000170"):
+    out = run("relay", "delegate", PEER, "Check the report", "--text", "x", "--check", "one", "--ticket", tid)
+    assert out[0] == 0, out[2]
+    sent = [m for m in rel.sent if m["type"] == "delegate"][-1]
+    ack = {"text": "Declined", "update": {"kind": "ack"}, "general": True}
+    rel.inbox.append(msg(mid, "text", ack, reply_to=sent["id"]))
+    run("relay", "inbox")
+    return sent
+
+
+def test_a_declined_task_goes_back_to_the_helper_of_the_ticket_that_asked(proj, run, rel, new_ticket):
+    """Before, the ticket got one history line and kept waiting: its helper was never started and no person
+    was told. Now its helper gets 'Declined: <task>' and the next pass starts it, as for Not started."""
+    from orch import runs
+
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("Hand it over")
+    assert run("wait", tid, "--on", "external:the result from Reports")[0] == 0
+    sent = _declined(run, rel, tid)
+    (told,) = runs.undelivered(proj, tid)
+    assert told["text"].startswith("Declined: Check the report\n") and told["by"] == relay.RECEIPT_BY
+    assert sent["id"] in told["text"] and "do not wait for its result" in told["text"]
+    assert "Reports" not in told["text"], "their name is their own words: only the id stands"
+    (row,) = relay.pickups(proj, waiting=True)
+    assert row["ticket"] == tid and row["from"] == PEER and row["id"] == "m_text000000000170"
+    code, out, _ = run("relay", "pickups", "--waiting")
+    assert code == 0 and "waits for a helper" in out
+
+    # the same receipt again (at-least-once), and a later Delivered: told once
+    ack = {"update": {"kind": "ack"}, "general": True}
+    for n, text in enumerate(("Declined", "Delivered")):
+        rel.inbox.append(msg(f"m_text00000000018{n}", "text", {"text": text, **ack}, reply_to=sent["id"]))
+        run("relay", "inbox")
+    assert len(runs.undelivered(proj, tid)) == 1 and len(relay.pickups(proj)) == 1
+    assert _states(proj)[""] == "Declined"
+
+
+def test_a_declined_task_of_a_closed_ticket_starts_nothing(proj, run, rel, new_ticket):
+    from orch import runs
+
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("Hand it over")
+    out = run("relay", "delegate", PEER, "Check the report", "--text", "x", "--check", "one", "--ticket", tid)
+    assert out[0] == 0, out[2]
+    sent = next(m for m in rel.sent if m["type"] == "delegate")
+    assert run("ticket", "status", tid, "dropped")[0] == 0
+    ack = {"text": "Declined", "update": {"kind": "ack"}, "general": True}
+    rel.inbox.append(msg("m_text000000000171", "text", ack, reply_to=sent["id"]))
+    run("relay", "inbox")
+    assert relay.receipts(proj)["got"][sent["id"]]["state"] == "declined"
+    assert runs.undelivered(proj, tid) == [] and relay.pickups(proj) == []
+
+
+def test_declined_about_a_text_hands_nothing_back(proj, run, rel, new_ticket):
+    from orch import runs
+
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("Ask them")
+    mid = _send(run, tid)
+    rel.inbox.append(
+        msg("m_text000000000172", "text", {"text": "Declined", "update": {"kind": "ack"}}, reply_to=mid)
+    )
+    run("relay", "inbox")
+    assert runs.undelivered(proj, tid) == [] and relay.pickups(proj) == []
+
+
+def test_a_declined_pickup_is_no_answer_to_another_message(proj, run, rel, new_ticket):
+    """The pickup that hands Declined back is a receipt: a text about the same ticket still has no answer."""
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("Hand it over")
+    mid = _send(run, tid)
+    _declined(run, rel, tid)
+    e = next(x for x in relay_view._sent(proj) if x["id"] == mid)
+    assert relay._answered(proj, e, relay.pickups(proj)) is False

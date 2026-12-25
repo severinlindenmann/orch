@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import re
 import secrets
+import threading
 import unicodedata
 from pathlib import Path
 from urllib.parse import quote
@@ -111,9 +112,13 @@ PAGE_SUBRESOURCE_DEST = ("style", "script", "image", "font", "audio", "video")
 # The key in a ticket page's address (/view/<ticket>/k/<key>/<kind>/<file>): HMAC of the sign-in and the ticket id
 # under a secret made at server start. A signed-in request for /view/<ticket>/<kind>/<file> is sent on to the address
 # with the key, so the page's own stylesheet, script and pictures (from its sandboxed, opaque origin: no cookie) load
-# by the key; the page itself still needs the sign-in. A new sign-in or an ended one makes every old key worthless.
+# by the key; the page itself still needs the sign-in. The key belongs to the browser it was given to (its session
+# record, ORCH-4976): a sign-out of that browser, or removing its person, makes it worthless; other browsers keep theirs.
 # Browser headers anyone can forge are no proof (ORCH-481): without the key or the sign-in no ticket file is read.
 _VIEW_SECRET = secrets.token_bytes(32)
+_VIEW_SIDS: dict[str, str] = {}  # key -> the session record it was given to; the longest unused go first
+_VIEW_SIDS_MAX = 4096
+_VIEW_LOCK = threading.Lock()
 
 
 def view_key(tid: str, signin: str = "") -> str:
@@ -123,6 +128,31 @@ def view_key(tid: str, signin: str = "") -> str:
 
 def view_key_ok(tid: str, key: str, signin: str = "") -> bool:
     return hmac.compare_digest(view_key(tid, signin), str(key))
+
+
+def view_key_for(tid: str, sid: str) -> str:
+    """The key of one ticket's pages for the browser with the session record `sid`."""
+    key = view_key(tid, "sid:" + sid)
+    with _VIEW_LOCK:
+        _VIEW_SIDS.pop(key, None)
+        _VIEW_SIDS[key] = sid
+        while len(_VIEW_SIDS) > _VIEW_SIDS_MAX:
+            del _VIEW_SIDS[next(iter(_VIEW_SIDS))]
+    return key
+
+
+def view_key_sid(tid: str, key: str) -> str | None:
+    """The session record this ticket's key was given to (the caller checks that it still works), or None."""
+    with _VIEW_LOCK:
+        sid = _VIEW_SIDS.pop(key, None)
+        if sid is not None:
+            _VIEW_SIDS[key] = sid  # used just now
+    return sid if sid is not None and view_key_ok(tid, key, "sid:" + sid) else None
+
+
+def is_page(name: str) -> bool:
+    """A web page by its (decoded) name: only for a signed-in browser, never by the key alone."""
+    return name.lower().endswith((".html", ".htm"))
 
 
 PAGE_CSP = (
@@ -377,7 +407,9 @@ def _xlsx(zf, sheet: int) -> dict:
             continue
         cells: list[str] = []
         for c in row.iter(ns + "c"):
-            idx = _col(c.get("r") or "A1")
+            # `r` is optional: a cell without it is the next one of its row (it was read as A1, so a workbook
+            # from a writer that leaves it out showed its first column only)
+            idx = _col(c.get("r")) if c.get("r") else len(cells)
             if idx >= PREVIEW_COLS:  # a crafted reference (XFD1, ZZZZZZ1) must not grow anything
                 width = PREVIEW_COLS
                 continue

@@ -7,8 +7,8 @@ const path = require('node:path');
 module.exports = {
   name: 'Factory: an idea becomes an order, the proposal is read and Start starts it',
   covers: ['addon.start'],
-  async run({ page, open, reload, act, must, text, orch, orchAsPerson, addonOn, addonOff, until, workspace, slowOk }) {
-    addonOn('factory');
+  async run({ page, open, reload, act, must, text, orch, orchAsPerson, addonOn, addonOff, until, workspace, slowOk, shot }) {
+    await addonOn('factory');
     // the idea opens its new order's page, and a busy computer can be slow to build the Factory home: their first
     // answer may still be built (503, the page says Try again)
     slowOk(/^\/addon\/factory\/api\/(order\/t_[a-z0-9]+|home)$/);
@@ -34,6 +34,17 @@ module.exports = {
     must(orders.length === 1, 'no order was made from the idea');
     const order = orders[0].order;
     must(orders[0].stage === 'draft', `the new order is in ${orders[0].stage}, not draft`);
+
+    // while it is only an idea, its page shows the idea and one line about the rest, no empty sections (ORCH-5055)
+    await open('#addon/factory');
+    await open('#addon/factory/#/order/' + order);
+    const bodyText = () => frame.locator('body').innerText({ timeout: 5000 }).catch(() => '');
+    let ideaPage = '';
+    for (const end = Date.now() + 60000; !/show here once/.test(ideaPage = await bodyText()) && Date.now() < end;) await page.waitForTimeout(500);
+    must(/Your idea/.test(ideaPage) && /show here once the draft is there/.test(ideaPage), 'the new order page lacks the idea or the line:\n' + ideaPage.slice(0, 600));
+    must(!/not planned yet|not known yet|No checks yet|No changes proposed/.test(ideaPage), 'the new order page shows empty sections:\n' + ideaPage.slice(0, 600));
+
+    await shot('new-idea');
 
     // the helper's move, written as the stand-in helper (no model writes it here): propose the whole run (the contract's
     // own example, with this order's title)

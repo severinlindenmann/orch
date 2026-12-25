@@ -1401,7 +1401,17 @@ pub fn push_form(m: &Value) -> Option<Value> {
         _ => return None,
     };
     let mut body = json!({"text": s(m, "summary")});
-    for k in ["update", "by", "group", "group_ref"] {
+    // the result fields and `review` are carried so phone::push_message keeps its rules on the one feed too:
+    // a reply to the person's own answer is never pushed, a ticket in Review is pushed once
+    for k in [
+        "update",
+        "by",
+        "group",
+        "group_ref",
+        "review",
+        "review_result",
+        "proposal_result",
+    ] {
         if let Some(v) = m["body"].get(k) {
             body[k] = v.clone();
         }
@@ -1411,6 +1421,9 @@ pub fn push_form(m: &Value) -> Option<Value> {
     if let Some(t) = m["ticket"]["id"].as_str() {
         q["ticket"] = t.into();
         q["key"] = m["ticket"]["key"].clone();
+    }
+    if let Some(st) = m["body"]["ticket_view"]["status"].as_str() {
+        q["status"] = st.into(); // ORCH-5921: "Done" rings only where the ticket's news are on (news.rs)
     }
     // ORCH-3183: the phone shows a push's words only when the workspace's envelope over them checks out
     // (ORCH-1296). The envelope covers the whole message, so it rides along only when the message holds

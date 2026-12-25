@@ -12,6 +12,7 @@ agents_block = "skills/orch-automation/AGENTS-block.md"
 ticket_ext = "ext.schema.json"             # byte-identical copy of contracts/addons/automation/ext.schema.json
 needs = true                               # orch automation needs --json
 background = true                          # has `orch automation start|stop`
+starts_waiting = true                      # each pass starts tickets whose wait is over (startwaits.py)
 # all a helper run of another workspace may run here; the rest starts work or changes settings (ORCH-5414)
 read_commands = ["status", "list", "needs", "view", "role", "script list", "fix-failed status"]
 

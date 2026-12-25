@@ -330,6 +330,18 @@ class GitHub:
                                "attempt": int(r.get("run_attempt") or 1)}  # fmt: skip
         return sorted(newest.values(), key=lambda x: x["id"])
 
+    def cancel_runs(self, repo: str, head: str) -> bool:
+        """Cancel the unfinished pull_request workflow runs of head (a write: the caller takes a slot first). False
+        when GitHub did not list them or refused one."""
+        rows = self.pr_runs(repo, head)
+        if rows is None:
+            return False
+        ok = True
+        for x in rows:
+            if x["status"] != "completed":  # one refused: the others are cancelled all the same
+                ok = self._run("run", "cancel", str(x["id"]), "--repo", repo).returncode == 0 and ok
+        return ok
+
     def job_log(self, repo: str, job: int) -> str:
         """The log of one GitHub Actions job (failed steps only when gh can tell them), '' when unreadable."""
         got = self._run("run", "view", "--job", str(int(job)), "--repo", repo, "--log-failed", timeout=90)
@@ -496,6 +508,19 @@ class GitHub:
         words."""
         got = self._run("pr", "merge", url, "--merge", "--match-head-commit", head)
         return "" if got.returncode == 0 else _first_line(got.stderr or got.stdout)
+
+    def open_prs(self, repo: str, base: str) -> list[dict] | None:
+        """The open pull requests into base: {number, headRefOid, headRefName, isDraft}, None when GitHub did not
+        answer (ORCH-4786: whose commits does one in line carry?)."""
+        v = self._json(
+            "pr", "list", "--repo", repo, "--base", base, "--state", "open", "--limit", "500",
+            "--json", "number,headRefOid,headRefName,isDraft",
+        )  # fmt: skip
+        if not isinstance(v, list):
+            return None
+        return [
+            r for r in v if isinstance(r, dict) and isinstance(r.get("number"), int) and r.get("headRefOid")
+        ]
 
     def close(self, url: str) -> bool:
         """Close a group pull request (its branch is deleted on its own, one more write)."""
