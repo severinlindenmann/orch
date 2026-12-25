@@ -1893,7 +1893,7 @@ pub async fn push_message(app: &AppState, q: &Value) {
             .filter(|(.., id)| {
                 !is_text
                     || budget
-                        .entry(format!("{from}|{id}"))
+                        .entry(budget_key(&from, id, &q["body"]))
                         .or_default()
                         .allow(crate::util::now())
             })
@@ -2001,6 +2001,15 @@ impl<'a> OncePerReview<'a> {
     }
 }
 
+/// Which text budget a text counts on: a finished ticket (`update.kind` = `result`) has one of its own per
+/// workspace and device, so a run of "Done" texts never silences a text that waits for the person (ORCH-5808).
+fn budget_key(from: &str, device: &str, body: &Value) -> String {
+    if body["update"]["kind"] == "result" {
+        return format!("{from}|{device}|result");
+    }
+    format!("{from}|{device}")
+}
+
 /// The web app's browsers a push goes to (ORCH-4142): the same rules as for phones (reach, `to`, mute, the text
 /// budget), for every browser that turned notifications on.
 fn web_targets(
@@ -2041,7 +2050,7 @@ fn web_targets(
         .filter(|(id, ..)| {
             !is_text
                 || budget
-                    .entry(format!("{from}|{id}"))
+                    .entry(budget_key(from, id, body))
                     .or_default()
                     .allow(crate::util::now())
         })
