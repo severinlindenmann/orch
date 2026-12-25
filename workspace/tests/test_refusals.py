@@ -324,6 +324,12 @@ def test_a_refusal_told_in_an_older_wording_is_not_told_again(proj):
     assert refusals.due() == []
 
 
+def test_the_advice_to_keep_a_key_is_the_same_refusal():
+    # the log cuts a long refusal, so the advice may end anywhere
+    text = SECRET[2] + " To give a helper a password or token, keep it as a key: save the ticket with…"
+    assert refusals.same(text) == refusals.SECRET_CHECK
+
+
 @pytest.mark.parametrize(
     "text",
     [

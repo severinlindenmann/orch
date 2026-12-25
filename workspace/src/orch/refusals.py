@@ -223,7 +223,9 @@ def count(root: Path | None, command: str, e: BaseException | None) -> None:
 
 
 # The secret check says the kind and the place it found, each in its own words: one refusal, not one a wording
-_SECRET_CHECK = re.compile(r"(?:The|…) .{0,120}?\bhas .+? (?:on|in) .*Remove it and (?:try|send) again\.")
+_SECRET_CHECK = re.compile(  # a ticket's fields add how to keep a key (tickets.KEEP_AS_KEY), cut or not
+    r"(?:The|…) .{0,120}?\bhas .+? (?:on|in) .*Remove it and (?:try|send) again\.(?: To give a helper .*)?"
+)
 SECRET_CHECK = "The text or file has a secret in it. Remove it and try again."
 
 
