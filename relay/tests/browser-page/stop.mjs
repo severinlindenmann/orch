@@ -40,13 +40,13 @@ const me = await (await fetch(PUB + '/v1/whoami', { headers: wsH(ws) })).json();
 must(me.serves.includes('stop_ticket'), 'the relay says it serves the Stop');
 await fetch(PUB + '/v1/me', { method: 'PATCH', headers: wsH(ws), body: JSON.stringify({ msg: { versions: [1, 2], actions: ['message', 'start_ticket', 'stop_ticket'] } }) });
 await admin('PUT', `/admin/api/workspaces/${ws.id}/web-app`, { on: true });
-const noa = await makePerson('Noa', { [ws.id]: 'owner' });
+const jonas = await makePerson('Jonas', { [ws.id]: 'owner' });
 
 const browser = await headless.launch(chromium, {});
 try {
   const pg = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage(), errors = [];
   pg.setDefaultTimeout(10000); pg.on('pageerror', (e) => errors.push(String(e)));
-  await webSignIn(pg, noa);
+  await webSignIn(pg, jonas);
   const row = pg.locator('#b-thread [data-stop-row]'), shown = (s) => pg.locator(`#b-thread [data-stop-row=${s}]`).waitFor();
   const pictures = async (name) => {
     for (const [w, h] of [[320, 700], [390, 844], [430, 932], [1920, 1080], [1280, 800]]) {

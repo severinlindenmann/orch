@@ -347,7 +347,8 @@ async fn opening_a_ticket_turns_nothing_on() {
 async fn a_stop_turns_nothing_on_and_a_start_does() {
     let x = setup().await;
     for (subtype, on) in [("stop_ticket", 0), ("start_ticket", 1)] {
-        let m = json!({"kind": "command", "subtype": subtype, "to": x.ws.id, "ticket": {"id": TICKET}});
+        let m =
+            json!({"kind": "command", "subtype": subtype, "to": x.ws.id, "ticket": {"id": TICKET}});
         news::own_line(&x.t.app.db.lock().unwrap(), &x.phone.0, &m).unwrap();
         assert_eq!(x.list().await.len(), on, "{subtype}");
     }
