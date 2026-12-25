@@ -116,6 +116,8 @@ struct ChatData {
     var outbox: [QueuedText] = []
     /// Phone-local "Delete": chat key -> messages up to this time are hidden (ArchiveStore).
     var erased: [String: String] = [:]
+    /// Finished tickets the phone keeps only a line of (ORCH-5789): search finds them, opening one fetches its page.
+    var old: [String: OldTicket] = [:]
 
     func isOpen(_ q: Question) -> Bool { !q.isReview && !q.isMakeTicket && answers[q.id] == nil }
 }
@@ -221,6 +223,7 @@ enum ChatBuilder {
             if let cut = d.erased[ReadState.ticketKey($0.ticket.workspace, $0.ticket.ticket ?? "")], $0.ticket.at <= cut { return false }
             return ($0.ticket.key ?? "").lowercased().contains(q) || $0.ticket.displayTitle.lowercased().contains(q) || ($0.ticket.ticket ?? "").lowercased() == q
         }
+        r.chats += oldHits(q, d)
         let inputs = ConversationInputs(messages: d.messages), ix = d.erased.isEmpty ? nil : ConversationBuilder.index(inputs)
         for m in d.messages where m.message.body.update == nil || m.message.body.update?.kind == "result" {
             guard !(m.message.body.isSilentResult) else { continue }
@@ -232,6 +235,17 @@ enum ChatBuilder {
         }
         r.messages.sort { $0.at > $1.at }
         return r
+    }
+
+    static let oldHitsMax = 50
+    /// Forgotten tickets by title or key, newest first.
+    private static func oldHits(_ q: String, _ d: ChatData) -> [TicketRow] {
+        let known = Set(d.workspaces.map(\.id))
+        return d.old.filter { $0.value.title.lowercased().contains(q) || ($0.value.key ?? "").lowercased().contains(q) || $0.key.hasSuffix("|" + q) }
+            .sorted { ($0.value.at, $0.key) > ($1.value.at, $1.key) }.lazy
+            .compactMap { $0.value.ticket(id: $0.key) }
+            .filter { known.contains($0.workspace) && $0.at > (d.erased[ReadState.ticketKey($0.workspace, $0.ticket ?? "")] ?? "") }
+            .prefix(oldHitsMax).map { TicketRow(ticket: $0, unread: 0) }
     }
 
     // MARK: Composer wording

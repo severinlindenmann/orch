@@ -67,3 +67,12 @@ test('a sent message is split around its mentions, the longer name first', () =>
     ['Please tell ', anna, ' that ', t, ' is ready, and ', ann, ' too']);
   assert.deepEqual(cw.cwSplit('no picks', [anna]), ['no picks']);
 });
+
+test('a pick taken out of the text is gone, also when a longer name starts the same', () => {
+  const ann = {label:'Ann'}, anna = {label:'Anna'}, one = {label:'ORCH-1'}, twelve = {label:'ORCH-12'};
+  assert.deepEqual(cw.cwPicked('ask @Anna about @ORCH-12', [ann, anna, one, twelve]), [anna, twelve]);
+  assert.deepEqual(cw.cwPicked('ask @Ann and @Anna', [ann, anna]), [ann, anna]);
+  assert.deepEqual(cw.cwPicked('see @ORCH-12', [one]), [], 'typed by hand: another ticket');
+  assert.deepEqual(cw.cwPicked('@Ann, see @ORCH-1.', [ann, one]), [ann, one]);
+  assert.deepEqual(cw.cwPicked('', [ann]), []);
+});

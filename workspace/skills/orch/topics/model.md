@@ -2,14 +2,17 @@
 
 **The work needs a bigger model**
 
-orch starts every ticket on Sonnet. It picks Opus itself only when the kind of work is a draft or design, the
-ticket holds several tickets, or its plan has 8 or more open tasks; the ticket shows in one line why. Once your
+orch starts every ticket on Sonnet. It picks Opus itself only when the kind of work is a draft or design or
+its plan has 8 or more open tasks; the ticket shows in one line why. Once your
 tasks are written, judge the plan yourself: when the work itself is design, security or several parts, or you
 failed twice at the same problem, move the ticket up (a word in the text is no reason); one history line says why:
 
     orch ticket model <id> up --why "<what makes it hard, a few plain words>"
 
-In a live session finish your reply: orch switches the same conversation to Opus and you go on. orch also moves
+The answer says what comes next. In a live session finish your reply: orch switches the same conversation to
+Opus and you go on. In a one-step run end your reply right there too: orch starts the next turn on Opus by itself
+and you go on with the tasks (your turn cannot change its model in the middle). Only with no run of orch's, or
+in a prepare run, it is "the next start runs on Opus". orch also moves
 a ticket up by itself after two failed check runs on one step. It never moves down by itself, and a person's
 choice of model always stays (ask them instead). Your own subagents follow the same rule: the small model for
 searching, reading and first checks, Opus only for design, security, hard debugging and a final review.

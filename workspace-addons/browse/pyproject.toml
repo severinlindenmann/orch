@@ -5,7 +5,10 @@ description = "A private, read-only browser per ticket behind orch's network fil
 requires-python = ">=3.11"
 # One pinned Playwright and the Chromium it ships (wall note section 8): an update is its own pull request
 # that runs the wall tests again.
-dependencies = ["playwright==1.64.1"]
+dependencies = [
+    "playwright==1.64.1",
+    "websockets==15.0.1",
+]
 
 # Module only: orch finds orch-addon.toml next to it (find_spec) and never imports it.
 [project.entry-points."orch.addons"]

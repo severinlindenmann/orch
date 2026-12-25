@@ -40,8 +40,15 @@
 - ORCH-4845: a password or key kept for a Chat card whose time is over leaves the key store (chatkeys.settle),
   also while automation is paused.
 
+- ORCH-5709: a started ticket whose helper is gone with tasks open, that asks and waits for nothing
+  (stuck.gone: the helper ended by itself, ended with an error or was killed), is continued once by itself,
+  in the full pass and in the background pass (wakes). It is continued again only after the helper finished
+  a task since; else its row in `orch needs` is for a person. Never a ticket orch may not start by itself
+  (dispatcher.why_not), one a person stopped, or one that stopped more than CONTINUE_WITHIN ago.
+
 Every action is a line in the ticket's history. Nothing else happens while automation is paused
-(`orch pause`). No daemon: a repeating script runs the pass. A session with input still waiting to go in, a
+(`orch pause`). The pass runs by itself while the dispatcher is on (ownpasses), or from a repeating script.
+A session with input still waiting to go in, a
 running command (a CI watcher, a test run), helpers of its own still running in the background, a question on
 its screen, or a person who typed to it in its window in the last bgwork.TALK_MINUTES is never touched
 (ORCH-267).
@@ -105,6 +112,11 @@ WATCHER_STOP_MINUTES = 10
 TOOL_GIT_STOP_MINUTES = 20
 # ORCH-4787: others wait in line for a free place: a finished ticket's session quiet this long makes room
 ROOM_SECONDS = 2 * 60
+# ORCH-5709: a helper that is gone with tasks open is continued by itself only this long after it stopped
+# (older work is a person's to pick up again: its row in `orch needs`) ...
+CONTINUE_WITHIN = 24 * 3600
+# ... and its row waits this long for that automatic Continue (the background pass looks once a minute)
+ROW_WAIT = 90
 
 
 def _state_path(root: Path) -> Path:
@@ -230,6 +242,89 @@ def _early(rec: dict, since: str | None) -> bool:
     """The run went idle within EARLY_TURN_SECONDS of its start: its first turn ended before any real work."""
     start, idle = _ts(rec.get("started_at")), _ts(since)
     return start is not None and idle is not None and 0 <= idle - start <= EARLY_TURN_SECONDS
+
+
+def _finished(t: dict) -> int:
+    tasks = [c for c in t.get("checklist") or [] if isinstance(c, dict)]
+    return sum(1 for c in tasks if c.get("done") or c.get("wont_do"))
+
+
+def continues(root: Path, t: dict, state: dict, now: float) -> bool:
+    """ORCH-5709: orch may continue this ticket (stuck.gone says its helper is gone with tasks open) by
+    itself now: it stopped less than CONTINUE_WITHIN ago, automation is not paused, orch may start it by
+    itself (dispatcher.why_not: no person holds it, it was put where it is on this computer) and it was
+    not continued already with no task finished since (state: tend.json). A ticket still marked Working
+    (its helper was killed) is first made To do by the pass, so it counts as one that will be."""
+    seen = state.get(f"gone:{t['id']}")
+    if isinstance(seen, dict):
+        done = seen.get("done")
+        if not isinstance(done, int) or _finished(t) <= done:
+            return False
+    stopped = _ts(t.get("updated_at"))
+    if stopped is None or now - stopped > CONTINUE_WITHIN or brake.paused(root) is not None:
+        return False
+    return t.get("status") == "active" or dispatcher.why_not(root, t, set()) is None
+
+
+def read_state(root: Path) -> dict:
+    """What the watcher remembers (tend.json), for a reader that asks `continues`."""
+    return _read_state(root)
+
+
+def _gones(root: Path, now: float, state: dict) -> list[dict]:
+    """ORCH-5709: the started tickets whose helper is gone with tasks open (stuck.gone): one still marked
+    Working (its helper was killed) is made To do ("settle"), one in To do that orch may continue by itself
+    is continued ("continue"). Only tickets in To do or Working are read."""
+    from orch import ticketindex
+
+    out = []
+    limited = limitstop.read(root).get("tickets") or {}
+    for r in ticketindex.rows(root):
+        if r.get("status") not in ("ready", "active") or r.get("hidden") or not r.get("started"):
+            continue  # only a ticket a helper started on has its file read, once a minute
+        try:
+            t = tickets.load(root, r["id"])
+        except Exception:  # noqa: BLE001, S112 - a broken ticket is never acted on
+            continue
+        if stuck.gone(root, t, now, limited) is None:
+            continue
+        row = {"ticket": t["id"], "key": _key(t), "t": t}
+        if t["status"] == "active":
+            out.append({**row, "action": "settle"})
+        elif continues(root, t, state, now):
+            out.append({**row, "action": "continue"})
+    return out
+
+
+def _continue(root: Path, row: dict, state: dict, now: float) -> str:
+    """Act on one row of _gones; returns the history line ("" when the move wrote its own)."""
+    tid = row["ticket"]
+    if row["action"] == "settle":
+        runs.settle(root, tid, BY, ignore_input=True)
+        return ""
+    try:  # read again: a person may have stopped, started or moved it since the pass listed it
+        t = tickets.load(root, tid)
+    except Exception:  # noqa: BLE001
+        return ""
+    if stuck.gone(root, t, now) is None or not continues(root, t, state, now):
+        return ""
+    state[f"gone:{tid}"] = {"done": _finished(t), "at": _iso(now)}
+    _write_state(root, state)  # before the start: a pass that dies here never starts it a second time
+    try:
+        r = runs.start(root, tid, runs_live.AUTOMATION_BY)
+        how = f"run {r['run']}"
+    except runs.Busy:
+        how = "it waits in line for a free slot"
+    except Exception as e:  # noqa: BLE001 - the reason goes into the history; its row is for a person now
+        return f"The helper stopped with tasks open and orch could not continue it by itself: {e}"
+    return f"Continued it once by itself: the helper had stopped with tasks open ({how})."
+
+
+def _forget_gones(root: Path, state: dict) -> None:
+    """A ticket that is finished or gone needs no memory of its automatic Continue."""
+    for k in [k for k in state if k.startswith("gone:")]:
+        if runs_live._status(root, k.partition(":")[2]) in (None, *FINISHED):
+            state.pop(k)
 
 
 def _open_steps(t: dict) -> bool:
@@ -490,7 +585,7 @@ def plan(root: Path, now: float | None = None, only: str | None = None, room: bo
     out += _resumes(root, now)
     if held_all or any(r["action"] == "limit" for r in out):
         return out  # nothing is woken while the limit holds
-    return out + _wakes(root)
+    return out + _wakes(root) + _gones(root, now, state)
 
 
 def _resumes(root: Path, now: float) -> list[dict]:
@@ -537,11 +632,18 @@ def _wakes(root: Path) -> list[dict]:
             out.append({"ticket": t["id"], "key": _key(t), "action": "kids", "t": t})  # ORCH-4302: missed
             continue
         ws = [w for w in tickets.active_waits(t) if w.get("kind") in ("ticket", "pr")]
-        if not ws or runs.read(root, t["id"]):
+        if not ws or runs.held(root, t["id"]):  # the record of a killed helper is no run (ORCH-5501)
             continue
+        # ORCH-5175: only a wait set on this computer starts a helper here; one that came through sync says
+        # so once on the ticket and waits for a person
+        here = [w for w in ws if history.wait_here(root, t, w)]
         # ORCH-4656: any one of several waits wakes it; one that fired wins over one that only asks
-        rows = [r for r in (_wake_row(root, t, w) for w in ws) if r is not None]
+        rows = [r for r in (_wake_row(root, t, w) for w in here) if r is not None]
         row = next((r for r in rows if r["action"] == "wake"), rows[0] if rows else None)
+        if row is None:
+            away = [w for w in ws if w not in here and _wake_row(root, t, w) is not None]
+            if away:
+                row = {"ticket": t["id"], "key": _key(t), "action": "synced", "t": t, "w": away[0]}
         if row is not None:
             out.append(row)
     return out
@@ -563,10 +665,23 @@ def _wake_row(root: Path, t: dict, w: dict) -> dict | None:
     return None if seen is None else {"ticket": t["id"], "key": _key(t), "t": t, "w": w, **seen}
 
 
+def synced_wait_text(key: str) -> str:
+    """Why a wait that came through sync starts nothing here, and the one thing to do. None of the wait's
+    own words: they are another computer's."""
+    return (
+        "What this ticket waited for is there, but the wait was not set on this computer, so no helper "
+        f"starts by itself here. To go on here: orch run start {key}"
+    )
+
+
 def _wake(root: Path, row: dict) -> str | None:
     """Act on one row of _wakes: "" when it asked (or the question failed), None when it was no longer
     this pass's to start (cleared first elsewhere), else the history line of the start."""
     tid = row["ticket"]
+    if row["action"] == "synced":  # ORCH-5175: said once on the ticket, nothing starts
+        line = synced_wait_text(row["key"])
+        said = any(isinstance(h, dict) and h.get("text") == line for h in history.lines(root, row["t"]))
+        return None if said else line
     if row["action"] == "ask":
         with contextlib.suppress(Exception):
             if startwhen.ask(root, row["t"], row["w"], row["why"], row["other"], BY):
@@ -631,19 +746,37 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
     ORCH-4787: it also moves the line for a free helper place, so a free place is filled within a minute;
     "queue" says who still waits in it."""
     now = time.time() if now is None else now
+    if not dry_run:  # ORCH-4802: `orch wait` sees that something here starts waiting tickets
+        with contextlib.suppress(OSError):
+            stamp = root.joinpath(".orch", *WAKES_PASS)
+            stamp.parent.mkdir(parents=True, exist_ok=True)
+            stamp.touch()
     if brake.paused(root) is not None:
         return {"paused": True, "actions": [], "queue": []}
     held = limitstop.active(root, now) is not None  # nothing is woken while the limit holds
     done = []
     with _lock(root, 30.0):
+        state = _read_state(root)
         # ORCH-4784: also the tickets that stopped on a limit and may go on, now or on another account
-        for row in _resumes(root, now) + ([] if held else _wakes(root)):
+        # ORCH-5709: and the started tickets whose helper is gone with tasks open
+        for row in _resumes(root, now) + ([] if held else _wakes(root) + _gones(root, now, state)):
             public = {k: row[k] for k in ("ticket", "key", "action") if k in row}
             if dry_run:
                 done.append({**public, "done": False})
                 continue
+            if row["action"] in ("settle", "continue"):
+                line = _continue(root, row, state, now)
+                if line:
+                    with contextlib.suppress(Exception):
+                        tickets.log(root, row["ticket"], line, BY)
+                done.append({**public, "done": True, "text": line})
+                continue
             if row["action"] == "unlimit":
                 limitstop.forget(root, [row["ticket"]])
+                continue
+            if row["action"] == "kids":  # as in the full pass: it has no wait to clear and starts nothing
+                if tickets.kids_finished(root, row["ticket"]):
+                    done.append({**public, "done": True, "text": tickets.KIDS_DONE})
                 continue
             line = _resume(root, row) or None if row["action"] == "resume" else _wake(root, row)
             if line is None:
@@ -652,6 +785,9 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
                 with contextlib.suppress(Exception):
                     tickets.log(root, row["ticket"], line, BY)
             done.append({**public, "done": True, "text": line})
+        if not dry_run:
+            _forget_gones(root, state)
+            _write_state(root, state)
         if (
             not dry_run and not held
         ):  # ORCH-4502: tickets waiting for a free helper of their space start once there is room
@@ -659,15 +795,27 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
 
             with contextlib.suppress(Exception):
                 for r in spaces_work.start_line(root):
-                    done.append(
-                        {"ticket": r["ticket"], "key": r["key"], "action": "space-line", "done": r["done"]}
-                    )
+                    row = {"ticket": r["ticket"], "key": r["key"], "action": "space-line", "done": r["done"]}
+                    why = " ".join(str(r.get("why") or "see the ticket").split())[:200]
+                    done.append(row if r["done"] else {**row, "text": f"{NOT_FROM_SPACE_LINE}: {why}"})
             if runs_live.waiting_line(root):
                 done += make_room(root, now)
                 for tid in runs_live.start_waiting(root, quick=True):
                     key = runs_live.ref(root, tid)
                     done.append({"ticket": tid, "key": key, "action": "start", "done": True})
     return {"paused": False, "actions": done, "queue": queue(root)}
+
+
+WAKES_PASS = ("run", "wakes-pass")  # under .orch/: when the last wake pass ran
+WAKES_RECENT = 300  # seconds; the pass runs once a minute
+
+
+def wakes_running(root: Path) -> bool:
+    """Something here starts waiting tickets (a wake pass ran just now)."""
+    try:
+        return time.time() - root.joinpath(".orch", *WAKES_PASS).stat().st_mtime < WAKES_RECENT
+    except OSError:
+        return False
 
 
 def wake_text(row: dict, root: Path | None = None) -> str:
@@ -806,6 +954,8 @@ def _resume(root: Path, row: dict) -> str:
     tid = row["ticket"]
     if row.get("rec") and not _end(root, row):
         return ""
+    # ORCH-5175: asked before the wait is cleared (clearing forgets it): was it set on this computer?
+    here = bool(row.get("w")) and history.wait_here(root, row.get("t"), row["w"])
     if row.get("w") and not tickets.clear_wait_if(root, tid, row["w"], BY):
         return ""  # someone else ended that wait first and starts it
     data = limitstop.read(root)
@@ -821,7 +971,7 @@ def _resume(root: Path, row: dict) -> str:
         how = "it waits in line for a free slot"
     except Exception as e:  # noqa: BLE001 - the reason goes into the history
         if row.get("w"):
-            _wait_again(root, tid, row["w"])
+            _wait_again(root, tid, row["w"], here)
         if row["why"] == "elsewhere":  # no other account has room: it goes on when its own one does
             wait = tickets.load(root, tid).get("waiting_on")
             limitstop.kept(root, tid, entry, wait if isinstance(wait, dict) else {})
@@ -830,24 +980,31 @@ def _resume(root: Path, row: dict) -> str:
     return f"Started the helper again: {words} ({how})."
 
 
-def _wait_again(root: Path, tid: str, w: dict) -> None:
+def _wait_again(root: Path, tid: str, w: dict, here: bool) -> None:
     """The start failed after its wait was cleared: the wait is back (unless the start set its own), so its
-    time still wakes the ticket and it is never left with nothing that starts it."""
+    time still wakes the ticket and it is never left with nothing that starts it. here: it was a wait set on
+    this computer before it was cleared, so it is one again (ORCH-5175; one that came through sync stays
+    one that starts nothing by itself)."""
 
     def op(t):
         if t.get("waiting_on") or t.get("status") in FINISHED:
             return tickets.NO_WRITE
         t["status"], t["waiting_on"] = "waiting", w
+        if here:
+            history.created("waits", w)
         tickets.add_history(t, BY, "Waiting again: the helper could not start")
 
     with contextlib.suppress(Exception):
         tickets.apply_op(root, tid, op, by=BY)
 
 
-def run(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
+def run(root: Path, dry_run: bool = False, now: float | None = None, alone: bool = False) -> dict:
     """One pass: {"paused": bool, "actions": [...], "queue": [...]}. dry_run only says what it would do.
-    The pass holds the tend lock, so a live wrapper's own look (tend_own) never reminds the same helper."""
-    with _lock(root, 30.0):  # not had in time: the pass goes on (a wrapper only skips its look)
+    The pass holds the tend lock, so a live wrapper's own look (tend_own) never reminds the same helper.
+    alone (orch's own pass, ownpasses): never next to another pass; {"busy": True} when one is at work."""
+    with _lock(root, 30.0) as got:  # not had in time: the pass goes on (a wrapper only skips its look)
+        if alone and not got:
+            return {"paused": False, "busy": True, "actions": [], "queue": []}
         return _run(root, dry_run, now)
 
 
@@ -928,11 +1085,16 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             continue
         elif action == "forget":
             state.pop(tid, None)
+        elif action in ("settle", "continue"):
+            line = _continue(root, row, state, now)
+            if not line:
+                done.append({**public, "done": True, "text": ""})
+                continue
         elif action == "kids":
             if tickets.kids_finished(root, tid):  # its last sub-ticket was finished while it was set Waiting
                 done.append({**public, "done": True, "text": tickets.KIDS_DONE})
             continue
-        elif action in ("ask", "wake"):
+        elif action in ("ask", "wake", "synced"):
             line = _wake(root, row)
             if line is None:
                 continue  # ORCH-4060: another pass or a click cleared it first and starts it: never twice
@@ -960,10 +1122,18 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             done.append({**public, "done": True, "text": line})
     # tickets whose state is about a run that no longer exists: keep a restart time, drop the rest
     live_runs = {r["ticket"]: r["run"] for r in runs_live.records(root)}
+    _forget_gones(root, state)
     for tid in list(state):
         s = state[tid]
+        if tid.startswith("gone:"):
+            continue
         if tid.startswith(("carry:", "own:", "git:")):
             if live_runs.get(tid.partition(":")[2]) != s.get("run"):
+                state.pop(tid)
+            continue
+        if tid.startswith("stops:"):  # the count is the ticket's, over its runs: it goes with the work
+            of = tid.partition(":")[2]
+            if of not in live_runs and runs_live._status(root, of) in (None, *FINISHED):
                 state.pop(tid)
             continue
         if "nudged_at" in s and live_runs.get(tid) != s.get("run"):
@@ -1097,13 +1267,17 @@ def queue(root: Path) -> list[dict]:
     ]
 
 
+NOT_FROM_SPACE_LINE = "not started from its space's line for a free helper"
 WORDS = {
     "end": "ended",
+    "ask": "asked what to do (what it waited on was dropped or is gone)",
+    "space-line": "started from its space's line for a free helper",
     "nudge": "reminded",
     "restart": "started fresh",
     "leave": "left for a person",
     "wake": "started again (what it waited on is finished)",
     "kids": "moved to Review (all its sub-tickets are finished)",
+    "synced": "not started: its wait was not set on this computer",
     "limit": "held until the usage limit resets",
     "resume": "started again (the usage limit reset)",
     "carry": "sent on (the account was switched at the usage limit)",
@@ -1113,6 +1287,8 @@ WORDS = {
     "stop_git": "a hung git step stopped",
     "stop_watcher": "its git file watcher ended (over 10 min)",
     "stop_tool_git": "a hung git step of its own tool stopped (over 20 min)",
+    "settle": "back in To do (its helper is gone)",
+    "continue": "continued (its helper had stopped with tasks open)",
 }
 
 
@@ -1128,7 +1304,8 @@ def text(result: dict, dry_run: bool = False) -> str:
         elif dry_run:
             lines.append(f"{a['key']}: would be {WORDS.get(a['action'], a['action'])}")
         else:
-            lines.append(f"{a['key']}: {a.get('text') or WORDS.get(a['action'], a['action'])}")
+            said = NOT_FROM_SPACE_LINE if a["action"] == "space-line" and a.get("done") is False else None
+            lines.append(f"{a['key']}: {a.get('text') or said or WORDS.get(a['action'], a['action'])}")
     if result["queue"]:
         lines.append(
             "Waiting in line: " + ", ".join(f"{q['key']} ({q['priority']})" for q in result["queue"])
