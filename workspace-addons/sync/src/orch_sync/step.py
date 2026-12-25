@@ -895,6 +895,21 @@ def renumber(root, index, now, merges=None, *, held, live=False):
                 write(root, "ticket-counter.json", encoded(counter))
 
 
+def _note_arrived(root, path, current, data):
+    """ORCH-5833: the cards this file brings were not asked on this computer; the core keeps which ones."""
+    try:
+        from orch import arrived
+    except ImportError:  # an older orch: its cards have no such line
+        return
+    with contextlib.suppress(ValueError, RecursionError):
+        arrived.note(
+            root,
+            path.split("/")[1].removesuffix(".json"),
+            json.loads(current) if current else None,
+            json.loads(data),
+        )
+
+
 def apply(root, old, new, state, merges=None):
     before, after = entries(root, old), entries(root, new)
     changed = sorted(path for path in before.keys() | after.keys() if before.get(path) != after.get(path))
@@ -954,6 +969,8 @@ def apply(root, old, new, state, merges=None):
         for path, p, current, data in plan:
             if (p.read_bytes() if p.is_file() else None) != current:
                 raise Busy(f"{path}: busy")  # a plain file writer slipped in since the check
+            if data is not None and paths.TICKET.fullmatch(path):
+                _note_arrived(root, path, current, data)
             try:
                 if data is None:
                     p.unlink(missing_ok=True)

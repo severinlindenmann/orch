@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 from orch import (
+    arrived,
     attention,
     cardkinds,
     dashshots,
@@ -893,6 +894,7 @@ def _list(args, root: Path) -> None:
         lines.append(
             f"  {c['ticket_key'] or c['ticket']}  {c['key']}  [{name}]  {c['card'].get('title', '')}"
             + (f"  (set: {of})" if of and sets[of.lower()] > 1 else "")
+            + (f"  ({arrived.SHORT})" if c.get("arrived") else "")
             + f"{holds}{joint}"
         )
     where = f" in {attention.GROUPS[group]}" if group else ""

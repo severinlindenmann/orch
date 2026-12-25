@@ -566,6 +566,13 @@ def _add_question_digests(t: dict, root: Path | None = None) -> None:
                     except TypeError:  # an older core: no sign-in in the terminal
                         q.update(run_last(t, q, card))
     # after the digests: a label is the page's, never part of what an answer is bound to
+    if root is not None:
+        with contextlib.suppress(Exception):  # an older core has no such record: the card shows without it
+            from orch import arrived
+
+            for q in t["questions"]:
+                if said := arrived.words(root, str(t.get("id")), q):  # ORCH-5833
+                    q["arrived"] = said
     for qid, text in mobile.settled_labels(root, str(t.get("id"))).items():
         for q in t["questions"]:
             if isinstance(q, dict) and q.get("id") == qid and q.get("answer") is None:

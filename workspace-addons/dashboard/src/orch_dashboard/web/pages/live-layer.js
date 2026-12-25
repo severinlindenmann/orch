@@ -1074,6 +1074,7 @@ function liveAskItem(box, id, q, i, started = false) {
   wrap.append(h('p', {className:'live-ask-q'}, q.text));
   const why = liveAskWhy(q);
   if (why) wrap.append(h('p', {className:'meta live-ask-why', 'data-key':key('why')}, why));
+  if (typeof q.q?.arrived === 'string' && q.q.arrived) wrap.append(h('p', {className:'meta', 'data-key':key('arrived')}, q.q.arrived));  // ORCH-5833
   // ORCH-4704: without a ticket page the plan of a plan card is read here, else its words are nowhere on the page
   const plan = !ticketOf(id) && q.q?.card?.kind === 'plan' && Array.isArray(q.q.card.preview?.paras) ? q.q.card.preview.paras.filter(x => typeof x === 'string' && x.trim()) : [];
   if (plan.length && window.FileViewer?.renderMd) wrap.append(h('div', {className:'live-ask-doc', 'data-key':key('plan'), tabindex:'0', role:'group', 'aria-label':'The plan'}, window.FileViewer.renderMd(plan.join('\n\n'))));
