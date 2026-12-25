@@ -147,7 +147,7 @@ add-on on and running (see [addons.md](addons.md#automation)).
 ```sh
 $ orch addon add automation --yes
 $ orch start
-$ orch relay webhook new --permanent --ticket <id>
+$ orch relay webhook new --permanent --ticket <id>  # skip
 ```
 
 orch prints the address once. Paste it into the service's settings. The address holds its own secret, so do not put
@@ -197,8 +197,8 @@ workspaces, yours included. It starts from an open ticket, not from Chat.
 **How to ask another team about a ticket.** You add them, then write and name whom you ask:
 
 ```sh
-$ orch relay group add <id> Finance
-$ orch relay group say <id> "Is the offer price still right?" --to Finance
+$ orch relay group add <id> Finance  # skip
+$ orch relay group say <id> "Is the offer price still right?" --to Finance  # skip
 ```
 
 Only the helper you name with `--to` is asked. Without `--to`, no helper answers. A helper that wants to bring in a
