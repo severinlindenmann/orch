@@ -488,6 +488,15 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   workspaces and publish keep the check, and `orch ask` still refuses a question that asks a person for a password.
   Sync (ORCH-4774): the copy it commits and pushes shows a password from these texts as [hidden]; the text on the
   computer that wrote it stays as written, and sync does not pause for it.
+- 2026-12-22 (ORCH-4655, owner 18 Dec): **the watchdog.** `workflow.watchdog` (off by default, only a person turns it
+  on): a server or background part down twice in a row, a failure an add-on's `[[watch]]` check names or a crashed part
+  of the automation loop opens ONE ticket (high, Ready) with a helper; new failures go on it until it is done.
+- 2026-12-22 (ORCH-4920, owner pick A on q1): **Home says what stands still.** Blocked now gets a row when tickets
+  wait, a place is free and no helper started for 15 minutes, and one when pull requests wait and nothing was merged
+  for 90 minutes; both limits are fixed (R4.4). One check each (`orch.standstill`, the Pull requests add-on's
+  `queue standstill`), read by Home, the Health card, `orch counts`, `orch status` and the watchdog. An add-on's
+  `[[watch]]` check with `status = true` gives `orch status` its line, so the core names no add-on (R1.2). The
+  watchdog starts nobody for a line that only waits for a usage limit or a busy computer; Home still says it.
 - 2026-12-22 (ORCH-4904, owner pick B on q1, `security`): **orch does not ask its own repeat questions.** A security
   review with a problem makes no card: the release waits (as before) and one line under Answered names the pull request
   and the finding, with Release anyway; only a person's click on it lets the release go. A Usage rule the person said is

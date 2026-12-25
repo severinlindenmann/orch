@@ -121,6 +121,22 @@
         }
       }
     },
+    "watch": {
+      "type": "array",
+      "maxItems": 3,
+      "description": "What the watchdog (setting workflow.watchdog) runs every few minutes to see a failure: `orch <name> <args>` ends with 0 = fine, 1 and one printed line = the problem, 3 = not known now; anything else is the check itself crashing.",
+      "items": {
+        "type": "object",
+        "required": ["label", "fails", "args"],
+        "additionalProperties": false,
+        "properties": {
+          "label": { "$ref": "#/properties/selfcheck/items/properties/label" },
+          "fails": { "$ref": "#/properties/selfcheck/items/properties/fails" },
+          "args": { "$ref": "#/properties/selfcheck/items/properties/args" },
+          "status": { "type": "boolean", "description": "true = `orch status` runs it too and shows its line, also when it is fine (ORCH-4920). Only for a check that reads this computer's files: it gets 5 seconds." }
+        }
+      }
+    },
     "setup_check": {
       "type": "array",
       "maxItems": 2,

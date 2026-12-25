@@ -232,7 +232,7 @@ master rule as the product. This preserves the 24 px clearance from the pinned a
   helper to work on" with the same cost words.
 - **One number (W-003):** the heading reads the menu badge's number.
 - **Waits to be merged (FX-04):** a pull request in the queue or whose checks only just passed has no card: the line
-  "N wait to be merged, nothing to do" under the list.
+  "N wait to be merged · longest 40 min" under the list (ORCH-4920: the same line as on Home).
 - **Paused (W-043):** `?paused=1` shows the one line on top with **Turn on**.
 - **Open ticket (W-039):** nothing is pushed in above the card; "Also waiting for you" (`?screen=1`) is listed after it.
 

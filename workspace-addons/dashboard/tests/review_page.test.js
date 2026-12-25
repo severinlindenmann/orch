@@ -897,8 +897,8 @@ test('W-039: with a ticket open beside the card nothing is pushed in above the d
 });
 test('FX-04: the quiet line under the list says how many wait to be merged', () => {
   const one = ctx({counts:{needs_you:{queue:['t_a']}}, review:{cards:[]}}), two = ctx({counts:{needs_you:{queue:['t_a', 't_b']}}, review:{cards:[]}});
-  assert.equal(text(one.reviewQueueLine()), '1 waits to be merged, nothing to do');
-  assert.equal(text(two.reviewQueueLine()), '2 wait to be merged, nothing to do');
+  assert.equal(text(one.reviewQueueLine()), '1 waits to be merged');
+  assert.equal(text(two.reviewQueueLine()), '2 wait to be merged');
   assert.equal(ctx({review:{cards:[]}}).reviewQueueLine(), null);
 });
 test('W-003: a card answered on Review leaves the one count at once (badge, heading, Home), and Undo brings it back', async () => {

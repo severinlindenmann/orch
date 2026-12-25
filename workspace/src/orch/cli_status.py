@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -281,6 +282,13 @@ def _services_cmd(args, root: Path) -> None:
             width = addons.name_width(a["addon"] for a in w["addons"])
             here = (root / ".orch").is_dir() and w["workspace"] == str(root.resolve())
             lines += [_status_line(a, width, here) for a in w["addons"]] or ["  nothing running"]
+        if (
+            root / ".orch"
+        ).is_dir() and not args.json:  # ORCH-4920: do helpers start and does work get merged?
+            from orch import standstill
+
+            with contextlib.suppress(Exception):  # an unreadable run record: the rest still shows
+                lines += standstill.status_lines(root)
         if (root / ".orch").is_dir() and not args.json:  # git notes for this workspace (a plain line each)
             from orch import cli_config
 

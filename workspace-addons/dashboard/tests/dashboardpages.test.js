@@ -1040,7 +1040,7 @@ test('home: a result the merge queue holds is no row and no count, only one line
   assert.deepEqual(n.queued, ['a']);
   assert.equal(n.count, 2);
   const text = JSON.stringify(c.home());
-  assert.match(text, /1 in the merge queue, nothing to do/);
+  assert.match(text, /1 waits to be merged/);
   assert.doesNotMatch(text, /Queued fix/);
   assert.equal(c.queueLine([]), null, 'nothing held: no line');
 });

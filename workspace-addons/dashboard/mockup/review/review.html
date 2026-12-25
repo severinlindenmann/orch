@@ -92,7 +92,7 @@ function drawSide(follow){if(!deck)return;setTimeout(()=>bar.sync());const wait=
  if(!listAll&&rows.length>5){foot.append(step('All '+weigh(wait.map(x=>x.it)),()=>{listAll=true},'ghost'),mk('span','meta','Rows '+(from+1)+' to '+(from+shownRows.length)+' of '+rows.length))}
  /* FX-04: in the queue or only just passed its checks: no card, one quiet line */
  const look=mk('button','btn ghost sm','Look');look.type='button';look.onclick=()=>document.querySelector('[data-show="answered"]').click();
- const merge=mk('div','card-row'),rev=mk('div','card-row');merge.append(mk('p','meta grow','2 wait to be merged, nothing to do'));rev.append(mk('p','meta grow','The Reviewer accepted 3, sent back 1, answered 1 for you today.'),look);
+ const merge=mk('div','card-row'),rev=mk('div','card-row');merge.append(mk('p','meta grow','2 wait to be merged · longest 40 min'));rev.append(mk('p','meta grow','The Reviewer accepted 3, sent back 1, answered 1 for you today.'),look);
  body.append(...body0);const kids=[head,...(wait.length>1?[body]:[]),...(foot.childElementCount?[foot]:[]),merge,rev];
  /* wide: the aside beside the card; narrow (a phone; ?narrow=1 stands for the page beside the Focus panel): a card after the deck */
  const narrow=matchMedia('(max-width:720px)').matches||new URLSearchParams(location.search).has('narrow'),next=document.getElementById('review-next'),lay=document.querySelector('.review-layout'),ae=document.activeElement,held=ae&&(q.contains(ae)||next.contains(ae))?ae.textContent:'';

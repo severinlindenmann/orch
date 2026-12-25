@@ -73,6 +73,7 @@ KEYS = (
     "workflow.prepare_on_save",
     "workflow.prepare_daily_limit",
     "workflow.dispatcher",
+    "workflow.watchdog",
     "workflow.dispatcher_helpers",
     "workflow.budget_cap_percent",
     "workflow.ready_low",
@@ -515,6 +516,7 @@ def _config_rest(args, root: Path) -> None:
             "workflow.prepare_on_save": lambda: config.prepare_on_save_on(root),
             "workflow.prepare_daily_limit": lambda: config.prepare_daily_limit(root),
             "workflow.dispatcher": lambda: config.dispatcher_on(root),
+            "workflow.watchdog": lambda: config.watchdog_on(root),
             "workflow.dispatcher_helpers": lambda: config.dispatcher_helpers(root),
             "workflow.budget_cap_percent": lambda: config.budget_cap_percent(root),
             "workflow.ready_low": lambda: config.ready_low(root),
@@ -866,6 +868,23 @@ def _config_rest(args, root: Path) -> None:
             "Saved: new tickets start with “I review the result” "
             + ("off (the Auto Reviewer checks them)." if value else "on.")
             + _nobody_runs_it(root, value),
+        )
+    elif args.sub == "set" and args.key == "workflow.watchdog":
+        if args.value not in ("on", "off"):
+            raise Refused("Choose on or off.")
+        if args.value == "on" and not _actor(args).startswith("human:"):  # it starts paid helpers by itself
+            raise Refused(
+                "Only a person turns this on. Ask them with a card they run in one click: "
+                'orch ask <ticket> "Turn on the watchdog?" --run "orch config set workflow.watchdog on"'
+            )
+        value = config.set_watchdog(root, args.value == "on")
+        _out(
+            args,
+            {"workflow.watchdog": value},
+            "The watchdog is on: when something orch depends on fails, one ticket opens and a helper "
+            "starts on it. It looks every few minutes while automation runs here."
+            if value
+            else "The watchdog is off: a failure opens no ticket by itself.",
         )
     elif args.sub == "set" and args.key == "workflow.dispatcher":
         if args.value not in ("on", "off"):

@@ -43,6 +43,12 @@ icon = "check"
 order = 25
 subtitle = "What needs you, what is being checked and what waits to be merged."
 
+[[home_card]]                              # ORCH-4649: relay, publish, develop's checks, the merge queue in one row
+title = "Health"
+args = ["health", "--json"]
+size = "wide"
+refresh = 60                               # reads the watcher's last answers (health.json), asks no server
+
 [[ticket_links]]
 kind = "github-pr"
 label = "Pull request"
@@ -54,6 +60,22 @@ statuses = ["open", "draft", "checks running", "checks failed", "conflict", "beh
 summary = "Look up the ticket's pull requests and their checks"
 who = "anyone"
 writes = ["refs", "ext.pull-requests"]
+
+[[watch]]                                  # the watchdog (ORCH-4655): pull requests in line have a runner
+label = "Merge queue"
+fails = "nothing works on the pull requests in line"
+args = ["queue", "check"]
+
+[[watch]]                                  # the branch the queue merges into failed its checks twice in a row
+label = "Checks after merging"
+fails = "the last two finished runs failed"
+args = ["queue", "base-check"]
+
+[[watch]]                                  # ORCH-4920: pull requests wait and nothing was merged for 90 minutes
+label = "Merge queue"
+fails = "pull requests wait and nothing gets merged"
+args = ["queue", "standstill"]
+status = true                              # its line in `orch status`
 
 [[selfcheck]]                              # after every update: pull requests in line have a runner
 label = "Merge queue runner"

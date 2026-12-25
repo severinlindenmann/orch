@@ -50,7 +50,7 @@
     } },
     "chip": {
       "type": "object", "required": ["label"], "additionalProperties": false,
-      "properties": { "label": { "$ref": "#/$defs/text", "maxLength": 40 }, "tone": { "$ref": "#/$defs/tone" } }
+      "properties": { "label": { "$ref": "#/$defs/text", "maxLength": 60 }, "tone": { "$ref": "#/$defs/tone" } }
     },
     "block": {
       "type": "object",

@@ -732,6 +732,7 @@ HINTS = {
     "doctor": _doctor,
     "doctor pass": "orch ticket list",  # the problems it found are tickets now
     "doctor soon": "orch ticket list",
+    "doctor watchdog": "orch ticket list",
     "doctor workspace": 'do what a "to do" row says, then run orch doctor workspace again',
     "doctor setup": "orch doctor pass --dry-run",
     "doctor clean": "orch doctor",

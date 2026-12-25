@@ -88,6 +88,19 @@ its ticket reaches Review or Done. A relay copy of a report shared from here ope
 `.orch/diag/report-tickets.json`; turning it on marks the reports already here as seen. The loop starts at most two
 helpers per pass on the new tickets.
 
+## The watchdog
+
+`workflow.watchdog`, default **off**, per workspace: `orch config set workflow.watchdog on|off` (only a person turns it on).
+On, the automation loop runs `orch doctor watchdog` every 10 minutes (no AI). It sees: a connected server without `ok` at
+`/health`; an add-on's background part that should run and does not; a problem a
+`[[watch]]` check of an add-on names (`addon-manifest.md`); a part of the loop's own round that crashed. A crash counts
+at once, everything else when it is seen on two passes in a row. A new problem
+opens one ticket (priority high, Ready) and starts a helper on it, also when every helper place is taken. While that
+ticket is not Done or Won't do, new problems go on it and to its helper; a ticket in Review goes back to Ready. A problem
+already on it is not repeated, one that went away is said once, one still there after its ticket was Done opens a
+new ticket after 24 hours at the earliest, after Won't do only once it went away and came back. `orch doctor` says when
+the watchdog is on and nothing runs it. Nothing runs while `orch pause` is on. State: `.orch/run/watchdog.json`.
+
 ## Event names (`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
 
 | `ev` | `kv` |
