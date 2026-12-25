@@ -261,6 +261,44 @@ def test_copy_creates_an_open_ticket_through_core_cli(ws, tmp_path, monkeypatch)
     assert all(row["by"] == "human:tester" for row in copied["history"])
 
 
+@pytest.mark.parametrize("title", ["Küche prüfen", "Launch 🚀"])
+def test_copy_keeps_umlauts_and_emoji_when_the_computer_is_not_utf8(ws, title):
+    """ORCH-5450: orch reads and prints UTF-8, but the texts went out in the computer's own code page (Windows).
+    A new Python in the plain C locale stands in for it: the code page is fixed when Python starts."""
+    import os
+    import subprocess
+    import sys
+
+    add_ticket(ws, "t_plain001", title=title, note=f"Note: {title}")
+    code = (
+        "import json, locale, sys\n"
+        "from pathlib import Path\n"
+        "from orch_automation import orchcli\n"
+        "from orch_automation.actions import act\n"
+        "ws = Path(sys.argv[1])\n"
+        "made = act(ws, 'copy', 't_plain001', by='human:tester')['ticket']\n"
+        "texts = json.dumps({'title': orchcli.ticket(ws, made)['title']}, ensure_ascii=False)\n"
+        "answer = orchcli.call(ws, 'ticket', 'new', '--texts-stdin', stdin=texts)\n"
+        "print(json.dumps([locale.getencoding(), made, answer['title']]))\n"
+    )
+    env = {**os.environ, "LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
+    p = subprocess.run(
+        [sys.executable, "-c", code, str(ws)],
+        check=False,
+        env=env,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+    assert p.returncode == 0, p.stderr
+    encoding, made, answered = json.loads(p.stdout)
+    assert encoding.lower().replace("-", "") != "utf8"  # else this test proves nothing
+    copied = json.loads((ws / ".orch" / "tickets" / f"{made}.json").read_text(encoding="utf-8"))
+    assert (copied["title"], copied["note"]) == (title, f"Note: {title}")
+    assert answered == title  # orch's answer is read as UTF-8 too
+
+
 def test_run_now_without_a_helper_says_so_in_plain_words(ws):
     sched(ws)
     (ws / "noagent").write_text("x")

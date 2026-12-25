@@ -157,6 +157,10 @@ const n2 = await waitFor(async () => (await shown(bad.message_id))[0], 'a notifi
 must(n2.body === 'New message from orch development', 'changed words never show: ' + n2.body);
 const badge = await page.evaluate(async () => { const d = await new Promise((ok) => { const r = indexedDB.open('orch.relay.push', 1); r.onsuccess = () => ok(r.result); }); return new Promise((ok) => { const g = d.transaction('k').objectStore('k').get('state'); g.onsuccess = () => ok(g.result); }); });
 must(badge && badge.me && badge.keys[dev.id] && badge.badge >= 1, 'the worker counts the question for the app icon (' + (badge && badge.badge) + ')');
+// the worker counted two pushes, one question waits: the number on the icon goes back to what Needs you says (ORCH-5462)
+const iconCount = () => page.evaluate(async () => { const d = await new Promise((ok) => { const r = indexedDB.open('orch.relay.push', 1); r.onsuccess = () => ok(r.result); }); const n = await new Promise((ok) => { const g = d.transaction('k').objectStore('k').get('state'); g.onsuccess = () => ok(g.result && g.result.badge); }); d.close(); return n; });
+await waitFor(async () => (await iconCount()) === 1, 'the icon number does not stick above what waits', 25000);
+must((await page.locator('[data-needs-count]').textContent()) === '1', 'the icon number is the Needs you count again (1)');
 // a click on it opens the item: the worker tells the open app
 await page.locator('[data-go=new]').first().click();
 await page.getByRole('heading', { name: 'New topic', level: 1 }).waitFor();

@@ -105,11 +105,9 @@ enum ConversationRules {
     /// The steps row whenever the topic has steps (a single step shows as "1 step", it still opens the sheet).
     static func showsStepsRow(total: Int, wontDo: Int) -> Bool { total >= 1 || wontDo > 0 }  // one step still opens the steps sheet (second opinion on P23)
 
-    /// Open questions still waiting for an answer (not stale, not a make-topic card).
+    /// Open questions still waiting for an answer (not stale, not a make-topic card), feed requests too.
     static func openQuestionIds(in items: [ConvItem]) -> [String] {
-        items.indices.filter {
-            items[$0].kind == .question && items[$0].question?.isMakeTicket != true && items[$0].answer == nil && !isStale(index: $0, in: items)
-        }.map { items[$0].id }
+        items.indices.filter { isOpenQuestion(index: $0, in: items) }.map { items[$0].id }
     }
 
     /// "3 questions" banner above the messages: only with two or more open questions (one card says it by itself).
@@ -118,9 +116,10 @@ enum ConversationRules {
         return n >= 2 ? "\(n) questions" : nil
     }
 
-    /// The header shows the topic status unless a card below already says it (an open question, the review bar).
-    static func headerStatus(_ status: TopicStatus, openQuestions: Int, reviewBar: Bool) -> TopicStatus? {
-        if status == .waitingOnYou && openQuestions > 0 { return nil }
+    /// The header shows the topic status unless a card below already says it (an open question, the review bar), or the
+    /// person has just answered and the workspace has not sent the ticket's next page yet (`answered`).
+    static func headerStatus(_ status: TopicStatus, openQuestions: Int, reviewBar: Bool, answered: Bool = false) -> TopicStatus? {
+        if status == .waitingOnYou && (openQuestions > 0 || answered) { return nil }
         if status == .review && reviewBar { return nil }
         return status
     }
@@ -244,6 +243,7 @@ struct ConversationView: View {
     private func unread(_ items: [ConvItem]) -> Int { items.filter { $0.incoming && $0.question?.isMakeTicket != true && !seenIncoming.contains($0.id) }.count }
 
     var body: some View {
+        let _ = PerfCount.add(.chatBody)
         let items = self.items
         VStack(spacing: 0) {
             if model.speech.isActive { MiniPlayer() }
@@ -368,7 +368,8 @@ struct ConversationView: View {
         let review = resolved.ticket.flatMap { ticketId in
             ReviewRules.reviewQuestion(ticket: ticket, workspaceId: resolved.workspace, ticketId: ticketId, questions: model.questions, answers: model.answers)
         }
-        return ConversationRules.headerStatus(TopicStatus(ticket), openQuestions: ConversationRules.openQuestionIds(in: items).count, reviewBar: review != nil)
+        return ConversationRules.headerStatus(TopicStatus(ticket), openQuestions: ConversationRules.openQuestionIds(in: items).count, reviewBar: review != nil,
+                                              answered: ConversationRules.isAnsweredSince(ticket.at, in: items))
     }
     /// The subtitle says how the helper is (status or last seen), never the phone's connection: the banner says that.
     @ViewBuilder private var presence: some View {
@@ -671,7 +672,7 @@ struct ConversationView: View {
            PublishLink(keyed) != nil {
             keyless.url = keyed; found = keyless
         }
-        guard let item = found else { return }
+        guard let item = found ?? MessageLinks.sharedPage(id) else { return }
         if item.kind == ArtifactItem.Kind.link { if let url = item.safeLinkURL { openURL(url) } } else { viewing = item }
     }
     /// General today, once earlier days exist: "Today · fresh start"; a tap says what the helper forgets.
@@ -721,7 +722,10 @@ struct ConversationView: View {
         if let card = item.command {
             CommandCardView(card: card, here: card.target == resolved.workspace).disabled(historyDay != nil)
         } else if let card = item.request {
-            RequestCardView(card: card).disabled(historyDay != nil)
+            RequestCardView(card: card, onWriteOwn: { request in
+                reply = ReplyPreview(messageId: request.id, title: "Answer:", quote: request.title, request: request)
+            }, onOpenArtifact: openArtifact, position: ConversationRules.openPosition(of: item.id, in: items),
+                            attachments: ticket?.view?.attachments ?? []).disabled(historyDay != nil)
         } else if let question = item.question, question.isMakeTicket {
             MakeTicketCard(question: question, answer: item.answer).disabled(historyDay != nil)
         } else if item.kind == .question && historyDay == nil {
@@ -731,8 +735,11 @@ struct ConversationView: View {
             }, onWriteOwn: { q in
                 reply = ReplyPreview(messageId: q.id, title: "Answer:", quote: q.message.body.text, answering: q)
             }, onOpenArtifact: openArtifact, isStale: stale, position: ConversationRules.openPosition(of: item.id, in: items))
+                .steady()
         } else if item.side == .me && item.voice != nil {
-            OwnVoiceBubble(item: item, conversationLanguage: language, onRetry: historyDay == nil ? retry : {}, onDiscard: historyDay == nil ? discard : {}, onReply: historyDay == nil ? replyHere : nil, waitNote: wait)
+            OwnVoiceBubble(item: item, conversationLanguage: language, onRetry: historyDay == nil ? retry : {}, onDiscard: historyDay == nil ? discard : {}, onReply: historyDay == nil ? replyHere : nil, waitNote: wait,
+                           readOnly: historyDay != nil, day: Calendar.current.startOfDay(for: Date()))
+                .steady()
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 // Ticket chats name who wrote each incoming message (team chat step 1); General is one-to-one.
@@ -740,12 +747,16 @@ struct ConversationView: View {
                     senderCaption(item)
                 }
                 if item.side == .them && item.label == nil && item.canPlay && item.speak != nil {
-                    AgentMemoBubble(item: item, conversationId: resolved, workspaceName: workspaceName, onReply: canReply ? replyHere : nil)
+                    AgentMemoBubble(item: item, conversationId: resolved, workspaceName: workspaceName, onReply: canReply ? replyHere : nil,
+                                    readOnly: historyDay != nil, day: Calendar.current.startOfDay(for: Date()))
+                        .steady()
                 } else {
                     MessageBubble(item: item, conversationId: resolved, conversationLanguage: language, workspaceName: workspaceName,
                                   quotedText: item.replyTo.flatMap { key in items.first { $0.id == key }?.preview },
                                   onRetry: historyDay == nil ? retry : nil, onDiscard: historyDay == nil ? discard : nil, onOpenArtifact: openArtifact, attachments: ticket?.view?.attachments ?? [], onReply: canReply ? replyHere : nil, waitNote: wait,
-                                  hugsContent: MessageBubble.hugs(item))
+                                  hugsContent: MessageBubble.hugs(item), readOnly: historyDay != nil,
+                                  day: Calendar.current.startOfDay(for: Date()))
+                        .steady()
                 }
             }
         }

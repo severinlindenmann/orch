@@ -23,6 +23,7 @@ pub mod msgsig;
 pub mod msgv2;
 pub mod msgv2_api;
 pub mod onboarding;
+pub mod packed;
 pub mod partners;
 pub mod phone;
 pub mod phonegate;
@@ -164,11 +165,11 @@ pub async fn serve(
 }
 
 /// A file this young may belong to an upload that is about to store its row.
-const LEFTOVER_AFTER: Duration = Duration::from_secs(3600);
+const LEFTOVER_AFTER: Duration = Duration::from_secs(86400);
 
 /// Removes files no row names: a restart between writing a file and storing its row leaves one behind, and the
-/// purge lists files from the database, so it never finds it (ORCH-5032). Only plain files older than an hour; a
-/// lookup that fails keeps the file. Returns how many went and their bytes.
+/// purge lists files from the database, so it never finds it (ORCH-5032). Only plain files older than a day
+/// (ORCH-5033); a lookup that fails keeps the file and is logged. Returns how many went and their bytes.
 pub fn sweep_leftover_files(app: &state::App, now: std::time::SystemTime) -> (usize, u64) {
     let folders = [
         (
@@ -182,8 +183,13 @@ pub fn sweep_leftover_files(app: &state::App, now: std::time::SystemTime) -> (us
     ];
     let (mut files, mut bytes) = (0, 0);
     for (dir, named) in folders {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue; // no Mac has sent a file yet
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue, // no Mac has sent a file yet
+            Err(e) => {
+                tracing::warn!("purge of lost upload files failed: {e}");
+                continue;
+            }
         };
         for entry in entries.flatten() {
             // of the entry itself: a link is never followed
@@ -204,9 +210,16 @@ pub fn sweep_leftover_files(app: &state::App, now: std::time::SystemTime) -> (us
                 .lock()
                 .unwrap()
                 .query_row(named, [&name], |r| r.get::<_, bool>(0));
-            if matches!(has_row, Ok(false)) && std::fs::remove_file(entry.path()).is_ok() {
-                files += 1;
-                bytes += meta.len();
+            match has_row {
+                Ok(true) => {}
+                Ok(false) => match std::fs::remove_file(entry.path()) {
+                    Ok(()) => {
+                        files += 1;
+                        bytes += meta.len();
+                    }
+                    Err(e) => tracing::warn!("lost upload file {name} not deleted: {e}"),
+                },
+                Err(e) => tracing::warn!("purge of lost upload file {name} failed: {e}"),
             }
         }
     }

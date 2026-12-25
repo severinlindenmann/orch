@@ -20,6 +20,8 @@ from pathlib import Path
 UNKNOWN_AFTER = 24 * 3600  # core's startwhen.UNKNOWN_AFTER: an unknown ticket is asked about after a day
 PR_FINAL = ("merged", "closed")  # core's tickets.PR_FINAL
 LINE_FILE_MAX = 4 * 1024 * 1024  # a bigger input file is not read here; core's full pass still does
+STOPPED_AFTER = 30  # core's stuck.GONE_SECONDS: a helper gone for less is a start on its way
+STOPPED_WITHIN = 24 * 3600  # core's tend.CONTINUE_WITHIN: older work is a person's to pick up again
 
 
 def line_waits(root: Path, tickets: list[dict]) -> bool:
@@ -97,6 +99,43 @@ def due(tickets: list[dict], now: datetime) -> list[str]:
         if any(isinstance(x, dict) and _over(t, x, by_ref, now) for x in ws):
             out.append(t["id"])
     return out
+
+
+def stopped(root: Path, tickets: list[dict], now: datetime) -> list[str]:
+    """ORCH-5709: the started tickets whose helper looks gone with tasks open ("<id>@<last change>", so a
+    ticket that stopped again later is asked about again): in To do, or still marked Working with a helper
+    on record that no longer runs (it was killed), a task open, no question and no wait, last written
+    between STOPPED_AFTER and STOPPED_WITHIN ago. Core decides (`orch run tend --wakes` continues such a
+    ticket once by itself; a person's stop, a person's ticket, the line and the rest are its rules)."""
+    out = []
+    for t in tickets:
+        if t.get("started") is not True or t.get("status") not in ("ready", "active") or t.get("waiting_on"):
+            continue
+        tasks = [c for c in t.get("checklist") or [] if isinstance(c, dict)]
+        if not any(not c.get("done") and not c.get("wont_do") for c in tasks):
+            continue
+        if any(isinstance(q, dict) and q.get("answer") is None for q in t.get("questions") or []):
+            continue
+        age = _age(t.get("updated_at"), now)
+        if age is None or not STOPPED_AFTER <= age <= STOPPED_WITHIN:
+            continue
+        if t["status"] == "active" and not _helper_dead(root, t["id"]):
+            continue
+        out.append(f"{t['id']}@{t.get('updated_at')}")
+    return out
+
+
+def _helper_dead(root: Path, tid: str) -> bool:
+    """A helper is on record for the ticket and its processes are gone (core's own rule, runs.state)."""
+    try:
+        from orch import runs
+    except ImportError:  # no orch in this Python (the add-on's own test env)
+        return False
+    try:
+        rec = runs.read(Path(root), tid)
+        return bool(rec) and runs.state(rec) == "dead"
+    except Exception:  # noqa: BLE001 - a record that cannot be read: core's pass decides
+        return False
 
 
 def _over(t: dict, w: dict, by_ref: dict[str, dict], now: datetime) -> bool:

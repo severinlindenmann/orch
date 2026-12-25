@@ -281,7 +281,7 @@ def test_a_set_limit_queues_the_start_and_names_where_to_change_it(proj, run):
             proj, tid, "human:t", "claude", fresh=False, take_over=False, busy_text="start it"
         )
     msg = str(e.value)
-    assert "Settings > Helper > Helpers at once" in msg and "orch run stop" not in msg
+    assert "Settings > Limits > Helpers at once" in msg and "orch run stop" not in msg
     assert msg.startswith("2 helpers are working at once") and runs_live.ref(proj, tid) in msg
     assert [i["via"] for i in runs.undelivered(proj, tid)] == ["slots"]  # waits in line for a slot
 

@@ -800,10 +800,110 @@ def test_a_closed_ticket_with_an_open_pull_request_is_one_finding(proj, role, st
     s = de.survey(gh, de._rows(proj), 0, T, Line(5))
     k = {x: tickets.load(proj, x)["key"] for x in (lost, dropped)}
     # 4 has an open ticket too, 5 waits in the merge queue, 6 has no ticket: no finding; 1 is said once
-    assert de.judgement(s) == [
+    assert [de.lost_line(c, s) for c in s["closed_tickets"]] == [
         f"PR 1 is still open but {k[lost]} is closed, and it conflicts with develop: merge it or close it",
         f"PR 2 is still open but {k[dropped]} is closed: merge it or close it",
     ]
+    assert de.judgement(s) == []  # they have a ticket of their own
+
+
+def _lost(proj, new_ticket, n):
+    tid = new_ticket(f"Finished {n}")
+    tickets.ref_add(proj, tid, f"https://github.com/acme/app/pull/{n}", "human:t")
+    tickets.set_status(proj, tid, "done", "human:t")
+    return tickets.load(proj, tid)["key"]
+
+
+def _lost_tickets(proj):
+    return [t for t in _made(proj) if t["title"] == de.LOST_TITLE]
+
+
+def _said(proj, t):
+    return "\n".join(h["text"] for h in de.history.lines(proj, tickets.load(proj, t["id"])))
+
+
+def test_an_old_open_pull_request_of_a_done_ticket_gets_a_ticket_behind_60_newer_ones(
+    proj, role, starts, new_ticket
+):
+    key = _lost(proj, new_ticket, 1)
+    gh = FakeGH()
+    gh.prs_ = [_pr(n) for n in range(61, 1, -1)] + [_pr(1, OLD)]
+    res = _pass(proj, gh)
+    (t,) = _lost_tickets(proj)
+    assert t["status"] == "ready" and t["parent"] == role
+    assert f"PR 1 is still open but {key} is closed: merge it or close it" in _said(proj, t)
+    assert any("1 open pull request of closed tickets" in x for x in res["changed"])
+
+
+def test_a_finished_security_review_alone_makes_no_pull_request_lost():
+    link = "https://github.com/acme/app/pull/1"
+    review = {"key": "A-1", "title": "Security review: pull request #1", "status": "done", "prs": [link]}
+    work = {"key": "A-2", "title": "Fix the export", "status": "done", "prs": [link]}
+    prs = [{"number": 1, "link": link}]
+    assert de.closed_tickets(prs, [review]) == []
+    assert de.closed_tickets(prs, [review, work]) == [{"number": 1, "tickets": ["A-1", "A-2"]}]
+
+
+def test_every_open_pull_request_is_asked_for(monkeypatch):
+    asked = []
+    gh = de.GitHub("acme/app")
+    monkeypatch.setattr(gh, "_json", lambda args, *a: asked.append(args) or [{"number": 1}])
+    assert gh.prs() == [{"number": 1}]
+    assert int(asked[0][asked[0].index("--limit") + 1]) >= 1000
+
+
+def test_a_lost_pull_request_is_named_once_and_new_ones_join_the_open_ticket(proj, role, starts, new_ticket):
+    _lost(proj, new_ticket, 1)
+    gh = FakeGH()
+    gh.prs_ = [_pr(1)]
+    _pass(proj, gh, dry_run=True)
+    assert _lost_tickets(proj) == []
+    _pass(proj, gh)
+    _pass(proj, gh, "2026-11-17T10:00:00Z")
+    _lost(proj, new_ticket, 2)
+    gh.prs_ = [_pr(1), _pr(2)]
+    _pass(proj, gh, "2026-11-17T11:00:00Z")
+    (t,) = _lost_tickets(proj)
+    assert _said(proj, t).count("PR 1 is still open") == 1 and _said(proj, t).count("PR 2 is still open") == 1
+    # the ticket is closed with both still open: a person decided; only a new one opens the next ticket
+    tickets.set_status(proj, t["id"], "done", "human:t")
+    _pass(proj, gh, "2026-11-17T12:00:00Z")
+    assert len(_lost_tickets(proj)) == 1
+    _lost(proj, new_ticket, 3)
+    gh.prs_ = [_pr(1), _pr(2), _pr(3)]
+    _pass(proj, gh, "2026-11-17T13:00:00Z")
+    (new,) = [x for x in _lost_tickets(proj) if x["id"] != t["id"]]
+    assert "PR 3" in _said(proj, new) and "PR 1 " not in _said(proj, new)
+
+
+def test_fifty_lost_pull_requests_are_all_named(proj, role, starts, new_ticket):
+    for n in range(1, 51):
+        _lost(proj, new_ticket, n)
+    gh = FakeGH()
+    gh.prs_ = [_pr(n) for n in range(1, 51)]
+    _pass(proj, gh)
+    (t,) = _lost_tickets(proj)
+    said = _said(proj, t)
+    assert all(f"PR {n} is still open" in said for n in range(1, 51))
+
+
+def test_a_pass_that_cannot_read_pull_requests_forgets_none(proj, role, starts, new_ticket):
+    _lost(proj, new_ticket, 1)
+    gh = FakeGH()
+    gh.prs_ = [_pr(1)]
+    _pass(proj, gh)
+    down = FakeGH()
+    down.prs = lambda: (_ for _ in ()).throw(Refused("offline"))
+    _pass(proj, down, "2026-11-17T10:00:00Z")
+    assert de.read_state(proj)["lost"]["prs"] == [1]
+
+
+def test_of_many_old_pull_requests_the_oldest_are_named():
+    s = {"stale_prs": [{"number": n, "draft": False, "age_h": 24.0 + n} for n in range(1, 61)],
+         "overlaps": [], "conflicting": [], "reruns": [], "duplicates": [], "waiting": [],
+         "cancel_streaks": [], "branch": "develop", "merge": None}  # fmt: skip
+    (line,) = de.judgement(s)
+    assert line.startswith("open over a day (the 20 oldest): PR 60 (84 h), PR 59") and line.count("PR ") == 20
 
 
 def test_a_burst_of_waiting_jobs_older_than_a_day_is_no_finding():

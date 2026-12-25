@@ -58,7 +58,9 @@ module.exports = {
       const chip = row.locator('.decision-verdict');
       await shot('long-answer', row, [[390, 844]]);
       must((await chip.innerText()).includes(LONG), 'Answered does not show the whole answer: ' + await chip.innerText());
-      must(await right(chip) <= await right(row), `the answer chip ends at ${Math.round(await right(chip))} px, its card at ${Math.round(await right(row))} px`);
+// both at one moment: the page may still slide in, and two reads one after the other then disagree
+      const [chipEnd, rowEnd] = await row.evaluate(e => [e.querySelector('.decision-verdict'), e].map(x => x.getBoundingClientRect().right));
+      must(chipEnd <= rowEnd, `the answer chip ends at ${Math.round(chipEnd)} px, its card at ${Math.round(rowEnd)} px`);
       must(await fits(), 'the page scrolls sideways on Answered with a long answer');
       const short = page.locator('#answered .decision-verdict').filter({ hasText: /^Use B$|^Looks good$|^Close it$/ }).first();
       if (await short.count()) must((await short.boundingBox()).height <= 26, 'a short answer chip takes more than one line');

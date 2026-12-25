@@ -257,6 +257,39 @@ async fn sign_in(t: &T, p: &Person) -> String {
     pair(&set)
 }
 
+/// ORCH-5033: the "new browser" push goes out on its own: a stalled connection to Apple never holds the sign-in answer.
+#[tokio::test]
+async fn the_sign_in_answer_does_not_wait_for_the_pushes() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let p = person(&t, "Ada", rights(&[(&a, "member")])).await;
+    for tok in ["tok1", "tok2"] {
+        let ph = t.pair_phone(&[&a]).await;
+        t.app
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE phones SET person_id=?1, apns_token=?2 WHERE id=?3",
+                [&p.id, tok, &ph.0],
+            )
+            .unwrap();
+    }
+    let s = app_start(&t).await;
+    let code = pages(&t, &s, &p).await;
+    let stall = std::time::Duration::from_secs(8);
+    *t.push.delay.lock().unwrap() = Some(stall);
+    let t0 = std::time::Instant::now();
+    let r = finish(&t, &s, &code, &s.verifier, Some(&s.flow_cookie)).await;
+    assert_eq!(r.status(), 200);
+    assert!(t0.elapsed() < stall, "waited {:?}", t0.elapsed());
+    // both phones are told, neither waits for the other
+    while t.push.sent.lock().unwrap().len() < 2 {
+        assert!(t0.elapsed() < stall, "one phone waited for the other");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
 async fn reach(t: &T, cookie: &str) -> (u16, Vec<String>) {
     let r = app_req(t, reqwest::Method::GET, "/app/me", Some(cookie))
         .send()
@@ -2826,6 +2859,21 @@ async fn a_new_browser_reads_what_the_persons_phone_could_and_the_phone_stays_as
         ["For the phone", "For everyone"],
         "a phone reads its own texts only, as before"
     );
+    // ORCH-5459: the page learns which devices are this person's; another person's is not among them
+    let ben = person(&t, "Ben", rights(&[(&a, "member")])).await;
+    sign_in(&t, &ben).await;
+    let me = get_json(&t, &ck, "/app/me").await;
+    let mut own: Vec<&str> = me["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    own.sort();
+    let web = device_of(&t, &ida.id);
+    let mut want = [phone.0.as_str(), web.as_str()];
+    want.sort();
+    assert_eq!(own, want);
 }
 
 #[tokio::test]

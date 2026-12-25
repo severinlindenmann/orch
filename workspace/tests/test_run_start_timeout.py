@@ -45,7 +45,7 @@ def test_no_agent_after_60s_ends_the_run_and_the_ticket_says_why(proj, new_ticke
     tid = new_ticket()
     rec = _start(proj, tid)
     text = runs.check_start_timeout(proj, tid)
-    assert text == "Couldn't start the agent: it did not start in time"
+    assert text == "Couldn't start the helper: it did not start in time"
     assert runs.read(proj, tid) is None  # released: the ticket is free
     t = tickets.load(proj, tid)
     assert t["status"] == "waiting" and t["waiting_on"]["ref"] == text  # the run line shows the reason
@@ -68,7 +68,7 @@ def test_live_run_still_starting_counts_as_no_agent(proj, new_ticket, monkeypatc
     _start(proj, tid, mode="live", age=200, live={"state": "starting", "since": _ago(100)})
     monkeypatch.setattr(runs_live, "session_exists", lambda root, t: True)
     monkeypatch.setattr(runs_live, "tmux", lambda *a, **k: None)
-    assert runs.check_start_timeout(proj, tid) == "Couldn't start the agent: it did not start in time"
+    assert runs.check_start_timeout(proj, tid) == "Couldn't start the helper: it did not start in time"
     tid2 = new_ticket("Two")
     _start(
         proj, tid2, mode="live", age=200, live={"state": "idle", "since": _ago(100)}
@@ -84,7 +84,7 @@ def test_reason_is_the_real_cause_when_known(proj, new_ticket, monkeypatch):
     log.write_text("starting\nError: Not logged in. Run claude login\n")
     assert runs.start_failure_reason(proj, runs.read(proj, tid)) == "no login"
     monkeypatch.setattr(runs.shutil, "which", lambda b: None)  # the command is gone
-    assert runs.start_failure_reason(proj, runs.read(proj, tid)) == "agent command not found"
+    assert runs.start_failure_reason(proj, runs.read(proj, tid)) == "helper command not found"
     monkeypatch.setattr(runs.shutil, "which", lambda b: "/x/" + b)
     log.write_text("segfault in launcher\n")
     assert runs.start_failure_reason(proj, runs.read(proj, tid)) == runs.TIMED_OUT
@@ -106,7 +106,7 @@ def test_chat_gets_a_message_instead_of_thinking_forever(proj, monkeypatch):
     st = chat.status(proj)  # the dashboard polls this
     assert st["running"] is False
     texts = [m["text"] for m in st["messages"]]
-    assert "Couldn't start the agent: it did not start in time" in texts
+    assert "Couldn't start the helper: it did not start in time" in texts
     last = st["messages"][-1]
     assert last["by"] != "you"  # from the workspace: the dashboard shows it instead of "is thinking"
     assert tickets.load(proj, gid)["status"] != "waiting"  # Chat is not parked as Waiting
@@ -118,7 +118,7 @@ def test_run_status_polling_triggers_it(proj, new_ticket, run):
     code, out, err = run("run", "status", tid, "--json")
     assert code == 0, err
     assert runs.read(proj, tid) is None
-    assert tickets.load(proj, tid)["waiting_on"]["ref"].startswith("Couldn't start the agent")
+    assert tickets.load(proj, tid)["waiting_on"]["ref"].startswith("Couldn't start the helper")
 
 
 def test_a_fake_agent_that_never_starts_end_to_end(proj, new_ticket, monkeypatch):
@@ -132,7 +132,7 @@ def test_a_fake_agent_that_never_starts_end_to_end(proj, new_ticket, monkeypatch
     rec = runs.claim(proj, tid, "human:tester", "fake", pid=os.getpid())
     assert rec["run"]
     text = runs.check_start_timeout(proj, tid, at=datetime.now(UTC).timestamp() + 5)
-    assert text == "Couldn't start the agent: agent command not found"
+    assert text == "Couldn't start the helper: helper command not found"
 
 
 def test_no_raw_log_text_ever_reaches_the_reason_or_the_ticket(proj, new_ticket):
@@ -145,11 +145,11 @@ def test_no_raw_log_text_ever_reaches_the_reason_or_the_ticket(proj, new_ticket)
     original = f"Not logged in. ANTHROPIC_API_KEY={key} https://user:{key}@evil.example/x\n"
     log.write_text(original)  # the agent's own output stays as it is
     text = runs.check_start_timeout(proj, tid)
-    assert text == "Couldn't start the agent: no login"
+    assert text == "Couldn't start the helper: no login"
     t = tickets.load(proj, tid)
     assert key not in json.dumps(t) and key not in text
     added = log.read_text()[len(original) :]  # what orch appended: the reason and a redacted detail
-    assert key not in added and "the agent's last line was" in added and "[hidden]" in added
+    assert key not in added and "the helper's last line was" in added and "[hidden]" in added
 
 
 def test_orch_is_syncing_is_a_known_cause(proj, new_ticket, monkeypatch):
@@ -249,7 +249,7 @@ def test_a_static_screen_stops_counting_as_alive_after_60s(proj, new_ticket, mon
     pane.stdout = "error: could not start\n$ ls\n"  # something moved: the clock starts again
     assert runs.check_start_timeout(proj, tid, at=now + 70) is None
     text = runs.check_start_timeout(proj, tid, at=now + 140)  # 70 s of the same screen
-    assert text == "Couldn't start the agent: it did not start in time"
+    assert text == "Couldn't start the helper: it did not start in time"
     assert runs.read(proj, tid) is None
 
 
@@ -262,8 +262,8 @@ def test_the_log_detail_is_the_agents_last_line_not_orchs_own(proj, new_ticket):
     assert runs.check_start_timeout(proj, tid)
     lines = log.read_text().splitlines()
     assert lines[-2:] == [
-        "Couldn't start the agent: it did not start in time",
-        "orch: the agent's last line was: the agent said this last",
+        "Couldn't start the helper: it did not start in time",
+        "orch: the helper's last line was: the agent said this last",
     ]
 
 
@@ -298,7 +298,7 @@ def test_target_is_an_exact_name_for_capture_pane_and_kill_session(proj):
 
 def test_a_claim_made_by_hand_is_never_judged_as_a_failed_start(proj, new_ticket, run):
     """The sprint runner takes a ticket with `orch run claim` (no process of orch's): 35 false
-    'Couldn't start the agent' lines and four tickets stuck in Waiting while the work went on."""
+    'Couldn't start the helper' lines and four tickets stuck in Waiting while the work went on."""
     tid = new_ticket()
     code, _out, err = run("run", "claim", tid, "--json")
     assert code == 0, err
@@ -317,7 +317,7 @@ def test_a_slow_start_on_a_busy_computer_gets_more_time(proj, new_ticket, monkey
     monkeypatch.setattr(runs, "load_factor", _real_load_factor)
     assert runs.check_start_timeout(proj, tid) is None and runs.read(proj, tid)  # 90 s < 120 s
     _edit(proj, tid, started_at=_ago(130))
-    assert runs.check_start_timeout(proj, tid) == "Couldn't start the agent: it did not start in time"
+    assert runs.check_start_timeout(proj, tid) == "Couldn't start the helper: it did not start in time"
 
 
 def test_the_load_factor_is_one_when_idle_and_capped_when_very_busy(monkeypatch):
@@ -342,7 +342,7 @@ def test_a_start_that_only_ran_out_of_time_is_started_once_more(proj, new_ticket
     monkeypatch.setattr(runs, "start", fake_start)
     monkeypatch.setattr(runs, "_retry_start", _real_retry_start)
     assert runs.check_start_timeout(proj, tid) is None  # nothing failed for the person yet
-    text = "Couldn't start the agent: it did not start in time"
+    text = "Couldn't start the helper: it did not start in time"
     assert len(started) == 1 and started[0]["agent"] == "claude" and started[0]["_retry_of"] == old["run"]
     rec = runs.read(proj, tid)
     assert rec and rec["run"] != old["run"] and rec["retry_of"] == old["run"]
@@ -363,7 +363,7 @@ def test_a_known_cause_is_not_retried(proj, new_ticket, monkeypatch):
     monkeypatch.setattr(runs.shutil, "which", lambda b: None)  # the command is gone: a retry cannot help
     monkeypatch.setattr(runs, "start", lambda *a, **k: pytest.fail("no retry for a known cause"))
     monkeypatch.setattr(runs, "_retry_start", _real_retry_start)
-    assert runs.check_start_timeout(proj, tid) == "Couldn't start the agent: agent command not found"
+    assert runs.check_start_timeout(proj, tid) == "Couldn't start the helper: helper command not found"
     assert tickets.load(proj, tid)["status"] == "waiting"
 
 
