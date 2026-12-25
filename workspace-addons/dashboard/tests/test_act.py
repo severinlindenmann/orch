@@ -2826,6 +2826,10 @@ def test_session_numbers_and_bind_argv_and_refusals():
     assert b("session.new", {"kind": "terminal", "session": "t_abcdef"}) == [
         "session", "new", "t_abcdef", *common,
     ]  # fmt: skip
+    # ORCH-5536: a new permission mode on Empty helper 2 goes to that one, not to the kind (= number 1)
+    assert b("session.new", {"kind": "empty", "session": "t_abcdef", "permissions": "edits"}) == [
+        "session", "new", "t_abcdef", "--permission-mode", "edits", *common,
+    ]  # fmt: skip
     assert b("session.end", {"kind": "terminal", "session": "t_abcdef"}) == [
         "session", "end", "t_abcdef", *common,
     ]  # fmt: skip
