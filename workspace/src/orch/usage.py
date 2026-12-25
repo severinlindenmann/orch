@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from functools import cache as memoize
 from pathlib import Path
 
-from orch import adapters, modelpick, tickets
+from orch import adapters, modelpick, ticketindex, tickets
 from orch.session_ids import valid_session_id
 
 SCHEMA = "orch.usage/1"
@@ -91,12 +91,12 @@ PRICES = {
 FAMILY_PRICE = {"opus": "opus-5-5", "sonnet": "sonnet-5-5", "haiku": "haiku-5-5"}
 # Helper working time: the gaps between two lines of a conversation, a gap longer than this counts as a pause.
 PAUSE_SECONDS = 300
-CACHE_VERSION = 3
+CACHE_VERSION = 4
 
 # What says in a conversation which ticket its next steps are for (ORCH-4717): the line orch types at a start
 # or for new input, and the agent's own orch commands that work on a ticket (never one that only reads it).
 _REF = r"(t_[a-z0-9]{6,16}|[A-Za-z0-9]{2,4}-[1-9][0-9]{0,8})(?![\w-])"
-_TYPED_FOR = re.compile(r"\s*(?:Your task for|New input on|Work on) orch ticket " + _REF)
+_TYPED_FOR = re.compile(r"\s*(?:Your task for|New input on|Work on|Prepare|Continue) orch ticket " + _REF)
 _WORKS_ON = re.compile(
     r"(?<![\w/.-])orch (?:check (?:start|done)|ask|run (?:input|claim)"
     r"|ticket (?:status|summary|tidy|prepared)) " + _REF
@@ -306,7 +306,8 @@ def _conversations(ticket: dict) -> list[tuple[str, str]]:
     """(agent, session id) of every conversation the ticket remembers, each once: the ones in use and the ones
     a fresh start replaced (`earlier`), whose work was paid for too."""
     out: dict[tuple[str, str], None] = {}
-    for s in ticket.get("sessions") or []:
+    sessions = ticket.get("sessions")
+    for s in sessions if isinstance(sessions, list) else []:
         if not isinstance(s, dict) or not isinstance(s.get("agent"), str):
             continue
         for e in [s, *(s.get("earlier") if isinstance(s.get("earlier"), list) else [])]:
@@ -324,17 +325,11 @@ class _Sharing:
         self.names: dict[str, str] = {}  # id or key, lower case -> ticket id
         self.held: dict[str, set[str]] = {}  # ticket id -> its conversations
         self.near: dict[str, set[str]] = {}  # conversation -> tickets that may remember it
+        self.listed = False  # whether `near` holds the tickets that are not in `items` too
         self.spans: dict[str, list[tuple[float | None, str | None]]] = {}  # conversation -> who, from when
         for t in items:
             if isinstance(t, dict) and isinstance(t.get("id"), str):
                 self._know(t)
-        try:  # the tickets of this computer's conversations that are not in `items`; read only, no lock
-            rows = json.loads((self.root / ".orch" / "run" / "own-sessions.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            rows = []
-        for r in rows if isinstance(rows, list) else []:
-            if isinstance(r, dict) and isinstance(r.get("id"), str) and isinstance(r.get("ticket_id"), str):
-                self.near.setdefault(r["id"], set()).add(r["ticket_id"])
 
     def _know(self, t: dict) -> None:
         self.names[t["id"].lower()] = t["id"]
@@ -344,9 +339,26 @@ class _Sharing:
         for sid in self.held[t["id"]]:
             self.near.setdefault(sid, set()).add(t["id"])
 
+    def _list(self) -> None:
+        """Add to `near` what every ticket file remembers, from the ticket index (ORCH-5544: the computer's
+        own record of sessions keeps only the newest 500 and knows nothing of another computer's)."""
+        try:
+            rows = ticketindex.rows(self.root, include_hidden=True)
+        except Exception:  # noqa: BLE001 - no index (or a broken one): every ticket
+            rows = [
+                {"id": t["id"], "conversations": [sid for _, sid in _conversations(t)]}
+                for t in tickets.list_all(self.root, include_general=True)
+            ]
+        for r in rows:
+            for sid in r.get("conversations") or []:
+                self.near.setdefault(sid, set()).add(r["id"])
+        self.listed = True
+
     def _holders(self, sid: str) -> set[str]:
-        """The tickets that remember this conversation. Only a ticket this computer recorded it on and that is
-        not in `items` is read, once; a ticket that is gone or cannot be read holds nothing."""
+        """The tickets that remember this conversation. Only one of them that is not in `items` is read, once;
+        a ticket that is gone or cannot be read holds nothing."""
+        if not self.listed:
+            self._list()
         out = set()
         for tid in list(self.near.get(sid, ())):
             if tid not in self.held:
