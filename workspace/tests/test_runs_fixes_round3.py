@@ -123,4 +123,4 @@ def test_a_fresh_start_after_a_lost_conversation_that_fails_at_once_says_why(
     assert [p.get("fresh") for p in planned] == [True]  # one fresh start, in the same run
     t = tickets.load(proj, tid)
     assert t["status"] == "waiting", t["status"]
-    assert t["waiting_on"]["ref"] == "The agent stopped before it got going: Not logged in"
+    assert t["waiting_on"]["ref"] == "The helper stopped before it got going: Not logged in"
