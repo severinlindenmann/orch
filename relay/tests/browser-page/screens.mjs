@@ -186,6 +186,30 @@ function png(name) {
   must(await page.locator('#b-thread .x-log', { hasText: 'Make the web app feel like the phone app' }).count() === 1, 'ticket: the ticket chat');
   await shot('ticket-1280'); await shot('ticket-1280-full', true);
   await page.setViewportSize({ width: 1920, height: 1080 }); await shot('ticket-1920'); await page.setViewportSize({ width: 1280, height: 800 });
+  // ORCH-5921: opening a ticket does not turn its news on, an own line does, one tap ends it, on every device
+  must(await page.locator('[data-news]').count() === 0, 'news: opening a ticket does not turn them on');
+  await page.locator('#b-thread [data-composer] [name=text]').fill('How far are you?');
+  await page.locator('#b-thread [data-composer] button[type=submit]').click();
+  await page.locator('[data-news] button', { hasText: 'News on' }).waitFor({ timeout: 15000 });
+  must(await page.locator('[data-news]', { hasText: 'Until it is done and you have seen it, or 7 days after your last line.' }).count() === 1, 'news: an own line turns them on, and the row says until when');
+  await shot('ticket-news-1280');
+  await page.setViewportSize({ width: 1920, height: 1080 }); await shot('ticket-news-1920'); await page.setViewportSize({ width: 1280, height: 800 });
+  await page.locator('[data-news] button').focus(); await shot('ticket-news-focus-1280');
+  await p2.reload(); await p2.locator('#tabbar [data-tab=tickets]').click();
+  await p2.locator('.short-row', { hasText: 'Web app draft' }).click();
+  await p2.locator('[data-news] button', { hasText: 'News on' }).waitFor({ timeout: 15000 });
+  await s2('ticket-news-390');
+  await page.locator('[data-news] button').click();
+  await page.locator('[data-news] button', { hasText: 'News off' }).waitFor();
+  await shot('ticket-news-off-1280');
+  await page.locator('[data-news] button').click();
+  await page.locator('[data-news] button', { hasText: 'News on' }).waitFor();
+  await page.locator('[data-news] button').click();
+  await page.locator('[data-news] button', { hasText: 'News off' }).waitFor();
+  await page.locator('.x-filter [data-tab=chats]').click(); await page.locator('.x-chat', { hasText: 'orch development' }).click();
+  await page.locator('.x-filter [data-tab=tickets]').click(); await page.locator('.short-row', { hasText: 'Web app draft' }).click();
+  await page.locator('#b-thread .x-review').waitFor();
+  must(await page.locator('[data-news]').count() === 0, 'news: off stays off, the row is gone once the ticket was left');
   // a comment is needed for Ask for changes; Use this one needs a pick
   await page.locator('#b-thread .x-review').getByRole('button', { name: 'Use this one' }).click();
   await page.getByText('Pick one first.').waitFor();
