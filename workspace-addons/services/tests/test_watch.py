@@ -1277,3 +1277,29 @@ def test_the_holder_is_named_as_a_service_when_it_is_one(cli, fake, ws, monkeypa
     name = watch.holder_service(ws, fake, store.get(ws, "budget"), 7001)
     assert name == "Decision page (decision)"
     assert watch.holder_service(ws, fake, store.get(ws, "budget"), 8888) is None
+
+
+def test_a_question_whose_ticket_is_gone_is_asked_on_another_one(cli, fake, ws, clock, orch):
+    """ORCH-5043: the ticket of the open question was deleted: every pass was refused there, so the service was
+    never checked or asked about again."""
+    _make_failing(cli, fake, clock)
+    assert _state(ws)["watch"]["question"]["open"] is True
+    (ws / "fake-tickets" / "t_abc123.json").unlink()
+    clock["t"] = T0 + 300
+    res = _check(cli)
+    assert res["failing"] is True
+    q = _state(ws)["watch"]["question"]
+    assert q["open"] is True and orch.ticket(q["ticket"])["title"] == "Services: Budget guard keeps stopping"
+
+
+def test_a_question_is_kept_while_orch_cannot_answer(cli, fake, ws, clock, orch, monkeypatch):
+    """Only a ticket that is really gone drops its question: a busy or unreachable orch says nothing about it."""
+    from orch_services import watch
+
+    _make_failing(cli, fake, clock)
+    before = _state(ws)["watch"]["question"]
+    monkeypatch.setenv("ORCH_BIN", str(ws / "no-orch"))
+    clock["t"] = T0 + 300
+    cli("check", "--json")
+    assert _state(ws)["watch"]["question"] == before
+    assert not watch._ticket_gone(ws, before["ticket"])

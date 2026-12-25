@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import textwrap
+import time
 from pathlib import Path
 
 import pytest
@@ -1890,3 +1891,26 @@ def test_an_unknown_add_on_name_is_refused_with_the_list(
     code, _, err = run("addon", "add", "nope", *extra)
     assert code == 2 and not uv_calls
     assert "There is no add-on 'nope'" in err and "orch addon list" in err and "--yes" not in err
+
+
+def test_discover_runs_its_cache_reset_one_at_a_time(monkeypatch):
+    """ORCH-5775: Python's importlib.invalidate_caches() deletes from a shared dict while it walks a copy; two
+    threads in it at once ended now and then in a KeyError and the dashboard's first build fell back."""
+    import importlib
+    import threading
+
+    inside, most = [], []
+
+    def slow():
+        inside.append(1)
+        most.append(len(inside))
+        time.sleep(0.02)
+        inside.pop()
+
+    monkeypatch.setattr(importlib, "invalidate_caches", slow)
+    threads = [threading.Thread(target=addons.discover) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(most) == 6 and max(most) == 1

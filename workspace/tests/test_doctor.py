@@ -390,3 +390,29 @@ def test_what_orch_config_set_writes_is_never_a_problem(proj, run):
     config.set_model_rule(proj, "bug", "opus")
     config.set_code(proj, "abc")
     assert settingsfile.ignored(proj) == []
+
+
+def test_a_helper_whose_program_is_gone_has_its_own_row(proj, run, monkeypatch):
+    """ORCH-5111: doctor said nothing although no helper could start."""
+    from orch import config
+
+    assert run("init")[0] == 0
+    config.add_agent(proj, "fake", "/no/such/fake-agent.sh {prompt}", approve=True)
+    monkeypatch.setattr(shutil, "which", lambda n, *a, **k: None if "fake-agent" in n else f"/usr/bin/{n}")
+    r = _only(proj, "helper fake")
+    assert "/no/such/fake-agent.sh" in r["fact"] and "orch config set workspace.agent" in r["next"]
+    monkeypatch.setattr(shutil, "which", lambda n, *a, **k: f"/usr/bin/{n}")
+    assert not [r for r in _problems(proj) if r["name"] == "helper fake"]
+
+
+def test_an_old_lock_of_a_helper_run_is_named_too(proj, run):
+    """ORCH-5111: only the lock next to the ticket was looked at, not the one of its helper runs."""
+    assert run("init")[0] == 0
+    lock = proj / ".orch/run/tickets/t_abc123.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text("not a holder", encoding="utf-8")
+    assert not _problems(proj)
+    old = time.time() - 600
+    os.utime(lock, (old, old))
+    r = _only(proj, "ticket locks")
+    assert ".orch/run/tickets/t_abc123.lock" in r["next"] and "10 min old" in r["fact"]

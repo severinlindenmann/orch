@@ -210,7 +210,7 @@ def locked(root: Path, tid: str, wait: float = 10.0):
             PermissionError,
         ):  # Windows: a lock being deleted refuses with PermissionError
             if time.monotonic() > end:
-                raise LockBusy(f"Ticket {tid} is busy (retried for 10 s). Try again.") from None
+                raise LockBusy(tickets.busy_text(root, tid, wait)) from None
             if _break_dead(lock):
                 continue
             try:
@@ -221,7 +221,7 @@ def locked(root: Path, tid: str, wait: float = 10.0):
             if stale and not _lock_text(lock) and tickets._break_stale(lock):
                 continue  # nobody is named in it (its writer died before writing): the age rule
             if time.monotonic() > end:
-                raise LockBusy(f"Ticket {tid} is busy (retried for 10 s). Try again.") from None
+                raise LockBusy(tickets.busy_text(root, tid, wait)) from None
             time.sleep(0.01)
     _held.add(lock)
     try:
@@ -3011,6 +3011,12 @@ def start(
             "A live session needs tmux and a helper that can run interactively; working one turn at a time."
         )
         mode = "oneshot"
+    if signin_first and (gone_program := adapters.missing_program(a, mode, root)):
+        # before anything is claimed: `orch run start` said Started and failed a moment later (ORCH-5111)
+        raise Refused(
+            f"No helper started: the program of {name} was not found ({gone_program}). "
+            "Put it back, or choose another helper: orch config set workspace.agent <name>"
+        )
     # why a one-step run has no terminal to watch, on its record for every start (dashboard, CLI, Focus,
     # automation, phone; any computer): Focus says it instead of one line for all (report r-1128-1616-ws)
     no_live = (
