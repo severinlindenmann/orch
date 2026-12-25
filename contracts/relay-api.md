@@ -450,6 +450,16 @@ as used. Proofs are remembered for 90 days (the message retention). The delivere
 | PATCH | `/v1/phone/settings` | `{speak?: auto\|always\|never, swiss_german?: bool, tts_cap_usd?: 0..100, mute_all_until?: <time> \| null \| "forever", msg?: {versions, actions?}}` (at least one; `msg`: what the phone reads, **Phones read v2**) | `200` the settings as for GET. A bad value → `422 invalid`; unknown fields are ignored (common.md) |
 | POST | `/v1/phone/invitations/redeem` | `{code}` (phone auth) | `200 {workspaces: [{id, name}]}` = the invitation's workspaces, now all on this phone's list (ones already there stay). The code comes from the same `orch://pair?relay=…&code=pc_…` link or QR as pairing and works once: unknown → `404 not_found`, used or expired → `410 gone` (also an invitation of the other kind: a phone never redeems a browser's invitation, nor back). The phone entry the admin made with that invitation is removed (it was never paired); the added workspaces get a refresh-hint. At most 10 calls a minute per phone, else `429 rate_limited` |
 
+**Compressed answers** (ORCH-5789). The list answers `GET /v1/feed`, `/v1/phone/workspaces`, `/questions`, `/messages`,
+`/items` and `/updates` come as `Content-Encoding: gzip` when the request's `Accept-Encoding` takes gzip and the JSON has at
+least 1 KB; the JSON inside is the same, and a client that does not ask gets it as before. Compression must not tell a secret
+by the size of an answer (someone's text next to a secret makes it shorter when it repeats a part of it), so the relay
+compresses **every item alone** (one sender's text never changes the size of another sender's item) and sends an item
+**as it is** when any text of it, or of its signed copy, holds a file key `#k=`, an `apv_` token, a link with a query,
+fragment, user part or `~` address, or a kept key (`keep_key`). What stays: the size of an item without such a secret says how
+well its own words compress. No other answer is compressed (sign-in, settings, files, the live streams, the admin page), and
+the server in front of the relay must not compress either.
+
 ## Silent phones and workspaces (ORCH-2798)
 
 Owner decision (2 Dec): phones, browsers and workspaces come and go. The relay removes what stays silent, by its own

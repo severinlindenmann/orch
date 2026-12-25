@@ -319,6 +319,9 @@ Reject absolute paths, `..`, drive letters, and symlinks or hard links in archiv
    `ext.relay.peers` (at most 20): that sender counts as linked to the ticket, and its later message naming the same
    ticket of theirs lands there. `orch relay link <sent message> --ticket <id>` writes `ticket` and `linked_at` into
    that line of `.orch/run/relay/sent.jsonl` (only a line with no ticket, or the Chat's).
+   ORCH-5122: a message that never went out (the relay refused it, a secret was found, its phone is gone) leaves
+   `sent.jsonl`; its line is kept in `.orch/run/relay/not-sent.jsonl` (not tracked, the newest 100) with `not_sent`:
+   the reason, and the conversation and `orch ticket show` say "Not sent" with it.
    ORCH-4711: a ticket made from a workspace's plain message keeps `ext.relay.asks`: `[{from, message, result_sent?,
    results?, told?}]` (at most 10): the message its result answers, the id of the result sent, how many went, and a
    digest of the words and files told last. Each row of
