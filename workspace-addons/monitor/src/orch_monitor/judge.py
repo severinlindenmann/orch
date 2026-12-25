@@ -5,6 +5,9 @@ A rule fires on a target when its number has been past the threshold for `for` s
 clear level (hysteresis: fire at 90, clear at 80), so it never flaps. A missing number (the OS did not say) neither
 fires nor clears.
 
+A rule may name a second number of the same target (`when.and`, ORCH-4861): it counts only while both are past their
+thresholds, and clears as soon as either is back on its safe side.
+
 Episode state per rule x target (kept by the loop in state.json):
     {"since": t | None, "firing": bool, "fired_at": t | None, "vals": [[t, v], ...],
      "spoke_value": v (set by act.handle when a tell or suggest spoke)}
@@ -50,10 +53,27 @@ def trending(when: dict, vals: list, now: float) -> bool:
     return s[0] > 0 if want == "rising" else s[0] < 0
 
 
-def step(rule: dict, value: float | None, ep: dict | None, now: float) -> tuple[str | None, dict]:
+def readings(when: dict, values: dict) -> tuple[float | None, float | None]:
+    """The rule's number and its second one (None without `when.and`), from a target's values."""
+    second = when.get("and")
+    return values.get(when["metric"]), values.get(second["metric"]) if second else None
+
+
+def met_all(when: dict, value: float | None, second: float | None) -> bool:
+    """Past the threshold now, and the second number past its own when the rule has one. A missing number: no."""
+    also = when.get("and")
+    if value is None or (also and second is None):
+        return False
+    return met(when, value) and (not also or met(also, second))
+
+
+def step(
+    rule: dict, value: float | None, ep: dict | None, now: float, second: float | None = None
+) -> tuple[str | None, dict]:
     """(event, new episode). event: "fire" (just started counting), "still" (fired before and still past the
-    threshold), "clear" (back on the safe side of the clear level), or None."""
+    threshold), "clear" (back on the safe side of the clear level), or None. `second` is the number of `when.and`."""
     when = rule["when"]
+    also = when.get("and")
     ep = dict(ep or {})
     ep.setdefault("since", None)
     ep.setdefault("firing", False)
@@ -67,12 +87,14 @@ def step(rule: dict, value: float | None, ep: dict | None, now: float) -> tuple[
     ep["vals"] = vals[-VALS_KEEP:]
     ep["value"] = value
     if ep["firing"]:
-        if cleared(when, value):
+        if cleared(when, value) or (also and second is not None and cleared(also, second)):
             ep.update(firing=False, since=None, cleared_at=now)
             ep.pop("spoke_value", None)
             return "clear", ep
         return "still", ep
-    if met(when, value) and trending(when, ep["vals"], now):
+    if also and second is None and met(when, value):
+        return None, ep  # unknown: neither starts nor breaks the wait (a calm first number still does)
+    if met_all(when, value, second) and trending(when, ep["vals"], now):
         if ep["since"] is None:
             ep["since"] = now
         if now - ep["since"] >= when.get("for", 0):

@@ -187,6 +187,7 @@ pub async fn fetch(
         tokio::select! {
             _ = &mut notified => {}
             _ = tokio::time::sleep_until(deadline.into()) => {}
+            _ = app.stopping() => return Ok(StatusCode::NO_CONTENT.into_response()),
         }
     }
 }
@@ -307,11 +308,12 @@ mod tests {
     fn an_entry_ends_on_time_with_its_answer() {
         let l = Live::default();
         let hash = sha256_hex(b"s1");
-        l.register(WS, SERVER, &hash, Duration::from_millis(30))
+        l.register(WS, SERVER, &hash, Duration::from_secs(30))
             .unwrap();
-        assert!(l.take(WS, SERVER, "code=c&state=s1").is_some());
+        assert!(l.take(WS, SERVER, "code=c&state=s1").unwrap() <= Instant::now() + AGAIN);
         assert!(l.fetch(WS, &hash).unwrap().is_some());
-        std::thread::sleep(Duration::from_millis(40));
+        // its time is over: set, not slept, so a slow computer cannot end it before the two looks above
+        l.0.lock().unwrap().values_mut().next().unwrap().until = Instant::now();
         assert!(l.fetch(WS, &hash).is_none());
         assert!(l.0.lock().unwrap().is_empty());
     }

@@ -31,7 +31,8 @@ module.exports = {
       await card.waitFor({ timeout: 20000 });
       const first = await card.innerText();
       must(/1 of 3 done/.test(first) && /orch is set up in/.test(first) && /Write your first ticket/.test(first), `the three steps are not there: ${first}`);
-      must(!(await page.locator('[data-key="blocked"]').count()), 'the sign-in is said a second time in Blocked now');
+      const blocked = page.locator('[data-key="blocked"]');
+      must(!(await blocked.count()), 'the sign-in is said a second time in Blocked now: ' + (await blocked.allInnerTexts()).join(' '));
       must((await filled()).join() === word, `not one filled button, ${word}: ${await filled()}`);
       for (const [width, height] of [[1280, 800], [390, 844]]) {
         await page.setViewportSize({ width, height });

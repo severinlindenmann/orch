@@ -71,7 +71,7 @@
   function wsNames() { const o = {}; for (const w of D.ws) o[w.id] = w.name; return o; }
   let GC = { src: null, ws: null, out: [] };
   function groupList() {
-    if (GC.src !== D.messages || GC.ws !== D.ws) GC = { src: D.messages, ws: D.ws, out: R.groupsOf(D.messages, wsNames(), DEV && DEV.id) };
+    if (GC.src !== D.messages || GC.ws !== D.ws) GC = { src: D.messages, ws: D.ws, out: R.groupsOf(D.messages, wsNames(), [...ownIds()]) };
     return GC.out;
   }
   const groupByKey = (k) => groupList().find((g) => g.key === k);
@@ -90,16 +90,20 @@
   function groupPane(g) {
     const items = [];
     for (const l of g.lines) {
-      if (l.quiet && !l.task) continue;
+      // quiet = helpers among themselves. The host marks its copy of a person's text quiet too, but a person's words
+      // stay: without this my own text went away as soon as the host had it (ORCH-5399)
+      if (l.quiet && !l.task && l.sender !== 'you' && l.sender !== 'other') continue;
       if (l.event) { const t = R.groupEventText(l.event, g.hostName, g.names[l.event.ws] || 'Workspace', null); if (t) items.push(`<p class="sys-line">${esc(t)}</p>`); continue; }
       if (l.task) items.push(`<p class="sys-line">${esc((g.names[l.task.ws] || 'Workspace') + ': ' + (l.task.title ? l.task.title + ' · ' : '') + R.taskLabel(l.task.status, g.names[l.task.ws] || 'Workspace'))}</p>`);
       if (!l.text) continue;
       const mine = l.sender === 'you', ws = l.sender.split(':')[1];
-      const who = mine ? '' : l.sender === 'other' ? 'From your other device' : (g.names[ws] || 'Workspace');
+      const who = mine ? '' : l.sender === 'other' ? SOMEONE : (g.names[ws] || 'Workspace');
       items.push(`<div class="thread-line msg-row${mine ? ' mine' : ''}">${mine ? '' : `<span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span>`}<div class="msg-bubble">${who ? `<span class="msg-from">${esc(who)}</span>` : ''}<span class="thread-line-text">${rich(l.text)}</span><div class="x-foot"><span class="msg-time">${esc(when(l.at))}</span></div></div></div>`);
     }
-    // own texts the host has not echoed yet
-    for (const it of D.messages) { const m = it.message; if (m.from === DEV.id && m.to === g.host && m.ticket === g.ticket && !g.lines.some((l) => l.sender === 'you' && l.text === (m.body && m.body.text))) items.push(bubble({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', delivered: it.delivered_at, id: m.id })); }
+    // own texts the host has not echoed yet: its copy names the text it came from (the words may differ, ORCH-5399)
+    for (const it of D.messages) { const m = it.message; if (isDev(m.from) && m.to === g.host && m.ticket === g.ticket && !g.lines.some((l) => (l.origin ? l.origin === m.id : l.sender === 'you' && l.text === (m.body && m.body.text)))) items.push(bubble({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', delivered: it.delivered_at, id: m.id })); }
+    // texts written here without a connection (ORCH-5462), shown until they went out as in every other chat
+    for (const o of P.out) if (o.to === g.host && o.ticket === g.ticket) items.push(bubble({ k: 'me', at: new Date(o.at).toISOString(), text: o.text, queued: true }));
     const mute = groupMuted(g), reply = R.groupReplyTo(g);
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to chats">${ic('chevron-right', 18)}</button><span class="wsb s32 x-grp" aria-hidden="true">${ic('users', 16)}</span>
       <div class="grow"><h1 class="truncate">${esc(g.title)}</h1><span class="meta truncate" data-group-members>${esc(R.stripText(g.members.map((m) => m.name)))}</span></div>

@@ -31,9 +31,11 @@ test('the row names what is not running and offers Start', () => {
   const [start] = find(b, n => n.tag === 'button');
   assert.equal(start.props['data-action'], 'start');
   assert.equal(text(start), 'Start them');
+  assert.equal(start.props['data-name'], undefined);  // it names none, so it starts every stopped one
   const one = page([{addon: 'automation', running: false}]);
   assert.match(text(one), /^Automation has stopped\.Its work waits\./);
   assert.equal(text(find(one, n => n.tag === 'button')[0]), 'Start Automation');
+  assert.equal(find(one, n => n.tag === 'button')[0].props['data-name'], 'automation', 'a button that names one starts that one (ORCH-5049)');
 });
 
 test('an add-on that never ran is not started yet, it has not stopped (ORCH-4912)', () => {
@@ -62,7 +64,7 @@ test('owner feedback 14 Nov (W11): the "not running" card is a Start button, not
   vm.runInContext(openNeedSrc + '\nthis.openNeed = openNeed;', c);
   const trigger = {disabled: false};
   await c.openNeed({id: 'core:down:sync', kind: 'addon:not-running', ticket: null, title: 'sync', text: 'sync is not running'}, trigger);
-  assert.equal(JSON.stringify(acted), '[["addon.start",{}]]');
+  assert.equal(JSON.stringify(acted), '[["addon.start",{"name":"sync"}]]');
   assert.equal(trigger.disabled, false);
   assert.equal(dialogs.length, 0);
 });

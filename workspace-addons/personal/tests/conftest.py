@@ -106,6 +106,12 @@ def cli(ws, capsys):
     return run
 
 
+def marked(ws, tid):
+    """The ticket says it holds words from outside (tickets.outside_ext)."""
+    t = json.loads((ws / ".orch" / "tickets" / f"{tid}.json").read_text(encoding="utf-8"))
+    return ((t.get("ext") or {}).get("relay") or {}).get("outside") is True
+
+
 def jrun(cli, *argv):
     code, out, _ = cli(*argv, "--json")
     return code, json.loads(out)

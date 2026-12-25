@@ -166,7 +166,7 @@ function ticketStartWhenChoices() {
 function ticketStartWhen(row, after, changed, who) {
   let choices = ticketStartWhenChoices();
   if (!choices.length) return null;  // nothing to start after: no button
-  const H = window.DashHelpers, name = o => o.key || o.id, word = o => H?.statusWord ? H.statusWord(o.status, o.started) : o.status;
+  const name = o => o.key || o.id, word = o => statusWord(o);  // the word of its own chip: one that only waits is Waiting (as ORCH-5104)
   const toggle = button('＋ Start after a ticket', 'btn outline sm new-ticket-start-when', () => use(true, true));
   toggle.setAttribute('aria-expanded', 'false');
   const box = el('div', 'start-when'); box.id = 'new-ticket-start-when-' + serial; box.hidden = true;

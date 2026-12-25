@@ -75,8 +75,9 @@ def test_blocked_by_and_came_from(proj, run):
     run("wait", b, "--on", f"ticket:{a}")
     run("ref", "add", b, a)
     text = run("ticket", "show", b)[1]
-    assert f"Blocked by: Move customer data ({a}, Working)" in text
-    assert "References:" in text and a in text
+    key = tickets.load(proj, a)["key"]
+    assert f"Blocked by: Move customer data ({key}, Working)" in text
+    assert "Links:" in text and a in text
     run("wait", b, "--on", "ticket:t_gone99")
     assert "Blocked by: t_gone99" in run("ticket", "show", b)[1]
 
