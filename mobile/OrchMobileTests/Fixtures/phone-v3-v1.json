@@ -1360,6 +1360,46 @@
     }
    },
    "spoken": "link or link link link now."
+  },
+  {
+   "name": "view-token-alone",
+   "body": {
+    "text": "The token apv_FAKE9 opens it.",
+    "speak": {
+     "lang": "en"
+    }
+   },
+   "spoken": "The token link opens it."
+  },
+  {
+   "name": "percent-encoded-file-key-alone",
+   "body": {
+    "text": "key %23k%3DFAKE10 here, twice encoded %2523K%253DFAKE11 too",
+    "speak": {
+     "lang": "en"
+    }
+   },
+   "spoken": "key link here, twice encoded link too"
+  },
+  {
+   "name": "link-without-scheme-percent-encoded-file-key",
+   "body": {
+    "text": "Open pub.example/f/f_4%23k%3DFAKE12 now.",
+    "speak": {
+     "lang": "en"
+    }
+   },
+   "spoken": "Open link now."
+  },
+  {
+   "name": "view-token-any-spelling",
+   "body": {
+    "text": "APV_FAKE13 or %61pv_FAKE14 or ap#v_FAKE15 or `apv_`FAKE16",
+    "speak": {
+     "lang": "en"
+    }
+   },
+   "spoken": "link or link or link or link"
   }
  ],
  "artifact_ids": [

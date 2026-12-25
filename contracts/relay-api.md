@@ -584,7 +584,7 @@ ticket: a workspace text with `body.general: true`, no `ticket`, `reply_to` = th
 `/v1/phone/messages`, never pushed, and not part of `/v1/phone/updates` (that view is per ticket).
 
 **Speech** (`GET /v1/phone/speech/<message_id>`). A workspace marks a text worth hearing with
-`body.speak = {lang: de|en, summary?: ≤ 600}`. Spoken text = `summary` if set, else `text`; a word that holds `://`, `token=` or `#k=` anywhere (any case, after dropping `*` and `` ` ``; also a link in brackets, quotes or `<…>`) becomes "link", so a whole link with its view token or file key does not reach the speech provider; `*`, `` ` `` and
+`body.speak = {lang: de|en, summary?: ≤ 600}`. Spoken text = `summary` if set, else `text`; a word that holds `://`, `token=` or `#k=` anywhere (any case, after dropping `*` and `` ` ``; also a link in brackets, quotes or `<…>`) becomes "link", so a whole link with its view token or file key does not reach the speech provider; so does a word with an app view token (`apv_`) or a file key (`#k=`) and no link around it, in any spelling (any case, `%XX` escapes decoded up to 8 rounds, the word as written and without `#`): the check that keeps them out of a push (vectors/push-text-v1.json, ORCH-5472); `*`, `` ` `` and
 `#` are dropped, whitespace runs become one space; over 900 characters (≈ 60 s) it is cut after the last `.`, `!` or `?`
 followed by a space within the first 900, else at the last space, else at 900 (`speech_text` in the vector). Language =
 `?lang` if given (`de` or `en`, else `422 invalid`), else `speak.lang`, else `en`; voice `de` → `aura-2-julius-de`, `en` → `aura-2-thalia-en` (Deepgram Aura-2,
