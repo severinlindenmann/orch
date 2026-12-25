@@ -12,7 +12,7 @@ import time
 import urllib.request
 
 import pytest
-from test_net_tls import _self_signed
+from test_net_tls import make_tls_files
 
 from orch import locks, net, publish
 from orch.errors import Refused
@@ -95,8 +95,8 @@ def test_a_busy_server_is_heard_while_the_app_is_still_being_sent(ws, server, mo
 @pytest.fixture
 def https_server(tmp_path, monkeypatch):
     if sys.platform == "win32":
-        pytest.skip("Windows checks certificates itself (truststore)")
-    crt, key = _self_signed(tmp_path)
+        pytest.skip("Windows only trusts its own store (truststore)")
+    crt, key = make_tls_files(tmp_path)
     s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Server)
     s.handle_error = lambda *a: None
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
