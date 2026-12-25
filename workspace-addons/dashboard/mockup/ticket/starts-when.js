@@ -39,6 +39,13 @@ if(s==='other'){
   const p=mk('p');p.append(document.createTextNode('Next: '),link(me,'?s=waiting'),document.createTextNode(' starts when this is in Review.'));card.append(p);
   const prog=$('.story-section .muted');if(prog)prog.textContent='Claude is working on it.';
 }
+if(s==='waiting'&&P.get('away')){  // ORCH-5470 (?s=waiting&away=1): the other ticket is in another workspace: named with it, no link, no status, no summary promised
+  const where='ORCH-12 of Marketing',ps=card.querySelectorAll('p');
+  heading(me.key,me.title,'○ Waiting','Starts when '+where+' '+EVENTS[on]+'.');
+  ps[0].textContent='Claude starts by itself when '+where+' '+EVENTS[on]+'. It gets that ticket’s title and status.';
+  ps[1].textContent='That ticket is in Marketing, not in this one. Marketing tells this workspace only when its person allowed it.';
+  const act=$('.activity-list span');if(act)act.textContent='Waiting on ticket '+where+': starts when it is '+EVENTS[on].replace(/^is /,'')+'.';
+}
 if(s==='dropped'){
   heading(me.key,me.title,'! Needs you','Waiting for your answer.');
   card=mk('section','card attention decision');card.setAttribute('aria-label','Your answer');

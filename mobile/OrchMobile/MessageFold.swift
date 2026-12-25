@@ -38,7 +38,7 @@ enum MessageFold {
             .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty && !$0.trimmingCharacters(in: .whitespaces).hasPrefix("```") } ?? ""
         let plain = stripMarks(line)
         guard plain.count > summaryLimit else { return plain }
-        return String(plain.prefix(summaryLimit - 1)).trimmingCharacters(in: .whitespaces) + "…"
+        return MessageLinks.wholeAddresses(String(plain.prefix(summaryLimit - 1)).trimmingCharacters(in: .whitespaces)) + "…"
     }
 
     /// `ms_rest`: the text without its first non-empty line.

@@ -692,6 +692,58 @@ async fn exchange_burns_the_code_on_any_problem() {
     assert_eq!(tv["aud"], w.id.as_str());
 }
 
+/// A code the way authenticator apps show it: "123 456".
+fn spaced(code: &str) -> String {
+    format!("{} {}", &code[..3], &code[3..])
+}
+
+#[tokio::test]
+async fn a_code_typed_with_a_space_is_taken_at_setup_and_sign_in() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    // setup
+    let (id, token) = add_person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let r = post_json(
+        &t,
+        "/signin/setup/start",
+        json!({"token": token}),
+        Some(ORIGIN),
+    )
+    .await;
+    let v: Value = r.json().await.unwrap();
+    let secret = b32dec(v["key"].as_str().unwrap());
+    let r = post_json(
+        &t,
+        "/signin/setup/finish",
+        json!({"token": token, "password": PW, "code": spaced(&setup_code(&secret).await)}),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 200, "{}", r.text().await.unwrap());
+    let anna = Person {
+        id,
+        name: "Anna".into(),
+        secret,
+        recovery: vec![],
+        link_cookie: String::new(),
+    };
+    // sign-in: with the space and without it
+    for with_space in [true, false] {
+        let f = start_flow(&t, &w).await;
+        let ck = password(&t, &f, &anna.name, PW).await;
+        let c = fresh_code(&t, &anna);
+        let typed = if with_space { spaced(&c) } else { c };
+        code(&t, &f, &ck, &typed).await;
+    }
+    // the setup page lets the space be typed or pasted
+    let page = page_get(&t, "/signin/setup", None)
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(page.contains("id=\"su-code\"") && !page.contains("maxlength=\"6\""));
+}
+
 #[tokio::test]
 async fn a_used_authenticator_code_never_works_again_and_recovery_codes_work_once() {
     let t = start().await;
@@ -2348,7 +2400,7 @@ async fn places_lists_the_persons_workspaces_only_for_a_live_sign_in_on_the_aski
 }
 
 #[tokio::test]
-async fn a_hand_over_ends_after_thirty_days_and_when_the_person_is_removed() {
+async fn a_hand_over_lasts_as_long_as_a_dashboard_session_and_ends_when_the_person_is_removed() {
     let t = start().await;
     let w = t.add_ws("Studio").await;
     let anna = person(&t, "Anna", json!({ &w.id: "owner" })).await;
@@ -2370,20 +2422,28 @@ async fn a_hand_over_ends_after_thirty_days_and_when_the_person_is_removed() {
     assert_eq!(places(&t, &w, &ids[1]).await.0, 403, "pushed out");
     assert_eq!(places(&t, &w, more.last().unwrap()).await.0, 200);
     ids[1] = more.pop().unwrap();
-    // the first is older than 30 days
-    t.app
-        .db
-        .lock()
-        .unwrap()
-        .execute(
-            "UPDATE signin_handovers SET created_at=created_at-?1 WHERE hash=?2",
+    // a dashboard session lives up to 180 days (CAP_DAYS in workspace/src/orch/dashlogin.py) while it is used:
+    // the hand-over works, and survives the purge, until then (ORCH-5435)
+    let old = more.pop().unwrap(); // a live one (the first sign-in's was pushed out above)
+    let aged = |days: i64, less: i64| {
+        let c = t.app.db.lock().unwrap();
+        c.execute(
+            "UPDATE signin_handovers SET created_at=?1 WHERE hash=?2",
             rusqlite::params![
-                orch_relay::places::HANDOVER_SECS,
-                orch_relay::util::token_hash(&ids[0])
+                now() - days * 86400 + less,
+                orch_relay::util::token_hash(&old)
             ],
         )
         .unwrap();
-    assert_eq!(places(&t, &w, &ids[0]).await.0, 403);
+        orch_relay::places::purge(&c, now());
+    };
+    aged(31, 0);
+    assert_eq!(places(&t, &w, &old).await.0, 200, "day 31");
+    aged(180, 600);
+    assert_eq!(places(&t, &w, &old).await.0, 200, "just under 180 days");
+    aged(180, 0);
+    let (s, v) = places(&t, &w, &old).await;
+    assert_eq!((s, v["error"].as_str()), (403, Some("handover_ended")));
     assert_eq!(places(&t, &w, &ids[1]).await.0, 200);
     orch_relay::places::purge(&t.app.db.lock().unwrap(), now());
     let (s, _) = t

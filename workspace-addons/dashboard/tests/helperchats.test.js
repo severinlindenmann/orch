@@ -235,6 +235,20 @@ test('Edit on a waiting message puts its @ picks back too', async () => {
   assert.equal(c.hcQueue.length, 0);
 });
 
+test('Edit on a waiting message keeps the words already in the box', async () => {
+  const {c, write} = working();
+  c.state.chat.running = true;
+  await write('Tell @Anna', [ANNA]);
+  c.cwUi.mentions = [{kind:'ticket', id:'t_abcdef', label:'ORCH-612'}];
+  const field = {value:'Half written @ORCH-612', dispatchEvent(){}, focus(){}};
+  c.hcUi.box = {composer:{field}};
+  c.document.querySelectorAll = () => []; Object.getPrototypeOf(c).Event = class {};
+  const b = {dataset:{hc:'wait-edit', id:c.hcQueue[0].id}, closest:() => b, getAttribute:() => null};
+  await c.hcClick({target:b, preventDefault(){}, stopPropagation(){}});
+  assert.equal(field.value, 'Tell @Anna\n\nHalf written @ORCH-612');
+  assert.equal(c.cwUi.mentions.map(m => m.id).join(), 't_abcdef,pr_anna000001');
+});
+
 // ORCH-4845: a chat that did not start today is read once from /api/chat/one; its connection card works like today's
 test('a live card in yesterday\'s chat has Show, Copy and Delete, and the chat is read again after Delete', async () => {
   const cid = CHATS[3].id, c = context({chats:[CHATS[3]]}, '#chat/' + cid);
