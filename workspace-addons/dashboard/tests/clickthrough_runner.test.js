@@ -503,14 +503,14 @@ test('a click-through leaves no route on the context for the next one, also when
 // 25 Dec, group #6555: a tab d-addon-own-kit left open when it failed took the one answer of z-update's update
 test('the next click-through of a lane starts on a new context: no tab, no page state of the one before', async () => {
   const { cleanContext } = require('../clickthrough/run.cjs');
-  const did = [], signed = { cookies: [], origins: [] }, next = {};
+  const did = [], login = { cookies: [], origins: [] }, next = {};
   const browser = { newContext: async o => { did.push(['new', o.storageState]); return next; } };
   const old = tabs => ({ pages: () => Array(tabs).fill({}), close: async () => { did.push(['closed']); } });
   const said = [];
-  assert.equal(await cleanContext(browser, old(1), signed, 'd-addon-own-kit.cjs', l => said.push(l)), next);
-  assert.deepEqual(did, [['closed'], ['new', signed]], 'the old one is closed first, the new one is signed in');
+  assert.equal(await cleanContext(browser, old(1), login, 'd-addon-own-kit.cjs', l => said.push(l)), next);
+  assert.deepEqual(did, [['closed'], ['new', login]], 'the old one is closed first, the new one keeps the login');
   assert.match(said.join(), /after d-addon-own-kit\.cjs: closed 1 tab it left open/);
-  await cleanContext(browser, old(0), signed, 'quiet.cjs', l => said.push(l));
+  await cleanContext(browser, old(0), login, 'quiet.cjs', l => said.push(l));
   assert.equal(said.length, 1, 'nothing left open: nothing said');
 });
 
