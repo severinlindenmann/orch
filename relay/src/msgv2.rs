@@ -1432,6 +1432,27 @@ pub fn push_form(m: &Value) -> Option<Value> {
     Some(q)
 }
 
+/// ORCH-5809: a message that says more than its summary still shows its words: the workspace seals a copy of
+/// them alone (msgsig.md "Push copy", purpose `push`) and sends it as `push_envelope`. It rides as the push's
+/// envelope only when its bytes say exactly what the relay reads from the message itself, so no detail and no
+/// link beyond the summary reaches Apple. The phone checks the envelope.
+pub fn add_push_copy(q: &mut Value, m: &Value, copy: Option<&Value>) {
+    let Some(copy) = copy else { return };
+    if !m["envelope"].is_object() || q.get("envelope").is_some() {
+        return;
+    }
+    let mut want = json!({"schema": "orch.push/1", "id": m["id"], "from": m["from"],
+        "created_at": m["created_at"], "kind": m["kind"], "summary": m["summary"]});
+    if let Some(t) = m["body"]["update"]["title"].as_str() {
+        want["update_title"] = t.into();
+    }
+    let said = crate::phone::envelope_bytes(copy)
+        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok());
+    if said == Some(want) {
+        q["envelope"] = copy.clone();
+    }
+}
+
 /// The message says nothing beyond its summary that a push may not carry (§4.6). An allowlist: the routing
 /// fields, the summary, a question's options, and the body fields a push already names; anything else (details,
 /// links, attachments, a ticket page, a field added later) keeps the envelope out.
