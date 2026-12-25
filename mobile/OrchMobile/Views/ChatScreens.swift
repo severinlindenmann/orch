@@ -344,6 +344,10 @@ struct ConversationView: View {
                     }
                 }
             }
+            .onAppear {
+                // "Write your own" on Needs you (ORCH-5922) opens this chat with the answer already in the message box
+                if let asked = model.replyOnOpen, asked.chat == resolved { reply = asked.preview; model.replyOnOpen = nil }
+            }
             .sheet(isPresented: $historyShown) { ChatHistoryView(workspaceId: resolved.workspace) }
             .sheet(isPresented: $dayDetails) {
                 Text("Every day at 04:00 \(workspaceName) starts fresh: it no longer remembers what you said on earlier days, so mention again what it needs to know. Past chats stay in Earlier.")
@@ -696,27 +700,7 @@ struct ConversationView: View {
     }
     /// A tap on a picture, file or preview in the conversation: `id` is a blob id, or the id of a topic attachment / question preview.
     private func openArtifact(_ id: String) {
-        let items: [ConvItem] = model.conversationItems(resolved)
-        var found: ArtifactItem? = nil
-        if let a = items.flatMap({ $0.attachments }).first(where: { $0.blobId == id }) { found = ArtifactItem(a, in: resolved) }
-        if found == nil, let a = items.flatMap({ $0.artifacts }).first(where: { $0.id == id || $0.blobId == id || $0.artifactId == id }) {
-            found = ArtifactItem(a, in: resolved)
-        }
-        if found == nil, let a = ticket?.view?.attachments.first(where: { $0.id == id || $0.blobId == id || $0.artifactId == id }) {
-            found = ArtifactItem(a, in: resolved)
-        }
-        if found == nil, let f = ticket?.view?.away.first(where: { $0.id == id && $0.canFetch }) { found = ArtifactItem(f, in: resolved) }
-        if found == nil, let a = model.tickets.compactMap({ $0.view?.attachments.first { $0.id == id } }).first {
-            found = ArtifactItem(a, in: resolved)
-        }
-        // ORCH-2540: a result message may carry a shared file link without its key; the ticket's snapshot to this phone has it.
-        if var keyless = found, let u = keyless.url, PublishLink(u) == nil,
-           let keyed = ticket?.view?.attachments.compactMap(\.url)
-               .first(where: { TicketSnapshot.address($0) == TicketSnapshot.address(u.absoluteString) }).flatMap(URL.init(string:)),
-           PublishLink(keyed) != nil {
-            keyless.url = keyed; found = keyless
-        }
-        guard let item = found ?? MessageLinks.sharedPage(id) else { return }
+        guard let item = model.artifact(id, in: resolved) else { return }
         if let url = item.webPage { openURL(url) } else if item.kind != ArtifactItem.Kind.link { viewing = item }
     }
     /// General today, once earlier days exist: "Today · fresh start"; a tap says what the helper forgets.

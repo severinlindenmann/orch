@@ -7,7 +7,7 @@ final class OwnerTF1MediaUITests: XCTestCase {
     private func openPicker(extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = [
-            "-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES",
+            "-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES",
             "-openChat", "ws_pilatus001", "-fakePhoto", "NO"
         ] + (extra.isEmpty ? ["-fakeLocation", "NO"] : extra)
         app.launch()

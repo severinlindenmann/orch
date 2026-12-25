@@ -592,6 +592,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   what its name says). Never on a page for a group, another workspace or a subscriber. Over 4 MB only on a tap.
 - 2026-12-25 (ORCH-5926, owner, same picks): **web links open over the chat inside the app;** Done returns to the same
   line, Safari stays one tap away.
+- 2026-12-25 (ORCH-5922, owner pick A on card 2 of ORCH-5778): **the phone's first place is Needs you.** The bottom
+  bar is Needs you, Workspaces, Inbox. It lists every workspace's questions, then results to check, and questions are
+  answered on the card. It replaces the Start tab (ORCH-3542 D1: pins and dashboard are a row on the workspace's
+  screen; the phone no longer hides workspaces) and the filters of a long Workspaces list (ORCH-3434 B).
 - 2026-12-25 (ORCH-5921, owner): **the phone rings only for what needs the person, and for tickets they wrote in or
   started on the phone.** Those stay unread until seen; news end when the ticket is done and seen, 7 days after the last
   own line, or with one tap. Opening a ticket turns nothing on. Another finished ticket waits silently in the list.
