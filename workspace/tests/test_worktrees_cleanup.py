@@ -741,6 +741,29 @@ def test_transcripts_and_trust_of_a_removed_copy_go_and_nothing_else(repo):
     assert set(doc["projects"]) == {str(p2.resolve()), str(repo.resolve())}
 
 
+def test_the_trust_entry_in_an_accounts_own_folder_goes_too(repo, tmp_path, monkeypatch):
+    """ORCH-5763: a start on a stored subscription marks the copy in that account's tool folder as well."""
+    home = tmp_path / "acct-home"
+    monkeypatch.setenv("HOME", str(home))
+    p, p2 = make(repo, 0), make(repo, 1)
+    files = [home / ".claude-swap-backup" / "sessions" / n / ".claude.json" for n in ("1-a", "11-b")]
+    for f in files:
+        f.parent.mkdir(parents=True)
+        entries = {str(q.resolve()): {"hasTrustDialogAccepted": True} for q in (p, p2)}
+        f.write_text(json.dumps({"theme": "dark", "projects": entries}))
+    unrelated = home / ".claude-swap-backup" / "sessions" / "2-c" / ".claude.json"
+    unrelated.parent.mkdir()
+    unrelated.write_text('{"projects": {}}')  # this account never saw the copy: not written at all
+    close(repo, repo.tids[0], "done")
+    for f in files:
+        assert json.loads(f.read_text()) == {
+            "theme": "dark",
+            "projects": {str(p2.resolve()): {"hasTrustDialogAccepted": True}},
+        }
+        assert [x.name for x in f.parent.iterdir()] == [".claude.json"]  # no lock, no temporary file left
+    assert unrelated.read_text() == '{"projects": {}}'
+
+
 def test_a_malformed_claude_json_is_left_untouched(repo):
     t = repo.tids[0]
     make(repo, 0)
@@ -1154,7 +1177,7 @@ def test_retry_live_run_keeps_stale_lock(repo):
         worktrees.retry(repo, t)
     assert lock.exists() and p.is_dir()
     runs.release(repo, t, rec["run"])
-    assert any("approval" in note for note in worktrees.retry(repo, t))
+    assert any("need your OK" in note for note in worktrees.retry(repo, t))
     assert p.exists() and not lock.exists()
     target, _, _ = worktrees.approval_target(repo, t)
     assert worktrees.approve_copy(repo, t, target)["state"] == "merged"

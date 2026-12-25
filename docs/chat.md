@@ -144,6 +144,11 @@ These need the relay. A message goes to a person in another workspace, not to yo
 
 The Chat helper cannot run these four.
 
+What you type here is a chat line, not a request: `docs/relay.md`, "A chat line, a request, an answer". An answer
+to it comes back into this conversation and makes no ticket. A line
+the other person types to you stays a line here too (no ticket, no card, no helper); **Move** under it makes a
+ticket when it is work.
+
 ## Limits
 
 | Thing | Limit |
@@ -156,7 +161,7 @@ The Chat helper cannot run these four.
 ## The Manager
 
 The Manager is not part of Chat. It is a helper that is always on, one per workspace, and it looks after your tickets
-and helpers: what is running, what waits for your answer, starting, nudging or stopping helpers, and tidying tickets.
+and helpers: what is running, what waits for your answer, starting, reminding or stopping helpers, and tidying tickets.
 It has the rights of a normal helper and starts a separate helper for real work on a ticket. It asks you before
 anything that cannot be undone, costs money, touches production or is visible outside.
 

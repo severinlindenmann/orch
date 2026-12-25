@@ -295,7 +295,9 @@
         state ? h('td', {className: narrow ? 'nowrap' : null}, stateCell(it)) : null)))));
   }
   // ORCH-4407: a server of the workspace's or the admin's list names the helper tools that get it, in the row too
-  const reachLine = it => (it.reach ? h('div', {className: 'meta', text: 'Helpers get it in ' + it.reach + (it.reach_not ? '. ' + it.reach_not : '')}) : null);
+  // ORCH-5410: and the tools of it helpers do not get, also while it waits for a person's OK
+  const reachLine = it => [it.reach ? h('div', {className: 'meta', text: 'Helpers get it in ' + it.reach + (it.reach_not ? '. ' + it.reach_not : '')}) : null,
+    it.blocked ? h('div', {className: 'meta', text: 'Blocked tools: ' + it.blocked}) : null];
   // A second copy of the same name: say what it means in the row, not only in its panel (report r-1130-1253-ws-6).
   const copyLine = it => it.copy + (it.copy_row ? '. ' + it.copy_row : '');
   let drawnForm = 'wide';
@@ -328,7 +330,7 @@
         h('p', {className: 'meta', text: it.scope + '.'})) : null)
         : it.removed ? null : [h('p', {className: 'eyebrow', text: 'What helpers see'}), sees],
       facts([['File', it.file], ['Words', it.words ? String(it.words) : ''], ['Sign-in', it.signin],
-        ['Helpers get it in', it.reach], ['Not in', it.reach_not], ['Counts for', it.kind === 'service' ? it.scope : ''],
+        ['Helpers get it in', it.reach], ['Not in', it.reach_not], ['Blocked tools', it.blocked], ['Counts for', it.kind === 'service' ? it.scope : ''],
         ...tools.map(([t, s]) => [t, s === 'on' ? 'Sees it' : 'Off here']),
         ...FIELDS.map(([k, label]) => [label, k === 'status' ? (STATUS[f[k]] || f[k]) : k === 'platforms' && f[k] ? f[k].split(',').map(x => PLATFORM[x.trim()] || x.trim()).join(', ') : f[k]]),
         ...Object.entries(f).filter(([k]) => !FIELDS.some(x => x[0] === k))]),

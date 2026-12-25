@@ -44,11 +44,21 @@
     if (lane === 'dropped') return {status: 'dropped', superseded_by: null};
     return STATUS_WORD[lane] ? {status: lane} : null;
   }
+  /* ORCH-5470: the ticket of another workspace a ticket waits on (waiting_on.workspace), as the CLI says it:
+     "MKT-7 of Marketing". `wait_workspace` is that workspace's name from the server; a key here that reads the same
+     is a different ticket. Only the key is shown: a ref that is no key (a hand-edited file) is "a ticket". */
+  function waitOf(t) {
+    const w = (t && t.waiting_on) || {}, ref = typeof w.ref === 'string' ? w.ref.trim() : '';
+    const name = t && typeof t.wait_workspace === 'string' ? t.wait_workspace.trim() : '';
+    return (/^[A-Z0-9]{2,4}-[1-9][0-9]{0,8}$/.test(ref) ? ref : 'a ticket') + ' of ' + (name || 'another workspace');
+  }
   /* ORCH-235: what a Waiting ticket waits for, in one line: "Waits until Mon 09:00 · The price list",
      "Waits for ORCH-12", "Waits: the supplier". `all` finds the other ticket, `stamp(at)` says a time. '' = nothing known. */
   function waitWords(t, all, stamp) {
     const w = (t && t.waiting_on) || {}, ref = typeof w.ref === 'string' ? w.ref.trim() : '';
     if (w.kind === 'ticket' && ref) {
+      // ORCH-5470: a ticket of another workspace is named with that workspace, never looked up among the tickets here
+      if (w.workspace) return (w.on === 'review' || w.on === 'done' ? 'Starts when ' : 'Waits for ') + waitOf(t) + (w.on === 'done' ? ' is Done' : w.on === 'review' ? ' is in Review' : '');
       const other = arr(all).find(o => o && (o.id === ref || (o.key && String(o.key).toLowerCase() === ref.toLowerCase())));
       // ORCH-4061: a wait with an event says when it starts: "Starts when ORCH-12 is in Review"
       if (w.on === 'review' || w.on === 'done') return 'Starts when ' + (other ? other.key || other.title : /^t_[a-z0-9]+$/.test(ref) ? 'another ticket' : ref) + (w.on === 'done' ? ' is Done' : ' is in Review');
@@ -59,6 +69,8 @@
       const kids = arr(all).filter(o => o && t && o.parent === t.id), done = kids.filter(o => o.status === 'done' || o.status === 'dropped').length;
       return 'Waits for its sub-tickets' + (kids.length ? ' (' + done + ' of ' + kids.length + ' done)' : '');
     }
+    // ORCH-4959: a pull request by its number, never its address
+    if (w.kind === 'pr') { const n = /\/pull\/(\d+)/.exec(ref); return 'Waits for ' + (n ? 'pull request #' + n[1] : 'a pull request'); }
     // ORCH-2523: a wake time that has passed is due now, never "Waits until" a time that is gone
     if (w.kind === 'time' && w.until && Date.parse(w.until) <= Date.now()) return 'Due now, set for ' + (stamp ? stamp(w.until) : w.until) + (ref ? ' · ' + ref : '');
     if (w.kind === 'time' && w.until) return 'Waits until ' + (stamp ? stamp(w.until) : w.until) + (ref ? ' · ' + ref : '');
@@ -196,7 +208,7 @@
     if (/^(Updated|Removed) .+ settings$/.test(text)) return text;
     if (/^Check c\d+ done/i.test(text) || /^(Checked|Done)\b.*\bc\d+/.test(text) || /^Task .* done/i.test(text)) return 'Finished a task';
     if (/^Added task|^Added check/i.test(text)) return 'Added a task';
-    if (/^Linked|^Link added/i.test(text)) return 'Added a reference';
+    if (/^Linked|^Link added/i.test(text)) return 'Added a link';
     // ORCH-2140: one word for this step, also on older history lines that said Check
     return plainNames(text).replace(/ moved it to Review$/, ' sent it to Review').replace(/ sent it to Check\b/, ' sent it to Review').replace(/the owner's Check$/, "the owner's review");
   }
@@ -324,7 +336,7 @@
     const t = arr(tickets).find(x => x && x.id === ticketId);
     const q = arr(t && t.questions).find(x => x && x.id === questionId);
     if (!q || q.answer == null) return null;
-    return {text: String(q.answer), who: q.answered_by || '', via: q.via || ''};
+    return {text: String(q.answer), who: q.answered_by || '', via: (q.via === 'phone' && q.device) || q.via || ''};
   }
 
   /* The rows of "Needs you", each thing that needs the person exactly once: the same row id, or the same question of
@@ -339,6 +351,14 @@
       seen.add(key); out.push(r);
     }
     return out;
+  }
+
+  /* The short hint beside the helper limits (ORCH-4737): only when Monitor holds new helpers because the processor or
+     the memory is full (its own row in state.needs); a full disk is no busy computer, an old answer
+     (stale) says nothing. '' = no hint. */
+  function computerBusy(rows) {
+    return arr(rows).some(r => r?.kind === 'monitor:hold' && !r.stale && /\b(load_per_core|cpu_pct|memory_pct)\b/.test(String(r.text || '')))
+      ? 'This computer is busy: new helpers wait.' : '';
   }
 
   /* A row that only tells the person something and needs no answer (an add-on's note that offers just an OK, or a
@@ -959,8 +979,8 @@
     const every = /^\*\/(\d{1,2})$/.exec(mi);
     if (every && hr === '*' && dom === '*' && mon === '*' && dow === '*') return 'Every ' + every[1] + ' minutes';
     if (num(mi) && hr === '*' && dom === '*' && mon === '*' && dow === '*') return 'Every hour at :' + String(mi).padStart(2, '0');
-    const hours = /^\*\/(\d{1,2})$/.exec(hr);
-    if (num(mi) && hours && dom === '*' && mon === '*' && dow === '*') return +hours[1] === 1 ? 'Every hour' : 'Every ' + +hours[1] + ' hours';
+    const hours = /^\*\/(\d{1,2})$/.exec(hr), step = hours ? +hours[1] : 0;
+    if (num(mi) && step && 24 % step === 0 && step < 24 && dom === '*' && mon === '*' && dow === '*') return (step === 1 ? 'Every hour' : 'Every ' + step + ' hours') + ' at :' + String(mi).padStart(2, '0');
     if (!num(mi) || !num(hr) || mon !== '*') return raw;
     if (dom === '*' && dow === '*') return 'Every day at ' + at();
     if (dom === '*' && dow === '1-5') return 'Weekdays at ' + at();
@@ -1002,6 +1022,10 @@
   /* A text from the phone, as the workspace wrote it into the history (relay `_describe`), split into parts the page can
      show: {head, text, parts:[{type:'voice'|'photo'|'sound'|'file'|'location'|'feedback'|'pin'|'note', ...}]}.
      Files are only trusted when they sit in this ticket's files folder. */
+  // ORCH-4701: a chat line that came from a paired phone. Both marks together: how it came in (via) and the relay's own
+  // author, which the core accepts only with the relay's proof. A helper can set via for its own command and a workspace
+  // picks its own name, so neither alone makes a line the person's.
+  const fromPhone = e => !!e && e.via === 'phone' && /^agent:relay from ph_[A-Za-z0-9_-]+$/.test(String(e.by || ''));
   function phoneParts(text, tid) {
     const lines = String(text ?? '').split('\n');
     const first = /^From ([^:]{1,100}): (.*)$/.exec(lines[0] || '');
@@ -1274,5 +1298,5 @@
     return {home: page('home'), tickets: page('tickets'), inbox: page('inbox'), review: page('review'), live: liveOpen || liveHere,
       more: !!menuOpen || (!over && !!here && !liveHere && !['#home', '#tickets', '#inbox', '#review'].includes(here))};
   }
-  return {menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks};
+  return {fromPhone, menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, waitOf, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, computerBusy, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks};
 });

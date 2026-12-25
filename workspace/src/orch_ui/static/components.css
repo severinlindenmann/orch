@@ -271,6 +271,7 @@ svg.ic:not([width]){width:18px;height:18px;fill:none;stroke:currentColor;stroke-
 /* an amount next to its button (Left now in $ + Set): stays short, the button on the same line at phone width */
 .input.amount{width:8em;flex:0 0 auto}
 .input::placeholder{color:var(--text-faint)}
+input.input:placeholder-shown{text-overflow:ellipsis}
 textarea.input{resize:vertical;min-height:96px}
 .input[aria-invalid=true]{border-color:var(--danger)}
 input[type=checkbox],input[type=radio]{width:16px;height:16px;accent-color:var(--brand)}
@@ -1092,6 +1093,7 @@ dialog.chat-fl-sheet>.chat-fl{flex:1 1 auto;border:0;background:none}
 .chat-box-host{position:relative}
 .chat-pick{position:absolute;inset:auto auto calc(100% + var(--s2)) 0;z-index:45;display:flex;flex-direction:column;gap:var(--s1);width:min(100%,calc(var(--s9) * 7));max-height:min(calc(var(--s9) * 8),64dvh);overflow:hidden}
 .chat-pick[hidden]{display:none}
+.chat-at-host{position:relative}
 .chat-pick-l{display:grid;flex:1 1 auto;min-height:0;overflow-y:auto}
 .chat-pick .eyebrow{margin:0;padding:var(--s1) var(--s3) 0;color:var(--text-muted);font-size:var(--fs-meta)}
 .chat-opt{gap:var(--s3);flex:none;min-height:var(--s6);padding-block:0}

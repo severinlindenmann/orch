@@ -85,10 +85,12 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
             PRIMARY KEY(hash, person));",
     )?;
     // The address the relay may send people back to (admin "Dashboard address"), and the person a phone belongs to.
-    let _ = c.execute("ALTER TABLE workspaces ADD COLUMN dashboard_url TEXT", []);
+    crate::store::add_column(c, "workspaces", "dashboard_url TEXT")?;
     // ORCH-4461: its other addresses (a JSON list); `dashboard_url` stays the main one, the one every list shows
-    let _ = c.execute("ALTER TABLE workspaces ADD COLUMN dashboard_more TEXT", []);
-    let _ = c.execute("ALTER TABLE phones ADD COLUMN person_id TEXT", []);
+    crate::store::add_column(c, "workspaces", "dashboard_more TEXT")?;
+    crate::store::add_column(c, "phones", "person_id TEXT")?;
+    // ORCH-4844: the network that started the flow (`addr_site`), for `make_room`
+    crate::store::add_column(c, "signin_flows", "site TEXT")?;
     // ORCH-4504: a workspace a phone or browser dropped itself, or that dropped it (a lost phone): it stays off that
     // device's derived list until the device is removed
     c.execute(
@@ -96,24 +98,19 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         [],
     )?;
     // ORCH-4504: the person's "Phones and browsers" switch, on by default
-    let _ = c.execute(
-        "ALTER TABLE people ADD COLUMN devices INTEGER NOT NULL DEFAULT 1",
-        [],
-    );
+    crate::store::add_column(c, "people", "devices INTEGER NOT NULL DEFAULT 1")?;
     // The person's generation: raised by every admin Reset, carried in the ticket and the check, so after a Reset
     // the person is signed out of every workspace.
-    let _ = c.execute(
-        "ALTER TABLE people ADD COLUMN gen INTEGER NOT NULL DEFAULT 0",
-        [],
-    );
+    crate::store::add_column(c, "people", "gen INTEGER NOT NULL DEFAULT 0")?;
     Ok(())
 }
 
-/// Drop what has ended. Flows stay an hour so the per-hour count sees them.
+/// Drop what has ended. Flows stay an hour so the per-hour count sees them; the web app's own stay a day, so a
+/// sign-in page left open still knows its way back to /app (ORCH-4938).
 pub fn purge(c: &Connection, now: i64) {
     let _ = c.execute(
-        "DELETE FROM signin_flows WHERE expires_at<?1 AND created_at<?2",
-        params![now, now - 3600],
+        "DELETE FROM signin_flows WHERE expires_at<?1 AND created_at<CASE workspace WHEN ?3 THEN ?4 ELSE ?2 END",
+        params![now, now - 3600, crate::webapp::APP_FLOW, now - 86400],
     );
     let _ = c.execute("DELETE FROM signin_codes WHERE expires_at<?1", [now]);
     let _ = c.execute("DELETE FROM signin_oidc WHERE expires_at<?1", [now]);
@@ -236,13 +233,16 @@ pub fn new_recovery_codes() -> Vec<String> {
         .collect()
 }
 
+/// A typed code without the spaces and dashes people and apps put in it ("123 456" is "123456").
+pub fn code_norm(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect()
+}
+
 /// A typed recovery code in its stored form (upper case, no dash or spaces), or None when it cannot be one.
 pub fn recovery_norm(s: &str) -> Option<String> {
-    let n: String = s
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != '-')
-        .collect::<String>()
-        .to_ascii_uppercase();
+    let n = code_norm(s).to_ascii_uppercase();
     (n.len() == 10 && n.bytes().all(|b| RECOVERY_ALPHABET.contains(&b))).then_some(n)
 }
 
@@ -356,8 +356,30 @@ pub fn clear_failures(c: &Connection, k: &str) {
     let _ = c.execute("DELETE FROM signin_failures WHERE k=?1", [k]);
 }
 
+/// The counter of a client address; an IPv6 address counts as its /64 (ORCH-4844).
 pub fn addr_key(addr: &str) -> String {
-    format!("a:{addr}")
+    format!("a:{}", addr_group(addr))
+}
+
+/// Room for one more flow of `workspace` (`relay:app`, `relay:mac`: anyone can start these) under `max` open ones.
+/// A full list never refuses the next person (ORCH-4844): it drops the oldest flow of the network that holds
+/// the most, so a flood pushes out its own starts. A flow whose password was typed goes only when nothing else is left.
+pub fn make_room(c: &Connection, workspace: &str, max: i64, t: i64) -> rusqlite::Result<()> {
+    let open: i64 = c.query_row(
+        "SELECT COUNT(*) FROM signin_flows WHERE workspace=?1 AND step!='done' AND expires_at>?2",
+        params![workspace, t],
+        |r| r.get(0),
+    )?;
+    if open < max {
+        return Ok(());
+    }
+    c.execute(
+        "DELETE FROM signin_flows WHERE id IN (
+            SELECT id FROM signin_flows WHERE workspace=?1 AND step!='done' AND expires_at>?2
+            ORDER BY step='code', COUNT(*) OVER (PARTITION BY site) DESC, created_at, rowid LIMIT ?3)",
+        params![workspace, t, open - max + 1],
+    )?;
+    Ok(())
 }
 
 /// The counter of a typed name: the person's id when it is someone, else the name itself, so a name nobody has
@@ -442,7 +464,7 @@ pub fn check_second(
     person: &str,
     typed: &str,
 ) -> rusqlite::Result<bool> {
-    let typed = typed.trim();
+    let typed = &code_norm(typed);
     if typed.len() == 6 && typed.bytes().all(|b| b.is_ascii_digit()) {
         let row: Option<(Option<Vec<u8>>, i64)> = c
             .query_row(
@@ -565,6 +587,16 @@ pub fn open_flow(c: &Connection, id: &str) -> rusqlite::Result<Option<Flow>> {
         },
     )
     .optional()
+}
+
+/// Whether this sign-in (open, ended or finished) is the web app's own.
+pub fn is_app_flow(c: &Connection, id: &str) -> bool {
+    c.query_row(
+        "SELECT workspace=?2 FROM signin_flows WHERE id=?1",
+        [id, crate::webapp::APP_FLOW],
+        |r| r.get(0),
+    )
+    .unwrap_or(false)
 }
 
 /// The end of a sign-in: the person has the right, a one-time code is made, the flow is done. Returns the
@@ -1218,6 +1250,7 @@ async fn edit_person(
     // the web app and phone reach follow the rights at once, in the same transaction (ORCH-4140, ORCH-4504)
     crate::webapp::sync(&tx, &app.key)?;
     tx.commit()?;
+    app.notify.notify_waiters();
     Ok(Json(person_json(&c, &id)?))
 }
 
@@ -1249,6 +1282,7 @@ async fn reset_person(
     tx.commit()?;
     // a Reset signs every browser of the person out (ORCH-4140)
     end_web_devices(&c, &app.key, &id)?;
+    app.notify.notify_waiters();
     crate::places::end_handovers(&c, &id);
     let mut p = person_json(&c, &id)?;
     p["setup_url"] = url.into();
