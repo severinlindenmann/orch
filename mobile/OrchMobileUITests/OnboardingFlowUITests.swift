@@ -6,14 +6,14 @@ final class OnboardingFlowUITests: XCTestCase {
 
     private func paired(_ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-undoSeconds", "1"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-undoSeconds", "1"] + extra
         app.launch()
         return app
     }
 
     func testOnboardingToChats() {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock"]
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats"]
         app.launch()
         XCTAssertTrue(app.staticTexts["Let's get connected"].waitForExistence(timeout: 10))
         app.buttons["sample-invite"].tap()
@@ -44,7 +44,7 @@ final class OnboardingFlowUITests: XCTestCase {
 
     func testAnswerCanBeUndone() {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-undoSeconds", "30", "-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"]
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-undoSeconds", "30", "-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"]
         app.launch()
         let answer = app.buttons["answer-TIMESTAMP"]
         XCTAssertTrue(answer.waitForExistence(timeout: 15))
@@ -102,7 +102,7 @@ final class OnboardingFlowUITests: XCTestCase {
     /// Push tap (stood in by -openQuestion) opens the chat with that question.
     func testPushOpensTheQuestionChat() {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-openQuestion", "m_q1date0ts0000001"]
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-openQuestion", "m_q1date0ts0000001"]
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["question-m_q1date0ts0000001"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["answer-DATE"].exists)
@@ -138,7 +138,7 @@ final class OnboardingFlowUITests: XCTestCase {
     /// "Paste link" on the camera screen opens the paste sheet once the camera sheet is gone.
     func testScannerPasteOpensLinkSheet() {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock"]
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats"]
         app.launch()
         addUIInterruptionMonitor(withDescription: "camera permission") { alert in
             for name in ["OK", "Allow", "Don\u{2019}t Allow", "Don't Allow"] where alert.buttons[name].exists {
@@ -157,7 +157,7 @@ final class OnboardingFlowUITests: XCTestCase {
     /// A bad invitation link keeps the sheet open and the typed text, and says what to do next.
     func testBadInviteLinkKeepsInputAndExplains() {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock"]
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats"]
         app.launch()
         app.buttons["invite-paste"].tap()
         let field = app.textFields["invite-field"]
@@ -175,7 +175,7 @@ final class OnboardingFlowUITests: XCTestCase {
     /// Return submits the invitation sheet; an expired code gets the friendly text and keeps the input.
     func testExpiredInviteViaReturnKeepsInput() {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock"]
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats"]
         app.launch()
         app.buttons["invite-paste"].tap()
         let field = app.textFields["invite-field"]
@@ -194,7 +194,7 @@ final class OnboardingFlowUITests: XCTestCase {
     /// The whole Sign out box is a tap target (left edge, not only the label).
     func testSignOutBoxIsFullyTappable() {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-startTab", "settings"]
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-startTab", "settings"]
         app.launch()
         let box = app.buttons["Sign out"]
         XCTAssertTrue(box.waitForExistence(timeout: 15))

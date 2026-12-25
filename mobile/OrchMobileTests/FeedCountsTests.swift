@@ -38,15 +38,13 @@ final class FeedCountsTests: XCTestCase {
          request("m_takenback0000001", state: "taken_back"), request("m_pastdate00000001", expires: "2026-12-01T00:00:00Z")]
     }
 
-    func testTheFilterAndTheRowCountFeedQuestions() throws {
+    func testTheRowCountsFeedQuestions() throws {
         let open = [request("m_open000000000001"), request("m_open000000000002", inTicket: false)]
         let summaries = ConversationBuilder.summaries(inputs(open + closed), read: ReadState())
         XCTAssertEqual(summaries.first?.openQuestions, 2, "one in the ticket, one in General; the closed ones do not count")
-        XCTAssertEqual(WorkspacesListRules.filtered(summaries, .needsYou).map(\.id), [ws])
         XCTAssertEqual(ChatsRowRules.needsYouSpoken(try XCTUnwrap(summaries.first).openQuestions), "2 questions need your OK")
         let done = ConversationBuilder.summaries(inputs(closed), read: ReadState())
         XCTAssertEqual(done.first?.openQuestions, 0)
-        XCTAssertTrue(WorkspacesListRules.filtered(done, .needsYou).isEmpty)
     }
 
     func testAReviewRoundIsNoQuestion() {
