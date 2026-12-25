@@ -22,13 +22,16 @@ class N {
       if (!m) throw new Error('selector not handled: ' + s);
       const [, tag, cls, attr, val] = m;
       return (!tag || this.tagName === tag.toUpperCase()) && (!cls || this.className.split(' ').includes(cls))
-        && (!attr || (attr in this.attrs && (val == null || this.attrs[attr] === val)));
+        && (!attr || (attr in this.attrs && (val == null || this.attrs[attr] === val))
+          || (attr.startsWith('data-') && val == null && attr.slice(5).replace(/-(\w)/g, (_, c) => c.toUpperCase()) in this.dataset));
     });
   }
   matches(sel) { return this.one(sel); }
   querySelectorAll(sel) { const out = []; const walk = n => n.children.forEach(c => { if (c.one(sel)) out.push(c); walk(c); }); walk(this); return out; }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
   contains(n) { for (; n; n = n.parent) if (n === this) return true; return false; }
+  get parentElement() { return this.parent; }
+  closest(sel) { for (let n = this; n; n = n.parent) if (n.one(sel)) return n; return null; }
 }
 
 function load() {
@@ -36,12 +39,13 @@ function load() {
   let ready = null, observed = null;
   const keys = [];
   globalThis.window = {};
-  globalThis.document = Object.assign(body, {body, activeElement: null, addEventListener(t, f, capture) { if (t === 'DOMContentLoaded') ready = f; if (t === 'keydown' && capture) keys.push(f); }});
+  const on = {};
+  globalThis.document = Object.assign(body, {body, activeElement: null, addEventListener(t, f, capture) { if (t === 'DOMContentLoaded') ready = f; else (on[t] ||= []).push(f); if (t === 'keydown' && capture) keys.push(f); }});
   globalThis.MutationObserver = class { constructor(f) { observed = f; } observe() {} };
   delete require.cache[require.resolve('../static/components.js')];
   require('../static/components.js');
   ready();
-  return {body, redraw: () => observed(), keys};
+  return {body, redraw: () => observed(), keys, press: target => (on.pointerdown || []).forEach(f => f({target}))};
 }
 
 const pop = (cls, attrs, ...buttons) => new N('div', cls, attrs).append(...buttons.map(b => new N('button', '', {'aria-label': b})));
@@ -98,6 +102,41 @@ test('focus that leaves an open menu (Tab) closes it; focus moving inside keeps 
   assert.equal(d.open, true);
   leave(outside);
   assert.equal(d.open, false);
+});
+
+// ORCH-5356: the Start choice sits inside a row's "…" menu. Opening it closed the menu around it, so it never showed.
+test('a menu opened inside an open menu leaves that one open; a menu beside it still closes it', () => {
+  const {body, redraw, press} = load();
+  const inner = details(pop('menu-pop start-pop', {role: 'group'}, 'Fresh start'));
+  const outer = details(new N('div', 'menu-pop').append(inner, new N('button', '', {'aria-label': 'Keep open'})));
+  const beside = details(pop('menu-pop', {}, 'Stop'));
+  const outside = new N('button');
+  body.append(outer, beside, outside);
+  redraw();
+  const toggle = (d, open) => { d.open = open; d.listeners.toggle.forEach(f => f()); };
+  toggle(outer, true);
+  toggle(inner, true);
+  assert.equal(outer.open, true, 'the menu around the opened one closed');
+  // a press in the outer menu, outside the inner one: only the inner one closes
+  press(outer.children[1].children[1]);
+  assert.deepEqual([inner.open, outer.open], [false, true]);
+  // a press outside both closes both
+  toggle(inner, true);
+  press(outside);
+  assert.deepEqual([inner.open, outer.open], [false, false]);
+  // after a press inside the outer one closed the inner one, a press outside still closes the outer one
+  toggle(outer, true); toggle(inner, true);
+  press(outer.children[1].children[1]);
+  press(outside);
+  assert.equal(outer.open, false, 'the outer menu stayed open after a press outside');
+  // the outer menu closes (its button, Escape): the one inside closes with it, so it is not open the next time
+  toggle(outer, true); toggle(inner, true);
+  toggle(outer, false);
+  assert.equal(inner.open, false, 'the inner menu stayed open inside the closed one');
+  // two menus side by side: opening one closes the other, as before
+  toggle(outer, true);
+  toggle(beside, true);
+  assert.deepEqual([outer.open, beside.open], [false, true]);
 });
 
 test('a top-layer menu fits the content viewport beside a reserved desktop scrollbar gutter', () => {
