@@ -1,4 +1,4 @@
-"""The Manager (ORCH-147): one hidden, always-on helper session per workspace, next to Chat."""
+"""The Manager (ORCH-147): one hidden helper session per workspace, next to Chat."""
 
 import json
 import os
@@ -44,7 +44,7 @@ def test_the_manager_is_never_finished_or_moved(proj, status):
         tickets.set_status(proj, tid, status, "human:t")
 
 
-def test_idle_close_and_the_watcher_leave_the_manager_alone(proj, run, monkeypatch):
+def test_a_quiet_manager_chat_closes_and_the_watcher_leaves_it_alone(proj, run, monkeypatch):
     closed = []
     monkeypatch.setattr(runs_live, "_close", lambda root, rec, interrupt: closed.append(rec["ticket"]))
     monkeypatch.setattr(runs_live, "start_waiting", lambda root: None)
@@ -53,8 +53,8 @@ def test_idle_close_and_the_watcher_leave_the_manager_alone(proj, run, monkeypat
     _live(proj, mid, "idle", 600)
     other = json.loads(run("ticket", "new", "Make a report", "--json", "--by", "human:t")[1])["id"]
     _live(proj, other, "idle", 61)
-    assert runs_live.cleanup(proj) == [other]
-    assert closed == [other]
+    assert sorted(runs_live.cleanup(proj)) == sorted([mid, other])  # ORCH-4696: no endless session
+    assert sorted(closed) == sorted([mid, other])
     assert mid not in [r["ticket"] for r in tend.plan(proj)]
 
 

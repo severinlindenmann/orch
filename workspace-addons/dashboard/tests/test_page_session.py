@@ -690,6 +690,12 @@ ACT_ARGS = {
     "people.cut": {"phone": "ph_lea00000001", "revision": 1},
     "auto_reviewer.set": {"on": False},
     "away.set": {"on": False},
+    "manager.on": {"on": False},  # ORCH-4697
+    "manager.may": {"task": "low", "level": "ask"},
+    "manager.always": {"line": "del", "on": True},
+    "manager.limit": {"dollars": 5},
+    "manager.undo": {"id": "m_1a2b3c4d"},
+    "manager.check": {"task": "low"},
     "review.undo": {"ticket": TID},
     "pause.resume": {},
     "live.set": {"max": 3},

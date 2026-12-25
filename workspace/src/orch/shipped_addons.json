@@ -109,6 +109,7 @@
   "gitignore": [],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "automation",
   "needs": true,
   "orch_api": 1,
@@ -162,7 +163,8 @@
     "label": "Last run"
    }
   ],
-  "version": "0.2.0"
+  "version": "0.2.0",
+  "watch": []
  },
  "browse": {
   "about": {
@@ -302,6 +304,7 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "browse",
   "needs": false,
   "orch_api": 1,
@@ -354,7 +357,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "context": {
   "acts": {},
@@ -438,6 +442,7 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "context",
   "needs": false,
   "orch_api": 1,
@@ -456,7 +461,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "dashboard": {
   "acts": {},
@@ -530,6 +536,7 @@
   "gitignore": [],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "dashboard",
   "needs": false,
   "orch_api": 1,
@@ -555,7 +562,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.2.0"
+  "version": "0.2.0",
+  "watch": []
  },
  "factory": {
   "about": {
@@ -668,6 +676,7 @@
   "gitignore": [],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "factory",
   "needs": true,
   "orch_api": 1,
@@ -711,7 +720,8 @@
     "label": "Ready around"
    }
   ],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "files": {
   "about": {
@@ -810,6 +820,7 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "files",
   "needs": false,
   "orch_api": 1,
@@ -832,7 +843,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "focus": {
   "about": {
@@ -922,6 +934,7 @@
   "gitignore": [],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "focus",
   "needs": true,
   "orch_api": 1,
@@ -948,7 +961,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "insights": {
   "about": {
@@ -1038,6 +1052,7 @@
   "gitignore": [],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "insights",
   "needs": true,
   "orch_api": 1,
@@ -1060,7 +1075,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "lessons": {
   "about": {
@@ -1178,6 +1194,7 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "lessons",
   "needs": false,
   "orch_api": 1,
@@ -1196,7 +1213,8 @@
   "ticket_panel": [],
   "ticket_text": true,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "monitor": {
   "about": {
@@ -1327,6 +1345,7 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "monitor",
   "needs": true,
   "orch_api": 1,
@@ -1364,7 +1383,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "personal": {
   "about": {
@@ -1463,6 +1483,7 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "personal",
   "needs": false,
   "orch_api": 1,
@@ -1516,7 +1537,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "pull-requests": {
   "about": {
@@ -1569,6 +1591,8 @@
     "good": [
      "Changes to the checks themselves, and merges you press on a card, run alone.",
      "A pull request that fell behind is checked once on top of develop; nobody updates it by hand.",
+     "Home shows a Health card: the checks of the branch and the merge queue, and each connected server that is turned on.",
+     "The daily summary, when you turn it on, puts one card a day on Review after 07:00: merges, open tickets and health.",
      "One built on another that has an open security finding waits until that one is fixed."
     ],
     "icon": "merge",
@@ -1647,8 +1671,63 @@
   "gitignore": [
    ".orch/addons/pull-requests/"
   ],
-  "home_card": [],
+  "home_card": [
+   {
+    "args": [
+     "health",
+     "--json"
+    ],
+    "refresh": 60,
+    "size": "wide",
+    "title": "Health"
+   }
+  ],
   "leave": false,
+  "manager_task": [
+   {
+    "does": "Tells you when the relay, the publish server, the checks after merging or the merge queue do not work.",
+    "every": 30,
+    "id": "health",
+    "levels": [
+     "off",
+     "tell"
+    ],
+    "look": [
+     "manager-look",
+     "health"
+    ],
+    "title": "Servers and checks"
+   },
+   {
+    "does": "Once a day after 07:00: merged pull requests, open tickets and what does not work. Alone puts it on Review as a card.",
+    "every": 60,
+    "id": "daily",
+    "levels": [
+     "off",
+     "tell",
+     "alone"
+    ],
+    "look": [
+     "manager-look",
+     "daily"
+    ],
+    "may": "off",
+    "off": [
+     "daily-summary",
+     "off"
+    ],
+    "on": [
+     "daily-summary",
+     "on"
+    ],
+    "setting": {
+     "default": false,
+     "key": "pull_requests.daily_summary",
+     "where": "workspace"
+    },
+    "title": "Daily summary"
+   }
+  ],
   "merge_queue": {
    "add": [
     "queue",
@@ -1812,7 +1891,25 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.2.0"
+  "version": "0.2.0",
+  "watch": [
+   {
+    "args": [
+     "queue",
+     "check"
+    ],
+    "fails": "nothing works on the pull requests in line",
+    "label": "Merge queue"
+   },
+   {
+    "args": [
+     "queue",
+     "base-check"
+    ],
+    "fails": "the last two finished runs failed",
+    "label": "Checks after merging"
+   }
+  ]
  },
  "services": {
   "about": {
@@ -1899,6 +1996,7 @@
   ],
   "home_card": [],
   "leave": true,
+  "manager_task": [],
   "name": "services",
   "needs": true,
   "orch_api": 1,
@@ -1917,7 +2015,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "skills": {
   "about": {
@@ -2100,6 +2199,7 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "skills",
   "needs": true,
   "orch_api": 1,
@@ -2137,7 +2237,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "sync": {
   "about": {
@@ -2246,6 +2347,7 @@
   "gitignore": [],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "sync",
   "needs": true,
   "orch_api": 1,
@@ -2265,7 +2367,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "usage": {
   "about": {
@@ -2469,6 +2572,42 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [
+   {
+    "do": [
+     "manager",
+     "first"
+    ],
+    "does": "Puts the subscription first that would lose the most at its weekly reset. This counts for every workspace on this computer.",
+    "every": 60,
+    "id": "pace",
+    "levels": [
+     "off",
+     "tell",
+     "ask",
+     "alone"
+    ],
+    "look": [
+     "manager",
+     "look"
+    ],
+    "may": "off",
+    "off": [
+     "pace",
+     "off"
+    ],
+    "on": [
+     "pace",
+     "on"
+    ],
+    "setting": {
+     "default": true,
+     "key": "pace_order",
+     "where": "computer"
+    },
+    "title": "Account order"
+   }
+  ],
   "name": "usage",
   "needs": true,
   "orch_api": 1,
@@ -2514,6 +2653,7 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  }
 }

@@ -121,6 +121,41 @@
         }
       }
     },
+    "watch": {
+      "type": "array",
+      "maxItems": 3,
+      "description": "What the watchdog (setting workflow.watchdog) runs every few minutes to see a failure: `orch <name> <args>` ends with 0 = fine, 1 and one printed line = the problem, 3 = not known now; anything else is the check itself crashing.",
+      "items": { "$ref": "#/properties/selfcheck/items" }
+    },
+    "manager_task": {
+      "type": "array",
+      "maxItems": 4,
+      "description": "Jobs of the add-on that are tasks of the Manager (ORCH-4698); `ask` in levels needs `do`, `alone` needs `setting`, `on` and `off`. See addon-manifest.md.",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "does", "every", "levels", "look"],
+        "additionalProperties": false,
+        "dependentRequired": { "setting": ["on", "off"], "on": ["setting"], "off": ["setting"] },
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,23}$" },
+          "title": { "$ref": "#/$defs/text", "maxLength": 60 },
+          "does": { "$ref": "#/$defs/text", "maxLength": 200 },
+          "every": { "type": "integer", "minimum": 10, "maximum": 1440 },
+          "levels": { "type": "array", "minItems": 2, "maxItems": 4, "uniqueItems": true, "items": { "enum": ["off", "tell", "ask", "alone"] } },
+          "may": { "enum": ["off", "tell", "ask"] },
+          "look": { "$ref": "#/properties/setup" },
+          "do": { "$ref": "#/properties/setup" },
+          "on": { "$ref": "#/properties/setup" },
+          "off": { "$ref": "#/properties/setup" },
+          "setting": {
+            "type": "object",
+            "required": ["where", "key", "default"],
+            "additionalProperties": false,
+            "properties": { "where": { "enum": ["workspace", "computer"] }, "key": { "type": "string", "pattern": "^[a-z_]{1,40}(\\.[a-z_]{1,40})?$" }, "default": { "type": "boolean" } }
+          }
+        }
+      }
+    },
     "setup_check": {
       "type": "array",
       "maxItems": 2,

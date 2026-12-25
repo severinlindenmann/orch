@@ -377,6 +377,10 @@ def no_ticket(x: dict, run: dict | None, tool_of) -> dict | None:
         # Blocked in the working colour: Blocked is for a ticket's helper that stopped (idle 20 min, or no update).
         if s["word"] == "Blocked" and (run or {}).get("state") != "maybe-stale":
             s.update(status="idle", word="Idle")
+        # ORCH-4697: the Manager's tile says Needs you only with a real question: one on record, or a prompt that names
+        # what it asks. A bare notice of its tool ("waiting for your input") is a quiet session.
+        if kind == "manager" and s["status"] == "needs-you" and not s["question"] and ":" not in s["detail"]:
+            s.update(status="idle", word="Idle", needs=False)
         if s["question"]:  # ORCH-4704: the newest one, the one on top in its pane
             s["question"] = _question(t, newest=True)
     s["kind"] = kind

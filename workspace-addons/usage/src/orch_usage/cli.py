@@ -1,5 +1,5 @@
 """orch usage list|needs|seen|history|limit|period|order|on|off|end|left|spent|for|model|together|add|remove|restore|ask|
-share|pick|switching|pace|act|run|start|stop|status|before-start|gateway|gateway-policy|check
+share|pick|switching|pace|manager|act|run|start|stop|status|before-start|gateway|gateway-policy|check
 (store: store.py; readers: readers/; early switching: switching.py; background process: service.py)."""
 
 from __future__ import annotations
@@ -882,6 +882,8 @@ def run(args) -> int:
         return _only_keys_cmd(args, root, who)
     if cmd == "route":
         return _route_cmd(args, root, who)
+    if cmd == "manager":
+        return _manager_cmd(args, root, who)
     if cmd == "pace":
         return _pace_cmd(args, root, who)
     if cmd == "gateway-policy":
@@ -1336,6 +1338,34 @@ def _pace_cmd(args, root: Path, who: str) -> int:
     nxt = "Next: orch usage list" if on else "Next: orch usage order <account> <place>"
     said = "" if args.state is None else SAVED + " " if changed else "Already like that. "
     return _emit(args, {"pace_order": on, "changed": changed, "next": nxt}, f"{said}{text}\n{nxt}")
+
+
+def _manager_cmd(args, root: Path, who: str) -> int:
+    """`orch usage manager look | first <account>` (ORCH-4698): what the Manager's task "Account order" finds,
+    and the move once a person said yes to it."""
+    from . import evenpace
+
+    try:
+        found = cswap.read()
+    except cswap.ReaderError as e:
+        if args.what == "first":
+            raise Refused(f"The accounts cannot be read now: {e}") from None
+        found = None  # no switcher here, or no answer: nothing is known, so nothing is found
+    if args.what == "look":
+        row = evenpace.next_first(root, found, _now()) if found is not None else None
+        line = f"Use {row['label']} first: {row['why']}" if row else ""
+        print(
+            json.dumps({"found": [{"key": row["account"], "line": line}] if row else []}, ensure_ascii=False)
+        )
+        return 0
+    if who.startswith("agent:") or _helper_run():
+        raise Refused("Only a person says yes to this. The Manager asks them.")
+    if not args.account:
+        raise Refused("Name the account: orch usage manager first <account>")
+    row = evenpace.move(root, who, found, _now(), args.account)
+    if row is None:
+        raise Refused("The order is right already.")
+    return _emit(args, {"first": row["label"]}, f"{row['label']} is used first now")
 
 
 def _loop_cmd(args, root: Path) -> int:
@@ -1828,6 +1858,10 @@ def main(argv=None) -> int:
     s.add_argument("--by", help=BY)
     s = p("pace", "Use the subscription that loses more at its weekly reset first, by itself (a person only)")
     s.add_argument("state", nargs="?", choices=("on", "off"), help="leave out to see how it is set")
+    s.add_argument("--by", help=BY)
+    s = p("manager", "What the Manager's task about the account order finds, and its move after a yes")
+    s.add_argument("what", choices=("look", "first"))
+    s.add_argument("account", nargs="?", help="the account's id, as look names it")
     s.add_argument("--by", help=BY)
     s = p("switching", "Turn switching accounts by itself on or off")
     s.add_argument("state", nargs="?", help="on or off (leave it out to see how it is set)")
