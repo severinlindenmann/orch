@@ -1054,17 +1054,28 @@ function offerStart(id) {
   if (!startButtonIn(start, ticketOf(id), look)) return;
   toastAction(toast, start);
 }
+/* ORCH-5893: the words about pull requests not merged yet, for one ticket or many; '' when there are none. */
+const unmergedOf = list => list.filter(t => t?.unmerged?.count > 0 && t.status !== 'done');
+function unmergedWords(list) {
+  const open = unmergedOf(list);
+  if (!open.length) return '';
+  const said = String(open[0].unmerged.text || '');
+  const what = list.length === 1 ? said[0].toUpperCase() + said.slice(1) + '. '
+    : (open.length === 1 ? '1 ticket has' : open.length + ' tickets have') + ' a pull request that is not merged yet: ' + open.slice(0, 3).map(t => t.key || clean(t.title)).join(', ') + (open.length > 3 ? ' and ' + (open.length - 3) + ' more' : '') + '. ';
+  return what + 'Nobody looks after the merge once the ticket is Done.';
+}
 /* ORCH-235: Done on a ticket whose sub-tickets are not all finished asks once (no typed word): "Mark Done anyway"
-   or Cancel. Resolves true to go on. */
-function confirmOpenKids(t, open) {
+   or Cancel. ORCH-5893: the same for a pull request not merged yet, in the same window. Resolves true to go on. */
+function confirmOpenKids(t, open, unmerged = '') {
   return new Promise(resolve => {
-    const {d, actions} = dialog('Mark Done with open sub-tickets?');
+    const {d, actions} = dialog(open.length ? 'Mark Done with open sub-tickets?' : 'Mark Done before the merge?');
     let yes = false;
     d.addEventListener('close', () => resolve(yes));
     const names = open.slice(0, 3).map(k => k.key || clean(k.title)).join(', ') + (open.length > 3 ? ' and ' + (open.length - 3) + ' more' : '');
     actions.append(button('Mark Done anyway', 'primary', () => { yes = true; window.orch.close(d); }));
     d.append(h('div', {className:'stack'}, h('p', {className:'meta'}, clean(t.title)),
-      h('p', {}, (open.length === 1 ? '1 sub-ticket is' : open.length + ' sub-tickets are') + ' not done yet: ' + names + '. ' + (open.length === 1 ? 'It stays open.' : 'They stay open.'))), actions);
+      open.length ? h('p', {}, (open.length === 1 ? '1 sub-ticket is' : open.length + ' sub-tickets are') + ' not done yet: ' + names + '. ' + (open.length === 1 ? 'It stays open.' : 'They stay open.')) : null,
+      unmerged ? h('p', {}, unmerged) : null), actions);
     d.showModal();
   });
 }
@@ -1079,7 +1090,8 @@ function toastAction(toast, button) {
 function moveTicket(id, status, undoing = false, extra = {}) {
   if (status === 'done' && !undoing && extra.quiet !== true && !extra.kids_ok) {
     const t = ticketOf(id), open = t && t.status !== 'done' && window.DashHelpers?.childrenOf ? window.DashHelpers.childrenOf(tickets(), t).filter(activeTicket) : [];
-    if (open.length && !snapshot) return confirmOpenKids(t, open).then(yes => yes ? moveTicket(id, status, false, {...extra, kids_ok:true}) : undefined);
+    const unmerged = t ? unmergedWords([t]) : '';
+    if ((open.length || unmerged) && !snapshot) return confirmOpenKids(t, open, unmerged).then(yes => yes ? moveTicket(id, status, false, {...extra, kids_ok:true}) : undefined);
   }
   if ('kids_ok' in extra) { extra = {...extra}; delete extra.kids_ok; }
   const quiet = extra.quiet === true;  // the caller shows one toast for a whole batch
@@ -1320,8 +1332,8 @@ async function bulkStatus(lane) {
   const list = [...picked].map(ticketOf).filter(t => t && !(t.status === status && (lane !== 'dropped' || !t.superseded_by)));
   if (!list.length) { window.orch.toast('Nothing to change: the selected tickets are in ' + word + ' already', 'ok'); return; }
   if (status === 'done' && window.DashHelpers?.childrenOf) {
-    const open = list.flatMap(t => window.DashHelpers.childrenOf(tickets(), t)).filter(k => activeTicket(k) && !picked.has(k.id));
-    if (open.length && !await confirmOpenKids({title:ticketsWord(list.length) + ' selected'}, [...new Map(open.map(k => [k.id, k])).values()])) return;
+    const open = list.flatMap(t => window.DashHelpers.childrenOf(tickets(), t)).filter(k => activeTicket(k) && !picked.has(k.id)), unmerged = unmergedWords(list);
+    if ((open.length || unmerged) && !await confirmOpenKids({title:ticketsWord(list.length) + ' selected'}, [...new Map(open.map(k => [k.id, k])).values()], unmerged)) return;
   }
   const was = new Map(list.map(t => [t.id, {status:t.status, data:t.status === 'waiting' && t.waiting_on ? {waiting_on:t.waiting_on} : t.status === 'dropped' && t.superseded_by ? {superseded_by:t.superseded_by} : {}}]));
   const ok = await bulkRun(list, async t => { await moveTicket(t.id, status, false, {quiet:true, data:lane === 'dropped' && !t.superseded_by ? {} : more}); return ticketOf(t.id)?.status === status; });
