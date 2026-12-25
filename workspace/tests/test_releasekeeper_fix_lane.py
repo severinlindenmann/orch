@@ -385,3 +385,12 @@ def test_a_squashed_fix_ships_its_reviewed_head_not_the_squash(tmp_path):
     _git(clone, "fetch", "-q", "origin")
     got = _keeper(tmp_path, clone).cut_fix(30, 1, dict(FIX, sha=squash, head=head), "Fix release 30.1")
     assert _files(got["wt"]) == {"app.txt"} and _git(got["wt"], "show", "HEAD:app.txt") == "release 30, fixed"
+
+
+def test_a_dry_run_says_the_fix_release_would_be_cut(tmp_path, monkeypatch):
+    from test_releasekeeper import dry_pass
+
+    lines, did = dry_pass(tmp_path, monkeypatch, last_release_at=rk.now().isoformat(), fixes=[FIX])
+    assert "fix release 30.1: would be cut from main with only #50" in lines
+    assert not any("fail" in x for x in lines)
+    assert "cut:release 30.1 with #50" in did

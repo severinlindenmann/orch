@@ -1854,8 +1854,9 @@ def _paths_differ(top: Path, base: str | None, tip: str) -> bool:
     return _index_mismatch(top, names)
 
 
-def _control_paths(top: Path, tip: str, head: str | None = None) -> list[str]:
-    controls = {
+# Names (case-folded) at any depth that steer an agent tool, git or a package manager, or run by themselves.
+CONTROL_NAMES = frozenset(
+    {
         ".orch",
         ".git",
         ".gitattributes",
@@ -1889,15 +1890,22 @@ def _control_paths(top: Path, tip: str, head: str | None = None) -> list[str]:
         ".tool-versions",
         *adapters.GUIDE_NAMES,
     }
+)
+
+
+def control_path(path: str) -> bool:
+    """The path steers or runs something by itself, or its name is oddly spelled. The one list, for a copy
+    that is brought back and for work from a spare computer (spare_ticket.runs_itself)."""
+    parts, odd = _fold(path)
+    return bool(
+        odd or CONTROL_NAMES.intersection(parts) or any(p.startswith((".aider", ".env")) for p in parts)
+    )
+
+
+def _control_paths(top: Path, tip: str, head: str | None = None) -> list[str]:
     found = set()
     for modes, path in _changes(top, tip, head):
-        parts, odd = _fold(path)
-        if (
-            odd
-            or controls.intersection(parts)
-            or any(p.startswith((".aider", ".env")) for p in parts)
-            or any(m in ("120000", "160000") for m in modes)
-        ):
+        if control_path(path) or any(m in ("120000", "160000") for m in modes):
             found.add(path)
     return sorted(found)
 

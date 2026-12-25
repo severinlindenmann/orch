@@ -104,6 +104,12 @@ def test_a_wait_on_another_workspace_sends_only_the_two_keys(ws, run, rel, new_t
     assert "has not confirmed" in t["history"][-1]["text"]
 
 
+def test_the_wait_line_has_one_full_stop_between_its_sentences(ws, run, rel, new_ticket):
+    _, out, _ = run("wait", new_ticket("x"), "--on", "ticket:MKT-7", "--workspace", "Marketing")  # ORCH-5849
+    # another workspace's ticket starts this one on arrival (ORCH-5105): no start line after it
+    assert "is in Review.\n" in out and "If no helper starts it" not in out and ".." not in out
+
+
 def test_a_wait_on_another_workspace_needs_the_relay(proj, run, new_ticket):
     tid = new_ticket("x")
     code, out, err = run("wait", tid, "--on", "ticket:MKT-7", "--workspace", "Marketing")

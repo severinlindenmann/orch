@@ -70,7 +70,7 @@ def test_only_a_person_changes_the_list(ws):
 
 def test_bad_input_is_refused(ws):
     with msgtrust.as_person():
-        with pytest.raises(Refused, match="sender"):
+        with pytest.raises(Refused, match="No workspace or phone is called admin"):
             grants.give(ws, "admin", "make_ticket", by="human:Severin")
         with pytest.raises(Refused, match="action"):
             grants.give(ws, MGMT, "spend_money", by="human:Severin")
@@ -221,3 +221,84 @@ def test_live_reads_the_clock_when_no_time_is_given(monkeypatch):
     monkeypatch.setattr(tickets, "now", lambda: "2026-12-11T12:00:00Z")
     assert grants.live({"expires_at": "2026-12-11T11:00:00Z"}) is False
     assert grants.live({"expires_at": "2026-12-11T13:00:00Z"}) is True
+
+
+@pytest.mark.parametrize(
+    ("sender", "action", "want"),
+    [
+        ("Management", "make_ticket", "make_ticket"),
+        ("management", "task", "make_ticket"),
+        (MGMT, "open new requests", "make_ticket"),
+        ("Management", "Start  Tickets", "start_ticket"),
+        ("Management", "chat", "open_chat"),
+    ],
+)
+def test_an_always_takes_names_and_words(ws, sender, action, want):
+    with msgtrust.as_person():
+        g = grants.give(ws, sender, action, by="human:Severin")
+    assert (g["sender"], g["action"]) == (MGMT, want)
+
+
+def test_the_refusals_say_what_to_type(ws):
+    with msgtrust.as_person():
+        with pytest.raises(Refused) as e:
+            grants.give(ws, "Finance", "make_ticket", by="human:Severin")
+        assert f'"Management" ({MGMT})' in str(e.value) and "webhook:wh_" in str(e.value)
+        with pytest.raises(Refused) as e:
+            grants.give(ws, "Management", "pay", by="human:Severin")
+        for a in grants.ACTIONS:
+            assert f"{a} ({grants.ACTION_WORDS[a]})" in str(e.value)
+    assert grants.listing(ws) == []
+
+
+def test_two_of_one_name_ask_for_the_id(ws):
+    f = ws / ".agents" / "skills" / "orch-relay" / "workspaces.json"
+    f.write_text(
+        json.dumps(
+            {
+                "self": ME,
+                "workspaces": [{"id": MGMT, "name": "Twin"}, {"id": "ws_fernscout1", "name": "twin"}],
+            }
+        )
+    )
+    with msgtrust.as_person(), pytest.raises(Refused, match=f"Type the id instead: {MGMT}, ws_fernscout1"):
+        grants.give(ws, "Twin", "make_ticket", by="human:Severin")
+
+
+def test_a_workspace_named_like_a_phone_is_not_picked_for_it(ws):
+    f = ws / ".agents" / "skills" / "orch-relay" / "workspaces.json"
+    d = {
+        "self": ME,
+        "workspaces": [{"id": MGMT, "name": "iPhone"}],
+        "phones": [{"id": PHONE, "name": "iPhone"}],
+    }
+    f.write_text(json.dumps(d))
+    with msgtrust.as_person(), pytest.raises(Refused, match="Type the id instead"):
+        grants.give(ws, "iPhone", "make_ticket", by="human:Severin")
+    with msgtrust.as_person(), pytest.raises(Refused, match="There is no action"):
+        grants.give(ws, MGMT, "update", by="human:Severin")  # a right to update orch is never a short word
+    assert grants.listing(ws) == []
+
+
+def test_the_dashboard_grant_gives_an_always_and_a_helper_cannot(ws, run, rel, monkeypatch):
+    from orch import ownerpick, tickets
+
+    monkeypatch.setattr(tickets, "attended", lambda: False)
+    monkeypatch.setattr("orch.term.is_terminal", lambda stream: False)
+    argv = ("relay", "always", "add", MGMT, "make_ticket", "--by", "human:Severin")
+    code, _, err = run(*argv)
+    assert code == 2 and "Only a person" in err and grants.listing(ws) == []
+    monkeypatch.setattr(ownerpick, "person_granted", lambda root, by: True)  # the signed-in page's grant
+    code, out, err = run(*argv)
+    assert code == 0, out + err
+    assert [(g["action"], g["created_by"]) for g in grants.listing(ws)] == [("make_ticket", "human:Severin")]
+
+
+def test_the_relay_page_card_names_the_always_to_take_back(ws):
+    from orch import relay_view
+
+    assert relay_view._always_ids(ws, MGMT) == {}
+    with msgtrust.as_person():
+        task = grants.give(ws, MGMT, "make_ticket", by="human:Severin")
+        grants.give(ws, MGMT, "start_ticket", f"chat:{CHAT}", by="human:Severin")  # not the whole workspace
+    assert relay_view._always_ids(ws, MGMT) == {"tasks": [task["id"]]}

@@ -28,6 +28,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 from datetime import UTC, datetime
@@ -1657,10 +1658,10 @@ def _check_places(m: dict) -> None:
     for c in cards:
         if (
             not isinstance(c, dict)
-            or set(c) - {"title", "args", "size", "refresh"}
+            or set(c) - {"title", "args", "size", "refresh", "optional"}
             or not {"title", "args"} <= set(c)
         ):
-            raise _bad("a [[home_card]] needs title and args (size and refresh are optional)")
+            raise _bad("a [[home_card]] needs title and args (size, refresh and optional may be left out)")
         if not _text_ok(c["title"], 40) or not c["title"].strip():
             raise _bad("home_card title is at most 40 plain characters")
         if not _args_ok(c["args"]):
@@ -1671,6 +1672,8 @@ def _check_places(m: dict) -> None:
         r = c.setdefault("refresh", 300)
         if isinstance(r, bool) or not isinstance(r, int) or not 30 <= r <= 86400:
             raise _bad("home_card refresh is 30 to 86400 seconds")
+        if not isinstance(c.setdefault("optional", False), bool):
+            raise _bad("home_card optional is true or false")
     panels = m.setdefault("ticket_panel", [])
     if not isinstance(panels, list) or len(panels) > 2:
         raise _bad("ticket_panel has at most 2 panels")
@@ -2009,9 +2012,13 @@ def _installed_manifest(file: Path, core: bool = False) -> dict:
     return m
 
 
+_CACHE_RESET = threading.Lock()
+
+
 def discover() -> dict[str, dict]:
     """Every installed add-on with a valid manifest, by name (the built-in core ones included)."""
-    importlib.invalidate_caches()
+    with _CACHE_RESET:  # two threads in it at once: a KeyError inside Python now and then (ORCH-5775)
+        importlib.invalidate_caches()
     eps = _entry_points()
     eps = list(eps.items()) if isinstance(eps, dict) else list(eps)
     names = [n for n, _ in eps]
@@ -3057,6 +3064,10 @@ def _confirm(m: dict, local: bool, yes: bool, asked: list[str]) -> None:
         raise Refused("Not confirmed. Nothing was changed.")
 
 
+def _no_such_addon(name: str) -> Refused:
+    return Refused(f"There is no add-on '{name}'. See the add-ons: orch addon list")
+
+
 def preview_builtin(name: str) -> dict:
     """The manifest of a built-in add-on that is not installed yet, so the user sees what it adds before
     saying yes: its package alone (no dependencies) is fetched into a temp folder; nothing is installed."""
@@ -3344,10 +3355,12 @@ def add(
             base = Path(repo()) / "workspace-addons" / name if _is_local(repo()) else None
             if base is not None:
                 if not base.is_dir():
-                    raise Refused(f"There is no built-in add-on '{name}'.")
+                    raise _no_such_addon(name)
                 m = folder_manifest(base)
                 _check_requires(root, m)
                 _confirm(m, False, yes, asked)
+            elif SHIPPED_ADDONS and name not in SHIPPED_ADDONS and name not in (_source_catalog() or ()):
+                raise _no_such_addon(name)  # a newer orch may ship it: its catalog was asked first
             elif yes:
                 m = None
             elif not term.is_terminal(sys.stdin):
@@ -4047,7 +4060,6 @@ def _restart_updated(root: Path | None = None, only: set[str] | None = None, aga
     if not by_ws:
         return retired + skipped
     import signal
-    import threading
 
     # The caller may be one of the services we stop (e.g. the dashboard started this update): the terminal or
     # pipe goes away with it. Survive SIGHUP in this process only for the restart (services.start resets it

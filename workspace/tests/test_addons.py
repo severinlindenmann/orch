@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import textwrap
+import time
 from pathlib import Path
 
 import pytest
@@ -1185,6 +1186,7 @@ def test_stale_lock_is_claimed_by_one_waiter_only(proj, new_ticket):
 def test_builtin_add_asks_on_a_tty_and_shows_what_it_adds(proj, run, tmp_path, monkeypatch, uv_calls):
     """Bug A: `orch addon add dashboard` in a terminal shows the add-on and asks, instead of refusing."""
     monkeypatch.delenv("ORCH_REPO", raising=False)
+    monkeypatch.setattr(addons, "SHIPPED_ADDONS", ("hello", "other"))  # stand-ins for built-in names
     monkeypatch.setattr(addons, "_install_origin", lambda: {})
     folder = make_addon(tmp_path / "pv")
     seen = []
@@ -1871,3 +1873,44 @@ def test_an_installed_manifest_is_checked_once_while_its_files_stay_the_same(tmp
     assert addons.discover()["hello"]["dashboard"]["label"] == "Hello there" and len(checked) == 1
     (folder / "src" / "orch_hello" / "skills" / "orch-hello" / "SKILL.md").unlink()
     assert "hello" not in addons.discover()  # its skill is gone: no manifest of an earlier look
+
+
+@pytest.mark.parametrize("local", [False, True])
+@pytest.mark.parametrize("extra", [[], ["--yes"]])
+def test_an_unknown_add_on_name_is_refused_with_the_list(
+    proj, run, tmp_path, monkeypatch, uv_calls, local, extra
+):
+    if local:
+        make_addon(tmp_path / "repo" / "workspace-addons")
+        monkeypatch.setenv("ORCH_REPO", str(tmp_path / "repo"))
+    else:
+        monkeypatch.delenv("ORCH_REPO", raising=False)
+        monkeypatch.setattr(addons, "_install_origin", lambda: {})
+        monkeypatch.setattr(addons, "_source_catalog", lambda: None)
+    monkeypatch.setattr(addons, "_entry_points", lambda: {})
+    code, _, err = run("addon", "add", "nope", *extra)
+    assert code == 2 and not uv_calls
+    assert "There is no add-on 'nope'" in err and "orch addon list" in err and "--yes" not in err
+
+
+def test_discover_runs_its_cache_reset_one_at_a_time(monkeypatch):
+    """ORCH-5775: Python's importlib.invalidate_caches() deletes from a shared dict while it walks a copy; two
+    threads in it at once ended now and then in a KeyError and the dashboard's first build fell back."""
+    import importlib
+    import threading
+
+    inside, most = [], []
+
+    def slow():
+        inside.append(1)
+        most.append(len(inside))
+        time.sleep(0.02)
+        inside.pop()
+
+    monkeypatch.setattr(importlib, "invalidate_caches", slow)
+    threads = [threading.Thread(target=addons.discover) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(most) == 6 and max(most) == 1

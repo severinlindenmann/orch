@@ -658,6 +658,15 @@ def sync_apply(root: Path, tid: str):
         yield
 
 
+def busy_text(root: Path, tid: str, wait: float) -> str:
+    """A lock was held for the whole wait: the ticket by its key, and the way out of a lock nobody holds
+    (`orch doctor` names an old one, cli_leave.ticket_file_checks; ORCH-5111)."""
+    name = tid
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        name = json.loads((tickets_dir(root) / f"{tid}.json").read_text(encoding="utf-8")).get("key") or tid
+    return f"Ticket {name} is busy (retried for {wait:g} s). Try again; if it stays busy, run: orch doctor"
+
+
 @contextlib.contextmanager
 def _locked(root: Path, tid: str, wait: float = 5.0):
     """One writer at a time per ticket: an exclusive lock file next to it that names its holder. A writer
@@ -699,7 +708,7 @@ def _locked(root: Path, tid: str, wait: float = 5.0):
                     "try again."
                 ) from None
             if time.monotonic() > end:
-                raise LockBusy(f"Ticket {tid} is busy (retried for {wait:g} s). Try again.") from None
+                raise LockBusy(busy_text(root, tid, wait)) from None
             try:
                 age = time.time() - lock.stat().st_mtime
                 holder = lock.read_text(encoding="utf-8").strip()
@@ -717,7 +726,7 @@ def _locked(root: Path, tid: str, wait: float = 5.0):
                 broke = True
                 continue
             if time.monotonic() > end:
-                raise LockBusy(f"Ticket {tid} is busy (retried for {wait:g} s). Try again.") from None
+                raise LockBusy(busy_text(root, tid, wait)) from None
             time.sleep(0.02)
     try:
         if broke and gated:
@@ -1838,12 +1847,30 @@ def _is_guard(part: str) -> bool:
     return bool(words) and words[0] in _NEGATIVE_LEAD
 
 
+# A dot that ends no sentence, with the space and the character after it: "order no. 4711", "e.g. Inter".
+_ABBR = re.compile(
+    r"(?<!\w)(?:(?:e\.\s?g|i\.\s?e|z\.\s?B|d\.\s?h|u\.\s?a|bzw|vs|ca|approx|Dr|Mr|Mrs|Ms|Prof|St)\.\s+."
+    r"|(?:no|nos|nr|art|fig|p|pp|vol|ch)\.\s+\d)$",
+    re.I,
+)
+
+
+def sentences(text: str) -> list[str]:
+    """The sentences of a text; the dot of an abbreviation ends none (ORCH-5160)."""
+    out, start = [], 0
+    for m in re.finditer(r"(?<=[.!?])\s+", text):
+        if not _ABBR.search(text[: m.end() + 1]):
+            out.append(text[start : m.start()])
+            start = m.end()
+    return [*out, text[start:]]
+
+
 def done_when_parts(done_when: str) -> list[str]:
     """done_when split into its parts: one per line, ';' or sentence end. Plain and cheap on purpose."""
     parts = []
     for line in done_when.splitlines():
         for chunk in line.split(";"):
-            parts += re.split(r"(?<=[.!?])\s+", chunk.strip())
+            parts += sentences(chunk.strip())
     return [p.strip() for p in parts if _norm_words(p)]
 
 
@@ -2437,7 +2464,7 @@ def answer_for_owner(root: Path, tid: str, qid: str, digest: str, why: str, away
         elif q.get("card") is not None or q.get("action") is not None or q.get("kind") not in (None, "plain"):
             raise Refused(f"{qid} waits for the owner.")
         if q.get(autoreview.OWNER_ONLY):
-            raise Refused(f"{qid} waits for the owner: they took it back from the Reviewer.")
+            raise Refused(f"{qid} waits for the owner: only a person answers it.")
         if "said" in q:  # ORCH-2183: the quote is checked again on the fresh ticket
             from orch import cardcontext
 
@@ -5857,6 +5884,7 @@ def ask(
     reuse_answer: bool = False,
     previewed: bool = False,
     instead_of: tuple[str, str, str] | None = None,
+    owner_only: bool = False,
 ) -> tuple[dict, dict]:
     """idea_words, triage (ORCH-4983): only from triagerules (its one card): each idea's own answers in
     place of Keep, Later and No, the last one changes nothing; a caller's --action can never carry them.
@@ -5865,6 +5893,8 @@ def ask(
     previewed (ORCH-4792, only the CLI for --preview and --scope): the phone shows more than the question
     holds. It is asked anew each time (an open one of the same helper makes room) and marked, so its answer
     never stands for a later question.
+    owner_only (ORCH-5363): only a person answers it, never the Reviewer, Away mode or a helper; written with
+    the question itself, so there is no moment without it.
     instead_of (ORCH-4722, only mergecards.renew): (question id, its digest, why): that open question is taken
     back in the same write, so the person always has exactly one of the two; refused when it changed.
     check: the step the question belongs to; several only for the one won't-do question about all of them.
@@ -6012,6 +6042,7 @@ def ask(
                 and old["text"] == text.strip()
                 and old["options"] == list(options)
                 and old.get("ideas") == ideas
+                and (old.get("owner_only") or not owner_only)
             ):
                 if card is not None and (old.get("card"), old.get("shown")) != (card, shown):
                     continue  # ORCH-5011: the same words on a changed draft: a new card, never the old one
@@ -6037,7 +6068,7 @@ def ask(
                 return NO_WRITE
         if plain and _agent_actor(by):  # the same question with other answers takes the place of the open one
             for old in ticket["questions"]:
-                own = old.get("asked_by") == by and checks_of(old) == cids
+                own = old.get("asked_by") == by and checks_of(old) == cids and not old.get("owner_only")
                 own = own and (old.get("from_ticket") or ticket["id"]) == (from_ticket or ticket["id"])
                 if own and old["answer"] is None and _plain_question(old) and _same_words(old["text"], text):
                     _settle_taken_back(ticket, old, ASKED_AGAIN, by, None)
@@ -6076,6 +6107,8 @@ def ask(
             q["facts"] = shown_facts
         if quoted:  # RULE A, as because (ORCH-2183)
             q["said"] = quoted
+        if owner_only:  # RULE A
+            q["owner_only"] = True
         if previewed:  # RULE A (ORCH-4792)
             q["previewed"] = True
         if due_at:  # RULE A (ORCH-2184)
@@ -6477,6 +6510,12 @@ def refuse_if_taken_back(q: dict) -> None:
         raise Refused(f"This question was taken back: {text[len(TAKEN_BACK) :]}")
 
 
+def _refuse_owner_only(q: dict, person: bool) -> None:
+    """ORCH-5363: a question marked owner_only is settled by a person's own click or terminal only."""
+    if q.get("owner_only") and not person:
+        raise Refused(f"{q['id']} waits for the owner: only a person answers it.")
+
+
 def _settle_taken_back(ticket: dict, q: dict, reason: str, by: str, via: str | None) -> None:
     """The one place a question becomes taken back (the caller releases the wait or sets a new one)."""
     q["taken_back"] = {"at": now(), "by": by, "reason": reason}
@@ -6516,6 +6555,8 @@ def take_back(
             refuse_if_taken_back(q)
         if q["answer"] is not None:
             raise Refused(f"{qid} is already answered, so it cannot be taken back.")
+        cli = (via or _env_via()) == "cli"
+        _refuse_owner_only(q, by.startswith("human:") and not (cli and agent_tool()))
         if expected_question_digest is not None and (
             expected_question_digest == QUESTION_UNENCODABLE or question_digest(q) != expected_question_digest
         ):
@@ -6615,6 +6656,7 @@ def answered_in_conversation(root: Path, tid: str, qid: str, words: str, by: str
             raise Refused(f"{qid} is already answered. See the ticket for the answer: orch ticket show {tid}")
         if q.get("action") or q.get("kind") not in (None, "plain"):
             raise Refused(f"{qid} does something when it is answered: the person answers it on the card.")
+        _refuse_owner_only(q, False)
         ownerpick.refuse_card(q, False)  # ORCH-5011: a draft is the person's own pick, as in `answer`
         if isinstance(q.get("card"), dict) and q["card"].get("kind") == "run":
             from orch import runcard
@@ -6715,6 +6757,7 @@ def answer(
             raise Refused(
                 "This card waits for the owner; only they answer it. Wait for it with: orch review wait <id>"
             )
+        _refuse_owner_only(q, person_click)
         ownerpick.refuse_card(q, person and str(by).startswith("human:"))
         if not ran and _claims_ran(q, text, decision):
             from orch import runcard
@@ -7420,8 +7463,14 @@ def patch(root: Path, tid: str, if_revision: int, data: str, by: str, *, person:
         add_history(ticket, actor, "Patched " + ", ".join(sorted(obj)) + note)
         if status == "done" and old != "done":
             _note_agent_finish(ticket, actor)
+        if status in ("review", "done") and old not in ("review", "done"):
+            moved["finished"] = True
 
-    return apply_op(root, tid, op, if_revision=if_revision, by=by)[0]
+    moved: dict = {}
+    t = apply_op(root, tid, op, if_revision=if_revision, by=by)[0]
+    if moved:  # as set_status does: the space's lead hears of a finish, however it was made
+        space_report(root, t, "finished")
+    return t
 
 
 # ---------------------------------------------------------------- agent sessions (used by the run lane)

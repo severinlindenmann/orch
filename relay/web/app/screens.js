@@ -41,7 +41,8 @@
   }
 
   // The newest line of a workspace's own chat (no ticket), as the phone's list shows it (ORCH-3183): without it a
-  // new note from the workspace was invisible in the list until the chat was opened. Old texts and feed items both.
+  // new note from the workspace was invisible in the list until the chat was opened. Old texts and feed items both. A group's text stands in its
+  // own room, here as in the open chat (ORCH-5891).
   function wsLast(ws) {
     let best = null;
     const take = (at, text, me, who) => {
@@ -50,7 +51,7 @@
     };
     for (const it of D.messages) {
       const m = it && it.message;
-      if (m && !m.ticket && (m.from === ws || (isDev(m.from) && m.to === ws))) take(m.created_at, m.body && m.body.text, m.from !== ws);
+      if (m && !m.ticket && !(m.body && m.body.group) && (m.from === ws || (isDev(m.from) && m.to === ws))) take(m.created_at, m.body && m.body.text, m.from !== ws);
     }
     for (const m of v2Of(ws, null)) {
       if (m.kind !== 'message' || ['answer', 'decision', 'receipt'].includes(m.subtype)) continue; // a card's label
