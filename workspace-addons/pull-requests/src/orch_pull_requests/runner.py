@@ -2791,11 +2791,11 @@ def approved_merges(root: Path) -> dict[str, dict] | None:
 def merge_cards(root: Path) -> dict[str, str] | None:
     """{pull request key: ticket key} for every unanswered Merge card in the workspace: a person merges those.
     None when the tickets cannot be read (the caller then merges nothing)."""
-    from orch import review, tickets
+    from orch import review, ticketindex
 
     out = {}
     try:
-        rows = tickets.list_all(root)
+        rows = ticketindex.load_where(root, lambda r: r["questions_open"])  # only their files (ORCH-5741)
     except Exception:  # noqa: BLE001 - unreadable tickets: fail closed
         return None
     for t in rows:

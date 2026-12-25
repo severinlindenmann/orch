@@ -73,11 +73,14 @@ def test_broken_or_missing_index_is_rebuilt(proj, run):
     ticketindex.rows(proj)
     p = ticketindex.index_path(proj)
     p.write_text('{"version": 1, "files": {"t_', encoding="utf-8")  # a crash mid-write of an older orch
+    ticketindex._KEPT.clear()  # as a new process, three times
     assert [r["id"] for r in ticketindex.rows(proj)] == [tid]
     assert json.loads(p.read_text(encoding="utf-8"))["version"] == ticketindex.VERSION
     p.write_text(json.dumps({"version": 999, "files": {}}), encoding="utf-8")
+    ticketindex._KEPT.clear()
     assert [r["id"] for r in ticketindex.rows(proj)] == [tid]
     p.unlink()
+    ticketindex._KEPT.clear()
     assert [r["id"] for r in ticketindex.rows(proj)] == [tid]
 
 
@@ -121,6 +124,7 @@ def test_a_ticket_file_held_for_a_moment_is_read_again(proj, run, monkeypatch):
     run("init")
     a = _new(run, "First ticket")
     ticketindex.index_path(proj).unlink(missing_ok=True)
+    ticketindex._KEPT.clear()  # as a new process
     real = tickets.read_text
 
     def held(p):
@@ -145,6 +149,7 @@ def test_unwritable_index_still_answers(proj, run, monkeypatch):
         raise PermissionError("held open by a reader (Windows)")
 
     ticketindex.index_path(proj).unlink(missing_ok=True)  # so the next call has to write it
+    ticketindex._KEPT.clear()  # as a new process
     monkeypatch.setattr(ticketindex.os, "replace", refuse)
     assert [r["id"] for r in ticketindex.rows(proj)] == [a]
     assert tries == [1]  # one try, no waiting for the file to come free: the index is only a cache
@@ -605,6 +610,7 @@ def test_index_of_the_older_version_is_rebuilt_with_done_times(proj, run):
         if isinstance(f.get("row"), dict):
             f["row"].pop("done_at", None)
     p.write_text(json.dumps(data), encoding="utf-8")
+    ticketindex._KEPT.clear()  # as a new process
     rows = {r["id"]: r for r in ticketindex.rows(proj)}
     assert "done_at" in rows[a] and "closed_at" in rows[a]
     assert json.loads(p.read_text(encoding="utf-8"))["version"] == ticketindex.VERSION == 13
@@ -623,6 +629,7 @@ def test_index_of_version_7_is_rebuilt_with_the_space(proj, run):
         if isinstance(f.get("row"), dict):
             f["row"].pop("space", None)
     p.write_text(json.dumps(data), encoding="utf-8")
+    ticketindex._KEPT.clear()  # as a new process
     assert {r["id"]: r for r in ticketindex.rows(proj)}[a]["space"] == "s_abc123"
 
 
@@ -639,3 +646,82 @@ def test_what_a_killed_writer_left_is_swept_and_a_live_one_is_not(tmp_path):
     ticketindex._write_index(tmp_path, {})
     assert not old.exists() and new.exists() and other.exists()
     assert json.loads(p.read_text())["files"] == {}
+
+
+def test_a_process_that_lives_on_opens_only_what_changed(proj, run, monkeypatch):
+    """ORCH-5741: at 10,000 tickets every look of the dashboard, its workers and the automation loop parsed
+    the whole index again, and each of them wrote all of it back for every changed ticket."""
+    run("init")
+    a, b = _new(run, "Invoice export"), _new(run, "Price list")
+    ticketindex.rows(proj)
+    before = ticketindex.index_path(proj).read_bytes()
+    disk, opened, real = [], [], ticketindex._parse
+    monkeypatch.setattr(ticketindex, "_read_index", lambda root: disk.append("read") or {})
+    monkeypatch.setattr(ticketindex, "_write_index", lambda root, files: disk.append("write"))
+    monkeypatch.setattr(ticketindex, "_parse", lambda p, tid, size: opened.append(tid) or real(p, tid, size))
+    assert {r["id"] for r in ticketindex.rows(proj)} == {a, b}
+    t = json.loads((proj / ".orch" / "tickets" / f"{a}.json").read_text(encoding="utf-8"))
+    t["title"] = "Invoice export, second try"
+    (proj / ".orch" / "tickets" / f"{a}.json").write_text(json.dumps(t), encoding="utf-8")
+    assert {r["id"]: r["title"] for r in ticketindex.rows(proj)}[a] == "Invoice export, second try"
+    (proj / ".orch" / "tickets" / f"{b}.json").unlink()
+    assert [r["id"] for r in ticketindex.rows(proj)] == [a]
+    assert opened == [a] and disk == []
+    assert ticketindex.index_path(proj).read_bytes() == before
+    ticketindex._KEPT.clear()  # a new process does not trust a copy it does not have: it reads the file
+    ticketindex.rows(proj)
+    assert disk == ["read", "write"]
+
+
+def test_a_copy_far_ahead_of_the_file_writes_it_once(proj, run, monkeypatch):
+    run("init")
+    a = _new(run, "Invoice export")
+    ticketindex.rows(proj)
+    writes = []
+    monkeypatch.setattr(ticketindex, "_write_index", lambda root, files: writes.append(len(files)))
+    monkeypatch.setattr(ticketindex, "WRITE_BEHIND", 2)
+    folder = proj / ".orch" / "tickets"
+    t = json.loads((folder / f"{a}.json").read_text(encoding="utf-8"))
+    for n in range(4):
+        tid = f"t_behind{n}"
+        (folder / f"{tid}.json").write_text(json.dumps({**t, "id": tid}), encoding="utf-8")
+        ticketindex.rows(proj)
+    assert writes == [4]  # with the third one, then not again for the fourth
+
+
+def test_a_caller_that_changes_a_row_changes_only_its_copy(proj, run):
+    run("init")
+    a = _new(run, "Invoice export")
+    row = ticketindex.rows(proj)[0]
+    row["steps"]["total"], row["title"] = 99, "x"
+    row["ext"].append("x")
+    again = ticketindex.rows(proj)[0]
+    assert (again["id"], again["title"]) == (a, "Invoice export")
+    assert (again["steps"]["total"], again["ext"]) == (0, [])
+
+
+def test_a_read_only_pass_asks_once_whether_sync_is_on(proj, run, monkeypatch):
+    """ORCH-5741: asked for every ticket whose lines are read, 8% of what the dashboard used."""
+    run("init")
+    asked = []
+    monkeypatch.setattr(history, "_sync_enabled", lambda root: asked.append(root) or False)
+    with ticketindex.reuse():
+        assert [history.sync_enabled(proj) for _ in range(3)] == [False] * 3
+    assert len(asked) == 1
+    history.sync_enabled(proj)
+    history.sync_enabled(proj)
+    assert len(asked) == 3  # outside a pass it is looked at each time, as before
+
+
+def test_sub_tickets_of_many_cards_come_from_one_pass_over_the_rows(proj, run, monkeypatch):
+    """ORCH-5741: 200 Review cards each went through all 10,000 rows for their sub-tickets."""
+    run("init")
+    epic = _new(run, "Autumn campaign")
+    kid = _new(run, "Write the post", "--parent", epic)
+    passes, real = [], ticketindex._by_parent
+    monkeypatch.setattr(ticketindex, "_by_parent", lambda root: passes.append(1) or real(root))
+    with ticketindex.reuse():
+        for _ in range(5):
+            assert [r["id"] for r in ticketindex.children(proj, epic)] == [kid]
+        assert ticketindex.children(proj, kid) == []
+    assert passes == [1]
