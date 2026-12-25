@@ -36,18 +36,24 @@ def test_the_last_answer_is_kept_for_the_next_look(tmp_path, monkeypatch):
     a plain read is always a fresh one."""
     seen = []
     answers = [GOOD, {**GOOD, "started": "2026-12-01T00:00:00Z"}, None]
-    monkeypatch.setattr(data, "run_orch", lambda b, args, root, timeout=5.0: seen.append(args) or answers[len(seen) - 1])
+    monkeypatch.setattr(
+        data, "run_orch", lambda b, args, root, timeout=5.0: seen.append(args) or answers[len(seen) - 1]
+    )
     assert data.load_rule_changes(tmp_path, "orch", kept=True) == GOOD  # nothing kept yet: read
     assert data.load_rule_changes(tmp_path, "orch", kept=True) == {**GOOD, "kept": True}
     assert len(seen) == 1
     assert data.load_rule_changes(tmp_path, "orch")["started"]  # fresh, and kept from now on
     assert data.load_rule_changes(tmp_path, "orch", kept=True)["started"]
     assert len(seen) == 2
-    assert data.load_rule_changes(tmp_path / "other", "orch", kept=True) is None  # another workspace: its own read
+    assert (
+        data.load_rule_changes(tmp_path / "other", "orch", kept=True) is None
+    )  # another workspace: its own read
     assert len(seen) == 3
 
 
 def test_an_older_page_is_never_the_kept_answer(tmp_path, monkeypatch):
-    monkeypatch.setattr(data, "run_orch", lambda b, args, root, timeout=5.0: {**GOOD, "started": str("--before" in args)})
+    monkeypatch.setattr(
+        data, "run_orch", lambda b, args, root, timeout=5.0: {**GOOD, "started": str("--before" in args)}
+    )
     data.load_rule_changes(tmp_path, "orch", "2026-12-08T09:30:00Z")
     assert data.load_rule_changes(tmp_path, "orch", kept=True) == {**GOOD, "started": "False"}

@@ -386,7 +386,8 @@ def listing(root: Path) -> list[dict]:
         broken = True
     if broken:
         raise Refused(
-            f"The list of commands allowed without asking could not be read. Repair or remove {p}, then try again."
+            "The list of commands allowed without asking could not be read. "
+            f"Repair or remove {p}, then try again."
         )
     rows = _mine(root, _load(root))
     return [_public(r) for r in reversed(rows)]

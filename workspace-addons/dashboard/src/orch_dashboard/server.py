@@ -2181,7 +2181,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path == "/api/allowed":  # ORCH-3274: the commands helpers may run without asking here, read only
             from orch import runonce
 
-            doc: dict = {"allowed": [], "owner_only": True}  # another person: said so, not "None yet" (ORCH-4924)
+            # another person is told whose list it is, not "None yet" (ORCH-4924)
+            doc: dict = {"allowed": [], "owner_only": True}
             if self._owner_session():  # as running them (ORCH-4350: the owner's own sign-in too)
                 try:
                     doc = {"allowed": runonce.listing(self.root)}
