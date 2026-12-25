@@ -295,7 +295,9 @@ test('page health: every main page at 1280, 1920 and 390 px', {timeout: 420_000}
         // Pulse: marks closer than a finger share the room, so a tap beside one picks the nearest (ORCH-5731)
         if (PHONE(vp) && name === 'pulse') for (const p of await pulseTaps(page)) problems.push(`${vp.label} pulse: ${p}`);
         if (PHONE(vp) && name === 'board') {
-          const card = page.locator('.ticket-tile').first(), id = await card.getAttribute('data-ticket'), box = await card.boundingBox();
+          const card = page.locator('.ticket-tile').first(), id = await card.getAttribute('data-ticket');
+          await card.evaluate(el => el.scrollIntoView({block: 'center'}));  // on a small phone it can start behind the bottom bar (ORCH-4985)
+          const box = await card.boundingBox();
           await page.mouse.click(box.x + box.width / 3, box.y + 6);  // the card's upper edge, above the words
           if (!(await page.evaluate(() => location.hash)).includes(id)) problems.push(`${vp.label} board: a tap on a card does not open its ticket`);
         }

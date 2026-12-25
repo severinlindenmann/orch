@@ -212,27 +212,22 @@ test('same numbers: every page shows the same count, date and state for the same
 
     // ---- Tickets
     await visit('#tickets');
+    // ORCH-4985: Waiting shows one folded line per reason; opened, as a person does, every row is read
+    for (let i = 0; i < 12 && await page.locator('main .part-toggle[aria-expanded=false]').count(); i++) await page.locator('main .part-toggle[aria-expanded=false]').first().click();
     const tickets = await page.evaluate(() => {
       const main = document.querySelector('main'), t = main.innerText;
+      // a group's head reads "⌄ ◉ Being built 2 · a few words": its name and its number (ORCH-4985; a chip of the row of
+      // views above the table has a number too, so the heads are read, never the page's lines)
       const lanes = {};
-      for (const g of main.querySelectorAll('table tbody, [data-lane], .lane')) {
-        const label = (g.innerText || '').split('\n').map(x => x.trim()).filter(Boolean).slice(0, 4).join(' | ');
-        void label;
-      }
-      // a lane header reads "<icon> Name" then its number on the next line
-      const lines = t.split('\n').map(x => x.trim()).filter(Boolean);
-      for (let i = 0; i < lines.length - 1; i++) {
-        const m = /^[^\w]*\s*(Needs you|Review|Working|Waiting|Backlog|Done|Stuck)$/.exec(lines[i]);
-        if (m && /^\d+$/.test(lines[i + 1]) && !(m[1] in lanes)) lanes[m[1]] = Number(lines[i + 1]);
-      }
+      const headOf = r => { const b = r.querySelector('.group-toggle'); return b && /^\W*(.+?)\s+(\d+)(?:\s*·|\s*$)/.exec((b.innerText || '').replace(/\s+/g, ' ').trim()); };
       const rows = {};                                  // key -> {lane, due}: the lane a row sits in and its Due cell
       let lane = '';
       for (const r of main.querySelectorAll('tr')) {
         // the pick checkbox cell (ORCH-2034) holds no text: read the cells after it
         const cells = [...r.children].filter(c => !c.classList.contains('pick-cell')).map(c => (c.innerText || '').trim());
         const key = /(?:^|\n)\s*([A-Z]+-\d+)\b/.exec(cells[0] || '');
-        const head = /^[^\w]*\s*(Needs you|Review|Working|Waiting|Backlog|Done|Stuck)\b/.exec((r.innerText || '').trim());
-        if (head && !key) { lane = head[1]; continue; }
+        const head = headOf(r);
+        if (head) { lane = head[1]; lanes[lane] = Number(head[2]); continue; }
         if (key) rows[key[1]] = {lane, due: cells[1] || ''};
       }
       return {
@@ -244,7 +239,7 @@ test('same numbers: every page shows the same count, date and state for the same
     const ticketsChrome = await page.evaluate(chrome);
     await page.screenshot({path: path.join(OUT, 'tickets.png')});
     noise('Tickets header', tickets.pill);
-    // #2385: work that stopped stays in its own lane (Working): it is counted beside the lanes, like Review's extra rows
+    // #2385: work that stopped stays in its own lane (Being built): it is counted beside the lanes, like Review's extra rows
     const stoppedRows = state.needs.filter(n => n.source === 'core' && /^(helper|reviewer):/.test(n.kind || '')).length;
     note('needs you', 'Tickets lanes (Needs you + Review) + work that stopped', (tickets.lanes['Needs you'] || 0) + (tickets.lanes.Review || 0) + stoppedRows);
     noise('top bar (on Tickets)', ticketsChrome.topBar);
@@ -336,8 +331,8 @@ test('same numbers: every page shows the same count, date and state for the same
     if (state.counts.needs_you.stopped !== stopped) problems.push(`needs you: the core counts ${state.counts.needs_you.stopped} stopped, Home lists ${stopped}`);
 
     // the same ticket: Tickets lane = ticket page state word; Tickets Due = ticket page Due
-    // Working lane: the ticket page says 'Working' while a helper runs, 'In progress' when none does (ORCH-415, owner approved)
-    const LANE_WORD = {'Needs you': ['Needs you'], Review: ['Review'], Working: ['Working', 'In progress']};
+    // Being built lane: the ticket page says 'Working' while a helper runs, 'In progress' when none does (ORCH-415, owner approved)
+    const LANE_WORD = {'Needs you': ['Needs you'], Review: ['Review'], 'Being built': ['Working', 'In progress']};
     for (const [key, row] of Object.entries(tickets.rows)) {
       const tp = ticketPage[key];
       if (!tp) continue;
