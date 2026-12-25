@@ -20,7 +20,7 @@ module.exports = {
       must(await page.locator('[data-key="addons-on"]').count() === 0, 'an "On" list while no add-on is on');
     }
 
-    addonOn('automation');
+    await addonOn('automation');
     await until(s => (s.settings?.addons || []).some(a => a.name === 'automation' && a.active) && (s.addons || []).some(a => a.name === 'automation'), 'Automation on');
     await open('#addons');
     const pageBox = page.locator('[data-key="addons-page"]');
