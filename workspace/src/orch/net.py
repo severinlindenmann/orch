@@ -566,17 +566,19 @@ def _now():
     return dt.datetime.now().astimezone()
 
 
-def when(iso: str | None) -> str:
-    """A time in plain words and local time: 'today 21:48', 'tomorrow 21:48', 'Sat 7 Nov 21:48'."""
+def when(iso: str | None, now=None) -> str:
+    """A time in plain words and local time: 'today 21:48', 'tomorrow 21:48', 'Sat 7 Nov 21:48'.
+    now: the local time it was said at, when that is not this moment."""
     import datetime as dt
 
     try:
         t = dt.datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone()
     except (ValueError, AttributeError):
         return str(iso)
-    d = (t.date() - _now().date()).days
+    now = now or _now()
+    d = (t.date() - now.date()).days
     form = "%a %-d %b" if sys.platform != "win32" else "%a %d %b"
-    if t.year != _now().year:  # ORCH-4802: last year's date must not read like the coming one
+    if t.year != now.year:  # ORCH-4802: last year's date must not read like the coming one
         form += " %Y"
     day = {0: "today", 1: "tomorrow", -1: "yesterday"}.get(d) or t.strftime(form)
     return f"{day} {t:%H:%M}"
