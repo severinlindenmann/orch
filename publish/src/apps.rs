@@ -143,6 +143,60 @@ pub(crate) async fn rm_tree(p: &FsPath) {
     let _ = std::fs::remove_dir_all(p);
 }
 
+/// Version folders (`v<8>`, `.step-v<8>`) under the apps folder that no app row names (ORCH-5032). An app's data
+/// folder and anything else is never listed. A database that cannot be read lists nothing; an app whose row names a
+/// folder that is not there is left alone, and so is one with data but no row (it was live once: an older database).
+pub(crate) fn leftover_folders(st: &State) -> Vec<PathBuf> {
+    let Ok(rows) = db::all_apps(&st.db.lock().unwrap()) else {
+        return Vec::new();
+    };
+    let version = |n: &str| {
+        n.strip_prefix('v').is_some_and(|id| {
+            id.len() == 8
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+    };
+    let mut out = Vec::new();
+    let Ok(apps) = std::fs::read_dir(&st.cfg.apps_dir) else {
+        return out;
+    };
+    for app in apps.flatten() {
+        // of the entry itself: a link is never followed
+        if !app.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let root = app.path();
+        let live = match rows.iter().find(|r| app.file_name() == r.name.as_str()) {
+            Some(r) => match version_root(&root, FsPath::new(&r.code_dir)) {
+                Some(v) if v.is_dir() => Some(v),
+                _ => {
+                    tracing::warn!(app = %r.name, "its code folder is not where the database says; left as it is");
+                    continue;
+                }
+            },
+            // the data folder is made when a deploy goes live: with no row, this database is older than the app
+            None if root.join("data").exists() => {
+                tracing::warn!(app = ?app.file_name(), "an app with data that the database does not know; left as it is");
+                continue;
+            }
+            None => None,
+        };
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let left = version(name.strip_prefix(".step-").unwrap_or(&name));
+            if left && e.file_type().is_ok_and(|t| t.is_dir()) && live.as_ref() != Some(&e.path()) {
+                out.push(e.path());
+            }
+        }
+    }
+    out
+}
+
 /// Version folder name of the code in `code_dir` (images are tagged `orch-app-<name>:<vdir>-<random>`).
 fn vdir_of(st: &State, name: &str, code_dir: &FsPath) -> Option<String> {
     let v = version_root(&st.cfg.app_root(name), code_dir)?;
@@ -275,6 +329,31 @@ fn one_workspace(c: &rusqlite::Connection, workspace: &str) -> ApiResult<()> {
             .is_some_and(|id| id != workspace)
     {
         return Err(ApiError::forbidden(ONE_WORKSPACE));
+    }
+    Ok(())
+}
+
+/// The same rule for an app that the admin hands to `dest` (ORCH-5603). A workspace that may start apps may
+/// also get one. Any other workspace may get the last app there is: afterwards it is the only one with apps.
+/// One of several stays refused, and so does a move while another workspace's deploy is still running (its
+/// app would land beside the moved one).
+fn one_workspace_after_move(st: &State, app: &str, dest: &str) -> ApiResult<()> {
+    let c = st.db.lock().unwrap();
+    if one_workspace(&c, dest).is_ok() {
+        return Ok(());
+    }
+    let others: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM apps WHERE stack!='static' AND workspace!=?1 AND name!=?2)",
+        [dest, app],
+        |r| r.get(0),
+    )?;
+    if others {
+        return Err(ApiError::forbidden(ONE_WORKSPACE));
+    }
+    if st.deploys.lock().unwrap().iter().any(|id| id != dest) {
+        return Err(ApiError::conflict(
+            "Another workspace's deploy is still running. Try again when it is done.",
+        ));
     }
     Ok(())
 }
@@ -1230,9 +1309,11 @@ pub async fn move_to(st: &State, name: &str, to: &str, apply: bool) -> ApiResult
             "That workspace may not have apps. Give it the apps right first.",
         ));
     }
-    // a moved app is not restarted: refuse here what a start would refuse
+    // one more app for the new workspace: the same limit as a deploy (ORCH-5603)
+    app_quota(st, &dest, &a.name)?;
+    // a moved app is not restarted: refuse here what a start would refuse once it is there
     if a.stack != "static" {
-        one_workspace(&st.db.lock().unwrap(), &dest.id)?;
+        one_workspace_after_move(st, &a.name, &dest.id)?;
     }
     // the same rule as a deploy: an app open to everyone on the internet needs the public right
     if a.reach != "private" && a.public && !dest.rights.public {
@@ -1421,19 +1502,6 @@ fn cookie_values(req: &Request, cname: &str) -> Vec<String> {
         }
     }
     out
-}
-
-fn cookie_value(req: &Request, cname: &str) -> Option<String> {
-    for h in req.headers().get_all(header::COOKIE) {
-        for part in h.to_str().unwrap_or("").split(';') {
-            if let Some((k, v)) = part.trim().split_once('=') {
-                if k == cname {
-                    return Some(v.to_string());
-                }
-            }
-        }
-    }
-    None
 }
 
 /// Every response under /a/<name>/ is sandboxed: the page gets an opaque origin, so one app's
@@ -1749,10 +1817,9 @@ async fn handle_inner(st: State, name: String, req: Request) -> Response {
             .split('&')
             .find_map(|p| p.strip_prefix("token="))
             .map(str::to_string);
-        if let Some(t) = qtoken {
-            if !ok(&t) {
-                return private_page();
-            }
+        // only the app's own view link counts: any other `token=` is a parameter of the app's page (a reset or
+        // invite link) and goes on to the cookie check below
+        if let Some(t) = qtoken.filter(|t| ok(t)) {
             let rest_q: Vec<&str> = query
                 .split('&')
                 .filter(|p| !p.starts_with("token=") && !p.is_empty())
@@ -2056,6 +2123,11 @@ async fn host_inner(
         if !same_origin_write(&req, &origin) {
             return private_page();
         }
+        // every `orch_app` cookie the browser sent, as under /a/ (ORCH-4214): one a sibling name set for the
+        // whole domain can stand before the real one and must not lock the visitor out
+        let signed_in = cookie_values(&req, HOST_COOKIE)
+            .iter()
+            .any(|c| util::ct_eq(c, &cap));
         // a view token in the address or an old `~<cap>` address: keep it in a host-only cookie and
         // move to the clean address (temporary, not cached, no referrer)
         let mut redeem = false;
@@ -2066,27 +2138,24 @@ async fn host_inner(
             redeem = true;
             rest = inner.to_string();
         }
-        let qtoken = query
+        // only the app's own view link is taken out of the address: any other `token=` is a parameter of the
+        // app's page (a reset or invite link), kept for the app; it opens nothing (cookie check below)
+        let link = query
             .split('&')
             .find_map(|p| p.strip_prefix("token="))
-            .map(str::to_string);
-        if let Some(t) = qtoken {
-            let ok = app
-                .view_token_hash
-                .as_deref()
-                .is_some_and(|h| util::ct_eq(&util::sha256_hex(&t), h));
-            if !ok {
-                return private_page();
-            }
-            redeem = true;
-        }
+            .is_some_and(|t| {
+                app.view_token_hash
+                    .as_deref()
+                    .is_some_and(|h| util::ct_eq(&util::sha256_hex(t), h))
+            });
+        redeem |= link;
         if redeem {
             if req.method() != axum::http::Method::GET && req.method() != axum::http::Method::HEAD {
                 return private_page();
             }
             let rest_q: Vec<&str> = query
                 .split('&')
-                .filter(|p| !p.starts_with("token=") && !p.is_empty())
+                .filter(|p| !(link && p.starts_with("token=")) && !p.is_empty())
                 .collect();
             // absolute on the app's own host: a path such as `//elsewhere` stays a path here
             let loc = format!(
@@ -2115,9 +2184,8 @@ async fn host_inner(
             )
                 .into_response();
         }
-        match cookie_value(&req, HOST_COOKIE) {
-            Some(c) if util::ct_eq(&c, &cap) => {}
-            _ => return private_page(),
+        if !signed_in {
+            return private_page();
         }
     }
     if app.status == "stopped" {
@@ -2556,6 +2624,12 @@ async fn wake(st: &State, name: &str) -> Result<AppRow, Box<Response>> {
         }
         if row.stack == "docker" && !crate::runner::docker_apps_enabled() {
             return Err(wake_fail(st, name, "docker apps are disabled".into()));
+        }
+        // stay awake comes here in every sandbox mode, also for an app whose start the rule refused (#5832)
+        let allowed = one_workspace(&st.db.lock().unwrap(), &row.workspace);
+        if let Err(e) = allowed {
+            let _ = std::fs::write(st.cfg.log_path(name), format!("{}\n", e.message));
+            return Err(wake_fail(st, name, e.message));
         }
         let dir = PathBuf::from(&row.code_dir);
         let Ok(m) = parse_manifest(&dir) else {

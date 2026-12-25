@@ -38,7 +38,7 @@ pub const MAX_ITEMS: usize = 200;
 pub const MAX_HANDOVERS: i64 = 10;
 
 pub fn init(c: &Connection) -> rusqlite::Result<()> {
-    let _ = c.execute("ALTER TABLE workspaces ADD COLUMN local_port INTEGER", []);
+    crate::store::add_column(c, "workspaces", "local_port INTEGER")?;
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS signin_handovers (
             hash TEXT PRIMARY KEY,

@@ -268,7 +268,9 @@ def _answer(root: Path, item: dict) -> tuple[str, str] | None:
         return ("once", by)
     if ans.startswith("always"):
         return ("always", by)
-    return ("no", by)
+    if ans == NOT_NOW.lower():
+        return ("no", by)
+    return None  # their own words (an answer kept before ORCH-5608): never sent on as "said not now"
 
 
 def wanted(now: float | None = None) -> list[dict]:
