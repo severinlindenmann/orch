@@ -71,7 +71,7 @@ AUTO_LEFT_LINE = "Left for you by the Auto Reviewer: "
 AUTO_ANSWERED_LINE = "Answered for you in Away mode: "
 UNDONE_LINE = "Undone by you: "
 REVIEWER_TASKS = ("The Auto Reviewer found work missing", "The Reviewer found work missing")
-OWNER_ONLY = "owner_only"  # a question the owner took back from Away mode: never answered for them again
+OWNER_ONLY = "owner_only"  # a question only a person answers: taken back from Away mode, or asked so
 
 # What Away mode never answers (owner 18 Nov on ORCH-428): words or new names, money, production, deploy or
 # sending out, deleting or anything that cannot be undone, logins and keys. Words split by spaces; each one is
@@ -390,7 +390,7 @@ def away_answerable(ticket: dict, q: dict) -> tuple[bool, str]:
     if q.get("answer") is not None or q.get("taken_back") is not None:
         return False, "already settled"
     if q.get(OWNER_ONLY):
-        return False, "you took it back from Away mode"
+        return False, "only you answer it"
     if q.get("action") is not None:
         return False, "a Merge or action card"
     card = q.get("card")
