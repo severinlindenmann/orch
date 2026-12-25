@@ -810,6 +810,9 @@ def again(
     return out
 
 
+START_KEPT = "Start kept: it waits in line for a free helper place and begins when one is free."
+
+
 def _queue_for_slot(
     root: Path,
     tid: str,
@@ -845,6 +848,8 @@ def _queue_for_slot(
             items = runs._pending_read(root, tid)
             mine = [i for i in items if i["id"] == item["id"]]
             made = True
+        # ORCH-5430: a person starts a ticket that waits for later: from now on it stands in line all the same
+        kept_now = history.is_person_line(by) and _waits_for_later(root, tid, mine)
         changed = False
         for i in mine:
             if history.is_person_line(by):  # also on a place it already had (_waits_for_later)
@@ -864,6 +869,9 @@ def _queue_for_slot(
                     i["start"], changed = {**kept, **start}, True
         if changed:
             runs._pending_write(root, tid, items)
+    if kept_now:  # said once on the ticket; the line's own files are no change a dashboard page looks for
+        with contextlib.suppress(Exception):  # the start is in line already: a note never undoes it
+            tickets.log(root, tid, START_KEPT, "orch")
 
 
 def _rank(item: dict) -> int:

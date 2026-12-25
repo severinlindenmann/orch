@@ -467,6 +467,11 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
     if more:  # ORCH-4656: every other wait it keeps (any one wakes it)
         lead = "Also waiting " if t.get("status") == "waiting" else "Waits again after this run "
         out.append(lead + "; ".join(tickets.wait_words(w, root) for w in more))
+    if root is not None:
+        from orch import cli_run
+
+        if said := cli_run.line_words(root, t):  # ORCH-5430: a start that waits for a free helper place
+            out.append(said)
     if open_q:
         out.append("\nNeeds an answer:")
         for q in open_q:
