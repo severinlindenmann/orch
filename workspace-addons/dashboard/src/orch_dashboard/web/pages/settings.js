@@ -1121,7 +1121,7 @@ function phonePanel(phoneAddon, settings) {
   const allowed = h('div', {className:'stack', 'data-key':'phone-allowed'}, h('div', {className:'row between'}, h('h2', {className:'set-sub'}, 'Workspaces'),
     settingsText('span', {className:'meta'}, (connected ? workspaces.length : 0) + ' allowed')),
     connected && workspaces.length ? h('div', {className:'card'}, workspaces.map(w => h('div', {className:'card-row', 'data-key':'phone-ws-' + w.name}, h('span', {className:w.online ? 'on-dot' : 'off-dot', title:w.online ? 'online' : 'offline'}, settingsText('span', {}, w.name)))))
-      : h('div', {className:'card pad empty-note', 'data-key':'phone-allowed-empty'}, settingsText('h3', {}, 'No other workspaces yet'), settingsText('p', {className:'meta'}, 'Your admin chooses who you can write to.')));
+      : h('div', {className:'card pad empty-note', 'data-key':'phone-allowed-empty'}, settingsText('h3', {}, refused ? 'Relay is not connected' : 'No other workspaces yet'), settingsText('p', {className:'meta'}, refused ? 'The workspaces your admin connects to you show here once Relay is connected.' : 'Your admin chooses who you can write to.')));
   // W-059 (owner 28 Nov): this tab is the add-on's one Settings page: its on/off and Remove rows sit here too, last
   // (rare), so no second page holds a part of its settings.
   const row = array(settings.addons).find(a => a.name === phoneAddon.name);
