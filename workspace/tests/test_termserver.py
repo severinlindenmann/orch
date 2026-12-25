@@ -13,8 +13,15 @@ import pytest
 
 from orch import cli_leave, runs, runs_live, termserver, tickets
 
+
+def _tmux_answers():
+    """A real tmux says its version; the stand-in of the fake-clock check (clock.yml) refuses everything."""
+    exe = None if os.name == "nt" else shutil.which("tmux")
+    return bool(exe) and subprocess.run([exe, "-V"], capture_output=True, timeout=30).returncode == 0
+
+
 needs_tmux = pytest.mark.skipif(
-    os.name == "nt" or not shutil.which("tmux"), reason="needs tmux (not on Windows, not installed here)"
+    not _tmux_answers(), reason="needs a real tmux (not on Windows, not installed here, or CI's fake clock)"
 )
 
 
