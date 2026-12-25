@@ -173,6 +173,7 @@ index sub_deliveries_at
 index sub_deliveries_sub_ws
 index sub_log_sub
 index subscribers_token
+index ticket_news_ticket
 index ticket_snaps_ws
 index web_sessions_cont
 index web_sessions_dev
@@ -489,6 +490,15 @@ subscribers.push_state
 subscribers.push_url
 subscribers.token_hash
 subscribers.workspaces
+ticket_news.at
+ticket_news.done
+ticket_news.line
+ticket_news.line_at
+ticket_news.owner
+ticket_news.ticket
+ticket_news.unseen
+ticket_news.until
+ticket_news.ws
 ticket_snaps.light
 ticket_snaps.rev
 ticket_snaps.seq

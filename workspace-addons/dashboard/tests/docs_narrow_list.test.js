@@ -93,3 +93,14 @@ test('opening and closing the panel swaps the map and the list, once per crossin
   env.room = 1208; heard['orch:page-room']();
   assert.deepEqual(drawn, ['', 'destroyed', '']);
 });
+
+// ORCH-5736: app.js (which has route) loads after pages/docs.js. A resize in between, as on a phone-width reload of
+// any page, threw "route is not defined" (met by the story run MSG-STORY at 390).
+test('a resize before the app script has run is no error', () => {
+  const heard = {};
+  const c = vm.createContext({window: {addEventListener: (type, fn) => { heard[type] = fn; }, UI: {}}});
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/docs.js'), 'utf8'), c);
+  assert.equal(typeof heard.resize, 'function');
+  assert.doesNotThrow(() => heard.resize());
+  assert.doesNotThrow(() => heard['orch:page-room']());
+});

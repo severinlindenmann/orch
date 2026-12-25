@@ -20,6 +20,7 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | open tickets that need nobody (Home, `orch counts`; owner, ORCH-2140) | In progress (started: a task done, a helper on it, or worked on before) / Not started (saved, nobody on it yet) | `in_progress`, `not_started` | Quiet, Idle, Pending |
 | work that stopped and needs a look: an old question, no news for a day, past due, a helper that stopped (owner, ORCH-2626) | Blocked (Tickets view and pill, Review card, helper state, Home and Insights numbers) | `stuck` (`orch counts`, `?view=stuck`, helper state `stuck`) | Stuck |
 | a helper that waits for something that is not you: its own command, a time, another ticket, the checks of a pull request (owner, ORCH-4858) | Waiting (helper state on Live, Home and the ticket; the line beside it says for what) | helper state `waiting` | On hold |
+| a ticket whose new lines and finished result ring on the phone, because the person wrote in it or started it there (owner, ORCH-5921) | News on / News off (one button in the ticket) | `ticket_news`, `news` | Follow, Subscribe |
 | question with options | Question / Your answer | `question`, `q1` | Approval, Sign-off |
 | a click that decides for the person (a sync address, which version to keep) | Confirm / Needs your OK / Confirmed | `sign` (the click), `seen` | Sign, Signed, Signature, signed, signature ("Sign in" for the page login stays) |
 | a question the helper withdrew | Taken back: <reason> | `--take-back`, `taken_back` | Cancelled, Deleted, Withdrawn |

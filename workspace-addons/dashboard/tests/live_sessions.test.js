@@ -98,3 +98,13 @@ test('during an update the poll asks as a poll and reloads on the updated mark, 
   const py = fs.readFileSync(path.join(WEB, '../selfupdate.py'), 'utf8');
   assert.match(py, /POLL_HEADER = "X-Orch-Poll"/);
 });
+
+// ORCH-5736: app.js (which has snapshot) is the last script. A tab shown again while the page still loads asked for it
+// too early: "snapshot is not defined".
+test('before the app script has run there are no live sessions yet, and no error', () => {
+  const vm = require('node:vm'), src = fs.readFileSync(path.join(WEB, 'pages/live.js'), 'utf8');
+  const on = set => { const c = vm.createContext({}); vm.runInContext(set + src.slice(src.indexOf('function liveFocusOn'), src.indexOf('function livePageOf')) + '\nthis.on = liveFocusOn();', c); return c.on; };
+  assert.equal(on(''), false);
+  assert.equal(on('const snapshot = false;'), true);
+  assert.equal(on('const snapshot = true;'), false);
+});

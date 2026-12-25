@@ -211,8 +211,29 @@
         "tts_used_usd_month": { "type": "number", "minimum": 0 },
         "mute_all_until": { "$ref": "#/$defs/muted_until", "description": "Mute all: no push of any kind to this phone while \"forever\" or in the future. Absent from an older relay = off." },
         "group_mutes": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/group_mute" }, "description": "Active group mutes of this phone (expired ones are not listed). Absent from an older relay = none." },
+        "ticket_news": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/ticket_news" }, "description": "The tickets whose news are on for this device's person (relay-api.md, What rings), newest first. Absent from an older relay = the relay rings for every finished ticket and has no switch." },
         "msg": { "$ref": "#/$defs/msg_caps", "description": "What this phone told the relay it reads (ORCH-2622). Absent from an older relay = the relay does not take it; the phone then gets v1 only." }
       }
+    },
+    "ticket_news": {
+      "type": "object", "required": ["workspace", "ticket", "until", "unseen"], "additionalProperties": false,
+      "properties": {
+        "workspace": { "type": "string", "pattern": "^ws_[a-z0-9]{10}$" },
+        "ticket": { "type": "string", "pattern": "^t_[a-z0-9]{6,16}$" },
+        "until": { "$ref": "#/$defs/time", "description": "Seven days after the person's last own line." },
+        "unseen": { "type": "integer", "minimum": 0, "description": "New lines and results since the person last looked, on any device." }
+      }
+    },
+    "ticket_news_request": {
+      "type": "object", "anyOf": [{ "required": ["news"] }, { "required": ["seen"] }],
+      "properties": {
+        "news": { "type": "boolean", "description": "Turn the ticket's news on or off for the person." },
+        "seen": { "const": true, "description": "The person has seen the newest: unseen goes to 0, and the news of a done ticket end." }
+      }
+    },
+    "ticket_news_response": {
+      "type": "object", "required": ["ticket_news"], "additionalProperties": false,
+      "properties": { "ticket_news": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/ticket_news" } } }
     },
     "group_mute": {
       "type": "object", "required": ["host", "id", "muted_until"], "additionalProperties": false,

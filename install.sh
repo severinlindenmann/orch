@@ -80,9 +80,10 @@ TOOL_DIR="$(uv tool dir)/orch-workspace"
 ROOT="$(cd "$TOOL_DIR" && pwd -P)"  # the real path of the tool environment: the record is valid only here
 printf '{"kind": "%s", "root": "%s", "schema": "orch.install/1"}\n' "$KIND" "$ROOT" > "$TOOL_DIR/orch-install.json"
 case "$KIND" in normal) ;; *) echo "*** $(echo "$KIND" | tr a-z A-Z) INSTALL: this orch is marked as a $KIND install. ***" ;; esac
-BIN="$HOME/.local/bin"
 # Put back the add-ons this machine had (the reinstall above drops them); nothing happens on a first install.
-TOOL_BIN="$(uv tool dir --bin 2>/dev/null || echo "$BIN")"
+TOOL_BIN="$(uv tool dir --bin 2>/dev/null || echo "$HOME/.local/bin")"
+# The folder orch is really in: ~/.local/bin unless uv was told another one (UV_TOOL_BIN_DIR, XDG_BIN_HOME).
+BIN="$TOOL_BIN"
 # orch keeps its files in the account's home, never in $HOME. With only HOME changed (a test or a sandbox), the
 # add-on step would write the real ~/.orch-tool, so it is skipped.
 ACCOUNT_HOME="$(eval echo "~$(id -un)")"
@@ -92,14 +93,19 @@ else
   "$TOOL_BIN/orch" update --after-install || echo "Note: your add-ons could not be installed again. Run: orch update"
 fi
 # path-begin
-# PATH: offer to put ~/.local/bin on it. The line goes where a command run over ssh (`ssh host orch ...`) reads it
-# too: ~/.profile (login shells) and, for bash, the top of ~/.bashrc, above Ubuntu's early return for
+# PATH: offer to put orch's folder ($BIN, usually ~/.local/bin) on it. The line goes where a command run over ssh
+# (`ssh host orch ...`) reads it too: ~/.profile (login shells) and, for bash, the top of ~/.bashrc, above Ubuntu's early return for
 # non-interactive shells. ORCH_INSTALL_PATH=yes|no answers for a script; with no terminal and no answer it only prints.
+# The usual folder is written as $HOME/.local/bin; another one by its full path, kept as one word inside the quotes.
+case "$BIN" in
+  "$HOME/.local/bin") DIR="\$HOME/.local/bin" ;;
+  *) DIR="$(printf '%s' "$BIN" | sed 's/[\\"$`]/\\&/g')" ;;
+esac
 case "$(basename "${SHELL:-sh}")" in
-  zsh)  SH=zsh;  RC="~/.zshrc";  LINE="export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
-  bash) SH=bash; RC="~/.bashrc"; LINE="export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
-  fish) SH=fish; RC="~/.config/fish/config.fish"; LINE="fish_add_path \$HOME/.local/bin" ;;
-  *)    SH=sh;   RC="your shell start file"; LINE="export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
+  zsh)  SH=zsh;  RC="~/.zshrc";  LINE="export PATH=\"$DIR:\$PATH\"" ;;
+  bash) SH=bash; RC="~/.bashrc"; LINE="export PATH=\"$DIR:\$PATH\"" ;;
+  fish) SH=fish; RC="~/.config/fish/config.fish"; LINE="fish_add_path \"$DIR\"" ;;
+  *)    SH=sh;   RC="your shell start file"; LINE="export PATH=\"$DIR:\$PATH\"" ;;
 esac
 MARK="# orch: PATH"
 add_path() {
@@ -132,7 +138,7 @@ case ":$ORIG_PATH:" in
       [ -n "$ANSWER" ] || ANSWER=yes
     fi
     case "$ANSWER" in
-      y|Y|yes|YES) if add_path; then PATH_DONE=yes; fi ;;
+      [yY]|[yY][eE][sS]) if add_path; then PATH_DONE=yes; fi ;;
     esac ;;
 esac
 case "$PATH_DONE" in

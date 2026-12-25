@@ -644,7 +644,7 @@ async fn post_message_v1(
     mut msg: Value,
 ) -> Res<(StatusCode, Json<Value>)> {
     rules::clean_ticket_key(&mut msg);
-    let (stored, push) = {
+    let (stored, push, news) = {
         let c = app.db.lock().unwrap();
         let me = auth::workspace(&c, &h)?;
         if msg["from"].as_str() != Some(&me) {
@@ -702,13 +702,15 @@ async fn post_message_v1(
         if to_device(&stored) {
             store::note_phone_path(&c, &me, true); // ORCH-3183: an older workspace, not on the one feed
         }
+        let news = crate::news::kept(crate::news::note(&c, &stored));
         let push = pushed(&stored);
-        (stored, push)
+        (stored, push, news)
     };
     app.notify.notify_waiters();
     if push {
         crate::phone::push_soon(&app, &stored).await;
     }
+    push_news(&app, &news).await;
     Ok((StatusCode::CREATED, Json(json!({"id": stored["id"]}))))
 }
 
@@ -734,7 +736,7 @@ async fn post_message_v2(
     h: HeaderMap,
     mut msg: Value,
 ) -> Res<(StatusCode, Json<Value>)> {
-    let (stored, push) = {
+    let (stored, push, news) = {
         let c = app.db.lock().unwrap();
         let me = auth::workspace(&c, &h)?;
         if msg["from"].as_str() != Some(&me) {
@@ -772,9 +774,10 @@ async fn post_message_v2(
             // the person's phones are told (ORCH-2836): the summary only (§4.6); state is never pushed (§6.1).
             // Only a line the sender's devices show: a member's own line in a group chat goes to the host first
             // (fanout::reach) and is in no feed until the host sends it on.
+            let news = crate::news::kept(crate::news::note(&c, &m));
             match crate::msgv2::push_form(&m).filter(|_| crate::feed::on_devices_of(&c, &id, &me)) {
-                Some(q) => (q, true),
-                None => (m, false),
+                Some(q) => (q, true, news),
+                None => (m, false, news),
             }
         } else {
             match crate::msgv2::accept(&c, &app.key, &me, msg, json!({"by": "workspace"}))? {
@@ -791,9 +794,10 @@ async fn post_message_v2(
                         store::note_phone_path(&c, &me, true); // ORCH-3183: v2, but not to `person`
                     }
                     // to phones that read v2: pushed with its summary only (§4.6); state is never pushed (§6.1)
+                    let news = crate::news::kept(crate::news::note(&c, &m));
                     match crate::msgv2::push_form(&m) {
-                        Some(q) => (q, true),
-                        None => (m, false),
+                        Some(q) => (q, true, news),
+                        None => (m, false, news),
                     }
                 }
                 crate::msgv2::Out::V1(v1) => {
@@ -806,8 +810,9 @@ async fn post_message_v2(
                         // ORCH-3183: to `phones` or one phone, as its v1 translation: the old path too
                         store::note_phone_path(&c, &me, true);
                     }
+                    let news = crate::news::kept(crate::news::note(&c, &stored));
                     let push = pushed(&stored);
-                    (stored, push)
+                    (stored, push, news)
                 }
             }
         }
@@ -816,7 +821,15 @@ async fn post_message_v2(
     if push {
         crate::phone::push_soon(&app, &stored).await;
     }
+    push_news(&app, &news).await;
     Ok((StatusCode::CREATED, Json(json!({"id": stored["id"]}))))
+}
+
+/// The helper's new lines in tickets whose news are on, one push per person (news.rs).
+async fn push_news(app: &AppState, news: &[Value]) {
+    for q in news {
+        crate::phone::push_soon(app, q).await;
+    }
 }
 
 async fn inbox(
