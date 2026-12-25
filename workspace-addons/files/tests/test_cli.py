@@ -175,3 +175,17 @@ def test_a_search_never_waits_long_for_another_check_when_none_can_start(built, 
         code, out, _ = run(capsys, "--dir", str(built), "search", "muller", "--json")
     res = json.loads(out)
     assert code == 0 and res["checking"] is True and res["items"][0]["path"] == "Finance/summary.md"
+
+
+def test_stop_works_on_a_full_disk(tmp_path, monkeypatch):
+    """ORCH-5551: its lock file could not be written, so `orch stop` left this page running."""
+    import errno
+
+    from orch_files import service
+
+    def full(root):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(service, "_one_at_a_time", full)
+    monkeypatch.setattr(service, "_stop", lambda root: "stopped")
+    assert service.stop(tmp_path) == "stopped"

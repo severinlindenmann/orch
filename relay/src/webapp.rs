@@ -80,12 +80,12 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         "web_app_veto INTEGER NOT NULL DEFAULT 0",
         "web_app_veto_at INTEGER",
     ] {
-        let _ = c.execute(&format!("ALTER TABLE workspaces ADD COLUMN {col}"), []);
+        crate::store::add_column(c, "workspaces", col)?;
     }
-    let _ = c.execute("ALTER TABLE phones ADD COLUMN grant_ws TEXT", []);
+    crate::store::add_column(c, "phones", "grant_ws TEXT")?;
     // ORCH-4142: the browser's notification address (Web Push), sealed with the master key
-    let _ = c.execute("ALTER TABLE phones ADD COLUMN web_push TEXT", []);
-    let _ = c.execute("ALTER TABLE signin_flows ADD COLUMN app_bind TEXT", []);
+    crate::store::add_column(c, "phones", "web_push TEXT")?;
+    crate::store::add_column(c, "signin_flows", "app_bind TEXT")?;
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS web_sigs(hash TEXT PRIMARY KEY, at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS web_sessions(hash TEXT PRIMARY KEY, device TEXT NOT NULL, person TEXT NOT NULL,
@@ -105,7 +105,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
             WHERE kind IN ('web','phone') AND person_id IS NOT NULL AND token_hash IS NOT NULL;",
     )?;
     // ORCH-4249: the continue cookie's hash (only on a session that is not on a shared computer)
-    let _ = c.execute("ALTER TABLE web_sessions ADD COLUMN cont_hash TEXT", []);
+    crate::store::add_column(c, "web_sessions", "cont_hash TEXT")?;
     c.execute(
         "CREATE INDEX IF NOT EXISTS web_sessions_cont ON web_sessions(cont_hash)",
         [],
@@ -1321,7 +1321,10 @@ async fn finish(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<R
         tx.commit()?;
         (person, pid, name, pname, sv, cont)
     };
-    new_browser_note(&app, &person, &pid, &name).await;
+    // ORCH-5033: on its own task; the code is used up, so a slow Apple must not hold the answer back
+    let (a, device) = (app.clone(), name.clone());
+    let new_dev = pid.clone();
+    tokio::spawn(async move { new_browser_note(&a, &person, &new_dev, &device).await });
     let mut cookies = vec![session_cookie(&sv, shared), clear_cookie(FLOW_COOKIE)];
     cookies.push(cont.as_deref().map_or_else(clear_continue, continue_cookie));
     Ok(json_with_cookies(
@@ -1342,13 +1345,14 @@ async fn new_browser_note(app: &AppState, person: &str, new_dev: &str, name: &st
             st.query_map(params![person, new_dev], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<Result<Vec<_>, _>>()
         })
-        .unwrap_or_default()
+        .unwrap_or_else(|e| {
+            tracing::warn!("new browser note: cannot read the phones of {person}: {e}");
+            vec![]
+        })
     };
     let payload = json!({"aps": {"alert": {"title": "orch", "body": format!("A new browser signed in: {name}")},
         "sound": "default"}});
-    for (sandbox, tok) in targets {
-        let _ = app.pusher.send(sandbox, &tok, &payload).await;
-    }
+    crate::phone::send_pushes(app, targets, &payload).await;
 }
 
 fn device_of(c: &Connection, h: &HeaderMap) -> Res<(String, String)> {
@@ -1388,8 +1392,10 @@ async fn me(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
         .iter()
         .filter_map(|w| store::ws_name(&c, w).map(|n| json!({"id": w, "name": n})))
         .collect();
+    // the person's own devices, this one included, so the page tells their lines from another person's (ORCH-5459)
+    let own = reads(&c, &dev)?.ids;
     Ok(Json(
-        json!({"kind": "web", "device": dev, "name": dname, "person": pname, "shared": shared,
+        json!({"kind": "web", "device": dev, "devices": own, "name": dname, "person": pname, "shared": shared,
         "has_key": key.is_some(), "stepped_up": stepped_up(&c, &dev), "workspaces": ws,
         "push_key": crate::webpush::vapid_public(&app.key), "push_on": push_on_for(&c, &dev)}),
     ))
@@ -1642,6 +1648,8 @@ async fn signout(State(app): State<AppState>, h: HeaderMap) -> Res<Response> {
             &pname,
             &format!("{pname} signed out: {dname}"),
         );
+        // a waiting inbox hears of it at once
+        app.notify.notify_waiters();
     }
     Ok(json_with_cookies(
         StatusCode::OK,
@@ -1674,6 +1682,7 @@ async fn signout_all(State(app): State<AppState>, h: HeaderMap) -> Res<Response>
         [&person],
     )?;
     tx.commit()?;
+    app.notify.notify_waiters();
     let pname: String = c
         .query_row("SELECT name FROM people WHERE id=?1", [&person], |r| {
             r.get(0)

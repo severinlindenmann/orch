@@ -202,6 +202,7 @@ function spacePage(r) {
   // draft D: on the Review tab the head folds to one line (icon and name, the tabs, how far), so the card gets the room
   if (tab === 'review') return h('div', {className:'space-page stack', 'data-space-page':sid, 'data-key':'space-page-' + sid},
     h('section', {className:'space-fold', 'aria-label':'About this space', 'data-key':'space-fold'},
+      h('h1', {className:'sr-only'}, clean(d.name) + ', Review'),  // the page's heading for a screen reader (ORCH-5422)
       h('a', {className:'space-fold-name', href:'#space/' + sid, 'data-key':'space-fold-name'}, spIcon(d, 'sm'), h('strong', {}, clean(d.name))),
       tabs, h('span', {className:'meta space-fold-prog'}, doneN + ' of ' + rows.length + ' done')),
     h('div', {role:'tabpanel', 'aria-label':'Review', 'data-key':'space-review'}, typeof reviewPage === 'function' ? reviewPage(sid) : null));

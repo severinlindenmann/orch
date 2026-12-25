@@ -227,6 +227,33 @@ def findings(root, path, data):
     return [f for f in scan.scan_blob(path, data) if f.code != "cannot-check" or not allowed]
 
 
+def unchecked(root, path):
+    """A ticket's file whose only trouble is that it cannot be checked for passwords (a PDF, a zip, another
+    binary), with nothing to choose between: "here" (a copy on this computer), "incoming" (only the other
+    computer's), else None. ORCH-5713."""
+    from . import step
+
+    if not paths.ARTIFACT.fullmatch(path):
+        return None
+    try:
+        live = repo.safe(root, path)
+        saved = repo.safe(root, "run/sync/theirs/" + path)
+        mine = live.read_bytes() if live.is_file() else None
+        theirs = saved.read_bytes() if saved.is_file() else None
+        synced = step.blob(root, step.entries(root, step.oid(root, "HEAD")).get(path))  # none yet: None
+        if mine is None and synced is not None:
+            return None  # removed here: a choice between a removal and a copy
+        if mine is not None and theirs not in (None, mine, synced):
+            return None  # changed on both computers
+        data = theirs if mine is None else mine
+        issues = findings(root, path, data) if data is not None else []
+    except (OSError, ValueError):
+        return None
+    if not issues or any(f.code != "cannot-check" for f in issues):
+        return None
+    return "incoming" if mine is None else "here"
+
+
 def local_decisions(doc, local):
     """A chosen remote ticket with what only this machine decides taken from its own copy: the key and old
     keys (ext.sync) and Done (a peer's Done never becomes Done here by a choice). The peer's other fields
@@ -489,8 +516,8 @@ def left_out_names(root):
 
 
 def leave_out(root, path, args, *, now=None):
-    """Not synced, by a person's choice: a file of this computer that may contain a password or access key stays
-    here only. Bound to its bytes; the pause for it ends and sync looks again."""
+    """Not synced, by a person's choice: a file of this computer that may contain a password or access key, or
+    that cannot be checked for one, stays here only. Bound to its bytes; the pause for it ends and sync looks again."""
     from . import step
 
     now = now or datetime.now(UTC).isoformat().replace("+00:00", "Z")
@@ -501,13 +528,16 @@ def leave_out(root, path, args, *, now=None):
             not paths.allowed(path)
             or not paused
             or path not in paused["files"]
-            or "secret" not in paused["reason"]
+            or ("secret" not in paused["reason"] and unchecked(root, path) != "here")
         ):
             raise repo.Refused("This file is not waiting for a choice")
         data = left_bytes(root, path)
         hashed = hashlib.sha256(data).hexdigest()
         left = cli.read(root, "left-out")
-        left[path] = records.make(root, "left-out", f"{path}:{hashed}", {"path": path, "sha256": hashed})
+        why = "cannot-check" if unchecked(root, path) == "here" else "secret"
+        left[path] = records.make(
+            root, "left-out", f"{path}:{hashed}", {"path": path, "sha256": hashed, "why": why}
+        )
         step.write(root, "run/sync/left-out.json", step.encoded(left))
         paused["files"].remove(path)
         state["paused"] = paused if paused["files"] else None

@@ -120,3 +120,35 @@ test('ORCH-4346: a Waiting ticket without a due date sits on the day it waits un
   const feb = C.plan([{key:'W-7', status:'waiting', waiting_on:{kind:'time', until:until(new Date(2027, 1, 22, 0, 0))}}], {now, mode:'week', day:'2027-02-24'});
   assert.deepEqual(keys(feb.weeks[0].days[0].items), ['W-7']);
 });
+
+// ORCH-5663: the calendar says "Due now" for a wake time that has passed, as the wait line does (ORCH-2523)
+test('ORCH-5663: a Waiting ticket whose time has passed reads Due now on the calendar, never Until or Waits until', () => {
+  const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+  const helpers = require('../src/orch_dashboard/web/helpers.js');
+  const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/tickets.js'), 'utf8');
+  const h = (tag, attrs = {}, ...kids) => ({tag, attrs, children:kids.flat(Infinity).filter(x => x != null && x !== false)});
+  const text = n => !n ? '' : typeof n === 'string' ? n : (n.children || []).map(text).join('');
+  const c = {h, window:{DashHelpers:helpers, UI:{statusIcon:() => null}}, array:v => Array.isArray(v) ? v : [], clean:String, questions:() => [], shown:t => t,
+    chip:t => h('span', {}, t), name:v => String(v || ''), href:id => '#ticket/' + id, overdue:() => false, dueText:() => '', statusWord:() => 'Waiting', SHORT_ICON:{}, ticketColumn:() => 'waiting', spaceChip:() => null, spaceWord:() => '', today:() => '2026-11-20'};
+  vm.createContext(c);
+  vm.runInContext(src.slice(src.indexOf('const CAL = () =>'), src.indexOf('const calMore =')) + '\nthis.calDueRow = calDueRow;', c);
+  const at = (y, m, d) => new Date(y, m, d, 9, 0).toISOString();
+  const past = {id:'p', key:'W-1', title:'Price list', status:'waiting', waiting_on:{kind:'time', until:at(2020, 10, 18)}};
+  const ahead = {id:'a', key:'W-2', title:'Offer', status:'waiting', waiting_on:{kind:'time', until:at(2999, 10, 25)}};
+  assert.equal(C.wakeDue(past), true);
+  assert.equal(C.wakeDue(ahead), false);
+  assert.equal(C.wakeDue(past, 'done'), false, 'the status as shown counts');
+  assert.equal(C.wakeDue(ahead, 'waiting', Date.parse(at(2999, 10, 26))), true);
+  assert.equal(C.wakeDue({status:'waiting', due:'2020-11-18'}), false, 'no wake time: nothing is due now');
+  // the chip, its spoken label, the week card and the row of a day's list
+  const chip = c.calChip(past), row = c.calDueRow(past), card = c.calCard(past);
+  assert.match(text(chip), /Due now$/);
+  assert.match(chip.attrs['aria-label'], /Waiting, Due now, set for Wed 18 Nov, 09:00$/);
+  assert.match(text(card), /Due now$/);
+  assert.match(row.fact, /Due now, set for 09:00$/);
+  for (const words of [text(chip), chip.attrs['aria-label'], text(card), row.fact]) assert.doesNotMatch(words, /Until|Waits until/);
+  // a time still ahead keeps its words
+  assert.match(text(c.calChip(ahead)), /Until 09:00$/);
+  assert.match(c.calChip(ahead).attrs['aria-label'], /Until \w+ 25 Nov, 09:00$/);
+  assert.match(c.calDueRow(ahead).fact, /Waits until 09:00$/);
+});

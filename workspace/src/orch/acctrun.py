@@ -144,11 +144,20 @@ def _own_folders(name: str, sub: dict | None, root: Path | None) -> list[Path]:
     the home folder and the folder name with {slot}); [] when nothing is declared or none is there yet."""
     subs = clean([sub]) if sub else []
     r = runner(name, root) if subs else None
+    return _profile_folders(r, str(subs[0]["slot"])) if r else []
+
+
+def every_own_folder(name: str) -> list[Path]:
+    """The tool folders of every account the switcher keeps here, also when its program is gone by now."""
+    return _profile_folders(adapters.load(name, None).get("account_runner"), "*")
+
+
+def _profile_folders(r: dict | None, slot: str) -> list[Path]:
     p = (r or {}).get("profile")
     if not isinstance(p, dict):
         return []
     home = Path(os.environ.get("HOME") or Path.home())
-    pattern = str(p.get("name") or "").replace("{slot}", str(subs[0]["slot"]))
+    pattern = str(p.get("name") or "").replace("{slot}", slot)
     out: list[Path] = []
     for h in p.get("homes") or []:
         try:
@@ -156,6 +165,11 @@ def _own_folders(name: str, sub: dict | None, root: Path | None) -> list[Path]:
         except (OSError, ValueError):
             continue
     return out
+
+
+def own_folders(name: str, sub: dict | None, root: Path | None = None) -> list[Path]:
+    """The tool folders a run on the subscription `sub` reads instead of the usual one ([] without one)."""
+    return _own_folders(name, sub, root)
 
 
 def transcript_exists(
