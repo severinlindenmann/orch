@@ -202,7 +202,8 @@ def sentence(status: dict[str, Any], computer: dict[str, Any]) -> dict[str, Any]
         say, tone = f"The disk is getting full: {gb(disk.get('free_gb'))} free.", NEAR
     elif m_tone == NEAR or cpu_tone((computer.get("cpu") or {}).get("busy")) != CALM:
         say, tone = f"{computer.get('name') or 'The computer'} is busy, but nothing needs you.", NEAR
-    elif cid != "this" and missing_numbers(computer):  # this computer only lacks one before its first look ends
+    elif missing_numbers(computer) and not (cid == "this" and missing_numbers(computer) == "processor number"):
+        # this computer has no processor number only until its first look ends
         say, tone = f"{computer.get('name') or cid} gives no {missing_numbers(computer)}.", CALM
         more.append("Monitor cannot tell whether it is busy.")
     else:
