@@ -265,9 +265,12 @@
     const w = order.waiting, task = w && w.task ? ' · ' + text(w.task) : '';
     if (!w || typeof w !== 'object' || w.kind === 'starting') return '';
     // one line: why nothing moves, then what moves it on (owner, ORCH-277)
+    if (w.kind === 'you' && w.paused) return 'Nothing moves on until you answer' + task + ' and automation is turned on again.';
     if (w.kind === 'you') return 'Nothing moves on until you answer' + task + '. Your answer moves it on.';
     if (w.kind === 'time' && parseWhen(w.until)) return 'Waiting until ' + when(w.until) + task + '. It goes on by itself then.';
     if (w.kind === 'time' || w.kind === 'ticket') return 'Waiting for another task to finish' + task + '. It goes on by itself then.';
+    // how it is turned on again is in the notice above (pausedNotice())
+    if (w.kind === 'paused') return 'Automation is paused, so nothing moves on right now. The run goes on by itself when automation is turned on again.';
     if (w.kind === 'held') return 'Your helper has not started yet' + (w.why ? ': ' + noIso(w.why) : '.');
     // the same plain reason on the list and the order; what to do is said once, in the notice above (stopped())
     if (w.kind === 'watcher') return "The workspace's Factory process is not running, so the run cannot advance.";
@@ -984,10 +987,20 @@
     box.dataset.key = 'factory-stopped';
     return box;
   }
+  // Automation is paused in this workspace (ORCH-5113): the same words as the dashboard's own line on Home, and the way
+  // there: its Turn on is the one control, Factory has no second one.
+  function pausedNotice(paused) {
+    const why = text(paused.reason || '').replace(/[.\s]+$/, '');
+    const what = p(); what.append(node('strong', 'Automation is paused' + (why ? ': ' + why : '') + '.'), ' Nothing starts by itself.');
+    const box = group('banner attn', group('grow', what), link('Turn it on from Home', '/#home'));
+    box.dataset.key = 'factory-paused';
+    return box;
+  }
   // The notices are a live region: they are replaced only when their words change, so an update never says them again.
   function showNotices(homeData, ...data) {
     const next = [];
     if (homeData.day_limit?.warning) next.push(node('p', homeData.day_limit.warning, 'f-banner'));
+    if (homeData.paused) next.push(pausedNotice(homeData.paused));
     if (homeData.watcher === false) next.push(stopped(homeData.workspace));
     if ([homeData, ...data].some(d => d?.stale === true)) next.push(node('p', 'This may not show the latest changes yet. It updates by itself when Factory answers again.', 'f-banner'));
     if (next.map(n => n.textContent).join('\n') !== [...notices.children].map(n => n.textContent).join('\n')) notices.replaceChildren(...next);

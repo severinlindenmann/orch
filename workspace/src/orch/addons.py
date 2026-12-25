@@ -53,11 +53,13 @@ ICONS = frozenset(
 )
 FORMATS = frozenset({"text", "time", "cron-human", "chips", "yes-no", "open-page"})
 GITIGNORE_RE = re.compile(r"(?!/)(?![A-Za-z]:)(?!.*\.\.)(?!.*\\)[A-Za-z0-9_./* -]{1,200}")
+SWITCH_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")  # before_start_required: a key of its config table
 PAGE_PATH_RE = re.compile(r"/[A-Za-z0-9_./-]{0,200}")
 TOP_KEYS = frozenset(
     "schema orch_api name version description run skill agents_block ticket_ext background dashboard "
-    "ticket_view recommended gitignore runs_agents requires needs leave page "
-    "ticket_links ticket_fields acts ticket_ext_inert selfcheck checks_own_stop before_start docs "
+    "ticket_view recommended gitignore runs_agents requires needs leave page ticket_links "
+    "ticket_fields acts ticket_ext_inert selfcheck setup_check checks_own_stop before_start docs "
+    "before_start_required ticket_text "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
     "ticket_panel rule_area".split()
 )
@@ -94,6 +96,23 @@ def _shipped_names() -> tuple[str, ...]:
 
 
 SHIPPED_ADDONS = _shipped_names()
+
+
+def _named_like_page(source: str) -> str | None:
+    """The shipped add-on a person means by the name its page shows ("live" is focus), else None."""
+    if source in SHIPPED_ADDONS:
+        return None
+    try:
+        data = json.loads(
+            (Path(__file__).resolve().parent / "shipped_addons.json").read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return None
+    word = source.strip().lower()
+    return next(
+        (n for n, m in data.items() if str((m.get("dashboard") or {}).get("label", "")).lower() == word),
+        None,
+    )
 
 
 def _marketplace() -> dict[str, dict]:
@@ -898,6 +917,9 @@ def _which_uv() -> str | None:
             install_dirs.append(Path(value))
     install_dirs = [p.resolve() for p in install_dirs]
     cwd = Path.cwd().resolve()
+    # The home folder, or a folder above it, is no project: the person's own tools (winget, scoop, mise, nix,
+    # ~/bin) all live below it, so the planted-uv check is for a project folder only (ORCH-5637).
+    in_project = not home.resolve().is_relative_to(cwd)
     for entry in os.get_exec_path():
         folder = Path(entry)
         # Relative PATH entries must never choose a program from the project.
@@ -908,7 +930,7 @@ def _which_uv() -> str | None:
         if not found:
             continue
         resolved = Path(found).resolve()
-        if resolved.is_relative_to(cwd) and resolved.parent not in install_dirs:
+        if in_project and resolved.is_relative_to(cwd) and resolved.parent not in install_dirs:
             continue
         return found
     return None
@@ -1784,6 +1806,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
     if "min_orch" in m and not (isinstance(m["min_orch"], str) and MIN_ORCH_RE.fullmatch(m["min_orch"])):
         raise _bad('min_orch is a version such as "0.30"')
     _check_selfcheck(m)
+    _check_setup_check(m)
     if "merge_queue" in m:
         q = m["merge_queue"]
         if not isinstance(q, dict) or set(q) != {"read", "add"} or not all(map(_args_ok, q.values())):
@@ -1813,9 +1836,14 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         "ticket_ext_inert",
         "checks_own_stop",
         "before_start",
+        "ticket_text",
     ):
         if not isinstance(m.setdefault(key, False), bool):
             raise _bad(f"{key} is true or false")
+    if "before_start_required" in m:
+        key = m["before_start_required"]
+        if not m["before_start"] or not isinstance(key, str) or not SWITCH_RE.fullmatch(key):
+            raise _bad("before_start_required names one of its own settings and needs before_start = true")
     gi = m.setdefault("gitignore", [])
     ok_gi = (
         isinstance(gi, list)
@@ -1979,6 +2007,16 @@ def command(m: dict, *args: str) -> list[str]:
     if m.get("script"):
         return [sys.executable, "-I", m["script"], *args]
     return [python_of(m), "-P", "-m", m["run"], *args]
+
+
+def load_check(m: dict) -> list[str]:
+    """The command that only loads an add-on's code, the same way `command` starts it (for orch doctor): the
+    package is imported; the one file of an add-on made in a workspace is read and run up to its commands
+    (it has no package to import; ORCH-5455)."""
+    if m.get("script"):
+        code = "import runpy, sys; runpy.run_path(sys.argv[1], run_name='orch_load_check')"
+        return [sys.executable, "-I", "-c", code, m["script"]]
+    return [python_of(m), "-P", "-c", f"import {m['run']}"]
 
 
 def python_of(m: dict | None) -> str:
@@ -2476,6 +2514,22 @@ def _check_selfcheck(m: dict) -> None:
         ):
             raise _bad("a [[selfcheck]] entry needs label, fails and args (the command after orch <name>)")
     m["selfcheck"] = sc
+
+
+def _check_setup_check(m: dict) -> None:
+    """[[setup_check]] of a manifest (ORCH-4729): the add-on's own row in the setup check (setupcheck.py)."""
+    rows = m.get("setup_check", [])
+    if not isinstance(rows, list) or len(rows) > 2:
+        raise _bad("setup_check has at most 2 entries")
+    for row in rows:
+        if (
+            not isinstance(row, dict)
+            or set(row) != {"label", "args"}
+            or not _text_ok(row["label"], 40)
+            or not _args_ok(row["args"])
+        ):
+            raise _bad("a [[setup_check]] entry needs label and args (the command after orch <name>)")
+    m["setup_check"] = rows
 
 
 RUN_CARD_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}|--[a-z][a-z0-9-]{0,30}")
@@ -3145,6 +3199,9 @@ def add(
     if note and note not in _NOTES_SHOWN:  # once per command: init turns on many add-ons in one process
         _NOTES_SHOWN.add(note)
         print(note, file=sys.stderr)
+    meant = _named_like_page(source)
+    if meant and source not in CORE_ADDONS and not any(e["name"] == source for e in registry()):
+        raise Refused(f"The add-on shown as {source} is named {meant}. Turn it on: orch addon add {meant}")
     if project_only:
         if not consented(root, source):
             raise Refused(not_on_message(root, source))
@@ -3341,8 +3398,9 @@ def _remove_skill_folders(root: Path, name: str) -> None:
 
 
 def _run_leave(root: Path, name: str, m: dict) -> tuple[int, str] | None:
-    """`orch <name> leave --json` in its own process: (exit code, stdout), None when it could not run."""
-    env = addon_env(m, {**os.environ, "ORCH_ADDON": name, "ORCH_ROOT": str(root), "ORCH_BIN": orch_bin()})
+    """`orch <name> leave --json` in its own process: (exit code, stdout), None when it could not run. Its
+    output is UTF-8 whatever the code page (_child_env): the line names what it removed (ORCH-5619)."""
+    env = addon_env(m, _child_env(root, name))
     try:
         r = subprocess.run(
             command(m, "leave", "--json"),
@@ -3516,10 +3574,28 @@ def drop_config_table(root: Path, name: str) -> None:
     _write_atomic(p, "".join(out))
 
 
+def _builtin_tier_here(name: str) -> bool:
+    """The add-on on this computer's list is one of orch's own Built in ones, which can be turned off but not
+    removed (ORCH-5452). Not one from a folder, a link or a workspace that has the same name, and not one orch
+    no longer ships (ORCH-1369): those can be removed."""
+    if tier_of(name).get("tier") != "built-in":
+        return False
+    e = next((e for e in registry(ships_check=False) if e["name"] == name), None)
+    return e is not None and e["source"] == "built-in" and not _no_longer_ships(e)
+
+
 def uninstall(root: Path, name: str) -> None:
     """Remove the package from this machine. Refused while it is on in this workspace."""
-    if name in CORE_ADDONS:
-        raise Refused(f"{name} is part of orch. Turn it off here with: orch addon remove {name}")
+    if name in CORE_ADDONS or _builtin_tier_here(name):
+        off = f"orch addon remove {name}"
+        raise Refused(
+            f"{name} is part of orch: you can turn it off, but not remove it. "
+            + (
+                f"Turn it off here with: {off}"
+                if name in listed(root)
+                else f"It is off here already; to turn it off in another workspace, run there: {off}"
+            )
+        )
     if name in active(root):
         raise Refused(f"The {name} add-on is turned on here. Turn it off first: orch addon remove {name}")
     if not installed_here(name):
