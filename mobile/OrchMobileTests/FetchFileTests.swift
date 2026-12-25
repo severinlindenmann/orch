@@ -89,11 +89,13 @@ final class FetchFileTests: XCTestCase {
 
     @MainActor
     private func mockModel() async throws -> (AppModel, MockRelay) {
+        Keychain.delete()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fetch-\(UUID().uuidString)").appendingPathComponent("outbox")
-        addTeardownBlock { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+        addTeardownBlock { Keychain.delete(); try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
         let m = AppModel(useMock: true, session: StubProtocol.session(), voiceMode: .scripted, outboxDirectory: dir,
                          speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
-        let mock = try XCTUnwrap(m.relayClient as? MockRelay)
+        m.openSampleInvite(); await m.connect(phoneName: "T"); await m.finishSetup(allowNotifications: false)   // unpaired, nothing refreshes
+        let mock = try XCTUnwrap(m.mock)
         await mock.seedAwayFiles()
         await m.refresh()
         return (m, mock)
