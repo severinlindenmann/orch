@@ -1163,6 +1163,15 @@ def key_refused(root: Path) -> str | None:
         return None
 
 
+def key_refused_since(root: Path) -> str | None:
+    """When the relay first refused the key (ORCH-5547), for the row on Home."""
+    try:
+        at = _key_refused_path(root).lstat().st_mtime
+    except OSError:
+        return None
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
+
+
 def _set_key_refused(root: Path, text: str | None) -> None:
     """Bookkeeping: never fails the call it belongs to."""
     p = _key_refused_path(root)
