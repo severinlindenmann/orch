@@ -38,7 +38,7 @@ module.exports = {
     await page.getByRole('button', { name: 'Board', exact: true }).click();
     const menu = page.locator(`[data-key="card-menu-${one}"]`);
     await menu.locator('summary').click();
-    await act('ticket.patch', () => menu.getByRole('menuitem', { name: 'Backlog' }).click());
+    await act('ticket.patch', () => menu.getByRole('menuitemradio', { name: 'Backlog' }).click());
     await undo().waitFor({ timeout: 20000 });
     await settled('the board did not move it to Backlog', () => show(one).status === 'open');
     await act('ticket.wait', () => undo().click());
