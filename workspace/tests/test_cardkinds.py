@@ -103,6 +103,7 @@ def test_the_stack_carries_the_look_and_puts_a_question_before_a_result(proj, ru
     done = new_ticket("Write the spring newsletter")
     tickets.set_status(proj, done, "review", "human:tester")
     ask = new_ticket("Book the team lunch")
+    assert run("check", "add", ask, "Book the table", "--by", "agent:x")[0] == 0  # work waits on the answer
     assert (
         run(
             "ask",
@@ -280,6 +281,7 @@ def test_review_list_in_the_terminal_shows_the_same_groups(proj, run, new_ticket
     done = new_ticket("Write the spring newsletter")
     tickets.set_status(proj, done, "review", "human:tester")
     ask = new_ticket("Book the team lunch")
+    assert run("check", "add", ask, "Book the table", "--by", "agent:x")[0] == 0  # work waits on the answer
     assert (
         run(
             "ask",
@@ -299,7 +301,7 @@ def test_review_list_in_the_terminal_shows_the_same_groups(proj, run, new_ticket
     code, out, _ = run("review", "list")
     assert code == 0
     lines = out.splitlines()
-    assert lines[1] == "Holds up work now" and "[Question]" in lines[2]
+    assert lines[1] == "Work waits" and "[Question]" in lines[2]  # ORCH-5059: by what really waits
     assert lines[3] == "Look at the result" and "Write the spring newsletter" in lines[4]
 
 

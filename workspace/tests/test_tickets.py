@@ -1041,6 +1041,29 @@ def test_closed_ticket_lets_an_agent_switch_a_repeat_off_and_nothing_else(proj, 
     assert "automation" not in t.get("ext", {}) and t["status"] == status
 
 
+def test_a_runs_own_notes_make_no_history_line(proj, new_ticket):
+    """ORCH-5040: fields an add-on schema marks x-orch-bookkeeping make no history line; every other
+    change, the same write without that mark or by anyone else, still writes one."""
+    contract = CONTRACTS / "addons" / "automation" / "ext.schema.json"
+    schema = json.loads(contract.read_text(encoding="utf-8"))
+    tid = new_ticket()
+
+    def write(schema=schema, by="agent:automation", **data):
+        t = tickets.ext_set(proj, tid, "automation", json.dumps(data), by, schema=schema)
+        return len(t["history"]), t
+
+    first, _ = write(recurring=True, cron="*/5 * * * *", next_run="2026-11-20T00:00:00Z")
+    for n in range(50):
+        lines, t = write(last_run=f"2026-11-20T01:{n:02d}:00Z", next_run=f"2026-11-20T02:{n:02d}:00Z")
+    assert lines == first and t["ext"]["automation"]["last_run"] == "2026-11-20T01:49:00Z"
+    assert tickets.load(proj, tid)["revision"] == t["revision"] >= 51  # saved: a newer write is still noticed
+    assert write(cron="0 7 * * *", next_run="2026-11-21T07:00:00Z")[0] == first + 1
+    assert write(paused=True)[0] == first + 2
+    assert write(schema=None, last_run="2026-11-21T07:00:00Z")[0] == first + 3
+    assert write(by="human:t", last_run="2026-11-21T08:00:00Z")[0] == first + 4  # only the add-on's own notes
+    assert write(by="agent:claude", next_run="2026-11-22T07:00:00Z")[0] == first + 5
+
+
 def test_closed_ticket_keeps_a_paused_repeat_block_against_an_agent(proj, new_ticket):
     """Removing the whole block of a paused repeat would undo its switch-off: refused for an agent on a
     closed ticket; switching it further off still works, and a person may remove it."""

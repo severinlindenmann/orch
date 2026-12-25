@@ -687,7 +687,7 @@ def _unanswered_elsewhere(root: Path, chat: str | None, new: bool) -> dict | Non
     from orch import chatlist
 
     try:
-        msgs = chatlist.group(chatlist._all(root, 7))
+        msgs = chatlist.group(chatlist._all(root))
     except (OSError, ValueError, Refused):
         return None
     i = next((n for n in range(len(msgs) - 1, -1, -1) if chatlist.is_person(msgs[n])), None)
@@ -864,6 +864,14 @@ def ticket_hint(key: str) -> str:
     return f'This message was written in the ticket\'s chat. Answer there: orch chat reply --ticket {key} "<your answer>"'
 
 
+def input_id(mid: str) -> str:
+    """The id of the queued input that carries the chat line `mid` (p_ and the same 16 characters), so a view
+    that reads both (the ticket's lines, and what was sent to the helper) shows the message once (ORCH-4701).
+    A message sent only to the helper (`orch run send`: Live, a Space) stays with its run on this computer
+    (runs.human_sent) and is never copied into the ticket file: that file goes to sync, copies and exports."""
+    return "p_" + mid.removeprefix("m_")
+
+
 def say_ticket(root: Path, ref: str, text: str, by: str | None = None, by_name: str | None = None) -> dict:
     """A person writes in a ticket's chat (the dashboard Chats page): one chat line on the ticket (theirs, via
     dashboard, with the name they typed if any) and the same words handed to the ticket's helper, as Send to
@@ -889,7 +897,7 @@ def say_ticket(root: Path, ref: str, text: str, by: str | None = None, by_name: 
 
     ticketchats.mark_acted(root, t["id"], line_id=mid)
     runs.pending_add(root, t["id"], "orch", "event", ticket_hint(t.get("key") or t["id"]), "chat")
-    sent = runs_live.send(root, t["id"], who, text)
+    sent = runs_live.send(root, t["id"], who, text, pid=input_id(mid))
     return {"id": mid, "ticket": t["id"], "key": t.get("key") or t["id"], "send": sent}
 
 
@@ -1232,7 +1240,7 @@ def _with_chats(root: Path, msgs: list[dict]) -> list[dict]:
         rated = {}
     if not all(m.get("chat") for m in msgs):
         try:
-            of = {m["id"]: m["chat"] for m in chatlist.group(chatlist._all(root, 7))}
+            of = {m["id"]: m["chat"] for m in chatlist.group(chatlist._all(root))}
         except (OSError, ValueError, Refused):
             of = {}
         msgs = [m if m.get("chat") or m.get("id") not in of else {**m, "chat": of[m["id"]]} for m in msgs]
@@ -1402,7 +1410,7 @@ HELPER_COMMANDS = {
     ("run", "argv"): ("run", {"ticket", "agent", "session"}, ("ticket",)),
     ("run", "event"): ("run", {"ticket", "kind", "run", "session_id"}, ("ticket",)),
 }
-_NO_DEST = {"cmd", "sub", "json", "wsub", "func"}
+_NO_DEST = {"cmd", "sub", "sub_dest", "json", "wsub", "func"}  # sub_dest: set by cli's parser, never typed
 _PHONE_TARGET = re.compile(r"phones|ph_[a-z0-9]{10}")
 
 
@@ -1845,17 +1853,26 @@ def dm_send(
             if not old or old.get("by") != "you" or old.get("state") != "failed":
                 raise Refused("Only a failed message can be retried.")
             data["messages"].remove(old)
+            from orch import relay_view
+
+            relay_view.forget_not_sent(root, old.get("relay_id"))  # ORCH-5122: its line is gone, not doubled
         data["messages"].append(entry)
         data["read"] = entry["id"]  # whoever writes has read what came before
         tell = _dm_tell_read(data)
         _dm_write(root, ws, data)
     try:
-        sent = relay.send_text(root, ws, text)
+        # ORCH-5124: a person wrote it (checked above), also when the dashboard runs this command for them
+        # with no terminal: the text says so (body.via), and the other side keeps it a chat line
+        sent = relay.send_text(root, ws, text, via=tickets.PERSON_VIA)
         entry["relay_id"] = sent["id"]
         if sent.get("sent") is True:
             entry["state"] = "delivered"
     except Exception as exc:  # Once saved, return the message even if sending fails.
         entry.update(state="failed", error=relay.clean_untrusted(str(exc), 200))
+        if isinstance(mid := getattr(exc, "message_id", None), str):
+            entry["relay_id"] = (
+                mid  # ORCH-5122: the relay refused it: the same message in the relay's records
+            )
     _dm_read_told(root, ws, tell)
     with contextlib.suppress(Exception):
         with tickets._locked(root, "chat"):

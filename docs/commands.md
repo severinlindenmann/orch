@@ -36,6 +36,7 @@ get it.
 | `ok <name> --seen <version>` | Gives the OK. `list` shows the version | A person |
 | `signin <name>` | Signs in once for every helper tool. `--token` pastes a key instead; `--start` and `--finish` sign in from another device | A person |
 | `signout <name>` | Forgets the sign-in | A person |
+| `log` | Which helper used which tool of a server, newest last. `--ticket`, `--server` and `--last <number>` narrow it (default: the last 50) | Anyone |
 
 ```sh
 $ orch mcp add docs --url https://example.com/mcp
@@ -166,6 +167,11 @@ $ orch private status
 
 Tokens per model, helper time, cost at list price and the tickets that used the most. It only reads tickets. There are
 no subcommands. `--days` sets how far back (default 30).
+
+A conversation that worked on several tickets is split between them, step by step, so the sum stays the real one; a
+ticket no longer shows the whole conversation's cost. Helper time is working time: pauses over 5 minutes are left
+out, so a live session left open over night does not count as work. Conversations a fresh start replaced on the same
+ticket are counted too. The dashboard's Time · cost column and the ticket page read the same numbers.
 
 ```sh
 $ orch tokens --days 7

@@ -268,10 +268,10 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX IF NOT EXISTS fed_log_at ON fed_log(at);",
     )?;
     // ORCH-3728: a Remove note their relay did not get yet (sent again by `retry_notes`)
-    let _ = c.execute("ALTER TABLE partners ADD COLUMN pending_note TEXT", []);
+    crate::store::add_column(c, "partners", "pending_note TEXT")?;
     // ORCH-5026: the same for pause and resume (due since `note_due_at`) and for our accept (due since `accept_due_at`)
-    let _ = c.execute("ALTER TABLE partners ADD COLUMN note_due_at INTEGER", []);
-    let _ = c.execute("ALTER TABLE partners ADD COLUMN accept_due_at INTEGER", []);
+    crate::store::add_column(c, "partners", "note_due_at INTEGER")?;
+    crate::store::add_column(c, "partners", "accept_due_at INTEGER")?;
     Ok(())
 }
 
@@ -988,19 +988,6 @@ pub(crate) fn window(
     e.1 <= limit
 }
 
-/// The address a per-source cap counts: an IPv6 address by its /64 (one host holds a whole /64), IPv4 as it is.
-fn source_key(addr: &str) -> String {
-    match addr.parse::<std::net::IpAddr>().map(|a| a.to_canonical()) {
-        // an IPv4 address written as IPv6 (::ffff:a.b.c.d) is that IPv4 address
-        Ok(std::net::IpAddr::V6(v6)) => {
-            let s = v6.segments();
-            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
-        }
-        Ok(v4) => v4.to_string(),
-        Err(_) => addr.to_string(),
-    }
-}
-
 static SHARED: std::sync::OnceLock<Minutes> = std::sync::OnceLock::new();
 static SOURCE: std::sync::OnceLock<Minutes> = std::sync::OnceLock::new();
 static SOURCE_REFUSED: std::sync::OnceLock<Minutes> = std::sync::OnceLock::new();
@@ -1056,7 +1043,7 @@ async fn fed_gate(
         .extensions()
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
         .map(|c| c.0);
-    let source = source_key(&crate::signin_pages::client_addr(peer, req.headers()));
+    let source = addr_group(&crate::signin_pages::client_addr(peer, req.headers()));
     let over = !window(
         &SOURCE_REFUSED,
         relay,
@@ -2381,13 +2368,13 @@ mod tests {
         );
         assert_eq!(W.get().unwrap().lock().unwrap().1.len(), WINDOW_KEYS_MAX);
         assert!(!window(&W, "r", "0", 1, 1), "a known key still counts");
-        assert_eq!(source_key("::ffff:203.0.113.7"), "203.0.113.7");
+        assert_eq!(addr_group("::ffff:203.0.113.7"), "203.0.113.7");
         assert_eq!(
-            source_key("2001:db8:1:2:aaaa::1"),
-            source_key("2001:db8:1:2:bbbb::9")
+            addr_group("2001:db8:1:2:aaaa::1"),
+            addr_group("2001:db8:1:2:bbbb::9")
         );
-        assert_ne!(source_key("2001:db8:1:2::1"), source_key("2001:db8:1:3::1"));
-        assert_eq!(source_key("203.0.113.7"), "203.0.113.7");
+        assert_ne!(addr_group("2001:db8:1:2::1"), addr_group("2001:db8:1:3::1"));
+        assert_eq!(addr_group("203.0.113.7"), "203.0.113.7");
     }
 
     /// ORCH-3988: a call refused before it went out (address not allowed, name not found) is told apart from one

@@ -1,0 +1,16 @@
+{
+  "schema": "orch.addon-view/1",
+  "generated_at": "2026-12-23T10:00:00Z",
+  "blocks": [
+    {
+      "type": "meter",
+      "items": [
+        {
+          "label": "Ink",
+          "value": 1,
+          "max": 0
+        }
+      ]
+    }
+  ]
+}
