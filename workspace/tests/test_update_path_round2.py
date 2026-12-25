@@ -1,4 +1,5 @@
-"""The release and update path, second round of bugs found by reading (each test fails without its fix)."""
+"""The release and update path, second round of bugs found by reading (each test fails without its fix;
+the release keeper's own case is in test_releasekeeper.py)."""
 
 from __future__ import annotations
 
@@ -7,11 +8,9 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from test_releasekeeper import DEV, MAIN, ROLLUP_DONE, RUN_URL, UN3, gate, go, pr
 
 from orch import addons, autoupdate, pagelaunch, relay, updateinfo, updaterequest
 from orch import home as orch_home
-from orch import releasekeeper as rk
 
 OLD, NEW = "a" * 40, "b" * 40
 RELEASE_34 = ["Merge pull request #9 from u/release/part34\n\nRelease 34: helpers start again"]
@@ -138,57 +137,3 @@ def test_without_a_request_an_unknown_version_starts_nothing(asked):
     calls = []
     assert autoupdate.tick(asked.root, lambda: calls.append(1) or 1, now=time.time()) == "current"
     assert calls == []
-
-
-# ---- 5. the release keeper: a check's older failed try does not count once its newest try passed
-
-
-def _check(name, conclusion, started, run_id):
-    return {
-        "name": name,
-        "status": "COMPLETED",
-        "conclusion": conclusion,
-        "startedAt": started,
-        "detailsUrl": RUN_URL.format(run_id),
-    }
-
-
-OLD_RED = _check("flaky", "FAILURE", "2026-11-17T01:00:00Z", 11)
-NEW_GREEN = _check("flaky", "SUCCESS", "2026-11-17T02:00:00Z", 11)
-
-
-def test_failed_checks_reads_the_newest_try_of_each_check():
-    assert rk.checks_green([OLD_RED, NEW_GREEN, ROLLUP_DONE]) == "green"
-    assert rk.failed_checks([OLD_RED, NEW_GREEN, ROLLUP_DONE]) == []
-    assert rk.failed_checks([NEW_GREEN, OLD_RED, ROLLUP_DONE]) == []  # whatever the order
-    still = _check("broken", "FAILURE", "2026-11-17T02:00:00Z", 12)
-    assert rk.failed_checks([OLD_RED, NEW_GREEN, still]) == ["broken"]
-
-
-def test_the_red_ticket_names_only_the_checks_that_are_still_red(tmp_path, capsys):
-    """A flaky check went green on its second try, another one stayed red: the ticket (and the exception
-    the keeper records for a linked fix) named both."""
-    still = _check("broken", "FAILURE", "2026-11-17T02:00:00Z", 12)
-    st = {"release": dict(gate(), reran={"runs": ["11", "12"], "at": "2000-01-01T00:00:00Z"})}
-    out = go(
-        tmp_path,
-        capsys,
-        state=st,
-        open_release={"number": 9031},
-        prs=pr(checks=[OLD_RED, NEW_GREEN, still, ROLLUP_DONE]),
-        heads={"develop": DEV, "main": MAIN, "unreleased": UN3},
-    )
-    assert out["did"] == ["ticket:Release 31 checks are red: broken"]
-
-
-def test_a_release_merged_after_a_green_second_try_has_no_proof_gap(tmp_path, capsys):
-    """Merged while the keeper still watched its checks: "red checks with no recorded exception: flaky" was
-    written on the role ticket although the check's newest try had passed."""
-    out = go(
-        tmp_path,
-        capsys,
-        state={"release": gate()},
-        open_release=None,
-        prs=pr("MERGED", checks=[OLD_RED, NEW_GREEN, ROLLUP_DONE]),
-    )
-    assert not any("no recorded exception" in text for text in out["did"] + out["lines"]), out

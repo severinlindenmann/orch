@@ -263,9 +263,9 @@ def test_a_second_page_request_during_the_restart_gets_the_restarting_page_too(m
     import threading
 
     _reset(monkeypatch, [("v2",)])
-    gate = threading.Event()
+    held = threading.Event()
     checks = []
-    monkeypatch.setattr(selfupdate, "_runs_new_code", lambda: checks.append(1) or gate.wait(5) and False)
+    monkeypatch.setattr(selfupdate, "_runs_new_code", lambda: checks.append(1) or held.wait(5) and False)
 
     class H:
         def __init__(self):
@@ -282,7 +282,7 @@ def test_a_second_page_request_during_the_restart_gets_the_restarting_page_too(m
         assert selfupdate.answer(h) is True  # still restarting: the same page, which reloads by itself
         assert [b"restarting" in body for body in h.sent] == [True, True]
     finally:
-        gate.set()
+        held.set()
         selfupdate._state["thread"].join(5)
     assert checks == [1]  # one restart, however many requests
     selfupdate._cache["at"] = -1e9
