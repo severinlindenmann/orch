@@ -59,3 +59,20 @@ def test_counts_carry_the_places_the_limit_counts(monkeypatch, tmp_path):
 
     monkeypatch.setattr(runs_live, "places", broken)
     assert load_places(tmp_path) is None
+
+
+def test_a_list_row_says_which_pull_requests_are_not_merged_yet(ws):
+    """ORCH-5893: a row has no links, and Mark Done on it asks first while a pull request is open."""
+    url = "https://github.com/acme/app/pull/12"
+    t = {
+        "id": "t_aaaaaa",
+        "title": "Fix",
+        "status": "review",
+        "refs": [{"kind": "github-pr", "url": url, "status": "ready to merge"}],
+        "unmerged": {"count": 9, "text": "stored by hand"},
+    }
+    row = data.slim_row(data._shape_ticket(ws, None, dict(t), {}, from_file=False))
+    assert "refs" not in row
+    assert row["unmerged"] == {"count": 1, "text": "pull request #12 is not merged yet"}
+    for change in ({"status": "done"}, {"refs": [{**t["refs"][0], "status": "merged"}]}):
+        assert "unmerged" not in data._shape_ticket(ws, None, {**t, **change}, {}, from_file=False)

@@ -4,8 +4,8 @@
 # Web app switch, sign-out), clickthrough.mjs (the page itself), screens.mjs, install.mjs and more.mjs (step 4: read
 # aloud, groups, team chat, Start, the viewer with comment pins, location) walk.mjs (the release walk: an Android
 # phone, a desktop, a shared computer; ORCH-4144) places.mjs (Your workspaces, ORCH-4249) and history.mjs
-# (earlier chats after a new sign-in, ORCH-4940) and badline.mjs (a bad line and a killed relay, with its own relay).
-# ONLY=webapp runs one of them.
+# (earlier chats after a new sign-in, ORCH-4940), updates.mjs (what shows after an update, ORCH-5602) and badline.mjs (a
+# bad line and a killed relay, with its own relay). ONLY=webapp runs one of them.
 #
 #   relay/tests/browser-page/run.sh [path/to/orch-relay]     default: relay/target/debug/orch-relay
 #
@@ -46,8 +46,10 @@ curl -fs "$PUB/health" > /dev/null || { echo "the relay did not answer on $PUB/h
 # ORCH-4140: the web app's sign-in and switch first (webapp.mjs), then the page itself (clickthrough.mjs).
 # the screens' rules first: plain cases, no browser (contracts/vectors/web-app-rules-v1.json)
 node --test "$here/../../web/app/rules.test.js"
+# the feed's folding against the contract's own cases (ORCH-5602)
+node --test "$here/../../web/app/feed.test.js"
 # the worker's push check (ORCH-4142): plain cases, no browser
 node --test "$here/../../web/sw.test.js"
 # no word is lost to a bad line, a wrong clock or a reload (ORCH-5839), no browser
 node --test --test-timeout=20000 --test-force-exit "$here/../web-app-words.test.cjs"
-for s in ${ONLY:-webapp clickthrough screens install more walk places continue history chat badline}; do node "$here/$s.mjs"; done
+for s in ${ONLY:-webapp clickthrough screens install more walk places continue history chat updates badline}; do node "$here/$s.mjs"; done

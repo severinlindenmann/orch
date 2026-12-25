@@ -306,7 +306,7 @@
     openFromHash();
     const me = await meWeb();
     if (me && me.kind === 'web') return startWeb(me, false);
-    if (me === OFFLINE && hadWeb()) return startOffline();
+    if (me === OFFLINE && keptWeb()) return startOffline();
     if (DEV && !DEV.web) { await startApp(false); return oldLinkNote(); }
     if (hadWeb()) return cut();
     setState(hadInvite ? 'used' : 'signin');
