@@ -8,7 +8,7 @@ import pytest
 from fakes import WS
 from test_ticket_view import PHONE
 
-from orch import inbox_sorted, relay, runs, ticketindex, tickets
+from orch import inbox_sorted, phone_view, relay, runs, ticketindex, tickets
 
 M = "m_n3wt1cket000a001"
 
@@ -146,7 +146,7 @@ def test_a_text_that_came_between_two_waits_does_not_wait_for_the_work_in_betwee
     )
     monkeypatch.setattr(relay, "apply_allow_answers", lambda root: order.append("answers") or [])
 
-    def views(root):
+    def views(root, between):
         order.append("views")
         conn.inbox.append(text_msg("m_n3wt1cket000b002"))
 
@@ -199,3 +199,22 @@ def test_how_often_one_new_ticket_looks_through_all_tickets(proj, new_ticket, co
     relay._phone_text(proj, text_msg())
     assert len(acks(conn)) == 1
     assert len(looks) <= 7
+
+
+def test_a_text_that_comes_while_the_phones_pages_are_made_is_taken_between_them(proj, conn, monkeypatch):
+    """That step alone takes over 3 seconds with 10,000 tickets (the Review cards most of it)."""
+    order = []
+    real = relay._phone_text
+    monkeypatch.setattr(
+        relay, "_phone_text", lambda root, m, f=False: order.append("text") or real(root, m, f)
+    )
+
+    def light(root):
+        order.append("light")
+        conn.inbox.append(text_msg())
+
+    monkeypatch.setattr(phone_view, "sync_light", light)
+    monkeypatch.setattr(phone_view, "sync_cards", lambda root: order.append("cards"))
+    monkeypatch.setattr(relay, "send_working", lambda root: order.append("working"))
+    relay.since(proj, 0, 0)
+    assert order[:3] == ["light", "text", "cards"]

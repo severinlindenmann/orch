@@ -5125,18 +5125,24 @@ def sync_groups(root: Path) -> None:
         chat_groups.sync(root)
 
 
-def sync_phone_views(root: Path) -> None:
-    """Best effort: task changes of tickets the phone follows go out quietly (phone_view.sync)."""
+def sync_phone_views(root: Path, between=lambda: None) -> None:
+    """Best effort: task changes of tickets the phone follows go out quietly (phone_view.sync). `between` runs
+    between the parts that take long with many tickets (since: a phone's text does not wait for them)."""
     from orch import phone_view
 
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         phone_view.sync_loads(root)  # ORCH-3541: a ticket the person opened on the phone goes first
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         phone_view.sync_open(root)
+        between()
         phone_view.sync(root)
+        between()
         phone_view.sync_light(root)
+        between()
         phone_view.sync_reviews(root)
+        between()
         phone_view.sync_cards(root)
+        between()
         sync_closed(root)
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         send_working(root)
@@ -7918,9 +7924,19 @@ def since(root: Path, seq: int, wait: int = 0) -> dict:
     The journal is a hint: the flags come from the saved message file and the local state."""
     warning = None
     phones = not no_phone(root)  # without one there is no text to look for between the steps
-    for step in (apply_allow_answers, apply_request_answers, sync_phone_views, sync_groups):
-        # each step can take seconds with many tickets: a phone's text never waits for all of them (ORCH-5826)
+
+    def look() -> None:
+        nonlocal phones
         phones = phones and _texts_now(root)
+
+    # each step can take seconds with many tickets: a phone's text never waits for all of them (ORCH-5826)
+    for step in (
+        apply_allow_answers,
+        apply_request_answers,
+        lambda r: sync_phone_views(r, look),
+        sync_groups,
+    ):
+        look()
         with contextlib.suppress(Refused, OSError):
             step(root)
     try:
