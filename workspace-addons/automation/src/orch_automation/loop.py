@@ -191,7 +191,7 @@ def script_worked(root: Path, tid: str, name: str) -> None:
             and not text.startswith(FAILED)
             and (alone or re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", text))
         ):
-            orchcli.call(root, "ask", tid, "--take-back", str(q.get("id")), SCRIPT_WORKED)
+            orchcli.take_back(root, t, q, SCRIPT_WORKED)
 
 
 def script_of(t: dict | None) -> str | None:
@@ -568,7 +568,7 @@ class Scheduler:
                     and asked is not None
                     and asked < last
                 ):
-                    orchcli.call(self.root, "ask", t["id"], "--take-back", str(q.get("id")), WORKED_SINCE)
+                    orchcli.take_back(self.root, t, q, WORKED_SINCE)
 
     def close_held(self, now: datetime) -> None:
         """ORCH-4353: an open automation:failure question asked for a held start (by a loop before this rule) is
@@ -582,10 +582,7 @@ class Scheduler:
             for q in self.own_questions(
                 t, answered=False, words=lambda x: isinstance(x, str) and x.startswith(HELD_WORDS)
             ):
-                if (
-                    orchcli.call(self.root, "ask", t["id"], "--take-back", str(q.get("id")), HELD_OVER)
-                    is not None
-                ):
+                if orchcli.take_back(self.root, t, q, HELD_OVER) is not None:
                     update_state(self.root, t["id"], **{HELD: fmt(now)})
 
     def held_starts(self, now: datetime, skip: list[str]) -> list[str]:
@@ -632,10 +629,7 @@ class Scheduler:
         started = []
         for t in read_tickets(self.root):
             for q in self.own_questions(t, answered=False, words=paused_cause):
-                if (
-                    orchcli.call(self.root, "ask", t["id"], "--take-back", str(q.get("id")), PAUSE_OVER)
-                    is None
-                ):
+                if orchcli.take_back(self.root, t, q, PAUSE_OVER) is None:
                     continue  # not closed: look again next pass
                 may = t["status"] in OPEN and t["id"] not in started and self.may_start(t)
                 if may and self.start_due(t["id"], "automation runs again", now) == "started":
@@ -695,6 +689,8 @@ class Scheduler:
         """Answered automation:failure questions: 'Try again' = one run. The id is saved first, so never twice."""
         started = []
         for t in read_tickets(self.root):
+            if orchcli.closed_to_loop(t):
+                continue  # the answer cannot be marked as acted on: core refuses it (ORCH-5916)
             sched = (t.get("ext") or {}).get("automation") or {}
             acted = [a for a in sched.get("acted") or [] if isinstance(a, str)]
             for q in self.own_questions(t, answered=True, skip=acted):

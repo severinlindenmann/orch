@@ -725,7 +725,7 @@ def settle_allowed(root: Path, only: str | None = None, rows: list[dict] | None 
                 f"The script did not run: {why}",  # Try again was chosen before the allow
                 f"A script did not run: {name}: {why}",  # the same for a group
             ):
-                done = orchcli.call(root, "ask", tid, "--take-back", str(q["id"]), ALLOWED)
+                done = orchcli.take_back(root, t, q, ALLOWED)
                 settled = settled or done is not None
         except Exception as error:  # noqa: BLE001 - one ticket never stops the pass or the allow
             print(f"{tid}: allow card: {type(error).__name__}: {error}", flush=True)
