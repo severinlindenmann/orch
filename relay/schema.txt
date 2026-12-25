@@ -489,6 +489,8 @@ subscribers.push_state
 subscribers.push_url
 subscribers.token_hash
 subscribers.workspaces
+talk_limits.a
+talk_limits.b
 ticket_snaps.light
 ticket_snaps.rev
 ticket_snaps.seq
