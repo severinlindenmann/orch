@@ -135,3 +135,7 @@ test('each tab has its own address, so a link and Back work', async () => {
   const at = new RegExp(/const managerAt = \/(.+)\/\.exec\(hash\)/.exec(app)[1]);
   assert.equal(at.exec('#manager/cost')[1], 'cost'); assert.equal(at.exec('#manager')[1], undefined); assert.equal(at.exec('#manager/x'), null);
 });
+
+test('the report on Home says nothing about questions when it has none: Home may still need the person for others', () => {
+  assert.equal(text(key(page(view({done:1})).managerReport(), 'manager-words')), 'Did 1 thing in the last day. $1.03 of $6.00 used today.');
+});

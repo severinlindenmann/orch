@@ -166,7 +166,7 @@ function managerReport() {
   managerFresh();
   const d = mgUi.data?.on ? mgUi.data : null, n = mgArr(d?.needs).length;
   const words = !d ? 'Reading…' : d.state === 'stopped' ? 'It stopped at ' + mgStamp(d.since) + '. Nothing is looked after until it runs again.' : d.state === 'paused' ? 'It is paused with all automation here.'
-    : (d.done ? 'Did ' + d.done + (d.done === 1 ? ' thing' : ' things') + ' in the last day.' : 'Nothing to do in the last day.') + ' ' + (n ? n + (n === 1 ? ' question waits' : ' questions wait') + ' for you.' : 'Nothing needs you.')
+    : (d.done ? 'Did ' + d.done + (d.done === 1 ? ' thing' : ' things') + ' in the last day.' : 'Nothing to do in the last day.') + (n ? ' ' + n + (n === 1 ? ' question waits' : ' questions wait') + ' for you.' : '')
       + (d.cost.state === 'full' ? ' The limit of $' + d.cost.limit + ' for today is reached.' : d.cost.limit ? ' ' + mgUsd(d.cost.used) + ' of ' + mgUsd(d.cost.limit) + ' used today.' : '');
   return h('section', {className:'card home-card', 'data-key':'manager-card'},
     h('header', {className:'card-h'}, h('h2', {}, MG_NAME), h('span', {className:'grow'}), h('a', {className:'btn ghost sm', href:'#manager', 'data-key':'manager-open'}, 'Open →')),
