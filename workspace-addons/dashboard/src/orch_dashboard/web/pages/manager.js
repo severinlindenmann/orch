@@ -8,7 +8,7 @@ const MG_STALE_MS = 20000;
 const MG_NAME = 'Manager';
 const MG_LIMITS = [0, 1, 2, 4, 6, 10, 20];
 const MG_TABS = [['tasks', 'Tasks'], ['did', 'What it did'], ['cost', 'Cost']];
-const mgUi = {data:null, at:0, loading:false, again:false, failed:false, tab:'tasks', open:new Set(), busy:new Set(), timer:0};
+const mgUi = {data:null, at:0, loading:false, again:false, failed:false, open:new Set(), busy:new Set(), timer:0};
 const mgArr = v => Array.isArray(v) ? v : [];
 const mgUsd = n => '$' + (Number(n) || 0).toFixed(2);
 const mgClock = iso => window.UI?.clock ? window.UI.clock(iso) : '';
@@ -65,8 +65,9 @@ function mgDidWhy(r) {
 }
 
 // ---- parts
-const mgSwitch = d => h('div', {className:'mgr-onoff'}, h('span', {className:'switch-text', 'aria-hidden':'true'}, d.on ? 'On' : 'Off'),
-  h('button', {type:'button', className:'switch', role:'switch', 'aria-label':MG_NAME, 'aria-checked':String(d.on === true), 'data-mgr':'on', 'data-key':'mgr-switch', disabled:mgUi.busy.has('on')}));
+const mgSwitch = d => h('div', {className:'mgr-onoff'},
+  h('button', {type:'button', className:'switch', role:'switch', 'aria-label':MG_NAME, 'aria-checked':String(d.on === true), 'data-mgr':'on', 'data-key':'mgr-switch', disabled:mgUi.busy.has('on')}),
+  h('span', {className:'switch-text', 'aria-hidden':'true'}, d.on ? 'On' : 'Off'));
 function mgBar(cost) {
   const pct = cost.limit ? Math.min(100, Math.round(cost.used / cost.limit * 100)) : 0;
   return h('progress', {max:'100', value:String(pct), 'aria-label':mgUsd(cost.used) + ' of ' + mgUsd(cost.limit) + ' used today'});
@@ -148,8 +149,8 @@ function managerPage() {
   const live = typeof liveAddon === 'function' && liveAddon();
   const notice = mgNotice(d), needs = mgArr(d.needs), filled = !String(notice?.innerHTML || '').includes('btn primary');
   const tile = (key, label, ...value) => h('div', {className:'stat-tile', 'data-key':'mgr-n-' + key}, h('span', {className:'stat-label'}, label), ...value);
-  const tab = MG_TABS.some(([k]) => k === mgUi.tab) ? mgUi.tab : 'tasks';
-  return fragment(heading(MG_NAME, mgSub(d), {actions:[live ? h('button', {type:'button', className:'btn outline', 'data-mgr':'talk', 'data-key':'mgr-talk', disabled:mgUi.busy.has('talk')}, mgUi.busy.has('talk') ? 'Opening…' : 'Talk to it') : null, mgSwitch(d)]}), notice,
+  const tab = route().tab || 'tasks';
+  return fragment(heading(MG_NAME, mgSub(d), {actions:fragment(live ? h('button', {type:'button', className:'btn outline', 'data-mgr':'talk', 'data-key':'mgr-talk', disabled:mgUi.busy.has('talk')}, mgUi.busy.has('talk') ? 'Opening…' : 'Talk to it') : null, mgSwitch(d))}), notice,
     h('div', {className:'mgr-stats' + (d.on ? '' : ' is-off'), 'data-key':'mgr-stats'},
       tile('needs', 'Needs you', h('span', {className:'stat-value'}, String(needs.length))),
       tile('done', 'Done lately', h('span', {className:'stat-value'}, String(d.done || 0))),
@@ -185,7 +186,7 @@ async function mgAct(lock, op, args, done = '') {
 async function mgClick(b) {
   const k = b.dataset.mgr, d = mgUi.data, task = b.dataset.task;
   if (k === 'retry') return managerLoad(true);
-  if (k === 'tab') { mgUi.tab = b.dataset.tab; render(); return document.getElementById('mgr-tab-' + mgUi.tab)?.focus({preventScroll:true}); }
+  if (k === 'tab') { location.hash = '#manager' + (b.dataset.tab === 'tasks' ? '' : '/' + b.dataset.tab); return document.getElementById('mgr-tab-' + b.dataset.tab)?.focus({preventScroll:true}); }
   if (k === 'open') { if (!mgUi.open.delete(task)) mgUi.open.add(task); return render(); }
   if (k === 'talk') {
     if (mgUi.busy.has('talk')) return null;

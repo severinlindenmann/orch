@@ -21,7 +21,7 @@ const demoData = {
   cost:{limit:demoState === 'no-ai' ? 0 : 6, used:demoState === 'no-ai' ? 0 : demoState === 'full' ? 6 : 1.03, by_task:{low:0.42, chat:0.61}, runs:4, blind:false, state:demoState === 'no-ai' ? 'off' : demoState === 'full' ? 'full' : 'ok'}
 };
 const snapshot = false, state = {settings:{manager_on:demoData.on}};
-const clean = v => String(v), href = () => '../ticket/ticket.html', route = () => ({kind:'manager'}), liveAddon = () => ({name:'focus'});
+const clean = v => String(v), href = () => '../ticket/ticket.html', route = () => ({kind:'manager', tab:location.hash.split('/')[1] || (location.hash ? 'tasks' : demoQuery.get('tab') || 'tasks')}), liveAddon = () => ({name:'focus'});
 function h(tag, attrs = {}, ...kids) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) if (v != null) { if (['className', 'disabled', 'hidden'].includes(k)) node[k] = v; else node.setAttribute(k, String(v)); }
@@ -29,7 +29,7 @@ function h(tag, attrs = {}, ...kids) {
   return node;
 }
 function fragment(...kids) { const f = document.createDocumentFragment(); f.append(...kids.flat(Infinity).filter(x => x != null && x !== false)); return f; }
-const heading = (title, text, {actions} = {}) => window.UI.pageTop({title, text, actions});
+const heading = (title, text, {actions} = {}) => window.UI.pageTop({title, text, actions:actions ? [actions] : []});
 const skeletonFor = () => window.UI.state({kind:'loading'});
 function render() { document.getElementById('content').replaceChildren(managerPage()); }
 async function act(op, args) {  // what the click would change, here only on the demo data
@@ -43,4 +43,5 @@ async function act(op, args) {  // what the click would change, here only on the
   return {ok:true};
 }
 window.fetch = async () => { if (demoState === 'loading') return new Promise(() => {}); if (demoState === 'error') return {ok:false, status:503}; return {ok:true, json:async () => demoData}; };
-window.managerDemo = () => { mgUi.tab = demoQuery.get('tab') || 'tasks'; managerLoad(); render(); };
+window.addEventListener('hashchange', render);
+window.managerDemo = () => { managerLoad(); render(); };

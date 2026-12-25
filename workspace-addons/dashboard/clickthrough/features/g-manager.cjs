@@ -38,7 +38,7 @@ module.exports = {
     await k('mgr-tab-cost').click();
     await act('manager.limit', () => k('mgr-limit').selectOption('4'));
     await reload();
-    await k('mgr-tab-cost').click();
+    must((await k('mgr-tab-cost').getAttribute('aria-selected')) === 'true', 'a reload left the Cost tab');
     must((await k('mgr-limit').inputValue()) === '4', 'the limit did not stay at $4');
     must(/of \$4\.00/.test(await k('mgr-n-used').innerText()), 'Used today does not show the limit');
     await shot?.('cost');

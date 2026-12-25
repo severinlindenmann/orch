@@ -579,7 +579,8 @@ function pageRoute() {
   // Rules (ORCH-4334, pages/rules.js): one timeline of who changed what helpers may do
   if (hash === '#rules' && !snapshot && typeof rulesPage === 'function') return {kind:'rules', hash:'#rules'};
   // Manager (ORCH-4697, pages/manager.js): what it looks after, what needs you, what it used
-  if (hash === '#manager' && typeof managerPage === 'function' && mgOffered()) return {kind:'manager', hash:'#manager'};
+  const managerAt = /^#manager(?:\/(did|cost))?$/.exec(hash);  // each tab has its own address, as the Inbox's views
+  if (managerAt && typeof managerPage === 'function' && mgOffered()) return {kind:'manager', hash:'#manager', tab:managerAt[1] || 'tasks'};
   const spaceAt = /^#space\/(s_[a-z0-9]{6,16})(?:\/(files|links|review|chat))?$/.exec(hash);  // Chat: ORCH-4227, pages/spacechat.js
   if (spaceAt && !snapshot && typeof spacePage === 'function') {
     const rest = spaceAt[2] === 'review' ? (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term)=/.test(p)).join('&') : '';

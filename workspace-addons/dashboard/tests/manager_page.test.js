@@ -16,17 +16,17 @@ const view = (more = {}) => ({on:true, state:'running', since:'2026-12-22T06:00:
 const NEED = {ticket:'t_abc123', key:'A-7', question:'q_1', digest:'d'.repeat(64), text:'Move “Price list”?', why:'Only 1 ticket is ready.', facts:[], options:['Move it', 'Not now'], task:'low'};
 
 function page(data, {settings = {manager_on:true}, live = true, answer = {ok:true}} = {}) {
-  const sent = [], toasts = [], on = {};
+  const sent = [], toasts = [], on = {}, at = {kind:'manager'};
   const h = (tag, attrs = {}, ...kids) => ({tag, attrs:attrs || {}, kids:kids.flat(Infinity).filter(k => k != null && k !== false)});
   const c = vm.createContext({console, Date, Math, Number, String, Promise, h, fragment:(...k) => h('fragment', {}, k), clean:v => v, snapshot:false, state:{settings},
-    href:id => '#ticket/' + id, heading:(t, sub, o = {}) => h('header', {}, h('h1', {}, t), h('p', {}, sub), o.actions || []), skeletonFor:() => h('div', {className:'skeleton'}),
-    route:() => ({kind:'manager'}), render() {}, liveAddon:() => live ? {name:'focus'} : null, setInterval:() => 1, clearInterval() {},
+    href:id => '#ticket/' + id, heading:(t, sub, o = {}) => { assert.ok(!Array.isArray(o.actions), 'heading() takes one node: a list is printed as text'); return h('header', {}, h('h1', {}, t), h('p', {}, sub), o.actions); }, skeletonFor:() => h('div', {className:'skeleton'}),
+    route:() => at, location:{hash:'#manager'}, render() {}, liveAddon:() => live ? {name:'focus'} : null, setInterval:() => 1, clearInterval() {},
     fetch:async () => ({ok:true, json:async () => data}), act:async (op, args) => { sent.push([op, args]); return answer; },
     window:{orch:{toast:(t, k) => toasts.push([t, k])}, UI:{clock:v => v.slice(11, 16), stamp:v => 'today ' + v.slice(11, 16), pageNotice:o => h('div', {className:'notice', 'data-key':o.dataKey}, o.what, ' ', o.still, o.action), pageEmpty:o => h('section', {'data-key':o.dataKey}, o.title)}},
     document:{hidden:false, getElementById:() => null, addEventListener:(k, f) => { on[k] = f; }}});
   vm.runInContext(src + '\n;globalThis.api = {mgUi, managerPage, managerReport, mgClick, managerLoad};', c);
   c.api.mgUi.data = data; c.api.mgUi.at = Date.now();
-  return {...c.api, sent, toasts, on, c};
+  return {...c.api, sent, toasts, on, c, at};
 }
 const all = (n, f) => !n || typeof n !== 'object' ? [] : [...(f(n) ? [n] : []), ...n.kids.flatMap(k => all(k, f))];
 const text = n => typeof n === 'object' ? n.kids.map(text).join('') : String(n);
@@ -91,7 +91,7 @@ test('off, stopped, paused, no limit and the reached limit each say so with the 
 test('what it did: the reason, Undo once, what it would do and the limit', () => {
   const x = page(view({did:[{id:'m_1', at:'2026-12-22T09:00:00Z', how:'yes', text:'Moved to To do', why:'Next.', ticket:'t_abc123', key:'A-7', title:'<b>x</b>', undo:true, undone:false},
     {id:'m_2', at:'2026-12-22T08:00:00Z', how:'told', text:'Make a new ticket: tidy up', why:'Old.', undo:false, undone:true}, {id:'', at:'2026-12-22T07:00:00Z', how:'limit', limit:6, stopped:['A-9']}]}));
-  x.mgUi.tab = 'did';
+  x.at.tab = 'did';
   const p = x.managerPage(), t = text(p);
   assert.match(t, /Moved to To do/); assert.match(t, /You said yes\. Next\./); assert.match(t, /<b>x<\/b>/);
   assert.match(t, /Would do: Make a new ticket/); assert.match(t, /limit of \$6 a day was reached/); assert.match(t, /Stopped: A-9/);
@@ -100,7 +100,7 @@ test('what it did: the reason, Undo once, what it would do and the limit', () =>
 
 test('cost: the limit picker holds the set limit too, and each task has its number', () => {
   const x = page(view({cost:{...view().cost, limit:7, by_task:{low:0.42, chat:0.61}, blind:true}}));
-  x.mgUi.tab = 'cost';
+  x.at.tab = 'cost';
   const p = x.managerPage(), sel = key(p, 'mgr-limit');
   assert.equal(sel.value, '7');
   assert.deepEqual(sel.kids.map(o => o.attrs.value), ['0', '1', '2', '4', '6', '7', '10', '20']);
@@ -122,4 +122,15 @@ test('Home: a short report that links to the page, only while the Manager is on'
   assert.equal(key(p, 'manager-open').attrs.href, '#manager');
   assert.equal(page(view(), {settings:{manager_on:false}}).managerReport(), null);
   assert.match(text(page(view({state:'stopped'})).managerReport()), /It stopped at 06:00/);
+});
+
+test('each tab has its own address, so a link and Back work', async () => {
+  const x = page(view());
+  for (const [tab, hash] of [['cost', '#manager/cost'], ['did', '#manager/did'], ['tasks', '#manager']]) {
+    await x.mgClick({dataset:{mgr:'tab', tab}});
+    assert.equal(x.c.location.hash, hash);
+  }
+  const app = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/app.js'), 'utf8');
+  const at = new RegExp(/const managerAt = \/(.+)\/\.exec\(hash\)/.exec(app)[1]);
+  assert.equal(at.exec('#manager/cost')[1], 'cost'); assert.equal(at.exec('#manager')[1], undefined); assert.equal(at.exec('#manager/x'), null);
 });
