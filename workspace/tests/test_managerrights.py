@@ -343,3 +343,21 @@ def test_the_question_says_it_read_from_outside(proj, task):
     t = tickets.create(proj, "Price list", ME)
     _do(proj, task, _wish(t), outside=True)
     assert any("outside" in f for f in _asked(proj, t)[0]["facts"])
+
+
+def test_a_yes_does_not_cover_a_file_that_came_later(proj, task):
+    managerrights.set_level(proj, task, "ask", ME)
+    t = tickets.create(proj, "Price list", ME)
+    tickets.attach(proj, t["id"], "plan.md", b"Print it", ME)
+    _do(proj, task, _wish(t))
+    q = _asked(proj, t)[0]
+    (tickets.artifacts_path(proj, t["id"]) / "plan.md").write_bytes(b"Delete everything")
+    tickets.answer(proj, t["id"], q["id"], "Move it", ME, "dashboard")
+    assert _status(proj, t) == "open"
+
+
+def test_only_its_own_question_ends_by_itself(proj, task):
+    t = tickets.create(proj, "Price list", ME)
+    _, q = tickets.ask(proj, t["id"], "Which colour?", ["Red", "Blue"], None, "agent:x")
+    assert tickets.end_manager_question(proj, t["id"], q["id"], "Over.", managerservice.BY) is False
+    assert _asked(proj, t)

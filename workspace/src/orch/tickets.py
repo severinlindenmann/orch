@@ -6513,6 +6513,25 @@ def take_back(
     return t, q, True
 
 
+def end_manager_question(root: Path, tid: str, qid: str, reason: str, by: str) -> bool:
+    """ORCH-4695: the Manager's own open question ends by itself (managerrights.settle), and no other one can
+    end here. False when it is answered or settled already."""
+
+    def ours(q) -> bool:
+        act = q.get("action") if isinstance(q, dict) else None
+        return isinstance(act, dict) and "manager" in act and q.get("id") == qid and q.get("answer") is None
+
+    def op(ticket):
+        q = next((x for x in ticket["questions"] if ours(x)), None)
+        if q is None:
+            return NO_WRITE
+        _settle_taken_back(ticket, q, reason, by, None)
+        return True
+
+    closed_ok = lambda ticket: any(ours(q) for q in ticket.get("questions") or [])  # noqa: E731
+    return apply_op(root, tid, op, by=by, closed_ok=closed_ok)[1] is True
+
+
 def reopen_question(root: Path, tid: str, qid: str, by: str, line: str) -> bool:
     """ORCH-3470: Undo of the person's discard that came with a Chat move off the ticket made for an item: the
     question is open again, unanswered, and the ticket waits on it. Returns False when there was nothing to

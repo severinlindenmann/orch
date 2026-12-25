@@ -32,6 +32,7 @@ from pathlib import Path
 from orch import brake, config, dispatcher, history, people, runs, runs_live, tickets
 from orch.errors import Refused
 from orch.managerservice import BY
+from orch.refs import local_refs
 
 LEVELS = {"off": "Off", "tell": "Tells me", "ask": "Asks first", "alone": "Alone"}
 ALWAYS = {
@@ -308,15 +309,37 @@ _READ = (
     "checklist",
     "owner",
     "model",
+    "found",
 )
+
+
+def _files(root: Path, tid: str) -> list:
+    """The files on the ticket: a changed one is another file."""
+    out = []
+    with contextlib.suppress(OSError):
+        for f in sorted(tickets.artifacts_path(root, tid).iterdir()):
+            st = f.lstat()
+            out.append([f.name, st.st_size, st.st_mtime_ns])
+    return out
 
 
 def _reads(root: Path, t: dict | None, wish: dict) -> dict:
     """Everything the yes is about: the wish, the ticket's own words and steps, and messages that wait."""
     if t is None:
         return {"say": _say(wish)}
+    asked = [
+        [q.get("text"), q.get("answer")]
+        for q in t.get("questions") or []
+        if isinstance(q, dict) and not is_ours(q) and q.get("answer") is not None
+    ]
     waits = [[i.get("id"), i.get("text")] for i in runs.undelivered(root, t["id"])]
-    return {"say": _say(wish), "waits": waits, **{k: t.get(k) for k in _READ}}
+    rest = {
+        "waits": waits,
+        "asked": asked,
+        "files": _files(root, t["id"]),
+        "links": local_refs(root, t["id"]),
+    }
+    return {"say": _say(wish), **rest, **{k: t.get(k) for k in _READ}}
 
 
 def _words(root: Path, t: dict | None, wish: dict) -> str:
@@ -545,8 +568,7 @@ def settle(root: Path) -> int:
         if why is None:
             continue
         with contextlib.suppress(Refused, OSError):  # answered in this moment: nothing to end
-            tickets.take_back(root, t["id"], q["id"], why[:1].upper() + why[1:] + ".", BY)
-            n += 1
+            n += tickets.end_manager_question(root, t["id"], q["id"], why[:1].upper() + why[1:] + ".", BY)
     return n
 
 
