@@ -131,7 +131,7 @@ def forget(root: Path, name: str, *, source: str | None = None) -> bool:
     from orch import mcplist, mcpwaits, mcpweb
 
     gone = False
-    # the admin's server hides a workspace one of its name: a running sign-in and a waiting helper are the admin's
+    # hidden behind the admin's server of that name: a running sign-in and a waiting helper are the admin's
     hidden = source == "workspace" and name in mcplist.admin_servers(root)
     try:
         if not hidden:

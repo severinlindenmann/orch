@@ -238,6 +238,23 @@ def test_removing_a_shadowed_server_keeps_the_admins_sign_in(two):
     assert mcpsignin.read(two, "docs")["access_token"] == TOKEN
 
 
+@pytest.mark.parametrize("shadowed", [True, False])
+def test_removing_a_server_ends_its_running_sign_in_and_waits_but_never_the_admins(
+    two, monkeypatch, shadowed
+):
+    from orch import mcpwaits, mcpweb
+
+    if shadowed:
+        _admin(two, {"docs": {"url": "https://docs.example/mcp"}})
+    mcpsignin.save_token(two, "docs", TOKEN)
+    mcpwaits.begin(two, "r_1", "docs", "t_abc123", time.time() + 60)
+    ended = []
+    monkeypatch.setattr(mcpweb, "forget", lambda root, name: ended.append(name))
+    assert mcplist.remove(two, "docs") is True
+    assert ended == ([] if shadowed else ["docs"])
+    assert len(list(mcpwaits.folder(two).glob("*.json"))) == (1 if shadowed else 0)
+
+
 # ------------------------------------------------------------------------------- the sign-in flow
 
 SERVER = "https://docs.example/mcp"
