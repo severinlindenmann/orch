@@ -24,7 +24,9 @@ test('every page poller goes through the visibility guard and a shown tab refres
   const app = fs.readFileSync(web + 'app.js', 'utf8');
   assert.match(app, /setInterval\(whenShown\(refresh\), 3000\)/);
   assert.match(app, /setInterval\(whenShown\(refresh\), up \? 20000 : 3000\)/);
-  assert.match(app, /document\.addEventListener\('visibilitychange', whenShown\(refresh\)\)/);
+  // ORCH-5935: shown again (or its window picked again) it says the person came back, through the same guard
+  assert.match(app, /const comeBack = whenShown\(\(\) => \{ window\.orchCameBack = true; refresh\(\); \}\);/);
+  assert.match(app, /document\.addEventListener\('visibilitychange', comeBack\)/);
   const settings = fs.readFileSync(web + 'pages/settings.js', 'utf8');
   assert.match(settings, /visibilityState !== 'hidden'\) loadAddon\(id\)/);
 });
