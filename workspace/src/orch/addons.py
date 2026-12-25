@@ -2346,6 +2346,9 @@ def _said_here(e: dict, root: Path, wid: str | None, name: str) -> bool:
 def record_consent(root: Path, name: str, reg: list[dict] | None = None) -> None:
     """The user turned `name` on in this workspace, on THIS machine (not from a file that arrived by git).
     reg: the add-on list as it will be once a pending install is done (default: as it is now)."""
+    from orch import config
+
+    config.switches_here(root)  # ORCH-5821: its changeover reads the earlier yeses, never this one
     wid = workspace_id(root, create=True)
     rec = _record_for(root, name, wid, reg)
     # replace this workspace's record; prune records of workspaces that no longer exist

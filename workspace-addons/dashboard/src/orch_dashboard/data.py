@@ -2333,6 +2333,17 @@ def _helpers_now(root) -> dict | None:
         return None
 
 
+def _not_here(root) -> list[str]:
+    """ORCH-5821: switches that are on only because they came with the files: they start nothing on this computer
+    until a person turns them on here. An older core has none."""
+    try:
+        from orch import ownpasses
+
+        return ownpasses.not_here(root)
+    except Exception:  # noqa: BLE001  never let it break the Settings page
+        return []
+
+
 def _passes_run(root) -> bool | None:
     """ORCH-5761: something here runs what "Start waiting tickets" and the Reviewer promise (core ownpasses: the
     background service asked lately and is up). None with an older core: the page then says nothing."""
@@ -2495,6 +2506,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "setting_rules": _setting_rules(root),  # ORCH-4150: who may change each setting, and its value
         "ask_when": _ask_when(root),  # ORCH-4150: When helpers ask you
         "helpers_now": _helpers_now(root),  # ORCH-4530: Now: 2 of 3 working, 1 in line: why
+        "not_here": _not_here(root),  # ORCH-5821: on in the files, not turned on on this computer
         "passes_run": _passes_run(root),  # ORCH-5761: a switch that is on really works here
         "budget": _budget(root),  # ORCH-4150: Budget for this workspace (read only; set in Usage)
         "setup_check": _setup_check(root),  # ORCH-4729: Your helper, Setup check

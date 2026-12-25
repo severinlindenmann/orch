@@ -188,7 +188,7 @@ def test_the_person_runs_it_and_the_card_answers_itself(tk, run, person_grant):
     assert json.loads(log[-1])["ok"] is True and json.loads(log[-1])["by"] == ME
 
 
-def test_the_owner_turns_the_dispatcher_on_from_a_card(tk, run, person_grant):
+def test_the_owner_turns_the_dispatcher_on_from_a_card(subprocess_home, tk, run, person_grant):
     """ORCH-2964: the owner answered "Turn it on" for the dispatcher on the dashboard, the helper was refused
     (only the owner turns it on) and Ready tickets got no helper. A run card is the one click that does it."""
     from orch import config

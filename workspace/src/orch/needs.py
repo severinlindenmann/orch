@@ -347,6 +347,10 @@ def core_rows(root: Path, now: str | None = None, only: str | None = None) -> li
                     "cli": "orch start",
                 }
             )
+    from orch import ownpasses
+
+    if row := ownpasses.need(root):  # ORCH-5821: a switch that came with the files
+        rows.append(row)
     return rows
 
 
