@@ -1007,3 +1007,17 @@ test('ORCH-4061: no open ticket or no helper: no Start after a ticket', () => {
   assert.equal(swToggle(swSetup(HELPER, [OTHERS[3]])), undefined);
   assert.equal(swToggle(swSetup(null)), undefined);
 });
+
+test('ORCH-5239: Discard throws away the parts that came back too, and only those', async () => {
+  const s = setup(), {c} = s, parts = d => walk(d).filter(n => n.name === 'step');
+  s.input.value = 'Epic text'; await s.input.fire('input');
+  for (const words of ['Old part one', 'Old part two']) { await addStepButton(s).click(); parts(s.d).at(-1).value = words; }
+  await c.window.orch.close(s.d);
+  c.ticketForm();
+  const d2 = c.document.body.children.at(-1);
+  assert.deepEqual(parts(d2).map(n => n.value), ['Old part one', 'Old part two']);
+  await addStepButton({d:d2}).click(); parts(d2).at(-1).value = 'A new part';
+  await walk(d2).find(n => n.textContent === 'Remove').click();  // one of the old ones is gone already
+  await walk(d2).find(n => n.textContent === 'Discard').click();
+  assert.deepEqual(parts(d2).map(n => n.value), ['A new part']);
+});

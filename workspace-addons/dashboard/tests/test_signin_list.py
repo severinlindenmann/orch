@@ -215,3 +215,16 @@ def test_an_allowed_list_that_cannot_be_read_is_a_failure_not_an_empty_list(live
     monkeypatch.setattr(runonce, "listing", broken)
     status, _, body = req(port, "GET", "/api/allowed", cookie=me["cookie"], page=me["page"])
     assert status == 503 and body == b"The list could not be read."
+
+
+def test_someone_who_is_not_the_owner_is_told_so_not_that_the_list_is_empty(live, monkeypatch):
+    """ORCH-4924: the answer was an empty list, so Settings said "None yet" about commands it did not show."""
+    from orch import runonce
+    from orch_dashboard import server
+
+    root, port = live
+    me = sign_in(root, port)
+    monkeypatch.setattr(runonce, "listing", lambda root: [{"id": "a_1", "command": "sh secret.sh"}])
+    monkeypatch.setattr(server.Handler, "_owner_session", lambda self: False)
+    status, _, body = req(port, "GET", "/api/allowed", cookie=me["cookie"], page=me["page"])
+    assert (status, json.loads(body)) == (200, {"allowed": [], "owner_only": True})

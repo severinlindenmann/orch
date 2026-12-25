@@ -1988,8 +1988,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         ):  # ORCH-4334: the Rules page (every recorded rule change, the areas and their "now" line)
             from .data import load_rule_changes
 
+            asked = parse_qs(query)
             d = load_rule_changes(
-                self.root, self.orch_bin, (parse_qs(query).get("before") or [""])[0] or None
+                self.root, self.orch_bin, (asked.get("before") or [""])[0] or None, kept="kept" in asked
             )
             if d is None:
                 return self._send(404, b"not found", "text/plain")
@@ -2180,17 +2181,17 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path == "/api/allowed":  # ORCH-3274: the commands helpers may run without asking here, read only
             from orch import runonce
 
-            rows = []
+            doc: dict = {"allowed": [], "owner_only": True}  # another person: said so, not "None yet" (ORCH-4924)
             if self._owner_session():  # as running them (ORCH-4350: the owner's own sign-in too)
                 try:
-                    rows = runonce.listing(self.root)
+                    doc = {"allowed": runonce.listing(self.root)}
                 except Exception as e:  # noqa: BLE001  never "None yet" for a list that was not read (ORCH-4856)
                     print(
                         f"dashboard: the allowed list could not be read ({type(e).__name__})", file=sys.stderr
                     )
                     return self._send(503, b"The list could not be read.", "text/plain; charset=utf-8")
             return self._send(
-                200, json.dumps({"allowed": rows}).encode(), "application/json", {"Cache-Control": "no-store"}
+                200, json.dumps(doc).encode(), "application/json", {"Cache-Control": "no-store"}
             )
         m = re.fullmatch(r"/api/role/(t_[a-z0-9]{6,16})", path)
         if m:  # a repeating ticket's runs, results, findings and totals for the role page (ORCH-827)

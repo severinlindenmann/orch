@@ -371,11 +371,24 @@ def _public(r: dict) -> dict:
 
 
 def listing(root: Path) -> list[dict]:
-    """The commands allowed without asking in this workspace, newest first."""
+    """The commands allowed without asking in this workspace, newest first. Refused when the list is there but
+    cannot be read: never an empty list then (ORCH-4924)."""
     try:
-        rows = _mine(root, _load(root))
+        p = _list_path(root)
     except Refused:
         return []
+    try:
+        v = json.loads(p.read_text(encoding="utf-8"))
+        broken = not isinstance(v, dict) or not isinstance(v.get("entries"), list)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
+        broken = True
+    if broken:
+        raise Refused(
+            f"The list of commands allowed without asking could not be read. Repair or remove {p}, then try again."
+        )
+    rows = _mine(root, _load(root))
     return [_public(r) for r in reversed(rows)]
 
 

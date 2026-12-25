@@ -80,3 +80,24 @@ test('an add-on made here sits in Made here: ready to turn on, changed, or on (O
   assert.match(H.ownMadeLine(own('x', 'on', true).own.made), /Last changed by Ben in commit abc123/);
   assert.match(H.ownMadeLine({git:true, commit:''}), /not saved in git yet/);
 });
+
+test('ORCH-5239: a click on the row of a new own add-on reads its card, as its button does', async () => {
+  const sent = [], waits = [];
+  const own = name => ({name, active:false, own:{state:'new'}});
+  const c = vm.createContext({module:{exports:{}}, snapshot:false, array:v => Array.isArray(v) ? v : [], render() {},
+    state:{settings:{addons:[own('mine'), own('other'), {name:'usage', active:true}]}},
+    act:(op, args) => { sent.push([op, args.do, args.name].join(' ')); return new Promise(done => waits.push(() => done({ok:true, state:{addon_link:{card:{name:args.name, hash:'h'}}}}))); }});
+  vm.runInContext(src, c);
+  const rest = () => new Promise(done => setImmediate(done));
+  c.settingsAddonOpen('mine');
+  c.settingsAddonOpen('other');  // opened while the first is still read: its turn comes
+  assert.deepEqual(sent, ['addon.link own_read mine']);
+  waits.shift()(); await rest();
+  assert.deepEqual(sent, ['addon.link own_read mine', 'addon.link own_read other']);
+  waits.shift()(); await rest();
+  c.settingsAddonOpen('other');  // closed
+  c.settingsAddonOpen('other');  // open again: its card is here
+  c.settingsAddonOpen('usage');  // not one made here
+  await rest();
+  assert.equal(sent.length, 2);
+});

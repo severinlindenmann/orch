@@ -1828,24 +1828,31 @@ def load_inbox(root: Path, orch_bin: str | None, view: str = "waiting") -> dict 
 
 
 RULES_PAGE_LIMIT = 200
+_RULES_KEPT: dict[tuple, dict] = {}  # (orch, workspace) -> the last answer of the first page
 
 
-def load_rule_changes(root: Path, orch_bin: str | None, before: str | None = None) -> dict | None:
+def load_rule_changes(
+    root: Path, orch_bin: str | None, before: str | None = None, kept: bool = False
+) -> dict | None:
     """ORCH-4334: the Rules page (`orch config changes --json --did`): who changed what helpers may do, newest first,
     with what the rules did by themselves (the page filters those in the browser). `before` = the next page of older
     rows. None with an older core or when the read failed. The read runs each area's "rule now" line, so it may take
-    a few seconds."""
+    a few seconds. `kept`: the last answer at once when there is one, marked `kept: true` (ORCH-5904); the page then
+    reads a fresh one."""
+    key = (orch_bin, str(root))
+    if kept and not before and key in _RULES_KEPT:
+        return {**_RULES_KEPT[key], "kept": True}
     args = ["config", "changes", "--json", "--did", "--limit", str(RULES_PAGE_LIMIT)]
     if before:
         if not re.fullmatch(r"[0-9TZ:+.\-]{10,40}", before):
             return None
         args += ["--before", before]
     d = run_orch(orch_bin, args, root, timeout=20.0)
-    return (
-        d
-        if isinstance(d, dict) and isinstance(d.get("changes"), list) and isinstance(d.get("areas"), list)
-        else None
-    )
+    if not (isinstance(d, dict) and isinstance(d.get("changes"), list) and isinstance(d.get("areas"), list)):
+        return None
+    if not before:
+        _RULES_KEPT[key] = d
+    return d
 
 
 def load_chat_day(root: Path, orch_bin: str | None, day: str) -> dict | None:

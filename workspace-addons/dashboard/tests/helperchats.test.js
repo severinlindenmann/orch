@@ -18,8 +18,7 @@ function context(chat = {}, hash = '', more = []) {
     queueMicrotask:() => {}, navigator:{onLine:true}});
   for (const f of ['chat.js', 'helperchats.js', ...more]) vm.runInContext(fs.readFileSync(path.join(PAGES, f), 'utf8'), c);
   // the page's let and const names live in the script scope, not on the context: read them through getters
-  const names = ['chatUi', 'hcUi', 'hcQueue', 'chatAnswerTools', 'chatSayArgs', 'chatThreadEnd', 'chatAboveBox', 'chatHelperChats', 'hcRow', 'chatSend', 'hcFlush', 'hcClick', ...(more.length ? ['cwUi'] : [])];
-  const live = vm.runInContext('({' + names.map(n => `get ${n}(){return ${n}}`).join(',') + '})', c);
+  const names = ['chatUi', 'hcUi', 'hcQueue', 'chatAnswerTools', 'chatSayArgs', 'chatThreadEnd', 'chatAboveBox', 'chatHelperChats', 'hcRow', 'chatSend', 'hcFlush', 'hcClick', ...(more.length ? ['cwUi'] : [])];  const live = vm.runInContext('({' + names.map(n => `get ${n}(){return ${n}}`).join(',') + '})', c);
   const out = Object.create(c);
   for (const n of names) Object.defineProperty(out, n, {get:() => live[n]});
   for (const n of ['state', 'location']) Object.defineProperty(out, n, {get:() => c[n], set:v => { c[n] = v; }});
@@ -215,7 +214,7 @@ test('no answer (offline, a restart) keeps the message first in line', async () 
   c.state.chat.running = true;
   await write('First'); await write('Second');
   c.state.chat.running = false;
-  await c.hcFlush(); await c.hcFlush();
+  await c.hcFlush(); c.hcUi.retryAt = 0; await c.hcFlush();  // after the pause (ORCH-5239)
   assert.deepEqual(sent.map(a => a.text), ['First', 'First']);
   assert.equal(sent[0].id, sent[1].id);
 });
@@ -320,4 +319,92 @@ test('ORCH-5724: a number from other workspaces and a new answer show together, 
   assert.equal(mark.attrs['aria-label'], '2 unread, New answer');
   assert.equal(nodes(mark, n => n.attrs?.className === 'chat-hist-dot').length, 1);
   assert.equal(nodes(mark, n => n.attrs?.className === 'count')[0].textContent, '2');
+});
+
+test('ORCH-5239: a message that failed shows only in the chat it was written in, and Try again sends it there', async () => {
+  const [A, B] = ['m_news000000000000a', 'm_form000000000000a'], sent = [];
+  const c = context({chats:CHATS}, '#chat/' + A);
+  let ok = false;
+  c.chatUi.open = 'chat';
+  c.window.orchAct = async (op, args) => { sent.push(args.chat); return {ok}; };
+  c.chatUi.drafts.chat = 'Only for the newsletter';
+  await c.chatSend();
+  assert.match(c.chatThread(null).textContent, /Only for the newsletter/);
+  const retry = {target:{closest:() => ({dataset:{chatAction:'retry-say', id:c.chatUi.failed[0].id}})}};
+  c.location = {hash:'#chat/' + B, origin:'', pathname:'/'};
+  assert.doesNotMatch(c.chatThread(null).textContent, /Only for the newsletter/);
+  ok = true;
+  await c.chatClick(retry);
+  assert.deepEqual(sent, [A], 'nothing goes into the other chat');
+  c.location = {hash:'#chat/' + A, origin:'', pathname:'/'};
+  await c.chatClick(retry);
+  assert.deepEqual(sent, [A, A]);
+  assert.equal(c.chatUi.failed.length, 0);
+});
+
+test('ORCH-5239: a waiting message the server could not take is tried again after a pause, not at once', async () => {
+  for (const status of [401, 409, 500, 0]) {
+    const {c, sent, write} = working([{ok:false, status, text:'boom'}]);
+    c.state.chat.running = true;
+    await write('First');
+    c.state.chat.running = false;
+    for (let i = 0; i < 5; i++) await c.hcFlush();  // every drawing of the page asks
+    assert.equal(sent.length, 1, status + ': once, then a pause');
+    assert.equal(c.hcQueue.length, 1, 'its words are not lost');
+    c.hcUi.retryAt = 0;  // the pause is over
+    await c.hcFlush();
+    assert.equal(sent.length, 2);
+  }
+});
+
+test('ORCH-5239: a first message that failed stays on the New chat page', async () => {
+  const c = context({chats:CHATS});
+  c.chatUi.open = 'chat'; c.hcUi.conv = 'new';
+  c.window.orchAct = async () => ({ok:false});
+  c.chatUi.drafts.chat = 'A new question';
+  await c.chatSend();
+  assert.equal(c.hcUi.conv, 'new', 'no other chat is opened over it');
+  assert.match(c.chatThread(null).textContent, /A new question/);
+});
+
+// the message box as chatwork.js gets it: what is typed and pressed goes through the box's own listeners
+function pickBox() {
+  const c = context({chats:CHATS}, '#chat/' + CHATS[1].id, ['chatwork.js']), page = Object.getPrototypeOf(c), answers = {};
+  const node = (tag = 'div', attrs = {}, kids = []) => ({tag, attrs, children:kids, dataset:{}, classList:{add() {}}, on:{}, value:'', placeholder:'',
+    addEventListener(k, f) { (this.on[k] ||= []).push(f); }, dispatchEvent(e) { (this.on[e.type] || []).forEach(f => f(e)); },
+    append(...n) { this.children.push(...n); }, prepend(...n) { this.children.unshift(...n); }, replaceChildren(...n) { this.children = n; },
+    setAttribute() {}, removeAttribute() {}, querySelector() { return null; }, focus() {}, setSelectionRange(a) { this.selectionStart = a; }, isConnected:true});
+  page.h = (tag, attrs, ...kids) => node(tag, attrs || {}, kids.flat(9).filter(k => k != null));
+  page.Event = class { constructor(type) { this.type = type; } };
+  Object.assign(page.document, {querySelectorAll:() => [], querySelector:() => null, activeElement:null});
+  page.fetch = url => new Promise(done => { answers[new URL(url, 'http://x').searchParams.get('q')] = (...labels) =>
+    done({ok:true, json:async () => ({groups:[{name:'Tickets', items:labels.map(label => ({kind:'ticket', id:label, label}))}]})}); });
+  const field = node('textarea'), form = node('form'), host = node();
+  host.querySelector = () => form;
+  c.chatUi.open = 'chat';
+  vm.runInContext('chatBoxMounted', page)('chat', {field}, host);
+  return {field, answers, rest:() => new Promise(done => setImmediate(done)),
+    type(text) { field.value = text; field.selectionStart = text.length; field.dispatchEvent({type:'input'}); },
+    press(key) { let kept = false; host.dispatchEvent({type:'keydown', key, target:field, preventDefault() { kept = true; }, stopPropagation() {}}); return kept; }};
+}
+
+test('ORCH-4875: Enter waits for the list of what is typed now, and never picks from the one before', async () => {
+  const b = pickBox();
+  b.type('@l'); b.answers.l('ORCH-1'); await b.rest();
+  b.type('@lunch');
+  assert.equal(b.press('Enter'), true, 'the message is not sent');
+  assert.equal(b.field.value, '@lunch', 'nothing of the older list is picked');
+  b.answers.lunch('ORCH-2'); await b.rest();
+  assert.equal(b.field.value, '@ORCH-2 ');
+  // typing on takes the waiting Enter back; the next Enter picks as always
+  b.type('@x'); b.press('Enter'); b.type('@xy');
+  b.answers.x('ORCH-3'); b.answers.xy('ORCH-4', 'ORCH-5'); await b.rest();
+  assert.equal(b.field.value, '@xy');
+  b.press('ArrowDown'); b.press('Enter');
+  assert.equal(b.field.value, '@ORCH-5 ');
+  // no match: the first Enter only shows that nothing was found, the next one is the box's own (it sends)
+  b.type('@noon'); assert.equal(b.press('Enter'), true);
+  b.answers.noon(); await b.rest();
+  assert.equal(b.field.value, '@noon');
+  assert.equal(b.press('Enter'), false);
 });

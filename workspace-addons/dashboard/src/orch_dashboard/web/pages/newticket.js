@@ -739,11 +739,13 @@ function ticketForm(t, {host = null} = {}) {
   if (!t && ticketDraft) {
     const draft = ticketDraft;
     inputs.text.value = draft.text; pastedText = draft.pasted; inputs.done_when.value = draft.done;
-    for (const text of draft.steps) { const step = d.newStep?.(); if (step) step.input.value = text; }
+    const back = [];
+    for (const text of draft.steps) { const step = d.newStep?.(); if (step) { step.input.value = text; back.push(step); } }
     updateAttachments(); updateValidity(); grow();
     const note = el('p', 'meta new-ticket-draft', 'Your unsent text from before is back. ');
     note.append(button('Discard', 'new-ticket-link', () => {
       ticketDraft = null; inputs.text.value = ''; inputs.done_when.value = ''; pastedText = ''; updateAttachments(); updateValidity(); grow(); note.remove();
+      for (const step of back) if (step.box.isConnected) step.remove.click();  // the parts that came back with it (ORCH-5239)
     }));
     fields.prepend(note);
   }
