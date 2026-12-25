@@ -418,7 +418,7 @@ def _signin_cmd(args, root: Path) -> None:
         _out(
             args,
             got,
-            f"Open this address in a browser and allow orch:\n  {got['url']}\n"
+            f"You sign in at {got['host']}\nOpen this address in a browser and allow orch:\n  {got['url']}\n"
             f"The browser then shows an address that does not load. Copy it and paste it here:\n"
             f"  orch mcp signin {name} --finish",
         )
@@ -428,6 +428,7 @@ def _signin_cmd(args, root: Path) -> None:
     got = mcpoauth.start(root, name, port=None, client_key=args.client, bind=True)
     sock = got.pop("sock")
     try:
+        print(f"You sign in at {got['host']}", file=sys.stderr)
         print(f"Sign in to {name} in your browser:\n  {got['url']}", file=sys.stderr)
         if not args.no_browser:
             import webbrowser

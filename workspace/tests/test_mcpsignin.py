@@ -670,6 +670,11 @@ def test_odd_addresses_from_a_sign_in_server_are_refused():
         "https://a.example/ x",
         "http://a.example/",
         "https://u:p@a.ex/",
+        # a browser reads these as another host than Python does, and the host is shown (ORCH-5830)
+        "https://evil.example\\.good.example/",
+        "https://evil.example\\[v1.good.example]/",
+        "https://evil%2eexample/",
+        "https://a.example/x\\y",
     ]:
         with pytest.raises(Exception, match="https"):
             mcpoauth._https(bad)
@@ -699,3 +704,32 @@ def test_a_failed_start_closes_its_listener(two, web, monkeypatch):
     with pytest.raises(Exception, match="did not register"):
         mcpoauth.start(two, "docs", port=None, bind=True)
     assert socks and socks[0][0].fileno() == -1
+
+
+# ------------------------------------------------------------- where the sign-in page is (ORCH-5830)
+
+
+def _cli(root, monkeypatch, *argv):
+    from orch import cli
+
+    monkeypatch.chdir(root)
+    return cli.main(["mcp", "signin", "docs", *argv])
+
+
+def test_the_terminal_names_the_host_of_the_sign_in_page_first(two, web, monkeypatch, capsys):
+    web()
+    assert _cli(two, monkeypatch, "--start") == 0
+    out = capsys.readouterr().out
+    assert out.count("You sign in at auth.example\n") == 1
+    assert out.index("You sign in at auth.example") < out.index(AS + "/authorize")
+    monkeypatch.setattr(mcpoauth, "wait_callback", lambda *a, **k: None)  # nobody comes back
+    assert _cli(two, monkeypatch, "--no-browser") == 2
+    err = capsys.readouterr().err
+    assert err.index("You sign in at auth.example\n") < err.index(AS + "/authorize")
+
+
+def test_the_host_is_the_real_one():
+    assert mcpoauth.host("https://auth.example/a?b=https://docs.example/") == "auth.example"
+    assert mcpoauth.host("https://Auth.example:8443/a") == "auth.example:8443"
+    for good in ("https://a.example:8443/x", "https://[::1]:9/x", "https://a_b.example./x"):
+        assert mcpoauth._https(good) == good
