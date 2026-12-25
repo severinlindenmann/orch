@@ -165,7 +165,7 @@
       const tab = tabs?.querySelector('[aria-selected=true]');
       if (!was || !tab || !panel || !host) return;
       const cs = getComputedStyle(document.documentElement), ms = n => parseFloat(cs.getPropertyValue(n)) || 0, ease = n => cs.getPropertyValue(n).trim() || 'ease-out';
-      const dir = Math.sign([...tabs.querySelectorAll('[role=tab]')].indexOf(tab) - was.at) || 1;
+      const dir = [...tabs.querySelectorAll('[role=tab]')].indexOf(tab) < was.at ? -1 : 1;
       const go = (el, frames, o) => { const a = el.animate(frames, o); a.id = 'orch-tabs'; return a; };
       go(tab, [{transform:`translateX(${was.x - tab.offsetLeft}px) scaleX(${was.w / Math.max(1, tab.offsetWidth)})`}, {transform:'none'}],
         {duration:ms('--dur-slow'), easing:ease('--ease-move'), pseudoElement:'::after'});
