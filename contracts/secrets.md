@@ -247,6 +247,14 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
   a declaration (a space after `:`, a `--`/`$`/`@` name, a secret name first) keep the full text rule. Accepted: a
   short plain word in an attribute selector (`[data-password=hunter2]`) passes like a bare word in code; a quoted or
   random-looking value and every token pattern are still refused.
+- **The name of a page's element (ORCH-5094).** Every scan reads the attribute `data-key`, and only it, by its value:
+  a name of small plain words with at most two short numbers (`data-key="ideas-shown-q1"`, `[data-key=device-link]`),
+  also with a variable put in or joined on (`'data-key':'card-go-' + q.id`, `'data-key':key`), is no secret. Only as
+  a page or a script writes it (`data-key=` with no blank, the quoted `'data-key':`); a line of settings
+  (`data-key: x`, `data-key = "x"`) keeps the full rule. Accepted: a lower-case phrase there
+  (`data-key="blue-river"`) passes too. A random-looking value (also letters only: over 15 in a run, six consonants
+  in a row, capitals all over), a word with digits (`hunter2`), a value outside this shape and every other name
+  (`data-token`, `data-api-key`) are refused as before.
 - **The profile's program is a full path.** `profile set` looks the program of `run` up once (the fixed system
   folders and the caller's safe `PATH` entries, never the workspace or cwd) and stores its absolute path; `exec` and the
   agent rule above never search `PATH` and refuse a stored name that is not a full path.
@@ -308,7 +316,13 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   (`api_key: <17 random characters, a brace inside> works on staging now` is refused). ORCH-2571: a first word that reads like a generated password (10 or more
   characters, three or more kinds of symbol, letters and digits that change case or kind at random, no plain word
   or number inside) is a value after every label, so `token: <16 generated characters> from the vault` is refused;
-  a value written right after an empty pair of quotes is judged as the value it is. ORCH-3140: a reference (`$NAME`, `<token>`)
+  a value written right after an empty pair of quotes is judged as the value it is. ORCH-5604: a text in three
+  quotes after a secret name (TOML's multi-line string, Python's: `password = """<value>"""`, also with `'''`) is
+  judged as the value it holds, closed on its line or left open; when the three quotes open a block at the end of
+  the name's line, each line of the block up to its closing quotes is judged that way and reported on its own
+  line (three quotes after a backslash close nothing). An empty one, a reference in it and a docstring that follows no secret name stay no
+  value; three or more plain words (letters only) in three quotes after a `:` label are judged as they
+  would be without the quotes. ORCH-3140: a reference (`$NAME`, `<token>`)
   with a quote and a word right after it (`password: $ABC'<random>`) is no reference, the shell joins the two; a
   text made only of references with a mark between them (`f"{prefix}-{id}"`, `${HOST}:${PORT}`) names values,
   each reference judged as it would be alone. Comments are read by the

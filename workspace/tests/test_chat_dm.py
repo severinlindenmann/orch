@@ -100,8 +100,9 @@ def test_record_before_send_plain_call_and_offline_recheck(dm, monkeypatch):
     root, _ = dm
     outbox = root / ".orch/outbox" / (MID + ".json")
 
-    def send(root_arg, ws, text, **k):
+    def send(root_arg, ws, text, via=None):
         assert (root_arg, ws, text) == (root, WS, "hello")
+        assert via == "dashboard"  # ORCH-5124: the text says a person wrote it, with no terminal too
         assert chat.dm_thread(root, WS)["messages"][0]["state"] == "sending"
         net.write_json(outbox, {"id": MID}, True)
         return {"id": MID, "sent": False}
@@ -445,9 +446,7 @@ def test_contacts_and_thread_are_person_only(dm, monkeypatch):
 def test_client_id_is_idempotent(dm, monkeypatch):
     root, _ = dm
     calls = []
-    monkeypatch.setattr(
-        relay, "send_text", lambda *args, **k: calls.append(args) or {"id": MID, "sent": True}
-    )
+    monkeypatch.setattr(relay, "send_text", lambda *a, **k: calls.append(a) or {"id": MID, "sent": True})
     first = chat.dm_send(root, WS, "hello", client_id=MID)
     assert chat.dm_send(root, WS, "hello", client_id=MID) == first
     with pytest.raises(Refused):
@@ -468,7 +467,7 @@ def test_round_trip_sync_all(dm, monkeypatch):
         lambda root: {"workspaces": [{"id": WS if root == a else OTHER, "can_send": {"text": True}}]},
     )
 
-    def send(root, ws, text, **k):
+    def send(root, ws, text, via=None):
         net.write_json(
             b / ".orch/inbox" / f"{MID}.json",
             {

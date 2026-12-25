@@ -343,14 +343,21 @@ def a0(e):
 
 
 def _fake_agent(e, ws: Path, interval: int = 2) -> Path:
-    """Fake agent: records start/end with the ticket id from the prompt, takes 3 s."""
+    """Fake agent: records start/end with the ticket id from the prompt, takes 3 s. Which ticket each run was started
+    on (ORCH_TICKET, one id per line) goes into a file of its own next to the log: `_runs_on`."""
     log = e.tmp / f"fake-agent-{ws.name}.log"
     script = e.tmp / f"fake-agent-{ws.name}.sh"
-    script.write_text(f'#!/bin/sh\necho "start $(date +%s) $*" >> "{log}"\nsleep 3\necho "end $(date +%s)" >> "{log}"\n')
+    script.write_text(f'#!/bin/sh\necho "$ORCH_TICKET" >> "{log}.tickets"\necho "start $(date +%s) $*" >> "{log}"\nsleep 3\necho "end $(date +%s)" >> "{log}"\n')
     script.chmod(0o755)
     e.sched_config(ws, f'agent = "sh {script} {{prompt}}"', interval)
     log.write_text("")
+    Path(f"{log}.tickets").write_text("")
     return log
+
+
+def _runs_on(log: Path) -> list[str]:
+    """The ticket of every run of the fake agent, in the order they started."""
+    return Path(f"{log}.tickets").read_text().splitlines()
 
 
 def _sched(e, ws: Path, *args):

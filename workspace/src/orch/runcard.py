@@ -141,9 +141,9 @@ CONFIG_OPS: dict[str, dict] = {
     "workflow.auto_reviewer": {"values": _ONOFF, "on": "New tickets start with “I review the result” off",
                                "off": "New tickets start with “I review the result” on"},
     "workflow.dispatcher": {"values": _ONOFF,  # ORCH-2964: an answer on the dashboard or phone turns it on
-                            "on": "orch starts Ready tickets by itself, as many helpers as the weekly budget "
+                            "on": "orch starts To do tickets by itself, as many helpers as the weekly budget "
                                   "and the computer allow",
-                            "off": "Ready tickets start only when someone starts them"},
+                            "off": "To do tickets start only when someone starts them"},
     "workflow.release_merge": {"values": _ONOFF,
                                "on": "Releases with every check green merge without your click",
                                "off": "Releases wait for your Merge click"},
@@ -1188,8 +1188,7 @@ def signin(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, wait
                                  SIGNIN_VIA)  # fmt: skip
         with contextlib.suppress(Refused, KeyError, StopIteration, OSError):
             q = next(x for x in tickets.load(root, tid)["questions"] if x["id"] == qid)
-            runs_live.pass_answer(root, tid, {"id": qid, "answer": q.get("answer"),
-                                              "decision": q.get("decision")}, by)  # fmt: skip
+            runs_live.pass_answer(root, tid, q, by)  # the stored question: it names who asked (ORCH-5659)
         say("\norch: " + words + " The card is answered.")
     if wait is not None:
         wait()
@@ -1549,8 +1548,7 @@ def termrun(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, ask
         rc = end(None, 0, secs, tail)
         with contextlib.suppress(Refused, KeyError, StopIteration, OSError):
             q = next(x for x in tickets.load(root, tid)["questions"] if x["id"] == qid)
-            runs_live.pass_answer(root, tid, {"id": qid, "answer": q.get("answer"),
-                                              "decision": q.get("decision")}, by)  # fmt: skip
+            runs_live.pass_answer(root, tid, q, by)  # the stored question: it names who asked (ORCH-5659)
         say("\norch: it ended well. The card is answered; what it printed is saved on the ticket.")
     if wait is not None:
         wait()

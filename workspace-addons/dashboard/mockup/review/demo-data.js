@@ -261,6 +261,10 @@ window.SWIPE_ITEMS=[
  {id:'d10',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-50',ticketId:'DT-50',ticketTitle:'Summer party',when:'today 09:28',need:'2 of 3 sub-tickets still open',title:'The plan for the day is split into three sub-tickets',
   okLabel:'Close, leave 2 open',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'warn',title:'2 of 3 sub-tickets still open',text:'Order the food; Send the invitations'},suggest:'no',
   then:'The ticket is done. Its 2 open sub-tickets stay open.',preview:{type:'doc',progress:{done:1,total:1},steps:['Split the plan into sub-tickets']}},
+ /* ORCH-5893: a result whose pull request is not merged yet: the card suggests to wait (Later); Close it says what that means */
+ {id:'d11',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-51',ticketId:'DT-51',ticketTitle:'Order numbers in the export',when:'today 09:30',title:'The export keeps the order numbers',
+  okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'warn',title:'Pull request #12 is not merged yet',text:'Press Later and wait for the merge: the ticket then closes or comes back by itself.'},checkSuggest:'wait',
+  then:'The ticket is done, although pull request #12 is not merged yet. Nothing else starts. Nobody looks after the merge then.',preview:{type:'doc',progress:{done:1,total:1},steps:['Keep the order numbers in the export']}},
  {id:'d6',kind:'draft',kindLabel:'Draft',icon:'image',ticket:'DT-29',ticketId:'DT-29',ticketTitle:'Invoice export',task:'d6',about:'Design the export screen',when:'Thu 16:20',title:'Invoice export screen',
   why:'New screen for the October export.',okLabel:'Build it',
   then:'The helper builds the screen. You check it before it is used.',

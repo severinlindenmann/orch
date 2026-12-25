@@ -61,6 +61,28 @@ def test_filters_did_rows_and_paging(proj, run):
     assert changes(run, "--who", "helpers")["changes"][0]["what"] == "Reviewer: on"
 
 
+def test_many_did_rows_never_push_a_change_out(proj, run):
+    """ORCH-5446: the limit counts changes and what the rules did each for themselves."""
+    did = [
+        rulelog.row(
+            "computer",
+            f"Held {i}",
+            "orch:computer",
+            kind="did",
+            at=f"2026-12-20T10:{i // 60:02}:{i % 60:02}Z",
+        )
+        for i in range(210)
+    ]
+    rulelog._append(rulelog.actions_path(proj), did)
+    old = rulelog.row("review", "Away mode: on", "human:Severin", at="2026-12-20T09:00:00Z")
+    rulelog._append(rulelog.changes_path(proj), [old], header=True)
+    rows = changes(run, "--did", "--limit", "200")["changes"]
+    assert [r["what"] for r in rows if r["kind"] == "change"] == ["Away mode: on"]
+    assert len([r for r in rows if r["kind"] == "did"]) == 200
+    assert rows[0]["what"] == "Held 209" and rows[-1]["what"] == "Away mode: on"  # still newest first
+    assert len(rulelog.read(proj, did=True, limit=5)) == 6
+
+
 def test_record_never_raises_and_says_so(proj, monkeypatch, capsys):
     def boom(*a, **k):
         raise OSError("disk full")
