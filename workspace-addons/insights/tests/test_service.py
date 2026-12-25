@@ -254,3 +254,19 @@ def test_stop_of_a_crashed_page_says_it_was_not_running(spaced, kills, capsys):
     assert cli.main(["--dir", str(spaced), "stop"]) == 0
     assert capsys.readouterr().out.strip() == "Insights: not running."
     assert kills == [] and not (_rundir(spaced) / "server.json").exists()
+
+
+def test_status_of_a_busy_server_says_busy_not_stopped(tmp_path, capsys, monkeypatch):
+    """Our own process is alive but does not answer (ORCH-5413): status must agree with start."""
+    (tmp_path / ".orch").mkdir(exist_ok=True)
+    rec = {"pid": os.getpid(), "port": 8999, "nonce": "ab" * 16, "started": "x"}
+    monkeypatch.setattr(service, "_record", lambda root: rec)
+    monkeypatch.setattr(service, "_check", lambda *a: service.SLOW)
+    monkeypatch.setattr(service, "ANSWER_WAIT", 0.0)
+    assert cli.main(["--dir", str(tmp_path), "status"]) == 0
+    out = capsys.readouterr().out
+    assert "Insights is busy and does not answer" in out and "not running" not in out
+    assert cli.main(["--dir", str(tmp_path), "status", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["running"] is True and data["busy"] is True and data["url"] == service.url(8999)
+    assert service.running(tmp_path) is None  # still never handed out as proven

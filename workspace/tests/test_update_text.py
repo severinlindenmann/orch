@@ -959,3 +959,19 @@ def test_an_add_on_added_without_its_version_gets_no_0_0_0_line(proj, run, sourc
         "Updated add-ons: dashboard 0.3.2",
     ]
     assert addons.registry()[0]["version"] == "0.3.2"  # the real version from now on
+
+
+def test_a_busy_service_does_not_count_as_verified(tmp_path, monkeypatch):
+    """ORCH-5413: a process that does not answer (`status` says running, busy) is no proof for a restart."""
+    from types import SimpleNamespace
+
+    from orch import addons
+
+    monkeypatch.setattr(addons, "_same_user", lambda pid: True)
+    answer = {"running": True, "pid": 4242}
+    services = SimpleNamespace(
+        pid_alive=lambda pid: True, _services=lambda root: {"files": {}}, _call=lambda *a: answer
+    )
+    assert addons._unverified(services, tmp_path, "files", 4242) is None
+    answer["busy"] = True
+    assert addons._unverified(services, tmp_path, "files", 4242) == "can't verify"
