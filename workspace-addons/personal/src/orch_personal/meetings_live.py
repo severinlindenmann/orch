@@ -16,6 +16,7 @@ import json
 import os
 import re
 import socket
+import sys
 import threading
 import time
 from pathlib import Path
@@ -261,10 +262,19 @@ def service_status(root: Path) -> dict:
     }
 
 
+def on_mac() -> bool:
+    """orch Companion is a Mac app (companion/mac): only a workspace that runs on a Mac can use it."""
+    return sys.platform == "darwin"
+
+
 def setup(root: Path) -> dict:
-    """What the Meetings page shows about setting up orch Companion. Never the key."""
+    """What the Meetings page shows about setting up orch Companion. Never the key.
+
+    companion: "missing" | "off" | "on" | "changed" (turned on, then one of its files changed: it runs nothing
+    until the person turns it on again, so the page offers that, not the download). mac: False on Windows and
+    Linux, where orch Companion cannot run and the page offers nothing to turn on (ORCH-5635)."""
     row = next((w for w in ways_mod.status(root) if w["way"] == COMPANION_WAY), None)
-    comp = "missing" if row is None else "on" if row["on"] else "off"
+    comp = "missing" if row is None else "off" if not row["on"] else "changed" if row["changed"] else "on"
     d = saved(root)
     seen = (
         comp == "on"
@@ -272,18 +282,26 @@ def setup(root: Path) -> dict:
         and bool(d.get("checked"))
         and d.get("state") in ("idle", "call", "ended")
     )
-    return {"companion": comp, "companion_seen": seen, "service": service_status(root)}
+    return {"companion": comp, "companion_seen": seen, "mac": on_mac(), "service": service_status(root)}
+
+
+NAME_MAX = 200
 
 
 def workspace_name(root: Path) -> str:
-    """The name orch Companion shows for this workspace when it asks which workspace gets a call."""
+    """The name orch Companion shows for this workspace when it asks which workspace gets a call.
+
+    Handed over whole (to a sane length): the way in itself makes it single-spaced and cuts it to 40 characters
+    (companion_files._name), the rule orch Companion uses to find the workspace again (wantedName in
+    companion/mac/workspaces.swift). Cut to 40 here first, a name whose 40th character is a space lost that
+    space in the way in, Companion found no workspace and the recording was never delivered (ORCH-5635)."""
     try:
         from orch import config
 
         name = config.workspace_name(root)
     except (ImportError, AttributeError, OSError, ValueError):  # an older orch: the folder name
         name = None
-    return (name or root.resolve().name)[:40]
+    return (name or root.resolve().name)[:NAME_MAX]
 
 
 def _answer(root: Path, way: str) -> dict:

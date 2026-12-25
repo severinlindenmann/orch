@@ -1,9 +1,10 @@
 # Lessons add-on contract (`orch lessons`)
 
 Helpers remember what they learned in this workspace. A helper writes a lesson itself, in one line; the person sees,
-edits or deletes the lessons in one list (Settings › Add-ons › Lessons). Every helper start reads them: the add-on puts
-their text into its AGENTS block, at most 3 KB. No question, no proof, no Keep/Drop (owner 15 Nov 2026, HANDOVER
-03-agent-memory "Owner decision on the conflict"). Lessons stay on this computer: gitignored, never synced or sent.
+edits or deletes the lessons in one list (Settings › Add-ons › Lessons). A run starts with the lessons that fit its
+ticket (`ticket_text`, at most 5); the AGENTS block holds the few that fit most tickets, at most 1 KB (ORCH-4728). No question, no proof, no Keep/Drop (owner 15 Nov 2026, HANDOVER
+03-agent-memory "Owner decision on the conflict"). Lessons stay on this computer:
+gitignored, never synced; only a lesson about orch goes out, as a problem report (below).
 
 Schema: `list.schema.json` (`orch lessons list --json`). Examples: `contracts/examples/lessons-list/`,
 `contracts/examples/addon-view/valid-lessons-page.json`, `contracts/addons/lessons/files/`.
@@ -33,7 +34,7 @@ reviewed_at: 2026-11-20T09:00:00Z
 ---
 Run the web tests with npm run test:web; plain npm test skips them.
 ```
-  `by` and `at` are required; `ticket`, `changed_by`, `changed_at`, `reviewed_by`, `reviewed_at` optional.
+  `by` and `at` are required; `ticket`, `target`, `changed_by`, `changed_at`, `reviewed_by`, `reviewed_at` optional.
   A lesson is **outdated** (`outdated: true` in `list`) when its latest of `at`, `changed_at`, `reviewed_at` is more than 90 days ago. Unknown keys are kept on edit.
 - A file that cannot be read (no front matter, bad id, text out of bounds or holding `<` or `>`) is skipped everywhere and counted
   (`unreadable` in `list`); only `*.md` files and not hidden ones count, so a `notes.txt` is ignored; it is never rewritten or deleted by orch except by `rm <id>`.
@@ -41,20 +42,44 @@ Run the web tests with npm run test:web; plain npm test skips them.
 ## Commands (all take `--json`; exit 0 ok, 2 refused with `{"error"}`, 1 bug; CLI contract of addon-manifest.md)
 | Command | Does |
 |---|---|
-| `orch lessons add "<text>" [--ticket <id or key>] [--by <actor>]` | Stores a new lesson. `by` defaults to `agent:<ORCH_AGENT or "helper">` inside a run, else `human:<user>`. The same text (case and spaces ignored) already stored → no new file, answer `{"lesson": …, "added": false}`. Else `{"lesson": …, "added": true}` |
+| `orch lessons add "<text>" [--ticket <id or key>] [--by <actor>]` | Stores a new lesson. `by` defaults to `agent:<ORCH_AGENT or "helper">` inside a run, else `human:<user>`. The same or nearly the same text already stored → no new file, it counts once more (`times`), answer `{"lesson": …, "added": false}`. `--target` below. Else `{"lesson": …, "added": true}` |
 | `orch lessons list` | `list.schema.json`: `{"lessons": [...], "bytes", "cap", "shown", "unreadable"}`, newest first. Text output: id, date added, text, and `[outdated: …]` on outdated ones |
 | `orch lessons edit <id> "<text>" [--by <actor>]` | Replaces the text, sets `changed_by`/`changed_at`; refused when another lesson already has that text. `{"lesson": …}` |
 | `orch lessons review <id> [--by <actor>]` | Marks the lesson as still true (`reviewed_by`/`reviewed_at`); text unchanged. `{"lesson": …}` |
 | `orch lessons rm <id>` | Deletes that one file. `{"removed": "<id>"}` |
-| `orch lessons act edit\|rm --by <actor> [--value "<text>"] --json -- <id>` | The dashboard's buttons (`addon.act`); same as `edit` / `rm`, recorded as `--by` |
+| `orch lessons for <ticket>` | The lessons that fit a ticket (at most 5). `{"lessons": […]}` |
+| `orch lessons fixed <id>` | The place it belongs to was changed: to the archive. `{"fixed": {"id", "text", "why"}}` |
+| `orch lessons restore <id>` | Back from the archive. `{"lesson": …}` |
+| `orch lessons ticket-text <ticket> [--again]` | The core's call before a run (addon-manifest.md, Text for a ticket's run) |
+| `orch lessons act edit\|rm\|use --by <actor> [--value "<text>"] --json -- <id>` | The dashboard's buttons (`addon.act`); same as `edit` / `rm`, recorded as `--by`; `use` = Use it, a person only: `{"used", "file"}` |
 | `orch lessons view [--page <k>]` | Dashboard page blocks (`addon-view.schema.json`), read only: one page of 50 lessons, newest first (page 1 when not given; a page past the end is the last one) |
 
 Text output of every write ends with the next step (R2.7), e.g. `Saved. Helpers read it from their next start.`
-While the lessons are over 3 KB, `add` and `edit` (text and `--json` field `next`) say: `Lessons are over 3 KB; helpers see only the newest. Merge or remove old ones with orch lessons edit / orch lessons rm.` The helper does it; nothing waits for the person.
 `add`, `edit`, `review` and `rm` each take a `.lock` file in the lessons folder (broken after 30 s): two `add` calls at
 once store one lesson, and a `review` during an `edit` never writes the old text back.
 `add` from a separate copy (`~/.orch-work/…`) writes to the workspace home, like `orch check` does.
 Unknown id → refused `No lesson <id>. See them: orch lessons list`.
+
+## From a lesson to its fix (ORCH-4728)
+Words only, no AI call; nothing here asks, waits for or refuses the person.
+- **Same** (`match.py`): at least 4 words and half of all words (rare ones count more) in common, and neither says "not",
+  an opposite word (before/after, on/off …) or a number the other does not. An existing list is merged once, at the first
+  tickets after the update (3 seconds each at most): the newest stays, the others go to the archive.
+- **Fits a ticket**: enough rare words shared with its title, description, note and tasks. Nothing fits → nothing is said.
+- **Target** (`target` in the front matter): `orch`; `rules` (`AGENTS.md`, else `CLAUDE.md`, of the workspace); or the
+  path of an existing `.md` file in the workspace, outside `.orch`. A target other than `orch` is a suggested change:
+  **Use it** adds `- <text>` at the end of the file's `## Lessons` part (made when missing) and archives the lesson.
+- **orch**: reported once per lesson (`sent` = the report, on the lesson) through `orch report problem` without ticket content, only where reports already go
+  (the relay is connected, or `diag.report_tickets` is on). With the next lesson, repeated refusals are reported too
+  (contracts/diag.md, `refusals`). The secret check runs first; it does not know names, so the skill says to leave them out.
+- **Asked for a lesson**: after a person's send-back with words (7 days) or the same refusal twice on a ticket, the next
+  run's text asks for one, once each, and only if it would help on another ticket.
+- **Leaves**: fitted none of 300 different tickets since it was last added, edited, reviewed, learned again or brought
+  back. Never a starter lesson or a suggested change.
+- **Starter lessons**: an empty list with no log gets `starter.json` (at most 10, `by: agent:orch`, `starter: yes`) at the
+  first ticket. Deleted ones do not come back.
+- `archive/<id>.md`: the lesson with `archived`, `archived_by`, `archived_why`. `log.jsonl`: one JSON line per event
+  (`k`: fit, again, asked, sent, refusal, merged), only added to; about 2 MB, then one older file. Counts come from it.
 
 ## The AGENTS block
 - The static block (`skills/orch-lessons/AGENTS-block.md`, heading plus at most 3 lines) tells a helper when to write a
@@ -65,8 +90,8 @@ Unknown id → refused `No lesson <id>. See them: orch lessons list`.
   - <text>
   - <text>
   ```
-  newest first, whole lines only, at most **3072 bytes** UTF-8 including the first line. Lessons that do not fit are left
-  out (`shown` < count); `add`/`edit` print the merge hint above (no waiting row). No lessons → the file is deleted.
+  what fitted the most of the last 100 tickets first, then the newest, whole lines only, at most **1024 bytes** UTF-8
+  including the first line. No lessons → the file is deleted.
 - The core reads that file in `harness.rebuild()` and appends it under the add-on's block (generic: no add-on name in the core, lint test) (addon-manifest.md, "Live text under an add-on block"), so every
   start (`AGENTS.orch.md`, the copy's `.orch-harness/AGENTS.orch.md`, the start text) carries it.
 
@@ -84,10 +109,12 @@ or `>`) when its file reads, so the opened row links to it,
 Pages (ORCH-3614): a view holds one page of at most 50 rows, never all lessons (1,005 lessons were 817 KB, over the
 dashboard's 256 KB view cap). With more than 50 lessons the block has `page` `{"at": k, "of": n, "from": (k-1)*50}`
 and the dashboard's Previous page / Next page ask for `orch lessons view --json --page <k>`. `count` is all lessons.
-Over the cap: `notice` "The list is too long: helpers see only the newest lessons. Shorten or delete old ones.",
-`notice_tone` `warn`. Else, when files could not be read: `notice` "2 lesson files could not be read and are left out.
+When files could not be read: `notice` "2 lesson files could not be read and are left out.
 Fix or delete them in the folder .orch/addons/lessons." (singular for one), `notice_tone` `warn`.
 An outdated lesson's `subtitle` adds " · last reviewed <date>, check it still holds" (before the ticket).
+
+Suggested changes come first, as their own list (**Use it**, **Delete**), and are not in Saved lessons as well. The last
+block is a `footnote` with the counts of 7 days: "Last 7 days: 4 new, 2 learned again, 9 refused commands, 1 sent to orch."
 
 ## Out of scope (later owner decisions)
 Sharing lessons through Sync or the relay; Factory proposing lessons; "not used for 60 days" (no use signal exists);

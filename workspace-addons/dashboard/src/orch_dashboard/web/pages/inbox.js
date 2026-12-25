@@ -95,6 +95,11 @@ function inboxItemName(it) {
   const n = clean(f.name || it.summary || 'File');
   return inboxKind(it) === 'photo' ? n.replace(/\.(jpe?g|png|heic|heif|webp|gif)$/i, '') : n;  // a photo is named by its words, a file keeps its type
 }
+// the same for a screen reader, where every pasted text would be "Note": its first words tell them apart (ORCH-5422)
+function inboxItemSay(it) {
+  const name = inboxItemName(it), words = inboxArr(it.files)[0] ? '' : clean(it.text || it.summary || '').replace(/\s+/g, ' ').trim();
+  return words ? name + ': ' + (words.length > 60 ? words.slice(0, 59).trimEnd() + '…' : words) : name;
+}
 function inboxItemMeta(it) {
   const f = inboxArr(it.files)[0];
   if (!f) { const lines = String(it.text || it.summary || '').split('\n').filter(Boolean).length || 1; return 'Text · ' + lines + (lines === 1 ? ' line' : ' lines'); }
@@ -105,9 +110,17 @@ function inboxItemMeta(it) {
 const inboxFileUrl = (it, f, download) => '/api/inbox/file/' + encodeURIComponent(it.id) + '/' + encodeURIComponent(f.name) + (download ? '?download=1' : '');
 
 // ---- what is shown
+// one drop can sit on several tickets: a card per ticket, so its line and Take back are about that ticket only.
+// `drop` is the drop's own id (what inboxDo marks busy); `batch` names the card
+function inboxByTicket(g) {
+  const by = new Map();
+  for (const it of g.items) { const id = it.ticket?.id || ''; by.set(id, [...(by.get(id) || []), it]); }
+  return by.size < 2 ? [g] : [...by].map(([id, items]) => ({...g, drop:g.batch, batch:g.batch + '-' + id, items}));
+}
 function inboxGroups(view) {
   const d = inboxUi.data.get(inboxServerView(view));
   let groups = inboxArr(d?.groups).map(g => ({...g, items:inboxArr(g.items)}));
+  if (view === 'mine') groups = groups.flatMap(inboxByTicket);
   const q = inboxUi.q.trim().toLowerCase();
   if (q) groups = groups.filter(g => [inboxGroupTitle(g), inboxFrom(g)[0], ...g.items.flatMap(it => [it.summary, it.text, ...inboxArr(it.files).map(f => f.name)])].join(' ').toLowerCase().includes(q));
   return groups;
@@ -188,7 +201,7 @@ function inboxPutToday() {
 }
 
 function inboxCard(g, view) {
-  const wide = g.items.length > 1, picked = inboxPickedOf(g), [from, fromIcon] = inboxFrom(g), busy = inboxUi.busy.has(g.batch);
+  const wide = g.items.length > 1, picked = inboxPickedOf(g), [from, fromIcon] = inboxFrom(g), busy = inboxUi.busy.has(g.drop || g.batch);
   const head = h('div', {className:'drop-head'},
     h('div', {className:'drop-title'}, h('h2', {}, inboxGroupTitle(g)),
       h('span', {className:'drop-from'}, clean(time(g.came_at)), ' · ', fromIcon ? iconEl(fromIcon) : null, from)),
@@ -213,9 +226,9 @@ function inboxTile(g, it, view) {
     pickable ? h('span', {className:'drop-tile-check', 'aria-hidden':'true'}, iconEl('check')) : null];
   return h('div', {className:'drop-tile-wrap', 'data-key':'tile-' + it.id},
     pickable
-      ? h('button', {type:'button', className:'drop-tile', 'aria-pressed':String(on), 'aria-label':(on ? 'Selected: ' : 'Select ') + name, 'data-inbox-act':'pick', 'data-item':it.id}, ...body)
+      ? h('button', {type:'button', className:'drop-tile', 'aria-pressed':String(on), 'aria-label':(on ? 'Selected: ' : 'Select ') + inboxItemSay(it), 'data-inbox-act':'pick', 'data-item':it.id}, ...body)
       : h('div', {className:'drop-tile', 'data-item':it.id}, ...body),
-    h('button', {type:'button', className:'btn icon sm drop-tile-open', 'aria-label':'Open ' + name, 'data-inbox-act':'open', 'data-item':it.id, 'data-drop':g.batch, 'data-key':'open-' + it.id}, iconEl('expand')));
+    h('button', {type:'button', className:'btn icon sm drop-tile-open', 'aria-label':'Open ' + inboxItemSay(it), 'data-inbox-act':'open', 'data-item':it.id, 'data-drop':g.batch, 'data-key':'open-' + it.id}, iconEl('expand')));
 }
 // the proposal line and the buttons, for a whole drop (or the picked part of it), or for one item (the item window)
 function inboxDecide(g, items, busy, one) {

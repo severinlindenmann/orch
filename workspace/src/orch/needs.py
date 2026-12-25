@@ -25,7 +25,7 @@ import sys
 import tempfile
 import threading
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from orch import addons, diag, history, procs, readworker, services, ticketindex, tickets
@@ -88,10 +88,32 @@ def _bring_back_row(tid: str, title: str, back: dict, now: str) -> dict:
     }
 
 
+def _in_work(root: Path, tid: str) -> bool:
+    """The ticket is there and not Done or dropped: it was opened again, so its work is not brought back now
+    (only a Done ticket's is). The note that the work waits stays, for the next Done. A ticket that is gone
+    or cannot be read is not "in work": its row stays."""
+    try:
+        return tickets.load(root, tid).get("status") not in OPEN
+    except (Refused, OSError):
+        return False
+
+
+def _stopped(r: dict) -> bool:
+    """A started ticket in To do with a task open: its helper may be gone with work left (ORCH-5709). One
+    still Working has its helper's record and is read for that."""
+    steps = r.get("steps") or {}
+    return bool(
+        r.get("started")
+        and r.get("status") == "ready"
+        and steps.get("total", 0) > steps.get("done", 0) + steps.get("wont", 0)
+    )
+
+
 def _may_need(r: dict, live: set[str]) -> bool:
     """True when the ticket of index row r could give a row below: a bring-back that waits, or an open ticket
     with an open question, a wait with an end time, a step that keeps failing (stuck.py), a ticket in Review
-    (stuck.py) or a helper record (an idle helper, stuck.py). Every other ticket gives none, so its file is
+    (stuck.py), a started ticket back in To do with a task open (stuck.py) or a helper record (an idle
+    helper, stuck.py). Every other ticket gives none, so its file is
     not read."""
     if r.get("bring_back"):
         return True
@@ -101,16 +123,19 @@ def _may_need(r: dict, live: set[str]) -> bool:
     return bool(
         r.get("questions_open")
         or r.get("failing")  # a step that keeps failing (stuck.py)
+        or _stopped(r)  # its helper may be gone with tasks open (stuck.gone)
         or isinstance(w.get("until"), str)
         or isinstance(w.get("hold"), str)  # a start hold an add-on set (ORCH-4047)
+        or w.get("kind") in ("ticket", "pr")  # it may be over with nothing to start the ticket (ORCH-4802)
         or r.get("status") == "review"
         or r["id"] in live
     )
 
 
-def _candidates(root: Path, skip: set[str] | frozenset = frozenset()) -> list[dict]:
+def _candidates(root: Path, skip: set[str] | frozenset = frozenset(), only: str | None = None) -> list[dict]:
     """The tickets core_rows looks at, read in full, in list_all order: only those the index says may
-    need a person (ORCH-521: with 10,000 tickets reading every file took seconds). skip: the parked ones."""
+    need a person (ORCH-521: with 10,000 tickets reading every file took seconds). skip: the parked ones.
+    only: that ticket alone."""
     try:
         live = {
             e.name[:-5] for e in os.scandir(root / ".orch" / "run" / "tickets") if e.name.endswith(".json")
@@ -119,7 +144,7 @@ def _candidates(root: Path, skip: set[str] | frozenset = frozenset()) -> list[di
         live = set()
     out = []
     for r in ticketindex.rows(root):
-        if r["id"] in skip or not _may_need(r, live):
+        if r["id"] in skip or (only is not None and r["id"] != only) or not _may_need(r, live):
             continue
         try:
             t = tickets.load(root, r["id"])
@@ -154,14 +179,70 @@ def _hold_row(t: dict, title: str) -> list[dict]:
     ]
 
 
-def core_rows(root: Path, now: str | None = None) -> list[dict]:
+STRANDED_AFTER = 300  # seconds: what starts waiting tickets by itself looks about once a minute
+
+
+def _stranded_row(root: Path, t: dict, title: str, now: str) -> list[dict]:
+    """ORCH-4802: a ticket that waits on another ticket or a pull request, that wait is over for
+    STRANDED_AFTER and nothing started it (nothing here starts waiting tickets, or it is not running): it
+    stayed Waiting for ever and no list named it. Nothing while paused or while the usage limit holds, when
+    no start is meant to happen."""
+    waits = [w for w in tickets.active_waits(t) if w.get("kind") in ("ticket", "pr")]
+    if not waits:
+        return []
+    from orch import brake, limitstop, runs, startwhen, tend
+
+    if brake.paused(root) is not None or limitstop.active(root) is not None:
+        return []
+    if (rec := runs.read(root, t["id"])) and runs.state(rec) != "dead":
+        return []  # a helper is starting or running
+    if any(i.get("via") == "slots" and not i.get("delivered_at") for i in runs._pending_read(root, t["id"])):
+        return []  # one is in line for a free slot
+    at = datetime.fromisoformat(now.replace("Z", "+00:00"))
+    cutoff = (at - timedelta(seconds=STRANDED_AFTER)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for w in waits:
+        hit = tend._wake_row(root, t, w)
+        if hit is None:
+            continue
+        if w["kind"] == "pr":  # its state is kept on this ticket, so the ticket changed when it was learned
+            since = t.get("updated_at")
+            what = f"It waited for a pull request, which is {hit['other_status']} now"
+        elif hit["action"] == "wake":
+            since = (hit.get("o") or {}).get("updated_at") or w.get("at")
+            word = startwhen.WORDS.get(hit["other_status"], "finished")
+            what = f"It waited for {hit['other']}, which is {word} now"
+        else:  # dropped, or not found: a watcher would ask the person
+            since = w.get("at")
+            word = "was dropped" if hit["why"] == "dropped" else "is not found"
+            what = f"It waits for {hit['other']}, which {word}"
+        since = since if isinstance(since, str) else now
+        if since > cutoff:
+            continue  # just over; another wait may be over for longer (any one wakes the ticket)
+        return [
+            {
+                "id": f"core:wait:{t['id']}",
+                "source": "core",
+                "kind": "overdue-wait",
+                "ticket": t["id"],
+                "title": title,
+                "text": _clip(f"{what}, and no helper started. Continue starts it.", 500),
+                "tone": "warn",
+                "since": since,
+                "cli": f"orch run start {t.get('key') or t['id']}",
+            }
+        ]
+    return []
+
+
+def core_rows(root: Path, now: str | None = None, only: str | None = None) -> list[dict]:
+    """orch's own rows, without the add-ons'. only: the rows of that ticket alone (see again)."""
     now = now or _now()
     rows = []
     from orch import parked
 
     resting = parked.ids(root, now)  # ORCH-2431: no row for these, whatever they hold
     seen = set(resting)
-    shown = history.shown_json(root, _candidates(root, resting))  # every person field as proven here
+    shown = history.shown_json(root, _candidates(root, resting, only))  # every person field as proven here
     for t in shown:
         seen.add(t["id"])
         back = (t.get("work") or {}).get("bring_back") or {}
@@ -224,10 +305,14 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
             rows.append(row)
         elif isinstance(w.get("hold"), str):
             rows += _hold_row(t, title)
+        else:
+            rows += _stranded_row(root, t, title, now)
     from orch import worktrees
 
     for item in worktrees._pending(root)["kept"]:
-        if item.get("bring_back") and item["ticket"] not in seen:
+        if only is not None and item["ticket"] != only:
+            continue
+        if item.get("bring_back") and item["ticket"] not in seen and not _in_work(root, item["ticket"]):
             rows.append(_bring_back_row(item["ticket"], item["ticket"], item, now))
     from orch import stuck
 
@@ -236,6 +321,8 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
     # its row of work that stopped (ORCH-1205 showed "check failed" and "wake time passed" side by side)
     has_row = {r["ticket"] for r in [*rows, *halted] if r["kind"] != "overdue-wait"}
     rows = [r for r in rows if r["kind"] != "overdue-wait" or r["ticket"] not in has_row] + halted
+    if only is not None:  # what follows is about the workspace, not about a ticket
+        return rows
     rows += deploy_rows(root, now)
     from orch import health
 
@@ -264,7 +351,7 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
 
 
 DEPLOY_RED_H = 24  # a release deploy that waits longer than this is a red row (ORCH-4076)
-KEEPER_STATE_MAX = 512 * 1024  # releasekeeper.STATE_MAX: a larger state is not read
+KEEPER_STATE_MAX = 512 * 1024  # releasekeeper.STATE_ROOM: the keeper never writes more
 
 
 def _utc(v) -> datetime | None:
@@ -746,6 +833,32 @@ def needs(root: Path) -> list[dict]:
                 continue
             seen.add(r["id"])
             rows.append(r)
+    return _sorted(rows)
+
+
+def _sorted(rows: list[dict]) -> list[dict]:
     order = {t: i for i, t in enumerate(TONES)}
-    rows.sort(key=lambda r: (order[r["tone"]], r["since"], r["id"]))
-    return rows
+    return sorted(rows, key=lambda r: (order.get(r.get("tone"), len(order)), r.get("since") or "", r["id"]))
+
+
+def again(root: Path, held: list[dict], tid: str) -> list[dict]:
+    """`held` (an earlier needs()) with orch's own rows of ticket `tid` read again (ORCH-5740: a click on one
+    ticket read every ticket and asked every add-on). An add-on's rows stay as they were, minus those of a
+    ticket that is parked now and those that ask what a row of orch's asks already; `held` is not changed."""
+    from orch import parked
+
+    own = core_rows(root, only=tid)
+    resting = tid in parked.ids(root)
+    asked = {r["answer"]["question"] for r in own if "answer" in r}
+
+    def stays(r: dict) -> bool:
+        if r.get("ticket") != tid:
+            return True
+        ans = r.get("answer")
+        return (
+            r.get("source") != "core"
+            and not resting
+            and not (isinstance(ans, dict) and ans.get("question") in asked)
+        )
+
+    return _sorted([r for r in held if stays(r)] + own)

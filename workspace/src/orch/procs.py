@@ -602,7 +602,7 @@ def _helper_words(root: Path) -> str:
     wait = "" if held is None else f"; none starts while the 5-minute load per core is {held:.1f}"
     return (
         f" It starts no more helpers by itself while {most} work, yours counted too ({now}{wait}); "
-        "change it with: orch config set workspace.auto_max <1-10>."
+        f"change it with: orch config set workspace.auto_max <1-{config.HELPERS_MOST}>."
     )
 
 

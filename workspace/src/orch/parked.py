@@ -7,7 +7,8 @@ Needs you number. Nothing is lost: its questions and rows are kept on the ticket
 the wait ends, a person brings it back (`orch ticket wait <key> --clear`) or it moves to To do; `orch needs
 --parked` and Home list what is parked, with the reason.
 
-Not parked: a wait on a question (that is the row), a helper that could not start (`start`), a start an
+Not parked: a wait on a question (that is the row), a helper that could not start (`start`) or whose tool
+is signed out (`signin`: the ticket's other open questions stay in sight), a start an
 add-on held (`hold`, ORCH-4047: `orch needs` names it once it is old and not lifted), a wait on a pull
 request, and a wait whose time has passed or whose ticket is finished (the wait ended: the rows are back).
 
@@ -56,6 +57,8 @@ def why(ticket: dict, now: str | None = None, status_of: Callable[[str], str | N
         return None
     if w.get("start") is True:  # its helper could not start: that needs the person
         return None
+    if w.get("signin") is True:  # its helper tool is signed out (ORCH-3774): the person signs in (ORCH-5011)
+        return None
     if isinstance(w.get("hold"), str):  # an add-on held its start (ORCH-4047): needs names it when it is old
         return None
     until = w.get("until")
@@ -96,9 +99,16 @@ def ids(root: Path, now: str | None = None) -> set[str]:
     return {r["id"] for r in rows if why(r, now, status_of)}
 
 
-def without(tickets: list[dict], now: str | None = None) -> list[dict]:
-    """These tickets minus the parked ones (a wait on a ticket is looked up among them)."""
-    status_of, now = lookup(tickets), now or _now()
+def without(tickets: list[dict], now: str | None = None, root: Path | None = None) -> list[dict]:
+    """These tickets minus the parked ones. A wait on a ticket is looked up among them, and with `root` in
+    the ticket index too (ORCH-5657: a list of the tickets that may need a person holds no finished ticket,
+    so the wait on one never ended); a ticket in the list counts as given."""
+    known: list[dict] = []
+    if root is not None:
+        from orch import ticketindex
+
+        known = ticketindex.rows(root)
+    status_of, now = lookup([*known, *tickets]), now or _now()
     return [t for t in tickets if not why(t, now, status_of)]
 
 

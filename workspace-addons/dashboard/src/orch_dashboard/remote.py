@@ -15,6 +15,9 @@ address of this computer (100.64.0.0/10), or 127.0.0.1 behind a gateway (`--url`
 and 127.0.0.1 on the same port (ORCH-4391: a gateway on this computer reached it there). The loopback server stays as it was (its own port, the local links); the second socket shares
 its sign-in. On that socket nothing counts as "this computer": every page and action needs the person's session,
 which only a sign-in link gives (Settings > Sign-in > Create sign-in link, a person only, single use). No pairing here.
+
+A change of what any of these settings means gets an entry in orch's update_notes.json, with the command that keeps
+the old way (ORCH-4446).
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ from pathlib import Path
 TABLE = "dashboard"
 ALL = "0.0.0.0"
 LOOPBACK = "127.0.0.1"
+PORT_KEY = "port"  # [dashboard] port: the port this workspace's dashboard keeps on this computer
 PRIVATE_NET = ipaddress.IPv4Network("100.64.0.0/10")  # the private network's addresses
 
 
@@ -227,6 +231,18 @@ def url(s: dict) -> str | None:
     return f"http://{s['name']}:{s['port']}" if s.get("name") else None
 
 
+def saved_ports(root: Path) -> tuple[object, object]:
+    """(the port the dashboard keeps on this computer, the port other computers use), each as saved or None.
+    The two must differ: both sockets can sit on 127.0.0.1 (behind a gateway), and the second one then fails.
+    Both ways of saving one (`orch dashboard start --port`, `orch dashboard remote on`) check with this."""
+    table = _config().read(root).get(TABLE)
+    if not isinstance(table, dict):
+        return None, None
+    # the port for other computers counts also when the rest of that setting cannot be used now (no private
+    # network address here)
+    return table.get(PORT_KEY), table.get("listen_port") if table.get("listen") else None
+
+
 def turn_on(
     root: Path, listen: str | None, port: object, name: str | None, gateway: str | None = None
 ) -> dict:
@@ -252,6 +268,11 @@ def turn_on(
         raise Invalid(
             "That address is this computer only; other computers cannot reach it. Behind a gateway on this"
             " computer, give its address: --url https://<gateway address>."
+        )
+    if saved_ports(root)[0] == p:
+        raise Invalid(
+            f"Port {p} is the one this dashboard keeps on this computer; give other computers another port"
+            " (--port <number>), or free this one first: orch dashboard start --port auto."
         )
     config.set_key(root, TABLE, "listen", a)
     config.set_key(root, TABLE, "listen_port", p)

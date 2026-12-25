@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from orch import addons, cardtext, config, history, look, pagelaunch, services, term
+from orch import addons, autostart, cardtext, config, history, look, pagelaunch, services, term
 from orch.errors import Refused
 
 
@@ -20,7 +20,15 @@ def _out(args, data, text: str) -> None:
 
 def add_parsers(sub, common) -> None:
     x = sub.add_parser("start", parents=[common], help="start the add-ons that run in the background here")
+    x.add_argument(
+        "addon", nargs="?", metavar="ADD-ON", help="start only this one; the others stay as they are"
+    )
     x.add_argument("--no-open", action="store_true", help="do not open the dashboard in the browser")
+    x.add_argument(
+        "--install-service",
+        action="store_true",
+        help="Linux: also start them again by itself after a restart of this computer",
+    )
     # retired for people (ORCH-3034); the test harnesses' hook on a dev or test install (pagelaunch), hidden
     x.add_argument("--print-launch-url", action="store_true", help=argparse.SUPPRESS)
     x = sub.add_parser(
@@ -29,6 +37,11 @@ def add_parsers(sub, common) -> None:
     x.add_argument("workspace", nargs="?", metavar="PATH|NAME", help="the workspace to stop")
     x.add_argument("--all", action="store_true", help="stop every running workspace")
     x.add_argument("--pick", action="store_true", help="choose from the running workspaces")
+    x.add_argument(
+        "--remove-service",
+        action="store_true",
+        help="Linux: also take out what orch start --install-service made here",
+    )
     x = sub.add_parser(
         "restart", parents=[common], help="stop and start the add-ons that run in the background here"
     )
@@ -145,18 +158,23 @@ def _launch_urls(root: Path, rows: list[dict]) -> list[tuple[str, str]]:
 SERVER_DOC = "https://github.com/severinlindenmann/orch#keep-it-running-on-a-linux-server"
 
 
-def restart_hint(env=None, platform: str | None = None) -> str | None:
+def restart_hint(env=None, platform: str | None = None, root: Path | None = None) -> str | None:
     """ORCH-2919: on a Linux server what orch start runs is a plain background process, so nothing comes back
     after a restart until someone signs in and runs orch start. Said once per start on Linux without a desktop
     (no DISPLAY / WAYLAND_DISPLAY) or over ssh; never when systemd started it (INVOCATION_ID: set up
-    already)."""
+    already) or when this workspace has its service (orch start --install-service, ORCH-4460)."""
     env = os.environ if env is None else env
     platform = sys.platform if platform is None else platform
     if not platform.startswith("linux") or env.get("INVOCATION_ID"):
         return None
     if (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")) and not env.get("SSH_CONNECTION"):
         return None  # a laptop or desktop: it starts again when the person signs in and runs orch
-    return f"After a restart of this server this does not start again by itself. To change that: {SERVER_DOC}"
+    if root is not None and autostart.installed(root):
+        return None
+    return (
+        "After a restart of this server this does not start again by itself. To change that: "
+        f"orch start --install-service (more: {SERVER_DOC})"
+    )
 
 
 def _services_cmd(args, root: Path) -> None:
@@ -188,14 +206,29 @@ def _services_cmd(args, root: Path) -> None:
             # it from a script outside a run (pagelaunch)
             if tickets._helper_tool() is not None and not pagelaunch.is_test_workspace(root):
                 raise Refused("Only a person can print a sign-in link. Run orch start in your own terminal.")
+        # ORCH-5049: a Start button that names one add-on starts that one only
+        one = getattr(args, "addon", None)
+        if one and one not in services.background(root):
+            raise Refused(f"No add-on '{one}' that is on here runs in the background. See them: orch status")
         from orch import worktrees
 
         worktrees.schedule_sweep(root)  # B12: copies nobody needs, in a detached run (never raises)
-        rows = services.start(root)
+        service = None
+        if getattr(args, "install_service", False):  # orch restart comes here too, without the flag
+            if one:  # the service starts every add-on at once: never beside "only this one"
+                raise Refused(
+                    "--install-service starts every add-on. Run orch start --install-service without a name."
+                )
+            if not (root / ".orch").is_dir():
+                raise Refused("No orch workspace here. Run it inside a workspace folder.")
+            service = autostart.install(root)  # its first start is this start: below finds them running
+        rows = services.start(root, only={one}) if one else services.start(root)
         _warn_rows(rows)
         launch = _launch_urls(root, rows) if args.print_launch_url else []
         if args.json:
             data = {"workspace": str(root.resolve()), "addons": rows}
+            if service:
+                data["service"] = service
             if args.print_launch_url:
                 data["launch"] = [{"addon": a, "url": u} for a, u in launch]
             print(json.dumps(data, indent=2))
@@ -206,13 +239,17 @@ def _services_cmd(args, root: Path) -> None:
             w = addons.name_width(r["addon"] for r in rows)
             print("\n".join(_service_line(r, w, here=True) for r in rows))
             print("Stop: orch stop")
-            if hint := restart_hint():
+            if not service and (hint := restart_hint(root=root)):
                 print(hint)
+        if service and not args.json:
+            print("\n".join(autostart.said(service)))
         if launch and not args.json:
             print("\n".join(f"launch {a}: {u}" for a, u in launch))
         row = next((r for r in rows if services.local_url(r.get("url"))), None)
         url = services.local_url(row.get("url")) if row else None
+        args._next_data = {"link": bool(url)}  # the next step names a link only when one was printed
         opens = not args.no_open and not args.print_launch_url and not args.json
+        opens = opens and (not one or one in pagelaunch.LAUNCH_SERVERS)  # one by name: only a page of orch
         if url and opens and term.is_terminal(sys.stdout):
             # a person opens the page: the launch token (URL fragment) lets it start a proof session (H1)
             pagelaunch.open_browser(pagelaunch.launch_url(root, row.get("addon"), url))
@@ -272,6 +309,10 @@ def _services_cmd(args, root: Path) -> None:
             targets = _pick(services.status())
         from orch import runs_live, service_guard
 
+        if args.remove_service and len(targets) != 1:
+            raise Refused(
+                "Say which workspace: orch stop <folder|name> --remove-service. Nothing was stopped."
+            )
         # Check every target before stopping any, including --all and explicit paths.
         for target in targets:
             service_guard.require_change(target, getattr(args, "by", None))
@@ -279,6 +320,8 @@ def _services_cmd(args, root: Path) -> None:
             {"workspace": str(t), "addons": services.stop(t), "sessions": runs_live.stop_hidden(t)}
             for t in targets
         ]
+        if args.remove_service:
+            done[0]["service_removed"] = autostart.remove(targets[0])
         for d in done:
             _warn_rows(d["addons"])
         lines = []
@@ -289,6 +332,12 @@ def _services_cmd(args, root: Path) -> None:
             if names or not failed:
                 lines.append(f"Stopped in {name}: " + (", ".join(names) or "nothing was running"))
             lines += [f"Could not stop {r['addon']} in {name}: {r['error']}" for r in failed]
+            if "service_removed" in d:
+                lines.append(
+                    "Service removed: it does not start again after a restart."
+                    if d["service_removed"]
+                    else "There was no service of orch start --install-service here."
+                )
         _out(args, done, "\n".join(lines) or "Nothing was stopped.")
         if any(_failed_rows(d["addons"]) for d in done):
             args._exit = 1  # something may still run: not a clean stop
@@ -301,7 +350,8 @@ def _failed_rows(rows: list) -> list:
 
 def _warn_rows(rows: list) -> None:
     """An add-on's warning for the person (stderr, so --json output stays clean)."""
-    for w in dict.fromkeys(r["warning"] for r in rows if r.get("warning")):
+    said = [w for r in rows for w in (*services.problem_lines(r), r.get("warning")) if w]
+    for w in dict.fromkeys(said):
         print(f"Warning: {w}", file=sys.stderr)
 
 
@@ -475,7 +525,9 @@ def _brake_cmd(args, root: Path) -> None:
             f"Automation paused in this workspace{why}. Nothing starts on its own until you run: orch resume",
         )
     else:
-        was = brake.resume(root, tickets.acting_actor(args.by))  # a helper is named as itself (ORCH-2556)
+        who = tickets.acting_actor(args.by)  # a helper is named as itself (ORCH-2556)
+        brake.refuse_helper_resume(root, who)  # a person's pause is lifted by a person only (ORCH-5171)
+        was = brake.resume(root, who)
         _out(
             args,
             {"paused": False, "was_paused": was},

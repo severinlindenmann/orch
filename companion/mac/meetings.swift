@@ -7,6 +7,8 @@
 //   recordings/<id>/summary.json     {"v":1,"ticket","summary","decided","todos","at","added"?} what the workspace's
 //                                    agent wrote on the ticket (ORCH-3432 feature 5); "added" once the to-dos are checks
 //   recordings/<id>/summary-problem.json  {"v":1,"tries","problem","at"} a summary that did not come (3 tries at most)
+//   recordings/<id>/sent.json        {"v":1,"to","at","queued"} once orch handed it to the relay for another computer
+//   recordings/<id>/send-problem.json     {"v":1,"to","problem","at"} why that did not work, until a later try does
 //
 // Everything stays in Companion's own folder. orch puts a transcript on a ticket only through
 // `orch workspace companion deliver | new-ticket` (secret scan, idempotent per recording); Companion never writes
@@ -40,6 +42,28 @@ struct Meeting: Equatable {
     /// Why the transcript waits or failed (transcript.json "problem"), read here on the background queue so the
     /// Recordings window never parses transcripts on the main thread (ORCH-3829).
     var transcriptProblem: String? = nil
+    /// Why the transcript could not be sent to `remote` (send-problem.json), until a later try goes through.
+    var sendProblem: String? = nil
+}
+
+/// What `orch workspace companion send` answered for a transcript that goes to another computer, kept in the
+/// recording's folder: sent.json when it went out, else send-problem.json with orch's own words (relay off,
+/// unknown computer, a secret found, too big), which Recordings and the menu show (ORCH-5635). True when it went.
+@discardableResult
+func noteSend(_ dir: URL, to: String, answer: [String: Any]?) -> Bool {
+    var o: [String: Any] = ["v": 1, "to": to, "at": iso.string(from: Date())]
+    if answer?["ok"] as? Bool == true {
+        o["queued"] = answer?["queued"] as? Bool ?? false
+        guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]),
+              writePrivate(dir, "sent.json", d) else { return false }
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent("send-problem.json"))
+        return true
+    }
+    o["problem"] = String(oneLine((answer?["message"] as? String) ?? "orch did not answer").prefix(200))
+    if let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) {
+        _ = writePrivate(dir, "send-problem.json", d)
+    }
+    return false
 }
 
 /// Feature 5: the notes the workspace's agent wrote on the ticket (orch workspace companion summary).
@@ -97,6 +121,10 @@ func clockOf(_ seconds: Double) -> String {
     return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%02d:%02d", s / 60, s % 60)
 }
 
+/// Companion's own sentence under the title of every transcript; nobody said it, so a search leaves it out.
+let recordedOnCall = "Recorded by orch Companion after you said everyone agreed. You = your microphone, Others = the call."
+let recordedInPerson = "Recorded in person by orch Companion with this Mac's microphone, after you chose Record now."
+
 /// transcript.json (done) as Markdown: a title, one line of facts, then "**mm:ss You:** text" lines.
 func transcriptMarkdown(_ o: [String: Any], workspace: String? = nil, ticket: String? = nil, name: String? = nil,
                         people: [String] = []) -> String? {
@@ -111,8 +139,7 @@ func transcriptMarkdown(_ o: [String: Any], workspace: String? = nil, ticket: St
     let room = app == inPersonApp
     var out = "# \(name ?? recordingTitle(app))\n\n\(facts.filter { !$0.isEmpty }.joined(separator: " · "))\n\n"
     if !people.isEmpty { out += "People invited: \(people.joined(separator: ", "))\n\n" }
-    out += room ? "Recorded in person by orch Companion with this Mac's microphone, after you chose Record now.\n\n"
-        : "Recorded by orch Companion after you said everyone agreed. You = your microphone, Others = the call.\n\n"
+    out += (room ? recordedInPerson : recordedOnCall) + "\n\n"
     for l in lines {
         guard let t = l["text"] as? String else { continue }
         let who = room ? "Room" : (l["who"] as? String) == "me" ? "You" : "Others"
@@ -142,6 +169,13 @@ func writePrivate(_ dir: URL, _ name: String, _ data: Data) -> Bool {
     guard FileManager.default.createFile(atPath: tmp.path, contents: data, attributes: [.posixPermissions: 0o600])
     else { return false }
     return rename(tmp.path, dir.appendingPathComponent(name).path) == 0
+}
+
+/// A name was found: transcript.md goes, so it is written again with it. One that is on a ticket or was sent stays as
+/// it is; a delivery that failed (delivery-problem.json) is neither (ORCH-5521).
+func dropUnnamedTranscript(_ dir: URL) {
+    for gone in ["delivered.json", "sent.json"] where readObject(dir.appendingPathComponent(gone), max: 4096) != nil { return }
+    try? FileManager.default.removeItem(at: dir.appendingPathComponent("transcript.md"))
 }
 
 final class Meetings {
@@ -187,9 +221,8 @@ final class Meetings {
                 // The calendar is looked at once per recording; a transcript not on a ticket yet is written again
                 // with the meeting's name and people.
                 if let secs = info["seconds"] as? Double, secs > 0,
-                   self.calendar?.look(dir, start: started, seconds: secs) == true,
-                   done == nil, (readObject(dir.appendingPathComponent("sent.json"), max: 4096)) == nil {
-                    try? FileManager.default.removeItem(at: dir.appendingPathComponent("transcript.md"))
+                   self.calendar?.look(dir, start: started, seconds: secs) == true {
+                    dropUnnamedTranscript(dir)
                 }
                 let named = readMeetingName(dir)
                 let sent = readObject(dir.appendingPathComponent("sent.json"), max: 4096)
@@ -208,7 +241,10 @@ final class Meetings {
                                    byRule: choice?.byRule ?? false, summary: readSummary(dir),
                                    summaryWanted: done?["summary"] as? Bool ?? false,
                                    summaryTries: readObject(dir.appendingPathComponent("summary-problem.json"), max: 4096)?["tries"] as? Int ?? 0,
-                                   transcriptProblem: t["problem"] as? String))
+                                   transcriptProblem: t["problem"] as? String,
+                                   sendProblem: sent == nil
+                                       ? readObject(dir.appendingPathComponent("send-problem.json"), max: 4096)?["problem"] as? String
+                                       : nil))
             }
             out.sort { $0.started > $1.started }
             DispatchQueue.main.async {
@@ -245,12 +281,8 @@ final class Meetings {
                 guard let to = m.remote else { continue }
                 let md = m.dir.appendingPathComponent("transcript.md")
                 let a = runOrch(orch, ["send", ws, "--to", to, "--file", md.path, "--recording", m.id], timeout: 30)
-                if a.json?["ok"] as? Bool == true,
-                   let d = try? JSONSerialization.data(withJSONObject: ["v": 1, "to": to, "at": iso.string(from: Date()),
-                                                                        "queued": a.json?["queued"] as? Bool ?? false],
-                                                       options: [.sortedKeys]) {
-                    _ = writePrivate(m.dir, "sent.json", d)
-                } else { bad.append("s" + m.id) }
+                // the reason shows in Recordings and the menu until a later try goes through (ORCH-5635)
+                if !noteSend(m.dir, to: to, answer: a.json) { bad.append("s" + m.id) }
             }
             for (m, ws) in todo {
                 let md = m.dir.appendingPathComponent("transcript.md")
@@ -290,8 +322,9 @@ final class Meetings {
             DispatchQueue.main.async {
                 self.delivering = false
                 bad.forEach(self.failed)
-                // a failed one waits for its time; only something that went out is shown right away
-                if bad.count < todo.count + remote.count { self.refresh() }
+                // a failed one waits for its time; something that went out, or a send that says why it did not,
+                // is shown right away (the next deliver finds the failed ones not ready, so this never loops)
+                if bad.count < todo.count + remote.count || bad.contains(where: { $0.hasPrefix("s") }) { self.refresh() }
             }
         }
     }
@@ -498,6 +531,17 @@ func meetingsSelftest() -> Int {
     if peopleWords(["A", "B", "C", "D", "E", "F"]) != "A, B, C, D and 2 more" || peopleWords([]) != nil {
         failed += 1; print("FAIL people line")
     }
+    for (record, kept) in [("delivery-problem.json", false), ("delivered.json", true), ("sent.json", true)] {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("meet-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        _ = writePrivate(dir, "transcript.md", Data("# Teams call\n".utf8))
+        _ = writePrivate(dir, record, Data(#"{"v":1}"#.utf8))
+        dropUnnamedTranscript(dir)
+        if FileManager.default.fileExists(atPath: dir.appendingPathComponent("transcript.md").path) != kept {
+            failed += 1; print("FAIL a name found with \(record) there: the transcript is \(kept ? "kept" : "written again")")
+        }
+        try? FileManager.default.removeItem(at: dir)
+    }
     if transcriptMarkdown(["state": "waiting", "lines": []]) != nil { failed += 1; print("FAIL only a done transcript") }
     if clockOf(3725) != "1:02:05" { failed += 1; print("FAIL clock") }
     var cutO = o; cutO["cut_at"] = 602.4
@@ -528,6 +572,33 @@ func meetingsSelftest() -> Int {
     ms.refresh()
     for _ in 0..<50 where ms.list.isEmpty { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
     if ms.list.first?.transcriptProblem != "P" { failed += 1; print("FAIL the transcript's problem comes with the list") }
+    // a transcript that could not be sent to another computer keeps orch's reason, and Recordings shows it (ORCH-5635)
+    let refusedWords = "orch did not add the transcript. It may hold something that must stay private."  // 78 characters
+    if noteSend(rec, to: "develop Mac", answer: ["ok": false, "error": "refused", "message": refusedWords])
+        || readObject(rec.appendingPathComponent("send-problem.json"))?["problem"] as? String != refusedWords
+        || FileManager.default.fileExists(atPath: rec.appendingPathComponent("sent.json").path) {
+        failed += 1; print("FAIL a failed send to another computer writes its reason")
+    }
+    ms.refresh()
+    for _ in 0..<50 where ms.list.first?.sendProblem == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    var unsent = Meeting(id: "u", dir: rec, app: "Teams", started: Date(), minutes: 5, transcript: "done", workspaces: ["a"],
+                         ticket: nil, newTicket: false, delivered: nil, problem: nil)
+    unsent.remote = "develop Mac"; unsent.sendProblem = ms.list.first?.sendProblem
+    if ms.list.first?.sendProblem != refusedWords
+        || recordingStateLines(unsent, names: ["a": "Pilatus"])[2] != "Not sent to develop Mac yet: " + String(refusedWords.prefix(70)) + "…"
+        || menuStateWords(unsent) != "Not sent to develop Mac yet" {
+        failed += 1; print("FAIL Recordings and the menu say why a transcript was not sent to another computer")
+    }
+    noteSend(rec, to: "develop Mac", answer: nil)
+    if readObject(rec.appendingPathComponent("send-problem.json"))?["problem"] as? String != "orch did not answer" {
+        failed += 1; print("FAIL a send orch did not answer says so")
+    }
+    if !noteSend(rec, to: "develop Mac", answer: ["ok": true, "queued": true])
+        || readObject(rec.appendingPathComponent("sent.json"))?["to"] as? String != "develop Mac"
+        || FileManager.default.fileExists(atPath: rec.appendingPathComponent("send-problem.json").path) {
+        failed += 1; print("FAIL a send that went through keeps sent.json and drops the old reason")
+    }
+    try? FileManager.default.removeItem(at: rec.appendingPathComponent("sent.json"))
     // Delete recording: its piece keys go, its service jobs are handed to the transcriber to delete (ORCH-3803)
     let rid = UUID().uuidString
     let rdir = home.appendingPathComponent("recordings/\(rid)")
