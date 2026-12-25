@@ -144,14 +144,14 @@
     "at": "2026-11-17T09:41:00Z",
     "by": "human:anna",
     "chat_message": false,
-    "text": "Added reference https://github.com/acme/billing/pull/418",
+    "text": "Added link https://github.com/acme/billing/pull/418",
     "via": "cli"
    },
    {
     "at": "2026-11-17T09:41:00Z",
     "by": "human:anna",
     "chat_message": false,
-    "text": "Added reference https://github.com/acme/billing/issues/402",
+    "text": "Added link https://github.com/acme/billing/issues/402",
     "via": "cli"
    },
    {
@@ -210,7 +210,7 @@
     "url": "https://github.com/acme/billing/pull/418",
     "view": {
      "addon": null,
-     "group": "References",
+     "group": "Links",
      "host": "github.com",
      "icon": "github",
      "kind": "url",
@@ -230,7 +230,7 @@
     "url": "https://github.com/acme/billing/issues/402",
     "view": {
      "addon": null,
-     "group": "References",
+     "group": "Links",
      "host": "github.com",
      "icon": "github",
      "kind": "url",

@@ -118,3 +118,69 @@ def test_a_pull_request_not_merged_keeps_its_own_card(proj, run, new_ticket):
     assert review.closes_in_list(t, review.check_card(t)) is None
     t["refs"][0]["status"] = "merged"
     assert review.closes_in_list(t, review.check_card(t)) == {"got": "Ran: pytest", "tested": True}
+
+
+# ---------------------------------------------------------------- a pull request still open (ORCH-5893)
+
+
+def _pull_ticket(*statuses, done=True, **more):
+    evidence = [{"type": "command", "ref": "pytest", "exit": 0}] if done else []
+    return {
+        "id": "t_abcdef",
+        "title": "Fix",
+        "refs": [
+            {"kind": "github-pr", "url": f"https://github.com/acme/app/pull/{12 + i}", "status": s}
+            for i, s in enumerate(statuses)
+        ],
+        "checklist": [{"text": "Fix it", "done": done, "evidence": evidence}],
+        **more,
+    }
+
+
+def test_an_open_pull_request_is_what_is_left_and_the_card_suggests_to_wait():
+    card = review.check_card(_pull_ticket("ready to merge"))
+    assert card["left"] == {
+        "tone": "warn",
+        "title": "Pull request #12 is not merged yet",
+        "text": "Press Later and wait for the merge: the ticket then closes or comes back by itself.",
+    }
+    assert card["suggest"] == "wait"
+    assert "blocked" not in card  # a person can still close it, and is told what that means
+    assert card["then"].endswith("Nobody looks after the merge then.")
+    assert "done and tested" not in card.get("why", "") and "steps are done" not in str(card)
+
+
+def test_several_open_pull_requests_are_counted_and_merged_ones_are_not():
+    card = review.check_card(_pull_ticket("merged", "open", "in review"))
+    assert card["left"]["title"] == "2 pull requests are not merged yet"
+    assert "#13, #14" in card["then"]
+
+
+@pytest.mark.parametrize("status", ["merged", "closed"])
+def test_a_pull_request_that_is_over_is_no_reason_to_wait(status):
+    card = review.check_card(_pull_ticket(status))
+    assert card["suggest"] == "ok" and card["left"]["title"] == "All steps are done"
+    assert card["then"] == review.CHECK_DONE
+
+
+def test_an_open_step_stays_first_and_names_the_pull_request_too():
+    card = review.check_card(_pull_ticket("open", done=False))
+    assert card["suggest"] == "no"
+    assert card["left"]["title"] == "1 step is left, pull request #12 is not merged yet"
+    assert card["left"]["fill"] == "Fix it"
+
+
+def test_a_security_review_does_not_wait_for_the_pull_request_it_reads():
+    card = review.check_card(_pull_ticket("open", title="Security review: pull request #12"))
+    assert card["suggest"] == "ok" and card["left"]["title"] == "All steps are done"
+
+
+def test_what_the_reviewer_left_never_says_close_it_over_an_open_pull_request(proj, run, new_ticket):
+    tid = _finished(proj, run, new_ticket)
+    reviewer._write_state(proj, {tid: {"left": "sent back once already and still: work is missing"}})
+    assert "Close it" in review.check_card(tickets.load(proj, tid), proj)["ask"]
+    pull = {"kind": "github-pr", "url": "https://github.com/acme/app/pull/12", "status": "open"}
+    _edit(proj, tid, lambda t: t.setdefault("refs", []).append(pull))
+    card = review.check_card(tickets.load(proj, tid), proj)
+    assert "ask" not in card and card["why"] == "It was sent back once and work is still missing."
+    assert card["left"]["title"].endswith("ull request #12 is not merged yet")
