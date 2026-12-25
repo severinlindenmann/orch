@@ -3,6 +3,7 @@ build used to repair what the copy left out within half a second; since the buil
 person sees, also after a reload."""
 
 import os
+import time
 
 import pytest
 
@@ -161,3 +162,32 @@ def test_what_newly_waits_reaches_a_page_nobody_clicks_on_without_a_build(ws, mo
     cache._changed(None)
     assert [q["text"] for q in held()[new]["questions"]] == ["Which paper?"]
     cache.close()
+
+
+def test_the_watcher_brings_a_new_question_to_an_idle_open_page(ws, monkeypatch):
+    """ORCH-5935, the whole way: the file watcher sees the question and the open page's stream is told a new copy
+    is there, with nobody clicking and no full build."""
+    from orch import tickets
+
+    from orch_dashboard import events
+
+    root, orch_bin = ws
+    tid = tickets.create(root, "Team day", "human:t")["id"]
+    revisions = events.Revisions(root)
+    cache = state_cache.StateCache(root, orch_bin, revisions)
+    try:
+        cache.get()
+        monkeypatch.setattr(cache, "kick", lambda *a, **kw: None)  # the idle budget is spent
+        monkeypatch.setattr(state_cache, "IDLE_AFTER", 0.0)
+        assert revisions.join()
+        told = revisions.rev
+        tickets.ask(root, tid, "Which day?", ["Monday", "Friday"], "Monday", "agent:claude")
+        deadline = time.monotonic() + 30
+        while revisions.rev == told and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert revisions.rev != told, "the open page was not told"
+        assert tid in [c.get("ticket") for c in cache.state["review"]["cards"]]
+    finally:
+        revisions.leave()
+        revisions.close()
+        cache.close()
