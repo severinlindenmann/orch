@@ -2991,6 +2991,35 @@ def _patched_counts(root: Path, orch_bin: str | None, held: dict, moves: list[tu
     return held
 
 
+CATCH_UP = 3  # tickets that changed beside the clicked ones and are read into its quick copy; more wait for the build
+
+
+def _behind(rows: list[dict], state: dict, first: set) -> list[str]:
+    """The tickets this copy shows older than their files are, or not at all though the page lists them; `first` leads
+    (the parents of a clicked ticket: a click that moves it writes them too), then the newest."""
+    held = {t["id"]: t.get("revision") for t in state.get("tickets") or []}
+    late = [r for r in rows if r["id"] in held and r.get("revision") != held[r["id"]]]
+    new = set(live_ids(rows)) - set(held)
+    late += [r for r in rows if r["id"] in new]
+    late.sort(key=lambda r: str(r.get("updated_at") or ""), reverse=True)
+    return [r["id"] for r in sorted(late, key=lambda r: r["id"] not in first)]
+
+
+def _parts_again(tickets: list[dict], parts: dict[str, dict]) -> list[dict]:
+    """The rows with the parts each ticket has now: a ticket taken off its parent left that one's list only with the
+    next full build, so "Part of" still showed it. Rows that did not change stay the same objects."""
+    out = []
+    for t in tickets:
+        p = parts.get(t["id"]) or {}
+        now = {
+            "children": list(p.get("children") or []),
+            "parts_done": p.get("parts_done", 0),
+            "parts_total": p.get("parts_total", 0),
+        }
+        out.append(t if all(t.get(k) == v for k, v in now.items()) else {**t, **now})
+    return out
+
+
 def _moved_count(held: dict, before: dict, t: dict) -> dict:
     """The held totals with one ticket moved. A ticket the held state did not show keeps the totals (it may be a
     finished one, already counted)."""
@@ -3029,8 +3058,19 @@ def patch_tickets(root: Path, orch_bin: str | None, state: dict, tids: list[str]
             out, move = got
             if move is not None:
                 moves.append(move)
+        rows = _index_rows(root) if orch_bin == SELF else None
+        if rows is not None:
+            # what else changed: a full build no longer follows at once, so this copy is what a reload shows
+            near = {t.get("parent") for move in moves for t in move}
+            for tid in [i for i in _behind(rows, out, near) if i not in tids][:CATCH_UP]:
+                got = _patch_one(root, orch_bin, out, tid)
+                if got is not None:
+                    out = got[0]
         if out is state:
             return state, unread
+        if rows is not None:
+            out["tickets"] = _parts_again(out["tickets"], _parts(rows))
+            out["sessions"] = shape_sessions(load_sessions(root), out["runs"])  # a terminal this click opened
         out["counts"] = load_counts(
             out["tickets"],
             out["runs"],
@@ -3085,6 +3125,20 @@ def _patch_one(root: Path, orch_bin: str | None, state: dict, tid: str) -> tuple
     if tid not in old and not hidden:
         tickets.insert(0, t)
     parent = t.get("parent")
+    # taken off its parent, or moved: the old one no longer holds it
+    if before and before.get("parent") != parent:
+        was = int(before.get("status") == "done")
+        tickets = [
+            {
+                **x,
+                "children": [c for c in x["children"] if c != tid],
+                "parts_done": max(0, x.get("parts_done", 0) - was),
+                "parts_total": max(0, x.get("parts_total", 0) - 1),
+            }
+            if x["id"] != parent and tid in (x.get("children") or [])
+            else x
+            for x in tickets
+        ]
     # its parent counts its parts: a part made by this click too, not only the done ones
     if isinstance(parent, str) and parent in old:
         rows = _index_rows(root) if orch_bin == SELF else None
@@ -3143,6 +3197,13 @@ def _patch_one(root: Path, orch_bin: str | None, state: dict, tid: str) -> tuple
     add_warmth(root, [t], out["runs"])
     out["review"] = review
     return out, (None if hidden else (before, t))
+
+
+def catch_up(root: Path, orch_bin: str | None, state: dict) -> dict | None:
+    """The copy with what changed outside a click read in (state_cache: while clicks hold the full build back); None
+    when it holds everything already."""
+    out, _unread = patch_tickets(root, orch_bin, state, [])
+    return None if out is state else out
 
 
 def patch_settings(root: Path, orch_bin: str | None, state: dict, op: str) -> dict:

@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import state_delta
-from .data import load_paused, load_state, patch_ticket, patch_tickets, start_line
+from .data import catch_up, load_paused, load_state, patch_ticket, patch_tickets, start_line
 
 MAX_AGE = 2.0  # without a revision watcher the copy is this old at most
 # with a watcher: a poll that changed nothing costs no process; time-based values refresh this often
@@ -224,8 +224,28 @@ class StateCache:
                 patched = patch_ticket(self.root, self.orch_bin, state, tid)
                 if patched is not None:
                     self._store(patched, None, gen=gen)
+            self._catch_up()
         finally:
             self.kick()  # refresh the rest too, including simultaneous changes outside this ticket
+
+    def _catch_up(self):
+        """While clicks hold the full build back, what changed elsewhere (a ticket made in a terminal) does not wait
+        for it: read into the copy, and into a build that runs now (_store_build)."""
+        with self.lock:
+            if self.state is None or self._click_rest(time.monotonic()) <= 0:
+                return
+
+        def change(held: dict) -> dict:
+            return catch_up(self.root, self.orch_bin, held) or held
+
+        with self.patching:
+            with self.lock:
+                held = self.state
+            state = change(held)
+            if state is not held:
+                with self.lock:
+                    self.changes.append(change)
+                self._store(state, None)
 
     def _files_look(self, tickets=None):
         """The files' fingerprint. `tickets` (a dict): also filled with each ticket file's and run record's time and
