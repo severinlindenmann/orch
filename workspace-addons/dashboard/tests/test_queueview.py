@@ -174,6 +174,34 @@ def test_the_ticket_a_waiting_one_follows_has_its_name_never_an_id():
     ]
 
 
+def test_the_followed_ticket_comes_with_its_key_and_state():
+    """ORCH-5291: the page names it "KEY Title" with its state, also when the wait holds its id."""
+
+    def wait(ref):
+        return {"status": "waiting", "waiting_on": {"kind": "ticket", "ref": ref, "on": "done"}}
+
+    tickets = [tk("t_back1", status="open", why_not="it is in Backlog"), tk("t_a1", **wait("t_back1"))]
+    others = [{"id": "t_seen1", "key": "ORCH-9", "title": "Sent", "status": "done"}]
+    tickets += [tk("t_a2", **wait("t_seen1")), tk("t_a3", **wait("t_gone1"))]
+    out = queueview.build(facts(tickets=tickets, others=others))
+    assert [(a["on_ticket"], a["on_status"]) for a in out["after"]] == [
+        ("ORCH-back1", "open"),
+        ("ORCH-9", "done"),
+        (None, None),
+    ]
+
+
+def test_gather_reads_the_state_of_a_done_ticket_that_another_one_waits_for(ws):
+    from orch import tickets as core
+
+    first = core.create(ws, "Write the text", by="human:Test")
+    second = core.create(ws, "Send the text", by="human:Test")
+    core.wait(ws, second["id"], None, f"ticket:{first['id']}", "human:Test", event="done")
+    core.patch(ws, first["id"], first["revision"], json.dumps({"status": "done"}), "human:Test")
+    others = queueview.gather(ws)["others"]
+    assert [(t["key"], t["status"]) for t in others] == [(first["key"], "done")]
+
+
 def test_gather_names_a_ticket_in_review_that_another_one_waits_for(ws):
     from orch import tickets as core
 
@@ -183,6 +211,7 @@ def test_gather_names_a_ticket_in_review_that_another_one_waits_for(ws):
     core.wait(ws, second["id"], None, f"ticket:{first['id']}", "human:Test", event="done")
     out = queueview.load_queue(ws)
     assert [(a["on"], a["on_title"]) for a in out["after"]] == [(first["id"], "Write the text")]
+    assert [(a["on_ticket"], a["on_status"]) for a in out["after"]] == [(first["key"], "review")]
 
 
 def test_changing_one_wait_the_way_the_page_does_keeps_the_other_waits(ws):
