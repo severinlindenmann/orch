@@ -194,6 +194,7 @@ struct ConversationView: View {
     @State private var atBottom = true
     /// The person turned this ticket's news off here: the line stays for a second tap until they leave.
     @State private var newsTurnedOff = false
+    private var newsUnseen: Int { model.ticketNews(resolved.workspace, resolved.ticket)?.unseen ?? 0 }
     /// The list is not being dragged, flung or animated (ORCH-3999: only then is an empty band below the end closed).
     @State private var listResting = true
     /// The earlier-messages row is on screen: only then it fetches (a whole list builds every row at once).
@@ -670,7 +671,7 @@ struct ConversationView: View {
                     rememberRead(bottomSeen: atBottom)   // while scrolled up, new messages stay unread
                 }
                 // the count can arrive after the line itself: with the end on screen it is seen
-                .onChange(of: model.ticketNews(resolved.workspace, resolved.ticket)?.unseen ?? 0) { _, n in if n > 0 { rememberRead(bottomSeen: atBottom) } }
+                .onChange(of: newsUnseen) { _, n in if n > 0 { rememberRead(bottomSeen: atBottom) } }
                 .onChange(of: model.focusedQuestion) { _, focus in focusQuestion(focus, proxy: proxy) }
                 .onChange(of: rows.count, initial: true) { _, n in if !lazyList && ConversationRules.laysOutLazily(rows: n) { lazyList = true } }
                 .task(id: items.count) {
