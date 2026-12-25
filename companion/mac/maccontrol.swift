@@ -118,8 +118,18 @@ func macKeyHeld(_ key: MacKey?, menuOpen: Bool, rightClicked: Bool) -> String? {
 /// Whether a window is the system's Open or Save window, or a sheet on it (Go to Folder, Replace?), told by the
 /// identifiers of the focused window and what holds it. Typing "/" there reaches every folder (tried on macOS 27.0.1,
 /// ORCH-5004), so the person picks the file; a helper may only close it with plain escape.
-func macIsFilePanel(_ identifiers: [String]) -> Bool {
-    identifiers.contains { ["save-panel", "open-panel", "GoToWindow"].contains($0) }
+/// Walks from `start` up to the application; an answer that failed, or no application at the top, counts as one.
+func macInFilePanel<Node>(_ start: Node, attribute: (Node, String) -> Any?) -> Bool {
+    var cur = start
+    for _ in 0..<200 {  // a web page's elements sit deep
+        let role = attribute(cur, kAXRoleAttribute), id = attribute(cur, "AXIdentifier")
+        if role is MacReadFailed || id is MacReadFailed { return true }
+        if let i = id as? String, ["save-panel", "open-panel", "GoToWindow"].contains(i) { return true }
+        if role as? String == kAXApplicationRole { return false }
+        guard let up = attribute(cur, kAXParentAttribute) as? Node else { return true }
+        cur = up
+    }
+    return true
 }
 
 /// Seconds between a posted click or key and the next step's checks, so what it opened is there to be seen.
@@ -417,6 +427,16 @@ private func ax(_ e: AXUIElement, _ attr: String) -> CFTypeRef? {
     var v: CFTypeRef?
     return AXUIElementCopyAttributeValue(e, attr as CFString, &v) == .success ? v : nil
 }
+/// Like `ax`, but a call that failed or timed out is told apart from "no such attribute".
+private func axAnswer(_ e: AXUIElement, _ attr: String) -> Any? {
+    AXUIElementSetMessagingTimeout(e, 0.2)
+    var v: CFTypeRef?
+    switch AXUIElementCopyAttributeValue(e, attr as CFString, &v) {
+    case .success: return v
+    case .noValue, .attributeUnsupported: return nil
+    default: return MacReadFailed()
+    }
+}
 private func axString(_ e: AXUIElement, _ attr: String) -> String? { ax(e, attr) as? String }
 private func axPid(_ e: AXUIElement) -> pid_t? {
     var p: pid_t = 0
@@ -568,6 +588,8 @@ final class MacControl: MacControlHandler {
         guard AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(p.y), &el) == .success, let e = el, axPid(e) == pid else { return false }
         // in a browser a click or drag lands only in the page, never on its own buttons (back, tabs, bookmarks)
         if isBrowserFront(), !inWebPage(e) { return false }
+        // the window under the point need not be the focused one
+        if macInFilePanel(e, attribute: axAnswer) { return false }
         // never a menu (the menu bar, a context menu's Services, the Apple menu): menus reach other apps
         var cur: AXUIElement? = e
         for _ in 0..<30 {
@@ -587,19 +609,12 @@ final class MacControl: MacControlHandler {
         return axString(w as! AXUIElement, kAXTitleAttribute) ?? ""
     }
 
-    /// The front app's focused window is an Open or Save window, or sits on one.
+    /// The front app's focused window is an Open or Save window, or sits on one. Any answer that did not come = yes.
     private func filePanelOpen(_ pid: pid_t) -> Bool {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
-        guard let w = ax(app, kAXFocusedWindowAttribute) else { return true }  // unreadable = refuse
-        var ids: [String] = []
-        var cur: AXUIElement? = (w as! AXUIElement)
-        for _ in 0..<6 {
-            guard let c = cur else { break }
-            ids.append(axString(c, "AXIdentifier") ?? "")
-            cur = ax(c, kAXParentAttribute).map { $0 as! AXUIElement }
-        }
-        return macIsFilePanel(ids)
+        guard let w = ax(app, kAXFocusedWindowAttribute) else { return true }
+        return macInFilePanel(w as! AXUIElement, attribute: axAnswer)
     }
 
     /// In a browser keys go only into the page (an element inside the web area), never into the address bar or other
@@ -900,10 +915,18 @@ func macControlSelftest(_ check: (Bool, String) -> Void) {
     check(macKeyHeld(macParseKey("escape")!, menuOpen: true, rightClicked: true) == nil, "menu: escape closes it")
     check(macKeyHeld(macParseKey("down")!, menuOpen: false, rightClicked: false) == nil && macKeyHeld(nil, menuOpen: false, rightClicked: false) == nil,
           "menu: keys pass without one")
-    check(macIsFilePanel(["save-panel", "", ""]) && macIsFilePanel(["open-panel"]) && macIsFilePanel(["GoToWindow", "save-panel", ""]),
-          "file window: Open, Save and Go to Folder are seen")
-    check(macIsFilePanel(["", "save-panel", ""]), "file window: a question on the Save window counts too")
-    check(!macIsFilePanel(["", ""]) && !macIsFilePanel(["_NS:34", "main"]) && !macIsFilePanel([]), "file window: other windows do not")
+    // a chain of identifiers from an element up to its application; "!" = the answer failed
+    func panel(_ ids: [String], top: Bool = true) -> Bool {
+        macInFilePanel(0) { (n: Int, name: String) -> Any? in
+            if name == kAXRoleAttribute { return n == ids.count - 1 && top ? kAXApplicationRole : kAXWindowRole }
+            if name == "AXIdentifier" { return ids[n] == "!" ? MacReadFailed() : (ids[n].isEmpty ? nil : ids[n]) }
+            return n + 1 < ids.count ? n + 1 : nil
+        }
+    }
+    check(panel(["save-panel", "", ""]) && panel(["open-panel", ""]) && panel(["GoToWindow", "save-panel", "", ""]), "file window: Open, Save and Go to Folder are seen")
+    check(panel(["", "save-panel", "", ""]), "file window: a question on the Save window counts too")
+    check(!panel(["", ""]) && !panel(["_NS:34", "main", ""]), "file window: other windows do not")
+    check(panel(["", "!", ""]) && panel(["", ""], top: false), "file window: an answer that failed or a broken chain counts as one")
     check(macCleanAddress("https://u:p@helvetia.ch/offer?token=abc#x") == "https://helvetia.ch/offer", "address: no query, fragment or sign-in")
     check(macRedact("a\tZq8vL2mN4pR7sT1uW3xY6aB9cD\nb") == "a\t[hidden]\nb", "redact: tabs and new lines split words too")
     check(macRedact("api_key:\"Zq8vL2mN4pR7sT1uW3xY6aB9cD\",") == "[hidden]", "redact: a token in quotes after a colon")
