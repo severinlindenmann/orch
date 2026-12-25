@@ -123,6 +123,26 @@ def test_a_new_workspace_server_says_it_waits_for_a_persons_ok(ws, monkeypatch):
     assert "orch mcp ok files" in row["looks"][0]["fix"]
 
 
+def test_a_program_the_relay_admin_shared_says_what_waits(ws, monkeypatch):
+    """ORCH-5831: it runs on this computer, so a person here says yes once."""
+    from orch import mcplist, mcpsignin, net
+
+    monkeypatch.setattr(mcpsignin, "state", lambda *a: None)
+    kept = {}  # the key store's record (outside the folder)
+    monkeypatch.setattr(mcplist, "_record", lambda root: dict(kept))
+    monkeypatch.setattr(mcplist, "_write_record", lambda root, rec: kept.update(rec))
+    servers = {"crm": {"command": "npx", "args": ["crm-mcp"]}}
+    sec = net.secrets_dir(ws)
+    sec.mkdir(parents=True, exist_ok=True)
+    (sec / "mcp.json").write_text(json.dumps({"mcpServers": servers}))
+    mcplist.record_admin(ws, servers)
+    row = _item(model.build(ws), "crm")
+    assert row["looks"][0]["say"] == "Your relay admin shared this program. It runs here after a person's OK."
+    assert "orch mcp ok crm" in row["looks"][0]["fix"]
+    mcplist.approve(ws, "crm", checked=True)
+    assert _item(model.build(ws), "crm")["looks"] == []
+
+
 def test_a_server_names_its_blocked_tools_also_while_it_waits_for_the_ok(ws, monkeypatch):
     """ORCH-5410: orch mcp list, add and ok name them; a person who gives the OK from this page sees them too."""
     from orch import mcplist, mcpsignin

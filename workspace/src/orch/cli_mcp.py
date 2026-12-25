@@ -63,7 +63,11 @@ def add_parsers(sub, common) -> None:
     )
     r = s.add_parser("remove", parents=[common], help="remove a workspace server")
     r.add_argument("name")
-    o = s.add_parser("ok", parents=[common], help="a person's OK for a new or changed workspace server")
+    o = s.add_parser(
+        "ok",
+        parents=[common],
+        help="a person's OK for a new or changed server, or a program the relay admin shared",
+    )
     o.add_argument("name")
     o.add_argument(
         "--seen", help="the short version orch mcp list showed: refused when the server changed since"
@@ -169,8 +173,16 @@ def dispatch(args, root: Path) -> bool:
             if mode == "off"
             else "Helpers get these servers and the tools' own servers too (workspace.tool_mcp on)."
         )
-        raw = mcplist.workspace_servers(root)
-        text = "\n".join(_line(e, raw.get(e["name"]) if e["source"] == "workspace" else None) for e in found)
+        raw = {"workspace": mcplist.workspace_servers(root), "admin": mcplist.admin_servers(root)}
+        text = "\n".join(
+            _line(
+                e,
+                raw[e["source"]].get(e["name"])
+                if e["source"] == "workspace" or e["state"] == "needs-ok"
+                else None,
+            )
+            for e in found
+        )
         text = text or "No MCP servers in this workspace yet."
         if any(e["state"] == "needs-ok" for e in items):
             text += "\nA person gives a new server its OK with: orch mcp ok <name> --seen <version>"
