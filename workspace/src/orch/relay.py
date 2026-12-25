@@ -4961,7 +4961,7 @@ def apply_allow_answers(root: Path) -> list[str]:
     denied: list[str] = []
     with locked(root):
         synced = history.sync_enabled(root)
-        for raw in tickets.list_all(root):
+        for raw in tickets.list_all(root, ext="relay"):
             t = history.shown_ticket(root, raw)  # answered_by: as proven
             r = t.get("ext", {}).get("relay", {})
             mid = r.get("allow_message") if isinstance(r, dict) else None
@@ -7921,7 +7921,7 @@ def since(root: Path, seq: int, wait: int = 0) -> dict:
 
 
 def _ticket_by_message(root: Path, mid: str) -> str | None:
-    for t in tickets.list_all(root, include_general=True):
+    for t in tickets.list_all(root, include_general=True, ext="relay"):
         r = t.get("ext", {}).get("relay", {})
         if r.get("message") == mid or mid in r.get("messages", []):
             return t["id"]
