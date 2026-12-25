@@ -383,7 +383,9 @@ def replace_private(src: Path, dst: Path) -> None:
             break
     else:
         raise Refused(f"{dst} is not inside .orch; orch will not store private files there.")
-    os.replace(src, dst)
+    from orch import procs
+
+    procs.replace(src, dst)  # waits out a reader holding it on Windows
 
 
 def write_json(path: Path, obj, private: bool = False) -> None:

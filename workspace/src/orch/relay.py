@@ -9117,6 +9117,8 @@ def _commit(
     root: Path, stage: Path, snap: dict, names: list[str], skipped: list[str], notes: list[dict]
 ) -> None:
     """notes: gets msgtrust.keep_listed's notes, what became of the messages that waited for this list."""
+    from orch import procs
+
     agents = root / ".agents" / "skills"
     for n in names:  # refuse before changing anything
         dest = agents / n
@@ -9139,7 +9141,8 @@ def _commit(
     if pairs:  # pairing, binding, rights and readable key files: refuse before any change, with keys or not
         keystore.preflight(root)
     (agents / "orch-relay").mkdir(parents=True, exist_ok=True)
-    os.replace(stage / "workspaces.json", agents / "orch-relay" / "workspaces.json")
+    # every other command reads it without the lock: on Windows an open file is waited out
+    procs.replace(stage / "workspaces.json", agents / "orch-relay" / "workspaces.json")
     if pairs:  # first contact pins only this copy, never the file in the workspace folder (ORCH-2349)
         from orch import msgtrust
 
