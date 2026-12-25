@@ -317,7 +317,8 @@ Reject absolute paths, `..`, drive letters, and symlinks or hard links in archiv
    is about and to ask that workspace, not its person; `orch ticket show <their key>` refuses with that copy.
    ORCH-3932: `orch relay move <message> --ticket <id>` keeps `{from, peer_ticket?, peer_key?}` in the ticket's
    `ext.relay.peers` (at most 20): that sender counts as linked to the ticket, and its later message naming the same
-   ticket of theirs lands there. `orch relay link <sent message> --ticket <id>` writes `ticket` and `linked_at` into
+   ticket of theirs lands there, before the ticket made from their message; moving the message on takes the link off
+   the ticket it leaves (ORCH-5541). `orch relay link <sent message> --ticket <id>` writes `ticket` and `linked_at` into
    that line of `.orch/run/relay/sent.jsonl` (only a line with no ticket, or the Chat's).
    ORCH-5122: a message that never went out (the relay refused it, a secret was found, its phone is gone) leaves
    `sent.jsonl`; its line is kept in `.orch/run/relay/not-sent.jsonl` (not tracked, the newest 100) with `not_sent`:

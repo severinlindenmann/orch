@@ -280,7 +280,8 @@ open tickets that fit; a reply with `--reply-to` needs neither). `orch relay lin
 gives a message already sent its ticket (the sent log's `ticket`, plus `linked_at`). `orch relay move <received
 message> --ticket <id>` puts a workspace's message on a ticket as the router would (input, pickup with rule `put`,
 the Sorted list's `put` line), links the question it answers when that had no ticket, and keeps the sender (and
-their ticket) in the ticket's `ext.relay.peers`, so their next message lands there by itself. Each pickup keeps the
+their ticket) in the ticket's `ext.relay.peers`, so their next message lands there by itself; the ticket it leaves
+forgets that link, and gives back a question it only had through a move (ORCH-5541). Each pickup keeps the
 rule that placed it (`rule`: named, reply, their_ticket, waiting, together, new, chat, put); the inbox line, the ticket's
 history line and `orch relay pickups` say it in words.
 The sender hears what happened (ORCH-2348): the receiving orch answers each message by itself with one fixed line,
