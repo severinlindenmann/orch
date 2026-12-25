@@ -1272,7 +1272,8 @@ class ViewPuller:
                 self._renew(name)
             now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             out = {"state": "ok", "view": old["view"], "as_of": old["view"]["generated_at"], "checked": now}
-            return {**out, "renewing": True, "old": True} if age >= VIEW_FRESH else out  # a newer one is on its way
+            # a newer one is on its way
+            return {**out, "renewing": True, "old": True} if age >= VIEW_FRESH else out
         return self._pull_shared(name)
 
     def pull_place(self, key: str, name: str, argv: list[str]) -> dict:
