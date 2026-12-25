@@ -199,6 +199,7 @@ test('Home A: with nothing blocked there is no Blocked card; the first row fills
   for (const [more, says] of [
     [{suggest:'no', left:{tone:'warn', title:'1 step is left', text:'Keep working finishes it.'}}, '1 step is left.'],
     [{suggest:'no', left:{tone:'bad', title:'No picture of the result', text:'Look at the work itself before you close it.'}}, 'No picture of the result.'],
+    [{suggest:'wait', left:{tone:'warn', title:'Pull request #12 is not merged yet', text:'Press Later and wait for the merge.'}}, 'Pull request #12 is not merged yet.'],
     [{suggest:'no', need:'A part you asked for may be missing', left:{tone:'warn', title:'1 part has no proof'}}, 'A part you asked for may be missing.']]) {
     const r = leftRow(more);
     assert.ok(!r.close, says + ' no one-tap Close it');

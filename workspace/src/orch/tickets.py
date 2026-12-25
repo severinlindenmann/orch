@@ -1956,6 +1956,49 @@ def _check_can_finish(ticket: dict, root: Path | None = None) -> None:
         )
 
 
+def reads_a_pull(ticket: dict) -> bool:
+    """A review ticket orch made itself (a security review, the Reviewer's second look): the pull request it
+    links is the one it reads, never its own work."""
+    from orch import lookreview, secreview  # both import this module
+
+    return str(ticket.get("title") or "").startswith((secreview.TITLE.split("#")[0], lookreview.TITLE))
+
+
+def unmerged_pulls(ticket: dict) -> list[str]:
+    """ORCH-5893: the ticket's linked pull requests still to be merged, as orch last saw them: its
+    work has not arrived, so it is not Done yet. None for a review orch made itself (reads_a_pull): that merge
+    waits for the review. One GitHub does not find is nothing to wait for."""
+    if reads_a_pull(ticket):
+        return []
+    out: list[str] = []
+    for r in ticket.get("refs") or []:
+        if not isinstance(r, dict) or r.get("kind") != "github-pr":
+            continue
+        m = PR_WAIT_URL.match(str(r.get("url") or "").strip())
+        if m and r.get("status") not in (*PR_FINAL, "not found") and m.group(0) not in out:
+            out.append(m.group(0))
+    return out
+
+
+def unmerged_text(urls: list[str]) -> str:
+    """ "pull request #12 is not merged yet", or how many."""
+    if len(urls) == 1:
+        return f"pull request #{urls[0].rsplit('/', 1)[-1]} is not merged yet"
+    return f"{len(urls)} pull requests are not merged yet"
+
+
+def _check_merged(ticket: dict) -> None:
+    pulls = unmerged_pulls(ticket)
+    if not pulls:
+        return
+    key = ticket.get("key") or ticket.get("id") or "<ticket>"
+    raise Refused(
+        f"Not done: {unmerged_text(pulls)}. Wait for the merge: orch wait {key} --on pr:{pulls[0]}",
+        hint=f"orch wait {key} --on pr:{pulls[0]}\n"
+        f"Merged or closed already: orch ref set {key} <n> --status merged",
+    )
+
+
 def _open_questions(ticket: dict) -> list[str]:
     """Plain questions nobody answered yet (an add-on's own questions are its business). Ideas left for later
     (ORCH-2186, `left_from`) wait for the person without holding up the ticket."""
@@ -2179,6 +2222,8 @@ def _finish_target(root: Path, ticket: dict, status: str, by: str, person: bool 
             line = f"{by} finished the work and sent it to Review"
             add_history(ticket, by, line, moved=(ticket["status"], "review"))
             return "review", by
+        if ticket["status"] != "done":
+            _check_merged(ticket)  # ORCH-5893: only here it would really be Done
     return status, by
 
 

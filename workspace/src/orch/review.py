@@ -1346,6 +1346,7 @@ def accept_blocked(ticket: dict) -> str:
 CHECK_DONE = "The ticket is done. Nothing else starts."
 CHECK_DONE_UNCOVERED = "The ticket is done as it is. The missing part is dropped."
 CHECK_KEEP = "A helper starts on it in this ticket."
+CHECK_PULL_OPEN = "Nobody looks after the merge then."
 CHECK_OK_LABEL = "Close it"
 CHECK_NO_LABEL = "Keep working"
 
@@ -1369,6 +1370,22 @@ def _kids_strip(card: dict, ticket: dict, kids: dict, root: Path) -> None:
     card["then"] = card["then"].replace("Nothing else starts.", "").strip() + f" {stay} open."
     if not card.get("blocked"):
         card["need"] = said
+
+
+def _pulls_strip(card: dict, pulls: list[str]) -> None:
+    """ORCH-5893: finished work whose pull request is still open has not arrived: the strip says so. With
+    nothing else left the card suggests to wait (Later); something else that is left stays first."""
+    left, said = card["left"], tickets.unmerged_text(pulls)
+    if left["tone"] == "ok":
+        card["left"] = {
+            "tone": "warn",
+            "title": said[:1].upper() + said[1:],
+            "text": "Press Later and wait for the merge: the ticket then closes or comes back by itself.",
+        }
+    else:
+        card["left"] = {**left, "title": f"{left['title']}, {said}"}
+    if card["suggest"] == "ok":
+        card["suggest"] = "wait"
 
 
 def _open_steps(ticket: dict) -> list[str]:
@@ -1449,6 +1466,7 @@ def _accept_then(ticket: dict, root: Path | None, uncovered: bool) -> str:
             )
             + ". "
             + rest
+            + (f" {CHECK_PULL_OPEN}" if tickets.unmerged_pulls(ticket) else "")
         )
     if root is not None:
         from orch import lookreview  # here: it reads the run folder, not needed for every card
@@ -1636,7 +1654,10 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     kids = tickets._kids_count(root, ticket["id"]) if root is not None else {"open": 0}
     # over open sub-tickets the Reviewer's "Close it if it looks right" is not what to do (ORCH-4615)
     ask, left_why = ("", "") if problem or kids["open"] else _review_ask(ticket, root)
-    ready = "" if problem or ask or kids["open"] else _review_ready(ticket, root)
+    pulls = tickets.unmerged_pulls(ticket)
+    if pulls:  # ORCH-5893: nor over an open pull request; why the Reviewer left it stays
+        ask = ""
+    ready = "" if problem or ask or kids["open"] or pulls else _review_ready(ticket, root)
     if ready and all(st != "Open" for st, _, _ in rows) and not tickets.proof_state(ticket)["uncovered"]:
         # ORCH-3520: a draft the Reviewer checked: the title says it is ready, the line what was checked
         ask, left_why = READY_ASK, f"The Reviewer checked: {ready[:1].upper()}{ready[1:]}"
@@ -1675,7 +1696,13 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
         "no_then": CHECK_KEEP,
     }
     why = _check_why(
-        problem, rows, open_parts, bool(uncovered), failed or bool(kids["open"]), left_why or ask, tested
+        problem,
+        rows,
+        open_parts,
+        bool(uncovered),
+        failed or bool(kids["open"] or pulls),
+        left_why or ask,
+        tested,
     )
     if why:
         card["why"] = why
@@ -1720,6 +1747,8 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
                     "fill": "\n".join(miss[:5]),
                 }
     _evidence_strip(card, ticket.get("proof_check"))
+    if pulls:
+        _pulls_strip(card, pulls)
     if kids["open"]:
         _kids_strip(card, ticket, kids, root)
     url = _check_open(ticket)
