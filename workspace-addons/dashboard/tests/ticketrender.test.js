@@ -103,6 +103,7 @@ function page(first) {
     act:(op, args) => ctx.window.orchAct(op, args),
     count:key => main.querySelectorAll('[data-key="' + key + '"]').length,
     text:() => main.textContent,
+    workspace:() => vm.runInContext('state.workspace', ctx),
     poll:async next => { replies.push(next); await vm.runInContext('refresh()', ctx); },
     h:(...a) => vm.runInContext('h', ctx)(...a),
   };
@@ -137,14 +138,16 @@ test('a change notice that arrives while a state fetch is running is not lost', 
   assert.equal(p.count('work-copy'), 1, 'the second notice fetched the state again');
 });
 
-test('a change notice that arrives while a change is being saved fetches once more after it', async () => {
+test('a change notice that arrives while a change is being saved is fetched at once, and once more after it', async () => {
   const p = page(state(ticket()));
   await tick(); await tick();
   let answer;
   p.replies.push(new Promise(r => { answer = r; }));
   const saving = p.act('ticket.edit', {ticket:'t_x', note:'hi', if_revision:4});
-  await p.refresh();                                  // dropped before: a write was under way
-  p.replies.push(state(ticket({note:'hi', work:{folders:[{branch:'orch/t_x', base:'abc', sub:'', host:'m'}]}, revision:6}), {rev:'c'}));
+  const work = {folders:[{branch:'orch/t_x', base:'abc', sub:'', host:'m'}]};
+  await p.poll(state(ticket({work, revision:5}), {rev:'a2', workspace:'demo two'}));  // ORCH-5740: it was held until the answer came
+  assert.equal(p.workspace(), 'demo two', 'the page goes on while the change is saved');
+  p.replies.push(state(ticket({note:'hi', work, revision:6}), {rev:'c'}));
   answer(state(ticket({note:'hi', revision:5}), {rev:'b'}));
   await saving; await tick(); await tick();
   assert.equal(p.count('work-copy'), 1);

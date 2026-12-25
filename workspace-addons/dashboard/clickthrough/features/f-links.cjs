@@ -101,7 +101,7 @@ module.exports = {
     await page.locator('[data-key=pf-edit]').click();
     await page.locator('[data-key=pf-description]').fill('Shares the lunch menu');
     await act('look.profile', () => page.locator('[data-key=pf-save]').click());
-    await page.getByText(/^Waiting for publish/).waitFor({ timeout: 30000 });
+    await page.getByText(/^Waiting for the Publish owner’s OK/).waitFor({ timeout: 30000 });
     await open('#addon/publish');
     await more().waitFor({ timeout: 30000 });
 

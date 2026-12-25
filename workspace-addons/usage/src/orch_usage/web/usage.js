@@ -25,7 +25,7 @@
   let model = null, busy = false;
   // The toast names what was saved: the account's name and the kind of change (the clicks that stay their own).
   const nameOf = target => model?.accounts.find(a => a.id === target.split(':')[0])?.label || 'Account';
-  const WHAT = {limit: t => nameOf(t) + ': limit', switching: () => 'Switching by itself', remove: t => nameOf(t) + ' removed',
+  const WHAT = {limit: t => nameOf(t) + (model?.accounts.find(a => a.id === t.split(':')[0])?.type === 'subscription' ? ': stop' : ': limit'), switching: () => 'Switching by itself', remove: t => nameOf(t) + ' removed',
     add: t => t.split(':').slice(6).join(':') + ' added', check: t => nameOf(t) + ': checked', restore: t => removedName(t) + ' is back',
     seen: () => 'Warning', switcher: t => t === 'follow' ? 'Follow' : 'Take over',
     show: t => otherName(t) + (t.endsWith(':on') ? ' shown' : ' no longer shown')};
@@ -98,8 +98,8 @@
     const d = e.data;
     if ((e.origin !== location.origin && !(window.OrchFrame || {}).on) || e.source !== window.parent || !d || typeof d !== 'object' || !asked.has(d.id)) return;
     if (d.type === 'orch.act.done') asked.get(d.id)({ok: true, answer: d.answer});
-    // the dashboard passes on only plain numbers of a Save: how many of how many, and why the next one was not
-    else if (d.type === 'orch.save.done') asked.get(d.id)({ok: true, answer: {revision: d.revision, changed: d.changed, saved: d.saved, of: d.of, refused: d.refused}});
+    // the dashboard passes on only plain numbers of a Save: how many of how many, why the next one was not, and its hints
+    else if (d.type === 'orch.save.done') asked.get(d.id)({ok: true, answer: {revision: d.revision, changed: d.changed, saved: d.saved, of: d.of, refused: d.refused, hints: d.hints}});
     else if (d.type === 'orch.act.failed' || d.type === 'orch.save.failed') asked.get(d.id)({ok: false, stale: d.stale === true, error: typeof d.error === 'string' ? d.error.slice(0, 300) : ''});
   });
   function ask(msg, ms) {
@@ -163,8 +163,9 @@
   }
   const accById = id => model.accounts.find(a => a.id === id);
   function baseOf(a) {
-    return {on: !!a.on, limits: a.limits.map(l => ({period: l.period, value: num(l.value), until: l.until ? day(l.until) : ''})),
-      for: kindSort(a.for || []), model: a.model || 'any', end: a.ends_local || '', left: ''};
+    return {on: !!a.on, limits: a.limits.map(l => ({period: l.period, value: num(l.value), until: l.until_local || (l.until ? day(l.until) : '')})),
+      for: kindSort(a.for || []), model: a.model || 'any', end: a.ends_local || '', left: '',
+      stops: Object.fromEntries(Object.entries(a.model_stops || {}).map(([m, v]) => [m, num(v)]))};
   }
   const curOf = a => ({...baseOf(a), ...(edits.acc[a.id] || {})});
   function setAcc(a, field, value) {
@@ -254,21 +255,28 @@
     restB.slice(restC.length).forEach(lb => pairs.push([lb, undefined, -1]));
     return pairs;
   }
+  // Where a subscription stops (owner, ORCH-4914): one word, one place. '5h' and 'week' are its windows, any other
+  // name is one model's week. An empty 5 hours field means the default stop Usage then applies.
+  const STOP_HINT = 'a stop is a percent above 0 and at most 100%, or empty.';
+  const stopOk = v => NUMBER.test(v) && Number(v) > 0 && Number(v) <= 100;
+  const stopName = w => w === '5h' ? '5 hours' : w === 'week' ? 'week' : cap(w) + ' week';
+  const noStopWords = (a, w) => (a.default_stops || {})[w] != null ? stopName(w) + ' back to the default stop, ' + num(a.default_stops[w]) + '%' : 'no ' + stopName(w) + ' stop';
   function accChanges(a, list, problems) {
     const b = baseOf(a), c = curOf(a), n = a.label, id = a.id, k = 'acc:' + id + ':';
     const show = v => amount(Number(v), a.unit);
     if (b.on !== c.on) list.push({verb: c.on ? 'on' : 'off', target: id, k: k + 'on', words: n + ' turned ' + (c.on ? 'on' : 'off'), tryIt: true});
-    const gone = [], periods = [], values = [], added = [];
+    const gone = [], periods = [], values = [], added = [], isSub = a.type === 'subscription';
     for (const [lb, lc, i] of limitPairs(b.limits, c.limits)) {
-      const key = k + 'lim:' + i;
+      const key = isSub ? k + 'stop:' + (lc || lb).period : k + 'lim:' + i;
+      if (isSub && lc && lc.value !== '' && !stopOk(lc.value)) { problems.push(n + ': ' + STOP_HINT); continue; }
       if (lc && lc.value !== '' && !NUMBER.test(lc.value)) { problems.push(n + ': write a number, like 90.'); continue; }
       if (lc && lc.value !== '' && lc.period === 'until' && !lc.until) { problems.push(n + ': pick the date the limit counts until.'); continue; }
       const tail = lc && lc.period === 'until' ? ':' + lc.until : '';
       if (lb && (!lc || lc.value === '')) {
-        gone.push({verb: 'limit', target: id + ':' + lb.period + ':none', k: i < 0 ? k + 'lim:gone:' + lb.period : key, words: n + ': no ' + PER_WORD[lb.period] + ' limit (was ' + show(lb.value) + ')'});
+        gone.push({verb: 'limit', target: id + ':' + lb.period + ':none', k: i < 0 ? k + 'lim:gone:' + lb.period : key, words: isSub ? n + ': ' + noStopWords(a, lb.period) + ' (was ' + show(lb.value) + ')' : n + ': no ' + PER_WORD[lb.period] + ' limit (was ' + show(lb.value) + ')'});
       } else if (!lb && lc && lc.value !== '') {
         added.push({verb: 'limit', target: id + ':' + lc.period + ':' + lc.value + a.unit + tail, k: key, tryIt: lc.period !== 'until',
-          words: n + ': new limit ' + show(lc.value) + ' ' + PERIOD[lc.period]});
+          words: isSub ? n + ' stops at ' + show(lc.value) + ' (' + stopName(lc.period) + ')' : n + ': new limit ' + show(lc.value) + ' ' + PERIOD[lc.period]});
       } else if (lb && lc) {
         if (lb.period !== lc.period) {
           periods.push({verb: 'period', target: id + ':' + lb.period + ':' + lc.period + tail, k: key, tryIt: lc.period !== 'until',
@@ -276,11 +284,19 @@
         }
         if (Number(lb.value) !== Number(lc.value) || (lb.period === lc.period && lc.period === 'until' && lb.until !== lc.until)) {
           values.push({verb: 'limit', target: id + ':' + lc.period + ':' + lc.value + a.unit + tail, k: key, tryIt: lc.period !== 'until',
-            words: n + ' ' + PER_WORD[lc.period] + ' limit ' + show(lb.value) + ' → ' + show(lc.value)});
+            words: isSub ? n + ' stops at ' + show(lb.value) + ' → ' + show(lc.value) + ' (' + stopName(lc.period) + ')' : n + ' ' + PER_WORD[lc.period] + ' limit ' + show(lb.value) + ' → ' + show(lc.value)});
         }
       }
     }
     list.push(...gone, ...periods, ...values, ...added);
+    // a stop of one model's week (only that model's helpers stop there)
+    for (const m of new Set([...Object.keys(b.stops), ...Object.keys(c.stops)])) {
+      const was = b.stops[m] || '', now = c.stops[m] || '';
+      if (was === now) continue;
+      if (now && !stopOk(now)) { problems.push(n + ': ' + STOP_HINT); continue; }
+      list.push({verb: 'stop', target: id + ':' + m + ':' + (now || 'none'), k: k + 'stop:' + m,
+        words: now ? n + ' stops at ' + (was ? was + '% → ' : '') + now + '% (' + stopName(m) + ')' : n + ': ' + noStopWords(a, m) + ' (was ' + was + '%)'});
+    }
     if (!same(b.for, c.for)) {
       list.push({verb: 'for', target: id + ':' + (c.for.length ? c.for.join(',') : 'any'), k: k + 'for',
         words: n + (c.for.length ? ' only for ' + c.for.map(x => KIND_WORD[x]).join(', ') : ' for every kind of work')});
@@ -453,6 +469,12 @@
       if (!Object.keys(o).length) delete edits.acc[id];
     });
   }
+  // ORCH-5411: what the dashboard's answer adds to "Saved", the same sentence the command line gives: with order by
+  // pace on, a moved subscription moves back at the next look, and the person must read why and how to keep the order
+  function withHints(text, a) {
+    const hints = Array.isArray(a && a.hints) ? a.hints.filter(x => typeof x === 'string' && x) : [];
+    return hints.length ? text.replace(/\.?$/, '. ') + hints.join(' ') : text;
+  }
   async function reloadKeep() {
     note = null;
     await load(true);
@@ -490,11 +512,11 @@
       const missed = refused ? list[refused.index] : left.find(c => !c.quiet) || left[0];
       const saved = Number.isInteger(a.saved) ? a.saved : list.length - left.length;
       const of = Number.isInteger(a.of) ? a.of : list.length;
-      note = {text: 'Saved ' + saved + ' of ' + of + '. Not saved: ' + (missed ? missed.words : 'a change') + (refused && refused.error ? ': ' + refused.error.replace(/\.$/, '') : '') + '.'};
+      note = {text: withHints('Saved ' + saved + ' of ' + of + '. Not saved: ' + (missed ? missed.words : 'a change') + (refused && refused.error ? ': ' + refused.error.replace(/\.$/, '') : '') + '.', a)};
       draw(model);
       return;
     }
-    say(a.changed === false ? 'Saved. It was already like that.' : 'Saved');
+    say(a.changed === false ? 'Saved. It was already like that.' : withHints('Saved', a));
     stopEditing();
   }
 
@@ -502,7 +524,7 @@
   function stateOf(a) {
     let [text, cls] = STATE[a.state] || STATE.ready;
     if (a.state === 'full') text = a.full_until ? 'Full until ' + stamp(a.full_until) : 'Full';
-    if (a.state === 'limit' && a.type === 'subscription' && !a.gateway) text = 'At its stop';  // ORCH-4397: the word Settings uses
+    if (a.state === 'limit' && a.type === 'subscription' && !a.gateway) text = a.stop_until ? 'Stop reached until ' + stamp(a.stop_until) : 'Stop reached';  // docs/wording.md: Stop
     if (a.active && a.full_until) text = 'In use · full until ' + stamp(a.full_until);
     if (a.gateway) {
       const g = a.gateway, c = g.check;
@@ -527,7 +549,6 @@
     const full = a.full_until ? 'full until ' + window.UI.clock(a.full_until) : a.state === 'in-use' ? '' : t.charAt(0).toLowerCase() + t.slice(1);
     return [next, pill('This computer’s login' + (full ? ' · ' + full : ''), full ? 'pill needs' : 'pill')].filter(Boolean);
   }
-  const earlyWords = v => (model.per_start ? 'takes helpers up to ' : 'switches at ') + num(v) + '% (default)';
   const kindsLong = list => list.length ? 'Only for ' + list.map(x => KIND_WORD[x]).join(', ') : 'For every kind of work';
   const kindsShort = list => !list.length ? 'Every kind of work' : list.length <= 3 ? list.map(x => KIND_WORD[x]).join(', ') : list.length + ' kinds of work';
   function useText(a) {
@@ -543,15 +564,14 @@
   function barLines(b) {
     const used = typeof b.used === 'number' ? b.used : null;
     const head = used == null ? 'not read yet' : amount(used, b.unit) + (b.estimated ? ' (estimated)' : '');
-    const right = b.unit === '%' ? resetWords(b.resets_at, used) : (b.until ? 'ends ' + dateWords(b.until) : b.resets_at ? resetWords(b.resets_at, true) : '');
+    const right = b.unit === '%' ? resetWords(b.resets_at, used) : (b.until ? 'ends ' + endWords(b.until_local || b.until) : b.resets_at ? resetWords(b.resets_at, true) : '');
     if (b.unit === '%' && !b.until) {  // ORCH-4397 (draft D): one line per window or model: used, its stop, its reset
-      const stop = b.limit != null ? 'Stop at ' + amount(b.limit, b.limit_unit || '%') : b.early != null ? earlyWords(b.early) : 'no stop';
+      const stop = b.limit != null ? 'stops at ' + amount(b.limit, b.limit_unit || '%') : b.early != null ? 'stops at ' + num(b.early) + '% (default)' : 'no stop';
       return [h('span', {}, (b.model ? b.model.charAt(0).toUpperCase() + b.model.slice(1) : SHORT[b.period] || b.label) + ' ' + head + ' ',
         h('span', {className: 'meta', text: stop + (right ? ' · ' + right : '')}))];
     }
     return [h('span', {}, (SHORT[b.period] || b.label) + ' ' + head + ' ',
-      b.limit != null ? h('span', {className: 'meta', text: 'of ' + amount(b.limit, b.limit_unit)})
-        : b.early != null ? h('span', {className: 'meta', text: earlyWords(b.early)}) : null),
+      b.limit != null ? h('span', {className: 'meta', text: 'of ' + amount(b.limit, b.limit_unit)}) : null),
     right ? h('span', {className: 'meta', text: right}) : null];
   }
   const limitWords = a => a.limits.length ? a.limits.map(l => 'Limit ' + amount(l.value, l.unit || a.unit) + ' ' + PERIOD[l.period].replace('per ', 'a ')).join(', ') : 'No limit';
@@ -823,7 +843,8 @@
   function historyRow(r) {
     const n = r.count || 1;
     return h('div', {className: 'list-row', tabindex: '-1'}, h('span', {className: 'meta usage-when', text: whenWords(r.at)}),
-      h('span', {className: 'grow'}, (r.who === 'Usage' ? '' : r.who + ': ') + r.text,
+      h('span', {className: 'grow'}, r.text,
+        r.who === 'Usage' ? null : h('span', {className: 'meta', text: ' · by ' + r.who[0].toLowerCase() + r.who.slice(1)}),
         n > 1 ? h('span', {className: 'meta', text: ' · ' + n + ' times since ' + whenWords(r.since)}) : null));
   }
   function history(rows) {
@@ -892,7 +913,7 @@
     }),
     again: b => boxButton(b, e => { e.currentTarget.disabled = true; load(true); }),
     'switch-on': b => boxButton(b, e => act('switching', 'on', e.currentTarget)),
-    // ORCH-2522: a limit of its own gets a button, never a typed command
+    // ORCH-2522: a stop of its own gets a button, never a typed command
     raise: b => boxButton(b, e => act('limit', b.value.account + ':' + b.value.period + ':' + b.value.value, e.currentTarget)),
     // the same Got it as Home and the phone (it shows again when the next kind runs out)
     seen: b => /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(b.value || '') ? boxButton(b, e => act('seen', 'runs-out:' + b.value, e.currentTarget)) : null,
@@ -927,9 +948,10 @@
     // ORCH-3740: a kind of account with nothing in it is only an Add button at the end of the page
     const later = (b) => { if (b) adds.push(b); return b; };
     // W-053 (owner 28 Nov): the accounts with their use come first (what is used, when it starts again)
-    // ORCH-4397: the stops are set in dashboard Settings, Your helper; outside the dashboard nothing looks clickable
-    const stopsLink = embedded ? [h('p', {className: 'meta'}, h('a', {href: '/#settings/helper', target: '_top', 'data-key': 'usage-stops-link', text: 'Change where each one stops: Settings › Your helper'}))] : [];
-    if (G.sub.length) left.push(group('Subscriptions', subsNote, G.sub.map((a, i) => tile(a, G.sub.length > 1 ? i + 1 : 0)), stopsLink));
+    if (m.signed_in && m.signed_in.label) left.push(group('Subscriptions', '', [h('article', {className: 'card usage-tile', 'data-key': 'usage-signed-in'},
+      h('div', {className: 'usage-tile-h'}, h('strong', {text: m.signed_in.label}), h('span', {className: 'pill done', text: 'Signed in'})),
+      h('p', {className: 'meta', text: m.signed_in.note}))]));
+    if (G.sub.length) left.push(group('Subscriptions', subsNote, G.sub.map((a, i) => tile(a, G.sub.length > 1 ? i + 1 : 0))));
     const tool = addButton('Add a helper tool', 'data-add', close => addForm(m.providers || [], close));
     const toolGone = gone.filter(r => r.type === 'helper-tool');
     if (G.tool.length || toolGone.length) {
@@ -977,7 +999,7 @@
     const G = groupsOf(m);
     const parts = [h('p', {className: 'banner slim usage-editnote'}, h('span', {className: 'grow', text: 'Change what you like below. Nothing is used until you press Save.'}))];
     const sections = [
-      ['sub', 'Subscriptions', m.starts ? 'Each helper starts on the first one with room.' : 'Used in this order. Switched early, before a limit is reached.'],
+      ['sub', 'Subscriptions', m.starts ? 'Each helper starts on the first one with room.' : 'Used in this order. At its stop, new helpers go to the next one that has room.'],
       ['tool', 'Helper tools', 'Helpers ask here which one to use and stop at the limit.'],
       ['api', 'API credits', 'Type what the provider shows as left; orch counts down from it. At 0, off or ended, calls are refused.'],
       ['gw', 'Model gateways', 'Helpers run here by the order, for the kinds of work you pick, up to the limit.']];
@@ -1023,11 +1045,51 @@
     return h('div', {className: 'usage-erow' + (c.on ? '' : ' is-dim'), 'data-acc': a.id},
       h('div', {className: 'usage-e-id'},
         h('span', {className: 'usage-order', 'data-k': 'order:' + a.id}, h('span', {className: 'badge', text: String(i + 1)}), move('up', -1), move('down', 1)),
-        on, h('h3', {text: a.label}), statePill(a)),
-      limitsCell(a, b, c, k),
+        on, h('h3', {text: a.label}), shortPill(a)),
+      a.type === 'subscription' ? stopsCell(a, b, c, k) : limitsCell(a, b, c, k),
       h('div', {className: 'usage-e-k'}, kindChips(a, c, k),
         h('div', {className: 'usage-e-x'}, modelSel ? h('label', {className: 'row'}, h('span', {className: 'meta', text: 'Model'}), modelSel) : null, endCtl(a, c, k), own)),
       forms);
+  }
+  // The pill in Change rules, without its time (that is on the account's card): the column is narrow.
+  function shortPill(a) {
+    const pills = [statePill(a)].flat().filter(Boolean);
+    pills.forEach(p => { p.textContent = p.textContent.replace(/ until .*$/, ''); });
+    return pills;
+  }
+  // One row per window and per model week, always there: a number, or empty (the default stop, or no stop).
+  function stopsCell(a, b, c, k) {
+    const models = [...new Set([...(a.model_bars || []).map(x => x.model), ...Object.keys(a.model_stops || {})])];
+    return h('div', {className: 'usage-e-lims'}, [...a.periods, ...models].map(w => stopEdit(a, b, c, w, a.periods.includes(w), k)));
+  }
+  function stopEdit(a, b, c, w, isWindow, k) {
+    const key = k + 'stop:' + w, def = isWindow ? (a.default_stops || {})[w] : null;
+    const saved = (isWindow ? b.limits.find(l => l.period === w)?.value : b.stops[w]) || '';
+    const value = (isWindow ? c.limits.find(l => l.period === w)?.value : c.stops[w]) || '';
+    const input = h('input', {className: 'input usage-num', inputmode: 'decimal', autocomplete: 'off', value, placeholder: def != null ? num(def) : 'No stop',
+      'aria-label': 'Stop for ' + a.label + ', ' + stopName(w) + (def != null ? ', empty means the default, ' + num(def) + '%' : ', empty means no stop'), 'data-f': key});
+    const side = h('span', {className: 'meta'});
+    const show = v => { side.textContent = v === saved ? (def != null && !v ? 'default' : '') : saved ? 'was ' + saved + '%' : def != null ? 'was ' + num(def) + '%' : 'was no stop'; };
+    show(value);
+    input.addEventListener('input', () => {
+      const typed = clean(input.value), v = NUMBER.test(typed) ? num(Number(typed)) : typed;
+      if (isWindow) {
+        // a saved stop that is emptied stays in the list as empty (it is taken away on Save); a new one just goes
+        const rest = curOf(a).limits.filter(l => l.period !== w);
+        const next = v || saved ? [...rest, {period: w, value: v, until: ''}] : rest;
+        setAcc(a, 'limits', next.sort((x, y) => a.periods.indexOf(x.period) - a.periods.indexOf(y.period)));
+      } else {
+        const stops = {...curOf(a).stops};
+        if (v) stops[w] = v; else delete stops[w];
+        setAcc(a, 'stops', stops);
+      }
+      if (v && !stopOk(v)) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+      lastK = key;
+      show(v);
+      refresh();
+    });
+    return h('label', {className: 'usage-stoprow', 'data-k': key}, h('span', {text: cap(stopName(w))}), h('span', {className: 'meta', text: 'stops at'}),
+      input, h('span', {className: 'meta', text: '%'}), side);
   }
   function limitsCell(a, b, c, k) {
     const cell = h('div', {className: 'usage-e-lims'});
@@ -1107,7 +1169,7 @@
   // ends its rule, so it needs one first.
   function endCtl(a, c, k) {
     if (a.gateway) return null;
-    const own = a.type !== 'subscription', can = own || c.limits.length > 0, withTime = a.type !== 'api-key';
+    const own = a.type !== 'subscription', can = own || c.limits.some(l => l.value !== '') || Object.keys(c.stops).length > 0, withTime = a.type !== 'api-key';
     const pick = datePick((withTime ? 'End date and time for ' : 'End date for ') + a.label, c.end && c.end !== 'reset' ? c.end : '',
       v => { setAcc(a, 'end', v); lastK = k + 'end'; redraw(); }, withTime);
     pick.node.hidden = true;
@@ -1123,7 +1185,7 @@
       lastK = k + 'end';
       refresh();
     });
-    const then = !can ? 'Set a limit first.' : !c.end ? '' : own ? 'From then on it is not used.' : a.falls_back ? 'Then the rule before it again.' : 'Then no limit.';
+    const then = !can ? 'Set a stop first.' : !c.end ? '' : own ? 'From then on it is not used.' : a.falls_back ? 'Then the rule before it again.' : 'Then no stop of its own.';
     return h('label', {className: 'row'}, h('span', {className: 'meta', text: 'End'}), sel, pick.node, then ? h('span', {className: 'meta', text: then}) : null);
   }
   function togetherRow(t) {

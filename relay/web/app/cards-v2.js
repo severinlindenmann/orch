@@ -14,28 +14,35 @@
     const sub = m.kind === 'command' ? 'decision' : 'answer';
     const w = F.rows.find((r) => r.subtype === sub && r.reply_to === m.id && (!st.by || st.by === 'human:' + r.from || (r.via && r.via.person === st.by)));
     if (!w) return '';
-    if (sub === 'answer') return (w.answer && (w.answer.label || w.answer.text)) || '';
+    if (sub === 'answer') return optWord(m, (w.answer && (w.answer.label || w.answer.text)) || '');
     const d = w.decision || {}, sc = (d.grant && d.grant.scope) || {};
     if (d.choice === 'allow_once') return 'Allow once';
     if (d.choice === 'always') return sc.of === 'workspace' ? 'Always, anywhere in this workspace' : sc.of === 'ticket' ? 'Always, on this ticket' : 'Always, in this chat';
     return d.choice === 'no' ? 'No' : '';
   }
-  const detailsFold = (m) => (m.details ? `<details class="x-details"><summary class="meta">Details</summary><p class="x-pre">${rich(m.details)}</p></details>` : '');
+  const detailsFold = (m) => (m.details ? `<details class="x-details" data-fold="${esc(m.id)}"><summary class="meta">Details</summary><p class="x-pre">${rich(m.details)}</p></details>` : '');
   function cardFoot(m, open) {
     if (!open) return '';
     if (F.busy[m.id]) return `<p class="qstatus pending" role="status"><span class="spinner x-spin" aria-hidden="true"></span> Sending…</p>`;
     return DKEY ? '' : `<p class="meta">${esc(NOKEY)}</p>`;
   }
+  // The review question's wire words (accept, changes) as every other view says them; other labels stay as written.
+  const optWord = (m, label) => (m.subtype === 'review' && QWORD[label]) || label;
   function requestCard(m) {
     const st = itemState(m.id), open = RANK[st.value] < 2 && cardOpen(m), rq = m.request || {}, dis = F.busy[m.id] || !DKEY ? ' disabled' : '';
     const opts = Array.isArray(rq.options) ? rq.options : [];
-    const buttons = open ? `<div class="qoptions x-qoptions">${opts.map((o) => `<button type="button" class="btn qoption${o.recommended ? ' suggested' : ''}" data-v2-answer="${esc(o.id)}" data-item="${esc(m.id)}"${dis}><span>${esc(o.label)}</span>${o.recommended ? '<span class="suggested-label">Suggested</span>' : ''}</button>`).join('')}</div>` : '';
+    const buttons = open ? `<div class="qoptions x-qoptions">${opts.map((o) => `<button type="button" class="btn qoption${o.recommended ? ' suggested' : ''}" data-v2-answer="${esc(o.id)}" data-item="${esc(m.id)}"${dis}><span>${esc(optWord(m, o.label))}</span>${o.recommended ? '<span class="suggested-label">Suggested</span>' : ''}</button>`).join('')}</div>` : '';
     const waits = RANK[st.value] < 2 && !mayAct(m) ? '<p class="meta">Someone else answers this.</p>' : '';
-    return `<section class="qcard" aria-label="Question" data-item="${esc(m.id)}"${open ? '' : ' data-phase="sent"'}><p class="qmeta meta">${open ? '<span class="badge needs">Needs you</span> ' : ''}Question</p><h3>${rich(m.summary)}</h3>${detailsFold(m)}${buttons}${cardFoot(m, open)}${waits}${settledLine(m)}</section>`;
+    // what a finished ticket came to is one line: it stands on the card, not behind Details
+    const result = m.subtype === 'review' && m.details ? `<p class="muted">${rich(m.details)}</p>` : detailsFold(m);
+    const t = tidOf(m) && tById(wsOfItem(m) + '/' + tidOf(m)), here = t && V.kind === 'ticket' && V.id === t.id;
+    const link = t && !here ? `<div class="row"><button type="button" class="btn ghost sm" data-open-ticket="${esc(t.id)}">Open ticket</button></div>` : '';
+    return `<section class="qcard" aria-label="Question" data-item="${esc(m.id)}"${open ? '' : ' data-phase="sent"'}><p class="qmeta meta">${open ? '<span class="badge needs">Needs you</span> ' : ''}Question</p><h3>${rich(m.summary)}</h3>${result}${buttons}${cardFoot(m, open)}${waits}${settledLine(m)}${link}</section>`;
   }
   const DOES = { start_ticket: 'start a ticket here', make_ticket: 'make a ticket here', open_chat: 'open a chat with you' };
   const DOING = { start_ticket: 'start tickets', make_ticket: 'make tickets', open_chat: 'open chats' };
   function senderName(m) {
+    if (isDev(m.from) && !isMine(m.from)) return SOMEONE;
     if (isDev(m.from)) return m.via && m.via.by === 'browser' ? 'A browser of yours' : 'Your phone';
     const w = wsById(m.from);
     // the relay names the sender even when it is not on this browser's list; an older relay does not

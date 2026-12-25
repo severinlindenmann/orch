@@ -109,7 +109,7 @@ def test_an_own_stop_that_moved_the_work_offers_no_way_to_undo_it():
     alone = model(acc("anna", 38, limit=40, active=True)) | {"near": m["near"], "near_fix": m["near_fix"]}
     box = onebox.pick(alone, AT, moves=True)
     assert box["text"] == "anna used 42% of its own 5-hour limit of 40%."
-    assert box["button"]["words"] == "Raise it to 100%"
+    assert box["button"]["words"] == "Raise the stop to 100%"
 
 
 def test_switching_off_with_room_elsewhere_names_the_fix_that_works():

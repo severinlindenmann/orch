@@ -140,7 +140,7 @@ def test_build_settings_rows(answer):
     assert view["usage"] == "Using 120 MB (detail 100 MB) · helpers worked 23 times"
     assert view["narrow_note"] == "Takes effect at the next cleanup; nothing is deleted now."
     assert view["recorded"]["since"] == answer["since"]
-    assert view["recorded"]["what"].startswith("Everything agents do")
+    assert view["recorded"]["what"].startswith("Everything helpers do")
     assert view["share_names"]["note"] == "Your own skill, connection and key names are sent too."
 
 
