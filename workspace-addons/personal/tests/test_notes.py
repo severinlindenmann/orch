@@ -283,3 +283,30 @@ def test_umlaut_names_match_composed_and_decomposed(tmp_path: Path) -> None:
     allowed = {n.id for n in vault.notes()}
     got = api._get_allowed(vault, unicodedata.normalize("NFC", "Übersicht"), allowed)
     assert got.id == "Projects/" + decomposed
+
+
+def test_a_note_in_a_folder_with_an_umlaut_is_found_however_the_name_is_spelled(tmp_path):
+    """macOS and iCloud keep names decomposed (u + two dots), people and helpers type them composed: the path of
+    a note is the same note either way, as its bare title already is."""
+    import unicodedata
+
+    from orch_personal import notes
+
+    folder = unicodedata.normalize("NFD", "Aufträge")
+    title = unicodedata.normalize("NFD", "Müller Söhne")
+    (tmp_path / folder).mkdir()
+    (tmp_path / folder / f"{title}.md").write_text("Offerte bis Freitag.\n", encoding="utf-8")
+    (tmp_path / "Start.md").write_text("Siehe [[Aufträge/Müller Söhne]].\n", encoding="utf-8")
+    vault = notes.Vault(tmp_path)
+    on_disk = next(n.id for n in vault.notes() if n.group != "")
+    typed = "Aufträge/Müller Söhne"
+    assert unicodedata.normalize("NFC", on_disk) == typed
+    note = vault.get(typed)
+    assert note.id == on_disk and vault.text(note.id) == "Offerte bis Freitag.\n"
+    assert vault.get("Start").links == (on_disk,) and note.linked_from == ("Start",)
+    assert [n.id for n in vault.notes(group="Aufträge")] == [on_disk]
+    # a helper's lookup: the exact path wins when both spellings of a name are there (possible on Linux)
+    from orch_personal import api
+
+    both = {on_disk, typed}
+    assert api._get_allowed(vault, on_disk, both).id == on_disk

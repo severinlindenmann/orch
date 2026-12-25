@@ -117,6 +117,98 @@ def note(root: Path, w: dict) -> str:
     )
 
 
+# -- ORCH-5820: the command for a helper that asked another workspace and wants to wait ---------------
+
+
+def _relay_on(root: Path) -> bool:
+    from orch import addons
+
+    return "relay" in addons.active(root)
+
+
+def _their_keys(root: Path, tid: str) -> list[tuple[str, str]]:
+    """[(workspace, its ticket key)] our messages for this ticket landed on ("On their ticket WZF-1"), the
+    newest last."""
+    from orch import relay, relay_view
+
+    got = relay.receipts(root)["got"]
+    out = []
+    for e in relay_view._sent(root):
+        rec = got.get(str(e.get("id")))
+        if e.get("ticket") == tid and isinstance(rec, dict) and (key := _key(rec.get("where"))):
+            out.append((str(e.get("to")), key))
+    return out
+
+
+def _label(root: Path, ws: str) -> str:
+    """How a refusal names a workspace. A helper reads it and runs the command in it, and the name is the
+    relay's data: one plain word that names only this workspace is used as it is, any other name is left out
+    for the workspace's id."""
+    from orch import relay
+
+    name = _name(root, ws)
+    if re.fullmatch(r"[^\W_][\w-]{0,40}", name):
+        with contextlib.suppress(Refused):  # two of that name: `--workspace` would refuse it
+            if relay.resolve(root, name) == ws:
+                return name
+    return ws
+
+
+def wait_command(root: Path, t: dict, ws: str, ref: str | None, event: str | None = None) -> str:
+    """`orch wait` on that workspace's ticket, or on the workspace itself while its key is not known."""
+    who, key = _label(root, ws), t.get("key") or t.get("id")
+    if ref is None:  # the person reads this line on the ticket: never an id
+        return f'orch wait {key} --on "external:{"another workspace" if who == ws else who} has it"'
+    return f"orch wait {key} --on ticket:{ref} --workspace {who}" + (f" --event {event}" if event else "")
+
+
+def waiting_hint(root: Path, t: dict) -> str:
+    """For the refusal of Waiting: the wait on each workspace this ticket asked and that did not answer yet.
+    "" without the relay or an open question."""
+    from orch import relay
+
+    try:
+        if not _relay_on(root):
+            return ""
+        got = relay.receipts(root)["got"]
+        asked = {}  # workspace -> its ticket key for the open question, never that of an earlier one
+        for w in relay._directory(root):
+            ws = str(w.get("id"))  # only a workspace id is ever printed: no phone, nothing odd
+            if re.fullmatch(r"ws_[a-z0-9]{10}", ws):
+                for _, e in relay.open_asks(root, ws, t["id"]):
+                    rec = got.get(str(e.get("id")))
+                    asked[ws] = _key(rec.get("where")) if isinstance(rec, dict) else None
+    except (Refused, OSError, ValueError, KeyError, TypeError):
+        return ""  # the refusal itself must always come
+    return "".join(
+        f"You asked {_label(root, ws)} and wait for the answer: {wait_command(root, t, ws, ref)} "
+        "(an answer starts you again). "
+        for ws, ref in asked.items()
+    )
+
+
+def their_key_refusal(root: Path, tid: str, ref: str, event: str | None = None) -> Refused | None:
+    """`orch wait --on ticket:WZF-1` where WZF-1 is the key a connected workspace gave our message: the
+    command that names it. None: no such key, or the relay is off."""
+    try:
+        want = _key(ref.strip().upper())
+        if want is None or not _relay_on(root):
+            return None
+        found = dict.fromkeys(ws for ws, key in _their_keys(root, tid) if key == want)
+        if not found:
+            return None
+        t = tickets.load(root, tid)
+    except (Refused, OSError, ValueError, KeyError, TypeError):
+        return None
+    return Refused(
+        " ".join(
+            f"{want} is a ticket of {_label(root, ws)}, not of this workspace. "
+            f"Run: {wait_command(root, t, ws, want, event)}"
+            for ws in found
+        )
+    )
+
+
 def _state_path(root: Path) -> Path:
     return root.joinpath(".orch", *STATE)
 
@@ -476,10 +568,6 @@ def _got_event(root: Path, frm: str, part: dict, m: dict) -> tuple[str, str | No
         # no ack for every made-up event); the other side gives up after its retries
         return f"{who}: {ref} is {WORDS[ev]}; nothing here waits on it", None, []
 
-    def mark(d):
-        d["seen"] = [*d["seen"], seen_key][-SEEN_KEEP:]
-
-    _edit(root, mark)
     status = part.get("status") if isinstance(part.get("status"), str) else ev
     rec = {
         "workspace": frm,
@@ -494,10 +582,18 @@ def _got_event(root: Path, frm: str, part: dict, m: dict) -> tuple[str, str | No
     }
 
     def op(tk):
-        tk.setdefault("ext", {}).setdefault("relay", {})["watch_event"] = rec
+        # its title is the other workspace's words: never started from Backlog by itself (dispatcher.refill)
+        tk.setdefault("ext", {}).setdefault("relay", {}).update(watch_event=rec, outside=True)
         tickets.add_history(tk, BY, f"{who}: {ref} is {WORDS[ev]}", "relay")
 
     tickets.apply_op(root, t["id"], op, by=tickets.SYSTEM)
+
+    def mark(d):
+        d["seen"] = [*d["seen"], seen_key][-SEEN_KEEP:]
+
+    # ORCH-5470: "told" only once the ticket has it. A ticket that is busy for a moment (LockBusy) leaves the
+    # message for the next pull; marked before, that pull would confirm an event the ticket never got
+    _edit(root, mark)
     return f"{who}: {ref} is {WORDS[ev]}", t["id"], [ack, ("wake", t["id"])]
 
 

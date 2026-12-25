@@ -9,6 +9,25 @@ const startOpts = new Map();  // host key -> {label, continueLabel, style, align
 const startSess = new Map();  // ticket id -> {at, data}
 // The page's act() without its own "Could not start" notice: the kit says what went wrong (or nothing, for a double click).
 const startSend = (op, args) => act(op, args, {quiet:true});
+// ORCH-5518: a start that is not the Start button (a Queue menu entry, Home's Remind, a fresh restart). One notice per
+// click (quiet: the caller says how it went), and a start refused because another session holds the ticket offers
+// Take over with the Start button's words and confirm (ORCH-3412) instead of the server's terminal command: that
+// answer comes back with told:true (its notice is on screen) and the kit's words as its text. report(result) is told
+// how the start Take over sent went.
+async function startDirect(args, report) {
+  const r = await startSend('run.start', args);
+  const S = window.StartChoiceState;
+  if (r.ok || !r.held || !S) return r;
+  const text = S.heldText(r.text, r.held);
+  const confirm = () => {
+    const yes = () => { startSend('run.start', {...args, take_over:true}).then(again => report?.(again)); };
+    yes.label = 'Take over';
+    queueMicrotask(() => window.orch.toast(S.TAKE_OVER_CONFIRM, 'error', yes));  // the first notice clears itself after its button
+  };
+  confirm.label = 'Take over';
+  window.orch.toast(text, 'error', confirm);
+  return {...r, text, told:true};
+}
 // A ticket that never ran has no earlier sessions: no read for it (ORCH-3673: the Tickets list asked one per row).
 const NO_SESSIONS = Object.freeze({available:true, sessions:[]});
 function startSessions(id, ran = true) {
@@ -47,10 +66,11 @@ function startFacts(t, o = {}) {
     running:o.running !== undefined ? o.running : run?.running === true, fix:startSignIn(t)};
 }
 // ORCH-3732: under a start greyed because the helper tool is not signed in, the one Sign in action (pages/renew.js)
-function startSignIn(t) {
+// key: its own per place, as the ticket page and the Live panel can show it at the same time (ORCH-4886)
+function startSignIn(t, key = 'start-sign-in-') {
   return reason => {
     const H = window.DashHelpers, item = H.needItems(state?.logins).find(i => i.helper && H.helperStartReason(state?.logins, i.helper) === reason);
-    return item && typeof signInAction === 'function' ? signInAction(item, 'start-sign-in-' + t.id) : null;
+    return item && typeof signInAction === 'function' ? signInAction(item, key + t.id) : null;
   };
 }
 // The place of a Start button: a host the page draws like any other node.
@@ -74,7 +94,7 @@ function startBuild(host) {
   // opts.started: what the page does after a start went through (the ticket page opens the session, ORCH-1663)
   const send = async (op, args) => { const r = await startSend(op, args); if (r?.ok && op === 'run.start' && typeof o.started === 'function') o.started(t); return r; };
   const btn = window.UI.startButton(host, {ticket:t.id, send, toast:(text, kind, again) => window.orch.toast(text, kind || 'ok', again), ...o, ...startFacts(t, o)});
-  return {btn, destroy() {}};
+  return {btn, destroy: () => btn.destroy()};  // ORCH-5752: a row that leaves the page gives its button back
 }
 function startMount(root) {
   if (!root || !window.UI?.startButton) return;
@@ -103,4 +123,4 @@ function startButtonIn(host, t, opts = {}) {
   if (snapshot || !t || !window.UI?.startButton) return null;
   return window.UI.startButton(host, {ticket:t.id, send:startSend, toast:(text, kind, again) => window.orch.toast(text, kind || 'ok', again), ...opts, ...startFacts(t, opts)});
 }
-if (typeof module !== 'undefined') module.exports = {startHost, startMount, startFacts};
+if (typeof module !== 'undefined') module.exports = {startHost, startMount, startFacts, startDirect};

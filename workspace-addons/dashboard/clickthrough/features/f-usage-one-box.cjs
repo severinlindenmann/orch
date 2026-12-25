@@ -43,7 +43,7 @@ module.exports = {
     const forget = () => { try { const s = JSON.parse(fs.readFileSync(seen, 'utf8')); delete s.usage; fs.writeFileSync(seen, JSON.stringify(s)); } catch { /* never written */ } };
     try {
       forget();
-      addonOn('usage');
+      await addonOn('usage');
       slowOk(/\/addon\/usage\//);
       await open('#home');
       await until(s => (s.services || []).some(x => x.addon === 'usage' && x.running === false && x.last_seen === null), 'Usage never started');
@@ -61,7 +61,7 @@ module.exports = {
       const full = await shows('[data-box]', /Both accounts are full until /);
       must(/go on by themselves when NORTHWIND starts again\. Nothing to do\./.test(full), 'the all-full box says: ' + full);
       must(await boxes() === 1 && await frame.locator('[data-status-line]').count() === 0, 'more than the one box when all are full');
-      must(/In use · full until /.test(await frame.locator('.usage-tile').first().innerText()), 'the account in use does not say until when it is full');
+      must(/In use · full until /.test(await frame.locator('.usage-tile', { has: page.locator('strong:text-is("NORTHWIND")') }).innerText()), 'the account in use does not say until when it is full');
       const add = frame.locator('[data-box-do="add-key"]');
       if (await add.count()) {  // a helper tool here can start on a key
         await add.click();

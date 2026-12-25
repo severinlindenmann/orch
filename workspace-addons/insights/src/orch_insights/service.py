@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import hmac
 import json
@@ -246,8 +247,13 @@ def _start(root: Path, port: int | None) -> dict:
 
 def stop(root: Path) -> str:
     """Return stopped, not running, or not verified; never signal an unverified process."""
-    with _one_at_a_time(root):
-        return _stop(root)
+    try:
+        with _one_at_a_time(root):
+            return _stop(root)
+    except OSError as e:
+        if e.errno != errno.ENOSPC:
+            raise
+        return _stop(root)  # a full disk takes no lock file; stopping needs no space (ORCH-5551)
 
 
 def _stop(root: Path) -> str:
