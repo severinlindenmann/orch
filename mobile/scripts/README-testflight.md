@@ -26,7 +26,7 @@ Scripts: `testflight.sh` (archive + upload + wait + group + notes), `testflight_
 
 Logs of the archive and export are in the work dir printed at the start (`archive.log`, `export.log`).
 
-When Apple has no signing profile for a part of the app (the app, `OrchNotify`, `OrchShare`), the run stops and names
+When Apple has no profile for a part of the app (the app, `OrchNotify`, `OrchShare`), the run stops and names
 the App ID. Check it at developer.apple.com > Identifiers: it exists and its capabilities are set up (App Groups:
 `group.io.severin.orch` is ticked). Connecting a group needs a person's Apple login.
 
