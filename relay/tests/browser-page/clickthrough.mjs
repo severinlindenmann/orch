@@ -358,7 +358,7 @@ async function oneFilledPerPage(browser, stage) {
   must(await inNeeds.getByText('Is this done? Second server test').isVisible() && await inNeeds.getByText('The second server took over in 40 seconds.').isVisible(), 'the card names the ticket and its result, without a fold');
   for (const w of [1920, 1280, 390]) {
     await pv.setViewportSize({ width: w, height: w === 390 ? 844 : 900 });
-    if (w === 390 && !(await inNeeds.isVisible())) await TAB(pv, 'needs');
+    if (w === 390 && await pv.locator('#b-thread [data-back]').isVisible()) { await pv.locator('#b-thread [data-back]').click(); await TAB(pv, 'needs'); }
     await inNeeds.waitFor();
     await pv.screenshot({ path: OUT + `/review-question-${w}.png` });
   }
