@@ -102,6 +102,9 @@ final class AppModel {
     var path: [ChatRoute] = [] { didSet { PerfLog.shared.show(tab: tab, route: path.last) } }
     /// Push tap: the question the open chat scrolls to.
     var focusedQuestion: String?
+    /// "Write your own" on Needs you (ORCH-5922): the answer the chat puts in its message box when it opens.
+    struct ReplyOnOpen: Equatable { let chat: ConversationID; let preview: ReplyPreview }
+    var replyOnOpen: ReplyOnOpen?
     /// Every question seen since launch, so an answered one stays in its chat.
     private(set) var questionLog: [String: Question] = [:] { didSet { contentRevision &+= 1 } }
     /// Read state per chat (client only, kept in UserDefaults): its own store (ReadMarks.swift).
