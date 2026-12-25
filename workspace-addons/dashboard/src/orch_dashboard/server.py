@@ -48,7 +48,6 @@ from .data import (
     load_services,
     load_state,
     patch_settings,
-    patch_ticket,
 )
 from .events import Revisions
 from .state_cache import StateCache
@@ -893,12 +892,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             body = packed
         return self._send(200, body, ctype, hdr, csp=csp)
 
-    def _send_json_tagged(self, body: bytes):
+    def _send_json_tagged(self, body: bytes, seen: bytes | None = None):
         """JSON the page reads again and again (ORCH-3977): tagged by its content hash, so an unchanged answer is a 304
-        with no body; gzip-compressed when accepted (its own tag, as _send_static). Never kept without asking."""
+        with no body; gzip-compressed when accepted (its own tag, as _send_static). Never kept without asking.
+        seen: what the tag is taken over instead, when the answer also holds values that move by themselves."""
         import gzip
 
-        tag = content_tag(body)
+        tag = content_tag(body if seen is None else seen)
         packed = (
             gzip.compress(body, compresslevel=5)
             if len(body) > GZIP_MIN and _accepts_gzip(self.headers.get("Accept-Encoding"))
@@ -1827,15 +1827,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 {k: (v // 60 if k.endswith("_seconds") and isinstance(v, int) else v) for k, v in x.items()}
                 for x in body["sessions"]
             ]
-            tag = (
-                '"'
-                + hashlib.blake2b(json.dumps(stable, sort_keys=True).encode(), digest_size=12).hexdigest()
-                + '"'
+            return self._send_json_tagged(
+                json.dumps(body).encode(), json.dumps(stable, sort_keys=True).encode()
             )
-            hdr = {"ETag": tag, "Cache-Control": "private, no-cache"}
-            if tag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
-                return self._send(304, b"", "application/json", hdr)
-            return self._send(200, json.dumps(body).encode(), "application/json", hdr)
         if path == "/api/events":
             return self._events()
         if path == "/api/activity":  # the workspace's activity since a time, and live (ORCH-4231)
@@ -1917,6 +1911,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             st = self.server.act_ids.status(act_id, self._act_caller(self._can_act()))
             return self._send(200, json.dumps(st).encode(), "application/json")
         if path == "/api/state":
+            self.puller.page_seen = time.monotonic()  # a page is open (relaypull.py)
             fresh = "fresh=1" in query.split(
                 "&"
             )  # the question card: the ticket as it is now, not a cached copy
@@ -2014,6 +2009,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
+        m = re.fullmatch(r"/api/chat/file/(m_[a-z0-9]{10,64})", path)
+        if m:  # ORCH-5126: the file another workspace sent in a conversation, saved with one click
+            return self._chat_peer_file(m.group(1))
         m = re.fullmatch(r"/api/inbox/file/(m_[a-z0-9]{16})/([^/]{1,200})", path)
         if m:  # one item's file: pictures inline, everything else only as a download (safe previews)
             return self._inbox_file(m.group(1), unquote(m.group(2)))
@@ -2025,6 +2023,15 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
+        if path == "/api/triage":  # ORCH-4983: the Triage menu's numbers before the click (read only)
+            from orch import triagerules
+
+            try:
+                d = triagerules.look(self.root)
+            except Exception:  # noqa: BLE001 - the menu says it could not look and offers Try again
+                return self._send(503, b"triage could not be read", "text/plain")
+            d = {k: d[k] for k in ("counts", "tickets", "open", "card", "on_card", "last")}
+            return self._send(200, json.dumps(d).encode(), "application/json", {"Cache-Control": "no-store"})
         if path == "/api/spaces":  # ORCH-4224: the Spaces page (every space, its counts and ticket ids)
             from .data import load_spaces_page
 
@@ -2076,7 +2083,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             # waited 0.4-1.5 s for them on GitHub's runners
             ids = (parse_qs(query).get("ids") or [""])[0].split(",")
             got = sessionlist.listings(self.root, self.orch_bin, ids)
-            return self._send(200, json.dumps({"lists": got}).encode(), "application/json")
+            return self._send_json_tagged(json.dumps({"lists": got}).encode())
         m = re.fullmatch(r"/api/sessions/(t_[a-z0-9]{6,16})", path)
         if m:  # the ticket's earlier sessions for a History tab (orch lists them); no conversation text here
             return self._send(
@@ -2363,7 +2370,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|chatat|onechat|chatfollow|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -3139,6 +3146,24 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         }
         return self._send(200, raw, mime if inline else "application/octet-stream", hdr)
 
+    def _chat_peer_file(self, mid: str):
+        """ORCH-5126: the file another workspace sent with a message of a conversation, for the chip in Chat.
+        Always a download, never shown or run on the page: it is data from outside."""
+        from .mobile import peer_file
+
+        got = peer_file(self.root, mid)
+        if got is None:
+            gone = "This file can no longer be fetched. Ask the workspace to send it again."
+            return self._send(404, gone.encode(), "text/plain; charset=utf-8", {"Cache-Control": "no-store"})
+        name, raw = got
+        hdr = {
+            "Content-Disposition": ticketfiles.download_disposition(name),
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+            "Cache-Control": "private, no-store",
+        }
+        return self._send(200, raw, "application/octet-stream", hdr)
+
     def _space_file(self, sid: str, name: str, download: bool = False):
         """ORCH-4224: a to-do's file in its space's folder, byte for byte. Only a picture is shown inline (sandboxed,
         never sniffed); any other file is a download."""
@@ -3344,7 +3369,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             person = self._frame is None and tokenlogin.current(self, need_page=False)
             said = SIGNIN_MSG if person else self._refused_text(SIGNIN_MSG)
             return self._send(403, said.encode(), "text/plain; charset=utf-8")
-        with _update.click():  # no automatic update starts during a person's click (or right after it)
+        # no automatic update starts during a person's click (or right after it), and no full build of the state
+        with _update.click(), self.server.state_cache.clicking():
             return self._act_run(body, op_name, session)
 
     def _token_person(self, body):
@@ -3536,9 +3562,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         ):
             # A click on one ticket (accept, answer, save, a task ...): the cached state with that ticket read again,
             # at once; the full build runs in the background (ORCH-102: a click waited seconds for it).
-            state = self.server.state_cache.patch(
-                lambda held: patch_ticket(self.root, self.orch_bin, held, tid)
-            )
+            state = self.server.state_cache.patch_click(tid)
         if state is None:
             look = self.server.state_cache.look()  # before the read: a change during it makes the copy stale
             state = load_state(self.root, orch_bin=self.orch_bin, fresh=True, with_settings=True)
@@ -3725,6 +3749,16 @@ def act_reply(body: dict, extra) -> dict:
         reply["created"] = {"id": extra["id"][:40]}
     if body.get("op") == "inbox.new" and isinstance(extra, dict) and isinstance(extra.get("ticket"), str):
         reply["created"] = {"id": extra["ticket"][:40]}  # ORCH-4702: Make ticket and start starts it by id
+    if body.get("op") in ("triage.run", "triage.undo") and isinstance(extra, dict):
+        # ORCH-4983: what the pass did, for the notice
+        n = lambda k: len(extra[k]) if isinstance(extra.get(k), list) else 0
+        asked = extra.get("asked")
+        reply["triage"] = {
+            "moved": n("moved"),
+            "undone": n("undone"),
+            "kept": n("kept"),
+            "asked": asked if type(asked) is int else 0,
+        }
     steps = extra.get("steps") if body.get("op") == "ticket.new" and isinstance(extra, dict) else None
     if isinstance(steps, dict):  # ORCH-185: the tickets of an epic made in the same request, by position
         made, failed = steps.get("made"), steps.get("failed")
@@ -3954,4 +3988,7 @@ def make_server(
         from . import update
 
         update.start_ticker(root, orch_bin, lambda: actions.human_env(root, orch_bin))
+        from . import relaypull
+
+        relaypull.start(root, orch_bin, lambda: puller.page_seen, puller.forget)
     return srv

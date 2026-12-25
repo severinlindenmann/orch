@@ -77,7 +77,9 @@ def test_after_own_words_start_anyway_still_starts_it(proj, run, new_ticket, sta
     tickets.answer(proj, second, "q2", "start anyway", ME, "dashboard")  # an answer, in any case
     t = tickets.load(proj, second)
     assert [s[0] for s in starts] == [second]
-    assert (t["status"], t["waiting_on"]) == ("ready", None) and "waits" not in t
+    assert (t["status"], t["waiting_on"]) == ("ready", None)
+    # ORCH-5473: only the wait the question was about ends; the one set with --also counts again after the run
+    assert _other_waits(t) == [SHOP] and len(t["waits"]) == 1 and t[tickets.AFTER_RUN] is True
     assert len(t["questions"]) == 2
 
 

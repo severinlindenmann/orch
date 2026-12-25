@@ -109,7 +109,15 @@ function v2Text(m, ws, id, type, key, now) {
   return line(m.summary, m.body && m.body.update && m.body.update.title, key);
 }
 
+// ORCH-5605: the relay's warning before it removes a silent browser. The words are fixed here; only the day
+// comes from the relay (and only when it reads as a day).
+function idleWarning(p) {
+  const day = typeof p.idle_until === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(p.idle_until) ? p.idle_until.slice(0, 10) : '';
+  return { title: 'orch', body: 'No contact for a while. Open orch' + (day ? ' before ' + day : ' soon') + ' or this browser is removed and you sign in again.', checked: false };
+}
+
 async function decide(p, st, now) {
+  if (p && p.type === 'idle_warning' && !p.workspace) return idleWarning(p);
   const ws = typeof p.workspace === 'string' ? p.workspace : '';
   const k = st && st.keys && ws ? st.keys[ws] : null;
   const name = (k && k.name) || String(typeof p.title === 'string' ? p.title : '').slice(0, MAX_NAME);
@@ -142,6 +150,8 @@ async function onPush(data) {
     const n = (Number(st.badge) || 0) + 1;
     await kv('readwrite', (s) => s.put({ ...st, badge: n }, 'state')).catch(() => {});
     await self.navigator.setAppBadge(n).catch(() => {});
+    // an open page that has this question already sets the real count again (ORCH-5462)
+    for (const w of await self.clients.matchAll({ type: 'window', includeUncontrolled: true })) w.postMessage({ counted: p.message_id });
   }
   await self.registration.showNotification(shown.title, {
     body: shown.body,

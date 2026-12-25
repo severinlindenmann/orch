@@ -606,6 +606,28 @@ def test_people_refusal_reaches_the_devices(proj, run, conn):
     assert people.view(proj)["refused"][-1]["device"] == PHONE
 
 
+def test_people_refusal_of_a_browsers_decision_says_this_browser(proj, run, conn):
+    """ORCH-5599: the relay marks a web app browser's write with via.by "browser"; the reason it then shows
+    said "this phone is not tied to a person yet"."""
+    from orch import people
+
+    cmd = command("m_cmdrefused000002")
+    _pull(proj, conn, cmd)
+    people.turn_on(proj, "Owner")  # the browser has not been tied to anyone
+    dec = decision("m_decrefused000002", cmd, "allow_once")
+    dec["via"] = {**dec["via"], "by": "browser"}
+    _pull(proj, conn, dec)
+    rec = _rec(proj, cmd)
+    assert rec["state"] == "refused"
+    said = (
+        "The workspace did not accept it: this browser is not tied to a person yet; the owner ties it in "
+        "Settings, People."
+    )
+    assert rec["reason"] == said
+    commands.sync(proj)
+    assert _states(conn)[-1]["state"]["reason"] == said
+
+
 @pytest.mark.parametrize("status", ["dropped", "done"])
 def test_a_closed_allow_ticket_tells_the_command_as_refused(proj, run, conn, status):  # noqa: F811
     """ORCH-5611: the person closes the Allow ticket instead of answering it. The card closes on the phone
