@@ -2317,7 +2317,9 @@ def send_delegate(
     ticket: str | None,
     group: bool = False,
     full: bool = False,
+    by: str | None = None,
 ) -> dict:
+    """by: who hands it over (the command's --by, or the detected helper): the ticket's line names them."""
     if full and not ticket:
         raise Refused("--full needs --ticket <id>.")
     if full and group:
@@ -2352,24 +2354,26 @@ def send_delegate(
         body["allow_token"] = tok
     m = _message(root, to, "delegate", body, ticket)
     if ticket and not _DRY_RUN.get():
-        _note_delegated(root, ticket, to, m)
+        _note_delegated(root, ticket, to, m, by)
     return m
 
 
-def _note_delegated(root: Path, tid: str, to: str, m: dict) -> None:
+def _note_delegated(root: Path, tid: str, to: str, m: dict, by: str | None = None) -> None:
     """The sender's ticket stays the owner: it records who holds a linked copy (ext.relay.delegated) and one
-    history line. Bookkeeping: the message goes either way, so an unwritable ticket never fails it."""
+    history line. Bookkeeping: the message goes either way, so an unwritable ticket never fails it.
+    by: who handed it over. ORCH-5126: without it a helper that said --by stood there as agent:unknown."""
     who = clean_untrusted(name_of(root, to), 60) or to
+    by = by or tickets.current_actor()
 
     def op(tk):
         r = tk.setdefault("ext", {}).setdefault("relay", {})
         done = r.get("delegated") if isinstance(r.get("delegated"), list) else []
         done.append({"to": to, "message": m["id"], "at": m["created_at"]})
         r["delegated"] = done[-20:]
-        tickets.add_history(tk, tickets.current_actor(), f"Handed to {who}", "relay")
+        tickets.add_history(tk, by, f"Handed to {who}", "relay")
 
     with contextlib.suppress(Refused, OSError):
-        tickets.apply_op(root, tid, op, by=tickets.current_actor())
+        tickets.apply_op(root, tid, op, by=by)
 
 
 def send_start(root: Path, target: str, key: str, text: str, ticket: str | None) -> dict:
@@ -7384,9 +7388,12 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
             hit = (near, False, "together")
         elif not words.strip():
             return _peer_file_drop(root, msg, who, words)  # ORCH-4006: no words, no request: the Inbox
-    # ORCH-4702: a request with a file is a request like any other: the file goes on its ticket. Fetched
-    # before anything is made: no answer from the relay (OSError) leaves the message for the next pull
-    data = _request_file(root, msg) if is_file and (hit is None or hit[2] == "together") else None
+    # ORCH-4702: a request with a file is a request like any other: the file goes on its ticket. ORCH-5126:
+    # so does a file that lands on a ticket of ours (the result of a task we handed over, an answer, a file
+    # that names the ticket): it stood in the history as a line only and no page could open it. Not a file a
+    # person or helper moved by hand (force) and never one for Chat. Fetched before anything is made: no
+    # answer from the relay (OSError) leaves the message for the next pull
+    data = _request_file(root, msg) if is_file and not force and (hit is None or not hit[1]) else None
     if hit is not None:
         tid, general, rule = hit
         hold = None if general else _waiting_request(root, tid)  # still waits for the person's OK
@@ -7396,7 +7403,7 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
             general, new, rule = False, True, "new"
         except tickets.ClosedRefused:
             tid, general, rule = tickets.ensure_general(root, by), True, "chat"
-    placed = is_file and not general and rule in ("new", "together")
+    placed = is_file and not general and not force
     # every line quoted: the frame cannot be closed from inside
     quoted = "\n".join(f"> {ln}" for ln in words.splitlines() or [""])
     quoted = name_line + quoted
@@ -7476,9 +7483,14 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
         text += f"\nIt landed on this ticket because: {why}."  # ORCH-3932
     said = _cut_hidden(root, " ".join(words.split()), 300)
     if is_file:
-        line = f"File from {who}: {fname}" + (f" - {said}" if said else "")
+        # ORCH-5126: a page reads this line. Only core says where the file is: their words and name cannot
+        # carry that marker, and " - " stands between the name and their words only
+        shown, said_of_it = (_no_file_marker(x) for x in (fname.replace(" - ", "-"), said))
+        line = f"File from {who}: {shown}" + (f" - {said_of_it}" if said_of_it else "")
         if placed and not kept:
             line += f" (the file is not on this ticket: orch relay download {mid})"
+        elif kept:  # always, also under their own name: without it the page shows no file of the ticket
+            line += f" (on this ticket as {kept})"
     else:
         line = f"Message from {who}: {said}"
     if why := landed_why("answer" if answers else rule):
@@ -7615,6 +7627,13 @@ def _other_text(data: bytes) -> bool:
     kinds = (tickets.ATTACH_ORIGINALS, tickets.ATTACH_IMAGES, tickets.ATTACH_AUDIO)
     known = tuple(mark for kind in kinds for marks in kind.values() for mark in marks)
     return bool(data) and b"\x00" not in data and not data.startswith(known)
+
+
+_FILE_MARKER = re.compile(r"\((?=\s*(?:on this ticket as|the file is not on this ticket))")
+
+
+def _no_file_marker(words: str) -> str:
+    return _FILE_MARKER.sub("[", words)
 
 
 def _attach_request_file(root: Path, tid: str, name: str, data: bytes | None) -> tuple[str | None, str]:
@@ -8510,7 +8529,10 @@ def _save_into(d: Path, name: str, raw: bytes) -> Path:
     raise Refused("Too many files with that name in received/.")
 
 
-def download(root: Path, mid: str) -> Path:
+def received_file(root: Path, mid: str) -> tuple[str, bytes]:
+    """The file another workspace sent with message `mid`, fetched from the relay and checked against the
+    message: (the name it is saved under, its bytes). Nothing is written. The one fetch behind `orch relay
+    download` and a page's file link (ORCH-5126)."""
     msg = load_message(root, mid)
     if msg.get("type") != "file":
         raise Refused(f"{mid} is not a file message.")
@@ -8523,7 +8545,12 @@ def download(root: Path, mid: str) -> Path:
         raise Refused("The downloaded file does not match the message (size or sha256). Not saved.")
     from orch import adapters
 
-    return _save_received(root, adapters.outside_name(safe_name(b["name"])), raw)
+    return adapters.outside_name(safe_name(b["name"])), raw
+
+
+def download(root: Path, mid: str) -> Path:
+    name, raw = received_file(root, mid)
+    return _save_received(root, name, raw)
 
 
 # ---- refresh ------------------------------------------------------------------------------------
