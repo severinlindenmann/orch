@@ -22,6 +22,7 @@ pub mod mcpreturn;
 pub mod msgsig;
 pub mod msgv2;
 pub mod msgv2_api;
+pub mod news;
 pub mod onboarding;
 pub mod packed;
 pub mod partners;
@@ -99,6 +100,7 @@ pub fn purge_run(app: &state::AppState, at: i64, pause: Duration) -> PurgeRun {
     let _ = hold(&|c| subs::purge(c, at));
     let _ = hold(&|c| subs_seen::purge(c, at));
     let _ = hold(&|c| feed::purge(c));
+    let _ = hold(&|c| news::purge(c));
     let _ = hold(&|c| {
         signin::purge(c, at);
         places::purge(c, at);

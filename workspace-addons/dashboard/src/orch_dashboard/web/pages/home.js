@@ -653,6 +653,8 @@ function greeting() {
 // The helper step reads the last sign-in check: the chosen tool's own login, or a helper that needs none.
 function helperStep() {
   const H = window.DashHelpers, out = H.helperSignedOut(state.logins), title = 'Sign in your helper';
+  const bad = state.settings?.file_problem;  // ORCH-5110: the list of helpers is empty then, but one may be set up
+  if (bad) return {title:'orch cannot read its settings file', text:clean(bad.text) + ' ' + clean(bad.fix)};
   if (out) {
     const never = H.needNever(out);
     return {title, text:never ? H.SIGN_IN_WHY : H.helperStartReason(state.logins), item:out,

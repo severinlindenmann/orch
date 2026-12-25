@@ -18,6 +18,7 @@ actor MockRelay: RelayAPI {
     private var removed: Set<String> = []
     private var usedCodes: Set<String> = []
     private var phoneSettings = PhoneSettings()
+    private(set) var newsPatches: [TicketNewsPatch] = []
     private var generalReceipts: [PhoneMessage] = []
     /// Test hooks. `autoDeliver`: the workspace acks (delivered_at) a phone text at once. `offline`: every call fails like no network.
     private(set) var autoDeliver = true
@@ -882,6 +883,7 @@ actor MockRelay: RelayAPI {
             return SendReceipt(id: id, clientId: r.clientId)
         }
         sent.append((to, r.text ?? ""))
+        if let t = r.ticket { ownLine(to, t) }
         counter += 1
         let id = String(format: "m_ph0nesend%06d", counter)
         clientIds[r.clientId] = id
@@ -1120,6 +1122,24 @@ actor MockRelay: RelayAPI {
         }
         phoneSettings.groupMutes = active
         return result
+    }
+    func setTicketNews(workspace: String, ticket: String, _ patch: TicketNewsPatch) async throws -> [TicketNews] {
+        try await check()
+        newsPatches.append(patch)
+        if patch.news == true { ownLine(workspace, ticket) }
+        phoneSettings.ticketNews = TicketNewsRules.applied(patch, to: phoneSettings.ticketNews ?? [], workspace: workspace, ticket: ticket)
+        return phoneSettings.ticketNews ?? []
+    }
+    /// An own line turns the news of its ticket on for 7 days, as the relay does (ORCH-5921).
+    private func ownLine(_ workspace: String, _ ticket: String) {
+        var list = (phoneSettings.ticketNews ?? []).filter { $0.workspace != workspace || $0.ticket != ticket }
+        list.insert(TicketNews(workspace: workspace, ticket: ticket, until: SharedISO.iso.string(from: Date().addingTimeInterval(7 * 86400)), unseen: 0), at: 0)
+        phoneSettings.ticketNews = list
+    }
+    /// Test hook: the ticket got `count` new lines while the phone was away.
+    func addNews(_ workspace: String, _ ticket: String, count: Int) {
+        guard let i = phoneSettings.ticketNews?.firstIndex(where: { $0.workspace == workspace && $0.ticket == ticket }) else { return }
+        phoneSettings.ticketNews?[i].unseen += count
     }
     func updateSettings(_ p: SettingsPatch) async throws -> PhoneSettings {
         try await check()
