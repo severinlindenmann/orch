@@ -455,6 +455,8 @@ final class AppModel {
     @ObservationIgnored private var v2Requests = InputMemo<[String: RequestCard], [RequestCard]> { Array($0.values) }
     @ObservationIgnored private var v2Notes = InputMemo<[String: V2Message], [V2Message]> { Array($0.values) }
 
+    /// The time the prepared data is built for (tests set it).
+    @ObservationIgnored var clock: () -> Date = { Date() }
     /// Cached derived data: valid while `revision`, the outbox items and the clock minute are unchanged.
     private struct DerivedCache {
         var revision = -1
@@ -492,7 +494,7 @@ final class AppModel {
         return v
     }
     private func validateCache() {
-        let rev = revision, items = outbox.items, minute = Int(Date().timeIntervalSince1970 / 60)
+        let rev = revision, items = outbox.items, minute = Int(clock().timeIntervalSince1970 / 60)
         if derivedCache.revision != rev || derivedCache.minute != minute || derivedCache.outbox != items {
             PerfCount.add(.cacheDrop)
             derivedCache = DerivedCache(revision: rev, outbox: items, minute: minute, rebuilds: derivedCache.rebuilds)
