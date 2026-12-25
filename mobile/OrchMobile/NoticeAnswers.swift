@@ -133,6 +133,7 @@ enum AnswerDemo {
         guard let plain = MockV2.dayPush.message["envelope"].map(FeedCheck.plain) as? [String: Any],
               model.trust.accept(MockRelay.pilatus, key: MockRelay.pilatusKey.publicKey, name: "Pilatus Workspace"),
               (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) == true else { return }
+        model.feedReread = true   // as after a real Accept: what waited in the feed shows, so a tap finds the question
         await model.refresh()
         let info: [String: Any] = ["message_id": id, "workspace": MockRelay.pilatus, "key": "PIL-13", "envelope": plain]
         let shown = PushCheck.decide(info, title: "Pilatus Workspace", body: "", me: model.phoneId, accepted: model.trust.accepted(),
