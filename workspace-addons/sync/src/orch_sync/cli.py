@@ -5,6 +5,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import secrets
 import sys
 from datetime import UTC, datetime
@@ -27,6 +28,7 @@ ACT_VERBS = (
     "use-public",
     "keep-mine",
     "keep-theirs",
+    "include",
     "leave-out",
     "delete-them",
     "allow",
@@ -92,7 +94,7 @@ def copy_line(c):
         line += f" Left out: {c['left_out']} links or files named like a key."
     if c["last_error"]:
         line += f" Problem: {c['last_error']}"
-    if not c["code_seen"]:
+    if not c["code_seen"] and not c.get("key_damaged"):
         line += " Write down your recovery code, without it nobody can read the copy: orch sync copy code"
     return line
 
@@ -220,7 +222,11 @@ def status_line(s):
     return (
         f"Sync: {s['mode']}, every {s['interval']} minutes, {run}. Last synced: {local_when(s['last_ok']) if s['last_ok'] else 'never'}. "
         f"Paused: {'yes' if s['paused'] else 'no'}."
-        + (f" Problem: {problems.status_line(s['last_error']) or s['last_error']}" if s["last_error"] else "")
+        + (
+            f" Problem: {problems.status_line(s['last_error']) or error_words(s['last_error']) or s['last_error']}"
+            if s["last_error"]
+            else ""
+        )
         + (
             f" {address_change_text(s['address_change'])} Undo: orch sync address undo. Keep: orch sync address keep."
             if s.get("address_change")
@@ -503,6 +509,20 @@ def apply_set(
     return settings, notice
 
 
+WHY_ERROR = {
+    "secret": "may contain a password or access key",
+    "path": "has a name or folder that is never synced",
+    "cannot-check": "could not be checked for passwords or keys",
+}
+
+
+def error_words(error):
+    """ "Not synced: <path>: <code>" (step.validate_tree) as a sentence that names the file; None for other
+    errors. The state keeps the path and code: the dashboard reads them."""
+    m = re.fullmatch(r"Not synced: (.+): (secret|path|cannot-check)", str(error))
+    return f"{Path(m[1]).name} {WHY_ERROR[m[2]]}." if m else None
+
+
 def now_text(root, settings, result):
     """`orch sync now` for a person: one plain sentence for how the pass ended, then the next step."""
     from .pause import verified_pause
@@ -510,8 +530,12 @@ def now_text(root, settings, result):
     error = result.get("last_error")
     if result.get("woken"):
         return "Sync runs now in the background.\nNext: orch sync status"
+    if words := error_words(error):
+        step_next = "orch needs" if verified_pause(root, result) else "orch sync status"
+        return f"Not synced: {words}\nNext: {step_next}"
     if error:
-        return f"Not synced: {problems.status_line(error) or error}\nNext: orch sync status"
+        said = (problems.status_line(error) or error).removeprefix("Not synced: ")
+        return f"Not synced: {said}\nNext: orch sync status"
     if verified_pause(root, result):
         return "Not synced: sync is paused and needs you.\nNext: orch needs"
     if settings["mode"] == "off":

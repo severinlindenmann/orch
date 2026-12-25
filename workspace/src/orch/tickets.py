@@ -5867,6 +5867,11 @@ def ask(
             raise Refused(f"A group is a short name (at most {GROUP_MAX} characters) on a card.")
     if links is not None and card is None:
         raise Refused("Links go with a card.")
+    if any(len(o) > OPTION_MAX for o in options):
+        raise Refused(
+            f"An option is at most {OPTION_MAX} characters. "
+            "Shorten it and put the details in the question or on the ticket."
+        )
     if recommended is not None and options and recommended not in options:
         raise Refused(
             "The suggested answer must be one of the options. "
@@ -6201,6 +6206,9 @@ def space_report(root: Path, ticket, event: str, qid: str | None = None) -> None
 
 GROUP_MAX = 80
 BECAUSE_MAX = 200
+# One option of a question (ORCH-4882). A plain option is picked by its whole text, so this is also the
+# longest answer the ticket page and a phone send; every page takes what `orch ask` took, no rule of its own.
+OPTION_MAX = 2000
 FACTS_MAX = 4
 IDEAS_MIN, IDEAS_MAX = 2, 12  # ORCH-2186: a list to sort, short enough to sort in one sitting
 
