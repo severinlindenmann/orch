@@ -300,5 +300,5 @@ def words(now: dict) -> str:
         )
     tail = " It uses only the small model for the rest of the day." if now["state"] == "small" else ""
     if now.get("blind"):
-        tail += " The cost of its chat or of a helper cannot be read with this agent tool and is not in here."
+        tail += " The cost of its chat or of a helper cannot be read with this AI tool and is not in here."
     return f"Used today: ${now['used']:.2f} of ${now['limit']}.{tail}"
