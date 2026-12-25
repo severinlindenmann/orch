@@ -237,7 +237,7 @@ try {
     must(ans.body.answer === 'Merge' && ans.body.verdict.verdict === 'ok', 'the workspace gets the card\'s own word, as before: ' + ans.body.answer);
   });
   // ---- 6. signed in again: a new browser for the relay, the group text of the earlier one is still mine, once (ORCH-5399) ----
-  await part('a group text after signing in again', async () => {
+  await part('a group text after a new sign-in', async () => {
     await page.locator('details.b-me summary').click();
     await page.getByRole('button', { name: 'Sign out' }).first().click();
     await page.locator('#signout').getByRole('button', { name: 'Sign out' }).click();
