@@ -207,8 +207,8 @@ def runs_itself(folder: Path, *commits: str) -> list[str]:
 
 
 def _hold(root: Path, tid: str, folder: Path, held: list[str]) -> None:
-    """A question that keeps every helper off this folder until a person answered. Refused: the caller leaves
-    the ticket Working, which nothing starts by itself."""
+    """A question that keeps every helper off this folder until a person answered. Refused: the caller
+    makes the ticket wait for a person, which nothing ends by itself."""
     say(f"not pushed; look at it in {folder} first: {', '.join(held[:10]) or PARTLY}")
     with contextlib.suppress(Refused, ValueError):  # names from there: orch may refuse them
         tickets.log(root, tid, f"Held in {folder}: {', '.join(held[:5]) or PARTLY}"[:400], BY)
@@ -364,9 +364,13 @@ def start(root: Path, job: Job, began: Callable[[], None] | None = None) -> int:
     finally:
         with contextlib.suppress(Refused, OSError):
             runs.release(root, tid, rec["run"])
-        if looked or not got.get("began"):  # else Working stays, which nothing starts by itself
-            with contextlib.suppress(Refused, OSError, ValueError):
+        with contextlib.suppress(Refused, OSError, ValueError):
+            if looked or not got.get("began"):
                 _back_in_line(root, tid, "ready" if got.get("began") else was)
+            else:  # Working with no run on it would be Ready again soon (runs.settle_orphan)
+                tickets.wait(
+                    root, tid, None, "external:a person looks at the work from the spare computer", BY
+                )
 
 
 def main(argv: list[str] | None = None) -> int:

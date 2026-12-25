@@ -9,12 +9,13 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 from test_spare import SSH
 
-from orch import runs, spare, spare_ticket, tickets, worktrees
+from orch import dispatcher, runs, spare, spare_ticket, tickets, worktrees
 from orch.errors import Refused
 
 pytestmark = pytest.mark.skipif(
@@ -114,7 +115,9 @@ def test_held_work_never_goes_back_in_line_without_its_question(world, monkeypat
 
     assert start(world, monkeypatch, "--push", how="ci") == spare.RC_HOLD
 
-    assert t_status(proj, tid) == "active" and runs.read(proj, tid) is None
+    assert t_status(proj, tid) == "waiting" and runs.read(proj, tid) is None
+    assert not runs.settle_orphan(proj, tid, time.time() + 86400)
+    assert dispatcher.candidates(proj) == [] and t_status(proj, tid) == "waiting"
 
 
 def test_work_that_arrived_in_part_is_held_too(world, monkeypatch):
