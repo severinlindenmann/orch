@@ -3199,7 +3199,7 @@ REQUEST_KINDS = ("relay:request", "relay:allow")  # another workspace asks to ha
 def sync_requests(root: Path) -> list[str]:
     """ORCH-5815: an open question about another workspace's work (a new request, a task that needs Allow)
     goes to the paired phones ONCE. orch makes it itself, so no `orch ask` sends it. Not sent here: a command
-    in the new format (the phone shows its own card) and a group's task (chat_groups.waiting_approval).
+    in the new format (the phone shows its own card) and a group's task (chat_groups asks that itself).
     Off or in quiet hours it waits, and goes once allowed. Returns "<ticket>:<question>" sent."""
     from orch import notify, relay
 
