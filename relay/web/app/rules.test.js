@@ -14,6 +14,28 @@ for (const c of V.cases) {
   });
 }
 
+// ORCH-FOUND: found by reading. A group's member list comes from another workspace: it is data, never trusted.
+test('groupsOf: a group whose member list holds something that is no member is dropped, the other groups stay', () => {
+  const ws = { ws_a: 'Fernscout', ws_b: 'Personal' };
+  const msg = (id, host, members) => ({ message: { id, from: host, to: 'phones', ticket: 't_' + id, created_at: '2026-12-20T10:00:00Z',
+    body: { text: 'hello', group: { id: 'grp_t_' + id, host, seq: 1, title: 'Plan', members } } } });
+  const good = msg('m1', 'ws_a', [{ ws: 'ws_a', name: 'Fernscout' }, { ws: 'ws_b', name: 'Personal' }]);
+  for (const junk of [null, 'ws_b', 7, {}, { ws: 5 }]) {
+    const bad = msg('m2', 'ws_b', [{ ws: 'ws_b', name: 'Personal' }, junk]);
+    let groups;
+    assert.doesNotThrow(() => { groups = R.groupsOf([good, bad], ws, 'ph_me'); }, 'the list is still drawn: ' + JSON.stringify(junk));
+    assert.strictEqual(R.groupDrop(bad, ws), 'limit', 'refused: ' + JSON.stringify(junk));
+    assert.deepStrictEqual(groups.map((g) => g.key), ['ws_a/grp_t_m1']);
+  }
+});
+
+// ORCH-FOUND: a name that starts with an emoji or another character outside the basic plane keeps it whole.
+test('initials: a first character that takes two code units is not cut in half', () => {
+  assert.strictEqual(R.initials('🚀 Rocket'), '🚀R');
+  assert.strictEqual(R.initials('𝒪rch'), '𝒪');
+  assert.strictEqual(R.initials('orch development'), 'OD');
+});
+
 // ORCH-4249: Your workspaces (placeRows)
 test('placeRows: state, needs, local link, pins and the summary line', () => {
   const pins = [{ kind: 'app', title: 'Bookings', url: 'https://pub.example/a/x' }, { kind: 'evil', title: 'x', url: 'javascript:alert(1)' }];

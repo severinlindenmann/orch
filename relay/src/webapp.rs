@@ -858,8 +858,10 @@ fn check_proof(
     } else {
         PROOF_SKEW
     };
-    if t > now() + PROOF_SKEW || now() - t > oldest {
-        return Err(if now() - t > oldest && oldest == QUEUED_MAX {
+    // the time is the client's number: any i64, so the age is counted without overflow (a far-off time is too old)
+    let age = now().saturating_sub(t);
+    if age < -PROOF_SKEW || age > oldest {
+        return Err(if age > oldest && oldest == QUEUED_MAX {
             ApiError {
                 status: StatusCode::FORBIDDEN,
                 code: "queued_too_old",
@@ -1091,9 +1093,10 @@ pub fn answer_needs_step_up(item: &Value, msg: &Value) -> bool {
 /// "Chrome on Windows" from the browser's User-Agent (only a label for the person and the admin).
 pub fn device_name(h: &HeaderMap) -> String {
     let ua = hv(h, "user-agent").unwrap_or("");
-    let browser = if ua.contains("Edg/") {
+    // Edge and Firefox name themselves differently on a phone (EdgiOS, EdgA, FxiOS) and carry Safari or Chrome too
+    let browser = if ["Edg/", "EdgiOS/", "EdgA/"].iter().any(|k| ua.contains(*k)) {
         "Edge"
-    } else if ua.contains("Firefox/") {
+    } else if ua.contains("Firefox/") || ua.contains("FxiOS/") {
         "Firefox"
     } else if ua.contains("Chrome/") || ua.contains("CriOS/") {
         "Chrome"
@@ -1411,7 +1414,7 @@ async fn register_key(State(app): State<AppState>, h: HeaderMap, body: Bytes) ->
     let pk = v["public_key"].as_str().unwrap_or("");
     let raw = crate::signkeys::parse_public(pk).map_err(invalid)?;
     let t = v["t"].as_i64().unwrap_or(0);
-    if (now() - t).abs() > PROOF_SKEW {
+    if now().saturating_sub(t).saturating_abs() > PROOF_SKEW {
         return Err(invalid("The key's proof is too old. Reload the page."));
     }
     let sig = v["proof"]
@@ -1874,5 +1877,52 @@ mod tests {
             "Chrome on Android"
         );
         assert_eq!(h(""), "A browser");
+    }
+
+    // Found by reading: on a phone Firefox and Edge were named Safari or Chrome, in the list of browsers and in
+    // the "A new browser signed in" notice.
+    #[test]
+    fn device_names_of_firefox_and_edge_on_a_phone() {
+        let h = |ua: &str| {
+            let mut m = HeaderMap::new();
+            m.insert("user-agent", HeaderValue::from_str(ua).unwrap());
+            device_name(&m)
+        };
+        assert_eq!(h("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/133.0 Mobile/15E148 Safari/605.1.15"), "Firefox on iPhone");
+        assert_eq!(h("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 EdgiOS/131.0.2903.68 Mobile/15E148 Safari/605.1.15"), "Edge on iPhone");
+        assert_eq!(h("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 EdgA/131.0.0.0"), "Edge on Android");
+        assert_eq!(h("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1"), "Chrome on iPhone");
+    }
+
+    // Found by reading: the proof's time is any number the client writes. The age was counted with a plain minus:
+    // a far-off negative time overflowed (a crash with the database held in a checked build; in the shipped build
+    // the age wrapped to "not old", so such a proof never ran out).
+    #[test]
+    fn a_proof_with_a_far_off_time_is_refused_not_a_crash() {
+        use ed25519_dalek::Signer;
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE phones(id TEXT PRIMARY KEY, sign_key TEXT);
+             CREATE TABLE web_sigs(hash TEXT PRIMARY KEY, at INTEGER NOT NULL)",
+        )
+        .unwrap();
+        let sk = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]);
+        let pk = B64URL.encode(sk.verifying_key().to_bytes());
+        c.execute("INSERT INTO phones(id,sign_key) VALUES('ph_a',?1)", [&pk])
+            .unwrap();
+        let (method, path, body) = ("PATCH", "/v1/phone/settings", b"{}".as_slice());
+        let call = |t: i64| {
+            let sig = sk.sign(proof_text(method, path, body, t).as_bytes());
+            let mut h = HeaderMap::new();
+            let v = format!("{t}.{}", B64URL.encode(sig.to_bytes()));
+            h.insert("x-orch-proof", HeaderValue::from_str(&v).unwrap());
+            check_proof(&c, "ph_a", &h, method, path, body).map_err(|e| e.code)
+        };
+        assert_eq!(call(now()), Ok(()), "a proof made now is taken");
+        assert_eq!(call(now() - PROOF_SKEW - 5), Err("proof_needed"));
+        assert_eq!(call(now() + PROOF_SKEW + 5), Err("proof_needed"));
+        for t in [i64::MIN, i64::MIN + now(), i64::MAX] {
+            assert_eq!(call(t), Err("proof_needed"), "time {t}");
+        }
     }
 }
