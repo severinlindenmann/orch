@@ -1513,7 +1513,8 @@ UI.msgMedia=(items,o)=>{o=o||{};items=(items||[]).filter(x=>x&&typeof x.name==='
    body; the line (.pane-divider, role=separator) moves by drag, by the arrow keys (5 % a press, Home / End to the
    least and most) and goes back to equal sides on a double click; each side keeps at least PANE_MIN of the two.
    A side moves by its top: drag .pane-grip onto another pane (onMove). How many fit: UI.paneSplit.most(width):
-   1 under 721 px (a phone shows one pane), 2 on a laptop, 3 from 1600 px. Pure helpers for tests: resize, equal. */
+   1 under 1000 px (a phone, a tablet or half a window: beside the menu two panes get about 270 px each, too narrow
+   for a pane's head, ORCH-5707), 2 on a laptop, 3 from 1600 px. Pure helpers for tests: resize, equal. */
 const PANE_MIN=0.2,PANE_STEP=0.05;
 const paneShares=z=>{const s=z.reduce((a,b)=>a+b,0)||1;return z.map(v=>v/s)};
 const paneResize=(sizes,i,share)=>{const z=paneShares(sizes),pair=z[i]+z[i+1],lo=pair*PANE_MIN;let a=Math.min(Math.max(share,lo),pair-lo);
@@ -1551,7 +1552,7 @@ UI.paneSplit=o=>{o=o||{};const panes=(o.panes||[]).filter(p=>p&&p.el);let sizes=
   root.append(sec)});
  root.dataset.n=String(panes.length);cols();sayNow();
  return {el:root,sizes:()=>sizes.slice()}};
-UI.paneSplit.most=w=>w<721?1:w>=1600?3:2;
+UI.paneSplit.most=w=>w<1000?1:w>=1600?3:2;
 UI.paneSplit.resize=paneResize;
 UI.paneSplit.equal=n=>Array.from({length:n},()=>1/n);
 UI.paneSplit.MIN=PANE_MIN;
