@@ -63,6 +63,7 @@ class Task:
     check: Callable[[Path, float], list[tuple[str, str]]]  # [(key of the thing, one line about it)]
     # what it wants done about what it found, as wishes orch decides on (managerrights.handle)
     want: Callable[[Path, float, list[tuple[str, str]]], list[dict]] | None = None
+    own_words: bool = False  # what it finds outside tickets is this computer's own, never someone's words
     may: str = "tell"  # its level until the owner sets one (managerrights.LEVELS)
 
 
@@ -235,8 +236,9 @@ def _on_tasks(root: Path) -> list[Task]:
     return [t for t in TASKS.values() if managerrights.level(root, t.id) != "off"]
 
 
-def _outside(root: Path, found: list[tuple[str, str]]) -> bool:
-    """A ticket the look read (its id is the start of the key) carries words from outside."""
+def _outside(root: Path, task: Task, found: list[tuple[str, str]]) -> bool:
+    """The look read words from outside: a ticket (its id is the start of the key) that carries some, or
+    anything else, unless the task says that it is this computer's own."""
     from orch import managerrights
 
     for tid in {str(k).split(":")[0] for k, _ in found}:
@@ -246,6 +248,8 @@ def _outside(root: Path, found: list[tuple[str, str]]) -> bool:
                     return True
             except (tickets.Refused, OSError, ValueError):
                 return True
+        elif not task.own_words:
+            return True
     return False
 
 
@@ -305,7 +309,7 @@ def look(root: Path, tid: str, why: str, now: float | None = None) -> dict | Non
             )
             found = None
         if found is not None:
-            entry["outside"] = _outside(root, found)
+            entry["outside"] = _outside(root, task, found)
             _want(root, task, found, entry, now)
         with _change(root) as state:
             row = _task_row(state, tid)
@@ -328,7 +332,9 @@ def _want(root: Path, task: Task, found: list[tuple[str, str]], entry: dict, now
     if task.want is None or not found or managerrights.level(root, task.id) == "off":
         return
     try:
-        entry["did"] = managerrights.handle(root, task.id, task.want(root, now, found), entry["outside"])
+        entry["did"] = managerrights.handle(
+            root, task.id, task.want(root, now, found), outside=entry["outside"]
+        )
     except Exception as error:  # noqa: BLE001 - the look itself worked
         entry["error"] = f"{type(error).__name__}: {' '.join(str(error).split())}"[:300]
 

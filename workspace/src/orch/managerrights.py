@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import re
 import secrets
 from collections.abc import Callable
@@ -42,6 +43,7 @@ ALWAYS = {
 }
 KIND = "manager:ask"
 WISHES_MAX = 5  # of one run
+OPEN_MAX = 3  # questions of one task that wait on one ticket
 NO_HOLDS = 7 * 24 * 3600
 TEXT_MAX = 160
 OWNER_ONLY = (
@@ -178,6 +180,8 @@ def _ready_do(root: Path, t: dict, wish: dict) -> str:
     def op(tk):
         if tk.get("status") != "open":
             raise Refused("The ticket is no longer in Backlog.")
+        if _seen(root, tk, wish) != wish["seen"]:  # under its lock: exactly what was decided on
+            raise Refused("The ticket changed in this moment.")
         tk["status"] = "ready"
         tk.pop("waits", None)
         history.created("status", tk)
@@ -195,6 +199,8 @@ def _start_no(root: Path, t: dict, wish: dict) -> str | None:
 
 
 def _start_do(root: Path, t: dict, wish: dict) -> str:
+    if _seen(root, tickets.load(root, t["id"]), wish) != wish["seen"]:
+        raise Refused("The ticket changed in this moment.")
     try:
         runs.start(root, t["id"], runs_live.AUTOMATION_BY)
     except runs.Busy:
@@ -245,7 +251,7 @@ class Action:
     blocked: Callable[[Path, dict | None, dict], str | None]  # why it cannot be done now, or None
     do: Callable[[Path, dict | None, dict], str]
     needs_ticket: bool = True
-    spends: bool = False
+    spends: Callable[[Path], bool] = lambda root: False  # it can start AI work
     most: Callable[[Path], str] = lambda root: "alone"  # what the workspace allows helpers
 
 
@@ -256,14 +262,17 @@ def _starts_most(root: Path) -> str:
 ACTIONS = {
     a.id: a
     for a in (
-        Action("ready", "Move this ticket from Backlog to To do", "Move it", "Not now", _ready_no, _ready_do),
+        Action(
+            "ready", "Move this ticket from Backlog to To do", "Move it", "Not now", _ready_no, _ready_do,
+            spends=config.dispatcher_on,  # a ticket in To do is then started by itself
+        ),
         Action(
             "start", "Start the helper of this ticket", "Start the helper", "Not now", _start_no, _start_do,
-            spends=True, most=_starts_most,
+            spends=lambda root: True, most=_starts_most,
         ),
         Action(
             "remind", "Remind the helper of this ticket", "Remind it", "Not now", _remind_no, _remind_do,
-            spends=True,
+            spends=lambda root: True,
         ),
         Action("ticket", "Make a new ticket", MAKE, "Not now", _make_no, _make_do, needs_ticket=False),
     )
@@ -287,24 +296,44 @@ def _say(wish: dict) -> str:
     return _line(wish.get("say"))
 
 
-def _words(t: dict | None, wish: dict) -> str:
-    parts = [_say(wish)]
-    if t:
-        parts += [str(t.get(k) or "") for k in ("title", "description", "note", "summary", "done_when")]
-        parts += [str(c.get("text") or "") for c in t.get("checklist") or [] if isinstance(c, dict)]
-    return "\n".join(parts)
+# what a helper reads and acts on when it starts on the ticket
+_READ = (
+    "title",
+    "description",
+    "note",
+    "summary",
+    "done_when",
+    "plan",
+    "refs",
+    "checklist",
+    "owner",
+    "model",
+)
 
 
-def _seen(t: dict | None, wish: dict) -> str:
+def _reads(root: Path, t: dict | None, wish: dict) -> dict:
+    """Everything the yes is about: the wish, the ticket's own words and steps, and messages that wait."""
+    if t is None:
+        return {"say": _say(wish)}
+    waits = [[i.get("id"), i.get("text")] for i in runs.undelivered(root, t["id"])]
+    return {"say": _say(wish), "waits": waits, **{k: t.get(k) for k in _READ}}
+
+
+def _words(root: Path, t: dict | None, wish: dict) -> str:
+    return "\n".join(tickets._labels(_reads(root, t, wish)))
+
+
+def _seen(root: Path, t: dict | None, wish: dict) -> str:
     """Which words the person was asked about: a yes counts only while the ticket still says the same."""
-    return hashlib.sha256(_words(t, wish).encode("utf-8", "replace")).hexdigest()[:16]
+    doc = json.dumps(_reads(root, t, wish), sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(doc.encode("utf-8", "replace")).hexdigest()[:32]
 
 
 def _holds(root: Path, act: Action, t: dict | None, wish: dict) -> list[str]:
     """The lines of the always-asks list this wish is under."""
-    text = _words(t, wish)
+    text = _words(root, t, wish)
     hit = {k for k, r in _ABOUT_RE.items() if r.search(text)}
-    if act.spends and over_limit(root):
+    if act.spends(root) and over_limit(root):
         hit.add("money")
     on = always(root)
     return [k for k in ALWAYS if k in hit and k in on]
@@ -327,7 +356,7 @@ def _find(root: Path, ref: object) -> dict | None:
     return None if tickets.is_hidden(t) else t
 
 
-def handle(root: Path, task: str, wishes: list, outside: bool = False) -> list[dict]:
+def handle(root: Path, task: str, wishes: list, *, outside: bool) -> list[dict]:
     """What came of each wish: [{id, task, action, how: told|asked|alone|failed, ticket, key, text, why}]. A
     wish whose facts do not hold, or that is asked or was refused already, leaves no line."""
     from orch import managerservice
@@ -347,17 +376,21 @@ def handle(root: Path, task: str, wishes: list, outside: bool = False) -> list[d
             wish["outside"] = True
         if act.blocked(root, t, wish) is not None:
             continue
+        seen = _seen(root, t if act.needs_ticket else None, wish)  # before the words are judged
         held = _holds(root, act, t, wish)
         how = _may(root, task, act, held, wish["outside"])
         row = _row(task, act, t, wish, held)
         if how == "tell":
             row["how"] = "told"
         elif how == "ask":
-            if not _ask(root, task, act, t, wish, row["id"], held):
-                continue
-            row["how"] = "asked"
+            try:
+                if not _ask(root, task, act, t, wish, row["id"], held):
+                    continue
+                row["how"] = "asked"
+            except Refused as e:  # a question orch does not allow: on record, and the others go on
+                row["how"], row["error"] = "failed", _line(e, 300)
         else:
-            _act(root, act, t, wish, row, "alone")
+            _act(root, act, t, wish, row, "alone", seen)
         out.append(row)
     return out
 
@@ -372,12 +405,14 @@ def _row(task: str, act: Action, t: dict | None, wish: dict, held: list[str]) ->
     return row
 
 
-def _act(root: Path, act: Action, t: dict | None, wish: dict, row: dict, how: str) -> None:
+def _act(root: Path, act: Action, t: dict | None, wish: dict, row: dict, how: str, seen: str) -> None:
     try:
+        wish["seen"] = seen
         row["text"], row["how"] = act.do(root, t, wish), how
         if "made" in wish:
             made = tickets.load(root, wish["made"])
             row |= {"ticket": made["id"], "key": made.get("key") or made["id"], "title": made["title"]}
+            row["made"] = _seen(root, made, {})
         if act.id in ("ready", "ticket", "other"):
             row["undo"] = True
     except Exception as e:  # noqa: BLE001 - it goes on record with the reason
@@ -396,17 +431,22 @@ def is_ours(q: object) -> bool:
 
 
 def _ask(root: Path, task: str, act: Action, t: dict | None, wish: dict, wid: str, held: list[str]) -> bool:
-    seen = _seen(t if act.needs_ticket else None, wish)
+    seen = _seen(root, t if act.needs_ticket else None, wish)
     if t is None:  # about no ticket: on the Manager's own, which its page and Home show
         t = tickets.load(root, tickets.ensure_manager(root, BY))
     about = {"task": task, "action": act.id, "say": wish["say"]}
-    for q in t.get("questions") or []:
-        if not is_ours(q) or {k: q["action"]["manager"].get(k) for k in about} != about:
+    # about a ticket the same action is the same question, however it is worded; else the words count
+    same = ("task", "action") if not tickets.is_hidden(t) else ("task", "action", "say")
+    mine = [q for q in t.get("questions") or [] if is_ours(q)]
+    if sum(q["action"]["manager"].get("task") == task and q.get("answer") is None for q in mine) >= OPEN_MAX:
+        return False
+    for q in mine:
+        if any(q["action"]["manager"].get(k) != about[k] for k in same):
             continue
         if q.get("answer") is None:
             return False
-        if not q.get("taken_back") and q["answer"] == act.no and _age(q.get("answered_at")) < NO_HOLDS:
-            return False
+        if not q.get("taken_back") and q["answer"] != act.yes and _age(q.get("answered_at")) < NO_HOLDS:
+            return False  # any other answer was a no
     title = f"“{_line(t['title'], 80)}”" if not tickets.is_hidden(t) else ""
     if act is OTHER or act.id == "ticket":
         text = f"The Manager suggests: {wish['say']}."
@@ -415,7 +455,8 @@ def _ask(root: Path, task: str, act: Action, t: dict | None, wish: dict, wid: st
     tickets.ask(
         root, t["id"], text, [act.yes, act.no], act.yes, BY, kind=KIND,
         because=wish["why"] or None,
-        facts=[f"Always asks: {ALWAYS[k]}" for k in held] or None,
+        facts=[f"Always asks: {ALWAYS[k]}" for k in held]
+        + (["It read something from outside this workspace."] if wish["outside"] else []),
         manager={**about, "wish": wid, "seen": seen, "held": held, "why": wish["why"],
                  "outside": bool(wish["outside"])},
     )  # fmt: skip
@@ -446,7 +487,7 @@ def _why_over(root: Path, t: dict, q: dict) -> str | None:
         return "this task no longer asks"
     act, wish = _of(q)
     about, m = (_without_ours(t) if act.needs_ticket else None), q["action"]["manager"]
-    if _seen(about, wish) != m.get("seen"):
+    if _seen(root, about, wish) != m.get("seen"):
         return "the ticket changed since it was asked"
     if set(_holds(root, act, about, wish)) - set(m.get("held") or []):
         return "it now falls under what always asks you first"
@@ -461,16 +502,26 @@ def after_answer(root: Path, tid: str, q: dict, by: str) -> None:
         return
     act, wish = _of(q)
     if q.get("answer") != act.yes:
+        if q.get("answer") not in q["options"]:
+            tickets.log(root, tid, f"The Manager did nothing: only the answer “{act.yes}” lets it.", BY)
         return
     t = tickets.load(root, tid)
-    why = _why_over(root, t, q)
+    why = "automation is paused" if brake.paused(root) is not None else _why_over(root, t, q)
     if why is None and not people.person_may(root, by, "start"):
         why = "you may not start work in this workspace"
     if why is not None:
         tickets.log(root, tid, f"Your yes changed nothing: {why}.", BY)
         return
     row = _row(q["action"]["manager"].get("task"), act, t if act.needs_ticket else None, wish, [])
-    _act(root, act, _without_ours(t) if act.needs_ticket else None, wish, row, "yes")
+    _act(
+        root,
+        act,
+        _without_ours(t) if act.needs_ticket else None,
+        wish,
+        row,
+        "yes",
+        q["action"]["manager"]["seen"],
+    )
     if row["how"] == "failed":
         tickets.log(root, tid, f"The Manager could not do it: {row['error']}", BY)
     managerservice.note(root, {"why": "yes", "task": row["task"], "did": [row], "by": by})
@@ -516,7 +567,8 @@ def undo(root: Path, did: str, by: str) -> dict:
         raise Refused("This is already undone.")
     t = tickets.load(root, row["ticket"])
     was, back = ("ready", "open") if row["action"] == "ready" else ("open", "dropped")
-    if t.get("status") != was or runs.running(root, t["id"]):
+    changed = "made" in row and _seen(root, t, {}) != row["made"]
+    if t.get("status") != was or changed or runs.running(root, t["id"]):
         raise Refused("The ticket went on since, so orch leaves it. Change it on the ticket itself.")
     tickets.set_status(root, t["id"], back, by)
     managerservice.note(root, {"why": "you", "undone": did, "text": row["text"], "by": by})
