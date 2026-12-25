@@ -140,6 +140,7 @@ test("worker: byte ranges", () => {
   assert.deepEqual(W.rangeOf("bytes=4-99", 10), [4, 9]);
   assert.deepEqual(W.rangeOf("bytes=-3", 10), [7, 9]);
   assert.equal(W.rangeOf("bytes=10-", 10), false);
+  assert.equal(W.rangeOf("bytes=0-", 0), null);
   for (const h of [null, "", "bytes=-", "bytes=5-4", "bytes=0-1,3-4", "items=0-1"]) assert.equal(W.rangeOf(h, 10), null);
 });
 

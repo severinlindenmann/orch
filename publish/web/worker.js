@@ -11,8 +11,8 @@ const PLAY = /^(?:video\/(?:mp4|webm|quicktime)|audio\/(?:mpeg|mp4|wav|ogg|flac|
 // "bytes=a-b" against size bytes: [from, to], null for the whole file, false when it lies outside.
 function rangeOf(h, size) {
   const m = /^bytes=(\d*)-(\d*)$/.exec((h || "").trim());
-  if (!m || (m[1] === "" && m[2] === "")) return null;
-  if (m[1] === "") return +m[2] > 0 && size > 0 ? [Math.max(size - +m[2], 0), size - 1] : false;
+  if (!m || (m[1] === "" && m[2] === "") || size === 0) return null; // an empty file has no part to give
+  if (m[1] === "") return +m[2] > 0 ? [Math.max(size - +m[2], 0), size - 1] : false;
   const from = +m[1];
   if (from >= size) return false;
   const to = m[2] === "" ? size - 1 : Math.min(+m[2], size - 1);

@@ -434,7 +434,7 @@ if (typeof document !== "undefined") {
       if (!ready) ready = (async function () {
         sw.onmessage = function (e) {
           const m = e.data;
-          if (!m || m.orch !== 1 || !e.source || !/\/f\/worker\.js$/.test(e.source.scriptURL || "")) return;
+          if (!m || m.orch !== 1 || !e.source || e.source.scriptURL !== location.origin + "/f/worker.js") return;
           if (m.need && e.ports[0]) e.ports[0].postMessage(shared.get(m.need) || null);
           else if (heard.has(m.code)) heard.get(m.code)(m);
         };
