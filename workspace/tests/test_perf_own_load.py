@@ -9,11 +9,14 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 PERF = Path(__file__).resolve().parents[2] / "e2e" / "perf"
 DEVELOP = {"work_cpu": 30.0, "work_mb": 1000, "rest_cpu": 6.0, "rest_mb": 900, "failed": False}
 
 
 def _own_load():
+    pytest.importorskip("resource", reason="the nightly measure runs on Linux; Windows has no resource module")
     sys.path.insert(0, str(PERF))
     try:
         spec = importlib.util.spec_from_file_location("perf_own_load", PERF / "own_load.py")
