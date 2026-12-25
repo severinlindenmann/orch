@@ -1,4 +1,4 @@
-"""Signing the queue's own processes in as the set login (ORCH-6159). After a restart a login script starts orch,
+"""The queue's own processes log in as the set login (ORCH-6159). After a restart a login script starts orch,
 gh uses its default account and the runner would not run. The sign-in gh already keeps for the set login goes
 into GH_TOKEN of this process (and so of the gh and git it starts): never into a file or a log. It is marked as
 handed (orch.launchenv), so a helper the queue wakes does not get it."""
@@ -37,7 +37,7 @@ def stored_token(login: str) -> str | None:
 
 
 def lend(login: str) -> bool:
-    """Sign this process in as login; False when gh has no sign-in for it."""
+    """Log this process in as login; False when gh has no sign-in for it."""
     token = stored_token(login)
     if token is None:
         return False
