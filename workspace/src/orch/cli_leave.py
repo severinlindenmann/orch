@@ -432,6 +432,16 @@ def login_checks(root: Path) -> list[dict]:
     return rows
 
 
+def _page_on(root: Path) -> bool:
+    """The page people sign in to is turned on in this workspace (as nextstep and orch login ask)."""
+    from orch import pagelaunch
+
+    try:
+        return pagelaunch.LAUNCH_SERVERS[0] in addons.active(root)
+    except (Refused, OSError, ValueError):
+        return False
+
+
 def _login_fix(root: Path, it: dict) -> str:
     """The one next step for a failing login: the check's own words, its sign-in command, the tool's own
     sign-in (renew.spec), else check again."""
@@ -442,6 +452,8 @@ def _login_fix(root: Path, it: dict) -> str:
     if health.sign_in_ok(it.get("sign_in")):
         return f"Open a terminal and run: {it['sign_in']}"
     sp = renew.spec(root, it["name"]) if it.get("helper") else None
+    if sp and not _page_on(root):  # ORCH-5353: no dashboard here, so no button to press: the terminal only
+        return f"Open a terminal and run: {shlex.join(sp['argv'])}"
     if sp:
         button = "Sign in" if health.never_signed_in(it) else "Renew"  # the button's own words (renew.js)
         return f"Press {button} on dashboard Home, or open a terminal and run: {shlex.join(sp['argv'])}"
