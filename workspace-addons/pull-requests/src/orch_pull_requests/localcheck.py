@@ -27,6 +27,10 @@ every run and so failed every green group (ORCH-1180, workspace/tests/conftest.p
 (a list; `{base}` is replaced with the base commit; the group's labels are in `ORCH_CHECK_LABELS`, ORCH-1363);
 exit 0 = green, exit 1 = red, anything else = broken. It may write the names of the checks that failed, one per
 line, to the file named by `ORCH_CHECK_FAILED`; they feed the split of a red group (blame.py). One local check runs at a time per runner.
+
+It may also write to the file named by `ORCH_CHECK_GITHUB_ONLY` which paths only GitHub can check: {"pattern": a regular
+expression for the start of a path, "files": the group's files that sent it to GitHub}. In `local` the queue then keeps
+those pull requests in groups of their own, so one of them does not send the others to GitHub (runner.github_only).
 """
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -63,6 +68,8 @@ class Result:
     line: str
     failed: list[str] = field(default_factory=list)
     out: str = ""  # the end of a red or broken check's output (save_output keeps it for the person who looks)
+    github_files: list[str] = field(default_factory=list)  # the group's files only GitHub can check
+    pattern: str = ""  # the paths only GitHub can check, as the check command knows them
 
 
 def run(
@@ -84,8 +91,10 @@ def run(
         return Result(SKIPPED, 0.0, "another local check was running")
     try:
         start = time.monotonic()
+        told: dict = {}
         try:
-            res = _run(git, sha, base_sha, command, timeout, start, labels, stop, low)
+            res = _run(git, sha, base_sha, command, timeout, start, labels, stop, low, told)
+            res.github_files, res.pattern = told.get("files") or [], told.get("pattern") or ""
         except Exception as e:  # noqa: BLE001 - a broken check sends the group to GitHub, never merges it
             res = Result(
                 BROKEN, time.monotonic() - start, f"the check broke ({e.__class__.__name__}: {str(e)[:160]})"
@@ -138,6 +147,7 @@ def _run(
     labels: str = "",
     stop: threading.Event | None = None,
     low: bool = False,
+    told: dict | None = None,
 ) -> Result:
     if not command:
         return Result(BROKEN, 0.0, "no check command is set")
@@ -156,6 +166,7 @@ def _run(
         "LANG": "C.UTF-8",
         "ORCH_CHECK_BASE": base_sha,
         "ORCH_CHECK_FAILED": str(failed_file),
+        "ORCH_CHECK_GITHUB_ONLY": str(tmp / "github-only.json"),
         "ORCH_CHECK_LABELS": labels,  # the check command's own banned-words step reads it (ci_light --group)
     }
     for k in ("UV_CACHE_DIR", "PLAYWRIGHT_BROWSERS_PATH", "TMPDIR"):  # shared caches keep it fast
@@ -212,6 +223,8 @@ def _run(
                 return Result(RED, secs, f"the local check failed in {int(secs)}s: {what}", failed, out=tail)
             return Result(BROKEN, secs, f"the check ended with exit code {code}: {out}", out=tail)
         finally:
+            if told is not None:
+                told.update(_told(tmp / "github-only.json"))
             git.worktree_remove(copy)  # also after a worktree add that broke halfway
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -332,6 +345,48 @@ def _failed(path: Path) -> list[str]:
         return []
 
 
+def _told(path: Path) -> dict:
+    """What the check wrote to ORCH_CHECK_GITHUB_ONLY; {} when it wrote nothing that can be used."""
+    try:
+        got = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(got, dict):
+        return {}
+    files, pattern = got.get("files"), got.get("pattern")
+    return {
+        "files": [x for x in files if isinstance(x, str)] if isinstance(files, list) else [],
+        "pattern": pattern if isinstance(pattern, str) else "",
+    }
+
+
+def _pattern_file(root: Path) -> Path:
+    return store.folder(root) / "github-only-paths.txt"
+
+
+def keep_pattern(root: Path, pattern: str) -> None:
+    """Remember the paths only GitHub can check for the next rounds; one that is no regular expression is not."""
+    if not pattern:
+        return
+    try:
+        re.compile(pattern)
+        f = _pattern_file(root)
+        if not f.is_file() or f.read_text(encoding="utf-8") != pattern:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(pattern, encoding="utf-8")
+    except (OSError, ValueError, re.error):
+        pass
+
+
+def github_paths(root: Path) -> re.Pattern[str] | None:
+    """The paths only GitHub can check, as the last local check told them; None before the first one."""
+    try:
+        text = _pattern_file(root).read_text(encoding="utf-8")
+        return re.compile(text) if text else None  # an empty one would match every path
+    except (OSError, ValueError, re.error):
+        return None
+
+
 def _last_line(*texts: str) -> str:
     for t in texts:
         lines = [x.strip() for x in (t or "").splitlines() if x.strip()]
@@ -378,6 +433,11 @@ def _middle(xs: list[float]) -> float | None:
 
 
 GITHUB_ONLY = "the check ended with exit code 2: local check: GitHub only: "
+
+
+KNOWN = (
+    GITHUB_ONLY + "known before the check"
+)  # a group of such pull requests alone: the check is not started
 
 
 def github_only(verdict: str, line: str) -> bool:

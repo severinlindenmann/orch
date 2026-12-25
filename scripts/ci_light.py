@@ -491,6 +491,24 @@ def github_only(files: list[str]) -> list[str]:
     return [f for f in files if GITHUB_ONLY.match(f)]
 
 
+def tell_queue(files: list[str]) -> None:
+    """Tell the merge queue (file ORCH_CHECK_GITHUB_ONLY, when it set one) which paths only GitHub can check and
+    which files of this group are the reason, so it keeps such pull requests in groups of their own: a phone or
+    server change held up to nine others at GitHub (ORCH-1124, 25 Dec: 8 of 8 groups). Extra: never fails."""
+    out = os.environ.get("ORCH_CHECK_GITHUB_ONLY")
+    if not out:
+        return
+    try:
+        Path(out).write_text(json.dumps({"pattern": GITHUB_ONLY.pattern, "files": files}), encoding="utf-8")
+    except OSError as e:
+        print(f"local check: the paths only GitHub checks were not written ({e})", flush=True)
+
+
+def windows_files(why: list[str]) -> list[str]:
+    """The files windows_parts' reasons name ("<path>: <line>" or "<path> changed")."""
+    return list(dict.fromkeys(r.split(": ", 1)[0].removesuffix(" changed") for r in why))
+
+
 def windows_parts(base: str) -> list[str]:
     """Why GitHub's group run also runs the Windows parts for this group, or [] when it does not: the answer of
     scripts/touches_os_code.py --pr, which ci.yml asks for every queue group (file, process or path code, while
@@ -830,11 +848,14 @@ def _main(a) -> int:
     if a.group:
         files = changed(a.base)
         only = github_only(files)
+        if not a.plan:
+            tell_queue(only)
         if only and not a.plan:  # first: nothing else is read or run for a group GitHub checks
             print(f"local check: GitHub only: the group changes {', '.join(only[:3])}", flush=True)
             return GITHUB_ONLY_EXIT
         win = [] if a.plan else windows_parts(a.base)
         if win:
+            tell_queue(windows_files(win))
             print(f"local check: GitHub only: the group runs the Windows parts ({win[0]})", flush=True)
             return GITHUB_ONLY_EXIT
         addons = ci_addons((ROOT / ".github/workflows/addons.yml").read_text(encoding="utf-8"))
