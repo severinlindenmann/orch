@@ -170,7 +170,7 @@ def dispatch(args, root: Path) -> bool:
     if args.cmd == "counts":
         from orch import counts
 
-        c = {**counts.now(root), "broken_files": tickets.broken_files(root)}
+        c = counts.now(root)
         nextstep.remember(args, c)
         print(
             json.dumps(c, indent=2, ensure_ascii=False)
