@@ -284,6 +284,18 @@ function snippet(t, q) {
   const from = Math.max(0, i - 28);
   return (from ? '…' : '') + t.slice(from, from + 90);
 }
+/* ORCH-5923: tickets the phone no longer holds; its search asks the computers for them. `&ask=1` = still asking. */
+const OLD = [
+  { ws: 'fern', key: 'FERN-4', title: 'Release checklist 2025, which store texts', when: 'Done 14 Mar', open: 'fern-18' },
+  { ws: 'fern', key: 'FERN-2', title: 'First release to the App Store', when: 'Done 2 Mar', open: 'fern-18' },
+];
+function older(q) {
+  const asking = /[?&]ask=1/.test(location.hash), parts = q.toLowerCase().split(/\s+/);
+  const hits = asking ? [] : OLD.filter(o => parts.every(p => (o.key + ' ' + o.title).toLowerCase().includes(p)));
+  const off = WS.filter(w => w.offline).map(w => `<p class="w-foot">${esc(w.name)} is off, so its older tickets are not searched.</p>`).join('');
+  const wait = asking ? `<p class="w-foot" role="status"><i class="w-spin"></i> Asking Fernscout…</p>` : '';
+  return { n: hits.length, asking, html: `<h3 class="w-sec">Older, from your computers<span>${hits.length || ''}</span></h3><div class="w-list">${hits.map(o => `<a class="w-row w-hit" href="#/chat/${o.open}"><span class="w-rc"><span class="w-r1"><b>${hl(o.title, q)}</b></span><span class="w-r2"><span class="w-pv one">${o.key} · ${esc(ws(o.ws).name)} · ${o.when}</span></span></span></a>`).join('')}</div>${wait}${off}` };
+}
 function results(q) {
   q = q.trim();
   if (!q) return `<div class="w-hint">${ic('search')}<p>Search all workspaces: chat names and every message.</p></div>`;
@@ -301,8 +313,9 @@ function results(q) {
     total += hits.length;
     return hits.length ? `<h3 class="w-sec">${av(w, 'xs')}${esc(w.name)}<span>${hits.length}</span></h3><div class="w-list">${hits.join('')}</div>` : '';
   }).join('');
-  if (!total) return `<div class="w-hint">${ic('search')}<h2>Nothing found for “${esc(q)}”</h2><p>Check the spelling or try another word. Search looks in all workspaces.</p></div>`;
-  return out;
+  const old = q.length > 1 ? older(q) : { n: 0, html: '' };
+  if (!total && !old.n) return `<div class="w-hint">${ic('search')}<h2>Nothing found for “${esc(q)}”</h2><p>${old.asking ? 'No match on this phone.' : 'No match on this phone or the computers that answered.'} Check the spelling or try another word.</p></div>${old.html}`;
+  return out + old.html;
 }
 function scrSearch(q) {
   return `<div class="w-scr"><header class="w-nb w-nbsearch"><div class="w-nbrow">${searchField(`id="q" value="${esc(q)}"`)}<a class="w-cancel" data-back href="#/">Cancel</a></div></header>
@@ -994,7 +1007,7 @@ function renderDesk(keep) {
 /* ---------- screen index (outside the phone) ---------- */
 const INDEX = [
   ['1 · Workspaces', [['Workspaces list', '#/'], ['Offline workspace', '#/ws/huber']]],
-  ['2 · Search', [['Search, hits highlighted', '#/search?q=release'], ['Search, nothing found', '#/search?q=zebra'], ['Search, before typing', '#/search']]],
+  ['2 · Search', [['Search, hits highlighted; older tickets from the computers', '#/search?q=release'], ['Search, still asking the computers', '#/search?q=release&ask=1'], ['Search, nothing found', '#/search?q=zebra'], ['Search, before typing', '#/search']]],
   ['3 · Chats of a workspace', [['Fernscout chats', '#/ws/fern'], ['ORCH Development chats', '#/ws/orch']]],
   ['4 · Conversation', [['Messages and ticks', '#/chat/fern-20?at=top'], ['Steps progress', '#/chat/fern-20?at=voice'], ['Helper is working', '#/chat/fern-20'], ['Keyboard open in a chat', '#/chat/fern-20?kb=1']]],
   ['5 · Questions in the chat', [['Answered + Undo', '#/chat/orch-2516?at=top'], ['Yes / No, A / B / C, free answer', '#/chat/orch-2516'], ['Free answer in the normal field', '#/chat/orch-2516?reply=q4']]],

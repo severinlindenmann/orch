@@ -30,6 +30,7 @@ Workspace tokens work only on `/v1/` workspace routes, phone tokens only on `/v1
 | text with `body.load` | only a phone sends it, through `POST /v1/phone/send`, with `ticket` and nothing else (rules in "Load on open"); a workspace message with it → `422 invalid` |
 | text with `body.drop` | only a phone sends it, through `POST /v1/phone/send`, with text, attachments or voice and optionally `ticket` (rules in "Share into the Inbox"); a workspace message with it → `422 invalid` |
 | text with `body.inbox` / `body.inbox_view` | rules in "The Inbox on the phone" (`inbox`: only a phone sends it, through `POST /v1/phone/send`, with general true and a client_id and nothing else; a workspace message with it → `422 invalid`. `inbox_view`: a workspace note to one phone, at most 16 KB, every thumb a blob of the sender with its size) |
+| text with `body.find` | only a phone sends it, through `POST /v1/phone/send`, with general true and a client_id and nothing else, and only to a workspace that answers it (rules in "Find a ticket"); a workspace message with it → `422 invalid` |
 | question with `body.digest` / `card` / `card_files` | as question, plus the rules in "Review cards on the phone" (card size, file blobs uploaded by the sender, sizes and hashes, indexes) |
 | text (phone fields) | `body.client_id`, `attachments`, `voice`, `location` and `feedback` are set only by the relay on the texts it builds for `POST /v1/phone/send`; a workspace text with any of them → `422 invalid` |
 | text, question | to a workspace: pair rule `text` from → to. `to: "ph_…"`: that phone is paired (signed in) and the sender is on its list, else `403 not_allowed` naming the phone and why (`The phone "<name>" (ph_…) is not paired with <name>. In the relay admin, open Phones and tick <name> …`; signed out, removed or unknown: **Silent phones and workspaces**). A workspace unlinked for silence takes nothing: `403 not_allowed`. `to: "phones"` = every paired phone with the sender on its list (none = stored, reaches nobody). Only text and questions go to phones |
@@ -68,6 +69,7 @@ server reads to know orch with this relay's return address (`mcp-return.md`). No
 | PATCH | `/v1/me` (message versions) | `{msg: {versions: [1, 2], actions?: [message, files, request, open_chat, make_ticket, start_ticket]}}` (no other field) | `200 {…whoami, msg}`. Applied at once. `versions` holds 1 and/or 2; `actions` left out = message, files, request. Handed out as `msg` on whoami, every directory item and every phone of the refresh snapshot (`{versions: [1], …}` when never told). See **Message standard v2** below |
 | PUT | `/v1/me/signing-key` | `{alg: "ed25519", public_key: <43 characters>}` (no other field) | `201 {alg, public_key, key_id, registered_at, status: "stored"}`; the same key again → `200 {…, status: "unchanged"}`; a different key while one is stored → `409 key_exists` (a key change is a statement signed by the old key, a later step: the token alone never swaps it); a bad key or body → `422 invalid`, nothing stored. See **Signing key** below |
 | PUT | `/v1/me/pins` | `{items: [{kind: "file"\|"app", title: string 1–80, url: string ≤ 2048}]}` (at most 50 items, no other field; phone-api.schema.json `pins_put_request`) | `200 {items, updated_at}`. ORCH-3542: what the person pinned in Publish, for the Start tab of the phones that have this workspace on their list (only those read it, as `pins` of `GET /v1/phone/workspaces`; the same phones A1 calls the own phones). Replaces the whole list; `[]` clears it. Applied at once, not pending, no refresh-hint, not part of `workspaces.json`. `title` is one line of plain text (no control characters); `url` is `https://…`, or `http://` only to this computer (127.0.0.1, localhost, [::1]), with no user part. A shared file's link carries its key (`#k=…`, as the phone's link buttons already do, ORCH-2540) and an app's link the view token the workspace saved for it (`?token=apv_…`, as links to the own phones do since ORCH-3539 A1; ORCH-4420), so a private app opens from Start; the relay keeps it encrypted at rest and the relay admin can read it (owner decision, R5.1). One bad item → `422 invalid`, nothing stored. The workspace sends it after every pin or unpin and on every relay `connect`; a failed send is retried on the next one |
+| PATCH | `/v1/me` (phone asks) | `{phone_asks: ["find"]}` (no other field) | `200 {…whoami}`. Applied at once. What this workspace answers when a phone asks (ORCH-5923); today only `find`. `[]` = nothing. whoami always carries `phone_asks` (a list), so a workspace sends this only to a relay that knows it. Phones read it as `ticket_search` on `GET /v1/phone/workspaces`. See **Find a ticket** below |
 | POST | `/v1/heartbeat` | – | `410 gone`: Mobile mode is removed (ORCH-2836). See **Mobile mode** below |
 | POST | `/v1/messages` | one message (`orch.msg/1`, or `orch.msg/2`: see Message standard v2) | `201 {id}` (see rules above). Messages and file uploads together: at most 600 a minute per workspace (`429 rate_limited`). Live message bodies of one workspace: at most 2 GB (`507 insufficient_storage`; messages leave after 90 days). The total is kept in memory and read from the database again every 10 minutes |
 | GET | `/v1/inbox?wait=0..30` | – | `{items: [message…], next: null}` not yet acked, oldest first, max 100. `wait` = long-poll seconds. A stored message the relay cannot open (wrong master key, damaged row) is held back here and in every phone list, feed and subscriber event, and named in the relay log; it stays unacked and is handed out once it opens again. `next` is set when the page was full, also when some of it was held back |
@@ -792,7 +794,7 @@ load: true}` and nothing else (no text, files, voice, location, feedback, genera
 `422 invalid` otherwise). The relay copies `{load}` (and `client_id`) into the body, signed by the phone like every send; a
 workspace message with `load` → `422 invalid`. Never a bubble, never pushed. The workspace answers at most 5 loads per pull
 (one per ticket and phone, oldest first; one older than 2 minutes is dropped), only for a ticket it already listed on that
-phone or that the phones follow, with the ticket's full `ticket_view` as a quiet `note` (the same ticket to the same phone
+phone, that the phones follow or that a search of that phone found (**Find a ticket**), with the ticket's full `ticket_view` as a quiet `note` (the same ticket to the same phone
 again within 30 seconds, the ticket unchanged, is answered with nothing: that page was just sent; ORCH-3689)
 to that phone, which with §12 is the ticket's newest snapshot for all of the person's devices (Newest ticket snapshot
 only). The full page lists every file of the ticket. Only the files meant for the phone can go (proof with role `result`
@@ -807,6 +809,25 @@ downloads it; attachments download only when tapped (`GET /v1/phone/blobs/<id>`)
 list) gets no answer. The workspace answers in the call that waits for the relay (`orch relay inbox --since`), not in its next
 automation pass; the phone shows "Loading…" without a page and "Computer not reachable" after 30
 seconds, and asks again at most once a minute per ticket.
+
+*Find a ticket (ORCH-5923; message.schema.json `find`, message-v2.schema.json `state` `found`; vectors/phone-find-v1.json).*
+The phone holds only the newest open tickets and what was finished lately; a search also asks the computers. **Phone →
+workspace:** `POST /v1/phone/send` with `{to, client_id, general: true, find: {words}}` and nothing else (`words`: one line
+of at most 200 characters). The relay copies `{client_id, general, find}` into the body, signed by the phone like every
+send. Never a bubble, never pushed. **Workspace → phone:** one `orch.msg/2` `state` `found` to `person` with `found: {find:
+<that client_id>, hits, more?}`: at most 20 hits of `{id, key?, title, status, at}`, best first (the exact key, then every
+word in the title, then in title and note together; newest first within each; case and accents do not matter), `more` = how many
+others match, counted up to 180 (180 = that many or more). The words must match the text with keys and passwords hidden, so
+a search never confirms one. Hidden tickets (Chat, Manager, sessions without a ticket) are never searched, so they never leave the
+computer; a title passes the same hiding of keys and passwords as every snapshot, and a ticket whose title cannot be shown safely is
+left out. The answer reaches all devices of the person and only the one whose search it names shows it; subscribers never
+get it. A device reads only answers of the last 10 minutes (older ones leave the feed when a new one comes). A hit makes
+that ticket openable on the phone that asked (**Load on open**). The workspace answers in the call that waits for the relay,
+only the newest search of a phone, and drops one older than 30 seconds.
+**Versions.** A workspace says that it answers with `PATCH /v1/me {phone_asks: ["find"]}`; phones read `ticket_search` per workspace:
+`true` = ask it; `false` = its orch is too old; absent = the relay is too old. The phone says which one needs the update and
+sends nothing. A `find` to a workspace that did not say it → `422 needs_update`, so an older computer never takes it for a chat text.
+An older phone never asks and ignores a `found` it meets in the feed.
 
 *Share into the Inbox (ORCH-4004; message.schema.json body `drop`, local-files.md The Inbox).* The phone's "Send to orch"
 share sheet saves what the person shared from another app (pictures, voice memos, files, words) on the phone; the app

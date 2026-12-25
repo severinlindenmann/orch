@@ -275,7 +275,8 @@
               "item",
               "read",
               "ticket",
-              "grant"
+              "grant",
+              "found"
             ]
           }
         }
@@ -615,6 +616,35 @@
           "state": {
             "required": [
               "grant"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "state"
+          },
+          "subtype": {
+            "const": "found"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "ticket"
+          ]
+        },
+        "properties": {
+          "to": {
+            "const": "person"
+          },
+          "state": {
+            "required": [
+              "found"
             ]
           }
         }
@@ -1183,10 +1213,76 @@
           "$ref": "#/$defs/grant",
           "description": "subtype grant: a new or taken-back Always."
         },
+        "found": {
+          "$ref": "#/$defs/found",
+          "description": "subtype found: the answer to a phone's search (ORCH-5923)."
+        },
         "at": {
           "type": "string",
           "format": "date-time",
           "pattern": "Z$"
+        }
+      }
+    },
+    "found": {
+      "type": "object",
+      "description": "The tickets a workspace found for one phone search (relay-api.md Find a ticket). Titles pass the same hiding as every snapshot; hidden tickets (Chat, Manager, sessions) are never in it.",
+      "required": [
+        "find",
+        "hits"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "find": {
+          "$ref": "message.schema.json#/$defs/client_id",
+          "description": "The client_id of the search this answers. A device takes only the answer to its own search."
+        },
+        "hits": {
+          "type": "array",
+          "maxItems": 20,
+          "description": "Best first: the exact key, then words in the title, then words in the note; newest first within each.",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "title",
+              "status",
+              "at"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^t_[a-z0-9]{6,16}$"
+              },
+              "key": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9]{0,9}-[0-9]{1,7}$"
+              },
+              "title": {
+                "allOf": [
+                  {
+                    "$ref": "message.schema.json#/$defs/inbox_line"
+                  }
+                ],
+                "maxLength": 200
+              },
+              "status": {
+                "enum": ["open", "active", "waiting", "ready", "review", "done", "dropped"]
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$",
+                "description": "When it was finished, else when it last changed."
+              }
+            }
+          }
+        },
+        "more": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many more tickets match than are listed, counted up to 180 (180 = that many or more)."
         }
       }
     }

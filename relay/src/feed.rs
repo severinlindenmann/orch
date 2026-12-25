@@ -282,7 +282,25 @@ fn index(
     }
     if !t.devices.is_empty() {
         newest_snapshot_only(c, seq, m)?;
+        hide_old_finds(c, seq, m)?;
     }
+    Ok(())
+}
+
+/// How long a device reads the answer to a phone's search (`state` `found`, ORCH-5923).
+const FOUND_SECS: i64 = 600;
+
+/// A search's answer is worth nothing after a few minutes: a new one takes the workspace's older ones out of the
+/// devices' feed (`dev = 0`, as `newest_snapshot_only` does), so a phone that catches up reads no pile of them.
+fn hide_old_finds(c: &Connection, seq: i64, m: &Value) -> rusqlite::Result<()> {
+    if s(m, "kind") != "state" || s(m, "subtype") != "found" {
+        return Ok(());
+    }
+    c.execute(
+        "UPDATE fan_rows SET dev=0 WHERE dev=1 AND ws=?1 AND seq IN (SELECT seq FROM messages
+           WHERE type='m2:state:found' AND from_addr=?1 AND seq<?2 AND stored_at<?3)",
+        params![s(m, "from"), seq, crate::util::now() - FOUND_SECS],
+    )?;
     Ok(())
 }
 

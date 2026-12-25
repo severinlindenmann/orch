@@ -2633,14 +2633,18 @@ def _send_load(root: Path, ph: str, tid: str, view: dict) -> None:
 
 def _loadable(root: Path, state: dict, tid: str, phone: str) -> bool:
     """A ticket this phone may get the page of: one this workspace already listed on it (sync_open, a
-    result or question to the phones) or that the phones follow, never the hidden General one."""
-    from orch import relay
+    result or question to the phones), that the phones follow or that a search of this phone found
+    (ORCH-5923), never a hidden one."""
+    from orch import phone_find, relay
 
     listed = tid in set((state.get("synced") or {}).get(phone) or []) or tid in (state.get("tickets") or {})
-    if not listed or relay._is_general(root, tid):
+    found = phone_find.was_found(state, tid, phone)
+    if not (listed or found) or relay._is_general(root, tid):
         return False
     try:
-        return tickets.load(root, tid).get("id") == tid
+        t = tickets.load(root, tid)
+        # found once and made hidden since: it stays here
+        return t.get("id") == tid and (listed or not tickets.is_hidden(t))
     except (Refused, ValueError, KeyError, OSError):
         return False
 

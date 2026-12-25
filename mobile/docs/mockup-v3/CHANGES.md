@@ -1,3 +1,8 @@
+# 25 Dec The search also asks the computers (ORCH-5923, owner's pick A on ORCH-5778)
+- Search: under the phone's own hits comes **Older, from your computers**: tickets the phone no longer holds, each with its key, workspace and "Done 14 Mar". The phone's hits are there at once; the others join when a computer answers ("Asking Fernscout…"). A tap opens the ticket and loads its page.
+- Said by name in one line: a computer that is off ("Bakery Huber is off, so its older tickets are not searched."), one that did not answer (with **Try again**), one that needs an orch update; a server that needs an update.
+- Seen in `phone/` under "2 · Search". The Tickets tab of the same pick comes with ORCH-5922.
+
 # 24 Dec One word: Try again and Confirm (ORCH-5420)
 - A message that was not sent offers **Try again** and Discard (was Retry); the file viewer's button says **Confirm publishing** (was Approve publishing).
 
