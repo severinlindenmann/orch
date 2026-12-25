@@ -387,12 +387,16 @@ def _scan(args, root: Path) -> None:
     found: list[dict] = []
     inside = False
     scanned = None  # the text the hits are in, for where on the line (ORCH-3556)
-    for blob, labels in secretscan.passes(data):  # a PNG's proven pixel runs skip only the label rules
+    diff = secretscan.diff_text(data)  # read per file, as the security review's first look does (ORCH-5842)
+    if diff is not None:
+        found, scanned = secretscan.find_in_diff_file(diff, root), diff
+    for blob, labels in secretscan.passes(data) if diff is None else ():
+        # a PNG's proven pixel runs skip only the label rules
         scanned = blob.decode("utf-8", "replace")
         found = secretscan.find(scanned, root, labels=labels)
         if found:
             break
-    if not found:
+    if not found and diff is None:
         # then the one scan of file bytes a relay send and a publish upload run (ORCH-3718, R4.3): packed
         # files (zip, docx, gzip, tar) inside too, every encoding. The plain read above stays first and
         # stricter: this command is how a helper checks a text before it goes anywhere.

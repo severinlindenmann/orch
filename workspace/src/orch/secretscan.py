@@ -1688,6 +1688,28 @@ _TAG_ATTR = re.compile(r"""(?<![^\s"'<>/=])[^\s"'<>/=]++\s*+=\s*+(?:"[^"]*+"|'[^
 _LEFT_OUT = re.compile(r"[?&][\w-]{1,40}+=(?:[A-Za-z]{1,8}_)?(?:…|\.\.\.)(?=[&`'\")\s]|\Z)")
 
 
+_DIFF_START = re.compile(r"^diff --git ", re.M)
+
+
+def diff_text(data: bytes) -> str | None:
+    """data as text when it is plain UTF-8 holding a git diff, else None: what find_in_diff_file reads."""
+    if b"\0" in data:  # binary, packed or UTF-16: the scan of file bytes reads those
+        return None
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return text if _DIFF_START.search(text) else None
+
+
+def find_in_diff_file(text: str, root: Path | None = None) -> list[dict]:
+    """find_in_diff() for `orch secret scan` of a diff, or a text with one in it (ORCH-5842). What stands
+    before the first `diff --git` line (a question to a reviewer) keeps the strict rule for plain text."""
+    before = text[: _DIFF_START.search(text).start()]
+    found = {(f["line"], f["kind"]) for f in (*find(before, root), *find_in_diff(text, root))}
+    return [{"kind": k, "line": ln} for ln, k in sorted(found)]
+
+
 def find_in_diff(diff: str, root: Path | None = None) -> list[dict]:
     """find() for a git diff that goes to a reviewer, lines counted in the diff (ORCH-5039). The token
     patterns and the stored keys read every line. The guess by name and value (`password: x`) reads each hunk
