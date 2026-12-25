@@ -58,32 +58,6 @@ def _ticket_id(root: Path, ref: str) -> tuple[str | None, str | None]:
     return (found, None) if found == tid and TID_RE.fullmatch(str(found)) else (None, unread)
 
 
-def _dashboard_url(root: Path) -> tuple[str | None, str | None]:
-    """The address of this workspace's dashboard (started when it is on but not running), or why there is none."""
-    from orch import addons, services
-
-    if "dashboard" not in addons.active_manifests(root):
-        return None, "Focus shows in the dashboard, which is off here. Turn it on: orch addon add dashboard"
-    key = str(root.resolve())
-
-    def find():
-        return next(
-            (services.local_url(e.get("url")) for e in services.running()
-             if e["workspace"] == key and e["addon"] == "dashboard" and services.local_url(e.get("url"))),
-            None,
-        )  # fmt: skip
-
-    url = find()
-    if url is None:
-        row = next(iter(services.start(root, only={"dashboard"})), {})
-        url = services.local_url(row.get("url")) or find()
-        if url is None:
-            return None, "The dashboard did not start" + (
-                f": {row['error']}" if row.get("error") else ". Run orch start."
-            )
-    return url.rstrip("/"), None
-
-
 def _open(args, root: Path) -> int:
     def refuse(text: str) -> int:
         print(
@@ -95,16 +69,16 @@ def _open(args, root: Path) -> int:
     tid, why = _ticket_id(root, args.ticket)
     if tid is None:
         return refuse(why)
-    base, why = _dashboard_url(root)
+    from orch import pagelaunch, term
+
+    base, why = pagelaunch.dashboard_url(root, "Focus")
     if base is None:
         return refuse(why)
     page = f"{base}/#addon/focus/t/{tid}"
     print(json.dumps({"url": page}) if args.json else page)
-    if not args.no_open and not args.json:
-        from orch import pagelaunch, term
-
-        if term.is_terminal(sys.stdout):  # a person opens it: the one-time sign-in token rides along (H1)
-            pagelaunch.open_browser(pagelaunch.launch_url(root, "dashboard", page))
+    # a person at a terminal opens it: the one-time sign-in token rides along (H1)
+    if not args.no_open and not args.json and term.is_terminal(sys.stdout):
+        pagelaunch.open_browser(pagelaunch.launch_url(root, "dashboard", page))
     return 0
 
 

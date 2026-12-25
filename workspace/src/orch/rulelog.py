@@ -363,7 +363,7 @@ def addon_areas(root: Path) -> dict[str, dict]:
     for name, m in sorted(found.items()):
         a = m.get("rule_area")
         if isinstance(a, dict) and a.get("id") and a["id"] not in CORE_AREAS:
-            out[a["id"]] = {**a, "addon": name, "run": m.get("run")}
+            out[a["id"]] = {**a, "addon": name, "cmd": addons.command(m)}
     return out
 
 
@@ -373,8 +373,8 @@ def _run_addon(root: Path, area: dict, args: list[str]) -> str | None:
         from orch import addons
 
         env = addons._child_env(Path(root), area["addon"])
-        r = subprocess.run(  # noqa: S603 - our own interpreter and the add-on's module
-            [sys.executable, "-P", "-m", area["run"], *args],
+        r = subprocess.run(  # noqa: S603 - the one command orch starts this add-on with (addons.command)
+            [*area["cmd"], *args],
             cwd=root,
             env=env,
             stdin=subprocess.DEVNULL,

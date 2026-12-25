@@ -463,7 +463,7 @@ def dispatch(args, root: Path) -> bool:
             "ticket-remove",
         )  # fmt: skip  (ticket-add widens: a person only)
         if not lowering:  # a helper may switch access off, never overwrite or remove a key or widen a profile
-            renew.not_helper(who)
+            renew.not_helper(who, renew.KEY_PERSON_ONLY)
         extra: dict = {}
         if action == "add":
             if args.file is not None and args.type != "key-file":

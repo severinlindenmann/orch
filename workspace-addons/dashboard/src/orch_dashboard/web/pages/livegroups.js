@@ -188,7 +188,7 @@ function liveMsgComposer(sess, stopped = false) {
     if (field && field.value !== draft && document.activeElement !== field) field.value = draft;
     return was;
   }
-  const root = h('div', {id:'live-msg-' + liveMsgKey(sess, stopped).replace(/[^A-Za-z0-9_-]/g, '_'), 'data-key':'live-msg-box'});
+  const root = h('div', {id:'live-msg-' + liveMsgKey(sess, stopped).replace(/[^A-Za-z0-9_-]/g, '_'), className:'composer-pill', 'data-key':'live-msg-box'});
   const box = typeof FEEDBACK_BOX === 'object' ? FEEDBACK_BOX : {};
   const who = () => { const s = liveLayerSession(sess.id); return s?.key || s?.title || 'the helper'; };
   const g = liveGroupOf(liveGroups(), sess.id), main = g ? g.members.find(x => x && x.id === sess.id)?.main : false;
@@ -198,7 +198,7 @@ function liveMsgComposer(sess, stopped = false) {
     sendStyle:'outline',  // a pane keeps one filled button: a question's first choice, the page's own (draft D, ORCH-1357)
     maxLength:LIVE_MSG_MAX, hint:LIVE_MSG_HINT, sendLabel:stopped && window.liveContinueWord ? window.liveContinueWord(sess.id) : 'Send',
     emptyError:'Write something or add a file.', dropLabel:'Drop to add to ' + (sess.key || sess.title || 'this ticket'), sendingText:stopped ? 'Sending…' : '', optimistic:true,  // a stopped helper's chat shows no line on the way: the box says it
-    draft:liveMsgDraft.get(sess.id) || '', onDraft:v => { if (v) liveMsgDraft.set(sess.id, v); else liveMsgDraft.delete(sess.id); },
+    draft:liveMsgDraft.get(sess.id) || '', onDraft:v => { if (window.oneDraft) window.oneDraft(sess.id, v, liveMsgBoxes.get(liveMsgKey(sess, stopped))?.composer?.field || null); else if (v) liveMsgDraft.set(sess.id, v); else liveMsgDraft.delete(sess.id); },
     fieldAttrs:{'data-live-msg-text':sess.id}, sendAttrs:{'data-key':'live-msg-send'},
     onSend:async message => {
       if (stopped) return window.liveStoppedSend(liveLayerSession(sess.id) || sess, message);  // ORCH-3272
@@ -222,6 +222,8 @@ function liveMsgComposer(sess, stopped = false) {
   liveMsgBoxes.set(liveMsgKey(sess, stopped), kept);
   return kept;
 }
+// Files waiting in a ticket's box: they hold the panel as unsent words do (chatfollow.js).
+if (typeof window === 'object') window.liveMsgFiles = id => ['', 'stopped'].some(k => liveMsgBoxes.get(liveMsgKey({id}, !!k))?.composer?.files?.().length > 0);
 function liveMsgBox(sess, o = {}) {
   // a helper without a ticket (Manager, empty or chat helper) gets one too (ORCH-817); a plain terminal has no helper;
   // a stopped helper's chat keeps its box (ORCH-3272): Send continues it

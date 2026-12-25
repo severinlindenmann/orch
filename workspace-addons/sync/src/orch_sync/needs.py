@@ -618,7 +618,7 @@ def rows(root):
                 "copy",
                 "code",
                 "Write down the recovery code of your encrypted copy. Without it nobody can read the copy, not "
-                "even you. Run this in a terminal: orch sync copy code",
+                "even you. It is in Settings, Backup: press Show code.",
                 copy["since"],
                 "orch sync copy code",
                 None,
