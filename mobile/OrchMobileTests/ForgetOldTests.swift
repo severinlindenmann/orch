@@ -111,7 +111,7 @@ final class ForgetOldTests: XCTestCase {
         var d = ChatData(workspaces: [w], old: [key("t_tax"): line, "ws_removed0001|t_x": line])
         for q in ["tax", "old-77"] { XCTAssertEqual(ChatBuilder.search(q, d, rows: []).chats.map(\.id), [key("t_tax")], q) }
         XCTAssertEqual(MessageLinks.ticket(key: "OLD-77", workspace: ws, in: [], old: d.old), "t_tax", "its key in a message opens it")
-        XCTAssertNil(MessageLinks.ticket(key: "OLD-77", workspace: "ws_removed0001", in: [], old: d.old), "only in its own workspace")
+        XCTAssertNil(MessageLinks.ticket(key: "OLD-77", workspace: "ws_another0001", in: [], old: d.old), "only in its own workspace")
         d.erased = [ReadState.ticketKey(ws, "t_tax"): at(29)]
         XCTAssertTrue(ChatBuilder.search("tax", d, rows: []).chats.isEmpty, "deleted on this phone")
     }
