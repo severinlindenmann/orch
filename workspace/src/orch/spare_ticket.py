@@ -215,7 +215,11 @@ def _hold(root: Path, tid: str, folder: Path, what: str, held: list[str]) -> Non
     with contextlib.suppress(Refused, ValueError):  # names from there: orch may refuse them
         tickets.log(root, tid, f"Held in {folder}: {', '.join(held[:5]) or what}"[:400], BY)
     yes = "Yes, check it and go on"
-    tickets.ask(root, tid, ASK_HELD.format(what=what), [yes, "No, leave it to me"], yes, BY, owner_only=True)
+    t, q = tickets.ask(
+        root, tid, ASK_HELD.format(what=what), [yes, "No, leave it to me"], yes, BY, owner_only=True
+    )
+    if t.get("status") != "waiting":  # the same question was still open from an earlier session
+        tickets.wait(root, tid, None, f"question:{q['id']}", BY)
 
 
 def _read(out: Path | None, name: str, limit: int = 20000) -> str:

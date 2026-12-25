@@ -145,6 +145,7 @@ def test_only_a_person_answers_the_hold(world, what):
 
     t = tickets.load(proj, tid)
     (q,) = t["questions"]
+    assert q["owner_only"] is True
     assert reviewer.routine(proj, t, q, now=time.time() + 86400) == (False, "only you answer it")
     assert autoreview.away_answerable(t, q) == (False, "only you answer it")
     digest = tickets.question_digest(q)
@@ -153,11 +154,21 @@ def test_only_a_person_answers_the_hold(world, what):
             tickets.answer_for_owner(proj, tid, q["id"], digest, "routine", away=away)
     with pytest.raises(Refused, match="only a person"):
         tickets.answer(proj, tid, q["id"], q["recommended"], "agent:claude", "cli")
-    assert t_status(proj, tid) == "waiting"
+    with pytest.raises(Refused, match="only a person"):
+        tickets.answered_in_conversation(proj, tid, q["id"], "yes", "agent:claude")
+    with pytest.raises(Refused, match="only a person"):
+        tickets.take_back(proj, tid, q["id"], "no longer matters", spare_ticket.BY)
+    tickets.ask(proj, tid, q["text"], ["A", "B"], "A", spare_ticket.BY)  # other answers do not replace it
+    assert tickets.load(proj, tid)["questions"][0]["answer"] is None
+
+    tickets.set_status(proj, tid, "active", "human:tester")
+    spare_ticket._hold(proj, tid, proj, what, ["a.txt"])  # held again while it is still open
+    assert t_status(proj, tid) == "waiting" and len(tickets.load(proj, tid)["questions"]) == 2
 
     tickets.answer(proj, tid, q["id"], q["recommended"], "human:tester", "dashboard")
 
-    assert t_status(proj, tid) != "waiting"
+    q = tickets.load(proj, tid)["questions"][0]
+    assert (q["answer"], q["answered_by"]) == (q["recommended"], "human:tester")
 
 
 def test_work_that_arrived_in_part_is_held_too(world, monkeypatch):

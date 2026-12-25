@@ -6007,7 +6007,7 @@ def ask(
                 return NO_WRITE
         if plain and _agent_actor(by):  # the same question with other answers takes the place of the open one
             for old in ticket["questions"]:
-                own = old.get("asked_by") == by and checks_of(old) == cids
+                own = old.get("asked_by") == by and checks_of(old) == cids and not old.get("owner_only")
                 own = own and (old.get("from_ticket") or ticket["id"]) == (from_ticket or ticket["id"])
                 if own and old["answer"] is None and _plain_question(old) and _same_words(old["text"], text):
                     _settle_taken_back(ticket, old, ASKED_AGAIN, by, None)
@@ -6448,6 +6448,12 @@ def refuse_if_taken_back(q: dict) -> None:
         raise Refused(f"This question was taken back: {text[len(TAKEN_BACK) :]}")
 
 
+def _refuse_owner_only(q: dict, person: bool) -> None:
+    """ORCH-5363: a question marked owner_only is settled by a person's own click or terminal only."""
+    if q.get("owner_only") and not person:
+        raise Refused(f"{q['id']} waits for the owner: only a person answers it.")
+
+
 def _settle_taken_back(ticket: dict, q: dict, reason: str, by: str, via: str | None) -> None:
     """The one place a question becomes taken back (the caller releases the wait or sets a new one)."""
     q["taken_back"] = {"at": now(), "by": by, "reason": reason}
@@ -6487,6 +6493,8 @@ def take_back(
             refuse_if_taken_back(q)
         if q["answer"] is not None:
             raise Refused(f"{qid} is already answered, so it cannot be taken back.")
+        cli = (via or _env_via()) == "cli"
+        _refuse_owner_only(q, by.startswith("human:") and not (cli and agent_tool()))
         if expected_question_digest is not None and (
             expected_question_digest == QUESTION_UNENCODABLE or question_digest(q) != expected_question_digest
         ):
@@ -6586,6 +6594,7 @@ def answered_in_conversation(root: Path, tid: str, qid: str, words: str, by: str
             raise Refused(f"{qid} is already answered. See the ticket for the answer: orch ticket show {tid}")
         if q.get("action") or q.get("kind") not in (None, "plain"):
             raise Refused(f"{qid} does something when it is answered: the person answers it on the card.")
+        _refuse_owner_only(q, False)
         ownerpick.refuse_card(q, False)  # ORCH-5011: a draft is the person's own pick, as in `answer`
         if isinstance(q.get("card"), dict) and q["card"].get("kind") == "run":
             from orch import runcard
@@ -6686,8 +6695,7 @@ def answer(
             raise Refused(
                 "This card waits for the owner; only they answer it. Wait for it with: orch review wait <id>"
             )
-        if q.get("owner_only") and not person_click:
-            raise Refused(f"{qid} waits for the owner: only a person answers it.")
+        _refuse_owner_only(q, person_click)
         ownerpick.refuse_card(q, person and str(by).startswith("human:"))
         if not ran and _claims_ran(q, text, decision):
             from orch import runcard
