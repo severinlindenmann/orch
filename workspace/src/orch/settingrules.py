@@ -30,7 +30,8 @@ WORDS = {
 
 # key: (rule, plain name used in a refusal, kind) where kind says what "wider" means for a stricter rule:
 # "on" = turning it on, "more" = a larger number, "none-more" = a larger number or no limit at all,
-# "copies" = copies made more often, "named" = naming a ticket or repository (off is the only narrower value).
+# "copies" = copies made more often, "named" = naming a ticket or repository (off is the only narrower value),
+# "subset" = adding an entry to a comma-separated list.
 RULES: dict[str, tuple[str, str, str]] = {
     # Safety rules
     "workspace.protected_machines": (PERSON, "the protected machines", ""),
@@ -41,6 +42,7 @@ RULES: dict[str, tuple[str, str, str]] = {
     "workflow.copies": (STRICTER, "how often tickets get their own copy", "copies"),
     "github.unblock": (STRICTER, "the Merge unblocker", "named"),
     "github.unblock_merge": (STRICTER, "merging stuck pull requests with your GitHub login", "on"),
+    "github.unblock_bases": (STRICTER, "the branches merged into with your GitHub login", "subset"),
     "github.dev_expert": (STRICTER, "the Development expert", "named"),
     "github.dev_expert_repo": (STRICTER, "the Development expert's repository", "named"),
     "workflow.agents_may_finish": (STRICTER, "helpers marking tickets Done", "on"),
@@ -119,6 +121,7 @@ def _current(root: Path, key: str):
         "workflow.copies": lambda: config.copies_mode(root),
         "github.unblock": lambda: unblock.role(root),
         "github.unblock_merge": lambda: unblock.merge_on(root),
+        "github.unblock_bases": lambda: ",".join(unblock.bases(root)),
         "github.dev_expert": lambda: devexpert.role(root),
         "github.dev_expert_repo": lambda: devexpert.repo(root),
         "workflow.agents_may_finish": lambda: config.agents_may_finish(root),
@@ -160,6 +163,9 @@ def wider(root: Path, key: str, value: str) -> bool:
     if kind == "copies":
         order = config.COPIES_MODES  # off < together < always
         return v not in order or order.index(v) > order.index(_current(root, key))
+    if kind == "subset":  # fewer or the same entries as now
+        items = {b.strip() for b in str(value).split(",") if b.strip()}
+        return not items <= set(str(_current(root, key)).split(","))
     if kind == "named":  # the value in force is kept as it is, or switched off
         return v not in ("off", "none", "") and v != str(_current(root, key) or "").lower()
     old = _current(root, key)
@@ -183,7 +189,7 @@ def guard(root: Path, key: str, value: str, who: str) -> None:
     if rule == PERSON:
         raise Refused(f"Only a person changes {name}. Ask the owner on your ticket with orch ask.")
     if rule == STRICTER and wider(root, key, value):
-        verb = {"on": "turns on", "named": "sets"}.get(kind, "raises")
+        verb = {"on": "turns on", "named": "sets", "subset": "adds to"}.get(kind, "raises")
         raise Refused(
             f"Only a person {verb} {name}; making it stricter is fine. Ask with a card they apply in one "
             f'click: orch ask <ticket> "Change {name}?" --run '

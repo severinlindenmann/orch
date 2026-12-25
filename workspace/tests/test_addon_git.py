@@ -542,7 +542,9 @@ def test_a_helper_cannot_install_or_update_from_a_link(tmp_path, monkeypatch, ru
     (tmp_path / ".orch").mkdir()
     monkeypatch.setattr(addongit, "fetched", lambda *a, **k: pytest.fail("fetched the link"))
     monkeypatch.setenv(marker, "1")
-    with pytest.raises(Refused, match="Only a person adds or updates an add-on from a link"):
+    with pytest.raises(Refused, match="Only a person adds, updates or rolls back"):
         addongit.add(tmp_path, "https://example.invalid/repo.git", yes=True)
     with pytest.raises(Refused, match="Only a person"):
         addongit.add(tmp_path, "https://example.invalid/repo.git", yes=True, update=True)
+    with pytest.raises(Refused, match="Only a person"):
+        addongit.back(tmp_path, "printer", yes=True)

@@ -162,3 +162,11 @@ def test_helper_cannot_name_a_role_or_repository(proj, run, new_ticket, key, val
     assert run("config", "set", key, other, *H)[0] == 2
     assert run("config", "set", key, "off", *H)[0] == 0
     assert run("config", "set", key, value, *H)[0] == 2
+
+
+def test_helper_cannot_add_a_branch_to_merge_into(proj, run):
+    code, _, err = run("config", "set", "github.unblock_bases", "develop,next", *H)
+    assert code == 2 and "Only a person adds to" in err
+    assert run("config", "set", "github.unblock_bases", "develop,next", *P)[0] == 0
+    assert run("config", "set", "github.unblock_bases", "next", *H)[0] == 0
+    assert run("config", "set", "github.unblock_bases", "next,develop", *H)[0] == 2
