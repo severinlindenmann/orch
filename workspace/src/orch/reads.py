@@ -70,6 +70,13 @@ def ticket_states(root: Path) -> list[dict]:
     return [{"id": r["id"], "key": r.get("key"), "status": r.get("status")} for r in ticketindex.rows(root)]
 
 
+def line_stands(root: Path) -> bool:
+    """tend.line_stands, for the loop that asks core to move the line (ORCH-5790)."""
+    from orch import tend
+
+    return tend.line_stands(root)
+
+
 def _picked(everything: list[dict], status: str | None, all_: bool) -> list[dict]:
     return [
         r

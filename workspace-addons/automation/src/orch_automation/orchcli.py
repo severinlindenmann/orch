@@ -231,9 +231,31 @@ def tickets(root: Path) -> list[dict]:
 def loop_tickets(root: Path) -> list[dict]:
     """What a scheduler pass needs: every ticket that is not finished, and the finished ones with this add-on's
     data (a repeat goes on after its ticket was finished). ORCH-5741: a pass read every ticket six times."""
-    rows = _listed(root)
+    with _one_look():
+        rows = _listed(root)
+        mine = _listed(root, "--all", "--ext", "automation")
     seen = {t["id"] for t in rows}
-    return rows + [t for t in _listed(root, "--all", "--ext", "automation") if t["id"] not in seen]
+    return rows + [t for t in mine if t["id"] not in seen]
+
+
+def _one_look():
+    """Both lists from one look at the ticket files (ORCH-5790)."""
+    try:
+        from orch import ticketindex
+
+        return ticketindex.reuse()
+    except (ImportError, AttributeError):  # no orch in this Python, or an older one
+        return contextlib.nullcontext()
+
+
+def line_stands(root: Path) -> bool:
+    """Core is sure that no start in the line for a free helper place could go now (ORCH-5790); False also when
+    it cannot be asked in this process."""
+    reads = _core_reads(root)
+    try:
+        return reads is not None and hasattr(reads, "line_stands") and reads.line_stands(Path(root)) is True
+    except Exception:  # noqa: BLE001 - cannot tell: the command looks
+        return False
 
 
 def ticket_states(root: Path) -> list[dict]:

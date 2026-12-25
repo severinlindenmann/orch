@@ -189,3 +189,31 @@ def test_a_ticket_that_only_waits_in_line_is_not_asked_about_on_every_pass(ws, m
     (pending / "t_line0001.jsonl").write_text('{"id": "i1"}\n')  # a person wrote: asked again
     said.update(pending=2, human_pending_ids=["i1"])
     assert s.queued_input(T(9)) == ["t_line0001"]
+
+
+def test_a_line_that_cannot_move_starts_no_process_every_minute(ws, monkeypatch):
+    """ORCH-5790: with every place taken each pass started `orch run tend --wakes`, 4 s of work at 10,000
+    tickets, to learn that. Core is asked in this process first; it still looks itself every few minutes."""
+    add_ticket(ws, "t_line0001", status="ready")
+    folder = ws / ".orch" / "run" / "pending"
+    folder.mkdir(parents=True, exist_ok=True)
+    item = {"id": "i_1", "by": "agent:automation", "via": "slots", "text": "start"}
+    (folder / "t_line0001.jsonl").write_text(json.dumps(item) + "\n")
+    stands = {"now": True}
+    monkeypatch.setattr(orchcli, "line_stands", lambda root: stands["now"])
+
+    def asked():
+        return len([c for c in calls(ws) if c["args"][:3] == ["run", "tend", "--wakes"]])
+
+    s = Scheduler(ws)
+    s.start_waits(T(8))
+    assert asked() == 1  # the first look is core's own
+    s.start_waits(T(8, 1))
+    s.start_waits(T(8, 3))
+    assert asked() == 1
+    stands["now"] = False  # a place got free
+    s.start_waits(T(8, 3))
+    assert asked() == 2
+    stands["now"] = True
+    s.start_waits(T(8, 7))
+    assert asked() == 3  # four minutes later all the same

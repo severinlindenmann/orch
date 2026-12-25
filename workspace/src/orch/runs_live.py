@@ -3383,7 +3383,7 @@ def _slot_items(root: Path, tid: str, f: os.DirEntry, now: float) -> list[dict]:
 
 # pending folder -> (its own stat, when it was looked through, [(ticket id, file, its queued starts)])
 _QUEUED: dict[str, tuple[tuple, float, list[tuple[str, str, list[dict]]]]] = {}
-QUEUED_SECONDS = 30.0  # a folder that never moves is looked through again after this long all the same
+QUEUED_SECONDS = 120.0  # a folder that never moves is looked through again after this long all the same
 
 
 def _queued(root: Path) -> list[tuple[str, str, list[dict]]]:
