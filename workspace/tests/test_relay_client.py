@@ -1851,9 +1851,9 @@ def test_workspace_reply_continues_the_ticket_we_wrote_from(proj, run, rel, new_
 
 
 def _flood_sent_log_with_phone_notes(proj, n=450):
-    """n phone notes in the sent log. One goes through record_sent; the others are copies of its line with their
-    own id, written at once. Each record_sent is a guarded private write (about 1,100 file lookups): 450 of them
-    took nearly all of this test's time, up to 180 s on a slow Windows runner."""
+    """n phone notes in the sent log. One goes through record_sent; the others are copies of its line with
+    their own id, written at once. Each record_sent is a guarded private write (about 1,100 file lookups):
+    450 of them took nearly all of this test's time, up to 180 s on a slow Windows runner."""
     from orch import relay_view
 
     relay_view.record_sent(
