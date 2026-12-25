@@ -54,6 +54,15 @@ test('linkParts: only https becomes a link, without the sentence around it', () 
   assert.strictEqual(R.linkParts('a https://x.example "q" <b>').map((p) => p.text).join(''), 'a https://x.example "q" <b>');
   assert.deepStrictEqual(links('<https://x.example> "https://y.example"'), ['https://x.example', 'https://y.example']);
 });
+// ORCH-5778: one message of each kind of address a helper sends, the same cases as the sender's test and the iPhone app.
+// Only https addresses are links here; an address that was cut ("…" at its end) opens nowhere and stays plain words.
+for (const c of require(path.join(__dirname, '../../../contracts/vectors/message-links-v1.json')).cases) {
+  test(`message links: ${c.name}`, () => {
+    const parts = R.linkParts(c.text);
+    assert.deepStrictEqual(parts.filter((p) => p.href).map((p) => p.href), c.links.filter((l) => l.startsWith('https:')));
+    assert.strictEqual(parts.map((p) => p.text).join(''), c.text, 'no word is lost');
+  });
+}
 // ORCH-4998: a long run of closing brackets after an address is cut in one pass (it took 18 s at 64 KiB before).
 test('linkParts: a 64 KiB run of closing brackets does not freeze the page', () => {
   for (const tail of [')'.repeat(65536), ')]}'.repeat(21845), '.)'.repeat(32768), '(' + ')'.repeat(65535)]) {

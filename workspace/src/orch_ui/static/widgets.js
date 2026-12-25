@@ -262,14 +262,16 @@ UI.helperList=(rows,o)=>{o=o||{};rows=rows||[];const box=el('section','card help
 /* Status icon: UI.statusIcon('needs') -> <svg class="st needs"> (todo | working | needs | check | done) */
 UI.statusIcon=name=>svg('st '+(ST[name]?name:'todo'),ST[name]||ST.todo);
 /* Phone bottom bar (ORCH-73): UI.tabbar(items) -> <nav class="tabbar">. items: {label, href | onClick, current, count,
-   countLabel, icon (an svg node or markup from icon()), testid}. A count shows only when it is above 0. A button item (no href) is a toggle:
+   countLabel, dot, icon (an svg node or markup from icon()), testid}. A count shows only when it is above 0. dot (words, e.g. 'Chat: New answer')
+   puts a small dot on the tab and says the words in its name: something new waits behind it (More, ORCH-5724). A button item (no href) is a toggle:
    o.expanded sets aria-expanded, o.controls its aria-controls. Same item keys update in place via UI.tabbar.update(nav, items). */
 const tabItem=it=>{const n=it.href!=null?el('a'):el('button');if(it.href!=null)n.href=it.href;else{n.type='button';if(it.controls)n.setAttribute('aria-controls',it.controls)}
  n.dataset.tab=it.key||it.label;if(it.testid)n.dataset.testid=it.testid;fillTab(n,it);if(it.onClick)n.addEventListener('click',it.onClick);return n};
 const fillTab=(n,it)=>{const kids=[];if(it.icon){const i=el('span','tab-ic');i.setAttribute('aria-hidden','true');if(typeof it.icon==='string')i.innerHTML=it.icon;else i.append(it.icon);kids.push(i)}
  kids.push(el('span','tab-label',it.label));const c=Number(it.count)||0;
  if(c>0){const b=el('span','count',String(c));kids.push(b)}
- n.replaceChildren(...kids);n.setAttribute('aria-label',c>0?it.label+', '+(it.countLabel||String(c)):it.label);
+ if(it.dot){const d=el('span','dot');d.setAttribute('aria-hidden','true');kids.push(d)}
+ n.replaceChildren(...kids);n.setAttribute('aria-label',[it.label,c>0?it.countLabel||String(c):'',it.dot?String(it.dot):''].filter(Boolean).join(', '));
  if(it.href!=null){if(it.current)n.setAttribute('aria-current','page');else n.removeAttribute('aria-current')}
  else{n.setAttribute('aria-expanded',String(!!it.expanded));if(it.current)n.dataset.current='page';else delete n.dataset.current}};
 UI.tabbar=(items,o)=>{o=o||{};const nav=el('nav','tabbar'+(o.sample?' tabbar-sample':''));nav.setAttribute('aria-label',o.label||'Main');if(o.id)nav.id=o.id;
@@ -279,10 +281,11 @@ UI.tabbar.update=(nav,items)=>{(items||[]).forEach(it=>{const n=[...nav.children
    note: a few quiet words under the name. parts (ORCH-4985): folded lines inside the group instead of rows, each {key, label, count,
    note, warn (the note in the warning colour), folded, onToggle, rows, more}.
    rows: {key (the ticket number), title, href, fact, side (a node: pill, chip or button), child, icon (an icon name or node:
-   the round lead, ORCH-3902), tone ('attn'|'info'|'ok'), wrap (on a phone the side goes under the words)}. more: {label, onClick}. */
+   the round lead, ORCH-3902), tone ('attn'|'info'|'ok'), wrap (on a phone the side goes under the words),
+   factWrap (the fact shows whole on more lines, never cut: a ticket that waits for two things, ORCH-5705)}. more: {label, onClick}. */
 UI.shortRow=r=>{const row=el('div','short-row'+(r.child?' child':'')+(r.wrap?' short-wrap':''));if(r.icon){const i=el('span','short-ic');i.setAttribute('aria-hidden','true');if(r.tone)i.dataset.tone=r.tone;if(typeof r.icon!=='string')i.append(r.icon);else if(typeof window.icon==='function')i.innerHTML=window.icon(r.icon,16);row.append(i)}const g=el('span','grow');const t=r.href?el('a','short-title'):el('span','short-title');
  if(r.href)t.href=r.href;t.title=(r.key?r.key+' ':'')+(r.title||'');if(r.key){const k=el('span','key',r.key);t.append(k,document.createTextNode(' '))}t.append(document.createTextNode(r.title||''));g.append(t);
- if(r.fact)g.append(el('span','short-fact',r.fact));row.append(g);if(r.side){const s=el('span','short-side');s.append(r.side);row.append(s)}
+ if(r.fact)g.append(el('span','short-fact'+(r.factWrap?' wrap':''),r.fact));row.append(g);if(r.side){const s=el('span','short-side');s.append(r.side);row.append(s)}
  if(r.dataKey)row.dataset.key=r.dataKey;return row};
 UI.shortGroup=o=>{o=o||{};const sec=el('section','card short-group');if(o.key)sec.dataset.key=o.key;const h=el('header','card-h');const b=el('button');b.type='button';
  b.setAttribute('aria-expanded',String(!o.folded));if(o.icon)b.append(UI.statusIcon(o.icon));b.append(el('span','',o.title||''));
@@ -693,8 +696,8 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   syncWords();live.textContent=id?'Picked '+pickName(id):'Nothing picked'};
  const words=it=>{const d=it&&drafts[it.id];return !!it&&(pins[it.id]||[]).length>0||!!d&&(!!String(d.text||'').trim()||(d.clips||[]).length>0||(d.files||[]).length>0)};/* a marked spot is a comment too */
  /* R4 A / R6 A: a comment that waits, or a part still open, makes Send back the filled button: Looks good never sends it along */
- const sugOf=it=>it&&sendsBack(it)&&(words(it)||it.blocked)?'no':it&&it.kind==='check'&&(it.checkSuggest==='ok'||it.checkSuggest==='no')?it.checkSuggest:it&&it.suggest&&!isOpt(it)?it.suggest:null;
- const syncWords=()=>{const it=items[idx];if(!it)return;syncLater(it);[[okBtn,'ok'],[noBtn,'no']].forEach(([b,v])=>{b.classList.toggle('suggested',sugOf(it)===v);b.querySelector('.act-sug')?.remove();if(sugOf(it)===v)b.append(el('span','opt-sug act-sug','Suggested'))});okBtn.querySelector('.act-word').textContent=okWord(it);noBtn.querySelector('.act-word').textContent=noWord(it);{const r=noBtn.querySelector('.ring'),want=it.kind==='check'||isList(it)?'play':'x';if(r&&r.dataset.icon!==want){r.replaceChildren(ic(want,18));r.dataset.icon=want}}
+ const sugOf=it=>it&&sendsBack(it)&&(words(it)||it.blocked)?'no':it&&it.kind==='check'&&(it.checkSuggest==='ok'||it.checkSuggest==='no'||it.checkSuggest==='wait')?it.checkSuggest:it&&it.suggest&&!isOpt(it)?it.suggest:null;
+ const syncWords=()=>{const it=items[idx];if(!it)return;syncLater(it);[[okBtn,'ok'],[noBtn,'no']].forEach(([b,v])=>{b.classList.toggle('suggested',sugOf(it)===v);b.querySelector('.act-sug')?.remove();if(sugOf(it)===v)b.append(el('span','opt-sug act-sug','Suggested'))});/* ORCH-5893: a pull request not merged yet: waiting (Later) is what the card suggests */[laterBtn,laterSum].forEach(b=>{const w=sugOf(it)==='wait';b.classList.toggle('suggested',w);b.classList.toggle('outline',w);b.classList.toggle('ghost',!w);b.querySelector('.act-sug')?.remove();if(w)b.append(el('span','opt-sug act-sug','Suggested'))});okBtn.querySelector('.act-word').textContent=okWord(it);noBtn.querySelector('.act-word').textContent=noWord(it);{const r=noBtn.querySelector('.ring'),want=it.kind==='check'||isList(it)?'play':'x';if(r&&r.dataset.icon!==want){r.replaceChildren(ic(want,18));r.dataset.icon=want}}
   okBtn.classList.toggle('wait',okWord(it)==='Pick one'||!!it.blocked||(isIdeas(it)&&!ideaSort(it).any));okBtn.setAttribute('aria-disabled',String(!!it.blocked));talkBtn.hidden=isList(it)||sendsBack(it)&&it.kind!=='check';thenLine(thenEl,it);/* R4 A: one Comment on every card, a result's too (ORCH-2316) */
   const own=ownAnswers(it),rn=isRun(it),only=ownOnly(it)||rn;[noBtn,okBtn].forEach(b=>{b.hidden=only});if(oneTap(it))okBtn.hidden=true;/* the answers are the buttons */if(ownOnly(it))talkBtn.hidden=true;/* a run card keeps Comment (R4 A) */ownRow.hidden=!own;/* a run card (ORCH-848) and a stuck card (ORCH-1108) answer with their own buttons */
   ownRow.replaceChildren(...(own||[]).map(a=>{const b=mk('own',null,a.label,null,()=>answerOwn(a));b.dataset.picked=a.picked;return b}));
@@ -844,7 +847,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
    row.append(el('p','swipe-idea-t',idea),seg);b.append(row)});
   b.append(el('p','meta swipe-idea-left',it.ideaWords?'Lines you do not answer stay as they are.':'Ideas you do not sort stay here for later.'));return b};
  const moreMenu=row=>{const items=[...row.children].filter(x=>x.matches('a'));if(!items.length)return;
-  const d=el('details','dropdown swipe-more'),s=el('summary','btn ghost sm','More'),mn=el('div','menu');s.setAttribute('aria-haspopup','menu');mn.setAttribute('role','menu');
+  const d=el('details','menu menu-layer swipe-more'),s=el('summary','btn ghost sm','More'),mn=el('div','menu-pop');s.setAttribute('aria-haspopup','menu');mn.setAttribute('role','menu');
   items.forEach(a=>{a.className='menu-item';a.setAttribute('role','menuitem');a.addEventListener('click',()=>{d.open=false});mn.append(a)});
   d.addEventListener('pointerdown',e=>e.stopPropagation());d.addEventListener('keydown',e=>{if(e.key==='Escape'&&d.open){e.stopPropagation();d.open=false;s.focus()}});
   d.append(s,mn);row.append(d)};/* R6 A: a result shows its pictures first */

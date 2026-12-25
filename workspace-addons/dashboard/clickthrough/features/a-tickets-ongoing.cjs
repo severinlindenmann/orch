@@ -8,7 +8,7 @@ module.exports = {
     const id = (...w) => { const out = orchAsPerson(...w, '--json'); try { return JSON.parse(out).id; } catch (e) { return (out.match(/t_[a-z0-9]+/) || [])[0]; } };
     const kept = id('ticket', 'new', 'Role: Dashboard tester');
     const repeat = id('ticket', 'new', 'Role: Morning check');
-    addonOn('automation');  // a harmless script repeat, once a month, so no planned run lands in the test
+    await addonOn('automation');  // a harmless script repeat, once a month, so no planned run lands in the test
     orchAsPerson('automation', 'script', 'add', 'morning-check', '--', 'echo', 'checked');
     orchAsPerson('automation', 'repeat', repeat, 'monthly 1 03:00', '--script', 'morning-check');
     const row = sel => page.locator(`[data-key="tree-${sel}"]:visible, [data-key="short-${sel}"]:visible`).first();

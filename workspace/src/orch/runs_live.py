@@ -70,7 +70,7 @@ STORM_AT = 20  # this many copies of one command at once are named in the reason
 DISK_STOP_GB = 5.0  # ... or while less than this much disk is free
 PACE_SECONDS = 30  # with no limit set: at most one new helper in this time, the rest wait in line
 HARD_EXTRA = 4  # most sessions over a set limit that finished tickets or check waiters may keep open
-WHERE_TO_CHANGE = "Settings > Helper > Helpers at once"
+WHERE_TO_CHANGE = "Settings > Limits > Helpers at once"
 FINISHED = ("review", "done", "dropped")
 PASTE_DELAY = 0.3
 # Windows: a tool loading MCP servers, plugins and a long resumed session, with every process start scanned,
@@ -834,8 +834,8 @@ def _queue_for_slot(
     if status in tickets.CLOSED:
         n = ref(root, tid)
         raise Refused(
-            f"No helper started: {n} is closed ({status.capitalize()}). To work on it again, open it first: "
-            f"orch ticket status {n} ready"
+            f"No helper started: {n} is closed ({tickets.STATUS_WORDS[status]}). "
+            f"To work on it again, open it first: orch ticket status {n} ready"
         )
     with runs.locked(root, tid):
         items = runs._pending_read(root, tid)
@@ -1046,12 +1046,12 @@ def input_text(items: list[dict]) -> str:
 
 COPY_MODE_CANCEL_SECONDS = 30.0  # a pane scrolled up (copy mode) this long: orch leaves copy mode itself
 HOLD_WORDS = {
-    "scrolled": "Waiting: the agent's window is scrolled up.",
-    "dialog": "Waiting: the agent's window shows a question for a person.",
-    "text": "Waiting: clear the text in the agent's window.",
-    "unreadable": "Waiting: the agent's window cannot be read right now.",
-    "nobox": "Waiting: the agent's input box isn't visible.",
-    "unsure": "Waiting: the agent's window is in a state orch cannot judge.",
+    "scrolled": "Waiting: the helper's window is scrolled up.",
+    "dialog": "Waiting: the helper's window shows a question for a person.",
+    "text": "Waiting: clear the text in the helper's window.",
+    "unreadable": "Waiting: the helper's window cannot be read right now.",
+    "nobox": "Waiting: the helper's input box isn't visible.",
+    "unsure": "Waiting: the helper's window is in a state orch cannot judge.",
 }
 _PROMPT_GLYPH = re.compile(r"^\s*[>\u276f\u203a]\s?")
 _ANSI = re.compile(r"\x1b\[([0-9;:?]*)([A-Za-z])")
@@ -1670,10 +1670,12 @@ def _check_submit(root: Path, tid: str, run: str, t: float, end, stop) -> str | 
             root,
             tid,
             f"{label} did not take the new input in its live session, so the session was closed. "
-            "The input is kept; orch starts the agent again now, one step at a time.",
+            "The input is kept; orch starts the helper again now, one step at a time.",
             f"agent:{rec['agent']}",
         )
-    _log_submit(root, tid, run, "gave up: the agent did not take the notice; input queued for a one-step run")
+    _log_submit(
+        root, tid, run, "gave up: the helper did not take the notice; input queued for a one-step run"
+    )
     if end is not None:
         end()
     return "gave_up"
@@ -1778,7 +1780,7 @@ def retry_deliver(root: Path, tid: str, run: str, memo: dict, now: float | None 
             root,
             tid,
             f"{label}'s live session could not take the new input for 3 minutes, so it was closed. "
-            "The input is kept; orch starts the agent again now, one step at a time.",
+            "The input is kept; orch starts the helper again now, one step at a time.",
             f"agent:{rec['agent']}",
         )
     _log_submit(root, tid, run, "gave up: the notice was kept back (dialog or no start) for 3 minutes")
@@ -2711,7 +2713,7 @@ def send_text(result: dict, tid: str) -> str:
         return "Sent."
     if result["state"] == "none":
         return f"Queued. Nothing is working on {tid} now; it goes in when you start it: orch run start {tid}"
-    return "Queued. It goes in when the agent is ready for it (after this step)."
+    return "Queued. It goes in when the helper is ready for it (after this step)."
 
 
 # ---------------------------------------------------------------- attach, stop, cleanup
@@ -2728,7 +2730,7 @@ def attach(root: Path, tid: str, watch: bool) -> None:
             else f"See what it does: orch run status {tid}."
         )
         raise Refused(
-            f"The agent on {tid} works one step at a time, so there is no live session to open. "
+            f"The helper on {tid} works one step at a time, so there is no live session to open. "
             f"{watch_it}{log}"
         )
     if not rec or rec.get("mode") != "live" or not session_exists(root, tid):
@@ -3340,7 +3342,7 @@ def restart_after_give_up(root: Path, tid: str, name: str) -> dict | None:
             return None  # it waits in line (ORCH-2502) and starts by itself: nothing for a person to press
         with contextlib.suppress(Exception):
             tickets.log(
-                root, tid, f"The agent could not be started again by itself: {e}. Press Continue.",
+                root, tid, f"The helper could not be started again by itself: {e}. Press Continue.",
                 f"agent:{name}",
             )  # fmt: skip
         return None

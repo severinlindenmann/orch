@@ -307,6 +307,22 @@ test('ORCH-4615: with open sub-tickets the page says how many and the closing bu
   assert.ok(nodes(c.ticketChangesEditor(list[0])).some(n => n.tag === 'button' && text(n) === 'Close it'));
 });
 
+test('ORCH-5893: a pull request not merged yet is said beside Close it, which is not the filled button; one click, no second ask', () => {
+  const hh = (...a) => Object.assign(h(...a), {append(...k) { this.children.push(...k); }});
+  const moves = [];
+  const c = {h:hh, document:{addEventListener(){}}, addEventListener(){}, array:v => Array.isArray(v) ? v : [], locks:new Set(), snapshot:false, render(){}, iconEl:n => n, tickets:() => [],
+    window:{DashHelpers:helpers, orch:{toast(){}}}, moveTicket:(...x) => moves.push(x)};
+  vm.createContext(c); vm.runInContext(ticketSrc, c); vm.runInContext(startSrc, c);
+  const view = nodes(c.ticketChangesEditor({id:'a', status:'review', unmerged:{count:1, text:'pull request #12 is not merged yet'}}));
+  assert.equal(text(view.find(n => n.attrs?.['data-key'] === 'ticket-review-unmerged')), '! Pull request #12 is not merged yet. Nobody looks after the merge once the ticket is Done.');
+  assert.ok(!view.some(n => n.tag === 'button' && /primary/.test(n.attrs.className)));
+  view.find(n => n.tag === 'button' && text(n) === 'Close it').onclick();
+  assert.equal(moves[0][1], 'done'); assert.equal(moves[0][3].kids_ok, true);
+  const merged = nodes(c.ticketChangesEditor({id:'a', status:'review'}));
+  assert.ok(!merged.some(n => n.attrs?.['data-key'] === 'ticket-review-unmerged'));
+  assert.match(merged.find(n => n.tag === 'button' && text(n) === 'Close it').attrs.className, /primary/);
+});
+
 // ---- ORCH-236 (bug hunt round 2 on the Tickets page and the ticket page)
 test('ORCH-236: the Needs you view lists exactly what the Needs you number counts', () => {
   const items = [{id:'q', status:'waiting', questions:[{id:'q1', text:'Which?'}]}, {id:'r', status:'review'},
