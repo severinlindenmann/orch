@@ -310,7 +310,8 @@ def read(
     limit: int = 200,
 ) -> list[dict]:
     """Newest first. `who`: people or helpers. `did`: also what the rules did. `before`: rows older than that
-    time (paging). Contacts lines of the orch home are merged (marked home) without doubles."""
+    time (paging). `limit` counts changes and `did` rows each for themselves, so many `did` rows never push a
+    person's change out. Contacts lines of the orch home are merged (marked home) without doubles."""
     import_past(root)
     rows, _ = _read_lines(changes_path(root))
     seen = {(r.get("at"), r.get("area"), r.get("what"), r.get("by")) for r in rows}
@@ -344,7 +345,15 @@ def read(
         out.append({**r, "who_kind": wk, "who_name": who_name(r.get("by", ""))})
     out.reverse()  # written order: the later of two lines in the same second comes first
     out.sort(key=lambda r: str(r.get("at")), reverse=True)
-    return out[: max(1, min(int(limit), 1000))]
+    top = max(1, min(int(limit), 1000))
+    taken = dict.fromkeys(KINDS, 0)
+    page = []
+    for r in out:
+        k = "did" if r["kind"] == "did" else "change"
+        taken[k] += 1
+        if taken[k] <= top:
+            page.append(r)
+    return page
 
 
 # --- areas --------------------------------------------------------------------------------------------------

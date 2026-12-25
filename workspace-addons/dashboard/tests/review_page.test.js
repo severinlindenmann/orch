@@ -568,6 +568,16 @@ test('#2385: with the core counting the stopped work, Home adds nothing of its o
   assert.deepEqual(n.review.map(t => t.id), ['t_aaaa01'], 'a stopped item is never a result to check');
   assert.ok(!c.reviewExtraRows().some(r => r.what === 'result'), 'Review lists no stopped item as "A result to check"');
 });
+test('ORCH-5711: a result the Reviewer left is listed and counted as a result to review, never as stopped work', () => {
+  const tickets = [{id:'t_aaaa05', key:'DT-5', title:'Report', status:'review', questions:[]}, {id:'t_aaaa02', key:'DT-2', title:'Docs', status:'active', questions:[]}];
+  const items = [{ticket:'t_aaaa05', question:null, stopped:'reviewer:unsure', row:'core:unsure:t_aaaa05'}, {ticket:'t_aaaa02', question:null, stopped:'helper:odd', row:'core:odd:t_aaaa02'}];
+  const c = home({settings:{}, runs:{}, services:[], review:{cards:[], answered:[]}, counts:{needs_you:{count:2, questions:0, results:1, failed:0, stopped:1, items}}}, tickets, []);
+  assert.equal(JSON.stringify(c.reviewExtraRows().map(r => [r.t.id, r.what, r.text])),
+    JSON.stringify([['t_aaaa05', 'result', 'A result to review.'], ['t_aaaa02', 'stopped', 'Work stopped. Open the ticket to see where.']]));
+  const n = helpers.needsYouFrom(c.state.counts, []);
+  assert.deepEqual([n.count, n.results, n.stopped], [2, 1, 1]);
+  assert.equal(c.needsToday().results, 1); assert.equal(c.needsToday().count, 2, 'the number itself stays');
+});
 test('ORCH-1108: a stuck card\'s buttons do what Home\'s do; a row that is gone, changed or without that button does nothing', async () => {
   const c = stuckHome(), api = c.reviewApi(), stuck = (await api.stack()).filter(x => x.card.kind === 'stuck');
   const card = t => stuck.find(x => x.ticket === t), press = (t, picked, extra = {}) => api.answer({id:card(t).id, digest:card(t).digest, verdict:'ok', picked, ...extra});

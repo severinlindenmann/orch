@@ -465,7 +465,7 @@ def test_invalid_output_session_does_not_end_run(proj, run, monkeypatch, sid, pa
     ticket = tickets.load(proj, tid)
     assert not ticket.get("sessions")
     if parsed:
-        assert "Skipped recording an invalid agent session id." in json.dumps(ticket)
+        assert "Skipped recording an invalid session id." in json.dumps(ticket)
 
 
 def test_failure_text_skips_the_codex_stdin_notice_and_reads_its_error():
@@ -633,6 +633,29 @@ def test_a_wrapper_crash_mid_loop_leaves_no_claim_and_no_working(proj, run, monk
         runs.wrap(proj, rec["run"], tid, "codex", ["codex"])
     assert runs.read(proj, tid) is None  # the claim went with the wrapper
     assert tickets.load(proj, tid)["status"] != "active"  # and the ticket is not left Working
+
+
+@pytest.mark.parametrize("got_going", [True, False])
+def test_a_stop_on_the_usage_limit_is_said_once_in_orchs_words(proj, run, monkeypatch, got_going):
+    """ORCH-5711: the tool's raw words (with its Upgrade link), the limit line and "The helper stopped before
+    the work was finished" stood under each other for one stop."""
+    said = "You've hit your usage limit. Upgrade: https://x.invalid"
+    out = json.dumps({"type": "result", "is_error": True, "result": said})
+    monkeypatch.setattr(runs, "_on_term", lambda *a: None)
+    monkeypatch.setattr(runs, "_run_turn", lambda *a, **k: (1, out))
+    tid = _ticket_with_check(proj, run)
+    if got_going:  # it goes on with an earlier conversation
+        tickets.record_session(proj, tid, "claude", "f88ec2ca-0930-42dd-9d5e-00fbbd59067d", runs.host())
+    rec = runs.claim(proj, tid, "human:t", "claude", "oneshot")
+    assert runs.wrap(proj, rec["run"], tid, "claude", ["claude"], resumed=got_going) == 1
+    t = tickets.load(proj, tid)
+    texts = [h["text"] for h in t["history"]]
+    line = "Stopped on the usage limit; it continues by itself in about an hour."
+    assert texts.count(line) == 1
+    assert not any("Upgrade" in x or "stopped with an error" in x or x == tickets.STOPPED_TEXT for x in texts)
+    assert t["status"] == ("ready" if got_going else "waiting")
+    if not got_going:
+        assert t["waiting_on"]["ref"] == line
 
 
 GO_ON = "Model moved up to Opus. Go on with the ticket."

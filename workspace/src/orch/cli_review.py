@@ -432,6 +432,16 @@ def plain_title(text, title: str) -> str:
     return first[:200] or re.split(r"[\\/]", title.strip())[-1][:200]
 
 
+def _spaced_path(root: Path, tail: str, tid: str | None) -> bool:
+    """Is this text with a space in it a file's path, not words of a title that end in a file name? Yes for a
+    full path (a workspace in "OneDrive - Firma" has a space in every one) and for a file that is there."""
+    if os.path.isabs(tail) or re.match(r"[A-Za-z]:[\\/]", tail):
+        return True
+    if tid and tail.startswith("artifacts/") and (tickets.artifacts_path(root, tid) / tail[10:]).is_file():
+        return True
+    return (Path(root) / tail).is_file()
+
+
 def _option(root: Path, spec: str, tid: str | None = None) -> dict:
     ident, eq, rest = spec.partition("=")
     if not eq or not ident.strip() or not rest.strip():
@@ -440,7 +450,8 @@ def _option(root: Path, spec: str, tid: str | None = None) -> dict:
     drive = re.fullmatch(r"(.*):([A-Za-z])", title)
     if drive and tail[:1] in ("\\", "/"):  # a Windows full path, C:\x\a.png: the colon after C is the path's
         title, tail = drive.group(1), f"{drive.group(2)}:{tail}"
-    if title and Path(tail).suffix.lower() in review.FILE_TYPES and " " not in tail.strip():
+    is_file = Path(tail).suffix.lower() in review.FILE_TYPES
+    if title and is_file and (" " not in tail.strip() or _spaced_path(root, tail.strip(), tid)):
         out = {
             "id": ident.strip(),
             "title": title.strip(),
@@ -788,10 +799,11 @@ def _answered_tickets(root: Path, limit: int | None, out: list[dict]):
         yield t
 
 
-def _answered(root: Path, limit: int | None = None) -> list[dict]:
-    """Every answered card question, newest first; with `limit` only the newest `limit`."""
+def _answered(root: Path, limit: int | None = None, only: str | None = None) -> list[dict]:
+    """Every answered card question, newest first; with `limit` only the newest `limit`, with `only` those of
+    that ticket."""
     out: list[dict] = []
-    for stored in _answered_tickets(root, limit, out):
+    for stored in _answered_tickets(root, limit, out) if only is None else [tickets.load(root, only)]:
         t = history.shown_json(root, stored)
         if t.get("general") is True or not isinstance(t.get("id"), str):
             continue
@@ -938,6 +950,8 @@ def _also_waiting(root: Path, cards: list[dict], items: list[dict], space: str |
     """The items of the needs-you number (_needs_you) whose ticket has no card:
     [{ticket, ticket_key, ticket_title, what, text}], what = start, stopped, result or question.
     space (ORCH-4412): None = the items outside Spaces, 'all' = every item, else only that Space's."""
+    from orch import counts
+
     if space != "all":
         sid = spaces.resolve(root, space)["id"] if space else None
         items = [i for i in items if i.get("space") == sid]
@@ -951,7 +965,7 @@ def _also_waiting(root: Path, cards: list[dict], items: list[dict], space: str |
             "start"
             if i.get("start")
             else "stopped"
-            if i.get("stopped")
+            if counts.work_stopped(i)
             else "question"
             if i.get("question")
             else "result"
