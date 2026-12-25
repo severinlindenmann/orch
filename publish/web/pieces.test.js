@@ -204,6 +204,53 @@ test("worker: answers the player and the download, asks the page again after a s
   assert.equal((await w.get(`/f/f_abc/open/${CODE}/play`, { range: `bytes=${N}-` })).status, 416);
 });
 
+test("reader: a silent line is cut and dialled again; a server error is no replaced file", async () => {
+  const { file } = await O.open(blob.slice(0, O.FIRST), blob.length, LINK);
+  const s = server(blob);
+  const first = [
+    async () => new Response(new ReadableStream({}), { status: 206, headers: { "content-range": `bytes ${file.at}-${blob.length - 1}/${blob.length}` } }),
+    () => new Promise(() => {}),
+    async () => new Response("", { status: 500 }),
+  ];
+  const ask = (a, b, signal) => (first.length ? first.shift()() : s.ask(a, b, signal));
+  assert.equal(sha(await read(O.reader(file, ask, 0, N - 1, { waits: [1, 1, 1], silent: 30 }))), v.three_pieces.content_sha256);
+  const down = O.reader(file, async () => new Response("", { status: 500 }), 0, N - 1, { waits: [1] });
+  await assert.rejects(read(down), /busy/);
+});
+
+test("worker: says whether a download still runs, and says so when it cannot start", async () => {
+  const { file } = await O.open(blob.slice(0, O.FIRST), blob.length, LINK);
+  const w = runWorker(server(blob).ask);
+  const said = [];
+  const p = page("p1", "https://p.example/f/f_abc", { code: CODE, id: "f_abc", type: "", name: "a.zip", file }, said);
+  w.clients.push(p);
+  const live = () => { w.on.message({ source: p, data: { orch: 1, here: CODE }, ports: [] }); return said.at(-1).live; };
+  assert.equal(live(), false);
+  const r = await w.get(`/f/f_abc/open/${CODE}/save`, {}, "p1");
+  assert.equal(live(), true);
+  await r.arrayBuffer();
+  await new Promise((ok) => setTimeout(ok, 5));
+  assert.equal(live(), false);
+  const lost = [];
+  const w2 = runWorker(server(blob).ask);
+  w2.clients.push(page("p1", "https://p.example/f/f_abc", null, lost));
+  assert.equal((await w2.get(`/f/f_abc/open/${CODE}/save`, {}, "p1")).status, 404);
+  await new Promise((ok) => setTimeout(ok, 5));
+  assert.equal(lost.at(-1).failed, "line");
+});
+
+test("worker: a file replaced while it plays is said once, and the player gets no more", async () => {
+  const { file } = await O.open(blob.slice(0, O.FIRST), blob.length, LINK);
+  const w = runWorker(server(seal(big, "x", "video/mp4", LINK, crypto.randomBytes(32), crypto.randomBytes(12))).ask);
+  const said = [];
+  w.clients.push(page("p1", "https://p.example/f/f_abc", { code: CODE, id: "f_abc", type: "video/mp4", name: "a.mp4", file }, said));
+  const r = await w.get(`/f/f_abc/open/${CODE}/play`, { range: "bytes=0-" }, "p1");
+  await assert.rejects(r.arrayBuffer());
+  await new Promise((ok) => setTimeout(ok, 5));
+  assert.deepEqual(said.filter((m) => m.failed).map((m) => m.failed), ["changed"]);
+  assert.equal((await w.get(`/f/f_abc/open/${CODE}/play`, { range: "bytes=0-" }, "p1")).status, 410);
+});
+
 test("worker: takes a file only from its own page, and plays no type a browser runs as a page", async () => {
   const { file } = await O.open(blob.slice(0, O.FIRST), blob.length, LINK);
   const w = runWorker(server(blob).ask);
@@ -220,3 +267,4 @@ test("worker: takes a file only from its own page, and plays no type a browser r
   assert.equal(r.headers.get("content-length"), "2");
   assert.ok(Buffer.from(await r.arrayBuffer()).equals(Buffer.from(big.subarray(0, 2))));
 });
+require("../../relay/web/frame.test.js"); // the relay reads the same format; no other CI step runs its test

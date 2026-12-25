@@ -91,8 +91,8 @@ def test_the_vectors_in_pieces_open_and_bad_ones_are_refused():
 
 
 def test_a_replaced_file_is_locked_with_a_fresh_key(proj, run, pub):
-    """ORCH-5321: the link stays, but no key and number pair is ever used for two contents: a new inner key and
-    a new number for it at every upload, also when the very same file is shared again."""
+    """ORCH-5321: the link stays, but no key and number pair is ever used for two contents: a new inner key
+    and a new number for it at every upload, also when the very same file is shared again."""
     connect(run, pub)
 
     def put(m, q, body):
@@ -115,22 +115,19 @@ def test_a_replaced_file_is_locked_with_a_fresh_key(proj, run, pub):
     assert len({gcm.decrypt(b[4:16], b[16:64], b"OPF2") for b in blobs}) == 3  # the inner keys
 
 
-def test_an_older_server_gets_the_older_format_until_it_says_more(proj, run, pub):
+def test_an_older_server_gets_the_older_format(proj, run, pub):
+    """ORCH-5321: what the server says at this share counts, after an update and after a step back."""
     connect(run, pub)
-    formats = pub.me.pop("file_formats")
-    kept = proj / ".orch/secrets/publish.json"
-    kept.write_text(
-        json.dumps({k: v for k, v in json.loads(kept.read_text()).items() if k != "file_formats"})
-    )
     (proj / "a.txt").write_bytes(b"hello")
-    old = json.loads(run("publish", "file", "a.txt", "--json")[1])
-    assert pub.files[old["id"]][:4] == b"OPF1"
-    pub.me["file_formats"] = formats  # the server was updated: the next share counts at once
-    new = json.loads(run("publish", "file", "a.txt", "--json")[1])
-    assert pub.files[new["id"]][:4] == b"OPF2"
-    asked = [c for c in pub.calls if c[1] == "/v1/whoami"]
-    run("publish", "file", "a.txt")
-    assert [c for c in pub.calls if c[1] == "/v1/whoami"] == asked  # known now: not asked again
+
+    def shared():
+        return pub.files[json.loads(run("publish", "file", "a.txt", "--json")[1])["id"]][:4]
+
+    assert shared() == b"OPF2"
+    formats = pub.me.pop("file_formats")
+    assert shared() == b"OPF1"
+    pub.me["file_formats"] = formats
+    assert shared() == b"OPF2"
 
 
 def test_the_time_limit_of_an_upload_counts_per_piece_not_for_the_whole_file():

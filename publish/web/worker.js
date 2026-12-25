@@ -33,6 +33,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = { rangeOf,
 
 if (typeof ServiceWorkerGlobalScope !== "undefined") {
   const files = new Map(); // code -> {id, name, type, file}
+  const saving = new Set(); // codes of the downloads this worker is writing now
 
   self.addEventListener("install", () => self.skipWaiting());
   self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
@@ -48,7 +49,9 @@ if (typeof ServiceWorkerGlobalScope !== "undefined") {
 
   self.addEventListener("message", (e) => {
     const m = e.data;
-    if (!m || m.orch !== 1) return; // a "still here" from the page needs no answer: the message itself keeps the worker up
+    if (!m || m.orch !== 1) return;
+    // the page says "still here" now and then: that keeps the worker up, and the answer says whether a download still runs
+    if (m.here && e.source) e.source.postMessage({ orch: 1, code: m.here, live: saving.has(m.here) });
     if (m.open) {
       const ok = !!take(e.source, m.open);
       if (e.ports[0]) e.ports[0].postMessage({ ok });
@@ -76,18 +79,23 @@ if (typeof ServiceWorkerGlobalScope !== "undefined") {
 
   async function answer(req, id, code, what, clientId) {
     const known = await find(id, code, clientId);
-    const none = (status) => new Response("", { status, headers: { "cache-control": "no-store" } });
-    if (!known || (what === "play" && !PLAY.test(known.type))) return none(404);
-    const { file } = known;
-    const range = what === "play" ? rangeOf(req.headers.get("range"), file.size) : null;
-    if (range === false) return new Response("", { status: 416, headers: { "content-range": "bytes */" + file.size } });
-    const [from, to] = range || [0, file.size - 1];
     const tell = async (msg) => {
-      if (what !== "save") return;
       for (const c of await self.clients.matchAll({ type: "window", includeUncontrolled: true })) {
         if (isPage(c, id)) c.postMessage({ orch: 1, code, ...msg });
       }
     };
+    const none = (status) => {
+      if (what === "save") tell({ failed: status === 410 ? "changed" : "line" });
+      return new Response("", { status, headers: { "cache-control": "no-store" } });
+    };
+    if (!known || (what === "play" && !PLAY.test(known.type))) return none(404);
+    if (known.gone) return none(410); // replaced meanwhile: a player would ask again and again
+    const { file } = known;
+    const range = what === "play" ? rangeOf(req.headers.get("range"), file.size) : null;
+    if (range === false) return new Response("", { status: 416, headers: { "content-range": "bytes */" + file.size } });
+    const [from, to] = range || [0, file.size - 1];
+    const over = (msg) => { saving.delete(code); if (what === "save") tell(msg); };
+    if (what === "save") saving.add(code);
     const pieces = OPF2.reader(file, (a, b, signal) =>
       fetch("/f/" + id + "/blob", { cache: "no-store", credentials: "omit", signal, headers: { Range: "bytes=" + a + "-" + b } }), from, to);
     let sent = 0;
@@ -95,16 +103,18 @@ if (typeof ServiceWorkerGlobalScope !== "undefined") {
       async pull(c) { // one piece at a time, only when the player or the disk takes more
         try {
           const b = await pieces.next();
-          if (b === null) { c.close(); tell({ done: true }); return; }
+          if (b === null) { c.close(); over({ done: true }); return; }
           c.enqueue(b);
           sent += b.length;
-          tell({ sent });
+          if (what === "save") tell({ sent });
         } catch (e) {
           c.error(e);
-          tell({ failed: e.message === OPF2.CHANGED ? "changed" : "line" });
+          if (e.message === OPF2.CHANGED) known.gone = true;
+          if (what === "play" && known.gone) tell({ failed: "changed" });
+          over({ failed: known.gone ? "changed" : "line" });
         }
       },
-      cancel() { pieces.stop(); tell({ failed: "stopped" }); },
+      cancel() { pieces.stop(); over({ failed: "stopped" }); },
     });
     const h = {
       "content-type": what === "play" ? known.type : "application/octet-stream",

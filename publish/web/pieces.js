@@ -70,12 +70,18 @@ const OPF2 = (function () {
     let stopped = false;
     let ctl = null;
     const at = (n) => Math.min(file.at + n * (PIECE + TAG), file.total);
+    // a line that went silent (the phone changed networks) neither answers nor ends: cut it, next() dials again
+    function timed(p) {
+      let t;
+      const late = new Promise((_, no) => { t = setTimeout(() => { ctl.abort(); no(new Error("the line is silent")); }, o.silent || 45000); });
+      return Promise.race([p, late]).finally(() => clearTimeout(t));
+    }
     async function connect() {
       ctl = new AbortController();
-      const res = await ask(at(i), at(last + 1) - 1, ctl.signal);
+      const res = await timed(ask(at(i), at(last + 1) - 1, ctl.signal));
       if (res.status !== 206) {
         ctl.abort();
-        const e = new Error(res.status === 503 || res.status === 429 || res.status === 502 || res.status === 504 ? "busy" : CHANGED);
+        const e = new Error(res.status >= 500 || res.status === 429 || res.status === 408 ? "busy" : CHANGED);
         e.gone = e.message === CHANGED;
         throw e;
       }
@@ -93,7 +99,7 @@ const OPF2 = (function () {
     async function locked(n) {
       if (!body) await connect();
       while (have < n) {
-        const r = await body.read();
+        const r = await timed(body.read());
         if (r.done) throw new Error("the line broke");
         left.push(r.value);
         have += r.value.length;

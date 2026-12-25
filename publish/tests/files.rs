@@ -375,7 +375,7 @@ async fn files_page_csp_allows_previews_but_no_inline_or_eval() {
     for part in [
         "script-src 'self';",
         "img-src 'self' data: blob: https:",
-        "media-src blob:",
+        "media-src 'self' blob:;",
         "frame-src 'self' blob:",
         "object-src 'none'",
         "base-uri 'none'",

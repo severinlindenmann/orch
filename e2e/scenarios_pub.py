@@ -482,8 +482,9 @@ def _p12(e, browser_half, mb):
 
     e.connect_publish("Deck")
     ws = e.ws("Deck")
-    data = os.urandom(1024) * (mb * 1024)
-    f = e.tmp / "p12-deck.bin"
+    video = os.environ.get("E2E_SHARE_FILE")  # a real video by hand: how soon it starts and skips (ORCH-5321)
+    data = Path(video).read_bytes() if video else os.urandom(1024) * (mb * 1024)
+    f = e.tmp / f"p12-deck{Path(video).suffix if video else '.bin'}"
     f.write_bytes(data)
     rc, out, err = e.addon_add(ws, "dashboard")
     check(rc == 0, f"addon add dashboard: {(err or out)[-300:]}")
@@ -502,6 +503,7 @@ def _p12(e, browser_half, mb):
     check(row["size"] == len(data) and 29.9 < left.total_seconds() / 86400 <= 30, f"the list shows {row['size']} bytes, {left} left")
     check(got["status"].endswith("It works for 30 days."), got["status"])
     check(got["note"], "the file page does not show the note")
+    check(got["saved"] == hashlib.sha256(data).hexdigest(), "the downloaded file differs from the picked one")
     _, fid, key = link_parts(got["link"])
     head, body = open_blob(http("GET", f"{e.pub.url}/f/{fid}/blob").body, key)
     check(body == data and head.get("note") == "Slides for Monday", "the shared file differs from the picked one")
@@ -509,4 +511,4 @@ def _p12(e, browser_half, mb):
     check(got["choices"] == want and got["extend"] == [w + " from today" for w in want], f"{got['choices']} {got['extend']}")
     check(not got["errors"] and not got["hscroll"], f"page errors {got['errors'][:2]}, scrolls sideways {got['hscroll']}")
     check(not list((ws / ".orch" / "run" / "share").iterdir()), "a copy of the shared file was left behind")
-    return f"{mb} MB from the dashboard, 30 days, note on the file page"
+    return f"{len(data) >> 20} MB from the dashboard, 30 days, note on the file page, same bytes downloaded {got.get('video') or ''}"

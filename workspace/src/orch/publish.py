@@ -334,18 +334,11 @@ def file_limit(root: Path | None, size: int = 0) -> int:
 
 
 def _seal(root: Path, content: bytes, name: str, mime: str, key: bytes | None, note: str | None):
-    """The blob to upload, in pieces when the server takes that. What the server last said is kept in
-    publish.json; until it says so it is asked at each share, so an updated server counts at once (ORCH-5321)."""
-    from orch import skillrender
-
-    def known() -> bool:
-        cfg = net.read_json(net.secrets_dir(root) / "publish.json", {})
-        formats = cfg.get("file_formats") if isinstance(cfg, dict) else None
-        return isinstance(formats, list) and MAGIC2.decode() in formats
-
-    if not known():
-        skillrender.remember_rights(root, _api(root, "GET", "/v1/whoami"))
-    if known():
+    """The blob to upload, in pieces when the server takes that (ORCH-5321). Asked at each share and not kept:
+    a server that was updated, or set back to an older version, counts at once."""
+    who = _api(root, "GET", "/v1/whoami")
+    formats = who.get("file_formats") if isinstance(who, dict) else None
+    if isinstance(formats, list) and MAGIC2.decode() in formats:
         return SealedPieces(content, name, mime, key=key, note=note)
     return Sealed(content, name, mime, key=key, note=note)
 

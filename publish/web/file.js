@@ -421,27 +421,32 @@ if (typeof document !== "undefined") {
 
     // ---- the service worker (web/worker.js): plays and saves an OPF2 file without loading all of it first ----
     const shared = new Map(); // code -> what the worker needs; it asks again when the browser stopped it in between
-    const saves = new Map(); // code -> called with what the worker says about a download
+    const heard = new Map(); // code -> called with what the worker says about a download or the player
     const code = () => btoa(String.fromCharCode.apply(null, crypto.getRandomValues(new Uint8Array(16)))).replace(/\+/g, "-").replace(/\//g, "_").slice(0, 22);
     // the worker once it looks after this page, or null: private windows, browsers inside apps, a forced reload
     let ready = null;
+    let patience = 5000;
     function worker() {
-      if (ready) return ready;
       const sw = navigator.serviceWorker;
-      if (!sw) return (ready = Promise.resolve(null));
-      ready = (async function () {
+      if (!sw) return Promise.resolve(null);
+      // the first call waits 5 s at most, later ones hardly: a slow first load is there for the next press
+      if (!ready) ready = (async function () {
         sw.addEventListener("message", function (e) {
           const m = e.data;
           if (!m || m.orch !== 1 || !e.source || !/\/f\/worker\.js$/.test(e.source.scriptURL || "")) return;
           if (m.need && e.ports[0]) e.ports[0].postMessage(shared.get(m.need) || null);
-          else if (saves.has(m.code)) saves.get(m.code)(m);
+          else if (heard.has(m.code)) heard.get(m.code)(m);
         });
         await sw.register("/f/worker.js", { scope: "/f/", updateViaCache: "none" });
         if (!sw.controller) await new Promise((ok) => sw.addEventListener("controllerchange", ok, { once: true }));
         return sw;
       })().catch(() => null);
-      ready = Promise.race([ready, new Promise((ok) => setTimeout(ok, 5000, null))]);
-      return ready;
+      return Promise.race([ready, new Promise((ok) => setTimeout(function () { patience = 300; ok(null); }, patience))]);
+    }
+    // A word now and then keeps the browser from stopping the worker while a file plays or is saved.
+    function here(c) {
+      const w = navigator.serviceWorker.controller;
+      if (w) w.postMessage({ orch: 1, here: c });
     }
     // The address the worker answers for this file, or "" when it did not take it.
     async function handOver(r, id, type, what) {
@@ -457,6 +462,7 @@ if (typeof document !== "undefined") {
       });
       if (!(await took)) return "";
       shared.set(c, open);
+      if (what === "play") setInterval(here, 10000, c);
       return "/f/" + encodeURIComponent(id) + "/open/" + c + "/" + what;
     }
 
@@ -661,6 +667,7 @@ if (typeof document !== "undefined") {
           const s = Math.round(v.duration);
           if (isFinite(s)) info(Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"));
         });
+        if (r.play) heard.set(r.play.split("/")[4], function (m) { if (m.failed) { r.replaced = true; fail(""); } });
         v.addEventListener("error", function () {
           fail(k.kind === "video" ? "This browser can’t play this video. Download the file to watch it."
             : "This browser can’t play this sound. Download the file to listen to it.");
@@ -759,12 +766,16 @@ if (typeof document !== "undefined") {
       const c = url.split("/")[4];
       const f = document.createElement("iframe");
       f.hidden = true;
-      // a message now and then keeps the browser from stopping the worker while a slow download runs
-      const alive = setInterval(function () { const w = navigator.serviceWorker.controller; if (w) w.postMessage({ orch: 1, here: c }); }, 10000);
+      let alive = 0;
       try {
         await new Promise(function (ok, no) {
-          saves.set(c, function (m) {
-            if (m.sent) progress(m.sent, r.size);
+          let quiet = 0; // times the worker did not say it still writes this download: the browser stopped it, it can't go on
+          let last = Date.now();
+          const beat = function () { last = Date.now(); here(c); };
+          alive = setInterval(function () { if (++quiet > 3) no(new Error("line")); else beat(); }, 10000);
+          heard.set(c, function (m) {
+            if (m.sent || m.live) quiet = 0;
+            if (m.sent) { progress(m.sent, r.size); if (Date.now() - last > 5000) beat(); } // timers are slow in a hidden tab
             if (m.done) ok();
             if (m.failed) no(new Error(m.failed));
           });
@@ -773,7 +784,7 @@ if (typeof document !== "undefined") {
         });
       } finally {
         clearInterval(alive);
-        saves.delete(c);
+        heard.delete(c);
         shared.delete(c);
         const w = navigator.serviceWorker.controller;
         if (w) w.postMessage({ orch: 1, close: c });
@@ -783,7 +794,7 @@ if (typeof document !== "undefined") {
     }
     // status: the line at the bottom; meta: the line under the name (also on phones), it shows how far it is.
     let saving = false;
-    async function download(r, status, meta) {
+    async function download(r, status, meta, more) {
       const name = String(r.header.name || "file").replace(/[\\/]/g, "_");
       if (r.bundle) { saveBlob(zipStore(r.bundle.files), name + ".zip"); status.textContent = DOWNLOADED; return; }
       if (r.parts || (r.content && r.content.length === r.size)) {
@@ -794,13 +805,13 @@ if (typeof document !== "undefined") {
       if (saving) return;
       saving = true;
       const was = meta.textContent;
-      const say = function (text) { status.textContent = text; meta.textContent = text; };
-      const progress = function (got, all) { meta.textContent = "Downloading " + Math.floor((got / all) * 100) + "% · " + ofSize(got, all); };
+      const say = function (text) { status.textContent = text; meta.textContent = text; more(); };
+      const progress = function (got, all) { meta.textContent = Math.floor((got / all) * 100) + "% · " + ofSize(got, all) + " downloaded"; }; // the percent first: a phone cuts the rest
       status.textContent = "Downloading. Keep this page open.";
       progress(0, r.size || 1);
       try {
         if (!(await saveStream(r, progress))) {
-          if (tooBigHere(r)) { say(OTHER_BROWSER); return; }
+          if (tooBigHere(r) && !(await worker())) { say(OTHER_BROWSER); return; } // Safari has one: it collects
           const parts = [];
           await collect(r, ask, (b) => parts.push(new Blob([b])), progress);
           saveBlob(new Blob(parts, { type: "application/octet-stream" }), name);
@@ -826,10 +837,12 @@ if (typeof document !== "undefined") {
       status.setAttribute("role", "status");
       const infoEl = el("span", "pf-info");
       const meta = el("span", "pf-meta", [size(r.size), expiryLabel(expires)].filter(Boolean).join(" · "));
+      // on phones the lines at the top and the bottom are hidden or cut: File info opens them, so a message is read whole
+      const more = function () { if (!page.classList.contains("info-open")) info.click(); };
       const dl = button("down", r.bundle ? "Download files" : "Download", "pf-btn");
       dl.id = "download";
       dl.setAttribute("aria-label", r.bundle ? "Download files" : "Download");
-      dl.addEventListener("click", function () { download(r, status, meta); });
+      dl.addEventListener("click", function () { download(r, status, meta, more); });
       const copy = copyButton("Copy link", () => location.href);
       copy.classList.add("pf-btn");
       copy.id = "copy-link";
@@ -882,14 +895,19 @@ if (typeof document !== "undefined") {
         const card = el("div", "card other-card");
         const ic = el("div", "file-icon");
         ic.innerHTML = ICONS.file;
-        const big = button("down", "Download file", "primary");
-        big.addEventListener("click", function () { download(r, status, meta); });
+        const other = why === OTHER_BROWSER; // the way on is the link in another browser, not a download that can't work
+        const big = other ? copyButton("Copy link", () => location.href)
+          : why === REPLACED ? el("button", "", "Try again") : button("down", "Download file");
+        big.className = "primary";
+        if (why === REPLACED) big.addEventListener("click", function () { location.reload(); });
+        else if (!other) big.addEventListener("click", function () { download(r, status, meta, more); });
         card.append(ic, el("h2", "", name), el("p", "", what + " · " + size(r.size)), el("p", "no-preview", why), big);
         box.appendChild(card);
         return box;
       }
       let full = null;
       const pane = preview(r, k, name, function (t) { infoEl.textContent = t; }, function (why) {
+        if (r.replaced) why = REPLACED;
         if (!pane.isConnected) return;
         if (pane.classList.contains("full")) full.click(); // leave full screen first
         full.remove();
@@ -920,11 +938,11 @@ if (typeof document !== "undefined") {
     async function load(r, k, progress) {
       const need = needs(k.kind);
       r.content = new Uint8Array(0);
+      if (need !== "text" && tooBigHere(r) && !(await worker())) { r.why = OTHER_BROWSER; return { kind: "", ext: k.ext }; }
       if (need === "none") return k;
       if (need === "stream") {
         r.play = await handOver(r, r.id, MIME[k.ext], "play");
         if (r.play) return k;
-        if (tooBigHere(r)) { r.why = OTHER_BROWSER; return { kind: "", ext: k.ext }; }
         return loadParts(r, k, progress);
       }
       const n = need === "text" ? Math.min(r.size, TEXT_CAP + 1) : r.size;

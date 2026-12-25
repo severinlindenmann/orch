@@ -639,7 +639,7 @@ What the page loads (ORCH-5321, files in pieces; a link from before loads whole)
   asks the page again. It answers only the page's own random address, for sound and video types only.
 - **Text, code, tables:** the first 1 MB. **No preview:** nothing before Download is pressed.
 - **Pictures, PDF, web pages:** the whole file, with "Loading 45 of 120 MB" from 8 MB on.
-- **Download** shows "Downloading 45% · 203 of 450 MB" under the name. Chrome, Edge and Firefox write straight to the
+- **Download** shows "45% · 203 of 450 MB downloaded" next to the name. Chrome, Edge and Firefox write straight to the
   disk; the page must stay open. Safari collects the pieces first and then saves them.
 - **No service worker** (private windows, a forced reload): the page collects the pieces, with progress. In a browser
   inside an app on a phone (no worker there), a file over 100 MB says "Open this link in Safari or Chrome."
