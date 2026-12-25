@@ -12,6 +12,7 @@ import re
 import sys
 import tempfile
 import time
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -812,6 +813,7 @@ def _answered(root: Path, limit: int | None = None) -> list[dict]:
                     "card": q.get("card") or {},
                     "shown": q.get("shown"),
                     "decision": q["decision"],
+                    **({"ideas": q["ideas"]} if isinstance(q.get("ideas"), list) else {}),
                 }
             )
     out.sort(key=lambda e: (e["at"] or "", e["id"]), reverse=True)
@@ -827,6 +829,10 @@ def _week(args, root: Path) -> None:
         f"{w['missed_deadlines']} missed deadline{'' if w['missed_deadlines'] == 1 else 's'}.\n"
         "Next: if these grow, answer Quick look cards one at a time: orch review list --group quick",
     )
+
+
+def _set_name(card: dict) -> str:
+    return " ".join(str(card.get("group") or "").split())
 
 
 def _list(args, root: Path) -> None:
@@ -857,6 +863,8 @@ def _list(args, root: Path) -> None:
         if not group:  # each Space's number as its Review tab says it, what has no card too
             in_spaces = dict(needs_you.get("spaces") or {})
     n = len(cards)
+    # ORCH-5058: the set a helper named (orch ask --group), said beside its cards when two or more of it wait
+    sets = Counter(_set_name(c).lower() for c in cards)
     lines, lane = [], None
     for c in cards:  # grouped as on the Review page (ORCH-5059): Work waits, Look at the result, Can wait
         ck, waits = c.get("card_kind") or {}, c.get("waits") or {}
@@ -864,6 +872,7 @@ def _list(args, root: Path) -> None:
             lane = waits.get("group")
             lines.append(waits.get("name") or cardkinds.LANES.get(ck.get("lane"), ""))
         name = ck.get("name") or c["kind"]
+        of = _set_name(c)
         holds = f"  ({waits['holds']})" if waits.get("holds") else ""
         same = (
             sum((x.get("joint") or {}).get("key") == c["joint"]["key"] for x in cards) if "joint" in c else 0
@@ -871,7 +880,8 @@ def _list(args, root: Path) -> None:
         joint = f"  (1 of {same} with the same words)" if same > 1 else ""  # ORCH-5197: one card on the page
         lines.append(
             f"  {c['ticket_key'] or c['ticket']}  {c['key']}  [{name}]  {c['card'].get('title', '')}"
-            f"{holds}{joint}"
+            + (f"  (set: {of})" if of and sets[of.lower()] > 1 else "")
+            + f"{holds}{joint}"
         )
     where = f" in {attention.GROUPS[group]}" if group else ""
     # ORCH-3569: the Review page lists everything the one needs-you number counts; what has no card (a
@@ -1142,9 +1152,10 @@ def _link(args, root: Path) -> None:
 
 
 def _tend(args, root: Path) -> None:
-    from orch import reviewer
+    from orch import ownpasses, reviewer
 
-    res = reviewer.run(root, dry_run=args.dry_run)
+    with ownpasses.one(root, "reviewer", 30.0):  # orch's own pass waits its turn (ORCH-5761)
+        res = reviewer.run(root, dry_run=args.dry_run)
     _out(args, res, reviewer.text(res, args.dry_run))
 
 

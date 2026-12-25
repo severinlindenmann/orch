@@ -810,3 +810,112 @@ def test_a_burst_of_waiting_jobs_older_than_a_day_is_no_finding():
     old, new = {"n": 38, "at": "2026-11-16T02:00:00+00:00"}, {"n": 25, "at": "2026-11-17T02:00:00+00:00"}
     assert de.recent_peak({"2026-11-16": old, "2026-11-17": new}, T) == new
     assert de.recent_peak({"2026-11-16": old}, T) is None
+
+
+# ---------------------------------------------------------------- branch not read, refused starts (ORCH-5041)
+
+
+class NoBranch(FakeGH):
+    """GitHub answers everything but the name of the default branch (while down)."""
+
+    def __init__(self):
+        super().__init__()
+        self.asked, self.down = [], True
+
+    def branch(self):
+        if self.down:
+            raise Refused("operation timed out")
+        return B
+
+    def runs(self, branch):
+        self.asked.append(branch)
+        return super().runs(branch)
+
+
+def test_a_branch_that_cannot_be_read_is_the_one_of_the_last_good_pass(proj, role, starts):
+    gh = NoBranch()
+    gh.down = False
+    _pass(proj, gh)
+    gh.down = True
+    gh.runs_ = [
+        ghrun("ci", "push", "failure", "2026-11-17T11:00:00Z", 42),
+        ghrun("e2e", "push", "failure", "2026-11-17T11:00:00Z", 43, branch="main"),
+    ]
+    gh.prs_ = [_pr(1, mergeable="CONFLICTING")]
+    res = _pass(proj, gh, "2026-11-17T12:00:00Z")
+    assert gh.asked == [B, B] and res["survey"]["branch"] == B
+    assert "Branch ci run is red on develop" in [t["title"] for t in _made(proj)]
+    assert "the default branch could not be read, develop of the last good pass was checked" in res["note"]
+    assert "red runs on develop: ci branch" in res["note"] and "PR 1 conflicts with develop" in res["note"]
+    assert "main" not in res["note"]
+    # a failed read never replaces the stored name, and another repository's name is not used
+    assert de.read_state(proj)["default_branch"] == {"repo": "acme/app", "name": B}
+    gh.repo = "acme/other"
+    assert _pass(proj, gh, "2026-11-17T15:00:00Z")["survey"]["branch"] is None
+
+
+def test_no_branch_finding_when_the_default_branch_was_never_read(proj, role, starts):
+    gh = NoBranch()
+    gh.runs_ = [
+        ghrun("ci", "push", "failure", "2026-11-17T07:00:00Z", 42, branch="main"),
+        ghrun("ci", "push", "failure", "2026-11-17T07:00:00Z", 43, branch=None),
+        ghrun("ci", "pull_request", "success", "2026-11-17T08:00:00Z", 7, branch="feat/a", attempt=2),
+    ]
+    gh.prs_ = [_pr(1, mergeable="CONFLICTING")]
+    res = _pass(proj, gh)
+    assert gh.asked == [None] and res["survey"]["red"] == [] and res["survey"]["conflicting"] == []
+    assert [x.split("?")[0] for x in res["findings"]] == ["passed only on a later attempt, flaky"]
+    assert (
+        "the default branch could not be read, so no branch was checked: operation timed out" in res["note"]
+    )
+    assert "red runs on" not in res["note"] and "main" not in res["note"] and "None" not in res["note"]
+    assert "default_branch" not in de.read_state(proj)
+
+
+def test_github_reads_no_branch_without_a_name(monkeypatch):
+    gh, asked = de.GitHub("acme/app"), []
+    monkeypatch.setattr(gh, "_json", lambda args, repo_flag=True: asked.append(args) or [])
+    gh.runs(None)
+    assert len(asked) == 1 and "--branch" not in asked[0]
+    with pytest.raises(Refused):  # an answer without a name is no "main"
+        gh.branch()
+
+
+def test_a_ticket_whose_start_is_refused_is_in_to_do(proj, role, monkeypatch):
+    def refuse(*a, **kw):
+        raise Refused("Monitor: the computer is busy")
+
+    monkeypatch.setattr(runs, "start", refuse)
+    gh = FakeGH()
+    gh.runs_ = [
+        ghrun("ci", "push", "failure", "2026-11-17T07:46:00Z", 42),
+        _night("2026-11-15T01:05:00Z", 1, wf="e2e"),
+    ]
+    gh.prs_ = [_pr(1, OLD)]
+    res = _pass(proj, gh)
+    assert {t["title"]: t["status"] for t in _made(proj)} == {
+        "Branch ci run is red on develop": "ready",
+        "Nightly runs did not run on develop": "ready",
+        "Development expert review 2026-11-17": "ready",
+    }
+    assert sum("not started" in x for x in res["changed"]) == 3
+
+
+def test_only_new_findings_go_on_the_open_review_ticket(proj, role, starts):
+    gh = FakeGH()
+    gh.prs_ = [_pr(1, OLD), _pr(2, mergeable="CONFLICTING")]
+    _pass(proj, gh)
+    rv = _made(proj)[0]["id"]
+    gh.prs_.append(_pr(3))
+    gh.files = {2: ["a.py"], 3: ["a.py"]}
+    res = _pass(proj, gh, "2026-11-17T12:00:00Z")  # PR 1 is 3 h older: still the same finding
+    new = "PRs 2 and 3 overlap in 1 file(s), e.g. a.py: bundle them or merge in order"
+    assert _notes(proj, rv)[-1] == f"New findings:\n- {new}"
+    assert any("added 1 new finding(s) to the open review ticket" in x for x in res["changed"])
+    # a finding that went away and came back is not new
+    before = _notes(proj, rv)
+    gh.files = {}
+    assert _pass(proj, gh, "2026-11-17T13:00:00Z")["changed"] == []
+    gh.files = {2: ["a.py"], 3: ["a.py"]}
+    assert _pass(proj, gh, "2026-11-17T14:00:00Z")["changed"] == []
+    assert _notes(proj, rv) == before

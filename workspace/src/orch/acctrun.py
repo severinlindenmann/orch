@@ -158,6 +158,11 @@ def _own_folders(name: str, sub: dict | None, root: Path | None) -> list[Path]:
     return out
 
 
+def own_folders(name: str, sub: dict | None, root: Path | None = None) -> list[Path]:
+    """The tool folders a run on the subscription `sub` reads instead of the usual one ([] without one)."""
+    return _own_folders(name, sub, root)
+
+
 def transcript_exists(
     name: str, sub: dict | None, sid: str, root: Path, folder: Path | None = None
 ) -> bool | None:

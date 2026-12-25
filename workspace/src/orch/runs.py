@@ -45,6 +45,7 @@ from orch import (
     services,
     sessionmode,
     tickets,
+    tickettext,
 )
 from orch.errors import LockBusy, Refused
 from orch.procs import pid_started, same_start
@@ -866,7 +867,7 @@ def claim(
     record. prepare: a prepare-only run (ORCH-738): the ticket stays in Backlog, marked Preparing.
     lead: the space whose lead helper holds the ticket (ORCH-4226, a hand claim): the same lock and the same
     one-run-per-ticket rule as every other claim; see lead_renew, lead_release and stale_hand_claim."""
-    from orch import service_guard
+    from orch import runs_live, service_guard
 
     service_guard.work(root)  # ORCH-5296: never for a helper run of another workspace
     ticket = tickets.load(root, tid)
@@ -934,6 +935,7 @@ def claim(
         if any(not i.get("delivered_at") for i in _pending_read(root, tid)):
             rec["pending"] = True
         _write(root, rec)
+        runs_live.note_ran(root, tid)
     runhooks.fire("run_start", root=root, tid=tid, run=rec["run"], by=by)
     if ticket.get("status") in FINISHED:  # ORCH-4721: work on a finished ticket starts fresh
         with contextlib.suppress(Exception):
@@ -2131,6 +2133,7 @@ def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None 
     out.extend(found_text(ticket))
     out.extend(_description_plan(ticket))
     out.extend(_drafts_plan(ticket, root))
+    out.extend(tickettext.lines(root, tid))
     todo = [c for c in ticket.get("checklist") or [] if not c.get("done") and not c.get("wont_do")]
     if todo:
         out.append(
@@ -2322,7 +2325,9 @@ def resume_prompt(ticket: dict, items: list[dict], since: str | None, agent: str
     parts[:0] = _plan_first_plan(ticket) + prepared
     parts.extend(_done_when_plan(ticket) + _launcher_plan() + holders.family_plan(root, ticket))
     parts.extend(_ios_builds_plan(root) + copies_plan(root, tid))
-    return "\n\n".join(parts)[:12000]
+    # what add-ons add is short and said once only (a lesson asked for): a long input is cut before it
+    added = "".join("\n\n" + text for text in tickettext.lines(root, tid, again=True))
+    return "\n\n".join(parts)[: max(0, 12000 - len(added))] + added
 
 
 def plan(
@@ -3609,6 +3614,46 @@ def _send_on(root: Path, tid: str) -> bool:
     return False
 
 
+def switch_next_turn(root: Path, tid: str, model: str) -> bool:
+    """ORCH-5710: the ticket moved up while a one-step run works on it. Its turn runs to its end on the model
+    it started with (a one-step tool cannot change in the middle), so the wrapper takes one more turn, which
+    plan() puts on the new model. True when a one-step run will do that; False when none runs, it is a
+    session by hand, or a prepare run (the work then starts on the new model)."""
+    with locked(root, tid):
+        rec = read(root, tid)
+        if not rec or (rec.get("mode") or "oneshot") != "oneshot" or not isinstance(rec.get("pid"), int):
+            return False
+        if rec.get("prepare") or state(rec) != "alive":
+            return False
+        rec["model_switch"] = {"to": model, "at": tickets.now()}
+        _write(root, rec)
+    return True
+
+
+def _switch_turn(root: Path, tid: str, run: str) -> bool:
+    """ORCH-5710: a one-step turn ended and the ticket moved up during it (switch_next_turn): the fixed words
+    that send the helper on wait as input, so the run takes its next turn, on the new model. Not when the
+    ticket is not worked on any more, a person stopped the run or automation is paused. True when queued."""
+    with contextlib.suppress(Exception):
+        from orch import modelpick
+
+        with locked(root, tid):
+            rec = read(root, tid)
+            to = (rec or {}).get("model_switch", {}).get("to")
+            if not rec or rec["run"] != run or not to:
+                return False
+            del rec["model_switch"]
+            _write(root, rec)
+        if rec.get("stop_requested") or rec.get("prepare") or brake.paused(root) is not None:
+            return False
+        if tickets.load(root, tid).get("status") != "active":
+            return False
+        label = modelpick.LABELS.get(to, to)
+        pending_add(root, tid, "orch", "event", f"Model moved up to {label}. Go on with the ticket.")
+        return True
+    return False
+
+
 def _ask_left_in_reply(root: Path, tid: str, out: str) -> None:
     """A tool that cannot be sent back at the end of its turn (no `stop_hooks`): when its last reply asks the
     person something and the ticket has no open question, one history line says so (ORCH-1760)."""
@@ -3781,6 +3826,8 @@ def _wrap(
                 with contextlib.suppress(Exception):
                     tickets.log(root, tid, "Skipped recording an invalid agent session id.", "orch")
         turns += 1
+        if rc == 0 and mode == "oneshot":
+            _switch_turn(root, tid, run)  # ORCH-5710: moved up in this turn: the next one, on the new model
         if rc == 0 and mode == "oneshot" and not adapters.load(name, root).get("stop_hooks"):
             _ask_left_in_reply(root, tid, out)  # ORCH-1760: no end-of-turn hook to send it back
             if not sent_on and adapters.load(name, root)["capabilities"]["resume"]:
