@@ -194,6 +194,31 @@ def _make_failing(cli, fake, clock):
         _check(cli)
 
 
+def test_the_log_of_a_failing_service_with_an_empty_log_says_why_and_the_next_step(
+    cli, fake, ws, clock, orch
+):
+    # ORCH-5664: the page said it (ORCH-2525), `orch services log` still said only "has not written anything yet"
+    from orch_services.view import build
+
+    _make_failing(cli, fake, clock)
+    code, out, _ = cli("log", "budget")
+    why = "Budget guard is not running and wrote no log, so no reason is known. "
+    assert code == 0 and out.strip() == why + "Try: orch services restart budget"
+    code, rows = jrun(cli, "list")
+    row = next(r for r in rows["services"] if r["id"] == "budget")
+    page = build(ws, ([row], 0, None))["blocks"][0]["groups"][0]["items"][0]["panel"]["log"]["empty"]
+    assert page == why + "Try Restart."  # the same words, the page names its button
+    code, out = jrun(cli, "log", "budget")
+    assert out == {"id": "budget", "lines": []}
+
+
+def test_the_log_of_a_service_that_runs_fine_and_wrote_nothing_stays_plain(cli, fake, ws, clock, orch):
+    fake.run_counts["budget"] = 1
+    _add(cli)
+    code, out, _ = cli("log", "budget")
+    assert code == 0 and out.strip() == "Budget guard has not written anything yet."
+
+
 def test_answer_restart_restarts_once(cli, fake, ws, clock, orch):
     _make_failing(cli, fake, clock)
     orch.answer("DM1-12", "q1", "Restart")
