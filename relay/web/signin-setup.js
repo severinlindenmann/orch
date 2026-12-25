@@ -37,7 +37,8 @@
     $('[data-key]').textContent = v.key.replace(/(.{4})/g, '$1 ').trim();
     $('[data-signin-with]').textContent = 'Sign in with ' + v.relay;
     show('password');
-  }).catch(e => { if (e.status === 0) { $('#su-bad').textContent = e.message } else keep(''); gone() });
+  // only "gone" (410) ends the link; a wait, a refusal or trouble on the relay shows its own line and a reload tries again
+  }).catch(e => { if (e.status === 410) keep(''); else $('#su-bad').textContent = e.message; gone() });
   $('[data-step="password"]').addEventListener('submit', e => {
     e.preventDefault();
     const f = e.currentTarget, pw = f.elements.password.value;

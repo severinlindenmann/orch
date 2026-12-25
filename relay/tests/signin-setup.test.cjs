@@ -17,7 +17,8 @@ function el() {
 // One page load: `hash` after #, the tab's sessionStorage carried over, `answer` for /signin/setup/start.
 async function load(hash, store, answer) {
   const calls = [];
-  const document = { querySelector: () => el(), querySelectorAll: () => [], createElement: () => el() };
+  const bad = el(); // the line of the "bad" step (#su-bad)
+  const document = { querySelector: (q) => (q === '#su-bad' ? bad : el()), querySelectorAll: () => [], createElement: () => el() };
   const sessionStorage = {
     getItem: (k) => (k in store ? store[k] : null),
     setItem: (k, v) => { store[k] = String(v); },
@@ -31,6 +32,7 @@ async function load(hash, store, answer) {
     history: { replaceState() {} }, navigator: {}, console };
   vm.runInNewContext(SRC, ctx);
   await new Promise((r) => setTimeout(r, 10));
+  calls.bad = bad.textContent;
   return calls;
 }
 
@@ -49,4 +51,18 @@ test('a link the relay says is gone is forgotten', async () => {
   await load('ss_old', store, { status: 410, body: { message: 'gone' } });
   const calls = await load('', store, OK);
   assert.strictEqual(calls.length, 0, 'nothing kept to start with');
+});
+
+// Found by reading: only "gone" (410) means the link is over. A wait (429) or trouble on the relay is said as it is,
+// and the link stays for this tab so a reload tries again.
+test('a refusal that is not "gone" shows its own line and keeps the link', async () => {
+  for (const [status, message] of [[429, 'Too many tries from this network. Wait an hour, then try again.'], [500, 'Something went wrong on the relay.']]) {
+    const store = {};
+    let calls = await load('ss_token2', store, { status, body: { message } });
+    assert.strictEqual(calls.bad, message, status + ': the relay\'s own line, not "this setup link no longer works"');
+    calls = await load('', store, OK);
+    assert.deepStrictEqual(calls.map((c) => c.body.token), ['ss_token2'], status + ': a reload tries the same link again');
+  }
+  const gone = await load('ss_old2', {}, { status: 410, body: { message: 'gone' } });
+  assert.strictEqual(gone.bad, '', 'a gone link keeps the page\'s own line');
 });

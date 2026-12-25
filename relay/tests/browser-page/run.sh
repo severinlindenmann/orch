@@ -52,4 +52,6 @@ node --test "$here/../../web/app/rules.test.js"
 node --test "$here/../../web/app/feed.test.js"
 # the worker's push check (ORCH-4142): plain cases, no browser
 node --test "$here/../../web/sw.test.js"
+# the setup page's script: what it keeps and says when the relay refuses (no browser)
+node --test "$here/../signin-setup.test.cjs"
 for s in ${ONLY:-webapp clickthrough screens install more walk places continue history chat updates badline}; do node "$here/$s.mjs"; done
