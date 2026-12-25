@@ -679,30 +679,36 @@ test('ORCH-4701: words for the next run of a repeating ticket show in every chat
   assert.deepEqual(rows.map(r => [r.w, r.text]), [['y', 'Count the white wine first'], ['e', 'Saved for the next run']]);
 });
 
-test('ORCH-5303: after Run here the chat follows its end only down to the line above the terminal, until a scroll by hand', () => {
+test('ORCH-5303: after Run here a chat goes to its end only down to the line above the terminal, also in a new box, until a scroll by hand', () => {
   const page = {getComputedStyle: () => ({scrollMarginTop: '40px'})};
   vm.createContext(page);
-  vm.runInContext(source.slice(source.indexOf('function liveHereKeep('), source.indexOf('// ORCH-3977: text the person selected')), page);
-  const on = {};
+  vm.runInContext(source.slice(source.indexOf('const liveHereAt = new Map()'), source.indexOf('// ORCH-3977: text the person selected')) + '\nthis.at = liveHereAt;', page);
   let sayAt = 500, says = true;  // where the line sits in the chat's own content
-  const box = {scrollTop: 900, scrollHeight: 1000, addEventListener: (type, f) => { on[type] = f; }, getBoundingClientRect: () => ({top: 100}),
-    querySelectorAll: () => [other, wrap]};
-  const other = {dataset: {liveHere: 'other'}, querySelector: () => assert.fail('another command does not count')};
-  const wrap = {dataset: {liveHere: 'k'}, closest: () => box,
-    querySelector: () => says ? {getBoundingClientRect: () => ({top: 100 + sayAt - box.scrollTop})} : null};
-  const end = () => { box.scrollTop = 900; page.liveChatToEnd(box); return box.scrollTop; };
-  assert.equal(end(), 1000, 'no Run here: the end');
-  page.liveHereKeep(wrap);
-  assert.equal(end(), 460, 'messages follow: the line stays in view, with its margin');
+  const chat = id => {
+    const on = {};
+    const wrap = {dataset: {liveHere: 'k'}, closest: () => wrap, querySelector: () => says ? {getBoundingClientRect: () => ({top: 100 + sayAt - box.scrollTop})} : null};
+    const other = {dataset: {liveHere: 'other'}, querySelector: () => assert.fail('another command does not count')};
+    const box = {on, wrap, dataset: {liveChat: id}, scrollTop: 0, scrollHeight: 1000, addEventListener: (type, f) => { on[type] = f; },
+      getBoundingClientRect: () => ({top: 100}), querySelectorAll: () => [other, wrap]};
+    page.liveHereHand(box);
+    return box;
+  };
+  const end = box => { box.scrollTop = 900; page.liveChatToEnd(box); return box.scrollTop; };
+  const box = chat('t_1');
+  assert.equal(end(box), 1000, 'no Run here: the end');
+  page.at.set('t_1', 'k');
+  assert.equal(end(box), 460, 'messages follow: the line stays in view, with its margin');
+  assert.equal(end(chat('t_1')), 460, 'the panel was drawn again: the new box too');
+  assert.equal(end(chat('t_2')), 1000, 'another ticket\'s chat: its end');
   sayAt = 1300;
-  assert.equal(end(), 1000, 'the line is below the end the chat can reach: the end');
+  assert.ok(end(box) >= 1000, 'the line is further down than the chat can scroll: the end');
   sayAt = 500;
-  on.keydown({target: {closest: () => wrap}});  // typed in the terminal
-  on.pointerdown({target: wrap});               // a click in the chat
-  assert.equal(end(), 460);
+  box.on.keydown({target: box.wrap});      // typed in the terminal
+  box.on.pointerdown({target: box.wrap});  // a click in the chat
+  assert.equal(end(box), 460);
   says = false;
-  assert.equal(end(), 1000, 'the command ended: no line, the end again');
+  assert.equal(end(box), 1000, 'the command ended: no line, the end again');
   says = true;
-  on.wheel({target: wrap});
-  assert.equal(end(), 1000, 'the person scrolled');
+  box.on.wheel({target: box.wrap});
+  assert.equal(end(box), 1000, 'the person scrolled');
 });

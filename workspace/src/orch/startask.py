@@ -4,7 +4,8 @@ tool, model and account to use, or whether the start should wait (contracts/befo
 The core names no add-on. Without such an add-on nothing is called and a start is exactly as before. An
 add-on that does not answer in time, fails or answers something else leaves the start as it is, with one
 note; while the setting its manifest names (`before_start_required`) is on, no answer means wait instead
-(ORCH-5454). A person's own choice (the tool given for this start, a model a person set on the ticket) is
+(ORCH-5454), and so does an answer whose key cannot be used here (ORCH-5550, runs.start). A person's own
+choice (the tool given for this start, a model a person set on the ticket) is
 never changed by an answer.
 """
 
@@ -191,8 +192,8 @@ def ask(
     agent_given: bool,
     credit: dict | None = None,
 ) -> tuple[dict, list[str]]:
-    """{"agent"?, "model"?, "account"?, "key"?, "why"?, "key_by"?, "subscriptions"?, "tells"?} for this start, and notes.
-    Raises Wait. "tells": {add-on: its `tell`}, for began() once the start began.
+    """{"agent"?, "model"?, "account"?, "key"?, "why"?, "key_by"?, "subscriptions"?, "tells"?} for this
+    start, and notes. Raises Wait. "tells": {add-on: its `tell`}, for began() once the start began.
     "key": the key-store name of the credit the start runs on (an answer's `keyname`, with its account);
     "key_by": the add-on that named it.
     credit: a start on an API key ({"account": label, ...}); the request names it, so an add-on can refuse

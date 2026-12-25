@@ -516,7 +516,7 @@ def test_a_key_start_is_checked_for_its_credit_even_when_a_helper_looked_busy(pr
 @pytestmark_wrap
 @pytest.mark.parametrize("asker", [MUST], indirect=True)
 def test_a_picked_key_that_cannot_be_used_waits_while_the_switch_is_on(proj, gen, asker, monkeypatch):
-    """ORCH-5550: with Only API keys on, a picked key that is gone let the helper start on the subscription."""
+    """ORCH-5550: with Only API keys on, a picked key that is gone still started on the subscription."""
     monkeypatch.setattr(runs_live, "available", lambda adapter: False)
     monkeypatch.setattr(runs_live, "_pressure", lambda root: None)  # busy CI runner
     monkeypatch.setattr(runs_live, "auto_hold", lambda *a, **k: None)  # several starts right after another
