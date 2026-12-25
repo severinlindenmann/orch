@@ -734,6 +734,9 @@ async function runOne(ctx, srv, c, o) {
   }
   if (o.out) await withTimeout(page.screenshot({ path: path.join(o.out, c.file.replace(/\.cjs$/, '.png')) }), 30000, 'the picture').catch(() => {});
   await withTimeout(page.close(), 30000, 'closing the page').catch(() => {});
+  // The context goes on to the next click-through of the lane. A route left on it (s-home-start-here stops every
+  // address but the dashboard's) stopped the browser's way back in s-server-signin, in every first try.
+  await withTimeout(ctx.unrouteAll({ behavior: 'ignoreErrors' }), 30000, 'taking the routes off').catch(() => {});
   problems.push(...new Set(rec.errors));
   const did = new Set([...rec.ops.filter(x => ok(x.status) || rec.refusedOk.has(x.op)).map(x => x.op), ...rec.pages]);
   const claimedNotDone = (c.covers || []).filter(k => !did.has(k));
@@ -777,9 +780,14 @@ async function main() {
   const picked = pick(all, o);
   if (o.only && picked.length !== o.only.size) throw new Error(`no such click-through: ${[...o.only].filter(n => !all.some(c => c.file === n + '.cjs')).join(', ')}`);
   if (o.quarantined && !picked.length) { console.log('No click-through is quarantined.'); return 0; }
-  if (o.spareMac) return spare.send(o.words, o.out);
+  const big = !o.only;   // the whole suite, or a part of it, goes to a spare Mac by itself (ORCH-4863)
+  const where = spareMac.place({ big, asked: o.spareMac });
+  if (where === 'left') return spareMac.left();
+  if (where === 'there') return spare.send(o.words, o.out, { big });
   if (!spareMac.onSpareMac()) return browse(all, picked, o, started);
-  o.out = spare.prepare();
+  const pictures = spare.prepare();
+  if (!o.out) return browse(all, picked, o, started);   // inside the light check: nobody asked for pictures
+  o.out = pictures;
   // also after a crash: its pictures are the ones to look at
   try { return await browse(all, picked, o, started); } finally {
     spareMac.sendFiles(o.out);
@@ -910,6 +918,6 @@ function verdict(results, features, unsteady = UNSTEADY) {
   return { failed, unsteady: shaky, missing, excused, code: failed.length || missing.length ? 1 : 0 };
 }
 
-module.exports = { args, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
+module.exports = { args, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, runOne, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
 
 if (require.main === module) main().then(c => process.exit(c), e => { console.error(e); process.exit(1); });

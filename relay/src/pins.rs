@@ -16,11 +16,12 @@ pub const MAX_PINS: usize = 50;
 const MAX_TITLE: usize = 80;
 const MAX_URL: usize = 2048;
 
-pub fn init(c: &Connection) {
+pub fn init(c: &Connection) -> rusqlite::Result<()> {
     // `pins` is sealed at rest like messages (crypto.md section 2): a file pin's link carries its key
     for col in ["pins BLOB", "pins_at INTEGER"] {
-        let _ = c.execute(&format!("ALTER TABLE workspaces ADD COLUMN {col}"), []);
+        crate::store::add_column(c, "workspaces", col)?;
     }
+    Ok(())
 }
 
 fn is_loopback(u: &url::Url) -> bool {

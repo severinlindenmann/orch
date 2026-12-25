@@ -188,6 +188,19 @@ def test_on_without_any_key_a_subagent_waits_and_says_why(two):
     )  # a credit skill: not a helper's own work
 
 
+def test_on_a_subagent_is_not_sent_to_a_key_this_workspace_no_longer_has(two):
+    """Room by its limit, but the key was removed from the key store: a helper start waits, so `ask` waits too."""
+    from orch import keystore
+
+    run = two["run_a"]
+    add_keyed(run, "Claude API kunde-a", "--limit", "$5")
+    assert run("only-keys", "on")[0] == 0
+    keystore.remove(two["a"], store.load(two["a"])["accounts"][0]["keyname"])
+    assert routing.decide(two["a"], req())["go"] is False
+    code, out, _ = run("ask", "code", "--json")
+    assert code == 3 and routing.ONLY_KEYS_WHY in json.loads(out)["why"]
+
+
 def test_off_again_and_only_a_person_turns_it(two, monkeypatch):
     run = two["run_a"]
     assert run("only-keys", "on")[0] == 0
@@ -242,3 +255,18 @@ def test_a_broken_config_that_names_only_keys_counts_as_on(two):
     assert routing.only_keys(two["a"]) is True
     (two["a"] / ".orch" / "config.toml").write_text("[workspace\nname = 'x'\n")
     assert routing.only_keys(two["a"]) is False
+
+
+def test_the_core_waits_when_usage_does_not_answer_while_only_keys_is_on(two):
+    """ORCH-5454: the switch held only while Usage answered; its manifest names it, so a crash waits too."""
+    from pathlib import Path
+
+    from orch import addons, startask
+
+    import orch_usage
+
+    m = addons.parse_manifest(Path(orch_usage.__file__).parent / addons.MANIFEST)
+    assert startask.must_answer(two["a"], "usage", m) is False
+    assert two["run_a"]("only-keys", "on")[0] == 0
+    assert startask.must_answer(two["a"], "usage", m) is True
+    assert startask.must_answer(two["b"], "usage", m) is False
