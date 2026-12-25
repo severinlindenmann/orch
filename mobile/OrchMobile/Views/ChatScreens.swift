@@ -243,6 +243,7 @@ struct ConversationView: View {
     private func unread(_ items: [ConvItem]) -> Int { items.filter { $0.incoming && $0.question?.isMakeTicket != true && !seenIncoming.contains($0.id) }.count }
 
     var body: some View {
+        let _ = PerfCount.add(.chatBody)
         let items = self.items
         VStack(spacing: 0) {
             if model.speech.isActive { MiniPlayer() }

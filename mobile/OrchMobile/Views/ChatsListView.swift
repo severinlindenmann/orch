@@ -213,6 +213,7 @@ struct ChatsListView: View {
     }
 
     private func workspaceRow(_ summary: WorkspaceSummary, slim: Bool = false) -> some View {
+        PerfCount.add(.listRow)
         let name = WorkspaceAlias.name(for: summary.workspace)
         let now = MinuteClock.shared.now   // one shared clock, not one TimelineView per row (perf step 4)
         let line = WorkspacesListRules.preview(summary)

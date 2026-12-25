@@ -477,6 +477,42 @@ final class PerfWorkTests: XCTestCase {
         XCTAssertEqual(again["markdown_parses"], 0, "each text is parsed once and kept")
     }
 
+    /// ORCH-4238: a read mark or a new message redraws only what it changed, with a chat or the Chats list on screen.
+    func testCountedRedrawsOfAReadMarkAndANewMessage() async throws {
+        let m = try await loadedModel(total: 240)
+        m.pageSize = 240
+        await m.refresh(retry: false)
+        let chat = ConversationID.topic(workspace: wsId(0), ticket: bigTicket)
+        _ = m.workspaceSummaries
+
+        open(chat, m); try await drawn()
+        let elsewhere = try await work("t_read_mark_elsewhere_chat_open") {
+            m.markRead(.topic(workspace: wsId(1), ticket: "t_pwork1x1")); try await settle()
+        }
+        window?.isHidden = true; window = nil
+
+        let w = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        w.rootViewController = UIHostingController(rootView: ChatsListView().environment(m).environment(HiddenQuestions()))
+        w.makeKeyAndVisible(); window = w
+        for _ in 0..<50 where PerfCount.value(.listRow) == 0 { try await Task.sleep(for: .milliseconds(100)) }
+        try await settle()
+        let listRead = try await work("u_read_mark_list_open") {
+            m.markRead(.topic(workspace: wsId(3), ticket: "t_pwork3x3")); try await settle()
+        }
+        box!.insert(try newMessage(4))
+        let listNew = try await work("v_new_message_list_open") { await m.refresh(retry: false, quiet: true); try await settle() }
+
+        XCTAssertEqual(elsewhere["chat_bodies"], 0, "a read mark in another chat does not redraw the open one")
+        XCTAssertEqual(elsewhere["bubble_bodies"], 0)
+        XCTAssertLessThanOrEqual(listRead["list_rows"] ?? 99, 1, "a read mark redraws its own row only")
+        XCTAssertLessThanOrEqual(listNew["list_rows"] ?? 99, 1, "a new message redraws its own row only")
+        XCTAssertGreaterThan(listNew["list_rows"] ?? 0, 0, "and that row is drawn")
+
+        let a = XCTAttachment(string: lines.joined(separator: "\n"))
+        a.name = "perf-work-redraws"; a.lifetime = .keepAlways
+        add(a)
+    }
+
     private func open(_ chat: ConversationID, _ m: AppModel) {
         let w = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         w.rootViewController = UIHostingController(rootView: NavigationStack { ConversationView(id: chat) }
