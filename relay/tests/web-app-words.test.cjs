@@ -50,7 +50,7 @@ function load({ net, local = {}, kept = {}, ahead = 0 }) {
     navigator: { userAgent: 'node', maxTouchPoints: 0, onLine: true, mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) } },
     indexedDB: idb(kept), matchMedia: () => ({ matches: false, addEventListener() {} }), CSS: { escape: String }, isSecureContext: true,
     addEventListener() {}, removeEventListener() {},
-    setTimeout: (fn, ms) => { const h = setTimeout(fn, ms / 100); h.unref(); return h; }, clearTimeout, setInterval: () => ({}), clearInterval() {},
+    setTimeout: (fn, ms) => setTimeout(fn, ms / 100), clearTimeout, setInterval: () => ({}), clearInterval() {},
     fetch: (p, o = {}) => new Promise((ok, no) => { if (o.signal) o.signal.addEventListener('abort', () => no(new DOMException('stopped', 'AbortError'))); Promise.resolve().then(() => net(p, o)).then(ok, no); }),
   };
   ctx.window = ctx;
