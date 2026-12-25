@@ -1,0 +1,10 @@
+schema = "orch.addon/1"
+orch_api = 1
+name = "budget"
+version = "0.1.0"
+description = "Says which account a helper start uses."
+run = "orch_budget"
+skill = "skills/orch-budget"
+agents_block = "skills/orch-budget/AGENTS-block.md"
+before_start = false
+before_start_required = "never_over"

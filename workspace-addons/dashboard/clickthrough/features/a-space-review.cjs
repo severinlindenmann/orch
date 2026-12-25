@@ -36,6 +36,38 @@ module.exports = {
     must(!(await page.locator('main').innerText()).includes('Send the tax form now?'), 'a question outside the Space shows in its Review');
     await shot('space-review');
 
+    // ORCH-5456 (W-039 in a Space): opening the card's ticket beside the deck and closing it keeps the scroll place,
+    // and Close takes the panel back the way it came (the page's click listener sees the Space's Review links too)
+    await page.setViewportSize({ width: 1280, height: 420 });  // short, so the page has somewhere to scroll
+    const tripCard = page.locator('.swipe-card:not(.under):not(.under2)', { hasText: 'Which flights do I book now?' }).first();
+    await tripCard.waitFor({ timeout: 15000 });
+    await page.evaluate(() => window.scrollTo(0, 120));
+    must(await page.evaluate(() => window.scrollY) > 40, 'the Space Review does not scroll at 420 px height');
+    // where the page stands at the click itself (the browser may scroll a little to reach the menu before it)
+    await page.evaluate(() => document.addEventListener('click', e => { if (e.target.closest?.('a[href]')) window.__clickY = window.scrollY; }, true));
+    const place = () => page.evaluate(() => ({ at: window.__clickY, now: window.scrollY }));
+    // every motion the page starts (the master's orch.reveal / orch.leave use the Web Animations API)
+    await page.evaluate(() => { window.__moves = []; const a = Element.prototype.animate;
+      Element.prototype.animate = function (k, o) { window.__moves.push({ cls: String(this.className || ''), to: k[k.length - 1] }); return a.call(this, k, o); }; });
+    if (await tripCard.locator('.swipe-more > summary').count()) {
+      await tripCard.locator('.swipe-more > summary').click();
+      await tripCard.getByRole('menuitem', { name: /^Open ticket/ }).click();
+    } else await tripCard.getByRole('link', { name: /^Open ticket/ }).click();
+    await page.locator('.review-ticket').waitFor({ timeout: 15000 });
+    must(page.url().includes('#space/' + sid + '/review') && page.url().includes('ticket=' + trip), 'the ticket did not open in the Space Review: ' + page.url());
+    await page.waitForTimeout(600);  // the shell's own scroll to the top would have landed by now
+    const opened = await place();
+    must(opened.at > 40 && Math.abs(opened.now - opened.at) <= 2, 'opening the ticket moved the page: ' + JSON.stringify(opened));
+    await page.evaluate(() => window.__moves.splice(0));
+    await page.locator('.review-ticket').getByRole('link', { name: 'Close ticket' }).click();
+    await page.locator('.review-ticket:not([data-leaving])').waitFor({ state: 'detached' });
+    await page.waitForTimeout(600);
+    const moves = await page.evaluate(() => window.__moves.splice(0));
+    must(moves.some(m => /review-ticket/.test(m.cls) && m.to.opacity === 0), 'Close does not take the ticket back the way it came: ' + JSON.stringify(moves));
+    const closed = await place();
+    must(closed.at > 40 && Math.abs(closed.now - closed.at) <= 2, 'closing the ticket moved the page: ' + JSON.stringify(closed));
+    await page.setViewportSize({ width: 1280, height: 900 });
+
     // the Work tab: one line in the head, "Asks you" on the ticket's row, no Needs you list
     await open('#space/' + sid);
     const wait = page.locator('[data-key="space-wait"]');

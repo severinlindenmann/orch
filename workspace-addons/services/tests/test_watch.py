@@ -1018,12 +1018,12 @@ def test_a_stop_during_a_check_keeps_the_stop(cli, fake, ws, clock, orch, monkey
 
     stop_now = {"on": True}
 
-    def down_reason(root, rec, st):  # after the check decided the service should run
+    def down_reason(root, rec, st, held=False):  # after the check decided the service should run
         if stop_now["on"]:
             stop_now["on"] = False
             code, out, _err = cli("stop", "budget")
             assert code == 0, out
-        return real_down(root, rec, st)
+        return real_down(root, rec, st, held)
 
     monkeypatch.setattr(watch, "down_reason", down_reason)
     clock["t"] = T0 + 60
@@ -1108,6 +1108,74 @@ def test_the_page_reuses_the_checks_answer_on_who_owns_the_port(cli, fake, ws, c
     clock["t"] = T0 + 60 + watch.STALE + 1  # the check is out of date: look again
     code, out = jrun(cli, "list")
     assert asked == [5173]
+
+
+@pytest.mark.parametrize("adopted", [False, True])
+def test_remove_takes_the_open_question_back(cli, fake, ws, clock, orch, adopted):
+    """ORCH-5049: the question of a removed service stayed open on its ticket and on Home."""
+    from orch_services import store
+
+    fake.run_counts["budget"] = 1
+    _add(cli)
+    for i in range(3):
+        clock["t"] = T0 + 60 * (i + 1)
+        _crash(fake)
+        _check(cli)
+    assert len(orch.asks()) == 1 and orch.ticket()["questions"][0]["answer"] is None
+    if adopted:
+        rec = store.get(ws, "budget")
+        rec["adopted"] = {"label": "com.example.budget"}
+        store.save(ws, rec)
+    code, out = jrun(cli, "remove", "budget")
+    assert code == 0, out
+    assert orch.ticket()["questions"][0]["taken_back"]["reason"] == "Budget guard was removed."
+    assert not (ws / ".orch/addons/services/state/budget.json").exists()
+
+
+def test_remove_without_a_question_asks_the_core_nothing(cli, fake, orch):
+    fake.run_counts["budget"] = 1
+    _add(cli)
+    before = len(orch.calls())
+    assert jrun(cli, "remove", "budget")[0] == 0
+    assert not [c for c in orch.calls()[before:] if "--take-back" in c["args"]]
+
+
+def test_a_service_orch_stopped_for_its_missing_folder_is_not_failing_when_the_folder_is_back(
+    cli, fake, ws, clock, orch, tmp_path, monkeypatch
+):
+    """systemd and Windows never say `loaded`: orch stopped the job itself, so once the folder was back it said
+    "keeps stopping: it failed 3 times" about its own stop. A start through orch counts again from there."""
+    _add(cli)
+    gone = tmp_path / "gone"
+    _record(ws, share={"dir": str(gone), "mark": "x"})
+    fake.entries["budget"]["running"] = False
+    real_stop = fake.stop
+
+    def stop_like_systemd(spec):
+        real_stop(spec)
+        fake.not_loaded.discard(spec.sid)
+
+    monkeypatch.setattr(fake, "stop", stop_like_systemd)
+    clock["t"] = T0 + 60
+    _check(cli)
+    gone.mkdir()
+    did = []
+    for i in range(5):
+        clock["t"] = T0 + 60 * (i + 2)
+        res = _check(cli)
+        assert res["failing"] is False and res["health"]["text"] == watch.NOT_LOADED_TEXT
+        did.append(res.get("did"))
+    assert len([d for d in did if d]) == 1 and not orch.asks()
+    _code, out = jrun(cli, "list")
+    assert out["services"][0]["state"] == "stopped"
+    # started through orch, then it dies on its own: that is a failure again
+    clock["t"] = T0 + 1000
+    assert jrun(cli, "start", "budget")[0] == 0
+    fake.entries["budget"]["running"] = False
+    for i in range(4):
+        clock["t"] = T0 + 1200 + 60 * i
+        res = _check(cli)
+    assert res["failing"] is True and len(orch.asks()) == 1
 
 
 # ---------------------------------------------------------------- another program took the port (ORCH-5305)

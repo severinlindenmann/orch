@@ -231,6 +231,52 @@ def test_an_unread_program_list_keeps_launch_records_episodes_and_alerts(env):
     assert gone["owned"] == {} and not any(k.startswith("r_sim00001|") for k in gone["episodes"])
 
 
+def _on_rule(root, rid, title, watch, when):
+    r = rules.validate(
+        {"id": rid, "title": title, "watch": watch, "when": when, "then": {"do": "tell"}, "tell": "home",
+         "made_by": "human:test"}
+    )  # fmt: skip
+    r["state"], r["allowed_by"] = "on", "human:test"
+    r["allowed_hash"] = rules.content_hash(r)
+    store.save_rule(root, r)
+
+
+def _has_alert(doc, rid):
+    return any(a["rule"] == rid for a in doc["alerts"])
+
+
+def test_an_unread_program_list_clears_no_alert_of_a_rule_on_anyones_programs(env):
+    """A rule on programs anyone started always has one target, so an unread list looked like "none run": clear
+    (ORCH-5489)."""
+    watch = {"programs": "Simulator", "started_by": "anyone"}
+    _on_rule(env["root"], "r_any00001", "A Simulator runs", watch, {"metric": "count", "over": 0, "for": "0s"})
+    assert _has_alert(tick(env, T0, procs=[P(12, 1, "Simulator")]), "r_any00001")
+    assert _has_alert(tick(env, T0 + 10, procs=(), procs_ok=False), "r_any00001")
+    assert not _has_alert(tick(env, T0 + 20, procs=()), "r_any00001")  # read, and it is gone
+
+
+def test_an_unread_program_list_never_says_a_service_is_down(env, monkeypatch):
+    """A service known by its program (no port): an unread list is unknown, not down (ORCH-5489)."""
+    svc = {"name": "guard", "process": "guard-program"}
+    monkeypatch.setattr(loop.config, "read", lambda root: ({"every_s": 10, "services": [svc]}, []))
+    when = {"metric": "down", "over": 0, "for": "0s"}
+    _on_rule(env["root"], "r_svc00001", "The guard is down", {"service": "guard"}, when)
+    assert not _has_alert(tick(env, T0, procs=[P(12, 1, "guard-program")]), "r_svc00001")
+    assert not _has_alert(tick(env, T0 + 10, procs=(), procs_ok=False), "r_svc00001")
+    assert _has_alert(tick(env, T0 + 20, procs=()), "r_svc00001")  # read, and it does not run
+
+
+def test_a_pressed_stop_with_an_unread_program_list_keeps_the_suggestion(env, monkeypatch, capsys):
+    pid = _open_suggestion(env)
+    monkeypatch.setattr(cli, "is_person", lambda who: True)
+    monkeypatch.setattr("time.time", lambda: T0 + 602)
+    monkeypatch.setattr("orch_monitor.sample.take", lambda *a, **k: smp(T0 + 602, procs_ok=False))
+    rc = cli.main(["act", "stop", "--by", "human:test", "--json", "--", pid])
+    got = capsys.readouterr()
+    assert rc == 2 and "could not be read" in got.out + got.err
+    assert pid in store.state(env["root"])["proposals"] and env["signals"] == []
+
+
 def test_try_run_records_and_stops_nothing(env):
     procs = _sims(env)
     _sim_rule(env["root"], env["tid"])
@@ -783,6 +829,26 @@ def test_a_full_disk_still_cuts_the_log(env, monkeypatch):
         out.write("x" * 5000)
         assert loop.ErrorLog(env["root"], out, limit=4000).cap() is True
     assert log.stat().st_size == 0
+
+
+def test_a_full_disk_never_ends_the_loop(env, monkeypatch):
+    """A look fails and its lines cannot be written to the log either (the same full disk): the loop ended there
+    and stayed ended after there was space again."""
+    looks = []
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    def look(*a, **k):
+        looks.append(1)
+        full()
+
+    monkeypatch.setattr(loop, "tick", look)
+    monkeypatch.setattr(loop.ErrorLog, "failed", full)
+    monkeypatch.setattr(loop, "leash", lambda root: None)  # its wait counts real seconds
+    monkeypatch.setattr(loop.time, "sleep", lambda s: None)
+    loop.run_forever(env["root"], stop=lambda: len(looks) >= 3)
+    assert len(looks) == 3
 
 
 def test_a_worse_rule_speaks_once_more_not_on_every_tick(env):

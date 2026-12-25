@@ -330,7 +330,7 @@ def addon_checks(root: Path) -> list[dict]:
         err = (
             "its package is not installed"
             if m is None
-            else _import_fails(root, m["run"], addons.python_of(m), addons.addon_env(m, dict(os.environ)))
+            else _import_fails(root, addons.load_check(m), addons.addon_env(m, dict(os.environ)))
         )
         if err:
             rows.append(
@@ -338,7 +338,9 @@ def addon_checks(root: Path) -> list[dict]:
                     f"add-on {name}",
                     False,
                     f"The add-on {name} is on here but cannot be loaded ({err}).",
-                    f"Run: orch addon add {name} (it installs it again).",
+                    f"Fix .orch/own-addons/{name}/main.py, then turn it on again: orch addon add {name}"
+                    if (m or {}).get("script")
+                    else f"Run: orch addon add {name} (it installs it again).",
                 )
             )
             continue
@@ -469,11 +471,12 @@ def gateway_checks(root: Path) -> list[dict]:
     return rows
 
 
-def _import_fails(root: Path, module: str, python: str | None = None, env: dict | None = None) -> str | None:
-    """Import the add-on's package the way orch starts it (own process, -P), or None when it loads."""
+def _import_fails(root: Path, cmd: list[str], env: dict | None = None) -> str | None:
+    """Load the add-on's code the way orch starts it (own process; addons.load_check), or None when it
+    loads."""
     try:
         r = subprocess.run(
-            [python or sys.executable, "-P", "-c", f"import {module}"],
+            cmd,
             cwd=root,
             env=env,  # an add-on from a link: only the cleaned environment (ORCH-4320)
             capture_output=True,

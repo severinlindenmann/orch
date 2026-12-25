@@ -162,7 +162,7 @@ Every change is written to the ticket's history with who did it and where (`via`
 
 ## Separate copies
 
-When two agents work in the same project at once, orch gives each ticket its own copy of the project (a git worktree under `~/.orch-work/<workspace>/<ticket>`, next to orch's own folder `~/.orch-tool`, so an agent in a copy can read its instructions and skills but never orch's keys), so they do not edit the same files. Settings: Off, When helpers work together (default), Every time.
+When two agents work in the same project at once, orch gives each ticket its own copy of the project (a git worktree under `~/.orch-work/<workspace>/<ticket>`, next to orch's own folder `~/.orch-tool`, so an agent in a copy can read its instructions and skills but never orch's keys), so they do not edit the same files. Settings > Working copies: off, When helpers work at the same time (the default), or Every time, even for one helper.
 
 A copy is removed when its ticket is Done, closed or cancelled and no agent is working in it any more, and a start also checks for copies nobody needs. Before a copy goes, everything in it that git tracks or sees as new is saved on the branch `orch/<ticket>` of your project; the branch is deleted once it is merged, or after 14 days when it is not (counted from its last change). What is not kept: files git ignores (such as `.env` or build folders), and the inside of nested repositories and submodules (only the link is saved). Large new files are saved to the branch like any other. A removed copy waits a day in a trash folder first, and stays there for you to look at if something wrote into it after it was saved. If a copy cannot be saved (git is missing, the copy is on another branch, git was interrupted) it is kept and the dashboard says why; "Try again" or `orch copy retry <ticket>` clears an old lock left by an interrupted git.
 
@@ -205,7 +205,7 @@ questions and answers, history. Relay and publish ship in the same package as bu
 | `orch addon add\|list\|remove\|uninstall`, `orch start\|stop\|status`, `orch update` | Add-ons: [addons.md](addons.md) |
 | `orch pause [--reason "<why>"]` / `orch resume` | The runaway brake: pause stops all automation in this workspace (nothing starts on its own), resume turns it back on |
 
-All commands accept `--json` for agents. A refused command that has one prints the command that works as one more
+Almost every command accepts `--json` for agents (a few, such as `orch dashboard serve` and `orch pull-requests queue remove`, do not). A refused command that has one prints the command that works as one more
 line, `Next: <command>`, with the ticket and task you typed filled in (`hint` with `--json`). Every refusal adds one
 line to `refusals.jsonl` in the orch home, with every value (title, name, path, number) replaced by `…`;
 `orch diag refusals [--days 30] [--limit 10]` counts them over every workspace on this computer, and

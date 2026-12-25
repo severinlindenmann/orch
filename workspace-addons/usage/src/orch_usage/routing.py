@@ -36,7 +36,8 @@
 10. Only API keys (ORCH-4314, `[usage] only_keys = true` in .orch/config.toml, `orch usage only-keys on`): this
    workspace's helpers never start on a subscription or on a helper tool's own sign-in. Only accounts that start
    on a key in this workspace's key store (`keyname` or `gateway`) are in the choice; when none has room the start
-   waits (it never goes on as usual).
+   waits (it never goes on as usual). The manifest names the switch (`before_start_required`), so the core also
+   waits when this answer does not come (a crash, over the time limit; ORCH-5454).
 
 Only labels, numbers and times: never a key or login.
 """
@@ -58,6 +59,7 @@ BUILD_ROLES = ("build", "release", "packager", "ci")
 _TOOL = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 HELD = "held.json"
 START_SECONDS = 10.0  # the whole answer's own time; the core waits 15 s and Python's start comes on top
+BEGAN_READ_SECONDS = 2.0  # the core waits 5 s for start-began, Python's own start included
 READ_SECONDS = 5.0  # one switcher read when the loop has no fresh look
 LOCK_SECONDS = 2.0  # the computer's switch lock, held by the loop for a whole switch: a start does not wait
 SWITCH_SECONDS = 3.0  # each switcher call of a switch before a start (enable, switch, the proving read)
@@ -792,8 +794,50 @@ def _go(
             out["account"] = here["label"][:64]
         else:
             out.pop("account")  # an account Usage does not know: say none rather than the wrong one
-    picker.routed(root, req, ran, kind, model or _family(req.get("model")), why, at)
+    own = "keyname" not in out and "subscriptions" not in out
+    tell = picker.routed(root, req, ran, kind, model or _family(req.get("model")), why, at, own)
+    if tell:
+        out["tell"] = tell  # ORCH-5433: the core says when the start began, and on which account (began)
     return out
+
+
+def began(root: Path, msg: dict, at: datetime | None = None) -> bool:
+    """The core says a start it asked about has begun (contracts/before-start.schema.json, `began`): Started today
+    names the account the run really uses. No account in it: the login in use, or the tool's own."""
+    e = picker.asked(root, msg.get("tell"))
+    if e is None:
+        return False
+    at = at or datetime.now(UTC)
+    accounts = store.load(root)["accounts"]
+    label = str(msg.get("account") or "").lower()
+    if msg.get("key"):
+        used = next((a for a in accounts if (a.get("source") or {}).get("key") == msg["key"]), None)
+    elif label:
+        used = next((a for a in accounts if a["label"][:64].lower() == label), None)
+    elif e.get("own"):
+        used = next((a for a in accounts if a["id"] == e.get("source")), None)
+    else:
+        used = _own_login(root, msg.get("agent"), at)
+    return picker.began(root, msg, used, at)
+
+
+def _own_login(root: Path, tool: object, at: datetime) -> dict | None:
+    """The account a helper tool's own login is, when the core could not open the one the answer named: the
+    subscription in use, if it is of the tool's provider."""
+    found = switching.last_found(root, at)
+    if found is None:
+        try:
+            found = cswap.read(timeout=BEGAN_READ_SECONDS)
+        except cswap.ReaderError:
+            return None
+    here = _in_use(root, found)
+    try:
+        from orch import adapters
+
+        provider = adapters.providers([str(tool)], root).get(str(tool))
+    except Exception:  # noqa: BLE001 - unknown tool: no account named
+        return None
+    return here if here and provider and here.get("provider") == provider else None
 
 
 def _in_use(root: Path, found) -> dict | None:

@@ -349,6 +349,8 @@ body.pf-body{font-size:14px;background:var(--bg)}
 .pf .pf-btn#copy-link{border-color:var(--border)}
 .pf .pf-btn svg,.other-card .primary svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
 .pf .pf-btn.icon{padding:6px 9px}.pf .pf-btn.icon .lbl{display:none}
+.pf .pf-btn.pf-info-btn{display:none}
+.pf-detail{display:none}
 .pf-note{flex:none;border-bottom:1px solid var(--border);font-size:13px;color:var(--text-muted)}
 .pf-note summary{list-style:none;padding:6px 16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
 .pf-note summary::-webkit-details-marker{display:none}
@@ -423,4 +425,13 @@ table.sheet .rownum{color:var(--text-faint);width:45px}
 .pf-tag{display:none}
 .pf-foot{flex-wrap:wrap;justify-content:center;row-gap:2px;text-align:center}
 .bar-actions{flex-wrap:wrap;justify-content:flex-end;min-width:0;max-width:100%}.page-pick{max-width:150px}.page-pick~.chip{display:none}
+/* phones: only the top bar stays above the file (ORCH-4248); a site with several pages keeps its page switcher;
+   the info button brings the rest back */
+.pf:not(.info-open) :is(.pf-note,.pf-foot,.pf-viewer>.viewer-bar:not(:has(.page-pick))){display:none}
+.pf.info-open .pf-detail{display:flex;flex-direction:column;gap:2px;flex:none;padding:6px 12px;border-bottom:1px solid var(--border);font-size:13px;color:var(--text-muted);overflow-wrap:anywhere}
+.pf-detail strong{color:var(--text);font-weight:600}
+.pf .pf-btn.pf-info-btn{display:inline-flex}
+.pf.info-open .pf-info-btn{background:var(--surface-2)}
+.pf:not(.info-open) .pf-viewer>.viewer-bar .bar-text{display:none}
 }
+@media(max-width:380px){.pf-word{display:none}.pf-logo{padding-right:6px}}
