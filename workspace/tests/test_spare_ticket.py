@@ -68,6 +68,7 @@ def world(proj, run, new_ticket, tmp_path, monkeypatch):
     origin = tmp_path / "origin.git"
     git(tmp_path, "init", "-q", "--bare", str(origin))
     git(proj, "remote", "add", "origin", str(origin))
+    git(proj, "push", "-q", "origin", "main")
     monkeypatch.chdir(proj)
     tid = new_ticket()
     assert run("check", "add", tid, "Make the file", "--by", "agent:claude")[0] == 0
@@ -88,8 +89,8 @@ def test_the_work_is_pushed_and_the_ticket_says_it_was_reported(world, monkeypat
     brief = (fake / "brief").read_text()
     assert "no orch" in brief and "Make the file" in brief and "make work.txt" in brief
     assert not (proj / "work.txt").exists()  # the person's own folder is not touched
-    branch = git(origin, "for-each-ref", "--format=%(refname:short)", "refs/heads")
-    assert branch and branch != "main" and "work.txt" in git(origin, "ls-tree", "--name-only", branch)
+    branch = git(origin, "for-each-ref", "--format=%(refname:short)", "refs/heads/orch")
+    assert branch and "work.txt" in git(origin, "ls-tree", "--name-only", branch)
     assert "--draft" in (fake / "gh.log").read_text()
     t = tickets.load(proj, tid)
     item = t["checklist"][0]
@@ -104,7 +105,7 @@ def test_files_that_run_by_themselves_are_not_pushed(world, monkeypatch, capsys)
     assert start(world, monkeypatch, "--push", how="ci") == 0
 
     assert ".github/workflows/x.yml" in capsys.readouterr().err
-    assert git(origin, "for-each-ref") == "" and not (fake / "gh.log").exists()
+    assert git(origin, "for-each-ref", "refs/heads/orch") == "" and not (fake / "gh.log").exists()
     t = tickets.load(proj, tid)
     assert not t["checklist"][0].get("done") and t["status"] != "review"
 

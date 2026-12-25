@@ -10,7 +10,8 @@ What happens, by program (no AI call of orch's own):
 4. With `--push`: push the copy's branch and open a draft pull request. Not when the commits touch files that
    run by themselves (CI, git hooks) or add links: those stay here for a person to read.
 5. What the session says it did goes on the ticket, marked as its own word: checks always, a task is done only
-   with a pull request, Review only when every task is. Then the claim ends.
+   with a pull request, Review only when every task is; otherwise the ticket is Ready again and the rest is
+   done here. Then the claim ends.
 
 What comes back is data: the helper that wrote it ran with full rights on another computer.
 """
@@ -23,9 +24,11 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from orch import adapters, procs, runs, safegit, secretscan, spare, tickets, worktrees
+from orch import adapters, keystart, keystore, procs, runs, safegit, secretscan, spare, tickets, worktrees
 from orch.errors import Refused
 
 BY = "agent:spare"
@@ -56,6 +59,18 @@ Commit your work (`git add`, `git commit`). Home gets your commits and the files
 - ticket-summary.txt: one line, at most 150 characters
 You push nothing and mark nothing done yourself. Report honestly, name what failed or was skipped.
 """
+
+
+@dataclass
+class Job:
+    ticket: str
+    command: list[str]
+    env: list[str] = field(default_factory=list)  # variables of this program the session gets
+    project: str | None = None
+    base: str | None = None
+    push: bool = False
+    words: str = ""
+    key: tuple[str, str] | None = None  # (variable there, name in the key store): the session's sign-in
 
 
 def say(text: str) -> None:
@@ -102,6 +117,38 @@ def own_copy(root: Path, tid: str, project: str | None) -> Path:
             "orch cannot make a separate copy of this folder (it needs a git project with a commit)."
         )
     return worktrees.work_dir(entry)
+
+
+def from_base(folder: Path, base: str) -> None:
+    """The copy starts from the newest commit of `base` on origin: the person's own folder may be days behind.
+    A copy with work of its own keeps it as it is."""
+    if not spare.HOST_RE.match(base.replace("/", "-")):
+        raise Refused(f"{base} is not a branch name.")
+    try:
+        r = subprocess.run(
+            ["git", "fetch", "-q", "--no-tags", "origin", f"+refs/heads/{base}:refs/remotes/origin/{base}"],
+            cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
+            timeout=PUSH_S,
+        )  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Refused(f"The newest {base} could not be fetched ({e}).") from None
+    if r.returncode != 0:
+        raise Refused(f"The newest {base} could not be fetched ({r.stderr.strip()[-200:]}).")
+    if _git(folder, "rev-list", "--count", f"origin/{base}..HEAD").strip() != "0":
+        return
+    rc, _, err = safegit.run(["merge", "-q", "--ff-only", f"origin/{base}"], folder)
+    if rc != 0:
+        raise Refused(f"The copy could not be brought to the newest {base} ({err.strip()[-200:]}).")
+
+
+def sign_in(root: Path, run: str, tid: str, name: str) -> str:
+    """The key's value from the key store, its use written on this run first (as for every key start)."""
+    keystart._record_use(root, run, tid, name, "orch.spare", "env")
+    value = keystore.get_value(root, name)
+    value = value.strip() if isinstance(value, str) else ""
+    if not value or "\n" in value or len(value) > keystart.VALUE_MAX:
+        raise Refused(f"The key {name} is not one short line, so it is not a sign-in.")
+    return value
 
 
 def brief(root: Path, tid: str, words: str, values: list[str]) -> str:
@@ -228,24 +275,40 @@ def record(root: Path, tid: str, out: Path | None, url: str | None, rc: int) -> 
             say(f"the ticket was not moved to Review: {text[-300:]}")
 
 
-def start(root: Path, args, command: list[str], words: str) -> int:
-    tid = tickets.resolve(root, args.ticket)
-    values = [os.environ.get(v, "") for v in args.env]
+def _back_in_line(root: Path, tid: str, status: str) -> None:
+    """Not finished there: out of Working again. Ready after a session, so a helper here goes on (in the same
+    copy, with what came back); where it was when none started."""
+    if tickets.load(root, tid).get("status") == "active":
+        tickets.set_status(root, tid, status, BY)
+
+
+def start(root: Path, job: Job, began: Callable[[], None] | None = None) -> int:
+    """The session's exit code; spare.RC_HOLD when none started. began: called once a computer took it."""
+    tid = tickets.resolve(root, job.ticket)
+    values = [os.environ.get(v, "") for v in job.env]
     try:
         agent = adapters.chosen(root)
     except Refused:  # none found here; the command says what runs there (R1.5)
         agent = "generic"
+    was = tickets.load(root, tid).get("status")
     rec, _ = runs.claim_routed(root, tid, BY, agent, "oneshot", pid=os.getpid())
+    got: dict = {}
     try:
-        folder = own_copy(root, tid, args.project)
-        prompt = brief(root, tid, words, values)
+        # it works elsewhere: it takes none of the helper places here (runs_live.oneshot_alive)
+        runs.set_process(root, tid, rec["run"], os.getpid(), spare=True)
+        folder = own_copy(root, tid, job.project)
+        if job.base:
+            from_base(folder, job.base)
+        secrets_in = {}
+        if job.key:
+            secrets_in[job.key[0]] = sign_in(root, rec["run"], tid, job.key[1])
+        prompt = brief(root, tid, job.words, [*values, *secrets_in.values()])
         before = _git(folder, "rev-parse", "HEAD").strip()
-        got: dict = {}
         key = str(tickets.load(root, tid).get("key") or tid)
-        rc = spare.run(folder, command, prompt.encode(), args.env, key, got=got)
+        rc = spare.run(folder, job.command, prompt.encode(), job.env, key, got=got, secrets_in=secrets_in)
         made = _git(folder, "rev-parse", "HEAD").strip() != before
         url = None
-        if made and args.push and "out" in got:  # only when all of its work arrived
+        if made and job.push and "out" in got:  # only when all of its work arrived
             held = runs_itself(folder, before)
             if held:
                 say(
@@ -253,7 +316,7 @@ def start(root: Path, args, command: list[str], words: str) -> int:
                     f"Read them in {folder}, then push yourself."
                 )
             else:
-                url = pull_request(folder, got.get("out"), args.base)
+                url = pull_request(folder, got.get("out"), job.base)
         record(root, tid, got.get("out"), url, rc)
         ended = f"Helper on a spare computer ended with code {rc}; " + (
             url or (f"its commits are in {folder}" if made else "it made no commits")
@@ -261,8 +324,13 @@ def start(root: Path, args, command: list[str], words: str) -> int:
         tickets.log(root, tid, ended, BY)
         return rc
     finally:
+        if began and got.get("began"):
+            began()  # also when it broke off: the ticket had its turn
         with contextlib.suppress(Refused, OSError):
             runs.release(root, tid, rec["run"])
+        if got.get("began") or was in ("ready", "open"):
+            with contextlib.suppress(Refused, OSError, ValueError):
+                _back_in_line(root, tid, "ready" if got.get("began") else was)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -278,12 +346,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--push", action="store_true", help="push and open a draft pull request")
     args = ap.parse_args(argv[:cut])
     command = argv[cut + 1 :]
+    spare.stop_on_term()
     try:
         if not command:
             raise Refused("Give the helper's command after --.")
         root = _root()
         words = spare._stdin_bytes().decode("utf-8", "replace")
-        return start(root, args, command, words)
+        job = Job(args.ticket, command, args.env, args.project, args.base, args.push, words)
+        return start(root, job)
     except (Refused, ValueError) as e:
         say(str(e))
         return spare.RC_HOLD

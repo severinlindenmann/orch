@@ -368,3 +368,22 @@ def test_a_file_name_is_never_read_as_a_pattern(world, monkeypatch):
 
     assert (repo / "a.txt").exists() and (repo / "dir" / "b.txt").exists()
     assert "private.txt" not in git(repo, "log", "--name-only", "--format=", "HEAD")
+
+
+def test_old_job_folders_go_and_a_live_one_stays(world):
+    base = Path(os.environ["FAKE_SSH"]) / "one" / "orch-spare"
+    old, live, new = (base / n for n in ("gone-0a0a0a0a", "live-0b0b0b0b", "kept-0c0c0c0c"))
+    for d in (old, live, new):
+        d.mkdir(parents=True)
+    (live / ".live").write_text(str(os.getpid()))
+    past = time.time() - 6 * 86400
+    for d in (old, live):
+        os.utime(d, (past, past))
+
+    c, _ = spare.pick([spare.clean_entry({"name": "one", "ssh": "one"})], "job-0d0d0d0d")
+
+    assert c is not None and not old.exists() and live.exists() and new.exists()
+
+
+def test_the_memory_of_this_computer_is_known():
+    assert (spare.home_mem_gb() or 0) > 0

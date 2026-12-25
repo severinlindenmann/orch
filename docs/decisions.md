@@ -70,6 +70,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-23 (ORCH-5245, owner answer on q1): **a session on the owner's own spare computers may use a Claude
   subscription token.** The account's own limits bound what it spends. The owner accepts that the session's commands can
   read it there.
+- 2026-12-25 (ORCH-5363, owner answer on q1): **orch sends build tickets that would otherwise wait in line to a spare
+  computer by itself.** Only bugs and features, only while every place here is taken or this computer is busy; off until
+  `[spare]` in `.orch/config.toml` names the sign-in and its account (`workspace/src/orch/spare_auto.py`).
 - 2026-12-22 (ORCH-4719, owner picked the full version): **a refused command prints the command that works** on its
   own `Next:` line, in the command line only; people also see the refusal's text (dashboard, phone), so
   no new command goes into it. Refusals are counted over all workspaces of a computer (`orch diag refusals`), with

@@ -49,6 +49,7 @@ import re
 import secrets
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -72,13 +73,14 @@ SESSIONS_MOST = 20
 LOAD_PER_CORE = 1.25  # the dispatcher's own number for "no new helper" (dispatcher.LOAD_PER_CORE)
 MIN_DISK_GB = 5.0  # as for a helper started here (runs_live.DISK_STOP_GB)
 MIN_MEM_GB = 2.0  # on the spare computer; unknown (macOS) does not hold a start
-HOME_MIN_MEM_GB = 1.0  # here; unknown (macOS, Windows) does not hold a start
+HOME_MIN_MEM_GB = 1.0  # here; unknown (Windows) does not hold a start
 MAX_HOURS = 12.0  # then the session is stopped and what it did so far comes back
 CONNECT_S = 10
 SHORT_S = 60  # a look, a place, a clean-up
 COPY_S = 1800  # the files there, the results back
 STOP_WAIT_S = 120
 DRAIN_S = 5  # for the last output lines; a program left running may hold the line open for ever
+KEEP_DAYS = 3  # a job folder whose work did not come home is kept this long there
 BACK_MAX = 1024**3  # what one session may send back
 ENV_MOST = 8
 OUT = ".spare-out"
@@ -106,11 +108,15 @@ LOOK = (
     "echo \"mem_kb=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo 2>/dev/null)\"\n"
     'echo "sessions=$(count)"\n'
 )
-# $1 job, $2 the computer's number of sessions. One lock for count-and-take; one left behind ends by itself.
+# $1 job, $2 the computer's number of sessions, $3 KEEP_DAYS.
+# One lock for count-and-take; one left behind ends by itself.
 PLACE = (
     _BASE + _LIVE + 'i=0; until mkdir "$b/.lock" 2>/dev/null; do i=$((i+1))\n'
     '  [ $i -eq 20 ] && rmdir "$b/.lock" 2>/dev/null; [ $i -gt 25 ] && exit 4; sleep 1; done\n'
     "trap 'rmdir \"$b/.lock\" 2>/dev/null' EXIT\n"
+    # a kept or cut-off job folder goes after KEEP_DAYS: a spare computer's disk is small
+    'for d in $(find "$b" -mindepth 1 -maxdepth 1 -type d -mtime +"$3" -name "*-????????"); do\n'
+    '  live "$d" || rm -rf "$d"; done\n'
     '[ "$(count)" -ge "$2" ] && { echo full; exit 0; }\n'
     'mkdir "$b/$1" && echo 0 > "$b/$1/.live" && echo ok\n'
 )
@@ -328,7 +334,7 @@ def pick(computers: list[dict], job: str) -> tuple[dict | None, list[str]]:
         else:
             rows.append((seen["sessions"] / c["sessions"], seen["load"] / seen["cores"], c))
     for _, _, c in sorted(rows, key=lambda r: r[:2]):
-        rc, out, err = _ssh(c["ssh"], PLACE, job, str(c["sessions"]))
+        rc, out, err = _ssh(c["ssh"], PLACE, job, str(c["sessions"]), str(KEEP_DAYS))
         if rc == 0 and out.strip() == "ok":
             return c, why
         why.append(
@@ -349,17 +355,28 @@ def home_mem_gb() -> float | None:
                 return int(line.split()[1]) / 1024**2
     except (OSError, ValueError, IndexError):
         pass
+    if sys.platform == "darwin":  # total bytes, then the percent the system calls available
+        with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
+            out = subprocess.run(
+                ["/usr/sbin/sysctl", "-n", "hw.memsize", "kern.memorystatus_level"],
+                stdin=subprocess.DEVNULL, capture_output=True, encoding="ascii", timeout=10,
+            ).stdout.split()  # fmt: skip
+            total, percent = out
+            return int(total) / 1024**3 * int(percent) / 100
     return None
 
 
-def held_here(top: Path) -> str | None:
-    """Why no session starts from here now, or None: this computer's memory, the account's usage limit."""
+def held_here(top: Path, account_checked: bool = False) -> str | None:
+    """Why no session starts from here now, or None: this computer's memory, the account's usage limit
+    (account_checked: the session runs on an account of its own, which the caller looked at)."""
     mem = home_mem_gb()
     if mem is not None and mem < HOME_MIN_MEM_GB:
         return (
             f"this computer has only {mem:.1f} GB of memory free (needs {HOME_MIN_MEM_GB:g}). "
             "Close a program or wait for a helper to end, then start it again."
         )
+    if account_checked:
+        return None
     root = os.environ.get("ORCH_ROOT") or ""
     ws = Path(root) if root and Path(root, ".orch").is_dir() else top if (top / ".orch").is_dir() else None
     if ws is not None:
@@ -596,8 +613,11 @@ def run(
     env_names: list[str],
     name: str | None,
     got: dict | None = None,
+    secrets_in: dict[str, str] | None = None,
 ) -> int:
-    """The session's exit code. `got["out"]` gets the folder with its `.spare-out` files, when it left any."""
+    """The session's exit code. `got["out"]` gets the folder with its `.spare-out` files, when it left any,
+    and `got["began"]` is True once a computer took it. secrets_in: variables handed over by value (a sign-in
+    from the key store, on an account the caller checked), so this program's own environment never holds them."""
     top = _top(cwd)
     own = name or (re.sub(r"[^A-Za-z0-9._-]+", "-", top.name).strip("-.")[:39] or "job")
     job = f"{own}-{secrets.token_hex(4)}"
@@ -606,9 +626,9 @@ def run(
             "Name the job with letters, digits, dots and dashes, at most 39 characters: --name <job>."
         )
     lines, values = [], []
-    for var in env_names:
-        value = os.environ.get(var)
-        if not ENV_RE.match(var) or len(env_names) > ENV_MOST:
+    given = {**{var: os.environ.get(var) for var in env_names}, **(secrets_in or {})}
+    for var, value in given.items():
+        if not ENV_RE.match(var) or len(given) > ENV_MOST:
             raise Refused(f"--env takes a variable's name, at most {ENV_MOST} of them.")
         if not value or "\n" in value or "\r" in value:
             raise Refused(f"--env {var}: it is not set here (or has several lines). Set it, or leave it out.")
@@ -622,7 +642,7 @@ def run(
             "This folder has changes that are not committed. Commit them first: "
             "the session starts from your last commit."
         )
-    held = held_here(top)
+    held = held_here(top, account_checked=bool(secrets_in))
     if held:
         raise Refused(f"Not started: {held}")
     computers, notes = load()
@@ -650,6 +670,8 @@ def run(
             if rc != 0:
                 raise Refused(f"The files did not reach {c['name']} ({err or rc}). Start it again.")  # noqa: TRY301
             say(f"{count} files are on {c['name']}; the session starts there now")
+            if got is not None:
+                got["began"] = True
             rc = _session(
                 c,
                 job,
@@ -669,7 +691,10 @@ def run(
             except (Refused, ValueError, OSError, tarfile.TarError) as e:
                 kept = True
                 what = f"a file name that may not be written here: {e}" if type(e) is ValueError else str(e)
-                say(f"not all of the session's work is here: {what}. It is kept on {where}.")
+                say(
+                    f"not all of the session's work is here: {what}. It is kept on "
+                    f"{where} for {KEEP_DAYS} days."
+                )
                 say(f"Next: look at it there (ssh {c['ssh']}), then remove that folder.")
                 return rc or RC_BACK
         finally:
@@ -742,6 +767,16 @@ def _session(c: dict, job: str, command: list[str], feed: bytes, n_env: int, nee
         return 124 if late else 130
 
 
+def stop_on_term() -> None:
+    """`orch run stop` ends this program with SIGTERM: the session on the spare computer must end with it."""
+
+    def ended(*_) -> None:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # once: the stop itself is not cut off
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, ended)
+
+
 # ------------------------------------------------------------------ the command line
 
 
@@ -784,6 +819,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--env", action="append", default=[], metavar="VAR", help="a variable the session gets")
     r.add_argument("command", nargs=argparse.REMAINDER, help="-- <command...>")
     args = ap.parse_args(argv)
+    stop_on_term()
     try:
         if args.cmd == "add":
             c = add({"name": args.name, "ssh": args.ssh, "sessions": args.sessions})
