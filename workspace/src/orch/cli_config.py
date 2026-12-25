@@ -87,6 +87,7 @@ KEYS = (
     "focus.terminal_typing",
     "update.auto",
     *config.INSIGHTS_KEYS,
+    *config.DATA_KEYS,
     *ghlimit.SETTING_KEYS,
     "github.accounts",
     "github.dev_expert",
@@ -532,6 +533,7 @@ def _config_rest(args, root: Path) -> None:
             "insights.share_names": lambda: config.insights_share_names(root),
             "insights.keep_days": lambda: config.record_keep_days(root),
             "insights.max_mb": lambda: config.record_max_mb(root),
+            **{key: (lambda k=key: config.data_limit(root, k)) for key in config.DATA_KEYS},
             **{key: (lambda k=k: ghlimit.limits()[k]) for key, k in ghlimit.SETTING_KEYS.items()},
             "github.accounts": lambda: ",".join(f"{o}={x}" for o, x in sorted(ghmerge.accounts().items())),
             "github.dev_expert": lambda: devexpert.role(root),
@@ -995,6 +997,9 @@ def _config_rest(args, root: Path) -> None:
             "Saved: a release merges "
             + ("by itself once every check is green." if value else "only when you click Merge."),
         )
+    elif args.sub == "set" and args.key in config.DATA_KEYS:
+        v = config.set_data_limit(root, args.key, args.value)
+        _out(args, {args.key: v}, f"Saved: {args.key} = {v}. The next daily clean-up uses it.")
     elif args.sub == "set" and args.key in ("workflow.copies", "workflow.copies_max", "workflow.copy_setup"):
         if args.key == "workflow.copies":
             v = config.set_copies_mode(root, args.value)

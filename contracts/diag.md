@@ -101,6 +101,7 @@ helpers per pass on the new tickets.
 | `relay.send_failed` | `what`, `reason` (the exception class), `why` (its message, cut at 300, key values hidden) |
 | `run.live_submit` | `what` (a live run's input hand-over step; `ticket` and `run` are the event fields) |
 | `copies.clean` | `line` (one step of the clean-up of separate copies) |
+| `data.cleaned` | `count`, `freed_mb`, `failed` (the daily clean-up of orch's own data ran; `orch doctor data`) |
 | `diag.report_pruned` | `ref`, `why` (a report or incident folder removed for the budget) |
 | `diag.incident` | `reason`, `ref` (an incident was frozen; `ticket`, `run` are the event fields) |
 | `diag.disabled` | `actor` (written just before the log is switched off) |

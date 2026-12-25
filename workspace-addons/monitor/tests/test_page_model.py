@@ -329,7 +329,7 @@ def test_rules_for_another_computer_show_only_when_one_is_connected():
     alone = _rules_page()
     assert not [r for r in alone["rows"] if r["id"].startswith("b-others-")]
     assert alone["more"] == "5 more rules are for another computer. They show here once one is connected."
-    assert alone["count"] == len(alone["rows"]) and alone["meta"] == "12 on, 3 trying"
+    assert alone["count"] == len(alone["rows"]) and alone["meta"] == "12 on, 5 trying"
     connected = _rules_page("relay")
     assert len([r for r in connected["rows"] if r["id"].startswith("b-others-")]) == 5
     assert "more" not in connected

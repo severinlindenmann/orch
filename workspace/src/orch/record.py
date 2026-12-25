@@ -2530,11 +2530,16 @@ def _counted_mb(workspace, run, read, counted):
     return dict(detail_mb=detail / 1024**2, file_mb=lines / 1024**2)
 
 
-def apply_retention(workspace, now, keep_days, max_mb, fold: Callable[[str, list[dict]], Any]):
-    """Apply retention; fold must be idempotent per run because skipped runs may retry."""
+def apply_retention(
+    workspace, now, keep_days, max_mb, fold: Callable[[str, list[dict]], Any], details_only: bool = False
+):
+    """Apply retention; fold must be idempotent per run because skipped runs may retry. details_only: only the
+    detail folders go, every run file stays (then nothing needs folding)."""
     result = dict(
         fold_first=[], delete_detail=[], delete_run=[], status="ok", reason=None, message=None, alert=None
     )
+    if details_only:
+        result["freed_mb"] = 0.0
 
     def failed(read):
         if read.status == "ok":  # read, but changed outside orch: kept and reported
@@ -2571,7 +2576,16 @@ def apply_retention(workspace, now, keep_days, max_mb, fold: Callable[[str, list
             )
         except (RecordTampered, RecordUnavailable) as error:
             failed(_report(workspace, error, "folder", run, "retention"))
+    if (
+        details_only
+    ):  # the run files stay: counted, they alone could fill max_mb and take every detail with them
+        runs = [r | {"file_mb": 0} for r in runs]
     plan = plan_retention(runs, now, keep_days, max_mb)
+    if details_only:
+        sizes = {r["run"]: r["detail_mb"] for r in runs}
+        plan["fold_first"] = []
+        plan["delete_run"] = []
+        plan["delete_detail"] = [r for r in plan["delete_detail"] if sizes[r] > 0]
     snapshots = {r["run"]: r["ended"] for r in runs}
     for run in dict.fromkeys(plan["fold_first"] + plan["delete_detail"]):
         try:
@@ -2610,6 +2624,8 @@ def apply_retention(workspace, now, keep_days, max_mb, fold: Callable[[str, list
                     check_lock()
                     delete_detail(workspace, [run], seen_by="retention")
                     result["delete_detail"].append(run)
+                    if details_only:
+                        result["freed_mb"] += sizes[run]
                 if run in plan["delete_run"]:
                     check_lock()
                     _rmtree(workspace, ("jobs", run))

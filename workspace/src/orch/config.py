@@ -496,6 +496,29 @@ def retention_snap(setting: str, value: int) -> int:
     return max((v for v in RETENTION_ALLOWED[setting] if v <= value), default=RETENTION_FLOOR[setting])
 
 
+# Limits of orch's own data (datalimits.py, ORCH-5937): [data] in config.toml, a number of a fixed list. A
+# value that is not on the list is snapped DOWN to it, never below the lowest.
+DATA_KEYS = {  # setting -> (default, allowed)
+    "data.run_days": (30, (7, 30, 90, 365)),
+    "data.run_log_mb": (50, (10, 50, 200)),
+    "data.search_index_mb": (1024, (256, 512, 1024, 4096)),
+}
+
+
+def data_limit(root: Path | None, setting: str) -> int:
+    default, allowed = DATA_KEYS[setting]
+    v = _reserved(root, "data", setting.split(".", 1)[1], default)
+    return max((a for a in allowed if a <= v), default=min(allowed))
+
+
+def set_data_limit(root: Path, setting: str, value: str) -> int:
+    allowed = DATA_KEYS[setting][1]
+    if not (value.isascii() and value.isdigit()) or int(value) not in allowed:
+        raise Refused("Choose one of: " + ", ".join(str(a) for a in allowed) + ".")
+    set_key(root, "data", setting.split(".", 1)[1], int(value))
+    return int(value)
+
+
 RESERVED_DEFAULTS = {
     ("focus", "live_session"): DEFAULT_FOCUS_LIVE_SESSION,
     ("focus", "session_typing"): DEFAULT_FOCUS_SESSION_TYPING,

@@ -944,6 +944,22 @@ def prune(root: Path, fold, now: str | None = None) -> dict:
     return record.apply_retention(root, when, config.record_keep_days(root), config.record_max_mb(root), fold)
 
 
+def prune_details(root: Path, now: str) -> dict:
+    """Retention for the detail folders only, with the effective settings (ORCH-5937): the run files stay,
+    because the counts are built from them and no code folds them into counts/<day>.json yet."""
+    from orch import config
+
+    drain_spooled(root)
+    return record.apply_retention(
+        root,
+        now,
+        config.record_keep_days(root),
+        config.record_max_mb(root),
+        lambda _run, _events: None,
+        details_only=True,
+    )
+
+
 DELETE_NOT_SAVED = "The deletion could not be noted in the record, so nothing was deleted. Try again later."
 DELETE_PARTLY = "Some details could not be deleted. Try again later."
 

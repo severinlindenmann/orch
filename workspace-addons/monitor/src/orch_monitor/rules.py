@@ -462,6 +462,22 @@ BUILTIN = [
         state="trying",
     ),
     _b(
+        "b-simulator-systems",
+        "Remove Simulator systems nobody uses",
+        {"folders": "simulator-systems"},
+        {"metric": "count", "over": 0, "for": "1h"},
+        {"do": "clean", "entry": "simulator-systems"},
+        state="trying",
+    ),
+    _b(
+        "b-xcode-build-data",
+        "Clean old Xcode build data",
+        {"folders": "xcode-build-data"},
+        {"metric": "count", "over": 0, "for": "1h"},
+        {"do": "clean", "entry": "xcode-build-data"},
+        state="trying",
+    ),
+    _b(
         "b-helper-worktrees",
         "Helper copies of finished runs take space",
         {"folders": "helper-worktrees"},
