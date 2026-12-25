@@ -821,7 +821,7 @@ def view(root: Path) -> dict:
     waiting = len(relay.outbox_list(root))
     if waiting:
         s = "s" if waiting != 1 else ""
-        problem = relay.outbox_problem(root)
+        problem = relay.outbox_problem(root) or relay.key_refused(root)
         out["notice"] = (
             f"{waiting} message{s} {'waits' if waiting == 1 else 'wait'} to be sent: {problem}"
             if problem
@@ -836,6 +836,13 @@ def view(root: Path) -> dict:
         out["notice_tone"] = "warn"
         out["header"] = {"status": {"label": "Waiting to send", "tone": "warn"}}
         out["button"] = {"label": "Try now", "action": {"op": "addon.refresh"}}
+    elif why := relay.key_refused(root):  # ORCH-5605: unlinked for silence, or the access key was replaced
+        out["notice"] = why
+        out["notice_tone"] = "warn"
+        out["header"] = {
+            "status": {"label": "Not connected", "tone": "warn"},
+            "link": {"label": "Connect Relay", "to": "app:settings/phone"},
+        }
     elif idle := relay.idle_notices(root):  # ORCH-2798: a phone or workspace is removed soon for silence
         out["notice"] = _idle_notice(idle)
         out["notice_tone"] = "warn"
@@ -847,7 +854,7 @@ def view(root: Path) -> dict:
     trust = _trust_block(root)
     if trust:
         out["blocks"].append(trust)
-    if peers:
+    if peers and "link" not in out["header"]:
         out["header"]["link"] = {"label": "Open Chat", "to": "app:chat"}  # where the conversations are
     out["blocks"].append(cards)
     return out
