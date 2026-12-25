@@ -161,7 +161,13 @@ class Ignore:
             line = line.lstrip("/")
             if not line:
                 continue
-            self.rules.append((neg, dir_only, anchored, re.compile(_glob_re(line))))
+            try:
+                rx = re.compile(_glob_re(line))
+            except (
+                re.error
+            ):  # a range such as [z-a]: git reads it as "matches nothing", so the line says nothing
+                continue
+            self.rules.append((neg, dir_only, anchored, rx))
 
     def match(self, rel: str, is_dir: bool) -> bool | None:
         """True ignored, False kept by a `!` rule, None no rule says anything."""
