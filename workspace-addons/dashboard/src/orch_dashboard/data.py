@@ -2215,7 +2215,10 @@ def _addon_detail(root: Path, name: str) -> dict | None:
     )[:50]:
         if isinstance(w, dict) and isinstance(w.get("name"), str):
             out["workspaces"].append({"name": w["name"][:60], "online": w.get("online") is True})
-    web_app = mobile.web_app_detail(root, name) if url else None
+    refused = mobile.relay_refused(root, name) if url else ""
+    if refused:  # ORCH-5547: saved, but the server takes it no more: every page reads "not connected"
+        out["connected"], out["refused"] = False, refused
+    web_app = mobile.web_app_detail(root, name) if url and not refused else None
     if web_app:
         out["web_app"] = web_app
     return out

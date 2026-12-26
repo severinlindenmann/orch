@@ -1079,7 +1079,7 @@ function signStep({title, body, here, there, value, done, run}) {
 // then the workspaces this one may talk to. Everything comes from the relay add-on's saved connection (no network).
 function relayInfo(phoneAddon) {
   const row = array(state.settings?.addons).find(a => a.name === phoneAddon.name), d = row?.detail;
-  return {connected:!!(row?.active && d?.connected), address:d?.address || '', workspaces:array(d?.workspaces), webApp:d?.web_app || null};
+  return {connected:!!(row?.active && d?.connected), refused:clean(d?.refused), address:d?.address || '', workspaces:array(d?.workspaces), webApp:d?.web_app || null};
 }
 // Web app (ORCH-4190): one row, only when the relay admin turned the Web app on here (or this workspace turned it off).
 // One click turns it off for this workspace alone, or on again. Nothing is shown for a relay without a Web app.
@@ -1107,7 +1107,7 @@ async function relayWebApp(control) {
   window.orch.toast(off ? 'Web app is off for this workspace.' : 'Web app is on again.', 'ok');
 }
 function phonePanel(phoneAddon, settings) {
-  const {connected, address, workspaces, webApp} = relayInfo(phoneAddon);
+  const {connected, refused, address, workspaces, webApp} = relayInfo(phoneAddon);
   const rowOf = (label, value, action, key) => h('div', {className:'card-row name-row', 'data-key':key}, h('span', {className:'set-label'}, label), h('div', {className:'grow set-ctl'}, ...asList(value)), action);
   const btn = (label, cls, name, extra = {}) => snapshot ? null : h('button', {type:'button', className:'btn sm ' + cls, 'data-action':name, 'data-key':'phone-' + name, ...extra}, label);
   const note = snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-action':'relay-note', 'data-key':'phone-relay-note'}, 'Copy a note for my admin');
@@ -1115,6 +1115,7 @@ function phonePanel(phoneAddon, settings) {
   const relay = h('div', {className:'stack', 'data-key':'phone-relay'}, h('h2', {className:'set-sub'}, 'Connection'), h('div', {className:'card'},
     step(1, connected, connected ? 'Connect this workspace' : 'Connect this workspace',
       connected ? settingsText('p', {className:'meta', 'data-key':'phone-relay-address'}, 'Connected' + (address ? ' to ' + address : '') + '.')
+        : refused ? settingsText('p', {className:'meta', role:'status', 'data-key':'phone-relay-refused'}, 'Not connected any more. ' + refused + ' Paste the whole text from your admin here.')
         : settingsText('p', {className:'meta', 'data-key':'phone-relay-steps'}, 'Your admin adds this workspace on the admin page and gives you a short text. Paste the whole text here. orch finds the right line by itself. Nothing leaves this workspace until you press Connect.'),
       connected ? null : relayPaste(), connected ? null : note),
     step(2, connected && workspaces.length > 0, 'Your admin chooses who you can write to',
@@ -1134,7 +1135,7 @@ function phonePanel(phoneAddon, settings) {
   const allowed = h('div', {className:'stack', 'data-key':'phone-allowed'}, h('div', {className:'row between'}, h('h2', {className:'set-sub'}, 'Workspaces'),
     settingsText('span', {className:'meta'}, (connected ? workspaces.length : 0) + ' allowed')),
     connected && workspaces.length ? h('div', {className:'card'}, workspaces.map(w => h('div', {className:'card-row', 'data-key':'phone-ws-' + w.name}, h('span', {className:w.online ? 'on-dot' : 'off-dot', title:w.online ? 'online' : 'offline'}, settingsText('span', {}, w.name)))))
-      : h('div', {className:'card pad empty-note', 'data-key':'phone-allowed-empty'}, settingsText('h3', {}, 'No other workspaces yet'), settingsText('p', {className:'meta'}, 'Your admin chooses who you can write to.')));
+      : h('div', {className:'card pad empty-note', 'data-key':'phone-allowed-empty'}, settingsText('h3', {}, refused ? 'Relay is not connected' : 'No other workspaces yet'), settingsText('p', {className:'meta'}, refused ? 'The workspaces your admin connects to you show here once Relay is connected.' : 'Your admin chooses who you can write to.')));
   // W-059 (owner 28 Nov): this tab is the add-on's one Settings page: its on/off and Remove rows sit here too, last
   // (rare), so no second page holds a part of its settings.
   const row = array(settings.addons).find(a => a.name === phoneAddon.name);

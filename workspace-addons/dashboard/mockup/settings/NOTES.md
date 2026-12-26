@@ -225,6 +225,7 @@ Shared-system fix requested: `input.switch` needs explicit 36 × 24 px dimension
 - Pairing stays in Settings and uses the relay connection; it does not open the relay server.
 - Relay status, address, Set up relay and Reconnect now come before the phone controls, with “Your phone talks to this workspace through your phone link.”
 - Empty shows no relay, a disabled Pair a phone button and “Connect to your relay first”; `?relay=disconnected` shows the reconnect case.
+- `?relay=refused` (ORCH-5547): the relay accepts this computer no more: the reason and the paste box, never “Connected”. Home shows its row with `?relay-refused`, and `?workspace-key` for messages that wait for a workspace’s new key.
 - Setup and reconnect demonstrate enabling pairing locally; no real connection is made.
 
 ### settings-phone-pair.html
