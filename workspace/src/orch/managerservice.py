@@ -68,6 +68,7 @@ class Task:
     brief: str = ""
     facts: Callable[[Path], list[str]] | None = None
     own_words: bool = False  # what it finds outside tickets is this computer's own, never someone's words
+    does: str = ""  # one plain sentence for the page
     may: str = "tell"  # its level until the owner sets one (managerrights.LEVELS)
 
 
@@ -86,7 +87,14 @@ def _low_facts(root: Path) -> list[str]:
 TASKS = {
     t.id: t
     for t in (
-        Task("questions", "Questions that wait", 60, ("question",), _open_questions),
+        Task(
+            "questions",
+            "Questions that wait",
+            60,
+            ("question",),
+            _open_questions,
+            does="Lists the questions of your tickets that wait for an answer. It only tells you.",
+        ),
         Task(
             "low",
             "Ready work runs low",
@@ -98,6 +106,8 @@ TASKS = {
             "(action ready): the most useful first, none that waits for something else, at most 5.",
             facts=_low_facts,
             own_words=True,  # it lists no ticket from outside
+            does="While tickets start by themselves: when fewer than 3 are ready, it picks the next "
+            "ones from the Backlog.",
             may="ask",
         ),
     )
@@ -471,8 +481,8 @@ def status(root: Path, now: float | None = None) -> dict:
     on_since = _since(root, state, now)
     asked = ownpasses.asked_at(root)
 
-    def out(kind: str, since: float, words: str) -> dict:
-        return {"on": True, "state": kind, "since": _iso(since), "words": words}
+    def out(kind: str, since: float, words: str, **more) -> dict:
+        return {"on": True, "state": kind, "since": _iso(since), "words": words, **more}
 
     if (rec := brake.paused(root)) is not None:
         at = _epoch(rec.get("at")) or now
@@ -481,7 +491,9 @@ def status(root: Path, now: float | None = None) -> dict:
     heard = asked if asked and asked >= on_since else None
     if now - (heard or on_since) > LATE:
         at = heard or on_since
-        return out("stopped", at, f"The Manager stopped: nothing runs since {_clock(at, now)}. {start}")
+        return out(
+            "stopped", at, f"The Manager stopped: nothing runs since {_clock(at, now)}. {start}", fix="start"
+        )
     if heard:  # the service asks: is every task looked at in time?
         resumed = brake.resumed(root, now) or {}
         base = max(on_since, _num(state.get("back_at")), _epoch(resumed.get("at")))
@@ -495,6 +507,7 @@ def status(root: Path, now: float | None = None) -> dict:
                     at,
                     f"The Manager stopped: no look at “{task.title}” worked since {_clock(at, now)}. "
                     "See why: orch manager record",
+                    fix=task.id,
                 )
         return out("running", on_since, "The Manager is on.")
     words = ownpasses.missing(root)

@@ -885,8 +885,9 @@ function liveEndedNote(sess) {
 function liveEndedBody(sess, label) {
   return h('div', {className:'live-ended'},
     h('h3', {}, label + ' has ended'),
-    h('p', {className:'meta'}, 'Its conversation is kept. Continue where it stopped, or reopen an earlier conversation.'),
-    h('div', {className:'row'}, h('button', {type:'button', className:'btn outline sm', 'data-live-again':sess.kind, 'data-session':sess.id, 'data-key':'live-start-again'}, 'Continue')),
+    // ORCH-4696: the Manager's chat always starts new, from its memory page
+    h('p', {className:'meta'}, sess.kind === 'manager' ? 'What was said is kept to read. The next one starts new, with what the Manager noted down.' : 'Its conversation is kept. Continue where it stopped, or reopen an earlier conversation.'),
+    h('div', {className:'row'}, h('button', {type:'button', className:'btn outline sm', 'data-live-again':sess.kind, 'data-session':sess.id, 'data-key':'live-start-again'}, sess.kind === 'manager' ? 'Start it' : 'Continue')),
     typeof liveHistBody === 'function' ? liveHistBody(sess) : null);
 }
 // ORCH-5536: Continue on Empty helper 2 and up names it by its id, as End does (liveEndSessionArgs); the kind alone
@@ -896,7 +897,7 @@ async function liveStartAgain(kind, b, id = b?.dataset?.session) {
   if (b) b.disabled = true;
   const r = await act('session.new', liveEndSessionArgs(kind, sess), {quiet:true});
   if (b) b.disabled = false;
-  if (r.ok) window.orch?.toast?.('It goes on with the same conversation.', 'ok');
+  if (r.ok) window.orch?.toast?.(kind === 'manager' ? 'The Manager is there.' : 'It goes on with the same conversation.', 'ok');
   else (window.liveFail || ((t, f) => window.orch?.toast?.(t || f, 'error')))(r.text, 'Could not start it again.', () => liveStartAgain(kind, null, id));
 }
 document.addEventListener('click', e => {

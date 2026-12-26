@@ -8,7 +8,16 @@ import json
 import sys
 from pathlib import Path
 
-from orch import manager, managercost, managerrights, managerruns, managerservice, nextstep, tickets
+from orch import (
+    manager,
+    managercost,
+    managerrights,
+    managerruns,
+    managerservice,
+    managerview,
+    nextstep,
+    tickets,
+)
 
 
 def add_parsers(sub, common) -> None:
@@ -159,7 +168,7 @@ def dispatch(args, root: Path) -> bool:
         )
         now = managercost.today(root)
         text = "\n".join([service["words"], *([managercost.words(now)] if service["on"] else []), session])
-        _out(args, {**d, "service": service, "cost": now}, text)
+        _out(args, {**d, "service": service, "cost": now, "page": managerview.view(root)}, text)
     return True
 
 
