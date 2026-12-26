@@ -6,7 +6,7 @@
     if (V.sending) return;
     if (kind !== V.kind || id !== V.id) { V.staged = []; V.sendId = null; V.mentions = []; V.newsOff = null; stopRec(true); }
     V.kind = kind; V.id = id || null; V.gen += 1;
-    if (kind === 'ticket') { D.thread = []; render(); loadThread().then(render).catch((x) => { if (x instanceof Cut) cut(); }); return; }
+    if (kind === 'ticket') { loadPage(tById(id)); D.thread = []; render(); loadThread().then(render).catch((x) => { if (x instanceof Cut) cut(); }); return; }
     if (kind === 'settings') loadSettings();
     render();
     const h = $('#b-thread h1'); if (h && matchMedia('(max-width:720px)').matches) { h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); }
@@ -151,6 +151,14 @@
       const det = el.closest('details'); if (det) det.open = false;
       return d.v2Answer ? answer(m, d.v2Answer) : decide(m, d.v2Decide, d.scope);
     }
+    if (d.stopRun) { const t = tById(d.stopRun); if (t && !el.disabled) return stopRun(t); return; }
+    if (d.continueRun) {
+      const t = tById(d.continueRun); if (!t || el.disabled) return;
+      V.sending = true; render(); // a text on the ticket is what lets a stopped helper go on
+      try { if (await sendText(t.ws, { text: 'Continue', ticket: t.ticket }, [], cid()) === 'queued') toast(QUEUED_WORDS); } catch (x) { return sendError(x); }
+      V.sending = false; try { await refresh(); } catch (x) { if (x instanceof Cut) return cut(); }
+      return redraw();
+    }
     if (d.verdict) return answerVerdict(d.q, d.verdict);
     if (d.answer !== undefined && d.q) {
       const q = D.questions.find((x) => x.message.id === d.q); const qb = q ? qbOf(q) : {};
@@ -184,13 +192,17 @@
       return dlg.showModal();
     }
     if (d.download) {
+      // a PDF opens in its own tab, asked for in the click itself; a browser that opens none gets the file
+      const pdf = /\.pdf$/i.test(d.name || ''), tab = pdf ? window.open('', '_blank') : null;
       try {
         const h = DEV.web ? webHeaders() : { 'X-Orch-Phone': DEV.id, Authorization: 'Bearer ' + DEV.token };
         const r = await fetch('/v1/phone/blobs/' + encodeURIComponent(d.download), { headers: h, credentials: DEV.web ? 'same-origin' : 'omit', cache: 'no-store' });
         if (!r.ok) throw new Error();
-        const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = d.name || 'file'; a.click();
+        const a = document.createElement('a'); a.href = URL.createObjectURL(pdf ? new Blob([await r.arrayBuffer()], { type: 'application/pdf' }) : await r.blob());
+        if (tab) { tab.opener = null; tab.location.replace(a.href); return; }
+        a.download = d.name || 'file'; a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-      } catch (_) { toast('This file could not be fetched. Open it on the computer.', true); }
+      } catch (_) { if (tab) tab.close(); toast('This file could not be fetched. Open it on the computer.', true); }
       return;
     }
     if (d.signout !== undefined || d.signoutAll !== undefined) {
@@ -279,7 +291,7 @@
     const g = f.dataset.group ? groupByKey(f.dataset.group) : null;
     const t = V.kind === 'ticket' ? tById(V.id) : null, to = g ? g.host : t ? t.ws : V.id, staged = V.staged.slice(), convo = V.kind + ':' + V.id;
     // a group answer goes to the host's ticket and names its newest text; a ticket text carries the @ members
-    const where = g ? { ticket: g.ticket, reply_to: R.groupReplyTo(g) } : t ? { ticket: t.ticket, ...teamField(text) } : {};
+    const where = g ? { ticket: g.ticket, reply_to: R.groupReplyTo(g) } : t ? { ticket: t.ticket, ...teamField(text) } : { general: true }; // a workspace's own chat is its General chat: no new ticket (ORCH-6216)
     if (g && !where.reply_to) return;
     V.sending = true; f.querySelector('[type=submit]').disabled = true;
     f.elements.text.readOnly = true; // the text sent and a retry of it stay the same; nothing typed meanwhile is lost

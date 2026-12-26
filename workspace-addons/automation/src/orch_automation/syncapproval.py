@@ -6,6 +6,7 @@ still carry mac or counter fields load as before (those fields are ignored). Onc
 unreadable local-ext.json means no ticket's automation block is approved (fail closed), and a ticket that shows
 sync's traces is never "locally created"."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -173,9 +174,15 @@ def _write_blocks(root, tid, block):
             raise RuntimeError("The automation settings are busy in another process. Try again in a moment.")
         created = _record(path, BLOCKS_SCHEMA) or {}
         created[tid] = _digest(block)
+        from .runner import _replace
+
         with tempfile.NamedTemporaryFile(mode="w", dir=folder, delete=False) as f:
             json.dump({"schema": BLOCKS_SCHEMA, "tickets": created}, f)
-        os.replace(f.name, path)
+        try:
+            _replace(f.name, path)  # Windows: tries again while a reader holds the file
+        finally:  # a replace that still fails must not leave the temp file behind (ORCH-5596)
+            with contextlib.suppress(OSError):
+                os.unlink(f.name)
 
 
 def record_local(root, ticket, block):

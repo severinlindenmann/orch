@@ -170,8 +170,8 @@ def _row_text(a: dict, titles: dict) -> str:
 def actions_list(actions: list[dict], titles: dict) -> dict:
     items = []
     for a in actions:
-        if a.get("do") not in DID or not a.get("rule"):
-            continue
+        if a.get("do") not in DID or not a.get("rule") or a.get("intent"):
+            continue  # intent: the line written before acting, the result follows
         at = a.get("at") or ""
         when = None
         try:

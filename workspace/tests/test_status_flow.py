@@ -371,7 +371,36 @@ def _with_pull(proj, run, new_ticket, status, title="Fix the export"):
 
 
 @pytest.mark.parametrize("patch", [False, True])
-def test_a_helpers_done_waits_for_the_open_pull_request(proj, run, new_ticket, patch):
+def test_a_helpers_done_sets_the_wait_for_the_open_pull_request(proj, run, new_ticket, queue_on, patch):
+    """ORCH-6147: refused, helpers were told to finish and then that they could not: orch waits itself."""
+    config.set_agents_may_finish(proj, True, "human:tester")
+    tid = _with_pull(proj, run, new_ticket, "ready to merge")
+    revision = tickets.load(proj, tid)["revision"]
+    if patch:
+        tickets.patch(proj, tid, revision, '{"status":"done"}', "agent:generic")
+    else:
+        tickets.set_status(proj, tid, "done", "agent:generic")
+    t = tickets.load(proj, tid)
+    assert t["status"] == "waiting"
+    assert tickets.active_waits(t) == [{"kind": "pr", "ref": PULL}]
+    assert any("it waits for pull request #12" in h["text"] for h in t["history"])
+    again = tickets.set_status(proj, tid, "done", "agent:generic")  # asked again while it waits
+    assert again["status"] == "waiting"
+    assert sum("sent it on" in h["text"] for h in again["history"]) == 1
+    tickets.ref_set(proj, tid, PULL, "merged", "agent:pull-requests")
+    assert tickets.set_status(proj, tid, "done", "agent:generic")["status"] == "done"
+
+
+def test_the_done_command_says_it_waits_for_the_merge(proj, run, new_ticket, queue_on):
+    config.set_agents_may_finish(proj, True, "human:tester")
+    tid = _with_pull(proj, run, new_ticket, "open")
+    code, out, err = run("ticket", "status", tid, "done", "--by", "agent:generic")
+    assert (code, err) == (0, "")
+    assert out.splitlines()[0] == tickets.PULL_WAIT_MESSAGE
+
+
+@pytest.mark.parametrize("patch", [False, True])
+def test_a_helpers_done_is_refused_when_nothing_tracks_the_pull_request(proj, run, new_ticket, patch):
     config.set_agents_may_finish(proj, True, "human:tester")
     tid = _with_pull(proj, run, new_ticket, "ready to merge")
     before = tickets.load(proj, tid)

@@ -148,7 +148,7 @@ def still_on(root: Path) -> bool:
     from orch import addons
 
     try:
-        return "services" in addons.active(root)
+        return addons.still_on(root, "services")  # also while the add-on list cannot be read
     except Exception:  # noqa: BLE001 - cannot tell right now: keep going, look again next round
         return True
 

@@ -15,8 +15,8 @@ function env(life) {
   const fetch = () => { e.asks++; const i = ++n; return Promise.resolve({ok: true, json: () => ({pass: 'p' + i, file: 'f' + i, act: true, ...(life === undefined ? {} : {life})})}); };
   const Date_ = {now: () => e.now};
   const frameShown = () => (e.shownSrc ? {getAttribute: () => e.shownSrc} : null);
-  e.framePass = new Function('framePasses', 'framePassAsks', 'framePassFailed', 'fetch', 'Date', 'frameShown', 'frameChanNew', 'render',
-    'let frameGen = 0;  // #2174: a restart ends the asks under way (not part of this test)\n' + fn + '\nreturn framePass;')(framePasses, framePassAsks, framePassFailed, fetch, Date_, frameShown, () => 'c'.repeat(32), () => { e.renders++; });
+  e.framePass = new Function('framePasses', 'framePassAsks', 'framePassFailed', 'fetch', 'Date', 'frameShown', 'frameChanNew', 'render', 'framePassTimers',
+    'let frameGen = 0;  // #2174: a restart ends the asks under way (not part of this test)\n' + fn + '\nreturn framePass;')(framePasses, framePassAsks, framePassFailed, fetch, Date_, frameShown, () => 'c'.repeat(32), () => { e.renders++; }, new Map());
   e.get = async name => { let p = e.framePass(name); if (p) return p; await new Promise(r => setTimeout(r, 0)); await new Promise(r => setTimeout(r, 0)); return e.framePass(name); };
   return e;
 }
@@ -65,4 +65,40 @@ test('the pass life counts from the ask, not from a late answer', async () => {
   await new Promise(r => setTimeout(r, 0)); await new Promise(r => setTimeout(r, 0));
   e.now += 730 * 1000;  // 14 min 10 s after the ask (12 min 10 s after the answer): within its last minute
   assert.equal((await e.get('insights')).pass, 'p2');
+});
+
+// ORCH-4802: a refused or lost ask draws the page (it says so) and tries once more after the pause, while that page is
+// still the one on screen; one retry waits per add-on, never two asks at once; a pass that then comes clears the failure.
+test('a failed ask: one retry per add-on, none after leaving the page, Try again shows waiting then the answer', async () => {
+  const framePasses = new Map(), framePassAsks = new Map(), framePassFailed = new Map(), framePassTimers = new Map();
+  let ok = false, asks = 0, renders = 0, now = 1_000_000, at = {kind: 'page', id: 'files'}, n = 0;
+  const later = new Map();
+  const fetch = () => { asks++; return ok ? Promise.resolve({ok: true, json: () => ({pass: 'p', file: 'f'})}) : Promise.reject(new Error('down')); };
+  const framePass = new Function('framePasses', 'framePassAsks', 'framePassFailed', 'framePassTimers', 'fetch', 'Date', 'frameShown', 'frameChanNew', 'render', 'setTimeout', 'clearTimeout', 'route',
+    'let frameGen = 0;\n' + fn + '\nreturn framePass;')(framePasses, framePassAsks, framePassFailed, framePassTimers, fetch, {now: () => now}, () => null, () => 'c', () => { renders++; },
+    (f, ms) => { later.set(++n, {f, ms}); return n; }, id => later.delete(id), () => at);
+  const settle = async () => { for (let i = 0; i < 3; i++) await new Promise(r => setTimeout(r, 0)); };
+  const fire = () => { const all = [...later.values()]; later.clear(); all.forEach(t => t.f()); };
+  framePass('files'); framePass('files'); framePass('files');
+  assert.equal(asks, 1, 'drawing again while it asks starts no second ask');
+  await settle();
+  assert.ok(framePassFailed.has('files'), 'the failure is kept, so the page says it');
+  assert.equal(renders, 1); assert.deepEqual([...later.values()].map(t => t.ms), [10100]);
+  framePass('files'); assert.equal(asks, 1, 'the pause holds');
+  // the pause ends on that page: it draws, and the drawing asks again
+  now += 10100; fire(); assert.equal(renders, 2);
+  framePass('files'); assert.equal(asks, 2); await settle(); assert.equal(later.size, 1);
+  // the person left: the retry draws nothing, so nothing asks again and nothing new waits
+  at = {kind: 'home'}; now += 10100; const before = renders; fire();
+  assert.equal(renders, before); assert.equal(later.size, 0); assert.equal(asks, 2);
+  // back, and Try again: asked at once (the grey wait shows: no failure kept), then the answer
+  at = {kind: 'page', id: 'files'}; ok = true; framePassFailed.delete('files');
+  assert.equal(framePass('files'), null); assert.equal(framePassFailed.has('files'), false); await settle();
+  assert.equal(framePass('files').pass, 'p'); assert.equal(later.size, 0);
+});
+
+test('while a framed add-on page loads, its name stands over the grey bars (ORCH-4802)', () => {
+  const settings = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');
+  assert.match(settings, /function frameWait\(r\) \{\n {2}return h\('div', \{className:'stack', 'data-key':'embed-skeleton'\}, heading\(addonLabel\(/);
+  assert.equal((settings.match(/frameWait\(r\)/g) || []).length, 4, 'every wait (no pass yet, loading, starting again) uses it');
 });

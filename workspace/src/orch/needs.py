@@ -31,7 +31,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import addons, diag, history, procs, readworker, services, ticketindex, tickets
+from orch import addons, diag, history, ownerpick, procs, readworker, services, ticketindex, tickets
 from orch.errors import Refused
 
 PULL_TIMEOUT = 2  # the longest an add-on is waited for: first answer, background refresh
@@ -201,7 +201,7 @@ def _stranded_row(root: Path, t: dict, title: str, now: str, by_hand) -> list[di
 
     if brake.paused(root) is not None or limitstop.active(root) is not None:
         return []
-    if (rec := runs.read(root, t["id"])) and runs.state(rec) != "dead":
+    if runs.snapshot(root, t["id"]).held:
         return []  # a helper is starting or running
     if any(i.get("via") == "slots" and not i.get("delivered_at") for i in runs._pending_read(root, t["id"])):
         return []  # one is in line for a free slot
@@ -296,6 +296,8 @@ def core_rows(root: Path, now: str | None = None, only: str | None = None) -> li
                             else {}
                         ),
                         "digest": tickets.question_digest(q),  # the question as shown: bound into the proof
+                        # a draft is picked by a person on the review page; `orch answer` refuses it
+                        **({"draft": True} if ownerpick.is_draft_card(q) else {}),
                     },
                 }
             )
@@ -342,12 +344,16 @@ def core_rows(root: Path, now: str | None = None, only: str | None = None) -> li
     if only is not None:  # what follows is about the workspace, not about a ticket
         return rows
     rows += deploy_rows(root, now)
+    rows += merge_rows(root, now)
     from orch import health
 
     health.soon(root)  # tool logins: a stale result is checked again in the background (ORCH-44)
     from orch import doctorpass
 
     doctorpass.soon(root)  # the machine's health checks, when set up here and due (ORCH-104)
+    from orch import datalimits
+
+    datalimits.soon(root)  # once a day: old run logs and other data of orch's own go (ORCH-5937)
     for r in services.workspace_rows(root):
         if not r["running"] and not r.get("idle"):
             # ORCH-2149: the add-on by the name a person reads (its dashboard label), never its package name
@@ -384,21 +390,70 @@ def _utc(v) -> datetime | None:
     return d if d is None or d.tzinfo else d.replace(tzinfo=UTC)
 
 
+def _keeper_state(root: Path) -> dict:
+    """The release keeper's state file; {} when there is none or it cannot be read."""
+    from orch import runs
+
+    try:
+        p = runs.run_dir(root) / "release-keeper.json"
+        if p.stat().st_size > KEEPER_STATE_MAX:
+            return {}
+        st = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return st if isinstance(st, dict) else {}
+
+
+def _keeper_ticket(root: Path) -> str | None:
+    """The id of the release keeper's role ticket, or None."""
+    try:
+        from orch import config
+
+        role = (config.read(root).get("github") or {}).get("release_keeper")
+        tid = tickets.resolve(root, role) if isinstance(role, str) and role.strip() else None
+    except (Refused, OSError, ValueError):
+        return None
+    return tid if isinstance(tid, str) and TID_RE.match(tid) else None
+
+
+def merge_rows(root: Path, now: str | None = None) -> list[dict]:
+    """ORCH-5447: a green release whose Merge card orch ask refused (release.card_error in the keeper's state)
+    as one row: a warning, red after DEPLOY_RED_H hours."""
+    from orch.releasekeeper import PHASE_CHECKS
+
+    rel = _keeper_state(root).get("release")
+    if not isinstance(rel, dict) or rel.get("phase") != PHASE_CHECKS:
+        return []
+    n, why = rel.get("n"), rel.get("card_error")
+    if not isinstance(n, (int, str)) or not re.fullmatch(r"\d+(\.\d+)?", str(n)) or not isinstance(why, str):
+        return []
+    at = _utc(now or _now()) or datetime.now(UTC)
+    since = _utc(rel.get("card_at")) or at
+    url = rel.get("url")
+    text = f"Release {n} is green, but its Merge card was not saved ({_clip(why, 200).rstrip('.')}). "
+    text += "The release keeper tries again every pass"
+    text += f"; or merge it yourself: {url}" if isinstance(url, str) and url.startswith("https://") else "."
+    return [
+        {
+            "id": f"core:merge:{n}",
+            "source": "core",
+            "kind": "release:merge",
+            "ticket": _keeper_ticket(root),
+            "title": f"Release {n} has no Merge card",
+            "text": _clip(text, 500),
+            "tone": "bad" if (at - since).total_seconds() >= DEPLOY_RED_H * 3600 else "warn",
+            "since": since.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+    ]
+
+
 def deploy_rows(root: Path, now: str | None = None) -> list[dict]:
     """ORCH-4076: the release keeper's deploy that waits (its state, `.orch/run/release-keeper.json`), as one
     row: while its deploy card could not be saved (the refusal and the next try), and once it waited
     DEPLOY_RED_H hours with the card unanswered. Red after DEPLOY_RED_H hours, else a warning. The deploy card
     of release 80 was refused for three days and nothing said so. Only the state file is read (no add-on, no
     GitHub); a workspace without the keeper has no file and gets no row."""
-    from orch import runs
-
-    try:
-        p = runs.run_dir(root) / "release-keeper.json"
-        if p.stat().st_size > KEEPER_STATE_MAX:
-            return []
-        dep = json.loads(p.read_text(encoding="utf-8")).get("deploy")
-    except (OSError, ValueError, AttributeError):
-        return []
+    dep = _keeper_state(root).get("deploy")
     if not isinstance(dep, dict) or not isinstance(dep.get("n"), int) or not isinstance(dep.get("what"), str):
         return []
     at = _utc(now or _now()) or datetime.now(UTC)
@@ -425,20 +480,12 @@ def deploy_rows(root: Path, now: str | None = None) -> list[dict]:
             if nxt
             else ". The release keeper tries again."
         )
-    tid = None
-    try:
-        from orch import config
-
-        role = (config.read(root).get("github") or {}).get("release_keeper")
-        tid = tickets.resolve(root, role) if isinstance(role, str) and role.strip() else None
-    except (Refused, OSError, ValueError):
-        tid = None
     return [
         {
             "id": f"core:deploy:{n}",
             "source": "core",
             "kind": "release:deploy",
-            "ticket": tid if isinstance(tid, str) and TID_RE.match(tid) else None,
+            "ticket": _keeper_ticket(root),
             "title": f"Release {n} is not deployed",
             "text": _clip(text, 500),
             "tone": "bad" if late else "warn",
@@ -875,7 +922,8 @@ def addon_rows(root: Path, name: str, m: dict) -> list[dict]:
 
 def _option_labels(q: dict) -> list[str]:
     """One short line per option: "A Title" when a card option has its own title."""
-    pv = (q.get("card") or {}).get("preview") or {}
+    card = q.get("card") if isinstance(q.get("card"), dict) else {}  # a hand-edited card may be text
+    pv = card.get("preview") if isinstance(card.get("preview"), dict) else {}
     titles = {o.get("id"): o.get("title") for o in pv.get("options") or [] if isinstance(o, dict)}
     out = []
     for o in q.get("options") or []:

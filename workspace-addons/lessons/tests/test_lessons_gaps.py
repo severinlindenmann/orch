@@ -45,7 +45,8 @@ def test_view_shows_at_most_50_and_counts_all(cli, ws):
     assert block["items"][0]["title"] == "Short 54."
     assert block["page"] == {"at": 1, "of": 2, "from": 0}
     assert "notice" not in v  # the pager under the list says where you are; no warning for a long list
-    assert v["header"]["link"] == {"label": "← Add-ons", "to": "app:settings/addons"}
+    # ORCH-4802: the page's own Settings leads to the add-on list, no second head link
+    assert "header" not in v
     _, v2 = jrun(cli, "view", "--page", "2")
     older = v2["blocks"][0]
     assert older["title"] == block["title"] and [i["title"] for i in older["items"]][-1] == "Short 0."
@@ -90,13 +91,10 @@ def test_view_of_1500_long_lessons_stays_under_the_dashboard_cap_and_reaches_eve
     assert len(seen) == len(set(seen)) == 1500
 
 
-def test_view_with_few_lessons_keeps_one_list_and_the_way_back(cli, ws):
+def test_view_with_few_lessons_keeps_one_list_and_no_head_link(cli, ws):
     _write(ws, "l_aaaaaa.md", _lesson(by="human:severin"))
     _, v = jrun(cli, "view")
-    assert len(v["blocks"]) == 1 and v["header"]["link"] == {
-        "label": "← Add-ons",
-        "to": "app:settings/addons",
-    }
+    assert len(v["blocks"]) == 1 and "header" not in v
     assert "notice" not in v
 
 

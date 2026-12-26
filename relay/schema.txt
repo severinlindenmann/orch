@@ -490,6 +490,8 @@ subscribers.push_state
 subscribers.push_url
 subscribers.token_hash
 subscribers.workspaces
+talk_limits.a
+talk_limits.b
 ticket_news.at
 ticket_news.done
 ticket_news.line
@@ -519,6 +521,7 @@ web_sessions.stepup_at
 web_sigs.at
 web_sigs.hash
 webhook_blobs.blob_id
+webhook_blobs.fetched_at
 webhook_blobs.msg_id
 webhook_seen.at
 webhook_seen.mark
@@ -568,11 +571,14 @@ workspaces.pending_at
 workspaces.pending_description
 workspaces.pending_rev
 workspaces.pending_tags
+workspaces.phone_asks
 workspaces.phone_old_path_at
 workspaces.pins
 workspaces.pins_at
 workspaces.sign_key
 workspaces.sign_key_at
+workspaces.spaces
+workspaces.spaces_at
 workspaces.tags
 workspaces.tags_by
 workspaces.token_hash
