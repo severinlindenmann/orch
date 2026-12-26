@@ -2863,6 +2863,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             self.wfile.write(b)
             self.wfile.flush()
 
+        signed_out = self._sign_in_watch()  # the rule of every open stream (ORCH-6113)
         with contextlib.suppress(OSError):
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
@@ -2871,7 +2872,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             self.end_headers()
             self.close_connection = True
             screenview.stream(
-                self.root, given, write, lambda: _client_gone(sock), lambda: self._screen_refused() is None
+                self.root,
+                given,
+                write,
+                lambda: _client_gone(sock),
+                signed_out,
+                lambda: self._screen_refused() is None,
             )
 
     def _browse_screen(self, path: str):

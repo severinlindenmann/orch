@@ -3,8 +3,9 @@
 The browser add-on shows the screen on a private socket (orch_browse.screen); this carries it over the dashboard's own
 address and sign-in. POST pass gives a one-time pass for one mode; GET stream spends it and sends the picture down; POST
 input sends the viewer's bytes up, in order; POST act gives back or stops. The server keeps the mode with the pass and the
-stream, never the page. Every step is bound to the sign-in that asked for the pass, and an open stream reads that
-sign-in afresh every few seconds: it ends with a sign-out. Owner only: this browser shows the owner's signed-in sites.
+stream, never the page. Every step is bound to the sign-in that asked for the pass. A view ends within seconds of that
+sign-in's sign-out, also while control is still on its way (ORCH-6113), and every few seconds the whole right to it is
+read afresh. Owner only: this browser shows the owner's signed-in sites.
 
 The stream is a row of parts: one byte kind (0 picture bytes, 1 JSON), four bytes length, the part. JSON: hello {stream,
 mode}, control {state, epoch, mine, since?, asking?}, beat, end {why}. What a person types is never logged or kept.
@@ -30,13 +31,14 @@ from . import browseview
 
 PASS_SECONDS = 30
 MAX_PASSES = 50
-LOOK_SECONDS = 1.0  # who has the browser
-SIGNIN_SECONDS = 5.0
+LOOK_SECONDS = 1.0  # signed out? who has the browser?
+SIGNIN_SECONDS = 5.0  # still the owner, and still known to the relay that signed them in?
 BEAT_SECONDS = 15.0
 RENEW_SECONDS = 10.0
 INPUT_MAX = 32 * 1024
 NO_PASS = "That view is not open any more. Open it again."
 ENDED = "The view ended. Open it again."
+SIGNED_OUT = "You are signed out."
 BAD = "That request could not be read."
 
 
@@ -128,9 +130,15 @@ def _say(kind: str, **more) -> bytes:
 
 
 def stream(
-    root: Path, given: dict, write: Callable[[bytes], None], gone: Callable[[], bool], may: Callable[[], bool]
+    root: Path,
+    given: dict,
+    write: Callable[[bytes], None],
+    gone: Callable[[], bool],
+    signed_out: Callable[[], bool],
+    may: Callable[[], bool],
 ) -> None:
-    """One view until it ends. gone(): the page left. may(): the sign-in still allows it, read afresh."""
+    """One view until it ends. gone(): the page left. signed_out(): its sign-in ended (cheap). may(): this person may
+    still see it, read afresh."""
     screen, shared = _screen(), browseview._part("shared")
     if screen is None or shared is None:
         write(_say("end", why=browseview.NOT_ON))
@@ -140,15 +148,15 @@ def stream(
     if s.mode == "control":
         control = {"page": s.id, **{k: given[k] for k in ("ticket", "who", "move")}}
     try:
-        s.sock = screen.connect(root, control, gone)
+        s.sock = screen.connect(root, control, lambda: gone() or signed_out())
     except shared.Refused as e:
-        write(_say("end", why=str(e)))
+        write(_say("end", why=SIGNED_OUT if signed_out() else str(e)))
         return
     with _lock:
         _streams[s.id] = s
     try:
         write(_say("hello", stream=s.id, mode=s.mode))
-        why = _carry(root, s, screen, shared, write, gone, may)
+        why = _carry(root, s, screen, shared, write, gone, signed_out, may)
         with contextlib.suppress(OSError):
             write(_say("end", why=why))
     finally:
@@ -158,18 +166,20 @@ def stream(
         s.sock.close()
 
 
-def _carry(root, s: Stream, screen, shared, write, gone, may) -> str:
+def _carry(root, s: Stream, screen, shared, write, gone, signed_out, may) -> str:
     said, look, signin, beat = None, 0.0, time.monotonic(), time.monotonic()
     while not s.ended.is_set():
         now = time.monotonic()
         if now - signin >= SIGNIN_SECONDS:
             if not may():
-                return "You are signed out."
+                return SIGNED_OUT
             signin = now
         if now - look >= LOOK_SECONDS:
             look = now
             if gone():
                 return ""
+            if signed_out():
+                return SIGNED_OUT
             try:
                 st = screen.ask(root, "state", s.id)
             except shared.Refused as e:

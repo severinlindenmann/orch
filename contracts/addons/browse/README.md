@@ -245,8 +245,8 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   move}` gives a pass for one view: 30 s, once, for this sign-in, and the mode is kept by the server. `GET
   /api/browse/screen/stream` spends it (header `X-Orch-Pass`, never in an address) and sends parts: one byte kind (0 VNC, 1 JSON: `hello
   {stream, mode}`, `control`, `beat`, `end {why}`), four bytes length, the part. `POST .../input {stream, n, data}` carries the viewer's bytes
-  in order (a gap ends the view), `POST .../act {stream, action: give|stop, epoch}` the buttons. The sign-in is read again every 5
-  s and the view ends with it. `GET /api/browse/list` has `screen: {tickets, control}` for the owner.
+  in order (a gap ends the view), `POST .../act {stream, action: give|stop, epoch}` the buttons. A sign-out ends that
+  sign-in's views within seconds, also while control is still on its way; other devices keep theirs. Every 5 s the owner's right is read again. `GET /api/browse/list` has `screen: {tickets, control}` for the owner.
 - **Limits, said plainly**: in control a person can reach every page of the browser, a helper's tab too (tab search); a letter made of two
   key presses (^ then e) may not arrive, paste it instead; a program of the same user can read the profile, and any program on this computer,
   another account's too, can search for the private port and drive the browser: use it on a computer you do not share. Tickets share
