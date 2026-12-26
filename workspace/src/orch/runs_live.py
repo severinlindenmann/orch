@@ -2893,14 +2893,16 @@ def note_ran(root: Path, tid: str) -> None:
             runs._atomic(_held_path(root, tid), json.dumps({**mark, "ran": True}) + "\n")
 
 
-def stop(root: Path, tid: str, hold: bool = False) -> bool:
+def stop(root: Path, tid: str, hold: bool = False, run: str | None = None) -> bool:
     """Stop the run on `tid`. `hold`: a person stopped it (`orch run stop`, also `--by focus`): the person's
     input waiting now does not restart the ticket by itself (stop_held). ORCH-5709: the hold file is kept
     also when no input waits (no ids): it is the mark that a person stopped this helper, so nothing continues
     the ticket by itself and no list names it as work that stopped, until a person starts it (clear_held).
-    Every other stop holds nothing."""
+    Every other stop holds nothing. `run`: only that run (a Stop from the phone, ORCH-5928), never another."""
     with runs.locked(root, tid):  # the run we stop is the one that holds the claim now
         rec = runs.read(root, tid)
+        if run is not None and (not rec or rec.get("run") != run):
+            return False
         if rec:
             if hold:
                 try:

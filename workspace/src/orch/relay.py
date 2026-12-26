@@ -2014,10 +2014,12 @@ def send_text(
         view = False  # the phone page of a ticket is built (and uploaded) only for a real send
     elif view is None:
         view = to_phone and update in phone_view.SEND_KINDS
+    # ORCH-5925: a PDF, video or sound file goes along only to the own phones (as the link keys below)
+    own = to_phone and (own_phone(root, to) or onesend.serves(root))
     if isinstance(view, dict):  # a ready (light) snapshot
         tv = view
     else:
-        tv = view and update and ticket and phone_view.view_for(root, ticket)
+        tv = view and update and ticket and phone_view.view_for(root, ticket, own=own)
     note = ""  # why a wanted ticket page is not in this message (the sender is told; never on the wire)
     if view and not isinstance(view, dict) and update and ticket and not tv:
         note = "orch could not read the ticket or check the stored keys"
@@ -2026,6 +2028,8 @@ def send_text(
     # §12 (D3): with the relay fanning out, the one item to `person` goes to the person's own devices only;
     # subscriber events never carry a body (message-standard.md §12.7), so the keys ride in it, no copies
     fanout = to_phone and onesend.serves(root)
+    if own and tv and not isinstance(view, dict) and not (own_phone(root, to) or fanout):
+        tv = phone_view.view_for(root, ticket)  # the relay stopped fanning out while the files went up
     if tv and (own_phone(root, to) or fanout):
         # A1: whole links (also in text, app tokens) only to the own phones; with fan-out a send to all
         # `phones` keeps the ORCH-2540 file keys in link addresses (subscriber events carry no body)
@@ -2170,11 +2174,16 @@ def _retry_with_fresh_blobs(root, to, body, tv, ticket, reply_to, mid) -> dict |
     if not ids:
         return None
     phone_view.forget_blobs(root, blob_ids=ids)
-    fresh = phone_view.view_for(root, ticket)
+    to_phone = to == "phones" or str(to).startswith("ph_")
+    own = own_phone(root, to) or (to_phone and onesend.serves(root))
+    fresh = phone_view.view_for(root, ticket, own=own)
     if not fresh:
         return None
-    to_phone = to == "phones" or str(to).startswith("ph_")
-    if own_phone(root, to) or (to_phone and onesend.serves(root)):
+    if own and not (own_phone(root, to) or onesend.serves(root)):
+        own, fresh = False, phone_view.view_for(root, ticket)  # as send_text: no longer fanning out
+        if not fresh:
+            return None
+    if own:
         # as send_text (ORCH-3994): a fan-out send keeps the file keys too; whole links only to the own phones
         fresh = phone_view.with_link_keys(root, fresh, whole=own_phone(root, to))
     try:
@@ -4755,7 +4764,7 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
     if body.get("load") is True:  # ORCH-3541: Load on open, never a message in Chat; answered by sync_loads
         from orch import phone_view
 
-        return phone_view.queue_load(root, str(msg.get("ticket") or ""), frm, mid), ""
+        return phone_view.queue_load(root, str(msg.get("ticket") or ""), frm, mid, body.get("load_file")), ""
     if "inbox" in body:  # ORCH-4005: the person's action in the phone's Inbox tab, never a message in Chat
         from orch import phone_inbox
 
@@ -5884,6 +5893,9 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
         try:
             from orch import commands
 
+            if commands.is_stop(m):
+                _stop_now(root, m)
+                continue
             if commands.is_command(m):
                 # a v2 command (ORCH-2622): checked and recorded, then it goes on in the form the allow path
                 # reads, so the person is asked or an Always lets it run exactly as for every hand-over
@@ -8275,6 +8287,41 @@ def _answer_loads(root: Path, msgs: list[dict]) -> bool:
     return all(m["id"] in done for m in loads)
 
 
+def from_device(root: Path, m: dict) -> bool:
+    """The message is from a phone or browser this workspace knows, and that device's own key wrote it."""
+    from orch import onesend
+    from orch.commands import _known_sender
+
+    frm = str(m.get("from", ""))
+    return (
+        frm.startswith("ph_") and bool(_known_sender(root, frm)) and onesend.device_signature(root, m) == "ok"
+    )
+
+
+def _stop_now(root: Path, m: dict) -> None:
+    """A phone's Stop (ORCH-5928): done in the call that got it, and the phones hear at once how it went. What
+    cannot be written now stays not seen, so the next pull takes it (the same Stop twice stops once)."""
+    from orch import commands
+
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+        if m["id"] in seen(root):
+            return
+        why = commands.stop_run(root, m)
+        diag.log("relay.stop_from_phone", root=root, id=str(m["id"]), note=why)
+        with locked(root):
+            _mark_seen(root, m["id"])  # last
+    with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
+        commands.sync(root)
+
+
+def _take_stops(root: Path, msgs: list[dict]) -> None:
+    from orch import commands
+
+    for m in msgs:
+        if commands.is_stop(m):
+            _stop_now(root, m)
+
+
 def _is_words(m: dict) -> bool:
     """A phone's text with words for a ticket or Chat: no opened ticket, Move, Inbox action or share."""
     body = m.get("body")
@@ -8299,6 +8346,7 @@ def _texts_now(root: Path) -> bool:
         got, _ = _pull(root, 0)
     except (Refused, OSError):
         return False
+    _take_stops(root, got)
     _answer_loads(root, got)
     _take_texts(root, got)
     return True
@@ -8332,6 +8380,7 @@ def since(root: Path, seq: int, wait: int = 0) -> dict:
         left = 0 if [e for e in _read_arrivals(root) if e["seq"] > seq] else wait
         while True:
             got, _ = _pull(root, left)
+            _take_stops(root, got)
             only_loads = _answer_loads(root, got)
             _take_texts(root, got)
             # a person opens one ticket after the other: listen on, without the seconds of work above again
