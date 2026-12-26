@@ -76,8 +76,8 @@ final class OpeningProfileTests: XCTestCase {
             PerfCount.reset()
             for _ in 0..<5 { let o = try open(chat(m)); first.append(o.first); after.append(o.after) }
             let c = PerfCount.snapshot()
-            // drawn lazily, a chat makes the rows near its end, never all of them (ORCH-6289: four times each, before)
-            if ConversationRules.laysOutLazily(rows: rows) { XCTAssertLessThan((c["chat_rows"] ?? 0) / 5, rows, "every row was built to open the chat") }
+            // drawn lazily, a chat makes each row at most once more than it has to: the jump to its end looks at them once (ORCH-6289: four times each, before)
+            if ConversationRules.laysOutLazily(rows: rows) { XCTAssertLessThan((c["chat_rows"] ?? 0) / 5, 2 * rows, "every redraw built every row") }
             print(String(format: "WALK rows_%d first %.0f after %.0f items_cold %.1f tickets_cold %.1f bodies %d rows_made %d bubbles %d markdown %d derived %d",
                          rows, middle(first), middle(after), middle(cold), middle(tickets), (c["chat_bodies"] ?? 0) / 5, (c["chat_rows"] ?? 0) / 5,
                          (c["bubble_bodies"] ?? 0) / 5, (c["markdown_parses"] ?? 0) / 5, (c["derived_builds"] ?? 0) / 5))

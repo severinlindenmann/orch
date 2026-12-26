@@ -93,7 +93,7 @@ struct WorkspaceView: View {
         }.listStyle(.plain).scrollContentBackground(.hidden)
         .bannerMotion(workspaceId: workspaceId)
         .background(Theme.bg.ignoresSafeArea())
-        .navigationTitle(name).navigationBarTitleDisplayMode(UserDefaults.standard.string(forKey: "tryLook") == "inline" ? .inline : .large) /* TRY75 */
+        .navigationTitle(name).navigationBarTitleDisplayMode(.inline)   // a large one is never drawn under our own bar on iOS 26 (ORCH-6289)
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
             // Mute and info of the workspace stay one tap away (every feature stays, FEATURES.md); the mockup's + sits last.

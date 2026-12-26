@@ -248,7 +248,9 @@ Read (a helper has it); "is working…" shows only while a helper has it.
 
 - A ticket says **Needs your OK** only while a question or request is open for the person. One that waits for a time, another
   ticket or a pull request says **Waiting**, in grey, and stands below the ones at work.
-- The page over the chat that a link opens has a light site name on its dark bar, also on a phone in light mode.
+- The page over the chat that a link opens has a readable site name: from iOS 26 on its bar takes its colour from the page.
+- A workspace's page shows the workspace's name in the bar beside the back button, as the mockup does. The large name under the
+  bar was never drawn on iOS 26.
 - A video or a sound can be marked **Looks good** once it is there. A file that can only be handed on has no such button.
 - After an answer both the phone and the web app say "Answered on the phone · sent" (was: "from the relay") until the
   workspace confirms, then "<workspace> is working…" (the dashboard said "is thinking…").

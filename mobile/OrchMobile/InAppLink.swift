@@ -21,11 +21,9 @@ enum InAppLink {
     static func page(_ url: URL) -> SFSafariViewController {
         let vc = SFSafariViewController(url: url)
         vc.preferredControlTintColor = UIColor(Theme.brand)
-        let look = UserDefaults.standard.string(forKey: "tryLook") ?? "a"   // TRY75
-        if look == "a" || look == "d" { vc.preferredBarTintColor = UIColor(Theme.bg) }   // TRY75
+        // From iOS 26 on the bar takes its colour from the page; with one of our own the site name was black on dark (ORCH-6277)
+        if #unavailable(iOS 26.0) { vc.preferredBarTintColor = UIColor(Theme.bg) }
         vc.dismissButtonStyle = .done
-        if look == "a" || look == "b" { vc.overrideUserInterfaceStyle = .dark }   // TRY75
-        //   // the app is always dark: the site name is light on its bar (ORCH-6277)
         vc.modalPresentationStyle = .pageSheet   // the chat stays behind it, a swipe down closes it too
         return vc
     }
