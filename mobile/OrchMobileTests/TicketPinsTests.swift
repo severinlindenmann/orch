@@ -17,11 +17,11 @@ final class TicketPinsTests: XCTestCase {
         XCTAssertEqual(TicketTabRules.recentTickets(all, pins: pins, erased: erased).map(\.ticket), ["t_new", "t_old"])
     }
 
-    func testRecentStopsAtTheLimit() {
-        let all = (10..<40).map { ticket("t_\($0)", at: "2026-12-01T00:00:\($0)Z") }
+    func testRecentStartsWithOneStep() {
+        let all = (10..<50).map { ticket("t_\($0)", at: "2026-12-01T00:00:\($0)Z") }
         let recent = TicketTabRules.recentTickets(all, pins: [], erased: [:])
-        XCTAssertEqual(recent.count, TicketTabRules.recentLimit)
-        XCTAssertEqual(recent.first?.ticket, "t_39")
+        XCTAssertEqual(recent.count, TicketTabRules.recentStep)
+        XCTAssertEqual(recent.first?.ticket, "t_49")
     }
 
     func testPinsAreKeptAndAnEmptyListLeavesNothing() throws {

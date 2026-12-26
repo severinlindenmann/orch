@@ -205,3 +205,14 @@ seconds) and **Hide** (on this phone only). A long press offers the same two. A 
 Needs you, Tickets, the search, the counts and the notifications of this phone; "2 hidden on this phone" at the end of
 the list opens to say what hiding does and brings each one back with Show. All hidden: the line is open. In the web app
 the same two are in the ⋯ of a chat row, "Hide in this browser".
+
+## 26 Dec a strict walk through the app (ORCH-6217)
+
+No new look. A ticket is called **Ticket** on every screen, as the tab and docs/wording.md say ("topic" of 12 Nov is
+gone: New ticket, Ticket started, Make ticket, Ticket info). A link to another ticket opens in the tab the person is in,
+and Back returns to where it was tapped. Tickets > Recent goes on to the oldest one when its end is reached. Before the
+first load came no screen says that nothing waits: it shows the reason with Try again, or a spinner. An address in your
+own message can be tapped (underlined). A long press on a message offers Reply. A result on Needs you says when it came.
+A long chat shows only the rows on screen, and a text just sent is never left under the message box. A workspace row
+that says "Needs your OK" names the ticket that asks. Found tickets come newest first. One clock everywhere: 09:31. A
+text of three short lines is no longer folded.

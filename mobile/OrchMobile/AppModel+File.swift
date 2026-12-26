@@ -70,7 +70,7 @@ extension AppModel {
             _ = try await relayClient.send(request)
         } catch {
             if Task.isCancelled { throw CancellationError() }
-            if case RelayError.api(let status, _, _) = error, status == 422 { throw FileFetch.Failed(words: "This relay needs an update to send single files.") }
+            if case RelayError.api(let status, _, _) = error, status == 422 { throw FileFetch.Failed(words: "Your server needs an update to send single files.") }
             throw FileFetch.Failed(words: "Could not ask the computer. Check your connection and try again.")
         }
         if useMock { await refresh() }

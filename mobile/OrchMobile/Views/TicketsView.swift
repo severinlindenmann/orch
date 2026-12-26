@@ -10,6 +10,7 @@ struct TicketsView: View {
     @State private var query = ""
     /// `query` once typing paused, as the Workspaces search does (ORCH-4236).
     @State private var searched = ""
+    @State private var limit = TicketTabRules.recentStep
 
     var body: some View {
         let _ = aliasRevision
@@ -30,7 +31,7 @@ struct TicketsView: View {
                 try? await Task.sleep(for: WorkspacesListRules.searchWait)
                 if !Task.isCancelled { searched = query }
             }
-            .chatDestinations()
+            .chatDestinations($path, tab: .tickets)
         }
     }
 
@@ -38,7 +39,7 @@ struct TicketsView: View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted).accessibilityHidden(true)
             TextField(TicketTabRules.searchPlaceholder, text: $query).themeFont(15)
-                .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("ticket-search")
+                .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search).accessibilityIdentifier("ticket-search")
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44) }
                     .foregroundStyle(Theme.muted).accessibilityLabel("Clear search")
@@ -48,10 +49,10 @@ struct TicketsView: View {
 
     @ViewBuilder private var lists: some View {
         let pins = model.shownPins
-        let recent = model.recentTickets
+        let recent = model.recentTickets(limit)
         if pins.isEmpty && recent.isEmpty {
-            if model.showsLoadingPlaceholder && model.message == nil {
-                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40)
+            if model.showsLoadingPlaceholder {   // nothing is known yet: with a message above there is nothing more to say
+                if model.message == nil { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40) }
             } else {
                 Text(TicketTabRules.empty).themeFont(17).foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity).padding(.vertical, 40).accessibilityIdentifier("tickets-empty")
@@ -69,7 +70,9 @@ struct TicketsView: View {
         if !recent.isEmpty {
             Eyebrow(text: TicketTabRules.recent).padding(.top, pins.isEmpty ? 0 : 8)
             ForEach(recent, id: \.id) { t in
-                row(t.workspace, t.ticket ?? "", title: t.displayTitle, key: t.key, state: TicketTabRules.state(t), section: "recent")
+                row(t.workspace, t.ticket ?? "", title: t.displayTitle, key: t.key, state: TicketTabRules.state(t), time: ShellTime.short(t.at), section: "recent")
+                    // the end of the list came on screen: the next ones follow, down to the oldest (ORCH-6217)
+                    .onAppear { if t.id == recent.last?.id, recent.count == limit { limit += TicketTabRules.recentStep } }
             }
         }
     }
@@ -82,7 +85,7 @@ struct TicketsView: View {
         if !here.isEmpty {
             Eyebrow(text: TicketTabRules.onThisPhone)
             ForEach(here) { r in
-                row(r.ticket.workspace, r.ticket.ticket ?? "", title: r.ticket.displayTitle, key: r.ticket.key, state: TicketTabRules.state(r.ticket), section: "here")
+                row(r.ticket.workspace, r.ticket.ticket ?? "", title: r.ticket.displayTitle, key: r.ticket.key, state: TicketTabRules.state(r.ticket), time: ShellTime.short(r.ticket.at), section: "here")
             }
         }
         OlderTicketsSection(query: searched, hits: elsewhere) { hit in
@@ -91,7 +94,7 @@ struct TicketsView: View {
         }
     }
 
-    private func row(_ workspace: String, _ ticket: String, title: String, key: String?, state: String, section: String, forgotten: PinnedTicket? = nil) -> some View {
+    private func row(_ workspace: String, _ ticket: String, title: String, key: String?, state: String, time: String = "", section: String, forgotten: PinnedTicket? = nil) -> some View {
         let pinned = model.isPinned(workspace, ticket)
         return Button {
             // a pinned ticket the phone let go of gets its short line back first, as a found one does
@@ -101,7 +104,7 @@ struct TicketsView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).themeFont(16, .semibold).lineLimit(3)
-                    Text(TicketTabRules.line(key: key, workspace: model.senderName(workspace), state: state)).themeFont(13).foregroundStyle(Theme.muted)
+                    Text(TicketTabRules.line(key: key, workspace: model.senderName(workspace), state: state, time: time)).themeFont(13).foregroundStyle(Theme.muted)
                 }.multilineTextAlignment(.leading)
                 Spacer(); ShellChevron()
             }.orchCard().contentShape(Rectangle())

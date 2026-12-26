@@ -308,7 +308,7 @@ struct ArtifactViewer: View {
                 switch problem {
                 case .attachmentTooBig: sendError = "A voice comment is too large to send. Record a shorter comment."
                 case .nothingToSend, .badFeedback: sendError = "Add text or a voice recording to each comment before sending."
-                case .badTarget, .feedbackNeedsTicket, .generalWithTicket: sendError = "These comments need a topic to send to."
+                case .badTarget, .feedbackNeedsTicket, .generalWithTicket: sendError = "These comments need a ticket to send to."
                 default: sendError = "Could not send this feedback. Please try again."
                 }
             } catch { sendError = "Could not send this feedback. Please try again." }

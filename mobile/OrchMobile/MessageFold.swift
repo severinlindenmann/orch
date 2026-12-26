@@ -15,6 +15,7 @@ enum MessageFold {
     static let summaryLimit = 200
     /// Short messages stay whole: at most this many characters and lines, and no code block or table.
     static let wholeChars = 320
+    /// Empty lines do not count (ORCH-6217): a list of three with a line above and below was hidden behind "Done with part 1:".
     static let wholeLines = 5
 
     /// nil = show the text as it is (short, plain).
@@ -30,7 +31,7 @@ enum MessageFold {
     }
 
     static func needsFold(_ text: String) -> Bool {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
         return text.count > wholeChars || lines.count > wholeLines || MarkdownBlocks.hasCode(text) || MarkdownBlocks.hasTable(text)
     }
 

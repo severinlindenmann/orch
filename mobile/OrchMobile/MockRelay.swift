@@ -159,6 +159,10 @@ actor MockRelay: RelayAPI {
         }
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "mockSpaces") { all += SpaceMock.questions; updateLog += SpaceMock.updates }
+        if UserDefaults.standard.bool(forKey: "mockBig") {   // ORCH-6217: a phone after months of use, in place of the small demo
+            names = Dictionary(uniqueKeysWithValues: MockBig.names.map { ($0.id, $0.name) })
+            all = MockBig.questions(); updateLog = MockBig.updates(); received = MockBig.messages(); sentMessages = []
+        }
         #endif
         if UserDefaults.standard.bool(forKey: "mockMemo") { received.append(Self.memo) }
         if UserDefaults.standard.bool(forKey: "mockLong") { received.append(Self.longReport) }   // draft A Details shots (ORCH-2537)
@@ -417,7 +421,7 @@ actor MockRelay: RelayAPI {
         Question(message: QuestionMessage(schema: "orch.msg/1", id: "m_maketicket00001", from: pilatus,
             to: "phones", type: "question", createdAt: now(), ticket: nil,
             body: QuestionBody(questionId: "proposal-m_maketicket00001", title: "Check the backups",
-                text: "Here is a topic for Friday 13 Nov.", options: ["make", "not_now"], recommended: nil,
+                text: "Here is a ticket for Friday 13 Nov.", options: ["make", "not_now"], recommended: nil,
                 proposal: "make_ticket", when: "2026-11-13")), workspaceName: "Pilatus Workspace")
     }
 
@@ -735,6 +739,7 @@ actor MockRelay: RelayAPI {
             list.append(Workspace(id: id, name: name, description: "", tags: [], online: true, lastSeen: Self.now(), openQuestions: open(id)))
         }
         #if DEBUG
+        if UserDefaults.standard.bool(forKey: "mockBig") { list = MockBig.workspaces(open: open) }
         if UserDefaults.standard.bool(forKey: "mockSpaces") { list[0].spaces = SpaceMock.spaces; list[0].lastSeen = Self.now() }
         #endif
         if let run = UserDefaults.standard.string(forKey: "mockRun") {
@@ -897,7 +902,7 @@ actor MockRelay: RelayAPI {
         let result = refused ? ProposalResult(result: "refused", reason: "unavailable") : ProposalResult(result: "made", key: "PIL-15")
         received.append(PhoneMessage(message: TextMessage(id: "m_maketicketres01", from: Self.pilatus,
             to: refused ? "ph_iphone0001" : "phones", type: "text", createdAt: Self.now(), ticket: nil,
-            body: TextBody(text: refused ? "Couldn't make the topic" : "Topic made: PIL-15", proposalResult: result),
+            body: TextBody(text: refused ? "Couldn't make the ticket" : "Ticket made: PIL-15", proposalResult: result),
             replyTo: "m_maketicket00001"), workspaceName: "Pilatus Workspace"))
     }
 

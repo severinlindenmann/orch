@@ -89,8 +89,8 @@ enum NeedsYouRules {
     }
 
     /// "Question · Pilatus · PIL-44": the card's first line.
-    static func place(_ kind: String, workspace: String, key: String?) -> String {
-        [kind, workspace, key ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    static func place(_ kind: String, workspace: String, key: String?, time: String = "") -> String {
+        [kind, workspace, key ?? "", time].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 

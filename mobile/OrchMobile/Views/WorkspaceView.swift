@@ -113,7 +113,7 @@ struct WorkspaceView: View {
                     Button { newTopic = true } label: {
                         Image(systemName: "plus").themeFont(20).frame(width: 44, height: 44).contentShape(Rectangle())
                     }.buttonStyle(PressStyle()).foregroundStyle(Theme.text)
-                        .accessibilityLabel("New chat in \(name)").accessibilityIdentifier("workspace-new-chat")
+                        .accessibilityLabel("New ticket in \(name)").accessibilityIdentifier("workspace-new-chat")
                 }.accessibilityElement(children: .contain).accessibilityIdentifier("workspace-actions")
             }
         }

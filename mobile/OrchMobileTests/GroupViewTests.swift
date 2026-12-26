@@ -118,7 +118,7 @@ final class GroupViewTests: XCTestCase {
         XCTAssertEqual(GroupRoomRules.openTarget(task: task, workspaces: paired, tickets: [], updates: [update])?.label, "HOME-8")
         var noKey = update
         noKey.key = nil
-        XCTAssertEqual(GroupRoomRules.openTarget(task: task, workspaces: paired, tickets: [], updates: [noKey])?.label, "topic")
+        XCTAssertEqual(GroupRoomRules.openTarget(task: task, workspaces: paired, tickets: [], updates: [noKey])?.label, "ticket")
         let wrongWorkspace = GroupTask(delegate: "d", ws: GroupMock.finance, ticket: "t_local", status: "working")
         let finance = Workspace(id: GroupMock.finance, name: "Finance", description: nil, tags: [], online: true, lastSeen: nil, openQuestions: 0)
         XCTAssertNil(GroupRoomRules.openTarget(task: wrongWorkspace, workspaces: [finance], tickets: [ticket], updates: [update]))
@@ -200,7 +200,7 @@ final class GroupViewTests: XCTestCase {
                        "Finance started this group")
         let note = GroupRoomRules.membersNote(group)
         XCTAssertTrue(note.hasSuffix("."))
-        XCTAssertFalse(note.contains("ticket"))
+        XCTAssertFalse(note.contains("topic"), "one word: Ticket (docs/wording.md)")
     }
 
     func testRoomOpensAtNewestOpenApprovalCard() throws {
