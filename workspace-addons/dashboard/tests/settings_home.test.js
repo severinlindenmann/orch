@@ -63,6 +63,25 @@ test('every tab of Settings is a page of the router with a name, and no line off
   for (const r of H.RULES.filter(r => r.id && r.ch.length > 1)) assert.deepEqual([...r.ch], exist[r.id], r.id);
 });
 
+test('Settings sorts its pages under four headings: every page once, the helper pages together (ORCH-5016)', () => {
+  assert.deepEqual([...H.SH_GROUPS].map(g => g[0]), ['Add-ons', 'Helpers', 'This workspace', 'Help']);
+  const all = [...H.SH_GROUPS].flatMap(g => [...g[1]]);
+  assert.deepEqual([...H.SH_TABS], all, 'the tabs are the groups in order');
+  assert.equal(new Set(all).size, all.length, 'no page under two headings');
+  assert.deepEqual([...all].sort(), ['about', 'agent', 'copies', 'general', 'home', 'inbox', 'limits', 'notify', 'people', 'problems', 'rules', 'safety', 'signin'], 'no page was lost or added');
+  const helpers = [...H.SH_GROUPS[1][1]];
+  for (const id of ['agent', 'rules', 'limits']) assert.ok(helpers.includes(id), id + ' is a helper page');
+  assert.equal(H.SH_TAB_NAMES.home, 'All add-ons');
+  assert.equal(H.SH_TAB_NAMES.general, 'Name and look', 'the page is not called like its heading');
+  for (const g of H.SH_GROUPS) for (const id of g[1]) assert.notEqual(H.SH_TAB_NAMES[id] || H.SH_PAGES[id === 'home' ? 'addons' : id][0], g[0], id);
+  // the line under each page on a phone: how it is set now where orch knows it
+  ctx.rowLabel = a => a.name; ctx.capitalise = v => v;  // app.js helpers the add-on count reads
+  const s = {addons:[{name:'relay', active:true, tier:'built-in'}, {name:'publish', active:false, tier:'built-in'}], available:[{name:'backup', tier:'orch'}], agents:[{label:'Codex', chosen:true}]};
+  assert.equal(H.shPageLine('home', s), '3 add-ons, 1 on');
+  assert.equal(H.shPageLine('agent', s), 'Codex');
+  for (const id of all) if (id !== 'rules') assert.ok(H.shPageLine(id === 'home' ? 'home' : id, s), id + ' has a line');
+});
+
 test('no copies in a folder without saved earlier versions: the home does not claim them', () => {
   assert.equal(H.shPageLine('copies', {copies_possible:false}), 'Not here: this folder has no saved earlier versions, so each helper works in the folder itself.');
   assert.equal(H.shPageLine('copies', {copies_possible:true}), 'Several helpers at once, each in its own copy of your folder.');

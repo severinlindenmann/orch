@@ -1287,6 +1287,7 @@ function installLink(agent) {
 function settingsPage() {
   const settings = state.settings;
   const phoneAddon = addons().find(a => a.dashboard?.panel === 'phone');
+  const opened = settingsTab;  // 'home' only for #settings itself (#settings/addons is the add-on list)
   if (settingsTab === 'phone' && !phoneAddon) settingsTab = 'home';
   // W-059: the add-on with the phone panel has one Settings page, its tab: its add-on address shows that tab too
   if (settingsTab === 'addons' && phoneAddon && settingsAddon === phoneAddon.name) settingsTab = 'phone';
@@ -1307,9 +1308,10 @@ function settingsPage() {
     agents[i].append(test);
     if (note) agents[i].append(note);
   });
-  // Layout M (ORCH-4149) with tabs like draft C (owner, q4): every page of Settings is a tab on the left, a row of tabs
-  // on a phone; Settings opens on the Add-ons tab (its home).
-  const panel = (id, body) => h('section', {className:'set-sec', id:'settings-panel-' + id, 'data-key':'settings-panel-' + id, 'aria-label':SETTINGS_PAGE_NAMES[id] || 'Settings', hidden:settingsTab !== id}, body);
+  // Layout M (ORCH-4149) with tabs like draft C (owner, q4): every page of Settings is a tab on the left, under four
+  // headings (ORCH-5016); on a phone Settings opens as that list and a page has a way back to it. A wide window opens
+  // on All add-ons (its home).
+  const panel = (id, body) => h('section', {className:'set-sec', id:'settings-panel-' + id, 'data-key':'settings-panel-' + id, 'aria-label':(id !== 'home' && typeof SH_TAB_NAMES === 'object' && SH_TAB_NAMES[id]) || SETTINGS_PAGE_NAMES[id] || 'Settings', hidden:settingsTab !== id}, body);
   const detailAddon = settingsTab === 'addons' && settingsAddon ? array(settings.addons).find(a => a.name === settingsAddon && a.name !== 'dashboard') : null;
   // ORCH-4319: the add-on list is the Add-ons tab itself (one list, draft B): #settings/addons without an add-on, or
   // with one that is not here, shows it
@@ -1317,20 +1319,32 @@ function settingsPage() {
   // W-059 (owner 28 Nov): an add-on's options are edited on that add-on's Settings page only (Backup, shared pages,
   // the phone); the Settings home shows their state on the add-on cards (layout M replaced "Everyday settings").
   const home = settingsTab === 'home', inDetail = settingsTab === 'addons' && !!detailAddon;
-  const pageName = home ? 'Add-ons' : phoneAddon && settingsTab === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[settingsTab] || '';
-  // the tabs: the add-on list and an add-on's own page belong to the Add-ons tab
-  const tabs = (typeof SH_TABS === 'object' ? SH_TABS : ['home', 'rules', 'limits', 'safety', 'agent', 'copies', 'people', 'inbox', 'signin', 'problems', 'general', 'about'])
-    .filter(id => !(id === 'signin' && snapshot) && !(id === 'inbox' && (snapshot || typeof inboxSettingsPanel !== 'function'))).flatMap(id => id === 'people' && phoneAddon ? [id, 'phone'] : [id]);
+  const pageName = home ? 'Add-ons' : phoneAddon && settingsTab === 'phone' ? phoneAddon.dashboard.label : (typeof SH_TAB_NAMES === 'object' && SH_TAB_NAMES[settingsTab]) || SETTINGS_PAGE_NAMES[settingsTab] || '';
+  // the tabs under their four headings (ORCH-5016): the add-on list and an add-on's own page belong to All add-ons
+  const tabShown = id => !(id === 'signin' && snapshot) && !(id === 'inbox' && (snapshot || typeof inboxSettingsPanel !== 'function'));
+  const groups = (typeof SH_GROUPS === 'object' ? SH_GROUPS : [['', ['home', 'rules', 'limits', 'safety', 'agent', 'copies', 'people', 'inbox', 'signin', 'problems', 'general', 'about']]])
+    .map(([name, ids]) => [name, ids.filter(tabShown).flatMap(id => id === 'home' && phoneAddon ? [id, 'phone'] : [id])]).filter(g => g[1].length);
   const current = settingsTab === 'addons' ? 'home' : settingsTab;
-  const tabLabel = id => id === 'home' ? 'Add-ons' : id === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[id];
-  const tabHref = id => id === 'home' ? '#settings' : '#settings/' + (SETTINGS_TAB_ADDRESS[id] || id);
-  // keyed by the open tab: a new row per tab, so the master tab row brings the open tab into view on a phone
-  const nav = h('nav', {className:'tabs settings-nav set-rail', 'aria-label':'Settings', 'data-key':'settings-tabs-' + current}, tabs.map(id =>
-    h('a', {href:tabHref(id), 'aria-current':current === id ? 'page' : null, 'data-key':'settings-tab-' + id}, tabLabel(id))));
-  return fragment(h('div', {className:'settings stack settings-wide', 'data-key':'settings-root', 'data-page':settingsTab},
+  const tabNames = typeof SH_TAB_NAMES === 'object' ? SH_TAB_NAMES : {home:'Add-ons'};
+  const tabLabel = id => tabNames[id] || (id === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[id]);
+  // All add-ons has its own address: on a phone #settings is the list of pages, and the add-on list is one of them
+  const tabHref = id => id === 'home' ? '#settings/addons' : '#settings/' + (SETTINGS_TAB_ADDRESS[id] || id);
+  // one line per page saying how it is set now; a phone shows it under the name (the list), a wide window does not
+  const tabLine = id => id === 'phone' ? String(phoneAddon.description || '') : typeof shPageLine === 'function' ? shPageLine(id, settings) : '';
+  const nav = h('nav', {className:'settings-nav set-rail', 'aria-label':'Settings', 'data-key':'settings-tabs-' + current},
+    settingsText('p', {className:'meta set-rail-pick'}, 'Pick what you want to change.'),
+    groups.map(([name, ids], i) => h('div', {className:'set-rail-g', role:'group', 'aria-labelledby':name ? 'settings-group-' + i : null, 'data-key':'settings-group-' + i},
+      name ? h('p', {className:'set-rail-h', id:'settings-group-' + i}, name) : null,  // a label, not a heading: the page has its own
+      h('div', {className:'set-rail-l'}, ids.map(id =>
+        h('a', {href:tabHref(id), 'aria-current':current === id ? 'page' : null, 'data-key':'settings-tab-' + id},
+          h('span', {className:'set-rail-n'}, tabLabel(id)), settingsText('span', {className:'meta set-rail-s'}, tabLine(id)), h('span', {className:'chev', 'aria-hidden':'true'})))))));
+  // #settings alone is the list of pages on a phone (the styles hide the page under it); a wide window shows both
+  const atList = opened === 'home';
+  return fragment(h('div', {className:'settings stack settings-wide', 'data-key':'settings-root', 'data-page':settingsTab, 'data-at':atList ? 'list' : 'page'},
     heading('Settings', typeof settingsHomeLine === 'function' ? settingsHomeLine(settings) : ''),
     typeof ownerSettingsNote === 'function' ? ownerSettingsNote() : null,
     h('div', {className:'settings-layout set-layout'}, nav, h('div', {className:'settings-content'},
+    inDetail ? null : h('a', {className:'page-back set-back', href:'#settings', 'data-key':'settings-back'}, '← Back to Settings'),
     pageName && !inDetail ? h('h2', {className:'set-page-h', 'data-key':'settings-page-name'}, pageName) : null,
     home && typeof settingsHomePage === 'function' ? panel('home', settingsHomePage(settings)) : null,
     snapshot ? null : panel('signin', settingsTab === 'signin' ? signinPanel() : []),
