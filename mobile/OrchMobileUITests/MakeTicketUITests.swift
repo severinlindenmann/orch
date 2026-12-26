@@ -5,7 +5,7 @@ final class MakeTicketUITests: XCTestCase {
 
     func testMakeTicket() {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES",
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES",
                                 "-mockMakeTicket", "YES", "-watchLoop", "YES", "-openChat", "ws_pilatus001"]
         app.launch()
         let general = app.buttons["general-ws_pilatus001"]
@@ -25,7 +25,7 @@ final class MakeTicketUITests: XCTestCase {
 
     func testMakeTicketRefused() {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES",
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES",
                                 "-mockMakeTicket", "YES", "-watchLoop", "YES", "-mockMakeTicketRefuse", "YES", "-openChat", "ws_pilatus001"]
         app.launch()
         let general = app.buttons["general-ws_pilatus001"]
