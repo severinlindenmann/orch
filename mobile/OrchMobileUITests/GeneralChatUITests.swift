@@ -36,7 +36,7 @@ import XCTest
         let app = launch(["-open", "general:ws_pilatus001"])
         XCTAssertTrue(el(app, "composer-field").waitForExistence(timeout: 20))
         XCTAssertTrue(app.staticTexts["48 so far, 6 more than last year."].firstMatch.waitForExistence(timeout: 10), "it opens at its newest message")
-        let list = el(app, "message-list")
+        let list = el(app, "conversation-view")
         // yesterday's messages are in the same chat, no other screen is needed
         let older = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'of day 1 is saved'")).firstMatch
         for _ in 0..<8 where !(older.exists && older.isHittable) { list.swipeDown() }
@@ -61,7 +61,7 @@ import XCTest
         app = launch(["-openChat", "ws_pilatus001"], reset: false)
         let general = app.buttons[row]
         XCTAssertTrue(general.waitForExistence(timeout: 20), "the chat itself stays"); general.tap()
-        let list = el(app, "message-list")
+        let list = el(app, "conversation-view")
         XCTAssertTrue(list.waitForExistence(timeout: 10))
         let archive = el(app, "older-archive")
         for _ in 0..<15 where !(archive.exists && archive.isHittable) { list.swipeDown() }
@@ -89,7 +89,7 @@ import XCTest
             app = launch(["-open", "general:ws_pilatus001"] + extra)
             XCTAssertTrue(el(app, "composer-field").waitForExistence(timeout: 20))
             shot(app, "general-chat" + suffix)
-            el(app, "message-list").swipeDown(); el(app, "message-list").swipeDown()
+            el(app, "conversation-view").swipeDown(); el(app, "conversation-view").swipeDown()
             shot(app, "general-scrolled" + suffix)
             app.terminate()
         }
