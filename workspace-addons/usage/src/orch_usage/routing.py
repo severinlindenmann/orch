@@ -86,7 +86,7 @@ ONLY_KEYS_WHY = "this workspace starts helpers only on its API keys"
 def only_keys(root: Path) -> bool:
     """[usage] only_keys in .orch/config.toml: true = helpers here never start on a subscription (ORCH-4314)."""
     try:
-        text = (root / ".orch" / "config.toml").read_text(encoding="utf-8")
+        text = (root / ".orch" / "config.toml").read_text(encoding="utf-8-sig")
     except OSError:
         return False
     try:
@@ -110,7 +110,7 @@ def gateway_policy(root: Path) -> str | None:
     try:
         import tomllib
 
-        v = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8")).get("usage", {})
+        v = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8-sig")).get("usage", {})
     except (OSError, ValueError, ImportError):
         return None
     p = v.get("gateway_policy") if isinstance(v, dict) else None
