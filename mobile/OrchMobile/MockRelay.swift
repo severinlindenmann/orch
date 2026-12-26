@@ -157,6 +157,10 @@ actor MockRelay: RelayAPI {
         }
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "mockSpaces") { all += SpaceMock.questions; updateLog += SpaceMock.updates }
+        if UserDefaults.standard.bool(forKey: "mockBig") {   // ORCH-6217: a phone after months of use, in place of the small demo
+            names = Dictionary(uniqueKeysWithValues: MockBig.names.map { ($0.id, $0.name) })
+            all = MockBig.questions(); updateLog = MockBig.updates(); received = MockBig.messages(); sentMessages = []
+        }
         #endif
         if UserDefaults.standard.bool(forKey: "mockMemo") { received.append(Self.memo) }
         if UserDefaults.standard.bool(forKey: "mockLong") { received.append(Self.longReport) }   // draft A Details shots (ORCH-2537)
@@ -710,6 +714,7 @@ actor MockRelay: RelayAPI {
             list.append(Workspace(id: id, name: name, description: "", tags: [], online: true, lastSeen: Self.now(), openQuestions: open(id)))
         }
         #if DEBUG
+        if UserDefaults.standard.bool(forKey: "mockBig") { list = MockBig.workspaces(open: open) }
         if UserDefaults.standard.bool(forKey: "mockSpaces") { list[0].spaces = SpaceMock.spaces; list[0].lastSeen = Self.now() }
         #endif
         if let run = UserDefaults.standard.string(forKey: "mockRun") {
