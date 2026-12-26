@@ -758,6 +758,31 @@ def test_a_share_whose_port_another_program_took_moves_to_a_free_port(cli, ws, f
     assert [(r["id"], r["port"], r["state"]) for r in rows["services"]] == [(sid, base + 1, "running")]
 
 
+def test_a_helper_does_not_move_the_share_of_another_ticket(cli, ws, fake, base, folder, monkeypatch):
+    """ORCH-6228: sharing the same folder again must not stop another ticket's share and hand it to this one."""
+    from orch import service_guard
+
+    (ws / ".orch/tickets/t_def456.json").write_text(
+        json.dumps({"id": "t_def456", "key": "DM1-13"}), encoding="utf-8"
+    )
+    code, first = jrun(cli, "share", str(folder), "--ticket", "DM1-12")
+    assert code == 0
+    sid = first["service"]["id"]
+    assert cli("stop", sid)[0] == 0
+    monkeypatch.setattr(service_guard, "isolated", lambda root: False)
+    monkeypatch.setattr(service_guard, "_helpers_run", lambda root: True)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setenv("ORCH_TICKET", "t_def456")
+    before = list(fake.calls)
+    with listener("127.0.0.1", base, reuse=True):
+        code, out = jrun(cli, "share", str(folder), "--ticket", "DM1-13")
+        assert code == 2 and "its own ticket" in out["error"], out
+        assert fake.calls == before
+        monkeypatch.setenv("ORCH_TICKET", "t_abc123")  # the share's own ticket may still move it
+        code, out = jrun(cli, "share", str(folder), "--ticket", "DM1-12")
+        assert code == 0 and out["port"] == base + 1, out
+
+
 def test_a_stopped_share_whose_port_is_free_is_not_moved(cli, fake, base, folder):
     code, first = jrun(cli, "share", str(folder), "--ticket", "DM1-12")
     sid = first["service"]["id"]
@@ -910,3 +935,14 @@ def test_a_share_never_starts_next_to_a_listening_server(folder, base, host):
 
     with listener(host, base, reuse=True), pytest.raises(OSError):
         share_server.make(folder, base, "m")
+
+
+def test_the_share_names_are_read_past_a_byte_order_mark_without_the_core(tmp_path, monkeypatch):
+    """ORCH-5500: the share server runs alone (`-I`) and reads config.toml itself then."""
+    from orch_services import share_server
+
+    monkeypatch.setitem(sys.modules, "orch", None)  # import orch fails, as with -I
+    (tmp_path / ".orch").mkdir()
+    text = '[services]\nshare_name = "Desk.example.test"\n'
+    (tmp_path / ".orch" / "config.toml").write_text(text, encoding="utf-8-sig")
+    assert share_server.set_names(tmp_path) == {"desk.example.test"}

@@ -10,6 +10,8 @@ skill = "skills/orch-files"
 agents_block = "skills/orch-files/AGENTS-block.md"
 background = true                          # orch files start|stop|status --json (orch start / orch stop)
 gitignore = [".orch/cache/files/", ".orch/addons/files/"]
+# only these are open to a helper of another workspace (contracts/addon-manifest.md)
+read_commands = ["status"]
 
 # How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
 [about]

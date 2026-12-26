@@ -212,7 +212,7 @@ def _open_sessions(root: Path) -> list[tuple[str, str]]:
         from orch import runs, runs_live
 
         for rec in runs_live.records(root):
-            if rec.get("mode") != "live" or runs.state(rec) != "alive":
+            if rec.get("mode") != "live" or not runs.snapshot(root, rec=rec).alive:
                 continue
             name = runs_live._session_name(root, rec["ticket"])
             hidden = name != runs_live.ref(root, rec["ticket"])  # Chat, the Manager: no ticket to name
@@ -265,11 +265,16 @@ def dispatch(args, root: Path) -> bool:
         text = "\n".join(
             f"  {r['name']:<{w}}{_on_word(r):<6}{where(r):<{tw}}{r['description']}" for r in have
         )
+        if bad := addons.consent_problem(root):  # stderr: --json stays the plain list (ORCH-5696)
+            print(f"{bad['text']} {bad['fix']}", file=sys.stderr)
         text = text or "No add-ons are installed. Turn one on with: orch addon add <name>"
         if avail:
             text += "\n\nAvailable (not installed yet; add one with: orch addon add <name>)\n" + "\n".join(
                 f"  {r['name']:<{w}}{where(r):<{tw}}{r['description']}" for r in avail
             )
+        bad = addons.list_problem(root)
+        if bad:  # every row reads "off": say why, the rows stay for whoever reads the JSON (ORCH-5552)
+            print(f"{bad['text']} So every add-on shows as off. {bad['fix']}", file=sys.stderr)
         _out(args, rows, text)
     elif sub == "check":
         from orch import addoncheck
@@ -279,6 +284,7 @@ def dispatch(args, root: Path) -> bool:
             args._exit = 1
         _out(args, res, addoncheck.text(res))
     elif sub == "add":
+        addons.list_readable(root)  # before anything is installed or asked
         _add(args, root)
     elif sub == "new":
         base = addonown.scaffold(root, args.name, args.from_skill, args.title, args.template)
@@ -317,6 +323,7 @@ def dispatch(args, root: Path) -> bool:
             c = addongit.back(root, args.name, yes=args.yes)
         _out(args, {"ok": True, **c}, f"{c['name']} went back to {c['version']} ({c['short']}).")
     elif sub == "remove":
+        addons.list_readable(root)  # "not listed" reads as off and would uninstall it
         if args.name not in addons.listed(root) and addons.installed_here(args.name):
             # off here but still installed on this computer (e.g. an add-on orch no longer ships): the person
             # wants it gone, so uninstall it instead of refusing (ORCH-1369)
@@ -324,13 +331,24 @@ def dispatch(args, root: Path) -> bool:
             addons.uninstall(root, args.name)
             _out(args, {"ok": True, "uninstalled": True}, f"{args.name} is uninstalled.")
             return True
-        addons.remove(root, args.name, args.purge)
+        left = addons.remove(root, args.name, args.purge)
         # ORCH-2299: a helper session that is open stays open when an add-on goes: say so, with the way out
         still = _open_sessions(root)
         _out(
             args,
-            {"ok": True, **({"sessions_open": [n for n, _ in still]} if still else {})},
+            {
+                "ok": True,
+                **({"sessions_open": [n for n, _ in still]} if still else {}),
+                **({"left": left} if left else {}),
+            },
             f"{args.name} is turned off in this workspace."
+            + (
+                # ORCH-5502: what it handed to the computer stays, and orch uninstall cannot ask it now
+                f" Still on this computer: {', '.join(left)}. To take that away, turn it on again:"
+                f" orch addon add {args.name}"
+                if left
+                else ""
+            )
             + (
                 " A helper session stays open: " + ", ".join(f"{n} (end it: {cmd})" for n, cmd in still) + "."
                 if still

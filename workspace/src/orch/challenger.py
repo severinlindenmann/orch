@@ -348,11 +348,14 @@ def parse(answer: str, parts: list[str]) -> dict | None:
             if not isinstance(g, dict) or g.get("verdict") not in VERDICTS:
                 return None
             by_part[" ".join(str(g.get("part") or "").split()).lower()] = g
+        asked = {" ".join(p.split()).lower() for p in parts}
         out = []
         for i, p in enumerate(parts):
             g = by_part.get(" ".join(p.split()).lower())
-            if g is None and i < len(got) and isinstance(got[i], dict):
-                g = got[i]  # the same order, other words
+            if g is None and len(got) == len(parts):
+                # the same order, other words; never the answer to another part, and never a guess when the
+                # answer left a part out (its neighbour's "seen" would count for it)
+                g = got[i] if " ".join(str(got[i].get("part") or "").split()).lower() not in asked else None
             verdict = g["verdict"] if g else "not seen"
             quote = " ".join(str((g or {}).get("quote") or "").split())[:200]
             out.append({"part": p[:300], "verdict": verdict, "quote": quote})

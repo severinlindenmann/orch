@@ -20,7 +20,7 @@ def P(pid, ppid, name, age=1000.0, rss=1024.0):
     return Proc(pid, ppid, UID, rss, 5.0, age, name, name)
 
 
-def smp(t, mem_avail=8.0, free=100.0, procs=(), procs_ok=True, cpu=20.0, load=1.0):
+def smp(t, mem_avail=8.0, free=100.0, procs=(), procs_ok=True, cpu=20.0, load=1.0, total=400.0):
     return Sample(
         t=t,
         cores=4,
@@ -30,7 +30,7 @@ def smp(t, mem_avail=8.0, free=100.0, procs=(), procs_ok=True, cpu=20.0, load=1.
         memory_available_gb=mem_avail,
         pressure_level="normal",
         swap_used_gb=0.0,
-        disks=[Disk("main", "/", "Main disk", False, 400.0, free)],
+        disks=[Disk("main", "/", "Main disk", False, total, free)],
         procs=list(procs),
         procs_ok=procs_ok,
     )
@@ -900,3 +900,43 @@ def test_a_suggest_keeps_one_proposal_per_alert_and_drops_it_on_clear(env):
     assert [r["do"] for r in said] == ["suggest", "suggest", "clear"]  # fire, worse once, clear
     assert sum(1 for a in env["notices"] if a[0] == "log") == 2
     assert st["alerts"] == {} and st["proposals"] == {}  # cleared: the button goes with the alert
+
+
+def _disk_hold(env, monkeypatch, *free):
+    """The loop with the orch disk at these GB free, one look a minute. 38 GB disk: 9.9 free is not 'nearly full'
+    by size alone, only the built-in reserve rule (under 10 GB) holds new helpers."""
+    for i, gb_free in enumerate(free):
+        doc = tick(env, T0 + i * 60, free=gb_free, total=38.0)
+    monkeypatch.setattr("time.time", lambda: T0 + (len(free) - 1) * 60 + 1)
+    return doc
+
+
+@pytest.mark.parametrize("free", [(9.9, 9.9, 9.9), (9.9, 9.9, 9.9, 11.0)])  # 11: not cleared yet (clears at 12)
+def test_the_disk_tile_is_not_fine_while_the_disk_rule_holds_new_helpers(env, monkeypatch, free):
+    from orch_monitor import page
+
+    doc = _disk_hold(env, monkeypatch, *free)
+    assert [h["rule"] for h in doc["holding"]] == ["b-disk-reserve"]
+    model = page.from_api(doc)
+    built = page.build(model)
+    view = built["views"]["this"]
+    assert "disk is nearly full" in view["sentence"]["say"]
+    tile = next(n for n in view["numbers"] if n["label"] == "Disk")
+    assert (tile["tone"], tile["state"]) == ("full", "Nearly full")
+    assert next(f for f in view["details"] if f["label"] == "Main disk")["tone"] == "full"
+    assert next(b for b in page.overview(model)[0]["bars"] if b["label"] == "Disk")["tone"] == "full"
+
+
+def test_no_line_of_a_disk_hold_names_the_inner_number(env, monkeypatch):
+    doc = _disk_hold(env, monkeypatch, 9.9, 9.9, 9.9)
+    root = env["root"]
+    lines = [
+        doc["holding"][0]["why"],
+        cli.before_start(root)["why"],
+        cli.needs_rows(root)[0]["text"],
+        *(a["text"] for a in doc["alerts"]),
+        *(" ".join(map(str, n)) for n in env["notices"]),
+    ]
+    assert all("free_gb" not in x for x in lines), lines
+    assert cli.before_start(root)["why"] == "Monitor: Disk nearly full: new helpers wait: Main disk 9.9 GB free"
+    assert "Main disk: 9.9 GB free" in [a["text"] for a in doc["alerts"]]

@@ -362,3 +362,11 @@ def test_one_ticket_that_breaks_the_pass_never_stops_the_others_or_the_loop(ws, 
     monkeypatch.setattr(s, "tick", lambda now: (_ for _ in ()).throw(RuntimeError("whole pass")))
     s.run_forever(once=True)  # returns instead of ending the process with a traceback
     assert "pass failed: RuntimeError: whole pass" in capsys.readouterr().out
+
+
+def test_the_workspace_zone_is_read_past_a_byte_order_mark(tmp_path):
+    """ORCH-5500: Notepad and Windows PowerShell 5 put a byte order mark first in config.toml."""
+    (tmp_path / ".orch").mkdir()
+    text = '[workspace]\ntz = "Pacific/Auckland"\n'
+    (tmp_path / ".orch" / "config.toml").write_text(text, encoding="utf-8-sig")
+    assert plain.workspace_tz(tmp_path) == "Pacific/Auckland"

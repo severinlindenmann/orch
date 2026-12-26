@@ -286,9 +286,20 @@
     if (F.conn !== 'live' && !F.filling) { try { await feedCatchUp(); } catch (_) { /* the next refresh tries again */ } }
     redraw();
   }
-  function answer(m, optId) {
+  // Ask for changes on a review round: without the person's words the workspace has nothing to do (ORCH-5666), so they
+  // go along in answer.text. Other words are another answer, the same words again are the same message.
+  const asksWords = (m, o) => m.subtype === 'review' && o.label === 'changes';
+  // The same card can show twice (the Needs you list beside its ticket): the words are read from the card that was pressed.
+  const wordsBox = (id, el) => { const sel = `[data-comment="${CSS.escape(id)}"]`, card = el && el.closest('.qcard, [data-qcard]'); return (card && card.querySelector(sel)) || document.querySelector(sel); };
+  function answer(m, optId, el) {
     const o = ((m.request && m.request.options) || []).find((x) => x.id === optId); if (!o) return;
-    return v2Settle(m, optId, () => v2msg(wsOfItem(m), m.chat, 'message', 'answer', { reply_to: m.id, summary: o.label, answer: { option: o.id, label: o.label, client_id: cid() } }));
+    let words = '';
+    if (asksWords(m, o)) {
+      const box = wordsBox(m.id, el);
+      words = box ? box.value.trim() : '';
+      if (!words) { if (box) { box.focus(); box.setAttribute('aria-invalid', 'true'); } return toast('Write what should change, then press Ask for changes.', true); }
+    }
+    return v2Settle(m, words ? optId + ':' + words : optId, () => v2msg(wsOfItem(m), m.chat, 'message', 'answer', { reply_to: m.id, summary: o.label, answer: { option: o.id, label: o.label, ...(words ? { text: words } : {}), client_id: cid() } }));
   }
   function decide(m, choice, scope) {
     const c = m.command || {};

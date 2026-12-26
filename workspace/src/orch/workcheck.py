@@ -207,7 +207,7 @@ def covered(root: Path) -> bool:
             continue
         try:
             rec = runs.read(root, t["id"])
-            if rec and runs.state(rec) in ("alive", "maybe-stale"):
+            if runs.snapshot(root, rec=rec).held:
                 return True
         except Exception:
             continue

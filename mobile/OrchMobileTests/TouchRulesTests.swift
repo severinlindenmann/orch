@@ -42,3 +42,29 @@ final class TouchRulesTests: XCTestCase {
         XCTAssertFalse(WorkspacesListRules.isBlank("pil"))
     }
 }
+
+/// ORCH-4239: which messages slide in.
+final class ArrivalRulesTests: XCTestCase {
+    func testOnlyRowsAddedAtTheEndOfAChatOnScreenSlideIn() {
+        typealias R = ArrivalRules
+        XCTAssertEqual(R.fresh(before: nil, now: ["a", "b"]), [], "the first load is simply there")
+        XCTAssertEqual(R.fresh(before: [], now: ["a"]), ["a"], "the first message of an empty chat")
+        XCTAssertEqual(R.fresh(before: ["a"], now: ["a", "b"]), ["b"])
+        XCTAssertEqual(R.fresh(before: ["c"], now: ["a", "b", "c"]), [], "older messages above")
+        XCTAssertEqual(R.fresh(before: ["a"], now: ["a", "b", "c", "d", "e"]), [], "a whole batch after a long time away")
+        XCTAssertEqual(R.fresh(before: ["a", "queued"], now: ["a", "sent"]), [], "a row that only changed its id")
+        XCTAssertEqual(R.fresh(before: ["a"], now: ["a"]), [])
+    }
+
+    func testAMessageSlidesInOnceAndAnotherChatStartsOver() {
+        let arrivals = Arrivals()
+        arrivals.note(chat: "one", rows: ["a"])
+        arrivals.note(chat: "one", rows: ["a", "b"])
+        arrivals.note(chat: "one", rows: ["a", "b"])   // drawn again before the row showed
+        XCTAssertTrue(arrivals.isFresh("b"))
+        arrivals.done("b")
+        XCTAssertFalse(arrivals.isFresh("b"), "a lazy row that comes back is simply there")
+        arrivals.note(chat: "two", rows: ["x", "y"])
+        XCTAssertFalse(arrivals.isFresh("y"))
+    }
+}

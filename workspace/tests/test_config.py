@@ -546,3 +546,13 @@ def test_a_config_saved_with_a_byte_order_mark_reads(proj):
     p.write_bytes(b"[workspace\n")
     with pytest.raises(config.Refused, match="UTF-8"):
         config.read(proj)
+
+
+def test_a_byte_order_mark_does_not_lose_the_time_zone(tmp_path):
+    """ORCH-5500: Notepad's mark in config.toml: every reader takes the zone, not only config.read."""
+    from orch import chat, config
+
+    p = config.path(tmp_path)
+    p.parent.mkdir(parents=True)
+    p.write_text('[workspace]\ntz = "Pacific/Auckland"\n', encoding="utf-8-sig")
+    assert config.read(tmp_path)["workspace"]["tz"] == str(chat.tz_of(tmp_path)) == "Pacific/Auckland"

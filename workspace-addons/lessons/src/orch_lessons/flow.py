@@ -165,9 +165,18 @@ def send_refusals(root: Path) -> None:
         rows = refusals.due()
         if not rows:
             return
-        said = "; ".join(f"{r['times']} times on {r['tickets']} tickets: {r['text'][:150]}" for r in rows)
+        said = "; ".join(  # a loop outside helpers has no ticket: never "2641 times on 3 tickets" (ORCH-5952)
+            f"{r['times']} times ({r['by_helpers']} by helpers, on {r['tickets']} tickets): {r['text'][:150]}"
+            for r in rows
+        )
         try:
-            res = cli_report.report(root, "problem", f"Refused again and again: {said}", content=False)
+            res = cli_report.report(
+                root,
+                "problem",
+                f"Refused again and again: {said}",
+                more=refusals.typed_said(rows),
+                content=False,
+            )
             if res.get("share_error"):
                 raise Refused(res["share_error"])
         except Exception:

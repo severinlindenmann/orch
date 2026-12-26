@@ -1091,3 +1091,37 @@ def test_evidence_line_suggests_the_linked_pull_request(proj, run, new_ticket):
     key = tickets.load(proj, tid).get("key") or tid
     code, _, err = run("ticket", "status", tid, "done", "--by", "agent:claude")
     assert code == 2 and f"orch check done {key} c1 --pr {url}" in err
+
+
+@pytest.mark.parametrize("no", ["No, always show it", "no"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Should the wizard skip the intro page for returning people?",
+        "Is skipping empty rows right for the export?",
+    ],
+)
+def test_a_question_about_the_product_skipping_is_an_ordinary_one(proj, run, new_ticket, text, no):
+    """ORCH-5467: any "skip" in a question tied to a step was taken as a won't-do question."""
+    tid = with_checks(proj, run, new_ticket)
+    code, out, err = run("ask", tid, text, "--option", "yes", "--option", no, "--check", "c1")
+    assert code == 0, (out, err)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Skip step c3?",
+        "Skip this step?",
+        "Can this item be skipped?",
+        "Is skipping this task fine?",
+        "Shall we skip c3?",
+    ],
+)
+def test_a_question_about_skipping_the_step_itself_is_refused(proj, run, new_ticket, text):
+    tid = with_checks(proj, run, new_ticket)
+    opts = ("--option", "yes", "--option", "No, run it in CI")
+    code, _, err = run("ask", tid, text, *opts, "--check", "c3")
+    assert code == 2 and "Mark step c3 as won't do?" in err
+    code, _, err = run("ask", tid, text, "--option", "yes", "--option", "no", "--check", "c3")
+    assert code == 2 and "where it would run" in err

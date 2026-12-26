@@ -59,6 +59,25 @@ def test_off_here_puts_to_the_relay_and_keeps_the_answer(tmp_path, monkeypatch):
     assert relay.web_app_state(tmp_path) == off
 
 
+# what a relay answers after this workspace's own off: `on` is the admin's switch and stays on (ORCH-5464)
+OLD_RELAY_OFF = {
+    "on": True,
+    "by": "admin",
+    "at": "2026-12-14T09:30:00Z",
+    "workspace_off": True,
+    "workspace_off_at": "2026-12-14T10:00:00Z",
+}
+
+
+def test_an_older_relay_that_says_only_workspace_off_is_read_as_off(tmp_path, monkeypatch):
+    _api(monkeypatch, lambda m, p, b: OLD_RELAY_OFF)
+    assert relay.web_app_off(tmp_path, True)["off_here"] is True
+    assert relay.web_app_state(tmp_path)["off_here"] is True
+    _api(monkeypatch, lambda m, p, b: {"web_app": {**OLD_RELAY_OFF, "workspace_off": False}})
+    relay.whoami(tmp_path)
+    assert relay.web_app_state(tmp_path)["off_here"] is False
+
+
 def test_on_again_sends_off_false(tmp_path, monkeypatch):
     calls = _api(monkeypatch, lambda m, p, b: ON)
     assert relay.web_app_off(tmp_path, False)["on"] is True

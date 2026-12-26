@@ -229,7 +229,7 @@ def test_remote_on_listens_on_the_private_network_address_by_default(ws, private
     assert cli.main(["--dir", str(ws), "remote", "on", "--port", "8791"]) == 0
     assert remote.settings(ws)["listen"] == PRIVATE
     assert cli._listen(ws) == ((PRIVATE, 8791), None)
-    assert pagelaunch.remote_base(ws, "dashboard") is None  # no name given: the address itself
+    assert pagelaunch.remote_base(ws, "dashboard") == f"http://{PRIVATE}:8791"  # no name: the address itself
     assert f"http://{PRIVATE}:8791" in capsys.readouterr().out
     assert "listen_all" not in (ws / ".orch" / "config.toml").read_text()
 

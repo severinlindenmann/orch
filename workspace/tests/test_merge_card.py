@@ -5,10 +5,12 @@ token variables are dropped, and only a person's click merges. A refused merge s
 import json
 import os
 import subprocess
+import time
 
 import pytest
+from conftest import ensure_keys
 
-from orch import ghmerge, review, tickets
+from orch import counts, ghmerge, history, review, stuck, tickets
 
 PR = "https://github.com/acme/app/pull/12"
 HEAD = "a" * 40
@@ -36,6 +38,9 @@ class FakeGh:
         self.review_err = ""  # #1764: GitHub refuses the APPROVE review with this text
         self.lost = 0  # this many next merges land on GitHub but their answer gets lost on the way back
         self.author = "helper-bot"  # who wrote the pull request (ORCH-1118)
+        self.listed = None  # the pull request's own whole file list (ORCH-6186; None: refused)
+        self.base_now = "develop"  # its base branch once that list was read
+        self.count = None  # how many files GitHub says it changes (None: as many as listed)
         self.quarantine_runs = None  # run ids of the quarantine workflow on the head (None: no such workflow)
 
     def __call__(self, argv, env=None, **kw):
@@ -62,6 +67,13 @@ class FakeGh:
             return subprocess.CompletedProcess(argv, 0, json.dumps({"baseRefName": "develop"}), "")
         if args[:2] == ["api", f"repos/acme/app/compare/develop...{self.head}"]:
             return subprocess.CompletedProcess(argv, 0, json.dumps(self.files), "")
+        if args[:3] == ["api", "--paginate", "repos/acme/app/pulls/12/files?per_page=100"]:
+            out = "".join(json.dumps(f, ensure_ascii=False) + "\n" for f in self.listed or [])
+            return subprocess.CompletedProcess(argv, 1 if self.listed is None else 0, out, "")
+        if args[:2] == ["pr", "view"] and args[3:] == ["--json", "headRefOid,baseRefName,changedFiles"]:
+            n = len(self.listed or []) if self.count is None else self.count
+            facts = json.dumps({"headRefOid": self.head, "baseRefName": self.base_now, "changedFiles": n})
+            return subprocess.CompletedProcess(argv, 0, facts, "")
         if args[0] == "api" and args[1].startswith("repos/acme/app/contents/"):
             name, _, ref = args[1].removeprefix("repos/acme/app/contents/").partition("?ref=")
             if ref == self.head and name in self.whole:
@@ -175,6 +187,65 @@ def test_person_click_merges_with_own_login_and_saves_the_answer(tk, run, gh):
     assert q["answer"] == "Merge" and q["answered_by"] == ME
     hist = [h["text"] for h in tickets.load(root, tid)["history"]]
     assert f"Merged the pull request on GitHub as pat-gh: {PR}" in hist
+
+
+def _ref_states(root, tid):
+    return [r.get("status") for r in tickets.load(root, tid)["refs"] if r.get("url") == PR]
+
+
+def test_the_click_records_the_pull_request_as_merged_on_the_ticket(tk, run, gh):
+    # ORCH-5734: as `orch ref merge` does; without it the ticket still counted as "pull request left open"
+    root, tid = tk
+    tickets.ref_add(root, tid, PR, "agent:x")
+    assert _ask(run, tid)[0] == 0
+    assert stuck.open_pulls(tickets.load(root, tid)) == [PR]
+    assert run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)[0] == 0
+    assert _ref_states(root, tid) == ["merged"]
+    assert stuck.open_pulls(tickets.load(root, tid)) == []
+
+
+def test_after_the_click_the_finished_ticket_has_its_check_card_at_once(tk, run, gh, monkeypatch):
+    # ORCH-5734: the last look at GitHub (seconds old) still says open and green: the ticket was put on the
+    # quiet "waits to be merged" line and its Check card stayed away until the next look, minutes later
+    root, tid = tk
+    monkeypatch.setenv("ORCH_NO_PULL_LOOK", "1")
+    tickets.ref_add(root, tid, PR, "agent:x")
+    assert _ask(run, tid)[0] == 0
+    now = time.time()
+    seen = {"state": "OPEN", "green": True, "head": HEAD, "at": now, "green_since": now - 60}
+    stuck._write(root, {"pulls": {PR: seen}})
+    assert run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)[0] == 0
+    tickets.set_summary(root, tid, "Finished.", "agent:x")
+    assert run("check", "add", tid, "Fix it", "--by", "agent:x")[0] == 0
+    assert run("check", "done", tid, "c1", "--command", "uv run pytest -q", "--by", "agent:x")[0] == 0
+    assert run("ticket", "status", tid, "done", "--by", "agent:x")[0] == 0
+    assert tickets.load(root, tid)["status"] == "review"
+    n = counts.now(root)["needs_you"]
+    assert n["queue"] == [] and tid in n["tickets"]
+    assert [c["ticket"] for c in review.stack(root)] == [tid]
+
+
+def test_the_click_records_it_on_the_asking_helpers_ticket_too(tk, run, gh):
+    # the card stands on another ticket than the one whose helper asked (from_ticket): its reference counts
+    root, tid = tk
+    other = json.loads(run("ticket", "new", "The work", "--json", "--by", "agent:x")[1])["id"]
+    tickets.ref_add(root, other, PR, "agent:x")
+    assert _ask(run, tid)[0] == 0
+    tickets.apply_op(root, tid, lambda t: t["questions"][0].update(from_ticket=other), by="agent:x")
+    assert run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)[0] == 0
+    assert _ref_states(root, other) == ["merged"]
+    assert _q(root, tid)["answer"] == "Merge"  # the card's ticket has no such reference: nothing breaks
+
+
+def test_a_pull_request_merged_already_is_recorded_too_and_not_now_records_nothing(tk, run, gh):
+    root, tid = tk
+    tickets.ref_add(root, tid, PR, "agent:x")
+    assert _ask(run, tid)[0] == 0
+    assert run("review", "answer", tid, "q1", "--verdict", "no", "--by", ME)[0] == 0
+    assert _ref_states(root, tid) == [None]
+    gh.state = "MERGED"
+    assert run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)[0] == 0
+    assert gh.merges == [] and _ref_states(root, tid) == ["merged"]
 
 
 def test_not_now_merges_nothing(tk, run, gh):
@@ -833,6 +904,52 @@ def test_a_workflow_name_that_is_no_plain_path_is_not_read_whole(monkeypatch):
     assert ghmerge._whole_texts(read, "gh", "acme/app", HEAD, many) == {}
 
 
+def _many(n: int, *last) -> list:
+    return [{"filename": f"src/f{i}.py", "status": "modified"} for i in range(n - len(last))] + list(last)
+
+
+def test_a_workflow_past_githubs_compare_limit_is_found_in_the_whole_list(gh):
+    """ORCH-6186: compare lists 300 files; the queue counts the workflow after them, so the card must too."""
+    gh.files, gh.listed = _many(300), _many(400, _wf_file("    timeout-minutes: 30 # a\u2028b"))
+    for how in ({}, {"own": True}, {"must_read": True}):
+        wf = ghmerge.workflow_check(PR, HEAD, **how)
+        assert [f["name"] for f in wf["files"]] == [WF] and wf["safe"] is False
+
+
+def test_a_large_change_without_a_workflow_is_no_workflow_change(gh):
+    gh.files, gh.listed = _many(300), _many(400)
+    assert ghmerge.workflow_check(PR, HEAD, must_read=True) is None
+    gh.files = _many(299)
+    gh.calls.clear()
+    assert ghmerge.workflow_check(PR, HEAD) is None
+    assert not any("--paginate" in c for c in gh.calls)  # a whole compare needs no second read
+
+
+@pytest.mark.parametrize("cut", ["refused", "short", "twice", "most", "odd", "rename", "base", "other"])
+def test_a_large_change_not_read_whole_counts_as_a_workflow_change(gh, cut):
+    gh.files, gh.listed = _many(300), _many(400)
+    if cut == "refused":
+        gh.listed = None
+    elif cut == "short":
+        gh.count = 401
+    elif cut == "twice":
+        gh.listed = [*_many(399), {"filename": "src/f0.py", "status": "modified"}]
+    elif cut == "most":
+        gh.listed = _many(ghmerge.FILES_MOST)
+    elif cut == "base":  # pointed at another base branch while the list was read
+        gh.base_now = "main"
+    elif cut == "other":  # compare saw a workflow that the list does not have
+        gh.files = _many(300, _wf_file("x"))
+    elif cut == "odd":
+        gh.listed = [*_many(399), "no file"]
+    else:
+        gh.listed = _many(400, {"filename": "src/b.py", "status": "renamed", "previous_filename": None})
+    wf = ghmerge.workflow_check(PR, HEAD)
+    assert wf["safe"] is False and ghmerge.UNSEEN_FILES in ghmerge.workflow_words(wf)
+    with pytest.raises(ghmerge.GitHubUnreachable):  # a card nobody looks at is not made on half a list
+        ghmerge.workflow_check(PR, HEAD, must_read=True)
+
+
 class FakeClock:
     """ghmerge's time: sleeping only moves the clock, so the retries of a few minutes take no real time."""
 
@@ -1170,6 +1287,60 @@ def test_a_renewal_that_fails_or_comes_too_late_changes_nothing(tk, run, gh, mon
     tickets.take_back(root, tid, "q1", "Not needed", "agent:x")  # settled after the look read it
     seen = {"state": "OPEN", "green": True, "head": NEW}
     assert mergecards.renew(root, tid, q, PR, seen) is False and _open(tickets.load(root, tid)) == []
+
+
+def _sync_rewrites(root, tid, fn):
+    """What a sync apply does: the ticket file changes, core made nothing."""
+    p = tickets.ticket_path(root, tid)
+    t = json.loads(p.read_text(encoding="utf-8"))
+    fn(t)
+    p.write_text(json.dumps(t, indent=2), encoding="utf-8")
+
+
+def _synced_card(root, run, tid):
+    ensure_keys(root)
+    history.enable_sync(root, adopt=True)
+    FakeGh.tid = tid
+    assert _ask(run, tid)[0] == 0
+
+
+def test_with_sync_on_a_merge_card_asked_here_is_still_renewed(tk, run, gh):
+    root, tid = tk
+    _synced_card(root, run, tid)
+    _moved(gh, GREEN)
+    t = _look(root)
+    (q,) = _open(t)
+    assert q["id"] == "q2" and q["action"]["head"] == NEW and history.asked_here(root, t, q)
+
+
+def test_a_merge_card_not_asked_here_is_never_renewed(tk, run, gh, monkeypatch):
+    root, tid = tk
+    _synced_card(root, run, tid)
+    _sync_rewrites(root, tid, lambda t: t["questions"][0].update(text="Merge it?", asked_by="agent:peer"))
+    before = tickets.load(root, tid)["questions"]
+    _moved(gh, GREEN)
+    prepared = []  # nothing is read from GitHub for a new card
+    monkeypatch.setattr(ghmerge, "summary", lambda *a: prepared.append(a))
+    t = _look(root)
+    assert prepared == []
+    assert t["questions"] == before and not history.asked_here(root, t, t["questions"][0])
+
+
+def test_a_merge_card_that_loses_its_proof_during_the_renewal_is_left_alone(tk, run, gh, monkeypatch):
+    root, tid = tk
+    _synced_card(root, run, tid)
+    card = _q(root, tid)
+    summary = ghmerge.summary
+
+    def meanwhile(url, head):  # taken back here, then opened again through sync, word for word
+        tickets.take_back(root, tid, "q1", "Not needed", "agent:x")
+        _sync_rewrites(root, tid, lambda t: t.update(questions=[card]))
+        return summary(url, head)
+
+    monkeypatch.setattr(ghmerge, "summary", meanwhile)
+    _moved(gh, GREEN)
+    t = _look(root)
+    assert t["questions"] == [card] and not history.asked_here(root, t, card)
 
 
 def test_needs_looks_at_the_pull_request_of_an_open_merge_card(tk, run, gh, monkeypatch):

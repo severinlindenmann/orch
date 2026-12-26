@@ -180,7 +180,8 @@ def status_doc(
     for a in alerts:
         a.update({f"ticket_{k}": v for k, v in _ticket_info(root, a.get("ticket")).items() if k in ("key", "title")})
     holding = [
-        {"rule": h["rule"], "why": h["why"], "since": iso(h.get("since"))} for h in (st.get("holds") or {}).values()
+        {"rule": h["rule"], "target": k.split("|", 1)[-1], "why": h["why"], "since": iso(h.get("since"))}
+        for k, h in (st.get("holds") or {}).items()
     ]
     doc = {
         "schema": SCHEMA_STATUS,
@@ -213,6 +214,20 @@ def _others(ctx) -> list[dict]:
     from .remote import doc_entry
 
     return [doc_entry(c, ctx.looks.get(c["name"]), ctx.history, ctx.now) for c in getattr(ctx, "computers", [])]
+
+
+def silent(root: Path, st: dict, now: float) -> bool:
+    """The loop has not looked in 3 rounds and no long clean runs: its holds count no more (before-start lets every
+    helper go then), so nothing may say that helpers wait."""
+    return now - max(st.get("checked_at") or 0, store.busy_at(root)) > stale_after(root)
+
+
+def stale_after(root: Path) -> float:
+    from . import config
+    from .loop import HEARTBEAT_S
+
+    every_s = config.read(root)[0]["every_s"]
+    return max(every_s * 3 + 30, 2 * HEARTBEAT_S + every_s)  # state.json is saved every 30 s
 
 
 def _paused(root: Path) -> bool:
@@ -258,6 +273,8 @@ def snapshot(root: Path) -> dict:
         computers=remote.load(root)[0],
         looks=remote.saved(root),  # the loop's last looks: a read-only look never reaches out over the network
     )
+    if silent(root, st, time.time()):
+        st = {**st, "holds": {}}
     doc = status_doc(root, smp, ctx, st, live=False)
     last = store.now_doc(root) or {}
     doc["folders"] = last.get("folders") or []  # sizes come from the loop's last measure (never walked here)

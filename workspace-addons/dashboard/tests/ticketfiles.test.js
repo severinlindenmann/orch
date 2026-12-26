@@ -198,3 +198,23 @@ test('the file list did not load: an error with one Try again, never skeleton ti
   assert.equal(vm.runInContext("artifactData.has('t_one')", c), false, 'Try again asks again');
   assert.equal(drawn, 1);
 });
+test('ORCH-5860: a file another workspace sent is no result: its own group, its sender in Added by, and not in the Result card', () => {
+  const c = ctx(), by = 'agent:relay from ws_97mm7ei8zm';
+  const t = {id:'t_out', status:'review', summary:'Done.', ext:{relay:{from:'ws_97mm7ei8zm', from_name:'Fernscout'}}, history:[
+    {by, text:'Attached list.md', at:'2026-12-25T00:44:10Z'},
+    {by:'agent:orch', text:'Attached old.csv'}, {by, text:'File from Fernscout: old.csv - Result file of: Plants (on this ticket as old.csv) (landed here: their ticket is linked here)', at:'2026-12-25T00:44:10Z'},
+    {by, text:'Message from Fernscout: a lot of words… (shortened, the whole message is in message-0a1b2c3d.txt) (landed here: a new request)', at:'2026-12-25T00:44:11Z'},
+    {by, text:'Message from Fernscout: mine (shortened, the whole message is in report.md) (landed here: a new request)'},
+    {by:'agent:claude', text:'Added file report.md'}]};
+  vm.runInContext("artifactData.set('t_out', {at:Date.now(), data:{files:['list.md', 'old.csv', 'message-0a1b2c3d.txt', 'report.md'].map(name => ({name, size:5, mtime:'2026-12-25T00:45:00Z'}))}})", c);
+  c.t = t;
+  assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(resultFiles(t).map(x => x.file.name))', c)), ['report.md'], 'their words cannot name a file of ours as theirs');
+  const rows = nodes(h('div', {}, c.artifactsPanel(t))).filter(x => x.attrs.className === 'files-row');
+  assert.equal(rows.length, 4, 'every file is still listed');
+  for (const name of ['list.md', 'old.csv', 'message-0a1b2c3d.txt']) {
+    const row = rows.find(r => r.attrs['data-key'].endsWith('-' + name));
+    assert.deepEqual(nodes(row).filter(x => x.attrs.className === 'tag').map(text), ['From another workspace']);
+    assert.equal(text(row.children[4]), 'Fernscout', name);
+  }
+  assert.match(JSON.stringify(c.ticketReviewCard(t)), /1 file"/);
+});

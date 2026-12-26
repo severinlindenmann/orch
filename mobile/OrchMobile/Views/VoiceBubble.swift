@@ -8,12 +8,16 @@ struct Waveform: View {
     var levels: [Double]
     var progress: Double? = nil
     var tint: Color = Theme.borderStrong
+    /// While playing the fill glides from one reading of the clock to the next; else it is where it is.
+    var playing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(levels: [Double], progress: Double? = nil, tint: Color = Theme.borderStrong) {
         self.levels = levels; self.progress = progress; self.tint = tint
     }
 
-    init(seed: String, progress: Double? = nil, tint: Color = Theme.borderStrong) {
+    init(seed: String, progress: Double? = nil, tint: Color = Theme.borderStrong, playing: Bool = false) {
+        self.playing = playing
         var state = seed.utf8.reduce(UInt64(5381)) { ($0 &* 33) &+ UInt64($1) }
         self.levels = (0..<28).map { _ in
             state = state &* 6364136223846793005 &+ 1442695040888963407
@@ -24,15 +28,23 @@ struct Waveform: View {
 
     var body: some View {
         GeometryReader { proxy in
-            HStack(spacing: max(1, (proxy.size.width - 84) / 27)) {
-                ForEach(0..<28, id: \.self) { index in
-                    let level = levels.isEmpty ? 0.2 : levels[min(levels.count - 1, index * levels.count / 28)]
-                    RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous)
-                        .fill(Double(index) / 28 < (progress ?? 0) ? Theme.brand : tint)
-                        .frame(width: min(3, proxy.size.width / 55), height: max(4, 28 * min(1, max(0, level))))
+            bars(tint, in: proxy.size)
+                .overlay(alignment: .leading) {
+                    bars(Theme.brand, in: proxy.size).mask(alignment: .leading) {
+                        Rectangle().frame(width: proxy.size.width * min(1, max(0, progress ?? 0)))
+                            .animation(playing && !reduceMotion ? .linear(duration: 0.1) : nil, value: progress)
+                    }
                 }
-            }.frame(width: proxy.size.width, height: proxy.size.height)
         }.frame(height: 32).accessibilityHidden(true)
+    }
+    private func bars(_ color: Color, in size: CGSize) -> some View {
+        HStack(spacing: max(1, (size.width - 84) / 27)) {
+            ForEach(0..<28, id: \.self) { index in
+                let level = levels.isEmpty ? 0.2 : levels[min(levels.count - 1, index * levels.count / 28)]
+                RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous).fill(color)
+                    .frame(width: min(3, size.width / 55), height: max(4, 28 * min(1, max(0, level))))
+            }
+        }.frame(width: size.width, height: size.height)
     }
 }
 
@@ -323,7 +335,7 @@ struct OwnVoiceBubble: View, Equatable {
     }
     private var scrubber: some View {
         GeometryReader { proxy in
-            Waveform(seed: item.id, progress: player.progress).frame(height: 44)
+            Waveform(seed: item.id, progress: player.progress, playing: player.isPlaying).frame(height: 44)
                 .waveformScrub(width: proxy.size.width) { player.seek(to: $0) }
         }.frame(height: 44).accessibilityElement(children: .ignore)
             .accessibilityLabel("Voice message position").accessibilityValue("\(Int(player.progress * 100)) percent")
@@ -387,7 +399,7 @@ struct AgentMemoBubble: View, Equatable {
                         .accessibilityLabel(playState.label(duration: duration))
                         .accessibilityValue(playState.value).accessibilityHint(workspaceName)
                     GeometryReader { proxy in
-                        Waveform(seed: item.id, progress: current ? model.speech.progress : 0).frame(height: 44)
+                        Waveform(seed: item.id, progress: current ? model.speech.progress : 0, playing: playing).frame(height: 44)
                             .waveformScrub(width: proxy.size.width) { if current { model.speech.seek(to: $0) } }
                     }.frame(height: 44).accessibilityElement(children: .ignore)
                         .accessibilityLabel("Voice message position")
@@ -413,7 +425,7 @@ struct AgentMemoBubble: View, Equatable {
                 }.themeFont(13).padding(.leading, 52)
                 HStack {
                     Button {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { showText.toggle() }
+                        withAnimation(Motion.smooth(reduceMotion)) { showText.toggle() }
                     } label: {
                         Text(showText ? "Hide text" : "Show text").themeFont(13).foregroundStyle(Theme.muted)
                             .frame(minHeight: 44).contentShape(Rectangle())

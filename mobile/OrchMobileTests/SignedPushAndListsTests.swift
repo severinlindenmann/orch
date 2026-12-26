@@ -71,6 +71,40 @@ final class SignedPushAndListsTests: XCTestCase {
         XCTAssertEqual(list.first?.workspaceName, "Dev")
     }
 
+    // MARK: push copy (ORCH-5809)
+
+    /// A push whose envelope is the workspace's signed copy of the words alone (`orch.push/1`).
+    private func copyPush(_ kind: String, _ summary: String, title: String? = nil, purpose: String = "push",
+                          atMs: Int64) throws -> [AnyHashable: Any] {
+        let id = "m_aaaaaaaaaaaaaaaa"
+        var copy: [String: Any] = ["schema": "orch.push/1", "id": id, "from": ws, "kind": kind, "summary": summary,
+                                   "created_at": ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: Double(atMs) / 1000))]
+        if let title { copy["update_title"] = title }
+        let signed = [UInt8](try JSONSerialization.data(withJSONObject: copy))
+        let sig = [UInt8](try wsKey.signature(for: Data(MessageSignature.signatureInput(purpose: purpose, signed: signed))))
+        let env: [String: Any] = ["sig_v": 1, "key_id": MessageSignature.keyId(raw),
+                                  "signed": MessageSignature.b64urlEncode(signed), "sig": MessageSignature.b64urlEncode(sig)]
+        var info: [AnyHashable: Any] = ["workspace": ws, "key": "DM1-12", "envelope": env]
+        if kind == "request" { info["message_id"] = id } else { info["text_id"] = id; info["msg_type"] = "text" }
+        return info
+    }
+
+    func testAPushCopyShowsTheSignedWordsAndNothingElseDoes() throws {
+        let now: Int64 = 1_798_200_000_000
+        func shown(_ info: [AnyHashable: Any]) -> PushCheck.Shown {
+            PushCheck.decide(info, title: "Dev", body: "relay words", me: ph, accepted: [ws: [raw]], nowMs: now)
+        }
+        XCTAssertEqual(shown(try copyPush("request", "Deploy to staging?", atMs: now)).body, "DM1-12 · Deploy to staging?")
+        XCTAssertEqual(shown(try copyPush("message", "Faster export", title: "Done", atMs: now)).body, "DM1-12 · Done: Faster export")
+        let generic = "New message from Dev"
+        XCTAssertEqual(shown(try copyPush("message", "A text", atMs: now)).verified, true)
+        XCTAssertEqual(shown(try copyPush("request", "Deploy?", purpose: "msg", atMs: now)).body, generic, "a message signature is not a push copy")
+        XCTAssertEqual(shown(try copyPush("request", "Deploy?", atMs: now - 40 * 24 * 3_600_000)).body, generic, "too old")
+        var other = try copyPush("request", "Deploy?", atMs: now)
+        other["message_id"] = "m_bbbbbbbbbbbbbbbb"
+        XCTAssertEqual(shown(other).body, generic, "another message's id")
+    }
+
     // MARK: push
 
     private func push(_ q: QuestionMessage, relayBody: String) throws -> [AnyHashable: Any] {

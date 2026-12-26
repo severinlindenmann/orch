@@ -313,7 +313,7 @@ struct ConversationInfoView: View {
                     HStack(spacing: 4) { ForEach(tabs) { tabButton($0, count: counts[$0] ?? 0, fill: false, current: current).id($0) } }
                 }
                 .onAppear { reader.scrollTo(current, anchor: .center) }   // the selected filter is always in view
-                .onChange(of: selection) { _, new in withAnimation { reader.scrollTo(new, anchor: .center) } }
+                .onChange(of: selection) { _, new in withAnimation(Motion.smooth) { reader.scrollTo(new, anchor: .center) } }
             }
         }
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
@@ -571,17 +571,14 @@ struct ConversationInfoView: View {
                     fileError = "The file could not be downloaded. Please try again."
                     return
                 }
-                let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
                 do {
-                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                    let url = folder.appendingPathComponent(ArtifactItem.previewName(item.name ?? item.title).safe)
-                    try bytes.write(to: url, options: .atomic)
-                    guard ArtifactItem.canPreview(fileName: url.lastPathComponent) else { throw CocoaError(.fileWriteInvalidFileName) }
+                    let name = ArtifactItem.previewName(item.name ?? item.title).safe
+                    guard ArtifactItem.canPreview(fileName: name) else { throw CocoaError(.fileWriteInvalidFileName) }
+                    let url = try OpenedFiles.write(bytes, name: name)
                     clearPreview()
-                    previewFolder = folder
+                    previewFolder = url.deletingLastPathComponent()
                     preview = InfoPreview(url: url)
                 } catch {
-                    try? FileManager.default.removeItem(at: folder)
                     fileError = "The file could not be prepared for preview. Please try again."
                 }
             }

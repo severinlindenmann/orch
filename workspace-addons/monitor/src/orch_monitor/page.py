@@ -473,6 +473,7 @@ def from_api(
         if a.get("proposal") and a.get("verb") == "stop" and a.get("ticket")
     }
     holding = status.get("holding") or []
+    held = {h.get("target") for h in holding}
     comps = []
     for c in status.get("computers") or []:
         mine = (c.get("id") or "this") == "this"  # the history is this computer's: another one shows no trend
@@ -514,6 +515,7 @@ def from_api(
                         if d.get("orch") and free_c
                         else {}
                     ),
+                    "held": f"disk:{d.get('id')}" in held if mine else f"disk:{c.get('name')}/{d.get('id')}" in held,
                 }
                 for d in c.get("disks") or []
             ],
@@ -587,7 +589,7 @@ def from_api(
     acts = list((actions_doc or {}).get("actions") or [])
     last: dict = {}
     for a in sorted(acts, key=lambda a: a.get("at") or ""):
-        if a.get("do") in charts.DID:
+        if a.get("do") in charts.DID and not a.get("intent"):
             last[a.get("rule")] = {"at": a.get("at"), "text": charts.action_line(a, titles)}
     rules_in = []
     for r in (rules_doc or {}).get("rules") or []:
@@ -624,6 +626,6 @@ def from_api(
                 "text": charts.action_line(a, titles),
             }
             for a in acts
-            if a.get("do") in charts.DID and a.get("rule")
+            if a.get("do") in charts.DID and a.get("rule") and not a.get("intent")
         ],
     }

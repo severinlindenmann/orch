@@ -2,7 +2,7 @@
 // A Space's Chat tab (#space/<id>/chat, ORCH-4227; draft D2 that Severin approved on ORCH-4202): a work area of panes.
 // Each pane shows one helper session of the space as its chat or as its terminal: the lead helper (orch.spacelead, its
 // hidden ticket) or a helper on one of the space's tickets. Panes sit side by side (kit UI.paneSplit): drag the line
-// between them, or a side by its top; Swap sides, One pane, Add a pane (2 on a laptop, 3 from 1600 px, 1 on a phone).
+// between them, or a side by its top; Swap sides, One pane, Add a pane (2 on a laptop, 3 from 1600 px, 1 under 1000 px).
 // The picker in a pane's head lists every helper of the space, then its tickets with no helper ("Start a helper
 // here"). A chat is the Live chat (pages/livechat.js) with the kit message box (pasted and dropped files); the lead's
 // chat also holds report cards from helpers sent off (their answers answer the ticket's own question, R2.5); a
@@ -303,7 +303,7 @@ if (typeof document === 'object' && !(typeof module === 'object' && module.expor
     e.preventDefault();
     msg.scComposer?.add(e.dataTransfer.files);
   });
-  // the number of panes follows the width (a phone shows one)
+  // the number of panes follows the width (a phone, a tablet and half a window show one)
   let scWas = 0;
   window.addEventListener('resize', () => { const m = scMost(); if (m !== scWas) { scWas = m; for (const sid of scUi.mounted.keys()) scRedraw(sid); } });
 }

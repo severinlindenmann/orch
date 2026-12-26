@@ -67,6 +67,8 @@
   When a sign-in runs out while a helper uses it, its call waits 5 minutes: one Sign in again button on the ticket, in
   Chat (above the message box), on Home (Blocked now) and as a phone message; after that the notice says the helper
   went on without it.
+- ORCH-5830: the window names the host of the sign-in page ("You sign in at <host>."), which can be another company's than
+  the service's own.
 - ORCH-4621: when orch is open at its https address, or has a relay, the browser comes back by itself from any device:
   the window has no box to paste an address into. The page the browser ends on says "Go back to orch" (words picked by
   the owner on 22 Dec), or "This sign-in is not waiting any more" when it was used or is too old.

@@ -153,7 +153,7 @@ def _helper_dead(root: Path, tid: str) -> bool:
         return False
     try:
         rec = runs.read(Path(root), tid)
-        return bool(rec) and runs.state(rec) == "dead"
+        return runs.snapshot(root, rec=rec).state == "dead"
     except Exception:  # noqa: BLE001 - a record that cannot be read: core's pass decides
         return False
 

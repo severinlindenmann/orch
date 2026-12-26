@@ -32,7 +32,7 @@ module.exports = {
     await page.waitForFunction(id => location.hash === '#space/' + id + '/review', sid, { timeout: 10000 });
     await page.getByText('Which flights do I book now?').first().waitFor({ timeout: 15000 });
     must((await page.locator('[data-key="space-review-n"]').innerText()).trim() === '1', 'the Review tab has no number');
-    must(await page.locator('[data-key="space-fold"]').count() === 1, 'the Space head is not folded on its Review tab');
+    must(await page.locator('[data-key="space-head"] h1').count() === 1, 'the Review tab does not have the head of every tab');
     must(!(await page.locator('main').innerText()).includes('Send the tax form now?'), 'a question outside the Space shows in its Review');
     await shot('space-review');
 

@@ -31,7 +31,7 @@ as nothing, never as a false alarm.
   (`ssh:<alias>` · `winvm:<clone>` · null), `production`, `up`, `last_seen`, `may` (`own` · `wider` · `tell`),
   `cpu` {`busy` %, `cores`, `load`, `trend[]`}, `memory` {`used_gb`, `total_gb`, `pressure` `low|medium|high`,
   `swap_gb`, `trend[]`}, `disks[]` {`id`, `label` or `name`, `mount`, `external`, `orch` (the disk orch is on),
-  `free_gb`, `total_gb`, `full_in_days` (null unless the 6 h trend is steady), `trend[]`}, `helpers` {`running`,
+  `free_gb`, `total_gb`, `full_in_days` (null unless the 6 h trend is steady), `held` (a rule holds new helpers for this disk: its tone is full), `trend[]`}, `helpers` {`running`,
   `waiting`, `trend[]`}, `processes`.
 - `hold` {`on`, `why` `memory|disk`, `since`, `waiting`}: built-in rule "new helpers wait" (this computer only).
 - `groups[]`: programs by ticket, from launch records: `id`, `computer`, `ticket` (key), `title`, `programs[]`

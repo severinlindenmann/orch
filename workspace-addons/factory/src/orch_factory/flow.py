@@ -5,7 +5,7 @@ import re
 from datetime import datetime
 
 from . import ask, authority, autopilot, commands, handover, irreversible, measure, orchcli
-from .render import clean
+from .render import clean, local_time
 from .store import Refused, Store, clock, digest, factory_ext, validate
 
 TINY_COUNT, TINY_MINUTES = 3, 30
@@ -20,12 +20,13 @@ def parse(data, definition):
     return value
 
 
-def freeze_ask(root, store, ticket, kind, data, value, ext=None):
+def freeze_ask(root, store, ticket, kind, data, value, ext=None, proposal=None):
     """Freeze the file (same bytes reuse their version), journal, ext, ask, journal. Safe to repeat."""
     folder, prefix, _ = authority.FOLDERS[kind]
     order, h = ticket["id"], digest(data)
     rows = store.journal_read()
     questions = {q["id"]: q for q in ticket.get("questions", [])}
+    decided = {r["q"] for r in rows if r["type"] == "decided"}  # by autopilot: core knows no answer to these
     n = None
     base = store.path(f"{folder}/{order}")
     if base.exists():
@@ -41,12 +42,12 @@ def freeze_ask(root, store, ticket, kind, data, value, ext=None):
                 and r.get("file") == f"{folder}/{order}/{p.name}"
             ]
             # An identical version is reused only while its question is still unanswered (or never asked).
-            if all(questions.get(r["q"], {}).get("answer") is None for r in asked):
+            if all(questions.get(r["q"], {}).get("answer") is None and r["q"] not in decided for r in asked):
                 n = int(m[1])
     if n is None:
         n = store.next_version(folder, order, prefix, "json")
     path = f"{folder}/{order}/{prefix}{n}.json"
-    text, options, action = authority.expected(order, kind, path, h, value)
+    text, options, action = authority.expected(order, kind, path, h, value, proposal)
     store.write(path, data, frozen=True)
     entries = authority.entries(store, ticket)
     recorded = next(
@@ -166,7 +167,8 @@ def derive(root, store, ticket, tickets=None):
     if start:
         phase = "started"
     elif lead and authority.human(lead[-1]["q"]):  # the newest proposal decides; an older Edit is history
-        phase = {"Edit": "edit", "Not now": "parked"}.get(lead[-1]["q"]["answer"], "wait")
+        phase = {"Edit": "edit", "Not now": "parked"}.get(lead[-1]["q"]["answer"])
+        phase = phase or ("edit" if own_words(lead[-1]["q"]) else "wait")
     else:
         phase = "wait"
     d = {
@@ -265,7 +267,17 @@ def derive(root, store, ticket, tickets=None):
         answer = effective(last) if last else None
         mine = [t for t in tasks.values() if t["stage"] == name]
         done_tasks = all(crew.get(t["slug"], {}).get("status") == "done" for t in mine)
-        if answer and answer[0] == ("Ship it" if name == "ship" else "Continue"):
+        # tasks of a change asked after this stop and accepted: the answer did not cover them, a new stop does
+        late = last is not None and any(
+            ents.index(e) > ents.index(last)
+            and any(t["stage"] == name for t in e["data"].get("adds_tasks", []))
+            for e in accepted
+        )
+        if (
+            answer
+            and answer[0] == ("Ship it" if name == "ship" else "Continue")
+            and (shipped_row or not late)
+        ):
             item.update(state="done", by=answer[1])
         elif not st["stop"] and done_tasks:
             item["state"] = "done"
@@ -353,9 +365,9 @@ def _minutes(row):
 def _log_ignored(root, store, order, d):
     ticket = commands.order_ticket(root, order)
     for e in d["ignored"]:
-        text = f"Factory ignored the agent answer to {e['q']['id']}; a person must answer."
+        text = f"Factory ignored the helper's answer to {e['q']['id']}; a person must answer."
         if e["row"]["kind"] == "factory:start":
-            text = f"Factory ignored the agent answer to {e['q']['id']}; a person must press Start."
+            text = f"Factory ignored the helper's answer to {e['q']['id']}; a person must press Start."
         if not any(h.get("text") == text for h in authority.history(ticket)):
             orchcli.call(root, "log", order, text, write=True)
             ticket = commands.order_ticket(root, order)
@@ -387,6 +399,8 @@ def _step(d):
         out = {**base, "step": step}
         if step == "edit" and d["lead"]:
             out["file"] = d["lead"]["row"]["file"]
+            if own_words(d["lead"]["q"]):
+                out["comments"] = [own_words(d["lead"]["q"])]
         return out
     budget = {"used": d["used"], "cap": d["cap"], "warn": d["cap"] > 0 and d["used"] * 5 >= d["cap"] * 4}
     if d["shipped"]:
@@ -450,12 +464,21 @@ def _open_stop_stage(d):
     return op["data"].get("stage") if op and op["row"]["kind"] == "factory:stop" else None
 
 
+def own_words(q):
+    """What a person wrote instead of pressing a button, "" for a button or a question taken back. It never counts as
+    a yes: on Start it is an Edit, at a stop a Send back, with these words."""
+    if not authority.human(q) or q.get("taken_back") or q["answer"] in (q.get("options") or []):
+        return ""
+    return clean(str(q["answer"]), 400)
+
+
 def _stage_plan(d, stage):
     last, answer = d["stop_of"].get(stage, (None, None))
-    sent_back = answer is not None and answer[0] == "Send back"
+    words = own_words(last["q"]) if answer is not None else ""
+    sent_back = answer is not None and (answer[0] == "Send back" or bool(words))
     comments = None
     if sent_back:
-        asked = last["q"].get("comment")
+        asked = words or last["q"].get("comment")
         comments = (
             [clean(asked, 400)]
             if isinstance(asked, str) and clean(asked, 400)
@@ -516,8 +539,11 @@ def next_step(root, order):
         for e in d["pending"]:
             kind, q = e["row"]["kind"], e["q"]
             answer, by = d["effective"](e)
+            # the journal keeps the start of an answer in the person's own words (a line holds 80 characters);
+            # the full words stay on the question
+            said = answer[:80] if isinstance(answer, str) else answer
             store.journal_append(
-                {"type": "consumed", "order": order, "q": q["id"], "kind": kind, "answer": answer, "by": by}
+                {"type": "consumed", "order": order, "q": q["id"], "kind": kind, "answer": said, "by": by}
             )
             if kind == "factory:start" and answer == "Start":
                 store.journal_append({"type": "started", "order": order, "q": q["id"], "by": by})
@@ -547,7 +573,7 @@ def next_step(root, order):
                     )
             elif kind == "factory:stop":
                 store.journal_append(
-                    {"type": "stop-answered", "order": order, "q": q["id"], "answer": answer, "by": by}
+                    {"type": "stop-answered", "order": order, "q": q["id"], "answer": said, "by": by}
                 )
                 ask.close_for_stop(root, tickets, order, e["n"])
                 if answer in ("Continue", "Ship it"):
@@ -650,6 +676,16 @@ def crew_start(root, order, task):
 
 def change(root, order, data):
     value = parse(data, "change")
+    if "new_eta" in value:
+        try:
+            eta = local_time(value["new_eta"])
+        except (ValueError, OverflowError):
+            raise Refused(
+                "The new ETA must be a date and time, like 2026-12-23T08:30:00+01:00.", "invalid"
+            ) from None
+        if eta != value["new_eta"]:
+            value["new_eta"] = eta
+            data = json.dumps(value, ensure_ascii=False).encode()
     store = Store(root)
     with store.locked():
         ticket = commands.order_ticket(root, order)
@@ -720,7 +756,7 @@ def stop(root, order, data):
         if not next(x for x in d["proposal"]["line"] if x["stage"] == value["stage"])["stop"]:
             raise Refused("The proposal you approved has no stop at this stage.", "not_allowed")
         if any(i.get("recommend") and i["tag"] != "routine" for i in value["items"]):
-            raise Refused("Only routine items can carry a recommended answer.", "not_allowed")
+            raise Refused("Only routine items can carry a suggested answer.", "not_allowed")
         low = irreversible.under_tagged(value)
         if (
             low
@@ -732,7 +768,9 @@ def stop(root, order, data):
             same = digest(data) == d["open"]["row"]["hash"]
             if not same:
                 raise Refused("A stop for this stage is already waiting for your answer.", "conflict")
-        info = freeze_ask(root, store, ticket, "factory:stop", data, value, ext={"stage": "waiting"})
+        info = freeze_ask(
+            root, store, ticket, "factory:stop", data, value, {"stage": "waiting"}, d["proposal"]
+        )
         d = derive(root, store, commands.order_ticket(root, d["tid"]))
         refresh(root, store, d["tid"], d)
         return info

@@ -188,7 +188,8 @@ def answer(handler) -> bool:
     if not changed():
         return False
     port = getattr(handler.server, "page_port", None) or handler.server.server_address[1]  # the loopback port
-    if not restart(port, getattr(handler, "root", None)):
+    # a second request while the restart is under way (another tab, a reload) gets the same page
+    if not (restart(port, getattr(handler, "root", None)) or _state["restarting"]):
         return False
     handler._send(200, PAGE, "text/html; charset=utf-8")
     return True

@@ -329,7 +329,7 @@ def test_rules_for_another_computer_show_only_when_one_is_connected():
     alone = _rules_page()
     assert not [r for r in alone["rows"] if r["id"].startswith("b-others-")]
     assert alone["more"] == "5 more rules are for another computer. They show here once one is connected."
-    assert alone["count"] == len(alone["rows"]) and alone["meta"] == "12 on, 3 trying"
+    assert alone["count"] == len(alone["rows"]) and alone["meta"] == "12 on, 5 trying"
     connected = _rules_page("relay")
     assert len([r for r in connected["rows"] if r["id"].startswith("b-others-")]) == 5
     assert "more" not in connected
@@ -408,3 +408,12 @@ def test_a_warning_still_shows_when_another_number_is_unknown(busy):
     card = next(c for c in m["overview"] if c["id"] == "vm")
     assert card["tone"] == "full" and card["pill"] != "Numbers missing"
     assert m["views"]["vm"]["sentence"]["say"] == "Memory is under pressure."
+
+
+def test_a_hold_for_another_computers_disk_marks_that_disk_only():
+    status = json.loads((FIX / "m1-status.json").read_text(encoding="utf-8"))
+    status["computers"].append({**copy.deepcopy(status["computers"][0]), "id": "relay", "name": "relay"})
+    disk = status["computers"][0]["disks"][0]["id"]
+    status["holding"] = [{"rule": "r_x", "target": f"disk:relay/{disk}", "why": "Disk low on relay", "since": None}]
+    this, relay = page.from_api(status)["computers"]
+    assert not this["disks"][0]["held"] and relay["disks"][0]["held"]

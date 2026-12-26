@@ -109,6 +109,9 @@ Mac** (`to: "ph_…"` of a `computer` device) or back. It has no `chat`, no `seq
 event and no phone push, and it is never in the feed (`/v1/feed`). The relay stores it in its own table (`mac_msgs`),
 never with the chat rows, and deletes the row when it is done and after 24 h at the latest.
 
+Commands run on a computer in a customer's network are their own message types, `reach` and `reach_result`
+(`reach.md`). Nothing in this file changes for them.
+
 | Type | From, to | Signed with | What |
 |---|---|---|---|
 | `mac` | workspace → Mac | the workspace's Ed25519 key (`sig_v` 1, purpose `msg`) | a request: one action |
@@ -139,6 +142,7 @@ never with the chat rows, and deletes the row when it is done and after 24 h at 
   | `orch ask` with a `.md`, `.txt` or `.json` file (`--file`, `--before`, `--after`, `--option`) | card: phone, sync | `cli_review._read_small` |
   | `orch check record --output` | ticket: phone, sync | `tickets._output_tail` (the whole file) |
   | `ticket new` and `ticket edit --texts-stdin`, `ticket found`, `orch inbox drop --text-stdin` | ticket, Inbox: phone, sync | the piped bytes, in `cli.py` and `cli_inbox.py` |
+  | `orch inbox forward --context-file` and `--context-stdin` (ORCH-6211) | other workspaces | the read bytes, in `cli_inbox.py`; `--file` and every part by `scan_blob` |
   | `orch chat points` | Chat card: phone | the file, in `cli_chat.py` |
   | `orch factory idea`, `draft`, `propose`, `autopilot`, `change`, `stop` (file or stdin) | cards; another workspace | `orch_factory.cli` |
   | `orch automation fix propose --diff` | card: phone | `fixcheck.propose` |
@@ -147,8 +151,8 @@ never with the chat rows, and deletes the row when it is done and after 24 h at 
   | `orch services share` | other computers on the private network | `share_server` (404) |
   | sync: ticket files; the choice "keep mine" | sync remote | `step.stage`, `pause.resolve` |
 
-  Not held, on purpose: what a helper types or quotes itself; `orch run send --file`, job tables and
-  `orch context add` (they stay in the workspace; context items must ask here before they are ever sent); a note or a mail draft in the
+  Not held, on purpose: what a helper types or quotes itself; `orch run send --file` and job
+  tables (they stay in the workspace); a note or a mail draft in the
   person's own account; a file the helper's own agent tool reads, or a reviewing model reads for the ticket; and what
   goes sealed back to the person's own Mac. orch pushes no project files to git; a helper that does so with git
   itself follows the helper rule. An empty file is never held.
@@ -224,7 +228,9 @@ person allowed on the Mac's own card (no "Always") or started in Companion's men
 bundle id (a fixed never-list: terminals, code editors, System Settings, password managers, Companion, the system's
 sign-in windows), sites for a browser. It ends on Stop, on any key, click or scroll of the person or a mouse move of 4
 points, on lock, sleep or screen saver, on a never-listed app in front, when Companion cannot watch the input, after 60 s
-of secure input, or when the minutes are over; only the person may Resume within 30 s. A request for a session that is
+of secure input, or when the minutes are over; only the person may Resume within 30 s. No key goes into an open menu or
+after a right-click (`menu_open`), and an Open or Save window takes nothing but escape (`file_window`): there `/` reaches
+every folder, so the person picks the file. A request for a session that is
 not running is refused `no_session`, one for a session that ended `stopped_<why>`.
 
 **Shortcuts are not offered (ORCH-4667).** There is no action that runs an Apple Shortcut, inside or outside a session.

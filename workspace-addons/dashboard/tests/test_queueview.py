@@ -1,6 +1,7 @@
 """ORCH-4520: the Queue tab's data (queueview.build, a pure function of the facts gather reads) and its ops."""
 
 import json
+import os
 
 import pytest
 
@@ -70,7 +71,7 @@ def test_schedule_never_goes_above_the_limits_and_unknown_times_free_nobody():
     ]
     at = queueview.schedule(running, pend, all_max=3, auto_max=3)
     assert at == {"x": 15, "y": 30}  # z: every later helper's time is unknown
-    # a person's own start goes up to the helper limit, past Helpers at once
+    # a person's own start goes up to the helper limit, past Helpers working at once
     at = queueview.schedule(running, [{"id": "p", "ready": 0, "auto": False}], all_max=4, auto_max=3)
     assert at == {"p": 0}
     # the budget start's own target holds orch's picks lower
@@ -275,12 +276,25 @@ def test_picks_wait_while_nothing_here_starts_them():
     assert row["off"] == "idle" and row.get("at") is None
     for runs in (True, None):  # it runs; an older core that cannot say
         assert "off" not in queueview.build(facts(settings={**on, "runs": runs}, **f))["line"][0]
+    came = {**on, "runs": True, "not_here": ["workflow.dispatcher"]}  # ORCH-5821
+    row = queueview.build(facts(settings=came, **f))["line"][0]
+    assert row["off"] == "here" and row.get("at") is None
 
 
 def test_gather_says_whether_something_here_starts_tickets(ws):
     from orch import ownpasses
 
     assert queueview.gather(ws)["settings"]["runs"] is ownpasses.runs_here(ws) is False
+
+
+def test_gather_says_when_the_switch_only_came_with_the_files(ws):
+    from orch import config
+
+    config.switches_here(ws)
+    config.set_key(ws, "workflow", "dispatcher", True)
+    assert queueview.gather(ws)["settings"]["not_here"] == ["workflow.dispatcher"]
+    config.set_dispatcher(ws, True, "human:owner")
+    assert "not_here" not in queueview.gather(ws)["settings"]
 
 
 def test_a_full_helper_limit_is_said():
@@ -318,6 +332,27 @@ def test_queue_ops_build_the_core_commands():
         {"ticket": "t_abc123", "clear": True, "also": True},
         {"ticket": "t_abc123", "on": "MKT-7", "workspace": "--also"},
         {"ticket": "t_abc123", "on": "ORCH-1", "also": "yes"},
+    ):
+        with pytest.raises(BadRequest):
+            build_argv("ticket.wait", bad)
+    # ORCH-5706: Undo of a move sets a wait for a pull request or something outside again
+    pull = {"ticket": "t_abc123", "kind": "pr", "on": "https://github.com/o/r/pull/7", "also": True}
+    assert build_argv("ticket.wait", pull) == [
+        *["wait", "t_abc123", "--on=pr:https://github.com/o/r/pull/7", "--also"],
+        *build_argv("ticket.wait", {**pull, "also": False})[3:],
+    ]
+    outside = {"ticket": "t_abc123", "kind": "external", "on": "the shop calls back"}
+    assert "--on=external:the shop calls back" in build_argv("ticket.wait", outside)
+    for bad in (
+        {**pull, "on": "https://example.org/o/r/pull/7"},
+        {**pull, "on": "https://github.com/o/r/pull/7 --clear"},
+        {**pull, "event": "done"},
+        {**pull, "clear": True},
+        {**outside, "on": " "},
+        {**outside, "on": "x" * 201},
+        {**outside, "on": 5},
+        {**outside, "kind": "question"},
+        {**outside, "kind": ["pr"]},
     ):
         with pytest.raises(BadRequest):
             build_argv("ticket.wait", bad)
@@ -536,3 +571,27 @@ def test_gather_reads_where_a_ticket_stands_from_core(ws):
     }
     assert [x["why"] for x in out["needs"] if x["id"] == gone] == ["gone"]
     assert out["merge_queue"] is False
+
+
+def test_a_wait_is_set_again_from_every_status_undo_starts_at(ws, monkeypatch):
+    """ORCH-5706: Undo of a move sends ticket.wait for a ticket that is in Backlog, To do, Working or finished now."""
+    from orch import adapters
+    from orch import tickets as core
+
+    for name in set(os.environ) - set(adapters.human_environ(os.environ)):
+        monkeypatch.delenv(name)  # a person's click, also when a helper runs this test
+    first = core.create(ws, "Write the text", by="human:Test")
+    for status in ("open", "ready", "active", "review", "done", "dropped"):
+        t = core.create(ws, f"Send the text {status}", by="human:Test")
+        core.patch(ws, t["id"], t["revision"], json.dumps({"summary": "Sent."}), "human:Test")
+        core.wait(ws, t["id"], None, f"ticket:{first['id']}", "human:Test", event="done")
+        rev = core.load(ws, t["id"])["revision"]
+        core.patch(ws, t["id"], rev, json.dumps({"status": status}), "human:Test", person=True)
+        assert core.load(ws, t["id"])["status"] == status
+        core.wait(ws, t["id"], None, f"ticket:{first['id']}", "human:Test", event="done")
+        now = core.load(ws, t["id"])
+        assert (now["status"], now["waiting_on"]["ref"], now["waiting_on"]["on"]) == (
+            "waiting",
+            first["id"],
+            "done",
+        )

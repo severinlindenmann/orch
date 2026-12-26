@@ -480,6 +480,19 @@ def _runs_out(root: Path, fc: dict | None) -> dict | None:
     return None
 
 
+def _route(root: Path) -> str:
+    from . import route
+
+    return route.shown(root)
+
+
+def _route_blocked(root: Path) -> bool:
+    """One account per helper is set but the switcher here cannot run one helper alone: the login is switched."""
+    from . import route
+
+    return route.setting(root) == "start" and not route.probe(root)
+
+
 def build(data: dict, root: Path) -> dict:
     """The page model from `cli.gather()` (accounts with use) plus switching, the one box and the history."""
     tz, now = when.zone(root), datetime.now(UTC)
@@ -573,6 +586,8 @@ def build(data: dict, root: Path) -> dict:
         "signed_out": _signed_out(root),
         "switcher": bool(data["switcher"]),
         "switching": switching.switching_on(root),
+        "route": _route(root),  # ORCH-5019: the page's choice How helpers get an account (start | switch)
+        "route_blocked": _route_blocked(root),
         # helpers start on their own account here, so the login is never switched and Switch by itself does nothing
         "per_start": per_start,
         "starts": {"account": shown["account"], "until": shown["until"]} if shown else None,

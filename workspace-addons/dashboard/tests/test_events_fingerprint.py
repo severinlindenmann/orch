@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 
 from orch_dashboard.events import Revisions
 
@@ -144,3 +145,83 @@ def test_an_ask_list_saved_by_hand_changes_the_revision(tmp_path):
     assert written != before
     (root / ".orch" / "ask-when.md").unlink()
     assert rev.fingerprint() == before
+
+
+def test_a_quiet_watcher_looks_at_every_file_only_now_and_then(tmp_path, monkeypatch):
+    """ORCH-5790: at 10,000 tickets the watcher took the time and size of every file again and again while nothing
+    happened. A folder whose own time did not move got no new, replaced or removed file."""
+    from orch_dashboard import events
+
+    root = _ws(tmp_path)
+    monkeypatch.setattr(events, "FULL_FACTOR", 10_000_000)  # never due by time in this test
+    rev, looks = Revisions(root), []
+    real = rev.fingerprint
+    monkeypatch.setattr(rev, "fingerprint", lambda files=None: looks.append(1) or real(files))
+    assert rev.join()
+    try:
+        end = time.monotonic() + 10
+        while len(looks) < events.QUIET_LOOKS + 1 and time.monotonic() < end:
+            time.sleep(0.05)
+        time.sleep(1.0)
+        n = len(looks)
+        time.sleep(1.5)
+        assert len(looks) == n  # nothing happened: only the folders are looked at
+        before = rev.seen
+        new = root / ".orch" / "tickets" / ".t_cccccc.tmp"
+        new.write_text("{}")
+        os.replace(new, root / ".orch" / "tickets" / "t_aaaaaa.json")  # as orch writes a ticket
+        end = time.monotonic() + 5
+        while rev.seen == before and time.monotonic() < end:
+            time.sleep(0.05)
+        assert rev.seen != before
+    finally:
+        rev.leave()
+        rev.close()
+
+
+def test_a_file_changed_in_place_is_still_seen(tmp_path):
+    """A hand edit that writes into the file moves no folder's time: the full look, now and then, finds it."""
+    root = _ws(tmp_path)
+    rev = Revisions(root)
+    assert rev.join()
+    try:
+        time.sleep(1.5)
+        before = rev.seen
+        _touch(root / ".orch" / "tickets" / "t_aaaaaa.json", '{"id": "t_aaaaaa", "title": "by hand"}')
+        end = time.monotonic() + 5
+        while rev.seen == before and time.monotonic() < end:
+            time.sleep(0.05)
+        assert rev.seen != before
+    finally:
+        rev.leave()
+        rev.close()
+
+
+def test_the_minute_notes_of_the_background_passes_are_no_change(tmp_path):
+    """ORCH-5790: the helper watcher and the background service write when they last looked, once a minute. Each write
+    started a build of the whole state, 5 to 8 processor seconds at 10,000 tickets, twice a minute with nothing going
+    on. What the page shows of these files still counts: which ticket was continued already."""
+    root = _ws(tmp_path)
+    rev = Revisions(root)
+    run = root / ".orch" / "run"
+    _touch(run / "tend.json", json.dumps({"t_aaaaaa": {"at": 1}}))
+    _touch(run / "own-passes.json", json.dumps({"asked": {"at": 1, "from": "automation"}}))
+    before = rev.fingerprint()
+    _touch(run / "tend.json", json.dumps({"t_aaaaaa": {"at": 2}, "looked": {"at": 2}}))
+    _touch(run / "own-passes.json", json.dumps({"asked": {"at": 2, "from": "automation"}}))
+    assert rev.fingerprint() == before
+    _touch(run / "tend.json", json.dumps({"gone:t_aaaaaa": {"done": 1}}))
+    assert rev.fingerprint() != before
+    _touch(run / "tend.json", "{broken")
+    assert rev.fingerprint() == before
+
+
+def test_the_background_service_that_starts_or_stops_looking_is_a_change(tmp_path, monkeypatch):
+    """Settings says whether a switch that is on does anything here (core ownpasses.runs_here)."""
+    from orch import ownpasses
+
+    rev = Revisions(_ws(tmp_path))
+    monkeypatch.setattr(ownpasses, "runs_here", lambda root: False)
+    before = rev.fingerprint()
+    monkeypatch.setattr(ownpasses, "runs_here", lambda root: True)
+    assert rev.fingerprint() != before

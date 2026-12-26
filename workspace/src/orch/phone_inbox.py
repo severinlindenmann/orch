@@ -409,6 +409,7 @@ def send(root: Path, only: set[str] | None = None, force: bool = False) -> list[
     if not targets:
         return []
     st = _load(root)
+    seen = {k: dict(st[k]) for k in ("blobs", "thumbs")}  # as on disk when this run started
     out = []
     for ph in targets:
         mine = st["phones"].get(ph) if isinstance(st["phones"].get(ph), dict) else {}
@@ -422,18 +423,32 @@ def send(root: Path, only: set[str] | None = None, force: bool = False) -> list[
         ).hexdigest()[:16]
         if mark == mine.get("mark") and not force:
             continue
-        st["rev"] += 1
+        now = _fresh(root, st)
+        st["rev"] = now["rev"] = max(st["rev"], now["rev"]) + 1
         view["rev"] = st["rev"]
-        st["phones"][ph] = {**mine, "mark": mark, "sent": time.time()}
-        _save(root, st)  # first: never twice (an unreachable relay keeps it in the outbox)
+        kept = now["phones"].get(ph) if isinstance(now["phones"].get(ph), dict) else {}
+        now["phones"][ph] = {**kept, "mark": mark, "sent": time.time()}
+        _save(root, now)  # first: never twice (an unreachable relay keeps it in the outbox)
         body = {"text": _words(view), "general": True, "update": {"kind": "note"}, "inbox_view": view}
         try:
             relay._message(root, ph, "text", body)
             out.append(ph)
         except (Refused, OSError, ValueError) as exc:
             relay.log_send_failure(root, "the Inbox view for a phone", exc)
-    _save(root, st)
+    now = _fresh(root, st)  # the uploads build() made for a view that was not sent are kept too
+    if (now["blobs"], now["thumbs"]) != (seen["blobs"], seen["thumbs"]):
+        _save(root, now)
     return out
+
+
+def _fresh(root: Path, st: dict) -> dict:
+    """The file as it is now, plus the uploads this run made. send() saves from this and never from the
+    copy it read at its start: building and posting a view takes a while, and a `done` another process
+    wrote meanwhile (_done, a phone's action) must not be put back to the old copy."""
+    now = _load(root)
+    for k in ("blobs", "thumbs"):
+        now[k].update(st[k])
+    return now
 
 
 def _done(root: Path, phone: str, row: dict) -> None:
@@ -444,8 +459,9 @@ def _done(root: Path, phone: str, row: dict) -> None:
     _save(root, st)
 
 
-def act(root: Path, msg: dict, who: str) -> str:
-    """A phone's `body.inbox` (the relay checked its shape; checked again here): done as that phone's person.
+def act(root: Path, msg: dict, by: str) -> str:
+    """A phone's `body.inbox` (the relay checked its shape; checked again here): done as that phone's person
+    (`by`, from relay._phone_by).
     The phone gets a fresh view at once, its `done` naming the client_id. Returns the note."""
     body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
     a = body.get("inbox") if isinstance(body.get("inbox"), dict) else {}
@@ -468,7 +484,6 @@ def act(root: Path, msg: dict, who: str) -> str:
         return f"Inbox {do}: already done"
     if do == "load" and isinstance(mine, dict) and time.time() - mine.get("sent", 0) < LOAD_FLOOR:
         return "Inbox load: sent just now"
-    by = "human:" + (line(who, 100) or "phone")
     allowed = scope(root, phone)
     if allowed is not None and items:  # another person's phone acts only on drops of their own phones
         from orch import inbox_sorted
@@ -506,7 +521,7 @@ def act(root: Path, msg: dict, who: str) -> str:
         elif do == "restore":
             inbox_drop.restore(root, items, by=by)
     except Refused as e:
-        row = {"client_id": cid, "ok": False, "words": line(_plain_refusal(str(e)), 200) or "Not done."}
+        row = {"client_id": cid, "ok": False, "words": line(plain_refusal(str(e)), 200) or "Not done."}
     if do != "load":
         _done(root, phone, row)
     with contextlib.suppress(Refused, OSError, ValueError):
@@ -514,7 +529,7 @@ def act(root: Path, msg: dict, who: str) -> str:
     return f"Inbox {do}: " + ("done" if row["ok"] else "refused: " + row.get("words", ""))
 
 
-def _plain_refusal(text: str) -> str:
+def plain_refusal(text: str) -> str:
     """A refusal for the phone in its own words: never the command the computer's words point to."""
     if "doesn't exist" in text or text.startswith("No ticket "):
         return "That ticket is not here any more."

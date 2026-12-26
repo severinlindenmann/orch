@@ -117,7 +117,7 @@ def set_names(workspace: Path | None) -> set[str]:
         except ImportError:  # this server runs alone (`-I`)
             import tomllib
 
-            doc = tomllib.loads((workspace / ".orch" / "config.toml").read_text(encoding="utf-8"))
+            doc = tomllib.loads((workspace / ".orch" / "config.toml").read_text(encoding="utf-8-sig"))
         t = doc.get("services") or {}
         return {str(t.get(k) or "").strip().lower().rstrip(".") for k in ("share_name", "share_check")} - {""}
     except Exception:  # noqa: BLE001 - settings that cannot be read name no other computer

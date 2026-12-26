@@ -2,7 +2,9 @@ import Foundation
 import Observation
 #if canImport(UIKit)
 import UIKit
+import UserNotifications
 #endif
+import SafariServices
 
 enum Tab: Hashable { case chats, settings }
 
@@ -248,7 +250,11 @@ final class AppModel {
     private let session: URLSession
     let voiceMode: VoiceInput.Mode
 
-    private let outboxDirectory: URL
+    let outboxDirectory: URL
+    /// Commands waiting to be sent again, read from their file once (AppModel+V2 `kept`).
+    @ObservationIgnored var keptCommands: [JSONValue]?
+    /// Forgets the logins and pages of the in-app browser (Safari view); tests put their own in.
+    static var clearBrowser: () -> Void = { SFSafariViewController.DataStore.default.clearWebsiteData(completionHandler: nil) }
     private let defaults: UserDefaults
     private let credentialStore: any CredentialStore
     /// The last credential read failed without saying the pairing is gone: queue and snapshot are kept, and the next
@@ -321,8 +327,9 @@ final class AppModel {
             credentialsUnavailable = true; message = AppModel.credentialsUnavailableMessage
             if !owner.isEmpty { phase = .ready; restoreSnapshot(phoneId: owner) }
         case .missing:
-            box.wipe(); drafts.wipe()
+            box.wipe(); drafts.wipe(); KeptCommands.wipe(besideOutbox: outboxDirectory)
             if defaults.object(forKey: "pairedPhoneId") != nil {
+                Self.forgetOpened()
                 message = AppModel.pairAgainMessage
                 defaults.removeObject(forKey: "pairedPhoneId")
             }
@@ -808,7 +815,7 @@ final class AppModel {
             credentials = c; credentialsUnavailable = false
             if !useMock { TrustStore.savePhoneId(c.phoneId) }   // the notification extension checks "for this phone"
             defaults.set(c.phoneId, forKey: "pairedPhoneId")
-            if outbox.phone != c.phoneId { LocalSnapshotStore.delete(at: snapshotURL); outbox.wipe(); drafts.wipe(); SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil); outbox = Outbox(directory: outboxDirectory, phone: c.phoneId) }
+            if outbox.phone != c.phoneId { LocalSnapshotStore.delete(at: snapshotURL); outbox.wipe(); drafts.wipe(); keptCommands = []; KeptCommands.wipe(besideOutbox: outboxDirectory); SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil); outbox = Outbox(directory: outboxDirectory, phone: c.phoneId) }
             pairedWorkspaces = r.workspaces
             inviteState = .none
             phase = .notifyStep
@@ -1960,7 +1967,16 @@ final class AppModel {
         if pendingSignOut.load() == old { pendingSignOut.delete() }
     }
 
+    /// What opening things left on the phone: the in-app browser's logins to dashboards, the small previews of shared
+    /// pictures, and opened files (ORCH-5174).
+    static func forgetOpened() {
+        clearBrowser()
+        try? FileManager.default.removeItem(at: inboxThumbRoot)
+        OpenedFiles.removeAll()
+    }
+
     private func reset() {
+        Self.forgetOpened()
         dataGeneration &+= 1   // ORCH-4237: a refresh, pull or stream still on its way shows nothing of the old pairing
         snapshotTask?.cancel(); snapshotTask = nil; snapshotRevision = -1; restoredFromSnapshot = false
         restoring?.cancel(); restoring = nil; feedTidied = (Date(), 0)
@@ -1974,7 +1990,7 @@ final class AppModel {
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; feedReread = false; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ChosenTimers.values.forEach { $0.cancel() }; v2ChosenTimers = [:]; v2Chosen = [:]; v2OwnWords = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
-        UserDefaults.standard.removeObject(forKey: "v2KeptCommands"); HeldAnswer.all = [:]
+        keptCommands = []; KeptCommands.wipe(besideOutbox: outboxDirectory); HeldAnswer.all = [:]
         UserDefaults.standard.removeObject(forKey: "chatOutbox")
         reads.clear(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)
@@ -2015,6 +2031,32 @@ final class AppModel {
         errorTick += 1; announcement = message
     }
 
+    #if DEBUG
+    /// Picture hook (PushWordsUITests, ORCH-5809): the Simulator starts no notification extension for a test push, so
+    /// the app runs the extension's own check (PushCheck) on the payload and shows the result as a notification.
+    private static func showPush(_ raw: String) {
+        guard let info = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
+              let alert = (info["aps"] as? [String: Any])?["alert"] as? [String: String] else { return }
+        let store = TrustStore.appKeychain
+        let shown = PushCheck.decide(info, title: alert["title"] ?? "", body: alert["body"] ?? "", me: TrustStore.phoneId(),
+                                     accepted: store.accepted(), names: store.names(),
+                                     nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+        let content = UNMutableNotificationContent()
+        content.title = shown.title
+        content.body = shown.body
+        Task {
+            // Shown once the test has left the app: a banner over the open app would be gone before the picture.
+            for await _ in NotificationCenter.default.notifications(named: UIApplication.didEnterBackgroundNotification)
+                .map({ _ in () }) {
+                let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 2, repeats: false)
+                try? await UNUserNotificationCenter.current().add(
+                    UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: trigger))
+                break
+            }
+        }
+    }
+    #endif
+
     /// Test and screenshot hook: `-seedPaired YES` skips onboarding against the mock.
     func seedIfRequested() async {
         let d = UserDefaults.standard
@@ -2027,6 +2069,7 @@ final class AppModel {
             TrustStore.appKeychain.accept(String(t[..<i]), key: String(t[t.index(after: i)...]), name: "Pilatus Workspace")
             TrustStore.savePhoneId(d.string(forKey: "seedPushPhone"))
         }
+        if let raw = ProcessInfo.processInfo.environment["ORCH_SHOW_PUSH"] { Self.showPush(raw) }
         #endif
         if d.bool(forKey: "seedPaired"), credentials == nil, useMock {
             openSampleInvite(); await connect(phoneName: "Severin's iPhone"); await finishSetup(allowNotifications: false)

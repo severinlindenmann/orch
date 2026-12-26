@@ -55,17 +55,27 @@ def _read_for_write(p: Path) -> dict:
     return doc if isinstance(doc, dict) else {}
 
 
+SECTIONS = ("workspace", "agents")  # read as tables by every command
+
+
 def read(root: Path) -> dict:
     p = path(root)
     if not p.is_file():
         return {}
     try:
         # utf-8-sig: Notepad and Set-Content -Encoding utf8 put a byte order mark first (ORCH-3724)
-        return tomllib.loads(p.read_text(encoding="utf-8-sig"))
+        doc = tomllib.loads(p.read_text(encoding="utf-8-sig"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
         raise Refused(
             f"{p} is not valid TOML ({e}). Fix it (save it as UTF-8), or remove the line you added last."
         ) from None
+    for name in SECTIONS:  # ORCH-5048: `workspace = "x"` (a section written as a key) crashed every command
+        if name in doc and not isinstance(doc[name], dict):
+            raise Refused(
+                f"{p} has a line '{name} = ...', but {name} is a section: write [{name}] on its own line "
+                "and its settings below it, or remove that line."
+            )
+    return doc
 
 
 # ---- THE trust rule: orch runs a settings-supplied agent command only if THIS person approved exactly that
@@ -334,6 +344,75 @@ def _copies_set(root: Path, key: str, value) -> None:
         _write_private(p, doc)
 
 
+# ORCH-5821: the switches that make orch start work by itself count only where a person turned them on. The
+# file (.orch/config.toml) says on or off and may come with a copied or cloned workspace; which ones a
+# person turned on on this computer is kept here, per workspace: "on_here". SWITCHES_SINCE marks that this
+# computer had its one changeover from an older orch: every workspace with an add-on turned on here then
+# keeps the switches it had on.
+OWN_SWITCHES = ("dispatcher", "reviewer", "auto_reviewer", "away", "reviewer_answers")
+SWITCHES_SINCE = "switches_since"
+
+
+def _switches_on(root: Path) -> list[str]:
+    return [k for k in OWN_SWITCHES if file_switch(root, "workflow", k, False) is True]
+
+
+def _switch_state() -> dict:
+    """copies.json, after the changeover. That reads the add-ons a person turned on (addons.record_consent,
+    which calls this first): this computer's own record, older than anything that arrives after the update."""
+    doc = _copies_doc()
+    if SWITCHES_SINCE in doc:
+        return doc
+    from datetime import UTC, datetime
+
+    from orch import addons
+
+    p = _copies_file()
+    with _writing(p.with_name(".copies.lock"), p):
+        doc = _read_for_write(p)
+        if SWITCHES_SINCE in doc:
+            return doc
+        for e in addons._consents():
+            try:
+                ws = Path(e["workspace"])
+                if addons.read_local_id(ws) != e.get("workspace_id"):
+                    continue
+                if on := _switches_on(ws):
+                    mine = doc.get(_perm_key(ws))
+                    doc[_perm_key(ws)] = {**(mine if isinstance(mine, dict) else {}), "on_here": on}
+            except (KeyError, TypeError, ValueError, OSError, Refused):
+                continue  # a workspace that is gone or cannot be read has nothing to carry over
+        doc[SWITCHES_SINCE] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        _write_private(p, doc)
+    return doc
+
+
+def switches_here(root: Path) -> list[str]:
+    """The switches of OWN_SWITCHES a person turned on on this computer; none when that cannot be read."""
+    try:
+        mine = _switch_state().get(_perm_key(root))
+    except (OSError, Refused):
+        return []
+    on = mine.get("on_here") if isinstance(mine, dict) else None
+    return [k for k in on if k in OWN_SWITCHES] if isinstance(on, list) else []
+
+
+def _set_switch(root: Path, key: str, value: bool, by: str | None) -> None:
+    """One of OWN_SWITCHES. by: who; None is orch's own code acting for the person. A helper's "on" is only
+    the file's: it starts nothing until a person says it too. "On" is recorded here before the file says it,
+    so an orch home that cannot be written refuses it whole; "off" always works."""
+    here = switches_here(root)
+    if value and by and not by.startswith("human:"):
+        set_key(root, "workflow", key, value)
+        return
+    now = [k for k in OWN_SWITCHES if (value if k == key else k in here)]
+    if value and now != here:
+        _copies_set(root, "on_here", now)
+    set_key(root, "workflow", key, value)
+    if not value and now != here:
+        _copies_set(root, "on_here", now or None)
+
+
 def diag_enabled(root: Path | None) -> bool:
     """The always-on debug log (contracts/diag.md): on unless a person switched it off on this computer."""
     v = _copies_get(root, "diag_enabled")
@@ -406,7 +485,7 @@ def live_idle_minutes(root: Path | None) -> int:
 
 
 HELPERS_MOST = 20  # the most a person can choose for both helper limits (owner, 22 Dec 2026, ORCH-4737)
-LIVE_MAX_CHOICES = range(2, HELPERS_MOST + 1)  # Settings > Limits > Helpers at once: No limit, or 2 to 20
+LIVE_MAX_CHOICES = range(2, HELPERS_MOST + 1)  # Settings > Limits > Never more than: No limit, or 2 to 20
 
 
 def live_max(root: Path | None) -> int | None:
@@ -495,6 +574,29 @@ def retention_snap(setting: str, value: int) -> int:
     if value <= 0:
         return RETENTION_FLOOR[setting]
     return max((v for v in RETENTION_ALLOWED[setting] if v <= value), default=RETENTION_FLOOR[setting])
+
+
+# Limits of orch's own data (datalimits.py, ORCH-5937): [data] in config.toml, a number of a fixed list. A
+# value that is not on the list is snapped DOWN to it, never below the lowest.
+DATA_KEYS = {  # setting -> (default, allowed)
+    "data.run_days": (30, (7, 30, 90, 365)),
+    "data.run_log_mb": (50, (10, 50, 200)),
+    "data.search_index_mb": (1024, (256, 512, 1024, 4096)),
+}
+
+
+def data_limit(root: Path | None, setting: str) -> int:
+    default, allowed = DATA_KEYS[setting]
+    v = _reserved(root, "data", setting.split(".", 1)[1], default)
+    return max((a for a in allowed if a <= v), default=min(allowed))
+
+
+def set_data_limit(root: Path, setting: str, value: str) -> int:
+    allowed = DATA_KEYS[setting][1]
+    if not (value.isascii() and value.isdigit()) or int(value) not in allowed:
+        raise Refused("Choose one of: " + ", ".join(str(a) for a in allowed) + ".")
+    set_key(root, "data", setting.split(".", 1)[1], int(value))
+    return int(value)
 
 
 RESERVED_DEFAULTS = {
@@ -738,7 +840,7 @@ def reviewer_on(root: Path | None) -> bool:
 
 
 def set_reviewer(root: Path, value: bool, by: str | None = None) -> bool:
-    set_key(root, "workflow", "reviewer", value)
+    _set_switch(root, "reviewer", value, by)
     return value
 
 
@@ -827,7 +929,7 @@ def auto_reviewer_on(root: Path | None) -> bool:
 
 
 def set_auto_reviewer(root: Path, value: bool, by: str | None = None) -> bool:
-    set_key(root, "workflow", "auto_reviewer", value)
+    _set_switch(root, "auto_reviewer", value, by)
     return value
 
 
@@ -845,7 +947,7 @@ def away_on(root: Path | None) -> bool:
 
 
 def set_away(root: Path, value: bool, by: str | None = None) -> bool:
-    set_key(root, "workflow", "away", value)
+    _set_switch(root, "away", value, by)
     return value
 
 
@@ -858,7 +960,7 @@ def reviewer_answers_on(root: Path | None) -> bool:
 
 
 def set_reviewer_answers(root: Path, value: bool, by: str | None = None) -> bool:
-    set_key(root, "workflow", "reviewer_answers", value)
+    _set_switch(root, "reviewer_answers", value, by)
     return value
 
 
@@ -1074,8 +1176,20 @@ def set_prepare_daily_limit(root: Path, value: str) -> int:
     return n
 
 
-DISPATCHER_HELPERS_DEFAULT = 3
 DISPATCHER_HELPERS_CHOICES = AUTO_MAX_CHOICES
+
+
+def watchdog_on(root: Path | None) -> bool:
+    """[workflow] watchdog (default off, ORCH-4655): a failure orch sees opens one ticket and starts a helper
+    on it (orch.watchdog). Only a person turns it on."""
+    if root is None:
+        return False
+    return file_switch(root, "workflow", "watchdog", False) is True
+
+
+def set_watchdog(root: Path, value: bool) -> bool:
+    set_key(root, "workflow", "watchdog", value)
+    return value
 
 
 def dispatcher_on(root: Path | None) -> bool:
@@ -1087,7 +1201,19 @@ def dispatcher_on(root: Path | None) -> bool:
 
 
 def set_dispatcher(root: Path, value: bool, by: str | None = None) -> bool:
-    set_key(root, "workflow", "dispatcher", value)
+    _set_switch(root, "dispatcher", value, by)
+    return value
+
+
+def manager_on(root: Path | None) -> bool:
+    """[manager] on (default off): the Manager looks after its tasks by itself (managerservice)."""
+    if root is None:
+        return False
+    return file_switch(root, "manager", "on", False) is True
+
+
+def set_manager(root: Path, value: bool) -> bool:
+    set_key(root, "manager", "on", value)
     return value
 
 
@@ -1193,6 +1319,31 @@ def ready_fill(root: Path | None) -> int:
 
 def set_ready_fill(root: Path, value: str) -> int:
     return _set_workflow_number(root, "ready_fill", value, READY_FILL_CHOICES)
+
+
+# ORCH-5931, ORCH-5932 (worklimits.py): never more work than can be finished. The first values are the owner's
+WORK_LIMITS = {"findings_per_job": 8, "findings_unstarted": 50, "review_cards": 30, "queue_builds": 30}
+WORK_LIMIT_CHOICES = range(1, 1001)
+
+
+def work_limit(root: Path | None, key: str) -> int | None:
+    """One of WORK_LIMITS in [workflow]; None when a person turned it off (`none`)."""
+    if root is not None:
+        with contextlib.suppress(Refused):
+            if (read(root).get("workflow") or {}).get(key) == "none":
+                return None
+    return _workflow_number(root, key, WORK_LIMITS[key], WORK_LIMIT_CHOICES)
+
+
+def set_work_limit(root: Path, key: str, value: str) -> int | None:
+    v = value.strip().lower()
+    if v == "none":
+        set_key(root, "workflow", key, "none")
+        return None
+    if not (v.isascii() and v.isdigit()) or int(v) not in WORK_LIMIT_CHOICES:
+        raise Refused(f"Give none (no limit) or a number from 1 to {WORK_LIMIT_CHOICES[-1]}.")
+    set_key(root, "workflow", key, int(v))
+    return int(v)
 
 
 def set_live_idle_minutes(root: Path, value: str) -> int:

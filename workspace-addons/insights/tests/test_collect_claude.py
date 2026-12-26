@@ -566,6 +566,17 @@ def test_reading_a_skill_file_by_its_windows_path_is_a_skill_use():
     assert used("C:\\Users\\Jo\\ws\\README.md")["kind"] == "tool"
 
 
+def test_the_step_text_of_a_windows_path_is_the_file_name_only():
+    """ORCH-5581: it said the whole path, e.g. Read C:\\Users\\Jo\\ws\\README.md."""
+    from orch_insights.collector import describe_tool
+
+    text = lambda name, inp: describe_tool(name, inp)[1]
+    assert text("Read", {"file_path": "C:\\Users\\Jörg Meier\\ws\\README.md"}) == "Read README.md"
+    assert text("Grep", {"path": "src\\app", "pattern": "x"}) == "Search app"
+    assert text("Read", {"file_path": "/home/jo/ws/README.md"}) == "Read README.md"
+    assert text("Grep", {"pattern": "\\d+"}) == "Search \\d+"  # a pattern is no path
+
+
 def test_plugin_connection_counts_under_its_server_name():
     from orch_insights.collector import describe_tool
 

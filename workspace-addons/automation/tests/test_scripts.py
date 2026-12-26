@@ -164,6 +164,25 @@ def test_other_settings_survive_add_and_remove(ws, person):
     assert list(t["automation"]["scripts"]) == ["two"]
 
 
+def test_a_settings_file_saved_with_a_byte_order_mark_keeps_its_scripts(ws, person):
+    """Notepad and Windows PowerShell 5 (`Set-Content -Encoding utf8`) put a byte order mark first. The core
+    reads the settings file with it (ORCH-3724); here every script vanished ("there is no script named ..."),
+    the interval went back to its default without a word and `script add` said the file cannot be read."""
+    from orch_automation.runner import load_config
+
+    cfg = ws / ".orch/config.toml"
+    cfg.write_bytes(
+        b"\xef\xbb\xbf[automation]\r\ninterval = 300\r\n"
+        b'[automation.scripts.backup]\r\ncommand = ["backup.cmd"]\r\n'
+    )
+    assert scripts.load(ws) == {"backup": ["backup.cmd"]}
+    assert load_config(ws)["interval"] == 300
+    scripts.add(ws, "two", ["true"])  # was: "The settings file cannot be read"
+    assert scripts.load(ws) == {"backup": ["backup.cmd"], "two": ["true"]}
+    assert scripts.remove(ws, "backup") is True
+    assert scripts.load(ws) == {"two": ["true"]} and load_config(ws)["interval"] == 300
+
+
 # ---- the scheduler runs a script instead of an agent ----------------------------------------------------
 
 
@@ -291,6 +310,23 @@ def test_a_failed_script_asks_once(ws, person):
     assert ".orch/" not in q["text"] and "boom-output.txt" in q["text"]
     assert "broken" in (ws / "attached.txt").read_text()
     assert wait_for(lambda: history_rows(ws)) and history_rows(ws)[0]["exit"] == 3
+
+
+def test_the_card_names_the_file_of_this_failure_not_of_the_first(ws, person):
+    """ORCH-5046: the second output of a script is stored under a numbered name; the card names that one."""
+    tid = "t_scr00012"
+    scripts.add(ws, "boom", py("import os, sys; print('run', os.path.exists('second')); sys.exit(1)"))
+    repeat_ticket(ws, tid, "boom")
+    assert cli.main(["--dir", str(ws), "script", "run", tid]) == 1
+    t = tk(ws, tid)
+    assert "Open boom-output.txt under" in t["questions"][0]["text"]
+    t["questions"][0]["answer"] = "Leave it"
+    (ws / f".orch/tickets/{tid}.json").write_text(json.dumps(t))
+    (ws / "second").write_text("")
+    assert cli.main(["--dir", str(ws), "script", "run", tid]) == 1
+    assert "Open boom-output (2).txt under" in tk(ws, tid)["questions"][1]["text"]
+    files = ws / f".orch/tickets/{tid}/artifacts"
+    assert (files / "boom-output (2).txt").read_text().strip().endswith("run True")
 
 
 def test_a_script_not_allowed_here_runs_nothing_and_asks(ws, agent):
@@ -769,9 +805,7 @@ def test_a_workspace_with_spaces_and_umlauts_runs_its_script(ws, tmp_path, perso
     add_ticket(root, "t_umlaut01")
     fails = []
     assert (
-        scripts.run(
-            root, "t_umlaut01", "count", "2026-11-04T08:00:00Z", lambda why, ran=False: fails.append(why)
-        )
+        scripts.run(root, "t_umlaut01", "count", "2026-11-04T08:00:00Z", lambda why, **_: fails.append(why))
         == 0
     )
     assert fails == [] and out.read_text(encoding="utf-8") == "Grüße"
@@ -785,9 +819,7 @@ def test_a_program_that_is_not_there_fails_with_a_question_not_a_crash(ws, tmp_p
     add_ticket(ws, "t_gone0001")
     fails = []
     assert (
-        scripts.run(
-            ws, "t_gone0001", "gone", "2026-11-04T08:00:00Z", lambda why, ran=False: fails.append(why)
-        )
+        scripts.run(ws, "t_gone0001", "gone", "2026-11-04T08:00:00Z", lambda why, **_: fails.append(why))
         == 127
     )
     assert len(fails) == 1 and "exit code 127" in fails[0] and "gone-output.txt" in fails[0]
@@ -799,17 +831,12 @@ def test_a_script_that_is_not_allowed_runs_nothing_and_says_how_to_allow_it(ws, 
     scripts.add(ws, "later", ["true"])
     fails = []
     assert (
-        scripts.run(
-            ws, "t_later001", "later", "2026-11-04T08:00:00Z", lambda why, ran=False: fails.append(why)
-        )
+        scripts.run(ws, "t_later001", "later", "2026-11-04T08:00:00Z", lambda why, **_: fails.append(why))
         == 2
     )
     assert "script allow later --expect" in fails[0]
     assert (
-        scripts.run(
-            ws, "t_later001", "nope", "2026-11-04T08:00:00Z", lambda why, ran=False: fails.append(why)
-        )
-        == 2
+        scripts.run(ws, "t_later001", "nope", "2026-11-04T08:00:00Z", lambda why, **_: fails.append(why)) == 2
     )
     assert "script add nope --" in fails[1]
 

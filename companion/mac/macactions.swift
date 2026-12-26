@@ -237,6 +237,12 @@ let macHiddenApps: Set<String> = ["com.1password.1password", "com.agilebits.onep
                                   "com.apple.keychainaccess", "com.apple.Passwords", "com.lastpass.LastPass",
                                   "in.sinew.Enpass-Desktop", "org.keepassxc.keepassxc", "com.dashlane.Dashlane"]
 
+/// The marks password managers put on a copied password (nspasteboard.org): such a clipboard is never read.
+let macConcealedTypes: Set<String> = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"]
+func macClipboardConcealed(_ types: [NSPasteboard.PasteboardType]) -> Bool {
+    types.contains { macConcealedTypes.contains($0.rawValue) }
+}
+
 // MARK: - the files put on this Mac
 
 /// macputs.json {"v":1,"puts":{put_id:{path,at}}}, 0600 in Companion's own folder: which file a later open_file
@@ -466,8 +472,11 @@ final class MacActions {
         return pb.setString(t, forType: .string) ? .done(["done": true]) : .failed("not_set")
     }
 
-    func clipboardGet() -> MacResult {
-        let t = NSPasteboard.general.string(forType: .string) ?? ""
+    func clipboardGet() -> MacResult { Self.readClipboard(.general) }
+
+    static func readClipboard(_ pb: NSPasteboard) -> MacResult {
+        if macClipboardConcealed((pb.types ?? []) + (pb.pasteboardItems ?? []).flatMap(\.types)) { return .refused("concealed") }
+        let t = pb.string(forType: .string) ?? ""
         let (s, cut) = macCut(t, macTextMax)
         return .done(["text": s, "cut": cut])
     }

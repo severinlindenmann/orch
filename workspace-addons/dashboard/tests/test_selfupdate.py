@@ -257,6 +257,38 @@ def test_broken_new_build_is_checked_once_and_the_normal_page_is_served(monkeypa
     assert checks == [1, 1]
 
 
+def test_a_second_page_request_during_the_restart_gets_the_restarting_page_too(monkeypatch):
+    """The first request started the restart; a second one (another tab, a reload) before the new process
+    took over got the page of the old process with the new files. A data request already got "updated"."""
+    import threading
+
+    _reset(monkeypatch, [("v2",)])
+    held = threading.Event()
+    checks = []
+    monkeypatch.setattr(selfupdate, "_runs_new_code", lambda: checks.append(1) or held.wait(5) and False)
+
+    class H:
+        def __init__(self):
+            self.sent = []
+
+        server = type("S", (), {"server_address": ("127.0.0.1", 8431)})()
+
+        def _send(self, code, body, ctype):
+            self.sent.append(body)
+
+    h = H()
+    assert selfupdate.answer(h) is True
+    try:
+        assert selfupdate.answer(h) is True  # still restarting: the same page, which reloads by itself
+        assert [b"restarting" in body for body in h.sent] == [True, True]
+    finally:
+        held.set()
+        selfupdate._state["thread"].join(5)
+    assert checks == [1]  # one restart, however many requests
+    selfupdate._cache["at"] = -1e9
+    assert selfupdate.answer(h) is False  # the new build does not run: the normal page, as before
+
+
 def test_concurrent_requests_start_one_restart(monkeypatch):
     import threading
 

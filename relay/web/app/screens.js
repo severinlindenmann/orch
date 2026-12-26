@@ -41,7 +41,8 @@
   }
 
   // The newest line of a workspace's own chat (no ticket), as the phone's list shows it (ORCH-3183): without it a
-  // new note from the workspace was invisible in the list until the chat was opened. Old texts and feed items both.
+  // new note from the workspace was invisible in the list until the chat was opened. Old texts and feed items both. A group's text stands in its
+  // own room, here as in the open chat (ORCH-5891).
   function wsLast(ws) {
     let best = null;
     const take = (at, text, me, who) => {
@@ -50,7 +51,7 @@
     };
     for (const it of D.messages) {
       const m = it && it.message;
-      if (m && !m.ticket && (m.from === ws || (isDev(m.from) && m.to === ws))) take(m.created_at, m.body && m.body.text, m.from !== ws);
+      if (m && !m.ticket && !(m.body && m.body.group) && (m.from === ws || (isDev(m.from) && m.to === ws))) take(m.created_at, m.body && m.body.text, m.from !== ws);
     }
     for (const m of v2Of(ws, null)) {
       if (m.kind !== 'message' || ['answer', 'decision', 'receipt'].includes(m.subtype)) continue; // a card's label
@@ -377,7 +378,7 @@
     if (D.loaded && DEV && DEV.web) badgeSet(needN);
 
     // the list keeps an answer being typed and the scroll while it is drawn again
-    const list = $('#b-list'), lscroll = list.scrollTop, lfocus = document.activeElement && list.contains(document.activeElement) ? keepFocus() : null;
+    const list = $('#b-list'), lscroll = list.scrollTop, lfocus = document.activeElement && list.contains(document.activeElement) ? keepFocus(list) : null;
     const listTyped = keepTyped(list);
     list.innerHTML = listHtml(needN);
     listTyped();
@@ -391,7 +392,7 @@
     const keep = scroll && scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 4 ? scroll.scrollTop : null;
     // at the end: a chat opens there, and a ticket read down to its end stays there when it is drawn again
     const atEnd = keep == null && (V.kind === 'chat' || V.kind === 'group' || !!(scroll && scroll.scrollTop > 0));
-    const pfocus = V.shown === key && document.activeElement && pane.contains(document.activeElement) ? keepFocus() : null;
+    const pfocus = V.shown === key && document.activeElement && pane.contains(document.activeElement) ? keepFocus(pane) : null;
     if (V.shown === key) { const o = $('#b-thread details[data-more][open]'); F.moreOpen = o ? o.dataset.more : null; }
     const firstDraw = V.shown !== key;
     // Details somebody opened stay open while the pane is drawn again (ORCH-4939)
@@ -458,12 +459,12 @@
     return () => { for (const [sel, v] of got) { const n = root.querySelector(sel); if (n && !n.value) n.value = v; } };
   }
   // A field the person is typing in keeps its words, place and focus across a redraw (matched by id or data key).
-  function keepFocus() {
+  function keepFocus(root) {
     const el = document.activeElement;
     const sel = el.id ? '#' + CSS.escape(el.id) : el.name && el.closest('form') && el.closest('form').dataset.own ? `[data-own="${CSS.escape(el.closest('form').dataset.own)}"] [name="${el.name}"]` : el.dataset.comment ? `[data-comment="${CSS.escape(el.dataset.comment)}"]` : el.dataset.pinText ? `[data-pin-text="${CSS.escape(el.dataset.pinText)}"]` : el.name ? `[data-composer] [name="${el.name}"]` : null;
     if (!sel || !('value' in el)) return null;
     const v = el.value, s = el.selectionStart, e = el.selectionEnd;
-    return () => { const n = $(sel); if (!n) return; n.value = v; n.focus(); try { n.setSelectionRange(s, e); } catch (_) { /* not a text field */ } };
+    return () => { const n = root.querySelector(sel); if (!n) return; n.value = v; n.focus(); try { n.setSelectionRange(s, e); } catch (_) { /* not a text field */ } };
   }
 
   function toast(text, bad) {

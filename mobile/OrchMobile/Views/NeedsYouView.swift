@@ -40,7 +40,8 @@ struct NeedsYouView: View {
                     }
                 }
                 .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 24)
-                .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.86), value: list.ids)
+                .animation(Motion.smooth(reduceMotion), value: list.ids)
+                .bannerMotion()
             }
             .background(Theme.bg.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)

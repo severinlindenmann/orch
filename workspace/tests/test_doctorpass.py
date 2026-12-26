@@ -4,6 +4,7 @@ path only, and the schedule belongs to no ticket (ORCH-104)."""
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -371,6 +372,21 @@ def test_dry_run_opens_nothing_and_keeps_no_state(ws):
     assert res["opened"][0]["ticket"] is None and _titles(ws) == [] and doctorpass.last(ws) == {}
 
 
+def test_dry_run_says_would_open_and_never_opened(ws):
+    """ORCH-5697: the summary line of a dry run counted what it would open as "ticket(s) opened"."""
+    from orch import cli_leave
+
+    dry = cli_leave._pass_text(
+        doctorpass.run_pass(ws, sim={**FINE, "procs": []}, apply=False, cleanup=False), dry_run=True
+    )
+    assert "1 ticket(s) would open" in dry and "opened" not in dry
+    real = cli_leave._pass_text(_pass(ws, procs=[]))
+    assert "1 ticket(s) opened" in real and "would open" not in real
+    res = doctorpass.run_pass(ws, sim={**FINE, "procs": []}, apply=False, cleanup=False)
+    none_new = cli_leave._pass_text(res, dry_run=True)  # the problem has its ticket already
+    assert "0 ticket(s) would open, 1 already open" in none_new and "opened" not in none_new
+
+
 def test_problem_tickets_go_under_the_parent_when_set(ws):
     parent = tickets.create(ws, "Machine health", "human:owner")
     doctorpass.save_setup(ws, {**SETUP, "parent": parent["key"]})
@@ -665,6 +681,20 @@ def test_stop_pids_kills_one_that_ignores_term():
     time.sleep(0.5)  # the handler is set
     res = doctorpass.stop_pids([str(pid)], wait=0.4)
     assert res[0]["result"] == "stopped" and _gone(pid)
+
+
+def test_stop_never_asks_with_signal_0_on_windows(monkeypatch):
+    """On Windows `os.kill(pid, 0)` is no question: signal 0 is Ctrl+C there, sent to the console orch itself
+    runs in. `orch doctor stop` asks the way every other part of orch does (services.pid_alive)."""
+    from orch import services
+
+    sent, asked = [], []
+    monkeypatch.setattr(doctorpass, "_WINDOWS", True, raising=False)
+    monkeypatch.setattr(doctorpass.os, "kill", lambda pid, sig: sent.append((pid, sig)))
+    monkeypatch.setattr(services, "pid_alive", lambda pid: asked.append(pid) or len(asked) == 1)
+    res = doctorpass.stop_pids(["4242"], wait=0.1, sleep=lambda s: None)
+    assert res == [{"pid": "4242", "result": "stopped"}]
+    assert sent == [(4242, signal.SIGTERM)]
 
 
 def test_at_is_utc_text(ws):

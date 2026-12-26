@@ -13,6 +13,7 @@ import secrets
 import sys
 import threading
 import time
+from collections.abc import Callable
 from functools import partial
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1141,6 +1142,24 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return False
         return self.session.cookie_ok(self.headers, self._page_port())
 
+    def _sign_in_watch(self) -> Callable[[], bool]:
+        """For a stream that stays open: a question "has the sign-in it was opened with ended?" it asks again and
+        again. The answer of _signed_in() is kept for the whole request, which here goes on for hours (ORCH-6113), so
+        a session record is looked up anew: this one only (another device or person keeps theirs), at most once a
+        second, and without counting as a use of the sign-in."""
+        tok = None if self._frame else tokenlogin.current(self, need_page=False)
+        asked, over = 0.0, False
+
+        def signed_out() -> bool:
+            nonlocal asked, over
+            if tok is None:
+                return not (self._frame or self._signed_in())
+            if not over and time.monotonic() - asked >= 1:
+                asked, over = time.monotonic(), tokenlogin.alive(self, tok["sid"]) is None
+            return over
+
+        return signed_out
+
     def _can_act(self) -> bool:
         """The person's session (cookie + page secret), wherever the browser is; or a frame pass that may act,
         already checked for this request's add-on (_frame_begin)."""
@@ -1920,11 +1939,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             )  # the question card: the ticket as it is now, not a cached copy
             if fresh:
                 forget_static()  # the add-on list too: a catalogue opened after a change made in the terminal
-            if "have" not in parse_qs(query):
+            if "have" not in parse_qs(query) or self.headers.get("X-Orch-Back") == "1":
                 # ORCH-3671: a page that opens (or reloads) asks without a revision; an open tab's poll sends the
                 # one it holds. An open counts as a person on the page like a click, so the idle budget (5% of the
                 # time for builds) is only for tabs nobody looks at: opens counted as idle waited for the slow
                 # builds and made every warm page two to three times slower in the perf check.
+                # ORCH-5935: so does coming back to an open tab (X-Orch-Back), which needs no reload then.
                 self.server.state_cache.active()
             t0 = time.perf_counter()
             state, age = self.server.state_cache.fresh() if fresh else self.server.state_cache.get()
@@ -1991,8 +2011,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         ):  # ORCH-4334: the Rules page (every recorded rule change, the areas and their "now" line)
             from .data import load_rule_changes
 
+            asked = parse_qs(query)
             d = load_rule_changes(
-                self.root, self.orch_bin, (parse_qs(query).get("before") or [""])[0] or None
+                self.root, self.orch_bin, (asked.get("before") or [""])[0] or None, kept="kept" in asked
             )
             if d is None:
                 return self._send(404, b"not found", "text/plain")
@@ -2188,17 +2209,18 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path == "/api/allowed":  # ORCH-3274: the commands helpers may run without asking here, read only
             from orch import runonce
 
-            rows = []
+            # another person is told whose list it is, not "None yet" (ORCH-4924)
+            doc: dict = {"allowed": [], "owner_only": True}
             if self._owner_session():  # as running them (ORCH-4350: the owner's own sign-in too)
                 try:
-                    rows = runonce.listing(self.root)
+                    doc = {"allowed": runonce.listing(self.root)}
                 except Exception as e:  # noqa: BLE001  never "None yet" for a list that was not read (ORCH-4856)
                     print(
                         f"dashboard: the allowed list could not be read ({type(e).__name__})", file=sys.stderr
                     )
                     return self._send(503, b"The list could not be read.", "text/plain; charset=utf-8")
             return self._send(
-                200, json.dumps({"allowed": rows}).encode(), "application/json", {"Cache-Control": "no-store"}
+                200, json.dumps(doc).encode(), "application/json", {"Cache-Control": "no-store"}
             )
         m = re.fullmatch(r"/api/role/(t_[a-z0-9]{6,16})", path)
         if m:  # a repeating ticket's runs, results, findings and totals for the role page (ORCH-827)
@@ -2509,8 +2531,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             self.wfile.write(b)
             self.wfile.flush()
 
+        signed_out = self._sign_in_watch()
+
         def gone() -> bool:  # the page closed, or its sign-in ended
-            return _client_gone(getattr(self, "connection", None)) or not (self._frame or self._signed_in())
+            return _client_gone(getattr(self, "connection", None)) or signed_out()
 
         sock = getattr(self, "connection", None)
         if (
@@ -2722,8 +2746,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             elif not told and b.startswith(b"event: end\n"):
                 opened(w if isinstance(w, str) else "ended")
 
+        signed_out = self._sign_in_watch()
+
         def gone() -> bool:  # the page closed, or its sign-in ended (Sign out everywhere, a link used twice)
-            return _client_gone(getattr(self, "connection", None)) or not (self._frame or self._signed_in())
+            return _client_gone(getattr(self, "connection", None)) or signed_out()
 
         try:  # from here on the watch is given back whatever happens, also when the page left before the headers
             self.send_response(200)
@@ -2768,8 +2794,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             self.wfile.write(b)
             self.wfile.flush()
 
+        signed_out = self._sign_in_watch()
+
         def gone() -> bool:
-            return _client_gone(sock) or not (self._frame or self._signed_in())
+            return _client_gone(sock) or signed_out()
 
         try:
             self.send_response(200)
@@ -3074,8 +3102,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 else DEVICE_LINK_SIGN_IN
             )
             return self._send(403, said.encode(), "text/plain; charset=utf-8")
-        from orch import pagelaunch
+        from orch import pagelaunch, services
 
+        base = pagelaunch.remote_base(self.root, "dashboard")
+        closed = services.network_problems(self.root, "dashboard", os.getpid())
+        if closed:  # no link to an address that did not open (ORCH-5419); the page shows a 403's sentence
+            return self._send(403, " ".join(closed).encode(), "text/plain; charset=utf-8")
         token = pagelaunch.write_launch_token(self.root, "dashboard", life=pagelaunch.PRINTED_LIFE)
         if not token:
             return self._send(503, b"The link could not be made. Try again.", "text/plain")
@@ -3084,7 +3116,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             json.dumps(
                 {
                     "fragment": "#launch=" + token,
-                    "base": pagelaunch.remote_base(self.root, "dashboard"),
+                    "base": base,
                     "valid_seconds": pagelaunch.PRINTED_LIFE,
                 }
             ).encode(),
@@ -3145,9 +3177,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(404, b"not found", "text/plain")
         mime = inbox_drop._mime(raw[:200000], name)
         inline = inline and mime in inbox_drop.INLINE
-        safe = re.sub(r"[^A-Za-z0-9._ -]", "_", name)[:120] or "file"
         hdr = {
-            "Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{safe}"',
+            "Content-Disposition": ticketfiles.download_disposition(name, inline=inline),
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "sandbox; default-src 'none'",
             "Cache-Control": "private, no-store",
@@ -3202,9 +3233,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             "image/webp": raw[:4] == b"RIFF" and raw[8:12] == b"WEBP",
         }
         inline = bool(mime) and magic.get(mime, False) and not download
-        safe = re.sub(r"[^A-Za-z0-9._ -]", "_", name)[:120] or "file"
         hdr = {
-            "Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{safe}"',
+            "Content-Disposition": ticketfiles.download_disposition(name, inline=inline),
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "sandbox; default-src 'none'",
             "Cache-Control": "private, no-store",
@@ -3844,6 +3874,9 @@ def _signin_answer(extra) -> dict:
     link = extra.get("link")
     if isinstance(link, str) and link.startswith("https://") and len(link) <= 8192:
         out["link"] = link
+        host = extra.get("host")
+        if isinstance(host, str) and len(host) <= 260:  # whose page it opens, never a cut name (ORCH-5830)
+            out["host"] = host
     for k, most in (("name", 64), ("id", 16), ("account", 120), ("error", 300)):
         if isinstance(extra.get(k), str):
             out[k] = extra[k][:most]

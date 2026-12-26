@@ -5,7 +5,8 @@
     orch ticket list                      # pick the ticket that fits
     orch ticket list --search "<words>"   # find one by words in its title, tasks, note or result, or its number (--all: finished too)
     orch ticket list --waiting            # waiting on a person (a question); --blocked: on a time, a ticket or the outside
-    orch ticket new "<title>"             # none fits
+    orch ticket new "<title>"             # none fits; for something you found beside your ticket: at most 8 a day per
+                                        # ticket, none while over 50 of them wait unstarted (then: orch log)
     orch ticket show <id>                 # read it before you work
     orch ticket export <id>               # the ticket as markdown to paste into another agent (secrets refused)
     orch ticket status <id> active

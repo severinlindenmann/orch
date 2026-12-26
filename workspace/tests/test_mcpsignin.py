@@ -22,11 +22,14 @@ def _ws(root, servers):
     (root / ".orch" / "mcp.json").write_text(json.dumps({"schema": "orch.mcp/1", "servers": servers}))
 
 
-def _admin(root, servers):
+def _admin(root, servers, ok=True):
     sec = net.secrets_dir(root)
     sec.mkdir(parents=True, exist_ok=True)
     (sec / "mcp.json").write_text(json.dumps({"mcpServers": servers}))
     mcplist.record_admin(root, servers)
+    for name, server in servers.items():  # and a person said yes to its programs once (ORCH-5831)
+        if ok and mcplist.NAME_RE.match(name) and (mcplist.shape(server)[0] or {}).get("command"):
+            mcplist.approve(root, name, checked=True)
 
 
 @pytest.fixture
@@ -214,6 +217,62 @@ def test_cli_signin_list_signout(two, run, monkeypatch):
     assert "signed in" not in run("mcp", "list")[1]
 
 
+def test_remove_forgets_the_sign_in_and_a_new_server_starts_signed_out(two, run):
+    mcpsignin.save_token(two, "docs", TOKEN)
+    mcpsignin.pending_write(two, "docs", {"name": "docs", "source": "workspace", "created": time.time()})
+    assert run("mcp", "remove", "docs")[0] == 0
+    d = keystore._existing_dir(two) / "mcp"
+    assert [p.name for p in d.iterdir() if p.name.startswith("docs")] == []
+    assert run("mcp", "add", "docs", "--url", "https://docs.example/mcp")[0] == 0
+    out = run("mcp", "list")[1]
+    assert "docs  (workspace): helpers get it" in out and "signed in" not in out
+
+
+def test_a_server_with_a_name_orch_never_uses_can_still_be_removed(two):
+    mcpsignin.save_token(two, "docs", TOKEN)
+    _ws(two, {"My Docs": {"url": "https://docs.example/mcp"}})
+    assert mcplist.remove(two, "My Docs") is True
+    assert mcplist.workspace_servers(two) == {}
+
+
+def test_a_sign_in_an_older_orch_left_is_not_used_by_a_new_server(two):
+    mcpsignin.save_token(two, "docs", TOKEN)
+    _ws(two, {})  # gone from the list, its sign-in still there
+    mcplist.add(two, "docs", url="https://docs.example/mcp")
+    assert mcpsignin.read(two, "docs") is None
+
+
+def test_changing_a_server_that_is_listed_keeps_its_sign_in(two):
+    mcpsignin.save_token(two, "docs", TOKEN)
+    mcplist.add(two, "docs", url="https://docs.example/mcp", label="Docs")
+    assert mcpsignin.read(two, "docs")["access_token"] == TOKEN
+
+
+def test_removing_a_shadowed_server_keeps_the_admins_sign_in(two):
+    _admin(two, {"docs": {"url": "https://docs.example/mcp"}})
+    mcpsignin.save_token(two, "docs", TOKEN)
+    assert mcpsignin.read(two, "docs")["source"] == "admin"
+    assert mcplist.remove(two, "docs") is True
+    assert mcpsignin.read(two, "docs")["access_token"] == TOKEN
+
+
+@pytest.mark.parametrize("shadowed", [True, False])
+def test_removing_a_server_ends_its_running_sign_in_and_waits_but_never_the_admins(
+    two, monkeypatch, shadowed
+):
+    from orch import mcpwaits, mcpweb
+
+    if shadowed:
+        _admin(two, {"docs": {"url": "https://docs.example/mcp"}})
+    mcpsignin.save_token(two, "docs", TOKEN)
+    mcpwaits.begin(two, "r_1", "docs", "t_abc123", time.time() + 60)
+    ended = []
+    monkeypatch.setattr(mcpweb, "forget", lambda root, name: ended.append(name))
+    assert mcplist.remove(two, "docs") is True
+    assert ended == ([] if shadowed else ["docs"])
+    assert len(list(mcpwaits.folder(two).glob("*.json"))) == (1 if shadowed else 0)
+
+
 # ------------------------------------------------------------------------------- the sign-in flow
 
 SERVER = "https://docs.example/mcp"
@@ -349,6 +408,17 @@ def test_a_pending_sign_in_runs_out(two, web, monkeypatch):
     monkeypatch.setattr(mcpoauth.time, "time", lambda: real() + 3600)
     with pytest.raises(Exception, match="No sign-in"):
         mcpoauth.finish(two, "docs", f"http://127.0.0.1:40123/callback?code=c&state={q['state']}")
+
+
+def test_the_next_start_drops_every_pending_sign_in_that_ran_out(two, web):
+    web()
+    now = time.time()
+    mcpsignin.pending_write(two, "old", {"name": "old", "created": now - mcpoauth.PENDING_SECONDS - 5})
+    mcpsignin.pending_write(two, "odd", {"name": "odd", "created": "x"})
+    mcpsignin.pending_write(two, "new", {"name": "new", "created": now - 60})
+    mcpoauth.start(two, "docs", port=40123)
+    d = keystore._existing_dir(two) / "mcp"
+    assert sorted(p.name for p in d.glob("*.pending.json")) == ["docs.pending.json", "new.pending.json"]
 
 
 def test_a_server_that_moved_during_sign_in_is_refused(two, web):
@@ -685,6 +755,11 @@ def test_odd_addresses_from_a_sign_in_server_are_refused():
         "https://a.example/ x",
         "http://a.example/",
         "https://u:p@a.ex/",
+        # a browser reads these as another host than Python does, and the host is shown (ORCH-5830)
+        "https://evil.example\\.good.example/",
+        "https://evil.example\\[v1.good.example]/",
+        "https://evil%2eexample/",
+        "https://a.example/x\\y",
     ]:
         with pytest.raises(Exception, match="https"):
             mcpoauth._https(bad)
@@ -714,3 +789,32 @@ def test_a_failed_start_closes_its_listener(two, web, monkeypatch):
     with pytest.raises(Exception, match="did not register"):
         mcpoauth.start(two, "docs", port=None, bind=True)
     assert socks and socks[0][0].fileno() == -1
+
+
+# ------------------------------------------------------------- where the sign-in page is (ORCH-5830)
+
+
+def _cli(root, monkeypatch, *argv):
+    from orch import cli
+
+    monkeypatch.chdir(root)
+    return cli.main(["mcp", "signin", "docs", *argv])
+
+
+def test_the_terminal_names_the_host_of_the_sign_in_page_first(two, web, monkeypatch, capsys):
+    web()
+    assert _cli(two, monkeypatch, "--start") == 0
+    out = capsys.readouterr().out
+    assert out.count("You sign in at auth.example\n") == 1
+    assert out.index("You sign in at auth.example") < out.index(AS + "/authorize")
+    monkeypatch.setattr(mcpoauth, "wait_callback", lambda *a, **k: None)  # nobody comes back
+    assert _cli(two, monkeypatch, "--no-browser") == 2
+    err = capsys.readouterr().err
+    assert err.index("You sign in at auth.example\n") < err.index(AS + "/authorize")
+
+
+def test_the_host_is_the_real_one():
+    assert mcpoauth.host("https://auth.example/a?b=https://docs.example/") == "auth.example"
+    assert mcpoauth.host("https://Auth.example:8443/a") == "auth.example:8443"
+    for good in ("https://a.example:8443/x", "https://[::1]:9/x", "https://a_b.example./x"):
+        assert mcpoauth._https(good) == good

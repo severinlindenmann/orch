@@ -115,6 +115,28 @@ def test_a_broad_change_runs_no_changed_test_file_twice_and_no_sweep_over_the_su
     assert not any("this pull request changed" in n for n in names(steps)) and "--part" in steps[-1]["cmd"]
 
 
+def test_the_sample_of_a_broad_change_leaves_out_only_the_files_that_ran_whole_before_it():
+    """ORCH-4872: a quarter of the rule tests and of the changed test files ran a second time in the sample. A file of
+    which only one test ran by name stays in the sample whole: --deselect matches by prefix and could drop another."""
+    texts = {**TEXTS, "test_no_scan.py": "", "test_walks.py": "def test_tree():\n    list(ROOT.rglob('*'))\n"}
+    files = ["workspace/tests/conftest.py", "workspace/tests/test_cli.py"]
+    group = light.group_plan(files, {}, "origin/develop", texts=texts)
+    for steps in (light.plan(files, texts, ADDONS), group):
+        at = next(i for i, s in enumerate(steps) if "--part" in s["cmd"])
+        ran = {w for s in steps[:at] for w in s["cmd"].split() if w.startswith("tests/")}
+        out = {w.removeprefix("--ignore=") for w in steps[at]["cmd"].split() if w.startswith("--ignore=")}
+        assert "tests/test_no_scan.py" in out and "tests/test_cli.py" in out
+        assert out <= ran, "left out of the sample, but not run before it"
+        assert "tests/test_walks.py::test_tree" in ran and "tests/test_walks.py" not in out
+        assert "--deselect" not in steps[at]["cmd"]
+
+
+def test_the_brand_tests_run_on_every_processor():
+    """ORCH-4872: one after another they took 2.2 to 2.8 of the light job's minutes, most of it waiting."""
+    brand = light.plan(["docs/x.md"], TEXTS, ADDONS)[0]
+    assert "--with pytest-xdist" in brand["cmd"] and brand["cmd"].endswith(" -n auto -p no:cacheprovider brand/tests")
+
+
 def test_a_changed_addon_runs_its_own_suite_only():
     steps = light.plan(["workspace-addons/sync/src/orch_sync/x.py"], TEXTS, ADDONS)
     assert names(steps)[-1] == "add-on sync"
@@ -354,7 +376,9 @@ def test_the_browser_version_is_the_page_jobs_one():
     # the page jobs install Playwright through the shared action, at its default version (ORCH-2963)
     addons = (ROOT / ".github" / "workflows" / "addons.yml").read_text(encoding="utf-8")
     # services, browse and browse-wall too, so a slow Ubuntu mirror no longer loses them a run (ORCH-2974)
-    assert addons.count("uses: ./.github/actions/playwright-chromium") == 5
+    assert addons.count("uses: ./.github/actions/playwright-chromium") == 4
+    wall = (ROOT / ".github" / "workflows" / "browse-wall.yml").read_text(encoding="utf-8")  # its own file: ORCH-4971
+    assert wall.count("uses: ./.github/actions/playwright-chromium") == 1 and "install --with-deps" not in wall
     assert "playwright@" not in addons  # no job pins its own version beside the action's
     assert "install --with-deps" not in addons  # every browser job keeps its Ubuntu packages through the action
     # the relay's browser-page click-through as well (ORCH-2992), on the walkthrough's Playwright
@@ -534,3 +558,16 @@ def test_steps_handed_over_run_in_order_and_stop_at_the_first_red(tmp_path, monk
     assert light.main(["--steps", json.dumps(steps)]) == 3
     out = capfd.readouterr().out
     assert "Light check red::two" in out and "\n3rd" not in out
+
+
+def test_the_relay_job_runs_the_admin_page_dom_checks():
+    # ORCH-5337: relay/tests/portal-polish.cjs ran in no workflow, so it stopped at a stale expectation for weeks
+    relay = (ROOT / ".github" / "workflows" / "relay.yml").read_text(encoding="utf-8")
+    assert 'NODE_PATH="$RUNNER_TEMP/jsdom/node_modules" node tests/portal-polish.cjs' in relay
+    assert '--prefix "$RUNNER_TEMP/jsdom" jsdom@31.0.1' in relay  # a fixed version, outside the working tree
+    assert relay.index("uses: actions/setup-node@v4") < relay.index("node tests/portal-polish.cjs")
+    # a change of the demo data the checks run on starts the relay job too (that is how the expectation went stale)
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    line = next(ln for ln in ci.splitlines() if ln.strip().startswith("relay: ["))
+    assert "'workspace-addons/dashboard/mockup/relay/portal-demo.js'" in line
+    assert "workspace-addons/dashboard/mockup/relay/portal-demo.js" in (ROOT / "relay/tests/portal-polish.cjs").read_text(encoding="utf-8")

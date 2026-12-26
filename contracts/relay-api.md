@@ -315,10 +315,11 @@ A relay without the field serves none of them. Words so far:
 | Word | Meaning | A workspace then |
 |---|---|---|
 | `fanout` | message-standard.md §12: `POST /v1/messages` takes `to` = `person` or the chat, stores once and fans out | sends every item for the person's devices once, as `orch.msg/2` to `person` (§12.8), never to `phones` or `ph_…`; re-checks device answers and decisions (§12.3) |
+| `push_copy` | msgsig.md "Push copy" (ORCH-5809): `POST /v1/messages` with `orch.msg/2` may carry `push_envelope`, the signed words of the push | adds `push_envelope` to its `message` and `request` items |
 | `chat_seq` | message-standard.md §12.11: an item to `person` may carry the host's `seq` on top of its signed bytes; the relay keeps it as the chat's line | numbers its `message`, `request` and `command` items to `person` per chat (`ms_next_seq`) and adds `seq` outside the signed bytes |
 | `stop_ticket` | message-standard.md §5.7 (ORCH-5928): the command `stop_ticket` from a person's device, and `ticket_view.run` | lists `stop_ticket` in `msg.actions` and names the running run in its ticket views |
 
-Since the cut-over (§12.9, ORCH-2836 part 1) every relay serves `fanout`: `serves` is always `["fanout"]`, since ORCH-3186 `["fanout", "chat_seq"]`, and since ORCH-5928 also `stop_ticket`. The
+Since the cut-over (§12.9, ORCH-2836 part 1) every relay serves `fanout`: `serves` is always `["fanout"]`, since ORCH-3186 `["fanout", "chat_seq"]`, since ORCH-5809 also `push_copy`, and since ORCH-5928 also `stop_ticket`. The
 admin cut-over switch (`GET|PUT /admin/api/fanout`, ORCH-2835) is removed (`404`). A workspace of an older version
 that checks the word finds it and takes the one send path.
 
@@ -584,7 +585,7 @@ ticket: a workspace text with `body.general: true`, no `ticket`, `reply_to` = th
 `/v1/phone/messages`, never pushed, and not part of `/v1/phone/updates` (that view is per ticket).
 
 **Speech** (`GET /v1/phone/speech/<message_id>`). A workspace marks a text worth hearing with
-`body.speak = {lang: de|en, summary?: ≤ 600}`. Spoken text = `summary` if set, else `text`; a word that holds `://`, `token=` or `#k=` anywhere (any case, after dropping `*` and `` ` ``; also a link in brackets, quotes or `<…>`) becomes "link", so a whole link with its view token or file key does not reach the speech provider; `*`, `` ` `` and
+`body.speak = {lang: de|en, summary?: ≤ 600}`. Spoken text = `summary` if set, else `text`; a word that holds `://`, `token=` or `#k=` anywhere (any case, after dropping `*` and `` ` ``; also a link in brackets, quotes or `<…>`) becomes "link", so a whole link with its view token or file key does not reach the speech provider; so does a word with an app view token (`apv_`) or a file key (`#k=`) and no link around it, in any spelling (any case, `%XX` escapes decoded up to 8 rounds, the word as written and without `#`): the check that keeps them out of a push (vectors/push-text-v1.json, ORCH-5472); `*`, `` ` `` and
 `#` are dropped, whitespace runs become one space; over 900 characters (≈ 60 s) it is cut after the last `.`, `!` or `?`
 followed by a space within the first 900, else at the last space, else at 900 (`speech_text` in the vector). Language =
 `?lang` if given (`de` or `en`, else `422 invalid`), else `speak.lang`, else `en`; voice `de` → `aura-2-julius-de`, `en` → `aura-2-thalia-en` (Deepgram Aura-2,
@@ -786,7 +787,9 @@ Phone → workspace: `POST /v1/phone/send` with `{to, client_id, general: true, 
 files, ticket, reply_to, team or human_review): `item` = one of this phone's own General texts, `move.to` = a ticket id of
 that workspace, `chat` (Keep in Chat) or `new` (a new ticket named after the item). The relay stores the body `{client_id,
 general, move}` (with the phone's envelope like any send, the `move` key included). The app waits 5 seconds with Undo
-before it sends (the answers' Undo, ORCH-3434), and sends at once when it leaves the screen.
+before it sends (the answers' Undo, ORCH-3434), and sends at once when it leaves the screen. A Move the workspace
+refuses (the ticket was closed meanwhile) is answered with the text's line as it is, `why` = `Not moved: <reason>`
+(ORCH-5510), so the phone stops waiting and shows the reason.
 
 *Load on open (ORCH-3541, B1; message.schema.json `load`, ticket_view `away`, `files_total`; vectors/phone-v3-v1.json).*
 Titles first: the phone gets a light row per open ticket (`ticket_view.light`: title, status, last line); the full page and
@@ -1094,7 +1097,7 @@ Admin (same auth and port as the Admin API):
 
 | Method | Path | Request | Response |
 |---|---|---|---|
-| GET | `/admin/api/problems` | – | `{items: [problem…], readers: [ws…]}`, all states, newest first, at most 500. `readers` = the workspaces that may pick problems up |
+| GET | `/admin/api/problems?after=` | – | `{items: [problem…], next: cursor\|null, readers: [ws…]}`, all states, newest first, at most 500 a page; `next` goes in `after` for the following page (an `after` that is no cursor → `422`). `readers` = the workspaces that may pick problems up |
 | PUT | `/admin/api/problems/readers` | `{workspaces: [ws…]}` (full list: nobody or one workspace, the same id twice counts once; two distinct ids or an unknown id → `422`) | `200 {readers}`. Applies on the next call; raises no `version`. A list stored before this rule may still name several: they keep reading, but `POST /v1/problems/<id>/status` `taken` answers `409 conflict` for every new claim until the admin saves one (O-33, 28 Nov) |
 | GET | `/admin/api/problems/<id>` | – | the problem plus `summary` |
 | GET | `/admin/api/problems/<id>/file` | – | the archive, as a download named `<ref>.tar` |
@@ -1111,7 +1114,7 @@ that picks one up unpacks it into its own `.orch/diag/reports/` and reads it lik
 | Method | Path | What |
 |---|---|---|
 | GET, POST, PUT | `/webhook/<id>?token=whk_…` | A `HEAD` (a link preview or scanner) is answered `204` for any address, known or not: nothing is stored and no `once` webhook is used up. An Inbox address answers `404` here, as an unknown id does. Stored as a `webhook` message to the owning workspace → `202`. A `once` webhook is used up in the same database transaction that stores the message; later calls → `410`. Wrong token `401`. Body max 1 MB, stored as text. Per-webhook limit, counted only after the token is checked and before anything is stored or a `once` webhook is used up: at most 60 accepted calls per minute and 20 MB per UTC day (body, query without the token, and the kept headers); over it → `429` `rate_limited` with `Retry-After` (seconds), nothing stored |
-| POST, PUT | `/inbox/<id>?token=whk_…&name=…&text=…` | Only for a webhook made with `inbox: true`; any other id (also a plain webhook) → `404 No such webhook.` The body is ONE file (raw bytes, any type, at most 25 MB; sent with a `Content-Length`: without one → `411` "Send the file with its length (Content-Length)." before anything is taken; larger → `413`; empty → `422`). Checks come before anything is read or stored, in this order: id, token (`401`), a used `once` webhook (`410`), size, an early look at the day's limits below (nothing counted, the announced size is used; over it → `429`), and of the workspace's room: at most 2 GB of live Inbox files (files of webhook messages to it that still exist), checked again before storing → `507` `insufficient_storage` "This workspace's Inbox is full on the relay. Try again once it has fetched its files.", an upload slot (the speed limits of a workspace upload, but an own bucket and its own 6 memory slots for the whole relay (one workspace holds at most 2 of them) (waiting for one longer than the upload wait → `503 busy`), so outside callers never hold the slots of workspace uploads: at most 1 Inbox upload at a time per address and 2 per workspace for all its addresses, more → `429`; the workspace's own uploads are never held up by it). Per webhook, counted after the body is read and before anything is stored: at most 60 calls a minute, 100 calls and 250 MB a UTC day; over it → `429` `rate_limited` with `Retry-After` (seconds), nothing stored. `name` is the file name (control, bidi, zero-width, line-separator, soft-hyphen and tag characters, `/` and `\` dropped, leading dots removed, at most 200 characters, `file` when empty); `text` is words that go with the file (control, bidi, zero-width, line-separator, soft-hyphen and tag characters dropped, newline kept, at most 2000 characters, optional); other query keys are ignored; the `Content-Type` header is kept as a label only (at most 100 characters). The file is stored sealed as a blob and a `webhook` message goes to the owning workspace with body `{webhook_id, inbox: true, verified: false, file: {blob_id, name, size, sha256, content_type}, text?}`, in one transaction (a `once` webhook is used up in it). Answer `202 {ok: true, size, sha256}`. Only the workspace the message went to may fetch the blob with `GET /v1/blobs/<blob_id>`; the blob is purged with its message after 90 days |
+| POST, PUT | `/inbox/<id>?token=whk_…&name=…&text=…` | Only for a webhook made with `inbox: true`; any other id (also a plain webhook) → `404 No such webhook.` The body is ONE file (raw bytes, any type, at most 25 MB; sent with a `Content-Length`: without one → `411` "Send the file with its length (Content-Length)." before anything is taken; larger → `413`; empty → `422`). Checks come before anything is read or stored, in this order: id, token (`401`), a used `once` webhook (`410`), size, an early look at the day's limits below (nothing counted, the announced size is used; over it → `429`), and of the workspace's room: at most 2 GB of Inbox files that wait for it (files of webhook messages to it that it has not both acknowledged and fetched with `GET /v1/blobs/<blob_id>`; a workspace acknowledges a message when it is saved, before it fetches the file, so the acknowledgement alone gives no room back), checked again before storing → `507` `insufficient_storage` "This workspace's Inbox is full on the relay. Try again once it has fetched its files.", an upload slot (the speed limits of a workspace upload, but an own bucket and its own 6 memory slots for the whole relay (one workspace holds at most 2 of them) (waiting for one longer than the upload wait → `503 busy`), so outside callers never hold the slots of workspace uploads: at most 1 Inbox upload at a time per address and 2 per workspace for all its addresses, more → `429`; the workspace's own uploads are never held up by it). Per webhook, counted after the body is read and before anything is stored: at most 60 calls a minute, 100 calls and 250 MB a UTC day; over it → `429` `rate_limited` with `Retry-After` (seconds), nothing stored. `name` is the file name (control, bidi, zero-width, line-separator, soft-hyphen and tag characters, `/` and `\` dropped, leading dots removed, at most 200 characters, `file` when empty); `text` is words that go with the file (control, bidi, zero-width, line-separator, soft-hyphen and tag characters dropped, newline kept, at most 2000 characters, optional); other query keys are ignored; the `Content-Type` header is kept as a label only (at most 100 characters). The file is stored sealed as a blob and a `webhook` message goes to the owning workspace with body `{webhook_id, inbox: true, verified: false, file: {blob_id, name, size, sha256, content_type}, text?}`, in one transaction (a `once` webhook is used up in it). Answer `202 {ok: true, size, sha256}`. Only the workspace the message went to may fetch the blob with `GET /v1/blobs/<blob_id>`; the blob is purged 1 day after the workspace has acknowledged and fetched it (until then it can be fetched again, afterwards `404`), sooner when a new file needs the room (all Inbox files of a workspace on the relay, fetched or not, stay within the 2 GB; the oldest fetched go first), else with its message after 90 days |
 | GET | `/onboarding.sh`, `/onboarding.ps1` | Small scripts: install orch if missing, then `orch addon add relay --yes` and `orch relay connect` |
 | GET | `/health` | `200 ok`, or `200 ok <release>` when the build named its release (e.g. `ok b3b88f76`, the commit; #1208). Readers check the first word only |
 | GET | `/`, any unknown non-`/v1` path | Dark HTML page "This page isn't available" (`200` for `/`, `404` otherwise; no product name). Unknown `/v1/…` paths answer JSON `404 not_found` |
@@ -1131,6 +1134,7 @@ Auth: `X-Orch-Admin: <admin token>` (file `/etc/orch-relay/admin-token`); the po
 | GET / POST | `/admin/api/groups` | POST: `{name, colour?, defaults?: {skills?, mcp?, credentials?}, talk?}` | `{items: [group]}` by name / `201 group`. group = `{id: "grp_…", name, colour, defaults: {skills, mcp, credentials}, talk, members: [ws…], gives: {skills, mcp, credentials}}`. `name`: one line of plain text (description rule), 1–40 characters, unique ignoring case (else `409 conflict`). `colour`: one of `teal, violet, amber, blue, pink`; left out = the one used least. `defaults` (each `true` when left out) = the kinds of shared tools members get; `talk` (default `true`) = members may send each other messages and files. `gives` = how many shared items of each kind a member gets now |
 | PATCH | `/admin/api/groups/<id>` | `{name?, colour?, defaults?: {…}, talk?}` | `200 group`. A default kind turned on is given to the current members at once: turning a default on grants all items of that kind, including any the admin took away from a member before; turned off takes nothing away. `404` unknown group |
 | DELETE | `/admin/api/groups/<id>` | – | `204`. Members stay, keep their tools and are in no group |
+| GET / PUT | `/admin/api/talk-limits` | PUT: `{a: ws, b: ws, talk: bool}` | `{items: [{a, b}]}` / `200 {a, b, talk}`. `talk: false` stops group talk for this one pair, both ways, in whatever group they share; `true` lifts it. Pair rules are not touched; without one, a message between the two answers `404` as for any workspace that is not connected. Messages accepted before stay. Two different, existing workspaces (else `422` / `404`). A change raises `version` and sends both a `refresh-hint`. Removing a workspace removes its limits (added ORCH-4462) |
 | POST | `/admin/api/workspaces/<id>/profile/approve` | `{rev}`: the `rev` of the proposal the owner looked at | `200` the workspace card. The pending description/tags become live (marked `workspace`), the version is raised and refresh-hints go out. `404` when nothing is pending, `409 conflict` ("This change was replaced, review again.") when `rev` no longer matches |
 | POST | `/admin/api/workspaces/<id>/profile/reject` | `{rev}` | `204`. The pending change is dropped, old values stay. `404` / `409` as for approve |
 | POST | `/admin/api/workspaces/<id>/token` | – | `200 {token, prompt}`. Also drops a pending profile change |
@@ -1179,6 +1183,7 @@ they are:
   of each group whose `defaults` include that kind. Replacing an existing item changes no assignment.
 - Single items can still be taken away from one workspace with `/admin/api/shared/assign/<ws>`.
 - **`talk`**: two members of the same group with `talk` on count as having a pair rule with `text` and `files` both
+  A pair the admin limited (`/admin/api/talk-limits`) does not count through the group.
   ways (added to any pair rule they have; `delegate` and `start` still come only from the rules). They show in each
   other's directory, and messages and files between them pass rule 2 (Pair rule) above. `/admin/api/rules`
   lists only the rules the owner set.
@@ -1234,7 +1239,9 @@ Merge need a session that typed a code in the last 10 minutes (the sign-in's own
 need none.
 
 **Workspace side.** `GET /v1/whoami` carries `web_app: {on, by, at, off_here, url}`. `PUT /v1/me/web-app {off: bool}`
-turns the web app off (or on again) for this workspace alone; the admin's switch stays as it is.
+turns the web app off (or on again) for this workspace alone and answers the same object; the admin's switch (`on`)
+stays as it is. `workspace_off` (the same as `off_here`) and `workspace_off_at` come along; a relay from before
+ORCH-5464 sends only those two and no `url`, so a workspace reads either name.
 
 **Admin** (admin listener only): `PUT /admin/api/workspaces/<id>/web-app {on}` → `200 {on, by, at, off_here, url}`;
 `POST /admin/api/browsers/<id>/signout` → `204`; `GET /admin/api/old-browser-links` → `{count, url, ends, ended}`;
@@ -1478,7 +1485,9 @@ a `state` is never pushed (§6.1); new chat lines in a `ticket` state can ring a
 The push carries the workspace's `envelope` (signed push, ORCH-1296) only when the message holds nothing beyond its
 summary that a push may not carry (ORCH-3183), read as an allowlist: only the routing fields, `summary`, a question's
 `request` and the body fields `update`, `by`, `group`, `group_ref`, `question_id`, `general`, `speak`; so never with
-`details`, `links`, `attachments` or a ticket page. It is still left out above 4096 bytes. The phone checks a v2 envelope itself (signed `schema: "orch.msg/2"`, `id` and `from` as
+`details`, `links`, `attachments` or a ticket page. Then the workspace's signed copy of the words alone
+(`push_envelope`, msgsig.md "Push copy", `serves` `push_copy`) rides as the push's `envelope` instead (ORCH-5809).
+It is still left out above 4096 bytes. The phone checks a v2 envelope itself (signed `schema: "orch.msg/2"`, `id` and `from` as
 pushed, `to` = `person` or a chat, `kind` = `request` for a question push, `message` for a text push) and then shows
 `<key> · <summary>` (or `<update title>: <summary>`); otherwise "New message from <workspace>", and the tap still
 opens the chat the item is in.

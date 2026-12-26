@@ -49,7 +49,7 @@ final class AnswerAndStopUITests: XCTestCase {
     }
 
     func testATapTakesTheAnswerBack() {
-        let app = launch(["-demoAnswerPush", "YES"])
+        let app = launch(["-demoAnswerPush", "YES", "-demoHeldSeconds", "60"])
         openTheQuestionsButtons()
         notice("Answered: Friday").tap()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))

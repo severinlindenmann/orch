@@ -3,6 +3,8 @@ tend`, which runs the dispatcher) and the Reviewer (`orch review tend`), ran onl
 up a script repeat for each by hand; everywhere else "Start tickets by themselves" and the Reviewer were
 on and did nothing.
 
+The Manager's task checks are a third pass (managerservice.py, ORCH-4694): started when a task is due.
+
 Now the background service that keeps time in a workspace asks once a minute (`orch run own-passes --from
 <its name>`), and this file decides, without an AI call:
 
@@ -12,6 +14,8 @@ Now the background service that keeps time in a workspace asks once a minute (`o
   others, so one whose helper stops early never keeps the rest waiting.
 - The Reviewer runs while one of its switches is on (reviewer, auto_reviewer, away, reviewer_answers):
   every REVIEWER_EVERY.
+- A switch counts only when a person turned it on on this computer (config.OWN_SWITCHES, ORCH-5821). One that
+  came with a copied or cloned workspace starts nothing and is one notice (need).
 - Nothing runs while automation is paused or the switch is off. The limits (helpers at once, budget,
   load) stay where they are, in the pass itself (dispatcher.target, runs_live).
 - A pass a repeat of this workspace already runs (`--repeat watcher`) is left to that repeat.
@@ -32,7 +36,7 @@ from pathlib import Path
 
 from orch import brake, config, procs, runs
 
-PASSES = ("watcher", "reviewer")
+PASSES = ("watcher", "reviewer", "manager")
 WATCHER_EVERY = 5 * 60
 REVIEWER_EVERY = 15 * 60
 ASKED_FRESH = 10 * 60  # the service asks every minute; one long look of it is no reason to say it stopped
@@ -41,7 +45,17 @@ OFF_WORDS = (
     "Nothing happens by itself yet: automation is off here. "
     "Turn it on: orch addon add automation, then: orch start"
 )
+CAME_WORDS = (
+    "Nothing happens by itself yet: the switch came with this workspace's files. "
+    "A person turns it on here: {}"
+)
 STOPPED_WORDS = "Nothing happens by itself yet: automation is not running here. Start it: orch start"
+
+
+def _manager():
+    from orch import managerservice  # it reads this module's heartbeat: imported when needed
+
+    return managerservice
 
 
 def _path(root: Path) -> Path:
@@ -66,13 +80,71 @@ def one(root: Path, name: str, wait: float = 0.0):
     return procs.file_lock(runs.run_dir(Path(root)) / f"own-{name}.lock", wait)
 
 
-def wanted(root: Path, name: str) -> bool:
-    """The switch of this pass is on."""
-    if name == "watcher":
-        return config.dispatcher_on(root)
-    from orch import autoreview
+SWITCHES = {  # the switches of config.OWN_SWITCHES by the name a person reads in Settings, and their pass
+    "dispatcher": ("watcher", "Start tickets by themselves"),
+    "reviewer": ("reviewer", "Accept small finished work for me"),
+    "auto_reviewer": ("reviewer", "Check finished work"),
+    "away": ("reviewer", "Away for the night"),
+    "reviewer_answers": ("reviewer", "Reviewer answers routine questions"),
+}
+NEED = "switch:not-here"
 
-    return config.reviewer_on(root) or config.reviewer_answers_on(root) or autoreview.active(root)
+
+def _on(root: Path, name: str) -> list[str]:
+    return [k for k in config._switches_on(root) if SWITCHES[k][0] == name]
+
+
+def wanted(root: Path, name: str) -> bool:
+    """A switch of this pass is on, and a person turned on on this computer every one that is (ORCH-5821): one
+    that came with the files, such as Away, never works along with the others.
+    The Manager has its own switch."""
+    if name == "manager":
+        return config.manager_on(root)
+    on = _on(root, name)
+    return bool(on) and set(on) <= set(config.switches_here(root))
+
+
+def not_here(root: Path) -> list[str]:
+    """The settings that are on only because the workspace's files say so (ORCH-5821), named as `orch config
+    set` does."""
+    on = config._switches_on(root)
+    here = config.switches_here(root) if on else []
+    return [f"workflow.{k}" for k in on if k not in here]
+
+
+def _turn_on(keys: list[str]) -> str:
+    return " && ".join(f"orch config set {k} on" for k in keys)
+
+
+def need(root: Path) -> dict | None:
+    """The one notice for them on Home and in `orch needs`; only where something here would start them, or it
+    would be about nothing."""
+    keys = not_here(root)
+    if not keys or not runs_here(root):
+        return None
+    names = " and ".join(f"“{SWITCHES[k.split('.')[1]][1]}”" for k in keys)
+    does, it = ("It does", "it") if len(keys) == 1 else ("They do", "them")
+    try:  # when the file last changed: a time that stays, not a new one at every look
+        at = config.path(root).stat().st_mtime
+    except OSError:
+        at = time.time()
+    return {
+        "id": "core:switch",
+        "source": "core",
+        "kind": NEED,
+        "ticket": None,
+        "title": f"Turn {it} on here too?",
+        "text": f"{names} came turned on with this workspace. "
+        f"{does} nothing on this computer until you turn {it} on here.",
+        "tone": "warn",
+        "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at)),
+        "cli": _turn_on(keys),
+    }
+
+
+def asked_at(root: Path) -> float | None:
+    """When the service last asked here, or None."""
+    return _at(_read(Path(root)).get("asked"))
 
 
 def _startable(root: Path, now: float) -> list[str]:
@@ -119,6 +191,8 @@ def ask(root: Path, source: str, repeats: tuple[str, ...] = (), now: float | Non
         if not got:  # another ask is at it
             return {"paused": paused, "started": started}
         state = _read(root)
+        with contextlib.suppress(OSError):  # the Manager's record of a gap; never stops the other passes
+            _manager().beat(root, _at(state.get("asked")), now)
         state["asked"] = {"at": now, "from": source}
         for name in PASSES:
             if not wanted(root, name):
@@ -130,6 +204,11 @@ def ask(root: Path, source: str, repeats: tuple[str, ...] = (), now: float | Non
             age = None if last is None or last > now else now - last  # a time in the future is not believed
             due = age is None or age >= (WATCHER_EVERY if name == "watcher" else REVIEWER_EVERY)
             row: dict = {"at": now}
+            if name == "manager":  # its tasks have their own times and events
+                try:
+                    due = bool(_manager().due(root, now))
+                except Exception:  # noqa: BLE001 - one broken look never stops the other passes
+                    due = False
             if name == "watcher":
                 # "would" stays only when the last pass ended before it could say what it tried: not again
                 # every minute then, but at the next full look
@@ -181,6 +260,8 @@ def run(root: Path, name: str) -> dict:
         with one(root, name) as got:
             if not got:
                 return {"pass": name, "ran": False}
+            if name == "manager":
+                return {"pass": name, "ran": True, "result": _manager().run(root)}
             if name == "reviewer":
                 from orch import reviewer
 
@@ -218,6 +299,7 @@ def missing(root: Path) -> str | None:
     from orch import addons
 
     if runs_here(root):
-        return None
+        came = not_here(Path(root))
+        return CAME_WORDS.format(_turn_on(came)) if came else None
     source = (_read(Path(root)).get("asked") or {}).get("from")
     return STOPPED_WORDS if source and source in addons.active(Path(root)) else OFF_WORDS
