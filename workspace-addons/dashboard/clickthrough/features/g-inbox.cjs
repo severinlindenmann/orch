@@ -132,11 +132,11 @@ module.exports = {
     }));
     await dropPrices();
     await reload();
-    const prices = page.locator('article.drop-card', { hasText: 'prices.txt' });
+    const prices = page.locator('article.ib-row', { hasText: 'prices.txt' });
     await prices.first().waitFor();
     // ORCH-5465: dropped again after Delete it waits again, once
-    await prices.locator('details.menu summary').click();
-    await act('inbox.delete', () => prices.getByRole('menuitem', { name: 'Delete' }).click());
+    await prices.getByText('Somewhere else', { exact: true }).click();
+    await act('inbox.delete', () => prices.getByRole('button', { name: 'Delete', exact: true }).click());
     await reload();
     must(await prices.count() === 0, 'the deleted file still waits');
     await dropPrices();
