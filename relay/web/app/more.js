@@ -292,7 +292,7 @@
       <div class="card" role="list">${away.map((w) => `<div class="x-away-row" role="listitem">${wsb(w)}<strong class="grow truncate">${esc(w.name)}</strong><button type="button" class="btn outline sm" data-show-here="${esc(w.id)}" aria-label="Show ${esc(w.name)}">Show</button></div>`).join('')}</div></details>`;
   }
 
-  // Read all: every chat of the workspace is read here at once. The signed read marks and the seen news, which the
+  // Read all: every chat of the workspace is read here at once. The read marks and the seen news, which the
   // person's phone and other browsers take over, go out when the Undo is over: a mark never moves back there.
   function readAll(ws) {
     const w = wsById(ws); if (!w) return;

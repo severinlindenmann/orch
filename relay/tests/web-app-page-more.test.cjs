@@ -229,7 +229,6 @@ function twoWs({ lines = 3, mutes = {} } = {}) {
   return s;
 }
 const HERE = 'orch.app.here';
-const keyFor = async () => { const k = await globalThis.crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify']); return { 'orch.relay.keys': new Map([['ph_web1', { priv: k.privateKey, pub: 'p', kid: 'k1' }]]) }; };
 const press = (app, d) => app.moreClick({}, {}, d);
 
 test('Hide in this browser: gone from Chats, Tickets and Needs you, silent, and back after a new start only by Show', async () => {
@@ -289,7 +288,7 @@ test('hiding the open chat opens no other one: that would read it', async () => 
   assert.strictEqual(app.V.kind, null);
 });
 
-test('signing out forgets what was hidden here', async () => {
+test('sign-out forgets what was hidden here', async () => {
   const local = {}, { app } = await signedIn({ net: twoWs().net, local });
   press(app, { hideHere: 'ws_a' });
   assert.match(local[HERE], /ws_a/);
@@ -300,7 +299,7 @@ test('signing out forgets what was hidden here', async () => {
 
 test('Read all: 1,000 messages read at once, told to the other devices only when Undo is over', async () => {
   const s = twoWs({ lines: 1000 }), local = {};
-  const { app } = await signedIn({ net: s.net, local, kept: await keyFor(), tab: 'start' }) /* no chat opens (and is read) by itself */;
+  const { app } = await signedIn({ net: s.net, local, tab: 'start' }) /* no chat opens (and is read) by itself */;
   await settle(() => app.unreadOf('ws_a', null) === 1000 && !app.F.filling, 'the feed');
   const t0 = performance.now();
   press(app, { readAll: 'ws_a' });
