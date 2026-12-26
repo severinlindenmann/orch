@@ -337,7 +337,7 @@ OTHER = [
     # ORCH-6211: forward sends items and files with that workspace's own keys too
     lambda w: ["inbox", "forward", "m_abc", "--to", "Demo"],
     lambda w: ["inbox", "forward", "m_abc", "--to", "Demo", "--dry-run"],  # shows what the items hold
-    # ORCH-6223: a space and the Gatekeeper sort with that workspace's AI, make tickets and are a person's settings
+    # ORCH-6223: they sort with that workspace's AI, make tickets there and are a person's settings
     lambda w: ["inbox", "space", "m_abc", "S"],
     lambda w: ["inbox", "space", "m_abc", "S", "--always"],
     lambda w: ["inbox", "through", "m_abc"],

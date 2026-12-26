@@ -113,8 +113,8 @@ _REFUSED = {  # these subcommands are refused (_ALL: the whole command)
     # they claim a ticket or start a helper on one, or take either away again (ORCH-5296: the lead too)
     "space": frozenset({"hold", "run", "send", "release", "unrun", "lead start", "lead stop"}),
     "triage": frozenset({"--start"}),  # opens a ticket and starts a helper on it
-    # forward sends items and files with that workspace's own keys (ORCH-6211); the rest are a person's settings
-    # of the Gatekeeper and the spaces there (ORCH-6223; `rules` alone only shows, see subcommand)
+    # forward sends items and files with that workspace's own keys (ORCH-6211); the rest sets the Gatekeeper
+    # and the spaces there, a person's settings (ORCH-6223; `rules` alone only shows, see subcommand)
     "inbox": frozenset({"forward", "space", "through", "gatekeeper", "level", "rules --change"}),
     "chat": frozenset({"sort"}),  # asks that workspace's own AI, puts items on tickets and makes new ones
     "logins": _ALL,  # plain `orch logins` runs every check with the logins here; the rest changes them

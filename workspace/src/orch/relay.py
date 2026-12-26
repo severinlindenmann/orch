@@ -30,6 +30,7 @@ from orch import (
     net,
     people,
     personid,
+    relay_space,
     review,
     runs,
     secretscan,
@@ -5811,10 +5812,8 @@ def _send_peer_result(root: Path, t: dict, r: dict, n: int, asked: bool = False)
     mid = _result_id(tid, hand_over, n)
     try:
         state = "done" if asked and (t.get("ext") or {}).get("relay", {}).get("request_message") else None
-        hops = _hops(r) + 1  # ORCH-6223: this one is passed on by itself
-        send_text(
-            root, to, text, tid, "result", reply_to=hand_over, view=False, mid=mid, request_state=state, hops=hops
-        )
+        more = {"request_state": state, "hops": relay_space.hops(r) + 1}  # it is passed on by itself
+        send_text(root, to, text, tid, "result", reply_to=hand_over, view=False, mid=mid, **more)
     except Refused as e:
         if getattr(e, "status", None) != 409:  # 409: the relay has it already, that is a send
             raise
@@ -7960,7 +7959,7 @@ def _route_peer_text(
     if hit is not None:
         tid, general, rule = hit
         hold = None if general else _waiting_request(root, tid)  # still waits for the person's OK
-    elif not force and (spaced := _space_drop(root, msg, who, words)):
+    elif not force and (spaced := relay_space.drop(root, msg, who, words)):
         return spaced
     else:  # ORCH-2575: a new request gets a ticket of its own, never the Chat ticket
         try:
@@ -8354,47 +8353,6 @@ def _peer_file_drop(root: Path, msg: dict, who: str, words: str) -> tuple[str, s
     )
 
 
-def _hops(body: dict) -> int:
-    """How often a message was passed on by itself (body.hops); anything odd counts as none."""
-    n = body.get("hops")
-    return min(n, 99) if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
-
-
-def _space_drop(root: Path, msg: dict, who: str, words: str) -> tuple[str, None] | None:
-    """ORCH-6223: a new request of a workspace that fits a person's rule goes to the Inbox for that space, and
-    so does one passed on by itself too often (it waits there for a person). Only from a workspace that may
-    give tasks: any other keeps the OK card."""
-    from orch import inbox_space
-
-    mid, frm = msg["id"], msg["from"]
-    if not may_give_tasks(root, frm):
-        return None
-    looped = _hops(msg["body"]) >= inbox_space.HOPS_MAX
-    if not looped:
-        cfg = inbox_space.settings(root)
-        ruled = inbox_space.rule_for(cfg, {"source": "workspace", "from": frm})
-        if not ruled or msg.get("type") == "file":
-            return None
-    if msg.get("type") == "file":
-        return _peer_file_drop(root, msg, who, words)
-    from orch import inbox_drop
-
-    r = inbox_drop.drop(
-        root,
-        [],
-        text=words,
-        source="workspace",
-        frm=frm,
-        from_name=who,
-        by=_by_relay(frm),
-        batch=_inbox_batch(msg),
-        _relay_message=mid,
-        _hops=_hops(msg["body"]),
-    )
-    n = len(r["items"])
-    return f"in the Inbox from outside: {n} item{'s' if n != 1 else ''}", None
-
-
 def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tuple[str, str | None]:
     """(ticket, question id or None): the ticket made for a workspace's new request (one per message; a
     re-run after a crash finds it). A workspace the person lets give tasks gets it started; any other waits
@@ -8416,7 +8374,7 @@ def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tup
     title = title if len(title) <= 120 else title[:119].rstrip() + "…"
     ext: dict = {"origin": "workspace", "from": frm, "request_message": mid}
     add_ask(ext, frm, mid)
-    if hops := _hops(msg["body"]):
+    if hops := relay_space.hops(msg["body"]):
         ext["hops"] = hops
     if named := _shown_name(root, frm, ""):
         ext["from_name"] = named  # shown as who asked; a label only, never checked
