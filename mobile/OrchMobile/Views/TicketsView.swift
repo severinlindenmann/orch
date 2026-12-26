@@ -31,7 +31,7 @@ struct TicketsView: View {
                 try? await Task.sleep(for: WorkspacesListRules.searchWait)
                 if !Task.isCancelled { searched = query }
             }
-            .chatDestinations($path)
+            .chatDestinations($path, tab: .tickets)
         }
     }
 

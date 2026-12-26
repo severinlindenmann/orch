@@ -49,7 +49,7 @@ struct NeedsYouView: View {
             .background(Theme.bg.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .refreshable { await model.refresh() }
-            .chatDestinations($path)
+            .chatDestinations($path, tab: .needs)
             .fullScreenCover(item: $viewing) { ArtifactViewer(item: $0) }
         }
     }

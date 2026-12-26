@@ -39,6 +39,15 @@ final class PhoneWalkFixTests: XCTestCase {
         XCTAssertEqual(ChatBuilder.search("flowers", d, rows: []).messages.map(\.route), [.general("ws_a")])
     }
 
+    func testALinkOpensInItsOwnTabAndIsTheSameActionOnEveryDraw() {
+        var path: [ChatRoute] = [.ticket(workspace: "ws_a", ticket: "t_1")]
+        let stack = Binding(get: { path }, set: { path = $0 })
+        let open = OpenRoute(tab: .tickets) { stack.wrappedValue.append($0) }
+        open(.ticket(workspace: "ws_a", ticket: "t_2"))
+        XCTAssertEqual(path, [.ticket(workspace: "ws_a", ticket: "t_1"), .ticket(workspace: "ws_a", ticket: "t_2")])
+        XCTAssertEqual(open, OpenRoute(tab: .tickets) { _ in }); XCTAssertNotEqual(open, OpenRoute(tab: .needs) { _ in })
+    }
+
     func testAResultSaysWhenItCame() {
         XCTAssertEqual(NeedsYouRules.place("Result", workspace: "Bank", key: "BNK-3", time: "14:02"), "Result · Bank · BNK-3 · 14:02")
         XCTAssertEqual(NeedsYouRules.place("Question", workspace: "Bank", key: nil), "Question · Bank")

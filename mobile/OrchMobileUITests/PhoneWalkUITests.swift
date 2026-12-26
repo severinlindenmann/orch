@@ -62,6 +62,9 @@ final class PhoneWalkUITests: XCTestCase {
         app = launch(["-mockFail", "YES"])
         Thread.sleep(forTimeInterval: 5)
         for t in ["Needs you", "Tickets", "Workspaces", "Inbox"] { tab(app, t); Thread.sleep(forTimeInterval: 1); snap(app, "no-network-new-\(t)") }
+        for untrue in ["Nothing needs you.", "No tickets yet.", "No chats yet", "Nothing waiting"] {
+            XCTAssertFalse(app.staticTexts[untrue].exists, "nothing was loaded, so nobody knows: \(untrue)")
+        }
     }
 
     /// Tickets: a new one, an old one by search, and a link to another ticket, with the way back each time.
@@ -84,6 +87,7 @@ final class PhoneWalkUITests: XCTestCase {
             print("WALK tab_after_ticket_link \(selectedTab(app))"); snap(app, "ticket-link-opened")
             app.buttons["chat-back"].firstMatch.tap(); Thread.sleep(forTimeInterval: 1)
             print("WALK tab_after_back \(selectedTab(app)) in_ticket \(app.staticTexts["Spring fair offer: first draft"].exists)"); snap(app, "ticket-link-back")
+            XCTAssertTrue(app.staticTexts["Spring fair offer: first draft"].exists, "Back returns to the ticket the link was in")
         } else { XCTFail("the link to PIL-105 is not on screen"); snap(app, "no-chip") }
         app.terminate()
 

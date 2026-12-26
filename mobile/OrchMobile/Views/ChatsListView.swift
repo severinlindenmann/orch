@@ -44,7 +44,7 @@ struct ChatsListView: View {
             // `-startTab settings` (tests, screenshots) and old callers that set `model.tab = .settings`.
             .task(id: model.tab) { if model.tab == .settings { model.tab = .chats; showSettings = true } }
             .navigationDestination(isPresented: $showSettings) { SettingsView().toolbar(.visible, for: .navigationBar).toolbar(.hidden, for: .tabBar) }
-            .chatDestinations($model.path)
+            .chatDestinations($model.path, tab: .chats)
             // An invitation opened while paired (ORCH-2127): the Add workspace confirmation, after an open New topic closes.
             .onChange(of: model.incomingInvite, initial: true) { _, _ in showIncomingInvite() }
             .onChange(of: sheet) { _, _ in showIncomingInvite() }
