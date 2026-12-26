@@ -91,7 +91,8 @@ group run again once: a group the wait ran again already gets no second rerun fo
 Trouble that is neither green nor red (GitHub did not answer, no checks or no verdict in time, no room in the
 write limit, a failed fetch or push) sends the entries back to the front with a pause; after MAX_TRIES such
 tries an entry leaves with the reason. A runner that died leaves entries 'running': the next runner puts them
-back in line first. Every group branch is written down before its push (store.groups) and stays there until
+back in line first, except the parts of a red group it was splitting: those are written down (store.red_memory) and
+the next runner goes on with them, so a restart never runs the whole red group again (ORCH-4929). Every group branch is written down before its push (store.groups) and stays there until
 its pull request is closed and the branch deleted; each round and each start finish what is left.
 
 New code (an orch update, or a fixed add-on file): before every round the runner compares the files of the code
@@ -114,9 +115,11 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import blame, broken, localcheck, required_checks, settings, store
+from . import blame, broken, localcheck, picture, required_checks, settings, store
 from . import precheck as prechecks
 from .github import MARK
+from .picture import BLOCKED, block_text
+from .picture import names as _names
 from .store import FINISHED, MERGED, OUT, RUNNING, WAITING, Refused
 
 MAX_GROUP = settings.DEFAULT_MAX_GROUP  # the setting max_group wins (settings.max_group)
@@ -137,8 +140,8 @@ FLAKY_LOOK_SECS = 30  # how often the checks of a red group are looked at while 
 FLAKY_END_SECS = 3600  # how long a red group waits for its other checks to end before a flaky rerun
 FLAKY_START_SECS = 300  # how long GitHub may take to show a rerun's jobs as running again
 BLOCK_RETRY_SECS = 3600  # a blocked queue tries one group again after this (ORCH-3947)
+RED_KEEP_SECS = 6 * 3600  # two red groups further apart than this are not two in a row (ORCH-4929)
 FIX_FIRST = "a fix added with --first runs first; checked again after it"
-BLOCKED = "the merge queue is stopped"  # the start of the why of entries held back by a blocking check
 LONE_EVERY = 3  # a pull request that runs alone takes at most one round in this many while groups wait
 LONE_TURN = "runs alone: waits for its turn (at most one round in three), the groups behind it go on"
 CLICK_TURN = "a person said Merge: it runs alone, right after the group that is checked now"
@@ -278,8 +281,8 @@ class Runner:
         # rounds since a lone pull request's group was opened (due at the start); a lone one that left before
         # that used no turn (ORCH-5215)
         self._since_lone = LONE_EVERY - 1
-        # ORCH-3947: the last red group per (repo, base): its members, blocking checks, url and failed tests
-        self._last_red: dict[tuple[str, str], tuple[frozenset[str], frozenset[str], str, frozenset[str]]] = {}
+        self._rest: list[list[dict]] = []  # the parts of a red group that run after the ones run now
+        self._resume: list[list[list[dict]]] = []  # what a stopped runner left of a split (recover)
         self._fix_alone = False  # a split made way for a fix: the fix runs in a round of its own
 
     def take(self, kind: str, what: str = "") -> bool:
@@ -379,6 +382,16 @@ class Runner:
             return 0
         self.recover()
         rounds, silent, idle, failed = 0, 0, False, 0
+        while self._resume:
+            parts = self._resume.pop(0)
+            rounds += 1
+            try:
+                self.run_parts(parts)
+            except Exception as e:  # noqa: BLE001 - as for a round below
+                left = [e for p in parts for e in p if _state(self.root, e["url"]) == RUNNING]
+                self.retry(left, f"the merge queue hit an error ({e.__class__.__name__}: {str(e)[:120]})")
+            finally:
+                self.tidy()
         while True:
             if rounds or idle:  # the login is checked again before every round
                 now = self.gh.login()
@@ -491,6 +504,28 @@ class Runner:
     def has_work(self) -> bool:
         return bool(self.me) and bool(self.mine())
 
+    def _left_of_split(self, stuck: list[dict]) -> set[str]:
+        """Fills _resume with the parts of a red group the last runner had not finished, of the entries that are
+        still the same and may be merged by this login. Returns their addresses."""
+        mine = {(r["url"], r.get("id")) for r in stuck if settings.same_login(r.get("login"), self.me)}
+        kept: set[str] = set()
+        for s in store.red_memory(self.root, "split"):
+            parts = [[e for e in p if (e.get("url"), e.get("id")) in mine] for p in s.get("parts") or []]
+            parts = [p for p in parts if p]
+            if not parts:
+                store.set_red_memory(self.root, "split", s["repo"], s["base"], None)
+                continue
+            self._resume.append(parts)
+            for e in (e for p in parts for e in p):
+                kept.add(e["url"])
+                why = "the last runner stopped; checked in a smaller group next"
+                store.set_state(self.root, e["url"], RUNNING, why, group=None, split=True)
+            self.log(
+                "The last runner stopped while it split a red group; it goes on with: "
+                + " then ".join(", ".join(f"#{e['number']}" for e in p) for p in parts)
+            )
+        return kept
+
     # -- a red base branch -------------------------------------------------------------------------------
     def red_base(self, repo: str, base: str) -> frozenset[str]:
         """The failed jobs of the base branch's last finished push run; empty when it is green or not known
@@ -562,8 +597,11 @@ class Runner:
         return True
 
     def recover(self) -> None:
-        """Entries a dead runner left 'running' go back to the front; group branches left behind are cleaned."""
+        """Entries a dead runner left 'running' go back to the front; group branches left behind are cleaned. The
+        parts of a red group it was splitting stay and are checked next (ORCH-4929)."""
         stuck = [r for r in store.read(self.root) if r.get("state") == RUNNING]
+        kept = self._left_of_split(stuck)
+        stuck = [r for r in stuck if r["url"] not in kept]
         if stuck:
             store.back_to_front(self.root, [r["url"] for r in stuck], "the last runner stopped; waits again")
             self.log("Back in line after a stopped runner: " + ", ".join(r["url"] for r in stuck))
@@ -1153,20 +1191,42 @@ class Runner:
             self.alone(batch[0])
             return
         self.red_checks, self.red_tests, self.red_sha = frozenset(), [], ""
-        red = self.group(batch)
+        self.split_red(self.group(batch))
+
+    def split_red(self, red: list[dict]) -> None:
+        """The members of a red group, checked again in smaller groups."""
         if len(red) > 1:
-            parts = self.split(red, self.red_checks, self.red_tests)
+            self.run_parts(self.split(red, self.red_checks, self.red_tests))
+        elif red:
+            self.run_parts([red])
+
+    def run_parts(self, parts: list[list[dict]]) -> None:
+        """Check the parts of a red group one after the other. Before each one, it and every part after it (also
+        those of a split around this one) are written down, so a runner that is stopped here loses nothing: the
+        next one starts with the very part this one was checking (ORCH-4929)."""
+        after = self._rest
+        repo, base = parts[0][0]["repo"], str(parts[0][0].get("base") or "")
+        try:
             for i, part in enumerate(parts):
                 if self.make_way_for_fix(parts[i:]):
-                    return
+                    break
+                self._rest = parts[i + 1 :] + after
+                self._keep_split(repo, base, [part, *self._rest])
                 now = store.start_part(self.root, [e["url"] for e in part])  # taken out meanwhile: left out
                 left = [e for e in part if e["url"] in now]
                 if len(left) == 1:  # group() looks at members again; one alone is looked at here
                     left = self.check_members(left, left[0]["base"])
                 if left:
                     self.process([dict(e, red=True) for e in left])
-        elif red and not self.make_way_for_fix([red]) and store.start_part(self.root, [red[0]["url"]]):
-            self.alone(dict(red[0], red=True))
+        except Exception:  # the caller puts every entry back in line: nothing is left to go on with
+            self._rest = []
+            self._keep_split(repo, base, [])
+            raise
+        self._rest = after
+        self._keep_split(repo, base, after)
+
+    def _keep_split(self, repo: str, base: str, parts: list[list[dict]]) -> None:
+        store.set_red_memory(self.root, "split", repo, base, {"parts": parts} if parts else None)
 
     # -- a fix first, a check that blocks the queue (ORCH-3947) ------------------------------------------------
     def fix_waits(self) -> bool:
@@ -1198,10 +1258,7 @@ class Runner:
     def block_of(self, repo: str, base: str) -> dict | None:
         """The block of this repository and base branch while it holds groups back (not yet time to try one
         group again), else None."""
-        for b in store.blocks(self.root):  # an entry kept without its base: any block of its repository
-            if b["repo"] == repo and (b["base"] == base or not base):
-                return b if self.clock() < float(b.get("retry_at") or 0) else None
-        return None
+        return picture.block_now(store.blocks(self.root), repo, base, self.clock())
 
     def held_back(self, rows: list[dict]) -> list[dict]:
         """rows without the ones a blocking check holds back: those wait with its reason until the block may try
@@ -1220,10 +1277,14 @@ class Runner:
         member and failed on one of the same blocking checks (and in the same test file, when both logs named
         one), or a block on that check holds, the queue stops splitting: the block is written and the members go
         back in line without a try used (a fix uses one). True then."""
-        key, urls = (repo, base), frozenset(e["url"] for e in inside)
+        urls = frozenset(e["url"] for e in inside)
         real, named = settings.blocking_checks(self.root, self.red_checks), frozenset(tests)
-        prev = self._last_red.get(key)
-        self._last_red[key] = (urls, real, url, named)
+        prev = self._last_red(repo, base)
+        store.set_red_memory(
+            self.root, "red", repo, base,
+            {"url": url, "members": sorted(urls), "checks": sorted(real), "tests": sorted(named),
+             "at": self.clock()},
+        )  # fmt: skip
         old = self.block_of(repo, base)  # only fixes run while it holds: one red on that check keeps it
         same: frozenset[str] = frozenset()
         groups: list[str] = []
@@ -1248,9 +1309,21 @@ class Runner:
         store.back_to_front(self.root, [e["url"] for e in inside if e not in fixes], why, block["retry_at"])
         return True
 
+    def _last_red(self, repo: str, base: str) -> tuple[frozenset, frozenset, str, frozenset] | None:
+        """(members, blocking checks, url, failed tests) of the last red group on this base branch since
+        something merged into it, also when another runner checked it; None when there is none or it is old."""
+        for g in store.red_memory(self.root, "red"):
+            if (g["repo"], g["base"]) == (repo, base):
+                if self.clock() - float(g.get("at") or 0) > RED_KEEP_SECS:
+                    return None
+                many = (frozenset(map(str, g.get(k) or [])) for k in ("members", "checks", "tests"))
+                members, checks, tests = many
+                return members, checks, str(g.get("url") or ""), tests
+        return None
+
     def unblock(self, repo: str, base: str) -> None:
         """Something merged into base: no check blocks it; the entries held back wait no longer."""
-        self._last_red.pop((repo, base), None)
+        store.set_red_memory(self.root, "red", repo, base, None)
         gone = [b for b in store.blocks(self.root) if b["repo"] == repo and (b["base"] == base or not base)]
         if not gone:
             return
@@ -2417,16 +2490,6 @@ def _taken(r: dict, v: dict, b: str, proof: bool, lone: str) -> dict:
     return r
 
 
-def block_text(b: dict) -> str:
-    """The why of what a blocking check holds back, for the queue list, orch needs and the log (ORCH-3947)."""
-    groups = " and ".join(str(g) for g in b.get("groups") or [])
-    return (
-        f"{BLOCKED}: {_names(b.get('checks') or [])} failed in two groups in a row"
-        + (f" ({groups})" if groups else "")
-        + f"; no new group on {b.get('base')} until a fix merges (orch pull-requests queue add <url> --first)"
-    )
-
-
 def _failed_names(got: dict) -> frozenset[str]:
     """The names of the failed checks in an own_checks answer."""
     return frozenset(str(x.get("name") or "") for x in got.get("failed") or [] if isinstance(x, dict))
@@ -2464,11 +2527,6 @@ def _run_of(repo: str, row: dict) -> str:
 
     m = JOB_URL.match(str(row.get("link") or ""))
     return m[2] if m and m[1].lower() == repo.lower() else ""
-
-
-def _names(jobs) -> str:
-    names = sorted(str(j) for j in jobs)
-    return ", ".join(names[:4]) + (f" and {len(names) - 4} more" if len(names) > 4 else "")
 
 
 def _release_fix(root: Path, tid: str | None) -> bool:

@@ -41,7 +41,7 @@ def calm(monkeypatch):
     monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
     monkeypatch.setattr(runs_live, "_full", lambda root: None)
     monkeypatch.setattr(runs_live, "_held", lambda root, by="": None)
-    monkeypatch.setattr(dispatcher, "_load", lambda: (1.0, 8))
+    monkeypatch.setattr(runs_live, "_load", lambda: (1.0, 8))
     return state
 
 
@@ -211,11 +211,12 @@ def test_the_helper_limit_caps_the_target(proj, calm, monkeypatch):
 def test_a_busy_computer_paused_automation_or_a_limit_stop_holds_new_starts(proj, calm, monkeypatch, starts):
     _on(proj, 3)
     ready = _ticket(proj, "Ready one", "ready")
-    monkeypatch.setattr(dispatcher, "_load", lambda: (11.0, 8))
+    monkeypatch.delenv("ORCH_NO_LOAD_HOLD", raising=False)
+    monkeypatch.setattr(runs_live, "_load", lambda: (11.0, 8))
     res = dispatcher.run(proj, now=NOW)
     assert "busy" in res["held"] and starts == []
     assert "no new helper" in dispatcher.text(res)
-    monkeypatch.setattr(dispatcher, "_load", lambda: (1.0, 8))
+    monkeypatch.setattr(runs_live, "_load", lambda: (1.0, 8))
     monkeypatch.setattr(runs_live, "_pressure", lambda root: "the disk is almost full")
     assert dispatcher.run(proj, now=NOW)["held"] == "the disk is almost full"
     monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
@@ -697,7 +698,7 @@ def test_the_dispatcher_and_the_line_wait_while_every_account_is_full(proj, star
     monkeypatch.setattr(dispatcher, "working", lambda root: 0)
     monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
     monkeypatch.setattr(runs_live, "_too_soon", lambda root: False)
-    monkeypatch.setattr(dispatcher, "_load", lambda: (1.0, 8))
+    monkeypatch.setattr(runs_live, "_load", lambda: (1.0, 8))
     monkeypatch.setattr(time, "time", lambda: NOW)
     _on(proj, 3)
     ready = _ticket(proj, "Ready one", "ready")

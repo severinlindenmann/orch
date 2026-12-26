@@ -3046,12 +3046,11 @@ def start(
             tell_began(r["run"])
         brake.count_start(root, tid, by)
         return r
-    # a one-step helper holds a place too (ORCH-1677): at the limit it waits in line like a live start
-    free = (
-        _prepare or over_limit or running(root, tid)
-        or tickets.is_general(root, tid) or tickets.is_manager(root, tid)
-    )  # fmt: skip
-    hit = None if free else runs_live._full(root)
+    # a one-step helper holds a place too (ORCH-1677): it waits in line like a live start (ORCH-4929: for the
+    # same reasons). Prepare was asked already (start_prepare); input for a helper at work and the Chat pass.
+    passes = _prepare or running(root, tid) or tickets.is_general(root, tid)
+    free = over_limit or tickets.is_manager(root, tid)
+    hold = None if passes else runs_live.may_start(root, tid, by, free=free)
 
     def in_line(why: str | None = None) -> None:
         runs_live._queue_for_slot(
@@ -3059,10 +3058,9 @@ def start(
             start=runs_live.again("oneshot", agent, fresh, allow, asked_credit, model, over, _retry_of),
         )  # fmt: skip
 
-    if hit:
+    if hold:
         in_line()
-        extra = {"pending": True, "limit": hit, "change": runs_live.WHERE_TO_CHANGE}
-        raise Busy(runs_live.busy_words(hit, runs_live.ref(root, tid)), extra)
+        raise runs_live.wait_in_line(root, tid, hold)
     notice = adapters.command_notice(name, mode, root)
     if notice:
         notes.append(notice)
@@ -3072,7 +3070,7 @@ def start(
         allow = []
     # ORCH-2502: a start no person made waits in line at orch's own limit, on a busy computer, or right
     # behind another such start (runs_live.auto_hold); looked at and claimed by one process at a time
-    with runs_live.auto_place(root, tid, by, in_line, skip=free):
+    with runs_live.auto_place(root, tid, by, in_line, skip=passes or free):
         rec, copy_notes = claim_routed(
             root,
             tid,
@@ -3211,24 +3209,21 @@ def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None, an
 
     try:
         brake.check_start(root, tid, runs_live.AUTOMATION_BY, count=False)  # like an automatic start (R8.6)
-        hit = runs_live._full(root)
         # paced like a start nobody pressed, and held like one on a busy computer or at orch's own limit
-        held = (
-            None
-            if hit
-            else runs_live._held(root)
+        hold = runs_live.may_start(root, tid, runs_live.AUTOMATION_BY)
+        if hold is None:
             # Prepare asks no add-on: it runs on the tool's own login (ORCH-4784)
-            or limitstop.held_words(root, limitstop.source(agent) if agent else limitstop.usual(root))
-            or dispatcher.budget_hold(root, own_login=True)
-            or runs_live.auto_hold(root, tid, runs_live.AUTOMATION_BY)
-        )
-        if hit or held:
+            limit = limitstop.held_words(
+                root, limitstop.source(agent) if agent else limitstop.usual(root)
+            ) or dispatcher.budget_hold(root, own_login=True)
+            hold = runs_live.Hold(limit) if limit else None
+        if hold:
             runs_live._queue_for_slot(
                 root, tid, by, f"{by} saved the ticket; it is prepared when a helper is free.", "low",
                 prepare=True, start={"answered": True} if answered else None,
             )  # fmt: skip
             tickets.set_prepare(root, tid, "waiting", by)
-            why = held or runs_live.busy_words(hit, runs_live.ref(root, tid))
+            why = runs_live.limit_words(hold.limit, runs_live.ref(root, tid)) if hold.limit else hold.why
             raise Busy(
                 f"{runs_live.ref(root, tid)} is prepared when a helper is free: {why}", {"pending": True}
             )

@@ -5,7 +5,9 @@ the queue; `why` says why). Every change reads, changes and writes the file unde
 runner and a helper adding a pull request never lose each other's change.
 
 `groups.json` (same lock) lists every group branch from just before its push until its pull request is closed
-and its branch deleted, so an error, a crash or a full write limit never leaves one behind for good.
+and its branch deleted, so an error, a crash or a full write limit never leaves one behind for good. It also keeps
+what the runner knows about red groups (ORCH-4929), so a fresh runner goes on where the last one stopped: `red`,
+the last red group per repository and base branch, and `split`, the parts of a red group still to check.
 """
 
 from __future__ import annotations
@@ -427,22 +429,61 @@ def _groups_file(root: Path) -> Path:
     return folder(root) / "groups.json"
 
 
-def groups(root: Path) -> list[dict]:
-    """[{repo, branch, url, closed}]: group branches not cleaned up yet (url None: no pull request seen)."""
+def _groups_doc(root: Path) -> dict:
     try:
         data = json.loads(_groups_file(root).read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return []
+        return {}
     except (OSError, ValueError):
         raise Refused(f"The merge queue's group list is damaged: {_groups_file(root)}.") from None
-    rows = data.get("groups") if isinstance(data, dict) else None
+    return data if isinstance(data, dict) else {}
+
+
+def _write_groups(root: Path, doc: dict) -> None:
+    d = folder(root)
+    d.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".groups-", suffix=".json")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(doc, f, indent=1)
+    from orch import procs
+
+    procs.replace(tmp, _groups_file(root))
+
+
+def _per_base(doc: dict, what: str) -> list[dict]:
+    return [g for g in doc.get(what) or [] if isinstance(g, dict) and g.get("repo") and "base" in g]
+
+
+def groups(root: Path) -> list[dict]:
+    """[{repo, branch, url, closed}]: group branches not cleaned up yet (url None: no pull request seen)."""
+    rows = _groups_doc(root).get("groups")
     return [g for g in rows or [] if isinstance(g, dict) and g.get("repo") and g.get("branch")]
+
+
+def red_memory(root: Path, what: str) -> list[dict]:
+    """what = "red": [{repo, base, url, members, checks, tests}], the last red group of each base branch.
+    what = "split": [{repo, base, parts}], the parts (lists of entries) of a red group still to check, the one
+    being checked first."""
+    return _per_base(_groups_doc(root), what)
+
+
+def set_red_memory(root: Path, what: str, repo: str, base: str, fields: dict | None) -> None:
+    """Replace (fields) or forget (None) what is remembered for one repository and base branch."""
+    with locked(root):
+        doc = _groups_doc(root)
+        old = _per_base(doc, what)
+        rows = [g for g in old if (g["repo"], g["base"]) != (repo, base)]
+        if fields is not None:
+            rows.append({"repo": repo, "base": base, **fields})
+        elif len(rows) == len(old):
+            return
+        _write_groups(root, {**doc, what: rows})
 
 
 def change_group(root: Path, repo: str, branch: str, **fields) -> None:
     """Add or update the record of one group branch; drop=True removes it."""
     with locked(root):
-        rows = groups(root)
+        doc, rows = _groups_doc(root), groups(root)
         row = next((g for g in rows if g["repo"] == repo and g["branch"] == branch), None)
         if fields.pop("drop", False):
             rows = [g for g in rows if g is not row]
@@ -450,14 +491,7 @@ def change_group(root: Path, repo: str, branch: str, **fields) -> None:
             rows.append({"repo": repo, "branch": branch, "url": None, "closed": False, **fields})
         else:
             row.update(fields)
-        d = folder(root)
-        d.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=d, prefix=".groups-", suffix=".json")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"groups": rows}, f, indent=1)
-        from orch import procs
-
-        procs.replace(tmp, _groups_file(root))
+        _write_groups(root, {**doc, "groups": rows})
 
 
 # -- a check that blocks the queue (ORCH-3947) ---------------------------------------------------------------

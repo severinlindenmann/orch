@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from . import store
+from .picture import block_now, block_text, picture
 from .store import FINISHED, MERGED, Refused
 
 POLL_SECS = 15
@@ -172,14 +173,12 @@ def blocking(root: Path, rows: list[dict] | None = None) -> list[dict]:
     now = time.time()
     return [
         b for b in store.blocks(root)
-        if open_at & {(b["repo"], b["base"]), (b["repo"], None)} and float(b.get("retry_at") or 0) > now
+        if open_at & {(b["repo"], b["base"]), (b["repo"], None)} and block_now([b], b["repo"], b["base"], now)
     ]  # fmt: skip
 
 
 def needs_rows(root: Path) -> list[dict]:
     """`orch pull-requests needs --json`: one row per check that blocks the queue (contracts/needs.schema.json)."""
-    from .runner import block_text
-
     out = []
     for b in blocking(root):
         key = re.sub(r"[^A-Za-z0-9_.:-]", ".", f"{b['repo']}:{b['base']}")[:180]
@@ -209,9 +208,10 @@ def _key(root: Path, tid: str) -> str:
         return tid
 
 
-def _show(row: dict, root: Path | None = None) -> str:
+def _show(row: dict, root: Path | None = None, why: str | None = None) -> str:
+    """One line of the list. why: the picture's words for an entry that waits, else the entry's own."""
     t = f"  [{_key(root, row['ticket']) if root else row['ticket']}]" if row.get("ticket") else ""
-    return f"{row['state']:8} {row['url']}{t}  {row.get('why') or ''}"
+    return f"{row['state']:8} {row['url']}{t}  {why or row.get('why') or ''}"
 
 
 def _merged_on_github(root: Path, url: str) -> None:
@@ -256,7 +256,8 @@ def _wait(root: Path, url: str, max_wait: float, json_out: bool) -> int:
         if not runner_alive(root):
             start_runner(root)
         if time.monotonic() > end:
-            print(f"{url} still waits in the merge queue ({row.get('why')}); stopped waiting.")
+            why = next((p["why"] for p in picture(root, runner_alive(root)) if p["url"] == url), "")
+            print(f"{url} still waits in the merge queue ({why or row.get('why')}); stopped waiting.")
             return 1
         time.sleep(POLL_SECS)
 
@@ -524,19 +525,24 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.sub == "list":
             rows = store.read(root)
-            stopped = blocking(root, rows)
+            stopped, alive = blocking(root, rows), runner_alive(root)
+            waits = picture(root, alive, rows)
             if args.json:
-                print(
-                    json.dumps({"entries": rows, "running": runner_alive(root), "blocked": stopped}, indent=1)
-                )
+                got = {"entries": rows, "running": alive, "blocked": stopped, "waits": waits}
+                print(json.dumps(got, indent=1))
             elif not rows:
                 print("The merge queue is empty.")
             else:  # what waits, and the last 50 that ended (the file keeps more for the audit)
-                from .runner import block_text
-
+                why = {p["url"]: p["why"] for p in waits}
                 done = [x for x in rows if x.get("state") in FINISHED]
                 shown = done[-50:] + [x for x in rows if x.get("state") not in FINISHED]
-                print("\n".join(_show(x, root) for x in rows if x in shown))
+                print(
+                    "\n".join(
+                        _show(x, root, None if x.get("state") in FINISHED else why.get(x["url"]))
+                        for x in rows
+                        if x in shown
+                    )
+                )
                 for b in stopped:  # last, where it is seen first in a terminal (ORCH-3947)
                     print(f"{b['repo']}: {block_text(b)[0].upper()}{block_text(b)[1:]}.")
             return 0

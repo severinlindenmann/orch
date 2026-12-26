@@ -18,8 +18,9 @@
 
 What it put in line is remembered per commit in `switch.json`, so a pull request that left the queue (checks
 failed, a conflict, no room in the write limit) is not put back every minute: a new commit puts it back at once;
-the same commit only after RETRY_SECS, while none of its checks failed, at most TRIES times. Turning the switch
-off and on again starts over.
+the same commit only after RETRY_SECS, while none of its checks failed, at most TRIES times. How often is counted on
+the entry itself (`rounds` in `queue.json`, next to its `tries`); `switch.json` only keeps what was seen (ORCH-4929).
+Turning the switch off and on again starts over.
 """
 
 from __future__ import annotations
@@ -116,6 +117,13 @@ def _write_seen(root: Path, seen: dict) -> None:
     procs.replace(tmp, _seen_file(root))
 
 
+def _rounds(rows: list[dict]) -> dict[str, int]:
+    """{pull request: how often this pass put its commit in line}, from its newest entry that says so."""
+    from .runner import pr_key
+
+    return {k: int(r["rounds"]) for r in rows if r.get("rounds") and (k := pr_key(r.get("url") or ""))}
+
+
 def _newest_rows(rows: list[dict]) -> dict[str, dict]:
     from .runner import pr_key
 
@@ -135,7 +143,8 @@ def tend(root: Path, gh, clock=time.time, log=print, start=None) -> dict:
 
     from .runner import _release_fix, admit, merge_cards, move_clicked_up, pr_key
 
-    queue = _newest_rows(store.read(root))
+    entries = store.read(root)
+    queue, counted = _newest_rows(entries), _rounds(entries)
     queued = {r.get("ticket") for r in queue.values()}
 
     def mine(row: dict) -> bool:
@@ -198,15 +207,15 @@ def tend(root: Path, gh, clock=time.time, log=print, start=None) -> dict:
                 continue
             if row and row.get("state") not in FINISHED:
                 continue  # in line or being checked
-            prev = seen.get(k) or {}
-            why = _why_cached(cache.get(k), prev, now)  # this round's poll said enough: no GitHub read
+            prev, put = seen.get(k) or {}, counted.get(k, 0)
+            why = _why_cached(cache.get(k), prev, put, now)  # this round's poll said enough: no GitHub read
             v = None if why else gh.pr(url)
             if why:
                 pass
             elif v is None:
                 why = GONE
             else:
-                why = _why_not(v, prev, now)
+                why = _why_not(v, prev, put, now)
                 if why is None and prev.get("head") == v["headRefOid"] and gh.own_checks_failed(url):
                     why = FAILED_HERE
                     seen[k] = {**prev, "failed_at": now}  # read again at GitHub after RETRY_SECS at the most
@@ -222,12 +231,13 @@ def tend(root: Path, gh, clock=time.time, log=print, start=None) -> dict:
                 _skip(root, out, seen, t, on, url, k, log, str(e))
                 continue
             head = v["headRefOid"]
-            tries = prev.get("tries", 0) + 1 if prev.get("head") == head else 1
+            rounds = put + 1 if prev.get("head") == head else 1
             by = BY if on else BY_STOPPED
             fix = _release_fix(root, t["id"])  # a release keeper's red-run fix goes first (ORCH-1023)
             # linked on two tickets: queued once
-            queue[k], _ = store.add(root, url, t["id"], by, first=fix, **got)
-            seen[k] = {"head": head, "tries": tries, "at": now, "ticket": t["id"]}
+            queue[k], _ = store.add(root, url, t["id"], by, first=fix, rounds=rounds, **got)
+            counted[k] = rounds
+            seen[k] = {"head": head, "at": now, "ticket": t["id"]}
             out["added"].append(url)
             if on:
                 log(f"Merge when green on {t.get('key') or t['id']}: {url} is in the merge queue.")
@@ -263,7 +273,7 @@ def _say(root: Path, t: dict, url: str, why: str, log) -> None:
         tickets.note_history(root, t["id"], BY, text)
 
 
-def _why_cached(c: dict | None, prev: dict, now: float) -> str | None:
+def _why_cached(c: dict | None, prev: dict, rounds: int, now: float) -> str | None:
     """Why it does not go in line, from this round's poll row alone (ORCH-3818), or None: then GitHub is read as
     before. Only the answers that cannot put it in line are taken from the row: not open, a draft, over the tries
     or too soon at the commit tried before, or a check still failed at the commit GitHub said failed less than
@@ -272,7 +282,7 @@ def _why_cached(c: dict | None, prev: dict, now: float) -> str | None:
     if not c:
         return None
     v = {"state": c.get("state"), "isDraft": c.get("draft") is True, "headRefOid": c["head_sha"]}
-    why = _why_not(v, prev, now)
+    why = _why_not(v, prev, rounds, now)
     if (
         why is None
         and prev.get("head") == c["head_sha"]
@@ -283,15 +293,15 @@ def _why_cached(c: dict | None, prev: dict, now: float) -> str | None:
     return why
 
 
-def _why_not(v: dict, prev: dict, now: float) -> str | None:
-    """Why this pull request does not go in line now, or None. "draft" is told apart (it resets the memory)."""
+def _why_not(v: dict, prev: dict, rounds: int, now: float) -> str | None:
+    """Why this pull request does not go in line now, or None. rounds: how often this commit was put in line. "draft" is told apart (it resets the memory)."""
     if v.get("state") != "OPEN":
         return "not open"
     if v.get("isDraft") is not False:
         return "draft"
     if not prev or prev.get("head") != v["headRefOid"]:
         return None  # new, or a new commit
-    if prev.get("tries", 0) >= TRIES:
+    if rounds >= TRIES:
         return (
             f"it left the merge queue {TRIES} times at this commit: push again, or turn the switch off and on"
         )

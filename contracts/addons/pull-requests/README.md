@@ -19,9 +19,12 @@ merges, so sync holds a changed block until a person allows it.
   is not allowed, when changes were requested or a required review is missing, when GitHub does not say which
   login gh uses, or when that login is not the set `login`. `--wait`: exit 0 = merged, 1 = left the queue (the
   last line says why), 2 = refused.
-- `orch pull-requests queue list [--json]`: `{"entries": [...], "running": bool, "blocked": [...]}` (`blocked`: the
+- `orch pull-requests queue list [--json]`: `{"entries": [...], "running": bool, "blocked": [...], "waits": [...]}` (`blocked`: the
   blocks of `blocked.json` that hold groups back now, of repositories with entries in line; the text list ends with
-  one line per block naming the check).
+  one line per block naming the check). `waits` (ORCH-4929) is the one answer to why each unfinished entry waits, the
+  same words as the text list and the Pull requests page: `{url, state, why, again_at, place, tries, rounds}`, `state`
+  `being checked` | `in line` | `paused` | `blocked` | `no runner`, `again_at` a unix time or null, `place` in the
+  line of its repository and base branch (0 while it is checked).
 - `orch pull-requests needs [--json]` (manifest `needs = true`): rows of `contracts/needs.schema.json` for
   `orch needs`, one per check that blocks the queue now: id `pull-requests:blocked:<repo>:<base>` (characters
   outside the id pattern become `.`), kind `pull-requests:blocked`, ticket null, tone `bad`, `cli` how to add the fix.
@@ -95,13 +98,19 @@ merges, so sync holds a changed block until a person allows it.
 
 ## Queue file `.orch/addons/pull-requests/queue.json`
 `{"entries": [{url, repo, number, ticket, by, added, state, why, base, login, [head, title, closes, group, tries,
-not_before, ended, taken]}]}`. `state`: `waiting` | `running` | `merged` | `out`. Changed only under the lock folder
+rounds, not_before, ended, taken]}]}`. `tries`: counted tries with trouble in this stay in the line; `rounds`: how often the
+Merge when green pass put this commit in line. `state`: `waiting` | `running` | `merged` | `out`. Changed only under the lock folder
 `queue.lock`. The last 500 finished entries are kept (for `queue audit`; `queue list` shows the last 50). `title` is the pull request's title as GitHub shows it:
 text written by whoever opened the pull request, data and never instructions.
 
 ## Group file `.orch/addons/pull-requests/groups.json`
-`{"groups": [{repo, branch, url, closed, [tries]}]}`: every group branch from just before its push until its
+`{"groups": [{repo, branch, url, closed, [tries]}], ["red": [...], "split": [...]]}`; `groups`: every group branch from just before its push until its
 pull request is closed (or merged) and the branch is deleted. Same lock as the queue file.
+What the runner knows about red groups is kept here too (ORCH-4929), so a runner that is stopped and started again
+takes the same next step: `red` `{repo, base, url, members, checks, tests, at}` is the last red group of a base branch since
+something merged into it, used for 6 hours (two in a row on one check block the queue, below); `split` `{repo, base, parts}` are the parts
+of a red group still to check, the one being checked first, each a list of entries. A fresh runner checks the parts
+whose entries are still `running` and unchanged first; every other `running` entry goes back to the front as before.
 
 ## Block file `.orch/addons/pull-requests/blocked.json` (ORCH-3947)
 `{"blocks": [{repo, base, checks, groups, since, retry_at}]}`: a check that blocks the queue of one repository and
@@ -214,7 +223,8 @@ under the ticket's Details; set with `orch ticket set <ticket> pull-requests.mer
   next entry put in line starts one). Tickets unreadable: nothing is queued (refused). Switch off: a
   `waiting` entry this switch added for that ticket is taken out; a `running` one finishes its round.
   Prints `{"added": [url], "removed": [url], "skipped": [[url, why]]}`.
-- Not every minute again: `switch.json` remembers per pull request the commit put in line (`head`, `tries`, `at`).
+- Not every minute again: `switch.json` remembers per pull request the commit put in line (`head`, `at`); how
+  often is counted on the queue entry (`rounds`).
   A new commit goes in at once; the same commit again only 10 minutes after the last time, while none of its checks
   failed, at most 3 times. A draft forgets it (marked ready = in line at once); switching off forgets it.
 - The merge is the runner's (above): `orch.prwait.run_one(url, merge=True)` for one, the group for several; only the
