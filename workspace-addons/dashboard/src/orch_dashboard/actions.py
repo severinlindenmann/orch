@@ -3780,7 +3780,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         if not session:  # watch-only: what the person has seen is the person's
             raise NeedsPerson(SIGNIN)
         try:
-            return 200, "", {"seen": ticketpins.set_seen(root, args.get("seen"))}
+            return 200, "", {"seen": ticketpins.set_seen(root, args.get("seen"), args.get("back") is True)}
         except ticketpins.BadSeen as e:
             raise BadRequest(str(e)) from None
     if op in (

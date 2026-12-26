@@ -54,8 +54,9 @@ def read(root: Path) -> dict[str, str]:
     return {k: v for k, v in seen.items() if TID.fullmatch(k) and _time(v)} if isinstance(seen, dict) else {}
 
 
-def set_seen(root: Path, changes) -> dict[str, str]:
-    """{ticket id: time, or None to forget it (Undo)}; returns what is kept now."""
+def set_seen(root: Path, changes, back: bool = False) -> dict[str, str]:
+    """{ticket id: time, or None to forget it}; returns what is kept now. A time only moves forward (a browser tab
+    left open knows an older one), except with `back`: the person pressed Undo."""
     if not isinstance(changes, dict) or not changes or len(changes) > KEEP:
         raise BadSeen("Say which tickets were seen.")
     for tid, at in changes.items():
@@ -64,7 +65,9 @@ def set_seen(root: Path, changes) -> dict[str, str]:
     with _LOCK:
         d = read(root)
         for tid, at in changes.items():
-            d.pop(tid, None)
+            was = d.pop(tid, None)
+            if at is not None and was and not back and _when(was) > _when(at):
+                at = was
             if at is not None:
                 d[tid] = at  # newest last
         d = dict(list(d.items())[-KEEP:])

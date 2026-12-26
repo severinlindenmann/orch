@@ -103,7 +103,7 @@ async function pinnedGotIt(t) {
   if (!await ok) { window.orch.toast('That was not saved. Try again.', 'error'); render(); return; }
   const toast = window.orch.toast('Off Home. It stays in Tickets › Pinned.', 'ok');
   const undo = h('button', {type:'button', className:'btn ghost sm', 'data-action':'undo-seen'}, 'Undo');
-  undo.addEventListener('click', async () => { toast.remove(); pinnedLooked.delete(t.id); await act('ticket.seen', {ticket:t.id, seen:{[t.id]:was}}); render(); });
+  undo.addEventListener('click', async () => { toast.remove(); pinnedLooked.delete(t.id); await act('ticket.seen', {ticket:t.id, seen:{[t.id]:was}, back:true}); render(); });
   if (toast?.querySelector) toastAction(toast, undo);
 }
 

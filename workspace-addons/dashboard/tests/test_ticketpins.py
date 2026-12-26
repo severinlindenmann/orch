@@ -32,6 +32,12 @@ def test_seen_is_kept_forgotten_and_a_broken_file_is_empty(tmp_path):
         assert ticketpins.read(tmp_path) == {}
 
 
+def test_an_older_tab_never_moves_it_back_only_undo_does(tmp_path):
+    ticketpins.set_seen(tmp_path, {T1: LATER})
+    assert ticketpins.set_seen(tmp_path, {T1: AT}) == {T1: LATER}
+    assert ticketpins.set_seen(tmp_path, {T1: AT}, back=True) == {T1: AT}
+
+
 @pytest.mark.parametrize(
     "bad", [None, {}, [], {"../x": AT}, {T1: "soon"}, {T1: "2026-12-20T10:00:00"}, {T1: 5}]
 )
