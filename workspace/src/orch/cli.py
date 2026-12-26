@@ -140,6 +140,9 @@ def _find_root() -> Path:
     return env
 
 
+_DIR_WORDS = ("--dir", "--di", "--d")
+
+
 def _addon_dir_root(rest: list[str], root: Path) -> Path:
     """The workspace an add-on command names with its own --dir (before a lone `--`), when that folder is a
     workspace (it has .orch/); else `root`. Without it, `orch dashboard --dir <ws> status` run outside the
@@ -151,7 +154,7 @@ def _addon_dir_root(rest: list[str], root: Path) -> Path:
         # the add-ons' parsers take a short form too (--di <ws>): the checks must see the same workspace
         # the add-on will use (ORCH-5414)
         name, eq, value = a.partition("=")
-        if name not in ("--dir", "--di", "--d"):
+        if name not in _DIR_WORDS:
             continue
         if eq:
             found = value
@@ -165,6 +168,31 @@ def _addon_dir_root(rest: list[str], root: Path) -> Path:
         return root
     # a folder inside a workspace is that workspace (some add-ons search upwards for .orch/)
     return next((p for p in (d, *d.parents) if (p / ".orch").is_dir()), root)
+
+
+def _one_folder(rest: list[str], root: Path) -> list[str]:
+    """An add-on's line with the --dir in front of its command as the one full path that was checked
+    (_addon_dir_root). The program runs in the workspace, not where the person typed: a relative folder
+    would be another one there (ORCH-5506). A --dir behind the command alone is the command's own."""
+    head = rest[: rest.index("--")] if "--" in rest else rest
+    at = [i for i, a in enumerate(head) if a.partition("=")[0] in _DIR_WORDS]
+    if not at or any(not a.startswith("-") for a in head[: at[0]]):
+        return rest
+    if len(at) > 1:
+        raise Refused("Give --dir once: the folder of one workspace, in front of the command.")
+    i = at[0]
+    _, eq, value = head[i].partition("=")
+    after = i + 1 if eq else i + 2
+    value = value if eq else "".join(head[i + 1 : after])
+    if not value:
+        return rest  # the add-on says what is missing
+    try:
+        d = Path(value).expanduser().resolve()
+    except (OSError, RuntimeError):
+        return rest
+    if root.resolve() in (d, *d.parents):
+        d = root.resolve()
+    return [*rest[:i], "--dir", str(d), *rest[after:]]
 
 
 def _copies_folders() -> list[Path]:
@@ -3384,7 +3412,7 @@ def _main(argv: list[str] | None, watchdog) -> int:
             and argv[0] not in parser._subparsers._group_actions[0].choices
         ):
             if argv[0] in addons.active(root) or argv[0] in addons.discover():
-                code = addons.dispatch(root, argv[0], argv[1:])
+                code = addons.dispatch(root, argv[0], _one_folder(argv[1:], root))
                 if code == 2:  # refused by the add-on's own program, which printed why
                     refusals.count(root, argv[0], None)  # its next word may be the person's
                 return code
