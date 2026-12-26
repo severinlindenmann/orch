@@ -782,6 +782,7 @@ async fn deploy_inner(
     drop(test_res);
     let mut port = 0;
     let mut _port_res = None;
+    // the variables the new version was started with (ORCH-5665): looked at again at the switch
     let mut started_env = None;
     if m.stack != "static" {
         let r = reserve_port(st).await?;
@@ -836,11 +837,6 @@ async fn deploy_inner(
             "The app was stopped while this deploy ran, so it stays stopped. Deploy again to start it.",
         ));
     }
-    if started_env.is_some_and(|e| crate::appenv::for_process(&st.cfg, name) != Ok(e)) {
-        return Err(ApiError::conflict(
-            "The app's variables were changed while this deploy ran. Deploy again.",
-        ));
-    }
     // settings changed during the build (link, reach, expiry) are the base for the new row
     let existing = current.as_ref();
     std::fs::create_dir_all(&data_dir)?;
@@ -893,6 +889,15 @@ async fn deploy_inner(
     st.sleep.sleeping.lock().unwrap().remove(name);
     st.sleep.cooldown.lock().unwrap().remove(name);
     touch(st, name);
+    // ORCH-5665: the variables were changed while the new version started and passed its health check (that
+    // change restarted the old one). The new version restarts once, still under the app lock, so it never
+    // goes on with values that were replaced or removed.
+    let changed = started_env.is_some_and(|e| crate::appenv::for_process(&st.cfg, name) != Ok(e));
+    let restarted = if changed {
+        start_existing(st, &row).await
+    } else {
+        Ok("running")
+    };
     // the new version is live: stopping and removing the old one needs only the name lock
     drop(_g);
     if let Some(o) = old_proc {
@@ -917,11 +922,18 @@ async fn deploy_inner(
     // files of older versions in S3 go; the new version's big files move in the background (ORCH-4026)
     let _ = db::s3_drop(&st.db.lock().unwrap(), "app", name, Some(&row.code_dir));
     crate::bigfiles::nudge(st);
+    // Never an error from here on: the switch happened, and an error makes the caller remove this version's
+    // files. A restart that could not be saved (rare: the row was written a moment ago) left the new version
+    // running as it was started; the operator's log says so.
+    let status = restarted.unwrap_or_else(|e| {
+        tracing::error!(app = %name, "variables changed during the deploy, but the restart was not saved: {}", e.message);
+        "running"
+    });
     Ok(json!({
         "name": name,
         "url": app_url(st, &m.reach, name, &w.id),
         "stable_url": stable_url(st, &row),
-        "status": "running",
+        "status": status,
         "expires_at": expires_at,
         "view_token": view_token,
     }))

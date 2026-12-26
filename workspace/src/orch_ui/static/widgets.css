@@ -4649,6 +4649,9 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .show-menu>summary[data-hiding]>.ic-wrap .ic,.show-menu>summary[data-hiding]>.ic{color:var(--brand)}
 .show-menu>.show-pop{left:auto;right:0;z-index:60;gap:var(--s1);width:calc(var(--s9)*5);max-width:calc(100vw - var(--s6));padding:var(--s3)}
 .show-pop .eyebrow,.show-pop .show-note{margin:0}
+/* Phone (ORCH-5733): the button stands at the left of its row, so a menu hung on its right edge left the screen; like the
+   state menu it hangs on the left edge, and moves with its button when the page scrolls. */
+@media (max-width:720px){.show-menu>.show-pop{left:0;right:auto;max-width:calc(100vw - var(--s4)*2)}}
 /* State menu (ORCH-4564): a quiet button that says whether a feature runs ("Auto Review: On", a dot that is green while on)
    and opens its switches in place; the rows are ordinary .card-row lines. */
 .state-menu{flex:none}
@@ -4681,8 +4684,9 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .space-icon{display:inline-grid;place-items:center;flex:none;width:var(--s7);height:var(--s7);border-radius:var(--r2);background:var(--surface-2);border:1px solid var(--border);font-size:20px;line-height:1;color:var(--text-muted)}
 .space-icon.sm{width:var(--s6);height:var(--s6);font-size:16px}
 .space-date{max-width:calc(var(--s9)*3)}
-.nav-sub{display:grid;margin:0 0 var(--s1) var(--s4);padding-left:var(--s2);border-left:1px solid var(--border)}
+.nav-sub{display:grid;grid-template-columns:minmax(0,1fr);margin:0 0 var(--s1) var(--s4);padding-left:var(--s2);border-left:1px solid var(--border)}
 .nav-sub-item{min-height:var(--s6);padding-block:var(--s1);gap:var(--s2);font-size:13px}
+.nav-sub-item .nav-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:720px){.nav-sub-item{min-height:var(--touch)}}
 .nav-sub-ic{width:16px;text-align:center;font-size:13px;line-height:16px}
 .shell:is([data-side=rail],[data-live-rail]) .nav-sub{display:none}

@@ -47,7 +47,7 @@ def setting(root: Path) -> str | None:
     try:
         import tomllib
 
-        t = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8")).get("usage", {})
+        t = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8-sig")).get("usage", {})
     except (OSError, ValueError, ImportError):
         return None
     v = t.get("route") if isinstance(t, dict) else None

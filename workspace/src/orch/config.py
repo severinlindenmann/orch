@@ -1114,6 +1114,18 @@ def set_dispatcher(root: Path, value: bool, by: str | None = None) -> bool:
     return value
 
 
+def manager_on(root: Path | None) -> bool:
+    """[manager] on (default off): the Manager looks after its tasks by itself (managerservice)."""
+    if root is None:
+        return False
+    return file_switch(root, "manager", "on", False) is True
+
+
+def set_manager(root: Path, value: bool) -> bool:
+    set_key(root, "manager", "on", value)
+    return value
+
+
 def dispatcher_helpers(root: Path | None) -> int:
     """The budget start's number of helpers: since ORCH-4530 the one number, Helpers working at once
     (auto_max). Kept so `orch config get/set workflow.dispatcher_helpers` still answers."""

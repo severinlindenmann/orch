@@ -139,6 +139,7 @@ TEST_TIMEOUT_H = 4  # dispatched runs that have not finished after this: say it 
 TEST_BRANCH = "release-test/"
 KEEP_STAGED = 2  # newest prepared programs kept per server (rollback)
 PASSED = ("SUCCESS", "SKIPPED", "NEUTRAL")
+NOT_YET = ("PENDING", "EXPECTED")  # a commit status that has not reported: waited for, never a failed check
 DONE = {"done", "dropped", "wontdo", "archived"}
 STATE_MAX = 4 * 1024 * 1024  # a larger state is not read
 STATE_ROOM = 512 * 1024  # written at most (ORCH-6068: always less than what is read)
@@ -477,7 +478,7 @@ def checks_green(rollup, ignore=frozenset()) -> str:
     for _, c in last.values():
         if "state" in c and "status" not in c:
             word = c.get("state")
-            if word == "PENDING":
+            if word in NOT_YET:
                 state = "pending" if state == "green" else state
                 continue
         elif c.get("status") != "COMPLETED":
@@ -507,7 +508,7 @@ def _newest_failed(rollup, ignore=frozenset()) -> list[dict]:
     out = []
     for _, c in last.values():
         word = c.get("conclusion") if "status" in c else c.get("state")
-        if c.get("status") in (None, "COMPLETED") and word not in PASSED and word not in (None, "PENDING"):
+        if c.get("status") in (None, "COMPLETED") and word not in PASSED and word not in (None, *NOT_YET):
             out.append(c)
     return out
 
@@ -543,7 +544,7 @@ def not_reported(rollup, names) -> list[str]:
     for name in names:
         c = last.get(name, ("", None))[1]
         done = c is not None and (
-            c.get("state") not in (None, "PENDING", "EXPECTED")
+            c.get("state") not in (None, *NOT_YET)
             if "state" in c and "status" not in c
             else c.get("status") == "COMPLETED"
         )
@@ -554,11 +555,11 @@ def not_reported(rollup, names) -> list[str]:
 
 def failed_checks(rollup, ignore=frozenset()) -> list[str]:
     out = []
-    for c in rollup or []:
+    for c in _newest_failed(rollup, ignore):  # an older failed try of a check that passed since is no red
         if _ignored(c, ignore):
             continue
         word = c.get("conclusion") if "status" in c else c.get("state")
-        if (c.get("status") in (None, "COMPLETED")) and word not in PASSED and word not in (None, "PENDING"):
+        if (c.get("status") in (None, "COMPLETED")) and word not in PASSED and word not in (None, *NOT_YET):
             out.append(str(c.get("name") or c.get("context") or "?"))
     return sorted(set(out))
 
@@ -1741,9 +1742,11 @@ class World:
         d0 = self.cfg.stage_dir
         if self.sim is not None or self.dry or not d0.is_dir():
             return
+        # a fix release is numbered 33.1: its folder counts too, newer than release 33's
+        name = re.compile(rf"{re.escape(part)}-r(\d+)(?:\.(\d+))?")
         mine = sorted(
-            (d for d in d0.iterdir() if d.is_dir() and re.fullmatch(rf"{re.escape(part)}-r(\d+)", d.name)),
-            key=lambda d: int(d.name.rsplit("-r", 1)[1]),
+            (d for d in d0.iterdir() if d.is_dir() and name.fullmatch(d.name)),
+            key=lambda d: tuple(int(x or 0) for x in name.fullmatch(d.name).groups()),
             reverse=True,
         )
         for d in mine[KEEP_STAGED:]:
@@ -3562,6 +3565,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
     if sec_holds:
         return out + ["waits for every security OK: " + ", ".join(sec_holds)]
     nums = {int(m[1]) for u in un if (m := re.search(r"#(\d+)", u["subject"]))}
+    nums |= set(queue_member_numbers(un))  # a queue group's merge names the group; the label is on a member
     urgent = sorted(nums & w.urgent())
     last = w.last_release_at()  # only a merged release moves the pace; a blocked or red try does not
     gap_h = (now() - last).total_seconds() / 3600 if last else 999

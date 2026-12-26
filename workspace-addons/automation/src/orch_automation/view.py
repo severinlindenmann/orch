@@ -436,7 +436,9 @@ def _last_cell(t: dict, last: datetime | None, runs: list[dict]) -> tuple[str, b
         start, end, _mins, crashed = helper
         if end is None:
             return f"Running \u00b7 since {start.astimezone():%a %H:%M}", False
-        return f"{'Stopped' if crashed else 'Done'} \u00b7 {end.astimezone():%a %H:%M}", crashed
+        # stopped without an error (its time limit): only automation's line for this start, written just before it, says so
+        stopped = line_at and line_at >= start - timedelta(minutes=5) and mine[-1]["exit"] != 0
+        return f"{'Stopped' if crashed or stopped else 'Done'} \u00b7 {end.astimezone():%a %H:%M}", crashed
     result = _last_result(runs, t["id"])
     if result:
         return result, mine[-1].get("crashed") is True

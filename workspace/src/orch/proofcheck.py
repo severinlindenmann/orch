@@ -154,7 +154,9 @@ def _has(proof: str, ticket: dict, prs: list[str], pics: dict) -> str:
     if proof == "pull request":
         return "shown" if prs else "missing"
     if proof in ("tests", "check"):
-        return "shown" if "command" in types else "missing"
+        # a run recorded as failed (`orch check record --exit 1`) shows no result; one without an exit counts
+        ran = [e for e in evs if e.get("type") == "command"]
+        return "shown" if any(e.get("exit") in (None, 0) for e in ran) else "missing"
     if proof == "pictures":
         if pics["results"]:
             return "shown"

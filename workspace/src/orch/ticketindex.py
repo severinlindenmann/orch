@@ -33,7 +33,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-VERSION = 14  # a changed row or entry shape rebuilds the index (13: started, 14: stands)
+VERSION = 15  # a changed row or entry shape rebuilds the index (13: started, 14: stands or conversations, 15: both)
 NOTE_HEAD = 200
 _STAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")  # as orch writes times
 _FILE_RE = re.compile(r"^(t_.*)\.json$", re.S)  # as tickets.list_all globs: t_*.json
@@ -202,7 +202,7 @@ def done_at(t: dict):
 
 def _row(t: dict) -> dict:
     """The index row of one parsed ticket file."""
-    from orch import standing, tickets
+    from orch import standing, tickets, usage
 
     steps = [x for x in t.get("checklist") or [] if isinstance(x, dict)]
     stamps = [h["at"] for h in t.get("history") or [] if isinstance(h, dict) and isinstance(h.get("at"), str)]
@@ -259,6 +259,8 @@ def _row(t: dict) -> dict:
         "note_head": note[:NOTE_HEAD] if isinstance(note, str) else None,
         "done_at": done_at(t),  # the Tickets page's Done order and "since" filter (ORCH-3569)
         "closed_at": t.get("closed_at"),
+        # who shares a conversation's cost and time (ORCH-5544)
+        "conversations": [sid for _, sid in usage._conversations(t)],
     }
 
 
@@ -311,13 +313,16 @@ def _read_index(root: Path) -> dict:
 
 
 def _write_index(root: Path, files: dict) -> None:
+    from orch import statefile
+    from orch.errors import Refused
+
     p = index_path(root)
     tmp = p.with_name(f"{p.name}.{secrets.token_hex(4)}.tmp")
     try:
-        p.parent.mkdir(parents=True, exist_ok=True)
+        statefile.make_folder(root, p.parent)  # never the workspace itself: it may have been moved away
         tmp.write_text(json.dumps({"version": VERSION, "files": files}, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, p)  # never procs.replace: a reader holding the index on Windows must not stall a list
-    except OSError:
+    except (OSError, Refused):
         pass  # best effort (a busy or read-only file): the next call reads the changed files again
     finally:
         try:

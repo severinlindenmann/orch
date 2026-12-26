@@ -86,7 +86,7 @@ ONLY_KEYS_WHY = "this workspace starts helpers only on its API keys"
 def only_keys(root: Path) -> bool:
     """[usage] only_keys in .orch/config.toml: true = helpers here never start on a subscription (ORCH-4314)."""
     try:
-        text = (root / ".orch" / "config.toml").read_text(encoding="utf-8")
+        text = (root / ".orch" / "config.toml").read_text(encoding="utf-8-sig")
     except OSError:
         return False
     try:
@@ -110,7 +110,7 @@ def gateway_policy(root: Path) -> str | None:
     try:
         import tomllib
 
-        v = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8")).get("usage", {})
+        v = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8-sig")).get("usage", {})
     except (OSError, ValueError, ImportError):
         return None
     p = v.get("gateway_policy") if isinstance(v, dict) else None
@@ -986,6 +986,15 @@ def _shown(routes: dict, since: str) -> dict:
     }
 
 
+def _starts_anyway(req: dict) -> bool:
+    """A person's own start: the core goes on with the note "Started anyway" and holds nothing (the core's one
+    person check, runs._ask_addons), so the ticket is not one that waits. An automatic start is held."""
+    from orch import brake  # the core, imported when used (Usage starts fast)
+
+    by = req.get("by")
+    return isinstance(by, str) and brake.is_person(by)
+
+
 def _hold(
     root: Path,
     kind: str,
@@ -1010,7 +1019,9 @@ def _hold(
         mine = routes.get(route) or {}
         tickets = list(mine.get("tickets", []))
         tid = req.get("ticket")
-        if isinstance(tid, str) and tid not in tickets:
+        if isinstance(tid, str) and _starts_anyway(req):
+            tickets = [t for t in tickets if t != tid]  # ORCH-5370: its helper works, so it does not wait
+        elif isinstance(tid, str) and tid not in tickets:
             tickets.append(tid)
         routes[route] = {**entry, "tickets": tickets[-50:]}
         data[kind] = _shown(routes, cur.get("since") if cur else switching._iso(at))

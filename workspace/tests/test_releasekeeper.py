@@ -392,6 +392,60 @@ def test_deploy_go_opens_a_helper_ticket(tmp_path, capsys):
     assert out["did"] == ["ticket:Deploy release 31 relay to production"] and out["state"]["deploy"] is None
 
 
+# ---- ORCH-5156: a check's older failed try does not count once its newest try passed
+
+
+def _check(name, conclusion, started, run_id):
+    return {
+        "name": name,
+        "status": "COMPLETED",
+        "conclusion": conclusion,
+        "startedAt": started,
+        "detailsUrl": RUN_URL.format(run_id),
+    }
+
+
+OLD_RED = _check("flaky", "FAILURE", "2026-11-17T01:00:00Z", 11)
+NEW_GREEN = _check("flaky", "SUCCESS", "2026-11-17T02:00:00Z", 11)
+
+
+def test_failed_checks_reads_the_newest_try_of_each_check():
+    assert rk.checks_green([OLD_RED, NEW_GREEN, ROLLUP_DONE]) == "green"
+    assert rk.failed_checks([OLD_RED, NEW_GREEN, ROLLUP_DONE]) == []
+    assert rk.failed_checks([NEW_GREEN, OLD_RED, ROLLUP_DONE]) == []  # whatever the order
+    still = _check("broken", "FAILURE", "2026-11-17T02:00:00Z", 12)
+    assert rk.failed_checks([OLD_RED, NEW_GREEN, still]) == ["broken"]
+
+
+def test_the_red_ticket_names_only_the_checks_that_are_still_red(tmp_path, capsys):
+    """A flaky check went green on its second try, another one stayed red: the ticket (and the exception
+    the keeper records for a linked fix) named both."""
+    still = _check("broken", "FAILURE", "2026-11-17T02:00:00Z", 12)
+    st = {"release": dict(gate(), reran={"runs": ["11", "12"], "at": "2000-01-01T00:00:00Z"})}
+    out = go(
+        tmp_path,
+        capsys,
+        state=st,
+        open_release={"number": 9031},
+        prs=pr(checks=[OLD_RED, NEW_GREEN, still, ROLLUP_DONE]),
+        heads={"develop": DEV, "main": MAIN, "unreleased": UN3},
+    )
+    assert out["did"] == ["ticket:Release 31 checks are red: broken"]
+
+
+def test_a_release_merged_after_a_green_second_try_has_no_proof_gap(tmp_path, capsys):
+    """Merged while the keeper still watched its checks: "red checks with no recorded exception: flaky" was
+    written on the role ticket although the check's newest try had passed."""
+    out = go(
+        tmp_path,
+        capsys,
+        state={"release": gate()},
+        open_release=None,
+        prs=pr("MERGED", checks=[OLD_RED, NEW_GREEN, ROLLUP_DONE]),
+    )
+    assert not any("no recorded exception" in text for text in out["did"] + out["lines"]), out
+
+
 def test_a_release_the_keeper_did_not_cut_is_only_watched(tmp_path, capsys):
     out = go(tmp_path, capsys, open_release={"number": 1095})
     assert out["did"] == [] and "watching only" in out["lines"][0]
@@ -420,6 +474,13 @@ def test_a_release_the_keeper_did_not_cut_is_only_watched(tmp_path, capsys):
         (
             [
                 {"context": "x", "state": "PENDING"},
+                {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            ],
+            "pending",
+        ),
+        (  # ORCH-5068: a status GitHub still expects has not failed (not_reported reads it the same way)
+            [
+                {"context": "x", "state": "EXPECTED"},
                 {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
             ],
             "pending",
@@ -3471,3 +3532,14 @@ def test_a_refusal_is_forgotten_once_the_checks_run_again(tmp_path):
     busy = [{"name": "t", "status": "IN_PROGRESS"}, ROLLUP_DONE]
     out = go(tmp_path, state=state, open_release={"number": 9031}, prs=pr(checks=busy))
     assert "card_error" not in out["state"]["release"]
+
+
+def test_a_status_github_still_expects_is_not_a_failed_check():
+    """ORCH-5068: an expected status counted as red: the release's failed jobs were run again and a fix
+    ticket opened for a check that had not reported yet."""
+    rollup = [
+        {"context": "x", "state": "EXPECTED", "targetUrl": "https://github.com/o/r/actions/runs/7"},
+        {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
+    ]
+    assert rk.failed_checks(rollup) == []
+    assert rk.failed_runs(rollup) == []

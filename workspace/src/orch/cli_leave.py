@@ -969,14 +969,16 @@ def _uninstall_text(root: Path, res: dict) -> str:
     return "\n".join(out)
 
 
-def _pass_text(res: dict) -> str:
+def _pass_text(res: dict, dry_run: bool = False) -> str:
     out = [*res["cleaned"]]
     for o in res["opened"]:
         out.append(f"opened {o['ticket']}: {o['title']}" if o["ticket"] else f"would open: {o['title']}")
     if res["hold"]:
         out.append(f"automatic helper starts {res['hold']} (disk {res['disk_free_gb']} GB free)")
+    count = f"{len(res['opened'])} ticket(s)"
+    tickets_part = f"{count} would open" if dry_run else f"{count} opened"
     out.append(
-        f"{len(res['problems'])} problem(s), {len(res['opened'])} ticket(s) opened, "
+        f"{len(res['problems'])} problem(s), {tickets_part}, "
         f"{len(res['kept'])} already open; disk {res['disk_free_gb']} GB free"
     )
     return "\n".join(out)
@@ -991,7 +993,7 @@ def _doctor_sub(args, root: Path) -> None:
         if args.simulate:
             sim = json.loads(Path(args.simulate).read_text(encoding="utf-8"))
         res = doctorpass.run_pass(root, sim=sim, apply=not args.dry_run, cleanup=not args.no_cleanup)
-        _out(args, res, _pass_text(res))
+        _out(args, res, _pass_text(res, args.dry_run))
     elif cmd == "soon":
         from orch import toolhold
 

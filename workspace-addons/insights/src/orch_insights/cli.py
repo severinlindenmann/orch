@@ -1,6 +1,7 @@
 """Serve, open, and manage the workspace's background Insights page."""
 
 import argparse
+import errno
 import json
 import signal
 import sys
@@ -19,9 +20,14 @@ def find_workspace(start):
 def _serve(args, root):
     try:
         server = make_server(root, args.port)
-    except OSError:
+    except OSError as error:
         if not args.auto_port:
-            raise
+            if error.errno != errno.EADDRINUSE:
+                raise
+            raise RuntimeError(
+                f"Port {args.port} is in use: the Insights page may already run here, or another program has it. "
+                "Open the page: orch insights open. Another port: orch insights serve --port <number>"
+            ) from None
         server = make_server(root, 0)
     if args.ready_file:
         service.write_ready(Path(args.ready_file), server.server_address[1])
@@ -53,11 +59,16 @@ def _manage(args, root):
         result = service.stop(root)
         data, message = {"stopped": result == "stopped", "note": result}, f"Insights: {result}."
     else:
-        current = service.running(root)
+        current = service.running(root, slow_ok=True)
         data = {"running": bool(current)}
         if current:
             data.update(pid=current["pid"], url=service.url(current["port"]))
+        busy = bool(current and current.get("slow"))
+        if busy:
+            data["busy"] = True
         message = f"Insights: {data['url']}" if current else "Insights is not running."
+        if busy:
+            message = "Insights is busy and does not answer. Try again, or first: orch insights stop"
     print(json.dumps(data) if args.json else message)
     return 1 if args.cmd == "status" and not data["running"] else 0
 
@@ -188,6 +199,11 @@ def main(argv=None):
     try:
         return _serve(args, root) if args.cmd == "serve" else _manage(args, root)
     except (RuntimeError, OSError) as error:
+        if isinstance(error, OSError):  # a full disk or quota: the start file answers it (ORCH-5423)
+            from orch.errors import disk_full
+
+            if disk_full(error):
+                raise
         if getattr(args, "json", False):
             print(json.dumps({"error": str(error)}))
         else:

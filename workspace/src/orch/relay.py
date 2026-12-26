@@ -7870,9 +7870,9 @@ def _files_room(root: Path, frm: str, size) -> bool:
     from orch import inbox_drop, inbox_sorted
 
     cap_n, cap_b = inbox_drop.LIMITS["workspace"]
-    day, n, total = tickets.now()[:10], 0, size if isinstance(size, int) else 0
+    day, n, total = tickets.local_day(), 0, size if isinstance(size, int) else 0
     for e in inbox_sorted.items(root):
-        if e.get("from") == frm and str(e.get("came_at"))[:10] == day and e.get("files"):
+        if e.get("from") == frm and e.get("files") and tickets.local_day(e.get("came_at")) == day:
             n += 1
             total += sum(f["size"] for f in e["files"] if isinstance(f.get("size"), int))
     return n < cap_n and total <= cap_b
@@ -9233,6 +9233,8 @@ def _commit(
     root: Path, stage: Path, snap: dict, names: list[str], skipped: list[str], notes: list[dict]
 ) -> None:
     """notes: gets msgtrust.keep_listed's notes, what became of the messages that waited for this list."""
+    from orch import procs
+
     agents = root / ".agents" / "skills"
     for n in names:  # refuse before changing anything
         dest = agents / n
@@ -9255,7 +9257,8 @@ def _commit(
     if pairs:  # pairing, binding, rights and readable key files: refuse before any change, with keys or not
         keystore.preflight(root)
     (agents / "orch-relay").mkdir(parents=True, exist_ok=True)
-    os.replace(stage / "workspaces.json", agents / "orch-relay" / "workspaces.json")
+    # every other command reads it without the lock: on Windows an open file is waited out
+    procs.replace(stage / "workspaces.json", agents / "orch-relay" / "workspaces.json")
     if pairs:  # first contact pins only this copy, never the file in the workspace folder (ORCH-2349)
         from orch import msgtrust
 

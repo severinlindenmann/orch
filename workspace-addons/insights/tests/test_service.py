@@ -231,6 +231,35 @@ def test_two_starts_at_once_make_one_server(tmp_path, monkeypatch):
     assert _gone(a["pid"])
 
 
+def test_ident_never_goes_through_an_http_proxy(monkeypatch):
+    """A company proxy in HTTP_PROXY (no NO_PROXY for 127.0.0.1) never sees the page's own check."""
+    import threading
+    import urllib.request
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"pid": 4242, "mac": "m"}')
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setattr(urllib.request, "_opener", None)  # urlopen keeps the proxy of its first call
+        for k in ("HTTP_PROXY", "http_proxy"):
+            monkeypatch.setenv(k, "http://127.0.0.1:9")  # nothing answers there
+        for k in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(k, raising=False)
+        assert service.ident(srv.server_address[1], "ab" * 16) == {"pid": 4242, "mac": "m"}
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 def test_stop_works_on_a_full_disk(tmp_path, monkeypatch):
     """ORCH-5551: its lock file could not be written, so `orch stop` left this page running."""
     import errno
@@ -254,3 +283,19 @@ def test_stop_of_a_crashed_page_says_it_was_not_running(spaced, kills, capsys):
     assert cli.main(["--dir", str(spaced), "stop"]) == 0
     assert capsys.readouterr().out.strip() == "Insights: not running."
     assert kills == [] and not (_rundir(spaced) / "server.json").exists()
+
+
+def test_status_of_a_busy_server_says_busy_not_stopped(tmp_path, capsys, monkeypatch):
+    """Our own process is alive but does not answer (ORCH-5413): status must agree with start."""
+    (tmp_path / ".orch").mkdir(exist_ok=True)
+    rec = {"pid": os.getpid(), "port": 8999, "nonce": "ab" * 16, "started": "x"}
+    monkeypatch.setattr(service, "_record", lambda root: rec)
+    monkeypatch.setattr(service, "_check", lambda *a: service.SLOW)
+    monkeypatch.setattr(service, "ANSWER_WAIT", 0.0)
+    assert cli.main(["--dir", str(tmp_path), "status"]) == 0
+    out = capsys.readouterr().out
+    assert "Insights is busy and does not answer" in out and "not running" not in out
+    assert cli.main(["--dir", str(tmp_path), "status", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["running"] is True and data["busy"] is True and data["url"] == service.url(8999)
+    assert service.running(tmp_path) is None  # still never handed out as proven

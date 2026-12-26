@@ -176,12 +176,14 @@ def test_a_good_view_is_kept_and_renewed_in_the_background(ws, fake_orch, monkey
     assert p.pull("scheduler")["state"] == "ok" and len(runs) == 1
     assert p.pull("scheduler")["state"] == "ok" and len(runs) == 1  # young: no new pull
     p.last["scheduler"]["fetched"] -= views.VIEW_FRESH + 1
-    assert p.pull("scheduler")["state"] == "ok"  # older: served at once ...
+    got = p.pull("scheduler")
+    assert got["state"] == "ok" and got["old"] is True  # older: served at once, and says so ...
     for _ in range(100):  # ... and renewed in the background
         if len(runs) == 2 and not p.inflight:
             break
         time.sleep(0.02)
     assert len(runs) == 2 and time.time() - p.last["scheduler"]["fetched"] < 5
+    assert "old" not in p.pull("scheduler")  # renewed: not old any more
     p.forget()
     assert p.pull("scheduler")["state"] == "ok" and len(runs) == 3  # after an action: pulled before answering
 
@@ -568,6 +570,20 @@ def test_a_switch_may_say_what_it_turns_on():
     v = _acc_view()
     v["blocks"][0]["items"][0]["toggle"]["text"] = "Repeats"
     assert check_view(v) is not None
+
+
+def test_a_copy_value_too_long_to_show_is_not_offered_as_copy():
+    """ORCH-5665: a detail value over 200 characters is cut for display; Copy would copy the cut text."""
+    v = _acc_view()
+    v["blocks"][0]["items"][0]["detail"][0].update(value="k" * 300)
+    row = check_view(v)["blocks"][0]["items"][0]["detail"][0]
+    assert row["value"] == "k" * 199 + "…" and "copy" not in row
+    v["blocks"][0]["items"][0]["detail"][0].update(value="k" * 200)
+    assert check_view(v)["blocks"][0]["items"][0]["detail"][0] == {
+        "label": "Repeats",
+        "value": "k" * 200,
+        "copy": True,
+    }
 
 
 @pytest.mark.parametrize(

@@ -994,7 +994,7 @@ function copyOnBody(copy) {
     problem ? h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-problem'}, h('p', {}, String(copy.problem || 'The copy was not made. Try again.')),
       // ORCH-5508: a damaged key never gets better by trying again; the way on is the folder choice (a new copy, a new code)
       h('div', {className:'row'}, damaged ? copyButton('Choose the folder', '', 'copy-new', copyChoose) : copyButton('Try again', '', 'copy-retry', () => copyClick('copy-now')))) : null,
-    copy.code_seen || damaged ? null : h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-unwritten'}, h('p', {}, 'Write down your recovery code. If this computer is lost, only this code opens the copy.'), h('div', {className:'row'}, show())),
+    copy.code_seen || copy.no_key || damaged ? null : h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-unwritten'}, h('p', {}, 'Write down your recovery code. If this computer is lost, only this code opens the copy.'), h('div', {className:'row'}, show())),
     copy.last_ok ? row('copy-last', 'Last good copy', last + left, copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now')))
       : row('copy-last', 'First copy', copying ? 'It is being made now. You can keep working.' : 'Not made yet.' + (syncUi.card?.running === false ? ' Backup is not running. Turn Backup off and on.' : ''), copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now'))),
     row('copy-folder', 'Folder', String(copy.place || copy.folder || ''), copyButton('Change', 'outline sm', 'copy-change', copyChoose)),
@@ -1735,6 +1735,15 @@ function copyPagesHeld(id) {
   return n;
 }
 let addonTimer, activeAddon = null;
+// The server answers at once with what it has and says `old` while it reads anew: ask again after OLD_AGAIN ms, a
+// few times at most (a read can take longer than one wait), instead of showing old data until the next 15 s look.
+const addonOldAsks = Object.create(null), OLD_AGAIN = 2000, OLD_TRIES = 3;
+function askAgainIfOld(id) {
+  if (!addonViews[id]?.old) { delete addonOldAsks[id]; return; }
+  if (shownAddon() !== id || (addonOldAsks[id] || 0) >= OLD_TRIES) return;
+  addonOldAsks[id] = (addonOldAsks[id] || 0) + 1;
+  setTimeout(() => { if (shownAddon() === id && document.visibilityState !== 'hidden') loadAddon(id); }, OLD_AGAIN);
+}
 // The label comes from the add-on's own manifest; `panel` is a capability the manifest declares (repeats | links | phone).
 const panelOf = id => addons().find(a => a.name === id)?.dashboard?.panel || null;
 const addonLabel = a => a?.dashboard?.label || a?.label || a?.name || 'Add-on';
@@ -2200,6 +2209,7 @@ async function loadAddon(id, manual = false) {
   if (isPublish(id) && !snapshot) await loadSharedLinks();
   if (shownAddon() === id) paintAddon(id);
   if (addonAgain.delete(id)) await loadAddon(id);
+  else if (!snapshot) askAgainIfOld(id);
 }
 // The view of an add-on tab costs the server 0.5-4 s the first time (`orch <name> view`). The server pulls each once
 // when it starts (server.warm_views); a menu entry that is hovered is fetched at once, so the click finds it ready.
@@ -2225,6 +2235,7 @@ async function addonPeek(id) {
 function startAddon(id) {
   clearInterval(addonTimer);
   activeAddon = id;
+  delete addonOldAsks[id];
   paintAddon(id);
   loadAddon(id);
   if (!snapshot) addonTimer = setInterval(() => { if (document.visibilityState !== 'hidden' && !addonBusy.has(id)) loadAddon(id); }, 15000);  // never beside the last ask (ORCH-5741)

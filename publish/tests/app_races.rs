@@ -130,10 +130,16 @@ async fn variables_changed_during_a_deploy_are_not_lost() {
     let r = t.api(&ws, "PATCH", "/v1/apps/demo/env", body).await;
     assert_eq!(r.status, 200, "{}", r.text());
     let d = d.await.unwrap();
-    assert_eq!(d.status, 409, "{}", d.text());
-    assert!(d.text().contains("variables"), "{}", d.text());
+    // the new version is live and restarted once, with the new value (ORCH-5665)
+    assert_eq!(d.status, 200, "{}", d.text());
+    assert_eq!(d.json()["status"], "running");
+    assert_eq!(
+        starts(&t),
+        4,
+        "old, new, old with the new value, new with it"
+    );
     assert_eq!(get(&t).await.text(), "green");
-    // the deploy again: the new version has the new value
+    // and a deploy after it keeps the value
     assert_eq!(put(&t, &ws, &src("two", "0")).await.status, 200);
     assert_eq!(get(&t).await.text(), "green");
 }

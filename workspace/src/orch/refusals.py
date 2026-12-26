@@ -392,7 +392,7 @@ def summary(days: int = DAYS, limit: int = 10) -> dict:
     for r in _rows(days):
         at, cmd, text = r["at"], str(r["cmd"]), r.get("text")
         key = str(text) if text else f"(orch {cmd} says why itself)"
-        new = {"times": 0, "ws": set(), "tickets": Counter(), "cmds": Counter(), "last": at}
+        new = {"times": 0, "by_helpers": 0, "ws": set(), "tickets": Counter(), "cmds": Counter(), "last": at}
         g = groups.setdefault(key, new)
         total += 1
         g["times"] += 1
@@ -403,6 +403,7 @@ def summary(days: int = DAYS, limit: int = 10) -> dict:
             spaces.add(r["ws"])
         if r.get("ticket"):
             g["tickets"][r["ticket"]] += 1
+            g["by_helpers"] += 1
     top = sorted(groups.items(), key=lambda kv: (-kv[1]["times"], kv[0]))
     return {
         "days": days,
@@ -416,6 +417,7 @@ def summary(days: int = DAYS, limit: int = 10) -> dict:
                 "workspaces": len(g["ws"]),
                 "tickets": len(g["tickets"]),
                 "repeated": sum(n > 1 for n in g["tickets"].values()),  # tickets that met it twice or more
+                "by_helpers": g["by_helpers"],
                 "commands": [c for c, _ in g["cmds"].most_common(3)],
                 "last": g["last"],
             }

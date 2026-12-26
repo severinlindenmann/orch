@@ -678,6 +678,8 @@ test('encrypted copy: the last good copy, a missing folder with Try again, and B
   assert.match(text(byKey(card(), 'copy-problem')), /The folder is not there\..*Try again/);
   assert.match(text(byKey(card(), 'copy-last')), /4 days ago/);
   assert.equal(byKey(card(), 'copy-now'), undefined, 'one way to try again');
+  ui.card.copy = {...ON_COPY, shown:'problem', problem:'The key of this encrypted copy is not on this computer.', code_seen:false, no_key:true};
+  assert.equal(byKey(card(), 'copy-unwritten'), undefined, 'no code to show when its key did not come along');
   ui.card.copy = undefined;
   assert.equal(card(), undefined, 'an older add-on brings no card');
 });
