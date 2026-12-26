@@ -8,7 +8,7 @@ import json
 import pytest
 from test_relay_client import PEER, connect, msg
 
-from orch import inbox_drop, inbox_forward, tickets
+from orch import config, inbox_drop, inbox_forward, inbox_suggest, tickets
 from orch.errors import Refused
 
 OTHER = "ws_other00002"
@@ -103,6 +103,29 @@ def test_the_receiver_keeps_all_parts_as_one_group_and_makes_no_ticket(proj, run
     (group,) = inbox_drop.listing(proj)["groups"]
     assert group["source"] == "workspace" and len(group["items"]) == 3
     assert len(tickets.list_all(proj)) == before, "no request ticket, no helper"
+
+
+def test_a_guess_proposes_workspaces_and_sends_nothing(proj, run, two, monkeypatch):
+    run("ticket", "new", "Something open")
+    asked = []
+
+    def answer(root, text):
+        asked.append(text)
+        return '{"ticket": "none", "score": 90, "why": "server bill", "forward": ["Servers", "Nobody"]}', 0.0
+
+    monkeypatch.setattr(inbox_suggest, "ask", answer)
+    config.set_sort_mode(proj, "suggest", by=ME)
+    _drop(proj, text="The server bill", source="mail", frm="Proton")
+    inbox_suggest.run(proj)
+    guess = inbox_drop.listing(proj)["groups"][0]["items"][0]["guess"]
+    assert guess["forward"] == [{"id": PEER, "name": "Servers"}]
+    assert "Travel |" in asked[0] and _files_sent(two, PEER) == []
+
+
+def test_what_another_workspace_sent_is_never_proposed_back(proj, two):
+    _drop(proj, text="theirs", source="workspace", frm=PEER)
+    (e,) = inbox_drop._rows(proj).values()
+    assert inbox_suggest._places(proj, e) == []
 
 
 def test_the_command_and_relay_off(proj, run, two):

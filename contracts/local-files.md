@@ -543,6 +543,8 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
   of one `forward.id` as one Inbox group (source `workspace`): no ticket, no helper. An orch that does not know
   `forward` takes it as a file with words (a request that waits for the person's OK). `list --json` adds `forwarded:
   [{to, name, at, state: sent|waiting|failed}]` per item and `forward_to` (the targets, empty while the relay is off).
+  **Proposal** (guessing on): the guess for a waiting drop may carry `forward: [{id, name}]`, at most 3, from the
+  same model call; never for source `workspace` or a partner. orch never sends it: a person does.
 - **Sorting by itself:** drops get guesses like Chat items (`computer` drops may reach any open ticket; a mail,
   webhook or tool too, ORCH-4499). `workflow.sort_on` takes `computer` too. How sure a guess must be is per source:
   `orch config set workflow.sort_sure "80, phone:70"` (default 80 for every source, 50 to 100; only a person lowers
