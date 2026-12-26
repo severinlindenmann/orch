@@ -12,6 +12,8 @@ struct ReadAllUndo {
     let before: [String: String]
     let after: [String: String]
     let chats: Set<String>
+    /// What an earlier Read all still had to tell of these chats: Undo leaves that to be told.
+    let waiting: [String: Int]
 }
 
 extension ReadState {
@@ -58,7 +60,8 @@ extension AppModel {
         guard r != before || !waiting.isEmpty else { return false }
         haptic(.tick)
         let after = r.seen.filter { before.seen[$0.key] != $0.value }
-        readAllUndo = ReadAllUndo(workspace: workspace, before: before.seen, after: after, chats: Set(waiting.keys))
+        readAllUndo = ReadAllUndo(workspace: workspace, before: before.seen, after: after, chats: Set(waiting.keys),
+                                  waiting: readAllWaiting.filter { waiting[$0.key] != nil })
         setReadState(r)
         readAllWaiting.merge(waiting) { _, new in new }   // kept on disk: told also when the app ends right now
         readAllTimer = Task { [weak self, readAllDelay] in
@@ -75,7 +78,7 @@ extension AppModel {
         readAllTimer?.cancel(); readAllTimer = nil; readAllUndo = nil
         haptic(.light)
         setReadState(readState.takingBack(u))
-        readAllWaiting = readAllWaiting.filter { !u.chats.contains($0.key) }
+        readAllWaiting = readAllWaiting.filter { !u.chats.contains($0.key) }.merging(u.waiting) { _, old in old }
     }
 
     /// The Undo is over: the notifications already shown go too.

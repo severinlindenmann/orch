@@ -316,6 +316,7 @@
     clearTimeout(V.readTimer); V.readTimer = null; V.readUndo = null;
     for (const part of ['marks', 'news']) for (const [k, was] of u[part]) { if (was) F.readAll[part][k] = was; else delete F.readAll[part][k]; }
     hereSave(); render();
+    const more = $(`[data-place-menu="${CSS.escape(u.ws)}"] > summary`); if (more) more.focus({ preventScroll: true }); // the pressed button is gone
   }
   function readUndoEnd() {
     const u = V.readUndo; clearTimeout(V.readTimer); V.readTimer = null; V.readUndo = null;

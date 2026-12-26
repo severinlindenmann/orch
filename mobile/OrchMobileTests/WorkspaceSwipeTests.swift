@@ -144,6 +144,15 @@ final class WorkspaceSwipeTests: XCTestCase {
         XCTAssertFalse(m.readAll(pilatus), "nothing unread: no second one")
     }
 
+    func testUndoKeepsWhatAnEarlierReadAllStillHasToTell() async throws {
+        let m = await ready(), key = ReadState.generalKey(pilatus)
+        m.readAllWaiting = [key: 2]   // an earlier Read all, its Undo over, not told yet (no connection)
+        m.testMerge([try text(6, pilatus)])
+        XCTAssertTrue(m.readAll(pilatus))
+        m.undoReadAll()
+        XCTAssertEqual(m.readAllWaiting, [key: 2], "only the second one is taken back")
+    }
+
     func testReadAllStaysReadAfterARestartAndIsToldToTheOtherDevices() async throws {
         let m = await ready(), message = try text(4, pilatus)
         m.testMerge([message])

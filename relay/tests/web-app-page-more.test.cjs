@@ -321,6 +321,15 @@ test('Read all: 1,000 messages read at once, told to the other devices only when
   assert.ok(!(HERE in local), 'nothing is left to tell');
 });
 
+test('Undo of Read all puts the keyboard back on the row', async () => {
+  const s = twoWs(), { app, one } = await signedIn({ net: s.net, tab: 'start' });
+  await settle(() => app.unreadOf('ws_a', null) === 3, 'the feed');
+  press(app, { readAll: 'ws_a' });
+  let there = 0; one('[data-place-menu="ws_a"] > summary').focus = () => { there++; };
+  press(app, { toastUndo: '' });
+  assert.strictEqual(there, 1);
+});
+
 test('Read all: a line that comes later is new again', async () => {
   const s = twoWs(), { app } = await signedIn({ net: s.net, tab: 'start' });
   await settle(() => app.unreadOf('ws_a', null) === 3, 'the feed');
