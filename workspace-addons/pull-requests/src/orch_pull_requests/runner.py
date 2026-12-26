@@ -849,10 +849,12 @@ class Runner:
         it, or it changes CI or the merge queue itself, so its own green group run is the proof."""
         if proof:
             return "a person merges it, so it is checked alone in a queue group first"
+        from .github import files_cut
+
         files = v.get("files")
         if not isinstance(files, list):
             return ""
-        if len(files) >= 100:  # GitHub lists at most 100 files: what it left out could be CI
+        if files_cut(v):  # what GitHub left out could be CI
             return "it changes too many files to tell whether CI is among them"
         changed = changed_paths(files)
         if changed is None:
@@ -2548,16 +2550,21 @@ OWNERS_FILES = ("CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS")  # where 
 
 
 def owner_change(v: dict) -> bool:
-    """The pull request changes a CI workflow or the code owners file (or more files than GitHub lists, so one
-    could be among them): GitHub holds it for the code owner, so a person merges it (ORCH-305) and the queue
-    only checks it."""
-    from orch.ghmerge import WORKFLOW_DIR
+    """The pull request changes a CI workflow or the code owners file (or its file list could not be read whole,
+    so one could be among them): GitHub holds it for the code owner, so a person merges it (ORCH-305) and the
+    queue only checks it. In one with more files than gh lists, a changed action asks a person too, as it did
+    when every such pull request went to a person (ORCH-6186)."""
+    from orch.ghmerge import WORKFLOW_DIR, is_action
+
+    from .github import FILES_SHOWN, files_cut
 
     files = v.get("files")
-    if not isinstance(files, list) or len(files) >= 100:  # not listed, or a workflow could be in the rest
+    if not isinstance(files, list) or files_cut(v):  # not listed, or a workflow could be in the rest
         return True
     changed = changed_paths(files)
     if changed is None:  # a file was renamed from a path GitHub did not say: it could have been a workflow
+        return True
+    if len(files) >= FILES_SHOWN and any(is_action(p) for p in changed):
         return True
     return any(p.startswith(WORKFLOW_DIR) or p in OWNERS_FILES for p in changed)  # the folder is code-owned
 
