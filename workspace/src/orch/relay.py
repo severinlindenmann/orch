@@ -1359,6 +1359,18 @@ def _write_outbox(root: Path, mid: str, raw: bytes) -> Path:
 
 
 _LAST_SAVED_NS = 0
+CUT_OFF_AFTER = 5.0  # seconds: a younger file may be another command writing it right now
+
+
+def _cut_off(p: Path, mid: str) -> bool:
+    """The outbox file of `mid` is not that message (empty or half written) and nobody is writing it now."""
+    try:
+        if p.is_symlink() or abs(time.time() - p.lstat().st_mtime) < CUT_OFF_AFTER:
+            return False
+    except OSError:
+        return False
+    m = net.read_json(p, None)
+    return not (isinstance(m, dict) and m.get("id") == mid)
 
 
 def _replace_outbox(p: Path, raw: bytes) -> None:
@@ -1480,7 +1492,12 @@ def _message(
     try:
         path = _write_outbox(root, msg["id"], raw)
     except FileExistsError:  # this id waits in the outbox already: the next flush sends it (ORCH-3724)
-        return {**msg, "sent": False}
+        path = _outbox(root) / f"{msg['id']}.json"
+        if not _cut_off(path, msg["id"]):
+            return {**msg, "sent": False}
+        # a write that was cut off (a crash, a full disk) left a file that is no message: the flush skips
+        # it, so this id "waited" for ever. It gets its bytes now and goes out like a new one
+        _replace_outbox(path, raw)
     from orch import relay_view
 
     relay_view.record_sent(root, cut_links(root, msg))  # the sent log never keeps a link's key or token
@@ -1751,6 +1768,11 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
             else:
                 secretscan.refuse_if_secret(raw, "message", root)  # not a message we know: scan the bytes
         except Refused as e:
+            if getattr(e, "unchecked", False) and _queued_recently(p):
+                # the check itself could not run (nothing was found): it waits for the next try, as its
+                # own words say ("Try again"). Before, it was deleted like a message with a secret in it
+                res["waiting"].append(m["id"])
+                continue
             res["failed"].append({"id": m["id"], "reason": str(e)})
             _record_not_sent(root, m["id"], str(e))
             p.unlink(missing_ok=True)  # a secret is not kept on disk for another try
@@ -1776,6 +1798,18 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
     if not res["waiting"] and "problem" not in res:
         _set_problem(root, None)  # nothing is blocked any more
     return res, errors
+
+
+UNCHECKED_KEEP = 7 * 24 * 3600  # seconds a message waits for a secret check that could not run
+
+
+def _queued_recently(p: Path) -> bool:
+    """Saved less than UNCHECKED_KEEP ago (its write time is when it was first saved). Older, or not
+    readable: no, so a message the check can never read does not wait for ever."""
+    try:
+        return 0 <= time.time() - p.lstat().st_mtime < UNCHECKED_KEEP
+    except OSError:
+        return False
 
 
 UPDATE_KINDS = ("ack", "working", "note", "result", "question", "failure", "stopped")
@@ -3929,8 +3963,16 @@ def _journal(root: Path, msgs: list[dict]) -> None:
             data = "".join(json.dumps(e) + "\n" for e in keep)
             net.write_atomic(path, data.encode("utf-8"))
         else:
-            with open(path, "a", encoding="utf-8") as f:
-                f.write("".join(json.dumps(e) + "\n" for e in new))
+            # a last line cut off by a crash has no line end: the next entry was glued onto it and lost
+            # (not valid JSON any more), so watchers never heard of that message
+            with open(path, "a+b") as f:
+                f.seek(0, os.SEEK_END)
+                cut = False
+                if f.tell():
+                    f.seek(-1, os.SEEK_END)
+                    cut = f.read(1) != b"\n"
+                    f.seek(0, os.SEEK_END)
+                f.write(("\n" * cut + "".join(json.dumps(e) + "\n" for e in new)).encode("utf-8"))
 
 
 def _saved_here(root: Path, m: dict) -> bool:
