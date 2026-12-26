@@ -226,6 +226,13 @@ preview controls (`?state=running|question|paused`), tabs by `?tab=role-runs|rol
 About this role shows the same totals as the Automation page block "What the roles found": runs, findings, their
 tickets fixed / open / dropped, files nobody opened (unknown where nothing was measured). The look is in the master
 (`widgets.css`, "Role page"). Demo data is invented.
+`?state=stopped` (ORCH-5369): the repeat is on but Automation is stopped. The page promises no next run then: the
+header says "Automation is stopped", Next run and Next runs read "None while Automation is stopped", each with
+Start Automation. A failed script run reads "the script failed" with a button "What it printed"; a repeat of
+scripts only has no Helper strength and no Time limit row.
+
+`?state=held` (ORCH-5369): the whole workspace is paused (`orch pause`). Same places, "Automation is paused", each
+with **Turn on Automation** (the Turn on of the paused line on Review).
 
 ## ORCH-415: one status, one ask heading, starts never filled (18 Nov)
 
