@@ -5,6 +5,7 @@ only after their Send, Decline, and the one state the asking ticket shows. The c
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import hashlib
 import os
 import re
@@ -67,12 +68,30 @@ def _their_messages(t: dict) -> set[str]:
     return {m for m in [r.get("request_message"), *(r.get("messages") or [])] if isinstance(m, str)}
 
 
+_WHO: contextvars.ContextVar[str | None] = contextvars.ContextVar("orch_relayask_who", default=None)
+
+
+@contextlib.contextmanager
+def asked_by(who: str):
+    """The relay command runs for `who` (tickets.acting_by: the page's click names its person, a detected
+    helper stays a helper whatever it says)."""
+    token = _WHO.set(who)
+    try:
+        yield
+    finally:
+        _WHO.reset(token)
+
+
+def _is_helper() -> bool:
+    return (_WHO.get() or tickets.current_actor()).startswith("agent:")
+
+
 def refuse_helper_send(root: Path, ticket: str | None, reply_to: str | None) -> None:
     """orch itself refuses, not only an instruction to the helper: while a request waits for an OK, was
     declined or was picked as Answer only, a helper sends nothing for that ticket, nothing that answers one
     of its messages, and nothing at all from that ticket's own run. Only orch sends the answer, after the
     person's Send. A person's own send is not touched."""
-    if not tickets.current_actor().startswith("agent:"):
+    if not _is_helper():
         return
     named = []
     for ref in (ticket, os.environ.get("ORCH_TICKET")):
@@ -296,7 +315,7 @@ def decline(root: Path, t: dict, reason: str) -> str:
 
 def send_reason(root: Path, ref: str, reason: str) -> str:
     """`orch relay reason`, the person's own line after Decline ("Add a reason" on the card)."""
-    if tickets.current_actor().startswith("agent:"):
+    if _is_helper():
         raise Refused("Only your person adds a reason to a Decline.")
     t = history.shown_ticket(root, tickets.load(root, ref))
     q = request_question(t)

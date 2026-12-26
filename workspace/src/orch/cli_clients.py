@@ -1272,7 +1272,10 @@ def _run_signin(args, root: Path, out) -> None:
 
 
 def run_relay(args, root: Path, out) -> None:
-    with net.one_wait_per_host():  # a server that gave no answer is not waited for again (R1.1)
+    from orch import relayask
+
+    # a server that gave no answer is not waited for again (R1.1)
+    with net.one_wait_per_host(), relayask.asked_by(tickets.acting_by(args)):
         return _run_relay(args, root, out)
 
 
