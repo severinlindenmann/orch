@@ -1180,3 +1180,25 @@ def test_needs_looks_at_the_pull_request_of_an_open_merge_card(tk, run, gh, monk
     looks = []
     monkeypatch.setattr(stuck, "_spawn_look", looks.append)
     assert stuck._unmerged_rows(root, tickets.list_all(root), 10_000.0) == [] and looks == [root]
+
+
+def test_the_new_card_keeps_the_step_it_belongs_to(tk, run, gh):
+    """ORCH-5881: a card tied to a step with --check stays tied after a new commit replaces it."""
+    root, tid = tk
+    FakeGh.tid = tid
+    assert run("check", "add", tid, "Release it", "--by", "agent:x")[0] == 0
+    assert _ask(run, tid, "--check", "c1")[0] == 0
+    _moved(gh, GREEN)
+    (q,) = _open(_look(root))
+    assert q["id"] == "q2" and tickets.checks_of(q) == ["c1"]
+
+
+def test_a_removed_step_never_blocks_the_new_card(tk, run, gh):
+    root, tid = tk
+    FakeGh.tid = tid
+    assert run("check", "add", tid, "Release it", "--by", "agent:x")[0] == 0
+    assert _ask(run, tid, "--check", "c1")[0] == 0
+    assert run("check", "remove", tid, "c1", "--by", "agent:x")[0] == 0
+    _moved(gh, GREEN)
+    (q,) = _open(_look(root))
+    assert q["id"] == "q2" and tickets.checks_of(q) == []

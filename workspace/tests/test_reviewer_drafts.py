@@ -4,6 +4,9 @@ has evidence, a follow-up the helper promised has its ticket and is finished. Ne
 back once with what is missing, or left as ready with what was checked; the card says that, not a problem."""
 
 import json
+import os
+import sys
+import time
 
 import pytest
 
@@ -186,6 +189,44 @@ def test_the_result_card_shows_each_picture_once_and_not_the_options(proj, run, 
     assert code == 0, out + err
     files = review.check_card(tickets.load(proj, tid), proj)["files"]
     assert [f["name"] for f in files] == ["Plakat blau in Druckgrösse", "notes.png"]
+
+
+def test_a_result_saved_again_after_its_evidence_shows_on_the_card(proj, run, new_ticket):
+    """ORCH-5461: a helper saves the picture again after ticking its step: the card shows the new version and
+    its digest changes (it kept the old copy only). Saving the same bytes again changes nothing."""
+    tid = new_ticket("Poster")
+    art = proj / ".orch" / "tickets" / tid / "artifacts"
+    art.mkdir(parents=True, exist_ok=True)
+    f = art / "poster.png"
+    f.write_bytes(PNG)
+    assert run("check", "add", tid, "Build it", "--by", "agent:x")[0] == 0
+    code, out, err = run("check", "done", tid, "c1", "--file", str(f), "--title", "Poster", "--by", "agent:x")
+    assert code == 0, out + err
+
+    def card():
+        t = tickets.load(proj, tid)
+        return [x["name"] for x in review.check_card(t, proj)["files"]], review.check_digest(t, proj)
+
+    first = card()
+    assert first[0] == ["Poster"]
+    later = f.stat().st_mtime + 60
+    f.write_bytes(PNG)
+    os.utime(f, (later, later))
+    assert card() == first  # the same bytes, only saved again
+    f.write_bytes(PNG[:-1] + b"~")  # the same size, another picture
+    os.utime(f, (later + 60, later + 60))
+    second = card()
+    assert second[0] == ["Poster", "poster.png"] and second[1] != first[1]
+    f.write_bytes(PNG + b"second version")
+    assert card()[0] == ["Poster", "poster.png"]
+    if sys.platform != "win32":  # there ctime is the creation time
+        time.sleep(0.05)  # file times are coarse on Linux
+        f.write_bytes(PNG[:-1] + b"!")  # an earlier render moved back: same size, an older time (cp -p, mv)
+        os.utime(f, (later - 3600, later - 3600))
+        assert card()[0] == ["Poster", "poster.png"]
+    for copy in (art.parent / "evidence").iterdir():
+        copy.unlink()  # another computer: the evidence copies are not in git
+    assert card() == first
 
 
 def test_a_pick_between_written_plans_needs_no_picture_of_the_result(proj, run, new_ticket, facts):

@@ -148,7 +148,7 @@ def checks() -> dict[tuple[str, str], tuple]:
     for section, keys in {
         "workflow": (
             "agents_may_finish reviewer auto_reviewer away reviewer_answers reviewer_look release_merge "
-            "decision_first prepare_on_save dispatcher"
+            "decision_first prepare_on_save dispatcher watchdog"
         ),
         "focus": "live_session session_typing terminal_typing",
         "insights": "share_counts share_names",

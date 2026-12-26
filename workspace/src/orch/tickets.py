@@ -850,6 +850,7 @@ def _write(root: Path, ticket: dict) -> None:
             f.write("\n")
             f.flush()
             os.fsync(f.fileno())  # a crash right after the replace never leaves an empty ticket file
+        history.take_over(root, ticket["id"])  # ORCH-5391: what an older orch's record proves, once
         try:
             procs.replace(tmp, p)
             # the lines/evidence/refs core made for it (only once sync is on): recorded only after the file
@@ -5081,7 +5082,7 @@ def _wont_do_yes(q: dict, ans: str) -> bool:
     wording counts, so a helper cannot word another question so that its yes also drops a step. A yes option
     is "yes" or "Yes: <why>"; the answer is that option (or a plain yes)."""
     cids, text = checks_of(q), q.get("text")
-    if not cids or not isinstance(text, str):
+    if not cids or not isinstance(text, str) or q.get("card") is not None:  # ORCH-5881: never a card
         return False
     canon = _wont_do_canon(cids)
     yeses = [
