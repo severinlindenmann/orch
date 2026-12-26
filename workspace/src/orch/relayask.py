@@ -249,8 +249,12 @@ def _handled(root: Path, tid: str, qid: str, answered: str | None = None) -> Non
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
 
 
-def _close(root: Path, tid: str, status: str | None, line: str, reason: str | None = None) -> None:
+def _close(
+    root: Path, tid: str, status: str | None, line: str, reason: str | None = None, untold=False
+) -> None:
     def op(tk):
+        if untold:  # the page must not say they were told
+            tk.setdefault("ext", {}).setdefault("relay", {})["declined_untold"] = True
         if reason:  # the page shows it in place of "Add a reason"
             tk.setdefault("ext", {}).setdefault("relay", {})["declined_reason"] = reason
         if status and tk["status"] not in tickets.CLOSED:
@@ -290,11 +294,16 @@ def mark_working(root: Path, mid: str, tid: str) -> None:
 def decline(root: Path, t: dict, reason: str) -> str:
     """The fixed line "Not taken on", with the reason if one was given, and the ticket is closed. A plain text
     (an older orch shows it as their answer), marked so a newer one says Declined."""
-    frm, mid = _target(root, t)
+    try:
+        frm, mid = _target(root, t)
+    except Refused:  # its message is no longer kept here: nobody to tell safely, the ticket still closes
+        line = "Declined. Their message is no longer on this computer, so they were not told"
+        _close(root, t["id"], "dropped", line, untold=True)
+        return line
     reason = " ".join(reason.split())[:REASON_MAX]
     body = NOT_TAKEN_ON + (f"\nReason: {reason}" if reason else "")
     who = relay._shown_name(root, frm, "the other workspace")
-    line = f"Declined: {who} was told {NOT_TAKEN_ON}"
+    line, untold = f"Declined: {who} was told {NOT_TAKEN_ON}", False
     try:
         with relay.own_send():
             relay.send_text(
@@ -308,8 +317,8 @@ def decline(root: Path, t: dict, reason: str) -> str:
             )
     except (Refused, LockBusy) as e:
         if getattr(e, "status", None) != 409:
-            line = f"Declined. {who} could not be told: {relay.clean_untrusted(str(e), 200)}"
-    _close(root, t["id"], "dropped", line)
+            line, untold = f"Declined. {who} could not be told: {relay.clean_untrusted(str(e), 200)}", True
+    _close(root, t["id"], "dropped", line, untold=untold)
     return line
 
 

@@ -2,7 +2,7 @@
 
 On 29 Nov an `orch resume` started 10 helpers within 6 minutes on a 12-core Mac (load 44), and each left
 its MCP servers running. Every start no person made now passes one door (runs_live.auto_hold): at most
-`workspace.auto_max` (default 2) at once, none while the 5-minute load per core is high, one after the
+`workspace.auto_max` (default 2) at once, none while the computer is busy, one after the
 other; the rest keep their place in the line. A helper's process tree ends with it."""
 
 import os
@@ -31,7 +31,7 @@ def sleeper(proj, monkeypatch, subprocess_home, child_trust):
     monkeypatch.setattr(runs_live, "available", lambda adapter: False)
     monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
     monkeypatch.delenv("ORCH_NO_LOAD_HOLD", raising=False)
-    monkeypatch.setattr(procs, "_load5_per_core", lambda: 0.2)
+    monkeypatch.setattr(runs_live, "_load", lambda: (2.4, 12))
     yield proj
     for rec in runs_live.records(proj):
         _end(proj, rec["ticket"])
@@ -120,34 +120,36 @@ def test_the_cap_is_a_setting_and_doctor_names_it_with_the_count(sleeper, new_ti
 def test_under_high_load_no_helper_starts_and_all_start_later(sleeper, new_ticket, monkeypatch):
     proj = sleeper
     monkeypatch.setattr(runs_live, "AUTO_PACE_SECONDS", 0)
-    monkeypatch.setattr(procs, "_load5_per_core", lambda: 3.7)  # 29 Nov: load 44 on 12 cores
+    monkeypatch.setattr(runs_live, "_load", lambda: (44.0, 12))  # 29 Nov
     tids = _due(proj, new_ticket, 20)
     started, waiting = _start_all(proj, tids)
     assert started == [] and waiting == tids and _alive(proj) == []
-    with pytest.raises(runs.Busy, match="the computer is busy .load 3.7 per processor core over the last 5"):
+    with pytest.raises(runs.Busy, match="the computer is busy .load 44.0 on 12 cores"):
         runs.start(proj, tids[0], AUTO, mode="oneshot")
     assert runs_live.start_waiting(proj) == [] and _alive(proj) == []  # the line waits as well
-    assert "none starts while the 5-minute load per core is 3.7" in procs.power_words(proj)
+    assert "none starts now: the computer is busy (load 44.0 on 12 cores)" in procs.power_words(proj)
     runs.start(proj, tids[5], "human:tester", mode="oneshot")  # a person's own start is theirs to make
     _end(proj, tids[5])
-    monkeypatch.setattr(procs, "_load5_per_core", lambda: 0.4)  # the computer is quiet again
+    monkeypatch.setattr(runs_live, "_load", lambda: (4.8, 12))  # the computer is quiet again
     runs_live.start_waiting(proj)
     assert _alive(proj) == sorted(tids[:2])
 
 
-def test_the_load_limit_is_the_background_works_and_the_runners_switch_turns_it_off(proj, monkeypatch):
+def test_one_rule_for_a_busy_computer(proj, monkeypatch):
+    """ORCH-4929: the same 1-minute load for every start orch makes by itself, whoever asks."""
     monkeypatch.delenv("ORCH_NO_LOAD_HOLD", raising=False)
-    monkeypatch.setattr(procs, "_load5_per_core", lambda: 1.6)
-    assert procs.helpers_busy(proj) == 1.6  # over the default 1.5
-    config.set_background_load(proj, "2")
-    assert procs.helpers_busy(proj) is None
-    monkeypatch.setattr(
-        procs, "_load5_per_core", lambda: None
-    )  # Windows reports no load: only the cap counts
-    assert procs.helpers_busy(proj) is None
-    monkeypatch.setattr(procs, "_load5_per_core", lambda: 9.0)
+    monkeypatch.setattr(runs_live, "_load", lambda: (15.0, 12))
+    assert runs_live.busy_words(own=True) is None  # 1.25 per core is still fine
+    monkeypatch.setattr(runs_live, "_load", lambda: (15.1, 12))
+    assert runs_live.busy_words(own=True) == "the computer is busy (load 15.1 on 12 cores)"
+    assert runs_live.busy_words(own=False) is None  # a person's start goes
+    config.set_background_load(proj, "9")  # about background tasks only
+    assert runs_live.busy_words(own=True)
     monkeypatch.setenv("ORCH_NO_LOAD_HOLD", "1")
-    assert procs.helpers_busy(proj) is None
+    assert runs_live.busy_words(own=True) is None
+    monkeypatch.delenv("ORCH_NO_LOAD_HOLD")
+    monkeypatch.setattr(runs_live, "_load", lambda: None)  # Windows reports no load: only the cap counts
+    assert runs_live.busy_words(own=True) is None
 
 
 def test_due_work_starts_one_after_the_other(sleeper, new_ticket, monkeypatch):

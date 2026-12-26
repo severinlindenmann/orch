@@ -1,0 +1,44 @@
+# Fleet file of the end-to-end walk without publish: relay and workspaces (walk.sh with
+# WALK_FILE=walk-fleet-relay.yaml.in, ORCH-4486). Only for throwaway harness VMs.
+# walk.sh fills in @COMMIT@. The store is a small program on the outside host, reached over the private network,
+# so a rebuilt server finds its keys again (the walk's destroy-and-rebuild step proves it).
+version: 1
+install: fleetwalk
+servers:
+  - name: walk
+    roles: [relay, workspaces]
+    private_if: wt0
+    private_wait: 300
+    relay: { host: relay.fleetwalk.internal }
+    firewall: { enabled: true, keep_public_ssh: false }
+releases:
+  orch: { commit: "@COMMIT@" }
+  relay:
+    version: 0.3.0
+    sha256:
+      x86_64: "64c30561456d721187970e3be0dd913f9b50cf12d80146a5c7e13775305e2512"
+      aarch64: "3e96fffcc316a4880cf9c032384ad0614b94b8e7bf3364fbaeaf9d12b88c5d4a"
+store:
+  kind: command
+  get: [/usr/local/bin/orch-store-walk, get, "{name}"]
+  put: [/usr/local/bin/orch-store-walk, put, "{name}"]
+  bootstrap: /etc/orch-fleet/bootstrap.env
+groups:
+  - name: walk
+workspaces:
+  - name: walk-a
+    user: walk-a
+    folder: /home/walk-a/workspace
+    code: WA
+    group: walk
+    addons: [dashboard, services]
+    relay: true
+    dashboard: { port: 8421 }
+  - name: walk-b
+    user: walk-b
+    folder: /home/walk-b/workspace
+    code: WB
+    group: walk
+    addons: [dashboard]
+    relay: true
+    dashboard: { port: 8422 }

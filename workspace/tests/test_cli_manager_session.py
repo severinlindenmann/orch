@@ -4,6 +4,7 @@ import json
 import shutil
 
 import pytest
+from fakes import helper_on
 
 from orch import manager, runs, runs_live, session_ids, tickets
 
@@ -16,7 +17,7 @@ def fake_manager(monkeypatch):
         "start",
         lambda root, tid, by, fresh=False, **kw: started.append(tid) or {"run": "r_x", "notes": []},
     )
-    monkeypatch.setattr(runs, "running", lambda root, tid: bool(started))
+    helper_on(monkeypatch, lambda root, tid: bool(started))
     monkeypatch.setattr(runs_live, "stop", lambda root, tid, hold=False: bool(started.clear()) or True)
     return started
 
@@ -36,7 +37,7 @@ def test_manager_start_status_stop_text_and_json(proj, run, fake_manager):
     code, out, _ = run("manager", "stop")
     assert code == 0 and "Its conversation is kept" in out
     assert json.loads(run("manager", "stop", "--json")[1])["stopped"] is False
-    assert "The Manager is off. Start it: orch manager start" in run("manager", "status")[1]
+    assert "Its chat session is not open. Start it: orch manager start" in run("manager", "status")[1]
 
 
 def test_manager_start_json_is_pure_json_and_notes_go_to_stderr(proj, run, fake_manager, monkeypatch):

@@ -53,6 +53,7 @@ class Meter:
         keep = {"HOME", t.get("dir_env") or ""}
         self._env = {k: v for k, v in env.items() if k in keep}
         self.offsets: dict[str, int] = {}
+        self.begin: dict[str, int] = {}  # where each file stood when its conversation was added (never moves)
         self.msgs: dict[tuple[str, str], tuple[float, int, bool]] = {}  # (file, message id) -> last usage
         self.sessions: list[str] = []
         self.found = False  # a conversation file of this session was found
@@ -75,7 +76,7 @@ class Meter:
         self.sessions.append(sid)
         for f in self._files(sid):
             with contextlib.suppress(OSError):
-                self.offsets[str(f)] = f.stat().st_size
+                self.offsets[str(f)] = self.begin[str(f)] = f.stat().st_size
 
     def _files(self, sid: str) -> list[Path]:
         main = adapters.transcript_path(self.name, sid, self.root, self._env, self.work)
@@ -135,6 +136,24 @@ class Meter:
         """The session's first row: spend unknown until it is read (raises OSError when it cannot be written:
         a paid session that cannot be counted never starts)."""
         keystart.write_spend(self.root, f"{self.run}:live", self.tid, self.credit, None)
+        self.save()
+
+    def save(self) -> None:
+        """What `finish` needs once the wrapper is gone: names and paths, never a key."""
+        from orch import net
+
+        net.write_json(
+            _state_path(self.root, self.run),
+            {
+                "ticket": self.tid,
+                "agent": self.name,
+                "account": self.credit["account"],
+                "work": str(self.work),
+                "env": self._env,
+                "sessions": self.sessions,
+                "begin": self.begin,
+            },
+        )
 
     def look(self, sessions=()) -> float:
         """Read what came in, write it as one row (tokens of a model with no price as a row of unknown
@@ -143,8 +162,12 @@ class Meter:
             return self._look(sessions)
 
     def _look(self, sessions) -> float:
+        known = len(self.sessions)
         for s in sessions:
             self.add_session(s)
+        if len(self.sessions) != known:
+            with contextlib.suppress(OSError):
+                self.save()
         for sid in self.sessions:
             for f in self._files(sid):
                 self.found = True
@@ -176,3 +199,58 @@ class Meter:
         usd, tokens, unpriced = self.totals()
         out = [{"usd": round(usd, 6), "tokens": tokens or None}] if tokens or not unpriced else []
         return out + ([{"usd": None, "tokens": unpriced}] if unpriced else [])
+
+    def catch_up(self) -> None:
+        """Before the last look of a session whose wrapper is gone: what the spend log holds of it already
+        and every line its files got since the start, so that look writes only what is missing."""
+        head = f"{self.run}:live"
+        with contextlib.suppress(OSError):
+            for line in keystart._log_path(self.root).read_text(encoding="utf-8").splitlines():
+                if head not in line:
+                    continue
+                with contextlib.suppress(ValueError, TypeError, AttributeError):
+                    row = json.loads(line)
+                    rid, usd, tokens = str(row.get("id")), row.get("usd"), int(row.get("tokens") or 0)
+                    if rid == head:
+                        self.counted = usd is not None
+                    elif rid.startswith(head):
+                        self.rows = max(self.rows, int(rid[len(head) :]))
+                        if usd is None:
+                            self.written_unpriced += tokens
+                        else:
+                            self.written_usd += float(usd)
+                            self.written_tokens += tokens
+        for sid in self.sessions:
+            for f in self._files(sid):
+                at = None
+                while at != self.offsets.get(str(f)):  # READ_MAX at a time
+                    at = self.offsets.get(str(f))
+                    self._read(f)
+
+
+def _state_path(root: Path, run: str) -> Path:
+    from orch import runs
+
+    return runs.run_dir(root) / f"spend-{run}.json"
+
+
+def forget(root: Path, run: str) -> None:
+    """The session's end is counted and said: nothing is left to finish."""
+    with contextlib.suppress(OSError):
+        _state_path(root, run).unlink(missing_ok=True)
+
+
+def finish(root: Path, run: str) -> None:
+    """ORCH-4850: orch ended a live session (Stop, idle, a finished ticket) and its wrapper went with the
+    terminal, before its own last look. Called once its processes are gone: count what came in since that look
+    and write the ticket's line. Nothing to do when the wrapper did it, or for a session on no key."""
+    from orch import net, runs
+
+    d = net.read_json(_state_path(root, run), None)
+    if not isinstance(d, dict):
+        return
+    m = Meter(root, d["ticket"], run, d["agent"], {"account": d["account"]}, d["env"], Path(d["work"]))
+    m.sessions, m.begin = list(d["sessions"]), dict(d["begin"])
+    m.offsets = dict(m.begin)
+    m.catch_up()
+    runs._live_spend_end(root, d["ticket"], d["agent"], m.credit, m)

@@ -150,6 +150,13 @@ def test_broken_way_toml_is_skipped(ws, cli):
     assert [w["way"] for w in jrun(cli, "ways")[1]["ways"]] == ["teams"]
 
 
+def test_a_way_toml_saved_with_a_byte_order_mark_is_found(ws, cli):
+    """Notepad and Windows PowerShell 5 put a byte order mark first: the way in was never listed."""
+    d = make_way(ws, files={"unread.py": UNREAD})
+    (d / "way.toml").write_bytes(b"\xef\xbb\xbf" + (d / "way.toml").read_bytes().replace(b"\n", b"\r\n"))
+    assert [w["way"] for w in jrun(cli, "ways")[1]["ways"]] == ["teams"]
+
+
 def test_view_lists_ways_in_for_the_dashboard(ws, cli):
     from orch_personal import api, view
 

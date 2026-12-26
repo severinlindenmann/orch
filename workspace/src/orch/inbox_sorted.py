@@ -258,7 +258,8 @@ def place(
 
 def add_drop(root: Path, entry: dict) -> dict | None:
     """ORCH-4001: one item dropped into the Inbox arrives (reason "drop", no ticket). `entry` holds its
-    fields, already cleaned by inbox_drop. The same item again (a retry: same content hash) writes nothing."""
+    fields, already cleaned by inbox_drop. The same item again (a retry: same content hash) writes nothing;
+    sent again after it went to the bin, it arrives anew (`arrival`)."""
     if not re.fullmatch(r"m_[a-z0-9]{16}", str(entry.get("id") or "")):
         raise ValueError("a drop needs an item id")
     line = {
@@ -350,9 +351,16 @@ def _last(root: Path, mid: str, kind=lambda e: True) -> dict | None:
     return None
 
 
+def arrival(lines: list[dict]) -> int:
+    """Which of an item's decisions (oldest first) is its arrival: the first, or the last time a drop was sent
+    again from the bin (ORCH-5465)."""
+    drops = [i for i, e in enumerate(lines) if e.get("decision") == "route" and e.get("reason") == "drop"]
+    return drops[-1] if drops else 0
+
+
 def items(root: Path) -> list[dict]:
-    """Every item once, newest arrival first: its newest decision (where it is now) plus `came_at` (the first
-    decision's time) and `earlier` (the earlier decisions, oldest first)."""
+    """Every item once, newest arrival first: its newest decision (where it is now) plus `came_at` (when it
+    arrived) and `earlier` (the earlier decisions, oldest first)."""
     seen: dict[str, list[dict]] = {}
     for p in _files(root):
         for e in _read(p):
@@ -363,7 +371,7 @@ def items(root: Path) -> list[dict]:
         if not hist:
             continue  # a guess about an item the list does not hold (a hand edit): nothing to show
         cur = dict(hist[-1])
-        cur["came_at"] = hist[0]["at"]
+        cur["came_at"] = hist[arrival(hist)]["at"]
         cur["earlier"] = hist[:-1]
         if g := _guess_of(lines):
             cur["guess"] = g

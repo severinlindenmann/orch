@@ -130,7 +130,7 @@ const STAGES = {
     await go(page, '#review', 2500);
     const found = await step('B Review', () => seen(page, [cfg.ws.A.name, cfg.question.slice(0, 30)], 'the new request card'));
     await shot(page, 'B-review-card');
-    if (found) await step('Work on it', () => answer(page, /^\s*Work on it/));
+    if (found) await step('Do it', () => answer(page, /^\s*Do it/));
     await sleep(1500);
     await shot(page, 'B-review-answered');
     await sleep(8000);  // the answer is saved once its Undo moment has passed
@@ -174,7 +174,7 @@ const STAGES = {
       await sleep(800);
       await go(page, '#ticket/' + cfg.ticket, 3000);  // leaving Review saves the answer at once
     } else {
-      // ORCH-5734: the person finds the ticket in the list instead and closes it on its own page
+      // no card: say it, then close the ticket on its own page so the rest of the story still runs
       fault('the Check card is not on Review right after the merge: ' + (await mainText(page)).replace(/\s+/g, ' ').slice(0, 200));
       await go(page, '#ticket/' + cfg.ticket, 3000);
       await step('Close it on the ticket page', async () => {

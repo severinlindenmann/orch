@@ -5,6 +5,7 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from fakes import helper_on
 
 from orch import addons, brake, mergequeue, reviewer, runs, tickets, triagerules
 from orch.errors import Refused
@@ -105,7 +106,7 @@ def test_other_open_work_an_open_question_or_a_helper_keeps_it_in_to_do(proj, re
     q = {"id": "q1", "text": "Which?", "options": [], "recommended": None, "answer": None}
     _edit(proj, asks["id"], questions=[{**q, "answered_by": None, "via": None}])
     held = _merge_left(proj, "ready to merge")
-    monkeypatch.setattr(runs, "held", lambda root, tid: tid == held["id"])
+    helper_on(monkeypatch, lambda root, tid: tid == held["id"])
     assert triagerules.run(proj, ME, T)["moved"] == []
     assert {_get(proj, t)["status"] for t in (more, both, asks, held)} == {"ready"}
 
@@ -318,7 +319,7 @@ def test_no_line_answered_and_an_agent_are_refused(proj):
 def test_a_line_that_cannot_be_done_never_stops_the_others(proj, monkeypatch):
     _, w, kid, _, _, stale = _four(proj)
     r = triagerules.run(proj, ME, T)
-    monkeypatch.setattr(runs, "held", lambda root, tid: tid == kid["id"])
+    helper_on(monkeypatch, lambda root, tid: tid == kid["id"])
     _answer(proj, r, 1, 2, 4)
     assert _get(proj, kid)["status"] == "ready" and _get(proj, stale)["status"] == "dropped"
     card = tickets.load(proj, r["card"]["ticket"])

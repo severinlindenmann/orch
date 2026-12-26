@@ -51,8 +51,6 @@ from orch import text as textmod
 from orch.errors import Refused
 
 BY = "agent:dev-expert"
-ROLE_SETTING = "github.dev_expert"
-REPO_SETTING = "github.dev_expert_repo"
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
 PROBLEM_RE = re.compile(r"^(nightly|branch|missed|cause)-[A-Za-z0-9 _.()/-]{1,100}$")
 
@@ -550,9 +548,9 @@ def duplicates(rows: list[dict]) -> list[dict]:
             wb = _words(str(b["title"]))
             if len(wa) < 4 or len(wb) < 4:
                 continue
-            # "Security review: pull request #3861" and "... #3860": two pull requests, two jobs
+            # "#3861" and "#3860", "(round 2)" and "(round 3)": two jobs, even when one number is shared
             ib = _ids(str(b["title"]))
-            if ia and ib and not (ia & ib):
+            if ia and ib and ia != ib:
                 continue
             sim = len(wa & wb) / len(wa | wb)
             if sim >= DUP_SIM:
@@ -721,14 +719,12 @@ def judgement(s: dict) -> list[str]:
             f"PR{'' if one else 's'} {_and(stuck)} conflict{'s' if one else ''} with {s['branch']} "
             f"({'it gets' if one else 'they get'} no checks until {s['branch']} is merged in)"
         )
-    if s["reruns"]:
-        out.append(
-            "passed only on a later attempt, flaky? "
-            + ", ".join(
-                f"{f['workflow']} on {f['branch']} (attempt {f['attempt']}, run {f['run']})"
-                for f in s["reruns"]
-            )
-        )
+    # one line per run: a run already written on the ticket stays out when another one joins it
+    out += [
+        f"passed only on a later attempt, flaky? {f['workflow']} on {f['branch']} "
+        f"(attempt {f['attempt']}, run {f['run']})"
+        for f in s["reruns"]
+    ]
     for d in s["duplicates"]:
         out.append(
             f"{d['tickets'][0]} and {d['tickets'][1]} look like the same work "

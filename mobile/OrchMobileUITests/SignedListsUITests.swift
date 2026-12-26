@@ -20,7 +20,7 @@ final class SignedListsUITests: XCTestCase {
 
     func testQuestionsAndChatShowTheSignedWords() throws {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-mockSigningKey", "YES",
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-mockSigningKey", "YES",
                                 "-mockRelayChanged", "YES", "-openChat", "ws_pilatus001"]
         app.launch()
         let accept = app.buttons["accept-workspace"]

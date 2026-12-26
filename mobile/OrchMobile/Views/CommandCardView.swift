@@ -42,10 +42,8 @@ struct CommandCardView: View {
             } else {
                 Text("Waiting for \(targetName)").themeFont(15).foregroundStyle(Theme.muted).accessibilityIdentifier("command-waiting")
             }
-        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous)
-                .stroke(card.isOpen && pending == nil ? Theme.warn.opacity(0.35) : Theme.border))
+        }
+            .cardFrame(waits: card.isOpen && pending == nil)
             .accessibilityElement(children: .contain).accessibilityIdentifier("command-\(card.id)")
     }
 

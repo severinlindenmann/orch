@@ -442,3 +442,66 @@ def test_a_refresh_says_when_another_one_never_ends(built, monkeypatch):
         with pytest.raises(index.Busy, match="another search"):
             index.refresh(built)
     assert index.refresh(built).total > 0
+
+
+# ---- the size limit (ORCH-5937)
+def _filled(ws, n=60):
+    import random
+
+    rnd = random.Random(1)
+    for i in range(n):
+        words = " ".join("".join(rnd.choices("abcdefghijklmnopqrstuvwxyz", k=9)) for _ in range(4000))
+        write(ws, f"text{i:02}.md", f"needle{i:02} {words}")
+        os.utime(ws / f"text{i:02}.md", (1_700_000_000 + i, 1_700_000_000 + i))
+    index.refresh(ws)
+
+
+def _hits(ws, q):
+    con = index.connect(ws)
+    try:
+        return con.execute("SELECT count(*) FROM fts WHERE fts MATCH ?", (f'"{q}"',)).fetchone()[0]
+    finally:
+        con.close()
+
+
+def test_over_its_limit_the_oldest_texts_go_and_names_stay(ws, monkeypatch):
+    _filled(ws)
+    size = index.size_on_disk(ws)
+    monkeypatch.setattr(index, "EMPTY_MIN", 0)
+    monkeypatch.setattr(index, "max_bytes", lambda root: size // 2)
+    index.refresh(ws)
+    assert index.size_on_disk(ws) < size * 0.6
+    assert _hits(ws, "needle59") == 1 and _hits(ws, "needle00") == 0  # the newest is kept, the oldest went
+    assert _hits(ws, "text00") == 1  # still found by its name
+    con = index.connect(ws)
+    dropped = con.execute("SELECT count(*) FROM files WHERE text_state=?", (index.DROPPED,)).fetchone()[0]
+    con.close()
+    assert 0 < dropped < 60  # never all of them
+    pr = index.refresh(ws)
+    assert pr.read == 0 and pr.unread == 0  # what went is not read again on the next pass
+    write(ws, "text00.md", "needle00 is new")
+    index.refresh(ws)
+    assert _hits(ws, "needle00") == 1  # changed: read again
+
+
+def test_empty_space_is_given_back(ws, monkeypatch):
+    _filled(ws)
+    for i in range(50):
+        os.unlink(ws / f"text{i:02}.md")
+    index.refresh(ws)
+    before = index.size_on_disk(ws)
+    monkeypatch.setattr(index, "EMPTY_MIN", 0)
+    index.refresh(ws)
+    assert index.size_on_disk(ws) < before / 2 and _hits(ws, "needle55") == 1
+
+
+def test_no_room_on_the_disk_means_no_new_file(ws, monkeypatch):
+    _filled(ws, 20)
+    for i in range(15):
+        os.unlink(ws / f"text{i:02}.md")
+    monkeypatch.setattr(index, "EMPTY_MIN", 0)
+    monkeypatch.setattr(index.shutil, "disk_usage", lambda p: type("U", (), {"free": 0})())
+    index.refresh(ws)
+    con = index.connect(ws)
+    assert con.execute("PRAGMA freelist_count").fetchone()[0] > 0
+    con.close()

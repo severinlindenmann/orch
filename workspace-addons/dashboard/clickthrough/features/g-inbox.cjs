@@ -108,15 +108,26 @@ module.exports = {
     await page.locator(`article[data-drop="${seeded.bin}"]`).waitFor();
 
     // a file dropped onto the page becomes a drop of its own
-    await act('inbox.drop', () => page.evaluate(() => {
+    const dropPrices = () => act('inbox.drop', () => page.evaluate(() => {
       const dt = new DataTransfer();
       dt.items.add(new File(['Prices: oak 214, walnut 260'], 'prices.txt', { type: 'text/plain' }));
       const target = document.querySelector('[data-inbox-page]');
       target.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
       target.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
     }));
+    await dropPrices();
     await reload();
-    await page.getByText('prices.txt').first().waitFor();
+    const prices = page.locator('article.drop-card', { hasText: 'prices.txt' });
+    await prices.first().waitFor();
+    // ORCH-5465: dropped again after Delete it waits again, once
+    await prices.locator('details.menu summary').click();
+    await act('inbox.delete', () => prices.getByRole('menuitem', { name: 'Delete' }).click());
+    await reload();
+    must(await prices.count() === 0, 'the deleted file still waits');
+    await dropPrices();
+    await reload();
+    await prices.first().waitFor();
+    must(await prices.count() === 1, 'a file dropped again after Delete does not wait exactly once');
     await shot('inbox-after');
 
     // ORCH-4692: a zip another workspace sent goes on a ticket too (before: "That kind of file cannot be attached")
@@ -155,6 +166,12 @@ module.exports = {
     await reload();
     await page.locator('[data-key="source-phone"]').waitFor();
     must(await page.locator('[data-key="source-phone"]').getByRole('radio', { name: '70%' }).getAttribute('aria-checked') === 'true', 'the level 70% is not kept');
+    // ORCH-5418: the row Other apps is two sources, and shows the level that was saved
+    const apps = page.locator('[data-key="source-apps"]');
+    await act('inbox.sort', () => apps.getByRole('radio', { name: '70%' }).click());
+    await reload();
+    await apps.waitFor();
+    must(await apps.getByRole('radio', { name: '70%' }).getAttribute('aria-checked') === 'true', 'the level 70% of Other apps does not show after a reload');
     const mail = page.locator('[data-key="source-mail"]');
     must(!/can be faked/.test(await mail.innerText()), 'the safety note shows before Mail is on');
     await act('inbox.sort', () => mail.getByRole('switch').click());

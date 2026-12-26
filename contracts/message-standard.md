@@ -172,6 +172,7 @@ read-aloud (`speak` reads the summary), chat-list previews. Each carries the cha
 | `open_chat` | command open a chat | `talk` | Allow once / Always / No |
 | `make_ticket` | command make a ticket (router: new request) | `delegate` | Allow once / Always / No |
 | `start_ticket` | command start a ticket (new or existing) | `start` | Allow once / Always / No |
+| `stop_ticket` | command stop the helper on a ticket (ORCH-5928) | only a phone or browser of the person | the person may start work there; no question, no Always |
 
 Each action is checked on its own (`ms_actions`, `ms_authorize`): a sender allowed to send text gains nothing by
 adding fields or changing `kind`. Unknown kinds, subtypes and actions are refused; an unknown subtype is never shown
@@ -235,6 +236,17 @@ A phone acts for its person. It may send message, request answers, decisions, an
 the right for the action (a grant with the phone as sender); otherwise the workspace shows its
 person the card with **Allow this phone** (once or always) instead of a dead end. Phone answers and decisions keep
 `client_id` and first-answer-wins.
+
+**stop_ticket** (ORCH-5928). A phone stops the helper it sees working. `ticket_view.run` (full and light) names the
+run: `{id, since, doing?}`; without it the phone offers no Stop. The command carries `command.ticket` (a ticket of the
+target), the ticket's own chat and `command.run` = that run id, all covered by `params_sha256`. It never has a card or
+an Always: the workspace runs it when that phone's person may start work there, else it ends `refused` with the reason.
+A workspace, a webhook or an Always can never send or give it. It stops exactly that run: when the run has ended or
+another one began, it ends `expired` and stops nothing, so one that waited while the computer was off cannot stop later
+work. States as §6.2: `allowed`, `started` ("Stopping"), `finished` ("Stopped", its `at` is the time shown), `failed`
+with the reason. What is done stays done; the next text on the ticket (the phone's **Continue** sends one) goes on.
+A workspace lists `stop_ticket` in `msg.actions` and sends `run` only to a relay whose `serves` has `stop_ticket`: an
+older relay, workspace or phone keeps working without the button.
 
 **How the workspace does it** (ORCH-2622, `workspace/src/orch/commands.py`): it takes `open_chat` (ORCH-2678),
 `make_ticket` and `start_ticket`. The execution record (§6.4) is written first; a live grant

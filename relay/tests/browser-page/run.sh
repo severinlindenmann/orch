@@ -4,7 +4,7 @@
 # Web app switch, sign-out), clickthrough.mjs (the page itself), screens.mjs, install.mjs and more.mjs (step 4: read
 # aloud, groups, team chat, Start, the viewer with comment pins, location) walk.mjs (the release walk: an Android
 # phone, a desktop, a shared computer; ORCH-4144) places.mjs (Your workspaces, ORCH-4249) and history.mjs
-# (earlier chats after a new sign-in, ORCH-4940), updates.mjs (what shows after an update, ORCH-5602) and badline.mjs
+# (earlier chats after a new sign-in, ORCH-4940), updates.mjs (what shows after an update, ORCH-5602), stop.mjs (Stop a helper, ORCH-5928) and badline.mjs
 # (a bad line and a killed relay, with its own relay). ONLY=webapp runs one of them.
 #
 #   relay/tests/browser-page/run.sh [path/to/orch-relay]     default: relay/target/debug/orch-relay
@@ -54,4 +54,6 @@ node --test "$here/../../web/app/feed.test.js"
 node --test "$here/../web-app-page-more.test.cjs"
 # the worker's push check (ORCH-4142): plain cases, no browser
 node --test "$here/../../web/sw.test.js"
-for s in ${ONLY:-webapp clickthrough screens install more walk places continue history chat updates badline}; do node "$here/$s.mjs"; done
+# the setup page's script: what it keeps and says when the relay refuses (no browser)
+node --test "$here/../signin-setup.test.cjs"
+for s in ${ONLY:-webapp clickthrough screens install more walk places continue history chat updates stop badline}; do node "$here/$s.mjs"; done

@@ -58,7 +58,7 @@ final class RealRelayE2ETests: XCTestCase {
 
     private func launch(reset: Bool = false, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-undoSeconds", "6", "-fakePhoto", "YES"] + (reset ? ["-resetState", "YES"] : []) + extra
+        app.launchArguments += ["-homeTab", "chats", "-undoSeconds", "6", "-fakePhoto", "YES"] + (reset ? ["-resetState", "YES"] : []) + extra
         app.launch()
         return app
     }

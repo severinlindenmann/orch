@@ -45,7 +45,7 @@ counted per ticket: "more than 2" means more than 2 of one run.
 |---|---|---|---|
 | tells or suggests | any | `on` | at once |
 | stops programs its own ticket's helper started (`watch.ticket` = its own ticket, `started_by` orch) | the helper of that ticket (the default for a helper's stop rule) | `on` | at once: `allowed_by` = `own run: <helper> <time>` |
-| cleans `test-homes`, `pytest-temp` or `vm-run-logs` (finished runs' throwaway folders) | any helper with a ticket | `on` | at once, as above |
+| cleans `test-homes`, `pytest-temp` or `vm-run-logs` (finished runs' throwaway folders), or `orch-data` (orch's own old data, which the core also cleans once a day) | any helper with a ticket | `on` | at once, as above |
 | stops programs of other runs (`orch monitor rule add ... --any-ticket`) or cleans another entry | a helper | `trying` | only the person: the card on the helper's ticket, the Monitor page, or `orch monitor rule on` in their own terminal |
 | may stop programs helpers did not start (`wide: true`, `started_by: anyone`) | never a helper (`orch monitor rule wide <id>` is a person's act) | `trying` | only the person |
 | holds new helper starts | never a helper; built-in rules only | | |

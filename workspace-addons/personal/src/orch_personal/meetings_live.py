@@ -141,7 +141,8 @@ def check_service_url(url: str) -> str:
             "Plain http is only allowed inside the private network or on this computer. Use https, or the "
             "service's private network name."
         )
-    return url
+    # kept with a small "http(s)": every reader of the saved address (here and in orch Companion) expects that
+    return u.scheme + url[len(u.scheme) :]
 
 
 def set_service(root: Path, url: str, token: str) -> dict:

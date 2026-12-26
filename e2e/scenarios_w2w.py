@@ -355,8 +355,8 @@ def flow_o(e):
     # the line of the helper start names no message id (a page takes ids out: it read "(..., )"). Management's
     # helper starts in this pass; when its automation holds the start back (another scenario's leftovers), the
     # line is checked where it stands on any of Management's tickets
-    lines = [h for x in n.tickets(M) for h in _hist(x) if h.startswith("Automation started an agent run (a message from")]
-    check(all(h == "Automation started an agent run (a message from another workspace)." for h in lines),
+    lines = [h for x in n.tickets(M) for h in _hist(x) if h.startswith("Automation started a helper (a message from")]
+    check(all(h == "Automation started a helper (a message from another workspace)." for h in lines),
           f"the helper-start line: {lines}")
     if not find_pw_dir() or not find_node(e.path):
         return "result file on the asking ticket, hand-over names its helper; dashboard not checked (no browser here)"
@@ -742,6 +742,10 @@ def flow_g(e):
     e.orch(M, "check", "add", t, "Read the result", by="agent:e2e")
     m1 = e.orchj(M, "relay", "send", i[F], "G1 the first message", "--ticket", t, by="agent:e2e")["id"]
     n.tick(F)
+    if any(q.get("kind") == "relay:request" and q.get("answer") is None for x in n.tickets(F) if x["status"] == "waiting"
+           for q in x.get("questions") or []):  # run on its own: no earlier flow said Always start theirs (ORCH-5760)
+        _work_on_it(n, F)
+        n.tick(F)
     n.tick(M)
     f = e.ws(M) / "g-list.md"
     f.write_text("# List\n\n- fern\n- moss\n")
@@ -1217,3 +1221,67 @@ def sim(e):
              "diag": diag,
              "hand_over": lambda ticket, title, *checks: _hand_over(n, ticket, title, *checks)}
     return serve(ctl, scope)
+
+
+@scenario("MSG-MOVE", local_only=True)
+def flow_move(e):
+    """ORCH-5541: Management's person moves Fernscout's message to the right ticket, then to a wrong newer one,
+    then back. The helper of the right ticket gets it, the wrong one's never does, and Fernscout's next message
+    about the same ticket of theirs lands on the right ticket by itself."""
+    import time
+
+    n = net(e)
+    i = n.ids
+    right = e.orchj(M, "ticket", "new", "MOVE: the right ticket")["id"]
+    time.sleep(1.1)  # tickets carry whole seconds: the wrong one is the newer one
+    wrong = e.orchj(M, "ticket", "new", "MOVE: the wrong ticket")["id"]
+    theirs = e.orchj(F, "ticket", "new", "MOVE: Fernscout's own ticket")["id"]
+    mid = e.orchj(F, "relay", "send", i[M], "MOVE1 The scan is ready.", "--ticket", theirs, by="agent:e2e")["id"]
+    e.orch(M, "relay", "inbox")
+    for to in (right, wrong, right):
+        got = e.orchj(M, "relay", "move", mid, "--ticket", to, by="human:e2e")
+        check(got["moved"] is True and got["ticket"] == to, f"the move to {to} did not happen: {got}")
+    check(e.orchj(M, "relay", "move", mid, "--ticket", right, by="human:e2e")["moved"] is False,
+          "a move to where the message is says it moved")
+
+    def place(m: str) -> dict:
+        return next((r for r in e.orchj(M, "relay", "pickups") if r["id"] == m), {})
+
+    check(place(mid).get("ticket") == right, f"after right, wrong, right the message is on {place(mid)}")
+    n.tick(M)
+    took = [ln for ln in n.log(M, "prompt") if mid in ln]
+    check(took and all(right in ln and wrong not in ln for ln in took), f"which helper got {mid}: {[t[:200] for t in took]}")
+    nxt = e.orchj(F, "relay", "send", i[M], "MOVE2 One more scan.", "--ticket", theirs, by="agent:e2e")["id"]
+    n.tick(M)
+    check(place(nxt).get("ticket") == right, f"Fernscout's next message landed on {place(nxt)}, not on {right}")
+    check(not any("MOVE2" in h for h in _hist(n.ticket(M, wrong))), "the wrong ticket got the next message")
+    return "right, wrong, right: the right ticket's helper got it, and the next message lands there by itself"
+
+
+@scenario("MSG-WEB-APP", local_only=True)
+def flow_web_app(e):
+    """ORCH-5464: the relay admin turns the Web app on for Management; Management turns it off for itself and on
+    again. What the real relay answers is read as off, with the address, both in the answer and in whoami."""
+    n = net(e)
+    code = ("import json, sys; from pathlib import Path; from orch import relay; r = Path(sys.argv[1]); "
+            "a = relay.web_app_off(r, sys.argv[2] == 'off') if sys.argv[2] != 'look' else None; "
+            "relay.whoami(r); print(json.dumps([a, relay.web_app_state(r)]))")
+
+    def ask(what: str) -> list:
+        rc, out, err = e.sh([lib.tool_python(e.bin), "-c", code, str(e.ws(M)), what], cwd=e.ws(M))
+        check(rc == 0, f"web app {what}: {(err or out)[-300:]}")
+        return json.loads(out)
+
+    path = f"/admin/api/workspaces/{n.ids[M]}/web-app"
+    try:
+        r = e.rel.admin.call("PUT", path, {"on": True})
+        check(r.status == 200, f"the admin's switch: {r}")
+        state = ask("look")[1]
+        check(state["on"] and not state["off_here"] and state["url"] == e.rel.url + "/app", f"turned on: {state}")
+        for what, off in (("off", True), ("on", False)):
+            answer, state = ask(what)
+            check(answer == state and state["on"] and state["off_here"] is off and state["url"] == e.rel.url + "/app",
+                  f"after {what}: the answer {answer}, whoami {state}")
+    finally:
+        e.rel.admin.call("PUT", path, {"on": False})
+    return "the relay's own answer: on with its address, off for this workspace, on again"

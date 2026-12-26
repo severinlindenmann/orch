@@ -298,6 +298,136 @@ def test_move_links_their_ticket_so_a_fresh_message_about_it_lands_here(
     assert next(x for x in relay.pickups(proj) if x["id"] == "m_answ000000000009")["ticket"] != tid
 
 
+def _older(proj, tid):
+    """Tickets made in the same second have no order: make this one the older one."""
+    tickets.apply_op(proj, tid, lambda t: t.update(created_at="2026-12-01T08:00:00Z"), by=tickets.SYSTEM)
+
+
+def _waiting(proj, tid):
+    return [i for i in runs.undelivered(proj, tid) if i.get("via") == "relay"]
+
+
+@pytest.mark.parametrize("read", [False, True])
+def test_a_message_moved_away_and_back_waits_on_the_first_ticket_only(proj, run, rel, new_ticket, read):
+    """ORCH-5541: A, B, A. The third move said "on A already" and the message stayed on B. read: A's helper
+    had read it before it left, so it needs a new input there, not the old one that counts as read."""
+    connect(run, rel)
+    a, b = new_ticket("Ticket A"), new_ticket("Ticket B")
+    mid = "m_back000000000001"
+    rel.inbox.append(msg(mid, {"text": "Texts for KW50"}, ticket="t_pws61abc", key="PWS-61"))
+    run("relay", "inbox")
+    assert relay.move_peer(proj, mid, a, "human:tester")["moved"] is True
+    if read:
+        with runs.locked(proj, a):
+            runs.mark_delivered_locked(proj, a, [i["id"] for i in _waiting(proj, a)])
+    assert relay.move_peer(proj, mid, b, "human:tester")["moved"] is True
+    assert _waiting(proj, a) == [] and len(_waiting(proj, b)) == 1
+
+    back = relay.move_peer(proj, mid, a, "human:tester")
+    assert back["moved"] is True and back["old"] == b
+    (got,) = _waiting(proj, a)
+    assert "> Texts for KW50" in got["text"]
+    assert _waiting(proj, b) == []
+    (row,) = [r for r in relay.pickups(proj, waiting=True) if r["id"] == mid]
+    assert row["ticket"] == a
+    assert next(x for x in inbox_sorted.items(proj) if x["id"] == mid)["ticket"]["id"] == a
+    assert tickets.load(proj, a)["ext"]["relay"]["messages"].count(mid) == 1
+    assert relay.move_peer(proj, mid, a, "human:tester")["moved"] is False, "there now: nothing to do"
+    assert len(_waiting(proj, a)) == 1
+
+    # and once more round: every round reaches the helper again
+    relay.move_peer(proj, mid, b, "human:tester")
+    assert _waiting(proj, a) == [] and len(_waiting(proj, b)) == 1
+    relay.move_peer(proj, mid, a, "human:tester")
+    assert len(_waiting(proj, a)) == 1 and _waiting(proj, b) == []
+
+
+def test_a_message_moved_back_opens_a_finished_ticket_again(proj, run, rel, new_ticket):
+    connect(run, rel)
+    a, b = new_ticket("Ticket A"), new_ticket("Ticket B")
+    mid = "m_back000000000002"
+    rel.inbox.append(msg(mid, {"text": "Texts"}, ticket="t_pws61abc"))
+    run("relay", "inbox")
+    relay.move_peer(proj, mid, a, "human:tester")
+    relay.move_peer(proj, mid, b, "human:tester")
+    tickets.apply_op(proj, a, lambda t: t.update(status="done"), by=tickets.SYSTEM)
+    relay.move_peer(proj, mid, a, "human:tester")
+    assert tickets.load(proj, a)["status"] == "open"
+
+
+def test_after_a_chat_move_the_relay_move_knows_where_the_message_is(proj, run, rel, new_ticket):
+    """`orch chat move` does not write the pickup list: where the message is comes from the Sorted list."""
+    connect(run, rel)
+    a, b = new_ticket("Ticket A"), new_ticket("Ticket B")
+    mid = "m_back000000000003"
+    rel.inbox.append(msg(mid, {"text": "Texts"}, ticket="t_pws61abc"))
+    run("relay", "inbox")
+    relay.move_peer(proj, mid, a, "human:tester")
+    assert run("chat", "move", mid, b, "--by", "human:tester")[0] == 0
+    back = relay.move_peer(proj, mid, a, "human:tester")
+    assert back["moved"] is True and back["old"] == b
+    assert len(_waiting(proj, a)) == 1
+
+
+def test_moved_off_the_wrong_newer_ticket_their_next_message_lands_on_the_right_one(
+    proj, run, rel, new_ticket
+):
+    """ORCH-5541: the wrong ticket kept the sender's ticket, and the newest ticket won."""
+    connect(run, rel)
+    right, wrong = new_ticket("Right"), new_ticket("Wrong, and newer")
+    _older(proj, right)
+    mid = "m_back000000000004"
+    rel.inbox.append(msg(mid, {"text": "Texts for KW50"}, ticket="t_pws61abc", key="PWS-61"))
+    run("relay", "inbox")
+    relay.move_peer(proj, mid, wrong, "human:tester")
+    relay.move_peer(proj, mid, right, "human:tester")
+    assert tickets.load(proj, wrong)["ext"]["relay"].get("peers", []) == []
+    rel.inbox.append(msg("m_back000000000005", {"text": "KW51"}, ticket="t_pws61abc", key="PWS-61"))
+    run("relay", "inbox")
+    row = next(r for r in relay.pickups(proj) if r["id"] == "m_back000000000005")
+    assert row["ticket"] == right and row["rule"] == "their_ticket"
+
+
+def test_moved_off_the_ticket_made_for_it_their_next_message_follows_the_move(proj, run, rel, new_ticket):
+    """The ticket orch made for the request is newer and stays open (its card was answered already): the
+    person's move says where their ticket goes on."""
+    connect(run, rel)
+    right = new_ticket("Right")
+    _older(proj, right)
+    mid = "m_back000000000006"
+    rel.inbox.append(msg(mid, {"text": "Texts for KW50"}, ticket="t_pws61abc"))
+    run("relay", "inbox")
+    made = tickets.load(proj, relay.pickups(proj)[0]["ticket"])
+    (q,) = made["questions"]
+    tickets.answer(proj, made["id"], q["id"], relay.REQUEST_YES, "human:tester", "dashboard")
+    relay.apply_request_answers(proj)
+    relay.move_peer(proj, mid, right, "human:tester")
+    assert tickets.load(proj, made["id"])["status"] != "dropped"
+    rel.inbox.append(msg("m_back000000000007", {"text": "KW51"}, ticket="t_pws61abc"))
+    run("relay", "inbox")
+    assert next(r for r in relay.pickups(proj) if r["id"] == "m_back000000000007")["ticket"] == right
+
+
+@pytest.mark.parametrize("sent_for_wrong", [False, True])
+def test_the_question_linked_by_a_wrong_move_goes_along_to_the_right_ticket(
+    proj, run, rel, new_ticket, sent_for_wrong
+):
+    """The move to the wrong ticket also gave it our question. A question sent for a ticket keeps it."""
+    connect(run, rel)
+    right, wrong = new_ticket("Right"), new_ticket("Wrong")
+    assert run("relay", "send", PEER, "Which?", *(["--ticket", wrong] if sent_for_wrong else []))[0] == 0
+    asked = _sent(rel, "Which?")["id"]
+    mid = "m_back000000000008"
+    rel.inbox.append(msg(mid, {"text": "These"}, reply_to=asked))
+    run("relay", "inbox")
+    if not sent_for_wrong:
+        relay.move_peer(proj, mid, wrong, "human:tester")
+    moved = relay.move_peer(proj, mid, right, "human:tester")
+    assert moved["linked"] == ("" if sent_for_wrong else asked)
+    (e,) = [x for x in relay_view._sent(proj) if x["id"] == asked]
+    assert e["ticket"] == (wrong if sent_for_wrong else right)
+
+
 def test_move_refuses_what_is_not_a_workspaces_message(proj, run, rel, new_ticket):
     connect(run, rel)
     tid = new_ticket("T")
