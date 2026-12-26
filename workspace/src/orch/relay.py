@@ -3866,7 +3866,7 @@ def _to_waiting_agent(root: Path, tid: str, q: dict, by: str) -> None:
     with contextlib.suppress(Refused, OSError):
         if by.startswith("human:"):
             runs_live.pass_answer(root, tid, q, by)
-        elif (rec := runs.read(root, tid)) and runs.state(rec) == "alive":
+        elif (rec := runs.read(root, tid)) and runs.snapshot(root, rec=rec).alive:
             runs_live.send(
                 root, tid, by, f"Answer to your question {q['id']} ({q['text']}): {q['answer']}", "answer"
             )
@@ -4631,7 +4631,7 @@ def send_working(root: Path) -> list[str]:
             continue
         if w.get("kind") == "run":
             rec = runs.read(root, tid)
-            ready = bool(rec) and runs.state(rec) != "dead"
+            ready = runs.snapshot(root, rec=rec).held
         else:
             item = next((i for i in runs._pending_read(root, tid) if i["id"] == "p_" + mid[2:]), None)
             if item is None:

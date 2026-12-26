@@ -30,7 +30,7 @@ def isolated(root: Path) -> bool:
 
 
 def _helpers_run(root: Path) -> bool:
-    return any(runs.state(rec) == "alive" for rec in runs_live.records(root))
+    return any(runs.snapshot(root, rec=rec).alive for rec in runs_live.records(root))
 
 
 def _other_workspaces(root: Path) -> list[Path]:

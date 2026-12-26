@@ -228,7 +228,7 @@ def wake(root: Path, tid: str, text: str) -> str:
     from orch import runs, runs_live
 
     rec = runs.read(root, tid)
-    if rec and runs.state(rec) == "alive":
+    if runs.snapshot(root, rec=rec).alive:
         r = runs_live.send(root, tid, BY, text, "event")
         return "told the helper" if r.get("delivered") else "the helper gets it after its current step"
     runs.pending_add(root, tid, BY, "event", text, VIA)

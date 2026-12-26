@@ -37,6 +37,9 @@
 - ORCH-4650: a live session stopped on the tool's own question that it belongs to another account (Usage
   switched the subscription) is answered: it goes on with the account in use now.
 
+- ORCH-4860: the record of a helper that was killed (a restart, kill -9) is taken away a day after it was
+  last seen; until then `orch run list` shows it as ended.
+
 - ORCH-4845: a password or key kept for a Chat card whose time is over leaves the key store (chatkeys.settle),
   also while automation is paused.
 
@@ -443,7 +446,7 @@ def plan(root: Path, now: float | None = None, only: str | None = None, room: bo
     held_all = limitstop.active(root, now) is not None  # no automatic start has anywhere to go
     out = []
     for rec in runs_live.records(root):
-        if runs.state(rec) != "alive" or (only is not None and rec["ticket"] != only):
+        if not runs.snapshot(root, rec=rec).alive or (only is not None and rec["ticket"] != only):
             continue
         tid = rec["ticket"]
         live_now = rec.get("mode") == "live" and not rec.get("closing")
@@ -612,7 +615,7 @@ def _resumes(root: Path, now: float) -> list[dict]:
         if t.get("status") in FINISHED or any(w.get("kind") in WAIT_KINDS for w in waits):
             out.append({**row, "action": "unlimit"})  # the answer, the time or the other ticket wakes it
             continue
-        if rec and runs.state(rec) == "alive":
+        if runs.snapshot(root, rec=rec).alive:
             if why == "elsewhere" and rec.get("mode") != "live":
                 continue  # the one-step run that hit the limit is still closing: the next pass
             if rec.get("mode") != "live" or limit_of(root, rec) is None:
@@ -637,7 +640,7 @@ def _wakes(root: Path) -> list[dict]:
             out.append({"ticket": t["id"], "key": _key(t), "action": "kids", "t": t})  # ORCH-4302: missed
             continue
         ws = [w for w in tickets.active_waits(t) if w.get("kind") in ("ticket", "pr")]
-        if not ws or runs.held(root, t["id"]):  # the record of a killed helper is no run (ORCH-5501)
+        if not ws or runs.snapshot(root, t["id"]).held:  # the record of a killed helper is no run (ORCH-5501)
             continue
         # ORCH-5175: only a wait set on this computer starts a helper here; one that came through sync says
         # so once on the ticket and waits for a person
@@ -1061,6 +1064,7 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
         done += _computer_switch(root, state, now)
         done += _lift_holds(root, now)
         done += _free_stale_claims(root, now)
+        done += _clear_dead(root, now)
     rows = plan(root, now)
     for row in rows:
         tid, action = row["ticket"], row["action"]
@@ -1218,6 +1222,22 @@ def _free_stale_claims(root: Path, now: float) -> list[dict]:
             tickets.log(root, tid, line, BY)
         key = runs_live.ref(root, tid)
         out.append({"ticket": tid, "key": key, "action": "free", "done": True, "text": line})
+    return out
+
+
+def _clear_dead(root: Path, now: float) -> list[dict]:
+    """ORCH-4860: the records of helpers killed more than a day ago go (runs.clear_dead)."""
+    out = []
+    for rec in runs_live.records(root):
+        tid = rec["ticket"]
+        try:
+            if not runs.clear_dead(root, tid, BY, now):
+                continue
+        except Exception:  # noqa: BLE001 - one broken record never stops the watcher's own pass
+            continue
+        key = runs_live.ref(root, tid)
+        line = "Took a helper that ended more than a day ago off the list."
+        out.append({"ticket": tid, "key": key, "action": "clear", "done": True, "text": line})
     return out
 
 

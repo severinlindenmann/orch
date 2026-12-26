@@ -1739,7 +1739,7 @@ def load_session_modes(root: Path, sessions: list[dict]) -> dict | None:
             row = sessionmode.offer(root, kind, name)
             each = {}
             for tid in ids.get(kind, []):
-                if not core_runs.running(root, tid):
+                if not core_runs.snapshot(root, tid).held:
                     continue
                 v = (core_runs.read(root, tid) or {}).get("permissions")
                 if v in sessionmode.RANK:

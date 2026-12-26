@@ -205,7 +205,7 @@ def test_the_ticket_is_worked_on_there_with_the_stores_sign_in(setup, monkeypatc
 
     def run(*a, **kw):
         seen["held"] = [r["ticket"] for r in runs_live.oneshot_alive(proj)]
-        seen["claimed"] = runs.held(proj, tid)
+        seen["claimed"] = runs.snapshot(proj, tid).held
         return real(*a, **kw)
 
     monkeypatch.setattr(spare, "run", run)

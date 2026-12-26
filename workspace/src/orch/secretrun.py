@@ -67,7 +67,7 @@ def check_live_run(root, run, ticket) -> dict:
 
     try:
         rec = runs.read(root, ticket)
-        ok = bool(rec) and rec.get("run") == run and runs.state(rec) in ("alive", "maybe-stale")
+        ok = bool(rec) and rec.get("run") == run and runs.snapshot(root, rec=rec).held
     except Exception:
         ok = False
     if not ok:

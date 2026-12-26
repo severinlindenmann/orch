@@ -3892,7 +3892,7 @@ def prepare_state(root: Path, ticket: dict) -> dict | None:
         from orch import runs, runs_live
 
         try:
-            gone = not runs.running(root, ticket["id"]) and ticket["id"] not in {
+            gone = not runs.snapshot(root, ticket["id"]).held and ticket["id"] not in {
                 t for t, _ in runs_live.waiting_line(root)
             }
         except Exception:  # noqa: BLE001 - a reader never fails on this
@@ -6433,7 +6433,7 @@ def _release_wait(root: Path, tid: str, ticket: dict, qid: str) -> None:
             ticket["waiting_on"] = None
             if ticket["status"] == "waiting":  # Working only while an agent runs; else Ready to go on
                 chat = hidden_kind(ticket) is not None  # the Chat and Manager tickets are never Working
-                ticket["status"] = "ready" if chat or not runs.running(root, tid) else "active"
+                ticket["status"] = "ready" if chat or not runs.snapshot(root, tid).held else "active"
                 _keep_waits_after_question(ticket, qid, root)
 
 
@@ -7152,7 +7152,7 @@ def wait(
 
         # ORCH-4047: a cleared wait hands the ticket back to the dispatcher (To do); Working only while a
         # helper still runs on it, else it showed Working with no run and nothing ever started it
-        back = "active" if runs.held(root, load(root, tid)["id"]) else "ready"
+        back = "active" if runs.snapshot(root, load(root, tid)["id"]).held else "ready"
 
         def op(ticket):
             from orch import parked
@@ -7435,7 +7435,7 @@ def clear_wait_if(root: Path, tid: str, expected: dict, by: str, line: str = "Wa
     stay on the ticket and count again when the run it woke ends."""
     from orch import runs  # runs imports tickets
 
-    back = "active" if runs.held(root, load(root, tid)["id"]) else "ready"
+    back = "active" if runs.snapshot(root, load(root, tid)["id"]).held else "ready"
 
     def op(ticket):
         if ticket.get("status") != "waiting" or expected not in active_waits(ticket):
@@ -7743,12 +7743,12 @@ def run_started(root: Path, tid: str, run: str, agent: str) -> None:
     apply_op(root, tid, op, by=SYSTEM, keep_revision=True)
 
 
-def run_ended(root: Path, tid: str, run: str, failed: bool = False) -> None:
+def run_ended(root: Path, tid: str, run: str, ended: str | None = None, failed: bool = False) -> None:
     """The run ended: its record gets the end time and its whole working minutes (ORCH-4717: a live session
     that stood open over night is not work); the time from start to end where the agent tool keeps no
-    conversation. `failed`: it ended with an error (ORCH-5458). A run with no record (it never got going) or
-    one that ended already is left alone."""
-    ended, minutes = now(), None
+    conversation. A run with no record (it never got going) or one that ended already is left alone.
+    ended: when it ended, when that is not now. failed: it ended with an error (ORCH-5458)."""
+    ended, minutes = ended or now(), None
     with contextlib.suppress(Exception):  # read before the ticket's lock is taken: a long file takes a moment
         from orch import usage
 
@@ -7768,7 +7768,7 @@ def run_ended(root: Path, tid: str, run: str, failed: bool = False) -> None:
         r = _run_entry(t, run)
         if r is None or r.get("ended"):
             return NO_WRITE
-        r["ended"] = ended
+        r["ended"] = max(ended, str(r.get("started") or ""))  # last seen before its first line: not before it
         if minutes is not None:
             r["minutes"] = minutes
         if failed:

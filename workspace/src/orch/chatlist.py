@@ -797,7 +797,7 @@ def fresh_session(root: Path, gid: str) -> None:
 
     if chat._helper_busy(root, gid):
         raise Refused("The helper is still working. Start a fresh chat when it is done.")
-    if runs.running(root, gid):
+    if runs.snapshot(root, gid).held:
         runs_live.stop(root, gid)
 
     def op(t):

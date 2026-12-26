@@ -1240,7 +1240,7 @@ def internal_wakeup(entry: dict) -> bool:
 def _agent(root: Path, ticket: dict, h=None) -> tuple[str | None, bool]:
     """(agent display name, running now); `h`: the value hider for the name."""
     rec = runs.read(root, ticket["id"])
-    running = bool(rec) and runs.state(rec) != "dead"
+    running = runs.snapshot(root, rec=rec).held
     name = (rec or {}).get("agent") if running else None
     if not name:
         sessions = sorted(ticket.get("sessions") or [], key=lambda s: str(s.get("last_used", "")))
@@ -1254,7 +1254,7 @@ def _run_view(root: Path, ticket: dict, h) -> dict | None:
     from orch import chatstate
 
     rec = runs.read(root, ticket["id"])
-    if not rec or runs.state(rec) == "dead" or tickets.is_hidden(ticket) or not chatstate.takes_stop(root):
+    if not rec or runs.snapshot(root, rec=rec).state == "dead" or tickets.is_hidden(ticket) or not chatstate.takes_stop(root):
         return None
     rid, since = str(rec.get("run") or ""), str(rec.get("started_at") or "")
     if not re.fullmatch(r"r_[a-z0-9]{6,16}", rid) or not _TIME.fullmatch(since):

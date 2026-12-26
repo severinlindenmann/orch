@@ -89,7 +89,7 @@ def _elsewhere(root: Path, t: dict) -> str | None:
     that does not count, works on it), 'person' (a person does), None (nobody: its helper is gone)."""
     from orch import holders, runs
 
-    if runs.held(root, t["id"]) or holders.working(root, t["id"]):
+    if runs.snapshot(root, t["id"]).held or holders.working(root, t["id"]):
         return "own"
     owner = t.get("owner")
     return "person" if isinstance(owner, str) and owner.strip() and not owner.startswith("agent:") else None

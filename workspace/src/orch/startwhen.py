@@ -300,7 +300,7 @@ def after_answer(root: Path, tid: str, q: dict, by: str) -> str | None:
     ref = str(sw.get("ref") or "")
     t = tickets.load(root, tid)
     rec = runs.read(root, tid)
-    if t.get("status") in ("review", "done", "dropped") or (rec and runs.state(rec) == "alive"):
+    if t.get("status") in ("review", "done", "dropped") or runs.snapshot(root, rec=rec).alive:
         # a late answer: someone started or finished it meanwhile; never drop or start it a second time
         tickets.log(root, tid, f'Your answer "{ans}" changed nothing: the ticket moved on meanwhile.', "orch")
         return None

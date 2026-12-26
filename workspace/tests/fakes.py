@@ -559,3 +559,20 @@ def make_admin(token: str, ws: str = WS, redirect: str | None = None) -> Fake:
 
     f.server.RequestHandlerClass = H
     return f.start()
+
+
+def helper_on(monkeypatch, who) -> None:
+    """runs.snapshot() says a helper holds a ticket when who(root, tid) does. A record the caller passes in
+    (rec=) is still judged as it is."""
+    from orch import runs
+
+    real = runs.snapshot
+
+    def snapshot(root, tid=None, **kw):
+        snap = real(root, tid, **kw)
+        if "rec" not in kw:
+            snap.held = snap.alive = bool(who(root, tid))
+            snap.state = "alive" if snap.held else None
+        return snap
+
+    monkeypatch.setattr(runs, "snapshot", snapshot)

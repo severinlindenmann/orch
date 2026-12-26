@@ -9,6 +9,7 @@ from pathlib import Path
 
 import jsonschema
 import pytest
+from fakes import helper_on
 
 from orch import history, modelpick, runs, runs_live, sessions, spacelead, spaces, tickets
 from orch.errors import Refused
@@ -46,7 +47,7 @@ def fake_start(monkeypatch):
         return {"run": "r_x", "notes": []}
 
     monkeypatch.setattr(runs, "start", start)
-    monkeypatch.setattr(runs, "running", lambda root, tid: tid in [s[0] for s in started])
+    helper_on(monkeypatch, lambda root, tid: tid in [s[0] for s in started])
     stopped = []
 
     def stop(root, tid, hold=False):

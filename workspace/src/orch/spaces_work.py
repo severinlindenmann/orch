@@ -46,7 +46,9 @@ def held_by_lead(root: Path, sid: str) -> list[str]:
     from orch import runs_live
 
     return [
-        r["ticket"] for r in runs_live.records(root) if runs.lead_of(r) == sid and runs.state(r) != "dead"
+        r["ticket"]
+        for r in runs_live.records(root)
+        if runs.lead_of(r) == sid and runs.snapshot(root, rec=r).held
     ]
 
 
@@ -59,7 +61,7 @@ def helpers(root: Path, sid: str) -> dict:
     mine = {t["id"] for t in spaces.tickets_of(root, sid)}
     lead, sent, session = [], [], False
     for r in runs_live.records(root):
-        if runs.state(r) == "dead":
+        if not runs.snapshot(root, rec=r).held:
             continue
         if runs.lead_of(r) == sid:
             lead.append(r["ticket"])
@@ -106,14 +108,14 @@ def _member(root: Path, sp: dict, ref: str) -> dict:
 
 def _not_taken(root: Path, sp: dict, t: dict) -> None:
     rec = runs.read(root, t["id"])
-    if not rec or runs.state(rec) == "dead":
+    if not runs.snapshot(root, rec=rec).held:
         return
     k = spaces._key(t)
     if runs.lead_of(rec):
         raise Refused(
             f"The lead helper of {sp['name']} holds {k}. Let it go first: orch space release {sp['id']} {k}"
         )
-    if runs.state(rec) == "maybe-stale":
+    if runs.snapshot(root, rec=rec).state == "maybe-stale":
         raise Refused(
             f"{k} still has a helper's claim that has been quiet for a while. "
             f"Look at it with: orch run status {k}"
@@ -534,7 +536,7 @@ def _start_line_locked(root: Path, sid: str, out: list[dict]) -> None:
             t.get("space") != sid
             or t.get("status") in tickets.CLOSED
             or t.get("status") in ("review", "waiting")
-            or (rec and runs.state(rec) != "dead")
+            or runs.snapshot(root, rec=rec).held
         ):
             stale.add(tid)  # finished, moved, waiting on something else, or someone works on it already
             continue
