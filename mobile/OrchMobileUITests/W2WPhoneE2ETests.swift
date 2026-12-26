@@ -51,7 +51,7 @@ final class W2WPhoneE2ETests: XCTestCase {
 
     private func launch(reset: Bool = false, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-undoSeconds", "3"] + (reset ? ["-resetState", "YES"] : []) + extra
+        app.launchArguments += ["-homeTab", "chats", "-undoSeconds", "3"] + (reset ? ["-resetState", "YES"] : []) + extra
         app.launch()
         return app
     }

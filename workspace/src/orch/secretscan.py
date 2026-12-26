@@ -2010,6 +2010,22 @@ _UNPACK_DEPTH = 3
 _UNPACK_LIMIT = 256 * 1024 * 1024
 
 
+def _rest_of(z, info, start: int) -> bytes:
+    """What a broken zip entry still says after `start`, byte by byte up to the place it breaks at: a read in
+    pieces loses the whole piece the break is in (at most 65536 bytes, the piece _unpacked reads)."""
+    rest = bytearray()
+    try:
+        with z.open(info) as f:
+            f._expected_crc = None
+            f.read(start)
+            f.MIN_READ_SIZE = 1
+            while len(rest) < 65536 and (one := f.read(1)):
+                rest += one
+    except Exception:  # noqa: BLE001 - locked, or the break itself
+        pass
+    return bytes(rest)
+
+
 def _unpacked(data: bytes, budget: list[int], depth: int = 0):
     """The bytes themselves, then (zip, docx and the like, gzip, tar) everything inside, nested up to a few
     levels: a secret inside a compressed stream is as much a leak as one in the clear (#915)."""
@@ -2036,7 +2052,19 @@ def _unpacked(data: bytes, budget: list[int], depth: int = 0):
                         continue
                     if info.file_size > budget[0]:
                         raise OverflowError("container too large")
-                    yield from take(z.read(info))
+                    inside = bytearray()
+                    try:
+                        with z.open(info) as f:  # in pieces: an entry that lies about its size stays bounded
+                            f._expected_crc = None  # a wrong checksum must not hide what the entry says
+                            while piece := f.read(65536):
+                                inside += piece
+                                if len(inside) > budget[0]:
+                                    raise OverflowError("container too large")
+                    except OverflowError:
+                        raise
+                    except Exception:  # noqa: BLE001 - one locked or broken file never hides the ones after it
+                        inside += _rest_of(z, info, len(inside))  # up to the place it breaks at
+                    yield from take(bytes(inside))
         elif data[:2] == b"\x1f\x8b":
             with gzip.GzipFile(fileobj=io.BytesIO(data)) as g:
                 chunk = g.read(budget[0] + 1)
