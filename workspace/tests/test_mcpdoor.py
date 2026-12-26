@@ -6,6 +6,7 @@ import http.client
 import io
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -184,6 +185,65 @@ def test_only_the_runs_key_opens_the_door(door):
     assert ask(door, "files", rpc("ping"), Origin="https://evil.example")[0].status == 403
     assert ask(door, "nope", rpc("ping"))[0].status == 404
     assert door.http.server_address[0] == "127.0.0.1"
+
+
+REFUSED = {  # who the call says it is, where it goes, more headers, the answer
+    "wrong key": ("x" * 43, "files", "", 403),
+    "a web page": (None, "files", "Origin: https://evil.example\r\n", 403),
+    "no such server": (None, "nope", "", 404),
+    "two sessions": (None, "files", "Mcp-Session-Id: a\r\nMcp-Session-Id: b\r\n", 400),
+}
+
+
+def knock(door, case, length):
+    """A refused call's headers alone: the socket and the answer, which needs none of the body."""
+    key, server, more, status = REFUSED[case]
+    s = socket.create_connection(("127.0.0.1", door.http.server_address[1]), timeout=20)
+    head = f"POST /{server} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {key or door.key}\r\n"
+    s.sendall(f"{head}{more}Content-Length: {length}\r\n\r\n".encode())
+    r = http.client.HTTPResponse(s)
+    r.begin()
+    r.read()
+    assert r.status == status
+    return s
+
+
+@pytest.mark.parametrize("case", REFUSED)
+def test_a_refused_call_has_its_body_read_before_the_close(door, case):
+    # closing with the body unread resets the connection, and Windows then drops the answer (WinError 10053)
+    with knock(door, case, 4) as s:
+        s.settimeout(0.2)
+        with pytest.raises(TimeoutError):  # still open: the door waits for the body
+            s.recv(1)
+        s.settimeout(20)
+        s.sendall(b"body")
+        assert s.recv(1) == b""  # closed, not reset
+
+
+def test_a_refused_body_is_waited_for_only_so_long_and_so_far(door, monkeypatch):
+    monkeypatch.setattr(mcpdoor._Handler, "body_drain_wait", 0.2)
+    with knock(door, "wrong key", 4) as s:  # the body never comes
+        assert s.recv(1) == b""
+    monkeypatch.setattr(mcpdoor._Handler, "body_drain_wait", 60)
+    with knock(door, "wrong key", mcpdoor._Handler.body_drain_max + 1) as s:  # too big: not waited for
+        assert s.recv(1) == b""
+
+
+def test_fifty_refused_calls_in_a_row_all_get_their_answer(door):
+    raw = json.dumps(rpc("ping", pad="x" * 100_000)).encode()
+    for _ in range(50):
+        for key, server, more, status in REFUSED.values():
+            c = http.client.HTTPConnection("127.0.0.1", door.http.server_address[1], timeout=20)
+            c.putrequest("POST", f"/{server}")
+            c.putheader("Authorization", f"Bearer {key or door.key}")
+            for line in more.splitlines():  # one by one: a name may be there twice
+                c.putheader(*line.split(": ", 1))
+            c.putheader("Content-Length", str(len(raw)))
+            c.endheaders(raw)
+            r = c.getresponse()
+            r.read()
+            c.close()
+            assert r.status == status
 
 
 @pytest.mark.parametrize(
