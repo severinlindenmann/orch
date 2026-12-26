@@ -59,8 +59,10 @@ def _memory_text(root: Path) -> str:
 
 def before_start(root: Path, tid: str, agent: str | None = None) -> None:
     """Every start of the chat passes here: refused at the day's limit, else its cost counts from now on."""
-    from orch import managercost
+    from orch import managercost, managerservice
 
+    if tickets.acting_by_helper() and not managerservice.is_on(root):
+        raise Refused("The Manager is off here, so only a person starts its chat. Ask them to start it.")
     now = managercost.today(root)
     if now["state"] == "full":
         raise Refused(managercost.words(now))

@@ -9,6 +9,7 @@ import pytest
 from orch import (
     brake,
     config,
+    manager,
     managercost,
     managerrights,
     managerservice,
@@ -333,6 +334,28 @@ def test_what_is_stopped_leaves_the_line(room, waits, stop):
     assert "no longer waits" in tickets.load(room, waits["id"])["history"][-1]["text"]
     assert managercost._read(room)["helpers"][waits["id"]]["most"] == 0
     assert tickets.load(room, waits["id"])["status"] == "ready"
+
+
+def test_alone_taken_out_of_the_file_ends_the_start_too(room, waits):
+    config.set_ready_low(room, "3")  # still Alone, but only for the move
+    text = config.path(room).read_text(encoding="utf-8")
+    _by_hand(room, text.replace('task_low = "alone"', ""))
+    assert managerrights.level(room, "low") == "alone"
+    assert managerservice.drop_waiting(room) == [waits["id"]]
+
+
+@pytest.mark.parametrize("off", [True, False])
+def test_a_helper_starts_no_chat_while_the_manager_is_off(room, monkeypatch, off):
+    if off:
+        managerservice.switch(room, False, ME)
+    tid = tickets.ensure_manager(room, ME)
+    manager.before_start(room, tid)  # a person may
+    monkeypatch.setenv("ORCH_RUN", "r_1")
+    if off:
+        with pytest.raises(Refused, match="only a person starts its chat"):
+            runs.start(room, tid, "agent:unknown")
+    else:
+        manager.before_start(room, tid)
 
 
 def test_a_start_asks_the_switch_again_when_it_begins(room, waits, monkeypatch):

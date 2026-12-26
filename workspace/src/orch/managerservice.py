@@ -375,7 +375,11 @@ def start_over(root: Path, tid: str, by: str) -> str | None:
             if state == "full"
             else "the Manager has no limit a day"
         )
-    if not asked and managerrights.level(root, task) != "alone":
+    known = find(root, task)
+    alone = known is not None and managerrights.level(root, known) == "alone"
+    if by != watchdog.BY:  # a start is no older switch's job: the owner set the task itself to Alone
+        alone = alone and managerrights.given_alone(root, known)
+    if not asked and not alone:
         return "this task no longer acts by itself"
     return None
 
