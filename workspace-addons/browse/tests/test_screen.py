@@ -2,6 +2,7 @@
 browser first; the end-to-end part needs Linux, Xvfb, x11vnc and a full Chromium, and is skipped elsewhere."""
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
@@ -103,7 +104,9 @@ def ask(address: Path, line: bytes) -> tuple[dict, socket.socket]:
     s = socket.socket(socket.AF_UNIX)
     s.settimeout(15)
     s.connect(str(address))
-    s.sendall(line)
+    # another user is refused before the line is read; the answer is there all the same
+    with contextlib.suppress(BrokenPipeError):
+        s.sendall(line)
     got = b""
     while not got.endswith(b"\n") and (b := s.recv(1)):
         got += b
@@ -147,7 +150,7 @@ def test_only_this_user_gets_to_the_view_and_it_says_no_plainly(views, monkeypat
         s.close()
     monkeypatch.setattr(screen, "_uid", lambda _s: os.getuid() + 1)
     got, s = ask(views.address, b'{"mode": "watch"}\n')
-    assert not got.get("ok")
+    assert got == {"ok": False, "why": "Not for this user."}
 
 
 @linux
