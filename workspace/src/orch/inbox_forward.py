@@ -238,8 +238,9 @@ def forward(
     """Send items (ids or group ids) to each workspace in `to`. Everything is checked for every workspace
     before the first send; a send that fails stops that workspace only. Returns {items, parts: [names],
     targets: [{to, name, state: sent|waiting|failed|already, why?}], deleted: [ids]}."""
-    from orch import relay
+    from orch import relay, service_guard
 
+    service_guard.work(root)  # before an item or a file is read: never for a helper run of another workspace
     _need_relay(root)
     if not to:
         raise Refused("Say which workspace: --to <name>")
