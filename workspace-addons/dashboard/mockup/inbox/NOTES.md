@@ -14,3 +14,6 @@
 - ORCH-4802: `inbox.html?inbox=none`: nothing waiting, put or binned is one empty state with Choose files; tabs, search and hint come with the first item.
 - ORCH-4702 (owner picked F, 22 Dec): "Make ticket and start" is the main button of a drop with no ticket proposed and
   the last button of a drop with one; "New ticket" (made, not started) moved into the "…" menu.
+- ORCH-6211: with the relay on, Forward sits beside Other ticket (a window: workspaces, why, more to send, delete here
+  after). A proposed workspace gives "Send to Kitchen", one click (owner, 26 Dec: nothing goes by itself). The window
+  is not in the static page: the click-through `g-inbox-forward.cjs` takes its pictures.

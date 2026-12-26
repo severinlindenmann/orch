@@ -422,6 +422,7 @@ def guess(
     *,
     by: str = "orch",
     cost_usd: float | None = None,
+    forward: list[dict] | None = None,
 ) -> dict | None:
     """ORCH-3059: keep a guess where an item belongs (suggest only: the item stays where it is). `ticket`
     is {id, key} or None ("no ticket fits"); `score` 0-100 how sure; `by` "orch" when the program knew
@@ -442,6 +443,8 @@ def guess(
     }
     if cost_usd is not None:
         entry["cost_usd"] = round(float(cost_usd), 6)
+    if forward:  # ORCH-6211: the workspaces proposed to forward it to; never sent without a person
+        entry["guess"]["forward"] = [{"id": w["id"], "name": _line(w["name"], 60)} for w in forward]
     return _append(root, entry, ("decision", "guess"))
 
 
