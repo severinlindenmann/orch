@@ -194,7 +194,7 @@ def test_another_workspace_or_no_record_gives_nothing(on, tmp_path):
 
 
 def test_a_switch_that_came_with_copied_files_does_not_count(on, tmp_path):
-    """Condition of release 108: On travels in config.toml, but the person's word stays with this workspace."""
+    """Condition of release 108: On travels in config.toml, the person's word stays with this workspace."""
     from orch import ownpasses
 
     assert ownpasses.wanted(on, "manager")
