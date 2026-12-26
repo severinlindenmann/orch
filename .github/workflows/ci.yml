@@ -443,6 +443,11 @@ jobs:
     with:
       runs_on: ${{ needs.route.outputs.edge || '["ubuntu-latest"]' }}
       at: ${{ needs.changes.outputs.queue == 'true' && '["23:59:40"]' || '["22:30:00", "23:59:40"]' }}
+  real-parts:
+    # publish on a real container engine and the relay with the built orch Companion: nightly only (ORCH-5030)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && (github.event_name == 'schedule' || inputs.nightly) }}
+    uses: ./.github/workflows/real-parts.yml
   brand:
     # words from docs/wording.md (R7.5), design tokens and a time limit on every CI job; pure text checks, a few seconds.
     # Always on GitHub's machines: brand/tests/test_edge_runner.py runs the edge runner's own hooks and setup, which
@@ -521,7 +526,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
   gate:
     if: "${{ always() && !(startsWith(github.head_ref, 'orch-queue/') && github.event.pull_request.head.repo.full_name == github.repository && vars.GROUP_CHECK == 'local' && contains(github.event.pull_request.body, 'orch-group-check: local')) }}"
-    needs: [changes, light, contracts, workspace, cli-smoke, e2e-smoke, e2e-w2w, addons, browse-wall, publish, relay, transcription, mobile, clock, brand, dash-shots, perf]
+    needs: [changes, light, contracts, workspace, cli-smoke, e2e-smoke, e2e-w2w, addons, browse-wall, publish, relay, transcription, mobile, clock, real-parts, brand, dash-shots, perf]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
