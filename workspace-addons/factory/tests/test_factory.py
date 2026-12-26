@@ -73,7 +73,7 @@ def test_start_authority(ws, run, proposal, by, started):
     run("propose", order, "--file", "-", data=proposal + b" ", code=2 if started else 0)
     if not started:
         assert any(
-            "ignored the agent answer" in h["text"] for h in core(ws, "ticket", "show", order)["history"]
+            "ignored the helper's answer" in h["text"] for h in core(ws, "ticket", "show", order)["history"]
         )
 
 
@@ -117,7 +117,7 @@ def test_a_second_proposal_takes_back_the_first_start(ws, run, proposal):
     ]
     assert not authority.started(order, ws)
     assert not any(
-        "ignored the agent answer" in h["text"] for h in core(ws, "ticket", "show", order)["history"]
+        "ignored the helper's answer" in h["text"] for h in core(ws, "ticket", "show", order)["history"]
     )
 
 

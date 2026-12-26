@@ -1,0 +1,141 @@
+import SwiftUI
+
+/// The first place of the bottom bar (ORCH-5922): every workspace's questions and results to check. A question is
+/// answered on its card; an answered one slides out and the next one moves up.
+struct NeedsYouView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
+    @AppStorage("workspaceAliasRevision") private var aliasRevision = 0
+    /// Its own stack: Back from a ticket returns here.
+    @State private var path: [ChatRoute] = []
+    @State private var viewing: ArtifactItem?
+
+    var body: some View {
+        let _ = aliasRevision
+        let list = model.needsYou
+        NavigationStack(path: $path) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(NeedsYouRules.title).themeFont(34, .bold).accessibilityAddTraits(.isHeader).padding(.top, 8)
+                    ModelMessage()
+                    TapProblemLine()
+                    NotificationBanner()
+                    if list.count == 0 {
+                        if model.showsLoadingPlaceholder && model.message == nil {
+                            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40)
+                        } else {
+                            Text(NeedsYouRules.empty).themeFont(17).foregroundStyle(Theme.muted)
+                                .frame(maxWidth: .infinity).padding(.vertical, 40)
+                                .accessibilityIdentifier("needs-empty")
+                        }
+                    }
+                    if !list.holds.isEmpty {
+                        Eyebrow(text: NeedsYouRules.holdsTitle)
+                        ForEach(list.holds) { hold in card(hold).transition(slide) }
+                    }
+                    if !list.results.isEmpty {
+                        Eyebrow(text: NeedsYouRules.resultsTitle).padding(.top, 8)
+                        ForEach(list.results) { result in resultCard(result).transition(slide) }
+                    }
+                }
+                .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 24)
+                .animation(Motion.smooth(reduceMotion), value: list.ids)
+                .bannerMotion()
+            }
+            .background(Theme.bg.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .refreshable { await model.refresh() }
+            .chatDestinations()
+            .fullScreenCover(item: $viewing) { ArtifactViewer(item: $0) }
+        }
+    }
+
+    private var slide: AnyTransition {
+        reduceMotion ? .identity : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
+                                               removal: .move(edge: .leading).combined(with: .opacity))
+    }
+
+    private func name(_ workspaceId: String) -> String {
+        model.workspace(workspaceId).map { WorkspaceAlias.name(for: $0) } ?? "Workspace"
+    }
+
+    /// Opens the chat the card is in; `reply` puts "Write your own" straight into its message box.
+    private func open(_ chat: ConversationID, reply: ReplyPreview? = nil) {
+        if let reply { model.replyOnOpen = AppModel.ReplyOnOpen(chat: chat, preview: reply) }
+        switch chat {
+        case .general(let ws): path = [.general(ws)]
+        case .topic(let ws, let t): path = [.ticket(workspace: ws, ticket: t)]
+        case .starting(let ws, let id): path = [.starting(workspace: ws, id: id)]
+        }
+    }
+
+    private func openArtifact(_ id: String, in chat: ConversationID) {
+        guard let item = model.artifact(id, in: chat) else { return }
+        if let url = item.webPage { openURL(url) } else if item.kind != ArtifactItem.Kind.link { viewing = item }
+    }
+
+    /// "Question · Pilatus · PIL-44" with the ticket's title under it; a tap opens the chat.
+    private func heading(_ kind: String, _ hold: NeedsYouRules.Hold) -> some View {
+        let ticket = hold.conversation.ticket.flatMap { model.ticket(hold.conversation.workspace, $0) }
+        let line = NeedsYouRules.place(kind, workspace: name(hold.conversation.workspace),
+                                       key: hold.item.question?.message.key ?? ticket?.key)
+        return Button { open(hold.conversation) } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(line).themeFont(13, .semibold).foregroundStyle(Theme.warn)
+                    Spacer(minLength: 0)
+                    ShellChevron()
+                }
+                if let ticket { Text(ticket.displayTitle).themeFont(17, .semibold).foregroundStyle(Theme.text) }
+            }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("needs-open-\(hold.id)")
+    }
+
+    /// One card: the heading, then the chat's own card without its frame.
+    private func card(_ hold: NeedsYouRules.Hold) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            heading(kind(hold), hold)
+            content(hold).environment(\.insideCard, true)
+        }.cardFrame(waits: true).accessibilityElement(children: .contain)
+    }
+
+    private func kind(_ hold: NeedsYouRules.Hold) -> String {
+        hold.item.command != nil || hold.item.question?.isAllow == true ? "Permission" : "Question"
+    }
+
+    @ViewBuilder private func content(_ hold: NeedsYouRules.Hold) -> some View {
+        let chat = hold.conversation
+        if let command = hold.item.command {
+            CommandCardView(card: command, here: command.target == chat.workspace)
+        } else if let request = hold.item.request {
+            RequestCardView(card: request, onWriteOwn: { r in
+                open(chat, reply: ReplyPreview(messageId: r.id, title: "Answer:", quote: r.title, request: r))
+            }, onOpenArtifact: { openArtifact($0, in: chat) },
+                            attachments: chat.ticket.flatMap { model.ticket(chat.workspace, $0)?.view?.attachments } ?? [])
+        } else if hold.item.question != nil {
+            QuestionCard(item: hold.item, conversationId: chat, onReply: { q in
+                open(chat, reply: ReplyPreview(messageId: q.id, title: "Answering \(name(chat.workspace))", quote: q.message.body.text))
+            }, onWriteOwn: { q in
+                open(chat, reply: ReplyPreview(messageId: q.id, title: "Answer:", quote: q.message.body.text, answering: q))
+            }, onOpenArtifact: { openArtifact($0, in: chat) })
+        }
+    }
+
+    private func resultCard(_ result: NeedsYouRules.Result) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(NeedsYouRules.place("Result", workspace: name(result.workspace), key: result.key))
+                .themeFont(13).foregroundStyle(Theme.muted)
+            Text(result.title).themeFont(17, .semibold).fixedSize(horizontal: false, vertical: true)
+            Button(NeedsYouRules.openResult) { open(.topic(workspace: result.workspace, ticket: result.ticket)) }
+                .buttonStyle(ChoiceButtonStyle(primary: true))
+                .accessibilityIdentifier("needs-result-\(result.id)")
+        }
+        .cardFrame(waits: false)
+        .accessibilityElement(children: .contain)
+    }
+}

@@ -9,6 +9,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 # No test may touch the real ~/.orch-tool: autouse private HOME/ORCH_HOME + a session guard (shared helper).
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+# orch.adapters is imported now, so isolated_orch_home hides the computer's real agent tools from the first test on
+# (ORCH-5572)
+import orch.adapters  # noqa: F401
 from _orch_test_guard import check_real_home, isolated_orch_home  # noqa: F401
 
 

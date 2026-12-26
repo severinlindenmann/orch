@@ -20,7 +20,7 @@ def sent(monkeypatch):
     started = []
 
     def fake_start(root, tid, by, **kw):
-        runs.claim(root, tid, by, "claude", "oneshot", pid=os.getpid())
+        runs.claim(root, tid, by, kw.get("agent") or "claude", "oneshot", pid=os.getpid())
         started.append((tid, by, kw.get("model")))
         return {"run": runs.read(root, tid)["run"], "mode": "oneshot", "notes": []}
 
@@ -337,3 +337,28 @@ def test_taking_one_out_leaves_its_waiters_other_ticket_waits(proj, sent):
     spaces_work.take_out(proj, sp["id"], rows["d4"]["key"], BY)
     t = tickets.load(proj, e)
     assert t["status"] == "waiting" and [w["ref"] for w in tickets.waits_of(t)] == [rows["d1"]["key"]]
+
+
+def test_the_picked_tool_is_kept_for_every_ticket_that_has_to_wait(proj, sent):
+    """ORCH-4850: `orch space run --agent X` reached only the tickets started at once."""
+    sp = space(proj)
+    for i in range(5):
+        todo(proj, sp, f"T{i}")
+    items = [{"item": f"d{i}"} for i in range(1, 5)] + [{"item": "d5", "after": "d1"}]
+    rows = ids(spaces_work.run_now(proj, sp["id"], items, BY, agent="codex")["items"])
+    line, after = rows["d4"]["ticket"], rows["d5"]["ticket"]
+    assert rows["d4"]["state"] == "line" and rows["d5"]["state"] == "after"
+    assert not spaces.problems(spaces.load(proj, sp["id"]))
+    finish(proj, rows["d1"]["ticket"])
+    finish(proj, rows["d2"]["ticket"])
+    tend.wakes(proj)
+    tend.wakes(proj)
+    assert {runs.read(proj, x)["agent"] for x in (line, after)} == {"codex"}
+
+
+def test_no_picked_tool_writes_nothing_new_into_the_line(proj, sent):
+    sp = space(proj)
+    for i in range(4):
+        todo(proj, sp, f"T{i}")
+    spaces_work.run_now(proj, sp["id"], [{"item": f"d{i}"} for i in range(1, 5)], BY)
+    assert set(spaces.load(proj, sp["id"])["line"][0]) == {"ticket", "by", "model", "at"}

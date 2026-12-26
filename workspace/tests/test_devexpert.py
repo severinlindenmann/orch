@@ -157,6 +157,29 @@ def test_duplicates_skip_titles_that_name_different_ids():
     assert de.duplicates(tk) == [{"tickets": ["S-1", "S-5"], "similarity": 1.0}]
 
 
+def test_duplicates_skip_titles_that_share_only_some_numbers():
+    # two rounds of one campaign, and two problem reports of one day: different work
+    rows = [
+        {"key": "R-1", "title": "Files and Spaces: 8 bugs found by reading (round 2)", "status": "open"},
+        {"key": "R-2", "title": "Files and Spaces: 8 bugs found by reading (round 3)", "status": "open"},
+        {"key": "R-3", "title": "Investigate orch report r-1225-1211-ws (shared)", "status": "open"},
+        {"key": "R-4", "title": "Investigate orch report r-1225-1234-ws (shared)", "status": "open"},
+    ]
+    assert de.duplicates(rows) == []
+
+
+def test_each_rerun_is_its_own_finding(proj):
+    """A rerun already written on the review ticket is not written again when another one joins it."""
+    one = {"workflow": "perf", "branch": "develop", "run": 1, "attempt": 2}
+    two = {"workflow": "ci", "branch": "develop", "run": 2, "attempt": 2}
+    s = {"stale_prs": [], "overlaps": [], "conflicting": [], "duplicates": [], "waiting": [],
+         "cancel_streaks": [], "merge": None, "branch": "develop", "reruns": [one]}  # fmt: skip
+    first = de.judgement(s)
+    both = de.judgement({**s, "reruns": [one, two]})
+    assert first == ["passed only on a later attempt, flaky? perf on develop (attempt 2, run 1)"]
+    assert first[0] in both and len(both) == 2
+
+
 def test_waiting_cycle_uses_the_wait_ref_by_id_or_key():
     tk = [
         {"id": "t1", "key": "A-1", "status": "waiting", "waiting_on": {"kind": "ticket", "ref": "t2"}},

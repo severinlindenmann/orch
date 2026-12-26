@@ -177,6 +177,20 @@ def _contact_take_back(a):
     return ["relay", "always", "take-back"], [], [gid]
 
 
+# the two rights of a workspace card on the Relay page, as actions of the Always list
+ALWAYS_ACTIONS = ("make_ticket", "start_ticket")
+
+
+def _contact_give_always(a):
+    """Relay page, what a workspace may do here (ORCH-4462): `orch relay always add <ws> <action>` for one
+    workspace and one of the card's two rights. A signed-in person's click only (PERSON_GRANT_OPS)."""
+    _actions()._only(a, ("peer", "action"))
+    action = a.get("action")
+    if not (isinstance(action, str) and action in ALWAYS_ACTIONS):
+        raise _bad("Choose what to allow.")
+    return ["relay", "always", "add"], [], [_contact_peer(a.get("peer")), action]
+
+
 def _contact_withdraw(a):
     """Contacts (ORCH-1203): Stop trusting a contact at once; its messages wait again."""
     _actions()._only(a, ("peer",))
@@ -200,6 +214,19 @@ def workspace_name(root: Path, ws_id: str) -> str:
     except Exception:  # noqa: BLE001 - an older orch core or an unreadable list: no name
         return ""
     return "" if name == ws_id else name
+
+
+def relay_refused(root: Path, name: str) -> str:
+    """Settings > Relay (ORCH-5547): why the relay does not accept this workspace here any more (it moved to another
+    computer, or was unlinked), as the last call heard it (no network). "" while it is accepted."""
+    if name != "relay":
+        return ""
+    try:
+        from orch import relay
+
+        return (relay.key_refused(root) or "")[:300]
+    except Exception:  # noqa: BLE001 - an older orch core: it cannot say
+        return ""
 
 
 def peer_file(root: Path, mid: str) -> tuple[str, bytes] | None:
@@ -341,6 +368,7 @@ MOBILE_OPS = {
     "contact.accept": _contact_accept,  # the Contacts block (ORCH-1203)
     "contact.withdraw": _contact_withdraw,
     "contact.take_back": _contact_take_back,  # chat info: Take back an Always (ORCH-2538)
+    "contact.give_always": _contact_give_always,  # the Relay page's Always allow (ORCH-4462)
 }
 
 
