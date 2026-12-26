@@ -2409,6 +2409,55 @@ window.DOCS_SAMPLE = {
    "background": true
   },
   {
+   "id": "fleet-file",
+   "icon": "box",
+   "title": "One file for a whole server",
+   "one": "See what one fleet file would set up on a Linux server. This version shows the plan and changes nothing.",
+   "steps": [
+    {
+     "who": "you",
+     "text": "You or a helper write the fleet file",
+     "detail": "It names the server, its versions, where secrets are kept and the workspaces."
+    },
+    {
+     "who": "orch",
+     "text": "Reads the file and checks every line",
+     "detail": "A name it does not know is refused with its line. A file with a value that looks like a password or key is refused too."
+    },
+    {
+     "who": "orch",
+     "text": "Compares it with what was saved about this server"
+    },
+    {
+     "who": "you",
+     "text": "Read the plan: what would be added, changed or kept",
+     "end": true
+    }
+   ],
+   "good": [
+    "Nothing on the server changes: this version only shows the plan.",
+    "Secret values never go into the file, only the name they have in the store."
+   ],
+   "related": [],
+   "tech": {
+    "cmds": [
+     [
+      "orch fleet apply fleet.yaml --plan",
+      "what the file would add, change or keep"
+     ],
+     [
+      "orch fleet apply fleet.yaml --plan --json",
+      "the same for a program"
+     ]
+    ]
+   },
+   "group": "addon",
+   "addon": "fleet",
+   "on": true,
+   "running": false,
+   "background": false
+  },
+  {
    "id": "focus",
    "icon": "target",
    "title": "Live",

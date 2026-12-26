@@ -131,6 +131,18 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: workspace-addons/context
         run: uv run pytest -q -n 2
+      - name: "fleet: install"
+        if: ${{ !cancelled() }}
+        working-directory: workspace-addons/fleet
+        run: uv sync
+      - name: "fleet: ruff"
+        if: ${{ !cancelled() }}
+        working-directory: workspace-addons/fleet
+        run: uv run ruff check . && uv run ruff format --check .
+      - name: "fleet: tests"
+        if: ${{ !cancelled() }}
+        working-directory: workspace-addons/fleet
+        run: uv run pytest -q -n 2
       - name: "monitor: install"
         if: ${{ !cancelled() }}
         working-directory: workspace-addons/monitor
