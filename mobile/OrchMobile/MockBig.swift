@@ -89,7 +89,7 @@ enum MockBig {
         ]
         return asks.enumerated().map { i, q in
             Question(message: QuestionMessage(schema: "orch.msg/1", id: String(format: "m_bigask%09d", i), from: names[q.0].id, to: "phones", type: "question",
-                                              createdAt: iso(5 + i * 50, now), ticket: ticket(q.0, q.1),
+                                              createdAt: iso(age(q.0, q.1) - 1, now), ticket: ticket(q.0, q.1),   // asked after the ticket's last news, else it is over
                                               body: QuestionBody(questionId: "q1", title: title(q.0, q.1), text: q.2, options: q.3, recommended: q.3[0]),
                                               key: key(q.0, q.1)), workspaceName: names[q.0].name)
         }

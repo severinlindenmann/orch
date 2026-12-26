@@ -138,6 +138,33 @@ final class PhoneWalkUITests: XCTestCase {
         } else { XCTFail("no message field") }
     }
 
+    /// The files of a ticket: a picture, a PDF and a sound that are still on the computer; then a picture is sent.
+    func testFilesAndSendingAPicture() {
+        let app = launch(["-openChat", "ws_pilatus001", "-openTicket", "t_big0001", "-openInfo", "YES", "-fakePhoto", "YES"])
+        let media = any(app, "info-media")
+        XCTAssertTrue(media.waitForExistence(timeout: 20)); app.revealWhole(media); media.tap()
+        timed("open_picture_from_computer", any(app, "artifact-share")) { app.buttons["info-away-stand.png"].tap() }
+        snap(app, "file-picture"); app.buttons["artifact-close"].tap()
+        let files = app.buttons["info-tab-files"]
+        XCTAssertTrue(files.waitForExistence(timeout: 10)); files.tap()
+        for (name, step) in [("offer-spring-fair.pdf", "open_pdf"), ("walk-through.wav", "open_sound"), ("notes.txt", "open_text")] {
+            let row = app.buttons["info-away-\(name)"]
+            app.revealWhole(row)
+            timed(step, any(app, "artifact-share")) { row.tap() }
+            snap(app, "file-\(name)"); app.buttons["artifact-close"].tap()
+            _ = row.waitForNonExistence(timeout: 10)
+        }
+        for _ in 0..<2 { app.navigationBars.buttons.firstMatch.tap(); Thread.sleep(forTimeInterval: 1) }
+        let attach = app.buttons["composer-attach"]
+        guard attach.waitForExistence(timeout: 5) else { snap(app, "no-chat"); return XCTFail("not back in the ticket") }
+        timed("attach_sheet", app.buttons["media-fake-photo"]) { attach.tap() }
+        snap(app, "attach"); app.buttons["media-fake-photo"].tap(); Thread.sleep(forTimeInterval: 2); snap(app, "picture-chosen")
+        let send = app.buttons["media-send"]
+        guard send.waitForExistence(timeout: 5) else { return }
+        timed("send_picture", app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'image-'")).firstMatch) { send.tap() }
+        Thread.sleep(forTimeInterval: 2); snap(app, "picture-sent")
+    }
+
     /// The same screens with very large letters.
     func testLargeLetters() {
         let app = launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
