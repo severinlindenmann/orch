@@ -309,33 +309,44 @@ extension AppModel {
     /// Read here = read on the computer: the number of chat lines of the ticket this phone has seen. Sent once per new
     /// mark, only when the relay stores v2 for this phone; the workspace never moves its mark back or past its last line.
     func sendReadMark(workspace: String, ticket: String?) {
-        guard readsV2 || feedOn == true, let phone = phoneId else { return }
+        guard let mark = readMark(workspace: workspace, ticket: ticket) else { return }
+        rememberReadMark(mark)
+        Task { [weak self] in
+            do { try await self?.sendDevice(mark.message) }
+            catch {
+                // tried again when the chat is read next; a mark the relay refuses (beyond the chat's last line, a chat it
+                // does not know yet) is not sent again for the same lines
+                if Self.isRetryable(error) || self?.feedOn != true { self?.forgetReadMark(mark.key, mark.lines) }
+            }
+        }
+    }
+    struct OutgoingReadMark { let key: String; let lines: Int; let message: JSONValue }
+    /// The mark of a chat as it stands now; nil = nothing new to tell, or nobody who understands it. `seenOnly`: only up
+    /// to this phone's own mark (Read all is told later: what came meanwhile stays unread, ORCH-6215).
+    func readMark(workspace: String, ticket: String?, seenOnly: Bool = false) -> OutgoingReadMark? {
+        guard readsV2 || feedOn == true, let phone = phoneId else { return nil }
         let t = ticket.flatMap { self.ticket(workspace, $0) }
         let lines: Int
         let key: String
         if let ticket {
-            guard let t else { return }
-            lines = (t.view?.historyTail ?? []).filter(\.chat).count
+            guard let t else { return nil }
             key = ReadState.ticketKey(workspace, ticket)
+            let mark = seenOnly ? readState.seen[key] ?? "" : nil
+            lines = (t.view?.historyTail ?? []).filter { $0.chat && (mark == nil || ($0.at ?? "") <= mark!) }.count
         } else {
             let visible = Set(conversationItems(.general(workspace: workspace)).map(\.id))
             lines = v2.notes.values.filter {
                 visible.contains($0.id) && $0.from == workspace && $0.chat == V2.generalChat(workspace)
-            }.compactMap(\.seq).max() ?? 0
+            }.compactMap(\.seq).filter { !seenOnly || $0 <= readState.sequenceRead(ReadState.generalKey(workspace)) }.max() ?? 0
             key = ReadState.generalKey(workspace)
         }
-        guard lines > 0, lines > (v2ReadSent[key] ?? 0) else { return }
-        v2ReadSent[key] = lines
+        guard lines > 0, lines > (v2ReadSent[key] ?? 0) else { return nil }
+        return OutgoingReadMark(key: key, lines: lines,
+                                message: V2Build.read(workspace: workspace, ticket: ticket, key: t?.key, upTo: lines, phone: phone))
+    }
+    func rememberReadMark(_ m: OutgoingReadMark) {
+        v2ReadSent[m.key] = m.lines
         UserDefaults.standard.set(v2ReadSent, forKey: "v2ReadSent")
-        let msg = V2Build.read(workspace: workspace, ticket: ticket, key: t?.key, upTo: lines, phone: phone)
-        Task { [weak self] in
-            do { try await self?.sendDevice(msg) }
-            catch {
-                // tried again when the chat is read next; a mark the relay refuses (beyond the chat's last line, a chat it
-                // does not know yet) is not sent again for the same lines
-                if Self.isRetryable(error) || self?.feedOn != true { self?.forgetReadMark(key, lines) }
-            }
-        }
     }
     private func forgetReadMark(_ key: String, _ lines: Int) {
         if v2ReadSent[key] == lines { v2ReadSent[key] = nil; UserDefaults.standard.set(v2ReadSent, forKey: "v2ReadSent") }

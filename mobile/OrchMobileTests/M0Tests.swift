@@ -518,8 +518,8 @@ final class ConversationTests: XCTestCase {
             ConversationRules.endingGeneralReceipts(its, now: t0.addingTimeInterval(after), timeout: timeout).first { $0.id == "m_a" }?.receipt
         }
         XCTAssertEqual(shown(items, 60), .started)
-        XCTAssertEqual(shown(items, ConversationRules.generalWorkingTimeout), .delivered); XCTAssertEqual(shown(items, ConversationRules.generalWorkingTimeout)?.ticks, 2)
-        XCTAssertEqual(shown(items, 11, timeout: 10), .delivered)
+        XCTAssertEqual(shown(items, ConversationRules.generalWorkingTimeout), .read); XCTAssertEqual(shown(items, ConversationRules.generalWorkingTimeout)?.ticks, 2)
+        XCTAssertEqual(shown(items, 11, timeout: 10), .read)
         for after in [60.0, ConversationRules.generalWorkingTimeout + 1] {   // label and line agree
             let ended = ConversationRules.endingGeneralReceipts(items, now: t0.addingTimeInterval(after))
             XCTAssertEqual(ended.last?.receipt == .started, ConversationRules.generalWorking(ended, now: t0.addingTimeInterval(after)))
@@ -533,7 +533,7 @@ final class ConversationTests: XCTestCase {
         d.messages.append(text("m_r", from: ws, to: me, at: "2026-11-08T10:06:00Z", body: TextBody(text: "Hi!", general: true)))
         XCTAssertFalse(ConversationRules.generalWorking(ConversationBuilder.items(g, d), now: t0.addingTimeInterval(60)))
         XCTAssertEqual(ConversationRules.endingGeneralReceipts(ConversationBuilder.items(g, d), now: t0.addingTimeInterval(60)).first { $0.id == "m_a" }?.receipt,
-                       .delivered, "the reply ends the receipt too")
+                       .read, "the reply ends the receipt too")
         // only acked/picked-up texts count; fractional seconds parse too
         XCTAssertFalse(ConversationRules.generalWorking([ConvItem(id: "x", at: "2026-11-08T10:00:00Z", side: .me)], now: t0))
         XCTAssertNotNil(ConversationRules.date("2026-11-08T10:00:10.123Z"))
@@ -829,7 +829,7 @@ final class AppModelV3Tests: XCTestCase {
         let m = await paired()
         _ = try await m.send(MessageDraft(text: "hi"), to: .general(workspace: MockRelay.pilatus)); await m.refresh()
         let items = m.conversationItems(.general(workspace: MockRelay.pilatus))
-        XCTAssertEqual(items.last?.text, "hi"); XCTAssertEqual(items.last?.receipt, .started)
+        XCTAssertEqual(items.last?.text, "hi"); XCTAssertEqual(items.last?.receipt, .delivered, "Got it comes from the computer: no helper has read it yet")
         // Pilatus has an old workspace text in General: unread until opened
         XCTAssertEqual(m.unread(.general(workspace: MockRelay.pilatus)), 1)
         m.markRead(.general(workspace: MockRelay.pilatus)); XCTAssertEqual(m.unread(.general(workspace: MockRelay.pilatus)), 0)

@@ -49,7 +49,7 @@ struct ArchiveToastBar: View {
                     Text("Undo").themeFont(15, .semibold).foregroundStyle(Theme.brand)
                         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(PressStyle()).accessibilityIdentifier("\(toast.kind)-undo")
-                    .accessibilityHint("Reverses the last archive or move back action.")
+                    .accessibilityHint("Takes back what you just did.")
             }
         }.foregroundStyle(Theme.text).padding(.horizontal, 16).padding(.vertical, 4)
             .background(Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
@@ -73,14 +73,12 @@ extension View {
 
     /// Plain confirmation before a chat is erased on this phone (draft 2-phone-archive B).
     func confirmDelete(_ id: Binding<ConversationID?>, onDelete: @escaping (ConversationID) -> Void) -> some View {
-        let isGeneral: Bool = { if case .general? = id.wrappedValue { true } else { false } }()
-        return confirmationDialog("Delete this chat from your phone?", isPresented: Binding(get: { id.wrappedValue != nil }, set: { if !$0 { id.wrappedValue = nil } }),
+        confirmationDialog("Delete this chat from your phone?", isPresented: Binding(get: { id.wrappedValue != nil }, set: { if !$0 { id.wrappedValue = nil } }),
                                   titleVisibility: .visible) {
             Button("Delete chat", role: .destructive) { if let c = id.wrappedValue { onDelete(c) }; id.wrappedValue = nil }.accessibilityIdentifier("delete-confirm")
             Button("Cancel", role: .cancel) { id.wrappedValue = nil }
         } message: {
-            Text(isGeneral ? "This erases Chat on this phone. It cannot be undone."
-                           : "The messages leave this phone. The topic and its history stay in your workspace and on the dashboard.")
+            Text("The messages leave this phone. The ticket and its history stay in your workspace and on the dashboard.")
         }
     }
 }

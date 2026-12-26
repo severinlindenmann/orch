@@ -21,10 +21,13 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | work that stopped and needs a look: an old question, no news for a day, past due, a helper that stopped (owner, ORCH-2626) | Blocked (Tickets view and pill, Review card, helper state, Home and Insights numbers) | `stuck` (`orch counts`, `?view=stuck`, helper state `stuck`) | Stuck |
 | a helper that waits for something that is not you: its own command, a time, another ticket, the checks of a pull request (owner, ORCH-4858) | Waiting (helper state on Live, Home and the ticket; the line beside it says for what) | helper state `waiting` | On hold |
 | a ticket whose new lines and finished result ring on the phone, because the person wrote in it or started it there (owner, ORCH-5921) | News on / News off (one button in the ticket) | `ticket_news`, `news` | Follow, Subscribe |
+| a person takes a workspace out of the lists of one phone or one browser, and only there (owner, ORCH-6215) | Hide on this phone / Hide in this browser; "2 hidden on this phone" (the line that opens them); Show | (this phone or browser keeps it) | Archive (for a workspace), Snooze (for a workspace) |
+| every chat of a workspace is marked read at once (owner, ORCH-6215) | Read all | read marks, `ticket_news` seen | Mark as read (for a workspace) |
 | question with options | Question / Your answer | `question`, `q1` | Approval, Sign-off |
 | a click that decides for the person (a sync address, which version to keep) | Confirm / Needs your OK / Confirmed | `sign` (the click), `seen` | Sign, Signed, Signature, signed, signature ("Sign in" for the page login stays) |
 | a question the helper withdrew | Taken back: <reason> | `--take-back`, `taken_back` | Cancelled, Deleted, Withdrawn |
 | the person closes a question that no longer matters, without an answer (owner, ORCH-3069) | Discard (button on the question card); it then reads "Taken back: Discarded by the person" | `orch answer <id> q1 --discard` | Dismiss, Skip, Ignore |
+| the one chat with a workspace's helper that is about no ticket (owner, ORCH-6216) | General chat (phone, web app); its messages older than the archive setting are under Older messages. The dashboard's page that holds several chats stays Chat | `orch chat`, `general: true` | Your helper (as the chat's name), Earlier (as the list's name) |
 | the task a question belongs to, on its card | About: <task text> | `--check c1` | Regarding, Subject |
 | the suggested option | Suggested | `recommended` | Recommended |
 | how much attention a Review card needs (owner, 26 Nov, ORCH-2184) | Quick look / Short decision / Take your time (tiles over the lanes); a round of up to 5 ends on What you decided | `attention.group` quick, short, time; `orch review list --group` | Decide (as a group name), about N min |
@@ -40,7 +43,7 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | the person | You / first name | `human:<name>`; a password or relay sign-in `human:pw.p_…` / `human:relay.rp_…`, always shown as the current name | Human |
 | where it was done | dashboard, phone, terminal | `via` | CLI |
 | the phone's first place, what waits for the person in every workspace (owner pick A, ORCH-5922) | Needs you (bottom bar: Needs you, Tickets, Workspaces, Inbox); Holds up work; Results to check | `needsYou` | Start (as a bottom bar word), Chats (as a bottom bar word) |
-| the phone's tab with tickets of all workspaces, and a ticket kept on top there (owner pick A, ORCH-5923) | Tickets; Pinned, Recent; Pin this ticket, Unpin | `ticketPins` (kept on the phone) | Favourites (on the phone), Starred (on the phone), Bookmarks (on the phone) |
+| the phone's tab with tickets of all workspaces, and a ticket kept on top there (owner pick A, ORCH-5923) | Tickets; Pinned, then Today, Yesterday and the days before (owner, ORCH-6217); Pin this ticket, Unpin; New ticket | `ticketPins` (kept on the phone) | Favourites (on the phone), Starred (on the phone), Bookmarks (on the phone) |
 | a workspace's pinned pages and dashboard on the phone (on its screen, ORCH-5922) | the page's title; Dashboard | `pins`, `dashboard_url` (relay) | Launcher |
 | another workspace | its name (landing-site) | `ws_...` | Peer, Node |
 | stop all automation | Pause automation / Paused | `orch pause`, `orch resume` | Stop all, Kill switch, Disable |

@@ -918,7 +918,7 @@ class Scheduler:
         ):
             return False
         with file_lock(sdir(self.root) / f"queued-{tid}.lock", wait=QUEUED_LOCK_WAIT) as got:
-            return got and self._queued_locked(tid, now)
+            return got and self._queued_locked(tid, now, chat=t.get("chat") is True)
 
     def _give_back_locked(self, tid: str, state: dict | None = None) -> None:
         """_give_back_after_holder for a ticket this pass starts nothing on (only one that holds marked ids
@@ -928,7 +928,7 @@ class Scheduler:
                 if got:
                     self._give_back_after_holder(tid)
 
-    def _queued_locked(self, tid: str, now: datetime) -> bool:
+    def _queued_locked(self, tid: str, now: datetime, chat: bool = False) -> bool:
         self._give_back_after_holder(tid)
         files = self._run_files(tid)  # before the question: what arrives meanwhile changes them
         st = orchcli.run_status(self.root, tid)
@@ -944,6 +944,12 @@ class Scheduler:
         mine = load_state(self.root).get(tid, {})
         tries = {k: v for k, v in (mine.get("queued_tries") or {}).items() if k in ids and isinstance(v, int)}
         done = [i for i in mine.get("queued_started") or [] if i in ids]  # only what still waits
+        if chat and done:
+            # ORCH-6216: no run holds the Chat and a text a helper was started for still waits: that helper ended
+            # before it read it (the computer restarted, the start hung). Nobody is told in Chat, so the text gets
+            # its next try, at most QUEUED_TRIES starts in all.
+            tries.update({i: tries.get(i, 0) + 1 for i in done})
+            done = []
         new = [i for i in ids if i not in done and tries.get(i, 0) < QUEUED_TRIES]  # capped ids never again
         if not new:
             if done != (mine.get("queued_started") or []) or tries != (mine.get("queued_tries") or {}):

@@ -139,7 +139,7 @@ final class FetchFileTests: XCTestCase {
         defer { Keychain.delete(); StubProtocol.handler = nil }
         let row = Away(name: "a.png", at: at, why: "local")
         do { _ = try await paired(status: 422).fetchFile(row, workspace: "ws_pilatus001", ticket: "t_fetch01"); XCTFail("no file") }
-        catch { XCTAssertEqual(words(error), "This relay needs an update to send single files.") }
+        catch { XCTAssertEqual(words(error), "Your server needs an update to send single files.") }
         do { _ = try await paired().fetchFile(row, workspace: "ws_pilatus001", ticket: "t_fetch01", wait: .milliseconds(300)); XCTFail("no file") }
         catch { XCTAssertEqual(words(error), FileFetch.silent) }
     }

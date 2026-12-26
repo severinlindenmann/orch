@@ -22,8 +22,8 @@ struct NeedsYouView: View {
                     TapProblemLine()
                     NotificationBanner()
                     if list.count == 0 {
-                        if model.showsLoadingPlaceholder && model.message == nil {
-                            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40)
+                        if model.showsLoadingPlaceholder {   // nothing is known yet: with a message above there is nothing more to say
+                            if model.message == nil { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40) }
                         } else {
                             Text(NeedsYouRules.empty).themeFont(17).foregroundStyle(Theme.muted)
                                 .frame(maxWidth: .infinity).padding(.vertical, 40)
@@ -49,7 +49,7 @@ struct NeedsYouView: View {
             .background(Theme.bg.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .refreshable { await model.refresh() }
-            .chatDestinations()
+            .chatDestinations($path, tab: .needs)
             .fullScreenCover(item: $viewing) { ArtifactViewer(item: $0) }
         }
     }
@@ -80,7 +80,7 @@ struct NeedsYouView: View {
 
     private func resultCard(_ result: NeedsYouRules.Result) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(NeedsYouRules.place("Result", workspace: name(result.workspace), key: result.key))
+            Text(NeedsYouRules.place("Result", workspace: name(result.workspace), key: result.key, time: ShellTime.short(result.at)))
                 .themeFont(13).foregroundStyle(Theme.muted)
             Text(result.title).themeFont(17, .semibold).fixedSize(horizontal: false, vertical: true)
             Button(NeedsYouRules.openResult) { open(.topic(workspace: result.workspace, ticket: result.ticket)) }

@@ -1,6 +1,6 @@
 import XCTest
 
-/// Earlier (one Chat's past days) against MockRelay: search names its scope, a no-match line with Clear search, the native
+/// Older messages (General chat's past days) against MockRelay: search names its scope, a no-match line with Clear search, the native
 /// clear button, finished groups filtered by title, and the no-history state stays separate.
 @MainActor final class EarlierSearchUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
@@ -41,7 +41,7 @@ import XCTest
         let app = open("ws_finance001", ["-mockGroups", "YES", "-mockEarlier", "YES"])
         dayCount(app, 3, "all earlier days")
         XCTAssertTrue(group(app).exists, "the finished group")
-        XCTAssertEqual(app.searchFields.firstMatch.placeholderValue, "Search earlier messages and groups")
+        XCTAssertEqual(app.searchFields.firstMatch.placeholderValue, "Search messages and groups")
 
         search(app, "invoice")
         dayCount(app, 1, "a match")
@@ -56,7 +56,7 @@ import XCTest
         dayCount(app, 0, "no match")
         let line = el(app, "history-no-match")
         XCTAssertTrue(line.waitForExistence(timeout: 5))
-        XCTAssertEqual(line.label, "No earlier messages in this chat match “car tax”.")
+        XCTAssertEqual(line.label, "No older messages in this chat match “car tax”.")
         XCTAssertTrue(group(app).exists, "a term in a group title leaves that group reachable")
         XCTAssertFalse(el(app, "history-groups-no-match").exists)
         // Audit this screen's own rows; system chrome (keyboard, glass search buttons) is Apple's.
@@ -83,16 +83,16 @@ import XCTest
 
         days(app).firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Insurance renewal is due in December."].waitForExistence(timeout: 10), "the newest earlier day")
-        app.buttons["Back to today"].firstMatch.tap()
-        XCTAssertTrue(el(app, "composer-field").waitForExistence(timeout: 10), "back on today's chat")
+        app.buttons["Back to chat"].firstMatch.tap()
+        XCTAssertTrue(el(app, "composer-field").waitForExistence(timeout: 10), "back on the chat")
         XCTAssertFalse(el(app, "history-list").exists)
     }
 
     func testNoHistoryStaysItsOwnState() {
         let app = open("ws_finance001", ["-mockGroups", "YES"])   // Finance has group messages only, no earlier Chat days
-        XCTAssertTrue(app.staticTexts["Nothing here yet. Past days of this chat show up here."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Nothing here yet. Older messages of this chat show up here."].waitForExistence(timeout: 5))
         search(app, "tax")
-        XCTAssertTrue(app.staticTexts["Nothing here yet. Past days of this chat show up here."].exists, "no history is not a search miss")
+        XCTAssertTrue(app.staticTexts["Nothing here yet. Older messages of this chat show up here."].exists, "no history is not a search miss")
         XCTAssertFalse(el(app, "history-no-match").exists)
     }
 

@@ -9,6 +9,8 @@ struct NewTopicScreen: View {
     @AppStorage(NewTopicRules.lastWorkspaceKey) private var lastUsed = ""
     var workspaceId: String?
     var asSheet = false
+    /// Where the new chat opens. nil = in Workspaces; the Tickets tab opens it in its own stack (ORCH-6217).
+    var open: ((ChatRoute) -> Void)? = nil
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -28,6 +30,7 @@ struct NewTopicScreen: View {
     private var selected: WorkspaceSummary? {
         model.workspaceSummaries.first { $0.id == selectedId } ?? model.workspaceSummaries.first
     }
+    private var noWorkspace: String { model.hiddenWorkspaces.isEmpty ? "Add a workspace first." : WorkspaceSwipeRules.allHidden + " Show one first, at the end of Workspaces." }
     private var name: String { selected.map { WorkspaceAlias.name(for: $0.workspace) } ?? "a workspace" }
 
     var body: some View {
@@ -44,7 +47,7 @@ struct NewTopicScreen: View {
             }
         }
         .background(Theme.bg.ignoresSafeArea()).foregroundStyle(Theme.text)
-        .navigationTitle(asSheet || mode != .home ? "" : "New topic").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(asSheet || mode != .home ? "" : "New ticket").navigationBarTitleDisplayMode(.inline)
         .presentationBackground(Theme.surface).presentationDragIndicator(.visible)
         .sensoryFeedback(.success, trigger: success)
         .task {
@@ -76,7 +79,7 @@ struct NewTopicScreen: View {
             VStack(spacing: 20) {
                 header
                 if ids.count > 1 { tileRow } else if selected != nil { Text("To \(name)").themeFont(17, .semibold).frame(maxWidth: .infinity, alignment: .leading) }
-                if selected == nil { Text("Add a workspace first.").themeFont(15).foregroundStyle(Theme.muted) }
+                if selected == nil { Text(noWorkspace).themeFont(15).foregroundStyle(Theme.muted) }
                 else {
                     reviewSwitch
                     Button { Task { await startRecording() } } label: {
@@ -103,7 +106,7 @@ struct NewTopicScreen: View {
     }
     private var header: some View {
         HStack {
-            Text("New topic").themeFont(22, .semibold).accessibilityAddTraits(.isHeader)
+            Text("New ticket").themeFont(22, .semibold).accessibilityAddTraits(.isHeader)
             Spacer()
             if asSheet { ShellCloseButton { dismiss() } }
         }
@@ -165,7 +168,7 @@ struct NewTopicScreen: View {
                 }
                 reviewSwitch
                 Text("Start something with \(name).").themeFont(13).foregroundStyle(Theme.muted)
-                if selected == nil { Text("Add a workspace first.").themeFont(15).foregroundStyle(Theme.muted) }
+                if selected == nil { Text(noWorkspace).themeFont(15).foregroundStyle(Theme.muted) }
                 ModelMessage()
             }.padding(16).padding(.top, asSheet ? 8 : 0)
         }
@@ -238,7 +241,8 @@ struct NewTopicScreen: View {
     /// workspace acks, the chat turns into the real topic in place. Back goes to the workspace.
     private func opened() {
         guard let ws = selected?.id else { return }
-        model.path = NewTopicRules.pathAfterSend(workspace: ws, topics: model.workspaceSummaries.first { $0.id == ws }?.topics ?? [])
+        let path = NewTopicRules.pathAfterSend(workspace: ws, topics: model.workspaceSummaries.first { $0.id == ws }?.topics ?? [])
+        if let open, let chat = path.last { open(chat) } else { model.path = path }
         if asSheet { dismiss() }
     }
 }
