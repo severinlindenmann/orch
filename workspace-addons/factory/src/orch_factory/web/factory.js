@@ -943,6 +943,11 @@
     document.body.append(d);
     d.showModal();
   }
+  // Beside Ship it: what it does and how to undo it (R7.3), from the proposal the person started, as on the question card.
+  function shipWords(order, stop) {
+    const ship = stop.stage === 'ship' ? order.proposal?.ship : null;
+    return ship ? [group('banner', group('grow', node('strong', 'What putting it live does'), p(ship.does), meta('Undo: ' + text(ship.undo))))] : [];
+  }
   function stopPage(order, round, reach = []) {
     const stop = array(order.stops).find(s => String(s.n) === round);
     if (!stop) throw Object.assign(new Error('Stop not found'), {gone: true});
@@ -970,7 +975,7 @@
     if (array(stop.asks).length) view.append(otherViews(order, stop, canAsk ? () => askDialog(order, stop, reach) : null));
     if (stop.autopilot_waits) view.append(p('Autopilot waits for you on this stop, because you asked for a view.'));
     view.append(group('grid-2', card('Checked', list(data.checked)), card('Not checked', list(data.not_checked))),
-      card('Changed during the run', list(data.changed_during_run)), answer(stop.state === 'open' ? order : {...order, open: null}));
+      card('Changed during the run', list(data.changed_during_run)), ...shipWords(order, stop), answer(stop.state === 'open' ? order : {...order, open: null}));
   }
   function autopilot(data) {
     view.append(inner(heading('Autopilot', 'What your helper may decide on its own. Putting it live still asks you.'), 'Factory', '#/'));
