@@ -38,6 +38,9 @@ that already ran whole: ORCH-4872), the rule tests that
 read the whole tree (`RULE_TESTS` plus every file named `test_no_*`, `test_*_lint`, `test_*_seams`, `test_*_scan_doors`,
 `test_*names*` or `test_spawn_argv`, and the node ids in `RULE_NODES`; about 25 s; they made most red queue groups on
 18-19 Nov), the suites of the add-ons it changed, the click-throughs it changed. A new rule test runs on every pull request by its file name alone.
+When that sample runs and the pull request also touches the dashboard, the steps run as two jobs side by side,
+`light (core)` and `light (add-ons)`: in one job they took about 12 minutes, over the target of 10 (ORCH-4872). Every
+other pull request keeps one `light` job and one machine (`scripts/ci_light.py --parts` says which).
 
 **One `ci` run per branch at a time (ORCH-3112).** A pull request from this repo and a manual run
 (`gh workflow run ci.yml --ref <branch>`, the full set) on the same branch share one group, the branch name. So the two

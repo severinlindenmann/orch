@@ -29,6 +29,8 @@ goes to the file named by ORCH_CHECK_FAILED when that is set.
 
 Usage: python3 scripts/ci_light.py --base origin/develop --plan   prints the steps as JSON, runs nothing
        python3 scripts/ci_light.py --base origin/develop          runs the steps in order, stops at the first red
+       python3 scripts/ci_light.py --base origin/develop --parts  the jobs CI splits the steps over: ["all"], or
+                                                                  ["core", "add-ons"] (ORCH-4872; --part <name> runs one)
        python3 scripts/ci_light.py --rules                        only the whole-tree rule checks (seconds; the
                                                                   merge queue's precheck on a group's tree)
        node scripts/spare_mac.cjs light --base origin/develop     the same steps on a spare Mac (--steps: the plan it
@@ -461,6 +463,28 @@ def plan(
     return steps
 
 
+# A broad core change that also touches the dashboard took about 12 minutes in one job (rule tests 1.4, sample 4-5,
+# dashboard 4, brand and set-up; ORCH-4872): only then CI runs the steps as two jobs side by side. Everything else
+# keeps its one machine.
+SAMPLE = "workspace: test sample"
+
+
+def in_addons_part(step: dict) -> bool:
+    """An add-on's suite, or a click-through with the browser it needs. All other steps are the core part."""
+    return step["cwd"].startswith("workspace-addons/") or step["name"].startswith(("dashboard: ", "headless Chromium"))
+
+
+def parts(steps: list[dict]) -> list[str]:
+    """The light jobs these steps run in."""
+    split = any(s["name"].startswith(SAMPLE) for s in steps) and any(s["name"] == "add-on dashboard" for s in steps)
+    return ["core", "add-ons"] if split else ["all"]
+
+
+def part_of(steps: list[dict], part: str) -> list[dict]:
+    """The steps of one light job. core and add-ons together are always every step."""
+    return steps if part == "all" else [s for s in steps if in_addons_part(s) == (part == "add-ons")]
+
+
 def rules_plan(texts: dict[str, str]) -> list[dict]:
     """--rules: the checks of the whole tree that take seconds and need no browser (words, style, generated files,
     ruff, every rule test), whatever changed. The merge queue runs them on a group's merged tree before it pushes
@@ -840,8 +864,10 @@ def main(argv: list[str] | None = None) -> int:
         "--all-tests", action="store_true", help="--group: every not-slow workspace test, not the picked ones"
     )
     ap.add_argument("--steps", type=json.loads, help="run these steps (the JSON of --plan) instead of working them out")
+    ap.add_argument("--parts", action="store_true", help="print the names of the jobs the steps run in, run nothing")
+    ap.add_argument("--part", choices=("all", "core", "add-ons"), default="all", help="only the steps of this job")
     a = ap.parse_args(argv)
-    slot = None if a.plan else host_slot(first=bool(a.group and os.environ.get("ORCH_CHECK_BASE")))
+    slot = None if a.plan or a.parts else host_slot(first=bool(a.group and os.environ.get("ORCH_CHECK_BASE")))
     try:
         return _main(a)
     finally:
@@ -899,6 +925,10 @@ def _main(a) -> int:
     else:
         files = changed(a.base)
         steps = plan(files, test_texts(), addons, addon_test_texts(addons), docs_only(files, a.base))
+    if a.parts:
+        print(json.dumps(parts(steps)))
+        return 0
+    steps = part_of(steps, a.part)
     if a.plan:
         print(json.dumps(steps, indent=1))
         return 0
