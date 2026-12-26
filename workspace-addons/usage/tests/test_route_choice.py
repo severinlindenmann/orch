@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from conftest import jrun
 from orch import addons, runcard
-from test_route_start import per_start  # noqa: F401  the switcher that can run one helper alone
+from test_route_start import _old_entry, per_start  # noqa: F401  the switcher that can run one helper alone
 
 import orch_usage
 from orch_usage import acts, page, route
@@ -28,7 +28,8 @@ def test_the_page_names_the_setting(cli, per_start, ws):  # noqa: F811
 
 
 def test_a_workspace_that_used_usage_before_shows_switch_and_a_look_writes_nothing(cli, fake_switcher, ws):
-    assert jrun(cli, "list")[0] == 0  # keeps accounts: Usage was used here before the setting
+    _old_entry(ws)  # a line from before the setting; a first list alone is not that (ORCH-4910)
+    assert jrun(cli, "list")[0] == 0
     assert _page(ws)["route"] == "switch"
     assert route.setting(ws) is None  # looking wrote nothing
     assert route.ensure(ws) == "switch"  # and it is what the next start will use
