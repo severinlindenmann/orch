@@ -3670,11 +3670,14 @@ LINKS_TIMEOUT = 10.0  # two short calls to publish plus a Python start; 5 s was 
 
 
 def load_links(root: Path, orch_bin: str | None) -> dict:
-    if not publish_connected(root, orch_bin):
-        _LINKS_LAST.pop(str(root), None)
-        return {"links": [], "apps": []}
+    # The quick list first (ORCH-5704): it answers at once also while publish is down. publish_connected asks the
+    # server with every retry, so it is only asked when the list gave nothing: publish off or not connected, or cut off.
     raw = run_orch(orch_bin, ["publish", "list", "--quick", "--json"], root, timeout=LINKS_TIMEOUT)
-    if not isinstance(raw, dict):  # the CLI gave nothing at all: say so, never "no links"
+    if not isinstance(raw, dict):
+        if not publish_connected(root, orch_bin):
+            _LINKS_LAST.pop(str(root), None)
+            return {"links": [], "apps": []}
+        # the CLI gave nothing at all: say so, never "no links"
         last = _LINKS_LAST.get(str(root))
         return {**last, "unreachable": True} if last else {"links": [], "apps": [], "unreachable": True}
     out = _links_from(root, raw)

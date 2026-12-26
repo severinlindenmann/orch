@@ -1,6 +1,7 @@
 """ORCH-4520: the Queue tab's data (queueview.build, a pure function of the facts gather reads) and its ops."""
 
 import json
+import os
 
 import pytest
 
@@ -321,6 +322,27 @@ def test_queue_ops_build_the_core_commands():
     ):
         with pytest.raises(BadRequest):
             build_argv("ticket.wait", bad)
+    # ORCH-5706: Undo of a move sets a wait for a pull request or something outside again
+    pull = {"ticket": "t_abc123", "kind": "pr", "on": "https://github.com/o/r/pull/7", "also": True}
+    assert build_argv("ticket.wait", pull) == [
+        *["wait", "t_abc123", "--on=pr:https://github.com/o/r/pull/7", "--also"],
+        *build_argv("ticket.wait", {**pull, "also": False})[3:],
+    ]
+    outside = {"ticket": "t_abc123", "kind": "external", "on": "the shop calls back"}
+    assert "--on=external:the shop calls back" in build_argv("ticket.wait", outside)
+    for bad in (
+        {**pull, "on": "https://example.org/o/r/pull/7"},
+        {**pull, "on": "https://github.com/o/r/pull/7 --clear"},
+        {**pull, "event": "done"},
+        {**pull, "clear": True},
+        {**outside, "on": " "},
+        {**outside, "on": "x" * 201},
+        {**outside, "on": 5},
+        {**outside, "kind": "question"},
+        {**outside, "kind": ["pr"]},
+    ):
+        with pytest.raises(BadRequest):
+            build_argv("ticket.wait", bad)
     assert "--priority=high" in build_argv("run.start", {"ticket": "t_abc123", "priority": "high"})
     with pytest.raises(BadRequest):
         build_argv("run.start", {"ticket": "t_abc123", "priority": "top"})
@@ -536,3 +558,27 @@ def test_gather_reads_where_a_ticket_stands_from_core(ws):
     }
     assert [x["why"] for x in out["needs"] if x["id"] == gone] == ["gone"]
     assert out["merge_queue"] is False
+
+
+def test_a_wait_is_set_again_from_every_status_undo_starts_at(ws, monkeypatch):
+    """ORCH-5706: Undo of a move sends ticket.wait for a ticket that is in Backlog, To do, Working or finished now."""
+    from orch import adapters
+    from orch import tickets as core
+
+    for name in set(os.environ) - set(adapters.human_environ(os.environ)):
+        monkeypatch.delenv(name)  # a person's click, also when a helper runs this test
+    first = core.create(ws, "Write the text", by="human:Test")
+    for status in ("open", "ready", "active", "review", "done", "dropped"):
+        t = core.create(ws, f"Send the text {status}", by="human:Test")
+        core.patch(ws, t["id"], t["revision"], json.dumps({"summary": "Sent."}), "human:Test")
+        core.wait(ws, t["id"], None, f"ticket:{first['id']}", "human:Test", event="done")
+        rev = core.load(ws, t["id"])["revision"]
+        core.patch(ws, t["id"], rev, json.dumps({"status": status}), "human:Test", person=True)
+        assert core.load(ws, t["id"])["status"] == status
+        core.wait(ws, t["id"], None, f"ticket:{first['id']}", "human:Test", event="done")
+        now = core.load(ws, t["id"])
+        assert (now["status"], now["waiting_on"]["ref"], now["waiting_on"]["on"]) == (
+            "waiting",
+            first["id"],
+            "done",
+        )

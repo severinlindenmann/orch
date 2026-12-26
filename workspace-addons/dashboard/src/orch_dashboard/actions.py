@@ -1653,13 +1653,37 @@ def _run_start(a):
     return ["run", "start", _tid(a.get("ticket"))], flags, []
 
 
+PR_ADDRESS = re.compile(r"https://github\.com/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/pull/[0-9]{1,9}")
+
+
+def _wait_other(a):
+    """A wait for a pull request or for something outside (`orch wait <id> --on pr:<url>|external:<words>`). The
+    core refuses a pull request the ticket does not link or that is finished."""
+    _only(a, ("ticket", "on", "also", "kind"))
+    on, kind = a.get("on"), a["kind"]
+    if kind == "pr":
+        good = isinstance(on, str) and PR_ADDRESS.fullmatch(on)
+    else:
+        good = kind == "external" and _page_wait({"kind": kind, "ref": on})
+    if not good:
+        raise BadRequest("Pick what it waits for.")
+    return (
+        ["wait", _tid(a.get("ticket"))],
+        [f"--on={kind}:{on}"] + (["--also"] if _flag(a.get("also")) else []),
+        [],
+    )
+
+
 def _ticket_wait(a):
     """ORCH-4520, the Queue tab: start this ticket after another one (`orch wait <id> --on ticket:<ref> --event
     review|done`), or no longer wait (`--clear`: it is back in To do). The core refuses a loop, itself, a Dropped
     ticket and an event that already happened. workspace (its id) and also (keep the waits it has): Undo sets
     every wait again as it was (ORCH-4846). clear with on (and workspace) takes only that wait away; the ticket
-    keeps the others (ORCH-5474: Change what it waits for)."""
-    _only(a, ("ticket", "on", "event", "clear", "workspace", "also"))
+    keeps the others (ORCH-5474: Change what it waits for). kind pr or external: on is the pull request's address
+    or the words of the outside thing, so Undo of a move sets those again too (ORCH-5706)."""
+    _only(a, ("ticket", "on", "event", "clear", "workspace", "also", "kind"))
+    if a.get("kind") is not None:
+        return _wait_other(a)
     tid = _tid(a.get("ticket"))
     on, ws = a.get("on"), a.get("workspace")
     clear = _flag(a.get("clear"))

@@ -1192,8 +1192,11 @@ function addonDetailRows(addon, connection = true) {
   const row = (title, value, action, key) => h('div', {className:'card-row name-row', 'data-key':key}, h('span', {className:'set-label'}, title), h('div', {className:'grow set-ctl'}, ...asList(value)), action);
   // A row of the one list: what it is (bold), one plain line, its control at the right.
   const item = (title, line, control, key) => h('div', {className:'card-row set-item', 'data-key':key}, h('div', {className:'grow'}, settingsText('h3', {}, title), line ? settingsText('p', {className:'meta'}, line) : null), control);
+  // ORCH-5699: Backup turned on keeps no copy until a place is picked: this line then claims neither (syncInfoLine and
+  // the choice below say it). Also while the place is not read yet.
+  const card = syncUi.card, noCopy = addon.name === SYNC && addon.active && !(card && (card.mode !== 'off' || card.copy?.on));
   const settingsRows = [
-    item(label + (addon.active ? ' is on' : ' is off'), addon.description || '',
+    item(noCopy ? label + ' add-on' : label + (addon.active ? ' is on' : ' is off'), noCopy ? (card ? 'Choose below where to keep a copy.' : '') : addon.description || '',
       fragment(switchBusy(addon), h('span', {className:'switch-text', 'aria-hidden':'true'}, addon.active ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':!!addon.active, 'aria-label':label + ' on or off', 'data-key':'settings-switch-' + addon.name, 'data-action':'settings-addon', 'data-name':addon.name, disabled:snapshot || settingsBusy.has('addon-' + addon.name)}, addon.active ? 'On' : 'Off')), 'addon-detail-switch'),
     addon.page?.live_session === true && addon.active && typeof state.settings?.typing_on === 'boolean' ? item('Let me type into the helper\u2019s screen', 'When on, you can click the helper\u2019s live screen and type into it.',
       fragment(h('span', {className:'switch-text', 'aria-hidden':'true'}, state.settings.typing_on ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':state.settings.typing_on, 'aria-label':'Let me type into the helper\u2019s screen', 'data-action':'session-typing', 'data-key':'addon-detail-typing', disabled:snapshot || settingsBusy.has('session-typing')}, state.settings.typing_on ? 'On' : 'Off')), 'addon-detail-typing-row') : null,
