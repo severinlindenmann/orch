@@ -453,9 +453,9 @@ def test_the_allow_line_goes_on_a_run_card_and_a_person_runs_it(ws, agent, monke
     # what the card runs: the same words plus the person, outside any helper
     argv = ["--dir", str(ws), *shlex.split(line)[2:]]
     monkeypatch.setattr(scripts, "an_agent", REAL_AN_AGENT)
-    monkeypatch.setattr(tickets, "_helper_tool", lambda: "claude")
+    monkeypatch.setattr(tickets, "helper_tool", lambda: "claude")
     assert cli.main([*argv, "--by", "human:Pat"]) == 2 and scripts.command(ws, "watch") is None
-    monkeypatch.setattr(tickets, "_helper_tool", lambda: None)
+    monkeypatch.setattr(tickets, "helper_tool", lambda: None)
     lie = [*argv[:-1], "echo hello", "--by", "human:Pat"]  # the card said another command than the script's
     assert cli.main(lie) == 2 and scripts.command(ws, "watch") is None
     assert cli.main([*argv, "--by", "human:Pat"]) == 0

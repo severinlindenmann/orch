@@ -417,7 +417,7 @@ def _prepares(proj, tid, run, transcript, sid, *lines):
     raw = tickets.load(proj, tid)
     if sid not in [s["id"] for s in raw.get("sessions") or []]:
         raw["sessions"] = [*(raw.get("sessions") or []), {"agent": "claude", "id": sid}]
-        tickets._write(proj, raw)
+        tickets.write(proj, raw)
     tickets.set_prepare(proj, tid, "preparing", "orch", run=run)
     runs._prepare_end(proj, tid, run, 0, "agent:fake", spent)
 

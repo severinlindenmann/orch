@@ -10,6 +10,9 @@ picture; the product gets the real pictures from the browser add-on's stream.
 - Empty (`?state=empty`): "Your browser" and "Allowed sites" stay, as in the product; between them one quiet line "No helper
   is using a browser right now. When one opens a web page for a ticket, you can watch it here." (ORCH-2458). No
   Preview tag. Home shows nothing.
+- First use (`?state=first`): no site is allowed yet. One card only, "Which sites may helpers open?", with "Nothing else
+  opens. Only a person changes the list.", the field and the filled "Add to the list"; "Your browser" shows once a site
+  is on the list (ORCH-4802).
 - Error (`?state=error`): the list did not load: "The browsers did not load", "The dashboard could not read them just
   now. It tries again on its own." and Try again; the page looks again every 5 s and the list replaces it.
 - Off (`?state=off`): the dashboard has the tab but the add-on answers that it is off: "The browser is turned off in
@@ -65,3 +68,12 @@ Design note: `contracts/addons/browse/signin-design.md`.
 - While your own browser runs its live view uses the master's own words (`UI.browserView({own: true})`): "Your
   browser is open" with "Use this browser", then "You are using your browser. What you type goes to the site, not
   to orch." with Small view and Close browser. No helper is named and there is no Give back.
+
+## ticket-screen.html: the workspace's one browser, Watch or Control (ORCH-4536, the owner's pick A, Linux only)
+- On the ticket whose helper has a page there, full width above the steps, and on the Browser page as "The shared
+  browser". Drawn by the master's `UI.screenView`; the page only stands in for the connection.
+- `?state=`: `connecting`; `watching` ("You are watching. Nothing you press reaches the browser.", Watch | Control, Hide);
+  `asks` (the helper's words and Take control); `controlling` (fills the window: "You are in control. Helpers wait. …", Give back,
+  Stop browser; the bar sits at the bottom on a phone, with Keyboard on a touch screen); `other` (Control here);
+  `waits` (the page that had control was closed: Give back, Control again); `stopped`. Hide leaves one button, "Watch the browser".
+- A Mac keeps the browser's own window and the small live preview; it shows none of this.

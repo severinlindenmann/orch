@@ -107,6 +107,7 @@ what their answer says; when it does not say what, ask on that ticket.
 **7. How a night went**
 
     orch pull-requests queue audit [--hours 14]
+    orch pull-requests queue standstill    does it stand still? (work waits, nothing merged for 90 minutes: exit 1)
 
 Merges into develop checked in a queue group, checked alone and merged by a person, or past the queue; and the times
 the queue stood still (30 minutes or more with a pull request in line and no merge) with the reasons; the busiest

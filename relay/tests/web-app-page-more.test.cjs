@@ -14,7 +14,7 @@ const read = (f) => fs.readFileSync(path.join(WEB, f), 'utf8');
 // the order of api.rs app_js(); the last line hands the test what it looks at
 const PARTS = ['core', 'data', 'feed', 'cards-v2', 'cards', 'signin', 'screens', 'more', 'offline', 'main'];
 const SRC = `${read('app/rules.js')}\n;\n(function () {\n'use strict';\n${PARTS.map((p) => read('app/' + p + '.js')).join('\n')}
-;window.__app = { P, D, V, S, speak, cut, startWeb, startRec, stopRec, moreClick, openView, answerQ, get DEV() { return DEV; } };\n})();\n`;
+;window.__app = { P, D, V, S, speak, cut, startWeb, startRec, stopRec, sendText, recEnd: () => finishRec(rec), draftOf: (c) => drafts[c], moreClick, openView, answerQ, get DEV() { return DEV; } };\n})();\n`;
 
 // Anything on the page: takes every call, keeps what is set on it.
 function el() {
@@ -98,7 +98,7 @@ test('no connection: an answer that cannot go out says so in the page\'s words, 
 
 test('waiting texts: one sent and one refused in the same go still tells which one was lost', async () => {
   const t = Math.floor(Date.now() / 1000);
-  const waiting = (cid, text, at) => [cid, { cid, dev: 'ph_web1', at, t, to: 'ws_a', ticket: null, text, body: JSON.stringify({ to: 'ws_a', client_id: cid, text }), proof: t + '.x' }];
+  const waiting = (cid, text, n) => [cid, { cid, dev: 'ph_web1', at: Date.now() - 60000 + n, t, to: 'ws_a', ticket: null, text, body: JSON.stringify({ to: 'ws_a', client_id: cid, text }), proof: t + '.x' }];
   const kept = { 'orch.relay.outbox': new Map([waiting('c1', 'the offer for Basel', 1), waiting('c2', 'thanks', 2)]) };
   let sends = 0;
   const { toasts, calls } = await signedIn({ kept, net: relay((p, o) => (p === '/v1/phone/send' && o.method === 'POST' ? json(++sends === 1 ? 400 : 200, { message: 'no' }) : null)) });
@@ -119,6 +119,25 @@ test('signed out by the relay while a text is read aloud: the reading stops', as
   assert.strictEqual(body.dataset.state, 'cut');
   assert.strictEqual(audios[0].paused, true, 'no helper text is read on after the sign-out');
   assert.strictEqual(app.S.id, null);
+});
+
+test('signed out while the last recording is written down or a file goes up: nothing of it stays for the next person', async () => {
+  let written, up;
+  const { app, calls } = await signedIn({ mic: async () => microphone(), net: relay((p) => {
+    if (p === '/v1/phone/transcribe') return new Promise((r) => { written = () => r(json(200, { text: 'my own words' })); });
+    if (p === '/v1/phone/blobs') return new Promise((r) => { up = () => r(json(200, { blob_id: 'b1', size: 1, sha256: 'x' })); });
+    return null;
+  }) });
+  const convo = app.V.kind + ':' + app.V.id;
+  await app.startRec('composer'); app.recEnd();
+  const sending = app.sendText('ws_a', { text: 'with a file' }, [{ name: 'a.txt', file: new Blob(['x'], { type: 'text/plain' }) }], 'chat:ws_a').catch((x) => x);
+  await settle(() => written && up, 'both on their way');
+  app.cut();
+  app.V.kind = 'chat'; app.V.id = 'ws_b';
+  written(); up(); await sending; await tick(40);
+  assert.strictEqual(app.draftOf(convo), undefined, 'the words are not kept for whoever signs in next');
+  assert.strictEqual(app.P.out.length, 0, 'the text does not wait under another sign-in');
+  assert.strictEqual(calls.filter((c) => c.path === '/v1/phone/send').length, 0);
 });
 
 test('signed out by the relay while the microphone records: the microphone is let go', async () => {

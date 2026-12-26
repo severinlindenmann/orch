@@ -57,7 +57,7 @@ def test_take_back_take_back_removes_it_everywhere(tk, run):
     assert json.loads(run("needs", "--json")[1]) == []
     assert json.loads(run("review", "list", "--json")[1])["cards"] == []
     assert review.stack(root) == []
-    assert tickets._open_questions(t) == []
+    assert tickets.open_questions(t) == []
 
 
 def test_waiting_on_another_question_moves_on(tk, run):
@@ -221,7 +221,12 @@ def test_only_the_cli_calls_take_back():
     src = Path(relay.__file__).parent
     texts = {p.name: p.read_text(encoding="utf-8", errors="ignore") for p in src.rglob("*.py")}
     hits = {n for n, s in texts.items() if re.search(r"take_back(?!_itself)", s)}
-    assert hits <= {"tickets.py", "cli.py"}, hits
+    # ORCH-6236: the merge unblocker settles merge cards that no longer apply: one call, in its own name, and
+    # only for questions it asked itself
+    assert hits <= {"tickets.py", "cli.py", "unblock.py"}, hits
+    if "unblock.py" in hits:
+        assert re.findall(r"take_back\(.*", texts["unblock.py"]) == ["take_back(root, tid, qid, why, BY)"]
+        assert 'if q.get("asked_by") != BY or q.get("answer") is not None:' in texts["unblock.py"]
     # orch's own line under Answered (ORCH-4904) has its own function, called by the security review only
     itself = {n for n, s in texts.items() if "take_back_itself" in s}
     assert itself <= {"tickets.py", "autoreview.py"}, itself

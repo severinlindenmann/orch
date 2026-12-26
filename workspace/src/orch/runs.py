@@ -145,14 +145,14 @@ def _lock_text(lock: Path) -> str | None:
 
 def _break_dead(lock: Path) -> bool:
     """Take away the lock of a holder that is verifiably dead; True when this call removed it. The takeover is
-    the ticket lock's (tickets._break_stale): one waiter at a time, under a marker next to the lock, judges
+    the ticket lock's (tickets.break_stale): one waiter at a time, under a marker next to the lock, judges
     the lock again and removes it only if its holder is still the dead one. The lock is never renamed away, so
     its name is never free for a third process while a waiter looks (ORCH-5660; a waiter that judged a moment
     too early used to rename away the fresh lock of the process that took over; the put-back could fail)."""
     seen = _lock_text(lock)
     if not seen or not procs.owner_dead(seen):
         return False
-    return tickets._break_stale(lock)
+    return tickets.break_stale(lock)
 
 
 def _own(lock: Path) -> bool:
@@ -236,7 +236,7 @@ def locked(root: Path, tid: str, wait: float = 10.0):
             except OSError:
                 time.sleep(0.01)
                 continue
-            if stale and not _lock_text(lock) and tickets._break_stale(lock):
+            if stale and not _lock_text(lock) and tickets.break_stale(lock):
                 continue  # nobody is named in it (its writer died before writing): the age rule
             if time.monotonic() > end:
                 raise LockBusy(tickets.busy_text(root, tid, wait)) from None

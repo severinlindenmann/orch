@@ -7,10 +7,11 @@ const LIVE = { name: 'focus', label: 'Focus', icon: 'target', active: true, remo
   dashboard: { label: 'Focus', icon: 'target', order: 20 } };
 const SIZES = [[390, 844], [320, 700]];
 
-// Runs in the page: what scrolls sideways or is cut at the right edge (an element inside its own scroller is fine).
+// Runs in the page: what scrolls sideways or is cut at the right edge (an element inside its own scroller is fine, and what a
+// closed menu holds is not on the screen).
 function fit() {
   const vw = window.innerWidth;
-  const shown = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const shown = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return el.checkVisibility() && r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
   const inScroller = el => { for (let q = el.parentElement; q && q !== document.body; q = q.parentElement) { const o = getComputedStyle(q).overflowX; if (o === 'auto' || o === 'scroll' || o === 'hidden') return true; } return false; };
   const cut = [...document.querySelectorAll('main button, main a, main h1, main h2, main h3, header button, header a, #tabbar a, #tabbar button')]
     .filter(el => shown(el) && el.getBoundingClientRect().right > vw + 1 && !inScroller(el))

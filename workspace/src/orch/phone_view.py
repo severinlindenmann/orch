@@ -1557,10 +1557,10 @@ STATE_LOCK_STALE = 10  # no more than the wait: a lock left by a holder that die
 
 def _break_stale_lock(lock: Path) -> bool:
     """Take away a lock left by a holder that died (gone, or older than STATE_LOCK_STALE; it is only ever
-    held for one file write), the way the core's ticket lock is taken over (tickets._break_stale, ORCH-2369):
+    held for one file write), the way the core's ticket lock is taken over (tickets.break_stale, ORCH-2369):
     under a marker, judged again there, removed in place. Before (ORCH-2411) it was renamed away and put
     back, and in that gap another writer could make a lock of its own."""
-    return tickets._break_stale(lock, after=STATE_LOCK_STALE)
+    return tickets.break_stale(lock, after=STATE_LOCK_STALE)
 
 
 @contextlib.contextmanager
@@ -1587,7 +1587,7 @@ def _state_locked(root: Path, wait: float = 10.0):
             FileExistsError,
             PermissionError,
         ):  # Windows: a lock being deleted refuses with PermissionError
-            if tickets._left_behind(lock, STATE_LOCK_STALE, looked) and _break_stale_lock(lock):
+            if tickets.left_behind(lock, STATE_LOCK_STALE, looked) and _break_stale_lock(lock):
                 continue
             if time.monotonic() > end:
                 raise Refused("The phone view state is busy. Try again in a moment.") from None
@@ -1597,7 +1597,7 @@ def _state_locked(root: Path, wait: float = 10.0):
     finally:
         # only our own lock goes, never one a later holder made (a holder removes the lock it made itself)
         with contextlib.suppress(OSError):
-            if tickets._names(lock, token):
+            if tickets.holds_lock(lock, token):
                 procs.unlink(lock)
 
 
@@ -2829,6 +2829,12 @@ def view_for(root: Path, tid: str, full: bool = False, own: bool = False) -> dic
         ticket = tickets.load(root, tid)
     except (Refused, ValueError, KeyError, OSError):
         return None
+    if (
+        tickets.hidden_kind(ticket) == tickets.SPACE_LEAD
+    ):  # ORCH-4228: a Space's chat: its lines, never a file
+        from orch import phone_spaces
+
+        return phone_spaces.view(root, ticket)
     h = phone_results.value_hider(root)
     if h is None:
         return None
@@ -2905,7 +2911,8 @@ def sync_loads(root: Path, now: float | None = None) -> list[str]:
             taken.add(x.get("message"))  # refused: answered with nothing, never kept
             continue
         key = f"{tid} {ph}"
-        rev = _ticket_rev(root, tid)
+        lead = _space_chat(root, tid)  # its lines are not all on the ticket: never skipped as unchanged
+        rev = None if lead else _ticket_rev(root, tid)
         if (
             not x.get("file")
             and _sent_lately(recent.get(key), now)
@@ -2931,6 +2938,10 @@ def sync_loads(root: Path, now: float | None = None) -> list[str]:
             continue
         taken.add(x.get("message"))
         sent.append(tid)
+        if lead:
+            from orch import phone_spaces
+
+            phone_spaces.opened(root, tid, ph, view)
         just_sent[key] = [now + (time.monotonic() - started), rev]  # from when it went
 
     def drop(st):  # only what was answered or refused here, and the old ones; a newer ask stays
@@ -3007,16 +3018,32 @@ def _send_load(root: Path, ph: str, tid: str, view: dict) -> None:
         relay.send_text(root, ph, NEW_TEXT, tid, "note", view=fresh)
 
 
+def _space_chat(root: Path, tid: str) -> bool:
+    """The chat of an open Space (ORCH-4228): the phone knows it from the Space list, not from a listing."""
+    from orch import phone_spaces
+
+    try:
+        return phone_spaces.lead_space(root, tickets.load(root, tid)) is not None
+    except (Refused, ValueError, KeyError, OSError):
+        return False
+
+
 def _loadable(root: Path, state: dict, tid: str, phone: str) -> bool:
     """A ticket this phone may get the page of: one this workspace already listed on it (sync_open, a
-    result or question to the phones) or that the phones follow, never the hidden General one."""
-    from orch import relay
+    result or question to the phones), that the phones follow or that a search of this phone found
+    (ORCH-5923), never a hidden one."""
+    from orch import phone_find, relay
 
+    if _space_chat(root, tid):
+        return True
     listed = tid in set((state.get("synced") or {}).get(phone) or []) or tid in (state.get("tickets") or {})
-    if not listed or relay._is_general(root, tid):
+    found = phone_find.was_found(state, tid, phone)
+    if not (listed or found) or relay._is_general(root, tid):
         return False
     try:
-        return tickets.load(root, tid).get("id") == tid
+        t = tickets.load(root, tid)
+        # found once and made hidden since: it stays here
+        return t.get("id") == tid and (listed or not tickets.is_hidden(t))
     except (Refused, ValueError, KeyError, OSError):
         return False
 

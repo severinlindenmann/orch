@@ -97,7 +97,7 @@ final class DraftAUITests: XCTestCase {
         app.buttons["answer-more"].tap(); sleep(1); try snap(app, "08-more-always")
         app.terminate()
         app = launch(["-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"])
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'answer-'")).firstMatch.waitForExistence(timeout: 15)); try snap(app, "09-question-buttons")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'request-option-'")).firstMatch.waitForExistence(timeout: 15)); try snap(app, "09-question-buttons")
         app.terminate()
         app = launch(["-mockTeamChat", "YES", "-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"])
         let field = app.textViews["composer-field"].exists ? app.textViews["composer-field"] : app.textFields["composer-field"]

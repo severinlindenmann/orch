@@ -65,7 +65,7 @@ def test_record_output_reads_a_log_in_the_tickets_own_copy(proj, run, tid, tmp_p
     (copy / ".env").write_text("A=b\n", encoding="utf-8")
     (copy / "logs" / "token.log").write_text("x\n", encoding="utf-8")
     monkeypatch.setattr(
-        tickets, "_own_copy", lambda root, t: Path(os.path.realpath(copy)) if t == tid else None
+        tickets, "own_copy", lambda root, t: Path(os.path.realpath(copy)) if t == tid else None
     )
 
     def record(output):
@@ -102,7 +102,7 @@ def test_record_output_secret_in_a_copy_log_is_refused(proj, run, tid, tmp_path,
     copy = tmp_path.parent / f"{tmp_path.name}_copy"
     copy.mkdir()
     (copy / "run.log").write_text("ok\npassword: hunter2\n", encoding="utf-8")
-    monkeypatch.setattr(tickets, "_own_copy", lambda root, t: Path(os.path.realpath(copy)))
+    monkeypatch.setattr(tickets, "own_copy", lambda root, t: Path(os.path.realpath(copy)))
     code, out, err = run("check", "record", tid, "c1", "--cmd", "x", "--output", str(copy / "run.log"))
     assert code == 2 and "hunter2" not in out + err
     assert not read(proj, tid)["checklist"][0].get("evidence")

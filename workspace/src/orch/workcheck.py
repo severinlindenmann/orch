@@ -164,7 +164,7 @@ def _file_event(root: Path, name: str) -> float | None:
         t = json.loads(tickets.read_text(tickets.tickets_dir(root) / name))
         if not isinstance(t, dict) or f"{t.get('id')}.json" != name:
             return None
-        if tickets._newer_format(t) or tickets.shape_problem(t):
+        if tickets.newer_format(t) or tickets.shape_problem(t):
             return None
         return ticketindex.event_at(tickets.fill_missing(t))
     except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):

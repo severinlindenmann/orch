@@ -149,13 +149,13 @@ def test_report_command_adds_files(proj, run):
 @pytest.fixture
 def person(monkeypatch):
     """The command is run by a person at a terminal (the test session itself may run under a helper)."""
-    monkeypatch.setattr(tickets, "_helper_tool", lambda: None)
+    monkeypatch.setattr(tickets, "helper_tool", lambda: None)
     monkeypatch.setattr(tickets, "attended", lambda: True)
 
 
 @pytest.fixture
 def helper(monkeypatch):
-    monkeypatch.setattr(tickets, "_helper_tool", lambda: "fake")
+    monkeypatch.setattr(tickets, "helper_tool", lambda: "fake")
 
 
 def test_share_sends_the_whole_folder_once(proj, run, srv, person):

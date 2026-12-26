@@ -280,8 +280,12 @@ async fn workspaces(State(app): State<AppState>, h: HeaderMap) -> Res<Packed> {
             crate::phonekeys::add_workspace_key(&c, &mut card);
             // ORCH-3183: too old for the one feed: the phone names it instead of showing stale chats
             card["outdated"] = store::phone_outdated(&c, w).into();
+            // ORCH-5923: does its orch answer a search from the phone
+            card["ticket_search"] = store::answers(&c, w, "find").into();
             // ORCH-3542: the Start tab: its dashboard address and what it pinned in Publish
             crate::pins::add_to_phone_card(&c, &app.key, &mut card);
+            // ORCH-4228: its open Spaces (name, goal, counts, chat)
+            crate::phonespaces::add_to_phone_card(&c, &app.key, &mut card);
             card["hidden"] = hidden.contains(w).into();
             items.push(card);
         }
@@ -1105,6 +1109,13 @@ async fn send(
         if !store::phone_may_send(&c, &ws, to) {
             return Err(not_allowed("This phone may not send to that workspace."));
         }
+        // ORCH-5923: an older orch would take a search for a chat text, so it only goes to one that answers it.
+        if !v["find"].is_null() && !store::answers(&c, to, "find") {
+            return Err(needs_update(format!(
+                "{} needs an orch update before its tickets can be searched from the phone.",
+                store::ws_name(&c, to).unwrap_or_else(|| "That workspace".into())
+            )));
+        }
         let ticket = v["ticket"].as_str();
         let reply_to = v["reply_to"].as_str();
         if let Some(r) = reply_to {
@@ -1138,7 +1149,7 @@ async fn send(
                 let own = first.is_some_and(|m| {
                     let body = store::open_payload(&app.key, &m).0;
                     body["general"] != true
-                        && ["move", "load", "join", "inbox"]
+                        && ["move", "load", "join", "inbox", "find"]
                             .iter()
                             .all(|k| body.get(*k).is_none())
                 });
@@ -1203,6 +1214,7 @@ async fn send(
             "join",
             "drop",
             "inbox",
+            "find",
         ] {
             if !v[k].is_null() {
                 b.insert(k.into(), v[k].clone());
@@ -1663,6 +1675,7 @@ async fn patch_workspace(
         .into();
     card["muted_until"] = store::muted_until(&c, &pid, &wsid);
     card["can"] = store::phone_can(&c, &pid, &wsid);
+    card["ticket_search"] = store::answers(&c, &wsid, "find").into();
     card["hidden"] = match phone_person(&c, &pid)? {
         Some(p) => crate::places::hidden_of(&c, &p)?.contains(&wsid),
         None => false,

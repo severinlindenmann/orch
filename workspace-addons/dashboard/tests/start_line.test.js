@@ -56,3 +56,8 @@ test('no reason, nothing waiting, an unknown ticket or a snapshot: no banner', (
   assert.equal(banner({waiting:['t_zzzzzz'], why:'the computer is very busy', limit:null}), null);
   assert.equal(banner({waiting:['t_aaaaaa'], why:'the computer is very busy', limit:null}, true), null);
 });
+
+test('a line that stands still is its row in Blocked now, never a banner beside it (ORCH-4920)', () => {
+  const stands = {next:'t_aaaaaa', title:'No helper has started for 20 min.', text:'1 ticket waits in line'};
+  assert.equal(banner({waiting:['t_aaaaaa'], why:'the computer is very busy', limit:null, stands}), null);
+});

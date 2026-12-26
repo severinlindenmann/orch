@@ -181,7 +181,7 @@ test('O-21: the allowed sites show where each comes from, with a count', () => {
   const remove = find(card, n => n.props?.['data-browse-act'] === 'remove' && n.props['data-site'] === 'docs.python.org');
   assert.equal(remove.props['data-scope'], 'ticket'); assert.equal(remove.props['data-ticket'], 't_abc123');
   assert.equal(remove.props['aria-label'], 'Remove docs.python.org');
-  assert.match(text, /“\*\.20min\.ch” is stored as 20min\.ch/); assert.match(text, /Only a person changes the list/);
+  assert.doesNotMatch(text, /is stored as/); assert.match(text, /Only a person changes the list/);
   assert.ok(!find(card, n => n.props?.['data-browse-field'] === 'query'), 'three sites need no search field');
 });
 
@@ -202,7 +202,10 @@ test('O-21: 1,000 sites are a count, a search and twenty rows, never 1,000 rows'
 
 test('O-21: empty, loading and failed states of the list', () => {
   reset(sitesDoc([]));
-  assert.match(words(lb.browseSitesCard()), /No site is allowed yetAdd the sites your helpers and you may open\. Nothing else opens\./);
+  const first = lb.browseSitesCard();  // ORCH-4802: no site yet is one question with its field and one filled button
+  assert.match(words(first), /^Which sites may helpers open\?Nothing else opens\./);
+  assert.doesNotMatch(words(first), /0 sites|No site is allowed/);
+  assert.equal(find(first, n => n.props?.['data-browse-act'] === 'add').props.className, 'btn primary sm');
   reset(null); lb.browseSites.busy = true;
   assert.match(words(lb.browseSitesCard()), /Allowed sitesLoading…/);
   reset(null); lb.browseSites.failed = true;
@@ -307,8 +310,9 @@ test('O-20: Open a browser is the page\'s action, only with an allowed site; a r
   reset(sitesDoc([]));
   lb.browseList.doc = {on: true, browsers: []};
   let page = lb.browserListPage(A), open = find(page, n => n.props?.['data-browse-act'] === 'open');
-  assert.equal(words(open), 'Open a browser'); assert.equal(open.props.disabled, true);
-  assert.match(words(page), /No site is allowed yet\. Add one under Allowed sites first\./);
+  assert.ok(!open, 'no site yet: the one card asks for it, no dead browser box above (ORCH-4802)');
+  assert.match(words(page), /Which sites may helpers open\?/);
+  assert.doesNotMatch(words(page), /Your browser|No site is allowed|No helper is using a browser/);
   reset(sitesDoc(['20min.ch', 'sbb.ch']));
   page = lb.browserListPage(A); open = find(page, n => n.props?.['data-browse-act'] === 'open');
   assert.equal(open.props.disabled, false); assert.equal(open.props.className, 'btn primary');
@@ -324,6 +328,16 @@ test('O-20: Open a browser is the page\'s action, only with an allowed site; a r
   await lb.browseOpenOwn();
   assert.deepEqual(sent.at(-1), {address: '20min.ch'}, 'no address typed: the first allowed site');
   assert.equal(lb.browseSites.openError, '');
+});
+
+test('ORCH-4802: "Your browser" stays while the list loads, when it did not load, and with ticket sites only', () => {
+  lb.browseList.doc = {on: true, browsers: []};
+  const own = () => !!find(lb.browserListPage(A), n => n.props?.['data-key'] === 'browse-own');
+  reset(null); lb.browseSites.busy = true; assert.ok(own(), 'loading');
+  reset(null); lb.browseSites.failed = true; assert.ok(own(), 'failed');
+  reset(sitesDoc([], [{ticket: 't_abc123', title: 'x', sites: ['docs.python.org']}])); assert.ok(own(), 'ticket sites only');
+  assert.match(words(lb.browserListPage(A)), /No site is allowed yet/);
+  reset(sitesDoc([])); assert.ok(!own(), 'no site at all');
 });
 
 test('O-20: your open browser is "Your browser" with Close and the live view, apart from the helpers\' list', () => {

@@ -70,7 +70,7 @@ def _write_meta(root: Path, d: dict) -> None:
 
 def _change(root: Path, fn):
     """Read, change and write the meta under the Chat lock (one writer at a time)."""
-    with tickets._locked(root, "chat"):
+    with tickets.locked(root, "chat"):
         d = read_meta(root)
         out = fn(d)
         _write_meta(root, d)
@@ -522,7 +522,7 @@ def make(
         raise Refused("Make a ticket, a space or an epic.")
     from orch import spaces
 
-    with tickets._locked(root, "chat"):
+    with tickets.locked(root, "chat"):
         meta = read_meta(root)
         mm = meta["chats"].get(cid) if isinstance(meta["chats"].get(cid), dict) else {}
         msgs = [m for m in group(_all(root)) if m["chat"] == cid]
@@ -597,7 +597,7 @@ def unmake(root: Path, cid: str, by: str | None = None) -> dict:
     """Undo right after making: the tickets go to Won't do (nothing is deleted), the chat loses its chip.
     Refused once the helper has done a step."""
     who = _person(by)
-    with tickets._locked(root, "chat"):  # one undo at a time, and never while the same chat is being made
+    with tickets.locked(root, "chat"):  # one undo at a time, and never while the same chat is being made
         meta = read_meta(root)
         mm = meta["chats"].get(cid) if isinstance(meta["chats"].get(cid), dict) else {}
         made = mm.get("made")

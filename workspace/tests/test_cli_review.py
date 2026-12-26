@@ -1229,4 +1229,4 @@ def test_a_card_never_marks_its_step_wont_do(tk, run):
         "--check", "c1", "--json", "--by", "agent:x",
     )  # fmt: skip
     assert code == 0, out + err
-    assert not tickets._wont_do_yes(json.loads(out), "yes")
+    assert not tickets.wont_do_yes(json.loads(out), "yes")
