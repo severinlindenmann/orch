@@ -3489,7 +3489,10 @@ def _is_link(p: Path) -> bool:
 def _long(p: str) -> str:
     """Windows: the extended-length form, so paths over 260 characters can be deleted."""
     if os.name == "nt" and not p.startswith("\\\\?\\"):
-        return "\\\\?\\" + os.path.abspath(p)
+        full = os.path.abspath(p)
+        if full.startswith("\\\\"):  # a share (\\\\server\\share\\...): its long form names UNC, not a drive
+            return "\\\\?\\UNC\\" + full[2:]
+        return "\\\\?\\" + full
     return p
 
 
@@ -3543,7 +3546,9 @@ def rmtree_nofollow(top: Path) -> bool:
         for e in entries:
             full = os.path.join(path, e.name)
             try:
-                if _is_link(Path(full)):
+                # asked in the long form too: over 260 characters the plain path "cannot be read", which
+                # counted as a link, and a folder that deep was never emptied
+                if _is_link(Path(_long(full))):
                     try:
                         os.unlink(_long(full))  # the link itself
                     except OSError:
