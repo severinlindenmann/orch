@@ -1035,7 +1035,42 @@ def needs(root: Path, now: dt.datetime | None = None) -> list[dict]:
         known = msgtrust.contacts(root)
     except Refused:  # turned on but not connected to a relay yet: nobody new, and nothing wrong to say
         return rows
+    # ORCH-5547: another computer took this workspace over with a connect code, or the relay unlinked it
+    if why := relay.key_refused(root):
+        moved = "" if why == relay.UNLINKED else "It may have moved to another computer. "
+        rows.append(
+            {
+                "id": "relay:key-refused",
+                "source": "relay",
+                "kind": "relay:key-refused",
+                "ticket": None,
+                "title": "This workspace is not connected to Relay any more",
+                "text": f"{why} {moved}To use it here, open Settings, Relay.",
+                "tone": "warn",
+                "since": relay.key_refused_since(root) or now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "actions": [{"label": "Later", "later": True}],
+            }
+        )
     for c in known:
+        if c.get("kind") == "workspace" and c.get("state") == "changed" and int(c.get("held") or 0) > 0:
+            # ORCH-5547: it moved to another computer: its messages wait until a person accepts the new key
+            name, n = plain(c.get("name") or "Another workspace", 60), int(c["held"])
+            wait = f"1 message from {name} waits" if n == 1 else f"{n} messages from {name} wait"
+            rows.append(
+                {
+                    "id": f"relay:workspace-key:{c['id']}",
+                    "source": "relay",
+                    "kind": "relay:workspace-key",
+                    "ticket": None,
+                    "title": f"Check {name} in Contacts",
+                    "text": f"{wait}: its key changed. "
+                    "If it moved to another computer, open Relay, Contacts to accept it.",
+                    "tone": "warn",
+                    "since": c.get("accepted_at") or now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "actions": [{"label": "Later", "later": True}],
+                }
+            )
+            continue
         if c.get("kind") == "phone" and c.get("state") == "changed":
             name = plain(c.get("name") or "Your device", 60)
             rows.append(
