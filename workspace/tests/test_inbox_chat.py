@@ -8,6 +8,8 @@ tickets.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from test_inbox_place import _item, _ticket
 from test_relay_client import PEER
@@ -237,7 +239,12 @@ def test_undo_of_new_ticket_keeps_a_ticket_somebody_worked_on(proj, work):
 
 def test_undo_of_new_ticket_keeps_a_ticket_a_helper_is_on(proj, monkeypatch):
     tid = _new_ticket(proj, "m_move0000000000024")
-    monkeypatch.setattr(runs, "held", lambda root, t: t == tid)
+    real = runs.snapshot
+
+    def snapshot(root, t=None, **kw):
+        return SimpleNamespace(held=True) if t == tid else real(root, t, **kw)
+
+    monkeypatch.setattr(runs, "snapshot", snapshot)
     inbox_chat.move(proj, "m_move0000000000024", "chat", by=YOU)
     assert tickets.load(proj, tid)["status"] == "open"
 

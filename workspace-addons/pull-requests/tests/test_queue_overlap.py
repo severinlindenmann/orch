@@ -205,7 +205,8 @@ def test_red_on_top_of_a_part_the_last_runner_left_is_split_too(ws, world):
     store.set_red_memory(ws, "split", left[0]["repo"], left[0]["base"], {"parts": [left]})
     world.bad = {3}
     make(ws, world, waiter=overlapping(world, {})).run()
-    assert members(world) == [[1, 2], [3, 4], [3], [4]]
+    # ORCH-5336: beside a part, not on top of it: that part merged, so the red one is judged again on the new base
+    assert members(world) == [[1, 2], [3, 4], [3, 4], [3], [4]]
     assert states(ws) == {1: "merged", 2: "merged", 3: "out", 4: "merged"}
     nothing_left_behind(ws, world)
 

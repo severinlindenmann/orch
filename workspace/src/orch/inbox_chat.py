@@ -449,7 +449,7 @@ def _drop_made(root: Path, old: dict, mid: str, to_words: str, by: str) -> bool:
     item leaves it, unless somebody worked on it. True when it was dropped."""
     if ((old.get("ext") or {}).get("relay") or {}).get("made_for") != mid:
         return False  # a ticket the person made, or one it was only put on
-    if runs.held(root, old["id"]) or tickets.open_children(root, old["id"]):
+    if runs.snapshot(root, old["id"]).held or tickets.open_children(root, old["id"]):
         return False
 
     def drop(tk):  # looked at again under the ticket's lock

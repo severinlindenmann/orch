@@ -726,7 +726,11 @@ def _own_run(root: Path, tid: str, run: str, helper: bool) -> str:
         else:
             return ""
     rec = runs.read(root, tid)
-    if not rec or runs.state(rec) not in ("alive", "maybe-stale") or (run and rec.get("run") != run):
+    if (
+        not rec
+        or runs.snapshot(root, rec=rec).state not in ("alive", "maybe-stale")
+        or (run and rec.get("run") != run)
+    ):
         raise Refused(NOT_YOUR_RUN)
     if (parents is None and run) or _inside(rec, parents):
         return rec["run"]
