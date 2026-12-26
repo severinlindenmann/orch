@@ -3990,6 +3990,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     if op == "review.answer":  # JSON the page reads: the code decides what it says (changed = look again)
         return 422, review_error(out, r.stderr, r.returncode), None
     msg = out.get("error") if isinstance(out, dict) else None
+    if op == "addon.start" and (failed := start_failed(out)):
+        return 422, failed, None
     if (
         op in ("ticket.new", "ticket.edit")
         and isinstance(out, dict)
@@ -4002,6 +4004,27 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     if op == "run.start" and isinstance(out, dict) and (held := held_answer(out.get("held"))):
         return 422, str(msg)[:500], {"held": held}  # ORCH-3412: the page offers Take over
     return (409 if conflict else 422), str(msg)[:500], out if conflict else None
+
+
+def start_failed(out) -> str | None:
+    """The add-ons Start could not start, by the names a person reads, and what to press next (ORCH-5109): the
+    core's own sentence names terminal commands. None when no add-on is named (the core's refusal stands)."""
+    from orch import addons as core_addons
+
+    rows = out.get("addons") if isinstance(out, dict) else None
+    names = [
+        core_addons.display_title(r["addon"])
+        for r in (rows if isinstance(rows, list) else [])
+        if isinstance(r, dict) and r.get("error") and isinstance(r.get("addon"), str)
+    ]
+    if not names:
+        return None
+    shown = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    it = "it" if len(names) == 1 else "them"
+    return (
+        f"{shown} could not start. Press Report a problem in the menu, "
+        f"or turn {it} off in Settings > Add-ons."
+    )[:500]
 
 
 def secret_refusal(out: dict) -> tuple[int, str, dict | None]:
