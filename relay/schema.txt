@@ -577,6 +577,8 @@ workspaces.pins
 workspaces.pins_at
 workspaces.sign_key
 workspaces.sign_key_at
+workspaces.spaces
+workspaces.spaces_at
 workspaces.tags
 workspaces.tags_by
 workspaces.token_hash
