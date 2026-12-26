@@ -144,6 +144,22 @@ with `body.update.kind = "ack"` and `reply_to` = the id of the message it is abo
   Once that workspace has written on the ticket (or the message replies to one of its messages), only a message with
   a question mark in its words is waited on: a closing thank-you never becomes a question (ORCH-5079).
 
+### Where a request stands (ORCH-6261)
+
+No new route: an optional `body.request_state` on ordinary `text` messages from the workspace that received a request,
+each with `reply_to` = the asking message. Values: `waiting` (on the `Passed on to` receipt: their person has not
+said yes), `working` (on that receipt when it started by a standing allow, else one more receipt, `Working on it`,
+`body.general: true`), `answered` (on the answer their person released), `done` (on the result), `declined` (on the
+text `Not taken on`, optionally followed by `Reason: <line>`; a plain text, so an older workspace reads it as their
+answer). The receiver of a state takes it only from the workspace it sent that message to, only these words, and
+never goes back from answered, done or declined to working. It is data (R3.2): it changes what the asking ticket
+says, nothing else. Unknown to an older orch: ignored.
+
+`body.request_card` on a `question` to the phones (ORCH-6261): `{title, said?, more?, notes: {option: what it does}}`, for
+another workspace's request (options `Do it`, `Answer only`, `Decline`, `Always start theirs`) and for the answer that
+waits for Send (options `Send`, `Decline`; `notes.Send` marks it). A v2 request carries it in `body.request_card`. A
+phone app draws tiles from it; an app that does not know it shows the options as buttons.
+
 ### Result of a handed-over task (ORCH-2530)
 
 No new route, no new field: what became of a `delegate` or `start` goes back as ordinary messages the receiving
@@ -153,11 +169,14 @@ own ticket (message.schema.json, unchanged).
 - Finished (the receiver's ticket reaches Review or Done): the files its helper marked as result (at most 3, 10 MB
   each, only when the pair's rule lets files through) as `file` messages, then one `text` with
   `body.update.kind = "result"` whose first line is `Finished: <the task's title as it was handed over>`, then the
-  ticket's summary. Once per finish; a ticket opened again tells its next finish with new ids. The ids are the same
+  ticket's summary, then how many result files went with it and how many could not be sent (too big, a secret inside,
+  no right for files, more than 3). Once per finish; a ticket opened again tells its next finish with new ids. The ids are the same
   for a second try of the same finish, so the relay drops a repeat.
 - The helper there could not start: one `text` with `body.update.kind = "failure"`, first line
   `Not started: <title>`. Once per finish.
-- The sender passes both on to the ticket the task was handed over from (as any `result` or `failure` text: its
+- The task was closed there without a result (Won't do, ORCH-6226): one `text` with `body.update.kind = "failure"`,
+  first line `Not done: <title>`. Once, and never the reason.
+- The sender passes these on to the ticket the task was handed over from (as any `result` or `failure` text: its
   helper is started with it) and shows the task as `Finished` or `Not started`; after the `allow` for the task it
   shows `Allowed`. An older sender shows the text on its ticket and keeps `Waiting for <name>` or `Sent`.
 - Only for a hand-over message that is in the receiver's own inbox, of type `delegate` or `start`, from exactly
@@ -171,7 +190,7 @@ made from Chat. `reply_to` = that message, so the result lands on the ticket it 
 
 - Not for a message that only landed on, or was put on, a ticket that existed already: that ticket's own work never goes
   out by itself. Not for a ticket that holds Inbox items of several workspaces. Not while the
-  receiver's person has not said "Work on it" to the request.
+  receiver's person has not answered the request card.
 - Files: those marked `result`; when none is marked, the file evidence with no mark. Never one marked `check` or
   `support`.
 - A ticket opened again tells its next finish only when the summary or the files are different. A later request about the
@@ -625,7 +644,7 @@ preview) and, for permission questions (options `Once` / `Always` / `No`), optio
 <scope>"). A question that belongs to a task (`orch ask --check`) carries `about` (the task's text, one line, at
 most 120 characters) and `task` (its id); the phone shows "About: <task>" on the card and groups its Review cards by
 ticket (the ticket whose oldest card waited longest first), then task, then oldest first, as the dashboard does. An
-older phone ignores both. Another workspace's new request ("Work on it") and its `delegate` or `start` that needs Allow
+older phone ignores both. Another workspace's new request (the request card) and its `delegate` or `start` that needs Allow
 go to `phones` too, once, as a normal question; only a phone's answer counts for them, a subscriber's is ignored (ORCH-5815).
 A question of a ticket in a Space (ORCH-4413, Space Review 2) carries `space: {"id": "s_…", "name": "<the Space's
 name>"}` (the name one line, at most 80 characters, hidden and cut like the title). The phone shows the open questions

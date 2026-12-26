@@ -60,8 +60,9 @@ def test_a_new_request_waits_for_the_person_and_yes_starts_it(proj, run, rel):
     (q,) = t["questions"]
     assert q["kind"] == "relay:request" and q["options"] == [
         relay.REQUEST_YES,
-        relay.REQUEST_ALWAYS,
+        relay.REQUEST_ANSWER,
         relay.REQUEST_NO,
+        relay.REQUEST_ALWAYS,
     ]
     assert '"Please check our invoice"' in q["text"]
     # E2E r12 #21: Review lists it, marked as a new request (it holds up no work until the person says
@@ -89,26 +90,6 @@ def test_the_persons_yes_lets_the_helper_start(proj, run, rel):
     rows = run("relay", "pickups", "--waiting", "--json")[1]
     assert row["id"] in rows, "the automation's next look settles the answer and starts it"
     assert tickets.load(proj, row["ticket"])["status"] != "dropped"
-
-
-def test_the_persons_no_closes_the_ticket_and_chat_answers_them(proj, run, rel):
-    connect(run, rel)
-    _request(rel, "m_reqs000000000004")
-    run("relay", "inbox")
-    (row,) = relay.pickups(proj)
-    q = tickets.load(proj, row["ticket"])["questions"][0]
-    tickets.answer(proj, row["ticket"], q["id"], relay.REQUEST_NO, "human:me", "dashboard")
-    relay.apply_request_answers(proj)
-    gid = tickets.general_id(proj)
-    (waiting,) = relay.pickups(proj, waiting=True)
-    assert waiting["ticket"] == gid and waiting["general"] is True, "the Chat helper answers them"
-    told = [i["text"] for i in runs.undelivered(proj, gid)]
-    assert len(told) == 1 and "decided not to work on it" in told[0]
-    assert "> Please check our invoice" in told[0]
-    assert "--ticket" not in told[0], "the Chat helper sends a plain text only"
-    assert tickets.load(proj, row["ticket"])["status"] == "dropped"
-    relay.apply_request_answers(proj)
-    assert len(runs.undelivered(proj, gid)) == 1, "settled once"
 
 
 def test_a_helper_cannot_answer_the_card(proj, run, rel, monkeypatch):

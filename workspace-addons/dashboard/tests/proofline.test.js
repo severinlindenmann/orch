@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/ticket.js'), 'utf8');
-const start = src.indexOf('const PROOF_MARK'), end = src.indexOf('function ticketDoneLine');
+const start = src.indexOf('const PROOF_MARK'), end = src.indexOf('// One local format for every time on the ticket page');
 function line(t, snapshot = false) {
   const h = (tag, attrs, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null)});
   const c = vm.createContext({h, array:v => Array.isArray(v) ? v : [], clean:v => v, snapshot});

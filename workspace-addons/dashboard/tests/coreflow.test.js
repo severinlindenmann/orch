@@ -53,15 +53,15 @@ test('snapshot actions never fetch or alter tickets', async () => {
   assert.equal(ctx.state.tickets[0].status, 'ready');
 });
 const initSource = read('app.js').slice(read('app.js').lastIndexOf('if (snapshot) accept('));
-const refSource = source.slice(source.indexOf('function referenceRow('), source.indexOf('async function startLinkAdd('));
+const refSource = source.slice(source.indexOf('const oneLine ='), source.indexOf('function refRows('));
 function referenceContext(snapshot) {
-  const ctx = {snapshot, array:x => x || [], ticketOf:() => ({id:'t_other01', title:'Current title', status:'review'}), clean:x => x, statusWord:() => 'Review', href:id => '#ticket/' + id, iconEl:x => x, h:(tag, attrs, ...children) => ({tag, attrs, children})};
+  const ctx = {snapshot, URL, array:x => x || [], ticketOf:() => ({id:'t_other01', title:'Current title', status:'review'}), clean:x => x, statusWord:() => 'Review', href:id => '#ticket/' + id, iconEl:x => x, h:(tag, attrs, ...children) => ({tag, attrs, children})};
   vm.createContext(ctx); vm.runInContext(refSource, ctx); return ctx;
 }
 test('snapshot file and artifact references have no opening action', () => {
   const ctx = referenceContext(true);
   for (const ref of [{kind:'file', path:'docs/a.md'}, {kind:'file', path:'/local/a.md', local:true}, {kind:'artifact', ticket:'t_other01', name:'a.md'}]) {
-    const row = ctx.referenceRow({refs:[ref]}, ref, true);
+    const row = ctx.refRow({refs:[ref]}, ref);
     assert.equal(row.children[0].tag, 'span');
     assert.equal(row.children[0].attrs['data-action'], undefined);
   }
@@ -69,11 +69,11 @@ test('snapshot file and artifact references have no opening action', () => {
 test('live local files stay text, project files use stored indices and tickets resolve current titles', () => {
   const ctx = referenceContext(false);
   const ref = {kind:'file', path:'docs/a.md'};
-  const row = ctx.referenceRow({id:'t_abcdef', refs:[{}, ref]}, ref, false);
+  const row = ctx.refRow({id:'t_abcdef', refs:[{}, ref]}, ref);
   assert.equal(row.children[0].attrs['data-n'], 2);
   assert.equal(row.children[0].attrs['data-action'], 'ref-preview');
-  assert.equal(ctx.referenceRow({refs:[ref]}, {...ref, local:true}, false).children[0].tag, 'span');
-  const ticket = ctx.referenceRow({refs:[]}, {kind:'ticket', ticket:'t_other01'}, false);
+  assert.equal(ctx.refRow({refs:[ref]}, {...ref, local:true}).children[0].tag, 'span');
+  const ticket = ctx.refRow({refs:[]}, {kind:'ticket', ticket:'t_other01'});
   assert.equal(ticket.children[0].attrs.href, '#ticket/t_other01');
   assert.match(JSON.stringify(ticket), /Current title/);
   assert.match(JSON.stringify(ticket), /Review/);

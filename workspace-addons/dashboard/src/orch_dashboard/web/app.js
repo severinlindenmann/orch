@@ -213,8 +213,6 @@ function activityInfo(t) {
   return {run, live, agent, busy, text};
 }
 const needsList = () => window.DashHelpers.uniqueNeeds(state?.needs);
-// one line of the question a waiting ticket asks, under its title
-const questionLine = t => { const q = snapshot || window.DashHelpers.inNeeds(needsList(), t.id) ? '' : window.DashHelpers.questionPreview(t); return q ? h('p', {className:'meta question-line'}, clean(q)) : null; };
 // "why · just now" under a ticket row's title; board and tree rows keep it under the chip
 function activityNote(t) {
   const {live, agent, helper, text} = activityInfo(t);
@@ -238,11 +236,6 @@ function activity(t, where = '') {
 const reviewActions = t => !snapshot && t.status === 'review' ? h('div', {className:'row'}, [['done', 'Close it'], ['active', 'Keep working']].map(([status, label]) => h('button', {type:'button', className:'btn outline xs', 'data-action':'status-set', 'data-ticket':t.id, 'data-status':status}, label))) : null;
 const statusSel = (t, value) => value === 'blocked' || value === 'superseded' || (t.status === 'dropped' && value === 'dropped') ? laneHere(t) === value : t.status !== 'dropped' && (moveHome(t.status) === value || t.status === value);
 const statusItems = (t, scope, choices = MOVE_CHOICES) => choices.map(([value, label]) => h('button', {type:'button', className:'menu-item' + (statusSel(t, value) ? ' sel' : ''), role:'menuitemradio', 'aria-checked':statusSel(t, value), 'data-action':'status-set', 'data-ticket':t.id, 'data-status':value, 'data-key':'status-' + scope + '-' + t.id + '-' + value}, label));
-// The visible "Move to" control: a labelled button (Apple HIG: a control says what it does; WCAG 2.5.3 label in name).
-const statusControl = (t, scope) => {
-  if (snapshot) return statusChip(t);
-  return h('details', {className:'menu status-menu', 'data-key':'status-menu-' + scope + '-' + t.id}, h('summary', {className:'btn outline xs status-sum', 'aria-label':'Move to… ' + clean(t.title) + ' (now ' + statusWord(shown(t)) + ')'}, 'Move to', iconEl('down')), h('div', {className:'menu-pop', role:'menu', 'aria-label':'Move to'}, statusItems(t, scope)));
-};
 // Page header: one top for every page (owner D1, ORCH-2282), the master UI.pageTop. Title + one muted line, Settings
 // first on the right and the page's one filled button last; a page inside another page gets `back` ({label, href}),
 // '← Tickets' above its name. The plain frame below only when the kit is not loaded (a test without the master).
@@ -355,7 +348,6 @@ function navIcon(name) {
   return node;
 }
 const VIEWS_OPEN = 'orch.nav.views';
-const viewsOpen = () => { try { return localStorage.getItem(VIEWS_OPEN) === 'open'; } catch (_) { return false; } };
 // The menu's add-ons (ORCH-1184, tidied by owner D2 A, ORCH-2283): the person keeps the ones they use in the menu, in
 // their own order; the rest wait under More. Kept in this browser; a browser that refuses storage still shows the menu
 // with the first add-ons in the list.
@@ -438,7 +430,6 @@ const card = (key, title, suffix, body, chevron = false) => h('section', {classN
 const stateNote = (title, text = '', kind = 'empty', action = null) => window.UI?.state ? window.UI.state({kind, title, text, ...(action ? {action} : {})}) : h('p', {className:'meta'}, title + (text ? ' ' + text : ''));
 const emptyRow = text => h('div', {className:'card-row muted'}, text);
 const newButton = () => snapshot ? null : h('button', {type:'button', className:'btn primary sm', 'data-action':'new'}, 'New ticket');
-const firstTicket = () => h('div', {className:'card-row'}, h('p', {className:'grow muted'}, 'Your first ticket starts here.'), newButton());
 // Reconcile matching DOM nodes so polling cannot replace a focused control or a draft.
 const locks = new Set();
 const busyNow = new Set();  // the pressed buttons whose click is not answered yet (busyOn)
@@ -464,7 +455,7 @@ function sync(target, source) {
     else target.setAttribute(attr.name, attr.value);
   }
   reconcile(target, source);
-  if (target.matches('[data-settings-agent],[data-settings-permissions],[data-sync-where],[data-copy-place],[data-show-opt],[data-sp-tick]')) target.checked = source.checked;
+  if (target.matches('[data-settings-agent],[data-sync-where],[data-copy-place],[data-show-opt],[data-sp-tick]')) target.checked = source.checked;
   if (target.matches('[data-pick]')) { target.checked = source.checked; target.indeterminate = source.dataset.mixed === 'true'; }
   if (target.matches('[data-settings-field]')) {
     if (target.type === 'checkbox') target.checked = source.checked;
@@ -897,7 +888,7 @@ function render(arrived = new Set()) {
       // ORCH-2140 W3: on the ticket page the question already stands above its card, so the card is the plain one
       // ORCH-3902: Home's Needs you row is the compact card (its choices at the row's end, 5 s Undo, never at once)
       const compact = host.dataset.compact === '1';
-      if (q) mountQuestion(host, {ticket:t.id, key:typeof t.key === 'string' ? t.key : undefined, id:q.id, digest:q.digest, title:q.text, text:'', oneTap:!compact, kind:q.kind, because:q.because, options:array(q.options).map(o => ({text:o, suggested:o === q.recommended}))},
+      if (q) mountQuestion(host, {ticket:t.id, key:typeof t.key === 'string' ? t.key : undefined, id:q.id, digest:q.digest, title:q.text, text:'', oneTap:!compact, kind:q.kind, because:q.because, options:array(q.options).map(o => ({text:o, suggested:o === q.recommended})), ...requestCard(q)},
         {plain:!!host.closest('.ticket-page .next-question, .ticket-page .ticket-question'), compact, fill:host.dataset.fill === '1', row:compact ? host.closest('[data-need-row]') : undefined});
     }
   });
@@ -1510,19 +1501,6 @@ main.addEventListener('change', async event => {
     if (result?.ok) window.orch.toast(v ? 'Never more than ' + v + ' helpers at once.' : 'No helper limit: as many helpers as needed may work at once.', 'ok');
     return;
   }
-  const perm = event.target.closest('[data-settings-permissions]');
-  if (perm) {
-    if (snapshot) return;
-    const mode = perm.dataset.settingsPermissions;
-    const send = async () => {
-      const result = await settingsChoose('permissions', mode, () => settingsSend('config.permissions', mode === 'full' ? {mode, confirm:true} : {mode}, 'permissions'));
-      if (result?.ok) window.orch.toast('Saved. New helper runs use ' + capitalise(mode) + '.', 'ok');
-    };
-    if (mode !== 'full') { await send(); return; }
-    perm.checked = false;  // stays on the old choice until the person says Yes
-    settingsConfirm('Let the helper do everything?', FULL_WARNING, '', 'Yes, use Full', send);
-    return;
-  }
   const control = event.target.closest('[data-settings-agent]');
   if (!control || snapshot || settingsBusy.has('agent')) return;
   const agent = array(state.settings?.agents).find(agent => agent.name === control.dataset.settingsAgent);
@@ -1611,9 +1589,8 @@ main.addEventListener('click', async event => {
   if (action === 'settings-rule') { await ruleSet(control.dataset.rule, control.dataset.val); return; }
   if (action === 'settings-preset') { rulePresetShow(Number(control.dataset.preset)); return; }
   if (action === 'settings-preset-apply') { await rulePresetApply(); return; }
-  // Share, the copies switch, Clean up now and "Helpers may mark tickets Done" first show a review (settings.js).
+  // Share, the copies switch and Clean up now first show a review (settings.js).
   if (action === 'settings-share') { settingsReviewOpen('share', control); return; }
-  if (action === 'workflow-set') { settingsReviewOpen('workflow', control); return; }
   if (action === 'reviewer-set') { await reviewerSwitch(); return; }
   if (action === 'reviewer-kind') { await reviewerKindToggle(control); return; }
   if (action === 'release-merge-set') { await releaseMergeSwitch(); return; }

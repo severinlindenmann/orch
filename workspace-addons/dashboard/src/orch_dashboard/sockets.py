@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import runfiles
+from orch import runfiles
 
 _run = subprocess.run  # tests replace this one, never the global
 FILE = "problems.json"

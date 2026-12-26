@@ -190,7 +190,8 @@ def insights_shim(core, tmp_path_factory):
         f"#!{sys.executable}\nimport os, subprocess, sys\n"
         f"core = {shim!r}\n"
         "if sys.argv[1:2] == ['insights']:\n"
-        f"    env = dict(os.environ, ORCH_BIN={str(both)!r})\n"
+        # an installed add-on sits beside the core and imports it (orch.runfiles, ORCH-4756)
+        f"    env = dict(os.environ, ORCH_BIN={str(both)!r}, PYTHONPATH={str(WORKSPACE_SRC)!r})\n"
         f"    raise SystemExit(subprocess.run([sys.executable, '-m', 'orch_insights', '--dir', {str(ws)!r}, *sys.argv[2:]], env=env).returncode)\n"
         "raise SystemExit(subprocess.run([core, *sys.argv[1:]]).returncode)\n"
     )
