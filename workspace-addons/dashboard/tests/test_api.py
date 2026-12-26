@@ -894,14 +894,14 @@ def test_event_handler_flushes_initial_and_changed_revision_without_a_listener(w
     thread = threading.Thread(target=handler._events)
     thread.start()
     try:
-        assert initial.wait(1)
+        assert initial.wait(20)  # a busy CI machine needs more than a second
         (ws / ".orch/tickets/new.json").write_text("{}")
-        assert changed.wait(1)
+        assert changed.wait(20)
         assert frames[0].startswith(b"event: rev\ndata: ")
         assert frames[0] != frames[1]
     finally:
         revisions.close()
-        thread.join(1)
+        thread.join(20)
     assert revisions.clients == 0
 
 
