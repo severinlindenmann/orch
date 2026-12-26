@@ -203,6 +203,9 @@ function mountLiveBrowse() {
 // ---- the list (GET /api/browse/list), read while a place is on screen ----
 const browseShown = () => !!document.querySelector('[data-browse-peek],[data-live-browse],[data-browse-page],[data-browse-asks]');
 function browsePoll() {
+  // ORCH-5654: the Browser page left the screen, so its Allowed sites are read again when it is opened again
+  // (the list read before stays on the page until the new one is there)
+  if (browseSites.tried && !browseSites.busy && !document.querySelector('[data-browse-page]')) browseSites.tried = false;
   if (!browseOn() || !browseShown()) { clearTimeout(browseList.timer); browseList.timer = 0; return; }
   if (!browseList.tried) { browseListLoad(); return; }
   if (browseList.timer) return;  // a look is already planned: a repaint keeps it
@@ -315,7 +318,11 @@ async function browseSitesRemove(site, scope, ticket) {
   browseSites.saving = false;
   if (!r.ok) { browseSites.error = r.text; render(); return; }
   // undo is one click: the removed site goes back on the list it came from
-  window.orch?.toast?.('Removed ' + site + '.', 'ok', async () => { await browseSitesPost(scope === 'ticket' ? {scope, ticket, add:[site]} : {add:[site]}); browseSitesLoad(); });
+  window.orch?.toast?.('Removed ' + site + '.', 'ok', async () => {
+    const back = await browseSitesPost(scope === 'ticket' ? {scope, ticket, add:[site]} : {add:[site]});
+    if (!back.ok) { browseSites.said = ''; browseSites.error = back.text; render(); }  // ORCH-5654: a refused Undo is said next to the list
+    browseSitesLoad();
+  });
   await browseSitesLoad();
 }
 // What the reading of a pasted list says, before anything is saved.
