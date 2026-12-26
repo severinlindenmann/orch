@@ -84,6 +84,14 @@ red story is a red run. Making it required on pull requests, or running it in qu
 The heavy jobs run once in the queue group only: the workspace parts (Linux, and Windows for file,
 process or path code), the page smoke, the add-on suites and click-throughs, clock, relay, publish and transcription.
 
+**New and changed tests once on Windows (ORCH-4807).** From 15 to 22 Dec tests that fail only on Windows closed 45
+queue groups; group 5768 held eight pull requests and was red by one new test each from two of them. So a ready pull
+request that adds or changes a test file runs exactly those files in one Windows job, `windows-tests`
+(`scripts/ci_windows_tests.py`), and the final ci check waits for it, so a red one never joins a group. Only files a
+Windows job runs later too count (`SUITES`: the workspace tests, Factory, and the two Backup files of `sync-windows`).
+A file too long for the job (`BUDGET_S`, by the measured times in `workspace/tests/ci_times_windows.json`) runs only
+its changed tests; the log names it. Code that breaks an old, unchanged test on Windows is still found in the group.
+
 The merge queue can run `python scripts/ci_light.py --rules` (the whole-tree checks above that take seconds) on a
 group's merged tree on this computer before it pushes the group. It is **off** in the orch workspace (22 Dec: its
 `.orch/config.toml` has no `precheck` line): the light job runs the same checks on every pull request that touches
@@ -137,6 +145,7 @@ Increasing `max_group` does not help a PR that must run alone.
 |---|---|---|---|---|---|
 | final ci check (last job of `ci.yml`) | required | required | runs | runs | required |
 | light (words, style, ruff, tests of the changed code and add-ons) | required | | | | |
+| windows-tests (the new and changed test files, once on Windows, one job of about 10 minutes at most; ORCH-4807) | required when it adds or changes a test file that a Windows job runs, not while known red | | | | |
 | banned-words (rules) | required | required | | | skipped for `release/*` (already checked) |
 | headless-launch (rules): every browser start goes through `e2e/headless.cjs` / `.py` (ORCH-615) | runs (the queue stops on it) | required | | | runs |
 | contract-vectors (rules): every vector in `contracts/vectors` has a consumer replay test; changed examples that are not additive are warnings (R9.4, `scripts/check_contracts.py`) | runs (the queue stops on it) | required | | | runs |
