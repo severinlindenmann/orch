@@ -12,13 +12,12 @@ const PULSE_MIN = 60000;
 const PULSE_LAST = [[15, 'Last 15 min', '15 min'], [60, 'Last 60 min', '60 min'], [180, 'Last 3 h', '3 h']];
 const PULSE_FILTERS = [['all', 'All'], ['needs', 'Needs you'], ['files', 'Files'], ['questions', 'Questions'], ['prs', 'Pull requests']];
 const PULSE_ROWS = 8;           // tickets with steps or files drawn as traces; the rest say "N more"
-const PULSE_NEEDS = 2;          // Needs you rows before "Show N more"
 const PULSE_FOLD = 5 * PULSE_MIN;   // a helper's steps or files with less than this between them are one line
 const PULSE_WORKING = 4 * PULSE_MIN; // a helper line this young: the ticket is working
 const PULSE_KEEP = 3 * 60 * PULSE_MIN; // what the page holds (the widest time choice)
 const PULSE_SEEN = 'orch.pulse.seen';  // when the person last looked at the page (this browser)
 const pulseUi = {byId:new Map(), list:[], pending:[], paused:false, state:'idle', src:null, last:60, f:'all', open:null, sel:null,
-  fold:false, needsAll:false, seen:null, since:null, timer:null, fresh:new Set(), drawn:0, failed:false};
+  fold:false, seen:null, since:null, timer:null, fresh:new Set(), drawn:0, failed:false};
 
 // ---- the stream -----------------------------------------------------------------------------------------------
 const pulseAt = e => { const t = Date.parse(e?.at); return Number.isNaN(t) ? null : t; };
@@ -234,25 +233,8 @@ function pulseNeedsItems(scope = '') {
   if (typeof needsToday !== 'function') return [];
   return array(needsToday(scope).askedItems).filter(i => i.question || (!i.start && !window.DashHelpers.workStopped(i)));
 }
-// ORCH-5456: the Spaces that wait ([{space, n}], pages/home.js): one row each under the card's own rows, as on Home,
-// so the card never says "Nothing needs you now." while questions wait in a Space.
-const pulseSpaces = () => typeof spacesWaiting === 'function' ? array(spacesWaiting()) : [];
-function pulseNeedsCard(items, spaces = []) {
-  const rows = [];
-  for (const i of items) {
-    if (!pulseUi.needsAll && rows.length >= PULSE_NEEDS) break;
-    const fill = !rows.length;  // the page's one filled button: the first answer, as on Home
-    const row = i.question ? needQuestionRow(i, fill) : needResultRow(i, fill);
-    if (row) { row.id = 'pulse-need-' + (i.ticket || '') + '-' + (i.question || 'r'); rows.push(row); }
-  }
-  const rest = items.length - rows.length;
-  const more = rest > 0 ? h('div', {className:'card-row', 'data-key':'pulse-needs-more'}, h('button', {type:'button', className:'btn ghost sm', 'data-pulse':'needs-all'}, 'Show ' + rest + ' more'))
-    : pulseUi.needsAll && items.length > PULSE_NEEDS ? h('div', {className:'card-row', 'data-key':'pulse-needs-more'}, h('button', {type:'button', className:'btn ghost sm', 'data-pulse':'needs-few'}, 'Show fewer')) : null;
-  const inSpaces = typeof spaceWaitRow === 'function' ? spaces.map(spaceWaitRow) : [];
-  return h('section', {className:'card home-card', id:'pulse-needs', 'data-key':'pulse-needs', 'aria-label':'Needs you'},
-    h('header', {className:'card-h'}, h('h2', {}, 'Needs you'), h('span', {className:'grow'}), h('span', {className:'meta', 'data-key':'pulse-needs-n'}, String(items.length + spaces.reduce((k, x) => k + x.n, 0)))),
-    rows.length || inSpaces.length ? [rows, more, inSpaces] : h('div', {className:'card-row muted', 'data-key':'pulse-needs-none'}, 'Nothing needs you now.'));
-}
+// ORCH-5456: the Spaces that wait ([{space, n}], pages/home.js): the since line counts what they ask too.
+function pulseSpaces() { return typeof spacesWaiting === 'function' ? array(spacesWaiting()) : []; }
 function pulseTools(counts) {
   const chips = h('div', {className:'chip-row', role:'group', 'aria-label':'Show', 'data-key':'pulse-chips'},
     PULSE_FILTERS.map(([id, word]) => h('button', {type:'button', className:'chip-btn' + (pulseUi.f === id ? ' sel' : ''), 'aria-pressed':String(pulseUi.f === id), 'data-pulse':'filter', 'data-f':id, 'data-key':'pulse-f-' + id},
@@ -285,8 +267,8 @@ function pulseLine(x, o = {}) {
     tier:pulseTier(x), fold:!!x.fold && x.cls !== 'group', sel:pulseUi.sel === x.id, key:o.key ? x.ticket?.key : null, title:o.key ? x.ticket?.title : null, say:pulseSay(x),
     end:open ? [h('span', {className:'chip attn'}, 'Needs you')] : []});
 }
-// the traces' order: tickets with steps or files in the window first (one that only waits for an answer is in Needs
-// you above already, so many of them never push the work going on now out of the shown rows), then needs you,
+// the traces' order: tickets with steps or files in the window first (one that only waits for an answer is on
+// Home and Review, so many of them never push the work going on now out of the shown rows), then needs you,
 // working, the rest; the newest first
 function pulseOrder(tickets, win) {
   const moving = new Set(win.filter(e => e.ticket?.id && (pulseCls(e) === 'step' || pulseCls(e) === 'file')).map(e => e.ticket.id));
@@ -330,10 +312,7 @@ function pulseMonitor(win, from, now, needsIds) {
         label:pulseClock(it.t) + ' ' + pulsePlain(it)});
     }
     const steps = cnt(t.id, 'step'), files = cnt(t.id, 'file'), lastLine = ev.filter(e => pulseCls(e) !== 'upkeep').pop();
-    const need = t.state === 'needs';
-    const right = need ? h('span', {className:'pulse-r'}, h('button', {type:'button', className:'pulse-go', 'data-pulse':'goto-needs', 'data-key':'pulse-go-' + t.id}, 'Needs you, see above'),
-      lastLine ? h('span', {className:'pulse-last', title:pulsePlain(lastLine)}, pulsePlain(lastLine)) : null)
-      : h('span', {className:'pulse-r'}, h('span', {className:'pulse-n'}, steps || files ? [pulseNum(steps, 'step'), ' · ', pulseNum(files, 'file')] : h('span', {className:'meta'}, 'No steps')),
+    const right = h('span', {className:'pulse-r'}, h('span', {className:'pulse-n'}, steps || files ? [pulseNum(steps, 'step'), ' · ', pulseNum(files, 'file')] : h('span', {className:'meta'}, 'No steps')),
         lastLine ? h('span', {className:'pulse-last', title:pulseExact(lastLine.t) + ' · ' + pulsePlain(lastLine)}, pulseRel(lastLine.t) + ': ' + pulsePlain(lastLine)) : null);
     const tr = window.UI.pulseTrace({from, to:now, steps:ev.filter(e => pulseCls(e) === 'step').map(e => e.t),
       files:ev.filter(e => pulseCls(e) === 'file').map(e => ({t:e.t, label:pulseClock(e.t) + ' file written: ' + (e.data?.name || pulsePlain(e))})),
@@ -388,12 +367,14 @@ function pulsePage() {
     action:h('button', {type:'button', className:'btn primary sm', 'data-pulse':'retry', 'data-key':'pulse-retry'}, 'Try again')}) : null;
   if (pulseUi.state === 'loading' && !pulseUi.list.length) return fragment(head, notice, window.UI.state({kind:'loading'}));
   const since = pulseSince(pulseUi.list, pulseSeen() || now - 60 * PULSE_MIN, {questions:asks.filter(i => i.question).length, results:asks.filter(i => !i.question).length}, now);
-  const sinceLine = h('p', {className:'since-line', 'data-key':'pulse-since', role:'status'}, window.UI.statusIcon(since.tone), h('span', {}, since.text));
+  // the line leads to what waits: Review, the one Space that waits, or Home, which lists each Space (ORCH-4802)
+  const waits = needs.length ? '#review' : spaces.length === 1 ? '#space/' + spaces[0].space.id + '/review' : spaces.length ? '#home' : '';
+  const sinceLine = h('p', {className:'since-line', 'data-key':'pulse-since', role:'status'}, window.UI.statusIcon(since.tone), h('span', {}, waits ? h('a', {href:waits, 'data-key':'pulse-since-review'}, since.text) : since.text));
   if (!pulseUi.list.length && !asks.length && !spaces.length && pulseUi.state === 'live') {
     return fragment(head, sinceLine, window.UI.pageEmpty({title:'All quiet', text:'No helper worked in the last 3 hours and nothing waits for you. New lines show up here by themselves.', dataKey:'pulse-empty'}));
   }
   pulseUi.fresh.clear();
-  return fragment(head, notice, sinceLine, pulseNeedsCard(needs, spaces), pulseTools(pulseCounts(win, asks.length)), pulseMonitor(win, from, now, needsIds));
+  return fragment(head, notice, sinceLine, pulseTools(pulseCounts(win, asks.length)), pulseMonitor(win, from, now, needsIds));
 }
 // The mark a tap means: marks closer together than a finger is wide lie over each other, so the nearest one counts,
 // not the one drawn on top (ORCH-5731). A key press has no place: the mark that has the focus.
@@ -415,9 +396,6 @@ globalThis.document?.addEventListener?.('click', ev => {
     pulseUi.paused = !pulseUi.paused;
     if (!pulseUi.paused) { for (const e of pulseUi.pending) pulseTake(e); pulseUi.pending = []; }
   } else if (what === 'fold') pulseUi.fold = !pulseUi.fold;
-  else if (what === 'needs-all') pulseUi.needsAll = true;
-  else if (what === 'needs-few') pulseUi.needsAll = false;
-  else if (what === 'goto-needs') { pulseUi.needsAll = true; render(); document.getElementById('pulse-needs')?.scrollIntoView({block:'start', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}); return; }
   else if (what === 'retry') { pulseUi.src?.close(); pulseUi.src = null; pulseUi.failed = false; pulseConnect(); }
   else if (what === 'open') {
     const mark = pulseMarkAt(ev);

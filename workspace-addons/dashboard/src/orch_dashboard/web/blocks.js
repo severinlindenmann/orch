@@ -177,13 +177,13 @@ const OrchBlocks = (() => {
     let d;
     if (typeof window !== 'undefined' && window.UI && window.UI.pageEmpty) {
       d = window.UI.pageEmpty({title: e.title, text: e.text}); d.classList.add('blk-empty');
-      const x = e.button && shownLink(e.button.to) ? ['button', 'btn primary sm'] : e.link && shownLink(e.link.to) ? ['link', 'btn ghost sm'] : null;
+      const x = e.button && shownLink(e.button.to) ? ['button', 'btn primary sm'] : e.link && shownLink(e.link.to) ? ['link', 'btn outline sm'] : null;
       if (x) { const a = linked(x[1], e[x[0]].to, [e[x[0]].label]); a.className = x[1]; const step = el('div', 'page-empty-step'); step.append(a); d.append(step); }
       return d;
     }
     if (typeof window !== 'undefined' && window.UI && window.UI.state) { d = window.UI.state({kind: 'empty', title: e.title, text: e.text}); d.classList.add('blk-empty'); }
     else { d = el('div', 'empty blk-empty'); const mark = el('span', 'empty-mark', MARKS[e.mark] || MARKS.arrow); mark.setAttribute('aria-hidden', 'true'); d.append(mark, el('h3', '', e.title)); if (e.text) d.append(el('p', '', e.text)); }
-    for (const [key, cls] of [['button', 'btn primary sm'], ['link', 'btn ghost sm']]) {
+    for (const [key, cls] of [['button', 'btn primary sm'], ['link', 'btn outline sm']]) {
       const x = e[key]; if (!x || !shownLink(x.to)) continue;
       const a = linked(cls, x.to, [x.label + (key === 'link' ? ' \u2192' : '')]);
       a.className = cls; d.append(a);
@@ -437,7 +437,11 @@ const OrchBlocks = (() => {
     s.dataset.splitParam = param;
     const groups = arr(b.groups).map(g => ({...g, items: arr(g.items).filter(it => it && SPLIT_ID.test(String(it.id)) && it.state && typeof it.title === 'string')})).filter(g => g.items.length);
     const all = groups.flatMap(g => g.items);
-    if (!all.length) { const c = el('div', 'card'); c.append(b.empty ? emptyState(b.empty) : el('p', 'blk-none', 'Nothing here.')); s.append(c); return s; }
+    if (!all.length) {   // the empty state is its own card (D4): never a second one around it
+      if (b.empty) s.append(emptyState(b.empty));
+      else { const c = el('div', 'card'); c.append(el('p', 'blk-none', 'Nothing here.')); s.append(c); }
+      return s;
+    }
     const asked = all.filter(it => it.question && arr(it.question.buttons).length);
     asked.forEach(it => s.append(splitQuestion(it)));
     const want = splitChosen(param), picked = all.some(it => it.id === want) ? want : null, shown = picked || all[0].id;
@@ -888,11 +892,12 @@ const OrchBlocks = (() => {
       return d;
     },
     list(b) {
-      const s = el('section', 'blk' + (b.compact ? ' blk-compact' : '') + (b.above ? ' blk-above' : '')), head = blkHead(b), ul = el('ul', 'blk-list');
+      const bare = !arr(b.items).length && b.empty;   // the empty state is the card: the title sits above it, no box in a box
+      const s = el('section', 'blk' + (b.compact ? ' blk-compact' : '') + (b.above || bare ? ' blk-above' : '')), head = blkHead(b), ul = el('ul', 'blk-list');
       if (head) s.append(head);
+      if (bare) { s.append(emptyState(b.empty)); return s; }
       const host = b.above ? el('div', 'blk-card card') : s;
       if (b.above) s.append(host);
-      if (!arr(b.items).length && b.empty) { host.append(emptyState(b.empty)); return s; }
       if (!arr(b.items).length) ul.append(el('li', 'blk-none', 'Nothing here.'));
       if (b.compact && arr(b.items).length && roomNarrow()) {
         const box = el('div', 'blk-short cal-list'); box.setAttribute('role', 'list');   // kit .cal-list: no line above the first short row

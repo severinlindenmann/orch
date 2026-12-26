@@ -1,3 +1,11 @@
+# 25 Dec The search also asks the computers (ORCH-5923, owner's pick A on ORCH-5778)
+- Search: under the phone's own hits comes **Older, from your computers**: tickets the phone no longer holds, each with its key, workspace and "Done 14 Mar". The phone's hits are there at once; the others join when a computer answers ("Asking Fernscout…"). A tap opens the ticket and loads its page.
+- Said by name in one line: a computer that is off ("Bakery Huber is off, so its older tickets are not searched."), one that did not answer (with **Try again**), one that needs an orch update; a server that needs an update.
+- Bottom bar: Needs you, **Tickets**, Workspaces, Inbox. Tickets lists **Pinned** and the 20 most recently changed tickets of all workspaces (**Recent**); one tap opens one and Back returns there.
+- Its search shows **On this phone** first, then Older, from your computers.
+- **Pin this ticket** / **Unpin**: on the ticket's info page, or by holding a row in Tickets. Pins stay on this phone.
+- Seen in `phone/` under "2 · Search".
+
 # 25 Dec Answer on the notification, stop a helper (ORCH-5927, ORCH-5928)
 - **Lock screen:** a question with two or three short options shows them as buttons when the notification is held, plus "Open the ticket". Face ID asks before an answer counts. Then the notification reads **Answered: Yes** / "Tap to take it back." for 8 s; after that "<workspace> is told.". Any other question (long options, details behind it, a permission) has no buttons and opens the app.
 - **Chat:** while a helper works, **Working ›** stands top right (picture phone-8). It opens a sheet: "The helper is working", what it does, since when and on which computer, and **Stop**. Then "Stopping…", then "Stopped at 14:03" with "What is done stays done." and **Continue**. Computer off: "Will stop when the computer is back.". Section 21 of the index has every state. Only who may start a ticket from the phone sees it.
@@ -180,3 +188,12 @@ seconds it reads "Computer not reachable" (warning colour), or "Computer not rea
 older page is shown. Info → Files lists every file of the ticket: the ones the phone may get download when tapped, the
 others (PDF, Office, zip, a file the secret check cannot read) show as a row with a computer icon, the name and "On the
 computer only. Open it on the dashboard." — never a download.
+
+## 25 Dec Spaces on the phone (ORCH-4228, owner pick A of three drafts)
+
+A workspace's open Spaces sit on top of its screen, before its chats: icon, name, what waits ("2 waiting", "3 helpers
+working", "Nothing waits", "Computer not reachable") and the goal. A Space opens with its goal and counts and two parts
+side by side: **Chat**, the one chat with its lead helper, with reports ("Finished") and the questions of its tickets as
+cards, and **Needs you**, the same cards as the Needs you place, only of this Space. "Write your own" goes to the message
+box of the Chat part. On Needs you a question names its Space instead of its key. To-dos, notes and files of a Space are
+not on the phone. A Space of an older workspace keeps its one row of questions among the chats.

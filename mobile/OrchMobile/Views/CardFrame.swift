@@ -3,6 +3,8 @@ import SwiftUI
 extension EnvironmentValues {
     /// The card is drawn inside another card (Needs you, ORCH-5922), which has the frame and the heading.
     @Entry var insideCard = false
+    /// The line above the card names its ticket already (a Space's chat, ORCH-4228): the card leaves the same title out.
+    @Entry var ticketNamedAbove = false
 }
 
 /// The box of a question, request or command card: amber while it waits for the person.

@@ -12,6 +12,7 @@ struct QuestionCard: View, Equatable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Inside a Needs you card, which already names the kind, the workspace and the ticket.
     @Environment(\.insideCard) private var insideCard
+    @Environment(\.ticketNamedAbove) private var ticketNamedAbove
     @State private var showOther = false
     /// The closures do the same for the same question, so they are left out (ORCH-4238). What the card reads from the
     /// model (pending answer, ticks, undo) redraws it by itself.
@@ -42,7 +43,7 @@ struct QuestionCard: View, Equatable {
                         Text(position.map { ConversationRules.needsYouText(position: $0.n, of: $0.of) } ?? "Needs your OK")
                     }.themeFont(13, .semibold).foregroundStyle(isStale ? Theme.muted : Theme.warn)
                 }
-                if let context = QuestionCardRules.context(q), !insideCard || context != cardTicket(q)?.displayTitle {
+                if let context = QuestionCardRules.context(q), !(insideCard || ticketNamedAbove) || context != cardTicket(q)?.displayTitle {
                     Text(context).themeFont(13).foregroundStyle(Theme.muted).lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("question-context")

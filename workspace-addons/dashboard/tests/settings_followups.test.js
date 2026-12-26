@@ -72,6 +72,6 @@ test('Safety rules: the rules for software projects sit in one closed line that 
   assert.equal(line(page(['a.example', 'b.example'])), 'For software projects2 rules: 2 protected machines, iPhone app builds');
   assert.equal(line(page([], {}, ['workspace.ios_builds'])), 'For software projects1 rule: iPhone app builds');
   assert.equal(fold(page([], {}, [])), undefined, 'an older core lists no rule: no empty line');
-  assert.match(words(day1), /Helpers already ask before anything that cannot be undone \(What helpers may do\)\./);
+  assert.match(words(day1), /Helpers already ask before anything that cannot be undone\./);
   assert.doesNotMatch(words(page([], {permissions:'full'})), /already ask/, 'not said while helpers do risky things alone');
 });

@@ -225,7 +225,7 @@ svg.ic:not([width]){width:18px;height:18px;fill:none;stroke:currentColor;stroke-
 .page-heading-actions{display:flex;gap:8px;align-items:center;margin-left:auto;margin-right:0}
 .page-heading-actions>.btn.ghost:last-child{padding-right:0}
 /* A slot an add-on fills later (its header link) takes no gap while empty: the right edge stays the same (D1, ORCH-2315). */
-.page-heading-actions>:empty:not(.btn){display:none}
+.page-heading-actions>:empty:not(.btn),.page-heading-actions>.row>.row:empty{display:none}
 /* One top for every page (D1, ORCH-2282): '← parent' above the name on a page inside another page; Settings first in the
    actions, the one filled button last (UI.pageTop). On a phone the buttons go under the sentence, left-aligned. */
 .page-back{display:inline-flex;align-items:center;justify-self:start;align-self:start;gap:6px;min-width:0;min-height:24px;max-width:100%;margin:0 0 4px;font-size:13px;line-height:18px;color:var(--text-muted);text-decoration:none;border-radius:6px}
@@ -365,6 +365,13 @@ a.chip,button.chip{min-height:24px}  /* a chip you can click is a 24 px target (
 .card-row>.ic,.card-row>[data-icon]{color:var(--text-muted);flex:none}
 .card-row .grow p+p{margin-top:2px}
 .card.attention{border-left:2px solid var(--warning)}
+/* ORCH-4802: a card whose answer buttons stay in reach while what they answer is read: .has-pinned-actions on the card,
+   .card-pinned-actions around the buttons (a direct child). They stick above the phone's tab bar and the Live bar; an
+   opened write box is tall and stays in its place. */
+.card.has-pinned-actions{overflow:visible}
+.card-pinned-actions{position:sticky;bottom:var(--live-pad,0px);z-index:3;padding:var(--s2) 0;background:var(--surface);box-shadow:0 -1px 0 var(--border),0 -12px 16px -12px color-mix(in srgb,var(--bg) 80%,transparent)}
+.card-pinned-actions:has(textarea){position:static}
+@media(max-width:720px){body:has(>.tabbar) .card-pinned-actions{bottom:calc(var(--touch) + var(--live-pad,0px) + env(safe-area-inset-bottom))}}
 .ticket-card{padding:var(--card-padding);display:grid;gap:12px}
 .ticket-card h3{font-weight:500}
 .ticket-card .ticket-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}

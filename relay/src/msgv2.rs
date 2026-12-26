@@ -573,6 +573,14 @@ pub fn ms_state_writer(c: &Value) -> &'static str {
                 "not_owner"
             }
         }
+        // the workspace a phone asked answers about its own tickets (ORCH-5923)
+        "found" => {
+            if crate::fanout::is_ws(who) && who == s(m, "from") {
+                "ok"
+            } else {
+                "not_owner"
+            }
+        }
         _ => "unknown_subtype",
     }
 }

@@ -1649,6 +1649,8 @@ def _run_relay(args, root: Path, out) -> None:
                 text += f", {len(v['held'])} waiting for you"
             if v["relay"] == "offline":
                 text += " (relay not reached: last known lists)"
+            elif v["relay"] == "not-connected":
+                text += " (relay not connected)"
             out(args, v, text + ".")
         elif args.wsub in ("check", "released") and (
             tickets._helper_tool() or (getattr(args, "by", None) or "").startswith("agent:")

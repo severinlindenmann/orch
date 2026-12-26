@@ -6,6 +6,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-25 (ORCH-4506, owner picked draft A "Glide" of three): **every tab of a Space has the same head, and the tabs
   glide.** The one-line head on a Space's Review tab (ORCH-4410 draft D, 17 Dec) is gone, on a phone too. The line slides
   to the picked tab and the page moves along the tab order; rows glide only after a person's action, never on a refresh.
+- 2026-12-25 (ORCH-5778 q3, owner picked A; ORCH-5923): **the phone finds every ticket.** Its search also asks the
+  computers that are on; what they find joins the phone's own hits and opens like any ticket, and a computer that is
+  off is named. Only key, title, state and time of a hit leave the computer; hidden tickets never do. A Tickets tab
+  with this search lists pinned and recent tickets of all workspaces; pins stay on the phone, the 20 most recently
+  changed ones are Recent.
 - 2026-12-25 (ORCH-5821, 5829 to 5834, owner "Yes, all seven" on ORCH-5832): **what arrives from elsewhere starts or
   sends nothing unnoticed.** "Start tickets by themselves" and the Reviewer's switches count only when a person turned
   them on on this computer; a relay admin's program waits for one OK; MCP keys and sign-in hosts, Backup's secret check
@@ -83,6 +88,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-22 (ORCH-4723, owner): Helpers take turns on a shared thing through one general lock, `orch lock` (browser,
   mailbox, app deploy). Owner picked the full version over the small one (q1). A lock always ends by itself, and a
   person never waits for one.
+- 2026-12-22 (ORCH-4802, owner "Merge all 63" on q2): **On Review the bottom bar holds only the buttons.** The lines
+  that explain them stand at the end of the card and a warning stands under the title; this replaces the pinned lines
+  of ORCH-477. Also accepted: the Settings headings "Helpers", "Workspace and people" and "Connections and help", and
+  "Not confirmed" for a message its receiver never confirmed.
 - 2026-12-23 (ORCH-4747, owner): **a whole agent session may run on the owner's spare computers.** The only secret it may
   bring is an Anthropic API key with a spend limit, never a subscription login. Push and pull requests stay on the home
   computer. The sign-in part is replaced by the next line.
@@ -642,9 +651,13 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-25 (ORCH-5926, owner, same picks): **web links open over the chat inside the app;** Done returns to the same
   line, Safari stays one tap away.
 - 2026-12-25 (ORCH-5922, owner pick A on card 2 of ORCH-5778): **the phone's first place is Needs you.** The bottom
-  bar is Needs you, Workspaces, Inbox. It lists every workspace's questions, then results to check, and questions are
+  bar is Needs you, Workspaces, Inbox (Tickets joined it with ORCH-5923). It lists every workspace's questions, then results to check, and questions are
   answered on the card. It replaces the Start tab (ORCH-3542 D1: pins and dashboard are a row on the workspace's
   screen; the phone no longer hides workspaces) and the filters of a long Workspaces list (ORCH-3434 B).
+- 2026-12-25 (ORCH-4228, owner pick A of three drafts): **Spaces on the phone sit inside their workspace.** The open
+  Spaces are the first group on a workspace's screen; one opens with Chat (its lead helper's one chat) and Needs you
+  (the open questions of its tickets) side by side. Only name, icon, goal, end date, counts and chat lines reach the
+  phone, never to-dos, notes or files, and only while the relay is turned on (`docs/spaces.md`, `relay-api.md`).
 - 2026-12-25 (ORCH-5921, owner): **the phone rings only for what needs the person, and for tickets they wrote in or
   started on the phone.** Those stay unread until seen; news end when the ticket is done and seen, 7 days after the last
   own line, or with one tap. Opening a ticket turns nothing on. Another finished ticket waits silently in the list.

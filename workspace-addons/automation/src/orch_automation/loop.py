@@ -1006,11 +1006,20 @@ class Scheduler:
         (phone or dashboard) starts the one persistent helper exactly like queued input on a Ready ticket:
         same rules (human-authored only, once per item, same gates). Core says which ticket it is."""
         st = orchcli.call(self.root, "chat", "id", by=False)  # cheap: no day files, no inbox scan
-        gid = st.get("ticket") if isinstance(st, dict) else None
-        if not isinstance(gid, str) or not orchcli.ID_RE.match(gid):
+        if not isinstance(st, dict):
             return []
+        # the chat of a Space where a text from a phone waits (ORCH-4228): in no ticket list either
+        leads = st.get("leads") if isinstance(st.get("leads"), list) else []
+        out = [
+            {"id": t, "status": "ready", "ext": {}, "chat": True}
+            for t in leads
+            if isinstance(t, str) and orchcli.ID_RE.match(t)
+        ]
+        gid = st.get("ticket")
+        if not isinstance(gid, str) or not orchcli.ID_RE.match(gid):
+            return out
         ext = {"automation": {"paused": True}} if st.get("paused") is True else {}
-        return [{"id": gid, "status": "ready", "ext": ext, "chat": True}]
+        return [{"id": gid, "status": "ready", "ext": ext, "chat": True}, *out]
 
     def _give_back_after_holder(self, tid: str) -> None:
         """Ids marked while another run held the ticket ("pending"): once that run has ended, those it did not

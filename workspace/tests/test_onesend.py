@@ -1247,3 +1247,10 @@ def test_an_agent_session_never_applies_a_person_only_answer(proj, run, conn, ne
     assert tickets.load(proj, tid)["status"] == "done" and len(tickets.list_all(proj)) == before + 1
     assert _round_states(conn, req["id"]) == [("answered", "phone", None)]
     assert _round_states(conn, preq["id"]) == [("answered", "phone", None)]
+
+
+def test_the_space_of_the_ticket_goes_with_the_request(proj):
+    space = {"id": "s_trip27", "name": "World Trip 2027"}
+    m = onesend.to_person(proj, _question_v1(space=space))
+    assert m["body"]["space"] == space
+    assert "space" not in onesend.to_person(proj, _question_v1())["body"]

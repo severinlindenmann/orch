@@ -635,7 +635,7 @@ test('Watch live and Stop exist only while a helper is at work (not on a ticket 
   // ORCH-70: a running helper has its Focus button in the header (ORCH-816: never a link to an old Focus page). ORCH-2155
   // (draft A): Stop takes Continue's place in the bar; the helper bar (with its own pair) shows only when the header does not
   assert.equal((ticket.match(/ticketButton\((idle \? 'Stop idle helper' : )?'Stop'/g) || []).length, 1);
-  assert.match(ticket, /function ticketWorkingStrip[\s\S]*?ticketButton\(\[iconEl\('stop'\), idle \? 'Stop idle helper' : 'Stop'\], 'outline sm'[\s\S]*?ticketBar\(t, run, \[stop\], menu, false\)/);
+  assert.match(ticket, /function ticketWorkingStrip[\s\S]*?ticketButton\(\[iconEl\('stop'\), idle \? 'Stop idle helper' : 'Stop'\], 'outline sm'[\s\S]*?ticketBar\(t, run, \[stop\], menu\)/);
   assert.match(ticket, /function ticketBar[\s\S]*?if \(live\) \{\s*first = typeof liveFocusButton === 'function' \? liveFocusButton\(t, true\)/);
   assert.match(ticket, /working && !helperLive( && [^?\n]+)? \? agentBar\(t\)/);
   assert.doesNotMatch(ticket, /Watch live ↗/);
@@ -904,8 +904,8 @@ test('ORCH-4319: the add-on list groups every add-on by where it comes from, wit
   assert.match(text(key(p, 'settings-tier-orch')), /Factory/);
   assert.match(text(key(p, 'settings-tier-orch')), /Backup/);
   // every row says where it comes from in words
-  assert.match(text(key(p, 'settings-src-focus')), /Built in/);
-  assert.match(text(key(p, 'settings-src-sync')), /From orch/);
+  assert.ok(!key(p, 'settings-src-focus'), 'the heading says Built in; the row does not repeat it (ORCH-4802)');
+  assert.ok(!key(p, 'settings-src-sync'), 'nor From orch');
   assert.match(text(key(p, 'settings-src-mine')), /From a folder, not checked by orch/);
   // not here yet: Add (the add list with it ticked); here: the switch; Suggested only while it is not added
   assert.equal(key(p, 'settings-add-sync').attrs['data-action'], 'addon-catalog');

@@ -38,6 +38,7 @@ PHONE_READER = "phone"  # the newest mark a phone sent, kept apart to show where
 PERSON = "human:workspace"  # whose mark a workspace sends: its own person's (a phone takes it as its own)
 BACK_OFF = 3600  # seconds without a send after the relay said the phones (or itself) do not read v2 yet
 CAPS_EVERY = 6 * 3600  # seconds between two looks at what the relay knows this workspace reads
+ASKS_EVERY = 600  # the same while the relay was not told yet what a phone may ask here (an older relay)
 # the relay's words for a refusal that is about this one chat (relay/src/feed.rs, ws_read and move_mark)
 NO_CHAT = "No such chat"
 TOO_FAR = "This chat has no line that far yet"
@@ -121,18 +122,37 @@ def _read_msg(own: str, t: dict, up_to: int) -> dict:
 
 def _declare(root: Path, st: dict, now: float) -> None:
     """Tell the relay once that this workspace reads v2 state (PATCH /v1/me {msg}), only when the relay knows
-    the message standard (its whoami carries `msg`): an older relay would read the call as a profile edit."""
-    from orch import relay
+    the message standard (its whoami carries `msg`): an older relay would read the call as a profile edit. The
+    same for what a phone may ask here (`phone_asks`)."""
+    from orch import phone_find, relay
 
-    last, want = st.get("caps_at"), reads(root)
-    said = [_own(root), *want["actions"]]
+    def lately(key: str, secs: float) -> bool:
+        last = st.get(key)
+        return isinstance(last, (int, float)) and 0 <= now - last < secs
+
+    own, want = _own(root), reads(root)
+    said = [own, *want["actions"]]
     # what changed since the last look (the relay was updated) is said now, not hours later
     every = CAPS_EVERY if st.get("caps_said") == said else CAPS_AGAIN if st.get("caps_tried") == said else 0
-    if isinstance(last, (int, float)) and 0 <= now - last < every:
+    caps_due = not lately("caps_at", every)
+    # ORCH-5923: right after an update of orch or of the relay the phones search here, not hours later
+    if not caps_due and (st.get("asks_said") == [own, *phone_find.ASKS] or lately("asks_at", ASKS_EVERY)):
         return
-    st["caps_tried"] = said
-    st["caps_at"] = now
+    st["asks_at"] = now
+    if caps_due:
+        st["caps_tried"] = said
+        st["caps_at"] = now
     who = relay.whoami(root)
+    asks = who.get("phone_asks") if isinstance(who, dict) else None
+    st.pop("asks_said", None)
+    if isinstance(asks, list):  # an older relay has none: it would read the call as a profile edit
+        # a failure here is tried again in ASKS_EVERY and never holds back the `msg` declaration below
+        with contextlib.suppress(relay.Refused, OSError, ValueError, TimeoutError):
+            if asks != phone_find.ASKS:
+                relay._api(root, "PATCH", "/v1/me", {"phone_asks": phone_find.ASKS})
+            st["asks_said"] = [own, *phone_find.ASKS]
+    if not caps_due:
+        return
     have = who.get("msg") if isinstance(who, dict) else None
     if not isinstance(have, dict):
         return  # an older relay: nothing to say

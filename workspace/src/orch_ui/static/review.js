@@ -9,6 +9,8 @@
            onChange (deck: called when the deck is built and after every move or answer; the dashboard's "All cards" list),
            compare (false: no Compare button, ticks or pair in the deck's lists; O-06, owner 28 Nov),
            startId (open at this card first, e.g. core:q:t_x:q2),
+           group ('quick'|'short'|'time'|'answered': what shows first) and onGroup(name, '' = Waiting) so a page keeps it
+           in its address (ORCH-4802),
            hold (ms an answer waits before it is saved, default 6000, a little longer than the Undo toast: Undo takes it back for real until then, ORCH-183),
            ticketHref (ticket id -> link; the Answered list links each card's ticket key and title),
            laterDays (item -> [{label, onPick(item)}] or null; ORCH-3005: a ticket's question card gets these days under
@@ -373,7 +375,7 @@ UI.reviewBar=(slot,o)=>{
 UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  const deckEl=el('section'),ansEl=el('section');deckEl.id='deck';deckEl.setAttribute('aria-label','Review deck');ansEl.id='answered';ansEl.hidden=true;ansEl.setAttribute('aria-label','Answered');
  const mkBtn=(label,view)=>{const b=el('button','btn sm');b.type='button';b.dataset.show=view;b.append(label,' ',el('span','meta',''));return b};
- const bWait=mkBtn('Waiting','deck'),bAns=mkBtn('Answered','answered'),nav=el('nav','segmented');nav.setAttribute('aria-label','Show');
+ const bWait=mkBtn('Waiting','deck'),bAns=mkBtn('Answered','answered'),nav=el('nav','segmented review-groups');nav.setAttribute('aria-label','Show');
  /* W-038 (owner 28 Nov): the attention groups stand between Waiting and Answered; a group with 0 has no button */
  const bGroups=GROUP_ORDER.map(g=>{const b=mkBtn(GROUPS[g],'deck');delete b.dataset.show;b.dataset.group=g;/* [data-show] stays Waiting and Answered */b.hidden=true;b.onclick=()=>pickGroup(g);return b});
  nav.append(bWait,...bGroups,bAns);
@@ -388,7 +390,9 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  /* in a group the deck holds only that group: Waiting still counts every waiting card */
  const waitCount=(n,withExtra)=>{if(round)n=total(waitingNow());n=n+(withExtra?extraNow():0);bWait.lastChild.textContent=n?String(n):'';syncGroups()};
  const pressed=()=>{bWait.setAttribute('aria-pressed',String(view==='deck'&&!round));bAns.setAttribute('aria-pressed',String(view==='answered'));
-  bGroups.forEach(b=>b.setAttribute('aria-pressed',String(view==='deck'&&!!round&&round.group===b.dataset.group)));syncBar()};
+  bGroups.forEach(b=>b.setAttribute('aria-pressed',String(view==='deck'&&!!round&&round.group===b.dataset.group)));tellGroup();syncBar()};
+ let firstGroup=GROUPS[o.group]?o.group:'',told=o.group==='answered'?'answered':firstGroup;/* the group asked for waits for the cards */
+ const tellGroup=()=>{if(firstGroup)return;const now=view==='answered'?'answered':round?round.group:'';if(now!==told){told=now;if(o.onGroup)o.onGroup(now)}};
  const syncGroups=()=>{const rest=waitingNow();if(round){const n=total(rest)+extraNow();bWait.lastChild.textContent=n?String(n):''}bGroups.forEach(b=>{const n=total(rest.filter(i=>groupOf(i)===b.dataset.group));
    /* the group on screen keeps its button while its end view shows (its count is then empty) */
    b.hidden=!n&&!(round&&round.group===b.dataset.group);b.lastChild.textContent=n?String(n):''});pressed()};
@@ -476,7 +480,8 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  const apply=(cards,force)=>{loaded=true;lastCards=cards;const own=cards.map(c=>mapCard(c,api,o.now)).filter(it=>!gone.has(sig(it)));if(o.startId&&own.some(i=>i.id===o.startId))apart.add(o.startId);/* opened for one result: its own card */
   /* ORCH-5059: what waits first; R2 A: the list's groups in order, the stack's own order inside */
   const all=joinItems(foldResults(own,apart).map((it,i)=>[it,i]).sort((a,b)=>waitsRank(a[0])-waitsRank(b[0])||laneRank(a[0])-laneRank(b[0])||a[1]-b[1]).map(x=>x[0]),alone);
-  lastItems=all;const items=round?all.filter(i=>groupOf(i)===round.group):all;syncGroups();
+  lastItems=all;if(firstGroup){const g=firstGroup;firstGroup='';if(all.some(i=>groupOf(i)===g))round={group:g,decided:[]}}/* a group with no card left opens Waiting */
+  const items=round?all.filter(i=>groupOf(i)===round.group):all;syncGroups();
   if(!items.length&&!(deck&&Object.keys(deck.answers).length)){deck=null;/* D4: the one empty page; its step is See answers (ORCH-2094). The heading already says "Nothing waits for you." */
    /* o.empty() may bring its own step (ORCH-3780: a workspace with no tickets has no answers yet: New ticket) */
    const e={title:"You're up to date",text:'New cards appear here when a helper needs you.',...(typeof o.empty==='function'?o.empty()||{}:{})},see=e.step||{label:'See answers',onClick:()=>setView('answered')};delete e.step;
@@ -527,7 +532,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  bWait.onclick=()=>{if(round)toStart();else setView('deck')};bAns.onclick=()=>setView('answered');
  if(o.phoneBar){const slot=o.nav||el('div');if(!o.nav)host.prepend(slot);
   bar=UI.reviewBar(slot,{nav,deck:()=>deck,view:()=>view,group:()=>round?GROUPS[round.group]:'',extra:extraNow,loading:()=>!loaded,text:o.barText,menu:o.barMenu,toDeck:()=>setView('deck')})}
- deckEl.replaceChildren(UI.state({kind:'loading'}));waitCount(0);setView('deck');
+ deckEl.replaceChildren(UI.state({kind:'loading'}));waitCount(0);setView(o.group==='answered'?'answered':'deck');
  const tick=()=>{if(typeof document!=='undefined'&&document.visibilityState==='hidden')return;load(dirty);if(view==='answered')drawAnswered()};
  load(false);if(pollMs>0)timer=setInterval(tick,pollMs);
  const onHide=()=>{if(document.visibilityState==='hidden')onLeave()};

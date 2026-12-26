@@ -1920,7 +1920,7 @@ function overviewRequest(t, note, files) {
   return h('section', {className:'card asked', 'data-key':'brief'},
     h('div', {className:'section-head'}, h('h2', {}, 'What was asked'), overviewCreated(t) != null ? h('span', {className:'meta'}, localStamp(new Date(overviewCreated(t)).toISOString())) : null),
     hasValue(t, 'note') || !t.description ? note : null,  // an empty note under a helper's description is only an empty row (report r-1122-0538)
-    t.description ? h('div', {className:'stack', 'data-key':'description'}, h('p', {className:'preserve-lines'}, linkRefs(t, t.description)), t.description_by ? h('p', {className:'meta', 'data-key':'description-by'}, (/^agent:/.test(t.description_by) ? 'Described by ' : 'Written by ') + byActor(t.description_by)) : null) : null,
+    t.description ? h('div', {className:'stack reading', 'data-key':'description'}, h('p', {className:'preserve-lines'}, linkRefs(t, t.description)), t.description_by ? h('p', {className:'meta', 'data-key':'description-by'}, (/^agent:/.test(t.description_by) ? 'Described by ' : 'Written by ') + byActor(t.description_by)) : null) : null,
     files.map(f => ticketFileRow(t, 'artifacts', f)));
 }
 function ticketWarmth(t, run, session) {
@@ -2028,7 +2028,7 @@ function ticketKids(t) {
   const kids = window.DashHelpers?.childrenOf && typeof tickets === 'function' ? window.DashHelpers.childrenOf(tickets(), t) : [];
   return {total:kids.length, open:kids.filter(k => !['done', 'dropped'].includes(k.status)).length};
 }
-function ticketChangesEditor(t) {
+function ticketChangesEditor(t, notes) {  // notes: the warnings are handed out there instead (ORCH-4802)
   const key = 'ticket-changes-' + t.id;
   const host = h('div', {'data-key':key});
   // B13g: the tip recorded for this review is shown, and Accept sends that same tip: the core tells when
@@ -2063,7 +2063,7 @@ function ticketChangesEditor(t) {
     const cancel = ticketButton('Cancel', 'ghost sm', close, {'data-key':'ticket-ask-cancel'});
     host.replaceChildren(h('div', {className:'stack-sm'}, h('p', {className:'ticket-ask-label'}, 'What should change?'), box, h('div', {className:'row'}, cancel)));
     if (!window.UI?.composer) return;
-    comp = window.UI.composer(box, {...FEEDBACK_BOX, label:'What should change?', placeholder:'Write, paste a picture or record', sendLabel:'Keep working',
+    comp = window.UI.composer(box, {...FEEDBACK_BOX, label:'What should change?', placeholder:'Write, paste a picture or record', sendLabel:'Keep working', draftKey:'back:' + t.id,
       interrupt:false, hint:'', emptyError:'Write what should change, or add a file or a voice note.', dropTarget:host, dropLabel:'Drop to keep working with this', sendingText:'Sending…',
       onSend:async message => {
         sending = true;
@@ -2080,7 +2080,9 @@ function ticketChangesEditor(t) {
   });
   // W-029: not in Review there is nothing to send back; the other way out keeps the ticket where it is
   const stay = closing ? ticketButton('Not yet', (kids.open ? 'primary' : 'outline') + ' sm', () => { doneAsked.delete(t.id); render(); }, {'data-key':'ticket-done-not-yet'}) : null;
-  row.append(...[done, closing ? stay : open, kidsNote, pullsNote, unfinishedNote, askNote, uncovered, shown].filter(Boolean)); host.append(row); return host;
+  const warnings = [kidsNote, pullsNote, unfinishedNote, askNote, uncovered].filter(Boolean);
+  if (notes) notes.push(...warnings);
+  row.append(...[done, closing ? stay : open, ...(notes ? [] : warnings), shown].filter(Boolean)); host.append(row); return host;
 }
 // ORCH-3863: the eyeline names the card; a title that is the question itself (or a cut copy of it) is not said twice.
 function ticketEyeline(title, words, next) {
@@ -2613,17 +2615,21 @@ function ticketReviewCard(t) {
   const moved = ticketMovedBy(t, 'review'), byHelper = moved && (/^agent:/.test(moved.by || '') || moved.by === 'orch');
   const head = [byHelper && moved.at ? 'Finished ' + time(moved.at) : '', count ? count + (count === 1 ? ' file' : ' files') : ''].filter(Boolean).join(' · ');
   const list = array(t.checklist), closing = t.status !== 'review';
-  return h('section', {className:'card attention decision review-card', 'data-key':'review-card-' + t.id},
+  // ORCH-4802: a warning stands under the title, never inside the pinned bar where it would cover the result
+  const notes = [], editor = snapshot ? null : ticketChangesEditor(t, notes);
+  return h('section', {className:'card attention decision review-card has-pinned-actions', 'data-key':'review-card-' + t.id},
     h('div', {className:'section-head'}, h('h2', {}, 'Result'), head ? h('span', {className:'meta'}, head) : null),
+    notes.length ? h('div', {className:'stack-sm', 'data-key':'review-notes-' + t.id}, notes) : null,
     closing ? h('p', {className:'meta', 'data-key':'ticket-done-ask'}, 'You chose Done. Look at the result first: Close it finishes the ticket.') : null,
     overviewInShort(t),
     t.verdict_needed ? h('p', {className:'meta', 'data-key':'ticket-verdict-needed'}, 'Marked done without your OK. Review the work, then click Close it.') : null,
     resultFiles(t).length ? overviewResultFiles(t, true) : list.length ? null : h('p', {className:'meta'}, 'No result file and no tasks are attached.'),
-    t.done_when ? h('p', {className:'review-check'}, 'Is this what you asked for? “', linkRefs(t, t.done_when), '”') : null,
+    t.done_when ? h('p', {className:'review-check reading'}, 'Is this what you asked for? “', linkRefs(t, t.done_when), '”') : null,
     list.length ? overviewTasksLine(t, reviewEvidence(t)) : reviewEvidence(t),
     ticketProofLine(t, true),
-    snapshot ? null : h('div', {className:'stack', 'data-key':'review-actions-' + t.id}, ticketChangesEditor(t),
-      closing ? null : h('p', {className:'meta'}, (ticketKids(t).open ? 'Closing finishes only this ticket.' : 'Close it finishes the ticket.') + ' Keep working opens a box right here for what should change.')));
+    // ORCH-4802: the two buttons stay in reach while the result above them is read (the master's .card-pinned-actions)
+    editor ? h('div', {className:'card-pinned-actions', 'data-key':'review-actions-' + t.id}, editor) : null,
+    snapshot || closing ? null : h('p', {className:'meta', 'data-key':'review-how-' + t.id}, (ticketKids(t).open ? 'Closing finishes only this ticket.' : 'Close it finishes the ticket.') + ' Keep working opens a box right here for what should change.'));
 }
 // What the helper (or you) said when a task was finished: the note shown in Results of a Done ticket.
 function completionNotes(t) {
@@ -2965,7 +2971,7 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
   if (quiet) m.sentence = (/^(Updated |No helper is working on it)/.test(m.sentence || '') || !m.sentence ? '' : m.sentence + ' ') + quiet + '.';  // one line: Quiet since replaces Updated (and the no-helper line, ORCH-415)
   if (ticketHelperLive(t, run)) return ticketWorkingStrip(t, run, m, quiet, menu, tabs);
   // ORCH-4886: a start greyed by the sign-in says so with its Sign in; the line under the title does not say it again
-  let filled = false, cost = null, signInSaid = false;
+  let cost = null, signInSaid = false;
   if (!snapshot) {
     // Reopen puts it back in To do (ORCH-235): Working is only shown while a helper runs
     // ORCH-2140: Looks good / Send back sit under the Result card (W4) and a question is answered in its card (W3),
@@ -2973,7 +2979,7 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
     // ORCH-3735: a Won't do ticket is closed too: Reopen, never a start or a paid-time line
     const closed = t.status === 'done' || t.status === 'dropped';
     if (closed) main.push(ticketButton('Reopen', 'outline sm', () => moveTicket(t.id, 'ready'), {'data-key':'ticket-reopen'}));
-    else if (kidsDone) { filled = true; main.push(ticketButton('Mark Done', 'primary sm', () => moveTicket(t.id, 'done'), {'data-key':'ticket-kids-done'})); }
+    else if (kidsDone) main.push(ticketButton('Mark Done', 'primary sm', () => moveTicket(t.id, 'done'), {'data-key':'ticket-kids-done'}));
     // ORCH-255: a start is on the page in every state while no helper runs. ORCH-475: it is the one Start button (pages/start.js):
     // Continue when an earlier session can be reopened, else Start helper; the caret opens the Start choice. Never filled (ORCH-415).
     // Its cost is a line under the title; next to Reopen or Mark Done it is the plain Start button.
@@ -2988,11 +2994,11 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
       if (ticketNoHelperTool()) { if (!settingsFileProblem() && !ticketTwoWaysShown(t, fresh)) main.push(h('a', {className:'btn outline sm', href:'#settings/helper', 'data-key':'ticket-setup-helper'}, 'Set up a helper')); }
       else {
         // ORCH-3735 (UX audit 10 Dec): the one filled button is the next step. With no helper on the ticket, no open
-        // question and a helper that can start, that is the start (its cost line stays right under the title), not
-        // Open in Live (which then is outlined)
+        // question and a helper that can start, that is the start (its cost line stays right under the title). No cost
+        // line under a start that cannot be pressed (ORCH-4802).
         const plain = main.length > 0, next = !plain && !questions(t).length && !window.DashHelpers.helperStartReason?.(state?.logins);
         const start = ticketStartPick(t, next);
-        if (start) { main.push(start); signInSaid = m.signin === true && !quiet && !!window.DashHelpers.helperStartReason?.(state?.logins); if (!plain) cost = ticketStartCost(t); if (next) filled = true; }
+        if (start) { main.push(start); signInSaid = m.signin === true && !quiet && !!window.DashHelpers.helperStartReason?.(state?.logins); if (next) cost = ticketStartCost(t); }
       }
     }
   }
@@ -3006,7 +3012,7 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
         h('div', {className:'t-meta strip-kicker', 'data-key':'ticket-state-line'}, head),
         h('h1', {className:'t-title title-clamp'}, inlineField(t, 'title')),
         signInSaid ? null : h('p', {className:'t-meta', 'data-key':'ticket-sentence'}, ticketTurnSentence(t, m)), ticketSpaceLine(t), cost, railFacts(t),
-        ticketBar(t, run, main, menu, filled), ticketDropPlace(t))),
+        ticketBar(t, run, main, menu), ticketResultFirst(t) ? null : ticketDropPlace(t))),
     tabs);
 }
 // ORCH-4500 (owner, 18 Dec: C's line, F's place on New ticket): a ticket orch just put in a space by itself says so
@@ -3108,8 +3114,9 @@ function ticketStartPick(t, next = false) {
   return host;
 }
 // The bar under the title: equal buttons on one grid (4 across on a computer, 2 per row on a phone). Open in Live comes
-// first and is the one filled button unless the state's own action is (Answer, Mark Done).
-function ticketBar(t, run, main, menu, filled) {
+// first; it is the filled button only while a helper runs, else there is nothing live to open (ORCH-4802): the filled
+// button is then the state's own (the start, the answer on the question card, Close it on the result, Mark Done).
+function ticketBar(t, run, main, menu) {
   if (snapshot) return null;
   const live = ticketHelperLive(t, run);
   let first = null;
@@ -3118,15 +3125,14 @@ function ticketBar(t, run, main, menu, filled) {
     if (first) { first.className = 'btn primary sm'; first.prepend?.(iconEl('target')); }  // the one filled button while a helper runs
   } else if (typeof liveFocusButton === 'function' && liveFocusButton(t)) {
     // owner, ORCH-1466: never a second start; this only opens the ticket's pane in the live layer
-    // W-028 (owner chose A, 28 Nov): while it is your turn (a result waits for Looks good) the filled button is
-    // Looks good under the result, so Open in Live is outlined
-    const yourTurn = t.status === 'review' || ticketDoneAsked(t);
-    first = ticketButton([iconEl('target'), 'Open in ' + liveLayerName()], (filled || yourTurn || ticketNoHelperTool() ? 'outline' : 'primary') + ' sm', () => window.LiveLayer.open(t.id, true), {'data-key':'ticket-open-layer'});
+    first = ticketButton([iconEl('target'), 'Open in ' + liveLayerName()], 'outline sm', () => window.LiveLayer.open(t.id, true), {'data-key':'ticket-open-layer'});
   }
   const chat = typeof ticketChatButton === 'function' ? ticketChatButton(t) : null;
   const cells = [first, ...main, chat, menu].filter(Boolean);
   return cells.length ? h('div', {className:'btn-bar ticket-bar', role:'group', 'aria-label':'Ticket actions', 'data-key':'ticket-actions'}, cells) : null;
 }
+// ORCH-4802: a result waits for the person (in Review, or Done chosen by hand): it comes first on the page.
+const ticketResultFirst = t => t.status === 'review' || ticketDoneAsked(t);
 // ORCH-4281 (owner picked draft A, 16 Dec): the drop place. A slim box under the ticket's buttons, on every tab and in
 // every state (also a working or a closed ticket): a pasted mail, a link, files or a voice note go on the ticket in one
 // drop, without Ticket chat. At rest one row (words, Choose files, Record); with something in it, it opens in place.
@@ -3168,7 +3174,7 @@ function mountTicketDrops(main) {
       comp?.restore?.(message);
       return true;
     };
-    comp = window.UI.composer(box, {...FEEDBACK_BOX, layout:'box', interrupt:false, hint:'', label:'Add to this ticket', placeholder:DROP_WORDS,
+    comp = window.UI.composer(box, {...FEEDBACK_BOX, layout:'box', interrupt:false, hint:'', label:'Add to this ticket', draftKey:'drop:' + tid, placeholder:DROP_WORDS,
       attachLabel:'Choose files', sendLabel:'Add to ticket', sendStyle:'outline', dropTarget:quiet, sendingText:'Adding…',
       emptyError:'Paste or write something, or add a file.',
       onSend:async message => {
@@ -3263,7 +3269,7 @@ function ticketWorkingStrip(t, run, m, quiet, menu, tabs) {
     h('div', {className:'strip-h'},
       h('div', {className:'grow ticket-strip-text'}, ticketBack(), kicker, h('h1', {className:'t-title'}, inlineField(t, 'title')),
         sentence ? h('p', {className:'t-meta', 'data-key':'ticket-sentence'}, sentence) : null, railFacts(t),
-        ticketBar(t, run, [stop], menu, false), ticketDropPlace(t))),
+        ticketBar(t, run, [stop], menu), ticketResultFirst(t) ? null : ticketDropPlace(t))),
     tabs);
 }
 // "For developers", last in Actions while a helper runs: the two terminal commands (Watch is read only, Take over types).
@@ -3482,7 +3488,7 @@ function detail(t) {
   const planQ = t.status !== 'done' && t.plan_first && openQuestions[0] && String(openQuestions[0].text || '').startsWith('Plan ready') ? openQuestions[0] : null;
   const working = !fresh && !planQ && !['done', 'review'].includes(t.status), helperLive = ticketHelperLive(t, run);
   const filled = f => t[f] != null && String(t[f]).trim() !== '';
-  const note = snapshot ? (filled('note') ? h('p', {className:'muted preserve-lines', 'data-key':'note'}, clean(t.note)) : null) : h('div', {className:'ticket-note', 'data-key':'ticket-note'}, inlineField(t, 'note'));
+  const note = snapshot ? (filled('note') ? h('p', {className:'muted preserve-lines reading', 'data-key':'note'}, clean(t.note)) : null) : h('div', {className:'ticket-note reading', 'data-key':'ticket-note'}, inlineField(t, 'note'));
   const menuFor = () => ticketActionsMenu(t, run);
   // ORCH-827: a ticket that runs by itself gets the role page (draft A2): runs, schedule and chat instead of tasks
   if (typeof roleOf === 'function' && roleOf(t)) return roleDetail(t, run, parent, menuFor());
@@ -3491,7 +3497,7 @@ function detail(t) {
   const panel = (id, label, body) => h('section', {id:'ticket-panel-' + id, role:snapshot ? null : 'tabpanel', 'aria-labelledby':snapshot ? null : 'ticket-tab-' + id, className:'stack ticket-panel', hidden:!snapshot && selected !== id, tabindex:'0'}, snapshot ? h('h2', {}, label) : null, body);
   const request = overviewRequest(t, note, requestFiles(t, allArtifactFiles(t)));
   // W-029: Done was chosen (Actions or the state word) on a result nobody accepted yet: the Result card shows first
-  const review = t.status === 'review' || ticketDoneAsked(t);
+  const review = ticketResultFirst(t);
   // O-07 (owner chose A, 28 Nov; this reverses ORCH-777): the Overview is one compact screen. State and whose turn it
   // is (the header), In short, the result files as rows, the tasks as one line, the last three events, and Looks good /
   // Send back under the result. The full history is on Activity, the chat on Ticket chat; the conversation (O-07
@@ -3516,6 +3522,7 @@ function detail(t) {
     ticketOutcomeCard(t),
     // the helper's browser, small and live (ORCH-1494): right above the tasks line, so it shows without scrolling
     typeof browsePeekHost === 'function' ? browsePeekHost(t.id, 'ticket') : null,
+    typeof screenHost === 'function' ? screenHost(t.id) : null,  // the workspace's one browser, watch or control (ORCH-4536)
     ticketProgressBeside(t, review || planQ ? null : overviewTasksLine(t)),
     planQ ? null : ticketParts(t, children),
     addonRows(t), typeof ticketAddonPanels === 'function' ? ticketAddonPanels(t) : null, ticketLinks(t),
@@ -3534,7 +3541,9 @@ function detail(t) {
         panel('conversation', 'Conversation', conversationPane(t)),
         panel('tasks', 'Tasks', ticketTasksPanel(t)),
         panel('files', 'Files', artifactsPanel(t)),
-        panel('activity', 'Activity', [ticketDecided(t), ticketHistoryPanel(t)])),
+        panel('activity', 'Activity', [ticketDecided(t), ticketHistoryPanel(t)]),
+        // while a result waits for you the drop place stands under the content, so the result comes first (ORCH-4802)
+        review ? ticketDropPlace(t) : null),
       // a read-only copy keeps the rail in the page at every width (it has no Properties button)
       h('div', {className:'stack ticket-side' + (snapshot ? '' : ' rail-sheet'), id:'ticket-rail-' + t.id, 'data-open':String(railOpen.id === t.id), 'aria-label':'Properties', 'data-key':'ticket-rail-' + t.id,
         role:railOpen.id === t.id ? 'dialog' : null, 'aria-modal':railOpen.id === t.id ? 'true' : null},

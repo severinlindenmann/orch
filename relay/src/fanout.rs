@@ -266,8 +266,8 @@ pub fn fanout_targets(c: &Value, m: &Value) -> Result<Targets, &'static str> {
         }
     } else {
         (inb, dev, subs) = reach(c, m)?;
-        if kind == "state" && sub == "grant" {
-            subs = Set::new(); // an Always is never told to another system
+        if kind == "state" && (sub == "grant" || sub == "found") {
+            subs = Set::new(); // an Always and a phone's search are never told to another system
         }
     }
     if !by_relay {

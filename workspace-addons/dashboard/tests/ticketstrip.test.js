@@ -615,3 +615,41 @@ test('ORCH-3735: the one filled button is the next step: the start while it can 
   out.window.DashHelpers = {...helpers, helperStartReason:() => 'Claude is not signed in yet.'};
   assert.ok(!filled(nodes(out.detail({...base, status:'ready', sessions:[]}))).includes('start'));
 });
+
+test('ORCH-4802: Open in Live is never the filled button while no helper runs; no cost line under a start that cannot be pressed', () => {
+  const live = {liveFocusButton:() => h('button', {}, 'Open'), liveLayerName:() => 'Live'};
+  const view = (c, t) => { c.window.LiveLayer = {open(){}}; const all = nodes(c.detail({...base, ...t}));
+    return {open:all.find(n => n.attrs?.['data-key'] === 'ticket-open-layer'), cost:all.find(n => n.attrs?.['data-key'] === 'ticket-start-cost')}; };
+  for (const t of [{status:'waiting', questions:[{id:'q', text:'Which day?'}]}, {status:'ready', sessions:[]}, {status:'active'}]) {
+    const got = view(ctx({state:{runs:{}}, ...live}), t);
+    assert.match(got.open.attrs.className, /\boutline\b/, t.status);
+  }
+  assert.ok(!view(ctx({state:{runs:{}}, ...live}), {status:'waiting', questions:[{id:'q', text:'Which day?'}]}).cost, 'a question first: no paid-time line');
+  const out = ctx({state:{runs:{}}, ...live});
+  out.window.DashHelpers = {...helpers, helperStartReason:() => 'Claude is not signed in yet.'};
+  const got = view(out, {status:'ready', sessions:[]});
+  assert.ok(!got.cost, 'a start that cannot be pressed shows no cost');
+  assert.match(got.open.attrs.className, /\boutline\b/);
+});
+
+test('ORCH-4802: What was asked and Done when keep the reading width on a wide screen', () => {
+  const tree = ctx().detail({...base, status:'review', note:'Please do this.', description:'A long ask. '.repeat(40), done_when:'The site shows the new hours.'});
+  const has = (key, cls) => new RegExp('(^| )' + cls + '( |$)').test(key.attrs.className || '');
+  const all = nodes(tree);
+  assert.ok(has(all.find(n => n.attrs?.['data-key'] === 'ticket-note'), 'reading'));
+  assert.ok(has(all.find(n => n.attrs?.['data-key'] === 'description'), 'reading'));
+  assert.ok(has(all.find(n => /(^| )review-check( |$)/.test(n.attrs?.className || '')), 'reading'));
+});
+
+test('ORCH-4802: in Review the drop place is under the result, not above it, and the two buttons are pinned', () => {
+  const c = ctx({window:{DashHelpers:helpers, orch:{}, UI:{...kit.UI, ...require('./kit_state.js'), composer:() => null, statusIcon:name => h('svg', {className:'st ' + name})}}, mounts:new Map()});
+  const tree = c.detail({...base, status:'review', summary:'Done.'});
+  const strip = nodes(tree).find(n => /(^| )strip( |$)/.test(n.attrs.className || '')), all = nodes(tree);
+  assert.ok(!nodes(strip).some(n => n.attrs?.['data-ticket-drop']), 'no drop place above the result');
+  assert.equal(all.filter(n => n.attrs?.['data-ticket-drop']).length, 1, 'still one drop place on the page');
+  assert.ok(all.findIndex(n => /review-card/.test(n.attrs?.className || '')) < all.findIndex(n => n.attrs?.['data-ticket-drop']));
+  const actions = all.find(n => n.attrs?.['data-key'] === 'review-actions-t_one');
+  assert.match(actions.attrs.className, /\bcard-pinned-actions\b/);
+  const open = nodes(c.detail({...base, status:'ready'})).find(n => /(^| )strip( |$)/.test(n.attrs?.className || ''));
+  assert.ok(nodes(open).some(n => n.attrs?.['data-ticket-drop']), 'every other state keeps it under the buttons');
+});

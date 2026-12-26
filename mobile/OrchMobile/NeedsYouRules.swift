@@ -14,6 +14,8 @@ enum NeedsYouRules {
         let conversation: ConversationID
         let item: ConvItem
         var id: String { item.id }
+        /// The Space its ticket is in (ORCH-4228).
+        var space: SpaceRef? { item.space }
     }
 
     /// One finished result that waits for a look. It opens its ticket chat, where Accept and Ask for changes are.

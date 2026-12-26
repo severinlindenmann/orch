@@ -168,7 +168,8 @@ struct ChatsListView: View {
         // Workspaces by the name shown here (the phone's own name for it, else the workspace's), ORCH-3434
         let named = WorkspacesListRules.named(searched, model.workspaceSummaries) { WorkspaceAlias.name(for: $0.workspace) }
         let rooms = named + model.workspaceSummaries.filter { s in result.rooms.contains { $0.id == s.id } && !named.contains { $0.id == s.id } }
-        if result.isEmpty && rooms.isEmpty { Text("No match on this phone.").themeFont(14).foregroundStyle(Theme.muted).padding(.top, 20) }
+        let elsewhere = model.foundElsewhere(searched, shown: result)
+        if result.isEmpty && rooms.isEmpty && elsewhere.isEmpty { Text(model.nothingFound(searched)).themeFont(14).foregroundStyle(Theme.muted).padding(.top, 20) }
         if !rooms.isEmpty {
             Eyebrow(text: "Workspaces")
             ForEach(rooms) { summary in workspaceRow(summary, slim: WorkspacesListRules.isMany(model.workspaceSummaries.count)) }
@@ -188,6 +189,7 @@ struct ChatsListView: View {
                     .accessibilityIdentifier("ticket-\(row.ticket.workspace)|\(row.ticket.ticket ?? "")")
             }
         }
+        OlderTicketsSection(query: searched, hits: elsewhere)
         if !result.messages.isEmpty {
             Eyebrow(text: "Messages")
             ForEach(result.messages) { hit in
