@@ -821,7 +821,7 @@ const ticketFileCount = t => treeFileEntries(t).length;
 // Who added a file, in one word: You (a person attached it) or Helper (results and the files tasks proved).
 const fileWho = f => f.role === 'Attached by you' ? 'You' : 'Helper';
 const FILES_VIEW_KEY = 'orch.ticket.files.view';
-const filesUI = {q:'', sort:'changed', dir:-1, view:null, pick:new Map(), sub:new Map()};
+const filesUI = {q:'', qFor:'', sort:'changed', dir:-1, view:null, pick:new Map(), sub:new Map()};  // q: the search of ticket qFor
 function filesView() {
   if (snapshot) return 'list';
   if (!filesUI.view) { try { filesUI.view = localStorage.getItem(FILES_VIEW_KEY) === 'preview' ? 'preview' : 'list'; } catch (_) { filesUI.view = 'list'; } }
@@ -1039,6 +1039,7 @@ function artifactsPanel(t) {
       groups.length ? groups.map(g => h('section', {className:'file-group', 'data-key':'file-group-' + g.label}, h('h3', {className:'meta'}, g.kind === 'evidence' ? 'For: ' + g.label : g.label), g.files.map(f => ticketFileRow(t, g.kind, f))))
         : h('p', {className:'muted'}, 'No files attached yet.')];
   }
+  if (filesUI.qFor !== t.id) { filesUI.q = ''; filesUI.qFor = t.id; }  // a search typed on another ticket does not filter this one
   const all = treeFileEntries(t), hit = artifactData.get(t.id);
   // the list did not load (no answer, an error): say so with one Try again instead of the loading rows for ever
   if (!all.length && hit && hit.data === null) return [stateNote('The files did not load', 'The dashboard could not read them just now.', 'error', {label:'Try again', onClick:() => { artifactData.delete(t.id); render(); }})];
@@ -1363,8 +1364,8 @@ function addTaskRow(t, scope) {
     const result = await act('check.add', {ticket:t.id, text});
     send.disabled = false;
     if (!result.ok) { window.orch.toast(result.text, 'error'); return; }
-    input.value = '';
-    locks.delete(key);
+    // the next task typed while this one was on its way stays in the box
+    if (input.value.trim() === text) { input.value = ''; locks.delete(key); }
     render();
     window.orch.toast('Added: ' + (text.length > 40 ? text.slice(0, 40) + '…' : text), 'ok');
   });
