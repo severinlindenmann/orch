@@ -75,7 +75,7 @@ struct Composer: View {
     init(target: SendTarget?, placeholder: String = "Message…", note: String? = nil, autoFocus: Bool = false,
          reply: Binding<ReplyPreview?>, currentReviewId: String? = nil, onSent: (() -> Void)? = nil,
          fieldId: String = "composer-field", sendId: String = "composer-send", groupKey: GroupKey? = nil,
-         unavailableText: String = "Starting topic…", humanReview: Bool? = nil, mentionables: [Mentionable] = []) {
+         unavailableText: String = "Starting ticket…", humanReview: Bool? = nil, mentionables: [Mentionable] = []) {
         self.humanReview = humanReview; self.mentionables = mentionables
         self.groupKey = groupKey; self.unavailableText = unavailableText
         self.fieldId = fieldId; self.sendId = sendId

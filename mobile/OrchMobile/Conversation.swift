@@ -622,7 +622,7 @@ enum ConversationBuilder {
     }
 
     private static func startingSummary(_ id: ConversationID, text: String, at: String) -> TopicSummary {
-        TopicSummary(id: id, title: text.isEmpty ? "New topic" : String(text.prefix(60)), key: nil, status: .working, lastLine: "Getting started…", lastAt: at, unread: 0, isStarting: true, ticket: nil)
+        TopicSummary(id: id, title: text.isEmpty ? "New ticket" : String(text.prefix(60)), key: nil, status: .working, lastLine: "Getting started…", lastAt: at, unread: 0, isStarting: true, ticket: nil)
     }
 
     static func general(workspace ws: String, _ d: ConversationInputs, read: ReadState) -> ConversationSummary { general(workspace: ws, d, read: read, prepare(d)) }

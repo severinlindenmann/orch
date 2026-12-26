@@ -44,7 +44,7 @@ struct NewTopicScreen: View {
             }
         }
         .background(Theme.bg.ignoresSafeArea()).foregroundStyle(Theme.text)
-        .navigationTitle(asSheet || mode != .home ? "" : "New topic").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(asSheet || mode != .home ? "" : "New ticket").navigationBarTitleDisplayMode(.inline)
         .presentationBackground(Theme.surface).presentationDragIndicator(.visible)
         .sensoryFeedback(.success, trigger: success)
         .task {
@@ -103,7 +103,7 @@ struct NewTopicScreen: View {
     }
     private var header: some View {
         HStack {
-            Text("New topic").themeFont(22, .semibold).accessibilityAddTraits(.isHeader)
+            Text("New ticket").themeFont(22, .semibold).accessibilityAddTraits(.isHeader)
             Spacer()
             if asSheet { ShellCloseButton { dismiss() } }
         }

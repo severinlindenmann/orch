@@ -326,7 +326,7 @@ struct VoiceSettingsView: View {
                             Toggle("Start recording right away", isOn: $autoMic).themeFont(17).tint(Theme.brand)
                                 .onChange(of: autoMic) { _, _ in model.haptic(.tick) }
                                 .accessibilityIdentifier("auto-mic")
-                            Text("New topic opens with the microphone on").themeFont(13).foregroundStyle(Theme.muted)
+                            Text("New ticket opens with the microphone on").themeFont(13).foregroundStyle(Theme.muted)
                         }.padding(16).frame(minHeight: 52)
                     }.background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
                     Text("Defaults for all chats").themeFont(13).foregroundStyle(Theme.muted).padding(.horizontal, 16)
