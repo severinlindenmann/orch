@@ -275,12 +275,25 @@ def test_picks_wait_while_nothing_here_starts_them():
     assert row["off"] == "idle" and row.get("at") is None
     for runs in (True, None):  # it runs; an older core that cannot say
         assert "off" not in queueview.build(facts(settings={**on, "runs": runs}, **f))["line"][0]
+    came = {**on, "runs": True, "not_here": ["workflow.dispatcher"]}  # ORCH-5821
+    row = queueview.build(facts(settings=came, **f))["line"][0]
+    assert row["off"] == "here" and row.get("at") is None
 
 
 def test_gather_says_whether_something_here_starts_tickets(ws):
     from orch import ownpasses
 
     assert queueview.gather(ws)["settings"]["runs"] is ownpasses.runs_here(ws) is False
+
+
+def test_gather_says_when_the_switch_only_came_with_the_files(ws):
+    from orch import config
+
+    config.switches_here(ws)
+    config.set_key(ws, "workflow", "dispatcher", True)
+    assert queueview.gather(ws)["settings"]["not_here"] == ["workflow.dispatcher"]
+    config.set_dispatcher(ws, True, "human:owner")
+    assert "not_here" not in queueview.gather(ws)["settings"]
 
 
 def test_a_full_helper_limit_is_said():
