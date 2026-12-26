@@ -514,17 +514,14 @@ struct ConversationInfoView: View {
                     fileError = "The file could not be downloaded. Please try again."
                     return
                 }
-                let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
                 do {
-                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                    let url = folder.appendingPathComponent(ArtifactItem.previewName(item.name ?? item.title).safe)
-                    try bytes.write(to: url, options: .atomic)
-                    guard ArtifactItem.canPreview(fileName: url.lastPathComponent) else { throw CocoaError(.fileWriteInvalidFileName) }
+                    let name = ArtifactItem.previewName(item.name ?? item.title).safe
+                    guard ArtifactItem.canPreview(fileName: name) else { throw CocoaError(.fileWriteInvalidFileName) }
+                    let url = try OpenedFiles.write(bytes, name: name)
                     clearPreview()
-                    previewFolder = folder
+                    previewFolder = url.deletingLastPathComponent()
                     preview = InfoPreview(url: url)
                 } catch {
-                    try? FileManager.default.removeItem(at: folder)
                     fileError = "The file could not be prepared for preview. Please try again."
                 }
             }
