@@ -147,6 +147,12 @@ pub fn authorize(c: &Connection, key: &Key, sender: &str, mut msg: Value) -> Res
             "`inbox` is sent only by a phone (POST /v1/phone/send). Send the text without it.",
         ));
     }
+    // ORCH-5923: a search over the tickets is the person's, sent only by a phone (POST /v1/phone/send).
+    if msg["body"].get("find").is_some() {
+        return Err(invalid(
+            "`find` is sent only by a phone (POST /v1/phone/send). Send the text without it.",
+        ));
+    }
     // ORCH-4004: a share into the Inbox is the person's, sent only by a phone (POST /v1/phone/send).
     if msg["body"].get("drop").is_some() {
         return Err(invalid(

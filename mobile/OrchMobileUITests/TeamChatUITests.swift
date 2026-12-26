@@ -73,11 +73,11 @@ final class TeamChatUITests: XCTestCase {
     }
 
     func testHelpersAskCardAddsTheWorkspace() throws {
-        let app = launch()
+        let app = launch(["-watchLoop", "YES"])   // the lists are read every 10 s, as in the real app: the new member comes with them
         openTicketChat(app)
-        let add = el(app, "answer-Add")
+        let add = el(app, "request-option-add")
         XCTAssertTrue(add.waitForExistence(timeout: 15), "the helper's ask card shows Add")
-        XCTAssertTrue(el(app, "answer-Not now").exists, "and Not now")
+        XCTAssertTrue(el(app, "request-option-not_now").exists, "and Not now")
         try shot(app, "team-chat-ask-card")
         add.tap()
         // After the undo window the answer goes; the workspace adds Reports and the strip names it.

@@ -57,7 +57,7 @@ def test_take_back_take_back_removes_it_everywhere(tk, run):
     assert json.loads(run("needs", "--json")[1]) == []
     assert json.loads(run("review", "list", "--json")[1])["cards"] == []
     assert review.stack(root) == []
-    assert tickets._open_questions(t) == []
+    assert tickets.open_questions(t) == []
 
 
 def test_waiting_on_another_question_moves_on(tk, run):

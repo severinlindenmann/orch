@@ -89,6 +89,10 @@ def test_a_busy_server_is_heard_while_the_app_is_still_being_sent(ws, server, mo
     monkeypatch.setattr(server, "mode", "busy")
     with pytest.raises(Refused) as e:
         _deploy(ws, _app(ws, size))
+    if sys.platform == "win32" and size and str(e.value) != BUSY:
+        # Windows throws an answer away that is still unread when the other side ends the connection
+        assert "stopped taking the app before all of it was sent" in str(e.value) and e.value.status is None
+        return
     assert str(e.value) == BUSY and e.value.status == 429
 
 

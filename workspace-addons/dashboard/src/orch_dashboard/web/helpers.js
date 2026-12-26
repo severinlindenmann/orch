@@ -151,11 +151,6 @@
     const at = since ? new Date(since) : null;
     return at && !isNaN(at) ? 'Quiet since ' + whenWords(at, now || new Date()) : '';
   }
-  /* ORCH-5734: the one quiet line of Home and Review for results whose pull request is on its way in (in the merge
-     queue, being repaired for it, or its checks only just passed). True with no merge queue too. */
-  function mergingWords(n) {
-    return n + (n === 1 ? ' waits' : ' wait') + ' to be merged, nothing to do';
-  }
   /* Past its day (day-only) or its time (with a time), on a ticket that is not closed. */
   function dueLate(due, status, now) {
     if (!due || status === 'done' || status === 'dropped') return false;
@@ -1177,6 +1172,14 @@
     if (m < 1) return 'under 1 min';
     return m >= 60 ? Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '') : m + ' min';
   }
+  // ORCH-4920, ORCH-5734: the one line of Home and Review about results whose pull request is on its way in (in the
+  // merge queue, being repaired for it, or its checks only just passed; true with no merge queue too): how many and since when
+  // the longest (since: counts.needs_you.queue_since; an older core or a queue that does not say it: the number alone).
+  function mergeWaitWords(n, since, nowMs = Date.now()) {
+    const m = since ? Math.floor((nowMs - Date.parse(since)) / 60000) : NaN, hours = Math.floor(m / 60);
+    const long = !(m >= 1) ? '' : hours < 1 ? m + ' min' : hours < 48 ? hours + ' h' : Math.floor(hours / 24) + ' days';
+    return n + (n === 1 ? ' waits' : ' wait') + ' to be merged' + (long ? ' · ' + (n === 1 ? 'for ' : 'longest ') + long : '');
+  }
   const moneyWords = cost => '$' + (Number(cost) || 0).toFixed(2);
   function spendWords(spend) {
     if (!spend || typeof spend !== 'object') return '';
@@ -1366,5 +1369,5 @@
     return {home: page('home'), tickets: page('tickets'), inbox: page('inbox'), review: page('review'), live: liveOpen || liveHere,
       more: !!menuOpen || (!over && !!here && !liveHere && !['#home', '#tickets', '#inbox', '#review'].includes(here))};
   }
-  return {fromPhone, menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, waitsOf, waitOf, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, computerBusy, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks, WAIT_LINES, WAIT_NOTE, workStopped, prOf, mergingWords};
+  return {fromPhone, menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, waitsOf, waitOf, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, computerBusy, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks, WAIT_LINES, WAIT_NOTE, workStopped, prOf, mergeWaitWords};
 });

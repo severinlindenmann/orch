@@ -3,7 +3,7 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
-    /// The bottom bar: Needs you (ORCH-5922), Workspaces, Inbox (ORCH-4005). `-startTab chats|inbox` opens on another
+    /// The bottom bar: Needs you (ORCH-5922), Tickets (ORCH-5923), Workspaces, Inbox (ORCH-4005). `-startTab tickets|chats|inbox` opens on another
     /// one (screenshots); `-homeTab` is what the UI tests start on when they name no `-startTab`.
     @State private var mainTab = MainTab.first(UserDefaults.standard)
     /// ORCH-4237: a short inactive moment (Control Center, a notification, the app switcher, a call) keeps the poll and
@@ -17,6 +17,9 @@ struct RootView: View {
                         .tabItem { Label(NeedsYouRules.title, systemImage: "checkmark.circle") }.tag(MainTab.needs)
                         .badge(model.needsYou.count)
                         .accessibilityIdentifier("tab-needs")
+                    TicketsView()
+                        .tabItem { Label(TicketTabRules.title, systemImage: "list.bullet.rectangle") }.tag(MainTab.tickets)
+                        .accessibilityIdentifier("tab-tickets")
                     ChatsListView()
                         .tabItem { Label("Workspaces", systemImage: "bubble.left") }.tag(MainTab.chats)
                         .accessibilityIdentifier("tab-chats")

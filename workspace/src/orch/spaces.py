@@ -589,7 +589,7 @@ def join_words(root: Path, sid: str) -> str:
 
 
 def _parents_lock(root: Path):
-    return tickets._locked(root, "parents", wait=15.0)
+    return tickets.locked(root, "parents", wait=15.0)
 
 
 def add(

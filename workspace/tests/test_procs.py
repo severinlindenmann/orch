@@ -170,7 +170,7 @@ def test_run_within_hands_input_to_the_program(tmp_path):
     import sys
 
     p = procs.run_within(
-        [sys.executable, "-c", "import sys; sys.stdout.write(sys.stdin.read().upper())"],
+        [sys.executable, "-X", "utf8", "-c", "import sys; sys.stdout.write(sys.stdin.read().upper())"],
         timeout=30,
         capture_output=True,
         text=True,

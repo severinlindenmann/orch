@@ -39,7 +39,7 @@ t.setdefault("history", []).extend([
    "text": "To unblock it, type this here:\\n\`echo orch-4307-ran\`\\nIf macOS answers \\"Permission denied\\", this one does the same with your password:\\n\`sh tools/ask-pass.sh\`"},
   {"at": at(2), "by": "agent:standin", "chat_message": True,
    "text": "Then bring it up to date. It takes about a minute:\\n\`sh tools/slow.sh\`"}])
-tickets._write(root, t)
+tickets.write(root, t)
 `, tid);
     await page.route(/\/api\/state(\?.*)?$/, async route => {
       const res = await route.fetch();
@@ -166,7 +166,7 @@ root, tid = Path.cwd(), sys.argv[1]
 t = tickets.load(root, tid)
 t.setdefault("history", []).append({"at": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"), "by": "agent:standin", "chat_message": True,
   "text": "Last, check all of it:\\n\`\`\`bash\\necho row-one\\nsh tools/status.sh\\necho row-three\\n\`\`\`"})
-tickets._write(root, t)
+tickets.write(root, t)
 `, tid);
       await reload();
       await openPane();

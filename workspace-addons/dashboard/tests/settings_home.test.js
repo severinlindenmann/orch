@@ -68,7 +68,7 @@ test('Settings sorts its pages under four headings: every page once, the helper 
   const all = [...H.SH_GROUPS].flatMap(g => [...g[1]]);
   assert.deepEqual([...H.SH_TABS], all, 'the tabs are the groups in order');
   assert.equal(new Set(all).size, all.length, 'no page under two headings');
-  assert.deepEqual([...all].sort(), ['about', 'agent', 'copies', 'general', 'home', 'inbox', 'limits', 'notify', 'people', 'problems', 'rules', 'safety', 'signin'], 'no page was lost or added');
+  assert.deepEqual([...all].sort(), ['about', 'agent', 'copies', 'general', 'home', 'inbox', 'limits', 'notify', 'people', 'problems', 'rules', 'signin'], 'no page was lost or added');
   const helpers = [...H.SH_GROUPS[1][1]];
   for (const id of ['agent', 'rules', 'limits']) assert.ok(helpers.includes(id), id + ' is a helper page');
   assert.equal(H.SH_TAB_NAMES.home, 'All add-ons');
@@ -119,4 +119,29 @@ test('ORCH-5239: a click on the row of a new own add-on reads its card, as its b
   c.settingsAddonOpen('usage');  // not one made here
   await rest();
   assert.equal(sent.length, 2);
+});
+
+test('both example sentences of the add-on search box find their add-on', () => {
+  // the add-ons' own shipped words: the page code names no add-on, so their own line has to say it
+  const own = f => /^description = "([^"]+)"/m.exec(fs.readFileSync(path.join(__dirname, '../../..', f), 'utf8'))[1];
+  const rows = [
+    {name:'sync', label:'Backup', line:own('workspace-addons/sync/src/orch_sync/orch-addon.toml'), tier:'orch'},
+    {name:'relay', label:'Relay', line:own('workspace/src/orch/builtin/relay/orch-addon.toml'), tier:'built-in'},
+    {name:'files', label:'Files', line:'Find a file of this workspace.', tier:'built-in'},
+  ];
+  const find = q => rows.filter(r => H.shHit(r, q)).map(r => r.name);
+  const examples = /SH_FIND = 'For example: ([^']+)'/.exec(src)[1].split(', ');
+  assert.deepEqual(examples, ['back up my tickets', 'answer from my phone']);
+  assert.deepEqual(find(examples[0]), ['sync']);
+  assert.deepEqual(find(examples[1]), ['relay']);
+  assert.deepEqual(find(''), ['sync', 'relay', 'files']);
+  assert.deepEqual(find('zebra'), []);
+});
+
+test('Limits and Notifications say once who may change them; only a row with another rule says it again', () => {
+  const limits = fs.readFileSync(path.join(web, 'pages/settings-limits.js'), 'utf8');
+  assert.match(limits, /if \(r && r\.rule === slSaid\) return null;/);
+  assert.match(limits, /slLimitRow = \(settings, key, extra = null\) => slRow\(settings, key, extra, false\)/);  // Limits: ORCH-5017
+  assert.match(limits, /slUnder\('person'/);
+  assert.match(limits, /'Only you change these\.'/);
 });

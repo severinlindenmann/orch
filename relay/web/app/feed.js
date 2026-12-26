@@ -82,7 +82,7 @@
     const who = (m.request && m.request.respondents) || [];
     return who.includes('human:owner') || who.includes('human:' + DEV.id);
   }
-  const cardOpen = (m) => RANK[itemState(m.id).value] < 2 && mayAct(m) && !(m[m.kind] && m[m.kind].expires_at && Date.parse(m[m.kind].expires_at) <= Date.now());
+  const cardOpen = (m) => RANK[itemState(m.id).value] < 2 && mayAct(m) && !(m[m.kind] && m[m.kind].expires_at && Date.parse(m[m.kind].expires_at) <= relayNow());
   // The items of one conversation: a ticket of a workspace, or the workspace's own chat (no ticket).
   const v2Of = (ws, tid) => F.rows.filter((m) => wsOfItem(m) === ws && tidOf(m) === (tid || null) && !isStop(m));
   // The newest Stop on a ticket, from any device of the person, with how it went.
@@ -265,7 +265,7 @@
 
   // ---- writes of this browser on the new cards: signed, to the item's workspace ----
   const rid = (p, n) => p + Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('');
-  const nowZ = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+  const nowZ = () => new Date(relayNow()).toISOString().replace(/\.\d+Z$/, 'Z');
   const v2msg = (to, chat, kind, subtype, extra) => ({ schema: 'orch.msg/2', id: rid('m_', 16), from: DEV.id, to, chat, created_at: nowZ(), kind, subtype, ...extra });
   const findRow = (id) => F.rows.find((m) => m.id === id);
   async function v2Settle(m, key, build) {
@@ -289,11 +289,13 @@
   // Ask for changes on a review round: without the person's words the workspace has nothing to do (ORCH-5666), so they
   // go along in answer.text. Other words are another answer, the same words again are the same message.
   const asksWords = (m, o) => m.subtype === 'review' && o.label === 'changes';
-  function answer(m, optId) {
+  // The same card can show twice (the Needs you list beside its ticket): the words are read from the card that was pressed.
+  const wordsBox = (id, el) => { const sel = `[data-comment="${CSS.escape(id)}"]`, card = el && el.closest('.qcard, [data-qcard]'); return (card && card.querySelector(sel)) || document.querySelector(sel); };
+  function answer(m, optId, el) {
     const o = ((m.request && m.request.options) || []).find((x) => x.id === optId); if (!o) return;
     let words = '';
     if (asksWords(m, o)) {
-      const box = document.querySelector(`[data-comment="${CSS.escape(m.id)}"]`);
+      const box = wordsBox(m.id, el);
       words = box ? box.value.trim() : '';
       if (!words) { if (box) { box.focus(); box.setAttribute('aria-invalid', 'true'); } return toast('Write what should change, then press Ask for changes.', true); }
     }

@@ -753,10 +753,10 @@ def prune_inbox(root: Path) -> int:
 
 def _break_stale(lock: Path) -> bool:
     """A lock left behind (its holder is gone, or it is older than LOCK_STALE) is taken over the way the
-    core's ticket lock is (tickets._break_stale, ORCH-2369): under a marker, judged again there, removed in
+    core's ticket lock is (tickets.break_stale, ORCH-2369): under a marker, judged again there, removed in
     place. Before (ORCH-2411) it was renamed away and put back, and in that gap another writer could make a
     lock of its own, so two held it."""
-    return tickets._break_stale(lock, after=LOCK_STALE)
+    return tickets.break_stale(lock, after=LOCK_STALE)
 
 
 _WINDOWS = os.name == "nt"
@@ -788,7 +788,7 @@ def locked(root: Path, wait: float = 10.0, name: str = "relay.lock"):
                 raise LockBusy("The relay inbox is busy right now. Try again in a moment.") from None
             time.sleep(0.02)
         except FileExistsError:
-            if tickets._left_behind(lock, LOCK_STALE, looked) and _break_stale(lock):
+            if tickets.left_behind(lock, LOCK_STALE, looked) and _break_stale(lock):
                 continue
             if time.monotonic() > end:
                 raise LockBusy("The relay inbox is busy right now. Try again in a moment.") from None
@@ -1545,7 +1545,7 @@ def _record_posted(root: Path, mid: str) -> None:
         p = _posted_path(root)
         if p is None:
             return
-        with tickets._locked(root, "relay-posted"):
+        with tickets.locked(root, "relay-posted"):
             ids = [x for x in posted_ids(root) if x != mid]
             net.write_json(p, (ids + [mid])[-5000:], True)
     with contextlib.suppress(Exception):  # a question that waited in the outbox is on its way only now
@@ -1659,7 +1659,7 @@ def _record_not_sent(root: Path, mid: str, reason: str, went_out: bool = False) 
         p = _not_sent_path(root)
         if _outbox(root).is_symlink() or p.is_symlink():
             return
-        with tickets._locked(root, "relay-not-sent"):
+        with tickets.locked(root, "relay-not-sent"):
             data = {k: v for k, v in not_sent(root).items() if k != mid}
             data[mid] = clean_untrusted(reason, 200)
             net.write_json(p, dict(list(data.items())[-500:]), True)
@@ -2100,8 +2100,8 @@ def send_text(
             proposal := next((r for r in chat.clean_refs(root, refs or []) if r["kind"] == "proposal"), None)
         ):
             # the proposal is kept locally first: never with an app token (ORCH-3539)
-            cut = tickets._VIEW_TOKEN_RE.sub(tickets.LINK_SECRET_KEPT, text)
-            sent = tickets._VIEW_TOKEN_RE.sub(tickets.LINK_SECRET_KEPT, out)
+            cut = tickets.VIEW_TOKEN_RE.sub(tickets.LINK_SECRET_KEPT, text)
+            sent = tickets.VIEW_TOKEN_RE.sub(tickets.LINK_SECRET_KEPT, out)
             return _send_proposal(root, to, cut, proposal, {**body, "text": sent}, reply_to, refs)
     if _DRY_RUN.get():
         view = False  # the phone page of a ticket is built (and uploaded) only for a real send
@@ -2237,7 +2237,7 @@ def cut_links(root: Path, msg: dict) -> dict:
     raw = json.dumps(msg)
     if not any(x in raw for x in ("#k", "%23", "apv_")):
         return msg
-    return tickets.drop_link_keys(copy.deepcopy(msg), tickets._own_link_secrets(root))
+    return tickets.drop_link_keys(copy.deepcopy(msg), tickets.own_link_secrets(root))
 
 
 def _key_copies(root: Path, ticket: str, body: dict, tv: dict) -> None:
@@ -2351,7 +2351,7 @@ def _record_general(root: Path, msg: dict, text: str, body: dict, reply_to, refs
         lambda t: tickets.add_history(t, tickets.current_actor(), text, chat=True, mid=_line_mid(msg)),
         by=tickets.current_actor(),
     )
-    text = tickets._VIEW_TOKEN_RE.sub(tickets.LINK_SECRET_KEPT, text)  # ORCH-3539: never a token in a log
+    text = tickets.VIEW_TOKEN_RE.sub(tickets.LINK_SECRET_KEPT, text)  # ORCH-3539: never a token in a log
     chat.record(root, msg["id"], body["by"], body["via"], text, msg["created_at"], reply_to, refs=refs)
 
 
@@ -2420,8 +2420,11 @@ def send_file(
     ticket: str | None = None,
     reply_to: str | None = None,
     mid: str | None = None,
+    extra: dict | None = None,
 ) -> dict:
-    """A file (with an optional text). With reply_to it answers that message, and stays in the topic that
+    """extra: more body fields (ORCH-6211 `forward`).
+
+    A file (with an optional text). With reply_to it answers that message, and stays in the topic that
     message started, as a text reply does. mid: a fixed message id (a send that may be tried twice)."""
     if not path.is_file():
         raise Refused(f"{path} is not a file.")
@@ -2434,6 +2437,7 @@ def send_file(
     if _DRY_RUN.get():  # nothing is uploaded: the body shows the file's name, size and fingerprint
         scan_blob(data, root=root, name=path.name)  # the preview blocks what the real upload would (R5.2)
         body = {"name": path.name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        body.update(extra or {})
         if text:
             body["text"] = text
         return _message(root, to, "file", body, ticket, reply_to)
@@ -2441,6 +2445,7 @@ def send_file(
     body = {"blob_id": blob["blob_id"], "name": path.name, "size": len(data), "sha256": blob["sha256"]}
     if blob["sha256"] != hashlib.sha256(data).hexdigest() or blob["size"] != len(data):
         raise Refused("The relay stored something different from the file. Not sent.")
+    body.update(extra or {})
     if text:
         body["text"] = text
     return _message(root, to, "file", body, ticket, reply_to, mid)
@@ -4751,7 +4756,7 @@ def _chat_answers(root: Path, tid: str, frm: str, msg: dict) -> dict | None:
     if phone is None or msg_group(msg):
         return None
     ticket = tickets.load(root, tid)
-    open_ = tickets._open_questions(ticket)  # noqa: SLF001 - the ones that hold Review back
+    open_ = tickets.open_questions(ticket)  # noqa: SLF001 - the ones that hold Review back
     asked = net.read_json(_asked_path(root), {})
     if reply_to := msg.get("reply_to"):
         rec = asked.get(str(reply_to))
@@ -4855,6 +4860,14 @@ def _phone_text(root: Path, msg: dict, final: bool = False) -> tuple[str, str]:
         return _phone_text_checked(root, msg, final)
 
 
+def _finished_space(root: Path, tid: str) -> str | None:
+    """What the phone hears when this ticket is the chat of a Space that is finished or gone, else None."""
+    from orch import phone_spaces, spacelead
+
+    t = tickets.load(root, tid)
+    return phone_spaces.FINISHED if spacelead.is_lead(t) and not phone_spaces.lead_space(root, t) else None
+
+
 def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str, str]:
     """Act on a text from a phone (under relay.lock). General (body.general) goes to the hidden General
     ticket, a text naming a local ticket continues it, any other makes a new ticket. Every phone text gets
@@ -4872,6 +4885,10 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
         from orch import phone_view
 
         return phone_view.queue_load(root, str(msg.get("ticket") or ""), frm, mid, body.get("load_file")), ""
+    if "find" in body:  # ORCH-5923: a search on the phone, never a message in Chat; answered by sync_finds
+        from orch import phone_find
+
+        return phone_find.queue_find(root, body, frm, mid), ""
     if "inbox" in body:  # ORCH-4005: the person's action in the phone's Inbox tab, never a message in Chat
         from orch import phone_inbox
 
@@ -4907,6 +4924,11 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
             raise Transient("The new topic this take belongs to has no ticket here yet.")
     if tid is None and (joined or (msg.get("ticket") and _ticket_exists(root, msg["ticket"]))):
         tid = joined or msg["ticket"]
+        if (
+            closed := _finished_space(root, tid)
+        ) is not None:  # ORCH-4228: a Space's chat ends with the Space
+            _ack_once(root, mid, frm, tid, False, closed)
+            return "refused: the Space is finished", ""
         _continue(root, tid, mid, who, by, body, False, final, frm=frm, msg=msg)
         _working_add(root, mid, frm, tid, False, "item")
         _ack_once(root, mid, frm, tid, False, "Got it")
@@ -5519,8 +5541,10 @@ def sync_groups(root: Path) -> None:
 def sync_phone_views(root: Path, between=lambda: None) -> None:
     """Best effort: task changes of tickets the phone follows go out quietly (phone_view.sync). `between` runs
     between the parts that take long with many tickets (since: a phone's text does not wait for them)."""
-    from orch import phone_view
+    from orch import phone_find, phone_view
 
+    with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
+        phone_find.sync_finds(root)  # ORCH-5923: the person looks at the search on the phone
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         phone_view.sync_loads(root)  # ORCH-3541: a ticket the person opened on the phone goes first
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
@@ -5556,6 +5580,11 @@ def sync_phone_views(root: Path, between=lambda: None) -> None:
         from orch import phone_pins
 
         phone_pins.sync(root)  # ORCH-3973: the Start tab's pins until the relay has the current list
+    with contextlib.suppress(Exception):
+        from orch import phone_spaces
+
+        phone_spaces.sync(root)  # ORCH-4228: the open Spaces, when the list changed
+        phone_spaces.sync_chats(root)  # and the Space chats a phone opened lately
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         from orch import phone_alerts
 
@@ -6312,8 +6341,9 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
 
         commands.run_allowed(root)  # an open_chat an Always let in with this pull: orch does it now
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError, TimeoutError):
-        from orch import phone_view
+        from orch import phone_find, phone_view
 
+        phone_find.sync_finds(root)  # ORCH-5923: a search of this pull is answered now
         phone_view.sync_loads(root)  # ORCH-3541: a load of this pull is answered now
         phone_view.sync_requests(root)  # ORCH-5815: a request of this pull reaches the phones now
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
@@ -7734,6 +7764,8 @@ def _route_peer_text(
     origin, them, name_line, outside = _peer_frame(root, frm, who)
     by = _by_relay(frm)
     words = clean_untrusted(str(body.get("text") or ""), PEER_TEXT_MAX)
+    if not force and _forward_id(msg):  # ORCH-6211: forwarded from their Inbox: it waits in ours
+        return _peer_file_drop(root, msg, who, words)
     if not force and (quiet := _note_thanks(root, msg, who, words)):
         return quiet
     hold: str | None = None
@@ -8063,7 +8095,7 @@ def _attach_request_file(
     final = adapters.outside_name(final)  # the name it is saved under, never the one that was sent
     try:
         if listed:
-            tickets._check_attach(final, data)
+            tickets.check_attach(final, data)
         plain = False
     except Refused:
         if not (text and _other_text(data)):
@@ -8105,6 +8137,14 @@ def may_give_tasks(root: Path, frm: str) -> bool:
     )
 
 
+def _forward_id(msg: dict) -> str | None:
+    """body.forward.id of a part another workspace forwarded from its Inbox, else None (ORCH-6211)."""
+    body = msg.get("body")
+    fw = body.get("forward") if msg.get("type") == "file" and isinstance(body, dict) else None
+    fid = fw.get("id") if isinstance(fw, dict) else None
+    return fid if isinstance(fid, str) and re.fullmatch(r"f_[a-z0-9]{6,32}", fid) else None
+
+
 def _peer_file_drop(root: Path, msg: dict, who: str, words: str) -> tuple[str, str]:
     """ORCH-4006: a file from another workspace that reaches no ticket of ours (not a reply, not about a
     ticket it is linked to) waits in the Inbox from outside (source workspace), with its words; it makes no
@@ -8140,7 +8180,8 @@ def _peer_file_drop(root: Path, msg: dict, who: str, words: str) -> tuple[str, s
         frm=frm,
         from_name=who,
         by=_by_relay(frm),
-        batch=_inbox_batch(msg),
+        # every part of one forward is one group, though each comes in its own message
+        batch=_inbox_batch({"from": frm, "id": _forward_id(msg) or mid}),
         _relay_message=mid,
     )
     n = len(r["items"])
@@ -8514,21 +8555,22 @@ def _applied_or_none(root: Path, m: dict) -> str | None:
 
 
 def _is_load(m: dict) -> bool:
-    """A phone opened a ticket and asks for its full page (Load on open, ORCH-3541)."""
+    """A phone opened a ticket and asks for its full page (Load on open, ORCH-3541), or searches the tickets
+    (ORCH-5923): the person looks at the screen and waits."""
     body = m.get("body")
     phone = m.get("type") == "text" and str(m.get("from", "")).startswith("ph_")
-    return phone and isinstance(body, dict) and body.get("load") is True
+    return phone and isinstance(body, dict) and (body.get("load") is True or "find" in body)
 
 
 def _answer_loads(root: Path, msgs: list[dict]) -> bool:
-    """The loads of this pull, answered now: a person looks at "Loading…" and the phone gives up after 30 s,
-    while the next automation pass can be a minute away in a busy workspace. Only loads: every other message
-    is left to the pass. What fails here stays not seen, so inbox() takes it.
-    True: loads came, nothing else, and all of them were answered."""
+    """The loads and searches of this pull, answered now: a person looks at "Loading…" and the phone gives
+    up after 30 s, while the next automation pass can be a minute away in a busy workspace. Only these:
+    every other message is left to the pass. What fails here stays not seen, so inbox() takes it.
+    True: they came, nothing else, and all of them were answered."""
     loads = [m for m in msgs if _is_load(m)]
     if not loads:
         return False
-    from orch import phone_view
+    from orch import phone_find, phone_view
 
     for m in loads:
         with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError), locked(root):
@@ -8536,8 +8578,10 @@ def _answer_loads(root: Path, msgs: list[dict]) -> bool:
                 _phone_text(root, m)
                 _mark_seen(root, m["id"])  # last
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError, TimeoutError):
+        phone_find.sync_finds(root)
         phone_view.sync_loads(root)
-    if len(loads) != len(msgs) or phone_view.load_state(root).get("loads"):
+    left = phone_view.load_state(root)
+    if len(loads) != len(msgs) or left.get("loads") or left.get("finds"):
         return False  # something else came too, or a load still waits (more than LOAD_MAX at once)
     done = seen(root)
     return all(m["id"] in done for m in loads)
@@ -8579,10 +8623,11 @@ def _take_stops(root: Path, msgs: list[dict]) -> None:
 
 
 def _is_words(m: dict) -> bool:
-    """A phone's text with words for a ticket or Chat: no opened ticket, Move, Inbox action or share."""
+    """A phone's text with words for a ticket or Chat: no opened ticket, search, Move, Inbox action, share."""
     body = m.get("body")
     phone = m.get("type") == "text" and str(m.get("from", "")).startswith("ph_")
-    return phone and isinstance(body, dict) and not any(k in body for k in ("load", "move", "inbox", "drop"))
+    asks = ("load", "find", "move", "inbox", "drop")
+    return phone and isinstance(body, dict) and not any(k in body for k in asks)
 
 
 def _take_texts(root: Path, msgs: list[dict]) -> None:

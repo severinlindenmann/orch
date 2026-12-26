@@ -2853,7 +2853,8 @@ def run_setup(root: Path, names) -> list[str]:
 
 def _check_selfcheck(m: dict, table: str = "selfcheck") -> None:
     """[[selfcheck]] of a manifest: what orch runs after an update to see the add-on still works. [[watch]]
-    (same fields): what the watchdog runs every few minutes to see a failure (orch.watchdog)."""
+    (same fields, and `status = true`: its line shows in `orch status`): what the watchdog runs every few
+    minutes to see a failure (orch.watchdog)."""
     sc = m.get(table, [])
     if not isinstance(sc, list) or len(sc) > 3:
         raise _bad(f"{table} has at most 3 entries")
@@ -2861,7 +2862,8 @@ def _check_selfcheck(m: dict, table: str = "selfcheck") -> None:
         args = row.get("args") if isinstance(row, dict) else None
         if (
             not isinstance(row, dict)
-            or set(row) - {"label", "fails", "args"}
+            or set(row) - {"label", "fails", "args", *(["status"] if table == "watch" else [])}
+            or not isinstance(row.get("status", False), bool)
             or not _text_ok(row.get("label"), 40)
             or not _text_ok(row.get("fails"), 80)
             or not _args_ok(args)

@@ -1,0 +1,708 @@
+{
+ "about": "Find a ticket (ORCH-5923, relay-api.md 'Find a ticket'). requests: what a phone posts to /v1/phone/send for a workspace that answers searches (expect = HTTP status; stored_body = the body the relay hands to the workspace). answers: the orch.msg/2 state found a workspace sends to person (ok = passes message-v2.schema.json). match: what the workspace finds for the words among `tickets` (ids in the order it answers).",
+ "requests": [
+  {
+   "name": "words",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "5a0c7f52-3b1e-4c6d-9f20-7a1b2c3d4e5f",
+    "general": true,
+    "find": {
+     "words": "flower order"
+    }
+   },
+   "expect": 201,
+   "stored_body": {
+    "client_id": "5a0c7f52-3b1e-4c6d-9f20-7a1b2c3d4e5f",
+    "general": true,
+    "find": {
+     "words": "flower order"
+    }
+   }
+  },
+  {
+   "name": "a key",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "5a0c7f52-3b1e-4c6d-9f20-7a1b2c3d4e50",
+    "general": true,
+    "find": {
+     "words": "PIL-8"
+    }
+   },
+   "expect": 201,
+   "stored_body": {
+    "client_id": "5a0c7f52-3b1e-4c6d-9f20-7a1b2c3d4e50",
+    "general": true,
+    "find": {
+     "words": "PIL-8"
+    }
+   }
+  },
+  {
+   "name": "no client_id",
+   "request": {
+    "to": "ws_pilatus001",
+    "general": true,
+    "find": {
+     "words": "flower order"
+    }
+   },
+   "expect": 422
+  },
+  {
+   "name": "not general",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "5a0c7f52-3b1e-4c6d-9f20-7a1b2c3d4e58",
+    "find": {
+     "words": "flower order"
+    }
+   },
+   "expect": 422
+  },
+  {
+   "name": "empty words",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "5a0c7f52-3b1e-4c6d-9f20-7a1b2c3d4e51",
+    "general": true,
+    "find": {
+     "words": "  "
+    }
+   },
+   "expect": 422
+  },
+  {
+   "name": "two lines",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "5a0c7f52-3b1e-4c6d-9f20-7a1b2c3d4e52",
+    "general": true,
+    "find": {
+     "words": "a\nb"
+    }
+   },
+   "expect": 422
+  },
+  {
+   "name": "too long",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "5a0c7f52-3b1e-4c6d-9f20-7a1b2c3d4e53",
+    "general": true,
+    "find": {
+     "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+   },
+   "expect": 422
+  },
+  {
+   "name": "with text",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "5a0c7f52-3b1e-4c6d-9f20-7a1b2c3d4e54",
+    "general": true,
+    "find": {
+     "words": "flower order"
+    },
+    "text": "hi"
+   },
+   "expect": 422
+  },
+  {
+   "name": "with a ticket",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "5a0c7f52-3b1e-4c6d-9f20-7a1b2c3d4e55",
+    "general": true,
+    "find": {
+     "words": "flower order"
+    },
+    "ticket": "t_flower8"
+   },
+   "expect": 422
+  },
+  {
+   "name": "with an Inbox action",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "5a0c7f52-3b1e-4c6d-9f20-7a1b2c3d4e56",
+    "general": true,
+    "find": {
+     "words": "flower order"
+    },
+    "inbox": {
+     "do": "load"
+    }
+   },
+   "expect": 422
+  },
+  {
+   "name": "unknown field",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "5a0c7f52-3b1e-4c6d-9f20-7a1b2c3d4e57",
+    "general": true,
+    "find": {
+     "words": "a",
+     "all": true
+    }
+   },
+   "expect": 422
+  }
+ ],
+ "answers": [
+  {
+   "name": "one hit",
+   "ok": true,
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_fd00000000000001",
+    "from": "ws_pilatus001",
+    "to": "person",
+    "chat": "c_0123456789abcdef",
+    "created_at": "2026-12-25T10:00:01Z",
+    "kind": "state",
+    "subtype": "found",
+    "state": {
+     "at": "2026-12-25T10:00:01Z",
+     "found": {
+      "find": "5a0c7f52-3b1e-4c6d-9f20-7a1b2c3d4e5f",
+      "hits": [
+       {
+        "id": "t_flower8",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "nothing found",
+   "ok": true,
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_fd00000000000001",
+    "from": "ws_pilatus001",
+    "to": "person",
+    "chat": "c_0123456789abcdef",
+    "created_at": "2026-12-25T10:00:01Z",
+    "kind": "state",
+    "subtype": "found",
+    "state": {
+     "at": "2026-12-25T10:00:01Z",
+     "found": {
+      "find": "5a0c7f52-3b1e-4c6d-9f20-7a1b2c3d4e5f",
+      "hits": []
+     }
+    }
+   }
+  },
+  {
+   "name": "more than listed",
+   "ok": true,
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_fd00000000000001",
+    "from": "ws_pilatus001",
+    "to": "person",
+    "chat": "c_0123456789abcdef",
+    "created_at": "2026-12-25T10:00:01Z",
+    "kind": "state",
+    "subtype": "found",
+    "state": {
+     "at": "2026-12-25T10:00:01Z",
+     "found": {
+      "find": "5a0c7f52-3b1e-4c6d-9f20-7a1b2c3d4e5f",
+      "hits": [
+       {
+        "id": "t_flower00",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower01",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower02",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower03",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower04",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower05",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower06",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower07",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower08",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower09",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower10",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower11",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower12",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower13",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower14",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower15",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower16",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower17",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower18",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower19",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       }
+      ],
+      "more": 31
+     }
+    }
+   }
+  },
+  {
+   "name": "to one phone",
+   "ok": false,
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_fd00000000000001",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "chat": "c_0123456789abcdef",
+    "created_at": "2026-12-25T10:00:01Z",
+    "kind": "state",
+    "subtype": "found",
+    "state": {
+     "at": "2026-12-25T10:00:01Z",
+     "found": {
+      "find": "5a0c7f52-3b1e-4c6d-9f20-7a1b2c3d4e5f",
+      "hits": []
+     }
+    }
+   }
+  },
+  {
+   "name": "21 hits",
+   "ok": false,
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_fd00000000000001",
+    "from": "ws_pilatus001",
+    "to": "person",
+    "chat": "c_0123456789abcdef",
+    "created_at": "2026-12-25T10:00:01Z",
+    "kind": "state",
+    "subtype": "found",
+    "state": {
+     "at": "2026-12-25T10:00:01Z",
+     "found": {
+      "find": "5a0c7f52-3b1e-4c6d-9f20-7a1b2c3d4e5f",
+      "hits": [
+       {
+        "id": "t_flower00",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower01",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower02",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower03",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower04",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower05",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower06",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower07",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower08",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower09",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower10",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower11",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower12",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower13",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower14",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower15",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower16",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower17",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower18",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower19",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       },
+       {
+        "id": "t_flower20",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "a hit with its note",
+   "ok": false,
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_fd00000000000001",
+    "from": "ws_pilatus001",
+    "to": "person",
+    "chat": "c_0123456789abcdef",
+    "created_at": "2026-12-25T10:00:01Z",
+    "kind": "state",
+    "subtype": "found",
+    "state": {
+     "at": "2026-12-25T10:00:01Z",
+     "found": {
+      "find": "5a0c7f52-3b1e-4c6d-9f20-7a1b2c3d4e5f",
+      "hits": [
+       {
+        "id": "t_flower8",
+        "key": "PIL-8",
+        "title": "Flower order 2025, which supplier",
+        "status": "done",
+        "at": "2026-03-14T10:00:00Z",
+        "note": "x"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "names no search",
+   "ok": false,
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_fd00000000000001",
+    "from": "ws_pilatus001",
+    "to": "person",
+    "chat": "c_0123456789abcdef",
+    "created_at": "2026-12-25T10:00:01Z",
+    "kind": "state",
+    "subtype": "found",
+    "state": {
+     "at": "2026-12-25T10:00:01Z",
+     "found": {
+      "hits": []
+     }
+    }
+   }
+  },
+  {
+   "name": "with a summary",
+   "ok": false,
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_fd00000000000001",
+    "from": "ws_pilatus001",
+    "to": "person",
+    "chat": "c_0123456789abcdef",
+    "created_at": "2026-12-25T10:00:01Z",
+    "kind": "state",
+    "subtype": "found",
+    "state": {
+     "at": "2026-12-25T10:00:01Z",
+     "found": {
+      "find": "5a0c7f52-3b1e-4c6d-9f20-7a1b2c3d4e5f",
+      "hits": []
+     }
+    },
+    "summary": "Found"
+   }
+  }
+ ],
+ "tickets": [
+  {
+   "id": "t_flower8",
+   "key": "PIL-8",
+   "title": "Flower order 2025, which supplier",
+   "status": "done",
+   "at": "2026-03-14T10:00:00Z"
+  },
+  {
+   "id": "t_flower31",
+   "key": "PIL-31",
+   "title": "Flower order for the spring fair",
+   "status": "active",
+   "at": "2026-12-20T10:00:00Z"
+  },
+  {
+   "id": "t_compare5",
+   "key": "PIL-5",
+   "title": "Compare three suppliers",
+   "note": "For the flower order in spring",
+   "status": "done",
+   "at": "2026-12-24T10:00:00Z"
+  },
+  {
+   "id": "t_zurich80",
+   "key": "PIL-80",
+   "title": "Zürich fair, booth",
+   "status": "dropped",
+   "at": "2026-01-10T10:00:00Z"
+  },
+  {
+   "id": "t_chathide",
+   "title": "Flower order chat",
+   "general": true,
+   "status": "open",
+   "at": "2026-12-25T10:00:00Z"
+  }
+ ],
+ "match": [
+  {
+   "name": "title before note, newest first, the hidden Chat never",
+   "words": "flower order",
+   "ids": [
+    "t_flower31",
+    "t_flower8",
+    "t_compare5"
+   ]
+  },
+  {
+   "name": "every word counts, in any order",
+   "words": "SUPPLIER 2025",
+   "ids": [
+    "t_flower8"
+   ]
+  },
+  {
+   "name": "the exact key comes first",
+   "words": "pil-8",
+   "ids": [
+    "t_flower8",
+    "t_zurich80"
+   ]
+  },
+  {
+   "name": "accents and case do not matter",
+   "words": "zurich",
+   "ids": [
+    "t_zurich80"
+   ]
+  },
+  {
+   "name": "nothing",
+   "words": "rocket",
+   "ids": []
+  }
+ ]
+}

@@ -280,7 +280,8 @@ const inboxWaitingWords = () => { const n = state?.inbox?.waiting || 0; return n
 function navEntry(here, url, text, glyph, tail = null) {
   // The spoken name starts with the words on screen and then says the count ("Review, 1 needs you"; label in name, #2243)
   const said = tail ? (tail.getAttribute?.('aria-label') || tail.textContent || '').trim() : '';
-  return h('a', {className:'nav-item', href:url, 'aria-label':said ? text + ', ' + said : text, 'aria-current':here === url ? 'page' : null}, NAV_ICON[glyph] ? navIcon(glyph) : iconEl(glyph), h('span', {className:'nav-label'}, text), tail);
+  const twin = ['#home', '#tickets', '#inbox', '#review'].includes(url) ? url.slice(1) : null;  // ORCH-4802: a phone tab too
+  return h('a', {className:'nav-item', 'data-tab-twin':twin, href:url, 'aria-label':said ? text + ', ' + said : text, 'aria-current':here === url ? 'page' : null}, NAV_ICON[glyph] ? navIcon(glyph) : iconEl(glyph), h('span', {className:'nav-label'}, text), tail);
 }
 // The menu before the state is there (report r-1118-2330, ORCH-692): on a busy machine the first state can take
 // seconds after 'orch start', and the menu stayed empty until then. Home, Tickets and Review never depend on the
@@ -560,13 +561,13 @@ function pageRoute() {
   // `orch review link` prints .../#/review: the same page
   if (hash === '#/review') { history.replaceState(null, '', '#review'); return {kind:'review', hash:'#review'}; }
   // ORCH-1804: #review?ticket=<id> is Review with that ticket beside the deck; opening or closing it is no page change,
-  // nor is a switch of its tab (tab=, term=; ORCH-2185)
+  // nor is a switch of its tab (tab=, term=; ORCH-2185) or of its card group (group=; ORCH-4802)
   if (hash === '#review') {
     // ORCH-4412: a link to a card of a ticket in a Space (from a message, the phone, a bookmark) opens it in that Space's Review
     const card = /(?:^|&)card=core%3A(?:q|review)%3A(t_[a-z0-9]{6,16})(?:%3A|&|$)/.exec(query < 0 ? '' : full.slice(query + 1));
     const sid = card && !snapshot && typeof needSpaceOf === 'function' ? needSpaceOf(card[1]) : '';
     if (sid) { history.replaceState(null, '', '#space/' + sid + '/review' + full.slice(query)); return pageRoute(); }
-    const rest = (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term)=/.test(p)).join('&');
+    const rest = (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term|group)=/.test(p)).join('&');
     return {kind:'review', hash:'#review' + (rest ? '?' + rest : '')};
   }
   // the Inbox (ORCH-4002, pages/inbox.js): drops wait here until a person puts them on a ticket
@@ -583,7 +584,7 @@ function pageRoute() {
   if (hash === '#rules' && !snapshot && typeof rulesPage === 'function') return {kind:'rules', hash:'#rules'};
   const spaceAt = /^#space\/(s_[a-z0-9]{6,16})(?:\/(files|links|review|chat))?$/.exec(hash);  // Chat: ORCH-4227, pages/spacechat.js
   if (spaceAt && !snapshot && typeof spacePage === 'function') {
-    const rest = spaceAt[2] === 'review' ? (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term)=/.test(p)).join('&') : '';
+    const rest = spaceAt[2] === 'review' ? (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term|group)=/.test(p)).join('&') : '';
     return {kind:'space', id:spaceAt[1], tab:spaceAt[2] || 'work', hash:'#space/' + spaceAt[1] + (spaceAt[2] === 'review' ? '/review' + (rest ? '?' + rest : '') : '')};
   }
   // All add-ons (ORCH-3903, pages/addons.js): every add-on, on ones with a live line, off ones with Turn on
@@ -673,7 +674,9 @@ function pulseNav(navLink) {
 }
 function liveNav(navLink) {
   const live = menuPages().find(a => a.page?.live_session === true);
-  return live ? navLink('#addon/' + encodeURIComponent(live.name), addonLabel(live), live.dashboard?.icon || live.icon || 'target', liveWorkingTail()) : null;
+  const link = live ? navLink('#addon/' + encodeURIComponent(live.name), addonLabel(live), live.dashboard?.icon || live.icon || 'target', liveWorkingTail()) : null;
+  link?.setAttribute?.('data-tab-twin', 'live');  // ORCH-4802: on a phone More leaves it out while Live is a tab
+  return link;
 }
 // Add-ons in the menu (ORCH-1184, D2 A; O-34): the ones the person keeps, in their order, then More (n) that unfolds
 // the rest in place. No row edits the list: each row can be dragged and has its own '…' (a snapshot shows plain rows).
@@ -727,19 +730,39 @@ function rulesNavRow(navLink) {
   if (snapshot || typeof RULES_PAGE_NAME !== 'string' || typeof rulesPage !== 'function') return null;
   return h('div', {className:'nav-row', 'data-key':'nav-row-rules'}, navLink('#rules', RULES_PAGE_NAME, 'shield'));
 }
-// Spaces in the menu under Home (ORCH-4224, D2): Spaces, then each open space by its icon and name, the shown one marked.
-// Shown with a core that knows spaces (state.spaces), never in a shared copy.
+// Spaces in the menu under Home (ORCH-4224, D2): Spaces, then the open spaces used last by icon and name, the shown one
+// marked. Shown with a core that knows spaces (state.spaces), never in a shared copy.
 // ORCH-4412: each Space shows its own number (its questions are not in the Review badge); a finished Space is not listed.
+// ORCH-6221: at most SPACES_IN_MENU rows; the Spaces page has all of them. What the other ones wait for stands on the
+// Spaces row, so no question goes unseen. Which were used last is kept in this browser; never opened: newest first.
+const NAV_SPACES = 'orch.nav.spaces', SPACES_IN_MENU = 3;
+function menuSpaces(open, here) {
+  let used = navList(NAV_SPACES) || [];
+  const shown = here.startsWith('#space/') ? here.slice('#space/'.length) : '';
+  if (used[0] !== shown && open.some(sp => sp.id === shown)) {
+    used = [shown, ...used.filter(id => id !== shown && open.some(sp => sp.id === id))];
+    navWrite(NAV_SPACES, JSON.stringify(used));
+  }
+  const rank = sp => { const at = used.indexOf(sp.id); return at < 0 ? used.length : at; };
+  return open.slice().reverse().sort((a, b) => rank(a) - rank(b)).slice(0, SPACES_IN_MENU);  // state.spaces is oldest first
+}
 function spacesNav(here, navLink) {
   if (snapshot || !Array.isArray(state?.spaces)) return null;
-  const list = state.spaces.filter(sp => sp && /^s_[a-z0-9]{6,16}$/.test(sp.id) && !sp.finished);
-  const item = sp => {
-    const n = typeof needsToday === 'function' ? needsToday(sp.id).count : 0, words = window.DashHelpers.needsYou(n);
-    return h('a', {className:'nav-item nav-sub-item', href:'#space/' + sp.id, 'aria-current':here === '#space/' + sp.id ? 'page' : null, 'aria-label':clean(sp.name) + (n ? ', ' + words : ''), 'data-key':'nav-space-' + sp.id},
-      h('span', {className:'nav-sub-ic', 'aria-hidden':'true'}, sp.icon || '•'), h('span', {className:'nav-label'}, clean(sp.name)),
-      n ? h('span', {className:'count', title:words, 'data-key':'nav-space-n-' + sp.id}, String(n)) : null);
+  const open = state.spaces.filter(sp => sp && /^s_[a-z0-9]{6,16}$/.test(sp.id) && !sp.finished);
+  const list = menuSpaces(open, here);
+  const waits = sp => typeof needsToday === 'function' ? needsToday(sp.id).count : 0;
+  const badge = (n, key) => {
+    const words = window.DashHelpers.needsYou(n);
+    return n ? h('span', {className:'count', title:words, 'aria-label':words, 'data-key':key}, String(n)) : null;
   };
-  return fragment(navLink('#spaces', 'Spaces', 'space'), list.length ? h('div', {className:'nav-sub', 'data-key':'nav-spaces'}, list.map(item)) : null);
+  const item = sp => {
+    const n = waits(sp), name = clean(sp.name);
+    return h('a', {className:'nav-item nav-sub-item', href:'#space/' + sp.id, title:name, 'aria-current':here === '#space/' + sp.id ? 'page' : null, 'aria-label':name + (n ? ', ' + window.DashHelpers.needsYou(n) : ''), 'data-key':'nav-space-' + sp.id},
+      h('span', {className:'nav-sub-ic', 'aria-hidden':'true'}, sp.icon || '•'), h('span', {className:'nav-label'}, name),
+      badge(n, 'nav-space-n-' + sp.id));
+  };
+  const hidden = open.filter(sp => !list.includes(sp)).reduce((sum, sp) => sum + waits(sp), 0);
+  return fragment(navLink('#spaces', 'Spaces', 'space', badge(hidden, 'nav-spaces-n')), list.length ? h('div', {className:'nav-sub', 'data-key':'nav-spaces'}, list.map(item)) : null);
 }
 let busyKey = '';  // the button that lost the keyboard while it saves (render gives it back)
 function render(arrived = new Set()) {
@@ -878,7 +901,11 @@ function render(arrived = new Set()) {
         {plain:!!host.closest('.ticket-page .next-question, .ticket-page .ticket-question'), compact, fill:host.dataset.fill === '1', row:compact ? host.closest('[data-need-row]') : undefined});
     }
   });
-  if (typeof mountHomeResult === 'function') main.querySelectorAll('[data-result]').forEach(host => { if (!mounts.has(host)) mountHomeResult(host); });
+  if (typeof mountHomeResult === 'function') main.querySelectorAll('[data-result]').forEach(host => {
+    const old = mounts.get(host);
+    if (old?.stale?.(reviewCardOf(host.dataset.result))) { old.destroy(); mounts.delete(host); }
+    if (!mounts.has(host)) mountHomeResult(host);
+  });
   const shown = shownAddon();
   if (shown) {
     if (activeAddon !== shown) startAddon(shown);
