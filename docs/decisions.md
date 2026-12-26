@@ -633,6 +633,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   bar is Needs you, Workspaces, Inbox (Tickets joined it with ORCH-5923). It lists every workspace's questions, then results to check, and questions are
   answered on the card. It replaces the Start tab (ORCH-3542 D1: pins and dashboard are a row on the workspace's
   screen; the phone no longer hides workspaces) and the filters of a long Workspaces list (ORCH-3434 B).
+- 2026-12-25 (ORCH-4228, owner pick A of three drafts): **Spaces on the phone sit inside their workspace.** The open
+  Spaces are the first group on a workspace's screen; one opens with Chat (its lead helper's one chat) and Needs you
+  (the open questions of its tickets) side by side. Only name, icon, goal, end date, counts and chat lines reach the
+  phone, never to-dos, notes or files, and only while the relay is turned on (`docs/spaces.md`, `relay-api.md`).
 - 2026-12-25 (ORCH-5921, owner): **the phone rings only for what needs the person, and for tickets they wrote in or
   started on the phone.** Those stay unread until seen; news end when the ticket is done and seen, 7 days after the last
   own line, or with one tap. Opening a ticket turns nothing on. Another finished ticket waits silently in the list.

@@ -188,3 +188,12 @@ seconds it reads "Computer not reachable" (warning colour), or "Computer not rea
 older page is shown. Info → Files lists every file of the ticket: the ones the phone may get download when tapped, the
 others (PDF, Office, zip, a file the secret check cannot read) show as a row with a computer icon, the name and "On the
 computer only. Open it on the dashboard." — never a download.
+
+## 25 Dec Spaces on the phone (ORCH-4228, owner pick A of three drafts)
+
+A workspace's open Spaces sit on top of its screen, before its chats: icon, name, what waits ("2 waiting", "3 helpers
+working", "Nothing waits", "Computer not reachable") and the goal. A Space opens with its goal and counts and two parts
+side by side: **Chat**, the one chat with its lead helper, with reports ("Finished") and the questions of its tickets as
+cards, and **Needs you**, the same cards as the Needs you place, only of this Space. "Write your own" goes to the message
+box of the Chat part. On Needs you a question names its Space instead of its key. To-dos, notes and files of a Space are
+not on the phone. A Space of an older workspace keeps its one row of questions among the chats.

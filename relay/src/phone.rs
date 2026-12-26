@@ -284,6 +284,8 @@ async fn workspaces(State(app): State<AppState>, h: HeaderMap) -> Res<Packed> {
             card["ticket_search"] = store::answers(&c, w, "find").into();
             // ORCH-3542: the Start tab: its dashboard address and what it pinned in Publish
             crate::pins::add_to_phone_card(&c, &app.key, &mut card);
+            // ORCH-4228: its open Spaces (name, goal, counts, chat)
+            crate::phonespaces::add_to_phone_card(&c, &app.key, &mut card);
             card["hidden"] = hidden.contains(w).into();
             items.push(card);
         }

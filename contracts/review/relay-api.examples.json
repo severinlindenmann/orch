@@ -580,6 +580,9 @@
             "pins": [
               {"kind": "app", "title": "Board", "url": "https://pub.example/a/board/"},
               {"kind": "file", "title": "Q3 report.pdf", "url": "https://pub.example/f/f_q3rep01#k=Kk0123456789abcdefghijklmnopqrstuvwxyzABCDE"}
+            ],
+            "spaces": [
+              {"id": "s_trip2027", "name": "World Trip 2027", "icon": "🌍", "goal": "Ten weeks, three continents", "ends": "2027-09-30", "open": 4, "done": 2, "working": 1, "chat": "t_lead01"}
             ]
           },
           {
@@ -620,6 +623,23 @@
         {"kind": "app", "title": "Board", "url": "https://pub.example/a/board/"},
         {"kind": "file", "title": "Q3 report.pdf", "url": "https://pub.example/f/f_q3rep01#k=Kk0123456789abcdefghijklmnopqrstuvwxyzABCDE"}
       ], "updated_at": "2026-12-09T10:00:00Z"}
+    }
+  },
+  {
+    "_note": "Workspace: its open Spaces for its phones (ORCH-4228). Replaces the whole list; [] clears it.",
+    "request": {
+      "method": "PUT",
+      "path": "/v1/me/spaces",
+      "headers": {"X-Orch-Workspace": "ws_pilatus001", "Authorization": "Bearer orn_V8bN2mQ5wE7rT1yU4iO6pA9sD3fG0hJ2kL5zX8cV1bN"},
+      "body": {"items": [
+        {"id": "s_trip2027", "name": "World Trip 2027", "icon": "🌍", "goal": "Ten weeks, three continents", "ends": "2027-09-30", "open": 4, "done": 2, "working": 1, "chat": "t_lead01"}
+      ]}
+    },
+    "response": {
+      "status": 200,
+      "body": {"items": [
+        {"id": "s_trip2027", "name": "World Trip 2027", "icon": "🌍", "goal": "Ten weeks, three continents", "ends": "2027-09-30", "open": 4, "done": 2, "working": 1, "chat": "t_lead01"}
+      ], "updated_at": "2026-12-25T10:00:00Z"}
     }
   },
   {

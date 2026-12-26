@@ -3577,6 +3577,7 @@ PHONE_ROUTES = [
     ("POST", r"/v1/phone/invitations/redeem", "redeem_request", {200: "redeem_response"}),
     ("POST", r"/v1/phone/transcribe(\?.*)?", None, {200: "transcribe_response"}),
     ("PUT", r"/v1/me/pins", "pins_put_request", {200: "pins_response"}),  # ORCH-3542 Start tab
+    ("PUT", r"/v1/me/spaces", "spaces_put_request", {200: "spaces_response"}),  # ORCH-4228 Spaces on the phone
 ]
 NEW_PHONE_PATHS = ["/v1/phone/blobs", "/v1/phone/speech/", "/v1/phone/settings", "/v1/phone/invitations/redeem", "/v1/phone/groups/"]
 _seen_new = set()

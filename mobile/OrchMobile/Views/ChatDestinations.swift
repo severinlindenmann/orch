@@ -16,7 +16,7 @@ extension View {
                 case .groupHistory: GroupHistoryView()
                 case .newChat: NewTopicScreen(workspaceId: nil)
                 case .newTopic(let ws): NewTopicScreen(workspaceId: ws)
-                case .space(let ws, let id): SpaceQuestionsView(workspaceId: ws, spaceId: id)
+                case .space(let ws, let id): SpaceView(workspaceId: ws, spaceId: id)
                 }
             }.toolbar({ if case .group = route { return Visibility.hidden }; return Visibility.visible }(), for: .navigationBar)
             .toolbar(.hidden, for: .tabBar)  // ORCH-3542: inside a chat the composer has the whole bottom

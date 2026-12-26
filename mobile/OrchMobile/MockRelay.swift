@@ -155,6 +155,9 @@ actor MockRelay: RelayAPI {
             #endif
             all.append(GroupMock.question(at: Self.now()))
         }
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "mockSpaces") { all += SpaceMock.questions; updateLog += SpaceMock.updates }
+        #endif
         if UserDefaults.standard.bool(forKey: "mockMemo") { received.append(Self.memo) }
         if UserDefaults.standard.bool(forKey: "mockLong") { received.append(Self.longReport) }   // draft A Details shots (ORCH-2537)
         if let state = UserDefaults.standard.string(forKey: "mockToolAlert") { received.append(Self.toolAlert(state)) }
@@ -706,6 +709,9 @@ actor MockRelay: RelayAPI {
         for (id, name) in names.sorted(by: { $0.key < $1.key }) where !list.contains(where: { $0.id == id }) {
             list.append(Workspace(id: id, name: name, description: "", tags: [], online: true, lastSeen: Self.now(), openQuestions: open(id)))
         }
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "mockSpaces") { list[0].spaces = SpaceMock.spaces; list[0].lastSeen = Self.now() }
+        #endif
         if let run = UserDefaults.standard.string(forKey: "mockRun") {
             list[0].online = run == "on"; list[0].lastSeen = V2.now(Date().addingTimeInterval(run == "on" ? 0 : -1800))
         }

@@ -71,6 +71,12 @@ Only the key, title, state and time of a hit leave the computer; Chat and other 
 of a found ticket comes when you open it. This needs a current orch on the computer and a current relay; the phone says
 which one is too old.
 
+## Spaces on your phone
+
+The phone app lists the open [Spaces](spaces.md) of each workspace with their name, goal and how much is open and done.
+Open one to read the chat with its lead helper, write to it, and answer what waits for you. To-dos, notes and files of
+a Space stay on your computer. Nothing is sent while the relay is off.
+
 ## Updates on your phone
 
 While an agent works, it can send short updates for a ticket: `orch relay send ph_... "Report is ready" --update result --ticket <id>`.

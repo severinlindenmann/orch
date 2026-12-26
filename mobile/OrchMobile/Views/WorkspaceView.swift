@@ -42,9 +42,13 @@ struct WorkspaceView: View {
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             }
+            let spaces = summary?.workspace.spaces ?? []
+            if !spaces.isEmpty { SpacesBlock(workspaceId: workspaceId, spaces: spaces) }
             Section {
+                if !spaces.isEmpty { SpacesBlock.heading("Chats") }
                 if parts?.general ?? true { generalRow }
-                ForEach(SpaceQuestionRules.rows(model.questions, answers: model.answers, workspace: workspaceId)) {
+                ForEach(SpaceQuestionRules.rows(model.questions, answers: model.answers, workspace: workspaceId)
+                    .filter { row in !spaces.contains { $0.id == row.space.id } }) {
                     SpaceQuestionsRow(workspaceId: workspaceId, row: $0)
                 }
                 ForEach(topics) { topic in topicRow(topic) }
