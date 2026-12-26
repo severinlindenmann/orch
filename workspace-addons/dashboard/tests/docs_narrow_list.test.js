@@ -104,3 +104,10 @@ test('a resize before the app script has run is no error', () => {
   assert.doesNotThrow(() => heard.resize());
   assert.doesNotThrow(() => heard['orch:page-room']());
 });
+
+test('the wide map says once how to turn a part on, not one sentence per part that is off (ORCH-5393)', () => {
+  const map = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/docs.js'), 'utf8');
+  assert.match(map, /const offNote = of\('addon'\)\.some\(/);
+  assert.match(map, /A part marked Off is not turned on here\. Turn it on in <a href=/);
+  assert.doesNotMatch(map, /is off\. Turn it on in Settings to use it\./);
+});

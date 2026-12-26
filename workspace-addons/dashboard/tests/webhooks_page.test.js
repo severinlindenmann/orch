@@ -222,11 +222,28 @@ test('the heading has Ask a helper to make one when the page is not empty', () =
   assert.match(text(ask), /Ask a helper to make one/);
 });
 
+test('relay never connected: one step, the Relay page, no warning and nothing to ask a helper', () => {
+  const c = ctx(); c.whUi.data = {relay:'not-connected', outgoing_shown:false, incoming:[], outgoing:[], calls:[], held:[]};
+  const p = page(c);
+  const empty = walk(p, x => x.tag === 'pageempty')[0];
+  assert.equal(empty.attrs.title, 'Connect the relay to use webhooks');
+  assert.equal(empty.attrs.step.href, '#addon/relay');
+  assert.equal(walk(p, x => x.tag === 'notice').length, 0);
+  assert.equal(walk(p, x => x.attrs?.['data-key'] === 'wh-ask').length, 0);
+});
+
 test('relay offline: the notice, and the local calls still show', () => {
   const c = ctx(); const d = sample(); d.relay = 'offline'; c.whUi.data = d;
   const n = walk(page(c), x => x.tag === 'notice')[0];
   assert.equal(text(n), 'The relay could not be reached. These are the last lists it gave.');
   assert.equal(byClass(page(c), 'rlog-item').length > 0, true);
+});
+
+test('relay not connected with calls from before: the notice has the one step', () => {
+  const c = ctx(); const d = sample(); d.relay = 'not-connected'; c.whUi.data = d;
+  const n = walk(page(c), x => x.tag === 'notice')[0];
+  assert.equal(n.attrs.dataKey, 'wh-not-connected');
+  assert.equal(n.attrs.action.attrs.href, '#addon/relay');
 });
 
 test('Going out not shown by the relay: no outgoing rows and one line under the list', () => {

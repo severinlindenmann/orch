@@ -21,11 +21,14 @@ module.exports = {
     const result = idOf(orchAsPerson('ticket', 'new', 'Walk list: print the invitations'));
     orchAsPerson('ticket', 'status', result, 'review');
     orchAsPerson('ticket', 'status', kids[0], 'active');  // a sub-ticket in another status group than its epic
+    const later = idOf(orch('ticket', 'new', 'Walk list: send the thank-you cards'));
+    orch('wait', later, '--until', new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 19) + 'Z');  // Waiting: only a folded line in it
     await page.setViewportSize({ width: 1440, height: 900 });
     await open('#tickets?layout=list');
     await until(s => [epic, ...kids, asked, result].every(id => (s.tickets || []).some(t => t.id === id)), 'the seeded tickets');
     await reload();
-    const rows = () => page.locator('table tr[data-key^="tree-"]').count();
+    // the tickets and the folded lines inside Waiting and Built (ORCH-4985): a group may hold only such lines
+    const rows = () => page.locator('table tr[data-key^="tree-"], table tr.part-row').count();
     const row = id => page.locator(`table tr[data-key="tree-${id}"]`);
     // A group draws its first 20 rows and the next ones once its "Loading more…" mark scrolls into view. On a busy
     // shared server earlier click-throughs leave many newer tickets, so a seeded row can sit below the cut (ORCH-2883):

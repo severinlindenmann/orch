@@ -13,7 +13,7 @@ use unicode_normalization::UnicodeNormalization;
 pub const SCHEMA_V2: &str = "orch.msg/2";
 /// Values that decide a request or command (§6.2).
 pub const SETTLED: [&str; 5] = ["answered", "allowed", "refused", "expired", "taken_back"];
-pub const COMMANDS: [&str; 3] = ["open_chat", "make_ticket", "start_ticket"];
+pub const COMMANDS: [&str; 4] = ["open_chat", "make_ticket", "start_ticket", "stop_ticket"];
 
 static SCHEMA: OnceLock<jsonschema::JSONSchema> = OnceLock::new();
 
@@ -288,14 +288,14 @@ pub fn canonical(v: &Value) -> String {
     out
 }
 
-/// §5.3: SHA-256 of the canonical JSON of `{subtype, target, chat, title, task, ticket, members, limits}`.
+/// §5.3: SHA-256 of the canonical JSON of `{subtype, target, chat, title, task, ticket, members, limits, run}`.
 pub fn ms_params_sha(m: &Value) -> String {
     let c = &m["command"];
     let mut p = Map::new();
     p.insert("subtype".into(), m["subtype"].clone());
     p.insert("target".into(), c["target"].clone());
     p.insert("chat".into(), m["chat"].clone());
-    for k in ["title", "task", "ticket", "members", "limits"] {
+    for k in ["title", "task", "ticket", "members", "limits", "run"] {
         if let Some(x) = c.get(k) {
             p.insert(k.into(), x.clone());
         }
@@ -422,6 +422,9 @@ pub fn ms_authorize(c: &Value) -> String {
     }
     let kind = sender_kind(sender);
     let to = s(m, "to");
+    if acts.contains(&"stop_ticket") && kind != "ph" {
+        return "refused_pair".into(); // only a person's own device stops a helper (ORCH-5928)
+    }
     for a in &acts {
         match kind {
             "ws" => {
@@ -466,6 +469,15 @@ pub fn ms_authorize(c: &Value) -> String {
     }
     if has(cmd, "expires_at") && s(cmd, "expires_at") <= now {
         return "refused_expired".into();
+    }
+    if s(m, "subtype") == "stop_ticket" {
+        // never a card, never an Always: who may start work there may stop it. The relay does not know who may
+        // (`may_start` absent): the workspace decides.
+        return if c["may_start"] == json!(false) {
+            "refused_right".into()
+        } else {
+            "run".into()
+        };
     }
     let fits = |list: &Value| {
         list.as_array()
@@ -556,6 +568,14 @@ pub fn ms_state_writer(c: &Value) -> &'static str {
                 return "unknown_ticket";
             }
             if s(known, "owner") == who && who == s(&m["ticket"], "owner") {
+                "ok"
+            } else {
+                "not_owner"
+            }
+        }
+        // the workspace a phone asked answers about its own tickets (ORCH-5923)
+        "found" => {
+            if crate::fanout::is_ws(who) && who == s(m, "from") {
                 "ok"
             } else {
                 "not_owner"
@@ -1201,13 +1221,14 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-const ACTIONS: [&str; 6] = [
+const ACTIONS: [&str; 7] = [
     "message",
     "files",
     "request",
     "open_chat",
     "make_ticket",
     "start_ticket",
+    "stop_ticket",
 ];
 
 /// `msg: {versions: [1, 2], actions: [...]}` (§7.2): what a workspace or phone reads. Returns the checked value.
@@ -1433,6 +1454,27 @@ pub fn push_form(m: &Value) -> Option<Value> {
         q["envelope"] = m["envelope"].clone();
     }
     Some(q)
+}
+
+/// ORCH-5809: a message that says more than its summary still shows its words: the workspace seals a copy of
+/// them alone (msgsig.md "Push copy", purpose `push`) and sends it as `push_envelope`. It rides as the push's
+/// envelope only when its bytes say exactly what the relay reads from the message itself, so no detail and no
+/// link beyond the summary reaches Apple. The phone checks the envelope.
+pub fn add_push_copy(q: &mut Value, m: &Value, copy: Option<&Value>) {
+    let Some(copy) = copy else { return };
+    if !m["envelope"].is_object() || q.get("envelope").is_some() {
+        return;
+    }
+    let mut want = json!({"schema": "orch.push/1", "id": m["id"], "from": m["from"],
+        "created_at": m["created_at"], "kind": m["kind"], "summary": m["summary"]});
+    if let Some(t) = m["body"]["update"]["title"].as_str() {
+        want["update_title"] = t.into();
+    }
+    let said = crate::phone::envelope_bytes(copy)
+        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok());
+    if said == Some(want) {
+        q["envelope"] = copy.clone();
+    }
 }
 
 /// The message says nothing beyond its summary that a push may not carry (§4.6). An allowlist: the routing

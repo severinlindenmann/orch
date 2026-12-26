@@ -20,6 +20,7 @@ use std::path::Path as FsPath;
 
 pub const MAX_ARCHIVE: i64 = 50 * 1024 * 1024;
 const PER_DAY: i64 = 20;
+const ADMIN_PAGE: i64 = 500;
 const COLS: &str = "id,ref,from_ws,from_name,created_at,shared_at,status,taken_by,taken_by_name,files,attachments,size,sha256,data";
 
 pub fn router() -> Router<AppState> {
@@ -459,11 +460,34 @@ fn readers(c: &Connection) -> Res<Vec<String>> {
         .collect::<Result<_, _>>()?)
 }
 
-async fn admin_list(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
+/// The newest first (by arrival), 500 a page; `next` goes on where this page ends (ORCH-5668).
+async fn admin_list(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Res<Json<Value>> {
     auth::admin(&app, &h)?;
+    let after = match q.get("after").filter(|a| !a.is_empty()) {
+        Some(a) => {
+            decode_cursor(a).ok_or_else(|| invalid("`after` must be the `next` of a page."))?
+        }
+        None => i64::MAX,
+    };
     let c = app.db.lock().unwrap();
+    let mut rows: Vec<(i64, Value)> = c
+        .prepare(&format!(
+            "SELECT {COLS},rowid FROM problems WHERE rowid<?1 ORDER BY rowid DESC LIMIT ?2"
+        ))?
+        .query_map([after, ADMIN_PAGE + 1], |r| {
+            Ok((r.get(14)?, problem(&app.key, r, false)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    let more = rows.len() as i64 > ADMIN_PAGE;
+    rows.truncate(ADMIN_PAGE as usize);
+    let next = rows.last().filter(|_| more).map(|r| encode_cursor(r.0));
+    let items: Vec<Value> = rows.into_iter().map(|r| r.1).collect();
     Ok(Json(
-        json!({"items": many(&c, &app.key, None, 500)?, "readers": readers(&c)?}),
+        json!({"items": items, "next": next, "readers": readers(&c)?}),
     ))
 }
 

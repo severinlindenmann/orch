@@ -475,8 +475,6 @@ def test_copy_make_makes_one_project_copy_on_its_own_branch(ws):
     assert _start(ws, t)[0] == ws  # the next start still works in the workspace
     with pytest.raises(worktrees.Refused, match="not one of"):
         worktrees.make_project_copy(ws, t, "notes")
-    with pytest.raises(worktrees.Refused, match="no copy folder yet"):
-        worktrees.make_project_copy(ws, ws.tids[1], "app")
     # closed with nothing to lose: the project copy and the copy folder go
     tickets.set_status(ws, t, "dropped", "human:test")
     worktrees.sweep(ws)
@@ -504,7 +502,7 @@ def test_a_copy_folder_with_other_files_is_kept(ws):
     assert (group / "mine.txt").is_file() and any("other files" in n for n in notes)
 
 
-def test_copies_off_or_together_alone_make_nothing(ws):
+def test_copies_off_makes_nothing_and_together_alone_only_the_empty_folder(ws):
     t = ws.tids[0]
     config.set_copies_mode(ws, "off")
     assert _start(ws, t)[0] == ws and worktrees.group_for(ws, t) is None
@@ -512,7 +510,9 @@ def test_copies_off_or_together_alone_make_nothing(ws):
     with pytest.raises(worktrees.Refused, match="turned off"):
         worktrees.make_project_copy(ws, t, "app")
     config.set_copies_mode(ws, "together")
-    assert _start(ws, t)[0] == ws and worktrees.group_for(ws, t) is None
+    assert _start(ws, t)[0] == ws
+    group = worktrees.group_for(ws, t)
+    assert group is not None and list(group.iterdir()) == [] and worktrees.count(ws) == 0
 
 
 def test_a_linked_copy_folder_is_never_handed_to_the_tool(ws, tmp_path):
@@ -606,3 +606,34 @@ def test_copy_make_alone_on_a_ticket_without_a_copy_says_where_to_work(ws):
     _start(ws, t)
     with pytest.raises(worktrees.Refused, match="in its own folder"):
         worktrees.make_project_copy(ws, t, "app")
+
+
+def test_a_helper_that_started_alone_gets_a_copy_once_another_one_works_here(ws, monkeypatch):
+    """ORCH-6084: the start made no folder for a lone helper, so copy make said "start the helper again" for
+    good once a second helper had arrived."""
+    config.set_copies_mode(ws, "together")
+    t = ws.tids[0]
+    _start(ws, t)
+    monkeypatch.setattr(worktrees.sharedfolder, "alive_in", lambda *a, **k: [{"ticket": ws.tids[1]}])
+    folder, made, _ = worktrees.make_project_copy(ws, t, "app")
+    assert made and folder == worktrees.group_for(ws, t) / "app"
+
+
+def test_at_the_limit_copy_make_says_the_limit(ws, monkeypatch):
+    """ORCH-6084: with every copy taken the start made no folder, and the limit message was never reached."""
+    a, b = ws.tids
+    monkeypatch.setattr(config, "copies_max", lambda root: 1)
+    _start(ws, a)
+    worktrees.make_project_copy(ws, a, "app")
+    _start(ws, b)
+    assert worktrees.group_for(ws, b) is not None  # the tool may write it once a place is free
+    with pytest.raises(worktrees.Refused, match="the most at once"):
+        worktrees.make_project_copy(ws, b, "app")
+
+
+def test_copy_make_makes_a_missing_folder_for_a_helper_that_kept_running(ws):
+    t = ws.tids[0]
+    _start(ws, t)
+    worktrees.path_for(addons.workspace_id(ws), t).rmdir()
+    folder, made, _ = worktrees.make_project_copy(ws, t, "app")
+    assert made and folder == worktrees.group_for(ws, t) / "app"

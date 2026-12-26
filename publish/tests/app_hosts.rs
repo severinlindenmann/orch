@@ -132,6 +132,9 @@ async fn static_app_on_its_own_host_has_no_sandbox_and_nothing_of_publish() {
     assert_eq!(r.status, 307);
     assert_eq!(r.headers["location"], format!("https://{HOST}/x/y?q=1"));
     assert_eq!(r.headers["cache-control"], "no-store");
+    // an open app on the internet never had a secret address: a `~` path is its own and stays (ORCH-5616)
+    let r = call(&t.public, "GET", "/a/site/~x/page", &[], vec![]).await;
+    assert_eq!(r.headers["location"], format!("https://{HOST}/~x/page"));
     // escapes stay escapes (a %3F is not a query, a %23 not a fragment)
     let r = call(&t.public, "GET", "/a/site/a%3Fb%23c%25d%C3%A4", &[], vec![]).await;
     assert_eq!(
@@ -362,4 +365,118 @@ async fn proxied_app_on_its_own_host_keeps_its_cookies_and_service_worker() {
     assert_eq!(h["authorization"], "Bearer gps_k3y");
     // the backend sees the path without any prefix
     assert!(h.get("host").is_some());
+}
+
+/// ORCH-5025: `/_/style.css` on an app's host belongs to the app (404 here), so publish's own notice pages take the
+/// sheet from the publish address, and their CSP names that one file.
+#[tokio::test]
+async fn notice_pages_on_an_apps_host_take_the_style_from_the_publish_address() {
+    let (t, ws) = with_host("site").await;
+    let sheet = format!("{}/_/style.css", t.st.cfg.public_origin());
+    let styled = |r: &Resp, status: u16| {
+        assert_eq!(r.status, status, "{}", r.text());
+        assert!(
+            r.text()
+                .contains(&format!("rel=\"stylesheet\" href=\"{sheet}\"")),
+            "{}",
+            r.text()
+        );
+        let c = csp(r);
+        assert_eq!(c.len(), 1);
+        assert!(c[0].contains(&format!("style-src {sheet};")), "{c:?}");
+        assert!(c[0].contains("script-src 'self';"), "{c:?}");
+    };
+    // no app there yet, then a private one, then a paused one
+    styled(&on_host(&t, "GET", "/", &[]).await, 404);
+    let r = deploy(
+        &t,
+        &ws,
+        "site",
+        &[("app.toml", STATIC_TOML), ("index.html", "x")],
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let private = on_host(&t, "GET", "/", &[]).await;
+    styled(&private, 401);
+    assert_eq!(private.headers["cache-control"], "private, no-store");
+    assert_eq!(private.headers["x-frame-options"], "DENY");
+    // the host itself still answers nothing of publish, and the sheet is there on the publish address
+    assert_ne!(
+        on_host(&t, "GET", "/_/style.css", &[]).await.headers["content-type"],
+        "text/css; charset=utf-8"
+    );
+    assert_eq!(
+        call(&t.public, "GET", "/_/style.css", &[], vec![])
+            .await
+            .status,
+        200
+    );
+    // on the publish address the page keeps its own relative link and CSP
+    let r = call(&t.public, "GET", "/a/nothing/", &[], vec![]).await;
+    assert!(r.text().contains("href=\"/_/style.css\""));
+    assert!(csp(&r)[0].contains("style-src 'self';"));
+}
+
+const PATH_APP: &str = r#"import os
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = self.path.encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a):
+        pass
+HTTPServer(("127.0.0.1", int(os.environ["PORT"])), H).serve_forever()
+"#;
+
+/// ORCH-5616: only the right view link is orch's; any other `token` parameter is the app's own.
+#[tokio::test]
+async fn private_app_on_its_own_host_keeps_its_own_token_parameter() {
+    let (t, ws) = with_host("trip").await;
+    let toml = py_toml("trip", "");
+    let d = deploy(
+        &t,
+        &ws,
+        "trip",
+        &[("app.toml", &toml), ("main.py", PATH_APP)],
+        "?days=7",
+    )
+    .await;
+    assert_eq!(d.status, 200, "{}", d.text());
+    let tok = d.json()["view_token"].as_str().unwrap().to_string();
+    // the right view link is redeemed: cookie set, only that parameter leaves the address
+    let r = on_host(&t, "GET", &format!("/page?token=abc&token={tok}&x=1"), &[]).await;
+    assert_eq!(r.status, 302);
+    assert_eq!(
+        r.headers["location"],
+        format!("https://{HOST}/page?token=abc&x=1")
+    );
+    let set = r.headers["set-cookie"].to_str().unwrap().to_string();
+    assert!(set.starts_with("orch_app="), "{set}");
+    let c = set.split(';').next().unwrap().to_string();
+    // signed in: the app's own `token` parameter reaches the app unchanged
+    let r = on_host(&t, "GET", "/page?token=abc&x=1", &[("cookie", &c)]).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.text(), "/page?token=abc&x=1");
+    // and so does a path of its own that starts with `~`
+    let r = on_host(&t, "GET", "/~me/page", &[("cookie", &c)]).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.text(), "/~me/page");
+    // not signed in: a wrong word there opens nothing
+    for cookie in [None, Some("orch_app=00")] {
+        let h: Vec<(&str, &str)> = cookie.iter().map(|c| ("cookie", *c)).collect();
+        for uri in ["/page?token=abc", "/~me/page"] {
+            let r = on_host(&t, "GET", uri, &h).await;
+            assert_eq!(r.status, 401, "{uri} {cookie:?}");
+            assert!(r.text().contains("This app is private"));
+        }
+    }
+    // signed in and the right view link again: still redeemed, never passed on to the app
+    let r = on_host(&t, "GET", &format!("/page?token={tok}"), &[("cookie", &c)]).await;
+    assert_eq!(r.status, 302);
+    assert_eq!(r.headers["location"], format!("https://{HOST}/page"));
+    assert!(r.headers.get("set-cookie").is_some());
 }

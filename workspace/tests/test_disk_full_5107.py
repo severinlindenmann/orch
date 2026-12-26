@@ -103,3 +103,10 @@ def test_only_a_full_disk_counts():
     windows.winerror = 112
     assert disk_full(_full("x")) and disk_full(windows)
     assert disk_full(OSError(errno.EACCES, "no")) is None and disk_full(ValueError("x")) is None
+
+
+def test_no_folder_for_temporary_files_is_a_sentence_too():
+    """On a full disk Python finds no temp folder and says "not found" (errno 2), as `orch run start` did."""
+    e = FileNotFoundError(errno.ENOENT, "No usable temporary directory found in ['/tmp', '/x']")
+    assert "The disk is probably full" in str(disk_full(e))
+    assert disk_full(FileNotFoundError(errno.ENOENT, "No such file or directory", "x")) is None

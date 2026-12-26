@@ -20,7 +20,7 @@ const BUSY = 'This computer is busy: new helpers wait.';
 function page(needs = []) {
   const sent = [];
   const c = vm.createContext({h, snapshot:false, state:{needs}, window:{DashHelpers:H}, iconEl:() => null, fragment:(...k) => h('f', {}, ...k),
-    array:v => Array.isArray(v) ? v : [], settingsBusy:new Set(), settingsPending:new Map(), settingsSaving:() => null,
+    array:v => Array.isArray(v) ? v : [], settingsBusy:new Set(), settingsPending:new Map(), settingsSaving:() => null, neverMoreRow:() => null,
     settingsText:(tag, a, t) => h(tag, a, t), sent});
   vm.runInContext(read('queue.js') + '\nqueueSet = (id, v) => { sent.push([id, v]); };', c);
   vm.runInContext(read('settings-limits.js'), c);

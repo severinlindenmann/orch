@@ -102,7 +102,7 @@ $ orch check add <id> "Export the file"
 $ orch run start <id>
 $ orch run status <id>
 $ orch run attach <id>  # skip
-$ orch run interrupt <id>
+$ orch run interrupt <id>  # skip
 $ orch run stop <id>
 ```
 
@@ -148,6 +148,12 @@ asking a password).
 Without Focus, and for agents that cannot run live, `run start` runs the task once and stops when the agent exits:
 you see its steps in its output file (`.orch/run/logs/<id>-<run>.log`), and `orch run attach` says so instead of
 opening a screen.
+
+When tmux is updated while helpers run, their terminal server goes on with the old program, and macOS may no longer let
+anything started in it read the workspace folder. orch looks before each live start: a server whose program was removed
+or replaced, or that cannot read the folder, gets no new helper. The next one starts in a fresh server, the helpers in
+the old one keep running, and the old one ends with the last of them. `orch doctor` names an old server that still runs.
+A live start that dies at once says so right away; what its terminal showed last is in `.orch/run/logs/<run>-start.log`.
 
 Windows needs nothing extra: it has no tmux, so orch runs the live session in its own terminal there (built on the
 Windows pseudo console, in Windows 10 from version 1809 and Windows 11). It works like the tmux one: Focus shows the

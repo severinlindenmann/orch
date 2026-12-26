@@ -180,6 +180,141 @@ def test_local_status_not_posted_opens_no_group_and_tries_again(ws):
     assert "could not be posted" in rows[1]["why"]
 
 
+def phone() -> dict:
+    return {"files": ("mobile/App.swift",)}
+
+
+def test_local_keeps_what_only_github_checks_in_groups_of_their_own(ws):
+    """ORCH-1124, 25 Dec: 8 of 8 groups went to GitHub, each because of a phone or server change of some members."""
+    _set(ws, group_check="local", overlap=False)
+    localcheck.keep_pattern(ws, r"^(mobile/|relay/)")
+    _add(ws, 1, 2, 3, 4)
+    gh, git = StatusHub({1: phone(), 2: {}, 3: phone(), 4: {}}), BuiltGit()
+    r, _ = make(ws, gh, git)
+    seen: list = []
+    fake_check(r, git, seen=seen)
+    r.run()
+    assert list(gh.groups.values()) == [[1, 3], [2, 4]]  # the first in line goes first, whatever its kind
+    assert seen == [[2, 4]]  # the phone group never started the local check
+    assert localcheck.LOCAL_LINE not in gh.bodies[0] and localcheck.LOCAL_LINE in gh.bodies[1]
+    assert set(states(ws).values()) == {"merged"}
+    s = localcheck.summary(ws)["local"]
+    assert (s["groups"], s["merged"], s["github_only"], s["fell_back"]) == (1, 1, 1, 0)
+
+
+@pytest.mark.parametrize("mode", ["github", "shadow"])
+def test_kinds_share_a_group_when_github_decides(ws, mode):
+    _set(ws, group_check=mode)
+    localcheck.keep_pattern(ws, r"^mobile/")
+    _add(ws, 1, 2)
+    gh, git = StatusHub({1: phone(), 2: {}}), BuiltGit()
+    r, _ = make(ws, gh, git)
+    fake_check(r, git)
+    r.run()
+    assert list(gh.groups.values()) == [[1, 2]]
+
+
+def _handoff(r, git, files, seen):
+    """A local check that sends a group to GitHub while it holds a pull request of `files`' owners."""
+
+    def local_check(repo, sha, on, labels="", **how):
+        nums = list(git.last)
+        seen.append(nums)
+        if 1 in nums:
+            line = localcheck.GITHUB_ONLY + "the group runs the Windows parts"
+            return localcheck.Result(localcheck.BROKEN, 5.0, line, github_files=files)
+        return localcheck.Result(localcheck.GREEN, 120.0, "the local check passed in 120s")
+
+    r.local_check = local_check
+
+
+def test_a_handoff_sets_its_cause_apart_and_checks_the_others_here(ws):
+    """The Windows parts depend on the lines, not the path: only the check finds them. The others go on at once."""
+    _set(ws, group_check="local", overlap=False)
+    _add(ws, 1, 2, 3)
+    gh, git = StatusHub({1: {"files": ("src/runs.py",)}, 2: {}, 3: {}}), BuiltGit()
+    r, _ = make(ws, gh, git)
+    seen: list = []
+    _handoff(r, git, ["src/runs.py"], seen)
+    r.run()
+    assert seen == [[1, 2, 3], [2, 3]]  # number 1 is known now: its own group starts no local check
+    assert [r["mode"] for r in localcheck.rows(ws)] == ["apart", "local", "local"]
+    assert list(gh.groups.values()) == [[2, 3], [1]]
+    assert localcheck.LOCAL_LINE in gh.bodies[0] and localcheck.LOCAL_LINE not in gh.bodies[1]
+    assert set(states(ws).values()) == {"merged"}
+
+
+def test_the_next_group_on_top_of_a_running_one_is_of_one_kind_too(ws):
+    _set(ws, group_check="local")
+    localcheck.keep_pattern(ws, "^mobile/")
+    _add(ws, 1, 2, 3)
+    gh = StatusHub({1: {}, 2: phone(), 3: {}})
+    r, _ = make(ws, gh, BuiltGit())
+    lead = runner.Lead(localcheck.REPO, "develop", url(500), "f" * 40, threading.Event())
+    assert [e["number"] for e in r.next_batch(follow=lead)] == [1, 3]
+    assert [e["number"] for e in r.next_batch(follow=lead)] == [2]
+
+
+def test_one_only_github_can_check_is_never_merged_on_its_own_checks_alone(ws):
+    _set(ws, group_check="local")
+    localcheck.keep_pattern(ws, "^mobile/")
+    _add(ws, 1)
+    gh = StatusHub({1: {**phone(), "fresh": True}})  # develop changed none of its files: else merged directly
+    r, _ = make(ws, gh, BuiltGit())
+    r.run()
+    assert list(gh.groups.values()) == [[1]] and gh.direct == [] and states(ws) == {1: "merged"}
+
+
+def test_a_new_commit_is_asked_again(ws):
+    r, _ = make(ws, StatusHub({1: {}}), BuiltGit())
+    _set(ws, group_check="local")
+    row = {"repo": localcheck.REPO, "github_head": "a"}
+    assert r.github_only(row, {"headRefOid": "a"}, None)
+    assert not r.github_only(row, {"headRefOid": "b", "files": [{"path": "x.py"}]}, None)
+
+
+@pytest.mark.parametrize("files", [[], ["src/app.py"], ["not/of/anyone.py"]])
+def test_a_handoff_that_names_nobody_or_everybody_sends_the_whole_group(ws, files):
+    _set(ws, group_check="local")
+    _add(ws, 1, 2)
+    gh, git = StatusHub({1: {}, 2: {}}), BuiltGit()  # both change src/app.py
+    r, _ = make(ws, gh, git)
+    seen: list = []
+    _handoff(r, git, files, seen)
+    r.run()
+    assert seen == [[1, 2]] and list(gh.groups.values()) == [[1, 2]]
+    assert localcheck.LOCAL_LINE not in gh.bodies[0]
+
+
+def test_the_kept_paths_survive_a_bad_or_empty_pattern(ws):
+    assert localcheck.github_paths(ws) is None
+    localcheck.keep_pattern(ws, "^mobile/")
+    for bad in ("", "("):
+        localcheck.keep_pattern(ws, bad)
+        assert localcheck.github_paths(ws).pattern == "^mobile/"
+    f = localcheck._pattern_file(ws)
+    os.utime(f, (time.time() - localcheck.PATTERN_SECS - 60,) * 2)
+    assert (
+        localcheck.github_paths(ws) is None
+    )  # too old: asked again, so one that matches too much never stays
+    localcheck.keep_pattern(ws, "^mobile/")
+    assert localcheck.github_paths(ws).pattern == "^mobile/"
+    assert [x.name for x in f.parent.iterdir() if x.name.startswith(".github-only-")] == []
+    f.write_text("", encoding="utf-8")
+    assert localcheck.github_paths(ws) is None  # never one that matches every path
+
+
+def test_the_check_command_tells_what_only_github_checks(ws, check_repo):
+    git, heads = _copy(ws, check_repo)
+    code = "import json, os; open(os.environ['ORCH_CHECK_GITHUB_ONLY'], 'w').write({}); raise SystemExit(2)"
+    told = 'json.dumps({"pattern": "^relay/", "files": ["relay/a.rs", 3]})'
+    res = localcheck.run(git, heads["1"], heads["base"], _cmd(code.format(told)))
+    assert res.pattern == "^relay/" and res.github_files == ["relay/a.rs"]
+    for bad in ("'no json'", "'[1]'", '\'{"files": 1, "pattern": 2}\''):
+        res = localcheck.run(git, heads["1"], heads["base"], _cmd(code.format(bad)))
+        assert res.verdict == localcheck.BROKEN and res.pattern == "" and res.github_files == []
+
+
 def test_a_ci_change_is_checked_on_github_even_when_local(ws):
     _set(ws, group_check="local")
     _add(ws, 1)

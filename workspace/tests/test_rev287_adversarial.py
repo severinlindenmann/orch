@@ -165,7 +165,7 @@ def test_settle_under_lock_sees_a_run_that_claimed_meanwhile(proj, run, monkeypa
     def still():
         calls.append(1)
         runs.claim(proj, tid, "human:t", "fake", "oneshot", pid=os.getpid()) if len(calls) == 1 else None
-        return runs.running(proj, tid)
+        return runs.snapshot(proj, tid).held
 
     assert tickets.agent_stopped(proj, tid, "orch", still) is False
     assert tickets.load(proj, tid)["status"] == "active"

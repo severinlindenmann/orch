@@ -45,12 +45,6 @@ class CreditUse:
     note: str | None = None  # plain words when the number is missing
 
 
-def subscription_reader(name: str):
-    from . import cswap
-
-    return {"cswap": cswap}.get(name)
-
-
 def credit_reader(name: str):
     from . import credit
 
