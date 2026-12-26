@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from .runfiles import is_link
+from orch.runfiles import is_link
 
 HELPERS_DIR = "From helpers"
 _MAX_BYTES = 1024 * 1024

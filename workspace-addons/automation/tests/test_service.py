@@ -149,7 +149,7 @@ def test_data_folder_symlink_is_refused(ws, tmp_path):
 
 def test_command_line_must_name_exactly_this_folder(ws, kills, monkeypatch):
     """--dir /x/ws must not match a scheduler of /x/ws2 (or any longer path)."""
-    from orch_automation import runfiles
+    from orch import runfiles
 
     root = str(ws.resolve())
     assert runfiles.runs_args(

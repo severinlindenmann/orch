@@ -2,16 +2,18 @@
 // its state and who can open it. In its Settings the person opens it up (no private link), saves, and sees that
 // after a reload; turns the link back on, makes a new private link (confirms), restarts it, stops it, and deletes
 // it (confirms) and sees it gone after a reload. Nothing leaves this computer.
+const fs = require('node:fs');
 const path = require('node:path');
 
 module.exports = {
   name: 'Publish: an app on the page, its settings, restart, stop, delete',
   covers: ['app.set', 'app.restart', 'app.stop', 'app.delete', 'app.pin', 'app.unpin'],
-  async run({ page, open, reload, act, must, text, orch, standins, home, until, viewHas, addonOff }) {
+  async run({ page, open, reload, act, must, text, orch, standins, home, workspace, until, viewHas, addonOff }) {
     const p = standins.publish;
     orch('addon', 'add', 'publish', '--yes');
     orch('publish', 'connect', p.url, '--workspace', p.workspace, '--token', p.token);
-    const folder = path.join(home, 'lunch-poll');
+    // In the workspace: the test home is under ~/.orch-test, a hidden folder, and publish refuses those.
+    const folder = path.join(workspace, 'lunch-poll');
     orch('publish', 'new', 'static', folder);
     orch('publish', 'app', folder);
     await open('#home');
@@ -86,6 +88,7 @@ module.exports = {
     await reload();
     await page.getByRole('button', { name: 'Share a file' }).waitFor({ timeout: 30000 });
     must(!(await more().count()), 'the app is still listed after Delete and a reload');
+    fs.rmSync(folder, { recursive: true, force: true });   // the workspace as it was
     await addonOff('publish');   // off again, as the next click-through expects
   },
 };

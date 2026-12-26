@@ -126,19 +126,19 @@ def test_only_the_relay_itself_can_say_that_a_text_did_not_arrive(proj, run, rel
     assert not [h for h in _history(proj, tid) if "Not delivered" in h]
 
 
-def test_a_no_passes_their_request_to_chat_with_the_same_care(proj, run, rel):
+def test_answer_only_keeps_the_same_care_for_their_request(proj, run, rel):
     _partner(rel)
     connect(run, rel)
     rel.inbox.append(msg("m_part000000000003", "text", {"text": "Please send the price list"}))
     run("relay", "inbox")
     tid = relay.pickups(proj)[0]["ticket"]
     q = tickets.load(proj, tid)["questions"][0]
-    tickets.answer(proj, tid, q["id"], relay.REQUEST_NO, "human:tester", "cli")
+    tickets.answer(proj, tid, q["id"], relay.REQUEST_ANSWER, "human:tester", "cli")
     relay.apply_request_answers(proj)
-    said = _words(proj, tickets.general_id(proj))
-    assert f"A request from another company's workspace ({PEER}) arrived" in said
+    said = _words(proj, tid)
+    assert f"A message from another company's workspace ({PEER}) arrived" in said
     assert f"> From: {NAME}\n> Please send the price list" in said and said.count(NAME) == 1
-    assert "They are outside your person's company" in said
+    assert "They are outside your person's company" in said and "orch relay draft" in said
 
 
 def test_a_sender_the_list_does_not_have_gets_the_warning_too(proj, run, rel):
