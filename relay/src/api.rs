@@ -1151,6 +1151,10 @@ async fn get_blob(
         .map_err(|_| not_found("No such file."))?;
     let plain = crypto::open_in_place(&app.key, &id, raw)
         .ok_or_else(|| internal("blob does not decrypt"))?;
+    // an Inbox file gives its room back; a mark that cannot be written never stops the download
+    if let Err(e) = crate::webhooks::mark_fetched(&app.db.lock().unwrap(), &id, now()) {
+        tracing::warn!("Inbox file {id} not marked as fetched: {e}");
+    }
     let size = plain.len().to_string();
     Ok((
         [

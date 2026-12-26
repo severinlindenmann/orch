@@ -362,8 +362,8 @@ One JSON line per decision, schema `orch.sorted/1`:
 - **Plain file:** appends under `.orch/inbox/sorted/.lock`; a line cut by a crash is skipped by readers and the next
   line starts fresh. Writing the list never blocks the message: a failed write only misses that line.
 - **Read:** `orch chat sorted [words] [--from <id or name>] [--ticket <key|id|chat>] [--source <source>] [--since
-  YYYY-MM-DD] [--limit N] [--json]`: every item once, newest first, the current decision with `came_at` (first
-  decision) and `earlier` (the decisions before). The Chat helper may run it (read only). `--json` is the shape a
+  YYYY-MM-DD] [--limit N] [--json]`: every item once, newest first, the current decision with `came_at` (when
+  it arrived) and `earlier` (the decisions before). The Chat helper may run it (read only). `--json` is the shape a
   later Chat stream or page reads.
 
 ### Guesses (ORCH-3059, suggest only)
@@ -503,7 +503,10 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
 - **Items and groups:** each file is one item and the words are one more, all with one `batch` (`b_…`) per drop; a
   group's parts can still be picked one by one. The item id is a content hash (`m_` + 16 hex of source, sender and
   content), so a retry (also the phone's) stays one item, and a dropped item that is on a ticket stays there. A person's
-  own drop of something in the bin takes it out again, in the new group (ORCH-5453).
+  own drop of something in the bin takes it out again, in the new group (ORCH-5453), and so does the same thing sent
+  again from outside (ORCH-5465): it arrives anew (a second `route` line; `came_at` is that time, so an outside item
+  has its 14 days again and counts for the sender's day). The same relay message once more (same `batch`) is a retry
+  and leaves the bin alone.
 - **Files** are kept byte for byte, with their metadata (owner 11 Dec, ORCH-3998), in
   `.orch/inbox/files/<item>/<name>` (under the gitignored `.orch/inbox/`); the words in `.orch/inbox/drops/<item>.json`
   (`type: "drop"`, `body: {batch, text}` or `{batch, name, size, mime}`; a folder of its own, so the relay's
