@@ -84,7 +84,7 @@ module.exports = {
       must(pop.y >= b.y + b.height - 1 && pop.y <= b.y + b.height + 16, `at ${width} px the Filter menu is not under its button: menu top ${Math.round(pop.y)}, button bottom ${Math.round(b.y + b.height)}`);
       const t = await tick.boundingBox();
       must(t.x >= 0 && t.x + t.width <= width, `at ${width} px the tick Space tickets is off the screen: ${Math.round(t.x)} px`);
-      await shot('show-menu-phone-' + width);
+      await shot('filter-menu-phone-' + width);
       // it moves with its button when the page is scrolled
       await page.setViewportSize({ width, height: 420 });
       await page.evaluate(() => window.scrollBy(0, 60));
