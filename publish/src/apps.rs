@@ -1827,16 +1827,17 @@ async fn handle_inner(st: State, name: String, req: Request) -> Response {
                 .as_deref()
                 .is_some_and(|h| util::ct_eq(&util::sha256_hex(t), h))
         };
+        // only the right view link is orch's: any other `token` parameter belongs to the app and is
+        // judged by the cookie below (ORCH-5616)
+        let view_link = |p: &str| p.strip_prefix("token=").is_some_and(ok);
         let qtoken = query
             .split('&')
-            .find_map(|p| p.strip_prefix("token="))
-            .map(str::to_string);
-        // only the app's own view link counts: any other `token=` is a parameter of the app's page (a reset or
-        // invite link) and goes on to the cookie check below
-        if let Some(t) = qtoken.filter(|t| ok(t)) {
+            .find(|p| view_link(p))
+            .and_then(|p| p.strip_prefix("token="));
+        if let Some(t) = qtoken {
             let rest_q: Vec<&str> = query
                 .split('&')
-                .filter(|p| !p.starts_with("token=") && !p.is_empty())
+                .filter(|p| !view_link(p) && !p.is_empty())
                 .collect();
             let loc = format!(
                 "/a/{name}/~{cap}/{rest}{}",
@@ -1943,8 +1944,9 @@ fn moved_to_own_host(st: &State, name: &str, req: &Request) -> Option<Response> 
         .strip_prefix("/a/")
         .and_then(|r| r.find('/').map(|i| &r[i + 1..]))
         .unwrap_or("");
-    // an open app needs no secret address on its own host: an old `~<cap>` address moves to the plain path
-    let after = if app.public && after.starts_with('~') {
+    // an open app needs no secret address on its own host: an old `~<cap>` address moves to the plain path.
+    // Only on the private network did an open app have one; on the internet a `~` path is the app's own
+    let after = if app.public && capped(&app) && after.starts_with('~') {
         after.find('/').map_or("", |i| &after[i + 1..])
     } else {
         after
@@ -2143,33 +2145,33 @@ async fn host_inner(
             .iter()
             .any(|c| util::ct_eq(c, &cap));
         // a view token in the address or an old `~<cap>` address: keep it in a host-only cookie and
-        // move to the clean address (temporary, not cached, no referrer)
+        // move to the clean address (temporary, not cached, no referrer). Only the right one is orch's:
+        // any other `token` parameter or `~` path belongs to the app and is judged by the cookie below
+        // (ORCH-5616)
         let mut redeem = false;
         if let Some((c, inner)) = split_cap(&rest) {
-            if !util::ct_eq(c, &cap) {
-                return private_page();
+            if util::ct_eq(c, &cap) {
+                redeem = true;
+                rest = inner.to_string();
             }
-            redeem = true;
-            rest = inner.to_string();
         }
-        // only the app's own view link is taken out of the address: any other `token=` is a parameter of the
-        // app's page (a reset or invite link), kept for the app; it opens nothing (cookie check below)
-        let link = query
-            .split('&')
-            .find_map(|p| p.strip_prefix("token="))
-            .is_some_and(|t| {
+        let view_link = |p: &str| {
+            p.strip_prefix("token=").is_some_and(|t| {
                 app.view_token_hash
                     .as_deref()
                     .is_some_and(|h| util::ct_eq(&util::sha256_hex(t), h))
-            });
-        redeem |= link;
+            })
+        };
+        if query.split('&').any(view_link) {
+            redeem = true;
+        }
         if redeem {
             if req.method() != axum::http::Method::GET && req.method() != axum::http::Method::HEAD {
                 return private_page();
             }
             let rest_q: Vec<&str> = query
                 .split('&')
-                .filter(|p| !(link && p.starts_with("token=")) && !p.is_empty())
+                .filter(|p| !view_link(p) && !p.is_empty())
                 .collect();
             // absolute on the app's own host: a path such as `//elsewhere` stays a path here
             let loc = format!(

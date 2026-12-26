@@ -259,7 +259,8 @@ On its host name the app gets every path (nothing of publish itself answers ther
   and never an `orch_` name; `Clear-Site-Data` is dropped (it reaches every `*.severin.io` name); other headers pass;
 - a private app (view link) keeps its link: the view token or an old `~<key>` address is turned into a host-only
   `orch_app` cookie (HttpOnly, SameSite=Lax, Secure on https) and the browser moves to the clean address; a new view
-  link logs everyone out. orch cookies never reach the app; `Authorization` passes as before (Bearer only, no orch keys);
+  link logs everyone out. Only the right view link is taken: any other `token` parameter or `~` path is the app's own
+  and reaches it unchanged for a signed-in visitor. orch cookies never reach the app; `Authorization` passes as before (Bearer only, no orch keys);
 - `/a/<name>/...` on the shared address answers `307` to `https://<host>/...` (path and query kept, not cached).
 
 Outside the server: a DNS record for the name pointing at the publish server, and a Caddy site that proxies it to the
