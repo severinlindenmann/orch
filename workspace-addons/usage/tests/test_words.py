@@ -69,7 +69,7 @@ def test_help_has_one_line_per_command(capsys):
     [
         (
             ["seen", "nonsense"],
-            '"nonsense" is not a warning here. Use one of: all-at-limit, switch-failed, runs-out.',
+            '"nonsense" is not a warning here. Use one of: all-at-limit, switch-failed, runs-out, lapses.',
         ),
         (["frob"], '"frob" is not an orch usage command. Run orch usage --help.'),
         (["limit"], "missing account, value"),

@@ -114,8 +114,9 @@ def is_own(root: Path, name: str) -> bool:
     return addons.NAME_RE.match(name) is not None and name in names(root)
 
 
-def check_light(m: dict, name: str, base: Path) -> None:
-    """The light kind's own rules on top of parse_manifest."""
+def check_light(m: dict, name: str, base: Path, *, words: bool = True) -> None:
+    """The light kind's own rules on top of parse_manifest. words=False: the template's words may still be
+    there (a try of the fresh template)."""
     if m["name"] != name:
         raise Refused(
             f"The folder is called {name} but its {addons.MANIFEST} says "
@@ -140,7 +141,7 @@ def check_light(m: dict, name: str, base: Path) -> None:
         for k, v in (("description", m["description"]), *(m.get("about") or {}).items())
         if _template_words(v)
     ]
-    if left:
+    if words and left:
         raise Refused(f"Write its own words in {', '.join(left)}: it still has the template's.")
     for k, what in NOT_LIGHT_TRUE.items():
         if m.get(k) is True:
@@ -156,7 +157,7 @@ def _template_words(v: object) -> bool:
     return isinstance(v, str) and any(w.lower() in v.lower() for w in TEMPLATE_WORDS)
 
 
-def read_folder(root: Path, name: str) -> tuple[dict, dict[str, bytes], str]:
+def read_folder(root: Path, name: str, *, words: bool = True) -> tuple[dict, dict[str, bytes], str]:
     """(manifest, files, content hash) of the live folder. Refused when it is not a valid light add-on."""
     base = folder(root, name)
     if not (base / addons.MANIFEST).is_file():
@@ -166,7 +167,7 @@ def read_folder(root: Path, name: str) -> tuple[dict, dict[str, bytes], str]:
         m = addons.parse_manifest(base / addons.MANIFEST)
     except Refused as e:
         raise Refused(f"{name}: {e}".replace("Refused: ", "")) from None
-    check_light(m, name, base)
+    check_light(m, name, base, words=words)
     return m, files, addonsnap.tree_hash(files)
 
 
@@ -632,7 +633,7 @@ def env_for(root: Path, name: str) -> dict[str, str]:
 def try_run(root: Path, name: str, argv: list[str]) -> dict:
     """Run the LIVE folder's main.py once (for the helper who writes it): {exit, stdout, stderr, view_ok}.
     Turns nothing on; the output of a Home card, a ticket panel or the page is checked against the blocks."""
-    m, files, _h = read_folder(root, name)
+    m, files, _h = read_folder(root, name, words=False)
     cmd = [sys.executable, "-I", str(folder(root, name) / RUN_FILE), *argv]
     try:
         r = subprocess.run(
@@ -654,6 +655,10 @@ def try_run(root: Path, name: str, argv: list[str]) -> dict:
             "problem": f"it did not answer within {TRY_TIMEOUT} seconds",
         }
     out = {"exit": r.returncode, "stdout": r.stdout[-8000:], "stderr": r.stderr[-4000:]}
+    if r.returncode == 2 and not r.stdout.strip():
+        # a refusal says its words on stdout; argparse's usage error (an unknown command) only on stderr
+        out["problem"] = "it did not take this command (exit 2 and no answer): check its name and arguments"
+        return out
     place_args = [list(c["args"]) for c in m.get("home_card") or []] + [
         [x for x in p["args"] if x != "{ticket}"] for p in m.get("ticket_panel") or []
     ]
@@ -859,6 +864,14 @@ def _view_check(
 # ---------------------------------------------------------------- orch addon new
 
 
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _toml(text: str) -> str:
+    """A TOML string with its quotes: JSON's escapes are TOML's too (control characters are refused)."""
+    return json.dumps(text, ensure_ascii=False)
+
+
 def _title(name: str, title: str | None) -> str:
     t = (title or name.replace("-", " ")).strip()
     return t[:1].upper() + t[1:24]
@@ -880,7 +893,7 @@ def scaffold(
         )
     if name in addons.SHIPPED_ADDONS or name in addons.CORE_ADDONS:
         raise Refused(f"{name} is the name of an add-on of orch. Pick another name.")
-    if title is not None and not addons._text_ok(title, 24):
+    if title is not None and (not addons._text_ok(title, 24) or CONTROL.search(title)):
         raise Refused("The title is at most 24 plain characters.")
     if template is not None and template not in addontemplates.NAMES:
         raise Refused(f"There is no template {plain(template)}. Pick one: {', '.join(addontemplates.NAMES)}.")
@@ -897,7 +910,11 @@ def scaffold(
         skill_line = from_skill
     t = _title(name, title)
     files = {
-        addons.MANIFEST: _MANIFEST.format(name=name, title=t),
+        addons.MANIFEST: _MANIFEST.format(
+            name=name,
+            title=_toml(t),
+            description=_toml(f"{t}: say in one sentence what it shows or does."),
+        ),
         **addontemplates.files(template or addontemplates.DEFAULT, name, t, skill_line or "none"),
         "skill/SKILL.md": _SKILL.format(
             name=name,
@@ -931,7 +948,7 @@ schema = "orch.addon/1"
 orch_api = 1
 name = "{name}"
 version = "0.1.0"
-description = "{title}: say in one sentence what it shows or does."
+description = {description}
 run = "main"
 skill = "skill"
 
@@ -942,7 +959,7 @@ until = "Say what helpers cannot do while it is off"
 
 # Its page in the dashboard: drawn from the blocks `orch {name} view --json` prints.
 [dashboard]
-label = "{title}"
+label = {title}
 icon = "box"
 order = 80
 
@@ -954,7 +971,7 @@ network = []
 # A card on Home, drawn from the blocks `orch {name} card --json` prints (stat, list, chart, chips, table,
 # headline, meter, board).
 [[home_card]]
-title = "{title}"
+title = {title}
 args = ["card", "--json"]
 size = "wide"
 refresh = 120

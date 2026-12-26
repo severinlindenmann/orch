@@ -23,7 +23,7 @@ class Refused(Exception):
     pass
 
 
-SCRIPT_OR_AGENT = "A repeat runs either a script or an agent, and a script never gets its own sub-tickets."
+SCRIPT_OR_AGENT = "A repeat runs either a script or a helper, and a script never gets its own sub-tickets."
 
 
 def find_workspace(start: Path) -> Path | None:
@@ -77,6 +77,8 @@ def describe(root: Path) -> list[dict]:
             )
         s = (t.get("ext") or {}).get("automation") or {}
         if s.get("recurring") is True and s.get("cron"):
+            # the zone the scheduler reads it in (loop.tz_of): its own, else the workspace's, else UTC
+            tz = plain.zone(plain.repeat_zone(root, s))
             if s.get("paused") is True:  # switched off: listed, no next time
                 rows.append(
                     {
@@ -87,12 +89,12 @@ def describe(root: Path) -> list[dict]:
                         "cron": s["cron"],
                         "at": None,
                         "off": True,
-                        "when": cron_human(s["cron"], plain.zone(s.get("tz"))),
+                        "when": cron_human(s["cron"], tz),
                     }
                 )
                 continue
             for n, c in sorted(group_of(t).items()):  # each script of a group on its own plan
-                nx = next_after(c, datetime.now(UTC), plain.zone(s.get("tz")))
+                nx = next_after(c, datetime.now(UTC), tz)
                 gat = fmt(nx) if nx else None
                 rows.append(
                     {
@@ -103,11 +105,11 @@ def describe(root: Path) -> list[dict]:
                         "script": n,
                         "cron": c,
                         "at": gat,
-                        "when": cron_human(c, plain.zone(s.get("tz"))),
+                        "when": cron_human(c, tz),
                         "local": local_text(gat),
                     }
                 )
-            nxt = next_after(s["cron"], datetime.now(UTC), plain.zone(s.get("tz")))
+            nxt = next_after(s["cron"], datetime.now(UTC), tz)
             at = fmt(nxt) if nxt else state.get(t["id"], {}).get("next_run")
             rows.append(
                 {
@@ -117,7 +119,7 @@ def describe(root: Path) -> list[dict]:
                     "kind": "repeat",
                     "cron": s["cron"],
                     "at": at,
-                    "when": cron_human(s["cron"], plain.zone(s.get("tz"))),
+                    "when": cron_human(s["cron"], tz),
                     "local": local_text(at),
                     **({"group": sorted(group_of(t))} if group_of(t) else {}),
                 }
@@ -210,7 +212,7 @@ def repeat(
     if agent:
         remove.append("script")  # an agent again instead of a script
         if not orchcli.AGENT_RE.match(agent):
-            raise Refused("The agent name may only have a-z, 0-9 and -. It names an agent (orch agents).")
+            raise Refused("The helper name may only have a-z, 0-9 and -. See the names: orch agents")
         changes["agent"] = agent
     if each_run:
         changes["each_run"] = "sub-ticket"
@@ -295,7 +297,7 @@ def main(argv: list[str] | None = None) -> int:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true")
     r = sub.add_parser("run", parents=[common], help="run in the foreground")
-    r.add_argument("--once", action="store_true", help="one pass, wait for the agents, then stop")
+    r.add_argument("--once", action="store_true", help="one pass, wait for the helpers, then stop")
     sub.add_parser("start", parents=[common], help="run in the background")
     sub.add_parser("stop", parents=[common], help="stop the background run")
     sub.add_parser("status", parents=[common], help="is it running? (exit 0 when running, 1 when stopped)")
@@ -307,7 +309,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     rp.add_argument("ticket")
     rp.add_argument("when", nargs="?", help=f"for example: {plain.EXAMPLES}")
-    rp.add_argument("--agent", help="name of the agent for this repeat")
+    rp.add_argument("--agent", help="name of the helper for this repeat (see orch agents)")
     rp.add_argument("--tz", help="time zone of the times (default: this computer's, e.g. Europe/Zurich)")
     rp.add_argument(
         "--each-run", choices=("sub-ticket",), help="give every run its own sub-ticket (daily or slower)"
@@ -315,7 +317,7 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument(
         "--script",
         action="append",
-        help="run this script (orch automation script list) instead of an agent; give it more than once for a group, "
+        help="run this script (orch automation script list) instead of a helper; give it more than once for a group, "
         'each as name or "name=every 15 minutes" (its own plan)',
     )
     rp.add_argument(
@@ -332,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
     al.add_argument("ticket")
     al.add_argument("--key", required=True, help="the key the refusal on the ticket shows")
     sc = sub.add_parser(
-        "script", parents=[common], help="commands a repeat can run instead of an agent (this computer only)"
+        "script", parents=[common], help="commands a repeat can run instead of a helper (this computer only)"
     )
     scs = sc.add_subparsers(dest="script_cmd", required=True)
     sa = scs.add_parser(
@@ -588,7 +590,7 @@ def _run(args, root: Path) -> int:
         elif res["recurring"]:
             text = f"{args.ticket} repeats: {cron_human(res['cron'], plain.zone(res['tz']), local=plain.zone(res['tz']))} ({res['tz']})."
             if res.get("script"):
-                text += f" Each time it runs the script {res['script']}, no agent."
+                text += f" Each time it runs the script {res['script']}, no helper."
             for name, rule in sorted((res.get("group") or {}).items()):
                 text += f"\n  {name}: {cron_human(rule, plain.zone(res['tz']), local=plain.zone(res['tz']))}"
             if res.get("when_changed"):

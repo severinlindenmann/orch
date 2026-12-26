@@ -14,7 +14,7 @@ const SH_TABS = ['home', 'rules', 'limits', 'safety', 'notify', 'agent', 'copies
 const SH_PAGES = {
   agent:['Your helper', 'Which program does the work and what it needs.'],
   rules:['What helpers may do', 'What a helper does without asking, and when it asks you first.'],
-  limits:['Limits', 'Every cap in one place: money, helpers at once, tickets per day.'],
+  limits:['Limits', 'Every cap in one place: helpers, money, this computer.'],
   safety:['Safety rules', 'What no helper may ever touch, whatever else you allow.'],
   notify:['Notifications', 'What your phone is told about, and quiet hours.'],
   copies:['Working copies', 'Several helpers at once, each in its own copy of your folder.'],
@@ -305,6 +305,13 @@ async function ownSend(args, key, name) {
   if (!res.ok) ownError[name] = res.text || 'That did not work. Nothing was changed.';
   return res.ok ? res.state?.addon_link?.card || null : null;
 }
+// The open row's card, read once. One read at a time: a row opened meanwhile is read right after.
+async function ownRead(name) {
+  const c = await ownSend({do:'own_read', name}, 'read:' + name, name);
+  if (c) ownCards[name] = c;
+  if (shOpen !== name && ownUnread(shOpen)) await ownRead(shOpen);
+}
+const ownUnread = name => !!name && !ownCards[name] && !ownError[name] && ['new', 'changed'].includes(array(state?.settings?.addons).find(a => a.name === name)?.own?.state);
 async function ownClick(el) {
   const what = el.dataset.ownAct, name = el.dataset.name;
   if (ownBusy) return;
@@ -312,8 +319,7 @@ async function ownClick(el) {
   if (what === 'open') {
     shOpen = name; render();
     document.querySelector('[data-key="settings-row-' + name + '"]')?.scrollIntoView?.({block:'start'});
-    const c = await ownSend({do:'own_read', name}, 'read:' + name, name);
-    if (c) ownCards[name] = c;
+    await ownRead(name);
   } else if (what === 'on' && ownCards[name]) {
     const c = ownCards[name], done = await ownSend({do:'own_on', name, expect:c.hash}, 'on:' + name, name);
     if (done) { delete ownCards[name]; window.orch.toast(c.title + ' is on. Its card is on Home.', 'ok'); }
@@ -329,7 +335,10 @@ async function ownOpenCard(name) {
 if (typeof document === 'object' && document?.addEventListener) {
   document.addEventListener('click', e => { const el = e.target?.closest?.('[data-own-act]'); if (el && !el.disabled) { e.preventDefault(); ownClick(el); } });
 }
-function settingsAddonOpen(name) { shOpen = shOpen === name ? null : name; render(); }
+function settingsAddonOpen(name) {
+  shOpen = shOpen === name ? null : name; render();
+  if (shOpen && !ownBusy && !snapshot && ownUnread(shOpen)) ownRead(shOpen).then(render);  // as its Turn on button (ORCH-5239)
+}
 if (typeof document === 'object' && document?.addEventListener) document.addEventListener('input', e => {
   if (!e.target?.matches?.('[data-settings-find]')) return;
   shQuery = String(e.target.value || '');

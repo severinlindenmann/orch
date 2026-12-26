@@ -994,6 +994,8 @@ def run(root: Path, dry_run: bool = False, facts_of=None) -> dict:
             and not (ok_now and not mine.get("ok"))
         ):
             continue  # nothing changed since (ticket, kinds, switches); an ok since: look again
+        if not history.status_here(root, t):
+            continue  # ORCH-5310: sync put it in Review: it waits for the person, no line, no helper
         if autoreview.held(root, t):  # the owner undid a Reviewer verdict: theirs now, not even a line
             if not dry_run:
                 state[tid] = {**mine, "rev": t.get("revision"), "kinds": kinds, "mode": now_mode}
@@ -1144,8 +1146,8 @@ def routine(root: Path, ticket: dict, q: dict, now: float | None = None) -> tupl
         return False, "a Chat question"
     if q.get("answer") is not None or q.get("taken_back") is not None:
         return False, "already settled"
-    if q.get("owner_only"):  # ORCH-425: the owner undid the Reviewer's answer
-        return False, "you took it back from the Reviewer"
+    if q.get("owner_only"):  # ORCH-425: the owner undid the Reviewer's answer; ORCH-5363: asked so
+        return False, "only you answer it"
     if ownerpick.is_draft_card(q):  # ORCH-582
         return False, "a draft for you to pick"
     if q.get("card") is not None or q.get("action") is not None:
@@ -1169,6 +1171,7 @@ def routine(root: Path, ticket: dict, q: dict, now: float | None = None) -> tupl
 
 
 QUOTE_STALE = "the person's words it quotes changed since: they answer it themselves"
+NOT_ASKED_HERE = "it was not asked like this on this computer"  # ORCH-5310: it came through sync
 
 
 def quote_stale(root: Path, ticket: dict, q: dict) -> bool:
@@ -1192,6 +1195,8 @@ def answer_routine(root: Path, dry_run: bool = False, now: float | None = None) 
             ok, why = routine(root, t, q, now)
             if ok and quote_stale(root, t, q):
                 ok, why = False, QUOTE_STALE
+            if ok and not history.shown_here(root, t, q):
+                ok, why = False, NOT_ASKED_HERE
             row = {"ticket": t["id"], "key": t.get("key") or t["id"], "question": q["id"], "routine": ok,
                    "why": why, "answer": q.get("recommended") if ok else None, "done": False}  # fmt: skip
             if ok and not dry_run:
@@ -1370,7 +1375,7 @@ def accepted(root: Path, since: str, only: str | None = None) -> list[dict]:
             else:
                 row.update(back=True, why=plain_verdict(txt[len(prefix) :]))
                 last = newest.get("ticket") is h
-                if last and t.get("status") in ("ready", "open") and not runs.running(root, t["id"]):
+                if last and t.get("status") in ("ready", "open") and not runs.snapshot(root, t["id"]).held:
                     row["undo"] = "back"
                 row["undone"] = last and t.get("status") == "review" and any("send-back" in u for u in undone)
             out.append(row)

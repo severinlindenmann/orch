@@ -242,7 +242,7 @@ def _start(root: Path, t: dict, by: str, line: str, extra: dict | None = None) -
 
     tid = t["id"]
     rec = runs.read(root, tid)
-    if not extra and rec and runs.state(rec) == "alive":
+    if not extra and runs.snapshot(root, rec=rec).alive:
         raise Refused("A helper works on this ticket now. Send it a message, or wait until it stops.")
     if sum(1 for r in _list(root, tid) if r.get("state") == "running") >= JOBS_AT_ONCE:
         raise Refused(f"{JOBS_AT_ONCE} commands of this ticket still run. Wait for one to end, or stop it.")

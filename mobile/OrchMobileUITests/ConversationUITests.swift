@@ -6,7 +6,7 @@ final class ConversationUITests: XCTestCase {
 
     private func launch(_ extra: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-fakeVoice", "YES"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-fakeVoice", "YES"] + extra
         app.launch()
         // -openChat lands on the workspace page (General row + topics): open General when that is what we asked for.
         if !extra.contains("-openTicket"), let g = Optional(app.buttons["general-ws_pilatus001"]), g.waitForExistence(timeout: 15) { g.tap() }
@@ -41,7 +41,7 @@ final class ConversationUITests: XCTestCase {
         app.terminate()
 
         let again = XCUIApplication()
-        again.launchArguments += ["-relayMode", "mock", "-seedPaired", "YES", "-fakeVoice", "YES", "-openChat", "ws_pilatus001"]
+        again.launchArguments += ["-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-fakeVoice", "YES", "-openChat", "ws_pilatus001"]
         again.launch()
         let general = again.buttons["general-ws_pilatus001"]
         if general.waitForExistence(timeout: 15) { general.tap() }

@@ -167,6 +167,17 @@ def test_app_link(tmp_path: Path) -> None:
     assert " " not in link and "Über" not in link
 
 
+def test_app_link_writes_a_space_as_percent_20(tmp_path: Path) -> None:
+    """Obsidian's address needs %20 for a space (obsidian.md/help/uri); "+" is not a space there, and every
+    note a helper wrote is in "From helpers"."""
+    (tmp_path / ".obsidian").mkdir()
+    put(tmp_path, f"{HELPERS_DIR}/Plan A+B")
+    link = Vault(tmp_path).app_link(f"{HELPERS_DIR}/Plan A+B")
+    assert link is not None
+    assert "file=From%20helpers%2FPlan%20A%2BB" in link
+    assert "+" not in link
+
+
 def test_missing_folder_and_size_limits(tmp_path: Path) -> None:
     with pytest.raises(Refused, match="existing folder"):
         Vault(tmp_path / "missing")

@@ -18,18 +18,29 @@ class Node_ {
 }
 
 const ORDER = 't_abc1234';
-function kit({embedded = true, answer} = {}) {
-  const posted = [], hear = [], later = [];
+// `after`: the dashboard answers that many milliseconds later, on a fake clock that `advance` moves.
+function kit({embedded = true, answer, after = 0} = {}) {
+  const posted = [], hear = [], later = [], timers = [];
+  let now = 0;
+  const advance = ms => {
+    for (const end = now + ms; ;) {
+      const next = timers.filter(t => t.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!next) { now = end; return; }
+      timers.splice(timers.indexOf(next), 1); now = next.at; next.f();
+    }
+  };
+  const tell = m => hear.forEach(f => f({source: win, origin: 'http://x', data: {id: m.id, ...answer}}));
   const win = {addEventListener: (t, f) => { if (t === 'message') hear.push(f); }, OrchFrame: {url: u => u, chan: 'c1'}};
   win.parent = win;
   win.top = embedded ? {} : win;
-  win.postMessage = m => { posted.push(m); hear.forEach(f => f({source: win, origin: 'http://x', data: {id: m.id, ...answer}})); };
+  win.postMessage = m => { posted.push(m); if (after) timers.push({at: now + after, f: () => tell(m)}); else tell(m); };
   const doc = {documentElement: {dataset: {prefix: '/a/factory'}}, getElementById: () => new Node_('div'), createElement: t => new Node_(t), createTextNode: t => t};
   const head = js.slice(js.indexOf("'use strict';") + 13, js.indexOf('  function stopPage('));
   const make = new Function('window', 'document', 'location', 'setTimeout', 'clearTimeout', 'render', head + '\nreturn {draftState: o => group(\'stack\', ...draftState(o))};');
   const drawn = [];
-  const {draftState} = make(win, doc, {origin: 'http://x', hash: ''}, (f, ms) => { if (ms === 8000) later.push(f); return 0; }, () => {}, quiet => drawn.push(quiet));
-  return {draftState, posted, later, drawn};
+  const {draftState} = make(win, doc, {origin: 'http://x', hash: ''}, (f, ms) => { const t = {at: now + ms, f}; if (ms === 8000) later.push(f); else timers.push(t); return t; },
+    t => { if (timers.includes(t)) timers.splice(timers.indexOf(t), 1); }, quiet => drawn.push(quiet));
+  return {draftState, posted, later, drawn, advance};
 }
 const buttons = n => n.all(x => x.tag === 'button');
 
@@ -58,6 +69,42 @@ test('a start that is refused says why and can be pressed again; one in line say
   box = k.draftState({id: ORDER, needs_helper: true});
   await buttons(box)[0].click();
   assert.match(box.words(), /waits in line for a free place/);
+});
+
+// ORCH-5398: the dashboard gives the start 180 seconds (a slow computer waits for the copy step's lock); the page
+// gave up after 120 and threw the later answer away.
+test('a start the dashboard answers after 170 seconds is never called failed, and then says it is starting', async () => {
+  const tick = () => new Promise(r => setImmediate(r));
+  const k = kit({answer: {type: 'orch.run.done', ticket: ORDER, queued: false}, after: 170000});
+  const box = k.draftState({id: ORDER, needs_helper: true});
+  const clicked = buttons(box)[0].click();
+  for (let s = 0; s < 169; s += 1) {
+    k.advance(1000); await tick();
+    assert.doesNotMatch(box.words(), /did not start/);
+    assert.match(box.words(), /Starting your helper…/);
+    assert.equal(buttons(box)[0].disabled, true);
+  }
+  k.advance(1000); await clicked;
+  assert.match(box.words(), /Your helper is starting\./);
+  assert.doesNotMatch(box.words(), /did not start/);
+  assert.equal(k.posted.length, 1);
+});
+
+test('a slow start that fails still says why, and a dashboard that never answers ends with Try again', async () => {
+  let k = kit({answer: {type: 'orch.run.failed', error: 'No place is free for a helper.'}, after: 170000});
+  let box = k.draftState({id: ORDER, needs_helper: true});
+  let clicked = buttons(box)[0].click();
+  k.advance(170000); await clicked;
+  assert.match(box.words(), /No place is free for a helper\./);
+  assert.equal(buttons(box)[0].disabled, false);
+  k = kit({answer: {type: 'orch.other'}, after: 1});  // an older dashboard: no answer the page knows
+  box = k.draftState({id: ORDER, needs_helper: true});
+  clicked = buttons(box)[0].click();
+  k.advance(180000);
+  assert.doesNotMatch(box.words(), /did not start/);  // not before the dashboard's own 180 seconds are over
+  k.advance(60000); await clicked;
+  assert.match(box.words(), /Your helper did not start\. Try again\./);
+  assert.equal(buttons(box)[0].disabled, false);
 });
 
 test('a working or waiting helper has no button, and outside the dashboard the ticket is linked', () => {

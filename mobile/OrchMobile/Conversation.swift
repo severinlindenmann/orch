@@ -314,7 +314,7 @@ enum ConversationBuilder {
             if p.tickets[t.workspace + "|" + id] == nil { p.tickets[t.workspace + "|" + id] = t }
             p.workspaceTickets[t.workspace, default: []].append(t)
         }
-        for c in d.commands { p.commands[V2Place.conversation(c, workspaces: p.known), default: []].append(c) }
+        for c in d.commands where !c.isStop { p.commands[V2Place.conversation(c, workspaces: p.known), default: []].append(c) }
         for r in d.requests { p.requests[V2Place.conversation(r.message, workspaces: p.known), default: []].append(r) }
         for n in d.notes where !n.isQuietUpdate { p.notes[V2Place.conversation(n, workspaces: p.known), default: []].append(n) }
         return p
