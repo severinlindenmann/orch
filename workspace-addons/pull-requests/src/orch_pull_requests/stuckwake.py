@@ -117,7 +117,9 @@ def card_rows(root: Path, now: float | None = None) -> list[dict]:
     )
     keys = [r["key"] for r in rows]
     parts = [
-        r["key"] + (f" (#{r['pr'].rsplit('#', 1)[1]})" if keys.count(r["key"]) > 1 else "") + f" {SAID[r['state']]}"
+        r["key"]
+        + (f" (#{r['pr'].rsplit('#', 1)[1]})" if keys.count(r["key"]) > 1 else "")
+        + f" {SAID[r['state']]}"
         for r in rows
     ]
     shown = n

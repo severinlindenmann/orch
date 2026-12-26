@@ -341,7 +341,9 @@ def _watch_round(root: Path) -> None:
     try:  # last: the two above tell a helper first, and their wake counts (stuckwake.note)
         got = stuckwake.run(root)
         if got["woke"]:
-            print(f"Stuck pull requests: woke the helper of {', '.join(got['woke'])}.", flush=True)
+            print(
+                f"Pull requests that cannot merge: woke the helper of {', '.join(got['woke'])}.", flush=True
+            )
     except Exception as e:  # noqa: BLE001
         err = err or e
     if err is not None:
@@ -444,7 +446,9 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--json", action="store_true")
     ls = q.add_parser("list", help="what waits and what happened lately")
     ls.add_argument("--json", action="store_true")
-    ne = sub.add_parser("needs", help="what needs a person: a blocked merge queue, stuck pull requests")
+    ne = sub.add_parser(
+        "needs", help="what needs a person: a blocked merge queue, pull requests that wait for you"
+    )
     ne.add_argument("--json", action="store_true")
     q.add_parser("snapshot", help="read the queue and its base branches without contacting GitHub")
     au = q.add_parser(
