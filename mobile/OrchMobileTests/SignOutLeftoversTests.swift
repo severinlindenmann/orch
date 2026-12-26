@@ -38,6 +38,7 @@ final class SignOutLeftoversTests: XCTestCase {
         let thumb = AppModel.inboxThumbURL(batch: "b1", name: "IMG_0001.HEIC")
         try fm.createDirectory(at: thumb.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("jpg".utf8).write(to: thumb)
+        WorkspaceAlias.set("My own name", for: "ws_a")
         let opened = try OpenedFiles.write(Data("pdf".utf8), name: "Offer.pdf")
         let video = try OpenedFiles.write(Data("mp4".utf8), name: "a.mp4", prefix: OpenedFiles.videoPrefix)
         KeptCommands.save([.object(["id": .string("m_1")])], to: KeptCommands.url(besideOutbox: outbox))
@@ -46,6 +47,7 @@ final class SignOutLeftoversTests: XCTestCase {
         await m.signOut()
 
         XCTAssertEqual(cleared, 1, "the in-app browser forgets its logins")
+        XCTAssertNil(UserDefaults.standard.dictionary(forKey: "workspaceAlias"), "the person's own workspace names (ORCH-5267)")
         for left in [thumb, opened, video, KeptCommands.url(besideOutbox: outbox)] {
             XCTAssertFalse(fm.fileExists(atPath: left.path), left.lastPathComponent)
         }

@@ -2017,14 +2017,15 @@ final class AppModel {
 
     /// What waited or was asked under the old pairing: Inbox actions in their undo window (they were still sent when it
     /// ended, and showed again over the next pairing's Inbox), "asked a moment ago" (the next pairing did not ask a
-    /// ticket for its page, a workspace for its Inbox, or let an Add be tried), a tap's Try again, and which ticket was
-    /// open last.
+    /// ticket for its page, a workspace for its Inbox, or let an Add be tried), a tap's Try again, which ticket was
+    /// open last, and the person's own names for the workspaces.
     private func forgetWaiting() {
         for t in inboxTimers.values { t.cancel() }
         inboxTimers = [:]; inboxPending = []; inboxLoadAsked = [:]
         ticketLoads = [:]; fileFetches = []; ticketLoadAsked = [:]; ticketLoadCut = [:]; teamAsked = [:]; teamAddClientIds = [:]; tapProblem = nil; ticketFind = nil
         UserDefaults.standard.removeObject(forKey: Self.shareLastOpenKey)
         UserDefaults.standard.removeObject(forKey: NewTopicRules.lastWorkspaceKey)
+        WorkspaceAlias.clear()
     }
 
     /// A plain line under the list for a failed v2 send (ORCH-2600), announced like every other error.
