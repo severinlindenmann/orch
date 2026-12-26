@@ -195,7 +195,8 @@ def count(root: Path | None, command: str, e: BaseException | None) -> None:
     """One refused command, written down. Never raises and never waits long: a missed line is no loss.
     `e` None: an add-on's own program refused, which says its reason itself."""
     with contextlib.suppress(Exception):
-        if isinstance(e, Taken) or not diag.enabled(root):  # waiting one's turn is no fault
+        queued = getattr(e, "extra", {}).get("pending")  # a start kept in line (ORCH-6241)
+        if isinstance(e, Taken) or queued or not diag.enabled(root):  # waiting one's turn is no fault
             return
         path = _path()
         if not path.parent.is_dir():
