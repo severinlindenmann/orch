@@ -10,22 +10,11 @@
   "signed": 3
  },
  "workspace-addons/automation/src/orch_automation/cli.py": {
-  "agent": 7,
   "agents": 2
- },
- "workspace-addons/automation/src/orch_automation/loop.py": {
-  "agent": 4
  },
  "workspace-addons/automation/src/orch_automation/orchcli.py": {
   "agent": 1,
   "approval": 1
- },
- "workspace-addons/automation/src/orch_automation/scripts.py": {
-  "agent": 1
- },
- "workspace-addons/dashboard/src/orch_dashboard/actions.py": {
-  "Sign": 2,
-  "signed": 1
  },
  "workspace-addons/dashboard/src/orch_dashboard/notices.py": {
   "Agent": 1
@@ -39,15 +28,11 @@
  "workspace-addons/dashboard/src/orch_dashboard/web/pages/report.js": {
   "stuck": 1
  },
- "workspace-addons/factory/src/orch_factory/ask.py": {
-  "Agents": 1
+ "workspace-addons/fleet/src/orch_fleet/aptline.py": {
+  "signed": 1
  },
- "workspace-addons/factory/src/orch_factory/commands.py": {
-  "Agents": 1,
-  "agent": 1
- },
- "workspace-addons/factory/src/orch_factory/flow.py": {
-  "agent": 2
+ "workspace-addons/fleet/src/orch_fleet/pinned.py": {
+  "Agent": 1
  },
  "workspace-addons/insights/src/orch_insights/collector.py": {
   "Agent": 1
@@ -55,17 +40,11 @@
  "workspace-addons/lessons/src/orch_lessons/store.py": {
   "agent": 2
  },
- "workspace-addons/monitor/src/orch_monitor/sample.py": {
-  "stuck": 1
- },
  "workspace-addons/skills/src/orch_skills/cli.py": {
   "agent": 1
  },
  "workspace-addons/sync/src/orch_sync/incoming.py": {
   "approval": 1
- },
- "workspace-addons/sync/src/orch_sync/step.py": {
-  "Artifact": 1
  },
  "workspace-addons/sync/src/orch_sync/visibility.py": {
   "Agent": 1

@@ -4,6 +4,7 @@ Every agent-supplied string is cleaned first, so the owner sees one plain line p
 """
 
 import unicodedata
+from datetime import datetime
 
 from .store import Refused, handover_file_ok
 
@@ -13,6 +14,7 @@ SHIP_OPTIONS = ("Ship it", "Send back")
 STOP_OPTIONS = ("Continue", "Send back")
 ALWAYS_ASKS = "Always asks you: ship, scope, budget, new connections, can't-undo, other workspaces."
 MAX_TASKS = 40  # schema maximum
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 QUOTES = str.maketrans({"“": "'", "”": "'", "‘": "'", "’": "'"})
 
 
@@ -38,18 +40,32 @@ def minutes(n):
     return " ".join(x for x in (f"{h} h" if h else "", f"{m} min" if m or not h else "") if x)
 
 
-def lines(items):
-    return "; ".join(clean(x) for x in items)
+# `old=True` in the functions below draws a card with the punctuation and raw time it had until ORCH-5114 ('.;', '?.',
+# '.).'): earlier_renders needs it for questions asked before that. Never change what it draws.
+def bare(value, old=False):
+    """One item inside a sentence of the card: without the full stop it was written with."""
+    text = clean(value)
+    return text if old else text.rstrip(". ") or text
 
 
-def join(segments, suffix, tail=""):
-    text = ". ".join(s.rstrip(". ") for s in segments if s)
-    return f"{text}. {tail} ({suffix})" if tail else f"{text} ({suffix})"
+def lines(items, old=False):
+    return "; ".join(bare(x, old) for x in items)
+
+
+def join(segments, suffix, tail="", old=False):
+    parts = [s.rstrip(". ") for s in segments if s]
+    if old:
+        text = ". ".join(parts)
+        return f"{text}. {tail} ({suffix})" if tail else f"{text} ({suffix})"
+    # a part that ends with its own mark gets no full stop after it
+    text = " ".join(s if s.endswith(("?", "!", "…")) else s + "." for s in parts if s)
+    return f"{text} {tail} ({suffix})" if tail else f"{text.removesuffix('.')} ({suffix})"
 
 
 # The Start card's labels. authority compares a question with what Factory renders from its frozen file, so a
 # question asked under earlier words must still match: changing a label here, add the old set to
-# EARLIER_START_LABELS (never edit an old set). tests/test_wording.py pins every card's words.
+# EARLIER_START_LABELS (never edit an old set; those cards also had the old punctuation). tests/test_wording.py pins
+# every card's words.
 START_LABELS = {
     "stops": "Pauses",
     "steps": "Tasks",
@@ -87,7 +103,7 @@ EARLIER_START_LABELS = (
 )
 
 
-def start_text(p, n, labels=None):
+def start_text(p, n, labels=None, old=False):
     # A version in the text also prevents core's text/options dedup from returning an older proposal.
     w = labels or START_LABELS
     head = [f"Start '{clean(p['title'])}'? ~{minutes(p['time']['active_min'])}"]
@@ -98,22 +114,22 @@ def start_text(p, n, labels=None):
     segments = [
         " · ".join(head),
         "Goal: " + clean(p["goal"]),
-        "Done means: " + lines(p["done_means"]),
+        "Done means: " + lines(p["done_means"], old),
         f"{w['stops']}: " + ", ".join(clean(x["stage"], 40) for x in p["line"] if x["stop"]),
         f"{w['steps']}: "
-        + "; ".join(f"{clean(t['title'])} ({clean(t['role'], 24)})" for t in p["tasks"][:MAX_TASKS]),
+        + "; ".join(f"{bare(t['title'], old)} ({clean(t['role'], 24)})" for t in p["tasks"][:MAX_TASKS]),
         f"{w['crew']}: " + ", ".join(f"{clean(x['role'], 40)} {clean(x['agent'], 40)}" for x in p["crew"]),
         f"{w['cap']}: {minutes(p['budget']['active_min_cap'])} active",
-        f"{w['ship']}: {clean(p['ship']['does'])} (undo: {clean(p['ship']['undo'])})",
+        f"{w['ship']}: {bare(p['ship']['does'], old)} (undo: {bare(p['ship']['undo'], old)})",
     ]
     if p.get("wont_do"):
-        segments.append("Won't do: " + lines(p["wont_do"]))
+        segments.append("Won't do: " + lines(p["wont_do"], old))
     if p.get("handovers"):
         segments.append("Handover: " + "; ".join(handover_line(h) for h in p["handovers"]))
     unsure = [a["text"] for a in p.get("assumptions", []) if a.get("uncertain")]
     if unsure:
-        segments.append("Unsure: " + lines(unsure))
-    return join(segments, f"Proposal {n}")
+        segments.append("Unsure: " + lines(unsure, old))
+    return join(segments, f"Proposal {n}", old=old)
 
 
 def handover_line(h):
@@ -153,7 +169,22 @@ def handover_words(name, state):
 question_text = start_text
 
 
-def change_text(c, n):
+def local_time(value):
+    """A date and time with this computer's offset, set once when Factory freezes the file: the card then always says
+    the same time, wherever and whenever authority compares it."""
+    return datetime.fromisoformat(value).astimezone().isoformat()
+
+
+def eta_words(value):
+    """The time in plain words ("23 Dec 08:33"), as written in the frozen file. Never "today": the card stays."""
+    try:
+        t = datetime.fromisoformat(value)
+    except ValueError:  # frozen earlier in a form Python cannot read: never break the order over it
+        return clean(value, 40)
+    return f"{t.day} {MONTHS[t.month - 1]} {t:%H:%M}"
+
+
+def change_text(c, n, old=False):
     if c.get("takes_back"):
         head = [f"Do it here instead: {clean(c['title'])} · +{c['adds_min']} min"]
     else:
@@ -161,19 +192,19 @@ def change_text(c, n):
     if "adds_usd" in c:
         head.append(f"+${c['adds_usd']:g}")
     if "new_eta" in c:
-        head.append(f"new ETA {clean(c['new_eta'], 40)}")
+        head.append(f"new ETA {clean(c['new_eta'], 40) if old else eta_words(c['new_eta'])}")
     head.append(f"lands in {clean(c['lands_in'], 40)}")
     segments = [" · ".join(head), "What: " + clean(c["what"])]
     if c.get("asked_by_owner"):
         segments.append("You said: " + clean(c["asked_by_owner"]))
     if c.get("adds_done_means"):
-        segments.append("Adds done means: " + lines(c["adds_done_means"]))
+        segments.append("Adds done means: " + lines(c["adds_done_means"], old))
     if c.get("adds_tasks"):
         segments.append(
             "Adds tasks: "
-            + ", ".join(f"{clean(t['title'])} ({clean(t['role'], 24)})" for t in c["adds_tasks"])
+            + ", ".join(f"{bare(t['title'], old)} ({clean(t['role'], 24)})" for t in c["adds_tasks"])
         )
-    return join(segments, f"Change {n}")
+    return join(segments, f"Change {n}", old=old)
 
 
 def stop_options(s):
@@ -184,7 +215,8 @@ def stop_options(s):
 TAG_WORDS = {"taste": "your call", "cant-undo": "can't be undone"}
 
 
-def stop_text(s, n):
+def stop_text(s, n, ship=None, old=False):
+    """`ship`: what the started proposal says putting it live does and how to undo it (the ship stage only, R7.3)."""
     # no image names, no internal tags (owners read this line); a suggestion shows only when it is one of the buttons
     buttons = {o.casefold(): o for o in stop_options(s)}
     items = []
@@ -193,17 +225,19 @@ def stop_text(s, n):
         pick = buttons.get(clean(i.get("recommend") or "", 40).casefold())
         if pick:
             notes.append(f"suggested: {pick}")
-        items.append(clean(i["title"]) + (f" ({', '.join(notes)})" if notes else ""))
+        items.append(bare(i["title"], old) + (f" ({', '.join(notes)})" if notes else ""))
     segments = [f"Stop at {clean(s['stage'], 40)}. Decide", "; ".join(items)]
     segments[0] += ": " + segments.pop(1)
+    if ship and not old:
+        segments += [f"Ship it: {bare(ship['does'])}", f"Undo: {bare(ship['undo'])}"]
     for label, key in (
         ("Checked", "checked"),
         ("Not checked", "not_checked"),
         ("Changed during run", "changed_during_run"),
     ):
         if s.get(key):
-            segments.append(f"{label}: {lines(s[key])}")
-    return join(segments, f"Stop {n}")
+            segments.append(f"{label}: {lines(s[key], old)}")
+    return join(segments, f"Stop {n}", old=old)
 
 
 def earlier_stop_text(s, n):
@@ -220,11 +254,11 @@ def earlier_stop_text(s, n):
         ("Changed during run", "changed_during_run"),
     ):
         if s.get(key):
-            segments.append(f"{label}: {lines(s[key])}")
-    return join(segments, f"Stop {n}")
+            segments.append(f"{label}: {lines(s[key], old=True)}")
+    return join(segments, f"Stop {n}", old=True)
 
 
-def autopilot_text(a, n):
+def autopilot_text(a, n, old=False):
     limits = a["limits"]
     head = [
         f"Start autopilot '{clean(a['title'])}'? May decide: {', '.join(a['may_decide'])}",
@@ -237,28 +271,34 @@ def autopilot_text(a, n):
     head.append(target + " (not enforced yet)")
     segments = [" · ".join(head), "Goal: " + clean(a["goal"])]
     if a.get("examples"):
-        segments.append("Examples: " + lines(a["examples"]))
-    segments.append("Done means: " + lines(a["done_means"]))
+        segments.append("Examples: " + lines(a["examples"], old))
+    segments.append("Done means: " + lines(a["done_means"], old))
     if a.get("report_at"):
         segments.append("Report at " + clean(a["report_at"], 5))
-    return join(segments, f"Autopilot {n}", ALWAYS_ASKS)
+    return join(segments, f"Autopilot {n}", ALWAYS_ASKS, old)
 
 
-def render(kind, data, n):
-    """(text, options) of the question Factory asks for a frozen file."""
+def render(kind, data, n, ship=None):
+    """(text, options) of the question Factory asks for a frozen file (`ship`: see stop_text)."""
     if kind == "factory:start":
         return start_text(data, n), list(START_OPTIONS)
     if kind == "factory:autopilot":
         return autopilot_text(data, n), list(START_OPTIONS)
     if kind == "factory:change":
         return change_text(data, n), list(CHANGE_OPTIONS)
-    return stop_text(data, n), list(stop_options(data))
+    return stop_text(data, n, ship), list(stop_options(data))
 
 
 def earlier_renders(kind, data, n):
     """(text, options) Factory asked for this frozen file under earlier words."""
     if kind == "factory:stop":
-        return [(earlier_stop_text(data, n), list(stop_options(data)))]
-    if kind != "factory:start":
-        return []
-    return [(start_text(data, n, labels), list(START_OPTIONS)) for labels in EARLIER_START_LABELS]
+        olds = [earlier_stop_text(data, n), stop_text(data, n, old=True)]
+        return [(text, list(stop_options(data))) for text in olds]
+    if kind == "factory:change":
+        return [(change_text(data, n, old=True), list(CHANGE_OPTIONS))]
+    if kind == "factory:autopilot":
+        return [(autopilot_text(data, n, old=True), list(START_OPTIONS))]
+    return [
+        (start_text(data, n, labels, old=True), list(START_OPTIONS))
+        for labels in (START_LABELS, *EARLIER_START_LABELS)
+    ]

@@ -1,0 +1,17 @@
+{
+  "_doc": "The helper tool a server gets once for all its users, at a pinned version (fleet add-on, ORCH-4567). Not an adapter fragment: agentsdata.py does not merge it.",
+  "tool": {
+    "adapter": "claude",
+    "program": "claude",
+    "link": "/usr/local/bin/claude",
+    "releases": "https://downloads.claude.ai/claude-code-releases",
+    "platforms": {
+      "x86_64": "linux-x64",
+      "aarch64": "linux-arm64"
+    },
+    "settings": "/etc/claude-code/managed-settings.json",
+    "no_self_update": {
+      "DISABLE_AUTOUPDATER": "1"
+    }
+  }
+}

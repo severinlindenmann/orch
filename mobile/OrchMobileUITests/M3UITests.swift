@@ -4,7 +4,7 @@ import XCTest
 @MainActor final class M3UITests: XCTestCase {
     private func launch(_ mode: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-m3Host", mode] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-m3Host", mode] + extra
         app.launch()
         return app
     }

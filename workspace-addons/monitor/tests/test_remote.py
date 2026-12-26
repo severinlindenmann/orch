@@ -382,3 +382,86 @@ def test_a_broken_computers_file_is_plain_words_not_a_crash(ws):
     )
     comps, bad = remote.load(root)
     assert [c["name"] for c in comps] == ["ok"] and bad and "Say how Monitor reaches it" in bad[0]
+
+
+# ---------------------------------------------------------------- Home: its own line and the Health chip (ORCH-4922)
+
+
+def _chip(root, now):
+    blocks = cli.health_doc(root, now=now)["blocks"]
+    return (blocks[0]["items"][0]["label"], blocks[0]["items"][0]["tone"]) if blocks else None
+
+
+@pytest.fixture
+def home(two, monkeypatch):
+    """`two` with Home reading the document of the last look."""
+    last = {}
+
+    def look(minute):
+        last["doc"] = two["tick"](T0 + minute * 60)
+        return last["doc"]
+
+    monkeypatch.setattr(api, "status", lambda r, every_s=None: last["doc"])
+    return {**two, "look": look}
+
+
+def test_home_names_the_computer_that_does_not_answer_and_since_when(home):
+    root = home["root"]
+    home["look"](0)
+    assert _chip(root, T0) == ("Computers: 1 of 1 answers, 1 off", "good")  # the switched-off VM is not counted
+    home["answers"]["relay"] = {"state": "down"}
+    home["look"](1)
+    assert cli.needs_rows(root) == [] and _chip(root, T0 + 60)[1] == "good"  # one missed look is no news
+    for i in range(2, 6):
+        home["look"](i)
+    (row,) = cli.needs_rows(root)
+    assert row["title"] == "relay does not answer" and row["own_line"] is True and "actions" not in row
+    assert row["since"] == api.iso(T0 + 60)  # the first look without an answer, not when the rule spoke
+    schema = json.loads((CONTRACTS.parents[1] / "needs.schema.json").read_text())
+    jsonschema.validate([row], schema)
+    assert _chip(root, T0 + 300) == ("Computers: 0 of 1 answer, 1 off", "warn")
+    home["answers"]["relay"] = {"state": "up", "free": 100.0}
+    doc = home["look"](7)
+    assert cli.needs_rows(root) == [] and _chip(root, T0 + 420) == ("Computers: 1 of 1 answers, 1 off", "good")
+    assert "down_since" not in doc["computers"][1]
+
+
+def test_since_when_goes_on_when_monitor_starts_again(home, monkeypatch):
+    home["answers"]["relay"] = {"state": "down"}
+    for i in range(5):
+        home["look"](i)
+    mem = loop.Memory()
+    mem.board = remote.Board(probe_fn=lambda c, now: {"name": c["name"], "at": now, "state": "down"}, every_s=0)
+    doc = loop.tick(home["root"], mem, now=T0 + 400, smp=here(T0 + 400), wait_remote=True)
+    assert doc["computers"][1]["down_since"] == api.iso(T0)
+    later = T0 + 400 + 86400  # Monitor was off for a day: it says only what it saw itself
+    mem2 = loop.Memory()
+    mem2.board = remote.Board(probe_fn=mem.board.probe_fn, every_s=0)
+    doc = loop.tick(home["root"], mem2, now=later, smp=here(later), wait_remote=True)
+    assert doc["computers"][1]["down_since"] == api.iso(later)
+
+
+def test_the_chip_waits_as_long_as_the_built_in_rule():
+    rule = next(r for r in rules.builtins() if r["id"] == "b-others-down")
+    assert rule["when"]["for"] == cli.HEALTH_AFTER_S
+
+
+def test_two_rules_on_one_silent_computer_give_one_row(home):
+    home["answers"]["relay"] = {"state": "down"}
+    for i in range(5):
+        doc = home["look"](i)
+    (a,) = [a for a in doc["alerts"] if a["rule"] == "b-others-down"]
+    doc["alerts"].append({**a, "id": "mine|computer:relay", "rule": "mine", "title": "My own"})
+    assert [r["title"] for r in cli.needs_rows(home["root"])] == ["relay does not answer"]
+
+
+def test_the_health_chip_says_nothing_without_other_computers_and_not_known_without_looks(ws, monkeypatch):
+    root, _ = ws
+    monkeypatch.setattr(api, "status", lambda r, every_s=None: pytest.fail("nothing to read"))
+    assert cli.health_doc(root)["blocks"] == []
+    remote.add(root, {"name": "relay", "reach": "ssh:hostinger"})
+    seen = {"computers": [{"id": "this"}, {"id": "relay", "state": "unknown"}]}
+    monkeypatch.setattr(api, "status", lambda r, every_s=None: seen)
+    assert _chip(root, T0) == ("Computers: not known", "neutral")
+    seen["computers"][1]["state"] = "stopped"
+    assert _chip(root, T0) == ("Computers: off", "neutral")

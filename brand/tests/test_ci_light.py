@@ -376,7 +376,9 @@ def test_the_browser_version_is_the_page_jobs_one():
     # the page jobs install Playwright through the shared action, at its default version (ORCH-2963)
     addons = (ROOT / ".github" / "workflows" / "addons.yml").read_text(encoding="utf-8")
     # services, browse and browse-wall too, so a slow Ubuntu mirror no longer loses them a run (ORCH-2974)
-    assert addons.count("uses: ./.github/actions/playwright-chromium") == 5
+    assert addons.count("uses: ./.github/actions/playwright-chromium") == 4
+    wall = (ROOT / ".github" / "workflows" / "browse-wall.yml").read_text(encoding="utf-8")  # its own file: ORCH-4971
+    assert wall.count("uses: ./.github/actions/playwright-chromium") == 1 and "install --with-deps" not in wall
     assert "playwright@" not in addons  # no job pins its own version beside the action's
     assert "install --with-deps" not in addons  # every browser job keeps its Ubuntu packages through the action
     # the relay's browser-page click-through as well (ORCH-2992), on the walkthrough's Playwright
@@ -556,3 +558,16 @@ def test_steps_handed_over_run_in_order_and_stop_at_the_first_red(tmp_path, monk
     assert light.main(["--steps", json.dumps(steps)]) == 3
     out = capfd.readouterr().out
     assert "Light check red::two" in out and "\n3rd" not in out
+
+
+def test_the_relay_job_runs_the_admin_page_dom_checks():
+    # ORCH-5337: relay/tests/portal-polish.cjs ran in no workflow, so it stopped at a stale expectation for weeks
+    relay = (ROOT / ".github" / "workflows" / "relay.yml").read_text(encoding="utf-8")
+    assert 'NODE_PATH="$RUNNER_TEMP/jsdom/node_modules" node tests/portal-polish.cjs' in relay
+    assert '--prefix "$RUNNER_TEMP/jsdom" jsdom@31.0.1' in relay  # a fixed version, outside the working tree
+    assert relay.index("uses: actions/setup-node@v4") < relay.index("node tests/portal-polish.cjs")
+    # a change of the demo data the checks run on starts the relay job too (that is how the expectation went stale)
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    line = next(ln for ln in ci.splitlines() if ln.strip().startswith("relay: ["))
+    assert "'workspace-addons/dashboard/mockup/relay/portal-demo.js'" in line
+    assert "workspace-addons/dashboard/mockup/relay/portal-demo.js" in (ROOT / "relay/tests/portal-polish.cjs").read_text(encoding="utf-8")

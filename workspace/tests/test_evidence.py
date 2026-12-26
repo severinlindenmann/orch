@@ -460,3 +460,16 @@ def test_a_pipe_where_the_copy_would_go_is_never_opened(proj, run, tid):
     code, _, _ = run("check", "done", tid, "c1", "--file", "page.html")
     assert code == 0
     assert read(proj, tid)["checklist"][0]["evidence"][0]["ref"].endswith("/evidence/page-2.html")
+
+
+@pytest.mark.parametrize("spelling", ["artifacts/review.md", ".orch/tickets/{tid}/artifacts/review.md"])
+def test_a_ticket_file_is_found_from_a_folder_below_the_workspace(proj, run, monkeypatch, spelling):
+    # ORCH-6123: helpers name their ticket's file this way while standing in a repository folder
+    tid = json.loads(run("ticket", "new", "T", "--json", "--by", "human:t")[1])["id"]
+    run("check", "add", tid, "step")
+    tickets.attach(proj, tid, "review.md", b"# ok\n", "human:t")
+    (proj / "repo").mkdir()
+    monkeypatch.chdir(proj / "repo")
+    code, out, _ = run("check", "done", tid, "c1", "--file", spelling.format(tid=tid))
+    assert code == 0, out
+    assert tickets.load(proj, tid)["checklist"][0]["evidence"][0]["type"] == "file"

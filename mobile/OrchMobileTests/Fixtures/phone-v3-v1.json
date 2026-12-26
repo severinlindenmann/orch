@@ -1089,6 +1089,80 @@
    }
   },
   {
+   "name": "load-one-file",
+   "ok": true,
+   "why": "ORCH-5924: the person tapped a file's name; the page comes back with that file",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d",
+    "ticket": "t_q3sum1",
+    "load": true,
+    "load_file": {
+     "name": "start-page-390.png",
+     "at": "2026-12-25T09:00:00Z"
+    }
+   },
+   "built": {
+    "schema": "orch.msg/1",
+    "from": "ph_iphone0001",
+    "to": "ws_pilatus001",
+    "type": "text",
+    "ticket": "t_q3sum1",
+    "body": {
+     "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d",
+     "load": true,
+     "load_file": {
+      "name": "start-page-390.png",
+      "at": "2026-12-25T09:00:00Z"
+     }
+    }
+   }
+  },
+  {
+   "name": "load-file-without-load",
+   "ok": false,
+   "why": "load_file rides only beside load",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d",
+    "ticket": "t_q3sum1",
+    "load_file": {
+     "name": "start-page-390.png",
+     "at": "2026-12-25T09:00:00Z"
+    }
+   }
+  },
+  {
+   "name": "load-file-without-a-name",
+   "ok": false,
+   "why": "the row's name says which file",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d",
+    "ticket": "t_q3sum1",
+    "load": true,
+    "load_file": {
+     "at": "2026-12-25T09:00:00Z"
+    }
+   }
+  },
+  {
+   "name": "load-file-with-a-path",
+   "ok": false,
+   "why": "only name and at, nothing else",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d",
+    "ticket": "t_q3sum1",
+    "load": true,
+    "load_file": {
+     "name": "start-page-390.png",
+     "at": "2026-12-25T09:00:00Z",
+     "path": "/etc/hosts"
+    }
+   }
+  },
+  {
    "name": "load-without-ticket",
    "ok": false,
    "why": "a load names the ticket",
@@ -1360,6 +1434,46 @@
     }
    },
    "spoken": "link or link link link now."
+  },
+  {
+   "name": "view-token-alone",
+   "body": {
+    "text": "The token apv_FAKE9 opens it.",
+    "speak": {
+     "lang": "en"
+    }
+   },
+   "spoken": "The token link opens it."
+  },
+  {
+   "name": "percent-encoded-file-key-alone",
+   "body": {
+    "text": "key %23k%3DFAKE10 here, twice encoded %2523K%253DFAKE11 too",
+    "speak": {
+     "lang": "en"
+    }
+   },
+   "spoken": "key link here, twice encoded link too"
+  },
+  {
+   "name": "link-without-scheme-percent-encoded-file-key",
+   "body": {
+    "text": "Open pub.example/f/f_4%23k%3DFAKE12 now.",
+    "speak": {
+     "lang": "en"
+    }
+   },
+   "spoken": "Open link now."
+  },
+  {
+   "name": "view-token-any-spelling",
+   "body": {
+    "text": "APV_FAKE13 or %61pv_FAKE14 or ap#v_FAKE15 or `apv_`FAKE16",
+    "speak": {
+     "lang": "en"
+    }
+   },
+   "spoken": "link or link or link or link"
   }
  ],
  "artifact_ids": [

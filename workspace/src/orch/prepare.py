@@ -121,7 +121,7 @@ def running_prepare(root: Path, tid: str) -> bool:
 
     try:
         rec = runs.read(root, tid)
-        return bool(rec and rec.get("prepare") and runs.running(root, tid))
+        return bool(rec and rec.get("prepare") and runs.snapshot(root, tid).held)
     except Exception:  # noqa: BLE001 - a guard reader never fails the caller
         return False
 

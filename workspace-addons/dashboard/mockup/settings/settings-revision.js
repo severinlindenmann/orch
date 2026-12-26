@@ -36,6 +36,12 @@
   if(params.get('relay')==='disconnected'){
     document.querySelectorAll('[data-relay-status]').forEach(n=>{n.textContent='Not connected';n.className='muted'});
   }
+  // ORCH-5547: the relay accepts this computer no more (the workspace moved to another one)
+  const steps=document.querySelector('[data-key="phone-relay-steps"]'), none=document.querySelector('[data-key="phone-allowed-empty"]');
+  if(params.get('relay')==='refused'&&steps){
+    steps.dataset.key='phone-relay-refused';steps.textContent='Not connected any more. The relay no longer accepts this workspace\'s access key. Ask your admin for a new one, then connect again. Paste the whole text from your admin here.';
+    if(none){none.querySelector('h3').textContent='Relay is not connected';none.querySelector('p').textContent='The workspaces your admin connects to you show here once Relay is connected.'}
+  }
   document.getElementById('relay-form').onsubmit=e=>{
     e.preventDefault(); const address=new FormData(e.target).get('address');
     if(!/^https?:\/\//.test(address)){e.target.elements.address.setCustomValidity('Use an address starting with https://');e.target.reportValidity();return}

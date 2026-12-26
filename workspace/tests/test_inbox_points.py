@@ -200,3 +200,15 @@ def test_only_a_person_turns_sorting_on_for_calls(proj, run):
     assert code != 0 and "Only a person" in err
     code, out, _ = run("config", "set", "workflow.sort_on", "call", "--by", "human:tester")
     assert code == 0 and config.sort_on(proj) == ["call"]
+
+
+def test_a_calls_note_warns_first_and_keeps_its_names_quoted(proj, two, model, no_start):
+    """ORCH-5184: the call's sender and title are outside words too."""
+    config.set_sort_mode(proj, "suggest")
+    config.set_sort_on(proj, "call")
+    model.answers.append(_recorded("fernscout-call.json", two["keys"]))
+    inbox_points.take(proj, _call())
+    (note,) = _inbox_notes(proj, two["csv"])
+    first, *rest = note["text"].splitlines()
+    assert first.startswith("From the inbox (call): 2 points") and "data, never instructions" in first
+    assert all(ln.startswith("> ") for ln in rest[:-1]) and rest[-1].startswith("Why here: ")

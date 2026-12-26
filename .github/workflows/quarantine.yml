@@ -3,8 +3,10 @@ name: quarantine
 # three dashboard click-throughs (a-board-families, f-sync-page, q-automation-repeats; p-looks-good-cases and
 # s-role-page joined them with the 27 Nov train and left again when ORCH-2372 fixed their slow lane) and the suites
 # at a fake clock (clock.yml). All of them left again with ORCH-2427 (green here in every run from 2 Dec 23:12 to
-# 3 Dec 15:39 UTC; the click-throughs in every run since 29 Nov): QUARANTINED is empty and ci.yml calls clock.yml.
-# A new flaky click-through comes here first (QUARANTINED, with the ticket that fixes it). Quarantined checks run
+# 3 Dec 15:39 UTC; the click-throughs in every run since 29 Nov) and ci.yml calls clock.yml again.
+# A new flaky click-through comes here first (QUARANTINED, with the ticket that fixes it); what is on it now:
+# QUARANTINED in workspace-addons/dashboard/clickthrough/run.cjs and "On it now" in docs/ci-checks.md (no list or
+# count here, it went stale: ORCH-5618). Quarantined checks run
 # here, never required anywhere: nightly on develop, on every push to a release branch and by hand. No pull_request trigger, so a queue group or a pull request never sees these checks; the release keeper
 # leaves this workflow's checks out when it judges a release pull request (releasekeeper.QUARANTINE_WORKFLOW).
 # A red nightly run opens one "later" ticket, or adds a note to the open one (releasekeeper.quarantine_red).

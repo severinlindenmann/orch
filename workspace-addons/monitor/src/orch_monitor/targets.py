@@ -15,7 +15,6 @@ from .owned import LEFTOVER_AFTER_S, deleted_copy_programs, open_app, owner_of, 
 from .rules import kind_of
 from .sample import Disk, Sample
 
-PRESSURE_LEVELS = {"normal": 0, "warn": 1, "critical": 2}
 TREND_WINDOW_S = 6 * 3600
 
 
