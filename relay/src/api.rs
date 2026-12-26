@@ -244,7 +244,7 @@ async fn patch_me(
             "UPDATE workspaces SET phone_asks=?2 WHERE id=?1",
             params![me, json!(asks).to_string()],
         )?;
-        return Ok((StatusCode::OK, Json(whoami_body(&c, &me)?)));
+        return Ok((StatusCode::OK, Json(whoami_body(&app, &c, &me)?)));
     }
     if crate::look::is_look_body(&v) {
         // Icon and colour: applied at once, not pending (contracts/look.md).
