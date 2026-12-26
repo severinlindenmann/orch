@@ -742,7 +742,7 @@ struct ConversationView: View {
                                 case .chip(let chip): chipView(chip)
                                 }
                             }.slideIn(row.id, arrivals)
-                        }.id(row.id)
+                        }   // no .id here: ForEach has it, and with a second one a jump to the end builds every row to look for it (ORCH-6289)
                     }
                     // Only the place to scroll to. It does not say whether the list is at its end: a lazy row comes and
                     // goes with the layout, and the jump row below changes the layout (ORCH-2672).

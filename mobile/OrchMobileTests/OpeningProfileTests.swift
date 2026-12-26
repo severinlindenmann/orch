@@ -2,7 +2,7 @@ import SwiftUI
 import XCTest
 @testable import OrchMobile
 
-/// ORCH-6289: where the time goes when a long chat opens, and when a workspace's name stands on its page. Prints
+/// ORCH-6289: where the time goes when a long chat opens. Prints
 /// "WALK ..." lines like `WalkTimesTests`; times are reported, never asserted.
 @MainActor
 final class OpeningProfileTests: XCTestCase {
@@ -76,6 +76,8 @@ final class OpeningProfileTests: XCTestCase {
             PerfCount.reset()
             for _ in 0..<5 { let o = try open(chat(m)); first.append(o.first); after.append(o.after) }
             let c = PerfCount.snapshot()
+            // drawn lazily, a chat makes the rows near its end, never all of them (ORCH-6289: four times each, before)
+            if ConversationRules.laysOutLazily(rows: rows) { XCTAssertLessThan((c["chat_rows"] ?? 0) / 5, rows, "every row was built to open the chat") }
             print(String(format: "WALK rows_%d first %.0f after %.0f items_cold %.1f tickets_cold %.1f bodies %d rows_made %d bubbles %d markdown %d derived %d",
                          rows, middle(first), middle(after), middle(cold), middle(tickets), (c["chat_bodies"] ?? 0) / 5, (c["chat_rows"] ?? 0) / 5,
                          (c["bubble_bodies"] ?? 0) / 5, (c["markdown_parses"] ?? 0) / 5, (c["derived_builds"] ?? 0) / 5))
@@ -114,80 +116,12 @@ final class OpeningProfileTests: XCTestCase {
             }
         }
     }
-
-    /// From the tap to the name in the bar, frame by frame; the same with plain pages, so the app's part and the system's part are apart.
-    func testWhenTheNameOfAWorkspaceIsThere() async throws {
-        let m = try await loaded()
-        try nameTimes("app") { AnyView(ChatsListView().environment(m).environment(HiddenQuestions())) } push: { m.path = [.workspace(MockRelay.pilatus)] } back: { m.path = [] }
-        for (name, bar, large) in [("plain_bar_hidden_large", false, true), ("plain_bar_shown_large", true, true), ("plain_bar_hidden_small", false, false)] {
-            let path = ProbePath()
-            try nameTimes(name) { AnyView(TitleProbe(path: path, bar: bar, large: large)) } push: { path.pages = [1] } back: { path.pages = [] }
-        }
-    }
-    private func nameTimes(_ name: String, _ view: () -> AnyView, push: () -> Void, back: () -> Void) throws {
-        let w = try newWindow()
-        w.rootViewController = UIHostingController(rootView: view()); w.makeKeyAndVisible()
-        RunLoop.main.run(until: Date().addingTimeInterval(1))
-        for round in 0..<3 {
-            let start = now()
-            push()
-            var known: Double?, seen: Double?, full: Double?, rest: Double?, title = "", pictures = [100.0, 250, 400, 700]
-            while now() - start < 1500 {
-                RunLoop.main.run(until: Date().addingTimeInterval(0.004))
-                let t = now() - start
-                if let nav = Self.navigation(w.rootViewController), nav.viewControllers.count > 1 {
-                    if known == nil, let s = nav.topViewController?.navigationItem.title, !s.isEmpty { known = t; title = s }
-                    let shown = Self.labels(nav.navigationBar).filter { $0.text == "Pilatus Workspace" }.map { Self.opacity($0) }.max() ?? 0
-                    if seen == nil, shown > 0.05 { seen = t }
-                    if full == nil, shown > 0.95 { full = t }
-                    if rest == nil, nav.transitionCoordinator == nil { rest = t }
-                }
-                if round == 2, let p = pictures.first, t >= p {
-                    pictures.removeFirst()
-                    let image = UIGraphicsImageRenderer(bounds: w.bounds).image { _ in w.drawHierarchy(in: w.bounds, afterScreenUpdates: false) }
-                    let a = XCTAttachment(image: image); a.name = "name-\(name)-\(Int(p))ms"; a.lifetime = .keepAlways; add(a)
-                }
-            }
-            let f = { (v: Double?) in v.map { String(Int($0)) } ?? "never" }
-            print("WALK name_\(name) round \(round) known \(f(known)) first_seen \(f(seen)) full \(f(full)) page_at_rest \(f(rest)) title \(title)")
-            back(); RunLoop.main.run(until: Date().addingTimeInterval(1))
-        }
-        w.isHidden = true; w.rootViewController = nil
-    }
-    private static func navigation(_ c: UIViewController?) -> UINavigationController? {
-        guard let c else { return nil }
-        if let n = c as? UINavigationController { return n }
-        for child in c.children { if let n = navigation(child) { return n } }
-        return nil
-    }
-    private static func labels(_ v: UIView) -> [UILabel] { (v as? UILabel).map { [$0] } ?? v.subviews.flatMap(labels) }
-    /// As it is on the glass right now, in the middle of an animation too.
-    private static func opacity(_ v: UIView) -> Double {
-        var o = 1.0, at: UIView? = v
-        while let x = at { if x.isHidden { return 0 }; o *= Double((x.layer.presentation() ?? x.layer).opacity); at = x.superview }
-        return v.window == nil ? 0 : o
-    }
 }
 
 private final class Awake { var since: Double?; var total = 0.0; nonisolated(unsafe) static var last = 0.0 }
 
-@MainActor @Observable private final class ProbePath { var pages: [Int] = [] }
-private struct TitleProbe: View {
-    @Bindable var path: ProbePath
-    let bar: Bool, large: Bool
-    var body: some View {
-        NavigationStack(path: $path.pages) {
-            Text("First page").toolbar(bar ? .visible : .hidden, for: .navigationBar)
-                .navigationDestination(for: Int.self) { _ in
-                    List { Text("Row") }.navigationTitle("Pilatus Workspace").navigationBarTitleDisplayMode(large ? .large : .inline)
-                        .toolbar(.visible, for: .navigationBar)
-                }
-        }
-    }
-}
-
 private struct ListProbe: View {
-    enum Kind: String, CaseIterable { case whole, lazy, lazyFromTop, lazyNoIds, lazyNoReader }
+    enum Kind: String, CaseIterable { case whole, lazy, lazyFromTop, lazyNoIds, lazyNoReader, lazyJump, lazyJumpNoIds }
     @MainActor static var made = 0
     @MainActor static var drawn = 0
     let kind: Kind, count: Int
@@ -201,14 +135,20 @@ private struct ListProbe: View {
     @ViewBuilder private var rows: some View {
         ForEach(0..<count, id: \.self) { n in
             let _ = { ListProbe.made += 1 }()
-            if kind == .lazyNoIds { VStack { Row(n: n) } } else { VStack { Row(n: n) }.id("row-\(n)") }
+            if kind == .lazyNoIds || kind == .lazyJumpNoIds { VStack { Row(n: n) } } else { VStack { Row(n: n) }.id("row-\(n)") }
         }
     }
     @ViewBuilder private var list: some View {
-        let scroll = ScrollView { if kind == .whole { VStack(spacing: 8) { rows } } else { LazyVStack(spacing: 8) { rows } } }
+        let scroll = ScrollView { if kind == .whole { VStack(spacing: 8) { rows } } else { LazyVStack(spacing: 8) { rows; Color.clear.frame(height: 1).id("end") } } }
         if kind == .lazyFromTop { scroll } else { scroll.defaultScrollAnchor(.bottom) }
     }
-    var body: some View { if kind == .lazyNoReader { list } else { ScrollViewReader { _ in list } } }
+    var body: some View {
+        if kind == .lazyNoReader { list }
+        else if kind == .lazyJump || kind == .lazyJumpNoIds {
+            // the same jump to the end that a chat makes when its room is first known
+            ScrollViewReader { proxy in list.onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, _ in proxy.scrollTo("end", anchor: .bottom) } }
+        } else { ScrollViewReader { _ in list } }
+    }
 }
 
 #if arch(arm64)
