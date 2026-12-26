@@ -91,8 +91,11 @@ final class PhonePicksTests: XCTestCase {
 
         before = counts()
         model.archiveChat(.general(workspace: ws))
+        XCTAssertEqual(counts(), before, "General chat is always there: no Archive, no haptic (ORCH-6216)")
+        let ticket = try XCTUnwrap(model.allWorkspaceSummaries.flatMap(\.topics).first).id
+        model.archiveChat(ticket)
         XCTAssertEqual(model.hapticCount(.firm), before[.firm]! + 1, "Archive: firm")
-        model.moveBack(.general(workspace: ws))
+        model.moveBack(ticket)
 
         XCTAssertEqual(Haptic.allCases.count, 5, "five fixed haptics")
     }

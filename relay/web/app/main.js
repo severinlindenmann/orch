@@ -33,7 +33,7 @@
     render();
   }
 
-  // ---- sending: a text with files (up to 25 MB each), to a workspace's chat, a ticket, or as a new topic ----
+  // ---- sending: a text with files (up to 25 MB each), to a workspace's chat, a ticket, or as a new ticket ----
   // One upload at a time per browser (the relay takes no second one), so a second chat's files wait for the first's.
   let upTail = Promise.resolve();
   function upload(staged) {
@@ -143,8 +143,8 @@
       await api('POST', '/app/shared', { on });
     } catch (x) { if (x instanceof Cut) return cut(); toast(x.message, true); return render(); }
     SHARED = on;
-    if (on) { MEMKEY = DKEY; webMark(false); clearTimeout(F.saveT); F.saveT = null; await feedForget(); await keysDrop(); const { me, out } = P; await offlineForget(); P.me = me; P.out = out; /* still signed in: notifications can be turned on again once this is off, and what waits still goes out */ try { localStorage.removeItem(INSTALL_NO); } catch (_) { /* nothing kept */ } toast('Nothing is kept on this computer now. You are signed out when the browser closes.'); }
-    else { webMark(true); if (DKEY && await keyPut(DEV.id, DKEY).then(() => true, () => false)) MEMKEY = null; feedSave(); draftsSave(); await swStart(); toast('This browser keeps your messages again, so the next start is quick.'); }
+    if (on) { MEMKEY = DKEY; webMark(false); clearTimeout(F.saveT); F.saveT = null; await feedForget(); await keysDrop(); const { me, out } = P; await offlineForget(); P.me = me; P.out = out; /* still signed in: notifications can be turned on again once this is off, and what waits still goes out */ try { localStorage.removeItem(INSTALL_NO); } catch (_) { /* nothing kept */ } hereSave(); hereSync(); toast('Nothing is kept on this computer now. You are signed out when the browser closes.'); }
+    else { webMark(true); if (DKEY && await keyPut(DEV.id, DKEY).then(() => true, () => false)) MEMKEY = null; feedSave(); draftsSave(); await swStart(); hereSave(); hereSync(); toast('This browser keeps your messages again, so the next start is quick.'); }
     render();
   }
 
@@ -307,7 +307,7 @@
     const g = f.dataset.group ? groupByKey(f.dataset.group) : null;
     const t = V.kind === 'ticket' ? tById(V.id) : null, to = g ? g.host : t ? t.ws : V.id, staged = V.staged.slice();
     // a group answer goes to the host's ticket and names its newest text; a ticket text carries the @ members
-    const where = g ? { ticket: g.ticket, reply_to: R.groupReplyTo(g) } : t ? { ticket: t.ticket, ...teamField(text) } : {};
+    const where = g ? { ticket: g.ticket, reply_to: R.groupReplyTo(g) } : t ? { ticket: t.ticket, ...teamField(text) } : { general: true }; // a workspace's own chat is its General chat: no new ticket (ORCH-6216)
     if (g && !where.reply_to) return;
     // only words: the box is free for the next text at once. With files it keeps them until they are up (V.up).
     if (!staged.length) { f.elements.text.value = ''; growBox(); }

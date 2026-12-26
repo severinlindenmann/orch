@@ -14,7 +14,7 @@ const read = (f) => fs.readFileSync(path.join(WEB, f), 'utf8');
 // the order of api.rs app_js(); the last line hands the test what it looks at
 const PARTS = ['core', 'data', 'feed', 'cards-v2', 'cards', 'signin', 'screens', 'more', 'offline', 'main'];
 const SRC = `${read('rules.js')}\n;\n(function () {\n'use strict';\n${PARTS.map((p) => read(p + '.js')).join('\n')}
-;window.__app = { P, D, V, setShared, notifyOn, get DEV() { return DEV; }, get SHARED() { return SHARED; } };\n})();\n`;
+;window.__app = { P, D, V, Older, lines, chatPane, setShared, notifyOn, get DEV() { return DEV; }, get SHARED() { return SHARED; } };\n})();\n`;
 
 // Anything on the page: takes every call, keeps what is set on it.
 function el() {
@@ -107,4 +107,36 @@ test('the timer and the browser\'s "online" at the same moment start the app onc
   for (const f of listeners.online) await f();
   await new Promise((r) => setTimeout(r, 50));
   assert.strictEqual(calls.filter((c) => c.path === '/app/me').length, 3, 'no further check of the sign-in: the wait is over');
+});
+
+test('an empty chat says that nothing is there only when no earlier messages are left to load (ORCH-6217)', async () => {
+  const { app } = load({ net: relay });
+  await settle(() => app.D.loaded, 'the start');
+  const w = { id: 'ws_a', name: 'Sales desk', online: true };
+  app.D.ws = [w]; app.D.messages = [];
+  assert.match(app.chatPane(w), /Nothing here yet/);
+  app.Older.next = 'c100';
+  assert.doesNotMatch(app.chatPane(w), /Nothing here yet/, 'nobody knows that yet');
+  assert.match(app.chatPane(w), /data-older/);
+});
+
+test('General chat: its name, Read only once a helper has the text, and the marks are no lines (ORCH-6216)', async () => {
+  const { app } = load({ net: relay });
+  await settle(() => app.D.loaded, 'the start');
+  const at = (s) => `2026-12-26T08:00:0${s}Z`, w = { id: 'ws_a', name: 'Sales desk', online: true };
+  const msg = (id, from, s, body, reply_to) => ({ message: { id, from, to: from === 'ws_a' ? 'phones' : 'ws_a', type: 'text', created_at: at(s), reply_to, body }, delivered_at: from === 'ws_a' ? null : at(s) });
+  app.D.ws = [w];
+  const mine = msg('m_1', 'ph_web1', 1, { text: 'hello', general: true });
+  const ack = msg('m_2', 'ws_a', 2, { text: 'Got it', general: true, update: { kind: 'ack' } }, 'm_1');
+  const works = msg('m_3', 'ws_a', 3, { text: 'Working on it', general: true, update: { kind: 'working' } }, 'm_1');
+  const answer = msg('m_4', 'ws_a', 4, { text: 'Hi Anna', general: true }, 'm_1');
+  const state = (...list) => { app.D.messages = list.reverse(); const l = app.lines(null, 'ws_a'); return [l.map((x) => x.id).join(), !!l[0].read]; };
+  assert.deepStrictEqual(state(mine), ['m_1', false]);
+  assert.deepStrictEqual(state(mine, ack), ['m_1', false], 'the computer has it, no helper read it');
+  assert.deepStrictEqual(state(mine, ack, works), ['m_1', true]);
+  assert.deepStrictEqual(state(mine, answer), ['m_1,m_4', true]);
+  const html = app.chatPane(w);
+  assert.match(html, /<h1 class="truncate">General chat<\/h1><span class="meta">Sales desk · /);
+  assert.match(html, />Read</);
+  assert.doesNotMatch(html, /starts a new ticket/);
 });

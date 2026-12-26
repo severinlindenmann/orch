@@ -33,7 +33,7 @@ struct QuestionCard: View, Equatable {
                 if chosen != nil {
                     HStack(spacing: 4) {
                         Text("Answered")
-                        if let at = model.answerTime(for: q.id) ?? model.pendingAnswerAt[q.id] { Text(at.formatted(date: .omitted, time: .shortened)) }
+                        if let at = model.answerTime(for: q.id) ?? model.pendingAnswerAt[q.id] { Text(ShellTime.clock(at)) }
                     }.themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("question-answered-\(q.id)")
                 } else if !insideCard {
                     HStack(spacing: 6) {
@@ -246,7 +246,7 @@ struct QuestionCard: View, Equatable {
             if model.answeredElsewhere.contains(q.id) {
                 HStack(spacing: 4) {
                     Text("Answered on your computer")
-                    if let at = model.answeredElsewhereAt[q.id] { Text(at.formatted(date: .omitted, time: .shortened)) }
+                    if let at = model.answeredElsewhereAt[q.id] { Text(ShellTime.clock(at)) }
                 }.themeFont(13).foregroundStyle(Theme.muted).frame(minHeight: 44, alignment: .leading)
             }
         }.accessibilityElement(children: .contain).accessibilityIdentifier("answered-\(q.id)")
@@ -278,6 +278,14 @@ struct OptionPreview: View {
     let id: String
     let suggested: Bool
     var onOpen: (String) -> Void
+    static func kindWords(_ a: TicketSnapshot.Attachment?) -> String {
+        switch a?.kind {
+        case "image": "Picture"
+        case "file": a?.name?.lowercased().hasSuffix(".pdf") == true ? "PDF" : "File"
+        case "link", "pr", "commit": "Link"
+        default: "Web page preview"
+        }
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // on top of a clear box: a wide picture fills its column and never makes it wider (it covered the next option)
@@ -290,7 +298,7 @@ struct OptionPreview: View {
             }.clipped().accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(artifact?.label ?? "Preview").themeFont(15, .semibold)
-                Text("Web page preview").themeFont(13).foregroundStyle(Theme.muted)
+                Text(Self.kindWords(artifact)).themeFont(13).foregroundStyle(Theme.muted)
                 Button { onOpen(id) } label: {
                     Text("Open ↗").themeFont(13, .semibold).foregroundStyle(Theme.brand)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())

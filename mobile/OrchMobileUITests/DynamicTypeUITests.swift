@@ -71,7 +71,7 @@ import XCTest
         app.launch()
         XCTAssertTrue(app.buttons["room-ws_pilatus001"].waitForExistence(timeout: 15))
         XCTAssertEqual(app.buttons["settings-button"].label, "Settings")
-        XCTAssertEqual(app.buttons["new-chat"].label, "New chat")
+        XCTAssertEqual(app.buttons["new-chat"].label, "New ticket")
         try app.performAccessibilityAudit(for: [.dynamicType, .sufficientElementDescription])
     }
 }

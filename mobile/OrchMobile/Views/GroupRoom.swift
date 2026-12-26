@@ -460,7 +460,7 @@ struct GroupMembersView: View {
                                 dismiss()
                             } label: {
                                 HStack {
-                                    Text("Open the \(group.hostName) topic").themeFont(17)
+                                    Text("Open the \(group.hostName) ticket").themeFont(17)
                                     Spacer()
                                     ShellChevron()
                                 }.frame(minHeight: 44).padding(.horizontal, 16).contentShape(Rectangle())

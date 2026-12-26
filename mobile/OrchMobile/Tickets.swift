@@ -40,7 +40,7 @@ struct Ticket: Identifiable, Equatable, Sendable {
     /// First non-blank of the snapshot title, the title and the key (a blank title would give a blank chat row).
     var displayTitle: String {
         [view?.title, title, key].lazy.compactMap { $0 }
-            .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map(TitleTags.clean) ?? "Topic"
+            .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map(TitleTags.clean) ?? "Ticket"
     }
 
     /// One plain line under the title, from the update kind.
