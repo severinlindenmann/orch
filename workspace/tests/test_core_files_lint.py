@@ -18,7 +18,6 @@ ROOTS = [REPO / "workspace" / "src", *sorted((REPO / "workspace-addons").glob("*
 LIMIT = 2500
 ROOM = 1000  # a ceiling further above the file than this was forgotten when a topic moved out
 LARGER = {
-    "tickets.py": 2900,
     "relay.py": 9700,
     "worktrees.py": 5000,
     "addons.py": 5000,
