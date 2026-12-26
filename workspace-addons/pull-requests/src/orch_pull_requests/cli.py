@@ -442,6 +442,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     au.add_argument("--hours", type=float, default=14, help="how far back (default 14: one night)")
     au.add_argument("--json", action="store_true")
+    q.add_parser("base-check", help="exit 1 when the checks after merging failed twice in a row")
     gt = q.add_parser(
         "local-checks",
         help="the local check: side by side with GitHub (same verdict?) and minutes from built to merged",
@@ -540,6 +541,12 @@ def main(argv: list[str] | None = None) -> int:
                 for b in stopped:  # last, where it is seen first in a terminal (ORCH-3947)
                     print(f"{b['repo']}: {block_text(b)[0].upper()}{block_text(b)[1:]}.")
             return 0
+        if args.sub == "base-check":
+            from . import basecheck
+
+            code, line = basecheck.check(root, _github)
+            print(line)
+            return code
         if args.sub == "audit":
             from . import audit
 

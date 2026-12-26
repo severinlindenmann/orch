@@ -1078,6 +1078,19 @@ DISPATCHER_HELPERS_DEFAULT = 3
 DISPATCHER_HELPERS_CHOICES = AUTO_MAX_CHOICES
 
 
+def watchdog_on(root: Path | None) -> bool:
+    """[workflow] watchdog (default off, ORCH-4655): a failure orch sees opens one ticket and starts a helper
+    on it (orch.watchdog). Only a person turns it on."""
+    if root is None:
+        return False
+    return file_switch(root, "workflow", "watchdog", False) is True
+
+
+def set_watchdog(root: Path, value: bool) -> bool:
+    set_key(root, "workflow", "watchdog", value)
+    return value
+
+
 def dispatcher_on(root: Path | None) -> bool:
     """[workflow] dispatcher (default off): orch starts Ready tickets by itself (ownpasses) up to a target
     that follows the weekly budget pace and the machine load (orch.dispatcher). Only the owner turns it on."""
