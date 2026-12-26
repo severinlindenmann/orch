@@ -48,6 +48,11 @@ def test_run_dir_refuses_links_and_files(root, tmp_path):
     (root / ".orch" / "run" / "demo").write_text("")
     with pytest.raises(RuntimeError, match="is not a folder"):
         runfiles.run_dir(root, "demo")
+    (root / ".orch" / "run" / "demo").unlink()
+    (root / ".orch" / "run" / "demo").symlink_to(other)
+    with pytest.raises(RuntimeError, match="symbolic link"):
+        runfiles.run_dir(root, "demo")
+    assert list(other.iterdir()) == []
 
 
 def test_json_round_trip_with_umlauts(root):
@@ -128,6 +133,10 @@ def test_posix_write_errors_name_the_folder(root, monkeypatch):
     monkeypatch.setattr(runfiles.tempfile, "mkstemp", deny)
     with pytest.raises(RuntimeError, match="is not writable"):
         runfiles.write_json(d / "server.json", {})
+    with monkeypatch.context() as m:
+        m.setattr(runfiles.os, "open", deny)
+        with pytest.raises(RuntimeError, match="is not writable"):
+            runfiles.open_append(d / "server.log")
 
 
 @pytest.mark.parametrize("pid", [None, "123", 1.0, True, 0, 1, -5, 2**31])
@@ -153,6 +162,12 @@ def test_a_failing_ps_means_unknown_never_a_crash(monkeypatch, err):
     monkeypatch.setattr(runfiles, "_run", boom)
     assert runfiles.proc_start(os.getpid()) is None
     assert runfiles.command(os.getpid()) == ""
+
+
+@ps
+def test_an_empty_ps_answer_means_unknown(monkeypatch):
+    monkeypatch.setattr(runfiles, "_run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "  \n", ""))
+    assert runfiles.proc_start(os.getpid()) is None  # never ""
 
 
 def test_runs_args_matches_whole_arguments_only():
@@ -183,6 +198,7 @@ def test_another_workspaces_orch_folder_is_not_inside_this_one(tmp_path):
     (b / ".orch").mkdir(parents=True)
     assert runfiles.in_orch_area(a / ".orch" / "run", a)
     assert not runfiles.in_orch_area(b / ".orch" / "run", a)
+    assert runfiles.in_orch_area(a / ".ORCH" / "x") == (os.path.normcase("A") == "a")  # one folder on Windows
 
 
 def test_rights_are_never_given_on_a_file_swapped_in_for_the_folder(root, monkeypatch):
@@ -233,8 +249,8 @@ def test_a_full_disk_is_not_called_a_wrong_file(root, monkeypatch):
     def full(*a, **k):
         raise OSError(errno.ENOSPC, "No space left on device")
 
-    monkeypatch.setattr(runfiles.os, "open", full)
-    with pytest.raises(OSError) as e:
+    with monkeypatch.context() as m, pytest.raises(OSError) as e:
+        m.setattr(runfiles.os, "open", full)
         runfiles.open_append(d / "server.log")
     assert e.value.errno == errno.ENOSPC
 
