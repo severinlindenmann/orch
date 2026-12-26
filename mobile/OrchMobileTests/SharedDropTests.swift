@@ -356,6 +356,9 @@ final class SharedDropTests: XCTestCase {
         XCTAssertEqual(ShareSheetRules.initialWorkspace(["ws_a", "ws_b"], last: "ws_b"), "ws_b")
         XCTAssertEqual(ShareSheetRules.initialWorkspace(["ws_a"], last: "ws_gone"), "ws_a")
         XCTAssertEqual(ShareSheetRules.clock(67), "1:07")
+        XCTAssertTrue(ShareSheetRules.voiceFits(files: 9, most: 10))
+        XCTAssertFalse(ShareSheetRules.voiceFits(files: 10, most: 10), "a voice note with ten files was dropped without a word (ORCH-5267)")
+        XCTAssertEqual(ShareSheetRules.voiceFull(most: 10), "10 files is the most: type a line")
         let rows = [ShareContext.TicketRow(id: "t_1aaaaa", key: "PIL-12", title: "Kitchen offer"), .init(id: "t_2aaaaa", key: "PIL-13", title: "Roof")]
         XCTAssertEqual(ShareSheetRules.search(rows, "kitch").map(\.id), ["t_1aaaaa"])
         XCTAssertEqual(ShareSheetRules.search(rows, "pil-13").map(\.id), ["t_2aaaaa"])
