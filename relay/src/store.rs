@@ -91,6 +91,8 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         // ORCH-3183: when the workspace last sent the person's phones something on the old path (v1 to `phones`
         // or one phone) instead of the one feed; any item to `person` or a chat clears it
         "phone_old_path_at INTEGER",
+        // ORCH-5923: what this workspace answers when a phone asks (JSON list, PATCH /v1/me `phone_asks`)
+        "phone_asks TEXT",
     ] {
         add_column(c, "workspaces", col)?;
     }
@@ -691,6 +693,24 @@ pub fn phone_outdated(c: &Connection, ws: &str) -> bool {
         |r| r.get::<_, bool>(0),
     )
     .unwrap_or(false)
+}
+
+/// What a workspace may say it answers when a phone asks (`PATCH /v1/me {phone_asks}`, ORCH-5923).
+pub const PHONE_ASKS: [&str; 1] = ["find"];
+
+/// What this workspace said it answers when a phone asks; `[]` = it never said (an older orch).
+pub fn phone_asks(c: &Connection, ws: &str) -> Vec<String> {
+    c.query_row("SELECT phone_asks FROM workspaces WHERE id=?1", [ws], |r| {
+        r.get::<_, Option<String>>(0)
+    })
+    .ok()
+    .flatten()
+    .map(|s| parse_list(&s))
+    .unwrap_or_default()
+}
+
+pub fn answers(c: &Connection, ws: &str, ask: &str) -> bool {
+    phone_asks(c, ws).iter().any(|a| a == ask)
 }
 
 pub const WS_CARD_COLS: &str = "id,name,description,tags,last_seen,description_by,tags_by";

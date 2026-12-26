@@ -266,6 +266,12 @@ actor MockRelay: RelayAPI {
     }
     private func nextRev(_ of: String) -> Int { v2Rev[of, default: 1] += 1; return v2Rev[of]! }
 
+    /// Find a ticket (ORCH-5923): the answers the demo app, which has no feed, takes itself; `findSilent` never answer (tests).
+    private var foundItems: [PhoneItem] = []
+    private var findSilent: Set<String> = []
+    func takeFound() -> [PhoneItem] { defer { foundItems = [] }; return foundItems }
+    func setFindSilent(_ ws: Set<String>) { findSilent = ws }
+
     // MARK: The one device feed (message-standard.md §12, ORCH-2834)
 
     /// The relay has `/v1/feed` (a relay before §12 answers 404 and the phone keeps `/v1/phone/items`).
@@ -703,7 +709,9 @@ actor MockRelay: RelayAPI {
         if let run = UserDefaults.standard.string(forKey: "mockRun") {
             list[0].online = run == "on"; list[0].lastSeen = V2.now(Date().addingTimeInterval(run == "on" ? 0 : -1800))
         }
-        for i in list.indices { list[i].hidden = hiddenOnes.contains(list[i].id) }
+        for i in list.indices { list[i].hidden = hiddenOnes.contains(list[i].id); list[i].ticketSearch = true }
+        // ORCH-5923: `-mockFind YES` shows one computer that is on and one that is off
+        if UserDefaults.standard.bool(forKey: "mockFind") { list[0].lastSeen = Self.now() }
         // Screenshots of Accept (ORCH-1204): `-mockSigningKey YES` lists a key for Pilatus, not accepted yet on the phone.
         if UserDefaults.standard.bool(forKey: "mockSigningKey"), let i = list.firstIndex(where: { $0.id == Self.pilatus }) {
             list[i].signingKey = Self.pilatusKey
@@ -936,6 +944,16 @@ actor MockRelay: RelayAPI {
             counter += 1
             let id = String(format: "m_ph0nesend%06d", counter)
             clientIds[r.clientId] = id
+            return SendReceipt(id: id, clientId: r.clientId)
+        }
+        if let f = r.find {   // Find a ticket (ORCH-5923): the workspace answers with one state `found`
+            counter += 1
+            let id = String(format: "m_ph0nesend%06d", counter)
+            clientIds[r.clientId] = id
+            if !findSilent.contains(to) {
+                let item = PhoneItem(message: MockV2.found(for: f.words, find: r.clientId, from: to), workspaceName: names[to])
+                v2Log.append(item); foundItems.append(item)
+            }
             return SendReceipt(id: id, clientId: r.clientId)
         }
         if r.drop == true {   // Send to orch (ORCH-4004): the workspace keeps it in its Inbox and answers with one quiet ack
@@ -1295,6 +1313,21 @@ enum MockV2 {
             "chat": .string(chat ?? V2.generalChat(from)), "created_at": .string(V2.now()), "kind": .string("state"),
             "subtype": .string(subtype), "state": .object(state)]
         if let ticket { m["ticket"] = ticket }
+        return .object(m)
+    }
+    /// A computer's answer to a search (ORCH-5923): the demo's old tickets that hold every word.
+    static func found(for words: String, find: String, from: String) -> JSONValue {
+        let old: [(String, String, String, String, String)] = from != MockRelay.pilatus ? [] : [
+            ("t_flower8", "PIL-8", "Flower order 2025, which supplier", "done", "2026-03-14T10:00:00Z"),
+            ("t_compare5", "PIL-5", "Compare three flower suppliers", "done", "2026-03-02T10:00:00Z"),
+            ("t_booth0003", "PIL-3", "Booth plan for the spring fair", "dropped", "2025-11-20T10:00:00Z")]
+        let parts = TicketFindRules.plain(words).split(separator: " ")
+        let hits = old.filter { t in parts.allSatisfy { TicketFindRules.plain(t.1 + " " + t.2).contains($0) } }.map { t in
+            JSONValue.object(["id": .string(t.0), "key": .string(t.1), "title": .string(t.2), "status": .string(t.3), "at": .string(t.4)])
+        }
+        var m = state(from: from, chat: nil, subtype: "found",
+                      state: ["at": .string(V2.now()), "found": .object(["find": .string(find), "hits": .array(hits)])]).object ?? [:]
+        m["to"] = .string("person")
         return .object(m)
     }
     static func item(of: String, from: String, value: String, rev: Int, where_: String?, by: String?, relay: Bool = false, reason: String? = nil) -> PhoneItem {

@@ -66,6 +66,11 @@ Write to a workspace from the phone app. If your text names a ticket, that ticke
 carries on in the same conversation (with automation on, it starts by itself; see [agents.md](agents.md)). If it names
 none, a new ticket is made from your text. Voice notes become text first.
 
+The search on the phone also asks your workspaces whose computer is on, so it finds old tickets the phone no longer holds.
+Only the key, title, state and time of a hit leave the computer; Chat and other hidden tickets are never searched. The page
+of a found ticket comes when you open it. This needs a current orch on the computer and a current relay; the phone says
+which one is too old.
+
 ## Updates on your phone
 
 While an agent works, it can send short updates for a ticket: `orch relay send ph_... "Report is ready" --update result --ticket <id>`.

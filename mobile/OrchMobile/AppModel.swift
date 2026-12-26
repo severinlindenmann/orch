@@ -125,6 +125,8 @@ final class AppModel {
     private(set) var v2 = V2Fold() { didSet { contentRevision &+= 1 } }
     /// Load on open (ORCH-3541, AppModel+Load.swift): per "<workspace>|<ticket>", a load on its way or one that failed.
     var ticketLoads: [String: TicketLoad] = [:]
+    /// The search that also asks the computers (ORCH-5923, AppModel+Find.swift); nil = nothing asked.
+    var ticketFind: TicketFind?
     /// Files of a ticket that are on their way after a tap (ORCH-5924, AppModel+File.swift), by `FileFetch.key`.
     var fileFetches: Set<String> = []
     /// When each ticket's full page was last asked for (not shown; one ask per ticket per `TicketLoad.again`).
@@ -161,6 +163,8 @@ final class AppModel {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(v2Choices), forKey: "v2Choices") }
     }
     /// The read mark (chat lines) last sent per ticket chat key, so the same mark is not sent twice.
+    /// The tickets pinned on this phone, newest first (the Tickets tab, ORCH-5923; TicketPins.swift).
+    var ticketPins: [PinnedTicket] = TicketTabRules.load() { didSet { TicketTabRules.save(ticketPins) } }
     var v2ReadSent: [String: Int] = UserDefaults.standard.dictionary(forKey: "v2ReadSent") as? [String: Int] ?? [:]
     /// Read marks from the workspaces already applied here, per chat id.
     var v2ReadApplied: [String: Int] = [:]
@@ -1758,6 +1762,7 @@ final class AppModel {
             workspaces.removeAll { $0.id == workspaceId }
             messages.removeAll { $0.workspaceId == workspaceId }; updates.removeAll { $0.workspace == workspaceId }
             questions.removeAll { $0.message.from == workspaceId }; questionLog = questionLog.filter { $0.value.message.from != workspaceId }
+            ticketPins.removeAll { $0.workspace == workspaceId }
             for i in outbox.items where i.workspace == workspaceId { outbox.discard(i.clientId) }
             path = []; message = nil
         } catch { handle(error) }
@@ -1992,6 +1997,7 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
         keptCommands = []; KeptCommands.wipe(besideOutbox: outboxDirectory); HeldAnswer.all = [:]
         UserDefaults.standard.removeObject(forKey: "chatOutbox")
+        ticketPins = []
         reads.clear(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)
         UserDefaults.standard.removeObject(forKey: HiddenQuestions.defaultsKey); NotificationCenter.default.post(name: .orchPhoneReset, object: nil)
@@ -2007,7 +2013,7 @@ final class AppModel {
     private func forgetWaiting() {
         for t in inboxTimers.values { t.cancel() }
         inboxTimers = [:]; inboxPending = []; inboxLoadAsked = [:]
-        ticketLoads = [:]; fileFetches = []; ticketLoadAsked = [:]; ticketLoadCut = [:]; teamAsked = [:]; teamAddClientIds = [:]; tapProblem = nil
+        ticketLoads = [:]; fileFetches = []; ticketLoadAsked = [:]; ticketLoadCut = [:]; teamAsked = [:]; teamAddClientIds = [:]; tapProblem = nil; ticketFind = nil
         UserDefaults.standard.removeObject(forKey: Self.shareLastOpenKey)
         UserDefaults.standard.removeObject(forKey: NewTopicRules.lastWorkspaceKey)
     }

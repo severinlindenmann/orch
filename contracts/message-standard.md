@@ -309,6 +309,7 @@ only: relay-api.md, What rings.)
 | `read` | `reader`, `read_up_to` (a chat `seq`) | phone read ticks, dm `read` |
 | `ticket` | `ticket_view` (full or `light` patch) and `rev` | `text` + `body.ticket_view` |
 | `grant` | the grant, new or taken back | the `allow` message and allows.json changes |
+| `found` | the tickets a phone's search found (`find` = the search's client_id, `hits`, `more`; ORCH-5923, relay-api.md Find a ticket) | new; only to `person` |
 
 ### 6.2 Item states and labels
 The item's owner (§6.5) is the one place that decides its state: it settles the item with compare-and-set and gives
@@ -408,6 +409,8 @@ today) and the receivers check it again:
 | `read` | the person themself, from their phone or dashboard sign-in |
 | `grant` | the receiving workspace of the grant; a new grant only with the person's Always decision it came from (same person), a Take back only of a grant on record, by a person who may decide there, as that person's recorded Take back. **From a phone** (ORCH-2622): only a Take back request to that workspace (`taken_back_at` set, a grant the workspace told its phones about); the workspace takes it back itself when the phone is paired and its person may decide there, then sends its own `grant` state. A phone never gives an Always with a `grant` state |
 | `ticket` | the ticket's owner, as the receiver's own record of that ticket says (never the owner named in the message) |
+
+`found` is written by the workspace the phone asked, about its own tickets.
 
 State read from an older message (§7.4) passes the same writer check before any view or fold uses it.
 
@@ -626,7 +629,8 @@ an earlier section says otherwise.
   the item's sending workspace, and every member of its group chat. A `read` mark reaches the conversation: the
   workspace, its devices and subscribers (and the members of a group chat). The writer's own inbox is left out; a
   state the relay wrote (§12.3) also goes to the owner's inbox.
-- An Always (`state` `grant`) goes to devices and inboxes, never to subscribers.
+- An Always (`state` `grant`) goes to devices and inboxes, never to subscribers. The answer to a phone's search (`state`
+  `found`) goes to devices only.
 - **One device feed** for phones and the browser app: `GET /v1/feed?after=&limit=` and the live stream
   `GET /v1/feed/live` (relay-api.md). A device sees the rows it is a target of, oldest first in store order, filtered
   by its workspace list as it is at read time, only rows stored since it was paired (`ms_feed`; for a

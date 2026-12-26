@@ -479,6 +479,9 @@ struct V2Fold: Codable, Equatable, Sendable {
     var old: [String: OldTicket]? = nil
     /// "<workspace>|<ticket>" -> when the person opened this finished ticket here: it stays as long as a fresh one.
     var opened: [String: String]? = nil
+    /// ORCH-5923: what the computers answered to this phone's last searches, by the search's client_id. Optional: folds kept
+    /// by an older app have none.
+    var found: [String: FoundAnswer]? = nil
 
     struct ReadMark: Codable, Equatable, Sendable { var upTo: Int; var at: String; var ticket: String?; var workspace: String }
     struct ItemState: Codable, Equatable, Sendable { var value: String; var where_: String?; var rev: Int; var reason: String? }
@@ -582,6 +585,12 @@ struct V2Fold: Codable, Equatable, Sendable {
             let at = min(st["at"]?.string ?? m.createdAt, m.createdAt.isEmpty ? (st["at"]?.string ?? "") : m.createdAt)
             if let old = reads[chat], old.upTo >= up { return }
             reads[chat] = ReadMark(upTo: up, at: at, ticket: t, workspace: owner)
+        case "found":
+            guard Self.toPerson(m), let answer = FoundAnswer(m) else { return }
+            var kept = found ?? [:]
+            kept[answer.find] = answer
+            for old in kept.values.sorted(by: { ($0.at, $0.find) > ($1.at, $1.find) }).dropFirst(FoundAnswer.keep) { kept[old.find] = nil }
+            found = kept
         default: break
         }
     }
@@ -690,7 +699,7 @@ enum FeedKeep {
     }
 }
 
-/// One line of a finished ticket the phone no longer keeps.
+/// One line of a finished ticket the phone no longer keeps, or of one a search found on a computer (ORCH-5923).
 struct OldTicket: Codable, Equatable, Sendable {
     var title: String
     var key: String?
@@ -704,7 +713,7 @@ struct OldTicket: Codable, Equatable, Sendable {
     func ticket(id: String) -> Ticket? {
         guard let bar = id.firstIndex(of: "|") else { return nil }
         return Ticket(id: id, workspace: String(id[..<bar]), workspaceName: workspaceName, ticket: String(id[id.index(after: bar)...]),
-                      title: title, text: "", status: .done, kind: kind, at: at, question: nil, key: key, view: view)
+                      title: title, text: "", status: Ticket.Status(ticketStatus: status) ?? .done, kind: kind, at: at, question: nil, key: key, view: view)
     }
     var view: TicketSnapshot { TicketSnapshot(title: title, status: status ?? "done", running: false, light: true) }
 }

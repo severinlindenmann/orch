@@ -67,6 +67,9 @@ struct Workspace: Codable, Sendable, Equatable, Identifiable {
     /// ORCH-4525: the person hid this workspace from their lists (kept on the relay, the same on every surface).
     /// nil from an older relay = shown, and Hide is not offered.
     var hidden: Bool? = nil
+    /// ORCH-5923: its computer answers a search from the phone (relay `ticket_search`). false = its orch is too old;
+    /// nil = the relay is too old.
+    var ticketSearch: Bool? = nil
     var displayName: String { OrchMobile.displayName(name) }
     func isMuted(now: Date = Date()) -> Bool {
         MuteRules.isMuted(mutedUntil, now: now)
@@ -103,6 +106,7 @@ extension Workspace {
         dashboardUrl = try? c.decodeIfPresent(String.self, forKey: .dashboardUrl)
         pins = try? c.decodeIfPresent([WorkspacePin].self, forKey: .pins)
         hidden = try? c.decodeIfPresent(Bool.self, forKey: .hidden)
+        ticketSearch = try? c.decodeIfPresent(Bool.self, forKey: .ticketSearch)
     }
 }
 
@@ -382,7 +386,9 @@ struct TextBody: Codable, Sendable, Equatable {
     var inbox: InboxAction? = nil
     /// The text carried `inbox` or `inbox_view` at all (a malformed one is ignored, but still never a bubble).
     var isInbox: Bool = false
-    var isSilentResult: Bool { isProposalResult || isReviewResult || isTakenBack || isToolAlert || isSorting || isLoad || isDrop || isInbox }
+    /// This phone's search over the tickets (`body.find`, ORCH-5923): never a bubble.
+    var isFind: Bool = false
+    var isSilentResult: Bool { isProposalResult || isReviewResult || isTakenBack || isToolAlert || isSorting || isLoad || isDrop || isInbox || isFind }
     /// Empty when the text only carries attachments, a voice memo, a location or feedback.
     var text: String = ""
     /// Work update about the message's ticket; nil on a plain text.
@@ -425,7 +431,7 @@ struct TextBody: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case text, update, clientId, general, speak, attachments, voice, location, feedback, ticketView, proposalResult, reviewResult, takenBack, toolAlert
         case sorted, move, load, join, drop, inbox, inboxView
-        case group, groupEvent, by, via, phone, day, origin, echoOf, toPerson, task, sharedFiles
+        case group, groupEvent, by, via, phone, day, origin, echoOf, toPerson, task, sharedFiles, find
     }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -444,6 +450,7 @@ struct TextBody: Codable, Sendable, Equatable {
         isLoad = c.contains(.load)
         isDrop = c.contains(.drop)
         isInbox = c.contains(.inbox) || c.contains(.inboxView)
+        isFind = c.contains(.find)
         inboxView = try? c.decodeIfPresent(InboxSnapshot.self, forKey: .inboxView)
         inbox = try? c.decodeIfPresent(InboxAction.self, forKey: .inbox)
         join = try? c.decodeIfPresent(Bool.self, forKey: .join)
@@ -477,6 +484,7 @@ struct TextBody: Codable, Sendable, Equatable {
         try c.encodeIfPresent(toolAlert, forKey: .toolAlert)
         try c.encodeIfPresent(sorted, forKey: .sorted); try c.encodeIfPresent(move, forKey: .move)
         if isLoad { try c.encode(true, forKey: .load) }
+        if isFind { try c.encode(true, forKey: .find) }
         if isDrop { try c.encode(true, forKey: .drop) }
         try c.encodeIfPresent(inboxView, forKey: .inboxView); try c.encodeIfPresent(inbox, forKey: .inbox)
         try c.encodeIfPresent(join, forKey: .join)
@@ -1256,8 +1264,10 @@ struct SendRequest: Codable, Sendable, Equatable {
     var drop: Bool? = nil
     /// The person's action in the phone's Inbox tab (ORCH-4005): general true, a client_id and nothing else.
     var inbox: InboxAction? = nil
+    /// A search over the workspace's tickets (ORCH-5923): general true, a client_id and nothing else.
+    var find: FindWords? = nil
 
-    enum Problem: Error, Equatable { case nothingToSend, badTarget, badLocation, generalWithTicket, feedbackNeedsTicket, badClientId, tooManyAttachments, attachmentTooBig, badFeedback, badTeam, badMove, badLoad, badJoin, badDrop, badInbox }
+    enum Problem: Error, Equatable { case nothingToSend, badTarget, badLocation, generalWithTicket, feedbackNeedsTicket, badClientId, tooManyAttachments, attachmentTooBig, badFeedback, badTeam, badMove, badLoad, badJoin, badDrop, badInbox, badFind }
     static let maxBlobBytes = 25 * 1024 * 1024
     static func isClientId(_ s: String) -> Bool { s.range(of: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", options: .regularExpression) != nil }
 
@@ -1265,6 +1275,12 @@ struct SendRequest: Codable, Sendable, Equatable {
         guard Self.isClientId(clientId) else { throw Problem.badClientId }
         guard to.range(of: "^ws_[a-z0-9]{10}$", options: .regularExpression) != nil else { throw Problem.badTarget }
         if let l = location, !(-90...90).contains(l.lat) || !(-180...180).contains(l.lon) { throw Problem.badLocation }
+        if let f = find {
+            guard f.isValid, general == true, ticket == nil, replyTo == nil, text == nil, attachments == nil, voice == nil,
+                  location == nil, feedback == nil, team == nil, humanReview == nil, move == nil, load == nil, join == nil,
+                  drop == nil, inbox == nil else { throw Problem.badFind }
+            return
+        }
         if let a = inbox {   // the workspace checks every item and ticket again
             guard a.isValid, general == true, ticket == nil, replyTo == nil, text == nil, attachments == nil, voice == nil,
                   location == nil, feedback == nil, team == nil, humanReview == nil, move == nil, load == nil, join == nil,

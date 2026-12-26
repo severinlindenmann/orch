@@ -6,6 +6,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-25 (ORCH-4506, owner picked draft A "Glide" of three): **every tab of a Space has the same head, and the tabs
   glide.** The one-line head on a Space's Review tab (ORCH-4410 draft D, 17 Dec) is gone, on a phone too. The line slides
   to the picked tab and the page moves along the tab order; rows glide only after a person's action, never on a refresh.
+- 2026-12-25 (ORCH-5778 q3, owner picked A; ORCH-5923): **the phone finds every ticket.** Its search also asks the
+  computers that are on; what they find joins the phone's own hits and opens like any ticket, and a computer that is
+  off is named. Only key, title, state and time of a hit leave the computer; hidden tickets never do. A Tickets tab
+  with this search lists pinned and recent tickets of all workspaces; pins stay on the phone, the 20 most recently
+  changed ones are Recent.
 - 2026-12-23 (ORCH-5290, owner pick A on q1): **a test instance has its own personal skills folder.** A dev or
   test install with `ORCH_HOME_STRICT` and `ORCH_HOME` under `<account home>/.orch-test` shows and changes the agent
   tools' personal files of its own `HOME` there, never the account's. Every other start keeps the account's home.
@@ -625,7 +630,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-25 (ORCH-5926, owner, same picks): **web links open over the chat inside the app;** Done returns to the same
   line, Safari stays one tap away.
 - 2026-12-25 (ORCH-5922, owner pick A on card 2 of ORCH-5778): **the phone's first place is Needs you.** The bottom
-  bar is Needs you, Workspaces, Inbox. It lists every workspace's questions, then results to check, and questions are
+  bar is Needs you, Workspaces, Inbox (Tickets joined it with ORCH-5923). It lists every workspace's questions, then results to check, and questions are
   answered on the card. It replaces the Start tab (ORCH-3542 D1: pins and dashboard are a row on the workspace's
   screen; the phone no longer hides workspaces) and the filters of a long Workspaces list (ORCH-3434 B).
 - 2026-12-25 (ORCH-5921, owner): **the phone rings only for what needs the person, and for tickets they wrote in or

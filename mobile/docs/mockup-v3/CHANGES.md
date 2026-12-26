@@ -1,3 +1,11 @@
+# 25 Dec The search also asks the computers (ORCH-5923, owner's pick A on ORCH-5778)
+- Search: under the phone's own hits comes **Older, from your computers**: tickets the phone no longer holds, each with its key, workspace and "Done 14 Mar". The phone's hits are there at once; the others join when a computer answers ("Asking Fernscout…"). A tap opens the ticket and loads its page.
+- Said by name in one line: a computer that is off ("Bakery Huber is off, so its older tickets are not searched."), one that did not answer (with **Try again**), one that needs an orch update; a server that needs an update.
+- Bottom bar: Needs you, **Tickets**, Workspaces, Inbox. Tickets lists **Pinned** and the 20 most recently changed tickets of all workspaces (**Recent**); one tap opens one and Back returns there.
+- Its search shows **On this phone** first, then Older, from your computers.
+- **Pin this ticket** / **Unpin**: on the ticket's info page, or by holding a row in Tickets. Pins stay on this phone.
+- Seen in `phone/` under "2 · Search".
+
 # 25 Dec Answer on the notification, stop a helper (ORCH-5927, ORCH-5928)
 - **Lock screen:** a question with two or three short options shows them as buttons when the notification is held, plus "Open the ticket". Face ID asks before an answer counts. Then the notification reads **Answered: Yes** / "Tap to take it back." for 8 s; after that "<workspace> is told.". Any other question (long options, details behind it, a permission) has no buttons and opens the app.
 - **Chat:** while a helper works, **Working ›** stands top right (picture phone-8). It opens a sheet: "The helper is working", what it does, since when and on which computer, and **Stop**. Then "Stopping…", then "Stopped at 14:03" with "What is done stays done." and **Continue**. Computer off: "Will stop when the computer is back.". Section 21 of the index has every state. Only who may start a ticket from the phone sees it.

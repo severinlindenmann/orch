@@ -571,6 +571,7 @@ workspaces.pending_at
 workspaces.pending_description
 workspaces.pending_rev
 workspaces.pending_tags
+workspaces.phone_asks
 workspaces.phone_old_path_at
 workspaces.pins
 workspaces.pins_at
