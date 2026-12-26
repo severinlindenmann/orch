@@ -19,8 +19,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
-import tempfile
 import time
 from pathlib import Path
 
@@ -69,11 +67,8 @@ def _read(root: Path) -> dict[str, list[dict]]:
 def _save(root: Path, path: Path, data: dict) -> None:
     from orch import procs
 
-    d = poll._safe_dir(root, create=True)  # never through a planted link
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=f".{path.stem}-", suffix=".json")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=1)
-    procs.replace(tmp, path)
+    poll._safe_dir(root, create=True)  # never through a planted link
+    procs.write_text_atomic(path, json.dumps(data, indent=1))
 
 
 def _write(root: Path, prs: dict) -> None:

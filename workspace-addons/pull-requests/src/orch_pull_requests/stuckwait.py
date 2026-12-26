@@ -17,8 +17,6 @@ stuck.json in the add-on's folder keeps since when each pull request has its sta
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 import time
 from pathlib import Path
 
@@ -172,11 +170,8 @@ def _read_seen(root: Path) -> dict:
 def _write_seen(root: Path, seen: dict) -> None:
     from orch import procs
 
-    d = poll._safe_dir(root, create=True)  # never through a planted link
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=".stuck-", suffix=".json")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump({"schema": SCHEMA, "seen": seen}, f, indent=1)
-    procs.replace(tmp, _file(root))
+    poll._safe_dir(root, create=True)  # never through a planted link
+    procs.write_text_atomic(_file(root), json.dumps({"schema": SCHEMA, "seen": seen}, indent=1))
 
 
 def look(root: Path, now: float | None = None) -> list[dict]:
