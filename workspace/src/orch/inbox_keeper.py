@@ -246,6 +246,9 @@ def waiting(root: Path, rows: list[dict] | None = None) -> list[dict]:
 
 def run(root: Path, limit: int = PASS_MAX) -> dict:
     """Check the items that wait for the Gatekeeper. Returns {checked, blocked: [ids]}."""
+    from orch import service_guard
+
+    service_guard.work(root)  # it uses this workspace's AI: never for a helper run of another one
     res: dict = {"checked": 0, "blocked": []}
     with procs.file_lock(root / ".orch" / "inbox" / ".keeper.lock", wait=0) as got:
         if not got:
@@ -264,6 +267,9 @@ def run(root: Path, limit: int = PASS_MAX) -> dict:
 
 def let_through(root: Path, refs: list[str], *, by: str) -> dict:
     """A person lets blocked items through after reading them."""
+    from orch import service_guard
+
+    service_guard.work(root)  # never for a helper run of another workspace
     if not str(by).startswith("human:"):
         raise Refused("Only a person lets a blocked item through.")
     rows = inbox_drop._rows(root)

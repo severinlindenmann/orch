@@ -88,6 +88,9 @@ def settings(root: Path) -> dict:
 
 
 def _edit(root: Path, by: str, fn) -> dict:
+    from orch import service_guard
+
+    service_guard.work(root)  # never for a helper run of another workspace
     if not str(by).startswith("human:"):
         raise Refused("Only a person changes the Gatekeeper and the rules of the spaces.")
     p = _file(root)
@@ -168,6 +171,9 @@ def _set(root: Path, row: dict, space: dict | None, by: str) -> bool:
 def assign(root: Path, refs: list[str], ref: str | None, *, by: str, always: bool = False) -> dict:
     """A person gives waiting items (ids or group ids) to a space (ref None: takes them out of it). `always`
     also makes the rule for each sender."""
+    from orch import service_guard
+
+    service_guard.work(root)  # never for a helper run of another workspace
     if not str(by).startswith("human:"):
         raise Refused("Only a person gives an Inbox item to a space.")
     sp = spaces.resolve(root, ref) if ref else None
@@ -464,6 +470,9 @@ def waiting(root: Path, rows: list[dict], cfg: dict) -> dict[tuple[str, str], li
 def run(root: Path, limit: int = PASS_MAX) -> dict:
     """One pass: rules, then the Gatekeeper, then the sorting; one item at a time, so two mails about the same
     thing do not make two tickets. Returns {ruled, checked, blocked, sorted: {state: n}}."""
+    from orch import service_guard
+
+    service_guard.work(root)  # it uses this workspace's AI: never for a helper run of another one
     res: dict = {"ruled": 0, "checked": 0, "blocked": [], "sorted": {}}
     with procs.file_lock(root / ".orch" / "inbox" / ".space.lock", wait=0) as got:
         if not got:

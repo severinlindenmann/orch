@@ -401,6 +401,9 @@ def ask(root: Path, text: str, model: str | None = None) -> tuple[str, float | N
 def run(root: Path, limit: int = PASS_MAX) -> dict:
     """One pass over the waiting items: a program guess where it knows, else a model guess within the caps.
     Returns {mode, guessed, by_program, by_model, failed, waiting, capped, usd_today}."""
+    from orch import service_guard
+
+    service_guard.work(root)  # it uses this workspace's AI: never for a helper run of another one
     mode = config.sort_mode(root)
     res: dict = {"mode": mode, "guessed": [], "by_program": 0, "by_model": 0, "failed": 0, "capped": ""}
     res["sort_on"] = config.sort_on(root) if mode == "suggest" else []
