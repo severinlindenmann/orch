@@ -115,8 +115,16 @@ _REFUSED = {  # these subcommands are refused (_ALL: the whole command)
     "triage": frozenset({"--start"}),  # opens a ticket and starts a helper on it
     # forward sends items and files with that workspace's own keys (ORCH-6211); the rest sets the Gatekeeper
     # and the spaces there, a person's settings (ORCH-6223; `rules` alone only shows, see subcommand)
-    "inbox": frozenset({"forward", "space", "through", "gatekeeper", "level", "rules --change"}),
-    "chat": frozenset({"sort"}),  # asks that workspace's own AI, puts items on tickets and makes new ones
+    # ORCH-6294: and what the person there finds in their Inbox, where it goes and what goes by itself.
+    # `inbox drop` stays open on purpose: like a new ticket it only hands something in, and what a helper
+    # drops, also straight onto a ticket, starts nobody (the kind "agent" in startrule); `inbox list` reads
+    "inbox": frozenset(
+        ("forward", "space", "through", "gatekeeper", "level", "rules --change")
+        + ("put", "new", "delete", "restore", "back", "sort")
+    ),
+    # sort and points ask that workspace's own AI and put items on tickets; put and move are the same act as
+    # `inbox put` by another name (ORCH-6294)
+    "chat": frozenset({"sort", "points", "put", "move"}),
     "logins": _ALL,  # plain `orch logins` runs every check with the logins here; the rest changes them
     # not `pause`: the brake (R8.6) works from anywhere
     **dict.fromkeys(("resume", "update", "start", "stop", "restart", "uninstall"), _ALL),

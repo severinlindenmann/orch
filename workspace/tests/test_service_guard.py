@@ -13,6 +13,7 @@ from orch import (
     home,
     inbox_forward,
     inbox_keeper,
+    inbox_points,
     inbox_space,
     inbox_suggest,
     pagelaunch,
@@ -348,6 +349,16 @@ OTHER = [
     lambda w: ["inbox", "rules", "--forget", "mail", "anna@example.com"],
     lambda w: ["chat", "sort"],
     lambda w: ["chat", "sort", "--spaces"],
+    # ORCH-6294: its AI again, and what the person there finds in their Inbox
+    lambda w: ["chat", "points", "call.json"],
+    lambda w: ["chat", "put", "m_abc", w.ticket_b],
+    lambda w: ["chat", "move", "m_abc", w.ticket_b],
+    lambda w: ["inbox", "put", "m_abc", w.ticket_b],
+    lambda w: ["inbox", "new", "m_abc"],
+    lambda w: ["inbox", "delete", "m_abc"],
+    lambda w: ["inbox", "restore", "m_abc"],
+    lambda w: ["inbox", "back", "m_abc"],
+    lambda w: ["inbox", "sort", "workspace", "on", "--sure", "80"],
 ]
 
 
@@ -377,6 +388,18 @@ def test_run_of_another_workspace_may_still_read(two, monkeypatch, capsys):
     for command in (["ticket", "list"], ["ticket", "show", two.ticket_b], ["run", "status", two.ticket_b]):
         assert cli.main(command) == 0, command
     assert "ticket of B" in capsys.readouterr().out
+
+
+def test_run_of_another_workspace_may_still_drop_into_the_inbox(two, monkeypatch, capsys):
+    """ORCH-6294: open on purpose, as making a ticket is: it waits there for the person and starts nothing."""
+    from orch import inbox_drop
+
+    monkeypatch.setenv("ORCH_ROOT", str(two.b))
+    for more in ([], ["--ticket", two.ticket_b]):
+        words = f"from a run of A {len(more)}"
+        assert cli.main(["inbox", "drop", "--from", "A", "--text", words, *more]) == 0, capsys.readouterr()
+    assert inbox_drop.listing(two.b)["counts"]["waiting"] >= 1
+    assert not list(runs.run_dir(two.b).glob("tickets/*.json"))
 
 
 def test_run_of_another_workspace_may_still_read_what_the_other_parsers_show(two, monkeypatch, capsys):
@@ -551,6 +574,7 @@ def test_no_claim_and_no_start_reaches_another_workspace_below_the_commands(two,
         lambda: inbox_space.run(two.b),
         lambda: inbox_keeper.run(two.b),
         lambda: inbox_suggest.run(two.b),
+        lambda: inbox_points.take(two.b, {}),
         lambda: inbox_space.assign(two.b, ["m_abc"], "S", by=me),
         lambda: inbox_space.set_gatekeeper(two.b, False, by=me),
         lambda: inbox_space.set_level(two.b, "S", "sort", by=me),
