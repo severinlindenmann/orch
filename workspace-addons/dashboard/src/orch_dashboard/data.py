@@ -568,6 +568,13 @@ def _add_question_digests(t: dict, root: Path | None = None) -> None:
                     except TypeError:  # an older core: no sign-in in the terminal
                         q.update(run_last(t, q, card))
     # after the digests: a label is the page's, never part of what an answer is bound to
+    if root is not None:
+        with contextlib.suppress(Exception):  # an older core has no such record: the card shows without it
+            from orch import arrived
+
+            for q in t["questions"]:
+                if said := arrived.words(root, str(t.get("id")), q):  # ORCH-5833
+                    q["arrived"] = said
     for qid, text in mobile.settled_labels(root, str(t.get("id"))).items():
         for q in t["questions"]:
             if isinstance(q, dict) and q.get("id") == qid and q.get("answer") is None:
@@ -2357,6 +2364,17 @@ def _has_merge_queue(root: Path) -> bool:
     return False
 
 
+def _not_here(root) -> list[str]:
+    """ORCH-5821: switches that are on only because they came with the files: they start nothing on this computer
+    until a person turns them on here. An older core has none."""
+    try:
+        from orch import ownpasses
+
+        return ownpasses.not_here(root)
+    except Exception:  # noqa: BLE001  never let it break the Settings page
+        return []
+
+
 def _passes_run(root) -> bool | None:
     """ORCH-5761: something here runs what "Start waiting tickets" and the Reviewer promise (core ownpasses: the
     background service asked lately and is up). None with an older core: the page then says nothing."""
@@ -2527,6 +2545,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
             root
         ),  # ORCH-4985: who merges what is built (the Tickets list's words)
         "helpers_now": _helpers_now(root),  # ORCH-4530: Now: 2 of 3 working, 1 in line: why
+        "not_here": _not_here(root),  # ORCH-5821: on in the files, not turned on on this computer
         "passes_run": _passes_run(root),  # ORCH-5761: a switch that is on really works here
         "budget": _budget(root),  # ORCH-4150: Budget for this workspace (read only; set in Usage)
         "setup_check": _setup_check(root),  # ORCH-4729: Your helper, Setup check

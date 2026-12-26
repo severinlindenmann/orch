@@ -273,6 +273,10 @@ function autoReviewerCard() {
   return h('section', {className:'card', 'data-key':'settings-auto-reviewer'},
     h('header', {className:'card-h'}, h('h3', {}, 'Auto Reviewer')), ...reviewAutoRows('settings'));
 }
+function reviewerIdleRow(settings) {
+  const line = settings.reviewer_on && typeof switchIdle === 'function' ? switchIdle(settings, settings.passes_run, ['workflow.reviewer'], 'Nothing is accepted by itself', 'settings-reviewer-idle') : null;
+  return line ? h('div', {className:'card-row'}, h('div', {className:'grow'}, line)) : null;
+}
 // Accept small finished work for me (ORCH-77): one switch that saves at once; the Reviewer's work shows on Review.
 function reviewerCard(settings) {
   return h('div', {className:'stack', 'data-key':'settings-reviewer'},
@@ -280,7 +284,7 @@ function reviewerCard(settings) {
       h('div', {className:'grow'}, settingsText('h3', {}, 'Accept small finished work for me'),
         settingsText('p', {className:'meta'}, 'Merged work where all tests passed and no change to looks, words or rules is marked Done for you. You see it on Review and can send any back.')),
       h('span', {className:'switch-text', 'aria-hidden':'true'}, settings.reviewer_on ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-label':'Accept small finished work for me', 'aria-checked':!!settings.reviewer_on, 'data-key':'settings-switch-reviewer', 'data-action':'reviewer-set', disabled:snapshot || settingsBusy.has('reviewer')})),
-      settings.reviewer_on && settings.passes_run === false ? h('div', {className:'card-row'}, h('div', {className:'grow'}, autoIdle('Nothing is accepted by itself', 'settings-reviewer-idle'))) : null,
+      reviewerIdleRow(settings),
       reviewerKindsRow(settings)));
 }
 // ORCH-645: which kinds of tickets it accepts by itself (the helper sets a ticket's kind). Draft or design is shown

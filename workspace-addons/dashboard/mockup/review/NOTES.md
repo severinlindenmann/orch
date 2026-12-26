@@ -317,6 +317,9 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
 - 25 Dec (ORCH-5893): finished work whose pull request is not merged yet says so in the strip ("Pull request #12 is not
   merged yet") and **Later** wears Suggested; Close it stays, and its line says nobody looks after the merge then. Mark
   Done by hand, on one ticket or many, asks once in the window it already had for open sub-tickets. Demo card: d11.
+- 25 Dec (ORCH-5833): a card with a click that acts (a merge, a command, a workspace to add) that came with files from
+  another computer has a quiet line under its question: "This card came from another computer. It was not asked on this one."
+  The same line is on the ticket page. Demo card: the change to the checks (ORCH-429).
 
 ## One chat (ORCH-4701)
 

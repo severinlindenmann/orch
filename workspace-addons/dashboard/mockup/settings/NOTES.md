@@ -57,6 +57,8 @@
 - While a switch that needs Automation is on (Start waiting tickets by budget, Accept small finished work, Check finished
   work) and Automation does not run, the notice "Nothing starts by itself until Automation runs." stands under it with
   Start Automation or Turn on Automation (ORCH-5761; drawn on `board/queue.html?state=stopped`).
+- When such a switch is on only because it came with the workspace's files, the same notice says "… on this computer until
+  you turn it on here." with Turn on here; Home has it as one quiet row (ORCH-5821; drawn on `board/queue.html?state=here`).
 
 ## Terminal-only settings on the page (ORCH-4150)
 

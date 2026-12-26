@@ -1226,3 +1226,13 @@ test('ORCH-5463: Undo after Send back puts the typed words back in the comment b
   undoBtn.click();
   assert.equal(comment(host, host.querySelector('.swipe-act.talk')).querySelector('textarea').value, 'Shorter');
 });
+
+// ORCH-5833: a card that came from another computer says so on the card, with and without the decision first.
+test('a card from another computer says so; one asked here does not', () => {
+  for (const o of [{}, {decisionFirst: true}]) {
+    const line = {arrived: 'This card came from another computer. It was not asked on this one.'};
+    const {host} = deck([asked(line)], o);
+    assert.equal(words(host.querySelector('.swipe-arrived')), line.arrived);
+    assert.equal(deck([asked()], o).host.querySelector('.swipe-arrived'), null);
+  }
+});
