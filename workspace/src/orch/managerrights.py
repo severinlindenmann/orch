@@ -9,14 +9,20 @@ A task of the Manager hands in what it wants (a list of wishes); it never acts i
   deleting, sending out, its own rights. Only the owner takes a line off.
 - Never more than the workspace allows helpers: with "Start tickets by themselves" off, or a long merge queue
   in front of a new build (worklimits), a start is asked.
+- Alone that comes from an older switch (workflow.ready_low, the watchdog) covers that switch's own job only.
+  Every other action of the task asks, until the owner sets the task itself to Alone.
 - A run that read words from outside asks at most, and never moves or starts a ticket that carries them.
+- The limit a day is looked at and its room held in one step, right before a start (managercost.follow): a
+  yes given while there is no room starts nothing. Turned off or paused, what waits in line leaves it.
 - The facts are checked when a wish comes in and again on the person's yes, which counts only while the ticket
   says what it said when the person was asked.
 - A question is an ordinary ticket question (action {"manager": ...}); it does not move the ticket. It ends by
   itself when its facts no longer hold, its task may no longer ask, or the Manager is turned off. A no holds
   for NO_HOLDS.
 
-The levels and the list are in [manager] of .orch/config.toml: task_<id> = "ask", always = "money,del"."""
+The levels and the list are in [manager] of .orch/config.toml: task_<id> = "ask", always = "money,-del" (a line
+with - is off). They hold only up to what the owner set by command (config.person_set): a line written into the
+file by hand can make them stricter, never wider."""
 
 from __future__ import annotations
 
@@ -106,25 +112,37 @@ def level(root: Path, task) -> str:
     from orch import managerservice
 
     known = managerservice.find(root, task) if isinstance(task, str) else task
-    v = _table(root).get(f"task_{task if isinstance(task, str) else task.id}")
-    if known is None:
-        return v if isinstance(v, str) and v in LEVELS else "tell"
+    if known is None:  # an add-on that is off: nothing of it runs
+        return "tell"
     if known.own is not None and known.own(root):
         return "alone"
-    if v is None:
-        v = known.may(root) if callable(known.may) else known.may
+    key, start = f"task_{known.id}", known.may(root) if callable(known.may) else known.may
+    v, most = _table(root).get(key, start), config.person_set(root, "manager", key)
     if not isinstance(v, str) or v not in (known.levels or LEVELS) or (v == "alone" and known.own):
-        return "tell"
-    return v
+        v = "tell"
+    if not isinstance(most, str) or most not in LEVELS:
+        most = start
+    return min(v, most, key=list(LEVELS).index)
+
+
+def given_alone(root: Path, task) -> bool:
+    """The owner set this very task to Alone. Else its Alone comes from an older switch or its start value, and
+    covers only the job that one always did (Task.job)."""
+    key = f"task_{task.id}"
+    return _table(root).get(key) == "alone" and config.person_set(root, "manager", key) == "alone"
+
+
+def _off(v: object) -> set[str]:
+    """The lines a value turns off: those it names with a -. Empty, broken or with a word nobody knows: none."""
+    named = [x.strip() for x in v.split(",")] if isinstance(v, str) else []
+    if any(x.removeprefix("-") not in ALWAYS for x in named):
+        return set()
+    return {x[1:] for x in named if x.startswith("-") and x[1:] not in named}
 
 
 def always(root: Path) -> set[str]:
-    """The lines of the list that are on; all of them unless the setting can be read."""
-    v = _table(root).get("always")
-    if not isinstance(v, str):
-        return set(ALWAYS)
-    named = [x for x in v.replace(" ", "").split(",") if x]
-    return set(named) if all(x in ALWAYS for x in named) else set(ALWAYS)
+    """The lines of the list that are on: all but those the owner turned off and the file still says are off."""
+    return set(ALWAYS) - (_off(_table(root).get("always")) & _off(config.person_set(root, "manager", "always")))
 
 
 def owner_only(root: Path, by: str) -> None:
@@ -162,7 +180,9 @@ def set_level(root: Path, task: str, value: str, by: str) -> list[str]:
     for t in ids:
         # with `all`, a task that cannot have this level only tells
         to = value if value in (every[t].levels or LEVELS) else "tell"
-        if level(root, every[t]) == to:
+        said = config.person_set(root, "manager", f"task_{t}")
+        full = to != "alone" or not every[t].judge or given_alone(root, every[t])  # not only its old job
+        if level(root, every[t]) == to and full and (every[t].own or said in (None, to)):
             continue
         try:
             _set_one(root, every[t], to, by)
@@ -173,6 +193,7 @@ def set_level(root: Path, task: str, value: str, by: str) -> list[str]:
     if changed:
         managerservice.note(root, {"why": "you", "may": value, "tasks": changed, "by": by})
         settle(root)
+        managerservice.drop_waiting(root)
     if failed is not None:
         raise failed
     return changed
@@ -184,7 +205,7 @@ def _set_one(root: Path, task, to: str, by: str) -> None:
             task.set_own(root, on=to == "alone", by=by)
         if to == "alone":
             return  # its switch says it
-    config.set_key(root, "manager", f"task_{task.id}", to)
+    config.set_by_person(root, "manager", f"task_{task.id}", to)
 
 
 def set_always(root: Path, line: str, on: bool, by: str) -> bool:
@@ -195,9 +216,12 @@ def set_always(root: Path, line: str, on: bool, by: str) -> bool:
         raise Refused(f"Pick one of: {', '.join(ALWAYS)}.")
     now = always(root)
     want = now | {line} if on else now - {line}
-    if want == now:
+    said = config.person_set(root, "manager", "always")
+    if want == now and (said is None or set(ALWAYS) - _off(said) == want):
         return False
-    config.set_key(root, "manager", "always", ",".join(k for k in ALWAYS if k in want))
+    config.set_by_person(
+        root, "manager", "always", ",".join(k if k in want else f"-{k}" for k in ALWAYS)
+    )
     managerservice.note(root, {"why": "you", "always": line, "on": on, "by": by})
     return True
 
@@ -237,6 +261,7 @@ def _ready_do(root: Path, t: dict, wish: dict) -> str:
     def op(tk):
         if tk.get("status") != "open":
             raise Refused("The ticket is no longer in Backlog.")
+        _still_on(root, wish["task"])
         if _seen(root, tk, wish) != wish["seen"]:  # under its lock: exactly what was decided on
             raise Refused("The ticket changed in this moment.")
         tk["status"] = "ready"
@@ -259,7 +284,7 @@ def _start_do(root: Path, t: dict, wish: dict) -> str:
     if _seen(root, tickets.load(root, t["id"]), wish) != wish["seen"]:
         raise Refused("The ticket changed in this moment.")
     try:
-        runs.start(root, t["id"], runs_live.AUTOMATION_BY)
+        runs.start(root, t["id"], runs_live.MANAGER_BY)
     except runs.Busy:
         return "Helper waits in line for a free place"
     tickets.log(root, t["id"], "Helper started by the Manager.", BY)
@@ -380,14 +405,24 @@ def _above(root: Path) -> bool:
     return managercost.above_limit(root)
 
 
-def _follow(root: Path, act: Action, t: dict | None, task: str, how: str) -> None:
+def _follow(root: Path, act: Action, t: dict | None, task: str, how: str) -> tuple[dict | None] | None:
     """What the ticket's helper costs from now on is the Manager's. Before it starts, so nothing is missed; if
-    it cannot be counted, it is not done."""
+    it cannot be counted or has no room under the day's limit, it is not done, also after a yes. (What was
+    counted before,), or None when it costs nothing."""
     from orch import managercost
 
-    if t is not None and act.spends(root):
-        alone = None if act.id == "remind" else True  # a reminder of its own is nobody's yes to the helper
-        managercost.follow(root, t["id"], task, alone=False if how == "yes" else alone)
+    if t is None or not act.spends(root):
+        return None
+    alone = None if act.id == "remind" else True  # a reminder of its own is nobody's yes to the helper
+    return (managercost.follow(root, t["id"], task, alone=False if how == "yes" else alone, room=True),)
+
+
+def _still_on(root: Path, task: str) -> None:
+    """Asked again right before it acts: turned off or paused in this moment, nothing is done."""
+    from orch import managerservice
+
+    if (why := managerservice.over(root, task)) is not None:
+        raise Refused(f"Nothing was done: {why}.")
 
 
 # ---- deciding ---------------------------------------------------------------------------------------------
@@ -511,10 +546,14 @@ def _holds(root: Path, act: Action, t: dict | None, wish: dict) -> list[str]:
 
 def _may(root: Path, task: str, act: Action, t: dict | None, held: list[str], unsure: bool) -> str:
     """`unsure`: words from outside, or a file nobody could look into."""
-    lvl = level(root, task)
-    if lvl == "alone" and (held or unsure or act is OTHER or act.most(root, t) != "alone"):
-        return "ask"
-    return lvl
+    from orch import managerservice
+
+    lvl, known = level(root, task), managerservice.find(root, task)
+    if lvl != "alone":
+        return lvl
+    if known is None or (act.id != known.job and not given_alone(root, known)):
+        return "ask"  # its Alone is an older switch's: that one's own job, nothing else
+    return "ask" if held or unsure or act is OTHER or act.most(root, t) != "alone" else lvl
 
 
 def _find(root: Path, ref: object) -> dict | None:
@@ -580,9 +619,11 @@ def _row(task: str, act: Action, t: dict | None, wish: dict, held: list[str]) ->
 
 
 def _act(root: Path, act: Action, t: dict | None, wish: dict, row: dict, how: str, seen: str) -> None:
+    held = None
     try:
-        wish["seen"], wish["yes"] = seen, how == "yes"
-        _follow(root, act, t, row["task"], how)
+        wish["seen"], wish["yes"], wish["task"] = seen, how == "yes", row["task"]
+        _still_on(root, row["task"])
+        held = _follow(root, act, t, row["task"], how)
         row["text"], row["how"] = act.do(root, t, wish), how
         if "made" in wish:
             made = tickets.load(root, wish["made"])
@@ -592,10 +633,10 @@ def _act(root: Path, act: Action, t: dict | None, wish: dict, row: dict, how: st
             row["undo"] = True
     except Exception as e:  # noqa: BLE001 - it goes on record with the reason
         row["how"], row["error"] = "failed", _line(e, 300)
-        if t is not None:
+        if t is not None and held is not None:  # no room was held when there was none
             from orch import managercost
 
-            managercost.release(root, t["id"])
+            managercost.release(root, t["id"], held[0])
 
 
 # ---- the question -----------------------------------------------------------------------------------------
@@ -744,6 +785,8 @@ def undo(root: Path, did: str, by: str) -> dict:
 
     if not brake.is_person(by):
         raise Refused("Only a person undoes what the Manager did.")
+    if not people.person_may(root, by, "write"):
+        raise Refused("You may not change tickets in this workspace. Ask its owner to undo it.")
     rows = managerservice.record(root)
     row = next((d for r in rows for d in r.get("did") or [] if d.get("id") == did and d.get("undo")), None)
     if row is None:

@@ -225,20 +225,21 @@ def _note(problems: list[dict]) -> str:
 def _start(root: Path, tid: str, yes: bool) -> str | None:
     """Start the helper; None when it went, else why not (tried again on the next pass). Also when every
     helper place is taken: a failure must not wait behind the work it holds up (like a red develop).
-    While the Manager is on, what the helper costs counts under its limit a day, and a start the person did
-    not say `yes` to needs room there."""
+    While the Manager is on, what the helper costs counts under its limit a day and needs room there; with no
+    limit set only a start the person said `yes` to goes."""
     from orch import managercost, managerservice
 
     counted = managerservice.is_on(root)
+    held = None
     try:
         if counted:
-            if not yes and managercost.no_room_for_helper(root):
-                return NO_ROOM
-            managercost.follow(root, tid, "watchdog", alone=not yes)
+            held = (managercost.follow(root, tid, "watchdog", alone=not yes, room=True),)
         runs.start(root, tid, BY, priority="high", over_limit=True)
+    except managercost.NoRoom:
+        return NO_ROOM
     except Exception as e:  # noqa: BLE001 - no agent, the daily cap, a busy ticket: never ends the pass
-        if counted:
-            managercost.release(root, tid)
+        if held is not None:
+            managercost.release(root, tid, held[0])
         return plain(e) or type(e).__name__
     return None
 

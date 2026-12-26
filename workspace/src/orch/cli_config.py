@@ -884,7 +884,10 @@ def _config_rest(args, root: Path) -> None:
                 "Only a person turns this on. Ask them with a card they run in one click: "
                 'orch ask <ticket> "Turn on the watchdog?" --run "orch config set workflow.watchdog on"'
             )
-        value = config.set_watchdog(root, args.value == "on")
+        from orch import managerservice
+
+        value = args.value == "on"
+        managerservice.set_watchdog(root, value, _actor(args))
         _out(
             args,
             {"workflow.watchdog": value},

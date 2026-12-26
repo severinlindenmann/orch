@@ -66,7 +66,7 @@ def test_each_level_reports_asks_or_acts(proj, task):
 
 def test_a_new_task_only_tells(proj, task):
     assert managerrights.level(proj, task) == "tell"
-    config.set_key(proj, "manager", "task_low", "everything")  # a broken value never gives more
+    config.set_by_person(proj, "manager", "task_low", "everything")  # a broken value never gives more
     assert managerrights.level(proj, task) == "tell"
 
 
@@ -107,7 +107,7 @@ def test_spending_above_the_limit_always_asks(proj, task, starts):
 def test_never_more_than_the_workspace_allows_helpers(proj, task, starts):
     managerrights.set_level(proj, task, "alone", ME)
     managerrights.set_always(proj, "money", False, ME)
-    config.set_key(proj, "manager", "limit_usd", 5)
+    config.set_by_person(proj, "manager", "limit_usd", 5)
     t = tickets.create(proj, "Price list", ME, ready=True)
     assert not config.dispatcher_on(proj)  # nothing starts by itself here
     assert _do(proj, task, _wish(t, "start"))[0]["how"] == "asked" and starts == []
@@ -120,7 +120,7 @@ def test_no_build_starts_by_itself_behind_a_long_merge_queue(proj, task, starts,
     """ORCH-5932 holds for the Manager too: it asks, and a start the person says yes to runs."""
     managerrights.set_level(proj, task, "alone", ME)
     config.set_dispatcher(proj, True)
-    config.set_key(proj, "manager", "limit_usd", 100)
+    config.set_by_person(proj, "manager", "limit_usd", 100)
     monkeypatch.setattr(managercost, "countable", lambda root, agent=None: True)
     monkeypatch.setattr(worklimits, "queue_long", lambda root: {"waiting": 57, "limit": 30})
     build = tickets.create(proj, "Price list", ME, ready=True)

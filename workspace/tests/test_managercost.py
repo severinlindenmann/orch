@@ -60,7 +60,7 @@ def test_without_a_limit_there_is_no_ai(on):
 
 @pytest.mark.parametrize("bad", ["5", -1, 501, True, 2.5])
 def test_a_broken_limit_counts_as_none(on, bad):
-    config.set_key(on, "manager", "limit_usd", bad)
+    config.set_by_person(on, "manager", "limit_usd", bad)
     assert managercost.limit(on) == 0
 
 

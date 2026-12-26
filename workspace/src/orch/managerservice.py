@@ -74,6 +74,8 @@ class Task:
     # a job that had a switch before (managerparts): that switch on is Alone
     own: Callable[[Path], bool] | None = None
     set_own: Callable[..., None] | None = None  # (root, on=, by=)
+    # the action that Alone covers while the owner did not set the task itself to Alone (managerrights._may)
+    job: str = ""
 
 
 def _low_check(root: Path, now: float) -> list[tuple[str, str]]:
@@ -89,14 +91,17 @@ def _low_facts(root: Path) -> list[str]:
 
 
 def _low_may(root: Path) -> str:
-    """The owner set workflow.ready_low: it moves tickets by itself today, and keeps that right."""
+    """The owner set workflow.ready_low: it moves tickets by itself today, and keeps that right (job: ready)."""
     return "alone" if config.ready_low(root) else "ask"
 
 
-def _set_watchdog(root: Path, on: bool, by: str) -> None:
-    from orch import settingrules
+def set_watchdog(root: Path, on: bool, by: str) -> None:
+    """The one way to the switch, from `orch config set` too. On is Alone for the Manager's task, so only the
+    owner turns it on; anyone turns it off."""
+    from orch import managerrights
 
-    settingrules.guard(root, "workflow.watchdog", "on" if on else "off", by)
+    if on:
+        managerrights.owner_only(root, by)
     config.set_watchdog(root, on)
 
 
@@ -126,6 +131,7 @@ TASKS = {
             does="While tickets start by themselves: when fewer than 3 are ready, it picks the next "
             "ones from the Backlog.",
             may=_low_may,
+            job="ready",
         ),
         Task(
             "account",
@@ -137,6 +143,7 @@ TASKS = {
             does="After a switch to another subscription a helper can stop at a question about accounts. "
             "It answers it, so that the helper goes on with the subscription in use.",
             may="alone",
+            job="account",
         ),
         Task(
             "git",
@@ -147,6 +154,7 @@ TASKS = {
             want=managerparts.on_ticket("git", "It runs for more than 20 minutes and holds up its helper."),
             does="Stops a git step that a helper's own tool started and that runs for more than 20 minutes.",
             may="alone",
+            job="git",
         ),
         Task(
             "watchdog",
@@ -159,7 +167,8 @@ TASKS = {
             does="Looks for a server that does not answer, a background part that stopped or checks that "
             "fail, twice in a row. Then it opens one ticket with a helper on it.",
             own=config.watchdog_on,
-            set_own=_set_watchdog,
+            set_own=set_watchdog,
+            job="watchdog",
         ),
     )
 }
@@ -316,8 +325,68 @@ def switch(root: Path, value: bool, by: str, now: float | None = None) -> dict:
         if not value:
             from orch import managerrights
 
+            drop_waiting(root)
             managerrights.settle(root)  # nothing it asked stands any more
     return {"on": value, "changed": value != was, "session_stopped": session}
+
+
+def over(root: Path, task: object) -> str | None:
+    """Why nothing of this task may happen now, or None."""
+    from orch import managerrights
+
+    if brake.paused(root) is not None:
+        return "automation is paused"
+    if not is_on(root):
+        return "the Manager is off"
+    return "this task is off" if managerrights.level(root, task) == "off" else None
+
+
+def start_over(root: Path, tid: str) -> str | None:
+    """Why a helper the Manager wanted on this ticket may not begin now, or None. Asked when it would begin:
+    a start can wait in line for hours."""
+    from orch import managercost, managerrights
+
+    row = (managercost._read(root) or {"helpers": {}})["helpers"].get(tid)
+    if row is None:
+        return "its cost cannot be counted"
+    task = row.get("for") or row.get("task")
+    if (why := over(root, task)) is not None:
+        return why
+    state = managercost.today(root)["state"]
+    if state == "full" or (state == "off" and row.get("alone")):
+        return "the Manager's limit for today is reached" if state == "full" else "the Manager has no limit a day"
+    if row.get("alone") and managerrights.level(root, task) != "alone":
+        return "this task no longer acts by itself"
+    return None
+
+
+def leave_if_over(root: Path, tid: str) -> bool:
+    """The Manager's own start that waits in line on this ticket leaves it when it may not begin any more. A
+    start that anyone else asked for too stays."""
+    from orch import managercost, runs_live
+
+    items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
+    if not items or any(i.get("by") != runs_live.MANAGER_BY for i in items):
+        return False
+    if (why := start_over(root, tid)) is None or not runs_live.leave_line(root, tid):
+        return False
+    managercost.release(root, tid)
+    with contextlib.suppress(tickets.Refused, OSError):
+        tickets.log(root, tid, f"The helper no longer waits in line: {why}.", BY)
+    return True
+
+
+def drop_waiting(root: Path) -> list[str]:
+    """Something was turned off, paused or lowered: the Manager's starts that wait in line and may not begin
+    any more leave it. One that fails is asked again when it would begin (runs_live.start_waiting)."""
+    from orch import runs_live
+
+    out = []
+    for tid, _, _ in runs_live._queued(root):
+        with contextlib.suppress(Exception):
+            if leave_if_over(root, tid):
+                out.append(tid)
+    return out
 
 
 def _since(root: Path, state: dict, now: float) -> float:
@@ -552,7 +621,10 @@ def status(root: Path, now: float | None = None) -> dict:
     root = Path(root)
     now = time.time() if now is None else now
     if not is_on(root):
-        return {"on": False, "state": "off", "since": None, "words": "The Manager is off."}
+        words = "The Manager is off."
+        if config.file_switch(root, "manager", "on", False):  # written by hand, or it came with the folder
+            words += " Its settings file says on, but only a person turns it on here: orch manager on"
+        return {"on": False, "state": "off", "since": None, "words": words}
     state = _state(root)
     on_since = _since(root, state, now)
     asked = ownpasses.asked_at(root)

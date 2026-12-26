@@ -330,6 +330,7 @@ def addon_tasks(root: Path) -> list:
                 own_words=True,
                 does=r["does"],
                 may=r.get("may", "tell"),
+                job="part",
                 levels=tuple(r["levels"]),
                 own=partial(setting_on, name=name, row=r) if "setting" in r else None,
                 set_own=partial(_set, name=name, row=r) if "setting" in r else None,

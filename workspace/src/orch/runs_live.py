@@ -775,6 +775,14 @@ def line_hold(root: Path, tid: str) -> str | None:
     return None
 
 
+def refuse_manager(root: Path, tid: str) -> None:
+    """A start of the Manager's looks at its switch, the pause, its task and the day's limit when it begins."""
+    from orch import managerservice
+
+    if (why := managerservice.start_over(root, tid)) is not None:
+        raise Refused(f"No helper started: {why}.")
+
+
 @contextlib.contextmanager
 def auto_place(root: Path, tid: str, by: str, queue, skip: bool = False):
     """Around the claim of a start: for a start no person made, one process at a time looks at auto_hold
@@ -785,6 +793,8 @@ def auto_place(root: Path, tid: str, by: str, queue, skip: bool = False):
         yield
         return
     with procs.file_lock(runs.run_dir(root) / "auto.lock") as got:
+        if by == MANAGER_BY:
+            refuse_manager(root, tid)  # off or paused since the start was asked for
         why = (
             auto_hold(root, tid, by) if got else "another helper that orch started by itself is just starting"
         )
@@ -889,6 +899,8 @@ def _queue_for_slot(
         kept_now = history.is_person_line(by) and _waits_for_later(root, tid, mine)
         changed = False
         for i in mine:
+            if i.get("by") == MANAGER_BY and by != MANAGER_BY:  # no longer only the Manager's: it stays
+                i["by"], changed = by, True
             if history.is_person_line(by):  # also on a place it already had (_waits_for_later)
                 i["person_at"], changed = runs._iso(time.time()), True
             if made:
@@ -2853,6 +2865,7 @@ def _held_path(root: Path, tid: str) -> Path:
 
 HELD_MAX = 64 * 1024  # a hold file larger than this is no hold
 AUTOMATION_BY = "agent:automation"  # the automation host's own starts (orch_automation.orchcli.BY)
+MANAGER_BY = "agent:manager"  # the Manager's starts (managerrights): they begin only while it may start them
 
 
 def _held_dir_ok(path: Path) -> bool:
@@ -3609,6 +3622,11 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
         if not items or runs.held(root, tid):
             continue
+        if items[0]["by"] == MANAGER_BY:
+            from orch import managerservice
+
+            if managerservice.leave_if_over(root, tid):
+                continue
         if tid not in chats and auto_hold(root, tid, items[0]["by"]):
             continue  # ORCH-2502: a start no person made keeps waiting; a person's own behind it may go
         if _status(root, tid) in ("done", "dropped"):

@@ -1,10 +1,13 @@
 """What the Manager uses, and its limit per day (ORCH-4696).
 
 - The limit is [manager] limit_usd in .orch/config.toml, in dollars at list price. 0, the start value, means:
-  no AI. Only the workspace's owner changes it.
+  no AI. Only the workspace's owner changes it: a number in the file counts up to the one they set
+  (config.person_set).
 - Counted: its own short runs, its chat, and the helpers it started or set going (what their conversations
   cost since then). A run is counted before it starts, at the most it can cost, and corrected when it ended:
   one that was cut off stays counted.
+- A helper's start holds its room in one step with the look at the limit (follow), so two starts at once never
+  share it. A person's yes does not go above a limit either; with no limit set the yes itself is enough.
 - From STEP_DOWN of the limit it stops using the big model. At the limit it starts no AI, the helpers it
   started by itself and its chat are stopped (what was said is kept), its chat takes no new start, and the
   record says so once. Its checks go on without AI.
@@ -26,11 +29,19 @@ HELPER_USD = 3.0  # what a started helper may cost, until this workspace's own f
 CHAT = "chat"
 
 
+class NoRoom(Refused):
+    """What a helper may cost does not fit under the day's limit any more."""
+
+
 def limit(root: Path) -> int:
     try:
         v = (config.read(root).get("manager") or {}).get("limit_usd")
     except (Refused, AttributeError):
         return 0
+    return min(_dollars(v), _dollars(config.person_set(root, "manager", "limit_usd")))
+
+
+def _dollars(v: object) -> int:
     return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= LIMIT_MAX else 0
 
 
@@ -40,10 +51,11 @@ def set_limit(root: Path, value: int, by: str) -> bool:
     managerrights.owner_only(root, by)
     if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= LIMIT_MAX:
         raise Refused(f"Give whole dollars a day from 0 (no AI) to {LIMIT_MAX}.")
-    if value == limit(root):
+    if value == limit(root) and config.person_set(root, "manager", "limit_usd") in (None, value):
         return False
-    config.set_key(root, "manager", "limit_usd", value)
+    config.set_by_person(root, "manager", "limit_usd", value)
     managerservice.note(root, {"why": "you", "limit": value, "by": by})
+    managerservice.drop_waiting(root)
     return True
 
 
@@ -140,29 +152,61 @@ def _costs(root: Path, tids: list[str]) -> dict[str, float]:
     return {tid: float(v["cost"] or 0) for tid, v in usage.spend(root, items).items()} if items else {}
 
 
-def follow(root: Path, tid: str, task: str, alone: bool | None = False, agent: str | None = None) -> None:
+def follow(
+    root: Path,
+    tid: str,
+    task: str,
+    alone: bool | None = False,
+    agent: str | None = None,
+    room: bool = False,
+) -> dict | None:
     """From now on what this ticket's helper costs is the Manager's. `alone`: it starts it
     with nobody's yes; False: a person said yes; None: neither, what holds stays.
-    Room for what it may cost is held until the ticket is finished, so several starts never share it."""
+    Room for what it may cost is held until the ticket is finished, so several starts never share it.
+    `room`: only when it fits under the day's limit, looked at under the same lock; else NoRoom, and nothing
+    changed. Returns what was counted for the ticket before (release puts it back)."""
     base = _costs(root, [tid]).get(tid, 0.0)
     most = 0.0 if task == CHAT else _helper_most(root)
     blind = not countable(root, agent)
     with _change(root) as d:
+        before = dict(d["helpers"][tid]) if tid in d["helpers"] else None
+        if room:
+            _need_room(root, d, tid, most, blind, yes=alone is False)
         row = d["helpers"].setdefault(tid, {"base": base, "task": task})
+        row["for"] = task  # the task that starts it now; "task" is where the first cost was put
         row["yes"] = bool(row.get("yes")) or alone is False  # a person's yes stands
         row["alone"] = not row["yes"] and (bool(row.get("alone")) or alone is True)
         # on top of what the ticket's helpers cost since the first start: a second one needs its own room
         row["most"] = max(0.0, base - row["base"]) + most if most else 0.0
         row["blind"] = blind
+    return before
 
 
-def release(root: Path, tid: str) -> None:
-    """The action failed: hold no room for a helper that does not run."""
-    if runs.running(root, tid):
+def _need_room(root: Path, d: dict, tid: str, most: float, blind: bool, yes: bool) -> None:
+    """The caller holds the lock and writes the row next. With no limit set only a person's yes is enough."""
+    if not limit(root):
+        if yes:
+            return
+        raise NoRoom("The Manager has no limit a day, so it starts no helper by itself.")
+    others = {k: {**h, "most": 0.0} if k == tid else h for k, h in d["helpers"].items()}
+    now = _today(root, {**d, "helpers": others})  # its own old room is given up for the new one
+    if now["state"] == "full" or now["used"] + now["held"] + most > now["limit"] or (blind and not yes):
+        raise NoRoom(
+            f"The Manager's limit of ${now['limit']} a day has no room for it. "
+            "Raise the limit (orch manager limit <dollars>), or do it yourself on the ticket."
+        )
+
+
+def release(root: Path, tid: str, before: dict | None = None) -> None:
+    """The action failed, or its start left the line: hold no room for a helper that does not run. `before`:
+    what follow said was counted until then."""
+    if runs.running(root, tid) or any(i.get("via") == "slots" for i in runs.undelivered(root, tid)):
         return
     with contextlib.suppress(Refused, OSError), _change(root) as d:
-        if tid in d["helpers"]:
-            d["helpers"][tid]["most"] = 0.0
+        if before is not None:
+            d["helpers"][tid] = before
+        elif tid in d["helpers"]:
+            d["helpers"][tid] |= {"most": 0.0, "yes": False}
 
 
 def countable(root: Path, agent: str | None = None) -> bool:

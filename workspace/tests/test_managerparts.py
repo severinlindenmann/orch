@@ -256,7 +256,7 @@ def broken(monkeypatch):
 def room(proj, monkeypatch):
     """The Manager may use AI today, and orch can read what a helper costs."""
     monkeypatch.setattr(managercost, "countable", lambda root, agent=None: True)
-    config.set_key(proj, "manager", "limit_usd", 100)
+    config.set_by_person(proj, "manager", "limit_usd", 100)
 
 
 def _watchdog_tickets(proj):
@@ -277,14 +277,14 @@ def test_the_watchdog_on_alone_opens_one_ticket_with_a_helper(proj, broken, room
 def test_the_watchdogs_helper_stays_under_the_limit_of_the_day(proj, broken, room):
     """The Manager is on: a start nobody said yes to needs room under its limit, and counts there."""
     starts = broken[1]
-    config.set_key(proj, "manager", "limit_usd", 0)
+    config.set_by_person(proj, "manager", "limit_usd", 0)
     managerrights.set_level(proj, "watchdog", "alone", ME)
     for _ in range(4):
         _look(proj, "watchdog")
     (t,) = _watchdog_tickets(proj)
     said = [h for h in tickets.load(proj, t["id"])["history"] if "limit" in h["text"]]
     assert starts == [] and len(said) == 1  # the ticket is there, and says once why nobody is on it
-    config.set_key(proj, "manager", "limit_usd", 100)
+    config.set_by_person(proj, "manager", "limit_usd", 100)
     _look(proj, "watchdog")
     assert starts == [t["id"]]
     row = managercost._read(proj)["helpers"][t["id"]]
