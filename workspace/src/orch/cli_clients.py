@@ -1271,11 +1271,23 @@ def _run_signin(args, root: Path, out) -> None:
     out(args, st, text)
 
 
+def _proven(args, root: Path) -> str:
+    """Who sends (ORCH-6261): the person only at a terminal or with the one-time grant of the page's signed-in
+    session; a name in --by alone is no proof, so such a call counts as a helper's."""
+    from orch import ownerpick
+
+    who = tickets.acting_by(args)
+    if args.sub not in ("send", "reason", "group"):  # the others take their own grant, or send nothing
+        return who
+    granted = ownerpick.person_granted(root, who)  # always used up, so no child inherits it
+    return who if who.startswith("agent:") or granted or tickets.attended() else "agent:unknown"
+
+
 def run_relay(args, root: Path, out) -> None:
     from orch import relayask
 
     # a server that gave no answer is not waited for again (R1.1)
-    with net.one_wait_per_host(), relayask.asked_by(tickets.acting_by(args)):
+    with net.one_wait_per_host(), relayask.asked_by(_proven(args, root)):
         return _run_relay(args, root, out)
 
 

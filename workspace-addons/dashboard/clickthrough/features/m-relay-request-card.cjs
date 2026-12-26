@@ -14,7 +14,7 @@ module.exports = {
       orchAsPerson('relay', 'connect', r.url, '--workspace', r.workspace, '--token', r.token);
     }
     orchAsPerson('relay', 'refresh');
-    // the message as orch keeps a checked one (the stand-in relay signs nothing); handling it is the real thing
+    // the message as orch keeps a checked one (the stand-in relay has no keys); handling it is the real thing
     const inbox = path.join(workspace, '.orch', 'inbox');
     fs.mkdirSync(inbox, { recursive: true });
     fs.writeFileSync(path.join(inbox, id + '.json'), JSON.stringify({ schema: 'orch.msg/1', id, from: 'ws_kitchen001',

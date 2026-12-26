@@ -28,6 +28,7 @@ from .look import forget as look_forget
 from .mobile import (
     EVERYONE_MOBILE_OPS,
     MOBILE_OPS,
+    MOBILE_REPLY_OPS,
     MOBILE_REQUIRED_ADDONS,
     MOBILE_STDIN_OPS,
     OWNER_ONLY_OPS,
@@ -4212,11 +4213,15 @@ PERSON_GRANT_OPS = frozenset(
         "chat.term.stop",
         "contact.accept",  # ORCH-1203: accepting a contact and Stop trusting are a signed-in person's own clicks
         "contact.withdraw",
+        "request.reason",  # ORCH-6261: the reason of a Decline goes to another workspace in the person's name
         "contact.take_back",  # ORCH-2538: Take back an Always is the signed-in person's own click too
     }
 )
 # a signed-in answer may pick a draft, and a signed-in Done may finish a ticket that carries one (ORCH-582)
-DRAFT_GRANT_OPS = frozenset({"answer", "review.answer", "ticket.patch"})
+# ORCH-6261: and a signed-in person writes about a request a helper may not answer
+DRAFT_GRANT_OPS = frozenset(
+    {"answer", "review.answer", "ticket.patch", "message.send", "group.say", "group.share", *MOBILE_REPLY_OPS}
+)
 # ORCH-818: a signed-in Start may raise a session's permission mode; without a session no grant, and the core
 # refuses a raise (keeping or lowering it starts as before)
 SESSION_GRANT_OPS = frozenset({"session.new"})
@@ -4250,7 +4255,7 @@ def _person_env(root: Path, orch_bin: str, op: str, session: bool) -> tuple[dict
         except Exception:  # noqa: BLE001  no guarded orch home here: nothing to renew from this page
             raise Unavailable(
                 "orch cannot do this in this workspace."
-                if op.startswith(("contact.", "run."))
+                if op.startswith(("contact.", "run.", "request."))
                 else "orch cannot renew logins in this workspace."
             ) from None
         fds = () if fd is None else (fd,)

@@ -339,6 +339,7 @@ EVERYONE_MOBILE_OPS = frozenset(
 )
 
 
+MOBILE_REPLY_OPS = ("relay.reply",)  # an answer to one of their messages, written by the person
 MOBILE_OPS = {
     "group.say": _group_say,
     "group.share": _group_share,

@@ -311,19 +311,25 @@ def test_a_failed_note_is_no_request_that_failed(proj, run, rel):
     assert relay.receipts(proj)["request"][e["id"]]["state"] == "answered"
 
 
-def test_a_click_on_the_page_is_the_persons_and_a_helper_stays_a_helper(proj, run, rel, monkeypatch):
-    """The page has no terminal and names its person (--by); a helper that says so stays refused."""
+def test_a_click_on_the_page_is_the_persons_and_a_name_is_no_proof(proj, run, rel, monkeypatch, person_grant):
+    """The page has no terminal: its signed-in session hands a one-time grant; --by alone proves nothing."""
     monkeypatch.setattr(tickets, "attended", lambda: False)
     t, q = _ask_us(proj, run, rel)
-    say = ("relay", "send", PEER, "On my list.", "--ticket", t["id"])
+    say = ("relay", "send", PEER, "On my list.", "--ticket", t["id"], "--by", "human:me")
+    assert run(*say)[0] != 0
     monkeypatch.setenv("CLAUDECODE", "1")
-    assert run(*say, "--by", "human:me")[0] != 0
+    person_grant(proj)
+    assert run(*say)[0] != 0, "a helper stays a helper"
     monkeypatch.delenv("CLAUDECODE")
-    assert run(*say)[0] != 0, "nobody named: not taken for the person"
     assert not [m for m in rel.sent if m["body"].get("text") == "On my list."]
-    code, _, err = run(*say, "--by", "human:me")
+    person_grant(proj)
+    code, _, err = run(*say)
     assert code == 0, err
+    assert run(*say)[0] != 0, "the grant was used up"
     _pick(proj, t, q, "Decline")
-    code, _, err = run("relay", "reason", t["id"], "No room this week", "--by", "human:me")
-    assert code == 0 and _sent(rel, "declined")[-1]["body"]["text"].endswith("Reason: No room this week"), err
-    assert run("relay", "reason", t["id"], "Again")[0] != 0
+    why = ("relay", "reason", t["id"], "No room this week", "--by", "human:me")
+    assert run(*why)[0] != 0
+    person_grant(proj)
+    code, _, err = run(*why)
+    assert code == 0, err
+    assert _sent(rel, "declined")[-1]["body"]["text"].endswith("Reason: No room this week")

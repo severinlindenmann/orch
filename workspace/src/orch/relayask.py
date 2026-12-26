@@ -73,8 +73,8 @@ _WHO: contextvars.ContextVar[str | None] = contextvars.ContextVar("orch_relayask
 
 @contextlib.contextmanager
 def asked_by(who: str):
-    """The relay command runs for `who` (tickets.acting_by: the page's click names its person, a detected
-    helper stays a helper whatever it says)."""
+    """The relay command runs for `who` (cli_clients._proven: a person is one at a terminal or with the page's
+    one-time grant; a name in --by alone is no proof)."""
     token = _WHO.set(who)
     try:
         yield
