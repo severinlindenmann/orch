@@ -23,7 +23,7 @@ def _warning() -> dict:
 
 def test_losing_2_gb_in_4_hours_shows_no_warning():
     for free in (142.0, 60.0):  # roomy (36 %) and tight (15 %)
-        event, ep = _look(lambda h: free + h * 0.5)
+        event, ep = _look(lambda h, free=free: free + h * 0.5)
         assert event is None and not ep["firing"] and ep["since"] is None
 
 
