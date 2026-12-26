@@ -39,7 +39,8 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | an AI tool working | its adapter label (Claude, Codex, ...) | `agent:<tool>` | Bot, Agent, Agents (the screen word is helper; add-on texts are word-checked too) |
 | the person | You / first name | `human:<name>`; a password or relay sign-in `human:pw.p_…` / `human:relay.rp_…`, always shown as the current name | Human |
 | where it was done | dashboard, phone, terminal | `via` | CLI |
-| the phone's place with each workspace's pinned pages and dashboard (owner pick D1, ORCH-3542) | Start (bottom bar: Chats, Start); Dashboard | `pins`, `dashboard_url` (relay) | Launcher |
+| the phone's first place, what waits for the person in every workspace (owner pick A, ORCH-5922) | Needs you (bottom bar: Needs you, Workspaces, Inbox); Holds up work; Results to check | `needsYou` | Start (as a bottom bar word), Chats (as a bottom bar word) |
+| a workspace's pinned pages and dashboard on the phone (on its screen, ORCH-5922) | the page's title; Dashboard | `pins`, `dashboard_url` (relay) | Launcher |
 | another workspace | its name (landing-site) | `ws_...` | Peer, Node |
 | stop all automation | Pause automation / Paused | `orch pause`, `orch resume` | Stop all, Kill switch, Disable |
 | outside item | its tool's name + its own word ("GitHub issue", "Jira issue") | web reference | "Issue" alone |
@@ -83,3 +84,6 @@ Rules
 - Words are the same in sentences: "Needs you (2)", "Answered Yes · Marco · phone", "Evidence on this task".
 - The agent's own text (what it writes in a ticket) is not rewritten. Only words that orch itself puts on screen follow the table.
 - Add a word here first, then in the UI; the test list is in `brand/tests/test_wording.py`.
+- A plain word in the last column is banned on every dashboard page (`e2e/dash_page_health.cjs`), also when the row
+  is about the phone. To ban it in one place only, add a note in brackets: `Merge (on a Review card)`. A new plain
+  word also goes into `PAGE_WIDE` in `brand/tests/test_wording.py`.

@@ -127,7 +127,7 @@ def check_frozen(file_kind, value):
     else:
         validate(value, file_kind)
     if file_kind == "stop" and any(i.get("recommend") and i["tag"] != "routine" for i in value["items"]):
-        raise Refused("Only routine items can carry a recommended answer.", "invalid")
+        raise Refused("Only routine items can carry a suggested answer.", "invalid")
     _caps(value, file_kind)
 
 

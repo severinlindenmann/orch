@@ -168,6 +168,7 @@ function browsePeekOpen(ticket, place) {
 // Called after each paint (and after Focus paints its layer): every [data-live-browse] host shows its ticket's view,
 // every [data-browse-peek] host its preview; streams open for what is shown, close for what is not.
 function mountLiveBrowse() {
+  if (typeof mountLiveScreen === 'function') mountLiveScreen();  // the workspace's one browser (livescreen.js)
   if (!window.UI?.browserView || typeof document !== 'object') return;
   const want = new Set();
   document.querySelectorAll('[data-live-browse]').forEach(host => {
@@ -201,8 +202,11 @@ function mountLiveBrowse() {
 }
 
 // ---- the list (GET /api/browse/list), read while a place is on screen ----
-const browseShown = () => !!document.querySelector('[data-browse-peek],[data-live-browse],[data-browse-page],[data-browse-asks]');
+const browseShown = () => !!document.querySelector('[data-browse-peek],[data-live-browse],[data-live-screen],[data-browse-page],[data-browse-asks]');
 function browsePoll() {
+  // ORCH-5654: the Browser page left the screen, so its Allowed sites are read again when it is opened again
+  // (the list read before stays on the page until the new one is there)
+  if (browseSites.tried && !browseSites.busy && !document.querySelector('[data-browse-page]')) browseSites.tried = false;
   if (!browseOn() || !browseShown()) { clearTimeout(browseList.timer); browseList.timer = 0; return; }
   if (!browseList.tried) { browseListLoad(); return; }
   if (browseList.timer) return;  // a look is already planned: a repaint keeps it
@@ -315,7 +319,11 @@ async function browseSitesRemove(site, scope, ticket) {
   browseSites.saving = false;
   if (!r.ok) { browseSites.error = r.text; render(); return; }
   // undo is one click: the removed site goes back on the list it came from
-  window.orch?.toast?.('Removed ' + site + '.', 'ok', async () => { await browseSitesPost(scope === 'ticket' ? {scope, ticket, add:[site]} : {add:[site]}); browseSitesLoad(); });
+  window.orch?.toast?.('Removed ' + site + '.', 'ok', async () => {
+    const back = await browseSitesPost(scope === 'ticket' ? {scope, ticket, add:[site]} : {add:[site]});
+    if (!back.ok) { browseSites.said = ''; browseSites.error = back.text; render(); }  // ORCH-5654: a refused Undo is said next to the list
+    browseSitesLoad();
+  });
   await browseSitesLoad();
 }
 // What the reading of a pasted list says, before anything is saved.
@@ -461,7 +469,7 @@ function browserListPage(a) {
     {label:'Open add-ons', onClick:() => { location.hash = '#settings/addons'; }}));
   const own = doc.browsers.find(r => r.open && r.own) || null;
   const live = doc.browsers.filter(r => r.open && !r.own), ended = doc.browsers.filter(r => !r.open && !r.own && r.ended && browseToday(r.ended));
-  const body = [browseOwnSection(own)];
+  const body = [typeof screenSection === 'function' ? screenSection() : null, browseOwnSection(own)].filter(Boolean);
   if (live.length) body.push(h('section', {className:'stack', 'data-key':'browse-live'}, h('h2', {}, 'Live now', h('span', {className:'muted'}, ' · ' + live.length)),
     live.map(r => h('section', {className:'stack', 'data-key':'browse-row-' + r.ticket},
       h('h3', {}, h('a', {href:'#ticket/' + encodeURIComponent(r.ticket)}, browseTitle(r))),

@@ -365,9 +365,9 @@ def _minutes(row):
 def _log_ignored(root, store, order, d):
     ticket = commands.order_ticket(root, order)
     for e in d["ignored"]:
-        text = f"Factory ignored the agent answer to {e['q']['id']}; a person must answer."
+        text = f"Factory ignored the helper's answer to {e['q']['id']}; a person must answer."
         if e["row"]["kind"] == "factory:start":
-            text = f"Factory ignored the agent answer to {e['q']['id']}; a person must press Start."
+            text = f"Factory ignored the helper's answer to {e['q']['id']}; a person must press Start."
         if not any(h.get("text") == text for h in authority.history(ticket)):
             orchcli.call(root, "log", order, text, write=True)
             ticket = commands.order_ticket(root, order)
@@ -743,7 +743,7 @@ def stop(root, order, data):
         if not next(x for x in d["proposal"]["line"] if x["stage"] == value["stage"])["stop"]:
             raise Refused("The proposal you approved has no stop at this stage.", "not_allowed")
         if any(i.get("recommend") and i["tag"] != "routine" for i in value["items"]):
-            raise Refused("Only routine items can carry a recommended answer.", "not_allowed")
+            raise Refused("Only routine items can carry a suggested answer.", "not_allowed")
         low = irreversible.under_tagged(value)
         if (
             low

@@ -24,7 +24,14 @@ merges, so sync holds a changed block until a person allows it.
   one line per block naming the check).
 - `orch pull-requests needs [--json]` (manifest `needs = true`): rows of `contracts/needs.schema.json` for
   `orch needs`, one per check that blocks the queue now: id `pull-requests:blocked:<repo>:<base>` (characters
-  outside the id pattern become `.`), kind `pull-requests:blocked`, ticket null, tone `bad`, `cli` how to add the fix.
+  outside the id pattern become `.`), kind `pull-requests:blocked`, ticket null, tone `bad`, `cli` how to add the fix. One more row, id
+  `pull-requests:signin:queue`, kind `pull-requests:signin`, when pull requests wait, no runner is alive and gh has
+  no sign-in for the set `login`: it names the login (`queue check` says the same).
+- `orch pull-requests health [--json]` (manifest `[[home_card]]` Health, ORCH-4649): an `orch.addon-view/1` answer with
+  one `chips` row: relay and publish (only the ones turned on and connected here), the last finished checks of the
+  branch the queue last worked on, and the merge queue. The background service asks every 5 minutes (`GET /health`
+  without a token, one `gh run list`) and keeps the answers in `.orch/addons/pull-requests/health.json`; this command
+  asks no server and reads the queue as it is now.
 - `orch pull-requests queue local-checks [--last N] [--json]`: the local check (`group_check`): groups checked side by side
   and how many gave the same verdict as GitHub, and for `local` the minutes from built to merged at the middle over
   the last N groups (default 20) and how many went to GitHub because the check broke.
@@ -81,11 +88,17 @@ merges, so sync holds a changed block until a person allows it.
   the check's own scripts (`scripts/check_banned_words.py`, the files `check_command` names): that group is checked
   on GitHub. A status GitHub did not take: no group pull request, the group is built and checked again after a
   pause (no try used). A pull request that runs alone (`alone_paths`) or one a person
-  merges is always checked on GitHub. Anything else means `github`.
+  merges is always checked on GitHub. Anything else means `github`. In `local` a group holds one kind only: pull
+  requests only GitHub can check (the paths the check command names in `ORCH_CHECK_GITHUB_ONLY`) or the others; the
+  first in line says which. A group of the first kind goes to GitHub without the local check. When the check finds
+  the reason only in the changed lines, the pull requests with those files go back to the front of the line for a
+  group of their own (no try used) and the others are checked here at once.
 - `check_command` (list of words, default `["python3", "scripts/ci_light.py", "--base", "{base}"]`): the local
   check's command, run in a clean copy of the group commit with a throwaway home (`HOME`, `ORCH_HOME`,
   `ORCH_HOME_STRICT=1`); `{base}` and `ORCH_CHECK_BASE` are the commit the group was built on. Exit 0 = green,
-  1 = red, anything else = broken. It may write the failed check names, one per line, to `ORCH_CHECK_FAILED`.
+  1 = red, anything else = broken. It may write the failed check names, one per line, to `ORCH_CHECK_FAILED`, and to
+  `ORCH_CHECK_GITHUB_ONLY` the paths only GitHub can check: `{"pattern": "<regular expression, matched at the start of
+  a path>", "files": [<the group's files that sent it to GitHub>]}`.
 
 - `act_on_failed_checks` (true/false, default false): act on failed checks (below). Any other value is off.
 - `queue_when_helper_stops` (true/false, default false, ORCH-433): the Merge when green pass also puts in the

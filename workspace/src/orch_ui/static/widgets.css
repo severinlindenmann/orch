@@ -1032,6 +1032,20 @@ a.short-title{color:var(--text);text-decoration:none}a.short-title:hover{text-de
    outside the two-line clip */
 .short-row a.short-title{border-block:var(--s3) solid transparent;margin-block:calc(-1 * var(--s3))}
 .short-more{display:flex;justify-content:center;border-top:1px solid var(--border);padding:var(--s1) var(--s4)}
+/* ORCH-4985 (owner picked A on ORCH-4961): a group says a few quiet words after its number (.group-note; .is-warn: a wait
+   that cannot end), and a long group is split into folded lines, each with its number: tr.part-row > button.part-toggle in
+   a ticket table, button.short-part in a short group (UI.shortGroup parts). */
+.group-note{font-size:var(--fs-meta);line-height:16px;font-weight:400;color:var(--text-muted)}
+.group-note.is-warn{color:var(--warning)}
+.ticket-table .part-row th{padding:0;height:32px;background:var(--surface)}
+.part-toggle{display:flex;align-items:center;gap:var(--s2);width:100%;min-height:32px;padding:0 var(--s3) 0 var(--s4);background:none;border:0;color:var(--text);font:inherit;font-size:var(--fs-meta);font-weight:500;text-align:left;cursor:pointer;outline-offset:-2px}
+.part-toggle:hover{background:var(--surface-2)}
+.short-note{margin:0;padding:var(--s2) var(--s4)}
+.short-note+.short-row{border-top:1px solid var(--border)}
+.short-part{display:flex;align-items:center;gap:var(--s2);width:100%;min-height:var(--touch);padding:var(--s2) var(--s4);border:0;border-top:1px solid var(--border);background:none;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.short-part>.grow{display:grid;gap:2px;min-width:0}
+.short-part .count{color:var(--text-muted)}
+.short-part[aria-expanded=false] .chev{transform:rotate(-90deg)}
 /* ORCH-3902 (Home A): a short row may lead with a round icon (r.icon of UI.shortRow): what the row is at a glance
    (a question, a result, a helper at work). On a phone the row's buttons go under its words, in line with them. */
 .short-row>.short-ic{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--surface-3);color:var(--text-muted)}
@@ -2975,6 +2989,7 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
   .device-app .x-new .segmented label{flex:1 1 100%}
   .device-app .x-new .actions .btn{width:100%}
   .device-app .x-select{max-width:100%}
+  .device-app .b-thread-h .x-select{flex:1 1 100%} /* a group's mute choice takes its own line, the title is read in full */
   .device-app .x-drafts{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(prefers-reduced-motion:reduce){.device-app .x-mic{transition:none}}
@@ -4702,15 +4717,12 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .space-head-prog{width:calc(var(--s9)*3);flex:none}
 .space-head-acts{display:flex;align-items:center;gap:var(--s2);flex:none}
 .space-tabs{position:sticky;top:var(--topbar-height,0);z-index:15;background:var(--bg);flex-wrap:nowrap}
-/* ORCH-4412 (draft D on ORCH-4410): a Space's Review tab folds the head to one line (.space-fold: icon and name, the
-   tabs, how far); the Work head's "3 questions wait for you" (.space-wait) and a waiting row's "Asks you" (.plan-ask) in
-   quiet amber; the main Review's "In Spaces" block, one row per Space (.in-spaces-row, "3 waiting ›") */
-.space-fold{position:sticky;top:var(--topbar-height,0);z-index:15;display:flex;align-items:center;flex-wrap:wrap;gap:0 var(--s5);background:var(--bg);border-bottom:1px solid var(--border)}
-.space-fold-name{display:inline-flex;align-items:center;gap:var(--s2);flex:0 1 auto;min-width:0;max-width:100%;color:var(--text);text-decoration:none;white-space:nowrap}
-.space-fold-name strong{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.space-fold-name:hover strong{text-decoration:underline}
-.space-fold .space-tabs{position:static;flex:1 1 auto;min-width:0;max-width:100%;border-bottom:0;margin-bottom:-1px;background:none}
-.space-fold-prog{flex:none}
+/* ORCH-4506 (owner picked draft A "Glide"): every tab of a Space has the same head, with one step (--s5, the page's
+   own gap) from head to tabs to page and --s4 between the blocks of a page */
+.space-tabs~.stack{gap:var(--s4)}
+.plan-done[open]>.plan-list{animation:orch-page var(--dur-base) var(--ease-enter)}
+/* ORCH-4412: the head's "3 questions wait for you" (.space-wait) and a waiting row's "Asks you" (.plan-ask) in quiet
+   amber; the main Review's "In Spaces" block, one row per Space (.in-spaces-row, "3 waiting ›") */
 .space-head-main a.space-wait{display:inline-flex;align-items:center;gap:var(--s2);color:var(--warning)}
 .space-wait .sdot{--c:var(--warning)}
 a.plan-ask{color:var(--warning);text-decoration:none}
@@ -4842,6 +4854,7 @@ a.plan-ask:hover{text-decoration:underline}
    software-only .card-row lines the same way, its small text wraps and names them (ORCH-4899). */
 .space-list-tools{margin:0;gap:var(--s3)}
 .space-list-count{white-space:nowrap;font-variant-numeric:tabular-nums}
+.space-list-say{flex:1 1 calc(var(--s9)*5);min-width:0;margin:0}
 .space-list-find{display:flex;align-items:center;gap:var(--s2);margin-left:auto;min-width:0}
 .space-list-find .input[type=search]{width:calc(var(--s9)*4)}
 .space-list-find>:is(.space-list-sort,.ui-select){display:none}
@@ -4899,10 +4912,6 @@ a.plan-ask:hover{text-decoration:underline}
 @media(min-width:1600px){.space-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:720px){
   .space-grid{grid-template-columns:minmax(0,1fr)}
-  .space-fold{top:0;flex-wrap:wrap;gap:0 var(--s3)}
-  .space-fold-name{min-height:var(--touch)}
-  .space-fold-prog{margin-left:auto}
-  .space-fold .space-tabs{order:3;flex:1 1 100%}
   .space-card{gap:var(--s3)}
   .space-head{flex-wrap:wrap;align-items:flex-start}
   .space-head-main{flex:1 1 calc(100% - var(--s7) - var(--s3))}
@@ -5052,6 +5061,7 @@ a.plan-ask:hover{text-decoration:underline}
 .wsc-rights h4{margin:0;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wsc-rights ul{display:grid;gap:var(--s3);margin:0;padding:0;list-style:none}
 .wsc-right{display:flex;flex-direction:column;gap:var(--s1)}
+.wsc-right>.btn{align-self:flex-start}  /* Always allow / Take back under the state (ORCH-4462) */
 .wsc-right-l{display:flex;align-items:center;gap:var(--s2);font-size:13px;line-height:18px;color:var(--text);white-space:nowrap}
 .wsc-right-l .ic{width:16px;height:16px;flex:none;color:var(--text-muted)}
 .wsc-rights .wsc-st{padding-inline:6px;gap:var(--space-0)}

@@ -145,7 +145,7 @@ test('Sync card: open Backup settings, pick On this computer only, review, Save,
       await page.locator('[data-key="sync-where-row-local"]').click();
       const review = page.locator('[data-key="sync-review"]');
       await review.waitFor();
-      assert.equal((await review.locator('p').textContent()).trim(), 'Sync will keep a copy on this computer only.');
+      assert.equal((await review.locator('p').textContent()).trim(), 'Backup will keep a copy on this computer only.');
       await shot(page, card, 'flow-review-1440');
       await review.getByRole('button', {name: 'Save'}).click();
       await page.locator('[data-key="sync-status"]').filter({hasText: 'Not synced yet'}).waitFor();
@@ -211,7 +211,7 @@ test('Sync card: open Backup settings, pick On this computer only, review, Save,
       await page.locator('[data-key="settings-switch-sync"]').click();
       const confirm = page.locator('dialog[open]');
       await confirm.getByRole('button', {name: 'Turn on'}).click();
-      await page.locator('[data-key="sync-review"]').filter({hasText: 'Sync will keep a copy on this computer only.'}).waitFor();
+      await page.locator('[data-key="sync-review"]').filter({hasText: 'Backup will keep a copy on this computer only.'}).waitFor();
       assert.deepEqual(fake.calls.find(c => c.op === 'addon.set').args, {name: 'sync', on: true});
       await shot(page, page.locator('#sync-card'), 'turned-on-720');
       assert.deepEqual(errors, []);

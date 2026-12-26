@@ -1059,6 +1059,45 @@ def test_the_fetched_program_must_name_its_runs_commit(tmp_path):
     assert w.fetch_built("relay", 7, tmp_path / "st")["commit"] is False  # no commit to compare with
 
 
+@pytest.mark.parametrize(
+    "changed",
+    ["contracts/message.schema.json", "workspace/src/orch_ui/static/widgets.css", "relay/src/main.rs"],
+)
+def test_production_runs_the_release_only_when_every_file_the_program_holds_is_the_same(
+    tmp_path, clone, changed
+):
+    """ORCH-5182: relay/ alone being the same was taken as "already deployed"."""
+    on = _git(clone, "rev-parse", "HEAD")
+    w = build_world(tmp_path, [])
+    w.deployed = lambda: {"relay": {"sha": on}}
+    words = _commit(clone, {"docs/x.md": "words\n"})
+    assert w.running("relay", words) == {"sha": on}
+    rel = _commit(clone, {changed: "changed\n"})
+    assert w.running("relay", rel) is None
+    assert w.changed(on, rel, rk.holds("relay")) == [changed]
+
+
+@pytest.mark.parametrize(
+    "changed, card",
+    [
+        ("contracts/message.schema.json", "deploy-card:publish and relay"),
+        ("workspace/src/orch_ui/static/widgets.css", "deploy-card:relay"),
+        (".github/workflows/ci.yml", None),
+        ("docs/x.md", None),
+    ],
+)
+def test_a_changed_file_the_server_holds_asks_for_a_deploy(tmp_path, capsys, changed, card):
+    out = go(
+        tmp_path,
+        capsys,
+        state={"release": gate(phase="card")},
+        open_release=None,
+        prs=pr("MERGED"),
+        changed=[changed],
+    )
+    assert next((d for d in out["did"] if d.startswith("deploy-card")), None) == card
+
+
 def test_every_file_a_server_program_holds_is_compared():
     """include_str!/include_bytes! of a file outside the server's folder: it must be in built_from."""
     repo = Path(__file__).resolve().parents[2]
@@ -3458,6 +3497,80 @@ def test_no_named_pull_request_falls_back_to_the_commit_subjects(tmp_path, monke
     )
     merged_release(tmp_path, merged_between=[], companion_log=["Companion: menu text"])
     assert "- Companion: menu text" in seen["note"]
+
+
+# ---- ORCH-5447: a dry run never calls a release "failed", and a refused Merge card is said
+def dry_pass(tmp_path, monkeypatch, **sim):
+    """One dry pass on the sim's reads, with the cut itself going the real dry way (nothing is run)."""
+
+    def real_cut(name):
+        orig = getattr(rk.World, name)
+
+        def cut(self, *a):
+            was, self.sim = self.sim, None
+            try:
+                return orig(self, *a)
+            finally:
+                self.sim = was
+
+        monkeypatch.setattr(rk.World, name, cut)
+
+    real_cut("cut")
+    real_cut("cut_fix")
+    sim.setdefault("heads", {"develop": DEV, "main": MAIN, "unreleased": UN3})
+    sim.setdefault("last_release", 30)
+    w = rk.World(None, cfg(tmp_path), sim, dry=True, known=KNOWN)
+    return rk.pass_once(w, {}, "ORCH-79", None), w.did
+
+
+def test_a_dry_run_says_the_release_would_be_cut(tmp_path, monkeypatch):
+    green = {"ci.yml": [run(DEV, "schedule")], "e2e.yml": [run(DEV, "schedule")]}
+    lines, did = dry_pass(tmp_path, monkeypatch, runs=green)
+    assert f"release 31: would be cut from {DEV[:8]}" in lines
+    assert not any("fail" in x for x in lines)
+    assert did == [f"cut:release 31 from {DEV[:8]}"]
+
+
+def test_a_real_cut_that_gave_nothing_still_says_failed(tmp_path, monkeypatch):
+    monkeypatch.setattr(rk.World, "cut", lambda *a: None)
+    green = {"ci.yml": [run(DEV, "schedule")], "e2e.yml": [run(DEV, "schedule")]}
+    assert "release 31: cut failed (see the log)" in go(tmp_path, runs=green)["lines"]
+
+
+def refused_card(tmp_path, state, error="Refused: This ticket is closed."):
+    return go(
+        tmp_path,
+        state=state,
+        open_release={"number": 9031},
+        prs=pr(),
+        ask={"returncode": 2, "stdout": "", "stderr": error},
+    )
+
+
+def test_a_refused_merge_card_is_kept_and_written_on_the_release_ticket_once(tmp_path):
+    one = refused_card(tmp_path, {"release": gate()})
+    rel = one["state"]["release"]
+    assert rel["phase"] == "gate" and rel["card_error"] == "This ticket is closed."
+    assert rel["card_at"] and rel["url"].endswith("/9031")
+    assert any("the Merge card was refused" in x for x in one["lines"])
+    assert [d for d in one["did"] if d.startswith("note:Release 31 is green")]
+    two = refused_card(tmp_path, one["state"])
+    assert not [d for d in two["did"] if d.startswith("note:")]
+    assert two["state"]["release"]["card_at"] == rel["card_at"]
+
+
+def test_a_saved_merge_card_forgets_the_refusal(tmp_path):
+    state = {"release": gate(card_error="x", card_at="2026-12-24T00:00:00+00:00")}
+    out = go(tmp_path, state=state, open_release={"number": 9031}, prs=pr())
+    rel = out["state"]["release"]
+    assert rel["phase"] == "card" and "card_error" not in rel and "card_at" not in rel
+
+
+def test_a_refusal_is_forgotten_once_the_checks_run_again(tmp_path):
+    state = {"release": gate(card_error="x", card_at="2026-12-24T00:00:00+00:00")}
+    busy = [{"name": "t", "status": "IN_PROGRESS"}, ROLLUP_DONE]
+    out = go(tmp_path, state=state, open_release={"number": 9031}, prs=pr(checks=busy))
+    assert "card_error" not in out["state"]["release"]
 
 
 def test_a_status_github_still_expects_is_not_a_failed_check():

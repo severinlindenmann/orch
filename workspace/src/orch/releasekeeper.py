@@ -78,6 +78,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic, sleep
+from types import SimpleNamespace
 
 from orch import brake, cihang, config, ghmerge, mergequeue, modelpick, runs, secdelta, secreview, tickets
 from orch.errors import Refused
@@ -109,6 +110,7 @@ def fix_target(labels) -> int | None:
     return None
 
 
+PHASE_CHECKS = "gate"  # the stored phase of a release whose pull request waits for checks and its card
 ROLLUP_JOBS = {"gate"}  # a roll-up of the other jobs: the jobs themselves are judged
 # The checks a release pull request must REPORT before it is judged: the required checks of the branch it goes
 # INTO (main). main has none of its own today, so the roll-up. Never develop's: develop's banned-words is
@@ -999,6 +1001,14 @@ class World:
             return {"kind": "full", "why": "git could not get both commits"}
         return secdelta.keep_check(self._secgit, reviewed, head, pats, self._dev_tips())
 
+    def builds_on(self, n: int, head: str, sha: str) -> bool:
+        """Pull request #n's `head` has the commit `sha` in its history. Every doubt is a no."""
+        if self.sim is not None:
+            return [head, sha] in (self.sim.get("builds_on") or [])
+        if not self.cfg.clone or not self._fetch_head(n, head) or not secdelta.SHA.fullmatch(sha):
+            return False
+        return self._secgit("merge-base", "--is-ancestor", sha, head)[0] == 0
+
     def group_steps(self, n: int, head: str, pats: tuple[str, ...]) -> list | None:
         if self.sim is not None:
             g = (self.sim.get("groups") or {}).get(str(n))
@@ -1498,7 +1508,7 @@ class World:
 
     def changed(self, old: str, new: str, paths: list[str]) -> list[str]:
         if self.sim is not None:
-            return self.sim.get("changed", [])
+            return [f for f in self.sim.get("changed", []) if f.startswith(tuple(paths))]
         if not paths:
             return []
         r = self._git("diff", "--name-only", old, new, "--", *paths)
@@ -1535,14 +1545,16 @@ class World:
         return data if isinstance(data, dict) else {}
 
     def running(self, part: str, release_sha: str) -> dict | None:
-        """The deploy record of `part` when production already runs the same `part/` tree as the release."""
+        """The deploy record of `part` when production already runs the release's program: every file it is
+        built from is the same (`built_from`), not only its own folder (ORCH-5182)."""
         rec = self.deployed().get(part)
         if not isinstance(rec, dict) or not rec.get("sha"):
             return None
         if self.sim is not None:
             same = rec["sha"] in self.sim.get("same_tree", {}).get(part, [])
         else:
-            same = self._git("diff", "--quiet", rec["sha"], release_sha, "--", f"{part}/").returncode == 0
+            d = self._git("diff", "--quiet", rec["sha"], release_sha, "--", *built_from(part))
+            same = d.returncode == 0
         return rec if same else None
 
     def built_run(self, part: str, sha: str) -> dict | None:
@@ -1851,6 +1863,8 @@ class World:
 
     def ask(self, args: list[str]):
         """A question on the role ticket through `orch ask` (the same card a helper makes)."""
+        if self.sim is not None and "ask" in self.sim:
+            return SimpleNamespace(**self.sim["ask"])
         return self.orch(["ask", *args, "--by", BY])
 
     def itself(self, ref: str, line: str, taken: str, back: str, facts: list[str]) -> str | None:
@@ -2363,7 +2377,12 @@ BUILD_STEPS = (".github/workflows/ci.yml", ".github/actions/")
 def built_from(part: str) -> list[str]:
     """Every path that decides what the program of `part` is: two commits equal in all of them give the
     same program."""
-    return [f"{part}/", f".github/workflows/{part}.yml", *BUILT_FROM.get(part, ()), *BUILD_STEPS]
+    return [*holds(part), f".github/workflows/{part}.yml", *BUILD_STEPS]
+
+
+def holds(part: str) -> list[str]:
+    """The paths whose files are in the program of `part`: its own folder and what it takes from others."""
+    return [f"{part}/", *BUILT_FROM.get(part, ())]
 
 
 def release_build_run(run: dict, sha: str) -> bool:
@@ -3335,6 +3354,9 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                 ]
             ignore = frozenset(w.known_red()) | ROLLUP_JOBS
             g = checks_green(p.get("statusCheckRollup"), ignore)
+            if g != "green":  # no card is owed now: a refusal from before is no longer the news
+                rel.pop("card_error", None)
+                rel.pop("card_at", None)
             if g == "pending":
                 return out + [f"release {rel['n']}: release checks still running"]
             if g == "red":
@@ -3446,13 +3468,13 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                 f"Release {rel['n']} goes to main; then this workspace updates to it and you get the "
                 "highlights.",
             ]
-            r = w.ask(ask) if not (w.dry or w.sim is not None) else None
+            r = None if w.dry or (w.sim is not None and "ask" not in w.sim) else w.ask(ask)
             w.did.append(f"card:release {rel['n']}")
             w.asked.append(ask)
             if r is not None and r.returncode != 0:
-                return out + [
-                    f"release {rel['n']}: the Merge card was refused: {(r.stderr or r.stdout).strip()[:200]}"
-                ]
+                return out + card_refused(w, rel, role, refusal(r))
+            rel.pop("card_error", None)
+            rel.pop("card_at", None)
             rel["phase"] = "card"
             out.append(f"release {rel['n']}: checks green, Merge card on the role ticket")
         if rel["phase"] == "card":
@@ -3695,6 +3717,8 @@ def fix_lane(w: World, st: dict, hold: str | None, sec_holds: list[str] | None =
             f"Fix release {label} is out, or the fix ships with the next release",
         )
     if not got:
+        if w.dry:  # ORCH-5447: a dry run cuts nothing, so an empty answer is no failure
+            return out + [f"fix release {label}: would be cut from main with only #{fix['number']}"]
         return out + [f"fix release {label}: cut failed (see the log); tried again next pass"]
     st["fixes_shipped"] = sorted(set(st["fixes_shipped"]) | {fix["number"]})[-100:]
     st["release"] = {
@@ -3746,6 +3770,8 @@ def cut_now(w: World, st: dict, h: dict, role: str | None = None) -> list[str]:
             out += _cut_failed_again(w, st, rel, role, str(e))
         return out
     if not got:
+        if w.dry:
+            return [f"release {rel['n']}: would be cut from {rel['sha'][:8]}"]
         return [f"release {rel['n']}: cut failed (see the log)"]
     rel.pop("cut_failed", None)
     rel.update(phase="gate", pr=got["number"], url=got["url"], wt=got["wt"], main_before=h["main"])
@@ -3795,6 +3821,24 @@ def secret_card(w: World, rel: dict, role: str, hit: dict) -> str:
     return f"release {rel['n']}: card on the role ticket names line {hit['line']} of the release text"
 
 
+def card_refused(w: World, rel: dict, role: str, why: str) -> list[str]:
+    """ORCH-5447: orch ask refused the Merge card of a green release. Kept in the state (orch needs shows it,
+    needs.merge_rows) and written on the role ticket once per reason; the next pass tries again."""
+    n, why = rel["n"], why or "no reason given"
+    url = rel.get("url") or w.pr(rel["pr"]).get("url")
+    if url:
+        rel["url"] = url
+    if rel.get("card_error") != why:
+        w.note(
+            role,
+            f"Release {n} is green, but its Merge card was not saved: {why} The release keeper tries again "
+            "every pass" + (f"; or merge it yourself: {url}" if url else "."),
+        )
+    rel["card_error"] = why
+    rel.setdefault("card_at", now().isoformat())
+    return [f"release {n}: the Merge card was refused: {why}"]
+
+
 def installed(w: World, st: dict, role: str, rel: dict, h: dict) -> list[str]:
     """Merged: update here, prepare the deploy, note the highlights, remove the worktree."""
     n = rel["n"]
@@ -3806,8 +3850,8 @@ def installed(w: World, st: dict, role: str, rel: dict, h: dict) -> list[str]:
     )
     servers = w.cfg.servers
     base = rel.get("main_before") or h["main"]
-    deploy = w.changed(base, rel["sha"], [f"{x}/" for x in servers])
-    changed = sorted({x.split("/")[0] for x in deploy} & set(servers))
+    # ORCH-5182: also a file the program holds from outside its folder; not a change of the build alone
+    changed = sorted(x for x in set(servers) if w.changed(base, rel["sha"], holds(x)))
     running = {x: w.running(x, rel["sha"]) for x in changed}
     parts = [x for x in changed if not running[x]]
     prep = {x: prepare(w, x, n, rel["sha"], base) for x in parts}

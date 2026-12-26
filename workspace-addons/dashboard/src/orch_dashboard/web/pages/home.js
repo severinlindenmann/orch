@@ -217,11 +217,20 @@ function homeNeeds(rows) {
   }
   return out;
 }
-// ORCH-1741: results whose pull request waits in the merge queue need nobody: one quiet line, no card, not counted.
-// They come back as a result to check if the queue gives up on the pull request.
+// ORCH-1741: results whose pull request is on its way in (in the merge queue, or its checks only just passed) need
+// nobody: one quiet line, no card, not counted. They come back as a result to check if it is not merged after all.
+// ORCH-5734: the same words as on Review (DashHelpers.mergingWords).
 function queueLine(queued) {
   const n = array(queued).length;
-  return n ? h('div', {className:'card-row', 'data-key':'needs-queue'}, h('span', {className:'meta'}, n + ' in the merge queue, nothing to do')) : null;
+  return n ? h('div', {className:'card-row', 'data-key':'needs-queue'}, h('span', {className:'meta'}, window.DashHelpers.mergingWords(n))) : null;
+}
+// ORCH-4922: a warning with no button that must be seen (`own_line`, e.g. a computer that does not answer): its own line
+// with since when and a link to its add-on's page, never folded into "nothing to do" and never counted.
+function ownLineRow(row) {
+  const key = 'need-' + row.id, a = typeof addons === 'function' ? addons().find(x => x.name === row.source) : null;
+  const stamp = window.UI?.stamp ? window.UI.stamp(row.since) : '', since = stamp ? 'since ' + stamp.replace(/^today /, '') : '';
+  const open = a?.page && !snapshot ? h('a', {className:'btn outline sm', href:'#addon/' + a.name, 'data-key':key + '-open'}, clean(a.page.label || 'Open')) : null;
+  return listRow(key, clean(row.title), [addonName(row.source), since].filter(Boolean).join(' · '), open, {'data-need-row':row.id});
 }
 let notesOpen = false;
 // The notes that need no answer ("11 sync notes, nothing to do") are one quiet line; Show lists them.
@@ -717,8 +726,9 @@ function home() {
   // a background add-on that does not run is the row of Blocked now (stoppedServicesRow), never a second one here (ORCH-5407)
   const other = groups.filter(g => !broken.includes(g) && g.row.kind !== 'addon:not-running' && !isHelperRow(g.row) && !isFactoryDraftRow(g.row) && (needActs(g.row).length || !g.row.ticket || !g.row.answer?.question));
   const parked = parkedList();
-  const also = [...logins.soon.map(loginSoonRow), ...other.map(g => noteRow(g.row)), ...changes.map(changeRow),
-    ...(notices.length ? [notesLine(notices), ...(notesOpen ? notices.map(noteRow) : [])] : []), queueLine(queued),
+  const own = notices.filter(r => r.own_line === true), notes = notices.filter(r => r.own_line !== true);
+  const also = [...own.map(ownLineRow), ...logins.soon.map(loginSoonRow), ...other.map(g => noteRow(g.row)), ...changes.map(changeRow),
+    ...(notes.length ? [notesLine(notes), ...(notesOpen ? notes.map(noteRow) : [])] : []), queueLine(queued),
     ...(parked.length ? [parkedLine(parked), ...(parkedOpen ? parked.map(parkedRow) : [])] : [])].filter(Boolean);
   const banner = [typeof brokenFilesBanner === 'function' ? brokenFilesBanner() : null, lineBanner(), typeof reviewPausedLine === 'function' ? reviewPausedLine() : null, typeof browseAskBanner === 'function' ? browseAskBanner() : null, updateCheckCard(), autoUpdateNote()];
   const day = now().toLocaleDateString('en-GB', {weekday:'long', day:'numeric', month:'long'});

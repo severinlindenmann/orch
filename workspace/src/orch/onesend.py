@@ -35,6 +35,7 @@ SCHEMA_V2 = "orch.msg/2"
 PERSON = "person"
 FANOUT = "fanout"  # the relay serves §12: send once to person, a chat or a workspace
 CHAT_SEQ = "chat_seq"  # the relay keeps the host's `seq` on top of the signed bytes (§12.11, ORCH-3186)
+PUSH_COPY = "push_copy"  # the relay takes `push_envelope`, the signed words of a push (ORCH-5809)
 CHAT_ITEMS = ("message", "request", "command")  # the kinds that are lines of a chat and take a `seq` (§12.11)
 _PHONE = re.compile(r"ph_[a-z0-9]{10}")
 _WS = re.compile(r"ws_[a-z0-9]{10}")
@@ -515,6 +516,10 @@ def wire(root: Path, msg: dict) -> dict:
         return msg
     if msg.get("schema") == SCHEMA_V2:
         return _ready(root, {**msg, "to": PERSON})
+    if isinstance(msg.get("body"), dict) and "inbox_view" in msg["body"]:
+        # no chat item (ORCH-5946): made for this one phone (another person's shows only their own drops), and
+        # the Inbox tab reads it from the phone's own list, never from the feed every device gets
+        return msg
     m = to_person(root, msg)
     return msg if m is None else _ready(root, m)
 

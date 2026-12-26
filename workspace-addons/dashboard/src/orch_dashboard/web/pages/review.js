@@ -135,7 +135,7 @@ function reviewStuckStep(t) {
   const tasks = array(t?.checklist).filter(task => !task.wont_do);
   if (!tasks.length) return '';
   const done = tasks.filter(task => task.done).length, open = tasks.find(task => !task.done);
-  return (open ? 'Stopped at: ' + clean(open.text || open.title || '') + ' · ' : '') + done + ' of ' + tasks.length + ' tasks done.';
+  return (open ? 'Stopped at: ' + clean(open.text || open.title || '') + ' · ' : '') + done + ' of ' + tasks.length + (tasks.length === 1 ? ' task done.' : ' tasks done.');
 }
 function reviewStuckHint(row) {
   if (row.kind === 'helper:permission') return 'Open the ticket to see what the helper asks and answer it there.';
@@ -1326,7 +1326,7 @@ const reviewExtraFirst = () => !reviewOwnCards().length;
 // here: one quiet line under the list.
 function reviewQueueLine() {
   const n = reviewScope ? 0 : array(state?.counts?.needs_you?.queue).length;
-  return n ? h('p', {className:'meta grow', 'data-key':'review-queue-line'}, n + (n === 1 ? ' waits' : ' wait') + ' to be merged, nothing to do') : null;
+  return n ? h('p', {className:'meta grow', 'data-key':'review-queue-line'}, window.DashHelpers.mergingWords(n)) : null;
 }
 function reviewSetWaiting(main, deck) {
   reviewWaiting = deck ? array(deck.items).reduce((n, it) => n + (deck.answers?.[it.id] ? 0 : reviewWeigh(it)), 0) : null;

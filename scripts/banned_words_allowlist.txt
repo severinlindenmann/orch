@@ -142,6 +142,12 @@ e2e/scenarios_fanout.py              # ORCH-2835 S9: the e2e of the relay fan-ou
 # Feed pushes show the workspace's checked words (ORCH-3183, on the owner's signed push ORCH-1296): its tests only.
 relay/tests/phone_feed_fresh.rs
 mobile/OrchMobileTests/PhoneFeedFreshTests.swift
+# The words of a push whose message has details (ORCH-5809, on the owner's signed push ORCH-1296): its tests only, they
+# build the msgsig envelope (wire field `signed`).
+relay/tests/push_copy.rs
+workspace/tests/test_push_copy.py
+mobile/OrchMobileUITests/PushWordsUITests.swift
+
 # Sign in with the relay (owner-approved login plan ORCH-3027, 4 Dec 2026, part 2.4: "Tickets signed with the relay's
 # Ed25519 key"; ORCH-3033): only the files about that one-time hand-over.
 contracts/relay-signin.md
@@ -168,3 +174,5 @@ relay/src/connect.rs
 relay/tests/connect_code.rs
 workspace/tests/test_relay_connect_code.py
 relay/schema.txt  # the relay database's existing table and column names (sign_key), listed so a layout change is noticed (ORCH-5032)
+# noVNC as it is, a library: `signature` is a field of the VNC protocol, no word of orch (ORCH-4536)
+workspace/src/orch_ui/static/novnc.js

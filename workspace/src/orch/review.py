@@ -864,7 +864,8 @@ def summary(decision: dict, card: dict | None = None) -> str:
         word = card.get("no_label") or "Send back for changes"  # a Check card: "Keep working" (ORCH-2593)
         line = f"{word}: {tail}" if tail else word
     elif act == "dont":
-        line = "Don't do"
+        # a run card's other answer in its own words ("Leave it off for now"), never "None of these"
+        line = (card.get("no_label") if card.get("kind") == "run" else None) or "Don't do"
     elif act == "none_of_these":
         line = "None of these"
     else:
@@ -1049,7 +1050,8 @@ def _decision(q: dict, card: dict, verdict: str, picked, note) -> dict:
         return d
     n = _note_bv(note)
     ids = _option_ids(q, card)
-    choose = bool(ids)
+    # a run card's one option is its other answer (no_label), not a choice: No is that answer
+    choose = bool(ids) and card.get("kind") != "run"
     if picked is not None and picked not in ids:
         raise BadVerdict(f"'{_clip(picked, 60)}' is not one of the options. Pick one the question shows.")
     changes = _what_changes(n)
@@ -1317,20 +1319,10 @@ def _parent_line(ticket: dict, root: Path | None) -> str:
     return _clip(f"Part of: {name}", 300) if name else ""
 
 
-# A dot that ends no sentence, with the space and the character after it: "order no. 4711", "e.g. Inter".
-_ABBR = re.compile(
-    r"(?<!\w)(?:(?:e\.\s?g|i\.\s?e|z\.\s?B|d\.\s?h|u\.\s?a|bzw|vs|ca|approx|Dr|Mr|Mrs|Ms|Prof|St)\.\s."
-    r"|(?:no|nos|nr|art|fig|p|pp|vol|ch)\.\s\d)$",
-    re.I,
-)
-
-
 def _short(text: str, limit: int) -> str:
     """The first sentence of a text, at most `limit` characters."""
     text = " ".join(text.split())
-    ends = (m for m in re.finditer(r"(?<=[.!?])\s", text) if not _ABBR.search(text[: m.end() + 1]))
-    end = next(ends, None)
-    return _clip(text[: end.start()] if end else text, limit)
+    return _clip(next(iter(tickets.sentences(text)), text), limit)
 
 
 def _checks_chips(ticket: dict) -> list[dict]:
@@ -2009,6 +2001,12 @@ def _merge_first(root: Path, tid: str, q: dict, d: dict, by: str, via: str) -> N
     )
     import contextlib
 
+    # ORCH-5734: the ticket's own reference says merged now, as `orch ref merge` records it. Else the ticket
+    # counted as "pull request left open, checks only just passed" and its Check card stayed away until the
+    # next look at GitHub. The reference can be on the ticket of the helper that asked (from_ticket).
+    for ref_tid in dict.fromkeys((tid, q.get("from_ticket") or tid)):
+        with contextlib.suppress(Refused, OSError):  # no such reference on it: nothing to record
+            tickets.ref_set(root, ref_tid, url, "merged", by)
     with contextlib.suppress(Refused, OSError):  # merged; the answer itself is written next
         tickets.note_history(root, tid, by, line, via)
 
@@ -2323,7 +2321,18 @@ def change(
     entry = {
         k: old[k]
         # from_ticket (ORCH-5659): the changed answer goes to the helper that asked, as the first one did
-        for k in ("text", "options", "recommended", "kind", "action", "check", "card", "shown", "from_ticket")
+        for k in (
+            "text",
+            "options",
+            "recommended",
+            "kind",
+            "action",
+            "check",
+            "card",
+            "shown",
+            "ideas",
+            "from_ticket",
+        )
         if old.get(k) is not None or k in ("options", "recommended")
     }
     entry["answer"] = _plain_answer(old, d)
@@ -2710,7 +2719,9 @@ def applies_now_block(ticket: dict, root: Path | None = None) -> str:
             "use": f"Use {opt}.",
             "use_with_changes": f"Use {opt} WITH {n} CHANGE{'' if n == 1 else 'S'}.",
             "send_back": f"{card.get('no_label') or 'Sent back for changes'}.",
-            "dont": "Do not do this.",
+            "dont": f"{card.get('no_label')}."
+            if card.get("kind") == "run" and card.get("no_label")
+            else "Do not do this.",
             "none_of_these": "None of the options.",
         }.get(d.get("action"), d.get("summary", ""))
         then = card.get("then")

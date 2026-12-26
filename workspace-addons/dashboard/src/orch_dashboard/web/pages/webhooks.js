@@ -280,7 +280,7 @@ function webhooksPage() {
 async function whAnswer(message, word) {
   const x = whArr(whUi.data?.held).find(k => k.message === message);
   const q = whArr(ticketOf(x?.ticket)?.questions).find(k => k.id === x.question);
-  if (!x || !q?.digest) { window.orch.toast('This call was already settled. Showing the page again.', 'error'); await webhooksLoad(true); return; }
+  if (!x || !q?.digest) { window.orch.toast('This call was already answered. The page shows the newest state.', 'error'); await webhooksLoad(true); return; }
   whUi.busy.add(message); render();
   const r = await act('answer', {ticket:x.ticket, question:x.question, digest:q.digest, answer:word});
   whUi.busy.delete(message);
