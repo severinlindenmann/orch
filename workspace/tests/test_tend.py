@@ -339,8 +339,6 @@ def test_a_pull_request_wait_is_refused_when_nothing_would_wake_it(
     code, _, err = run("wait", tid, "--on", f"pr:{PR_URL}")
     assert code == 2 and "Wait for a time instead" in err and "pull-requests" not in err
     monkeypatch.setattr(addons, "active", lambda root: {"pull-requests": {}})
-    code, _, err = run("wait", tid, "--on", "pr:https://github.com/o/r/pull/10")
-    assert code == 2 and "Link it first" in err  # not linked: the add-on never reads it
     for bad in ("not-a-link", f"{PR_URL}oops"):
         code, _, err = run("wait", tid, "--on", f"pr:{bad}")
         assert code == 2 and "pull/<n>" in err
@@ -348,6 +346,32 @@ def test_a_pull_request_wait_is_refused_when_nothing_would_wake_it(
     code, _, err = run("wait", tid, "--on", f"pr:{PR_URL}")
     assert code == 2 and "merged already" in err
     assert tickets.load(proj, tid)["status"] != "waiting"
+
+
+def test_waiting_on_an_unlinked_pull_request_adds_the_link(proj, run, new_ticket, starts, prs_on):
+    """ORCH-6111: one command, not a refusal and then two."""
+    tid = new_ticket()
+    code, out, _ = run("wait", tid, "--on", f"pr:{PR_URL}/files")
+    assert code == 0 and f"Added the link {PR_URL} to the ticket" in out
+    assert [r["url"] for r in tickets.load(proj, tid)["refs"]] == [PR_URL]
+    code, out, _ = run("wait", tid, "--on", f"pr:{PR_URL}")
+    assert code == 0 and "Added the link" not in out
+    assert len(tickets.load(proj, tid)["refs"]) == 1
+    _pr_state(proj, tid, "merged")  # the added link is a real one: its state wakes the ticket
+    assert [a["action"] for a in tend.run(proj)["actions"]] == ["wake"]
+
+
+def test_waiting_on_another_tickets_pull_request_names_that_ticket(proj, run, new_ticket, prs_on):
+    owner, tid = new_ticket(), new_ticket()
+    assert run("ref", "add", owner, PR_URL)[0] == 0
+    key = tickets.load(proj, owner)
+    key = key.get("key") or key["id"]
+    code, _, err = run("wait", tid, "--on", f"pr:{PR_URL}")
+    assert code == 2 and f"--on ticket:{key}" in err
+    t = tickets.load(proj, tid)
+    assert t["refs"] == [] and t["status"] != "waiting"
+    tickets.set_status(proj, owner, "dropped", "human:tester")  # a dropped ticket holds no pull request
+    assert run("wait", tid, "--on", f"pr:{PR_URL}")[0] == 0
 
 
 def test_an_idle_helper_waiting_on_a_pull_request_is_ended_not_reminded(proj, run, new_ticket, child, prs_on):

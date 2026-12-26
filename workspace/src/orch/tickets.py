@@ -6999,8 +6999,9 @@ def pr_ref(ticket: dict, url: str) -> dict | None:
     return None
 
 
-def _check_pr_wait(root: Path, ticket: dict, url: str) -> None:
-    """Refuse a wait that no active reference provider can wake, or that is finished already."""
+def _check_pr_wait(root: Path, ticket: dict, url: str) -> dict | None:
+    """Refuse a wait that no active reference provider can wake, or that is finished already. Returns the
+    link the wait has to add when the ticket has none (ORCH-6111), else None."""
     from orch import addons, refs
 
     key = ticket.get("key") or ticket["id"]
@@ -7015,7 +7016,14 @@ def _check_pr_wait(root: Path, ticket: dict, url: str) -> None:
         )
     r = pr_ref(ticket, url)
     if r is None:
-        raise Refused(f"{key} does not link {url}. Link it first: orch ref add {key} {url}")
+        # a second link would queue it on a merge-when-green ticket and hold this one back from Done
+        for t in list_all(root):
+            if t["id"] != ticket["id"] and t["status"] != "dropped" and pr_ref(t, url):
+                other = t.get("key") or t["id"]
+                raise Refused(
+                    f"{other} already links {url}. Wait for that ticket: orch wait {key} --on ticket:{other}"
+                )
+        return refs.detect(root, ticket["id"], url, kinds=refs.kinds_of(readers))
     if (r.get("status") or "") in PR_FINAL:
         raise Refused(f"{url} is {r['status']} already: nothing to wait for, go on with {key}.")
 
@@ -7073,7 +7081,7 @@ def wait(
             add_history(ticket, by, "Wait cleared")
 
         return apply_op(root, tid, op, by=by)[0]
-    w, note = _new_wait(root, tid, until, on, event, workspace)
+    w, note, link = _new_wait(root, tid, until, on, event, workspace)
     _no_secret_in_wait(root, w)
 
     if _preparing_agent(root, tid, by):
@@ -7084,6 +7092,11 @@ def wait(
     def op2(ticket):
         replaced.clear()  # apply_op may run it again on a newer revision
         history.created("waits", w)  # ORCH-5175: this wait is set on this computer (history.wait_here)
+        if link is not None and pr_ref(ticket, w["ref"]) is None:  # the same write as the wait
+            ref = {**link, "at": now(), "by": by}
+            ticket["refs"].append(ref)
+            history.created("refs", ref)
+            add_history(ticket, by, f"Added link {link['url']}")
         old = waits_of(ticket)
         cur = ticket.get("waiting_on")
         if isinstance(cur, dict) and plain_wait(cur) and cur not in old:
@@ -7115,6 +7128,8 @@ def wait(
 
     load(root, tid)
     out = apply_op(root, tid, op2, by=by)[0]
+    if link is not None:
+        out = {**out, "added_link": link["url"]}
     if replaced:
         out = {**out, "replaced_wait": replaced["words"]}
     if w.get("workspace"):  # after the wait is kept: the watch goes (or waits in the outbox)
@@ -7128,8 +7143,8 @@ def wait(
 
 def _new_wait(
     root: Path, tid: str, until: str | None, on: str | None, event: str | None, workspace: str | None
-) -> tuple[dict, str]:
-    """The wait `orch wait` asks for, checked, and its history line."""
+) -> tuple[dict, str, dict | None]:
+    """The wait `orch wait` asks for, checked, its history line and the link it has to add."""
     if bool(until) == bool(on):
         raise Refused("Use exactly one of --until <time> or --on <kind>:<ref>.")
     if until:
@@ -7145,13 +7160,12 @@ def _new_wait(
                 f"{_local_when(w['until'])} is in the past (now: {here:%a %d %b %Y %H:%M}). "
                 "Give a time that is still to come."
             )
-        return w, f"Waiting until {_local_when(w['until'])}"
+        return w, f"Waiting until {_local_when(w['until'])}", None
     kind, sep, ref = on.partition(":")
     if not sep or kind not in WAIT_KINDS or kind == "time":
         raise Refused("--on needs <kind>:<ref>, kind ticket, pr, question or external. For a time: --until.")
     w = waiting_value(kind, ref)
-    if kind == "pr":
-        _check_pr_wait(root, load(root, tid), w["ref"])
+    link = _check_pr_wait(root, load(root, tid), w["ref"]) if kind == "pr" else None
     note = f"Waiting on {kind} {w['ref']}"
     if kind == "ticket" and workspace is not None:  # ORCH-4062: a ticket of another workspace
         from orch import startwhen, watch
@@ -7164,7 +7178,7 @@ def _new_wait(
         startwhen.check(root, load(root, tid)["id"], w["ref"], event or startwhen.DEFAULT)
         w = startwhen.value(w["ref"], event or startwhen.DEFAULT)
         note = startwhen.note(w, root)
-    return w, note
+    return w, note, link
 
 
 def _clear_one(

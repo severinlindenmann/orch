@@ -2456,6 +2456,7 @@ def run(args: argparse.Namespace) -> None:
                     else f" {tickets.wait_words(t['waiting_on'], root)}"
                 )
                 + (f". {t['watch_note']}" if t.get("watch_note") else "")
+                + (f". Added the link {t['added_link']} to the ticket" if t.get("added_link") else "")
                 + (
                     f". Note: this replaced the wait {t['replaced_wait']}; to keep it too, add --also"
                     if t.get("replaced_wait")
