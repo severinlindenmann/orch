@@ -127,9 +127,10 @@ final class ArchiveUITests: XCTestCase {
         let app = start(["-startTab", "settings"])
         let toggle = el(app, "auto-archive")
         XCTAssertTrue(toggle.waitForExistence(timeout: 20))
+        app.revealWhole(toggle, margin: 100)   // above the tab bar: the settings text over it can grow a line
         toggle.tap()
         let days = el(app, "auto-archive-days")
-        XCTAssertTrue(days.waitForExistence(timeout: 5)); days.tap()
+        XCTAssertTrue(days.waitForExistence(timeout: 5)); app.revealWhole(days, margin: 100); days.tap()
         shot(app, "5-auto-days")
         el(app, "auto-archive-14").tap()
         app.navigationBars.buttons.firstMatch.tap()

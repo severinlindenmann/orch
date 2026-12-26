@@ -76,12 +76,16 @@ def connect(root: Path, write: bool = False) -> sqlite3.Connection:
     elif not p.exists():
         raise FileNotFoundError(p)
     con = sqlite3.connect(str(p), timeout=10, check_same_thread=False)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA busy_timeout=10000")
-    if write:
-        con.execute("PRAGMA journal_mode=WAL")
-        con.execute("PRAGMA synchronous=NORMAL")
-        _ensure(con)
+    try:
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA busy_timeout=10000")
+        if write:
+            con.execute("PRAGMA journal_mode=WAL")
+            con.execute("PRAGMA synchronous=NORMAL")
+            _ensure(con)
+    except BaseException:
+        con.close()  # never left open: on Windows an open file cannot be deleted and built again
+        raise
     return con
 
 
@@ -282,12 +286,37 @@ def leave_out(root: Path) -> tuple[str, ...]:
         return ()
 
 
+def damaged(error: BaseException) -> bool:
+    """True when SQLite says the index file itself is broken ("file is not a database", "database disk image is
+    malformed"): a crash, a full disk or a half-finished sync. A busy or locked index is not damaged."""
+    return type(error) is sqlite3.DatabaseError
+
+
+def _forget(root: Path) -> None:
+    """Delete the index files, so the next pass builds them again. Only while no other pass runs."""
+    with _LOCK, _one_pass(root, 0) as got:
+        if got:
+            for p in cache_dir(root).glob("index.db*"):
+                with contextlib.suppress(OSError):
+                    p.unlink()
+
+
 def refresh(
     root: Path, text_seconds: float | None = None, on_progress=None, wait: float | None = None
 ) -> Progress:
     """Bring the index up to date. Names of every file first; then the text of files not read yet, newest first,
     for at most `text_seconds` (None: all of them). `wait`: seconds to wait for a refresh another process runs
-    (REFRESH_WAIT); Busy after that. Returns what was done."""
+    (REFRESH_WAIT); Busy after that. Returns what was done. A damaged index file is deleted and built again, once."""
+    try:
+        return _refresh(root, text_seconds, on_progress, wait)
+    except sqlite3.DatabaseError as e:
+        if not damaged(e):
+            raise
+    _forget(root)
+    return _refresh(root, text_seconds, on_progress, wait)
+
+
+def _refresh(root: Path, text_seconds: float | None, on_progress, wait: float | None) -> Progress:
     root = Path(root).resolve()
     t0 = time.monotonic()
     asked = time.time()

@@ -2074,7 +2074,7 @@ function ticketQuestion(t, q, next = false) {
   const ideas = array(q.ideas).filter(x => typeof x === 'string' && x.trim());
   return h('section', {className:next ? 'card next-step next-question' : 'ticket-question'},
     h('div', {className:'meta ticket-eyeline'}, ticketEyeline(clean((card && card.title) || q.title || ''), words, next), ticketPhone(q)),
-    h('h2', {}, words), typeof questionCommandRows === 'function' ? questionCommandRows(q.text, 'question-' + q.id) : null, card || ideas.length ? null : ticketQuestionFacts(q), card ? ticketCardShown(t, q, card) : ideas.length ? ticketIdeasShown(t, q, ideas) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
+    h('h2', {}, words), typeof questionCommandRows === 'function' ? questionCommandRows(q.text, 'question-' + q.id) : null, typeof q.arrived === 'string' && q.arrived ? h('p', {className:'meta', 'data-key':'arrived-' + q.id}, q.arrived) : null, card || ideas.length ? null : ticketQuestionFacts(q), card ? ticketCardShown(t, q, card) : ideas.length ? ticketIdeasShown(t, q, ideas) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
     card || ideas.length || snapshot ? null : ticketAfterAnswer(t));
 }
 // ORCH-4722: what the person should know for the answer (`orch ask --fact`; the names of the tasks a won't-do
@@ -2402,7 +2402,7 @@ function ticketStripModel(t, run, fresh) {
   if (q) return m('Waiting for your answer' + (at ? ' since ' + at : '') + '.');
   // ORCH-235: a dated or outside wait says what it waits for and until when, never "Needs you"
   // (a helper that waits has the same word, ORCH-4858: its own line further down says for what)
-  if (s.word === 'Waiting' && !s.helper) return {...m((clean(window.DashHelpers.waitWords(t, tickets(), v => localStamp(v), state?.starts_waits)) || 'Waiting, with no date or reason given') + '.'), signin:t.waiting_on?.signin === true};
+  if (s.word === 'Waiting' && !s.helper) return {...m((clean(window.DashHelpers.waitWords(t, ticketsAndDropped(), v => localStamp(v), state?.starts_waits)) || 'Waiting, with no date or reason given') + '.'), signin:t.waiting_on?.signin === true};
   if (t.status === 'review') {
     // a person moved it to Check by hand: say who, never that a helper finished
     const moved = ticketMovedBy(t, 'review');
@@ -3277,7 +3277,7 @@ function ticketStartWhenCard(t) {
     // the helper that will start: the one the ticket was made for (owner agent:x), else the workspace's default
     const settings = typeof state !== 'undefined' ? state?.settings : null, owner = /^agent:(.+)$/.exec(t.owner || '');
     const who = window.DashHelpers.agentLabel(settings, owner ? {agent:owner[1]} : {});
-    const other = tickets().find(o => startWhenSame(o, w.ref)), word = startWhenEvent(w);
+    const other = ticketsAndDropped().find(o => startWhenSame(o, w.ref)), word = startWhenEvent(w);
     const pr = w.kind === 'pr' ? window.DashHelpers.prOf(t, w.ref) : null;
     const over = w.kind === 'pr' ? ['merged', 'closed'].includes(pr?.status)
       : !!other && (w.on === 'done' ? other.status === 'done' : ['review', 'done', ...(w.on ? [] : ['dropped'])].includes(other.status));
@@ -3293,6 +3293,7 @@ function ticketStartWhenCard(t) {
     const thing = w.kind === 'pr' ? /^https:\/\//.test(w.ref) ? h('a', {href:w.ref, target:'_blank', rel:'noopener'}, 'the pull request') : 'the pull request' : startWhenLink(other, w.ref);
     waits = h('section', {className:'wait-card', 'aria-label':manual ? 'Waiting' : 'Starts by itself', 'data-key':'start-when-' + t.id},
       manual ? h('p', {}, ...(over ? ['This ticket can start now.'] : w.kind === 'ticket' && other?.status === 'dropped' ? [startWhenLink(other), ' was dropped. Start this ticket anyway, or remove the wait.'] : ['This ticket waits until ', thing, ' ' + (w.kind === 'pr' ? 'is merged' : word) + '. Then press Start now.']))
+      : other?.status === 'dropped' ? h('p', {}, startWhenLink(other), ' was dropped. Start this ticket anyway, or remove the wait.')
       : h('p', {}, (who === 'Helper' ? 'The helper' : who) + ' starts by itself when ', startWhenLink(other, w.ref), ' ' + word + '. It gets that ticket’s summary and results.'),
       h('p', {className:'meta'}, now),
       h('div', {className:'actions'},

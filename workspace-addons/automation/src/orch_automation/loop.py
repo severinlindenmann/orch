@@ -214,6 +214,24 @@ def group_of(t: dict | None) -> dict[str, str]:
     }
 
 
+def nothing_started(root: Path, t: dict, qid: str) -> str:
+    """The ticket's line for a failure card answered with something that is none of its choices (ORCH-5046)."""
+    script = bool(script_of(t) or group_of(t))
+    repeat = script or ((t.get("ext") or {}).get("automation") or {}).get("recurring") is True
+    now = (
+        "press Start now on the Automation page"
+        if repeat
+        else f"start a helper: orch run start {t.get('key') or t['id']}"
+    )
+    line = (
+        f"Nothing was started: the answer to {qid} is none of the card's choices, and only {TRY_AGAIN} runs it "
+        f"once more. To do that now, {now}."
+    )
+    if script and not fixcheck.on_for(root, t):
+        line += " To let a helper look for the cause next time, turn on Helper check: orch automation fix-failed on"
+    return line
+
+
 def start_script(root: Path, t: dict, name: str, member: bool = False) -> dict:
     """{"result": "started"|"pending"|"failed", "reason"?}: the same checks as an agent start (sync allow)."""
     refused = orchcli.sync_refusal(root, t["id"])
@@ -713,13 +731,17 @@ class Scheduler:
                 self.fail(tid, "the agent stopped within 10 seconds without doing anything")
 
     def act_on_answers(self, now: datetime) -> list[str]:
-        """Answered automation:failure questions: 'Try again' = one run. The id is saved first, so never twice."""
+        """Answered automation:failure questions: 'Try again' = one run. The id is saved first, so never twice.
+        An answer that is none of the choices starts nothing and gets one line on the ticket (ORCH-5046)."""
         started = []
         for t in self.rows():
             sched = (t.get("ext") or {}).get("automation") or {}
             acted = [a for a in sched.get("acted") or [] if isinstance(a, str)]
             for q in self.own_questions(t, answered=True, skip=acted):
-                acted[:] = (acted + [q["id"]])[-50:]  # in place: own_questions reads it for the next one
+                # every answered card still on the ticket stays marked: one that dropped out would be acted on again
+                here = {x.get("id") for x in t["questions"] if isinstance(x, dict)}
+                # in place: own_questions reads it for the next one
+                acted[:] = [a for a in acted if a in here] + [q["id"]]
                 if not orchcli.set_ext(self.root, t, acted=acted):
                     break  # the ticket changed: look again next pass
                 t["revision"] = (t.get("revision") or 0) + 1
@@ -730,6 +752,13 @@ class Scheduler:
                     )
                     if res == "started":
                         started.append(t["id"])
+                    continue
+                if (
+                    q["answer"] not in (TRY_AGAIN, LEAVE, fixcheck.FIX_NOW)
+                    and not q.get("taken_back")
+                    and t["status"] in OPEN
+                ):
+                    orchcli.log(self.root, t["id"], nothing_started(self.root, t, q["id"]))
                     continue
                 if (
                     q["answer"] == TRY_AGAIN
@@ -1104,11 +1133,8 @@ class Scheduler:
                     f"{t.get('id')}: pass failed: {type(error).__name__}: {' '.join(str(error).split())}",
                     flush=True,
                 )
-        started += [t for t in self.start_waits(now, rows) if t not in started]
-        self.own_passes(now, rows)
-        self.doctor_soon(now)
-        self.skill_reviews(now)
-        self.triage(now)
+        # ORCH-6165: what arrived comes first. A helper that ended after asking another workspace is started here
+        # with the answer; continued first (below) it found nothing, and the answer then waited for a later pass
         force = self.wake.is_set()
         self.wake.clear()
         if self._inbox_due(now, force):
@@ -1118,6 +1144,11 @@ class Scheduler:
             started += self.peer_pickups(now, skip=started)
             started += self.released_webhooks(now, skip=started)
             self.sort_guesses()
+        started += [t for t in self.start_waits(now, rows) if t not in started]
+        self.own_passes(now, rows)
+        self.doctor_soon(now)
+        self.skill_reviews(now)
+        self.triage(now)
         started += self.report_tickets(now, skip=started)
         return started
 

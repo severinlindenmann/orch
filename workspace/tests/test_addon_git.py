@@ -346,6 +346,71 @@ def test_add_update_back_remove(ws, repo, run):
     assert not (addons.home() / "addon-envs" / "printer").exists()
 
 
+# A background process of its own: start leaves a running one alone, as every add-on's does.
+SERVICE = """import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+CODE = "one"
+
+
+def main():
+    f = Path(os.environ["ORCH_ROOT"]) / ".orch/run/printer.json"
+    now = json.loads(f.read_text()) if f.exists() else None
+    if sys.argv[1] == "start" and now is None:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        no = subprocess.DEVNULL
+        p = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(120)"], stdin=no, stdout=no, stderr=no
+        )
+        now = {"pid": p.pid, "code": CODE}
+        f.write_text(json.dumps(now))
+    if sys.argv[1] == "stop":
+        if now is not None:
+            os.kill(now["pid"], 15)
+            f.unlink()
+        print(json.dumps({"stopped": now is not None}))
+        return 0
+    print(json.dumps({"running": now is not None, **(now or {})}))
+    return 0
+"""
+
+
+@needs_tools
+def test_update_and_back_restart_a_running_background_part(ws, repo, run):
+    """After an update the new version's code runs, after Go back the earlier one's; never the old process."""
+    cli_py = "addons/printer/src/orch_printer/cli.py"
+    (repo.src / cli_py).write_text(SERVICE, encoding="utf-8")
+    repo.edit(MANIFEST, 'run = "orch_printer"', 'run = "orch_printer"\nbackground = true')
+    repo.push("a background part")
+    record = ws / ".orch/run/printer.json"
+
+    def runs():
+        return json.loads(record.read_text(encoding="utf-8"))
+
+    try:
+        code, out, err = run("addon", "add", repo.link, "--yes")
+        assert code == 0 and "Started: printer" in out, err
+        first = runs()
+        assert first["code"] == "one"
+
+        repo.edit(cli_py, 'CODE = "one"', 'CODE = "two"')
+        repo.push("version two")
+        code, out, err = run("addon", "update", "printer", "--yes")
+        assert code == 0 and "Restarted: printer" in out, out + err
+        second = runs()
+        assert second["code"] == "two" and second["pid"] != first["pid"]
+
+        code, out, err = run("addon", "back", "printer", "--yes")
+        assert code == 0 and "Restarted: printer" in out, out + err
+        assert runs()["code"] == "one"
+    finally:
+        run("addon", "remove", "printer")
+    assert not record.exists()
+
+
 @needs_tools
 def test_changed_copy_turns_it_off(ws, repo, run):
     assert run("addon", "add", repo.link, "--yes")[0] == 0

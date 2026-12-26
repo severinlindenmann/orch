@@ -95,6 +95,26 @@ def test_after_install_puts_registered_addons_back(proj, run, github, uv_calls, 
     assert "automation" in out
 
 
+@pytest.mark.parametrize("registered", [OLD, []])
+def test_after_install_restarts_everything_that_runs(proj, run, github, uv_calls, monkeypatch, registered):  # noqa: F811
+    """The install script swapped orch before this command ran: comparing the code before and after putting
+    the add-ons back finds nothing changed, and every running service stayed on the old release."""
+    core = {"orch-workspace": ("new orch", frozenset())}  # already the new one
+    with_addons = {**core, "orch-dashboard": ("new dashboard", frozenset({"dashboard"}))}
+    monkeypatch.setattr(addons, "_tool_files", lambda: with_addons if uv_calls else core)
+    asked = []
+    monkeypatch.setattr(
+        addons,
+        "_restart_updated",
+        lambda root=None, only=None, **_: asked.append(only) or ["Restarted: x (y)"],
+    )
+    _write_registry(registered)
+    code, out, err = run("update", "--after-install")
+    assert code == 0, err
+    assert asked == [None]  # once, and all of them
+    assert "Restarted: x (y)" in out
+
+
 def test_after_install_drops_a_builtin_that_no_longer_ships(proj, run, github, uv_calls):  # noqa: F811
     """An install from an older orch registered 'scheduler' (renamed to automation): the reinstall leaves it
     out and removes it from the registry instead of failing on a missing folder."""

@@ -64,6 +64,17 @@ def test_run_out_sign_in_are_one_row(proj, helper, monkeypatch):
     assert r["ok"] is False and r["fact"] == "Not signed in: Azure, Portal."
 
 
+def test_a_helper_tool_nobody_chose_is_no_sign_in_to_do(proj, helper, monkeypatch):
+    """ORCH-5353 (first-start walk, 24 Dec): with another helper chosen, the setup check said "Not signed in:
+    Claude. Sign in again ..." for a tool nobody uses here. orch doctor and Home leave it out (ORCH-4891)."""
+    other = {"name": "claude", "label": "Claude", "state": "renew", "helper": "claude", "chosen": False}
+    monkeypatch.setattr(health, "last", lambda root: {"items": [other]})
+    assert "sign-in" not in _by_id(proj)
+    rows = [other, {"name": "a", "label": "Azure", "state": "renew", "helper": None}]
+    monkeypatch.setattr(health, "last", lambda root: {"items": rows})
+    assert _by_id(proj)["sign-in"]["fact"] == "Not signed in: Azure."
+
+
 def _on(proj, monkeypatch, *names):
     monkeypatch.setattr(addons, "active", lambda root: {n: {} for n in names})
 

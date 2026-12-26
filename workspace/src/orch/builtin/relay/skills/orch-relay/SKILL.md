@@ -67,6 +67,7 @@ repeated here:
     orch relay pickups               # what other workspaces sent, the ticket it went to and its run
 {{#workspaces}}
     orch relay send <workspace> "<text>" --ticket <id>{{#files}} [--file <path>]{{/files}}   # --dry-run first shows what leaves
+    #   a text over 200 characters also needs --summary "<what they must know or do>"
 {{/workspaces}}
 {{#phones}}
     orch relay send phones "<short result>" --ticket <id>   # over 200 characters: --summary "<what they must know or do>"

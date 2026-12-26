@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import brake, tickets
+from orch import brake, secreview, tickets
 from orch import releasekeeper as rk
 from orch.errors import Refused
 
@@ -392,6 +392,60 @@ def test_deploy_go_opens_a_helper_ticket(tmp_path, capsys):
     assert out["did"] == ["ticket:Deploy release 31 relay to production"] and out["state"]["deploy"] is None
 
 
+# ---- ORCH-5156: a check's older failed try does not count once its newest try passed
+
+
+def _check(name, conclusion, started, run_id):
+    return {
+        "name": name,
+        "status": "COMPLETED",
+        "conclusion": conclusion,
+        "startedAt": started,
+        "detailsUrl": RUN_URL.format(run_id),
+    }
+
+
+OLD_RED = _check("flaky", "FAILURE", "2026-11-17T01:00:00Z", 11)
+NEW_GREEN = _check("flaky", "SUCCESS", "2026-11-17T02:00:00Z", 11)
+
+
+def test_failed_checks_reads_the_newest_try_of_each_check():
+    assert rk.checks_green([OLD_RED, NEW_GREEN, ROLLUP_DONE]) == "green"
+    assert rk.failed_checks([OLD_RED, NEW_GREEN, ROLLUP_DONE]) == []
+    assert rk.failed_checks([NEW_GREEN, OLD_RED, ROLLUP_DONE]) == []  # whatever the order
+    still = _check("broken", "FAILURE", "2026-11-17T02:00:00Z", 12)
+    assert rk.failed_checks([OLD_RED, NEW_GREEN, still]) == ["broken"]
+
+
+def test_the_red_ticket_names_only_the_checks_that_are_still_red(tmp_path, capsys):
+    """A flaky check went green on its second try, another one stayed red: the ticket (and the exception
+    the keeper records for a linked fix) named both."""
+    still = _check("broken", "FAILURE", "2026-11-17T02:00:00Z", 12)
+    st = {"release": dict(gate(), reran={"runs": ["11", "12"], "at": "2000-01-01T00:00:00Z"})}
+    out = go(
+        tmp_path,
+        capsys,
+        state=st,
+        open_release={"number": 9031},
+        prs=pr(checks=[OLD_RED, NEW_GREEN, still, ROLLUP_DONE]),
+        heads={"develop": DEV, "main": MAIN, "unreleased": UN3},
+    )
+    assert out["did"] == ["ticket:Release 31 checks are red: broken"]
+
+
+def test_a_release_merged_after_a_green_second_try_has_no_proof_gap(tmp_path, capsys):
+    """Merged while the keeper still watched its checks: "red checks with no recorded exception: flaky" was
+    written on the role ticket although the check's newest try had passed."""
+    out = go(
+        tmp_path,
+        capsys,
+        state={"release": gate()},
+        open_release=None,
+        prs=pr("MERGED", checks=[OLD_RED, NEW_GREEN, ROLLUP_DONE]),
+    )
+    assert not any("no recorded exception" in text for text in out["did"] + out["lines"]), out
+
+
 def test_a_release_the_keeper_did_not_cut_is_only_watched(tmp_path, capsys):
     out = go(tmp_path, capsys, open_release={"number": 1095})
     assert out["did"] == [] and "watching only" in out["lines"][0]
@@ -420,6 +474,13 @@ def test_a_release_the_keeper_did_not_cut_is_only_watched(tmp_path, capsys):
         (
             [
                 {"context": "x", "state": "PENDING"},
+                {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            ],
+            "pending",
+        ),
+        (  # ORCH-5068: a status GitHub still expects has not failed (not_reported reads it the same way)
+            [
+                {"context": "x", "state": "EXPECTED"},
                 {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
             ],
             "pending",
@@ -996,6 +1057,45 @@ def test_the_fetched_program_must_name_its_runs_commit(tmp_path):
     other = w.fetch_built("relay", 7, tmp_path / "st", "e" * 40)
     assert other["linux"] and other["commit"] is False
     assert w.fetch_built("relay", 7, tmp_path / "st")["commit"] is False  # no commit to compare with
+
+
+@pytest.mark.parametrize(
+    "changed",
+    ["contracts/message.schema.json", "workspace/src/orch_ui/static/widgets.css", "relay/src/main.rs"],
+)
+def test_production_runs_the_release_only_when_every_file_the_program_holds_is_the_same(
+    tmp_path, clone, changed
+):
+    """ORCH-5182: relay/ alone being the same was taken as "already deployed"."""
+    on = _git(clone, "rev-parse", "HEAD")
+    w = build_world(tmp_path, [])
+    w.deployed = lambda: {"relay": {"sha": on}}
+    words = _commit(clone, {"docs/x.md": "words\n"})
+    assert w.running("relay", words) == {"sha": on}
+    rel = _commit(clone, {changed: "changed\n"})
+    assert w.running("relay", rel) is None
+    assert w.changed(on, rel, rk.holds("relay")) == [changed]
+
+
+@pytest.mark.parametrize(
+    "changed, card",
+    [
+        ("contracts/message.schema.json", "deploy-card:publish and relay"),
+        ("workspace/src/orch_ui/static/widgets.css", "deploy-card:relay"),
+        (".github/workflows/ci.yml", None),
+        ("docs/x.md", None),
+    ],
+)
+def test_a_changed_file_the_server_holds_asks_for_a_deploy(tmp_path, capsys, changed, card):
+    out = go(
+        tmp_path,
+        capsys,
+        state={"release": gate(phase="card")},
+        open_release=None,
+        prs=pr("MERGED"),
+        changed=[changed],
+    )
+    assert next((d for d in out["did"] if d.startswith("deploy-card")), None) == card
 
 
 def test_every_file_a_server_program_holds_is_compared():
@@ -2783,6 +2883,36 @@ def test_open_prs_reads_every_open_pull_request_not_just_the_newest_60(tmp_path)
     assert len(w.open_prs()) == 106
 
 
+def test_open_prs_gives_each_renamed_file_its_old_path(tmp_path):
+    # ORCH-5490: gh's list names only the new path; the security check needs the one the file came from
+    prs = [
+        {"number": 5, "files": [{"path": "attic/auth.rs", "changeType": "RENAMED"},
+                                {"path": "docs/a.md", "changeType": "MODIFIED"}]},
+        {"number": 6, "files": [{"path": "docs/a.md", "changeType": "MODIFIED"}]},
+        {"number": 7, "isDraft": True, "files": [{"path": "x.rs", "changeType": "RENAMED"}]},
+        {"number": 8, "files": [{"path": "y.rs", "changeType": "RENAMED"}]},
+    ]  # fmt: skip
+    asked = []
+
+    def fake_run(argv, cwd=None, timeout=120):
+        if "list" in argv:
+            return subprocess.CompletedProcess(argv, 0, json.dumps(prs), "")
+        asked.append(argv[argv.index("--paginate") + 1])
+        if "/pulls/8/" in asked[-1]:
+            return subprocess.CompletedProcess(argv, 1, "", "HTTP 502")
+        return subprocess.CompletedProcess(argv, 0, '["attic/auth.rs","relay/src/auth.rs"]\nnot json\n', "")
+
+    w = rk.World(None, cfg(tmp_path))
+    w._run = fake_run
+    got = {p["number"]: p["files"] for p in w.open_prs()}
+    assert got[5][0]["previousPath"] == "relay/src/auth.rs" and "previousPath" not in got[5][1]
+    # asked only for a pull request with a renamed file that is not a draft
+    assert [a.split("/pulls/")[1].split("/")[0] for a in asked] == ["5", "8"]
+    pats = secreview.patterns(None)
+    assert secreview.open_hits({"files": got[5]}, pats) == ["relay/src/auth.rs"]
+    assert secreview.open_hits({"files": got[8]}, pats)  # GitHub did not answer: counted as matched
+
+
 # ---- ORCH-2363: quarantined checks (quarantine.yml) never count; a red nightly run opens a later ticket
 def test_a_red_quarantine_run_opens_one_later_ticket_that_is_not_started(tmp_path, capsys):
     runs = {
@@ -3367,3 +3497,14 @@ def test_no_named_pull_request_falls_back_to_the_commit_subjects(tmp_path, monke
     )
     merged_release(tmp_path, merged_between=[], companion_log=["Companion: menu text"])
     assert "- Companion: menu text" in seen["note"]
+
+
+def test_a_status_github_still_expects_is_not_a_failed_check():
+    """ORCH-5068: an expected status counted as red: the release's failed jobs were run again and a fix
+    ticket opened for a check that had not reported yet."""
+    rollup = [
+        {"context": "x", "state": "EXPECTED", "targetUrl": "https://github.com/o/r/actions/runs/7"},
+        {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
+    ]
+    assert rk.failed_checks(rollup) == []
+    assert rk.failed_runs(rollup) == []

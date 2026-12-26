@@ -31,3 +31,27 @@ test('a finished note drops orch command text and the message id with its words'
   assert.strictEqual(H.cleanOutcome('Release 79 runs on battlebox.'), 'Release 79 runs on battlebox.');
   assert.strictEqual(H.outcome({done: true, evidence: [{type: 'note', ref: note}]}).includes('orch relay'), false);
 });
+
+// ORCH-5471: only real command text goes; a plain sentence that happens to say "with orch" keeps every word
+test('plain sentences about orch keep their words', () => {
+  for (const said of [
+    'Works with orch on Windows and macOS.',
+    'Tested with orch and the relay on the spare Mac.',
+    'The page connects through orch to the relay.',
+    'Built using orch for the whole team.',
+  ]) assert.strictEqual(H.cleanOutcome(said), said);
+  // a real command after the same words still goes, and takes none of the words behind it
+  assert.strictEqual(H.cleanOutcome('Asked via orch ask and went on.'), 'Asked and went on.');
+  assert.strictEqual(H.cleanOutcome('Marked it with orch check done for the first step.'), 'Marked it for the first step.');
+  assert.strictEqual(H.cleanOutcome('Set it through orch ticket status.'), 'Set it.');
+});
+
+test('a backticked command a sentence is about stays as its name, so the sentence still reads right', () => {
+  assert.strictEqual(H.cleanOutcome('The command `orch doctor` shows what is wrong.'), 'The command orch doctor shows what is wrong.');
+  assert.strictEqual(H.cleanOutcome('Added a test that `orch start` says so.'), 'Added a test that orch start says so.');
+  // its arguments, ids and flags never show
+  assert.strictEqual(H.cleanOutcome('I ran `orch check record c1 --exit 0` and it was green.'), 'I ran orch check record and it was green.');
+  assert.strictEqual(H.cleanOutcome('`orch ticket show ORCH-12` lists the tasks.'), 'orch ticket show lists the tasks.');
+  // "with `orch ...`" names only the tool used: it goes as a whole, as before
+  assert.strictEqual(H.cleanOutcome('Checked it using `orch doctor --json`.'), 'Checked it.');
+});

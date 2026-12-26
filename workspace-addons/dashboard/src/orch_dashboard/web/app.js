@@ -92,6 +92,8 @@ const age = value => {
   return window.DashHelpers.ago(d.toISOString(), now().getTime());  // one calm format: 'just now', '3 min ago'
 };
 const tickets = () => array(state?.tickets).filter(t => t.status !== 'dropped');
+// The dropped ones too: what a waiting ticket waits for is still named after it was dropped.
+const ticketsAndDropped = () => array(state?.tickets);
 const addons = () => array(state?.addons);
 // Every ticket, Won't do and Superseded too: their board cards open the ticket page and can move back.
 const sameTicket = (t, id) => t && (String(t.id) === String(id) || (typeof t.key === 'string' && t.key.toUpperCase() === String(id).toUpperCase()));
@@ -1752,6 +1754,7 @@ main.addEventListener('click', async event => {
     render();
   }
   if (action === 'addon-more') { const n = control.dataset.name; if (addonOpen.has(n)) addonOpen.delete(n); else addonOpen.add(n); render(); }
+  if (action === 'switch-here') turnOnHere(String(control.dataset.keys || '').split(' ').filter(Boolean), control);
   if (action === 'need') openNeed(array(state.needs).find(n => n.id === control.dataset.need), control);
   if (action === 'retry-addon') loadAddon(shownAddon(), true);
   if (action === 'start') {

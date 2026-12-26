@@ -383,12 +383,16 @@ def account(root: Path, name: str) -> str | None:
 def state(root: Path, name: str, source: str, server: dict | None) -> str | None:
     """The sign-in state a person sees: signed-in, again (sign in again), other-address (the server moved
     since the sign-in), or None (no sign-in)."""
+    from orch import mcplist
+
     try:
         rec = read(root, name)
     except Refused:
         return AGAIN
     if not rec:
         return None
+    if server is None and source == "workspace":  # it waits for an OK: compare what the list says now
+        server = mcplist.shape(mcplist.workspace_servers(root).get(name))[0]
     if server is None or not bound(rec, {"source": source, "where": where(server)}):
         return "other-address"
     if rec.get("state") == AGAIN or not rec.get("access_token"):

@@ -85,7 +85,8 @@ function slHelpersCard(settings) {
 // ORCH-5761: the switch is on and nothing here does what it says: one row under it, with the way out
 function slIdle(settings, key, say) {
   const on = slNow(settings, key) === true || slNow(settings, key) === 'on';
-  return on && settings?.passes_run === false && typeof autoIdle === 'function' ? h('div', {className:'card-row'}, h('div', {className:'grow'}, autoIdle(say, 'set-idle-' + key))) : null;
+  const line = on && typeof switchIdle === 'function' ? switchIdle(settings, settings?.passes_run, [key], say, 'set-idle-' + key) : null;
+  return line ? h('div', {className:'card-row'}, h('div', {className:'grow'}, line)) : null;
 }
 function slGithubCard(settings) {
   const keys = ['github.merge_per_hour', 'github.pr_per_hour', 'github.comment_per_hour', 'github.other_per_hour'].filter(k => slRule(settings, k));

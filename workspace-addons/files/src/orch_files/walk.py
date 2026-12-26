@@ -225,7 +225,8 @@ def _read_ignore(dirpath: str, base: str) -> Ignore | None:
         return None
     finally:
         os.close(fd)
-    ig = Ignore(base, data.decode("utf-8", "replace").splitlines())
+    # utf-8-sig: a byte order mark (Notepad's "UTF-8 with BOM") is not part of the first line, as in git
+    ig = Ignore(base, data.decode("utf-8-sig", "replace").splitlines())
     return ig if ig.rules else None
 
 

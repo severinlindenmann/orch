@@ -6,7 +6,7 @@ from pathlib import Path
 
 from orch import macheld, syncgate, tickets
 
-from . import cli, hiding, incoming, paths, records, repo, scan
+from . import cli, hiding, incoming, paths, records, removals, repo, scan
 
 EMPTY_REMOTE = "The other copy is empty or was made again"  # a HISTORY pause; the way out is send-mine
 HISTORY = "history"  # the pause kind of two histories git cannot combine (no file to choose)
@@ -478,9 +478,10 @@ def delete_them(root, path, args=None, *, now=None):
                     root, "delete-file", f"{p}:{blob}", {"path": p, "blob": blob, "at": now}
                 )
         step.write(root, "run/sync/delete-files.json", step.encoded(store))
+        removals.forget(root)  # the person has looked at what went: the day's count starts again
         state["paused"] = None
         step.write(root, "run/sync/state.json", step.encoded(state))
-    return step._run(root, "resolved", now, cli.remote_allowed())
+        return step._run(root, "resolved", now, cli.remote_allowed())
 
 
 def left_bytes(root, path):
@@ -578,7 +579,7 @@ def take_remote(root, args, *, now=None):
         if not checked or checked.commit != remote or blocking(checked):
             raise repo.Refused("Incoming files could not be checked")
         scratch = repo.safe(root, "run/tmp-sync")
-        scratch.mkdir(parents=True, exist_ok=True)
+        repo.make_folder(root, scratch)
         with tempfile.TemporaryDirectory(dir=scratch) as folder:
             index = Path(folder) / "index"
             with syncgate.hold(root):
@@ -609,7 +610,7 @@ def take_remote(root, args, *, now=None):
             repo.safe(root, "run/sync/pending.json").unlink()
         state["paused"] = None
         step.write(root, "run/sync/state.json", step.encoded(state))
-    return step._run(root, "took the other computer's history", now, cli.remote_allowed())
+        return step._run(root, "took the other computer's history", now, cli.remote_allowed())
 
 
 def send_mine(root, args, *, now=None):
@@ -710,7 +711,8 @@ def keep_key(root, key, tid, args, *, now=None):
     from . import merge, step
 
     now = now or datetime.now(UTC).isoformat().replace("+00:00", "Z")
-    with step.step_lock(root), syncgate.hold(root), ExitStack() as locks:
+    with step.step_lock(root), ExitStack() as locks:
+        locks.enter_context(syncgate.hold(root))
         state = cli.read(root, "state")
         paused = state["paused"] = verified_pause(root, state) or {}
         candidates = paused.get("key_clashes", {}).get(key, [])
@@ -861,4 +863,7 @@ def keep_key(root, key, tid, args, *, now=None):
         paused["files"] = [p for p in paused["files"] if p not in selected_docs]
         state["paused"] = paused if paused["files"] else None
         step.write(root, "run/sync/state.json", step.encoded(state))
-    return state if state["paused"] else step._run(root, "key chosen", now, cli.remote_allowed())
+        if state["paused"]:
+            return state
+        locks.close()  # the write hold and the ticket locks end here; the pass still runs under the step lock
+        return step._run(root, "key chosen", now, cli.remote_allowed())
