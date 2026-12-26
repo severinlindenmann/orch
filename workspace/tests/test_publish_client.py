@@ -1365,6 +1365,22 @@ def test_app_deploy_with_a_secret_inside_goes_up(proj, run, pub):
     assert pub.apps
 
 
+def test_app_deploy_names_the_files_it_left_out_and_the_next_step(proj, run, pub):
+    """ORCH-5479: an app went up without its secrets.py and nothing said so."""
+    connect(run, pub)
+    app = make_app(proj)
+    (app / "secrets.py").write_text("X = 1\n")
+    code, out, err = run("publish", "app", str(app))
+    assert code == 0, (out, err)
+    assert "secrets.py" not in tarfile.open(fileobj=io.BytesIO(pub.apps["weekly-report"]["tar"])).getnames()
+    assert "Left out (look like secrets): secrets.py" in out
+    assert "rename it" in out and "orch publish env set weekly-report NAME" in out
+    assert json.loads(run("publish", "app", str(app), "--json")[1])["skipped"] == ["secrets.py"]
+    (app / "secrets.py").unlink()
+    code, out, _ = run("publish", "app", str(app))
+    assert code == 0 and "Left out" not in out
+
+
 def test_replace_with_a_secret_inside_goes_through(proj, run, pub):
     connect(run, pub)
     (proj / "a.txt").write_text("fine")
@@ -1680,6 +1696,45 @@ def test_app_domain_set_check_show_and_remove(proj, run, pub):
     code, out, err = run("publish", "domain", "weekly-report", "--remove")
     assert code == 0 and "default link stays" in out
     assert run("publish", "domain", "weekly-report", "--check")[0] == 2  # nothing to check any more
+
+
+def test_app_domain_of_a_private_app_shows_the_reason_and_no_dns_entries():
+    """ORCH-5325: an app with an own domain that is switched to the private network answers nothing on that
+    name; the server says so (status "waiting", reason in `problem`). The DNS entries are right already, so
+    the answer shows the reason and no DNS entries, and the next step is not "make the DNS entries"."""
+    from types import SimpleNamespace
+
+    from orch import nextstep
+
+    reason = "This app is on the private network now, so nothing answers on its own domain."
+    row = {
+        "host": "travel.example.com",
+        "url": "https://travel.example.com",
+        "status": "waiting",
+        "problem": reason,
+        "records": [
+            {"type": "TXT", "name": "_orch-publish.travel.example.com", "value": "orch-publish=" + "a1" * 16},
+            {"type": "A", "name": "travel.example.com", "value": "203.0.113.10"},
+        ],
+    }
+    args = SimpleNamespace(name="weekly-report")
+    app = {"name": "weekly-report", "reach": "private", "domain": row}
+    out = publish.domain_text(app)
+    assert reason in out and "travel.example.com" in out
+    for dns in ("DNS", "203.0.113.10", "_orch-publish", "wildcard", "where you bought", "up to an hour"):
+        assert dns not in out, out
+    step = nextstep.hint("publish domain", app, args)
+    assert "DNS" not in step and "--check" not in step
+    assert "orch publish settings weekly-report --public" in step
+    # an older server gives no reason: the answer still says why and what to do
+    out = publish.domain_text({**app, "domain": {**row, "problem": None}})
+    assert "private network" in out and "DNS" not in out
+    assert "orch publish settings weekly-report --public" in out
+    # a public app that waits: nothing changes
+    app = {"name": "weekly-report", "reach": "public", "domain": {**row, "problem": "No DNS entry yet."}}
+    out = publish.domain_text(app)
+    assert "waiting for its DNS entries" in out and "203.0.113.10" in out and "No DNS entry yet." in out
+    assert nextstep.hint("publish domain", app, args).endswith("orch publish domain weekly-report --check")
 
 
 def test_app_domain_refuses_bad_names_and_says_when_the_server_has_it_off(proj, run, pub):

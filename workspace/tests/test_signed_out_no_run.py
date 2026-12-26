@@ -268,6 +268,33 @@ def test_the_first_run_start_right_after_init_asks_the_login(
     assert "No helper started. Next: run claude auth login, then orch run start" in err
 
 
+@pytest.mark.skipif(os.name == "nt", reason="shell script stubs")
+def test_doctor_sees_the_sign_in_state_after_init(proj, run, monkeypatch, tmp_path):
+    """After init said "not signed in yet" doctor said "Nothing wrong"; and once it named the sign-in, it
+    still did after the person signed in and ran orch doctor again, as its own Next line asks."""
+    bindir = tmp_path / "fakebin"
+    bindir.mkdir()
+    stub, mark = bindir / "claude", tmp_path / "signed-in"
+    stub.write_text(
+        '#!/bin/sh\nif [ "$1" = auth ]; then\n'
+        f'  if [ -e "{mark}" ]; then echo \'{{"loggedIn": true}}\'; exit 0; fi\n'
+        "  echo '{\"loggedIn\": false}'\n"
+        "  exit 0\nfi\necho 'claude 2.0.0'\n"
+    )
+    stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(bindir), "/usr/bin", "/bin"]))
+    monkeypatch.delenv("ORCH_NO_HEALTH_CHECK")
+    monkeypatch.setattr(health, "soon", lambda root, **kw: False)
+    assert run("init", "--yes")[0] == 0 and config.agent_name(proj) == "claude"
+    assert "Claude is not signed in yet" in run("doctor")[1]
+    mark.touch()
+    assert "Claude is not signed in" not in run("doctor")[1]
+    asked = []
+    monkeypatch.setattr(health, "check", lambda root, **kw: asked.append(kw))
+    run("doctor")
+    assert asked == []  # a login saved as working is not asked again
+
+
 # ------------------------------------------------------------------- orch run start --wait-signin (ORCH-4755)
 
 

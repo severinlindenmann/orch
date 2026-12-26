@@ -1,6 +1,8 @@
 """ORCH-3207: offline checks use exactly the upload preparation paths."""
 
+import io
 import json
+import tarfile
 
 import pytest
 from conftest import turn_on
@@ -91,11 +93,42 @@ def test_app_uses_pack_rules_including_manifest_flags(proj):
     folder.mkdir()
     (folder / "app.toml").write_text('name = "demo"\nstack = "static"\nauth = true\n')
     (folder / "index.html").write_text("<p>Hello</p>")
-    assert publish.check(proj, folder) == {"ok": True, "kind": "app"}
-    # Apps include this file; page bundles leave it out. Its contents are not read (ORCH-4021).
+    assert publish.check(proj, folder) == {"ok": True, "kind": "app", "name": "demo", "skipped": []}
+    # Left out of an app as of a page bundle, and named (ORCH-5479). Its contents are not read (ORCH-4021).
     (folder / "credentials.json").write_text('{"password":"hunter2"}')
-    assert publish.check(proj, folder) == {"ok": True, "kind": "app"}
+    assert publish.check(proj, folder)["skipped"] == ["credentials.json"]
     assert publish.pack(folder, root=proj, name="demo")
+
+
+def test_an_app_check_names_the_files_it_leaves_out_and_the_next_step(proj, run):
+    """ORCH-5479: secrets.py and secrets.js stayed behind in silence and the check said ok."""
+    turn_on(proj, "publish")
+    folder = proj / "app"
+    (folder / "lib").mkdir(parents=True)
+    (folder / "app.toml").write_text('name = "demo"\nstack = "static"\n')
+    for name in ("index.html", "main.py", "secrets.py", "secrets_store.py", "lib/secrets.js"):
+        (folder / name).write_text("x = 1\n")
+    report: dict = {}
+    data = publish.pack(folder, root=proj, name="demo", report=report)
+    assert report == {"skipped": ["lib/secrets.js", "secrets.py"]}
+    names = tarfile.open(fileobj=io.BytesIO(data)).getnames()
+    assert sorted(names) == ["app.toml", "index.html", "main.py", "secrets_store.py"]
+    code, out, err = run("publish", "check", str(folder))
+    assert code == 0, err
+    assert "Left out (look like secrets): lib/secrets.js, secrets.py" in out
+    assert "rename it" in out and "orch publish env set demo NAME" in out
+    code, out, err = run("publish", "check", str(folder), "--json")
+    assert json.loads(out)["skipped"] == ["lib/secrets.js", "secrets.py"]
+
+
+def test_a_left_out_app_file_with_a_secret_in_its_name_is_not_quoted(proj):
+    folder = proj / "app"
+    folder.mkdir()
+    (folder / "app.toml").write_text('name = "demo"\nstack = "static"\n')
+    (folder / "index.html").write_text("<p>Hello</p>")
+    token = "ghp_" + "A1b2C3d4E5" * 3  # built at run time
+    (folder / f"secrets.{token}.txt").write_text("x")
+    assert publish.check(proj, folder)["skipped"] == [publish.NAME_HIDDEN]
 
 
 def test_check_does_not_cache_a_pass(proj):

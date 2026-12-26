@@ -356,11 +356,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
 def _actor() -> str:
     import getpass
 
+    from orch import personid
+
     try:
-        who = re.sub(r"[^A-Za-z0-9_.@ -]", "_", getpass.getuser())[:58]
+        user = getpass.getuser()
     except (OSError, KeyError, ImportError):
-        who = ""
-    return f"human:{who or 'user'}"
+        user = ""
+    return personid.login_actor(user)  # the same spelling as the terminal: jürg stays jürg (ORCH-5509)
 
 
 def _child(argv: list[str], root: Path, env: dict, fds: tuple[int, ...] = ()):

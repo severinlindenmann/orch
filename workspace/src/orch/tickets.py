@@ -859,6 +859,7 @@ def _write(root: Path, ticket: dict) -> None:
             f.write("\n")
             f.flush()
             os.fsync(f.fileno())  # a crash right after the replace never leaves an empty ticket file
+        history.take_over(root, ticket["id"])  # ORCH-5391: what an older orch's record proves, once
         try:
             procs.replace(tmp, p)
             # the lines/evidence/refs core made for it (only once sync is on): recorded only after the file

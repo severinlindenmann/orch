@@ -230,7 +230,9 @@ of the day adds one history line to the ticket. Person starts are never counted.
 ## What a helper is refused
 - **Another workspace:** a helper that orch started in one workspace can read another workspace on the same computer
   and write tickets there, but it cannot claim or start work, use keys, start sessions, change settings, add-ons or
-  services, or turn automation back on there. `orch pause` works from anywhere: it is the brake.
+  services, or turn automation back on there. `orch pause` works from anywhere: it is the brake. An add-on names
+  the commands of its own that only show (`read_commands` in its manifest); its other commands are refused there
+  too, wherever the word stands (`orch automation --dir . stop`, `orch automation repeat …`).
 - **While helpers work** in any workspace orch knows on this computer, `orch update`, `orch addon add` and
   `orch addon remove` from a helper are refused. A helper's `orch uninstall` is refused while helpers work here.
 - **A full disk:** every command that writes answers in one sentence with exit code 2 ("The disk is full, so orch

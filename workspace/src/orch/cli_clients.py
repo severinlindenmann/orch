@@ -792,7 +792,13 @@ def _run_publish(args, root: Path, out) -> None:
             args,
             r,
             "Secret check passed. Nothing was uploaded."
-            + (f"\nLeft out (look like secrets): {', '.join(r['skipped'])}" if r.get("skipped") else ""),
+            + (
+                publish.app_left_out(r.get("skipped") or [], r["name"])
+                if r["kind"] == "app"
+                else f"\nLeft out (look like secrets): {', '.join(r['skipped'])}"
+                if r.get("skipped")
+                else ""
+            ),
         )
     elif sub == "file" and args.raw:
         _run_raw(args, root, out)
@@ -858,7 +864,7 @@ def _run_publish(args, root: Path, out) -> None:
             args,
             r,
             f"Deployed {r['name']} ({word}, {publish.describe(r)}), {_exp(r['expires_at'])}. "
-            f"Open this link:\n{r['link']}{note}",
+            f"Open this link:\n{r['link']}{note}{publish.app_left_out(r.get('skipped') or [], r['name'])}",
         )
     elif sub == "new":
         r = templates.create(args.stack, args.store, Path(args.folder), lang=args.lang)
@@ -1863,7 +1869,7 @@ def _target_name(root: Path, to: str) -> str:
 
 def _connect_line(root: Path, line: str) -> str:
     """The refresh line, then who you can write to: nobody yet is the admin's step, said plainly."""
-    if any(w.get("name") for w in relay._directory(root)):
+    if relay.shown_names(root):
         return line
     return f"{line}\nYou can write to: nobody yet. Your admin chooses that on the admin page."
 

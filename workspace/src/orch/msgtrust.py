@@ -978,13 +978,24 @@ def _device_first_contact(root: Path, m: dict, env, now_ms: int) -> str | None:
         return "pinned"
 
 
-def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlisted: bool = False) -> Verdict:
+def check_incoming(
+    root: Path,
+    m: dict,
+    now_ms: int | None = None,
+    *,
+    hold_unlisted: bool = False,
+    relay_ms: int | None = None,
+) -> Verdict:
     """The receiver's whole decision for one message from the relay (see the module text).
     hold_unlisted (the relay pull only): a message whose key our copy of the relay's list does not vouch for
     yet is held as `not_listed` instead of refused. The sender may have joined after our last refresh
     (ORCH-2749): the pull refreshes at once and the refresh checks it again from the start (`keep_listed`),
-    then it is let in or refused. Nothing in a not_listed message is verified, so nothing reads or runs it."""
+    then it is let in or refused. Nothing in a not_listed message is verified, so nothing reads or runs it.
+    relay_ms: the relay's own time when it handed the message over. A computer that just woke can be an hour
+    behind (ORCH-5840), so a message is judged by the later of the two clocks; everything written down here
+    keeps our own, so a wrong time from a relay never empties the replay list."""
     now_ms = _now_ms() if now_ms is None else now_ms
+    judged_ms = max(now_ms, relay_ms or 0)
     typ, frm = m.get("type"), str(m.get("from", ""))
     env = m.get("envelope")
     fan = _fanout_v2(root, m, env)
@@ -1015,11 +1026,11 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlis
         if not _PEER.fullmatch(frm):
             return _refuse(st, m, "wrong_sender")
         try:
-            s = _check(root, st, m, env, {frm: _accepted(st, frm)}, now_ms, me)
+            s = _check(root, st, m, env, {frm: _accepted(st, frm)}, judged_ms, me)
         except msgsig.SigError as e:
             if e.code != "unknown_key":
                 return _refuse(st, m, e.code, newer=e.newer)
-            why = _try_hint(root, st, m, env, frm, now_ms, me)
+            why = _try_hint(root, st, m, env, frm, judged_ms, me)
             if why == LATE:
                 return _refuse(st, m, "expired")
             if why is None and hold_unlisted:
@@ -1042,7 +1053,7 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlis
             ]
             c["accepted_after_bad"] = int(c.get("not_valid", 0))
             try:
-                s = _check(root, st, m, env, {frm: [hint]}, now_ms, me)
+                s = _check(root, st, m, env, {frm: [hint]}, judged_ms, me)
             except msgsig.SigError as e2:  # pragma: no cover - verified a moment ago by _try_hint
                 return _refuse(st, m, e2.code)
         signed = msgsig.read_envelope(env).signed
@@ -1054,7 +1065,9 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlis
             out.update({k: m[k] for k in ("via", "seq") if k in m})
         else:
             out = _from_signed(m, s, me)
-            out["created_at"] = _iso(s["created_ms"])
+            # a phone whose clock is ahead (ORCH-5840): its text stands at the time it came, not in the future
+            ahead = s["created_ms"] > judged_ms + msgsig.FUTURE_SKEW_MS
+            out["created_at"] = _iso(judged_ms if ahead else s["created_ms"])
             out["signed"] = {
                 "origin": s["origin"],
                 "created_ms": s["created_ms"],
@@ -1072,7 +1085,7 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlis
                 # the relay sent it again (a lost ack); "dropped": a held person action that is never run
                 return Verdict("duplicate", "dropped" if old[3:] == ["dropped"] else "seen", out, frm)
             return _refuse(st, m, "replayed")
-        ga = _group_author(root, st, m, now_ms, hold_unlisted)
+        ga = _group_author(root, st, m, judged_ms, hold_unlisted)
         if ga is not None:
             return ga
         st["seen"][key] = [s["created_ms"], digest, now_ms]  # marked before anything acts

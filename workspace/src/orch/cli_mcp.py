@@ -244,11 +244,13 @@ RESULT_WORDS = {"ok": "ok", "error": "error", "refused": "refused (blocked)", "n
 
 def _log(args, root: Path) -> None:
     from orch import mcpdoor, net, tickets
+    from orch.cli_run import _name
 
     tid = tickets.resolve(root, args.ticket) if args.ticket else None
     rows = mcpdoor.read_calls(root, ticket=tid, server=args.server, last=args.last)
+    names = {t: _name(root, t) for t in {str(r.get("ticket")) for r in rows}}  # PIL-5, as everywhere else
     lines = [
-        f"{net.when(r.get('at'))}  {r.get('ticket')}  {r.get('server')} {r.get('tool')}: "
+        f"{net.when(r.get('at'))}  {names[str(r.get('ticket'))]}  {r.get('server')} {r.get('tool')}: "
         f"{RESULT_WORDS.get(r.get('result'), 'unknown')}, {r.get('ms')} ms"
         for r in rows
     ]

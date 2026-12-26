@@ -579,6 +579,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   (`history.status_here`), the automation add-on acts only on a failure question asked here (`history.asked_here`),
   and a ticket that waits for the helper's sign-in goes on only when that wait was set here. A ticket that arrived
   or was moved through sync waits for a person (`orch run start`, or its status set here again).
+- 2026-12-24 (ORCH-5391): **a workspace that had Backup to another computer on before that update keeps its own Ready
+  and waiting tickets.** Their status or wait counts as set here when the history line that set it is recorded as made
+  here; one that came through sync stays held (contracts/history.md).
 - 2026-12-24 (ORCH-5761, focus F4): **a switch that is on works without a repeat made by hand.** While "Start tickets
   by themselves" is on, the automation add-on's minute pass has core start the helper watcher's pass (every 5 minutes,
   within a minute for a new ticket); while the Reviewer is on, its pass every 15 minutes. Same limits, same pause, one

@@ -625,6 +625,77 @@ def test_update_reinstalls_all_and_refreshes_active(proj, run, hello, uv_calls):
     assert "name: orch-hello" in (proj / ".agents/skills/orch-hello/SKILL.md").read_text(encoding="utf-8")
 
 
+def _second_workspace(tmp_path, monkeypatch, run, hello, name="Werkstatt Zürich"):
+    """Another workspace in the same orch home with the add-on on; the process is back in the first one."""
+    first = Path.cwd()
+    other = tmp_path.parent / f"{tmp_path.name} {name}"
+    other.mkdir()
+    monkeypatch.chdir(other)
+    assert run("init")[0] == 0
+    install(run, hello)
+    monkeypatch.chdir(first)
+    return other
+
+
+def test_update_refreshes_the_skills_of_every_workspace_of_this_orch_home(
+    proj, run, hello, uv_calls, tmp_path, monkeypatch
+):
+    """ORCH-5317: one orch update replaces the code every workspace on the computer runs, so the skills of
+    the others must not stay at the old text (their helpers would work by the old instructions)."""
+    run("init")
+    install(run, hello)
+    other = _second_workspace(tmp_path, monkeypatch, run, hello)
+    for ws in (proj, other):
+        _edit_skill(ws, "orch", "stale")
+        _edit_skill(ws, "orch-hello", "stale")
+    code, out, err = run("update")
+    assert code == 0, err
+    for ws in (proj, other):
+        assert "name: orch" in _skill_text(ws, "orch")
+        assert "name: orch-hello" in _skill_text(ws, "orch-hello")
+    assert (other / ".agents/skills/orch/topics").is_dir() == (proj / ".agents/skills/orch/topics").is_dir()
+    assert "stale" not in out + err and other.name not in out + err  # all went well: nothing more to read
+
+
+def test_update_names_a_workspace_whose_skills_it_could_not_refresh(
+    proj, run, hello, uv_calls, tmp_path, monkeypatch
+):
+    run("init")
+    install(run, hello)
+    other = _second_workspace(tmp_path, monkeypatch, run, hello)
+    _edit_skill(other, "orch", "stale")
+    real = addons._refresh_project
+
+    def refresh(root, quiet=False):
+        if root.resolve() == other.resolve():
+            raise OSError("disk full")
+        return real(root, quiet)
+
+    monkeypatch.setattr(addons, "_refresh_project", refresh)
+    code, out, err = run("update")
+    assert code == 0  # the update itself worked, here and for the install
+    assert "name: orch" in _skill_text(proj, "orch")
+    assert _skill_text(other, "orch") == "stale"
+    told = f"The orch skills in {other.name} are still the old ones (disk full). Run orch update in "
+    assert told + str(other.resolve()) in out + err
+
+
+def test_update_leaves_a_folder_alone_that_is_no_workspace_any_more(
+    proj, run, hello, uv_calls, tmp_path, monkeypatch
+):
+    import shutil
+
+    run("init")
+    install(run, hello)
+    other = _second_workspace(tmp_path, monkeypatch, run, hello)
+    shutil.rmtree(other / ".orch")
+    shutil.rmtree(other / ".agents", ignore_errors=True)
+    code, out, err = run("update")
+    assert code == 0, err
+    assert not (other / ".orch").exists() and not (other / ".agents").exists()
+    assert other.name not in out + err
+
+
 def test_update_does_not_activate_installed_addons(proj, run, hello, uv_calls):
     run("init")
     install(run, hello)
@@ -1914,3 +1985,30 @@ def test_discover_runs_its_cache_reset_one_at_a_time(monkeypatch):
     for t in threads:
         t.join()
     assert len(most) == 6 and max(most) == 1
+
+
+def test_an_option_in_front_does_not_skip_the_start_and_people_checks(proj, monkeypatch):
+    """ORCH-5414: dispatch read only the first word, so `orch x --dir . start` ran in the terminal's
+    environment and `orch x --dir . act on` skipped the check that only a person runs it."""
+    m = {"run": "orch_x", "acts": {"on": {"who": "people"}}}
+    monkeypatch.setattr(addons, "active", lambda root: ["x"])
+    monkeypatch.setattr(addons, "discover", lambda: {"x": m})
+    monkeypatch.setattr(addons, "_outside", lambda name: False)
+    ran = []
+    monkeypatch.setattr(addons, "_start_detached", lambda root, name, cmd, env: ran.append(cmd[-3:]) or 0)
+    monkeypatch.setattr(addons.subprocess, "run", lambda cmd, **k: pytest.fail(f"ran in the terminal: {cmd}"))
+    for front in (["--dir", "."], ["--dir=."]):
+        assert addons.dispatch(proj, "x", [*front, "start"]) == 0
+        with pytest.raises(Refused, match="Only a person"):
+            addons.dispatch(proj, "x", [*front, "act", "on", "--by", "agent:a"])
+    with pytest.raises(Refused, match="Only a person"):
+        addons.dispatch(proj, "x", ["act", "--json", "on", "--by", "agent:a"])
+    assert ran == [["--dir", ".", "start"], ["orch_x", "--dir=.", "start"]]
+
+
+def test_read_commands_of_a_manifest_are_checked(tmp_path):
+    folder = make_addon(tmp_path / "a", extra='read_commands = ["list", "script list"]\n')
+    assert addons.folder_manifest(folder)["read_commands"] == ["list", "script list"]
+    for i, bad in enumerate(('"list"', '["list  twice"]', '["a b c d e f g"]', '[""]', "[1]")):
+        with pytest.raises(Refused, match="read_commands"):
+            addons.folder_manifest(make_addon(tmp_path / f"b{i}", extra=f"read_commands = {bad}\n"))
