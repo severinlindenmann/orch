@@ -34,7 +34,7 @@ struct WorkspaceView: View {
                 ToolAlertBanner(workspaceId: workspaceId)
             }.listRowBackground(Color.clear).listRowSeparator(.hidden).listRowInsets(EdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 16))
             // General chat is always there and always first (ORCH-6216)
-            generalRow.listRowBackground(Theme.bg).listRowSeparatorTint(Theme.border)
+            generalRow.listRowBackground(Theme.bg).listRowSeparator(.hidden, edges: .top).listRowSeparatorTint(Theme.border)
                 .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
             if let pinned = StartRules.shown(StartRules.rows(model.workspaces.filter { $0.id == workspaceId })).first {
                 PinnedPages(row: pinned)

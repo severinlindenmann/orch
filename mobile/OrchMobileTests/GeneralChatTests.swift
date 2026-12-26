@@ -114,12 +114,12 @@ final class GeneralChatTests: XCTestCase {
         var items = (0..<5_000).map { item("m\($0)", SharedISO.iso.string(from: now.addingTimeInterval(Double($0 - 5_000) * 60))) }
         let w = GeneralWindow()
         var s = shown(w, items, days: 0)
-        XCTAssertEqual(s.items.count, GeneralWindow.step); XCTAssertEqual(s.items.last?.id, "m4999"); XCTAssertTrue(s.more)
+        XCTAssertEqual(s.items.count, GeneralWindow.opening); XCTAssertEqual(s.items.last?.id, "m4999"); XCTAssertTrue(s.more)
         items.append(item("new", "2026-11-20T12:00:00Z"))
         s = shown(w, items, days: 0)
-        XCTAssertEqual(s.items.first?.id, "m4940", "a new message moves nothing at the top")
-        XCTAssertEqual(w.grow(), "m4940", "the row that keeps the place")
-        XCTAssertEqual(shown(w, items, days: 0).items.first?.id, "m4880")
+        XCTAssertEqual(s.items.first?.id, "m4976", "a new message moves nothing at the top")
+        XCTAssertEqual(w.grow(), "m4976", "the row that keeps the place")
+        XCTAssertEqual(shown(w, items, days: 0).items.first?.id, "m4916")
         XCTAssertTrue(w.reach("m100")); XCTAssertEqual(shown(w, items, days: 0).items.first?.id, "m100", "a question far up can be shown")
         XCTAssertFalse(w.reach("nothing"))
         while w.grow() != nil {}

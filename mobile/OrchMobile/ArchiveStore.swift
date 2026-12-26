@@ -109,6 +109,8 @@ enum GeneralArchive {
 /// until the day or the setting changes.
 final class GeneralWindow {
     static let step = 60
+    /// How many the chat opens with: more than any phone shows, few enough to stand there at once.
+    static let opening = 24
     struct Slice: Equatable {
         var items: [ConvItem] = []
         /// More messages are on this phone above the first one shown.
@@ -148,7 +150,7 @@ final class GeneralWindow {
 
     private func cut() -> Slice {
         guard !shown.isEmpty else { first = nil; return Slice(archived: source.count, cutoff: cutoff) }
-        var from = max(0, shown.count - Self.step)
+        var from = max(0, shown.count - Self.opening)
         if let first, let i = shown.lastIndex(where: { $0.rowID == first.row }) ?? shown.firstIndex(where: { $0.at >= first.at }) { from = min(i, from) }
         first = (shown[from].rowID, shown[from].at)
         return Slice(items: Array(shown[from...]), more: from > 0, archived: source.count - shown.count, cutoff: cutoff)

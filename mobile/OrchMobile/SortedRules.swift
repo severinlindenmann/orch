@@ -26,7 +26,8 @@ enum SortedRules {
             if !why.isEmpty { parts.append(why) }
             return parts.joined(separator: " · ")
         }
-        return why.isEmpty ? nil : "→ General chat · " + why
+        // the computer names its own page "Chat" in this one reason; here the text stands in General chat (ORCH-6216)
+        return why.isEmpty ? nil : "→ General chat · " + (why == "kept in Chat by you" ? "kept here by you" : why)
     }
 
     static func showsMove(_ s: SortedLine) -> Bool { line(s) != nil }

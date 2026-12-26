@@ -482,8 +482,12 @@ struct ConversationView: View {
                 let presence = model.presence(of: resolved.workspace, now: context.date)
                 HStack(spacing: 4) {
                     if presence == .online { PresenceDot() }
-                    Text("\(workspaceName) · " + presence.text(now: context.date))
-                        .lineLimit(1).truncationMode(.tail)
+                    // where both do not fit, the state is read whole and the name gives way
+                    let state = presence.text(now: context.date)
+                    ViewThatFits(in: .horizontal) {
+                        Text("\(workspaceName) · \(state)").lineLimit(1)
+                        Text("\(state) · \(workspaceName)").lineLimit(1).truncationMode(.tail)
+                    }
                 }
             }.themeFont(13).foregroundStyle(Theme.muted)
         }
@@ -753,6 +757,12 @@ struct ConversationView: View {
                 .onScrollGeometryChange(for: Bool.self) { ConversationRules.blankBelowEnd($0) } action: { _, blank in
                     if blank && listResting { proxy.scrollTo("conversation-bottom", anchor: .bottom) }
                 }
+                // General opens at its newest message and stays there while rows join or leave above (ORCH-6216). Only a
+                // new height asks, and the jump changes no height, so it cannot feed itself (ORCH-2672).
+                .onScrollGeometryChange(for: CGFloat.self) { isGeneral ? $0.contentSize.height.rounded() : 0 } action: { _, _ in
+                    guard isGeneral, atBottom, listResting, model.focusedQuestion == nil else { return }
+                    DispatchQueue.main.async { if atBottom && listResting { proxy.scrollTo("conversation-bottom", anchor: .bottom) } }
+                }
                 .onChange(of: items.last?.rowID) { _, _ in
                     switch ConversationRules.followEnd(atBottom: atBottom, lastIsMine: items.last?.side == .me) {
                     case .jump: proxy.scrollTo("conversation-bottom", anchor: .bottom)
@@ -957,12 +967,10 @@ struct ConversationView: View {
     private func moreRow(_ proxy: ScrollViewProxy) -> some View {
         Color.clear.frame(maxWidth: .infinity).frame(height: 44).accessibilityHidden(true)
             .onScrollVisibilityChange(threshold: 0.01) { shows in
-                guard shows, loaded, let row = window.grow() else { return }
+                // not while the chat opens: it rests at its end, and the top only passes by
+                guard shows, loaded, !(atBottom && listResting), let row = window.grow() else { return }
                 windowGrew += 1
-                let end = atBottom
-                DispatchQueue.main.async {
-                    if end { proxy.scrollTo("conversation-bottom", anchor: .bottom) } else { proxy.scrollTo(row, anchor: .top) }
-                }
+                DispatchQueue.main.async { proxy.scrollTo(row, anchor: .top) }
             }.id("more-\(windowGrew)")
     }
     /// General: the way to its archive, at the top of the chat.
