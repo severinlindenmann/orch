@@ -1918,7 +1918,7 @@ def main(argv=None) -> int:
     s.add_argument("state", nargs="?", choices=("on", "off"), help="leave out to see how it is set")
     s.add_argument("--by", help=BY)
     s = p("manager", "What the Manager's task about the account order finds, and its move after a yes")
-    s.add_argument("what", choices=("look", "first"))
+    s.add_argument("what", choices=("look", "first"), help="look: what it finds; first: use this account first")
     s.add_argument("account", nargs="?", help="the account's id, as look names it")
     s.add_argument("--by", help=BY)
     s = p("switching", "Turn switching accounts by itself on or off")
