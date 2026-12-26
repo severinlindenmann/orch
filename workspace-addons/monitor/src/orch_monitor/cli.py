@@ -755,9 +755,10 @@ def _hash(s: str) -> str:
 
 def _hold_words(why: str) -> tuple[str, str]:
     """A hold's row in plain words (Home and `orch needs`): no rule name and no measure name (ORCH-4802)."""
-    if " free_gb " in why:
+    cause = words.hold_cause(why)
+    if cause == "disk":
         return "the disk is nearly full", "They start by themselves once there is room again: free some space."
-    reason = "memory is nearly full" if " memory_pct " in why or " pressure " in why else "this computer is busy"
+    reason = "memory is nearly full" if cause == "memory" else "this computer is busy"
     return reason, "They start by themselves when it calms down."
 
 

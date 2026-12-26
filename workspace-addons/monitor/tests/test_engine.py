@@ -74,6 +74,12 @@ def test_memory_pressure_holds_new_helpers_and_lifts_by_itself(env, monkeypatch)
     # ORCH-4802: plain words, the phrase once and no measure name
     assert rows[0]["title"] == "New helpers wait: memory is nearly full"
     assert rows[0]["text"] == "They start by themselves when it calms down."
+    for title, metric, label, says in [
+        ("Processor overloaded: new helpers wait", "load_per_core", "this computer", "this computer is busy"),
+        ("Disk nearly full: new helpers wait", "free_gb", "/", "the disk is nearly full"),
+    ]:
+        why = act._words({"title": title, "when": {"metric": metric}}, {"label": label}, 1.6)
+        assert cli._hold_words(why)[0] == says, why
     doc = tick(env, T0 + 7 * 60, mem_avail=4.0)  # 75%: under the clear level
     assert doc["holding"] == []
     monkeypatch.setattr("time.time", lambda: T0 + 7 * 60 + 1)

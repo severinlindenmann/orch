@@ -392,6 +392,13 @@ def stopped_notice(action: dict[str, Any]) -> str:
     return line + " The helper sees this on its next step."
 
 
+def hold_cause(why: str) -> str:
+    """What a hold waits for, read from its own line ("Memory is busy: this computer memory is 94 %")."""
+    if "disk" in why.lower():
+        return "disk"
+    return "processor" if re.search(r"\b(processor|cpu|load)\b", why, re.IGNORECASE) else "memory"
+
+
 def hold_notice(why: str = "memory") -> str:
     """The short history line when new helper starts begin to wait (draft monitor-cards, 2, second line)."""
     return (
