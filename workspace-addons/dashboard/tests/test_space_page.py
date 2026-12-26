@@ -108,6 +108,55 @@ def test_pasted_files_go_to_orch_as_files_and_the_copy_is_removed(tmp_path, act_
     assert not Path(picked[0]).exists()
 
 
+def test_a_dropped_file_keeps_its_umlauts_on_a_to_do(space, tmp_path):
+    """ORCH-5609 (R1.6): 'Frühling März.pptx' dropped on a to-do is stored and listed under exactly that name,
+    as on a ticket; it was 'Fr_hling M_rz.pptx'. The page's own path, with orch's real `space todo` behind it."""
+    import sys
+    import unicodedata
+
+    root, sid = space
+    orch = tmp_path / "orch"
+    orch.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        f"sys.path[:0] = {[p for p in sys.path if p]!r}\n"
+        "from pathlib import Path\n"
+        "from orch import spaces\n"
+        "a = sys.argv[1:]\n"
+        "files = [x.split('=', 1)[1] for x in a if x.startswith('--file=')]\n"
+        f"spaces.todo(Path.cwd(), a[-2], {BY!r}, text=a[-1], files=files)\n"
+        "print(json.dumps({'ok': True}))\n",
+        encoding="utf-8",
+    )
+    orch.chmod(0o755)
+    name = "Frühling März.pptx"
+    for given in (name, unicodedata.normalize("NFD", name), "C:\\Users\\Zoë\\" + name):
+        files = [{"name": given, "data": base64.b64encode(b"PK\x03\x04deck").decode()}]
+        status, text, _ = actions.run_op(
+            root, str(orch), "space.todo", {"space": sid, "text": "Deck", "files": files}, session=True
+        )
+        assert status == 200, text
+    kept = sorted(p.name for p in (root / ".orch" / "spaces" / sid / "files").iterdir())
+    assert kept == ["Frühling März-2.pptx", "Frühling März-3.pptx", name]
+    view = data.load_space(root, sid)
+    assert sorted(f["name"] for f in view["files"]) == kept
+
+
+def test_an_upload_name_keeps_its_type_and_fits_a_file_system():
+    assert actions._upload_name("a/b\\Frühling März.pptx") == "Frühling März.pptx"
+    assert actions._upload_name('what?:*"<>|.txt') == "what_______.txt"
+    long = actions._upload_name("東" * 230 + ".pdf")
+    assert long.endswith(".pdf") and len(long.encode()) <= 255
+    assert actions._upload_name(" . ") == "file"
+
+
+def test_no_plain_letters_only_name_rule_is_left_on_the_page_paths():
+    """ORCH-5609: a file name a person sees goes through ticketfiles.real_name / download_disposition."""
+    src = Path(actions.__file__).parent
+    for mod in ("actions.py", "server.py"):
+        assert "[^A-Za-z0-9._ -]" not in (src / mod).read_text(encoding="utf-8"), mod
+
+
 # --- what the page reads ------------------------------------------------------------------------------------
 
 
@@ -186,6 +235,27 @@ def test_a_picture_shows_inline_other_files_download(file_server):
     assert hdr["Content-Disposition"].startswith("attachment") and hdr["X-Content-Type-Options"] == "nosniff"
     status, hdr, _ = _get(base, f"/api/space/{sid}/file/wall.png?dl=1")
     assert hdr["Content-Disposition"].startswith("attachment")
+
+
+def test_a_space_download_keeps_its_real_name(file_server, tmp_path):
+    """ORCH-5609: the browser saves under the Content-Disposition name; 'Frühling März.pdf' must not arrive as
+    'Fr_hling M_rz.pdf' (filename* as RFC 6266 says, the same line a ticket's file gets)."""
+    from urllib.parse import quote, unquote
+
+    base, sid = file_server
+    root = tmp_path / "Pilatus"
+    for name, raw in (("Frühling März.pdf", b"%PDF-1.4"), ("Zürich.png", PNG)):
+        (root / name).write_bytes(raw)
+        spaces.todo(root, sid, BY, text=name, files=[str(root / name)])
+    status, hdr, body = _get(base, f"/api/space/{sid}/file/{quote('Frühling März.pdf')}")
+    cd = hdr["Content-Disposition"]
+    assert status == 200 and body == b"%PDF-1.4"
+    assert cd.startswith('attachment; filename="Fr_hling M_rz.pdf"; ')
+    assert unquote(cd.split("filename*=UTF-8''", 1)[1]) == "Frühling März.pdf"
+    status, hdr, _ = _get(base, f"/api/space/{sid}/file/{quote('Zürich.png')}")
+    cd = hdr["Content-Disposition"]  # a picture on the page: saved from there under its real name too
+    assert status == 200 and cd.startswith("inline; ")
+    assert unquote(cd.split("filename*=UTF-8''", 1)[1]) == "Zürich.png"
 
 
 def test_a_name_outside_the_space_is_not_found(file_server):
