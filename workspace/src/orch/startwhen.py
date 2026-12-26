@@ -309,9 +309,12 @@ def after_answer(root: Path, tid: str, q: dict, by: str) -> str | None:
     """Act on a person's answer to the start-when question. Returns the history line, if any."""
     act = q.get("action") if isinstance(q.get("action"), dict) else {}
     sw = act.get("start_when")
-    if not isinstance(sw, dict) or str(by).startswith("agent:"):
+    from orch import runs, runs_live, startrule, tickets
+
+    if not isinstance(sw, dict) or not startrule.ask(
+        "answer", None, sender=not str(by).startswith("agent:")
+    ):
         return None
-    from orch import runs, runs_live, tickets
 
     ans = q.get("answer")
     ref = str(sw.get("ref") or "")

@@ -22,7 +22,7 @@ import json
 import re
 from pathlib import Path
 
-from orch import history, inbox_place, inbox_sorted, inbox_suggest, runs, tickets
+from orch import history, inbox_place, inbox_sorted, inbox_suggest, runs, startrule, tickets
 from orch.errors import Refused
 
 OPTIONS_MAX = 3  # tickets on the card
@@ -378,7 +378,7 @@ def _answer_for_a_wait(root: Path, item: dict, t: dict, by: str) -> bool:
         and t.get("status") == "waiting"
         and bool(t.get("waiting_on"))
         and not dispatcher._open_question(t)
-        and people.person_may(root, by, "start")
+        and bool(startrule.ask("peer_moved", t, sender=people.person_may(root, by, "start")))
     )
 
 

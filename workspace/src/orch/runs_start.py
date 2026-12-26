@@ -31,6 +31,7 @@ from orch import (
     people,
     procs,
     sessionmode,
+    startrule,
     tickets,
 )
 
@@ -547,9 +548,10 @@ def start(
 
         manager.before_start(root, tid, agent)
     over_limit = over_limit or tickets.is_general(root, tid)
-    ok, why = people.start_allowed(root, tid, by)  # ORCH-1161: the Start work tick, at the moment of starting
-    if not ok:
-        raise runs.Refused(f"No helper started: {why}. Someone who may start work can start it.")
+    # ORCH-1161: the Start work tick, at the moment of starting (ORCH-6253: under every path's own question)
+    may = startrule.ask("start", None, sender=lambda: people.start_allowed(root, tid, by))
+    if not may:
+        raise runs.Refused(f"No helper started: {may.why}. Someone who may start work can start it.")
     # R8.6: paused, or over the daily cap, for an automatic start; counted below once it really began (#1293)
     brake.check_start(root, tid, by, count=False)
     if by in runs_live.MANAGED:

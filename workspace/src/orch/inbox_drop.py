@@ -36,7 +36,7 @@ import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import history, inbox_sorted, tickets
+from orch import history, inbox_sorted, startrule, tickets
 from orch.errors import LockBusy, Refused
 from orch.text import clean_untrusted
 
@@ -727,16 +727,11 @@ def put(
         res["why_not"] = "they were on this ticket already"
         return res
     first = todo[0]
-    if closed:  # ORCH-4281: a note on a closed ticket only; it stays closed
-        res["why_not"] = "the ticket is closed"
-        return res
-    if any(e.get("source") not in OWN for e in todo):
-        res["why_not"] = "from outside: a helper starts only when you press Start"
-        return res
-    if how == "space":
-        res["why_not"] = "a space starts no helper"
-        return res
-    ok, why_not = inbox_place.may_start(root, first, _message(root, first["id"]), t, how, by)
+    outside = any(e.get("source") not in OWN for e in todo)
+    if closed or outside or how == "space":  # closed (ORCH-4281): a note only; the ticket stays closed
+        ok, why_not = False, startrule.ask("outside" if outside else "space", t, closed=closed).why
+    else:
+        ok, why_not = inbox_place.may_start(root, first, _message(root, first["id"]), t, how, by)
     if ok:
         got = inbox_place._wake(root, first, t, note)
         if got in ("started", "woke"):
