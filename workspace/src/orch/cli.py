@@ -140,6 +140,9 @@ def _find_root() -> Path:
     return env
 
 
+_DIR_WORDS = ("--dir", "--di", "--d")
+
+
 def _addon_dir_root(rest: list[str], root: Path) -> Path:
     """The workspace an add-on command names with its own --dir (before a lone `--`), when that folder is a
     workspace (it has .orch/); else `root`. Without it, `orch dashboard --dir <ws> status` run outside the
@@ -148,17 +151,48 @@ def _addon_dir_root(rest: list[str], root: Path) -> Path:
     head = rest[: rest.index("--")] if "--" in rest else rest
     found = None
     for i, a in enumerate(head):
-        if a == "--dir" and i + 1 < len(head):
+        # the add-ons' parsers take a short form too (--di <ws>): the checks must see the same workspace
+        # the add-on will use (ORCH-5414)
+        name, eq, value = a.partition("=")
+        if name not in _DIR_WORDS:
+            continue
+        if eq:
+            found = value
+        elif i + 1 < len(head):
             found = head[i + 1]
-        elif a.startswith("--dir="):
-            found = a.split("=", 1)[1]
     if not found:
         return root
     try:
         d = Path(found).expanduser().resolve()
     except (OSError, RuntimeError):
         return root
-    return d if (d / ".orch").is_dir() else root
+    # a folder inside a workspace is that workspace (some add-ons search upwards for .orch/)
+    return next((p for p in (d, *d.parents) if (p / ".orch").is_dir()), root)
+
+
+def _one_folder(rest: list[str], root: Path) -> list[str]:
+    """An add-on's line with the --dir in front of its command as the one full path that was checked
+    (_addon_dir_root). The program runs in the workspace, not where the person typed: a relative folder
+    would be another one there (ORCH-5506). A --dir behind the command alone is the command's own."""
+    head = rest[: rest.index("--")] if "--" in rest else rest
+    at = [i for i, a in enumerate(head) if a.partition("=")[0] in _DIR_WORDS]
+    if not at or any(not a.startswith("-") for a in head[: at[0]]):
+        return rest
+    if len(at) > 1:
+        raise Refused("Give --dir once: the folder of one workspace, in front of the command.")
+    i = at[0]
+    _, eq, value = head[i].partition("=")
+    after = i + 1 if eq else i + 2
+    value = value if eq else "".join(head[i + 1 : after])
+    if not value:
+        return rest  # the add-on says what is missing
+    try:
+        d = Path(value).expanduser().resolve()
+    except (OSError, RuntimeError):
+        return rest
+    if root.resolve() in (d, *d.parents):
+        d = root.resolve()
+    return [*rest[:i], "--dir", str(d), *rest[after:]]
 
 
 def _copies_folders() -> list[Path]:
@@ -1853,6 +1887,8 @@ def run(args: argparse.Namespace) -> None:
             how = (
                 "a helper started on it"
                 if r["started"]
+                else f"the workspace is paused, so a person has to start it: orch run start {r['ticket']}"
+                if r["paused"]  # ORCH-5387: orch resume does not start it
                 else "start a helper on it when you are ready"
                 if args.no_run
                 else f"it waits for a helper ({r['why']})"
@@ -1871,32 +1907,35 @@ def run(args: argparse.Namespace) -> None:
         normalprio.lift_self()  # ORCH-3615: what it restarts inherits this process's priority
         if not args.project_only:  # first: with another ORCH_HOME there is nothing to update
             addons.tool_env_change_ok()
-        if args.to:
-            if args.project_only or args.after_install:
-                raise Refused("--to goes with a plain orch update.")
-            addons.switch_to(args.to)
-        elif not args.project_only and not args.after_install:
-            how, text = addons.leave_pin_if_newer()
-            if how == "stay":
-                _out(args, {"ok": True, "updated": False, "held": addons.pinned()}, text)
-                return
-            if text:
-                print(text, file=sys.stderr)
-        if not args.project_only and not args.after_install and not args.json:
-            from orch import updateinfo
-
-            for line in updateinfo.announce_lines(root):  # the versions, before the install starts
-                print(line, file=sys.stderr)
+        if args.to and (args.project_only or args.after_install):
+            raise Refused("--to goes with a plain orch update.")
         report, notes = [], []
-        done = addons.update(
-            root,
-            args.project_only,
-            args.after_install,
-            json_output=args.json,
-            report=report,
-            nonce=args.update_nonce,
-            notes=notes,
-        )
+        with contextlib.ExitStack() as hold:
+            if not args.project_only and not args.after_install:
+                hold.enter_context(addons.hold_as_before_on_failure())  # a failed install changes no hold
+            if args.to:
+                addons.switch_to(args.to)
+            elif not args.project_only and not args.after_install:
+                how, text = addons.leave_pin_if_newer()
+                if how == "stay":
+                    _out(args, {"ok": True, "updated": False, "held": addons.pinned()}, text)
+                    return
+                if text:
+                    print(text, file=sys.stderr)
+            if not args.project_only and not args.after_install and not args.json:
+                from orch import updateinfo
+
+                for line in updateinfo.announce_lines(root):  # the versions, before the install starts
+                    print(line, file=sys.stderr)
+            done = addons.update(
+                root,
+                args.project_only,
+                args.after_install,
+                json_output=args.json,
+                report=report,
+                nonce=args.update_nonce,
+                notes=notes,
+            )
         if args.after_install:
             pass
         elif args.project_only and (args.json or not report):
@@ -2561,10 +2600,10 @@ def run(args: argparse.Namespace) -> None:
                 "A card says why with --why and suggests with --suggest; --because is for a plain question.",
                 hint=refusals.again(rename={"--because": "--why"}) if args.why is None else "",
             )
-        if card and (args.phone or args.kind or args.action or args.check):
-            flags = {"--phone": False, "--kind": True, "--action": True, "--check": True}
+        if card and (args.phone or args.kind or args.action):
+            flags = {"--phone": False, "--kind": True, "--action": True}
             raise Refused(
-                "A card does not go with --phone, --kind, --action or --check.",
+                "A card does not go with --phone, --kind or --action.",
                 hint=refusals.again(drop=flags),
             )
         if card and args.idea:
@@ -3376,7 +3415,7 @@ def _main(argv: list[str] | None, watchdog) -> int:
             and argv[0] not in parser._subparsers._group_actions[0].choices
         ):
             if argv[0] in addons.active(root) or argv[0] in addons.discover():
-                code = addons.dispatch(root, argv[0], argv[1:])
+                code = addons.dispatch(root, argv[0], _one_folder(argv[1:], root))
                 if code == 2:  # refused by the add-on's own program, which printed why
                     refusals.count(root, argv[0], None)  # its next word may be the person's
                 return code
@@ -3389,10 +3428,10 @@ def _main(argv: list[str] | None, watchdog) -> int:
         args = parser.parse_args(argv)
         refusals.typed(argv)
         typed = argparse.Namespace(**vars(args))  # as typed, before a key becomes an id
-        _resolve_keys(args, root)
         with diag.span(
             "cli.command", "info", root=root, command=argv[0] if argv else "", sub=_sub_word(argv)
         ):
+            _resolve_keys(args, root)  # inside: a ticket that is not found is in the debug log too
             run(args)
         if not want_json:
             line = nextstep.hint(nextstep.leaf_path(parser, args), getattr(args, "_next_data", None), args)

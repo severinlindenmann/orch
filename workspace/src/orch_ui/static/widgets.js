@@ -736,6 +736,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(ends){if(it.ticketTitle&&it.title&&it.ticketTitle!==it.title)h.append(el('p','swipe-ticket',it.title))}
   else if((oneTap(it)||it.kind==='check')&&it.ticketTitle&&it.ticketTitle!==it.title)h.append(el('p','swipe-ticket',it.ticketTitle));
   if(it.about)h.append(el('p','swipe-about','About: '+it.about));
+  if(it.arrived)h.append(el('p','swipe-about swipe-arrived',it.arrived));/* ORCH-5833: not asked on this computer */
   if(it.why)h.append(el('p','swipe-why',it.why));
   if(it.proposal){const p=it.proposal;h.append(el('p','swipe-why',(p.verdict==='accept'?'The Reviewer proposes to accept':'The Reviewer proposes to send it back')+(p.why?': '+p.why:'.')))}/* Reviewer mode "propose": its verdict, your click */
   if(it.kind==='check'&&!it.why&&hasParts(it)){const n=it.parts.length,ok=it.parts.filter(p=>p.state==='ok').length;h.append(el('p','swipe-why',ok===n?(n===1?'The part you asked for has evidence.':'All '+n+' parts you asked for have evidence.'):ok+' of '+n+' parts have evidence, '+(n-ok)+(n-ok===1?' has':' have')+' none yet.'))}
@@ -1513,7 +1514,8 @@ UI.msgMedia=(items,o)=>{o=o||{};items=(items||[]).filter(x=>x&&typeof x.name==='
    body; the line (.pane-divider, role=separator) moves by drag, by the arrow keys (5 % a press, Home / End to the
    least and most) and goes back to equal sides on a double click; each side keeps at least PANE_MIN of the two.
    A side moves by its top: drag .pane-grip onto another pane (onMove). How many fit: UI.paneSplit.most(width):
-   1 under 721 px (a phone shows one pane), 2 on a laptop, 3 from 1600 px. Pure helpers for tests: resize, equal. */
+   1 under 1000 px (a phone, a tablet or half a window: beside the menu two panes get about 270 px each, too narrow
+   for a pane's head, ORCH-5707), 2 on a laptop, 3 from 1600 px. Pure helpers for tests: resize, equal. */
 const PANE_MIN=0.2,PANE_STEP=0.05;
 const paneShares=z=>{const s=z.reduce((a,b)=>a+b,0)||1;return z.map(v=>v/s)};
 const paneResize=(sizes,i,share)=>{const z=paneShares(sizes),pair=z[i]+z[i+1],lo=pair*PANE_MIN;let a=Math.min(Math.max(share,lo),pair-lo);
@@ -1551,7 +1553,7 @@ UI.paneSplit=o=>{o=o||{};const panes=(o.panes||[]).filter(p=>p&&p.el);let sizes=
   root.append(sec)});
  root.dataset.n=String(panes.length);cols();sayNow();
  return {el:root,sizes:()=>sizes.slice()}};
-UI.paneSplit.most=w=>w<721?1:w>=1600?3:2;
+UI.paneSplit.most=w=>w<1000?1:w>=1600?3:2;
 UI.paneSplit.resize=paneResize;
 UI.paneSplit.equal=n=>Array.from({length:n},()=>1/n);
 UI.paneSplit.MIN=PANE_MIN;

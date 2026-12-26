@@ -2168,6 +2168,53 @@ async fn a_setup_restarted_in_another_tab_never_keeps_an_unseen_secret() {
     }
 }
 
+/// ORCH-5154: the setup page loaded again in the same tab shows the same key. Anyone else who opens the link gets
+/// another one, before or after, and never learns the key the person finishes with.
+#[tokio::test]
+async fn a_setup_key_is_shown_again_only_to_the_tab_that_saw_it() {
+    let t = start().await;
+    let (id, token) = add_person(&t, "Anna", json!({})).await;
+    let start_key = |token: String, mark: Option<&'static str>| {
+        let t = &t;
+        async move {
+            let mut body = json!({"token": token});
+            if let Some(m) = mark {
+                body["mark"] = json!(m);
+            }
+            let r = post_json(t, "/signin/setup/start", body, Some(ORIGIN)).await;
+            assert_eq!(r.status(), 200);
+            let v: Value = r.json().await.unwrap();
+            v["key"].as_str().unwrap().to_string()
+        }
+    };
+    const MINE: Option<&str> = Some("0123456789abcdef0123456789abcdef");
+    const THEIRS: Option<&str> = Some("fedcba9876543210fedcba9876543210");
+    let mine = start_key(token.clone(), MINE).await;
+    assert_eq!(start_key(token.clone(), MINE).await, mine, "a reload");
+    for other in [THEIRS, None, Some(""), Some("0")] {
+        assert_ne!(start_key(token.clone(), other).await, mine, "{other:?}");
+    }
+    // somebody else opened the link in between: the person reloads and their scanned entry is good again
+    assert_eq!(start_key(token.clone(), MINE).await, mine);
+    let code = setup_code(&b32dec(&mine)).await;
+    let r = post_json(
+        &t,
+        "/signin/setup/finish",
+        json!({"token": token, "password": PW, "code": code}),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 200);
+    // a Reset makes a new link, and the same tab gets a new key for it
+    let (s, v) = t
+        .admin_json("POST", &format!("/admin/api/people/{id}/reset"), None)
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let link = v["setup_url"].as_str().unwrap();
+    let token = link.split('#').nth(1).unwrap().to_string();
+    assert_ne!(start_key(token, MINE).await, mine);
+}
+
 /// ORCH-3731: when the provider rotates its keys, the next sign-in fetches them again instead of failing for up to
 /// an hour on the cached ones; trouble at the provider is not counted against the person's address.
 #[tokio::test]

@@ -12,3 +12,5 @@ skill = "skills/orch-dashboard"
 agents_block = "skills/orch-dashboard/AGENTS-block.md"
 setup_check = [{ label = "Other devices", args = ["setup-check"] }]  # its row in orch doctor workspace (ORCH-4729)
 background = true                          # `orch dashboard start|stop|status`: serves in the background (orch start)
+# all a helper run of another workspace may run here; the rest starts work or changes settings (ORCH-5414)
+read_commands = ["status", "setup-check", "remote status"]

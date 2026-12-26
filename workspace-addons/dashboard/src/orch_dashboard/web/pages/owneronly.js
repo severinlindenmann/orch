@@ -15,7 +15,7 @@ function ownerMay(may, op, args = {}) {
 // Controls outside Settings that do an owner's action: [selector, op]. An add-on's own buttons name their verb instead.
 const OWNER_CONTROLS = [
   ['[data-action="start"]', 'addon.start'],
-  ['[data-action="queue-switch"], [data-action="queue-step"]', 'setting.set'],
+  ['[data-action="queue-switch"], [data-action="queue-step"], [data-action="switch-here"]', 'setting.set'],
   ['[data-key="review-paused-on"]', 'pause.resume'],
   ['[data-key^="key-remove-"]', 'ticket.key'],
   ['[data-key="bring-back"] button', 'copies.approve'],

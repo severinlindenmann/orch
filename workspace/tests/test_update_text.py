@@ -940,6 +940,19 @@ def test_orch_start_stops_an_addon_of_its_workspace_in_the_band_so_it_comes_back
     assert stopped == []
 
 
+def test_the_snapshot_keeps_a_fix_release(proj, source):  # noqa: F811
+    """ORCH-5068: a fix release ("33.1") was dropped when the snapshot was read back. An update from 33.1
+    then said 'Updated orch to 34' instead of '33.1 → 34', a failed self-check offered no way back to 33.1,
+    and an update that changed nothing could lose the number from installed.json."""
+    _snap(proj, sha=A40, release="33.1")
+    assert addons._load_snapshot(proj, "n1")["release"] == "33.1"
+    _snap(proj, sha=A40, release=33)
+    assert addons._load_snapshot(proj, "n1")["release"] == 33
+    for junk in (True, "9", "x", 0, -1, 33.5, ["33"]):
+        _snap(proj, sha=A40, release=junk)
+        assert addons._load_snapshot(proj, "n1")["release"] is None, junk
+
+
 def test_an_add_on_added_without_its_version_gets_no_0_0_0_line(proj, run, source, monkeypatch, uv_calls):  # noqa: F811
     # ORCH-3653: `orch addon add <name> --yes` from GitHub lists the add-on as 0.0.0 until its first update;
     # that update must not print "Updating dashboard 0.0.0 → 0.3.2", a version it never had.
@@ -959,3 +972,19 @@ def test_an_add_on_added_without_its_version_gets_no_0_0_0_line(proj, run, sourc
         "Updated add-ons: dashboard 0.3.2",
     ]
     assert addons.registry()[0]["version"] == "0.3.2"  # the real version from now on
+
+
+def test_a_busy_service_does_not_count_as_verified(tmp_path, monkeypatch):
+    """ORCH-5413: a process that does not answer (`status` says running, busy) is no proof for a restart."""
+    from types import SimpleNamespace
+
+    from orch import addons
+
+    monkeypatch.setattr(addons, "_same_user", lambda pid: True)
+    answer = {"running": True, "pid": 4242}
+    services = SimpleNamespace(
+        pid_alive=lambda pid: True, _services=lambda root: {"files": {}}, _call=lambda *a: answer
+    )
+    assert addons._unverified(services, tmp_path, "files", 4242) is None
+    answer["busy"] = True
+    assert addons._unverified(services, tmp_path, "files", 4242) == "can't verify"

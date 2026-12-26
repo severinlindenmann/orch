@@ -3,6 +3,11 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-25 (ORCH-5821, 5829 to 5834, owner "Yes, all seven" on ORCH-5832): **what arrives from elsewhere starts or
+  sends nothing unnoticed.** "Start tickets by themselves" and the Reviewer's switches count only when a person turned
+  them on on this computer; a relay admin's program waits for one OK; MCP keys and sign-in hosts, Backup's secret check
+  and removals, and cards from another computer are checked or named (#6707). Here R5.3 does not apply: the files and
+  programs come from outside.
 - 2026-12-23 (ORCH-5290, owner pick A on q1): **a test instance has its own personal skills folder.** A dev or
   test install with `ORCH_HOME_STRICT` and `ORCH_HOME` under `<account home>/.orch-test` shows and changes the agent
   tools' personal files of its own `HOME` there, never the account's. Every other start keeps the account's home.
@@ -574,6 +579,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   (`history.status_here`), the automation add-on acts only on a failure question asked here (`history.asked_here`),
   and a ticket that waits for the helper's sign-in goes on only when that wait was set here. A ticket that arrived
   or was moved through sync waits for a person (`orch run start`, or its status set here again).
+- 2026-12-24 (ORCH-5391): **a workspace that had Backup to another computer on before that update keeps its own Ready
+  and waiting tickets.** Their status or wait counts as set here when the history line that set it is recorded as made
+  here; one that came through sync stays held (contracts/history.md).
 - 2026-12-24 (ORCH-5761, focus F4): **a switch that is on works without a repeat made by hand.** While "Start tickets
   by themselves" is on, the automation add-on's minute pass has core start the helper watcher's pass (every 5 minutes,
   within a minute for a new ticket); while the Reviewer is on, its pass every 15 minutes. Same limits, same pause, one

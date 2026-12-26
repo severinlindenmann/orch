@@ -56,7 +56,7 @@ struct ReceiptView: View {
                         .accessibilityIdentifier("receipt-failed")
                 }
             }.id(receiptKey).transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 3)))
-        }.animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: receipt)
+        }.animation(reduceMotion ? nil : Motion.smooth, value: receipt)
     }
 
     private var checks: some View {

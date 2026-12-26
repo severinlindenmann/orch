@@ -219,7 +219,7 @@ struct QuestionCard: View, Equatable {
             if !answer.isEmpty { selectedChip(q, answer: answer) }
             if !q.message.body.options.isEmpty {
                 Button {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { showOther.toggle() }
+                    withAnimation(Motion.quick(reduceMotion)) { showOther.toggle() }
                 } label: {
                     Text(showOther ? "Hide other options" : "Show other options").themeFont(15, .medium)
                         .foregroundStyle(Theme.brand).frame(minHeight: 44).contentShape(Rectangle())
@@ -409,7 +409,7 @@ private struct AnswerStatusLine: View {
             Text(status.text ?? "")
         }.themeFont(13).foregroundStyle(Theme.muted)
             .id(status.text).transition(reduceMotion ? .identity : .opacity)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: status)
+            .animation(Motion.smooth(reduceMotion), value: status)
             .accessibilityElement(children: .ignore).accessibilityLabel(status.text ?? "")
             .accessibilityIdentifier(status == .accepted ? "answer-accepted" : "answer-sent")
     }

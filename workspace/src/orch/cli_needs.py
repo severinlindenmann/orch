@@ -36,11 +36,13 @@ def _helpers_now(n: int) -> str:
 def _not_started_why(root: Path, c: dict) -> str:
     """ORCH-2967: while the dispatcher is off, Ready tickets never start by themselves; say so next to the
     number, or "no helper running" beside 30 Ready tickets reads as broken."""
-    from orch import config, ticketindex
+    from orch import config, ownpasses, ticketindex
 
     try:
         if config.dispatcher_on(root):
-            return ""
+            if "workflow.dispatcher" not in ownpasses.not_here(root):
+                return ""
+            return f" ({ownpasses.missing(root)})"
         waiting = set(c.get("not_started") or [])
         ready = sum(
             1 for r in ticketindex.rows(root) if r.get("id") in waiting and r.get("status") == "ready"

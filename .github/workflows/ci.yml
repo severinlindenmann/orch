@@ -6,7 +6,7 @@ name: ci
 # also run after the merge on every push to develop, on our own Windows VM (WINDOWS_RUNNER=winvm, ORCH-1127) or on
 # GitHub's machines, at night and in the release check.
 # A ready pull request into develop runs only the quick set (ORCH-1118 q6): banned-words, the light job (words, style,
-# ruff, picked tests), the e2e smoke and the Windows + macOS CLI smoke when it touches their files (R3.4), plus the
+# ruff, picked tests), its new and changed test files once on Windows (one job, ORCH-4807), the e2e smoke and the Windows + macOS CLI smoke when it touches their files (R3.4), plus the
 # contracts, the phone smoke set and the dashboard pictures by path. Everything heavy runs once in its queue group.
 # A pull request or group that touches the relay path also runs the workspace-to-workspace flows (e2e-w2w, ORCH-2552).
 # Quarantine (ORCH-2363): a click-through on QUARANTINED in the click-through runner is out of every run here;
@@ -85,6 +85,7 @@ jobs:
       # files of a green queue group (no suite again). docs/ci-checks.md.
       light: ${{ steps.place.outputs.light }}
       queue: ${{ steps.place.outputs.queue }}
+      wintests: ${{ steps.win.outputs.wintests }}
       proven: ${{ steps.proven.outputs.proven }}
     permissions:
       contents: read
@@ -166,6 +167,12 @@ jobs:
         env:
           BASE: origin/${{ github.base_ref }}
         run: echo "oscode=$(python3 scripts/touches_os_code.py --base "$BASE" --pr --why)" >> "$GITHUB_OUTPUT"
+      # A light pull request with new or changed test files that Windows runs in its group: job windows-tests (ORCH-4807)
+      - id: win
+        if: steps.place.outputs.light == 'true'
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: echo "wintests=$(python3 scripts/ci_windows_tests.py --base "$BASE" --any)" >> "$GITHUB_OUTPUT"
       - id: proven
         if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
         env:
@@ -308,6 +315,28 @@ jobs:
           node-version: 20
       - run: pip install pytest
       - run: python3 scripts/ci_light.py --base "origin/${{ github.base_ref }}"
+  # The new and changed test files of a pull request into develop, once on Windows (ORCH-4807): a test that fails only
+  # there was first seen in the merge queue group and stopped everyone in it. One job, only those files
+  # (scripts/ci_windows_tests.py), never the whole Windows suite; the queue waits for the final check, which needs it.
+  windows-tests:
+    needs: changes
+    if: needs.changes.outputs.wintests == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30  # about 10 minutes of tests at most (BUDGET_S), plus set-up and new tests nobody timed yet
+    defaults:
+      run:
+        shell: bash
+    env:
+      # tests a person set aside stay an expected failure here too (ORCH-455, as in workspace.yml)
+      ORCH_ASIDE: ${{ vars.ORCH_ASIDE }}
+      PYTEST_PLUGINS: orch_aside
+      PYTHONPATH: ${{ github.workspace }}/.github/pytest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the diff against the base branch
+      - uses: ./.github/actions/setup-uv
+      - run: python scripts/ci_windows_tests.py --base "origin/${{ github.base_ref }}"
   contracts:
     needs: [changes, route]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.proven != 'true' && (needs.changes.outputs.contracts == 'true' || needs.changes.outputs.queue == 'true') }}
@@ -512,7 +541,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
   gate:
     if: "${{ always() && !(startsWith(github.head_ref, 'orch-queue/') && github.event.pull_request.head.repo.full_name == github.repository && vars.GROUP_CHECK == 'local' && contains(github.event.pull_request.body, 'orch-group-check: local')) }}"
-    needs: [changes, light, contracts, workspace, cli-smoke, e2e-smoke, e2e-w2w, addons, browse-wall, publish, relay, transcription, mobile, clock, brand, dash-shots, perf]
+    needs: [changes, light, windows-tests, contracts, workspace, cli-smoke, e2e-smoke, e2e-w2w, addons, browse-wall, publish, relay, transcription, mobile, clock, brand, dash-shots, perf]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
