@@ -2024,7 +2024,7 @@
   "background": true,
   "before_start": false,
   "chat_notes": [],
-  "checks_own_stop": false,
+  "checks_own_stop": true,
   "dashboard": {
    "icon": "box",
    "label": "Services",

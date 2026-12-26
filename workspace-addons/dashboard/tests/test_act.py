@@ -2864,6 +2864,22 @@ def test_session_numbers_and_bind_argv_and_refusals():
             b(op, bad)
 
 
+def test_inbox_forward_op():
+    """ORCH-6211: items and workspace ids only; the added text goes on stdin, never in the argv."""
+    items = ["b_0123456789abcdef"]
+    a = {"items": items, "to": ["ws_kitchen001"], "note": "-why", "context": "the whole mail", "delete": True}
+    assert actions.OPS["inbox.forward"](a) == (
+        ["inbox", "forward"],
+        ["--to=ws_kitchen001", "--note=-why", "--context-stdin", "--delete"],
+        items,
+    )
+    assert actions.new_ticket_input("inbox.forward", a) == "the whole mail"
+    assert "the whole mail" not in " ".join(actions.build_argv("inbox.forward", a))
+    for bad in ({"to": []}, {"to": ["--all"]}, {"to": "ws_kitchen001"}, {"file": "/etc/passwd"}):
+        with pytest.raises(actions.BadRequest):
+            actions.OPS["inbox.forward"]({"items": items, "to": ["ws_kitchen001"], **bad})
+
+
 def test_inbox_ops_validation():
     """ORCH-4001: the Inbox page's ops: items are item ids (m_ + 16) or group ids (b_...), the ticket an id;
     nothing else reaches the command."""

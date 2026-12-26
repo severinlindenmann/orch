@@ -1010,7 +1010,7 @@ def tidy(root: Path, now: datetime | None = None) -> dict:
 # ------------------------------------------------------------------ list
 
 
-def _view_item(root: Path, e: dict, now: datetime) -> dict:
+def _view_item(root: Path, e: dict, now: datetime, sent: dict) -> dict:
     from orch import filemeta
 
     files = []
@@ -1043,6 +1043,8 @@ def _view_item(root: Path, e: dict, now: datetime) -> dict:
     }
     if e.get("secret"):
         out["secret"] = True
+    if to := sent.get(e["id"]):
+        out["forwarded"] = to  # ORCH-6211: the workspaces it was forwarded to
     if not e.get("files"):
         out["text"] = str(_message(root, e["id"]).get("body", {}).get("text") or "")
     if g := e.get("guess"):
@@ -1090,6 +1092,9 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
         }[view]
         if want:
             keep.append(e)
+    from orch import inbox_forward
+
+    sent = inbox_forward.sent_to(root)
     groups: dict[str, dict] = {}
     for e in keep:
         b = e.get("batch") or e["id"]
@@ -1105,7 +1110,7 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
             },
         )
         g["came_at"] = max(g["came_at"], e["came_at"])
-        g["items"].append(_view_item(root, e, now))
+        g["items"].append(_view_item(root, e, now, sent))
     out = sorted(groups.values(), key=lambda g: g["came_at"], reverse=True)
     for g in out:
         g["items"].sort(key=lambda x: (x["came_at"], x["id"]))
@@ -1114,6 +1119,7 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
     sure = config.sort_sure_all(root)
     return {
         "view": view,
+        "forward_to": inbox_forward.offered(root),
         "groups": out,
         "counts": counts,
         "decisions": decisions(inbox_sorted.items(root)),
@@ -1171,6 +1177,10 @@ def text_list(d: dict) -> str:
             ln = f"  {it['id']}  {it['summary']}"
             if it.get("secret"):
                 ln += "  (a secret is hidden)"
+            if to := it.get("forwarded"):
+                sent = [t["name"] for t in to if t["state"] == "sent"]
+                other = [f"{t['name']} ({t['state']})" for t in to if t["state"] != "sent"]
+                ln += "  (forwarded to " + ", ".join(sent + other) + ")"
             if d["view"] != "waiting":
                 ln += f"  -> {it['where']}"
             if (gs := it.get("guess")) and it["reason"] in WAITING:

@@ -2420,8 +2420,11 @@ def send_file(
     ticket: str | None = None,
     reply_to: str | None = None,
     mid: str | None = None,
+    extra: dict | None = None,
 ) -> dict:
-    """A file (with an optional text). With reply_to it answers that message, and stays in the topic that
+    """extra: more body fields (ORCH-6211 `forward`).
+
+    A file (with an optional text). With reply_to it answers that message, and stays in the topic that
     message started, as a text reply does. mid: a fixed message id (a send that may be tried twice)."""
     if not path.is_file():
         raise Refused(f"{path} is not a file.")
@@ -2434,6 +2437,7 @@ def send_file(
     if _DRY_RUN.get():  # nothing is uploaded: the body shows the file's name, size and fingerprint
         scan_blob(data, root=root, name=path.name)  # the preview blocks what the real upload would (R5.2)
         body = {"name": path.name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        body.update(extra or {})
         if text:
             body["text"] = text
         return _message(root, to, "file", body, ticket, reply_to)
@@ -2441,6 +2445,7 @@ def send_file(
     body = {"blob_id": blob["blob_id"], "name": path.name, "size": len(data), "sha256": blob["sha256"]}
     if blob["sha256"] != hashlib.sha256(data).hexdigest() or blob["size"] != len(data):
         raise Refused("The relay stored something different from the file. Not sent.")
+    body.update(extra or {})
     if text:
         body["text"] = text
     return _message(root, to, "file", body, ticket, reply_to, mid)
@@ -7732,6 +7737,8 @@ def _route_peer_text(
     origin, them, name_line, outside = _peer_frame(root, frm, who)
     by = _by_relay(frm)
     words = clean_untrusted(str(body.get("text") or ""), PEER_TEXT_MAX)
+    if not force and _forward_id(msg):  # ORCH-6211: forwarded from their Inbox: it waits in ours
+        return _peer_file_drop(root, msg, who, words)
     if not force and (quiet := _note_thanks(root, msg, who, words)):
         return quiet
     hold: str | None = None
@@ -8103,6 +8110,14 @@ def may_give_tasks(root: Path, frm: str) -> bool:
     )
 
 
+def _forward_id(msg: dict) -> str | None:
+    """body.forward.id of a part another workspace forwarded from its Inbox, else None (ORCH-6211)."""
+    body = msg.get("body")
+    fw = body.get("forward") if msg.get("type") == "file" and isinstance(body, dict) else None
+    fid = fw.get("id") if isinstance(fw, dict) else None
+    return fid if isinstance(fid, str) and re.fullmatch(r"f_[a-z0-9]{6,32}", fid) else None
+
+
 def _peer_file_drop(root: Path, msg: dict, who: str, words: str) -> tuple[str, str]:
     """ORCH-4006: a file from another workspace that reaches no ticket of ours (not a reply, not about a
     ticket it is linked to) waits in the Inbox from outside (source workspace), with its words; it makes no
@@ -8138,7 +8153,8 @@ def _peer_file_drop(root: Path, msg: dict, who: str, words: str) -> tuple[str, s
         frm=frm,
         from_name=who,
         by=_by_relay(frm),
-        batch=_inbox_batch(msg),
+        # every part of one forward is one group, though each comes in its own message
+        batch=_inbox_batch({"from": frm, "id": _forward_id(msg) or mid}),
         _relay_message=mid,
     )
     n = len(r["items"])
