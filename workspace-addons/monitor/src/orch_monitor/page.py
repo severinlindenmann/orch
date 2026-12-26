@@ -473,6 +473,7 @@ def from_api(
         if a.get("proposal") and a.get("verb") == "stop" and a.get("ticket")
     }
     holding = status.get("holding") or []
+    held = {h.get("target") for h in holding}
     comps = []
     for c in status.get("computers") or []:
         mine = (c.get("id") or "this") == "this"  # the history is this computer's: another one shows no trend
@@ -514,6 +515,7 @@ def from_api(
                         if d.get("orch") and free_c
                         else {}
                     ),
+                    "held": f"disk:{d.get('id')}" in held if mine else f"disk:{c.get('name')}/{d.get('id')}" in held,
                 }
                 for d in c.get("disks") or []
             ],

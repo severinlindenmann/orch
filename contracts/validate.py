@@ -6,7 +6,7 @@ chat-groups.schema.json and the host rules in cg_rules), and the transcription A
 against transcription-api.schema.json, the relay's reading of each answer, the result-key HKDF). Every examples/<kind>/ folder needs at least one valid-* and one invalid-* file.
 
 Run: uv run --python ">=3.11" --with jsonschema --with rfc3339-validator --with cryptography python contracts/validate.py [<kind> ...]
-With kinds (message-standard, review-card, activity, secrets, jobs, blocks, phone-results, inventory, addon-manifest, screen, counts, human, proposal, diag, tool-alert, phone-discard, sorted-phone, inbox-phone) only those draft-02 checks run.
+With kinds (message-standard, review-card, activity, secrets, jobs, blocks, phone-results, inventory, addon-manifest, screen, counts, human, proposal, diag, tool-alert, phone-discard, sorted-phone, inbox-phone, reach) only those draft-02 checks run.
 """
 import base64
 import hashlib
@@ -3258,7 +3258,16 @@ def kind_context_item():
         _expect(f"context-item receive {c['name']}", got, c["want"])
 
 
+def kind_reach():
+    for folder, name in (("reach-request", "request"), ("reach-run-body", "run_body"), ("reach-end-body", "end_body"),
+                         ("reach-result", "result"), ("reach-result-body", "result_body")):
+        check = _w("reach", name)
+        _examples(folder, lambda d, check=check: _msgs(check, d))
+    _core_clean("reach")
+
+
 KINDS = {
+    "reach": kind_reach,
     "review-card": kind_review_card,
     "activity": kind_activity,
     "secrets": kind_secrets,
@@ -3642,6 +3651,34 @@ for case in mvec["cases"]:
 for case in mvec["patch"]:
     if (not phone_errors(case["def"], case["request"])) != case["ok"]:
         fails.append(f"mute vector patch {case['name']}: expected {'ok' if case['ok'] else 'refused'}")
+
+
+def news_push(case):
+    """relay-api.md, What rings: only "Done" (a result whose ticket page says done) needs the ticket's news on."""
+    m = case["message"]
+    b = m["body"]
+    status = m.get("status") or b.get("ticket_view", {}).get("status")
+    finished = m["type"] == "text" and b.get("update", {}).get("kind") == "result" and status == "done"
+    return case["news"] or not finished
+
+
+def news_words(push):
+    n, key = push.get("news"), push.get("key")
+    if type(n) is not int or n < 1 or not re.fullmatch(r"[A-Z0-9]{2,4}-[1-9][0-9]{0,8}", str(key or "")):
+        return None
+    return f"News in {key}" if n == 1 else f"{n} new lines in {key}"
+
+
+tnvec = json.loads((HERE / "vectors" / "ticket-news-v1.json").read_text(encoding="utf-8"))
+for case in tnvec["cases"]:
+    if news_push(case) != case["push"]:
+        fails.append(f"ticket-news vector {case['name']}: expected push={case['push']}")
+for case in tnvec["words"]:
+    if news_words(case["push"]) != case["body"]:
+        fails.append(f"ticket-news vector words {case['name']}: expected {case['body']!r}")
+for case in tnvec["patch"]:
+    if (not phone_errors("ticket_news_request", case["request"])) != case["ok"]:
+        fails.append(f"ticket-news vector patch {case['name']}: expected {'ok' if case['ok'] else 'refused'}")
 
 
 # Review question (relay-api.md, Review question): the question validates; the cases are fixed outcomes.

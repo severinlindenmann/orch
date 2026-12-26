@@ -64,6 +64,12 @@ def ticket_rows(
     return ts
 
 
+def ticket_states(root: Path) -> list[dict]:
+    """{"id", "key", "status"} of every listed ticket, finished ones too, from the index alone: a loop that
+    has only the open tickets asks here how a ticket stands that another one waits on (ORCH-5741)."""
+    return [{"id": r["id"], "key": r.get("key"), "status": r.get("status")} for r in ticketindex.rows(root)]
+
+
 def _picked(everything: list[dict], status: str | None, all_: bool) -> list[dict]:
     return [
         r
@@ -258,6 +264,10 @@ def _answer(root: Path, argv: list[str]):
         from orch import needs
 
         return json.loads(json.dumps(needs.needs(root), ensure_ascii=False))
+    if a == ["counts"]:  # the other workspaces' numbers in the switcher (ORCH-5469)
+        from orch import counts
+
+        return json.loads(json.dumps(counts.now(root), ensure_ascii=False))
     if a == ["needs", "--parked"]:  # ORCH-2431: the parked list, from the ticket index alone
         from orch import parked
 

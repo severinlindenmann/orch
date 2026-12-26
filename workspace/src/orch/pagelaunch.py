@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -86,7 +87,8 @@ _HOST_NAME = re.compile(rf"{_LABEL}(?:\.{_LABEL})*")  # a computer name or IPv4 
 def remote_base(root: Path, server: str) -> str | None:
     """The address other computers use for this page server when it listens for them (the dashboard's
     [dashboard] listen, listen_port and listen_name settings), read from the settings file here and never
-    taken from the add-on. None when off, without a name, or not a valid name and port."""
+    taken from the add-on. Without a name:
+    the one listen address. None when off, without either, or not a valid name and port."""
     if server != "dashboard":
         return None
     from orch import config
@@ -100,11 +102,23 @@ def remote_base(root: Path, server: str) -> str | None:
     if table.get("listen_url") not in (None, ""):  # a gateway on this computer (ORCH-4310): its address only
         return gateway_url(table.get("listen_url")) if str(table.get("listen")).startswith("127.") else None
     name, port = table.get("listen_name"), table.get("listen_port")
+    if name in (None, ""):
+        name = _single_address(table.get("listen"))  # `remote on` without --name (ORCH-5419)
     if not isinstance(name, str) or len(name) > 253 or not _HOST_NAME.fullmatch(name.lower()):
         return None
     if isinstance(port, bool) or not isinstance(port, int) or not 1024 <= port <= 65535:
         return None
     return f"http://{name.lower()}:{port}"
+
+
+def _single_address(listen: object) -> str | None:
+    """The listen setting when it is one address other computers can open: not all addresses, not this
+    computer only."""
+    try:
+        a = ipaddress.IPv4Address(listen) if isinstance(listen, str) else None
+    except ValueError:
+        return None
+    return None if a is None or a.is_unspecified or a.is_loopback else str(a)
 
 
 def gateway_url(v: object) -> str | None:
@@ -407,9 +421,18 @@ def write_update_status(
             )
 
 
+def _runner_gone(data: dict) -> bool:
+    """A "running" status older than the runner lets an install take (UPDATE_TIMEOUT, then it stops it and
+    writes "failed"): the runner itself is gone. A time in the future (the clock went back) counts as old."""
+    at = data.get("at")
+    if not isinstance(at, (int, float)) or isinstance(at, bool):
+        return True
+    return not -60 <= time.time() - at <= UPDATE_TIMEOUT + 120
+
+
 def take_update_status(root: Path) -> dict | None:
     """The detached update's result for the page. A finished or failed result is read ONCE (then cleared); a
-    running one stays."""
+    running one stays while its runner can still be at work (_runner_gone: then it is a failed one)."""
     try:
         d = orch_home.key_dir(root, create=False)
         with orch_home._key_lock(d):
@@ -426,6 +449,11 @@ def take_update_status(root: Path) -> dict | None:
                     "state": "finished" if ok else "failed",
                     "reason": "" if ok else winfinish.fail_reason_since(home, data["finish_offset"]),
                 }
+            elif isinstance(data, dict) and data.get("state") == "running" and _runner_gone(data):
+                # the runner ended without a result (the computer restarted, it was stopped): say so once,
+                # or the page waits for ever and Settings never offers Update again
+                # (the page puts "The update did not finish: " in front of the reason)
+                data = {"state": "failed", "reason": "the computer restarted or the update was stopped"}
             if isinstance(data, dict) and data.get("state") in ("finished", "failed"):
                 with contextlib.suppress(OSError):
                     f.unlink()

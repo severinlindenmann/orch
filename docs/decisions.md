@@ -574,6 +574,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   (`history.status_here`), the automation add-on acts only on a failure question asked here (`history.asked_here`),
   and a ticket that waits for the helper's sign-in goes on only when that wait was set here. A ticket that arrived
   or was moved through sync waits for a person (`orch run start`, or its status set here again).
+- 2026-12-24 (ORCH-5391): **a workspace that had Backup to another computer on before that update keeps its own Ready
+  and waiting tickets.** Their status or wait counts as set here when the history line that set it is recorded as made
+  here; one that came through sync stays held (contracts/history.md).
 - 2026-12-24 (ORCH-5761, focus F4): **a switch that is on works without a repeat made by hand.** While "Start tickets
   by themselves" is on, the automation add-on's minute pass has core start the helper watcher's pass (every 5 minutes,
   within a minute for a new ticket); while the Reviewer is on, its pass every 15 minutes. Same limits, same pause, one
@@ -584,3 +587,6 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   types in Chat to another workspace for no ticket is a chat line there (no ticket, no card, no helper; Move makes
   a ticket), or the answer to the one ticket that waits for it; an answer never makes a ticket. A helper's text, a
   file and a handed-over task stay requests with their card. No switch (`docs/relay.md`).
+- 2026-12-25 (ORCH-5921, owner): **the phone rings only for what needs the person, and for tickets they wrote in or
+  started on the phone.** Those stay unread until seen; news end when the ticket is done and seen, 7 days after the last
+  own line, or with one tap. Opening a ticket turns nothing on. Another finished ticket waits silently in the list.

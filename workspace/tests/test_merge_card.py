@@ -7,8 +7,9 @@ import os
 import subprocess
 
 import pytest
+from conftest import ensure_keys
 
-from orch import ghmerge, review, tickets
+from orch import ghmerge, history, review, tickets
 
 PR = "https://github.com/acme/app/pull/12"
 HEAD = "a" * 40
@@ -1172,6 +1173,60 @@ def test_a_renewal_that_fails_or_comes_too_late_changes_nothing(tk, run, gh, mon
     assert mergecards.renew(root, tid, q, PR, seen) is False and _open(tickets.load(root, tid)) == []
 
 
+def _sync_rewrites(root, tid, fn):
+    """What a sync apply does: the ticket file changes, core made nothing."""
+    p = tickets.ticket_path(root, tid)
+    t = json.loads(p.read_text(encoding="utf-8"))
+    fn(t)
+    p.write_text(json.dumps(t, indent=2), encoding="utf-8")
+
+
+def _synced_card(root, run, tid):
+    ensure_keys(root)
+    history.enable_sync(root, adopt=True)
+    FakeGh.tid = tid
+    assert _ask(run, tid)[0] == 0
+
+
+def test_with_sync_on_a_merge_card_asked_here_is_still_renewed(tk, run, gh):
+    root, tid = tk
+    _synced_card(root, run, tid)
+    _moved(gh, GREEN)
+    t = _look(root)
+    (q,) = _open(t)
+    assert q["id"] == "q2" and q["action"]["head"] == NEW and history.asked_here(root, t, q)
+
+
+def test_a_merge_card_not_asked_here_is_never_renewed(tk, run, gh, monkeypatch):
+    root, tid = tk
+    _synced_card(root, run, tid)
+    _sync_rewrites(root, tid, lambda t: t["questions"][0].update(text="Merge it?", asked_by="agent:peer"))
+    before = tickets.load(root, tid)["questions"]
+    _moved(gh, GREEN)
+    prepared = []  # nothing is read from GitHub for a new card
+    monkeypatch.setattr(ghmerge, "summary", lambda *a: prepared.append(a))
+    t = _look(root)
+    assert prepared == []
+    assert t["questions"] == before and not history.asked_here(root, t, t["questions"][0])
+
+
+def test_a_merge_card_that_loses_its_proof_during_the_renewal_is_left_alone(tk, run, gh, monkeypatch):
+    root, tid = tk
+    _synced_card(root, run, tid)
+    card = _q(root, tid)
+    summary = ghmerge.summary
+
+    def meanwhile(url, head):  # taken back here, then opened again through sync, word for word
+        tickets.take_back(root, tid, "q1", "Not needed", "agent:x")
+        _sync_rewrites(root, tid, lambda t: t.update(questions=[card]))
+        return summary(url, head)
+
+    monkeypatch.setattr(ghmerge, "summary", meanwhile)
+    _moved(gh, GREEN)
+    t = _look(root)
+    assert t["questions"] == [card] and not history.asked_here(root, t, card)
+
+
 def test_needs_looks_at_the_pull_request_of_an_open_merge_card(tk, run, gh, monkeypatch):
     from orch import stuck
 
@@ -1180,3 +1235,25 @@ def test_needs_looks_at_the_pull_request_of_an_open_merge_card(tk, run, gh, monk
     looks = []
     monkeypatch.setattr(stuck, "_spawn_look", looks.append)
     assert stuck._unmerged_rows(root, tickets.list_all(root), 10_000.0) == [] and looks == [root]
+
+
+def test_the_new_card_keeps_the_step_it_belongs_to(tk, run, gh):
+    """ORCH-5881: a card tied to a step with --check stays tied after a new commit replaces it."""
+    root, tid = tk
+    FakeGh.tid = tid
+    assert run("check", "add", tid, "Release it", "--by", "agent:x")[0] == 0
+    assert _ask(run, tid, "--check", "c1")[0] == 0
+    _moved(gh, GREEN)
+    (q,) = _open(_look(root))
+    assert q["id"] == "q2" and tickets.checks_of(q) == ["c1"]
+
+
+def test_a_removed_step_never_blocks_the_new_card(tk, run, gh):
+    root, tid = tk
+    FakeGh.tid = tid
+    assert run("check", "add", tid, "Release it", "--by", "agent:x")[0] == 0
+    assert _ask(run, tid, "--check", "c1")[0] == 0
+    assert run("check", "remove", tid, "c1", "--by", "agent:x")[0] == 0
+    _moved(gh, GREEN)
+    (q,) = _open(_look(root))
+    assert q["id"] == "q2" and tickets.checks_of(q) == []

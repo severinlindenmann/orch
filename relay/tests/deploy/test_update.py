@@ -395,6 +395,23 @@ class UpdateTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, '')
 
+    def test_update_stops_before_the_swap_when_the_old_program_cannot_be_kept(self):
+        """A full disk: the copy of the running program fails. The swap went on all the same, and when the new
+        version did not answer, the .previous of an EARLIER update was put back as "the old program"."""
+        server = Server(self)
+        earlier = program(server.name, '0.0.9', '00000000')
+        previous = server.bin.with_name(server.name + '.previous')
+        previous.write_text(earlier)
+        server.release(healthy=False)
+        cp = server.root / 'commands/cp'  # only the copy to <work folder>/previous fails
+        cp.write_text('#!/bin/sh\ncase "$*" in */previous) echo "cp: No space left on device" >&2; exit 1 ;; esac\n'
+                      'exec /bin/cp "$@"\n')
+        cp.chmod(0o755)
+        result = server.run()
+        self.assert_unchanged(server, result)
+        self.assertIn('Nothing was changed', result.stderr)
+        self.assertEqual(previous.read_text(), earlier)
+
 
 if __name__ == '__main__':
     unittest.main()

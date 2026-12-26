@@ -643,7 +643,7 @@ class StateCache:
                 self.dirty = False
                 gen = self.gen
                 self.changes = []
-            began = time.monotonic()
+            began, cpu = time.monotonic(), time.process_time()
             try:
                 self._store_build(gen, *self._build())
             except Exception as e:  # noqa: BLE001 - keep the old copy; a later change or request tries again
@@ -656,7 +656,9 @@ class StateCache:
             finally:
                 with self.lock:
                     self.ended = time.monotonic()
-                    self.credit = self._credit() - (self.ended - began)
+                    # a build reads side by side: what it took of the processor, when that is more than its time
+                    # (ORCH-5741: at 10,000 tickets "a quarter" was in fact more than half of one)
+                    self.credit = self._credit() - max(self.ended - began, time.process_time() - cpu)
                     self.tried_began = began  # a request waiting after a rest goes on, also when this failed
                     self.stored.notify_all()
 

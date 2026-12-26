@@ -15,6 +15,9 @@
     const row = (f) => (f.blob_id ? `<button type="button" class="file-chip msg-file" data-download="${esc(f.blob_id)}" ${data(f)}><span class="file-type">${esc(((f.name || '').split('.').pop() || 'file').slice(0, 4).toUpperCase())}</span><span class="x-file-words"><strong class="truncate">${esc(f.name)}</strong><span class="meta">${esc(size(f.size))} · tap to open</span></span></button>` : fileChip(f));
     return (pics.length ? `<div class="msg-pics" data-count="${pics.length}">${pics.map(pic).join('')}</div>` : '') + rest.map(row).join('');
   }
+  // The files of an orch.msg/2 item, shown like my own. Its workspace names no file type: a picture is known by its name.
+  const picMime = (n) => ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' })[String(n || '').split('.').pop().toLowerCase()];
+  const v2Files = (m) => (Array.isArray(m.attachments) ? m.attachments : []).filter((a) => a && /^b_/.test(a.id || '')).map((a) => ({ blob_id: a.id, name: a.name, size: a.size, mime: a.mime || picMime(a.name) }));
   const firstLine = (s) => String(s || '').split('\n')[0].trim();
 
   // ---- what waits for the person, from every workspace ----
@@ -131,11 +134,13 @@
     if (m.kind === 'request') return requestCard(m);
     if (m.kind === 'command') return commandCard(m);
     if (m.subtype === 'update') return `<p class="sys-line">${rich(m.summary || '')}</p>`;
-    const more = detailsFold(m);
-    if (isDev(m.from) && !isMine(m.from)) return `<div class="thread-line msg-row">${personAvatar(SOMEONE)}<div class="msg-bubble"><span class="msg-from">${SOMEONE}</span><span class="thread-line-text">${rich(m.summary || '')}</span>${more}<span class="msg-time">${esc(when(m.created_at))}</span></div></div>`;
-    if (isDev(m.from)) return `<div class="thread-line msg-row mine"><div class="msg-bubble"><span class="thread-line-text">${rich(m.summary || '')}</span>${more}<div class="x-foot"><span class="msg-state sent">${m.from === DEV.id ? 'Sent' : m.via && m.via.by === 'browser' ? 'From another browser' : 'From the phone'}</span><span class="msg-time">${esc(when(m.created_at))}</span></div></div></div>`;
+    const fl = v2Files(m), files = fl.length ? `<div class="msg-files">${sentFiles(fl)}</div>` : '';
+    const words = fl.some((f) => f.name === m.summary) ? '' : `<span class="thread-line-text">${rich(m.summary || '')}</span>`; // a file sent without words: its name is said once
+    const more = detailsFold(m) + files;
+    if (isDev(m.from) && !isMine(m.from)) return `<div class="thread-line msg-row">${personAvatar(SOMEONE)}<div class="msg-bubble"><span class="msg-from">${SOMEONE}</span>${words}${more}<span class="msg-time">${esc(when(m.created_at))}</span></div></div>`;
+    if (isDev(m.from)) return `<div class="thread-line msg-row mine"><div class="msg-bubble">${words}${more}<div class="x-foot"><span class="msg-state sent">${m.from === DEV.id ? 'Sent' : m.via && m.via.by === 'browser' ? 'From another browser' : 'From the phone'}</span><span class="msg-time">${esc(when(m.created_at))}</span></div></div></div>`;
     const sp = DEV.web && R.canSpeak({ text: m.summary, speak: m.body && m.body.speak }, speakSetting()) ? speakBtn(m.id, m.summary, (wsById(wsOfItem(m)) || {}).name) : '';
-    return `<div class="thread-line msg-row"><span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span><div class="msg-bubble"><span class="msg-from">${m.subtype === 'result' ? 'Result' : 'Helper'}</span><span class="thread-line-text">${rich(m.summary || '')}</span>${more}${sp ? `<div class="x-foot">${sp}<span class="msg-time">${esc(when(m.created_at))}</span></div>` : `<span class="msg-time">${esc(when(m.created_at))}</span>`}</div></div>`;
+    return `<div class="thread-line msg-row"><span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span><div class="msg-bubble"><span class="msg-from">${m.subtype === 'result' ? 'Result' : 'Helper'}</span>${words}${more}${sp ? `<div class="x-foot">${sp}<span class="msg-time">${esc(when(m.created_at))}</span></div>` : `<span class="msg-time">${esc(when(m.created_at))}</span>`}</div></div>`;
   }
 
   // The lines of one conversation: a ticket (ws/ticket id) or a workspace's own chat.
@@ -264,7 +269,7 @@
     const word = reviews.some((q) => !V.answered[q.message.id]) ? 'review' : st;
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to tickets">${ic('chevron-right', 18)}</button>
       <div class="grow"><h1 class="truncate">${esc(t.title)}</h1><span class="meta truncate">${t.key ? esc(t.key) + ' · ' : ''}${esc(w.name)}</span></div>${badge(word)}</header>
-      ${teamStrip(t, w)}<div class="b-scroll" tabindex="0" aria-label="Ticket ${esc(t.title)}"><div class="x-col">${h}</div></div><div class="b-compose">${composerHtml(w, t)}</div>`;
+      ${newsRow(t)}${teamStrip(t, w)}<div class="b-scroll" tabindex="0" aria-label="Ticket ${esc(t.title)}"><div class="x-col">${h}</div></div><div class="b-compose">${composerHtml(w, t)}</div>`;
   }
   function resultCard(a, t, i) {
     const kind = a.kind === 'image' ? 'Picture' : a.kind === 'file' ? 'File' : a.kind === 'html' ? 'Page' : a.label || (a.kind === 'pr' ? 'Pull request' : a.kind === 'commit' ? 'Commit' : 'Link');
@@ -362,6 +367,8 @@
     const key = V.kind + ':' + V.id, pane = $('#b-thread');
     const scroll = V.shown === key ? $('#b-thread .b-scroll') : null;
     const keep = scroll && scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 4 ? scroll.scrollTop : null;
+    // at the end: a chat opens there, and a ticket read down to its end stays there when it is drawn again
+    const atEnd = keep == null && (V.kind === 'chat' || V.kind === 'group' || !!(scroll && scroll.scrollTop > 0));
     const pfocus = V.shown === key && document.activeElement && pane.contains(document.activeElement) ? keepFocus() : null;
     if (V.shown === key) { const o = $('#b-thread details[data-more][open]'); F.moreOpen = o ? o.dataset.more : null; }
     const firstDraw = V.shown !== key;
@@ -382,11 +389,11 @@
     $$('[data-c]').forEach((el) => el.style.setProperty('--c', el.dataset.c));
     $$('#b-thread [data-ic], #tabbar [data-ic]').forEach((el) => { if (!el.firstChild) el.innerHTML = ic(el.dataset.ic, 20); });
     const ns = $('#b-thread .b-scroll');
-    if (ns && (V.kind === 'chat' || V.kind === 'group')) ns.scrollTop = keep == null ? ns.scrollHeight : keep;
+    if (ns && atEnd) ns.scrollTop = ns.scrollHeight;
     else if (ns && keep != null) ns.scrollTop = keep;
     if (typed) typed();
     growBox();
-    if (ns && keep == null && (V.kind === 'chat' || V.kind === 'group')) ns.scrollTop = ns.scrollHeight;
+    if (ns && atEnd) ns.scrollTop = ns.scrollHeight;
     // one filled button per screen: Send steps back while a card in the pane has its own main button
     const send = pane.querySelector('[data-composer] button[type=submit]');
     if (send) { const quiet = !!pane.querySelector('.b-scroll .btn.primary'); send.classList.toggle('primary', !quiet); send.classList.toggle('outline', quiet); }
@@ -396,7 +403,7 @@
     mentionList(); playerRender(); settingsOnce();
     const me = DEV.name || 'This browser';
     $('#me-name').textContent = me; $('#me-letter').textContent = me.charAt(0).toUpperCase(); $('#me-line').textContent = 'Signed in as ' + me + (SHARED ? ' · shared computer' : '');
-    sendReadMarks();
+    sendReadMarks(); newsSeen();
   }
   // The new-topic form is drawn once and then only its parts that change, so what the person typed stays.
   function refreshNew() {

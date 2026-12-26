@@ -380,3 +380,32 @@ def test_a_probe_with_no_answer_says_the_computer_may_be_busy(tmp_path):
     why = got["Factory list"]["why"]
     assert why.startswith("the Factory list does not open (no answer within 60 s")
     assert "run orch update again later" in why
+
+
+def test_the_page_check_never_goes_through_an_http_proxy(monkeypatch):
+    """A company proxy in HTTP_PROXY never makes a running page look dead."""
+    import threading
+    import urllib.request
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"pid": 4242, "mac": "m"}')
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setattr(urllib.request, "_opener", None)  # urlopen keeps the proxy of its first call
+        for k in ("HTTP_PROXY", "http_proxy"):
+            monkeypatch.setenv(k, "http://127.0.0.1:9")  # nothing answers there
+        for k in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(k, raising=False)
+        assert selfcheck._http(f"http://127.0.0.1:{srv.server_address[1]}/") == 200
+    finally:
+        srv.shutdown()
+        srv.server_close()

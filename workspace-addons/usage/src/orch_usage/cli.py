@@ -383,7 +383,9 @@ def prepare_use(root: Path, now: float | None = None) -> dict:
 
     now = time.time() if now is None else now
     try:
-        wf = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8")).get("workflow", {})
+        wf = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8-sig")).get(
+            "workflow", {}
+        )
     except (OSError, ValueError):
         wf = {}
     wf = wf if isinstance(wf, dict) else {}
@@ -1097,6 +1099,7 @@ def _add_keyed(args, root: Path, who: str, value: float | None) -> int:
         since=parse_resets_day(args.resets) if args.resets else None,
         tool=args.tool,
         notes=notes,
+        no_limit=bool(args.limit) and value is None,  # a typed `--limit none`
     )
     if args.left is not None:
         with store.change(root) as (accounts, rows):
