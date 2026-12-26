@@ -1031,7 +1031,6 @@
     }
     return n;
   }
-
   /* A cron line in plain words for the common shapes (else the line itself): "30 7 * * *" -> "Every day at 07:30". */
   function cronHuman(value) {
     const raw = String(value == null ? '' : value).trim(), f = raw.split(/\s+/);
