@@ -350,3 +350,17 @@ def test_a_named_person_without_proof_hands_nothing_over_either(proj, run, rel, 
         code, _, err = run("relay", sub, PEER, "do-this", *mine)
         assert code != 0 and "did not say Do it" in err, err
     assert len(rel.sent) == n
+
+
+def test_a_second_answer_waits_until_the_first_is_taken_back(proj, run, rel):
+    t, q = _ask_us(proj, run, rel)
+    _pick(proj, t, q, "Answer only")
+    first, _ = _draft(proj, t)
+    code, _, err = run("relay", "draft", t["id"], "A better one")
+    assert code != 0 and f"--take-back {first['id']}" in err, err
+    code, _, err = run("ask", t["id"], "A better answer follows", "--take-back", first["id"])
+    assert code == 0, err
+    better, words = _draft(proj, t, "A better one")
+    notes = _pick(proj, t, better, "Send")
+    assert any("answer sent" in n for n in notes), notes
+    assert [m["body"]["text"] for m in _sent(rel, "answered")] == [words]

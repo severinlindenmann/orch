@@ -148,7 +148,10 @@ def draft(root: Path, ref: str, text: str, by: str) -> dict:
     relay.scan_outgoing(root, {"text": body})  # a secret is refused before the person is asked
     for old in t.get("questions") or []:
         if old.get("kind") == KIND and old.get("answer") is None and not old.get("taken_back"):
-            tickets.take_back(root, t["id"], old["id"], "A newer answer was written", by)
+            raise Refused(
+                "An answer waits for your person's Send already. For a better one take it back first: "
+                f'orch ask {t.get("key") or t["id"]} "A better answer follows" --take-back {old["id"]}'
+            )
     who = relay._shown_name(root, frm, "the other workspace")
     title = f"The answer for {who}. {who[:1].upper()}{who[1:]} sees it only after you press {SEND}."
     notes = {
