@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta, tzinfo
 from . import poll, service, settings, store
 from . import prread as gh
 from .picture import CHECKED, DEFAULT_WHY, NO_RUNNER, START_GRACE, STOPPED, picture  # noqa: F401 - START_GRACE: tests
+from .runner import pr_key
 
 # D5: the notice when GitHub is not set up or not signed in (no command, nothing about "this computer")
 NOT_CONNECTED = "GitHub is not connected yet. Ask a helper in Chat to connect it. This page fills in within a minute after that."
@@ -51,6 +52,13 @@ CHIPS = 30  # pull requests shown in one stage of a merge queue
 RECENT_GROUPS = 12  # the bars under "Merged lately"
 # the State column is the tab: one word per kind, its colour; the detail sits in "What is going on"
 TONE = {"Checks failed": "bad", "Has a conflict": "warn", "Ready to merge": "good"}
+
+
+def _key(url) -> str:
+    """One spelling per pull request: a row from a ticket's link keeps GitHub's capitals (Acme/App), the merge
+    queue keeps lower case. Compared by address, a queued pull request of such a repository showed twice, once
+    as "Not in the merge queue"."""
+    return pr_key(str(url or "")) or str(url or "")
 
 
 def checks_text(c: dict) -> str:
@@ -172,7 +180,7 @@ def _pr_state(r: dict, repair: str = "", has_ticket: bool = True) -> tuple[int, 
         return NEEDS, "Has a conflict", "Open the ticket to sort out the conflict."
     if status == "checks running":
         left = checks.get("running")
-        return OTHER, "Checks running", f"{left} checks left." if left else ""
+        return OTHER, "Checks running", f"{left} check{'' if left == 1 else 's'} left." if left else ""
     if status == "ready to merge":
         return READY, "Ready to merge", "Not in the merge queue."
     return OTHER, MERGE_TEXT.get(merge, "Not known yet"), ""
@@ -320,10 +328,10 @@ def queue_blocks(root, data: dict, alive: bool, now: float, tz: tzinfo | None = 
         every = []
     size = settings.max_group(root)
     pic = {p["url"]: p for p in picture(root, alive, every, now)}
-    titles = {r.get("url"): r.get("title") for r in data["prs"].values() if r.get("title")}
+    titles = {_key(r.get("url")): r.get("title") for r in data["prs"].values() if r.get("title")}
 
     def name(r: dict) -> str:
-        return _cut(_clean(r.get("title") or titles.get(r.get("url")) or f"#{r.get('number')}"), 80)
+        return _cut(_clean(r.get("title") or titles.get(_key(r.get("url"))) or f"#{r.get('number')}"), 80)
 
     since = now - DAYS * 86400
     projects: dict[tuple[str, str], list[dict]] = {}
@@ -484,7 +492,7 @@ def chart_blocks(root, data: dict, now: float, tz: tzinfo | None = None) -> list
         i = _day(_stamp(r.get("merged_at")), index, tz)
         if i is not None:
             merged[i] += 1
-            merged_urls.add(r.get("url"))
+            merged_urls.add(_key(r.get("url")))
     q_merged, q_back = [0] * DAYS, [0] * DAYS
     for r in rows:
         i = _day(_stamp(r.get("ended")), index, tz)
@@ -492,9 +500,9 @@ def chart_blocks(root, data: dict, now: float, tz: tzinfo | None = None) -> list
             continue
         if r.get("state") == store.MERGED:
             q_merged[i] += 1
-            if r["url"] not in merged_urls:  # merged by the queue, GitHub's date not read yet
+            if _key(r["url"]) not in merged_urls:  # merged by the queue, GitHub's date not read yet
                 merged[i] += 1
-                merged_urls.add(r["url"])
+                merged_urls.add(_key(r["url"]))
         elif _sent_back(r):
             q_back[i] += 1
     first = {
@@ -557,6 +565,7 @@ def build(
     qrows = _queue_rows(entries)
     sent_back = [e for e in entries if e.get("red_head")]
     owner, ids, keys = _tickets(root, data, qrows + sent_back)
+    owner = {_key(u): t for u, t in owner.items()}
     repos = sorted(data["repos"].items(), key=lambda kv: kv[0].lower())
     every: list[dict] = []
     for repo, rec in repos:
@@ -569,7 +578,8 @@ def build(
             and r.get("state") == "OPEN"
             and not _queue_group(r)
         ]
-    queue = _queue_state(root, qrows, queue_alive, now)
+    queue = {_key(u): q for u, q in _queue_state(root, qrows, queue_alive, now).items()}
+    queued_for = {_key(q["url"]): q.get("ticket") for q in reversed(qrows)}  # the first entry of each wins
     runs: list = []  # the live helper runs, read once and only when a red pull request with a ticket needs them
 
     def repair(tk: dict | None) -> str:
@@ -577,18 +587,18 @@ def build(
             runs.append(_runs(root))
         return repair_note(tk, runs[0] if tk else None)
 
-    seen = {r["url"] for r in every}
+    seen = {_key(r["url"]) for r in every}
     for q in qrows:  # in the queue but not read from a ticket's links: still shown, with what the queue knows
-        if q["url"] not in seen:
+        if _key(q["url"]) not in seen:
             every.append(
                 {"url": q["url"], "repo": q.get("repo"), "number": q.get("number"), "title": q.get("title")}
             )
-            seen.add(q["url"])
+            seen.add(_key(q["url"]))
     several = len({r.get("repo") for r in every}) > 1
     rows = []
     for r in every:
-        tk = owner.get(r["url"])
-        q = queue.get(r["url"])
+        tk = owner.get(_key(r["url"]))
+        q = queue.get(_key(r["url"]))
         if q is None:
             back = None
             if r.get("status") != "draft":  # the queue's verdict, also before GitHub is read again
@@ -606,7 +616,7 @@ def build(
             state, note, waited = q["state"], q["note"], q["in_line"]
             key = (*q["order"], 0)
         if tk is None:  # the queue knows the ticket even when no link was read
-            tid = ids.get(str(next((x.get("ticket") for x in qrows if x["url"] == r["url"]), "") or ""))
+            tid = ids.get(str(queued_for.get(_key(r["url"])) or ""))
             tk = {"id": tid, "key": keys.get(tid, tid)} if tid else None
         why = note or ""
         if several:

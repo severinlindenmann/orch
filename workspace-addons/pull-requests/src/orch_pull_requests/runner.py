@@ -2368,7 +2368,12 @@ class Runner:
         extra = (
             {"red_head": e["head"]} if state == OUT and status == "checks failed" and e.get("head") else {}
         )
-        store.set_state(self.root, e["url"], state, line, **extra)
+        row = store.set_state(self.root, e["url"], state, line, **extra)
+        if row is None and state == OUT and _state(self.root, e["url"]) in FINISHED:
+            # it ended while the runner looked at it (someone took it out, or it merged): that ending stands.
+            # Before, its helper was woken and a Done ticket opened again with a reason the queue never kept
+            self.log(f"{e['url']} had left the merge queue already; its helper is not woken.")
+            return
         self.log(line)
         if state == MERGED and e.get("repo"):
             self.unblock(e["repo"], str(e.get("base") or ""))
