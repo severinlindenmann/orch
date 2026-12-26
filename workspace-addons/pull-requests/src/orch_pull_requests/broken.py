@@ -29,9 +29,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
-import os
 import re
-import tempfile
 from pathlib import Path
 
 from . import store
@@ -75,14 +73,7 @@ def read(root: Path) -> dict:
 
 
 def write(root: Path, data: dict) -> None:
-    d = store.folder(root)
-    d.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=".broken-", suffix=".json")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=1)
-    from orch import procs
-
-    procs.replace(tmp, _file(root))
+    store._write_file(_file(root), data, ".broken-")
 
 
 # -- the same way ------------------------------------------------------------------------------------------

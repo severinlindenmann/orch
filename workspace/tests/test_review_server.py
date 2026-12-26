@@ -584,6 +584,19 @@ def test_a_refused_post_reads_its_body_first(srv, ws):
         assert req(port, "POST", "/api/nope", "x" * 2000)[0] == 405
 
 
+def test_run_file_write_leaves_no_temp_file_when_the_replace_fails(ws, monkeypatch):
+    """ORCH-5596: Windows refuses the replace while another program holds the run file."""
+    from orch import procs
+
+    def busy(*a, **k):
+        raise PermissionError(5, "Access is denied")
+
+    monkeypatch.setattr(procs, "replace", busy)
+    with pytest.raises(PermissionError):
+        review_server.write_run_file(ws, 8999, "23:59", time.time() + 600)
+    assert [p.name for p in review_server.run_path(ws).parent.glob(".review-page-*")] == []
+
+
 # ------------------------------------------------------------------ long options (ORCH-4882)
 
 
