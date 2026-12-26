@@ -113,7 +113,10 @@ _REFUSED = {  # these subcommands are refused (_ALL: the whole command)
     # they claim a ticket or start a helper on one, or take either away again (ORCH-5296: the lead too)
     "space": frozenset({"hold", "run", "send", "release", "unrun", "lead start", "lead stop"}),
     "triage": frozenset({"--start"}),  # opens a ticket and starts a helper on it
-    "inbox": frozenset({"forward"}),  # sends items and files with that workspace's own keys (ORCH-6211)
+    # forward sends items and files with that workspace's own keys (ORCH-6211); the rest sets the Gatekeeper
+    # and the spaces there, a person's settings (ORCH-6223; `rules` alone only shows, see subcommand)
+    "inbox": frozenset({"forward", "space", "through", "gatekeeper", "level", "rules --change"}),
+    "chat": frozenset({"sort"}),  # asks that workspace's own AI, puts items on tickets and makes new ones
     "logins": _ALL,  # plain `orch logins` runs every check with the logins here; the rest changes them
     # not `pause`: the brake (R8.6) works from anywhere
     **dict.fromkeys(("resume", "update", "start", "stop", "restart", "uninstall"), _ALL),
@@ -152,7 +155,8 @@ def subcommand(args) -> str | None:
     list can miss a command because of its parser (ORCH-5296). Two commands hide what they do one step
     further: `space lead <start|stop|show>` and `triage --start` (with --no-run it only opens a ticket);
     `share` and `private` take their action as a plain word (ORCH-5338). `relay contacts`, `relay always` and
-    `relay outbox` show by default and change or send with one more word or switch (ORCH-5361)."""
+    `relay outbox` show by default and change or send with one more word or switch (ORCH-5361), and so does
+    `inbox rules` (ORCH-6223)."""
     sub = getattr(args, getattr(args, "sub_dest", None) or "sub", None)
     if args.cmd in (
         "share",
@@ -170,6 +174,8 @@ def subcommand(args) -> str | None:
             return f"always {args.asub}"
         if sub == "outbox" and args.resend:
             return "outbox --resend"
+    if args.cmd == "inbox" and sub == "rules" and (args.always or args.not_always or args.forget):
+        return "rules --change"  # ORCH-6223
     if args.cmd == "space" and sub == "lead":
         return f"lead {args.lead_cmd}"
     if args.cmd == "triage" and getattr(args, "start", False) and not getattr(args, "no_run", False):

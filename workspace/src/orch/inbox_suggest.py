@@ -122,7 +122,19 @@ def waiting(root: Path, rows: list[dict] | None = None) -> list[dict]:
 
     since = (datetime.now(UTC) - timedelta(days=DAYS_BACK)).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows = inbox_sorted.items(root) if rows is None else rows
-    out = [e for e in rows if e.get("reason") in UNPLACED and not e.get("guess") and e["came_at"] >= since]
+    from orch import inbox_keeper, inbox_space
+
+    keeper = inbox_space.settings(root)["gatekeeper"]
+    out = [
+        e
+        for e in rows
+        if e.get("reason") in UNPLACED
+        and not e.get("guess")
+        and e["came_at"] >= since
+        and not e.get("space")  # ORCH-6223: its space sorts it
+        and not inbox_keeper.blocked(e)
+        and (not keeper or e.get("reason") != "drop" or inbox_keeper.cleared(e))
+    ]
     return sorted(out, key=lambda e: (e["came_at"], e["id"]))
 
 
@@ -360,10 +372,10 @@ def _run(argv: list[str]) -> str:
     return res.stdout[:ANSWER_MAX]
 
 
-def ask(root: Path, text: str) -> tuple[str, float | None]:
-    """(answer, dollars or None) from the workspace's agent on its small model, no tools."""
+def ask(root: Path, text: str, model: str | None = None) -> tuple[str, float | None]:
+    """(answer, dollars or None) from the workspace's agent on its small model (or `model`), no tools."""
     name = adapters.chosen(root)
-    got = adapters.answer_argv(name, text, root)
+    got = adapters.answer_argv(name, text, root, **({"model": model} if model else {}))
     if got is None:
         raise Refused(
             f"{adapters.load(name, root)['label']} cannot give a short answer without tools, so orch "
@@ -389,6 +401,9 @@ def ask(root: Path, text: str) -> tuple[str, float | None]:
 def run(root: Path, limit: int = PASS_MAX) -> dict:
     """One pass over the waiting items: a program guess where it knows, else a model guess within the caps.
     Returns {mode, guessed, by_program, by_model, failed, waiting, capped, usd_today}."""
+    from orch import service_guard
+
+    service_guard.work(root)  # it uses this workspace's AI: never for a helper run of another one
     mode = config.sort_mode(root)
     res: dict = {"mode": mode, "guessed": [], "by_program": 0, "by_model": 0, "failed": 0, "capped": ""}
     res["sort_on"] = config.sort_on(root) if mode == "suggest" else []

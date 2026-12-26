@@ -1,4 +1,4 @@
-"""orch pull-requests queue add|list|remove|run, needs, health, tend, failed-checks, helper-stopped, daily-summary, start|stop|status (contract: contracts/addons/pull-requests/README.md)."""
+"""orch pull-requests queue add|list|remove|run, needs, health, tend, failed-checks, helper-stopped, daily-summary, manager-look, start|stop|status (contract: contracts/addons/pull-requests/README.md)."""
 
 from __future__ import annotations
 
@@ -188,9 +188,10 @@ def blocking(root: Path, rows: list[dict] | None = None) -> list[dict]:
 
 
 def needs_rows(root: Path) -> list[dict]:
-    """`orch pull-requests needs --json`: one row per check that blocks the queue and per
-    queue that stands still (contracts/needs.schema.json)."""
+    """`orch pull-requests needs --json` (contracts/needs.schema.json): one row per check that blocks the queue
+    and per queue that stands still, and one for all the stuck pull request waits a person has to look at."""
     from . import standstill
+    from .stuckwake import card_rows
 
     out = standstill.needs_rows(root)
     for b in blocking(root):
@@ -207,7 +208,7 @@ def needs_rows(root: Path) -> list[dict]:
             "since": since if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", since) else store.now(),
             "cli": "orch pull-requests queue add <url of the fix> --first",
         })  # fmt: skip
-    return out + _signin_rows(root)
+    return out + _signin_rows(root) + card_rows(root)
 
 
 def _signin_rows(root: Path) -> list[dict]:
@@ -417,17 +418,28 @@ def _checks_tend(root: Path) -> dict:
 
 
 def _watch_round(root: Path) -> None:
-    """One minute of the watcher: Merge when green, then (when turned on) the failed checks. A failure of one
-    part never skips the other."""
-    from . import checks
+    """One minute of the watcher: Merge when green, then (when turned on) the failed checks, then the stuck
+    waits (ORCH-6171). A failure of one part never skips another."""
+    from . import checks, stuckwake
 
     err = None
     try:
         _tend(root)
-    except Exception as e:  # noqa: BLE001 - raised again after the second part ran
+    except Exception as e:  # noqa: BLE001 - raised again after the other parts ran
         err = e
     if checks.is_on(root):
-        _checks_tend(root)
+        try:
+            _checks_tend(root)
+        except Exception as e:  # noqa: BLE001
+            err = err or e
+    try:  # last: the two above tell a helper first, and their wake counts (stuckwake.note)
+        got = stuckwake.run(root)
+        if got["woke"]:
+            print(
+                f"Pull requests that cannot merge: woke the helper of {', '.join(got['woke'])}.", flush=True
+            )
+    except Exception as e:  # noqa: BLE001
+        err = err or e
     if err is not None:
         raise err
 
@@ -483,6 +495,17 @@ def _daily_cmd(args, root: Path) -> int:
     """daily-summary on|off|status: one summary card on Review a day, after 07:00."""
     from . import daily
 
+    if args.state == "on":
+        from orch import managerrights, managerservice, tickets
+
+        by = tickets.acting_by(args)
+        if managerservice.is_on(root):  # it is then what the Manager may do alone: the owner's choice
+            managerrights.owner_only(root, by)
+        elif not by.startswith("human:"):  # it would be on Alone once the Manager is turned on
+            raise tickets.Refused(
+                "Only a person turns the daily summary on. Ask them with a card they run in one click: "
+                'orch ask <ticket> "Turn on the daily summary?" --run "orch pull-requests daily-summary on"'
+            )
     on = daily.set_on(root, args.state == "on") if args.state in ("on", "off") else daily.is_on(root)
     text = (
         "Daily summary: on. Once a day after 07:00 one card on Review: merged pull requests, open tickets and "
@@ -543,7 +566,9 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--json", action="store_true")
     ls = q.add_parser("list", help="what waits and what happened lately")
     ls.add_argument("--json", action="store_true")
-    ne = sub.add_parser("needs", help="what needs a person: a check that blocks the merge queue")
+    ne = sub.add_parser(
+        "needs", help="what needs a person: a blocked merge queue, pull requests that wait for you"
+    )
     ne.add_argument("--json", action="store_true")
     he = sub.add_parser("health", help="the Health card on Home: relay, publish, the checks and the queue")
     he.add_argument("--json", action="store_true")
@@ -610,6 +635,9 @@ def main(argv: list[str] | None = None) -> int:
     ds = sub.add_parser("daily-summary", help="one summary card on Review a day, after 07:00")
     ds.add_argument("state", nargs="?", choices=("on", "off", "status"), default="status")
     ds.add_argument("--json", action="store_true")
+    ds.add_argument("--by", help="who turns it on or off")
+    ml = sub.add_parser("manager-look", help="what the Manager's tasks of this add-on find (JSON)")
+    ml.add_argument("task", choices=("health", "daily"))
     w = sub.add_parser("watch")  # hidden: no help= keeps it out of the --help list
     w.add_argument("--root", help=argparse.SUPPRESS)
     args = p.parse_args(argv)
@@ -623,12 +651,18 @@ def main(argv: list[str] | None = None) -> int:
             return _checks_cmd(args, root)
         if args.cmd == "helper-stopped":
             return _stopped_cmd(args, root)
+        if args.cmd == "manager-look":
+            from . import daily, health
+
+            rows = health.problems(root) if args.task == "health" else daily.today(root, _github)
+            print(json.dumps({"found": [{"key": k, "line": line} for k, line in rows]}, ensure_ascii=False))
+            return 0
         if args.cmd == "daily-summary":
             return _daily_cmd(args, root)
         if args.cmd == "needs":
             got = needs_rows(root)
             print(json.dumps(got) if args.json else "\n".join(f"{r['title']}: {r['text']}" for r in got)
-                  or "Nothing in the merge queue needs you.")  # fmt: skip
+                  or "No pull request needs you.")  # fmt: skip
             return 0
         if args.cmd == "health":
             from . import health

@@ -261,13 +261,13 @@ def build(
         d["groups"] = [g for g in d["groups"] if g.get("source") == "phone" and g.get("from") in allowed]
         rows = [it for g in d["groups"] for it in g["items"]]
         d["counts"] = {
-            "waiting": sum(1 for it in rows if it.get("reason") in inbox_drop.WAITING),
+            "waiting": sum(1 for it in rows if inbox_drop.waits(it)),
             "put_by_itself_today": sum(
                 1 for it in rows if it.get("reason") == "guess" and _today(it.get("at"))
             ),
         }
     cache: dict = {}
-    waiting = [g for g in d["groups"] if any(it.get("reason") in inbox_drop.WAITING for it in g["items"])]
+    waiting = [g for g in d["groups"] if any(inbox_drop.waits(it) for it in g["items"])]
     put = [
         g
         for g in d["groups"]
