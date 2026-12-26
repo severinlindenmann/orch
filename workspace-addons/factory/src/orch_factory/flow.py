@@ -5,7 +5,7 @@ import re
 from datetime import datetime
 
 from . import ask, authority, autopilot, commands, handover, irreversible, measure, orchcli
-from .render import clean
+from .render import clean, local_time
 from .store import Refused, Store, clock, digest, factory_ext, validate
 
 TINY_COUNT, TINY_MINUTES = 3, 30
@@ -20,7 +20,7 @@ def parse(data, definition):
     return value
 
 
-def freeze_ask(root, store, ticket, kind, data, value, ext=None):
+def freeze_ask(root, store, ticket, kind, data, value, ext=None, proposal=None):
     """Freeze the file (same bytes reuse their version), journal, ext, ask, journal. Safe to repeat."""
     folder, prefix, _ = authority.FOLDERS[kind]
     order, h = ticket["id"], digest(data)
@@ -47,7 +47,7 @@ def freeze_ask(root, store, ticket, kind, data, value, ext=None):
     if n is None:
         n = store.next_version(folder, order, prefix, "json")
     path = f"{folder}/{order}/{prefix}{n}.json"
-    text, options, action = authority.expected(order, kind, path, h, value)
+    text, options, action = authority.expected(order, kind, path, h, value, proposal)
     store.write(path, data, frozen=True)
     entries = authority.entries(store, ticket)
     recorded = next(
@@ -539,8 +539,11 @@ def next_step(root, order):
         for e in d["pending"]:
             kind, q = e["row"]["kind"], e["q"]
             answer, by = d["effective"](e)
+            # the journal keeps the start of an answer in the person's own words (a line holds 80 characters);
+            # the full words stay on the question
+            said = answer[:80] if isinstance(answer, str) else answer
             store.journal_append(
-                {"type": "consumed", "order": order, "q": q["id"], "kind": kind, "answer": answer, "by": by}
+                {"type": "consumed", "order": order, "q": q["id"], "kind": kind, "answer": said, "by": by}
             )
             if kind == "factory:start" and answer == "Start":
                 store.journal_append({"type": "started", "order": order, "q": q["id"], "by": by})
@@ -570,7 +573,7 @@ def next_step(root, order):
                     )
             elif kind == "factory:stop":
                 store.journal_append(
-                    {"type": "stop-answered", "order": order, "q": q["id"], "answer": answer, "by": by}
+                    {"type": "stop-answered", "order": order, "q": q["id"], "answer": said, "by": by}
                 )
                 ask.close_for_stop(root, tickets, order, e["n"])
                 if answer in ("Continue", "Ship it"):
@@ -673,6 +676,16 @@ def crew_start(root, order, task):
 
 def change(root, order, data):
     value = parse(data, "change")
+    if "new_eta" in value:
+        try:
+            eta = local_time(value["new_eta"])
+        except (ValueError, OverflowError):
+            raise Refused(
+                "The new ETA must be a date and time, like 2026-12-23T08:30:00+01:00.", "invalid"
+            ) from None
+        if eta != value["new_eta"]:
+            value["new_eta"] = eta
+            data = json.dumps(value, ensure_ascii=False).encode()
     store = Store(root)
     with store.locked():
         ticket = commands.order_ticket(root, order)
@@ -755,7 +768,9 @@ def stop(root, order, data):
             same = digest(data) == d["open"]["row"]["hash"]
             if not same:
                 raise Refused("A stop for this stage is already waiting for your answer.", "conflict")
-        info = freeze_ask(root, store, ticket, "factory:stop", data, value, ext={"stage": "waiting"})
+        info = freeze_ask(
+            root, store, ticket, "factory:stop", data, value, {"stage": "waiting"}, d["proposal"]
+        )
         d = derive(root, store, commands.order_ticket(root, d["tid"]))
         refresh(root, store, d["tid"], d)
         return info

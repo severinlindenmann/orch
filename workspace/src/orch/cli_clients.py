@@ -11,7 +11,19 @@ import shlex
 import sys
 from pathlib import Path
 
-from orch import cardtext, msgsummary, net, publish, relay, templates, term, tickets, webhookcheck, webhooklog
+from orch import (
+    cardtext,
+    msgsummary,
+    net,
+    publish,
+    relay,
+    service_guard,
+    templates,
+    term,
+    tickets,
+    webhookcheck,
+    webhooklog,
+)
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -586,21 +598,6 @@ def _file_sha(root: Path, path: str) -> str:
     except cg.Unchecked:
         pass  # unreadable content: the person's own confirm comes later inside share_file
     return hashlib.sha256(data).hexdigest()
-
-
-def _group_title(root: Path, group: str, host: str | None = None) -> str:
-    """The group's name for a card (never its raw id); an unknown group is "a group chat". A joined group
-    matches on host AND id (an id is only unique per host)."""
-    from orch import chat_groups as cg
-
-    try:
-        v = cg.view(root)
-        for g in v["joined"] if host else v["hosted"]:
-            if g.get("id") == group and (not host or g.get("host") == host) and g.get("title"):
-                return str(g["title"])
-    except (Refused, OSError, KeyError):
-        pass
-    return "a group chat"
 
 
 def _said_line(r: dict) -> str:
@@ -1279,6 +1276,7 @@ def _run_relay(args, root: Path, out) -> None:
         sub not in ("connect", "invite", "status", "outbox", "view", "needs", "key", "signin", "link", "move")
         and not dry
         and not (sub == "webhook" and getattr(args, "wsub", None) in ("check", "released", "view"))
+        and not service_guard.visiting(root)  # ORCH-5361: a look from elsewhere sends nothing
     ):  # a preview sends nothing, not even the outbox; the webhook check is local only
         _resend_waiting(root)
         _key_once(root)

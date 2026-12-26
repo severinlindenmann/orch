@@ -635,6 +635,21 @@ def test_index_of_version_7_is_rebuilt_with_the_space(proj, run):
     assert {r["id"]: r for r in ticketindex.rows(proj)}[a]["space"] == "s_abc123"
 
 
+def test_what_a_killed_writer_left_is_swept_and_a_live_one_is_not(tmp_path):
+    """ORCH-4703: a process killed while it wrote the index left its temp file for good (39 files, 36 MB)."""
+    p = ticketindex.index_path(tmp_path)
+    p.parent.mkdir(parents=True)
+    old, new = p.with_name(p.name + ".0a1b2c3d.tmp"), p.with_name(p.name + ".4e5f6a7b.tmp")
+    other = p.with_name("other.json.0a1b2c3d.tmp")
+    for f in (old, new, other):
+        f.write_text("{}")
+    for f in (old, other):
+        os.utime(f, (1, 1))
+    ticketindex._write_index(tmp_path, {})
+    assert not old.exists() and new.exists() and other.exists()
+    assert json.loads(p.read_text())["files"] == {}
+
+
 def test_a_process_that_lives_on_opens_only_what_changed(proj, run, monkeypatch):
     """ORCH-5741: at 10,000 tickets every look of the dashboard, its workers and the automation loop parsed
     the whole index again, and each of them wrote all of it back for every changed ticket."""

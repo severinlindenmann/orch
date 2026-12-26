@@ -93,6 +93,10 @@ Home: the question is body text; answering moves the card out, the next one in, 
 
 ## Why no helper starts (17 Nov 2026, ORCH-266)
 
+- `home.html?addon-record`: one amber banner at the top when this computer's record of the add-ons that are on was
+  damaged (ORCH-5696): "The record of your add-ons was damaged. These are off now: Relay, Publish." and `Turn on again`
+  (Settings, Add-ons). It goes by itself once they are on again or removed here. With nothing off here it says "All
+  add-ons of this workspace are still on. Turning one on again repairs it." and `Open add-ons`.
 - `home.html?line`: one amber banner at the top while tickets wait in line and orch names a reason, as one short
   line and never the list of waiting tickets (ORCH-1100, owner picked design B on 20 Nov 2026): "Helper limit
   reached." with `Allow more helpers` (Settings › Helper), "Computer too busy to start more work.", "Usage limit

@@ -301,7 +301,7 @@ def _start_do(root: Path, t: dict, wish: dict) -> str:
 
 
 def _remind_no(root: Path, t: dict, wish: dict) -> str | None:
-    if t.get("status") != "active" or not runs.running(root, t["id"]):
+    if t.get("status") != "active" or not runs.snapshot(root, t["id"]).held:
         return "no helper works on it now"
     return None
 
@@ -807,7 +807,7 @@ def undo(root: Path, did: str, by: str) -> dict:
     t = tickets.load(root, row["ticket"])
     was, back = ("ready", "open") if row["action"] == "ready" else ("open", "dropped")
     changed = "made" in row and _seen(root, t, {}) != row["made"]
-    if t.get("status") != was or changed or runs.running(root, t["id"]):
+    if t.get("status") != was or changed or runs.snapshot(root, t["id"]).held:
         raise Refused("The ticket went on since, so orch leaves it. Change it on the ticket itself.")
     tickets.set_status(root, t["id"], back, by)
     managerservice.note(root, {"why": "you", "undone": did, "text": row["text"], "by": by})

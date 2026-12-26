@@ -416,7 +416,7 @@ def waiting_on(root: Path, rec: dict | None, ticket: dict | None, table: list | 
         asks = live.get("asks") if isinstance(live.get("asks"), str) else None
         ok = {"kind": "person", "what": "the person's OK on the screen"}
         out.append({**ok, "asks": asks} if asks else ok)
-    if rec and runs.state(rec) == "alive":
+    if runs.snapshot(root, rec=rec).alive:
         for c in tool_commands(rec.get("agent_pid"), table):
             out.append(
                 {
@@ -458,7 +458,7 @@ def signal(rec: dict | None, waits: list[dict]) -> str:
     idle = at its prompt with nothing to wait on: the one that may be stuck."""
     if not rec:
         return "none"
-    st = runs.state(rec)
+    st = runs.snapshot(None, rec=rec).state
     if st == "dead":
         return "ended"
     if st == "maybe-stale":
@@ -697,7 +697,7 @@ def list_runs(root: Path) -> list[dict]:
                 "model": model,
                 "mode": rec.get("mode"),
                 "by": rec.get("by"),
-                "state": runs.state(rec),
+                "state": runs.snapshot(root, rec=rec).state,
                 "live_state": (rec.get("live") or {}).get("state"),
                 "started_at": rec.get("started_at"),
                 **info,
@@ -919,7 +919,7 @@ def tails(root: Path, tids: list[str], lines: int = SCREEN_LINES) -> dict[str, d
         if not tickets._ID_RE.fullmatch(tid or ""):
             continue
         rec = runs.read(root, tid)
-        if not rec or runs.state(rec) != "alive":
+        if not runs.snapshot(root, rec=rec).alive:
             continue
         if rec.get("mode") == "live":
             todo.append(tid)

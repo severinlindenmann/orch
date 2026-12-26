@@ -154,6 +154,7 @@ def test_only_a_person_at_a_terminal_chooses(setup, monkeypatch, capsys):
 def test_the_dispatcher_offers_only_what_would_wait_here(setup, monkeypatch, working, auto, load, sent):
     _, proj, _, tid = setup
     offered = []
+    monkeypatch.delenv("ORCH_NO_LOAD_HOLD", raising=False)  # the load is what this one is about
     monkeypatch.setattr(spare_auto, "offer", lambda root, skip=(): offered.append(set(skip)))
     monkeypatch.setattr(dispatcher, "working", lambda root: working)
     for name in ("_pressure", "_full"):
@@ -205,7 +206,7 @@ def test_the_ticket_is_worked_on_there_with_the_stores_sign_in(setup, monkeypatc
 
     def run(*a, **kw):
         seen["held"] = [r["ticket"] for r in runs_live.oneshot_alive(proj)]
-        seen["claimed"] = runs.held(proj, tid)
+        seen["claimed"] = runs.snapshot(proj, tid).held
         return real(*a, **kw)
 
     monkeypatch.setattr(spare, "run", run)

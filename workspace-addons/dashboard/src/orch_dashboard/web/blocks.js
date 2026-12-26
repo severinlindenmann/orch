@@ -22,7 +22,7 @@ const OrchBlocks = (() => {
   const openLogs = new Set();   // ids whose whole log is open: kept when the page refreshes (ORCH-1130)
   const VERB = /^[a-z][a-z-]{0,20}$/;
   const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
-  const ITEM = /^[a-z]{1,2}_[a-z0-9]{6,16}$/;   // the id of one thing an add-on keeps (a ticket t_…, a lesson l_…, a context item cx_…)
+  const ITEM = /^[a-z]{1,2}_[a-z0-9]{6,16}$/;   // the id of one thing an add-on keeps (a ticket t_…, a lesson l_…); one or two letters
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -213,7 +213,7 @@ const OrchBlocks = (() => {
       if (arr(r.lines).length) arr(r.lines).forEach(l => dd.append(el('p', 'acc-line', l)));
       else dd.append(String(r.value ?? ''));  // Copy only exists for the value that is shown
       if (r.copy && r.value && !arr(r.lines).length) {
-        const c = el('button', 'btn ghost xs', 'Copy'); c.type = 'button'; c.dataset.copy = String(r.value);
+        const c = el('button', 'btn ghost xs', 'Copy'); c.type = 'button'; c.dataset.copyText = String(r.value);
         c.setAttribute('aria-label', 'Copy ' + r.label); dd.append(' ', c);
       }
       d.append(dt, dd); dl.append(d);
@@ -1395,6 +1395,7 @@ const OrchBlocks = (() => {
   // One list of a `menu`/`fold` list's joined pages.
   function menuList(b, items, isFound) {
     const s = el('section', 'blk blk-compact blk-menu card'), title = String(b.title || '');
+    s.dataset.key = 'mlist:' + title;   // its fold and sort handlers are for this list, also when a list above it goes (ORCH-5074)
     const head = el('div', 'blk-head');
     const h = el('h2', 'blk-title', b.title); head.append(h);
     head.append(el('span', 'blk-count meta', String(Number.isInteger(b.count) && !isFound ? b.count : items.length)));

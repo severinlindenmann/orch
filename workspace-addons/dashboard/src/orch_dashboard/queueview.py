@@ -7,7 +7,7 @@ Two parts, so the page's numbers can be tested without a workspace:
 - `build(facts)` is a pure function of those facts: the groups the page shows and one schedule for every start.
 
 The schedule (`schedule`) is the one honest estimate: each helper that gets free takes one ticket, never more
-helpers than the limits allow (the helper limit for every start, Helpers at once and the budget start's target
+helpers than the limits allow (the helper limit for every start, Helpers working at once and the budget start's target
 for the starts orch makes by itself). A running ticket's time left comes from its own estimate minus the time it
 has run; a ticket without one, or past it, has no time, and nothing after it gets one either ("time not known
 yet" shows nothing). A ticket that starts after another one joins when that one is in Review; one that waits for
@@ -89,7 +89,7 @@ def _elsewhere(root: Path, t: dict) -> str | None:
     that does not count, works on it), 'person' (a person does), None (nobody: its helper is gone)."""
     from orch import holders, runs
 
-    if runs.held(root, t["id"]) or holders.working(root, t["id"]):
+    if runs.snapshot(root, t["id"]).held or holders.working(root, t["id"]):
         return "own"
     owner = t.get("owner")
     return "person" if isinstance(owner, str) and owner.strip() and not owner.startswith("agent:") else None
@@ -273,7 +273,7 @@ def schedule(running: list[dict], pend: list[dict], all_max: float, auto_max: fl
     running: [{"id", "left": minutes or None, "auto": counts for the starts orch makes by itself}]
     pend: in the order they start, [{"id", "ready": minutes it may start from, "auto": started by orch itself,
     "cap": the budget start's own target or None}]. A helper that gets free takes the first pending start
-    that may go; nothing ever goes above the helper limit (all_max) or, for orch's own starts, Helpers at once
+    that may go; nothing ever goes above the helper limit (all_max) or, for orch's own starts, Helpers working at once
     (auto_max) and its target. A start whose helper's time is not known frees nobody later."""
     ends = sorted((r["left"], bool(r.get("auto", True))) for r in running if r.get("left") is not None)
     all_n = len(running)
@@ -297,7 +297,9 @@ def schedule(running: list[dict], pend: list[dict], all_max: float, auto_max: fl
                     if auto_n >= most:
                         continue
                 all_n += 1
-                auto_n += 1  # Helpers at once counts every helper at work, a person's own too (ORCH-4530)
+                auto_n += (
+                    1  # Helpers working at once counts every helper at work, a person's own too (ORCH-4530)
+                )
                 out[p["id"]] = int(t)
                 went = True
                 break

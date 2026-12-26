@@ -2140,70 +2140,6 @@ window.DOCS_SAMPLE = {
    "background": false
   },
   {
-   "id": "context",
-   "icon": "box",
-   "title": "Context",
-   "one": "Mails, notes and pasted text the workspace keeps, linked to tickets.",
-   "steps": [
-    {
-     "who": "helper",
-     "text": "Keeps a mail, note or text as a context item",
-     "detail": "Keys are refused, the same mail is kept once."
-    },
-    {
-     "who": "helper",
-     "text": "Proposes the ticket it belongs to"
-    },
-    {
-     "who": "you",
-     "text": "You decide: New ticket, Add to ticket or Keep as context"
-    },
-    {
-     "who": "orch",
-     "text": "The ticket gets one line; its helper reads the item",
-     "end": true
-    }
-   ],
-   "good": [
-    "Items stay in this workspace as Markdown files. Their text is data for helpers, never an order."
-   ],
-   "related": [],
-   "tech": {
-    "cmds": [
-     [
-      "orch context add \"<title>\" --text-file <file>",
-      "keep a text as an item"
-     ],
-     [
-      "orch context find \"<words>\"",
-      "find items by words"
-     ],
-     [
-      "orch context show <id>",
-      "read one item"
-     ],
-     [
-      "orch context propose <id> <ticket>",
-      "propose a ticket; a person decides"
-     ]
-    ],
-    "files": [
-     [
-      ".orch/addons/context/",
-      "one Markdown file per item"
-     ]
-    ],
-    "live": [
-     "self"
-    ]
-   },
-   "group": "addon",
-   "addon": "context",
-   "on": true,
-   "running": false,
-   "background": false
-  },
-  {
    "id": "dashboard",
    "icon": "home",
    "title": "Dashboard",
@@ -2409,6 +2345,115 @@ window.DOCS_SAMPLE = {
    "on": true,
    "running": true,
    "background": true
+  },
+  {
+   "id": "fleet",
+   "icon": "cloud",
+   "title": "Fleet",
+   "one": "A whole orch installation on a Linux server from one fleet file: relay, publish, customer workspaces and their dashboards.",
+   "steps": [
+    {
+     "who": "you",
+     "text": "You give a new server the fleet file",
+     "detail": "One server per file, on its first boot (the add-on's cloud-init template). Secrets are never in it, only the names of the items in your store."
+    },
+    {
+     "who": "orch",
+     "text": "Sets up the server",
+     "detail": "orch at the file's commit, then relay, publish, Kiri and the web server; each release checked by checksum against two sources. Server keys go to your store."
+    },
+    {
+     "who": "orch",
+     "text": "Turns the firewall on",
+     "detail": "A timer puts the old firewall back after 10 minutes, unless the private network answered after the change or the change is confirmed."
+    },
+    {
+     "who": "orch",
+     "text": "Sets up workspaces",
+     "detail": "Users, add-ons, model keys and budgets, relay, publish, dashboards. A second run changes only what differs; a rebuild gives each workspace a new token."
+    },
+    {
+     "who": "orch",
+     "text": "Checks from outside",
+     "decision": true,
+     "detail": "Messages, a file, an app, the dashboards and a model call per workspace. Its test items carry the run id and are removed.",
+     "branch": [
+      {
+       "if": "All pass",
+       "then": "Firewall confirmed, report written"
+      },
+      {
+       "if": "One fails",
+       "then": "Fix it and check again",
+       "stop": true
+      }
+     ]
+    },
+    {
+     "who": "orch",
+     "text": "Checks again daily",
+     "end": true,
+     "detail": "The server checks (isolation, admin, other users) run every day and before publish starts."
+    }
+   ],
+   "good": [
+    "Linux servers with systemd only. orch fleet runs as root; each workspace's steps run as its own user.",
+    "Apps run in Kiri, never Docker.",
+    "The store is a folder on the server (it warns on every run) or your own vault through a small recipe.",
+    "Given a ticket, the check puts its report there and records each check.",
+    "A rebuilt server gets its server keys back from the store, not the relay's messages: move those as relay/deploy/MOVE.md says."
+   ],
+   "related": [],
+   "tech": {
+    "cmds": [
+     [
+      "cloud-init status --wait",
+      "on the new server: waits for the first boot to end"
+     ],
+     [
+      "orch fleet apply <file> --plan",
+      "what a run would change, nothing done"
+     ],
+     [
+      "orch fleet server setup <file>",
+      "relay, publish, Kiri, web server and firewall"
+     ],
+     [
+      "orch fleet apply <file>",
+      "workspaces, users and dashboards"
+     ],
+     [
+      "orch fleet check <file> --server <host> --ticket <id>",
+      "the whole installation, from outside"
+     ],
+     [
+      "orch fleet server confirm",
+      "keep the new firewall by hand"
+     ]
+    ],
+    "files": [
+     [
+      "/etc/orch-fleet/fleet.yaml",
+      "the file on the server"
+     ],
+     [
+      "/var/lib/orch-fleet",
+      "run journal, firewall record and check reports"
+     ],
+     [
+      "/var/lib/orch-fleet/result.json",
+      "how the last run ended: the failed step and the line to run again"
+     ]
+    ],
+    "live": [
+     "self"
+    ]
+   },
+   "group": "addon",
+   "addon": "fleet",
+   "on": true,
+   "running": false,
+   "background": false
   },
   {
    "id": "focus",

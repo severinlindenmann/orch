@@ -51,8 +51,6 @@ from orch import text as textmod
 from orch.errors import Refused
 
 BY = "agent:dev-expert"
-ROLE_SETTING = "github.dev_expert"
-REPO_SETTING = "github.dev_expert_repo"
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
 PROBLEM_RE = re.compile(r"^(nightly|branch|missed|cause)-[A-Za-z0-9 _.()/-]{1,100}$")
 

@@ -6,6 +6,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-25 (ORCH-4506, owner picked draft A "Glide" of three): **every tab of a Space has the same head, and the tabs
   glide.** The one-line head on a Space's Review tab (ORCH-4410 draft D, 17 Dec) is gone, on a phone too. The line slides
   to the picked tab and the page moves along the tab order; rows glide only after a person's action, never on a refresh.
+- 2026-12-25 (ORCH-5821, 5829 to 5834, owner "Yes, all seven" on ORCH-5832): **what arrives from elsewhere starts or
+  sends nothing unnoticed.** "Start tickets by themselves" and the Reviewer's switches count only when a person turned
+  them on on this computer; a relay admin's program waits for one OK; MCP keys and sign-in hosts, Backup's secret check
+  and removals, and cards from another computer are checked or named (#6707). Here R5.3 does not apply: the files and
+  programs come from outside.
 - 2026-12-23 (ORCH-5290, owner pick A on q1): **a test instance has its own personal skills folder.** A dev or
   test install with `ORCH_HOME_STRICT` and `ORCH_HOME` under `<account home>/.orch-test` shows and changes the agent
   tools' personal files of its own `HOME` there, never the account's. Every other start keeps the account's home.
@@ -32,6 +37,13 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   session: a helper orch started takes no second ticket, a space's lead sends helpers off, and an epic sets its
   tickets going one after the other. A helper that stops with open tasks and asked nothing is sent on. The Manager
   and Chat are never ended by this, and a person's own session is never refused.
+- 2026-12-23 (ORCH-5080, owner pick A): **a ticket's live chat keeps one fixed line under its header**: step n of m with
+  its task, what the helper waits on when that is not the person, and the ticket's newest link. No time left: orch has
+  no honest number for it.
+- 2026-12-23 (ORCH-5017, owner picked A): **every limit has one name, and Settings > Limits holds every cap** (cards
+  Helpers, Money, This computer). Tickets > Queue keeps its quick controls under the same names. "Prepare new
+  tickets when I save" moved there from Your helper; where an account stops is a row there that opens Usage, the one
+  place it is set (ORCH-4914).
 - 2026-12-23 (ORCH-5204, owner pick on ORCH-5077 q2): **a shared file may be up to 500 MB on the live publish server**
   (`ORCH_PUBLISH_MAX_FILE_MB`; the default for other servers stays 100). Uploads go to the disk as they come in, sent
   and stored as one file: no upload in parts straight to S3.
@@ -567,6 +579,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   in one place, so a new helper tool needs only "point at an address" and no per-tool block or key options.
   Known limit: a helper runs as the same user, so it could swap the files of a local server program and get that one
   program's key.
+- 2026-12-22 (ORCH-4929, owner yes on q1): **one state to decide from.** Whether a helper may start is decided in
+  `runs_live.may_start` alone, with one rule for a busy computer (1-minute load per core: orch's own starts wait above
+  1.25, everybody's above 2.5 as before). The 5-minute rule of ORCH-2502 is gone, and `workspace.background_load` is only
+  about background tasks. A one-step start waits for the same reasons as a live one. Why a pull request waits in the
+  merge queue is said by one function, tries are counted in `queue.json` alone, and red groups survive a restart.
 - 2026-12-22 (ORCH-4807, owner: what the Manager does by hand becomes a fix in orch): **a start that an add-on holds
   waits in line.** When Monitor or Usage says wait, `orch run start` keeps the start with its priority, tool and words
   in the one line for a free helper place, as a full house does, also for a ticket in Backlog. Before, the start was

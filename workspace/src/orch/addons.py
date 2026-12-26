@@ -63,7 +63,7 @@ TOP_KEYS = frozenset(
     "ticket_fields acts ticket_ext_inert selfcheck setup_check checks_own_stop before_start docs "
     "before_start_required ticket_text "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
-    "ticket_panel rule_area starts_waiting read_commands watch manager_task".split()
+    "ticket_panel commands outside_workspace rule_area starts_waiting read_commands watch manager_task".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
 # marked when an update adds one. Declared, not enforced: an add-on runs as the person.
@@ -141,11 +141,11 @@ def tier_of(name: str) -> dict:
     return {"tier": e["tier"], "why": str(e.get("why") or ""), "suggested": e.get("suggested") is True}
 
 
-# Add-ons orch shipped once and took away (Sheets: owner, 14 Dec, ORCH-4130). A workspace that still lists
-# one loses it on update (_retire_removed): its skill and its block in the instruction files go and it leaves
-# the workspace's add-on list. The person's own files (the sheets/ folder) and the add-on's folder under
-# .orch/addons stay as they are.
-REMOVED_ADDONS = ("sheets",)
+# Add-ons orch shipped once and took away (owner: Sheets 14 Dec, ORCH-4130; Context 22 Dec, ORCH-4745).
+# A workspace that still lists one loses it on update (_retire_removed): its skill and its block in the
+# instruction files go and it leaves the workspace's add-on list. The person's own files (the sheets/ folder)
+# and the add-on's folder under .orch/addons (Context's saved items) stay as they are, out of git.
+REMOVED_ADDONS = ("context", "sheets")
 
 
 # ---------------------------------------------------------------- sources
@@ -543,10 +543,6 @@ def _untrusted_rule(h: Path, root: Path | None = None) -> str | None:
         if any((p / m).exists() for m in (".orch", ".agents", ".git")):
             return "marker-folder"
     return None
-
-
-def _trusted_home(h: Path, root: Path | None = None) -> bool:
-    return _untrusted_rule(h, root) is None
 
 
 _TRACE_MAX = 256 * 1024
@@ -1091,6 +1087,11 @@ def _pinned_tool_dir(env: Path, active: bool):
 def _reinstall_anywhere() -> bool:
     """Tests replace run_uv and run from the source tree: they may 'reinstall' without a tool folder."""
     return run_uv is not _REAL_RUN_UV
+
+
+def _tool_env_writable() -> bool:
+    """Whether this user may change orch's own environment (a reinstall replaces it)."""
+    return os.access(os.path.realpath(sys.prefix), os.W_OK)
 
 
 def _reinstall_plan() -> dict | None:
@@ -1748,6 +1749,30 @@ def _check_about(m: dict) -> None:
         raise _bad("about turn_on is helpers or person")
 
 
+def _check_machine_words(m: dict) -> None:
+    """`commands` (ORCH-4479): at most 2 more top-level words the add-on brings (`orch server ...` runs
+    `<run> server ...`), never a core word or its own name; only an add-on shipped with orch gets one
+    (checked at routing). `outside_workspace`: its first words that also run where no workspace is."""
+    words = m.get("commands", [])
+    if not isinstance(words, list) or len(words) > 2 or not all(isinstance(w, str) and NAME_RE.match(w)
+                                                                for w in words):  # fmt: skip
+        raise _bad("commands lists at most 2 command words (lowercase letters, digits, dashes)")
+    for w in words:
+        if w in RESERVED or w == m["name"]:
+            raise _bad(f"commands cannot take '{w}': it is a core command or the add-on's own name")
+    outside = m.get("outside_workspace", [])
+    if not isinstance(outside, list) or len(outside) > 8 or not all(isinstance(w, str) and NAME_RE.match(w)
+                                                                   for w in outside):  # fmt: skip
+        raise _bad("outside_workspace lists at most 8 of the add-on's first command words")
+    bad = outside_word_bad(outside)
+    if bad:
+        raise _bad(f"outside_workspace cannot take '{bad}': it starts or acts in a workspace")
+
+
+def outside_word_bad(words: list[str]) -> str | None:
+    return next((w for w in words if w in ("start", "restart", "stop", "act")), None)
+
+
 def _check_rule_area(m: dict) -> None:
     """[rule_area] (ORCH-4334): the add-on's place on the page of who changed what helpers may do.
     id, label, who (who can change it), page (a dashboard link, '#...'), page_label, and the optional
@@ -1857,6 +1882,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
     _check_rule_area(m)
     _check_permissions(m)
     _check_places(m)
+    _check_machine_words(m)
     if "min_orch" in m and not (isinstance(m["min_orch"], str) and MIN_ORCH_RE.fullmatch(m["min_orch"])):
         raise _bad('min_orch is a version such as "0.30"')
     _check_selfcheck(m)
@@ -2057,6 +2083,23 @@ def _installed_manifest(file: Path, core: bool = False) -> dict:
     return m
 
 
+def _preinstalled(entry: dict) -> dict | None:
+    """The manifest of a built-in add-on whose package is already in orch's own environment (one entry point,
+    a manifest that agrees, the same version when one was asked for), else None."""
+    eps = _entry_points()
+    eps = list(eps.items()) if isinstance(eps, dict) else list(eps)
+    mods = [m for n, m in eps if n == entry["name"]]
+    if len(mods) != 1 or (f := _manifest_file(mods[0])) is None:
+        return None
+    try:
+        m = parse_manifest(f)
+    except Refused:
+        return None
+    if m["name"] != entry["name"] or m["run"] != mods[0]:
+        return None
+    return m if entry["version"] in (UNKNOWN_VERSION, m["version"]) else None
+
+
 _CACHE_RESET = threading.Lock()
 
 
@@ -2152,16 +2195,152 @@ def consent_path() -> Path:
     return home() / "consent.json"
 
 
-def _consents() -> list[dict]:
+DAMAGED = ".damaged"  # consent.json.damaged, consent.json.damaged-2 ...: copies kept before a repair
+
+
+def _read_consents() -> tuple[list[dict], str | None, bytes | None]:
+    """(entries, what is wrong with the file or None, the bytes of a damaged file or None). A damaged file
+    (cut off by a crash, a full disk or a sync) still gives every entry that is whole: one bad end
+    does not turn every add-on off in every workspace (ORCH-5696). Wrong and no bytes: it did not open."""
     try:
-        data = json.loads(consent_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        raw = consent_path().read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        return [], None, None
+    except OSError as e:
+        return [], e.strerror or type(e).__name__, None
+    text = raw.decode("utf-8", "replace")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        data = None
+    if isinstance(data, list):
+        return [e for e in data if isinstance(e, dict)], None, None
+    whole, at, read = [], text.find("{"), json.JSONDecoder()
+    while at >= 0:
+        end = at + 1
+        try:
+            e, end = read.raw_decode(text, at)
+        except (ValueError, RecursionError):
+            e = None
+        if isinstance(e, dict) and all(
+            isinstance(e.get(k), str) for k in ("workspace_id", "workspace", "name")
+        ):
+            whole.append(e)
+        at = text.find("{", end)
+    return whole, "it is damaged", raw
+
+
+def _consents() -> list[dict]:
+    return _read_consents()[0]
+
+
+def _damaged_copies() -> list[Path]:
+    p = consent_path()
+    try:
+        return sorted(p.parent.glob(f"{p.name}{DAMAGED}*"))
+    except OSError:
         return []
-    return [e for e in data if isinstance(e, dict)] if isinstance(data, list) else []
+
+
+def _went_off(root: Path, copies: list[Path] | None) -> list[str]:
+    """The add-ons this workspace lists that have no entry on this computer. `copies`: only when the workspace
+    is older than the last damage; one set up later (a fresh clone) lost nothing by it."""
+    try:
+        if read_local_id(root) is None:
+            return []
+        if copies is not None:
+            made = (root / ".orch" / ".local-id").stat().st_mtime
+            if not copies or made > max(c.stat().st_mtime for c in copies):
+                return []
+    except OSError:
+        return []
+    return sorted(n for n in listed(root) if not _stale_consent(root, n))
+
+
+def _record_words() -> str:
+    from orch import macfolders
+
+    return f"The record of the add-ons turned on on this computer ({macfolders.shown(consent_path())})"
+
+
+def _closed(why: str) -> dict:
+    return {
+        "kind": "closed",
+        "text": f"{_record_words()} cannot be opened: {why}. So every add-on shows as off.",
+        "fix": "Close the program that holds the file or make it readable for you, then try again.",
+        "off": [],
+    }
+
+
+def consent_problem(root: Path | None = None) -> dict | None:
+    """{"kind", "text", "fix", "off"} when the record of the add-ons turned on on this computer cannot be read
+    or is damaged, or was damaged and add-ons of this workspace are off since then; else None (ORCH-5696)."""
+    from orch import macfolders
+
+    _, why, raw = _read_consents()
+    what = _record_words()
+    if why and raw is None:
+        return _closed(why)
+    copies = _damaged_copies()
+    if not why and not copies:
+        return None
+    off = _went_off(root, None if why else copies) if root is not None else []
+    if not why and not off:
+        return None
+    text = f"{what} {'is' if why else 'was'} damaged."
+    if off:
+        text += f" Off here because of it: {', '.join(off)}."
+    if not why:
+        text += f" The damaged file is kept: {macfolders.shown(copies[-1])}."
+    if off:
+        fix = f"Turn on again: orch addon add {' '.join(off)}"
+    else:
+        on = sorted(active(root)) if root is not None else []
+        fix = (
+            "To repair it, turn one add-on on again in a workspace: "
+            f"orch addon add {on[0] if on else '<name>'} (the damaged file is kept)"
+        )
+    return {"kind": "damaged" if why else "repaired", "text": text, "fix": fix, "off": off}
+
+
+def _consents_to_change() -> list[dict]:
+    """The entries, for a caller that saves them changed. Refused while the record cannot be opened: what is
+    saved then would lose every entry in it."""
+    entries, why, raw = _read_consents()
+    if why and raw is None:
+        bad = _closed(why)
+        raise Refused(f"{bad['text']} Nothing was changed. {bad['fix']}")
+    return entries
+
+
+def _keep_damaged() -> None:
+    """A copy of a damaged record beside it, before the repaired one takes its place (never over a copy)."""
+    raw = _read_consents()[2]
+    if raw is None:
+        return
+    copies = _damaged_copies()
+    if any(c.read_bytes() == raw for c in copies):
+        return
+    p, n = consent_path(), 1
+    while True:
+        f = p.with_name(f"{p.name}{DAMAGED}{'' if n == 1 else f'-{n}'}")
+        try:
+            with open(f, "xb") as out:
+                try:
+                    out.write(raw)
+                    out.flush()
+                except OSError:
+                    out.close()
+                    f.unlink(missing_ok=True)  # half a copy is none; the damaged file itself stays
+                    raise
+            return
+        except FileExistsError:
+            n += 1
 
 
 def _write_consents(items: list[dict]) -> None:
     consent_path().parent.mkdir(parents=True, exist_ok=True)
+    _keep_damaged()
     _write_atomic(consent_path(), json.dumps(items, indent=2))
 
 
@@ -2437,7 +2616,7 @@ def record_consent(root: Path, name: str, reg: list[dict] | None = None) -> None
     # replace this workspace's record; prune records of workspaces that no longer exist
     keep = [
         e
-        for e in _consents()
+        for e in _consents_to_change()
         if isinstance(e.get("workspace"), str)
         and Path(e["workspace"]).is_dir()
         and not _said_here(e, root, wid, name)
@@ -2447,7 +2626,7 @@ def record_consent(root: Path, name: str, reg: list[dict] | None = None) -> None
 
 def drop_consent(root: Path, name: str) -> None:
     wid = workspace_id(root)
-    _write_consents([e for e in _consents() if not _said_here(e, root, wid, name)])
+    _write_consents([e for e in _consents_to_change() if not _said_here(e, root, wid, name)])
 
 
 def _stale_consent(root: Path, name: str) -> bool:
@@ -2496,12 +2675,57 @@ def listed(root: Path) -> dict[str, dict]:
     return {k: v for k, v in a.items() if isinstance(k, str) and NAME_RE.match(k) and isinstance(v, dict)}
 
 
+LIST_FILE = ".orch/addons.json"
+
+
+def list_problem(root: Path) -> dict | None:
+    """{"file", "text", "fix"} when .orch/addons.json is there but cannot be read (cut in half by a sync, a
+    git conflict, held by another program), else None. listed() answers {} for such a file, which reads as
+    "every add-on is off": whoever would then write the list, stop a process or end its own loop asks here
+    first (ORCH-5552)."""
+    try:
+        data = json.loads(activation_path(root).read_text(encoding="utf-8"))
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as e:
+        why = e.strerror or type(e).__name__
+    except ValueError:  # not JSON, or not UTF-8
+        why = "it is cut off or not complete"
+    else:
+        if isinstance(data, dict) and isinstance(data.get("active", {}), dict):
+            return None
+        why = "it does not hold a list of add-ons"
+    return {
+        "file": LIST_FILE,
+        "text": f"The add-on list {LIST_FILE} cannot be read: {why}.",
+        "fix": (
+            "Bring back a good copy of it (from git or a backup), or delete it and turn your add-ons on "
+            "again: orch addon add <name>"
+        ),
+    }
+
+
+def list_readable(root: Path, done: str = "Nothing was changed.") -> None:
+    """Refuse, with the file and the way back, when the add-on list cannot be read: before a command that
+    would save the list (and lose the entries it could not read) or act on "nothing is on"."""
+    bad = list_problem(root)
+    if bad:
+        raise Refused(f"{bad['text']} {done} {bad['fix']}")
+
+
+def still_on(root: Path, name: str) -> bool:
+    """For an add-on's background process: is it still turned on here? Also yes while the add-on list
+    cannot be read, so a damaged file ends no running process."""
+    return name in active(root) or list_problem(root) is not None
+
+
 def active(root: Path) -> dict[str, dict]:
     """The switch: listed in .orch/addons.json AND turned on by the user on this machine (consent record)."""
     return {k: v for k, v in listed(root).items() if consented(root, k)}
 
 
 def _save_active(root: Path, a: dict[str, dict]) -> None:
+    list_readable(root)  # never over a list that could not be read: `a` would lack its entries
     p = activation_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
     procs.write_text_atomic(p, json.dumps({"active": a}, indent=2) + "\n")
@@ -2539,10 +2763,11 @@ def not_on_message(root: Path, name: str) -> str:
                 f"This folder is a copy of {old}, so {name} is off here. Work in {old}, or turn it on here "
                 f"too: orch addon add {name}"
             )
-        return (
-            f"Add-on {name} is listed for this workspace but not turned on here. "
-            f"Turn it on: orch addon add {name}"
-        )
+        here = f"Add-on {name} is listed for this workspace but not turned on here."
+        bad = consent_problem(root)
+        if bad and name not in bad["off"]:  # the record comes first: adding would be refused or not enough
+            return f"{here} {bad['text']} {bad['fix']}"
+        return f"{here} {bad['text'] + ' ' if bad else ''}Turn it on: orch addon add {name}"
     return f"The {name} add-on is not turned on in this workspace. Turn it on: orch addon add {name}"
 
 
@@ -2979,10 +3204,82 @@ def _outside(name: str) -> bool:
     )
 
 
+def outside_manifests() -> dict[str, dict]:
+    """For commands outside a workspace: the installed add-ons (discover) plus every shipped add-on that is in
+    orch's own environment without being added through orch. A fleet server's shared orch gets its add-ons
+    from its lock file as root, never through `orch addon add` (found on a Debian 13 test VM, ORCH-4477).
+    Only their outside_workspace words run, and as root only from root-owned files (_machine_ok)."""
+    found = dict(discover())
+    eps = _entry_points()
+    eps = list(eps.items()) if isinstance(eps, dict) else list(eps)
+    names = [n for n, _ in eps]
+    for name, module in eps:
+        if name in found or name not in SHIPPED_ADDONS or names.count(name) > 1:
+            continue
+        f = _manifest_file(module)
+        try:
+            m = parse_manifest(f) if f is not None else None
+        except Refused:
+            m = None
+        if m and m["name"] == name and m["run"] == module and m.get("outside_workspace"):
+            found[name] = m
+    return found
+
+
+def word_owner(word: str, found: dict[str, dict] | None = None) -> str | None:
+    """The shipped add-on that brings the extra top-level word (`commands`), when exactly one does; two that
+    claim it are refused with both names (no silent pick)."""
+    found = discover() if found is None else found
+    owners = sorted(n for n, m in found.items() if word in m.get("commands", ()) and n in SHIPPED_ADDONS)
+    if len(owners) > 1:
+        raise Refused(f"'orch {word}' is brought by more than one add-on ({', '.join(owners)}). "
+                      f"Use the add-on's own name: orch {owners[0]} {word} ...")  # fmt: skip
+    return owners[0] if owners else None
+
+
+def in_workspace(root: Path | None) -> bool:
+    """A workspace for the add-on switch: the folder has .orch/ (an .agents/ folder alone, as in a home
+    folder of an agent tool, is no workspace)."""
+    return root is not None and (Path(root) / ".orch").is_dir()
+
+
+def _machine_ok(m: dict) -> None:
+    """Run as root outside a workspace: only from root-owned files no one else can change."""
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return
+    for p in (Path(m["dir"]), Path(python_of(m)).resolve()):
+        for q in (p, *p.parents):
+            try:
+                st = q.stat()
+            except OSError:
+                break
+            if st.st_uid != 0 or st.st_mode & 0o022:
+                raise Refused(f"orch runs {m['name']} as root only from root-owned files no one else can "
+                              f"change: {q} is not. Install orch as root (fleet: /opt/orch).")  # fmt: skip
+            if q == q.parent:
+                break
+
+
+def _dispatch_outside(name: str, m: dict, argv: list[str]) -> int:
+    """An `outside_workspace` command where the folder is no workspace: from /, without ORCH_ROOT; as root
+    isolated from the environment's Python settings (-I)."""
+    _machine_ok(m)
+    env = {k: v for k, v in os.environ.items() if k != "ORCH_ROOT"}  # as root, -I ignores PYTHON* settings
+    env.update({"ORCH_ADDON": name, "ORCH_BIN": orch_bin(), "PYTHONIOENCODING": "utf-8"})
+    root_user = hasattr(os, "geteuid") and os.geteuid() == 0
+    cmd = [python_of(m), *(["-I"] if root_user else []), "-P", "-m", m["run"], *argv]
+    return subprocess.run(cmd, cwd="/", env=addon_env(m, env)).returncode
+
+
 def dispatch(root: Path, name: str, argv: list[str]) -> int:
-    """`orch <name> <args>`: refused unless active here, then `python -m <run> <args>` in a subprocess."""
+    """`orch <name> <args>`: refused unless active here, then `python -m <run> <args>` in a subprocess. An
+    add-on's `outside_workspace` words also run where the folder is no workspace (ORCH-4479)."""
     from orch import service_guard
 
+    if name not in active(root) and not in_workspace(root):
+        m = outside_manifests().get(name)
+        if m and argv[:1] and argv[0] in m.get("outside_workspace", ()):
+            return _dispatch_outside(name, m, argv)
     # every word that can be the subcommand: an option in front never hides it from a check (ORCH-5414)
     lines = service_guard.addon(root, name, argv)
     if name not in active(root):
@@ -3482,6 +3779,22 @@ def add(
     then = [["addon", "add", entry["name"], "--project-only"]]
     if batch is not None and m is not None:
         batch.requires[entry["name"]] = requires_of(entry["name"], m)
+    # shared: no tool folder of its own, or one this user may not change (a fleet server's /opt/orch venv
+    # has no installer record, so it reads as a normal install; found on a Debian 13 harness VM, ORCH-4482)
+    shared = (_reinstall_plan() is None or not _tool_env_writable()) and not _reinstall_anywhere()
+    if entry not in reg and entry["source"] == "built-in" and shared:
+        # one orch for every user of a server (fleet): the add-on came with that install, which no user may
+        # change, so it is only recorded here (a reinstall would be refused)
+        found = _preinstalled(entry)
+        if found is not None:
+            entry = {**entry, "version": found["version"]}
+            _save_registry([e for e in registry(ships_check=False) if e["name"] != entry["name"]] + [entry])
+            reg = registry()
+        elif _reinstall_plan() is not None:  # a tool folder this user may not change: say so, try nothing
+            raise Refused(
+                f"{entry['name']} is not in the orch this computer shares, and only its admin can add it "
+                "(on a fleet server: list it in the fleet file and run orch fleet apply)."
+            )
     if entry not in reg or entry["name"] not in discover():  # new, changed, or its package is gone
         new = [e for e in reg if e["name"] != entry["name"]] + [entry]
         if batch is not None:  # collected: batch_install records the consents and installs once
@@ -3530,6 +3843,7 @@ def _activate(root: Path, name: str) -> None:
     if m is None:
         raise Refused(f"The add-on '{name}' is not installed or its {MANIFEST} is not valid.")
     _check_requires(root, m)
+    list_readable(root)  # before the skill and the instruction files change
     _apply_project(root, m)
     _set_gitignore(root, name, m["gitignore"])
     a = listed(root)
@@ -3701,9 +4015,11 @@ def remove(root: Path, name: str, purge: bool = False) -> list[str]:
     """Turn the add-on off here. Returns the names of what it leaves on this computer (`leave` add-ons)."""
     if not NAME_RE.match(name):
         raise Refused(f"'{name}' is not an add-on name.")
+    list_readable(root)
     a = listed(root)
     if name not in a:
         raise Refused(f"The {name} add-on is not turned on in this workspace.")
+    _consents_to_change()  # before its process stops and its files go
     if purge:
         _purge_check(root, name)  # refuse before anything is changed
     m = discover().get(name) if consented(root, name) else None  # never run a package nobody turned on here

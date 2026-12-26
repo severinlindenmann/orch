@@ -111,7 +111,7 @@ def _read(root: Path) -> dict | None:
     costs = _costs(root, list(kept))
     for tid, h in kept.items():
         base, most = costs.get(tid, 0.0), 0.0  # nothing runs or waits to start: no room is held for it
-        if runs.running(root, tid):
+        if runs.snapshot(root, tid).held:
             most = h.get("most", 0)
         elif _will_start(root, tid):
             most = max(0.0, h.get("most", 0) - max(0.0, base - h["base"]))
@@ -211,7 +211,7 @@ def _need_room(root: Path, d: dict, tid: str, most: float, blind: bool, yes: boo
 def release(root: Path, tid: str, before: dict | None = None) -> None:
     """The action failed, or its start left the line: hold no room for a helper that does not run. `before`:
     what follow said was counted until then."""
-    if runs.running(root, tid) or any(i.get("via") == "slots" for i in runs.undelivered(root, tid)):
+    if runs.snapshot(root, tid).held or any(i.get("via") == "slots" for i in runs.undelivered(root, tid)):
         return
     with contextlib.suppress(Refused, OSError), _change(root) as d:
         if before is not None:
@@ -243,7 +243,7 @@ def _sum(root: Path, d: dict) -> tuple[dict, float, bool]:
 
 def _finished(root: Path, tid: str) -> bool:
     """Its helper costs nothing more: the ticket is through and none runs on it."""
-    if runs.running(root, tid):
+    if runs.snapshot(root, tid).held:
         return False
     try:
         return tickets.load(root, tid).get("status") in ("review", *tickets.CLOSED)
@@ -332,7 +332,7 @@ def above_limit(root: Path, now: dict | None = None) -> bool:
 
 def at_work(root: Path) -> bool:
     """A helper it started, or its chat, runs now."""
-    return any(runs.running(root, tid) for tid in (_read(root) or {"helpers": {}})["helpers"])
+    return any(runs.snapshot(root, tid).held for tid in (_read(root) or {"helpers": {}})["helpers"])
 
 
 def _person_started(root: Path, tid: str) -> bool:
@@ -354,7 +354,7 @@ def hold(root: Path) -> dict | None:
     for tid, h in d["helpers"].items():
         chat = h.get("task") == CHAT
         alone = h.get("alone") or h.get("asked") is False  # a yes to an earlier start does not cover this one
-        if not runs.running(root, tid) or not (full if chat else alone):
+        if not runs.snapshot(root, tid).held or not (full if chat else alone):
             continue
         if not chat and _person_started(root, tid):
             continue  # a person started it again: theirs

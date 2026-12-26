@@ -28,6 +28,9 @@
   before. Default: none (every red group is split).
 - `summary_checks`: checks that only sum up the others (they fail whenever another one does), so they never make a
   group count as red in something other than its flaky checks. Default: CI's roll-up job (required_checks.ROLLUP).
+
+`max_group` and `group_check` are the two a person changes in the day's work: `orch pull-requests queue set`
+(set_queue, ORCH-5019), the same command the Merge queue card on the add-on's Settings page runs.
 """
 
 from __future__ import annotations
@@ -104,6 +107,47 @@ def group_check(root: Path) -> str:
     got = _table(root).get("group_check")
     got = got.strip().lower() if isinstance(got, str) else ""
     return got if got in GROUP_CHECKS else "github"
+
+
+CHECK_WORDS = {
+    "github": "on GitHub",
+    "shadow": "on GitHub and on this computer (GitHub decides)",
+    "local": "on this computer",
+}
+
+
+def queue(root: Path) -> dict:
+    """What `orch pull-requests queue set` shows and changes, as it counts now."""
+    return {"max_group": max_group(root), "group_check": group_check(root), "bases": bases(root)}
+
+
+def queue_text(q: dict) -> str:
+    n = q["max_group"]
+    return (
+        f"Merge queue: up to {n} pull request{'' if n == 1 else 's'} in one group; "
+        f"each group is checked {CHECK_WORDS[q['group_check']]}."
+    )
+
+
+def set_queue(root: Path, size: int | None = None, check: str | None = None) -> bool:
+    """Write `max_group` and/or `group_check` (ORCH-5019). True when something changed. A value outside the
+    choices is refused here, never written: the readers above would quietly fall back to the default."""
+    from orch import config
+
+    from .store import Refused
+
+    if size is not None and not 1 <= size <= MOST_GROUP:
+        raise Refused(f"Pick a number from 1 to {MOST_GROUP} for the pull requests in one group.")
+    if check is not None and check not in GROUP_CHECKS:
+        raise Refused(f"Say how a group is checked: {', '.join(GROUP_CHECKS)}.")
+    changed = False
+    if size is not None and size != max_group(root):
+        config.set_key(root, "pull_requests", "max_group", size)
+        changed = True
+    if check is not None and check != group_check(root):
+        config.set_key(root, "pull_requests", "group_check", check)
+        changed = True
+    return changed
 
 
 def check_command(root: Path) -> list[str]:

@@ -4,6 +4,7 @@ the helpers it started by itself stop, and it says so."""
 import json
 
 import pytest
+from fakes import helper_on
 
 from orch import (
     adapters,
@@ -111,7 +112,7 @@ def test_at_the_limit_only_its_own_helpers_stop_and_it_says_so_once(on, costs, m
     managercost.follow(on, alone, "low", alone=True)
     managercost.follow(on, asked, "low")
     up, stopped = {alone, asked}, []
-    monkeypatch.setattr(runs, "running", lambda root, tid: tid in up)
+    helper_on(monkeypatch, lambda root, tid: tid in up)
     monkeypatch.setattr(
         runs_live, "stop", lambda root, tid, **kw: (stopped.append(tid), up.discard(tid)) and True
     )
@@ -152,7 +153,7 @@ def test_a_new_day_starts_at_zero_but_a_running_helper_goes_on_counting(on, cost
     managercost.follow(on, t, "low", alone=True)
     managercost.reserve(on, "low", 1.0)
     costs[t] = 3.0
-    monkeypatch.setattr(runs, "running", lambda root, tid: tid == t)
+    helper_on(monkeypatch, lambda root, tid: tid == t)
     monkeypatch.setattr(tickets, "local_day", lambda at=None: "2099-01-01")
     assert managercost.today(on)["used"] == 0
     managercost.reserve(on, "low", 0.0)  # the first write of the day keeps the new start value
@@ -192,7 +193,7 @@ def test_a_limit_taken_away_stops_its_own_helpers_but_no_persons(on, costs, monk
     for t in (mine, theirs):
         managercost.follow(on, t, "low", alone=True)
     stopped = []
-    monkeypatch.setattr(runs, "running", lambda root, tid: tid not in stopped)
+    helper_on(monkeypatch, lambda root, tid: tid not in stopped)
     monkeypatch.setattr(runs, "read", lambda root, tid: {"by": ME if tid == theirs else "orch:auto"})
     monkeypatch.setattr(runs_live, "stop", lambda root, tid, **kw: stopped.append(tid) or True)
     managercost.set_limit(on, 0, ME)
@@ -204,7 +205,7 @@ def test_the_open_chat_ends_at_the_limit_and_stays_without_one(on, costs, monkey
     mid = tickets.ensure_manager(on, ME)
     managercost.follow(on, mid, managercost.CHAT)
     stopped = []
-    monkeypatch.setattr(runs, "running", lambda root, tid: tid not in stopped)
+    helper_on(monkeypatch, lambda root, tid: tid not in stopped)
     monkeypatch.setattr(runs_live, "stop", lambda root, tid, **kw: stopped.append(tid) or True)
     costs[mid] = 9.0
     assert managercost.hold(on) is None and stopped == []  # no limit: the person's own chat

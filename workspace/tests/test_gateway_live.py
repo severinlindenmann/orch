@@ -188,6 +188,26 @@ def test_a_live_session_with_a_subagent_runs_through_the_gateway_and_its_spend_i
 
 
 @needs_tmux
+@pytest.mark.parametrize("closed", [False, True], ids=["stopped", "ticket done"])
+def test_a_session_orch_stops_in_its_first_minute_writes_its_spend_and_the_line(live_gw, monkeypatch, closed):
+    """ORCH-4850: Stop ends the pane's wrapper with the terminal, before its own last look."""
+    root, _, report, _ = live_gw
+    monkeypatch.setenv("ORCH_LIVE_SPEND_SECONDS", "600")  # no look while it runs
+    tid = tickets.create(root, "x", "human:t")["id"]
+    assert runs.start(root, tid, "human:t")["mode"] == "live"
+    _until(lambda: report.exists() and report.read_text().strip(), what="the fake tool ran")
+    assert [r["usd"] for r in _rows(root)] == [None]
+    if closed:
+        tickets.apply_op(root, tid, lambda t: t.update(status="done"), by=tickets.SYSTEM)
+    assert runs_live.stop(root, tid)
+    usd, rows = _counted(root)
+    assert usd == round(USD, 6) and all(r["usd"] is not None for r in rows.values())
+    said = [h for h in _history(root, tid) if h.startswith("Spen")]
+    assert said == [f"Spent {keystart.money(USD)} dollars on Databricks EU."]
+    assert not list(runs.run_dir(root).glob("spend-*.json"))
+
+
+@needs_tmux
 def test_a_chat_turn_runs_live_through_the_gateway(live_gw):
     """Chat is a live session of the hidden General ticket: a message there starts it through the gateway."""
     root, s, report, done = live_gw
@@ -409,3 +429,28 @@ def test_unknown_price_tokens_and_quiet_minutes_still_ask_the_account(proj, monk
     t.join(10)
     # look 1: unpriced tokens came in -> asked; looks 2-3 quiet; look 4 (third quiet) -> asked, refused
     assert len(asked) == 2 and proc.stopped
+
+
+def test_the_last_look_of_a_stopped_session_writes_only_what_is_missing(meter_ws):
+    root, env, folder = meter_ws
+    main = folder / f"{SID}.jsonl"
+    main.write_text(_msg("old", "claude-sonnet-4-5", 10**6, 0))  # before the start: never this run's
+    tid = tickets.create(root, "x", "human:t")["id"]
+    m = livespend.Meter(root, tid, "r9", "claude", {"account": "GW"}, env, root, [SID])
+    m.start()
+    state = livespend._state_path(root, "r9")
+    assert TOKEN not in state.read_text()
+    with main.open("a") as f:
+        f.write(_msg("a", "claude-sonnet-4-5", 1000, 0))
+    m.look()  # the wrapper's look of the minute; then it is gone
+    with main.open("a") as f:
+        f.write(_msg("a", "claude-sonnet-4-5", 1000, 100) + _msg("b", "gw-mystery-model", 50, 0))
+    livespend.finish(root, "r9")
+    usd, rows = _counted(root, "GW")
+    assert usd == pytest.approx(0.0045)
+    assert [(k, r["usd"], r.get("tokens")) for k, r in rows.items()] == [
+        ("r9:live", 0.0, None), ("r9:live1", 0.003, 1000), ("r9:live2", 0.0015, 100), ("r9:live3", None, 50)
+    ]  # fmt: skip
+    before = (len(_rows(root)), _history(root, tid))
+    livespend.finish(root, "r9")  # again: nothing is left to count or say
+    assert (len(_rows(root)), _history(root, tid)) == before and not state.exists()

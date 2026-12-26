@@ -150,8 +150,8 @@ Commands run on a computer in a customer's network are their own message types, 
   | `orch services share` | other computers on the private network | `share_server` (404) |
   | sync: ticket files; the choice "keep mine" | sync remote | `step.stage`, `pause.resolve` |
 
-  Not held, on purpose: what a helper types or quotes itself; `orch run send --file`, job tables and
-  `orch context add` (they stay in the workspace; context items must ask here before they are ever sent); a note or a mail draft in the
+  Not held, on purpose: what a helper types or quotes itself; `orch run send --file` and job
+  tables (they stay in the workspace); a note or a mail draft in the
   person's own account; a file the helper's own agent tool reads, or a reviewing model reads for the ticket; and what
   goes sealed back to the person's own Mac. orch pushes no project files to git; a helper that does so with git
   itself follows the helper rule. An empty file is never held.

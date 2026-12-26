@@ -55,17 +55,27 @@ def _read_for_write(p: Path) -> dict:
     return doc if isinstance(doc, dict) else {}
 
 
+SECTIONS = ("workspace", "agents")  # read as tables by every command
+
+
 def read(root: Path) -> dict:
     p = path(root)
     if not p.is_file():
         return {}
     try:
         # utf-8-sig: Notepad and Set-Content -Encoding utf8 put a byte order mark first (ORCH-3724)
-        return tomllib.loads(p.read_text(encoding="utf-8-sig"))
+        doc = tomllib.loads(p.read_text(encoding="utf-8-sig"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
         raise Refused(
             f"{p} is not valid TOML ({e}). Fix it (save it as UTF-8), or remove the line you added last."
         ) from None
+    for name in SECTIONS:  # ORCH-5048: `workspace = "x"` (a section written as a key) crashed every command
+        if name in doc and not isinstance(doc[name], dict):
+            raise Refused(
+                f"{p} has a line '{name} = ...', but {name} is a section: write [{name}] on its own line "
+                "and its settings below it, or remove that line."
+            )
+    return doc
 
 
 # ---- THE trust rule: orch runs a settings-supplied agent command only if THIS person approved exactly that
@@ -475,7 +485,7 @@ def live_idle_minutes(root: Path | None) -> int:
 
 
 HELPERS_MOST = 20  # the most a person can choose for both helper limits (owner, 22 Dec 2026, ORCH-4737)
-LIVE_MAX_CHOICES = range(2, HELPERS_MOST + 1)  # Settings > Limits > Helpers at once: No limit, or 2 to 20
+LIVE_MAX_CHOICES = range(2, HELPERS_MOST + 1)  # Settings > Limits > Never more than: No limit, or 2 to 20
 
 
 def live_max(root: Path | None) -> int | None:
@@ -1166,7 +1176,6 @@ def set_prepare_daily_limit(root: Path, value: str) -> int:
     return n
 
 
-DISPATCHER_HELPERS_DEFAULT = 3
 DISPATCHER_HELPERS_CHOICES = AUTO_MAX_CHOICES
 
 

@@ -2012,3 +2012,140 @@ def test_read_commands_of_a_manifest_are_checked(tmp_path):
     for i, bad in enumerate(('"list"', '["list  twice"]', '["a b c d e f g"]', '[""]', "[1]")):
         with pytest.raises(Refused, match="read_commands"):
             addons.folder_manifest(make_addon(tmp_path / f"b{i}", extra=f"read_commands = {bad}\n"))
+
+
+# ---- extra words and commands outside a workspace (ORCH-4479: orch server setup) ----------------------
+
+WORDS = 'commands = ["server"]\noutside_workspace = ["server", "apply"]'
+
+
+def _with(text: str, extra: str) -> str:
+    return text.replace("background = false", f"background = false\n{extra}")
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        'commands = ["ticket"]',  # a core command
+        'commands = ["hello"]',  # its own name
+        'commands = ["a1", "b2", "c3"]',  # more than 2
+        'commands = ["Server"]',
+        'commands = "server"',
+        'outside_workspace = ["start"]',  # starts or acts in a workspace
+        'outside_workspace = ["act"]',
+        'outside_workspace = "server"',
+    ],
+)
+def test_extra_words_refused(tmp_path, extra):
+    folder = make_addon(tmp_path / "a", mutate=lambda t: _with(t, extra))
+    with pytest.raises(Refused):
+        addons.folder_manifest(folder)
+
+
+@pytest.fixture
+def outside(tmp_path, monkeypatch):
+    """Installs add-ons with extra words; returns the installer."""
+    eps: dict[str, str] = {}
+    reg: list[dict] = []
+    monkeypatch.setattr(addons, "_entry_points", lambda: dict(eps))
+
+    def install_one(name="hello", shipped=True, extra=WORDS):
+        folder = make_addon(tmp_path / f"src-{name}", name=name, mutate=lambda t: _with(t, extra))
+        monkeypatch.syspath_prepend(str(folder / "src"))
+        old = os.environ.get("PYTHONPATH")
+        monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [str(folder / "src"), old])))
+        eps[name] = "orch_" + name.replace("-", "_")
+        reg.append({"name": name, "source": str(folder), "version": "0.1.0"})
+        addons._save_registry(list(reg))
+        if shipped:
+            monkeypatch.setattr(addons, "SHIPPED_ADDONS", (*addons.SHIPPED_ADDONS, name))
+        return folder
+
+    return install_one
+
+
+@pytest.fixture
+def no_ws(tmp_path, monkeypatch):
+    """A folder that is no workspace (an agent tool's .agents/ alone does not make one), like /root."""
+    here = tmp_path / "root-home"
+    (here / ".agents").mkdir(parents=True)
+    monkeypatch.chdir(here)
+    monkeypatch.delenv("ORCH_ROOT", raising=False)
+    return here
+
+
+def test_extra_word_runs_outside_a_workspace(no_ws, outside, monkeypatch, run):
+    outside()
+    code, out, err = run("server", "status", "--json")
+    assert code == 0, err
+    got = json.loads(out)
+    assert got["argv"] == ["server", "status", "--json"] and got["addon"] == "hello"
+    assert got["root"] is None and Path(got["cwd"]) == Path("/").resolve()
+    code, out, err = run("hello", "apply", "f.yaml")  # the add-on's own name, an outside word
+    assert code == 0 and json.loads(out)["argv"] == ["apply", "f.yaml"]
+
+
+def test_other_words_still_need_a_workspace(no_ws, outside, run):
+    outside()
+    code, _, err = run("hello", "greet")
+    assert code == 2 and "not turned on" in err
+
+
+def test_inside_a_workspace_the_switch_holds(proj, outside, run):
+    (proj / ".orch").mkdir(exist_ok=True)
+    outside()
+    code, _, err = run("server", "status")
+    assert code == 2 and "not turned on in this workspace" in err
+
+
+def test_extra_word_only_for_a_shipped_addon(no_ws, outside):
+    outside(shipped=False)
+    assert addons.word_owner("server") is None
+
+
+def test_word_claimed_twice_is_refused(no_ws, outside, run):
+    outside(name="hello")
+    outside(name="other")
+    code, _, err = run("server", "status")
+    assert code == 2 and "more than one add-on (hello, other)" in err
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid"), reason="root and file owners are POSIX")
+def test_as_root_only_from_root_owned_files(no_ws, outside, monkeypatch):
+    outside()
+    m = addons.discover()["hello"]
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    with pytest.raises(Refused, match="root-owned files"):  # the test's files belong to the person
+        addons._machine_ok(m)
+
+
+def test_no_core_command_is_a_shipped_addon_word():
+    """A core command added later must not hide a shipped add-on's word (fleet: orch server)."""
+    import tomllib
+
+    core = set(cli.build_parser(False, None, frozenset())._subparsers._group_actions[0].choices)
+    repo = Path(__file__).resolve().parents[2] / "workspace-addons"
+    for toml in repo.glob("*/src/*/orch-addon.toml"):
+        m = tomllib.loads(toml.read_text(encoding="utf-8"))
+        for w in m.get("commands", []):
+            assert w not in core and w not in addons.RESERVED, (toml, w)
+
+
+def test_shared_server_orch_without_registry_runs_outside_words(no_ws, outside, run):
+    """A fleet server's shared orch has its add-ons from the lock file, never `orch addon add`: outside a
+    workspace their outside words still run (found on a Debian 13 test VM, ORCH-4477)."""
+    outside()
+    addons._save_registry([])  # not added through orch
+    code, out, err = run("server", "status")
+    assert code == 0, err
+    assert json.loads(out)["argv"] == ["server", "status"]
+    code, out, err = run("hello", "apply", "f.yaml")
+    assert code == 0, err
+    code, _, err = run("hello", "greet")  # not an outside word
+    assert code == 2
+
+
+def test_unshipped_addon_without_registry_is_not_found_outside(no_ws, outside):
+    outside(shipped=False)
+    addons._save_registry([])
+    assert "hello" not in addons.outside_manifests()

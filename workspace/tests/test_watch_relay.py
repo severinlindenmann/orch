@@ -201,7 +201,7 @@ def test_an_event_for_a_ticket_that_is_busy_for_a_moment_starts_it_on_the_next_p
         assert run("relay", "inbox")[0] == 0
     assert starts == [tid]
     assert len(_watch_texts(rel, "ack")) == 1
-    assert tickets.load(ws, tid)["ext"]["relay"]["watch_event"]["ref"] == "MKT-7"
+    assert [e["ref"] for e in tickets.load(ws, tid)["ext"]["relay"]["watch_events"]] == ["MKT-7"]
 
 
 def test_an_event_marks_the_ticket_as_from_outside(ws, run, rel, new_ticket, starts):
@@ -269,6 +269,86 @@ def test_dropping_the_waiting_ticket_takes_the_watch_back(ws, run, rel, new_tick
     assert run("ticket", "status", tid, "dropped")[0] == 0
     assert run("relay", "inbox")[0] == 0
     assert len(_watch_texts(rel, "unwatch")) == 1
+
+
+def _two_waits(ws, run, new_ticket):
+    tid = _waiting(ws, run, new_ticket)
+    code, out, _ = run("wait", tid, "--on", "ticket:SAL-2", "--workspace", "Contoso", "--also")
+    assert code == 0, out
+    return tid
+
+
+def _event(rel, ws, tid, ref, frm):
+    re_ = _watch_texts(rel, "watch", to=frm)[-1]["id"]
+    part = {"kind": "event", "ticket": ref, "event": "review", "for": _key(ws, tid), "re": re_}
+    return _msg(part, frm=frm)
+
+
+@pytest.mark.parametrize("ref, frm", [("MKT-7", PEER), ("SAL-2", OTHER)])
+def test_two_waits_on_two_workspaces_watch_both_and_either_wakes(ws, run, rel, new_ticket, starts, ref, frm):
+    """ORCH-4850: only the first was watched, so the second workspace's ticket never woke it."""
+    tid = _two_waits(ws, run, new_ticket)
+    assert [m["body"]["watch"]["ticket"] for m in _watch_texts(rel, "watch", to=PEER)] == ["MKT-7"]
+    assert [m["body"]["watch"]["ticket"] for m in _watch_texts(rel, "watch", to=OTHER)] == ["SAL-2"]
+    rel.inbox.append(_event(rel, ws, tid, ref, frm))
+    assert run("relay", "inbox")[0] == 0
+    assert starts == [tid]
+    [left] = tickets.waits_of(tickets.load(ws, tid))
+    assert left["ref"] == ({"MKT-7", "SAL-2"} - {ref}).pop()
+    assert run("relay", "inbox")[0] == 0
+    assert not _watch_texts(rel, "unwatch", to=PEER) and not _watch_texts(rel, "unwatch", to=OTHER)
+
+
+def test_an_event_that_comes_during_the_run_wakes_it_after_the_run(ws, run, rel, new_ticket, starts):
+    from orch import tend
+
+    tid = _two_waits(ws, run, new_ticket)
+    rel.inbox.append(_event(rel, ws, tid, "MKT-7", PEER))
+    assert run("relay", "inbox")[0] == 0
+    _status(ws, tid, "active")
+    rel.inbox.append(_event(rel, ws, tid, "SAL-2", OTHER))
+    assert run("relay", "inbox")[0] == 0
+    assert starts == [tid] and len(_watch_texts(rel, "ack", to=OTHER)) == 1
+    assert tickets.agent_stopped(ws, tid, "agent:claude") is True
+    tend.wakes(ws)
+    assert starts == [tid, tid] and tickets.waits_of(tickets.load(ws, tid)) == []
+
+
+def test_taking_one_of_two_waits_away_takes_only_its_watch_back(ws, run, rel, new_ticket):
+    tid = _two_waits(ws, run, new_ticket)
+    code, _, err = run("wait", tid, "--clear", "--on", "ticket:MKT-7", "--workspace", "Marketing")
+    assert code == 0, err
+    assert run("relay", "inbox")[0] == 0
+    assert len(_watch_texts(rel, "unwatch", to=PEER)) == 1 and not _watch_texts(rel, "unwatch", to=OTHER)
+
+
+def test_an_event_wake_keeps_to_the_helper_limit_of_its_space(ws, run, rel, new_ticket, monkeypatch):
+    """ORCH-4850: it started a helper beside the ones the space allows."""
+    import os
+
+    from orch import spaces, spaces_work
+
+    started = []
+
+    def fake(root, tid, by, **kw):
+        runs.claim(root, tid, by, "claude", "oneshot", pid=os.getpid())
+        started.append(tid)
+        return {"run": runs.read(root, tid)["run"], "mode": "oneshot", "notes": []}
+
+    monkeypatch.setattr(runs, "start", fake)
+    sp = spaces.create(ws, "Launch", "human:tester")
+    limit = 3
+    for i in range(limit):
+        spaces.todo(ws, sp["id"], "human:tester", text=f"To-do {i}", stage="now")
+    items = [{"item": f"d{i + 1}"} for i in range(limit)]
+    spaces_work.run_now(ws, sp["id"], items, "human:tester")
+    assert len(started) == limit
+    tid = _waiting(ws, run, new_ticket)
+    assert run("space", "add", sp["id"], tid, "--by", "human:tester")[0] == 0
+    rel.inbox.append(_event(rel, ws, tid, "MKT-7", PEER))
+    assert run("relay", "inbox")[0] == 0
+    assert tid not in started
+    assert [x["ticket"] for x in spaces.load(ws, sp["id"])["line"]] == [tid]
 
 
 # ---------------------------------------------------------------- the watched side
@@ -491,3 +571,14 @@ def test_a_watcher_list_that_came_without_an_allow_sends_nothing(ws, run, rel, n
     _status(ws, tid, "review")
     run("relay", "inbox")
     assert _watch_texts(rel, to=OTHER) == []
+
+
+def test_a_loop_through_a_second_wait_is_refused(ws, run, rel, new_ticket):
+    """ORCH-4850: the check followed only the first of several waits."""
+    tid = new_ticket("Pricing page")
+    assert run("wait", tid, "--on", "ticket:SAL-2", "--workspace", "Contoso")[0] == 0
+    assert run("wait", tid, "--on", "ticket:OPS-61", "--workspace", "Marketing", "--also")[0] == 0
+    _allow(ws)
+    _watch_in(rel, _key(ws, tid))
+    assert run("relay", "inbox")[0] == 0
+    assert _watchers(ws, tid) == []

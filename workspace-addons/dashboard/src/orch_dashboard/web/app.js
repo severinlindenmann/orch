@@ -1296,7 +1296,7 @@ function dialog(title, cls = 'dialog', lock = '') {
   d.addEventListener('close', () => {
     const resolving = d.dataset.resolving === 'true';
     if (lock && !resolving) locks.delete(lock);
-    for (const [host, mounted] of mounts) if (d.contains(host)) { mounted.destroy(); mounts.delete(host); }
+    for (const [host, mounted] of mounts) if (d.contains(host)) leaveMount(host, mounted);  // an answer in its Undo window goes out first
     d.remove();
     if (!resolving) render();
     // The trigger is already focused (kit/overlay.js, ORCH-2060); only a trigger the render above replaced is found again
@@ -1476,6 +1476,8 @@ main.addEventListener('change', async event => {
   if (num) { await settingNumber(num); return; }
   const pick = event.target.closest('[data-setting-pick]');
   if (pick) { await settingChoice(pick); return; }
+  const queueSize = event.target.closest('[data-queue-size]');  // ORCH-5019: Merge queue card (pages/settings.js)
+  if (queueSize) { await mergeQueueSize(queueSize); return; }
   const quiet = event.target.closest('[data-quiet]');  // ORCH-4150: Notifications > Quiet hours
   if (quiet) { await settingQuiet(quiet); return; }
   const most = event.target.closest('[data-key="settings-live-max"]');
@@ -1483,7 +1485,7 @@ main.addEventListener('change', async event => {
     if (snapshot) return;
     const v = most.value === 'none' ? null : Number(most.value);
     const result = await settingsChoose('live', v, () => settingsSend('live.set', {max:v}, 'live'));
-    if (result?.ok) window.orch.toast(v ? 'Up to ' + v + ' helpers at once.' : 'No limit: any number of helpers at once.', 'ok');
+    if (result?.ok) window.orch.toast(v ? 'Never more than ' + v + ' helpers at once.' : 'No helper limit: as many helpers as needed may work at once.', 'ok');
     return;
   }
   const perm = event.target.closest('[data-settings-permissions]');
@@ -1593,6 +1595,7 @@ main.addEventListener('click', async event => {
   if (action === 'reviewer-set') { await reviewerSwitch(); return; }
   if (action === 'reviewer-kind') { await reviewerKindToggle(control); return; }
   if (action === 'release-merge-set') { await releaseMergeSwitch(); return; }
+  if (action === 'queue-check') { await mergeQueueCheck(control); return; }
   if (action === 'prepare-set') { await prepareSwitch(); return; }
   if (action.startsWith('people-')) { await peopleAction(action, control); return; }
   if (action === 'auto-reviewer-set') { await reviewSwitch('auto'); return; }

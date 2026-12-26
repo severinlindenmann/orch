@@ -798,7 +798,9 @@ function livePicGroups(pics) {
     } else if (widths.filter(Boolean).length >= 2) {
       sets.push({name:(name ? name[0].toUpperCase() + name.slice(1) + ' a' : 'A') + 't ' + widths.filter(Boolean).length + ' widths',
         sets:widths.filter(Boolean).map(w => ({label:LIVE_W[w], src:items.find(i => i.w === w).p.src}))});
-      rest.push(...items.filter(i => !i.w).map(i => i.p));
+      // a second picture of the same width (home-1280.png and home-1280.jpg) has no tab: it shows on its own
+      const tabbed = new Set(widths.filter(Boolean).map(w => items.find(i => i.w === w)));
+      rest.push(...items.filter(i => !tabbed.has(i)).map(i => i.p));
     } else rest.push(...items.map(i => i.p));
   }
   return {sets, rest};

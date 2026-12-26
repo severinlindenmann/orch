@@ -27,8 +27,10 @@
           "on": false,
           "by": null,
           "at": null,
+          "off_here": false,
           "workspace_off": false,
-          "workspace_off_at": null
+          "workspace_off_at": null,
+          "url": "https://relay.example.com/app"
         },
         "phones": 1,
         "pending": null,

@@ -282,6 +282,11 @@ def addon_on(root: Path, name: str) -> bool | None:
 
 def is_active(root: Path) -> bool | None:
     """Is this add-on turned on here? None = could not find out (keep running)."""
+    with contextlib.suppress(Exception):  # the listing below says what it can
+        from orch import addons
+
+        if addons.list_problem(root):  # a damaged add-on list reads as "off": not known (ORCH-5552)
+            return None
     return addon_on(root, "automation")
 
 
@@ -403,7 +408,10 @@ def run_start(
     if text:
         cmd += ["--text", text]
     try:
-        p = _run(cmd, cwd=root, capture_output=True, text=True, timeout=RUN_START_TIMEOUT)
+        p = _run(
+            cmd, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=RUN_START_TIMEOUT,
+        )  # fmt: skip
     except (OSError, subprocess.TimeoutExpired) as e:
         return {"result": "failed", "reason": f"orch could not be run ({e.__class__.__name__})"}
     finally:

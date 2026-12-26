@@ -1354,6 +1354,16 @@ def test_a_pass_that_cannot_have_its_turn_starts_nothing_and_says_so(ws, capsys,
     assert runs_started(ws) == ["t_wake2722"]
 
 
+def test_an_answer_on_a_closed_ticket_writes_nothing(ws):
+    """ORCH-4703: core refuses every write on a closed ticket, so the mark failed and was tried on every pass."""
+    q = {"id": "q1", "text": "x", "options": [], "kind": "automation:failure", "answer": "Leave it"}
+    add_ticket(ws, "t_closed01", status="done", questions=[q])
+    add_ticket(ws, "t_closed02", status="dropped", questions=[{**q, "answer": "Try again"}])
+    add_ticket(ws, "t_block001", status="blocked", questions=[q])
+    assert Scheduler(ws).tick(T(8)) == [] and runs_started(ws) == []
+    assert [c["args"][2] for c in calls(ws) if c["args"][:2] == ["ext", "set"]] == ["t_block001"]
+
+
 def test_every_pass_drops_kept_passwords_whose_time_is_over(ws, tmp_path, monkeypatch):
     """ORCH-4845: with no wait due and also while paused, nobody opening the chat."""
     from orch import chatkeys
@@ -1372,6 +1382,15 @@ def test_every_pass_drops_kept_passwords_whose_time_is_over(ws, tmp_path, monkey
     s.tick(datetime(2099, 1, 2, tzinfo=UTC))
     assert pw not in (store / f"{ref}.json").read_text()
     assert pw in (store / f"{kept}.json").read_text()
+
+
+def test_a_damaged_add_on_list_is_not_read_as_turned_off(tmp_path, monkeypatch):
+    from orch_automation import orchcli
+
+    (tmp_path / ".orch").mkdir()
+    (tmp_path / ".orch" / "addons.json").write_text('{"active": {"automa')
+    monkeypatch.setattr(orchcli, "addon_on", lambda root, name: False)  # what the listing answers then
+    assert orchcli.is_active(tmp_path) is None
 
 
 def test_a_full_disk_never_ends_the_loop(ws, monkeypatch):

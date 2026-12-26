@@ -83,7 +83,7 @@ def status(root: Path) -> dict:
     tid = tickets.manager_id(root)
     if tid is None:
         return {"ticket": None, "running": False, "attach": None}
-    return {"ticket": tid, "running": runs.running(root, tid), "attach": f"orch run attach {tid}"}
+    return {"ticket": tid, "running": runs.snapshot(root, tid).held, "attach": f"orch run attach {tid}"}
 
 
 def start(root: Path, by: str, fresh: bool = False, agent: str | None = None) -> dict:
@@ -92,7 +92,7 @@ def start(root: Path, by: str, fresh: bool = False, agent: str | None = None) ->
     Already running: nothing happens, unless fresh, which ends that one first.
     agent: the tool it starts on instead of the workspace's usual one (the New menu's Runs on, ORCH-1660)."""
     tid = tickets.ensure_manager(root, by)
-    was = runs.running(root, tid)
+    was = runs.snapshot(root, tid).held
     if was and not fresh:
         return {**status(root), "started": False, "fresh": False, "notes": []}
     if was:
@@ -104,5 +104,5 @@ def start(root: Path, by: str, fresh: bool = False, agent: str | None = None) ->
 def stop(root: Path) -> dict:
     """End the Manager's session (what was said stays readable; the next start is a new conversation)."""
     tid = tickets.manager_id(root)
-    stopped = bool(tid and runs.running(root, tid) and runs_live.stop(root, tid, hold=True))
+    stopped = bool(tid and runs.snapshot(root, tid).held and runs_live.stop(root, tid, hold=True))
     return {**status(root), "stopped": stopped}

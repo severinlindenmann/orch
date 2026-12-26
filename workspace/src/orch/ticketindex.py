@@ -312,6 +312,23 @@ def _read_index(root: Path) -> dict:
     return data["files"]
 
 
+_swept: set[str] = set()
+
+
+def _sweep_left(p: Path) -> None:
+    """Delete temp files a killed writer left next to the index (once per process and folder)."""
+    if str(p) in _swept:
+        return
+    from orch import procs
+
+    _swept.add(str(p))
+    cutoff = time.time() - procs.STALE_TMP_SECONDS
+    for old in p.parent.glob(f"{p.name}.*.tmp"):
+        with contextlib.suppress(OSError):
+            if old.stat().st_mtime < cutoff:
+                old.unlink()
+
+
 def _write_index(root: Path, files: dict) -> None:
     from orch import statefile
     from orch.errors import Refused
@@ -322,6 +339,7 @@ def _write_index(root: Path, files: dict) -> None:
         statefile.make_folder(root, p.parent)  # never the workspace itself: it may have been moved away
         tmp.write_text(json.dumps({"version": VERSION, "files": files}, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, p)  # never procs.replace: a reader holding the index on Windows must not stall a list
+        _sweep_left(p)
     except (OSError, Refused):
         pass  # best effort (a busy or read-only file): the next call reads the changed files again
     finally:

@@ -455,17 +455,11 @@ def _line(root: Path) -> list[str]:
 def _line_place(root: Path, tid: str, line: list[str]) -> dict:
     """Where a start stands in the line for a free helper place, why it waits, and whether something here
     starts it by itself: {at, of, why, watched}."""
-    why = None
-    with contextlib.suppress(Exception):
-        why = runs_live._held(root) or runs_live._line_limit(root, tid)
-        if not why and (hit := runs_live._full(root)):
-            why = f"{hit} helpers are working at once, the most you allowed"
-        if not why:
-            why = runs_live.line_hold(root, tid)  # ORCH-2502: a start no person made, held by orch itself
+    hold = runs_live.line_why(root, tid)
     return {
         "at": line.index(tid) + 1,
         "of": len(line),
-        "why": why or "a place is free now",
+        "why": hold.why if hold else "a place is free now",
         "watched": _background_runs(root),
     }
 
@@ -536,7 +530,7 @@ def status_of(root: Path, tid: str) -> tuple[dict, str]:
         else:
             text = f"No run is active for this ticket. Start one: orch run start {n}"
         return data, text
-    st = runs.state(rec)
+    st = runs.snapshot(root, rec=rec).state
     data = {"ticket": tid, "running": st == "alive", "state": st, "pending": waiting, "claim": rec}
     watch = runwatch.describe(root, tid, rec)  # waiting on / idle since: the stuck signal a monitor reads
     data.update(watch)
@@ -936,7 +930,7 @@ def dispatch(args, root: Path) -> bool:
     elif sub == "release":
         run_id = args.run or os.environ.get("ORCH_RUN")
         rec = runs.read(root, tid)
-        if rec and not run_id and isinstance(rec.get("pid"), int) and runs.state(rec) == "alive":
+        if rec and not run_id and isinstance(rec.get("pid"), int) and runs.snapshot(root, rec=rec).alive:
             raise Refused(
                 f"A helper process is working on {tid}. Only that run can release it (--run {rec['run']})."
             )

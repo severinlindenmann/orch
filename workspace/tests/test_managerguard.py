@@ -6,6 +6,7 @@ import sys
 import threading
 
 import pytest
+from fakes import helper_on
 
 from orch import (
     brake,
@@ -103,7 +104,7 @@ def test_the_older_switch_does_not_cover_a_reminder(room, monkeypatch):
     config.set_ready_low(room, "3")
     t = _todo(room)
     tickets.set_status(room, t["id"], "active", ME)
-    monkeypatch.setattr(runs, "running", lambda root, tid: True)
+    helper_on(monkeypatch, lambda root, tid: True)
     sent = []
     monkeypatch.setattr(runs_live, "send", lambda *a, **k: sent.append(a))
     assert _handle(room, _wish(t, "remind"))[0]["how"] == "asked" and sent == []
@@ -190,6 +191,28 @@ def test_the_record_is_forgotten_with_the_workspace():
 def test_another_workspace_or_no_record_gives_nothing(on, tmp_path):
     config._by_person_file().write_text("{broken", encoding="utf-8")
     assert not managerservice.is_on(on) and managercost.limit(on) == 0
+
+
+def test_a_switch_that_came_with_copied_files_does_not_count(on, tmp_path):
+    """Condition of release 108: On travels in config.toml, but the person's word stays with this workspace."""
+    from orch import ownpasses
+
+    assert ownpasses.wanted(on, "manager")
+    copy = tmp_path / "copy"
+    shutil.copytree(on, copy, symlinks=True)
+    assert config.file_switch(copy, "manager", "on", False) is True  # the copied file still says On
+    assert not config.manager_on(copy) and not managerservice.is_on(copy)
+    assert not ownpasses.wanted(copy, "manager")
+    managerservice.switch(copy, True, ME)  # a person says it there too: now it counts
+    assert config.manager_on(copy) and ownpasses.wanted(copy, "manager")
+
+
+def test_a_copy_on_another_computer_does_not_count(on, tmp_path, monkeypatch):
+    """The same folder path, another orch home: nobody turned it on there."""
+    from orch import addons, ownpasses
+
+    monkeypatch.setattr(addons, "home", lambda: tmp_path / "other-home")
+    assert not config.manager_on(on) and not ownpasses.wanted(on, "manager")
 
 
 def _anna(root):
@@ -279,7 +302,7 @@ def test_a_later_start_nobody_said_yes_to_stops_at_the_limit(room, monkeypatch):
     managercost.follow(room, t, "low", alone=False)
     managercost.follow(room, t, "low", alone=True)
     up = {t}
-    monkeypatch.setattr(runs, "running", lambda root, tid: tid in up)
+    helper_on(monkeypatch, lambda root, tid: tid in up)
     monkeypatch.setattr(runs_live, "stop", lambda root, tid, **k: up.discard(tid) or True)
     managercost.reserve(room, "low", 97.0)
     monkeypatch.setattr(managercost, "_costs", lambda root, tids: dict.fromkeys(tids, 5.0))
@@ -299,10 +322,10 @@ def test_nothing_in_the_workspace_gives_the_day_back(room):
 def test_a_helper_that_still_runs_keeps_its_room(room, monkeypatch):
     t = _todo(room)["id"]
     managercost.follow(room, t, "low", alone=True)
-    monkeypatch.setattr(runs, "running", lambda root, tid: tid == t)
+    helper_on(monkeypatch, lambda root, tid: tid == t)
     tickets.set_status(room, t, "review", ME)
     assert managercost.today(room)["held"] == 3.0
-    monkeypatch.setattr(runs, "running", lambda root, tid: False)
+    helper_on(monkeypatch, lambda root, tid: False)
     assert managercost.today(room)["held"] == 0
 
 

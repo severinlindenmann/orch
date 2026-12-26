@@ -295,7 +295,6 @@ def person(root: Path, cmd: str, body: dict) -> tuple[int, str]:
 SITES_BODY_MAX = 400 * 1024  # a pasted list of a few thousand addresses
 SITES_TICKETS_MAX = 50
 OPEN_MAX = 2048
-NOT_PERSONS = "Only a person changes the allowed sites."
 
 
 def _part(name: str):

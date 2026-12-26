@@ -168,7 +168,7 @@ def test_install_script_puts_addons_back():
 # Every add-on that once shipped in workspace-addons/ and was removed. Removing another one from the
 # repository: add its name here (test_every_removed_addon_is_listed fails until then); the tests below then
 # prove an install that still lists it updates and can remove it.
-REMOVED_ADDONS = ("dashboard-tester", "scheduler", "sheets")
+REMOVED_ADDONS = ("context", "dashboard-tester", "scheduler", "sheets")
 # Of those, the ones a release still ships: they keep a placeholder package in workspace-addons/<name>.
 PLACEHOLDERS = ("dashboard-tester",)
 
@@ -438,6 +438,123 @@ def test_the_project_step_turns_it_off(proj, run, github, uv_calls, tmp_path, mo
     assert "orch publish delete sheet-budget-a1b2c3" in out
     assert "sheets" not in addons.listed(proj)
     assert (proj / "sheets" / "budget.xlsx").is_file()
+
+
+# ORCH-4745: Context left orch (22 Dec). Its saved items are mails and notes, often private: they stay on
+# disk and must not show up in git once the add-on, which asked for its own ignore line, is gone.
+
+
+@pytest.mark.parametrize("own_line", [True, False], ids=["its-own-ignore-line", "only-the-core-lines"])
+def test_update_turns_context_off_and_its_items_stay_on_disk_and_out_of_git(
+    proj,
+    run,  # noqa: F811
+    github,
+    uv_calls,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+    own_line,
+):
+    import subprocess
+
+    from orch import harness, skills
+
+    def git(*args):
+        r = subprocess.run(["git", *args], cwd=proj, capture_output=True, text=True, check=False)
+        return r.returncode, r.stdout
+
+    assert git("init", "-q")[0] == 0
+    monkeypatch.setattr(addons, "_entry_points", lambda: {})
+    assert run("init")[0] == 0
+    src = tmp_path.parent / f"{tmp_path.name}_old" / "orch-context"
+    src.mkdir(parents=True)
+    (src / "SKILL.md").write_text("---\nname: orch-context\ndescription: d\n---\nbody\n", encoding="utf-8")
+    skills.install_skill(proj, "orch-context", src)
+    skills.set_block(proj, "context", "## orch-context\nRead the skill.\n", addon=True)
+    addons._save_active(proj, {"context": {"version": "0.1.0"}})
+    addons.record_consent(proj, "context")
+    if own_line:
+        assert harness.exclude_set(proj, "addon-context", [".orch/addons/context/"])
+    item = proj / ".orch" / "addons" / "context" / "cx_7k3f9q2m4a.md"
+    item.parent.mkdir(parents=True)
+    text = b"---\nid: cx_7k3f9q2m4a\nkind: mail\n---\nThe person's own mail\n"
+    item.write_bytes(text)
+    _write_registry([OLD[0]])
+
+    code, out, err = run("update", "--project-only")
+    assert code == 0, err
+    assert "The context add-on is no longer part of orch and was turned off here." in out
+    assert "context" not in addons.listed(proj) and not addons.consented(proj, "context")
+    assert not (proj / ".orch" / "harness" / "skills" / "orch-context").exists()
+    assert "orch-context" not in harness.combined(proj)
+
+    assert item.read_bytes() == text
+    rel = item.relative_to(proj).as_posix()
+    assert git("check-ignore", "-q", rel)[0] == 0
+    (proj / "seen.txt").write_text("x", encoding="utf-8")  # control: git does list a plain new file
+    status = git("status", "--porcelain", "--untracked-files=all")[1]
+    assert "seen.txt" in status and "addons/context" not in status
+    assert git("add", "-A")[0] == 0
+    assert "addons/context" not in git("ls-files")[1]
+
+
+def test_add_records_an_addon_from_a_shared_install(proj, run, tmp_path, monkeypatch, uv_calls):  # noqa: F811
+    """Fleet: one read-only orch for every user of a server, add-ons already in it. A user's own orch folder
+    has
+    no record of them; adding one records and turns it on, with no reinstall (which would be refused)."""
+    folder = make_addon(tmp_path / "pkgs", name="dashboard")
+    monkeypatch.setattr(addons, "_entry_points", lambda: {"dashboard": "orch_dashboard"})
+    monkeypatch.setattr(addons, "_reinstall_plan", lambda: None)
+    monkeypatch.setattr(addons, "_reinstall_anywhere", lambda: False)
+    _write_registry([])
+    sys.path.insert(0, str(folder / "src"))
+    try:
+        code, out, err = run("addon", "add", "dashboard", "--yes")
+    finally:
+        sys.path.remove(str(folder / "src"))
+    assert code == 0, err
+    assert uv_calls == []
+    assert addons.installed_names() == ["dashboard"]
+    assert "dashboard" in addons.active(proj)
+
+
+def test_shared_install_without_the_addon_still_refuses(proj, run, monkeypatch, uv_calls):  # noqa: F811
+    monkeypatch.setattr(addons, "_entry_points", lambda: {})
+    monkeypatch.setattr(addons, "_reinstall_plan", lambda: None)
+    monkeypatch.setattr(addons, "_reinstall_anywhere", lambda: False)
+    _write_registry([])
+    code, out, err = run("addon", "add", "dashboard", "--yes")
+    assert code != 0 and "not running from its tool folder" in err
+    assert uv_calls == []
+
+
+def test_add_records_an_addon_from_a_read_only_tool_env(proj, run, tmp_path, monkeypatch, uv_calls):  # noqa: F811
+    """A fleet server's shared orch has no installer record, so it reads as a normal install; it is still
+    shared when this user may not write to it: the add-on is recorded, never reinstalled (Debian 13 VM)."""
+    folder = make_addon(tmp_path / "pkgs", name="dashboard")
+    monkeypatch.setattr(addons, "_entry_points", lambda: {"dashboard": "orch_dashboard"})
+    monkeypatch.setattr(addons, "_reinstall_plan", lambda: {"kind": "normal", "env": tmp_path, "pin": "/"})
+    monkeypatch.setattr(addons, "_tool_env_writable", lambda: False)
+    monkeypatch.setattr(addons, "_reinstall_anywhere", lambda: False)
+    _write_registry([])
+    sys.path.insert(0, str(folder / "src"))
+    try:
+        code, out, err = run("addon", "add", "dashboard", "--yes")
+    finally:
+        sys.path.remove(str(folder / "src"))
+    assert code == 0, err
+    assert uv_calls == []
+    assert "dashboard" in addons.active(proj)
+
+
+def test_read_only_tool_env_without_the_addon_says_who_adds_it(proj, run, tmp_path, monkeypatch, uv_calls):  # noqa: F811
+    monkeypatch.setattr(addons, "_entry_points", lambda: {})
+    monkeypatch.setattr(addons, "_reinstall_plan", lambda: {"kind": "normal", "env": tmp_path, "pin": "/"})
+    monkeypatch.setattr(addons, "_tool_env_writable", lambda: False)
+    monkeypatch.setattr(addons, "_reinstall_anywhere", lambda: False)
+    _write_registry([])
+    code, out, err = run("addon", "add", "dashboard", "--yes")
+    assert code != 0 and "only its admin can add it" in err
+    assert uv_calls == []
 
 
 # ---------------------------------------------------------------- a Built in add-on stays (ORCH-5452)

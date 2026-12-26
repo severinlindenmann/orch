@@ -1198,10 +1198,3 @@ def args_root(args) -> Path:
     """The root a CLI command runs in (cli.run sets args.orch_root), looked up when a caller set none."""
     root = getattr(args, "orch_root", None)
     return Path(root) if root is not None else here()
-
-
-def ticket_root(path) -> Path | None:
-    """The workspace a ticket file belongs to (<root>/.orch/tickets/<id>.json), for readers that only hold a
-    path."""
-    p = Path(path)
-    return p.parent.parent.parent if p.parent.name == "tickets" and p.parent.parent.name == ".orch" else None

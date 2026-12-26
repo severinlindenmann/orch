@@ -161,8 +161,20 @@ function resultsItems(t, files, withOwn = false) {
 // A unified diff: the files it changes with lines added and taken out
 function resultsDiffFiles(text) {
   const files = [];
-  let cur = null;
+  let cur = null, left = 0, right = 0;  // lines the open hunk still holds: of the old file, of the new one
   for (const line of String(text || '').split('\n')) {
+    // ORCH-5010: inside a hunk every line is a line of the change, whatever it starts with: a removed "-- comment"
+    // reads "--- comment" and an added "++ x" reads "+++ x", and neither is the name of a file
+    if (left > 0 || right > 0) {
+      const c = line[0];
+      if (c === '+') { right--; if (cur) cur[1]++; continue; }
+      if (c === '-') { left--; if (cur) cur[2]++; continue; }
+      if (c === '\\') continue;  // "\ No newline at end of file"
+      if (c === ' ' || line === '') { left--; right--; continue; }
+      left = right = 0;  // anything else: the hunk was cut short
+    }
+    const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
+    if (hunk) { left = hunk[1] == null ? 1 : +hunk[1]; right = hunk[2] == null ? 1 : +hunk[2]; continue; }
     const old = /^--- (?:a\/)?(.+)$/.exec(line);
     if (old) { cur = null; files.from = old[1].trim(); continue; }
     const m = /^\+\+\+ (?:b\/)?(.+)$/.exec(line);

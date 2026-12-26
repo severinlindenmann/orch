@@ -10,7 +10,8 @@
 // --- the model (plain data, tested in tests/live_end.test.js) ---
 const LIVE_END_KINDS = ['empty', 'chat', 'terminal', 'manager'];
 // A helper whose screen says its login changed or ran out: it stopped and waits for a new login.
-const LIVE_END_LOGIN = /\/login\b|login (?:has )?(?:changed|expired)|not logged in|invalid api key|please (?:log in|sign in)/i;
+// ORCH-5010: /login is the tool's own command, never part of a file name or an address (web/login.js, /login/page.tsx)
+const LIVE_END_LOGIN = /(?:^|[^\w\/.-])\/login(?!\.?[\w\/-])|login (?:has )?(?:changed|expired)|not logged in|invalid api key|please (?:log in|sign in)/i;
 function liveEndLogin(lines) {
   return (Array.isArray(lines) ? lines : []).slice(-8).some(l => LIVE_END_LOGIN.test(String(l || '')));
 }

@@ -1985,6 +1985,14 @@ def _unreadable(what: str, verb: str, root: Path | None) -> Refused:
     return Refused(f"orch could not compare the {what} with your saved keys, so nothing was {verb}: {why}")
 
 
+def _unchecked(what: str, verb: str) -> Refused:
+    """The check itself could not run. Marked (`unchecked`), so a caller that keeps what it could not send
+    (the relay outbox) can tell "nothing was looked at, try again" from a secret that was found."""
+    err = Refused(f"orch could not check the {what} for secrets, so nothing was {verb}. Try again.")
+    err.unchecked = True
+    return err
+
+
 def _first_hit(found: list[dict]) -> dict | None:
     """A real hit before "keys unreadable": removing it is the first thing to do."""
     return next((f for f in found if f["kind"] != "keys-unreadable"), found[0] if found else None)
@@ -2011,9 +2019,7 @@ def refuse_if_secret_in(
     try:
         found = find("\n".join(parts), root, strict=strict, shape=True)
     except Exception:  # noqa: BLE001 - a scan that cannot run is never a pass
-        raise Refused(
-            f"orch could not check the {what} for secrets, so nothing was {verb}. Try again."
-        ) from None
+        raise _unchecked(what, verb) from None
     first = _first_hit(found)
     if first is None:
         return
@@ -2376,9 +2382,7 @@ def refuse_if_secret(
             f"{verb}. Unpack it and try again with the files inside."
         ) from None
     except Exception:  # noqa: BLE001 - a scan that cannot run is never a pass
-        raise Refused(
-            f"orch could not check the {what} for secrets, so nothing was {verb}. Try again."
-        ) from None
+        raise _unchecked(what, verb) from None
     first = _first_hit(found)
     if first is not None and first["kind"] == "keys-unreadable":
         raise _unreadable(what, verb, root)

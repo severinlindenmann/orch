@@ -301,15 +301,17 @@ def test_nudge_is_caught_in_any_case_and_in_the_documentation_pages():
 # also when its row is about the phone (ORCH-6151). Listed here so that shows in the light set, not in a queue group.
 PAGE_WIDE = """
 a warning box, about N min, Accept all, Add reference, Agent, Approval, Approve, Approved, Artifact,
-At its stop, Batch, Bot, Bulk close, Bundle, Cancelled, Check result, CLI, Connector, Contacts, Cookies,
+At its stop, Batch, Bot, Budget cap, Budget for this workspace, Bulk close, Bundle, Cancelled, Check result, CLI, Connector, Contacts, Cookies,
 Credential, Cron, Deleted, Disable, Dismiss, Draft, Drop box, Ends in, Expired, Expires, Follow, Helper access,
-Hidden, Human, Human review needed, Idle, Ignore, Inbox for Needs you, Integration, Issue, Job, Kill switch,
+Helpers at once, Hidden, Human, Human review needed, Idle, Ignore, Inbox for Needs you, Integration, Issue, Job, Kill switch,
 Launcher, Lease, Limit, Log in again, Logged out, Login ended, Logins and keys, Maybe, Memory, Muted, Mutex,
 Needs renewing, Node, Not answering, Nudge, Offline, On hold, Open a terminal, Open the session, Peer, Pending,
-Phone link, Ping, Plugin, Poke, Profile, Projects, Proof, Proposal, Quiet, Re-authenticate, Recommended,
+Phone link, Ping, Plugin, Poke, Prepare new tickets right away, Prepare tickets when I save,
+Profile, Projects, Proof, Proposal, Quiet, Re-authenticate, Recommended,
 Reference, References, Regarding, Reject, Remember me, Remind me, Renew key, Request, Result to check, Retry,
 Rotate, Safe key entry, Schedule, Scheduler, Semaphore, Session, Shared, Shared pages, Sign, Sign-off,
-Signature, signed, Signed, Skip, Skipped, Snoozed, Stop, Stop all, Stopped working, Stuck, Subject, Subscribe,
+Signature, signed, Signed, Skip, Skipped, Snoozed, Start waiting tickets by budget,
+Stop, Stop all, Stopped working, Stuck, Subject, Subscribe,
 Subtask, Switches at, Target, Tip, Todo, Token, Unknown, Vault, Withdrawn, Working well,
 """
 

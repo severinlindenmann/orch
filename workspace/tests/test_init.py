@@ -482,6 +482,24 @@ def test_recommended_also_turns_on_shipped_addons_that_are_not_installed(proj, m
     assert init.recommended(proj, yes=True) == ["dash"] and seen == ["dash"]
 
 
+@pytest.mark.real_bundle
+def test_recommended_reads_the_list_in_the_package_not_the_repo(proj, monkeypatch, capsys):
+    """ORCH-4633: a first `orch init --recommended` fetched the repo once per shipped add-on, about a minute
+    with nothing on the screen. The list comes with orch, and one line says that it installs."""
+    from orch import addons, init
+
+    monkeypatch.setattr(addons, "listing", lambda root: [])
+    monkeypatch.setattr(addons, "discover", lambda: {})
+    monkeypatch.setattr(addons, "_is_local", lambda r: False)
+    monkeypatch.setattr(addons, "preview_builtin", lambda n: pytest.fail(f"fetched {n} to look at it"))
+    seen = []
+    monkeypatch.setattr(addons, "add", lambda root, n, yes=False: seen.append(n))
+    names = ["automation", "dashboard", "focus", "lessons", "monitor"]
+    assert init.recommended(proj, yes=True) == names and seen == names
+    out, err = capsys.readouterr()
+    assert "Installing automation, dashboard, focus, lessons, monitor" in err and out == ""
+
+
 def test_shipped_recommended_reads_the_local_source_manifests(monkeypatch):
     from pathlib import Path
 
