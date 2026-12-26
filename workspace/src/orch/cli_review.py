@@ -783,6 +783,7 @@ def ask_card(args, root: Path, tid: str, by: str, *, from_ticket: str | None = N
         suggest or args.recommend,
         by,
         action=action,
+        check=getattr(args, "check", None),  # ORCH-5881: a card belongs to a step like a plain question
         card=card,
         shown=shown,
         group=getattr(args, "group", None),
