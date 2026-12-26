@@ -69,7 +69,8 @@ merges, so sync holds a changed block until a person allows it.
 
 - `overlap` (true/false, default true, ORCH-432): while a group's checks run, the next group is built on top of it and
   checked at the same time; it merges only after the group before it merged, and when that one does not, its pull
-  requests go back to the front of the line without a try used. `false`: one group at a time.
+  requests go back to the front of the line without a try used. Red by itself on top of a group that merged, it is
+  split like any red group; a group of one leaves the queue (ORCH-4833). `false`: one group at a time.
 
 - `group_check` (`github`, `shadow` or `local`, default `github`, ORCH-1124): how a queue group is checked.
   `github`: GitHub's checks of the group pull request. `shadow`: the same, and the local check runs next to it on the

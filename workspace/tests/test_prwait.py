@@ -976,6 +976,18 @@ def test_one_empty_answer_after_the_checks_were_seen_is_not_no_checks():
     assert not v.green and not v.unknown and "build FAILURE" in v.why
 
 
+def test_one_empty_answer_past_the_hour_does_not_end_the_wait_for_a_machine():
+    """ORCH-4786 with ORCH-5099: the wait for a machine goes on when one look past the hour is dropped."""
+    done = [_c("lint", "SUCCESS")]
+    waiting = [*done, _c("smoke (macos-15)", "QUEUED") | {"bucket": "pending"}]
+    end = [*done, _c("smoke (macos-15)", "SUCCESS")]
+    polls = [waiting] * 65 + [[]] + [waiting] * 5 + [end]
+    src = prwait.Replay({"repo": "acme/app", "isDraft": False, "required": [], "polls": polls})
+    v = prwait.wait(src, queue=True)
+    assert v.green, v.why
+    assert src.t > prwait.TIMEOUT_SECS
+
+
 def test_checks_that_never_come_back_end_at_the_time_limit_as_unknown():
     src = _seen_then_lost(500, "SUCCESS")
     v = prwait.wait(src)
