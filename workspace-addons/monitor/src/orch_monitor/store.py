@@ -133,7 +133,7 @@ def save_now(root: Path, doc: dict) -> None:
 def touch_alive(root: Path) -> None:
     """ORCH-3906: the core counts the Monitor as running while .orch/run/monitor/alive is fresh, also a loop that
     `orch start` did not register (started by hand)."""
-    from . import runfiles
+    from orch import runfiles
 
     with contextlib.suppress(OSError, RuntimeError):
         p = runfiles.run_dir(Path(root), "monitor") / "alive"

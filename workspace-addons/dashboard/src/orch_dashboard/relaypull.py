@@ -97,12 +97,15 @@ class Puller:
         return True
 
 
-def start(root: Path, orch_bin: str, open_at, arrived) -> threading.Thread:
+def start(
+    root: Path, orch_bin: str, open_at, arrived, stop: threading.Event | None = None
+) -> threading.Thread:
     puller = Puller(root, orch_bin, open_at, arrived)
 
+    stop = stop or threading.Event()
+
     def loop():
-        while True:
-            time.sleep(LOOK)
+        while not stop.wait(LOOK):
             try:
                 puller.step()
             except Exception:  # noqa: BLE001, S110 - a broken fetch must never end the thread

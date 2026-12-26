@@ -12,8 +12,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from orch import runfiles
 
-from orch_personal import cli, runfiles, service
+from orch_personal import cli, service
 
 NONCE = "ab" * 16
 
@@ -46,147 +47,6 @@ def _gone(pid):
             return True
         time.sleep(0.1)
     return False
-
-
-# --- runfiles -------------------------------------------------------------------------------------------------
-
-
-def test_run_dir_is_private_in_a_path_with_spaces_and_umlauts(odd):
-    d = runfiles.run_dir(odd, "personal")
-    assert d == odd / ".orch" / "run" / "personal" and d.is_dir()
-    if os.name != "nt":
-        assert (d.stat().st_mode & 0o777) == 0o700
-    assert runfiles.run_dir(odd, "personal") == d  # a second call keeps the folder
-
-
-@pytest.mark.skipif(os.name == "nt", reason="symlinks need rights on Windows")
-@pytest.mark.parametrize("which", [".orch/run", ".orch/run/personal"])
-def test_run_dir_refuses_a_link(odd, tmp_path, which):
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    link = odd / which
-    link.parent.mkdir(parents=True, exist_ok=True)
-    link.symlink_to(elsewhere, target_is_directory=True)
-    with pytest.raises(RuntimeError, match="symbolic link"):
-        runfiles.run_dir(odd, "personal")
-    assert list(elsewhere.iterdir()) == []
-
-
-def test_run_dir_refuses_a_file_in_its_place(odd):
-    (odd / ".orch" / "run").write_text("x")
-    with pytest.raises(RuntimeError, match="is not a folder"):
-        runfiles.run_dir(odd, "personal")
-
-
-def test_private_folders_only_inside_this_workspaces_orch(tmp_path, odd):
-    other = tmp_path / "other ws"
-    (other / ".orch").mkdir(parents=True)
-    assert runfiles.in_orch_area(odd / ".orch" / "run")
-    assert runfiles.in_orch_area(odd / ".ORCH" / "x") == (os.path.normcase("A") == "a")  # casefold on Windows
-    assert not runfiles.in_orch_area(odd / "plain")  # no .orch in the path at all
-    assert not runfiles.in_orch_area(other / ".orch" / "run", root=odd)  # another workspace's .orch
-    with pytest.raises(RuntimeError, match="will not change its rights"):
-        runfiles.mkdir_private(odd / "run", odd)
-    assert not (odd / "run").exists()
-    with pytest.raises(RuntimeError, match="will not change its rights"):
-        runfiles.check_orch_area(odd, odd)  # the workspace root itself: never
-
-
-def test_grant_user_refuses_a_swapped_in_file(odd, monkeypatch):
-    calls = []
-    monkeypatch.setattr(runfiles, "user_sid", lambda: "S-1-5-21-1")
-    monkeypatch.setattr(runfiles, "_run", lambda cmd, **kw: calls.append(cmd))
-    runfiles.grant_user(odd / ".orch" / "gone", odd)  # vanished before the grant: nothing to do
-    (odd / ".orch" / "f").write_text("x")
-    with pytest.raises(RuntimeError, match="not a plain folder"):
-        runfiles.grant_user(odd / ".orch" / "f", odd)
-    assert calls == []
-    runfiles.grant_user(odd / ".orch", odd)
-    assert calls and calls[0][1] == str(odd / ".orch") and calls[0][-1] == "/L"
-
-
-def test_read_json_takes_only_a_plain_json_object(odd, tmp_path):
-    d = runfiles.run_dir(odd, "personal")
-    assert runfiles.read_json(d / "missing.json") is None
-    assert runfiles.read_json(d) is None  # a folder
-    for i, body in enumerate((b"", b"[1, 2]", b"not json", b"\xff\xfe", b'"text"')):
-        (d / f"{i}.json").write_bytes(body)
-        assert runfiles.read_json(d / f"{i}.json") is None
-    (d / "ok.json").write_text('{"pid": 42}')
-    assert runfiles.read_json(d / "ok.json") == {"pid": 42}
-    if os.name != "nt":
-        (d / "link.json").symlink_to(d / "ok.json")
-        assert runfiles.read_json(d / "link.json") is None
-
-
-@pytest.mark.skipif(os.name == "nt", reason="symlinks need rights on Windows")
-def test_write_json_replaces_a_link_and_open_append_refuses_one(odd, tmp_path):
-    victim = tmp_path / "victim.txt"
-    victim.write_text("keep me")
-    d = runfiles.run_dir(odd, "personal")
-    (d / "server.json").symlink_to(victim)
-    runfiles.write_json(d / "server.json", {"pid": 7})
-    assert victim.read_text() == "keep me" and not (d / "server.json").is_symlink()
-    assert json.loads((d / "server.json").read_text()) == {"pid": 7}
-    (d / "server.log").symlink_to(victim)
-    with pytest.raises(RuntimeError, match="symbolic link"):
-        runfiles.open_append(d / "server.log")
-    runfiles.remove(d / "server.log")
-    assert victim.read_text() == "keep me" and not (d / "server.log").exists()
-    runfiles.remove(d / "server.log")  # already gone: no error
-
-
-def test_write_json_leaves_no_temp_file_when_it_fails(odd):
-    d = runfiles.run_dir(odd, "personal")
-    with pytest.raises(TypeError):
-        runfiles.write_json(d / "server.json", {"bad": object()})
-    assert list(d.iterdir()) == []
-
-
-def test_posix_denied_message_names_the_folder(tmp_path, monkeypatch):
-    monkeypatch.setattr(runfiles, "WINDOWS", False)
-    e = runfiles._denied(tmp_path / "Ordner ä", PermissionError(13, "denied"))
-    assert "Ordner ä" in str(e) and "not writable" in str(e)
-    assert runfiles.system_icacls().lower().endswith("icacls.exe")
-
-
-@pytest.mark.parametrize("pid", [None, "123", True, 0, 1, -5, 2**31, 1.5])
-def test_no_pid_from_a_file_counts_unless_it_is_a_real_one(pid):
-    assert not runfiles.valid_pid(pid)
-    assert not runfiles.alive(pid)
-    assert runfiles.proc_start(pid) is None
-
-
-def test_alive_and_identity_of_this_process():
-    me = os.getpid()
-    assert runfiles.alive(me)
-    assert runfiles.proc_start(me)
-    if os.name != "nt":
-        assert "python" in runfiles.command(me).lower() or "pytest" in runfiles.command(me).lower()
-
-
-def test_ps_failure_means_unknown(monkeypatch):
-    def boom(*a, **k):
-        raise subprocess.TimeoutExpired("ps", 5)
-
-    monkeypatch.setattr(runfiles, "_run", boom)
-    if os.name != "nt":
-        assert runfiles.proc_start(os.getpid()) is None
-        assert runfiles.command(os.getpid()) == ""
-    seen = {}
-    monkeypatch.setattr(runfiles, "_run", lambda cmd, **kw: seen.update(kw) or SimpleNamespace(stdout="  \n"))
-    if os.name != "nt":
-        assert runfiles.proc_start(os.getpid()) is None  # empty answer: unknown, never ""
-        assert seen["env"]["LC_ALL"] == "C"  # the English date on a Mac set to German too
-
-
-def test_runs_args_matches_a_folder_with_spaces_exactly(odd):
-    root = str(odd.resolve())
-    args = ["-m", "orch_personal", "--dir", root, "serve"]
-    assert runfiles.runs_args(f"/usr/bin/python3 -P -m orch_personal --dir {root} serve --port 8433", args)
-    assert runfiles.runs_args(f"python -m orch_personal --dir {root} serve", args)
-    assert not runfiles.runs_args(f"python -m orch_personal --dir {root} 2 serve", args)
-    assert not runfiles.runs_args(f"python -m orch_personal --dir {root}x serve", args)
 
 
 # --- service --------------------------------------------------------------------------------------------------

@@ -1,5 +1,5 @@
 """ORCH-3845: on Windows a reader that has a file open makes the rename over it fail for a moment
-(PermissionError). The Skills page's file save and the run files wait for the reader instead of crashing."""
+(PermissionError). The Skills page's file save waits for the reader instead of crashing."""
 
 import json
 import os
@@ -8,7 +8,7 @@ import pytest
 from orch import procs
 from test_edit import _item, _names, _save
 
-from orch_skills import changes, edit, runfiles
+from orch_skills import changes, edit
 
 
 @pytest.fixture
@@ -38,20 +38,6 @@ def test_save_waits_for_a_reader(ws, held):
     assert res["changed"] is True
     assert (ws / "AGENTS.md").read_text() == "# Workspace rules\nNew rule.\n"
     assert not [f for f in ws.iterdir() if f.name.endswith(".tmp")]
-
-
-def test_run_file_waits_for_a_reader(tmp_path, held):
-    held["left"] = 5
-    runfiles.write_json(tmp_path / "pid.json", {"pid": 7})
-    assert json.loads((tmp_path / "pid.json").read_text(encoding="utf-8")) == {"pid": 7}
-    assert [f.name for f in tmp_path.iterdir()] == ["pid.json"]
-
-
-def test_run_file_gives_up_and_leaves_no_temp_file(tmp_path, held):
-    held["left"] = 10**9
-    with pytest.raises(PermissionError):
-        runfiles.write_json(tmp_path / "pid.json", {"pid": 7})
-    assert list(tmp_path.iterdir()) == []
 
 
 def _seen(ws):

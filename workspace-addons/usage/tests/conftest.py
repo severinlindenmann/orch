@@ -12,7 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _orch_test_guard import check_real_home, isolated_orch_home  # noqa: F401
 
 HERE = Path(__file__).parent
-sys.path.insert(0, str(HERE.parents[2] / "workspace" / "src"))
+CORE_SRC = str(HERE.parents[2] / "workspace" / "src")
+sys.path.insert(0, CORE_SRC)
+# a started `python -m orch_usage` finds it the same way (orch.runfiles, ORCH-4756)
+os.environ["PYTHONPATH"] = os.pathsep.join(p for p in (CORE_SRC, os.environ.get("PYTHONPATH")) if p)
 # imported now, so isolated_orch_home fakes its real home: Usage keeps its files in the test's tool home (ORCH-943)
 import orch.addons  # noqa: F401
 

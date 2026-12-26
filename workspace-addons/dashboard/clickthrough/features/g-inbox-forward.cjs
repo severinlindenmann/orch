@@ -52,6 +52,9 @@ module.exports = {
     await act('inbox.forward', () => win.getByRole('button', { name: 'Send', exact: true }).click());
     await reload();
     must(await other.count() === 0, 'the drop is still here although it was to be deleted');
+    // the sent one stays in the Inbox, and Inbox items are not put back after a click-through: g-inbox counts them
+    python(['from pathlib import Path', 'from orch import inbox_drop',
+      `inbox_drop.delete(Path.cwd(), [${JSON.stringify(seeded.proposed)}], by="human:you")`].join('\n'));
     orchAsPerson('addon', 'remove', 'relay');
   },
 };

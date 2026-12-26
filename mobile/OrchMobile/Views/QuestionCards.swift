@@ -76,7 +76,11 @@ struct QuestionCard: View, Equatable {
     }
 
     private func questionText(_ q: Question) -> some View {
-        let text = q.message.body.text
+        // ORCH-6261: a request card says their words; what the choices do stands on the tiles
+        let request = q.message.body.requestCard
+        let text = request.map { card in
+            card.isAnswer ? q.message.body.text : [card.title, card.said.map { "\"\($0)\"" }, card.more].compactMap { $0 }.joined(separator: "\n\n")
+        } ?? q.message.body.text
         let attachments = cardTicket(q)?.view?.attachments ?? []
         let attributed = ArtifactMentions.attributed(text, attachments: attachments)
         return Text(attributed).themeFont(17).fixedSize(horizontal: false, vertical: true)
@@ -102,6 +106,9 @@ struct QuestionCard: View, Equatable {
                     .padding(.horizontal, 16).frame(minHeight: 44)
                     .foregroundStyle(Theme.brand).background(Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
             }.accessibilityIdentifier("question-reply").disabled(model.pendingAnswers[q.id] != nil)
+        } else if let card = q.message.body.requestCard {
+            WorkspaceRequestTiles(options: q.message.body.options.map { ($0, $0) }, card: card,
+                                  disabled: model.pendingAnswers[q.id] != nil) { model.chooseAnswer(q, $0) }
         } else if q.isAllow {
             allowButtons(q)
         } else if previews.count == 1, let option = previews.first, let id = q.previewId(for: option) {
@@ -142,7 +149,7 @@ struct QuestionCard: View, Equatable {
     @ViewBuilder private func ownWaysOut(_ q: Question) -> some View {
         if !isStale, item.answer == nil, ConversationRules.showsWriteOwn(q) {
             Button { onWriteOwn(q) } label: {
-                Text("Write your own").themeFont(15).foregroundStyle(Theme.brand)
+                Text(q.message.body.requestCard == nil ? "Write your own" : "Change").themeFont(15).foregroundStyle(Theme.brand)
                     .frame(minHeight: 44)
             }.buttonStyle(.plain).accessibilityIdentifier("question-write-own")
                 .disabled(model.pendingAnswers[q.id] != nil)
@@ -360,6 +367,7 @@ enum QuestionCardRules {
     static func showsDiscard(_ q: Question) -> Bool {
         isTicketQuestion(q.message.body.questionId) && q.message.ticket != nil && !q.isAllow && !q.isMakeTicket && !q.isReview
             && q.message.body.digest == nil
+            && q.message.body.requestCard == nil   // ORCH-6261: Decline is the way to say no
     }
 
     /// What a button reads for an option: the allow wording for permissions, otherwise `optionText` among the card's options.

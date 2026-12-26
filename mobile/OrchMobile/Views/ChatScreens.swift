@@ -77,6 +77,7 @@ enum ConversationRules {
 
     static func showsWriteOwn(_ q: Question) -> Bool {
         !q.isMakeTicket && !q.isAllow && !q.message.body.options.isEmpty
+            && q.message.body.requestCard?.isAnswer != false   // ORCH-6261: "Answer only" is its own tile
     }
 
     /// The General "<ws> is working…" line ends this long after the last working, even with no new message.

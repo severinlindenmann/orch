@@ -426,6 +426,7 @@ def test_several_tickets_opened_in_a_row_are_answered_by_one_wait(proj, run, new
 KINDS = {
     "offer.pdf": b"%PDF-1.7\n1 0 obj\n\xff\xfe",
     "walk.mp4": b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom\xff\xfe\x00",
+    "walk.webm": b"\x1aE\xdf\xa3\x9fB\x86\x81\x01B\x82\x84webmB\x87\x81\x04\xff\xfe\x00",
     "memo.m4a": b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00M4A \xff\xfe\x00",
     "song.mp3": b"ID3\x04\x00\x00\x00\x00\x00\x00\xff\xfb\x90\x00",
     "prices.xlsx": b"PK\x05\x06" + b"\x00" * 18,
@@ -576,13 +577,21 @@ def test_a_key_under_another_name_stays_on_the_computer(proj, new_ticket, conn):
     """Only what the extension says goes: a raw key called slides or a key store called PDF is neither."""
     tid = new_ticket("Names")
     der = b"\x30\x82\x04\xa3\x02\x01\x00\x02\x82\x01\x01\x00\xff\xfe" + bytes(range(256))
-    for i, name in enumerate(("server.key", "cert.pdf", "store.zip", "memo.mp3", "walk.mp4", "shot.heic")):
+    names = ("server.key", "cert.pdf", "store.zip", "memo.mp3", "walk.mp4", "walk.webm", "shot.heic")
+    for i, name in enumerate(names):
         artifact(proj, tid, name, der)
         phone_view.sync_open(proj)
         page = tap(proj, conn, tid, name, f"m_{i}")
         assert next(a["why"] for a in page["away"] if a["name"] == name) == "unreadable", name
         assert page["attachments"] == [], name
     assert conn.blobs == {}
+
+
+def test_only_a_webm_goes_under_the_webm_name():
+    """The EBML start alone is not enough: a Matroska file called .webm stays."""
+    matroska = KINDS["walk.webm"].replace(b"\x84webm", b"\x88matroska")
+    assert phone_view._own_kind(KINDS["walk.webm"], "walk.webm")
+    assert not phone_view._own_kind(matroska, "walk.webm")
 
 
 def test_a_fetched_video_is_checked_once_not_for_every_page(proj, new_ticket, conn, monkeypatch):

@@ -99,36 +99,8 @@ function addonPropertyRows(t) {
 const KEY = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const safeHref = url => { try { const u = new URL(url); return /^https?:$/.test(u.protocol) ? u.href : null; } catch (_) { return null; } };
 const webLinks = t => array(t.refs).filter(l => l && typeof l.url === 'string' && /^https?:\/\/[^\s<>"'`]+$/i.test(l.url) && l.view && typeof l.view === 'object' && safeHref(l.url));
-function linkTile(v, size = '') {
-  const key = KEY.test(String(v.icon)) ? v.icon : 'link';
-  const node = h('span', {className:'li h-' + key + (size ? ' ' + size : ''), 'aria-hidden':'true'});
-  if (v.mono && key !== 'link') node.textContent = String(v.mono).slice(0, 3); else node.append(iconEl('link'));
-  return node;
-}
 const linkStatus = status => typeof status === 'string' && KEY.test(status.replace(/ /g, '-')) ? h('span', {className:'st st-' + status.replace(/ /g, '-')}, status) : null;
-// what a link row says it is comes from the server (data.shown_type / host_parts): an allowlisted type, the
-// registrable domain (never cut, its own style) and the rest of the host before it (cut from the head)
 const oneLine = (text, max) => String(text ?? '').replace(/\p{Cf}/gu, '').replace(/[\p{Cc}\u2028\u2029]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
-const linkType = v => typeof v.shown_type === 'string' && v.shown_type ? v.shown_type : 'Link';
-const linkHost = v => (typeof v.host_head === 'string' ? v.host_head : '') + (typeof v.domain === 'string' ? v.domain : '');
-// the browser's own reading of the address must give the same host; if not, it is a plain Link with the browser's host
-const browserHost = url => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch (_) { return ''; } };
-const linkSub = (v, url) => {
-  const bh = browserHost(url);
-  if (bh !== linkHost(v)) return h('span', {className:'lk-sub'}, h('span', {className:'lk-type'}, 'Link ·\u00a0'), h('span', {className:'lk-dom'}, bh));
-  return h('span', {className:'lk-sub'}, h('span', {className:'lk-type'}, linkType(v) + ' ·\u00a0'),
-    v.host_head ? h('span', {className:'lk-head'}, '\u200E' + String(v.host_head) + '\u200E') : null, h('span', {className:'lk-dom'}, String(v.domain || '')));
-};
-const ART_WORD = {html:'Page', pr:'Pull request', commit:'Commit'};
-// what the phone calls this link (Page, Pull request, Commit) with its id and revision on hover
-const artMark = (t, url) => { const a = t.art?.[url]; return a && ART_WORD[a.kind] ? h('span', {className:'chip art-kind', title:clean(a.id + (a.rev ? ' · ' + a.rev : ''))}, ART_WORD[a.kind]) : null; };
-function linkRow(t, link, removable) {
-  if (['ticket', 'artifact', 'file'].includes(link.kind)) return referenceRow(t, link, removable);
-  const v = link.view, url = safeHref(link.url);
-  return h('div', {className:'lk-row', 'data-key':'link-' + link.url},
-    h('a', {className:'lk', href:url, target:'_blank', rel:'noopener noreferrer', title:url}, linkTile(v), h('span', {className:'t'}, h('b', {}, oneLine(clean(v.title), 200)), linkSub(v, url)), linkStatus(v.status), artMark(t, link.url), h('span', {className:'ext'}, iconEl('external'))),
-    removable && !snapshot ? h('button', {type:'button', className:'btn ghost icon xs lk-x', title:'Remove this link', 'aria-label':'Remove link ' + clean(v.title), 'data-action':'link-remove', 'data-ticket':t.id, 'data-n':link.n || array(t.refs).indexOf(link) + 1}, iconEl('x')) : null);
-}
 // add-ons that are on, have a refresh act and own a link on this ticket
 const refreshers = t => addons().filter(a => array(a.acts).includes('refresh') && webLinks(t).some(l => l.view.addon === a.name));
 // ---- References as the master dense list (.ref-list, one 32 px row per link): tool mark, key + title, state.
@@ -197,19 +169,6 @@ function linksCard(t) {
       refresh.map(a => h('button', {type:'button', className:'btn ghost xs', title:'Update titles and state (' + addonLabel(a) + ')', 'data-action':'link-refresh', 'data-addon':a.name, 'data-ticket':t.id, 'data-key':'link-refresh-' + a.name}, iconEl('refresh'), refresh.length > 1 ? addonLabel(a) : 'Refresh'))),
     h('ul', {className:'ref-list'}, refRows(t),
       snapshot ? null : h('li', {'data-key':'add-link-' + t.id}, h('button', {type:'button', className:'ref-row ref-add', 'data-action':'link-add', 'data-ticket':t.id}, iconEl('plus'), h('span', {className:'ref-text'}, 'Add link')))));
-}
-function referenceRow(t, ref, removable) {
-  const other = ticketOf(ref.ticket), n = ref.n || array(t.refs).indexOf(ref) + 1;
-  const title = ref.kind === 'ticket' ? clean(other?.title) || 'Ticket unavailable' : ref.name || (ref.path + (ref.line ? ':' + ref.line : ''));
-  const sub = ref.local ? 'On this computer only' : ref.kind === 'ticket' ? 'Ticket · ' + (other ? statusWord(other) : 'Unavailable') : ref.kind === 'artifact' ? 'Result' + (other ? ' · ' + clean(other.title) : '') : 'File in this project';
-  const attrs = {className:'lk'};
-  let tag = 'span';
-  if (ref.kind === 'ticket' && other) { tag = 'a'; attrs.href = href(other.id); }
-  else if (!snapshot && !ref.local) {
-    tag = 'button'; Object.assign(attrs, {type:'button', 'data-action':ref.kind === 'artifact' ? 'file-preview' : 'ref-preview', 'data-ticket':ref.kind === 'artifact' ? ref.ticket : t.id, 'data-kind':'artifacts', 'data-name':ref.name, 'data-n':n});
-  }
-  return h('div', {className:'lk-row'}, h(tag, attrs, iconEl(ref.kind === 'ticket' ? 'ticket' : 'file'), h('span', {className:'t'}, h('b', {}, title), h('span', {className:'lk-sub'}, sub))),
-    removable && !snapshot ? h('button', {type:'button', className:'btn ghost xs', 'data-action':'link-remove', 'data-ticket':t.id, 'data-n':n, 'aria-label':'Remove link'}, '×') : null);
 }
 async function startLinkAdd(control) {
   const t = ticketOf(control.dataset.ticket);
@@ -373,19 +332,6 @@ function startAddonField(control) {
   });
   input.addEventListener('blur', () => finish(true));
 }
-// board card: up to 2 link tiles (add-on status as a chip), "+N", and the add-on fields listed in show_on_card
-function cardLinks(t) {
-  const rows = referenceRows(t);
-  const shown = rows.slice(0, 2);
-  const chips = addons().flatMap(a => array(a.ticket_fields?.show_on_card).map(k => {
-    const f = array(a.ticket_fields.fields).find(x => x.key === k), v = (t.ext || {})[a.name]?.[k];
-    if (!f || v == null || v === '') return null;
-    return f.read_only && KEY.test(String(v)) ? linkStatus(String(v)) : h('span', {className:'st'}, f.type === 'date' ? date(v) : fieldText(f, v));
-  })).filter(Boolean);
-  if (!shown.length && !chips.length) return null;
-  return h('div', {className:'card-links', 'data-key':'card-links'}, shown.map(l => ['ticket', 'artifact', 'file'].includes(l.kind) ? referenceRow(t, l, false) : h('a', {className:'lnk', href:safeHref(l.url), target:'_blank', rel:'noopener noreferrer', title:browserHost(l.url)}, linkTile(l.view, 'sm'), clean(l.view.title), linkStatus(l.view.status))),
-    rows.length > 2 ? h('span', {className:'more'}, '+' + (rows.length - 2)) : null, chips.length ? h('span', {className:'gap'}) : null, chips);
-}
 function liveLinkFor(t) {
   // the add-on whose page shows the live sessions (manifest [page] live_session): this dashboard draws it (the live page), and
   // its address for one ticket opens that ticket's session in the layer (pages/live.js)
@@ -473,14 +419,9 @@ function proofLabel(ev) {
   if (kind === 'note' && label.length > 100) label = label.slice(0, 99) + '…';
   return label;
 }
-function proofChip(ev) {
-  const label = proofLabel(ev), mark = window.DashHelpers.proofMark(ev);
-  return h('span', {className:'chip proof-chip'}, h('small', {className:'muted'}, mark.mark + ' ' + mark.label), ' ', label, ev.missing === true ? ' · on another computer' : null);
-}
 // ---- Files tab (id 'artifacts'): files (orch ticket artifacts), proof, links. Files are read through /api/file (text and pictures only).
 const artifactData = new Map();
 const PREVIEW_EXT = {text:/\.(txt|md|csv|tsv|json|log|html?|xml|ya?ml|toml|py|js|css|ini)$/i, image:/\.(png|jpe?g|gif|webp)$/i};
-const previewable = fileName => PREVIEW_EXT.text.test(fileName) || PREVIEW_EXT.image.test(fileName);
 const fileIcon = fileName => PREVIEW_EXT.image.test(fileName) ? 'image' : /\.(csv|tsv)$/i.test(fileName) ? 'table' : /\.(html?|js|py|css|json|xml)$/i.test(fileName) ? 'code' : 'file';
 const sizeText = n => n < 1024 ? n + ' B' : n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
 // ORCH-3461: `parentId` = a sub-ticket's files read for its parent's page, which then draws again too.
@@ -520,24 +461,7 @@ function ticketReleaseLine(t) {
   const [cls, glyph] = RELEASE_MARK[r.state];
   return h('p', {className:'ticket-proof-line ticket-release', 'data-key':'ticket-release-' + t.id}, h('span', {className:'proof-mark proof-' + cls}, glyph), ' ', h('span', {className:'grow'}, clean(r.text)));
 }
-const proofRows = t => array(t.checklist).flatMap(task => array(task.evidence).map(ev => ({task, ev})))
-  .sort((a, b) => (Date.parse(b.ev.at) || 0) - (Date.parse(a.ev.at) || 0));
 const referenceRows = t => array(t.refs).filter(r => r && (['ticket', 'artifact', 'file'].includes(r.kind) || webLinks(t).includes(r))).slice().sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
-const linkRows = t => referenceRows(t);
-const artifactProofs = t => uniqueBy(proofRows(t).filter(({ev}) => evidenceFile(t, ev) || (ev.type || ev.kind) === 'note'), ({ev}) => proofKey(t, ev));
-// Files tab rows: artifact files then proofs, merged so a file in both lists shows (and counts) once.
-const artifactEntries = t => uniqueBy([...artifactFiles(t).map(file => ({file})), ...artifactProofs(t)], x => x.file ? x.file.name : proofKey(t, x.ev));
-const artifactCount = t => artifactEntries(t).length + linkRows(t).length;
-// Files tab: all reference kinds, newest first.
-function linkGroups(links) {
-  const groups = new Map();
-  for (const l of links.slice().sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0))) {
-    const g = 'Links';
-    if (!groups.has(g)) groups.set(g, []);
-    groups.get(g).push(l);
-  }
-  return [...groups].sort(([a], [b]) => Number(a === 'Links') - Number(b === 'Links'));
-}
 // Preview text is cached by file revision; snapshot copies never request local files.
 const ticketPreviewText = new Map(), ticketPreviewDone = new Map(), ticketPreviewPending = new Set();
 // A web page or PDF shows its first screen, small, over the type icon (kit/fileviewer.js); other files have none.
@@ -637,22 +561,6 @@ const artifactFiles = t => { const own = attachedInput(t), theirs = peerFiles(t)
 // Every file of the ticket the way the Files tab groups them (the results and the files its steps proved), so the
 // Overview cards and the Files tab never disagree about whether a result file exists (ORCH-184).
 const resultFiles = t => ticketFileGroups(t).flatMap(g => g.files.map(file => ({kind:g.kind, file})));
-const reviewFile = t => t.status === 'review' ? resultFiles(t)[0] || null : null;
-function ticketResultCard(t, ev, file = null, kind = 'evidence') {
-  const helpers = window.DashHelpers;
-  const name = file ? file.name.split('/').pop() : '';
-  const title = clean(ev.title) || name || helpers.cleanOutcome(ev.summary) || 'Note';
-  const summary = helpers.cleanOutcome(ev.summary);
-  const at = ev.at || file?.mtime;
-  const who = ev.by ? ticketActor(ev.by) : '';
-  const meta = [who, at ? helpers.stamp(at, Date.now()) : ''].filter(Boolean).join(' · ');
-  return h('article', {className:'card ticket-result'},
-    h('div', {className:'row between'}, h('h3', {}, clean(title)), h('span', {className:'meta'}, file ? kindWord(file.name) : 'Note')),
-    summary && summary !== title ? h('p', {}, clean(summary)) : null,
-    meta ? h('p', {className:'meta'}, at ? h('time', {datetime:at}, meta) : meta) : null,
-    file ? ticketPreviewTile(t, file, kind) : h('div', {className:'ticket-preview'}, h('p', {}, clean(helpers.cleanOutcome(ev.text) || helpers.cleanOutcome(ev.ref) || summary))),
-    file && !snapshot ? h('div', {className:'row'}, ticketButton('Open', 'outline', () => previewFile(t.id, kind, file.name)), kind === 'artifacts' ? ticketShareButton(t, file) : null) : null);
-}
 // "Share with group": only on a ticket that hosts an open group. A file orch could not check for passwords comes
 // back with a plain line; the person is asked once and the same click repeats with confirm.
 const ticketHostsOpenGroup = t => !snapshot && array(state?.groups?.hosted).some(g => g.ticket === t.id && !g.closed);
@@ -2091,14 +1999,45 @@ function ticketEyeline(title, words, next) {
   if (same) return next ? 'Next step' : 'Your answer';
   return (next ? 'Next step · ' : '') + (head || 'Your answer');
 }
+// ORCH-6261: what we asked another workspace on this ticket and the one state each request has there.
+function ticketAskedThere(t) {
+  const rows = array(t.ext?.relay?.sent_states).filter(x => x && typeof x === 'object' && x.state).slice(-3).reverse();
+  return rows.length ? h('section', {className:'card stack', 'data-key':'asked-there'}, rows.map(x => h('div', {className:'row between'},
+    h('span', {}, 'Asked ' + clean(x.to) + (x.said ? ': ' + cutLine(x.said, 100) : '')),
+    h('span', {className:'badge ' + (x.state === 'Declined' ? 'paused' : x.state === 'Working' ? 'working' : x.tone === 'warn' ? 'needs' : 'done')}, clean(x.state))))) : null;
+}
+const reasonOpen = new Set();  // ticket ids whose "Add a reason" was opened
+// The other side of it: a request declined here says what they were told, and takes one line as the reason.
+function ticketDeclined(t) {
+  const q = array(t.questions).filter(x => requestInfo(x) && !x.taken_back).at(-1), told = String(q?.answer || '');
+  if (told !== 'Decline' && !told.startsWith('Decline:')) return null;
+  const who = clean(q.request.who || 'The other workspace'), said = t.ext?.relay?.declined_reason || told.slice(9).trim();
+  const field = h('input', {className:'input grow', maxLength:200, 'aria-label':'Reason for ' + who, placeholder:'One line for ' + who, 'data-key':'decline-reason-' + t.id});
+  const send = ticketButton('Send', 'outline', async () => {
+    const text = field.value.trim();
+    if (!text) { field.focus(); return; }
+    send.disabled = true;
+    const r = await act('request.reason', {ticket:t.id, text});
+    send.disabled = false;
+    if (r.ok) field.value = '';
+    window.orch.toast(r.ok ? 'Reason sent to ' + who : r.text || 'The reason was not sent. Try again.', r.ok ? 'success' : 'error');
+  }, {'data-key':'decline-reason-send'});
+  field.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); send.click(); } });
+  return h('section', {className:'card stack', 'data-key':'request-declined'},
+    h('p', {}, h('span', {className:'badge paused'}, 'Declined'), ' ' + who + (t.ext?.relay?.declined_untold ? ' could not be told.' : ' was told “Not taken on”.') + ' No helper works on it.'),
+    said ? h('p', {className:'meta'}, 'Reason sent: ' + clean(said))
+      : snapshot ? null : reasonOpen.has(t.id) ? h('div', {className:'row', 'data-key':'decline-reason-row'}, field, send)
+        : h('div', {className:'row'}, ticketButton('Add a reason', 'ghost sm', () => { reasonOpen.add(t.id); render(); }, {'data-key':'decline-reason-add'})));
+}
 function ticketQuestion(t, q, next = false) {
   const card = q.card && typeof q.card === 'object' ? q.card : null;
   const words = clean(window.DashHelpers.questionWords ? window.DashHelpers.questionWords(q.text) : q.text);
   const ideas = array(q.ideas).filter(x => typeof x === 'string' && x.trim());
+  const request = requestInfo(q), theirs = request ? requestWords(q) : '';
   return h('section', {className:next ? 'card next-step next-question' : 'ticket-question'},
     h('div', {className:'meta ticket-eyeline'}, ticketEyeline(clean((card && card.title) || q.title || ''), words, next), ticketPhone(q)),
-    h('h2', {}, words), typeof questionCommandRows === 'function' ? questionCommandRows(q.text, 'question-' + q.id) : null, typeof q.arrived === 'string' && q.arrived ? h('p', {className:'meta', 'data-key':'arrived-' + q.id}, q.arrived) : null, card || ideas.length ? null : ticketQuestionFacts(q), card ? ticketCardShown(t, q, card) : ideas.length ? ticketIdeasShown(t, q, ideas) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
-    card || ideas.length || snapshot ? null : ticketAfterAnswer(t));
+    h('h2', {}, request ? clean(request.title) : words), theirs ? h('p', {className:'preserve-lines', 'data-key':'request-words-' + q.id}, clean(theirs)) : null, typeof questionCommandRows === 'function' ? questionCommandRows(q.text, 'question-' + q.id) : null, typeof q.arrived === 'string' && q.arrived ? h('p', {className:'meta', 'data-key':'arrived-' + q.id}, q.arrived) : null, card || ideas.length ? null : ticketQuestionFacts(q), card ? ticketCardShown(t, q, card) : ideas.length ? ticketIdeasShown(t, q, ideas) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
+    card || ideas.length || snapshot || request ? null : ticketAfterAnswer(t));
 }
 // ORCH-4722: what the person should know for the answer (`orch ask --fact`; the names of the tasks a won't-do
 // question is about), as the Review card and the phone show it.
@@ -2369,12 +2308,6 @@ function ticketKidsAllDone(t) {
 function ticketDoneEvent(t) {
   return array(t.history).slice().reverse().find(e => e && (e.kind === 'done' || /(?:->|to) done\b|^Done\b/i.test(e.text || '')));
 }
-function ticketDoneLine(t) {
-  if (t.status !== 'done') return null;
-  const event = ticketDoneEvent(t);
-  const at = window.DashHelpers.doneAt(t);
-  return h('p', {className:'ticket-done'}, '✓ Finished' + (at ? ' ' + localStamp(at) : '') + (event?.by ? ' by ' + byActor(event.by) : ''));
-}
 // One local format for every time on the ticket page (master UI.stamp): "today 10:32", "Mon 08:00", "14 Nov 2026, 10:32".
 function localStamp(at, withTime = true) {
   return window.UI?.stamp ? window.UI.stamp(at, {time:withTime}) : '';
@@ -2493,20 +2426,10 @@ function ticketHandoverText(t, step, line, session) {
   return [h('p', {className:'ab-text truncate', 'data-key':'handover-step'}, h('strong', {}, 'Last marked step'), ' · ', taskTitle(step)),
     h('p', {className:'meta', 'data-key':'handover-source'}, taskMarkedLine(step, t) + ' · ' + source)];
 }
-// The task done last (its newest evidence), for the one evidence line in Progress.
-function ticketLastDone(list) {
-  const at = c => Math.max(0, ...array(c.evidence).map(e => Date.parse(e?.at) || 0));
-  return list.filter(c => c.done && !c.wont_do).reduce((best, c) => !best || at(c) >= at(best) ? c : best, null);
-}
 // ORCH-904: the newest recorded run of this task failed: say so on the task, not only on the Overview.
 const taskCheckFailed = (t, task) => !task.wont_do && t.proof?.per_item?.[task.id] === 'failed';
 // ORCH-476: one word for a task that will not be done, the same as its button and the core ("Won't do", never "Skipped")
 const taskWord = (task, live) => task.wont_do ? window.DashHelpers.WONT_DO : task.done ? 'Done' : task.state === 'doing' ? (live ? 'Working' : 'In progress') : 'To do';
-// The core's progress (state.counts, ORCH-476): the same numbers as every other page.
-function ticketProgressCounts(t) {
-  const p = window.DashHelpers.progressOf(state?.counts, t);
-  return [p.done && p.done + ' done', p.wont_do && p.wont_do + " won't do", p.doing && p.doing + ' in progress', p.todo && p.todo + ' to do'].filter(Boolean).join(' · ');
-}
 // A small button that opens another tab of this ticket (the page's own tab click does the work).
 const tabJump = (t, tab, label, key) => snapshot ? null : ticketButton(label, 'ghost sm', null, {'data-action':'ticket-tab', 'data-ticket':t.id, 'data-tab':tab, 'data-key':key});
 // O-07 / O-12 (owner, 28 Nov): on the Overview the tasks are one line ("3 of 3 tasks done · Open tasks"), with the task
@@ -2778,6 +2701,7 @@ function ticketProperties(t, parent) {
       show('partOf', !!parent) ? field('Part of', snapshot ? h('a', {href:href(parent.id)}, partName(parent)) : partOfField(t, parent), 'part-of') : null,
       show('release', !!t.release) ? field('Release', releaseField(t), 'release', '') : null,
       field('I review the result', humanReviewField(t), 'human-review', ''),
+      t.human_review === false && !done && t.status !== 'dropped' ? h('div', {className:'rail-hint', 'data-key':'prop-human-review-hint-' + t.id}, h('dt', {className:'sr-only'}, 'I review the result is off'), h('dd', {className:'meta'}, 'Off: orch may accept the result without you.')) : null,
       show('owner', hasValue(t, 'owner')) ? field('Owner', inlineField(t, 'owner'), 'owner') : null,
       show('due', hasValue(t, 'due')) ? field('Due', inlineField(t, 'due'), 'due') : null,
       show('done_when', hasValue(t, 'done_when')) ? field('Done when', inlineField(t, 'done_when'), 'done-when') : null,
@@ -3128,7 +3052,8 @@ function ticketBar(t, run, main, menu) {
     first = ticketButton([iconEl('target'), 'Open in ' + liveLayerName()], 'outline sm', () => window.LiveLayer.open(t.id, true), {'data-key':'ticket-open-layer'});
   }
   const chat = typeof ticketChatButton === 'function' ? ticketChatButton(t) : null;
-  const cells = [first, ...main, chat, menu].filter(Boolean);
+  const pin = typeof pinnedButton === 'function' ? pinnedButton(t) : null;  // ORCH-6227
+  const cells = [first, ...main, chat, pin, menu].filter(Boolean);
   return cells.length ? h('div', {className:'btn-bar ticket-bar', role:'group', 'aria-label':'Ticket actions', 'data-key':'ticket-actions'}, cells) : null;
 }
 // ORCH-4802: a result waits for the person (in Review, or Done chosen by hand): it comes first on the page.
@@ -3478,6 +3403,7 @@ function detail(t) {
     t = ticketLastWhole.get(t.id);
   } else if (!t.slim && !snapshot) ticketLastWhole.set(t.id, t);
   ticketLookups.delete(t.id);
+  if (typeof pinnedOpened === 'function' && t.pinned === true) setTimeout(() => pinnedOpened(t), 0);  // ORCH-6227: looked at now
   const openQuestions = questions(t), selected = ticketSelectedTab(t);
   const run = state.runs?.[t.id], sessions = array(t.sessions);
   const parent = window.DashHelpers.parentOf(tickets(), t), children = window.DashHelpers.childrenOf(tickets(), t);
@@ -3505,6 +3431,8 @@ function detail(t) {
   const overview = [
     typeof serverSigninNotices === 'function' ? serverSigninNotices(t) : null,
     ticketBringBackRow(t),
+    ticketDeclined(t),
+    ticketAskedThere(t),
     ticketPreviewServices(t),
     t.status === 'done' ? null : settingsFileCard(),
     fresh && !openQuestions.length && ticketNoHelperTool() && !settingsFileProblem() ? ticketTwoWays(t) : null,
@@ -3877,6 +3805,23 @@ function leaveMount(host, mounted) {
   }, 0))}]);
   mounted.destroy();
   mounts.delete(host);
+}
+// ORCH-6261: a request from another workspace, or the answer to one that waits for Send: tiles that say what
+// each choice does (core stores the words on the question), "Always start theirs" as a small button, Change on
+// the answer. Any other question, and a card asked before this, is unchanged.
+const requestInfo = q => /^relay:(request|answer)$/.test(q?.kind || '') && q.request && typeof q.request === 'object' ? q.request : null;
+function requestCard(q) {
+  const info = requestInfo(q);
+  if (!info) return {};
+  const notes = info.notes || {}, answer = q.kind === 'relay:answer';
+  return {tiles:true, oneTap:false,
+    ...(answer ? {change:{prefix:'Send this:\n', text:requestWords(q)}} : {}),
+    options:array(q.options).map(o => ({text:o, note:clean(notes[o] || ''), quiet:o === 'Always start theirs', primary:answer && o === 'Send'}))};
+}
+// Their words, or the answer as it will go out: shown above the tiles.
+function requestWords(q) {
+  if (q.kind === 'relay:answer') { const s = String(q.text || ''), at = s.indexOf('\n\n'); return at < 0 ? '' : s.slice(at + 2); }
+  return [q.request?.said ? '“' + q.request.said + '”' : '', q.request?.more].filter(Boolean).join('\n');
 }
 function mountQuestion(host, q, context = {}) {
   // ORCH-5315: a merge card takes no typed answer; wherever its question would get a box, it gets the way to its card

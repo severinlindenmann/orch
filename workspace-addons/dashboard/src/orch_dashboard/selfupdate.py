@@ -6,7 +6,7 @@ the one taken at start (cached for 2 s). The content, not the inode or time: tur
 add-on reinstalls orch's shared tool env and writes the same files again, which is no update (ORCH-2744). When it changed, the page request is answered with a short
 "orch was updated, restarting" page that reloads itself, and the process is replaced by a fresh one (same pid,
 same port, same nonce) once the new code imports. POSIX only (on Windows exec starts a new pid, so `orch update`
-restarts the service instead). Own copy per add-on, same as runfiles.py."""
+restarts the service instead). Own copy per add-on."""
 
 from __future__ import annotations
 

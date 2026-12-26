@@ -19,7 +19,7 @@ function context(items, hash = '#tickets', runs = {}) {
     heading:(...text) => h('h1', {}, text), now:() => new Date(), parse:() => null, capitalise:v => v,
     overdue:t => helpers.dueLate(t.due, t.status, new Date()), dueText:t => t.due ? 'Due ' + t.due : '',
     emptyRow:text => h('p', {}, text), card:(key, title, count, body) => h('section', {}, title, count, body),
-    activeTicket:() => true, ticketAttentionChip:() => null, titleTag:() => null});
+    activeTicket:() => true, titleTag:() => null});
   for (const file of ['home', 'tickets']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/' + file + '.js'), 'utf8'), c);
   return c;
 }

@@ -8,6 +8,8 @@ enum ArtifactSurfaceContent {
     case publish(PublishContent)
     case data(Data, name: String, mime: String)
     case quickLook(URL)
+    /// A .webm video: Quick Look cannot play it, WebKit can.
+    case webVideo(URL)
     case shareOnly(URL, name: String, size: Int)
     case link(URL)
     /// A code or text file, shown as text in the app (ORCH-3434): nothing in it runs.

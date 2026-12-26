@@ -312,6 +312,8 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "relay needs": ("orch relay needs", "orch relay needs --json"),
     "relay outbox": ("orch relay outbox", "orch relay outbox --resend"),
     "relay done": ("orch relay done m_ab12",),
+    "relay draft": (f'orch relay draft {K} "Yes, it can be done from January."',),
+    "relay reason": (f'orch relay reason {K} "We do not take this on."',),
     "relay act": ("orch relay act done m_ab12",),
     "relay update-request": ("orch relay update-request m_ab12 --ticket ORCH-12",),
     "relay pickups": ("orch relay pickups", "orch relay pickups --waiting"),

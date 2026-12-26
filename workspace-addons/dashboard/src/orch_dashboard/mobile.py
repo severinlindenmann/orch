@@ -177,6 +177,16 @@ def _contact_take_back(a):
     return ["relay", "always", "take-back"], [], [gid]
 
 
+def _request_reason(a):
+    """ORCH-6261: "Add a reason" under a request declined here: `orch relay reason <ticket> "<line>"` (the owner)."""
+    acts = _actions()
+    acts._only(a, ("ticket", "text"))
+    text = acts._text(a.get("text"), "reason")
+    if len(text) > 200:
+        raise _bad("A reason is one line of up to 200 characters.")
+    return ["relay", "reason", acts._tid(a.get("ticket"))], [], [text]
+
+
 # the two rights of a workspace card on the Relay page, as actions of the Always list
 ALWAYS_ACTIONS = ("make_ticket", "start_ticket")
 
@@ -356,6 +366,7 @@ EVERYONE_MOBILE_OPS = frozenset(
 )
 
 
+MOBILE_REPLY_OPS = ("relay.reply",)  # an answer to one of their messages, written by the person
 MOBILE_OPS = {
     "group.say": _group_say,
     "group.share": _group_share,
@@ -367,6 +378,7 @@ MOBILE_OPS = {
     "message.send": _relay_send,
     "contact.accept": _contact_accept,  # the Contacts block (ORCH-1203)
     "contact.withdraw": _contact_withdraw,
+    "request.reason": _request_reason,
     "contact.take_back": _contact_take_back,  # chat info: Take back an Always (ORCH-2538)
     "contact.give_always": _contact_give_always,  # the Relay page's Always allow (ORCH-4462)
 }
