@@ -1353,7 +1353,7 @@ button.live-pt:hover{color:var(--brand)}
 .live-now{margin:0;font-weight:600;overflow-wrap:anywhere}
 /* ORCH-5080: the fixed line of a ticket's pane, under its header: step n of m with its task, what it waits on, the
    newest link at the end. One row; in a narrow pane the link takes its own row. */
-.live-where{display:flex;flex:none;flex-wrap:wrap;gap:var(--s1) var(--s3);align-items:center;min-width:0;padding:var(--s1) var(--s3);border-bottom:1px solid var(--border);background:var(--surface-2);font-size:13px}
+.live-where{display:flex;flex:none;flex-wrap:wrap;gap:var(--s1) var(--s3);align-items:center;min-width:0;padding:var(--s1) var(--s3);border-bottom:1px solid var(--border);background:var(--surface-2);font-size:13px;line-height:18px}
 .live-where[hidden]{display:none}
 .live-where-step{display:flex;flex:1 1 20rem;gap:var(--s2);align-items:center;min-width:0}
 .live-where-step .progress{flex:none;width:48px}.live-where-step strong{flex:none}.live-where-task{color:var(--text-muted)}
