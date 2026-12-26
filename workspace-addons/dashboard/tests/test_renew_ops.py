@@ -241,4 +241,8 @@ def test_the_sign_in_answer_holds_no_secret():
     )
     assert got == {"state": "confirm", "name": "docs", "id": SID, "account": "anna@example.ch"}
     assert server._signin_answer({"state": "odd", "link": "javascript:x"}) == {"state": "failed"}
+    page = {"state": "link", "link": "https://login.example.com/a", "host": "login.example.com"}
+    assert server._signin_answer(page)["host"] == "login.example.com"  # ORCH-5830: the window names it
+    assert "host" not in server._signin_answer({**page, "host": "a" * 300})  # never a cut name
+    assert "host" not in server._signin_answer({**page, "link": "http://x"})
     assert server._signin_answer(None) == {"state": "failed"}

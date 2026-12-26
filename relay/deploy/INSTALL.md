@@ -93,7 +93,9 @@ sudo systemctl daemon-reload && sudo systemctl enable --now orch-relay-update-ch
 ```
 
 The update command replaces the program only. Changes to the deploy folder itself (service file, Caddy block, this
-command) come with a release's deploy folder and are named in its notes.
+command) come with a release's deploy folder and are named in its notes. When the program is the newest one and the
+service file or this command on the server is not the release's, the command says so and prints the line that takes
+them (from releases that name the two files in their versions file); it never replaces them itself.
 
 Service sandbox (ORCH-4311): `orch-relay.service` and `orch-publish.service` run in a tight systemd sandbox (no
 capabilities, own user namespace, a system call filter; `systemd-analyze security orch-relay` scores about 1.1, publish
@@ -109,7 +111,8 @@ purpose, such as the private port 80 drop-in (`docs/publish.md`, Private-network
 Maintainers: after full CI and the release smoke checks required by AGENTS.md pass, set the Cargo package version
 (including Cargo.lock) and create the matching `relay-vVERSION` tag on that tested commit. The `relay-release`
 workflow builds Linux x86_64 and ARM64 binaries and publishes checksums plus this deploy folder as a release that
-never changes afterwards. It then writes `relay-latest.json` (version, commit, one SHA-256 per CPU; made by
+never changes afterwards. It then writes `relay-latest.json` (version, commit, one SHA-256 per CPU, of the
+service file and of the update command; made by
 `deploy/versions-file.sh`) to the fixed `relay-latest` release: that file is what servers read, as a plain download.
 An older tag never replaces a newer entry, and a tag on a commit that is not on develop or main is refused before anything is published (`deploy/release-source.sh`). A manual workflow run tests the build and packaging without publishing
 from a branch. Relay releases do not replace the repository's latest app release. Publish works the same way with

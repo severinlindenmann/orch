@@ -645,6 +645,8 @@ def test_a_refresh_makes_the_admin_servers_count_for_helper_runs(tws, monkeypatc
 
     relay = _refresh_fixture(tws, monkeypatch)
     relay.refresh(tws)
+    assert mcplist.handed(tws) == {}  # ORCH-5831: a program runs here after a person's OK, once
+    mcplist.approve(tws, "sql", checked=True)
     assert mcplist.handed(tws) == {"sql": {"command": "x", "args": []}}  # ORCH-4405: hash kept outside
 
 

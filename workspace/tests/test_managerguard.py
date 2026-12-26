@@ -481,3 +481,12 @@ def test_undo_needs_the_right_to_change_tickets(on):
     people.set_rights(on, anna.removeprefix("human:"), ["decide"], by=ME)
     with pytest.raises(Refused, match="may not change tickets"):
         managerrights.undo(on, did["id"], anna)
+
+
+def test_a_dispatcher_switch_that_came_with_the_files_gives_the_manager_no_starts(proj):
+    """ORCH-5821 with ORCH-4695: tickets start by themselves only where a person turned that on here."""
+    t = {"id": "01X", "title": "x", "status": "ready"}
+    config.set_key(proj, "workflow", "dispatcher", True)
+    assert managerrights._starts_most(proj, t) == "ask"
+    config.set_dispatcher(proj, True, by="human:test")
+    assert managerrights._starts_most(proj, t) == "alone"

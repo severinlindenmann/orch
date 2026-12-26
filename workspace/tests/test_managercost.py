@@ -44,6 +44,7 @@ def starts_ok(monkeypatch):
     out = []
     monkeypatch.setattr(runs, "start", lambda root, tid, by, **kw: out.append(tid) or {"run": "r_1"})
     monkeypatch.setattr(config, "dispatcher_on", lambda root: True)
+    monkeypatch.setattr(config, "switches_here", lambda root: ["dispatcher"])  # and a person said so here
     return out
 
 

@@ -350,7 +350,9 @@ class Action:
 
 
 def _starts_most(root: Path, t: dict | None) -> str:
-    return "alone" if config.dispatcher_on(root) and worklimits.may_build(root, t or {})[0] else "ask"
+    # ORCH-5821: a switch that only came with the files gives nothing
+    by_itself = config.dispatcher_on(root) and "dispatcher" in config.switches_here(root)
+    return "alone" if by_itself and worklimits.may_build(root, t or {})[0] else "ask"
 
 
 ACTIONS = {

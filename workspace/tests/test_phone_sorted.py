@@ -14,7 +14,7 @@ import pytest
 from fakes import WS
 from test_phone_v3 import GEN, PHONE, check_sent_valid, msg
 
-from orch import inbox_chat, inbox_sorted, relay, tickets
+from orch import inbox_chat, inbox_sorted, people, personid, relay, tickets
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
 VEC = json.loads((CONTRACTS / "vectors" / "sorted-phone-v1.json").read_text(encoding="utf-8"))
@@ -130,3 +130,89 @@ def test_a_move_of_a_text_that_started_a_ticket_changes_nothing(proj, run, conn)
     conn.inbox.append(msg("m_mv00000000000004", {"general": True, "move": {"item": GEN, "to": "chat"}}))
     assert run("relay", "inbox")[0] == 0
     assert _row(proj)["ticket"] == before and _notes(conn) == []
+
+
+# ---- ORCH-5510: who a phone's action is recorded as, and a refused Move ------------------------------------
+
+
+def _connect(run, rel, name):
+    rel.snapshot["workspaces"]["phones"] = [{"id": PHONE, "name": name, "online": True, "last_seen": None}]
+    assert run("relay", "connect", rel.url, "--workspace", WS, "--token", rel.token)[0] == 0
+
+
+def _move(run, rel, mid, to):
+    rel.inbox.append(msg(mid, {"general": True, "move": {"item": GEN, "to": to}}))
+    assert run("relay", "inbox")[0] == 0
+
+
+@pytest.fixture
+def lea(proj, run, rel):
+    """The people list on, the phone tied to Lea: every action of the phone is hers (human:pr_...)."""
+    _connect(run, rel, "Marco's iPhone")
+    people.turn_on(proj, "Sev")
+    person = people.add(proj, "Lea")
+    people.tie(proj, PHONE, "Lea")
+    return "human:" + person["id"]
+
+
+def test_with_the_people_list_on_a_move_is_recorded_as_the_phones_person(proj, run, rel, lea):
+    _general_text(proj, run, rel)
+    tid = tickets.create(proj, "Team lunch at the Linde", "human:tester")["id"]
+    _move(run, rel, "m_mv00000000000005", tid)
+    row = _row(proj)
+    assert row["ticket"]["id"] == tid and row["by"] == lea
+
+
+@pytest.mark.parametrize("name", ["pr_k3f9q2m1xa", "Severin (work)", "Marco's iPhone"])
+def test_a_move_from_a_phone_with_an_odd_name_is_recorded_like_its_other_actions(proj, run, rel, name):
+    """A phone named like a person's id never reads as that person; any name gives a value that may be
+    written (the same value an answer from that phone gets, relay._phone_by)."""
+    _connect(run, rel, name)
+    _general_text(proj, run, rel)
+    tid = tickets.create(proj, "Team lunch at the Linde", "human:tester")["id"]
+    _move(run, rel, "m_mv00000000000006", tid)
+    by = _row(proj)["by"]
+    assert by == relay._phone_by({"name": name}, PHONE) and personid.valid_actor(by)
+    assert by != "human:pr_k3f9q2m1xa"
+
+
+def test_a_drop_and_an_inbox_action_are_recorded_as_the_phones_person(proj, run, rel, lea):
+    rel.inbox.append(msg("m_dr0p000000000001", {"drop": True, "text": "Counter is 3.20 m"}))
+    assert run("relay", "inbox")[0] == 0
+    rows = [e for e in inbox_sorted.items(proj) if e.get("from") == PHONE]
+    assert rows and {e["by"] for e in rows} == {lea}
+    inbox = {"do": "delete", "items": [rows[0]["id"]]}
+    cid = "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a02"
+    rel.inbox.append(msg("m_act0000000000001", {"general": True, "client_id": cid, "inbox": inbox}))
+    assert run("relay", "inbox")[0] == 0
+    gone = next(e for e in inbox_sorted.items(proj) if e["id"] == rows[0]["id"])
+    assert gone["reason"] == "deleted" and gone["by"] == lea
+
+
+def test_an_add_from_the_ticket_chat_is_done_as_the_phones_person(proj, run, rel, lea, monkeypatch):
+    from orch import chat_groups
+
+    seen = []
+    monkeypatch.setattr(chat_groups, "phone_team", lambda root, tid, m, by: seen.append(by))
+    tid = tickets.create(proj, "Team lunch at the Linde", "human:tester")["id"]
+    rel.inbox.append(msg("m_team000000000001", {"text": "Add Home", "team": {"add": "home"}}, ticket=tid))
+    assert run("relay", "inbox")[0] == 0
+    assert seen == [lea]
+
+
+def test_a_move_to_a_ticket_closed_meanwhile_tells_the_phone_why(proj, run, conn):
+    _general_text(proj, run, conn)
+    t = tickets.load(proj, tickets.create(proj, "Team lunch at the Linde", "human:tester")["id"])
+    t["status"] = "done"
+    tickets.save(proj, t)
+    _move(run, conn, "m_mv00000000000007", t["id"])
+    assert _row(proj)["ticket"] is None  # not moved
+    (n,) = _notes(conn)  # the phone's line again, so its Move stops waiting, with the reason
+    assert n["to"] == PHONE and n["reply_to"] == GEN
+    assert n["body"]["sorted"]["where"] == {"kind": "chat"}
+    why = n["body"]["sorted"]["why"]
+    assert why.startswith("Not moved: ") and "is closed" in why and "orch ticket" not in why
+    assert relay.send_sorted(proj) == []  # the reason stays until the line itself changes
+    _move(run, conn, "m_mv00000000000008", t["id"])  # the same refusal again is told again
+    assert len(_notes(conn)) == 2 and _notes(conn)[-1]["body"]["sorted"]["why"] == why
+    check_sent_valid(conn)

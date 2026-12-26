@@ -252,7 +252,13 @@ def test_the_rule_tests_always_run_and_name_the_core_text_rule_of_test_addons():
 def test_a_broad_change_or_a_contracts_change_runs_the_quarter_sample():
     for f in ("workspace/tests/conftest.py", "contracts/x.json", "workspace/src/orch/nobody_imports.py"):
         steps = _ws([f])
-        assert steps[-1]["cmd"] == 'uv run pytest -q -n 8 -m "not slow" --part 1/4', f
+        assert steps[-1]["cmd"].startswith('uv run pytest -q -n 8 -m "not slow" --part 1/4 --ignore='), f
+        assert not any("this group changed" in s["name"] for s in steps), f
+    # the group's own changed test files run by name next to the sample, as in the light check (ORCH-4872)
+    steps = _ws(["workspace/tests/conftest.py", "workspace/tests/test_worktrees.py"])
+    assert steps[-2]["name"] == "workspace: the 1 test file(s) this group changed"
+    assert steps[-2]["cmd"].endswith(" tests/test_worktrees.py")
+    assert "--ignore=tests/test_worktrees.py" in steps[-1]["cmd"]
 
 
 def test_a_changed_rule_test_file_does_not_run_twice():
