@@ -7,6 +7,8 @@ docs = "docs.json"                         # its pages on the Documentation page
 run = "orch_factory"
 skill = "skills/orch-factory"
 agents_block = "skills/orch-factory/AGENTS-block.md"
+# only these are open to a helper of another workspace (contracts/addon-manifest.md)
+read_commands = ["status", "list", "needs", "show", "schema", "view"]
 ticket_ext = "ext.schema.json"
 needs = true
 background = true                          # `orch factory start|stop|status`: the watcher that wakes the manager
