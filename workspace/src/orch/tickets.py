@@ -7225,9 +7225,9 @@ def wait(
             old = [*old, cur]
         # ORCH-6250: a helper's wait never parks an open question (only the person does): the ticket goes on
         # waiting on the question and keeps the wait beside it, as wait-then-ask does (ORCH-5473)
-        still = _open_questions(ticket)
+        still = open_questions(ticket)
         asked = None
-        if still and _agent_actor(by) and w["kind"] in parked.KINDS and ticket["status"] != "open":
+        if still and agent_actor(by) and w["kind"] in parked.KINDS and ticket["status"] != "open":
             on_q = isinstance(cur, dict) and cur.get("kind") == "question" and cur.get("ref") in still
             asked = cur if on_q else {"kind": "question", "ref": still[0]}
             kept["question"] = asked["ref"]
