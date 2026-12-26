@@ -1195,7 +1195,9 @@ def test_full_is_only_sent_after_the_yes_dialog():
     assert full.rstrip().endswith("'Yes, use Full', run); return true; }")
     assert "mode === 'full' ? {mode, confirm:true} : {mode}" in js  # only Full carries the confirm
     # every way to send steps goes through the question
-    calls = [line for line in js.splitlines() if "ruleConfirm(" in line and "function ruleConfirm" not in line]
+    calls = [
+        line for line in js.splitlines() if "ruleConfirm(" in line and "function ruleConfirm" not in line
+    ]
     assert calls and all("if (!ruleConfirm(" in line for line in calls), calls
     assert actions.build_argv("config.permissions", {"mode": "ask"})[:3] == [
         "config",

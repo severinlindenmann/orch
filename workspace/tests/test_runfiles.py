@@ -1,6 +1,6 @@
-"""Runtime files in .orch/run/<name>/ (orch.runfiles, the one file every add-on with a service uses): a workspace
-folder with spaces and umlauts, links refused, broken or hostile files read as "nothing there", and the process
-checks failing safe."""
+"""Runtime files in .orch/run/<name>/ (orch.runfiles, the one file every add-on with a service uses): a
+workspace folder with spaces and umlauts, links refused, broken or hostile files read as "nothing there", and
+the process checks failing safe."""
 
 import errno
 import os

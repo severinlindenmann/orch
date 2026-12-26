@@ -259,7 +259,8 @@ def test_the_second_measurement_runs_only_after_a_miss_and_keeps_failed_reads():
     assert pt._against(dash, _DEV_5739)[0] == "Factory: /addon/factory/api answered 502"
 
 
-# ORCH-4836: GitHub's machines differ up to 2x in speed; on the same commit the red machine was up to 1.54x slower.
+# ORCH-4836: GitHub's machines differ up to 2x in speed; on the same commit the red machine was up to 1.54x
+# slower.
 def _develop_run(tmp_path, name, seconds, rows):
     d = tmp_path / name
     d.mkdir()
@@ -278,7 +279,8 @@ def test_a_slower_machine_stays_green_and_a_really_slower_page_still_fails(tmp_p
     develop = pt.develop_here(tmp_path / "out", newest, [older])
     assert json.loads((tmp_path / "out" / "calibration.json").read_text())["seconds"] == 3.0
     assert pt._against({"rows": [_row("Factory", 1800), _row("Files", 3000)]}, develop) == []  # both 1.5x
-    bad = pt._against({"rows": [_row("Factory", 3600), _row("Files", 3000)]}, develop)  # 2x, on top of the machine
+    # 2x, on top of the machine
+    bad = pt._against({"rows": [_row("Factory", 3600), _row("Files", 3000)]}, develop)
     assert len(bad) == 1 and bad[0].startswith("Factory: 3.60 s")
 
 

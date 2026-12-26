@@ -10,11 +10,11 @@ enum WebVideo {
     static func page(for video: URL) throws -> URL {
         let name = video.lastPathComponent.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
         let html = """
-        <!doctype html><meta charset="utf-8">
+        <!doctype html><html style="height:100%"><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src file:; style-src 'unsafe-inline'">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <style>html,body{margin:0;height:100%;background:#000}video{width:100%;height:100%;object-fit:contain}</style>
-        <video src="\(name)" controls autoplay playsinline></video>
+        <body style="margin:0;height:100%;background:black">
+        <video src="\(name)" style="width:100%;height:100%;object-fit:contain" controls autoplay playsinline></video>
         """
         let page = video.deletingLastPathComponent().appendingPathComponent(pageName)
         try Data(html.utf8).write(to: page, options: [.atomic, .completeFileProtection])
