@@ -3502,6 +3502,12 @@ def _main(argv: list[str] | None, watchdog) -> int:
                 if code == 2:  # refused by the add-on's own program, which printed why
                     refusals.count(root, argv[0], None)  # its next word may be the person's
                 return code
+            outside = {} if addons.in_workspace(root) else addons.outside_manifests()
+            if argv[0] in outside:  # a fleet server's shared orch, from /root (ORCH-4477)
+                return addons.dispatch(root, argv[0], argv[1:])
+            owner = addons.word_owner(argv[0], outside or None)  # `orch server ...` of fleet (ORCH-4479)
+            if owner:
+                return addons.dispatch(root, owner, argv)
             if argv[0] in addons.SHIPPED_ADDONS:  # a shipped add-on that is off here: say how to turn it on
                 raise Refused(addons.not_on_message(root, argv[0]))
             from orch import addonown

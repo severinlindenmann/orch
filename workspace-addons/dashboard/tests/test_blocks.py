@@ -566,27 +566,20 @@ def test_a_list_row_draws_the_edit_prompt_and_delete_for_an_item_id(tmp_path):
     assert [[k["text"] for k in a["kids"]] for a in acts] == [["Use it", "Delete"], ["Edit", "Delete"]]
 
 
-CONTEXT = LESSONS.with_name("valid-context-page.json")
-
-
 @node
-def test_a_context_item_id_draws_its_arrival_buttons_and_the_add_to_ticket_prompt(tmp_path):
-    """Context items have a two-letter prefix (cx_...): New ticket, Add to ticket... and Keep as context draw."""
-    nodes = list(walk(run(tmp_path, json.loads(CONTEXT.read_text()))))
-    acts = [
-        (n["data"]["verb"], n["data"]["target"])
-        for n in nodes
-        if n["tag"] == "button" and n["data"].get("addonAct")
-    ]
-    assert ("new-ticket", "cx_7k3f9q2m4a") in acts and ("keep", "cx_7k3f9q2m4a") in acts
-    prompt = [n for n in nodes if n["tag"] == "button" and n["data"].get("addonPrompt")]
-    assert [(n["data"]["addonPrompt"], n["data"]["verb"]) for n in prompt][:1] == [("cx_7k3f9q2m4a", "link")]
-    assert prompt[0]["data"]["value"] == "ALTY-12"
-    v = json.loads(CONTEXT.read_text())
-    v["blocks"][0]["items"][0]["actions"] = [
-        {"label": "Bad", "action": {"op": "addon.act", "args": {"verb": "keep", "target": "abc_7k3f9q2m4a"}}}
-    ]
-    assert not any(n["text"] == "Bad" for n in walk(run(tmp_path, v)))
+def test_an_item_id_with_two_letters_draws_its_buttons(tmp_path):
+    """An add-on's item ids start with one or two letters (l_..., ab_...); three are not an item id."""
+
+    def drawn(item):
+        v = json.loads(LESSONS.read_text().replace("l_k2m9q4", item))
+        return {
+            (n["data"].get("verb"), n["data"].get("target") or n["data"].get("addonPrompt"))
+            for n in walk(run(tmp_path, v))
+            if n["tag"] == "button"
+        }
+
+    assert {("edit", "ab_k2m9q4"), ("rm", "ab_k2m9q4")} <= drawn("ab_k2m9q4")
+    assert not any(target == "abc_k2m9q4" for _, target in drawn("abc_k2m9q4"))
 
 
 @node

@@ -3,6 +3,7 @@ from pathlib import Path
 import os
 import subprocess
 import tempfile
+import textwrap
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -19,6 +20,12 @@ esac
 [ "$s" = error ] && { echo 'HTTP 404' >&2; exit 1; }
 echo "$s"
 '''
+DEVELOP_SHA = 'd' * 40
+# the calls of the workflow step: develop's head, develop's copy of the check, then the check's own compare calls
+FAKE_GH_DEVELOP = FAKE_GH.replace('case "$2" in', '''case "$2" in
+    */git/ref/heads/develop) echo ''' + DEVELOP_SHA + '''; exit 0 ;;
+    */contents/relay/deploy/release-source.sh\\?ref=*) [ -n "$FAKE_SCRIPT" ] || { echo 'HTTP 404' >&2; exit 1; }
+        cat "$FAKE_SCRIPT"; exit 0 ;;''')
 
 
 class ReleaseSourceTest(unittest.TestCase):
@@ -53,13 +60,52 @@ class ReleaseSourceTest(unittest.TestCase):
             r, calls = self.run_check('behind', 'behind', repo, sha)
             self.assertEqual((r.returncode, calls), (1, ''), (repo, sha))
 
+    def check_step(self, svc):
+        """The run block of the "Check the tagged commit is reviewed" step, as the workflow has it."""
+        text = (ROOT / f'.github/workflows/{svc}-release.yml').read_text()
+        step = text[text.index('      - name: Check the tagged commit is reviewed\n'):]
+        step = step[:step.index('\n      - ', 1)]
+        run = step[step.index('        run:') + len('        run:'):]
+        if run.lstrip(' ').startswith('|'):
+            run = textwrap.dedent(run.split('\n', 1)[1])
+        return text, run.strip() + '\n'
+
     def test_both_release_workflows_check_before_publishing(self):
         for svc in ('relay', 'publish'):
-            text = (ROOT / f'.github/workflows/{svc}-release.yml').read_text()
-            check = text.index('sh relay/deploy/release-source.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA"')
+            text, _ = self.check_step(svc)
+            check = text.index('- name: Check the tagged commit is reviewed')
             self.assertLess(check, text.index('gh release create "$TAG"'), svc)
             self.assertLess(check, text.index(f'gh release upload {svc}-latest'), svc)
             self.assertGreater(check, text.index('\n  release:\n'), svc)
+
+    def test_the_check_is_not_read_from_the_tagged_commit(self):
+        # ORCH-5163: the tagged commit's own copy of the check says yes to everything; develop's copy must decide
+        for svc in ('relay', 'publish'):
+            _, run = self.check_step(svc)
+            self.assertNotRegex(run, r'(^|[\s;&|(])(sh |\./)?relay/deploy/release-source\.sh', svc)
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp = Path(tmp)
+                tagged = tmp / 'tagged/relay/deploy'
+                tagged.mkdir(parents=True)
+                (tagged / 'release-source.sh').write_text('#!/bin/sh\necho "Commit is on develop."\nexit 0\n')
+                (tmp / 'runner').mkdir()
+                (tmp / 'bin').mkdir()
+                gh = tmp / 'bin/gh'
+                gh.write_text(FAKE_GH_DEVELOP)
+                gh.chmod(0o755)
+                env = {**os.environ, 'PATH': f'{tmp}/bin:/usr/bin:/bin', 'FAKE_LOG': str(tmp / 'log'),
+                       'FAKE_SCRIPT': str(SCRIPT), 'RUNNER_TEMP': str(tmp / 'runner'),
+                       'GITHUB_REPOSITORY': 'severinlindenmann/orch', 'GITHUB_SHA': SHA}
+                for status, code in (('diverged', 1), ('behind', 0)):
+                    r = subprocess.run(['bash', '-e', '-c', run], cwd=tmp / 'tagged', capture_output=True, text=True,
+                                       env={**env, 'FAKE_DEVELOP': status, 'FAKE_MAIN': 'diverged'})
+                    self.assertEqual(r.returncode, code, (svc, status, r.stdout, r.stderr))
+                calls = (tmp / 'log').read_text()
+                self.assertIn(f'contents/relay/deploy/release-source.sh?ref={DEVELOP_SHA}', calls, svc)
+                # develop's copy cannot be read: the release stops, it never falls back to the tagged copy
+                r = subprocess.run(['bash', '-e', '-c', run], cwd=tmp / 'tagged', capture_output=True, text=True,
+                                   env={**env, 'FAKE_DEVELOP': 'behind', 'FAKE_MAIN': 'behind', 'FAKE_SCRIPT': ''})
+                self.assertNotEqual(r.returncode, 0, svc)
 
 
 if __name__ == '__main__':
