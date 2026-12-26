@@ -109,6 +109,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import re
+import subprocess
 import threading
 import time
 from dataclasses import dataclass
@@ -346,7 +347,11 @@ class Runner:
         a group is checked. On 22 Dec #5684 and #5723 stood for over an hour with a second run that was red long ago,
         because only the start of a round looked. One that may go on says "waiting in line" again."""
 
+        self.make_cards()
+
         def due(r: dict) -> bool:
+            if r.get("card_head"):  # only its Merge card is missing: make_cards
+                return False
             why = str(r.get("why") or "")
             new = why == IN_LINE and not r.get("looked")
             return (new or why.startswith(OUTSIDE)) and float(r.get("not_before") or 0) <= self.clock()
@@ -583,8 +588,11 @@ class Runner:
                 self.finish(r, OUT, f"{r['url']} was queued without a login; add it again.", "")
         now = self.clock()
         move_clicked_up(self.root, self.gh, self.log)
+        self.make_cards()
         mine = self.mine()
-        rows = self.held_back([r for r in mine if float(r.get("not_before") or 0) <= now])
+        rows = self.held_back(
+            [r for r in mine if not r.get("card_head") and float(r.get("not_before") or 0) <= now]
+        )
         if follow is not None:
             rows = [r for r in rows if r["repo"] == follow.repo]
         if not rows:
@@ -2053,7 +2061,7 @@ class Runner:
                 else:
                     self.finish(e, *got)
                 return []
-            self.finish(e, OUT, line + self.owner_card(e), "owner merges")
+            self.say_card(e, line)
             return []
         if o.status == "checks failed" and not unknown:
             if self.base_to_blame(repo, base, url, [e]):
@@ -2096,13 +2104,64 @@ class Runner:
             "merged",
         )
 
-    def owner_card(self, e: dict) -> str:
-        """Who merges a proved pull request, making the Merge card on its ticket when there is none yet."""
+    def say_card(self, e: dict, line: str) -> None:
+        """A proved pull request leaves the line with its Merge card. GitHub did not answer while the card was
+        made (ORCH-6264): it stays in line with `card_head` until make_cards gets the card made."""
+        said = self.owner_card(e)
+        if said is not None:
+            self.finish(e, OUT, line + said, "owner merges")
+            return
+        first = not e.get("card_head")
+        why = "its queue group was green; GitHub did not answer for its Merge card, the queue tries again"
+        store.set_state(
+            self.root, e["url"], WAITING, why, card_head=e["head"], card_line=line,
+            not_before=self.clock() + PAUSE_SECS,
+        )  # fmt: skip
+        if first:
+            self.log(f"The Merge card for {e['url']} was not made: GitHub did not answer; it tries again.")
+            _tell_ticket(self.root, e["ticket"], e["url"], f"{e['url']}: {why}.", "", False)
+
+    def make_cards(self) -> None:
+        """The Merge cards GitHub did not answer for: tried again after each pause, until the card exists or the
+        pull request is merged, closed or has a new head (then it is checked again like any new commit)."""
+        with self._looking:
+            for r in self.mine():
+                if r.get("card_head") and float(r.get("not_before") or 0) <= self.clock():
+                    self._make_card_for(r)
+
+    def _make_card_for(self, r: dict) -> None:
+        u, head = r["url"], r["card_head"]
+        if r.get("leave"):
+            store.remove(self.root, u, r["leave"])
+            return
+        v = self.gh.pr(u)
+        if v is not None and v.get("state") == "MERGED":
+            self.finish(r, MERGED, f"{u} is merged already.", "merged")
+        elif v is not None and v.get("state") != "OPEN":
+            self.finish(r, OUT, f"{u} is closed; it left the merge queue.", "closed")
+        elif v is not None and v.get("headRefOid") != head:
+            store.set_state(self.root, u, WAITING, IN_LINE, card_head=None, card_line=None, not_before=0)
+        elif v is None or merge_cards(self.root) is None:  # no answer, or the tickets cannot be read now
+            store.set_state(self.root, u, WAITING, r["why"], not_before=self.clock() + PAUSE_SECS)
+        else:
+            e = dict(r, head=head)
+            made = _card_at(self.root, u, head)  # written although the call failed: never a second one
+            if made:
+                line = f"{r['card_line']}a person merges it with the Merge card on {made}."
+                self.finish(e, OUT, line, "owner merges")
+            else:
+                self.say_card(e, r["card_line"])
+
+    def owner_card(self, e: dict) -> str | None:
+        """Who merges a proved pull request, making the Merge card on its ticket when there is none yet.
+        None: GitHub did not answer while the card was made."""
         card, why = (merge_cards(self.root) or {}).get(pr_key(e["url"])), ""
         if not card and e.get("ticket"):
             try:  # a Done ticket is opened again for it (ORCH-1377): the card is the only way it gets merged
                 card = self.ask(self.root, e["ticket"], e["url"])
             except Exception as x:  # noqa: BLE001 - said in the line, never silently
+                if _no_answer(x):
+                    return None
                 why = " ".join(str(x).split())[:160] or x.__class__.__name__
                 self.log(f"The Merge card for {e['url']} was not made: {why}")
         if card:
@@ -2549,6 +2608,30 @@ def _ask_merge(root: Path, tid: str, url: str) -> str | None:
     return key
 
 
+def _no_answer(x: Exception) -> bool:
+    """The Merge card failed because GitHub gave no answer: in this process, or in the installed `orch ask`,
+    which only passes on the words (or did not end in time)."""
+    from orch import ghmerge
+
+    if isinstance(x, (ghmerge.GitHubUnreachable, subprocess.TimeoutExpired)):
+        return True
+    said = str(x)
+    return bool(ghmerge.NET_ERROR.search(said)) or "GitHub did not answer" in said
+
+
+def _card_at(root: Path, url: str, head: str) -> str | None:
+    """The ticket with a Merge card, answered or not, for exactly this commit of the pull request."""
+    from orch import review, tickets
+
+    for t in tickets.list_all(root):
+        for q in t.get("questions") or []:
+            u = review.merge_url(q) if isinstance(q, dict) else None
+            act = q.get("action") if u else None
+            if u and pr_key(u) == pr_key(url) and isinstance(act, dict) and act.get("head") == head:
+                return str(t.get("key") or t.get("id"))
+    return None
+
+
 def _make_card(root: Path, tid: str, key: str, url: str) -> None:
     """The card through the core in this process; when the loaded core does not fit itself or this add-on's
     code (a long running queue after an update: no tickets.PRIORITIES, #2576; a newer cli_review, loaded on
@@ -2568,8 +2651,6 @@ def _make_card(root: Path, tid: str, key: str, url: str) -> None:
 
 
 def _ask_installed(root: Path, argv: list[str]) -> None:
-    import subprocess
-
     from orch import procs
 
     r = subprocess.run(
