@@ -113,11 +113,11 @@ class FakeGitHub:
     def __init__(self, prs: dict, fail: dict | None = None, others=()):
         self.prs, self.fail, self.calls, self.others = prs, fail or {}, [], set(others)
 
-    def __call__(self, repo, numbers=None):
+    def __call__(self, repo, numbers=None, with_open=True):
         self.calls.append((repo, list(numbers or [])))
         if repo in self.fail:
             raise gh.GhError(self.fail[repo])
         rows = [prstate.row(repo, p) for p in self.prs.get(repo, [])]
-        open_ = [r for r in rows if r["state"] == "OPEN"]
+        open_ = [r for r in rows if r["state"] == "OPEN"] if with_open else []
         linked = {r["number"]: r for r in rows if r["number"] in (numbers or [])}
         return {"open": open_, "linked": linked, "own": repo not in self.others}
