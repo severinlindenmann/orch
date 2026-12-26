@@ -539,6 +539,16 @@ def test_days_and_permanent_conflict(proj, run, pub):
     assert run("publish", "file", "a.txt", "--days", "3", "--permanent")[0] == 2
 
 
+def test_list_shows_the_whole_link_of_a_shared_file_again(proj, run, pub):
+    """ORCH-6244: sharing prints the link once; the list gives it again, the page view never does."""
+    connect(run, pub)
+    (proj / "a.txt").write_text("x")
+    link = json.loads(run("publish", "file", "a.txt", "--json")[1])["link"]
+    assert "#k=" in link and link in run("publish", "list")[1]
+    assert [f["link"] for f in publish.list_all(proj, quick=True)["files"]] == [link]
+    assert "#k=" not in run("publish", "view", "--json")[1]
+
+
 def test_list_and_delete_file(proj, run, pub):
     connect(run, pub)
     (proj / "a.txt").write_text("x")

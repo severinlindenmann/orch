@@ -4,6 +4,8 @@ back or it moves to To do; `orch needs --parked` lists what is parked, with the 
 
 import json
 
+import pytest
+
 from orch import counts, history, parked, review, stuck, tickets
 
 NOW = "2026-11-28T12:00:00Z"
@@ -167,6 +169,32 @@ def test_parking_takes_the_question_off_and_bringing_back_returns_it(proj, run):
     p.write_text(json.dumps(t), encoding="utf-8")
     assert f"core:q:{tid}:q1" in [r["id"] for r in _needs(run)]
     assert _number(proj, run) == 1 and len(review.stack(proj)) == 1
+
+
+@pytest.mark.parametrize("also", [(), ("--also",)])
+@pytest.mark.parametrize("ask_first", [True, False])
+@pytest.mark.parametrize("how", [("--on", "external:the other side"), ("--until", "2999-01-01T00:00:00Z")])
+def test_a_helpers_wait_never_hides_its_open_question(proj, run, monkeypatch, how, ask_first, also):
+    """ORCH-6250: ask then wait took the question off `orch needs`; wait then ask kept it."""
+    assert run("init")[0] == 0
+    tid = _new(run, "Ask and wait")
+    monkeypatch.setenv("CLAUDECODE", "1")  # a helper, not the person
+    ask = ("ask", tid, "Which one?", "--option", "A", "--option", "B")
+    wait = ("wait", tid, *how, *also)
+    for cmd in (ask, wait) if ask_first else (wait, ask):
+        code, out, err = run(*cmd)
+        assert code == 0, err
+    if ask_first:
+        assert "q1 is still open and stays on the person's list" in out
+    t = tickets.load(proj, tid)
+    assert (t["status"], t["waiting_on"]) == ("waiting", {"kind": "question", "ref": "q1"})
+    assert len(t["waits"]) == 1
+    assert [r["id"] for r in _needs(run)] == [f"core:q:{tid}:q1"]
+
+    monkeypatch.delenv("CLAUDECODE")  # the person answers: the wait counts again
+    assert run("answer", tid, "q1", "A")[0] == 0
+    t = tickets.load(proj, tid)
+    assert len(t["waits"]) == 1 and t["status"] != "waiting"
 
 
 def test_a_backlog_ticket_shows_nothing_until_it_moves_to_todo(proj, run):

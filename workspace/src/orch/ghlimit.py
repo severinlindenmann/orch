@@ -11,6 +11,10 @@ any helper or script that asks first (`orch github wait <kind>`), takes a slot o
 The slots are counted for the whole computer (every workspace and helper together) in one file in the orch
 folder, `github-writes.jsonl`, guarded by a lock folder. A write that finds no room waits until there is,
 up to a time limit, then says so in plain words; it never writes anyway.
+
+Helpers and scripts (`orch github wait`) leave the last third of `other` and `pr` free for orch itself
+(ORCH-6231): on 26 Dec one labelling script used 110 of 120 places in an hour and the merge queue opened a
+group pull request 10 minutes late.
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ MAX_PER_HOUR = 200  # GitHub's own documented limit is 500 content writes an hou
 HOUR = 3600
 WAIT_SECS = 3600  # how long a write waits for room before it gives up
 POLL_SECS = 20
+KEPT_KINDS = ("other", "pr")  # what the merge queue needs to move: a third is kept for orch itself
 STALE_LOCK_SECS = 60  # a lock folder older than this was left by a process that died holding it
 SETTING_KEYS = {f"github.{k}_per_hour": k for k in KINDS}
 
@@ -152,25 +157,32 @@ def _unlock() -> None:
         pass
 
 
-def _room(rows: list[dict], kind: str, per_hour: int, now: float) -> float:
-    """0 when a write of `kind` fits now, else roughly how many seconds until it does."""
+def _room(rows: list[dict], kind: str, per_hour: int, now: float, keep: int = 0) -> float:
+    """0 when a write of `kind` fits now, else roughly how many seconds until it does. keep: places of the
+    hour this writer must leave free for others (its pause stays that of the whole limit)."""
     mine = [r["t"] for r in rows if r["kind"] == kind]
     waits = [0.0]
-    if len(mine) >= per_hour:
-        waits.append(mine[len(mine) - per_hour] + HOUR - now)
+    most = max(1, per_hour - keep)
+    if len(mine) >= most:
+        waits.append(mine[len(mine) - most] + HOUR - now)
     if mine:
         waits.append(max(mine) + pause_secs(kind, per_hour) - now)
     return max(waits)
 
 
-def _try(kind: str, what: str, force: bool, clock) -> float:
+def kept(kind: str) -> int:
+    """Places of one hour a helper's or script's write leaves free for orch itself (KEPT_KINDS)."""
+    return limits()[kind] // 3 if kind in KEPT_KINDS else 0
+
+
+def _try(kind: str, what: str, force: bool, clock, helper: bool = False) -> float:
     """Take a slot (or, with force, count the write without asking for room). 0 = taken."""
     if not _lock(clock):
         return POLL_SECS / 4
     try:
         now = clock()
         rows = _read_log(now)
-        left = 0.0 if force else _room(rows, kind, limits()[kind], now)
+        left = 0.0 if force else _room(rows, kind, limits()[kind], now, kept(kind) if helper else 0)
         if left > 0:
             return left
         rows.append({"t": round(now, 3), "kind": kind, "what": str(what)[:200]})
@@ -181,16 +193,22 @@ def _try(kind: str, what: str, force: bool, clock) -> float:
 
 
 def take(
-    kind: str, what: str = "", wait: float = WAIT_SECS, sleep=time.sleep, clock=time.time, on_wait=None
+    kind: str,
+    what: str = "",
+    wait: float = WAIT_SECS,
+    sleep=time.sleep,
+    clock=time.time,
+    on_wait=None,
+    helper: bool = False,
 ) -> bool:
     """Wait until one GitHub write of `kind` fits this computer's hourly limit, then count it. False when no
     room came within `wait` seconds (nothing is counted then: the caller must not write). on_wait(left,
     waited) is called before each nap (left: seconds until roughly the next room), so a caller can say what
-    it waits for."""
+    it waits for. helper: a helper's or script's own write, which leaves kept() places free."""
     kind = kind_of(kind)
     waited = 0.0
     while True:
-        left = _try(kind, what, False, clock)
+        left = _try(kind, what, False, clock, helper)
         if left <= 0:
             return True
         if waited >= wait:

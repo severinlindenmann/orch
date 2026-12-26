@@ -10,6 +10,9 @@
     orch wait <id> --on pr:<pull request url>            # a pull request, until merged or closed
     orch wait <id> --clear                               # stop waiting
 
+While a question of the ticket is open, your wait does not hide it: the question stays on the person's list and
+the wait counts after the answer. Only the person parks a question (Not now).
+
 A wait on a pull request the ticket does not link adds the link; when another ticket already links it,
 wait on that ticket instead.
 
