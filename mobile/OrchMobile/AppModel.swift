@@ -300,7 +300,7 @@ final class AppModel {
         self.useMock = useMock
         self.pendingSignOut = pendingSignOut ?? (useMock ? .memory() : .keychain)
         self.trust = useMock ? .memory() : .appKeychain
-        let mock = useMock ? MockRelay() : nil
+        let mock = useMock ? MockRelay(today: Self.configuredMock) : nil
         self.mock = mock
         self.session = session
         self.voiceMode = voiceMode
