@@ -1,8 +1,8 @@
 'use strict';
 // The Queue tab of the Tickets page (#tickets?shelf=queue, ORCH-4520; owner approved draft B3 on ORCH-4507, words q1-q3):
 // one sentence on top (how many work, how many wait, the next start and about when), the start settings as one bar
-// (Start tickets by themselves, Helpers at once; More settings: Never more than, Use of the weekly budget, Prepare new
-// tickets right away, the week's budget, How orch picks the next ticket), then Needs you, Working now and Next in line,
+// (Start tickets by themselves, Helpers working at once; More settings: Never more than, Use of the weekly budget, Prepare new
+// tickets when I save, the week's budget, How orch picks the next ticket), then Needs you, Working now and Next in line,
 // each running or waiting ticket with the chain of tickets that start after it as a tree (when in Review / when Done,
 // starts in about), At a set time, and Won't start by itself folded.
 // ORCH-4982 (owner picked A on ORCH-4962): every open ticket has one place and long lists are short. The sentence
@@ -96,14 +96,14 @@ function queueSettings(d) {
   return h('section', {className:'card queue-set', 'aria-label':'Settings', 'data-key':'queue-set'},
     h('div', {className:'queue-set-row'},
       item('Start tickets by themselves', qSwitch('dispatcher', 'Start tickets by themselves', s.dispatcher)),
-      item('Helpers at once', qStep('auto', 'Helpers at once', auto, String(auto), 'Fewer helpers at once', 'More helpers at once', auto <= 1, auto >= Q_MOST)),
+      item('Helpers working at once', qStep('auto', 'Helpers working at once', auto, String(auto), 'Fewer helpers at once', 'More helpers at once', auto <= 1, auto >= Q_MOST)),
       now, busy ? h('span', {className:'meta muted', 'data-key':'queue-busy'}, busy) : null, h('span', {className:'grow'}),
       h('details', {className:'menu menu-layer queue-more', 'data-key':'queue-more'},
         h('summary', {className:'btn ghost sm', 'data-key':'queue-more-btn'}, 'More settings'),
         h('div', {className:'menu-pop menu-pop-wide queue-pop', role:'dialog', 'aria-label':'More settings'},
           row('Never more than', qStep('live', 'Never more than', live, live == null ? 'No limit' : String(live), 'Lower the helper limit', 'Raise the helper limit', li <= 0, li < 0 || live == null)),
           row('Use of the weekly budget', qStep('cap', 'Use of the weekly budget', cap, 'up to ' + cap + ' %', 'Use less of the weekly budget', 'Use more of the weekly budget', cap <= 50, cap >= 100)),
-          row('Prepare new tickets right away', qSwitch('prepare', 'Prepare new tickets right away', s.prepare_on_save)),
+          row('Prepare new tickets when I save', qSwitch('prepare', 'Prepare new tickets when I save', s.prepare_on_save)),
           h('div', {className:'queue-pop-foot'}, budget,
             h('button', {type:'button', className:'btn ghost sm', 'data-action':'queue-how', 'data-key':'queue-how'}, 'How orch picks the next ticket'))))));
 }
@@ -168,8 +168,7 @@ function qCard(id, title, n, follow, rows, tail, warn) {
     h('div', {role:'list'}, rows.length ? rows : h('p', {className:'queue-row muted'}, 'None')), tail || null);
 }
 // what a ticket waits for that is no ticket and no time: one line each on the Waiting card, in this order
-const Q_WAITS = [['computer', 'The computer is busy', 'they start by themselves when it has room'], ['ticket', 'For another ticket'], ['tickets', 'For its sub-tickets'],
-  ['pr', 'For a pull request'], ['review', 'For a review'], ['other', 'For something else']];
+const Q_WAITS = window.DashHelpers.WAIT_LINES.filter(([id]) => id !== 'time' && id !== 'signin');  // those two have their own cards
 // Where every ticket stands, once: the tickets that start after another one stand under it, on whichever card it has.
 // The numbers of the sentence and of the cards both come from here.
 function qPlaces(d) {
@@ -179,9 +178,9 @@ function qPlaces(d) {
   const shown = new Set([...cards, ...waits].flatMap(x => [x.id, ...qBelow(d, x.id)]));
   const lost = qArr(d.after).filter(a => !shown.has(a.id) && !qArr(d.after).some(b => b.id === a.on && !shown.has(b.id)));
   const heads = [...new Map(lost.map(a => [qOn(a), a])).values()];  // each followed ticket once, all that wait for it under it
-  const groups = Q_WAITS.map(([id, label, note]) => {
+  const groups = Q_WAITS.map(([id, label]) => {
     const rows = id === 'ticket' ? [] : waits.filter(x => x.reason === id);
-    return {id, label, note, rows, n: id === 'ticket' ? heads.reduce((n, a) => n + qBelow(d, qOn(a)).length, 0) : rows.length + below(rows)};
+    return {id, label, rows, n: id === 'ticket' ? heads.reduce((n, a) => n + qBelow(d, qOn(a)).length, 0) : rows.length + below(rows)};
   }).filter(g => g.n);
   return {asking, heads, groups, follow:below(cards), waiting:groups.reduce((n, g) => n + g.n, 0)};
 }
@@ -252,7 +251,7 @@ function qReasonRow(g, says, canOpen) {
 }
 function qReason(d, g) {
   const says = x => [g.id === 'pr' && x.number ? 'pull request #' + x.number : '', x.what || '', x.trouble ? Q_TROUBLE[x.trouble] : ''].filter(Boolean).join(' · ');
-  return h('div', {className:'chain', role:'listitem'}, qReasonRow(g, qPlural(g.n, 'ticket', 'tickets') + (g.note ? ' · ' + (g.n === 1 ? 'it starts by itself when it has room' : g.note) : ''), true),
+  return h('div', {className:'chain', role:'listitem'}, qReasonRow(g, qPlural(g.n, 'ticket', 'tickets') + (g.id === 'computer' ? ' · ' + window.DashHelpers.WAIT_NOTE(g.n) : ''), true),
     qUi.open['wait-' + g.id] ? h('div', {className:'queue-sub', role:'list'}, g.rows.map(x => qChain(d, x, qRow(x, {st:says(x), warn:!!x.trouble})))) : null);
 }
 // For another ticket: a chain that cannot start stands open with its reason and one button; the others open with Show
@@ -272,7 +271,7 @@ function qChains(d, g, heads, wontRow) {
 }
 
 function queuePage() {
-  if (snapshot) return window.UI.state({kind:'empty', title:'The queue is not in a shared copy', text:'Open the dashboard on the workspace’s computer to see what runs and what starts next.'});
+  if (snapshot) return window.UI.state({kind:'empty', title:'The queue is not in a shared copy', text:'Open the dashboard of this workspace to see what runs and what starts next.'});
   queueFollow();
   const d = qUi.data;
   if (!d && qUi.failed) return h('div', {className:'card', 'data-key':'queue-error'}, window.UI.state({kind:'error', title:'The queue did not load', text:'Your tickets and helpers are not touched. Load it again.', action:{label:'Load again', onClick:() => { qUi.failed = false; queueLoad(true); render(); }}}));
@@ -340,7 +339,7 @@ function queueHow() {
     h('ol', {}, h('li', {}, 'A ticket you started yourself'), h('li', {}, 'High priority first, low priority last'), h('li', {}, 'Work that belongs to a run'), h('li', {}, 'The nearest due date'), h('li', {}, 'The oldest ticket')),
     h('p', {className:'muted'}, 'A ticket that waits for another one starts by itself when that ticket is in Review or Done.'),
     h('p', {className:'muted'}, 'It never starts a ticket that waits for your answer, that a person holds, whose helper you stopped, that has its own schedule or that is in Backlog.'),
-    h('p', {className:'muted'}, 'How many helpers: Helpers at once, fewer while the week’s budget goes too fast, and never more than the helper limit. Your own Start always goes, up to the helper limit.')));
+    h('p', {className:'muted'}, 'How many helpers: Helpers working at once, fewer while the week’s budget goes too fast, and never more than the helper limit. Your own Start always goes, up to the helper limit.')));
   window.orch.open(sheet);
 }
 // Change what it waits for: nothing (it waits in line), or a ticket that runs or waits, and whether that one must be in Review or Done.

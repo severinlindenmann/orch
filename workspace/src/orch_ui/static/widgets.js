@@ -277,7 +277,9 @@ const fillTab=(n,it)=>{const kids=[];if(it.icon){const i=el('span','tab-ic');i.s
 UI.tabbar=(items,o)=>{o=o||{};const nav=el('nav','tabbar'+(o.sample?' tabbar-sample':''));nav.setAttribute('aria-label',o.label||'Main');if(o.id)nav.id=o.id;
  (items||[]).forEach(it=>nav.append(tabItem(it)));return nav};
 UI.tabbar.update=(nav,items)=>{(items||[]).forEach(it=>{const n=[...nav.children].find(x=>x.dataset.tab===(it.key||it.label));if(n)fillTab(n,it)})};
-/* Short rows (ORCH-73): UI.shortGroup({title, icon:'needs'|'working'|..., count, folded, onToggle, rows, more, key}) -> <section class="card short-group">.
+/* Short rows (ORCH-73): UI.shortGroup({title, icon:'needs'|'working'|..., count, folded, onToggle, rows, more, key, note, parts}) -> <section class="card short-group">.
+   note: a few quiet words under the name. parts (ORCH-4985): folded lines inside the group instead of rows, each {key, label, count,
+   note, warn (the note in the warning colour), folded, onToggle, rows, more}.
    rows: {key (the ticket number), title, href, fact, side (a node: pill, chip or button), child, icon (an icon name or node:
    the round lead, ORCH-3902), tone ('attn'|'info'|'ok'), wrap (on a phone the side goes under the words),
    factWrap (the fact shows whole on more lines, never cut: a ticket that waits for two things, ORCH-5705)}. more: {label, onClick}. */
@@ -288,7 +290,10 @@ UI.shortRow=r=>{const row=el('div','short-row'+(r.child?' child':'')+(r.wrap?' s
 UI.shortGroup=o=>{o=o||{};const sec=el('section','card short-group');if(o.key)sec.dataset.key=o.key;const h=el('header','card-h');const b=el('button');b.type='button';
  b.setAttribute('aria-expanded',String(!o.folded));if(o.icon)b.append(UI.statusIcon(o.icon));b.append(el('span','',o.title||''));
  if(o.count!=null)b.append(el('span','count',String(o.count)));b.append(UI.chevron());if(o.onToggle)b.addEventListener('click',o.onToggle);h.append(b);sec.append(h);
- if(!o.folded){(o.rows||[]).forEach(r=>sec.append(UI.shortRow(r)));if(o.more){const m=el('div','short-more');const mb=el('button','btn ghost sm',o.more.label);mb.type='button';if(o.more.onClick)mb.addEventListener('click',o.more.onClick);m.append(mb);sec.append(m)}}
+ const list=(rows,more)=>{(rows||[]).forEach(r=>sec.append(UI.shortRow(r)));if(more){const m=el('div','short-more');const mb=el('button','btn ghost sm',more.label);mb.type='button';if(more.onClick)mb.addEventListener('click',more.onClick);m.append(mb);sec.append(m)}};
+ if(o.note)sec.append(el('p','short-note group-note',o.note));
+ if(!o.folded){list(o.rows,o.more);(o.parts||[]).forEach(p=>{const pb=el('button','short-part');pb.type='button';pb.setAttribute('aria-expanded',String(!p.folded));if(p.key)pb.dataset.key=p.key;const g=el('span','grow');const top=el('span','',(p.label||'')+' ');top.append(el('span','count',String(p.count)));g.append(top);
+  if(p.note)g.append(el('span','group-note'+(p.warn?' is-warn':''),p.note));pb.append(g,UI.chevron());if(p.onToggle)pb.addEventListener('click',p.onToggle);sec.append(pb);if(!p.folded)list(p.rows,p.more)})}
  return sec};
 /* Pick several (25 Nov, ORCH-2034): UI.bulkBar({count, busy, actions, clear, label, key}) -> <div class="bulk-bar">, the bar under a
    list while rows are picked. "N selected", then the actions (nodes, usually details.menu; their menus open upwards), then
@@ -1490,7 +1495,7 @@ UI.palette=o=>{let d=null,input=null,list=null,at=0,rows=[];const api={el:null};
    UI.msgMediaOpen(button, scope, o): opens every picture in scope (a whole chat), in order, at the one clicked.
    Gallery: Chat media. */
 const MEDIA_SHOWN=9;
-UI.sizeWords=n=>typeof n!=='number'||!isFinite(n)||n<0?'':n<1024?n+' B':n<1048576?Math.max(1,Math.round(n/1024))+' KB':(n/1048576).toFixed(1)+' MB';
+UI.sizeWords=n=>typeof n!=='number'||!isFinite(n)||n<0?'':n<1024?n+' B':Math.round(n/1024)<1024?Math.max(1,Math.round(n/1024))+' KB':(n/1048576).toFixed(1)+' MB';
 UI.msgMediaOpen=(button,scope,o)=>{o=o||{};if(!button||!UI.reviewViewer)return null;const all=[...((scope||button.parentNode).querySelectorAll('.msg-pic'))];
  const i=Math.max(0,all.indexOf(button));return UI.reviewViewer(all.map(b=>{const im=b.querySelector('img'),src=im?im.getAttribute('src'):'';return {label:b.dataset.name||'',src,open:src,preview:{type:'img',alt:im?im.alt:''}}}),i,{title:o.title||'Pictures in this chat',opener:button})};
 UI.msgMedia=(items,o)=>{o=o||{};items=(items||[]).filter(x=>x&&typeof x.name==='string'&&x.name);if(!items.length)return null;

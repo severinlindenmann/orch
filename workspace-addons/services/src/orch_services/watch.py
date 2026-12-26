@@ -660,6 +660,18 @@ def _question(root: Path, ticket: str, qid: str) -> tuple[dict | None, bool]:
     return None, closed
 
 
+def _ticket_gone(root: Path, ticket: str) -> bool:
+    """True only when orch lists its tickets and this one is not among them (a busy orch says nothing)."""
+    try:
+        listing = orch(root, "ticket", "list", "--all")
+    except Refused:
+        return False
+    rows = listing.get("tickets") if isinstance(listing, dict) else listing
+    return isinstance(rows, list) and not any(
+        isinstance(t, dict) and ticket in (t.get("id"), t.get("key")) for t in rows
+    )
+
+
 def _open_asked(root: Path, ticket: str, shown: str) -> str | None:
     """The id of an open question this add-on asked on the ticket about this service, else None. A pass that
     stopped between asking and saving the id (killed, sleep) left it there; its count differs from today's, so
@@ -688,7 +700,16 @@ def _act_on_answer(root: Path, drv, rec: dict, spec, w: dict, base: dict | None 
     q = w["question"]
     if not q or not q.get("open"):
         return None
-    got, closed = _question(root, q["ticket"], q["id"])
+    try:
+        got, closed = _question(root, q["ticket"], q["id"])
+    except Refused:
+        if not _ticket_gone(root, q["ticket"]):
+            raise
+        # ORCH-5043: its ticket was deleted; refused there on every pass, the service was never looked at again.
+        # While it still fails, this pass asks on another ticket.
+        w.update(question=None, ask_refused=None)
+        _save_watch(root, rec["id"], w, base)
+        return None
     if got is None or got.get("taken_back"):
         q["open"] = False  # gone or taken back by someone: nothing to act on, no new question this time
         _save_watch(root, rec["id"], w, base)
@@ -710,7 +731,11 @@ def _act_on_answer(root: Path, drv, rec: dict, spec, w: dict, base: dict | None 
     if word in ("restart", "stop"):
         try:
             getattr(drv, word)(spec)
-        except Refused as e:  # the answer is used up: say why on the ticket and ask again on the next pass
+        except (
+            Refused,
+            OSError,
+        ) as e:  # the answer is used up: say why on the ticket and ask again on the next
+            # pass. OSError: the computer's own error (an entry that can not be written) is no different
             w["question"] = None
             _save_watch(root, rec["id"], w, base)
             try:  # the tool's own words stay in this output, not on the ticket

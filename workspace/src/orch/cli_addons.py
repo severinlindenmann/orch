@@ -265,6 +265,8 @@ def dispatch(args, root: Path) -> bool:
         text = "\n".join(
             f"  {r['name']:<{w}}{_on_word(r):<6}{where(r):<{tw}}{r['description']}" for r in have
         )
+        if bad := addons.consent_problem(root):  # stderr: --json stays the plain list (ORCH-5696)
+            print(f"{bad['text']} {bad['fix']}", file=sys.stderr)
         text = text or "No add-ons are installed. Turn one on with: orch addon add <name>"
         if avail:
             text += "\n\nAvailable (not installed yet; add one with: orch addon add <name>)\n" + "\n".join(
@@ -324,13 +326,24 @@ def dispatch(args, root: Path) -> bool:
             addons.uninstall(root, args.name)
             _out(args, {"ok": True, "uninstalled": True}, f"{args.name} is uninstalled.")
             return True
-        addons.remove(root, args.name, args.purge)
+        left = addons.remove(root, args.name, args.purge)
         # ORCH-2299: a helper session that is open stays open when an add-on goes: say so, with the way out
         still = _open_sessions(root)
         _out(
             args,
-            {"ok": True, **({"sessions_open": [n for n, _ in still]} if still else {})},
+            {
+                "ok": True,
+                **({"sessions_open": [n for n, _ in still]} if still else {}),
+                **({"left": left} if left else {}),
+            },
             f"{args.name} is turned off in this workspace."
+            + (
+                # ORCH-5502: what it handed to the computer stays, and orch uninstall cannot ask it now
+                f" Still on this computer: {', '.join(left)}. To take that away, turn it on again:"
+                f" orch addon add {args.name}"
+                if left
+                else ""
+            )
             + (
                 " A helper session stays open: " + ", ".join(f"{n} (end it: {cmd})" for n, cmd in still) + "."
                 if still

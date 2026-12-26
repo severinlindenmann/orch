@@ -52,6 +52,15 @@ def add_parsers(sub, common) -> None:
         "clean", parents=[common], help="list (or with --apply remove) finished copies and old test folders"
     )
     p.add_argument("--apply", action="store_true")
+    p = dsub.add_parser(
+        "data",
+        parents=[common],
+        help="how big orch's own data is here, and its limits (--clean: apply them now)",
+    )
+    p.add_argument(
+        "--clean", action="store_true", help="remove old run logs and other data past its limit now"
+    )
+    p.add_argument("--due", action="store_true", help=argparse.SUPPRESS)  # only when today's pass is not done
     p = dsub.add_parser("remove-temp", parents=[common], help="delete temp folders your own mktemp made")
     p.add_argument("paths", nargs="+")
     p = dsub.add_parser(
@@ -161,6 +170,8 @@ def install_checks(root: Path) -> list[dict]:
         rows.append(_row("this folder", False, "orch is not set up in this folder.", "Run: orch init"))
         return rows
     rows.append(_row("this folder", True, "orch is set up in this folder."))
+    if bad := addons.consent_problem(root):  # add-ons read as off, and nothing else says why (ORCH-5696)
+        rows.append(_row("add-on record", False, bad["text"], bad["fix"]))
     linked = _skill_linked(root, ".agents/skills", "orch")
     rows.append(
         _row(
@@ -216,7 +227,7 @@ def install_checks(root: Path) -> list[dict]:
                 "Run: orch init",
             )
         )
-    from orch import runs_live
+    from orch import runs_live, termserver
 
     if os.name != "nt" and runs_live.live_view_on(root):  # ORCH-2482: Focus is on, so tmux is needed
         ok = runs_live.tmux_bin() is not None
@@ -230,6 +241,17 @@ def install_checks(root: Path) -> list[dict]:
                 f"Install it ({runs_live.tmux_how()}), then run orch doctor again.",
             )
         )
+    if os.name != "nt" and runs_live.tmux_bin():  # ORCH-5231: tmux was updated under a running server
+        for ok, fact in termserver.doctor(root):
+            rows.append(
+                _row(
+                    "terminal server",
+                    ok,
+                    fact,
+                    "New helpers start in a fresh one by themselves. The old one ends with the last helper "
+                    "or terminal in it: let them finish, or stop them and press Continue.",
+                )
+            )
     return rows
 
 
@@ -287,7 +309,8 @@ def ticket_file_checks(root: Path, now: float | None = None) -> list[dict]:
             ok = False
         if not ok:
             bad.append(p.name)
-    for p in sorted(d.glob(".lock-*")):
+    runs_dir = root / ".orch" / "run" / "tickets"  # the locks of the helper runs (runs.locked, ORCH-5111)
+    for p in [*sorted(d.glob(".lock-*")), *sorted(runs_dir.glob("*.lock"))]:
         if p.name.count(".") > 1:  # .lock-<id>.<random>: a waiter breaking a stale lock right now
             continue
         try:
@@ -295,7 +318,7 @@ def ticket_file_checks(root: Path, now: float | None = None) -> list[dict]:
         except OSError:
             continue
         if age > LOCK_OLD_S:
-            old.append((p.name, int(age // 60)))
+            old.append((p.relative_to(root).as_posix(), int(age // 60)))
     rows = []
     if bad:
         names = ", ".join(bad[:3]) + (f" and {len(bad) - 3} more" if len(bad) > 3 else "")
@@ -317,11 +340,38 @@ def ticket_file_checks(root: Path, now: float | None = None) -> list[dict]:
             _row(
                 "ticket locks",
                 False,
-                f"The lock file .orch/tickets/{name}{more} is {mins} min old: an orch command stopped"
+                f"The lock file {name}{more} is {mins} min old: an orch command stopped"
                 " half way, so a ticket may stay busy.",
-                f"If no orch command is running, delete .orch/tickets/{name}{more and ' and the others'}.",
+                f"If no orch command is running, delete {name}{more and ' and the others'}.",
             )
         )
+    return rows
+
+
+def helper_checks(root: Path) -> list[dict]:
+    """The person's own helpers whose program is gone: none of them can start (ORCH-5111)."""
+    from orch import config
+
+    rows = []
+    try:
+        names = sorted(config.agent_entries(root))
+    except (Refused, OSError, ValueError):
+        return []
+    for name in names:
+        try:
+            a = adapters.load(name, root)
+            gone = next((p for m in ("oneshot", "live") if (p := adapters.missing_program(a, m, root))), None)
+        except Refused:
+            continue
+        if gone:
+            rows.append(
+                _row(
+                    f"helper {name}",
+                    False,
+                    f"The helper {name} cannot start: its program was not found ({gone}).",
+                    "Put the program back, or choose another helper: orch config set workspace.agent <name>.",
+                )
+            )
     return rows
 
 
@@ -383,7 +433,8 @@ def background_checks(root: Path) -> list[dict]:
             False,
             f"The add-on {r['addon']} is on here, but its background part is not running, so its work does"
             " not happen.",
-            "Run: orch start",
+            "Run: orch start (if it does not start, report it: orch report problem "
+            f'"{r["addon"]} does not start", or turn it off here: orch addon remove {r["addon"]}).',
         )
         for r in rows
         if not r.get("running") and not r.get("idle")
@@ -573,6 +624,7 @@ def doctor(root: Path) -> dict:
         rows.append(home_row)
     if (root / ".orch").is_dir():
         rows += ticket_file_checks(root)
+        rows += helper_checks(root)
         load = addon_checks(root)
         said = {r["name"].split(" ")[-1] for r in load}  # one row per add-on: a load or port row says more
         rows += load + [r for r in background_checks(root) if r["name"].split(" ")[-1] not in said]
@@ -794,6 +846,13 @@ def uninstall(root: Path) -> dict:
     # first: what an add-on keeps running on this computer outside this folder (a service's scheduled task,
     # launchd job or systemd unit). Its program can run from orch's own tool folder, which `uv tool uninstall`
     # then cannot remove (ORCH-3664), so a failure here refuses the uninstall before anything else changed.
+    # an add-on that was turned off before is never run, so it cannot be asked: what it said it leaves on this
+    # computer when it was turned off is named here, with the one way to take it away (ORCH-5502)
+    for name, left in addons.left_behind(root).items():
+        raise Refused(
+            f"The {name} add-on is turned off here, but {', '.join(left)} is still on this computer."
+            f" Turn it on again: orch addon add {name}, then run orch uninstall again."
+        )
     for name in reversed(list(addons.listed(root))):
         said = addons.leave(root, name)
         if said:
@@ -942,6 +1001,9 @@ def _doctor_sub(args, root: Path) -> None:
         from orch import toolhold
 
         toolhold.release(root, look=True)  # ORCH-4729: once a minute, only while a start waits for the tool
+        from orch import datalimits
+
+        datalimits.soon(root)  # ORCH-5937: once a day
         started = doctorpass.soon(root)
         _out(
             args, {"started": started}, "A pass started in the background." if started else "No pass is due."
@@ -992,6 +1054,15 @@ def _doctor_sub(args, root: Path) -> None:
             )
         lines = doctorpass.clean(cfg, apply=args.apply)
         _out(args, {"cleaned": lines, "applied": args.apply}, "\n".join(lines) or "Nothing to clean up.")
+    elif cmd == "data":
+        from orch import datalimits
+
+        if args.clean:
+            res = datalimits.clean(root, only_due=args.due)
+            _out(args, res or {"busy": True}, datalimits.clean_text(res))
+            return
+        res = datalimits.show(root)
+        _out(args, res, datalimits.text(res))
     elif cmd == "remove-temp":
         res = doctorpass.remove_temp(root, args.paths)
         _out(

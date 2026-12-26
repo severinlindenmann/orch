@@ -21,7 +21,15 @@ def problem(root: Path) -> dict | None:
     try:
         if not p.is_file():
             return None
-        tomllib.loads(p.read_text(encoding="utf-8-sig"))
+        doc = tomllib.loads(p.read_text(encoding="utf-8-sig"))
+        for name in config.SECTIONS:  # a section written as a key: every command refuses it (ORCH-5048)
+            if name in doc and not isinstance(doc[name], dict):
+                return {
+                    "file": FILE,
+                    "line": None,
+                    "text": f"The settings file {FILE} cannot be read: {name} is a section, not a setting.",
+                    "fix": f"Write [{name}] on its own line and its settings below it, or remove the line.",
+                }
         return None
     except UnicodeDecodeError:
         why, fix = "it is not saved as UTF-8", "Open it in a text editor and save it as UTF-8."
@@ -129,9 +137,17 @@ def checks() -> dict[tuple[str, str], tuple]:
         ("workflow", "ready_low"): _span(config.READY_LOW_CHOICES),
         ("workflow", "ready_fill"): _span(config.READY_FILL_CHOICES),
         ("workflow", "budget_cap_percent"): _span(config.BUDGET_CAP_CHOICES),
+        **{
+            ("workflow", k): (
+                lambda v: v == "none" or type(v) is int and v in config.WORK_LIMIT_CHOICES,
+                f'a whole number from 1 to {config.WORK_LIMIT_CHOICES[-1]}, or "none" (no limit)',
+            )
+            for k in config.WORK_LIMITS
+        },
         ("spaces", "max_helpers"): _span(config.SPACE_HELPERS_CHOICES),
         ("record", "keep_days"): (lambda v: type(v) is int, "a whole number of days"),
         ("record", "max_mb"): (lambda v: type(v) is int, "a whole number of MB"),
+        **{(*k.split(".", 1),): (lambda v: type(v) is int, "a whole number") for k in config.DATA_KEYS},
         ("github", "dev_expert"): _TEXT,
         ("github", "dev_expert_repo"): (
             lambda v: isinstance(v, str) and (not v.strip() or bool(devexpert.REPO_RE.match(v.strip()))),

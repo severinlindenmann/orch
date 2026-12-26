@@ -8,8 +8,8 @@ mac.md §2, relay-api.md "A person's Mac", mac.md §1, msgsig.md "Version 2".
 Rules built here (the relay and the Mac check theirs):
 - Off until the person turns This Mac on (`orch personal add mac`); a second lock per action, both must say yes.
 - Only a Mac whose sign key the person checked with the two codes is ever sent anything or believed.
-- `ticket` and `run` in the sealed part come from the helper's own run (ORCH_TICKET, ORCH_RUN), never from its
-  arguments.
+- `ticket` and `run` in the sealed part come from the helper's own run, never from its arguments: ORCH_TICKET and
+  ORCH_RUN only say which run it is, and the claim orch keeps must be of the session this command runs in (ORCH-5174).
 - Every request is stored with its final signed bytes (and sealed file) before the first send; a retry resends
   exactly those bytes.
 - The relay's `not_delivered` is a hint only; a request stays open for a signed answer for 10 minutes.
@@ -686,6 +686,53 @@ def _post(root: Path, st: dict, rid: str) -> None:
         raise
 
 
+NOT_YOUR_RUN = (
+    "This is not the ticket this helper works on, so your Mac is not asked. Ask from the helper that orch "
+    "started on the ticket."
+)
+
+
+def _inside(rec: dict, parents: set[int] | None) -> bool:
+    """One of the claim's own processes (the wrapper, the agent, or the session that claimed the ticket by hand) is a
+    parent of this command, with the start time the claim noted (a pid alone could be a reused one)."""
+    from orch import procs, runs
+
+    for pid_key, started_key in (
+        ("pid", "pid_started"),
+        ("agent_pid", "agent_pid_started"),
+        ("claimant_pid", "claimant_started"),
+    ):
+        pid, started = rec.get(pid_key), rec.get(started_key)
+        if isinstance(pid, int) and started and pid in (parents or ()):
+            now = procs.pid_started(pid)
+            if now and runs.same_start(now, started):
+                return True
+    return False
+
+
+def _own_run(root: Path, tid: str, run: str, helper: bool) -> str:
+    """The run id orch recorded for `tid`, when this command runs inside that run: any shell can set or clear
+    ORCH_TICKET, ORCH_RUN and the variables that mark a helper, so the process parents decide. A person at a terminal
+    is inside no run: any ticket, no run id. Where the parents cannot be read (Windows), a helper's named run must
+    still be the ticket's live one."""
+    from orch import record_hook, runs
+
+    parents = record_hook._ancestors()
+    if not helper:
+        for f in (runs.run_dir(root) / "tickets").glob("t_*.json"):
+            rec = runs.read(root, f.stem)
+            if rec and _inside(rec, parents):
+                break
+        else:
+            return ""
+    rec = runs.read(root, tid)
+    if not rec or runs.state(rec) not in ("alive", "maybe-stale") or (run and rec.get("run") != run):
+        raise Refused(NOT_YOUR_RUN)
+    if (parents is None and run) or _inside(rec, parents):
+        return rec["run"]
+    raise Refused(NOT_YOUR_RUN)
+
+
 def _ticket_of(root: Path, who) -> tuple[dict, str]:
     """(ticket {id, title}, run) from the helper's own run, never from its arguments."""
     tid = os.environ.get("ORCH_TICKET") or (who.ticket if who else None)
@@ -701,6 +748,7 @@ def _ticket_of(root: Path, who) -> tuple[dict, str]:
         t = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise Refused(f"Ticket {tid} doesn't exist.") from None
+    run = _own_run(root, tid, run, bool(who and who.helper))
     return {"id": tid, "title": str(t.get("title") or "")[:200]}, run
 
 
@@ -741,6 +789,9 @@ def send(root: Path, who, action: str, args: dict, *, file: bytes = b"", mac: st
 # ---------------------------------------------------------------- answers
 
 
+BLOB_ID = re.compile(r"b_[a-z0-9]{16}")  # as the relay makes them (relay/src/mac.rs)
+
+
 class _Later(Exception):
     """The relay did not hand out a result's file now (no answer, busy): the answer stays there for the next collect."""
 
@@ -750,6 +801,8 @@ def _fetch_blob(root: Path, blob_id: str, size: int) -> bytes:
     from orch import net
     from orch.errors import Refused as CoreRefused
 
+    if not isinstance(blob_id, str) or not BLOB_ID.fullmatch(blob_id):
+        raise mc.Bad("bad_field", "sealed.blob_id")  # it goes into the relay's address
     cfg = _relay()._cfg(root)
     try:
         _, raw = net.call(
@@ -1021,6 +1074,8 @@ def explain(rec: dict) -> str:
             "no_session": " No session runs: start one with orch personal mac session start.",
             "never_listed": " That app can never be used by a helper.",
             "needs_sites": " A browser needs --site.",
+            "bad_sites": " Name one site, not an ending many sites share (github.io, co.uk).",
+            "concealed": " A password manager marked what is on the clipboard as secret.",
         }.get(reason, "")
         if reason.startswith("stopped_"):
             return f"{label}: the session ended ({reason[8:].replace('_', ' ')}). Do not start a new one on your own."

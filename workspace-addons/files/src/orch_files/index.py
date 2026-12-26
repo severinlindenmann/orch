@@ -14,6 +14,7 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import sqlite3
 import threading
 import time
@@ -29,6 +30,16 @@ SCHEMA = 5  # 5: every name and text is folded here (an index made before is bui
 MAX_TEXT_READ = extract.TEXT_LIMIT
 MAX_HITS = 200
 TEXT_BATCH = 64
+MB = 1024 * 1024
+DEFAULT_MAX_MB = 1024
+KEEP_SHARE = (
+    0.8  # an index over its limit goes down to this share of it, so it is not at the limit again tomorrow
+)
+EMPTY_SHARE = 0.25  # from this share of empty pages on (and EMPTY_MIN) the file is made smaller
+EMPTY_MIN = 50 * MB
+DROPPED = (
+    4  # text_state: the text went because the index was over its limit; read again when the file changes
+)
 _LOCK = threading.Lock()  # one writer per process (the page's background pass and a request may overlap)
 
 
@@ -162,7 +173,8 @@ def _body(con: sqlite3.Connection, rowid: int) -> str:
 
 
 # ---- tickets: title, key, where it stands, and the titles helpers gave their files
-VERSION = re.compile(r"^(?P<base>.+?)[-_ .]?v(?:ersion)?[-_ ]?(?P<n>\d{1,3})$", re.IGNORECASE)
+# A mark before the "v" is needed: nov2.md, rev3.pdf and mov1.mp4 are names, not versions of "no", "re", "mo".
+VERSION = re.compile(r"^(?P<base>.+?)[-_ .]v(?:ersion)?[-_ ]?(?P<n>\d{1,3})$", re.IGNORECASE)
 
 
 # Ticket files read before, by path: (size, changed time) -> what _tickets made of it. A re-check of a workspace
@@ -411,10 +423,66 @@ def _refresh(root: Path, text_seconds: float | None, on_progress, wait: float | 
             con.execute("INSERT OR REPLACE INTO meta VALUES('checked_at', ?)", (str(time.time()),))
             con.execute("INSERT OR REPLACE INTO meta VALUES('texts_from', ?)", (str(began),))
             con.commit()
+            if text_seconds is None:  # never in a search someone waits for
+                try:
+                    shrink(con, root, folds)
+                except (sqlite3.Error, OSError):  # busy, or no room on the disk: the next pass tries again
+                    con.rollback()
         finally:
             con.close()
     pr.seconds = round(time.monotonic() - t0, 3)
     return pr
+
+
+def max_bytes(root: Path) -> int:
+    """How big the index may be (`orch config get data.search_index_mb`)."""
+    try:
+        from orch.config import data_limit
+
+        return data_limit(root, "data.search_index_mb") * MB
+    except Exception:  # noqa: BLE001 - an older core, or none here
+        return DEFAULT_MAX_MB * MB
+
+
+def _pages(con: sqlite3.Connection) -> tuple[int, int]:
+    """(bytes of the file, bytes of it that are empty)."""
+    names = ("page_count", "freelist_count", "page_size")
+    n, free, size = (con.execute(f"PRAGMA {p}").fetchone()[0] for p in names)
+    return n * size, free * size
+
+
+def shrink(con: sqlite3.Connection, root: Path, folds: bool, limit: int | None = None) -> dict:
+    """Keep the index in its limit (ORCH-5937). Over it, the files changed longest ago lose their text: they are
+    still found by name. How much goes is worked out once, from the size of the texts, never by watching the
+    file: SQLite gives deleted space back only at the end, so the file would look too big until every text was
+    gone. Then, or when much of the file is empty, it is written new, only with room for it on the disk."""
+    limit = max_bytes(root) if limit is None else limit
+    size, empty = _pages(con)
+    dropped = 0
+    if size - empty > limit:
+        rows = con.execute(
+            "SELECT f.id, f.path, f.title, f.ticket, length(t.z) FROM texts t JOIN files f ON f.id = t.id "
+            "ORDER BY f.mtime, f.id"
+        ).fetchall()
+        take = sum(r[4] for r in rows) * (1 - limit * KEEP_SHARE / (size - empty))
+        tickets = {r[0]: dict(r) for r in con.execute("SELECT id, key, title FROM tickets")}
+        for i, path, title, ticket, n in rows:
+            if take <= 0:
+                break
+            _put(con, i, _name_text(path, title, tickets.get(ticket)), "", folds)
+            con.execute("UPDATE files SET text_state=? WHERE id=?", (DROPPED, i))
+            take -= n
+            dropped += 1
+        if dropped:
+            con.execute("INSERT INTO fts(fts) VALUES('optimize')")  # deleted words leave the full-text table
+            _bump(con)
+        con.commit()
+        size, empty = _pages(con)
+    room = shutil.disk_usage(cache_dir(root)).free > 3 * (size - empty)  # the new file and the log beside it
+    if room and empty >= EMPTY_MIN and empty >= size * EMPTY_SHARE:
+        con.execute("VACUUM")
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    return {"dropped": dropped, "bytes": _pages(con)[0]}
 
 
 REFRESH_WAIT = 120.0  # seconds a refresh waits for another process's one
@@ -527,7 +595,10 @@ def _read_texts(con, root: Path, folds: bool, seconds, pr: Progress, on_progress
             if data is None:
                 state = 3  # could not be read now (locked, being synced): tried again on the next pass
             elif data:
-                kind2, body, found_title = extract.text_of(path, kind, data)
+                try:
+                    kind2, body, found_title = extract.text_of(path, kind, data)
+                except Exception:  # noqa: BLE001 - a file we cannot read is found by name; the pass goes on
+                    kind2, body, found_title = kind, "", None
                 if (body or found_title) and secret_in(body + "\n" + (found_title or ""), root):
                     body, secret, found_title = "", True, None  # nothing of it is kept, not even a title
                 elif kind in ("doc", "pdf") or extract.ext_of(path) == "xlsx":
@@ -647,10 +718,17 @@ def search(root: Path, q: str, limit: int = 50, names_only: bool = False) -> dic
                         break
         elif short:
             like = "%" + short[0].replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            # the word is folded (Ü -> u), so a name with other than plain letters is folded too before it is
+            # compared; plain names (most) never leave SQLite
+            con.create_function("fold", 1, lambda s: fold(s or ""), deterministic=True)
+            hit = (
+                "(lower({c}) LIKE :w ESCAPE '\\' OR (length({c}) <> length(CAST({c} AS BLOB)) "
+                "AND fold({c}) LIKE :w ESCAPE '\\'))"
+            )
+            where = hit.format(c="f.name") + " OR " + hit.format(c="coalesce(f.title, '')")
             rows = con.execute(
-                f"SELECT {COLS} FROM files f WHERE lower(f.name) LIKE ? ESCAPE '\\' "
-                "OR lower(coalesce(f.title, '')) LIKE ? ESCAPE '\\' ORDER BY f.mtime DESC LIMIT ?",
-                (like, like, limit * 4 + 1),
+                f"SELECT {COLS} FROM files f WHERE {where} ORDER BY f.mtime DESC LIMIT :n",
+                {"w": like, "n": limit * 4 + 1},
             ).fetchall()
             capped = len(rows) == limit * 4 + 1
             for r in rows:

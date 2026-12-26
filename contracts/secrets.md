@@ -307,6 +307,13 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   only what closes a format string may follow the conversion up to the next blank (`n_ctx=%d\n");`,
   `api_key=%s&page=%d`): `password=%s-<more>` and `token=%s;<more>` stay refused (ORCH-3084). A compiled
   program is still scanned byte for byte: a real token or `password=<value>` inside it refuses the send.
+- ORCH-5183: three more shapes are no secret for every scan, each only as the whole value: an ssh setting with one
+  of its fixed words (`-o StrictHostKeyChecking=accept-new`, `PasswordAuthentication=no`), a keyboard shortcut after
+  the bare label `key` (`key: Ctrl+Shift+P`), and where a key file is, also as a Windows path
+  (`ssh key: C:\Users\<name>\.ssh\id_ed25519`) or, after the bare label `key`, a home path to a key file by its
+  ending (`key: /home/<name>/keys/a.pem`), never with a random-looking piece in it.
+- ORCH-5870: a value behind Python's `lambda:` after a secret name (`api_key = lambda: <value>`) is judged as a value;
+  a name, call or index there is code.
 - Sends, ticket writes and evidence (relay texts and files, publish uploads, ticket notes, `orch check done --file`)
   read a `name=value` secret by the **value's shape** (ORCH-2499, ORCH-2511): a reference (`${API_TOKEN}`, `$X`,
   `%X%`, `/run/secrets/x`; a `${X:-default}` by its default), a placeholder (`changeme`, `<your-token>`, `xxxx`), a
@@ -324,7 +331,9 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   (`api_key: <17 random characters, a brace inside> works on staging now` is refused). ORCH-2571: a first word that reads like a generated password (10 or more
   characters, three or more kinds of symbol, letters and digits that change case or kind at random, no plain word
   or number inside) is a value after every label, so `token: <16 generated characters> from the vault` is refused;
-  a value written right after an empty pair of quotes is judged as the value it is. ORCH-5604: a text in three
+  a value written right after an empty pair of quotes is judged as the value it is. ORCH-6104: a quoted text right
+  after a quoted label (`` `password:` `<value>` ``, `"token:" "<value>"`) is judged as after the bare label: the
+  label's closing quote is no part of the value. A quoted next label (`"password:" "secret:"`) is none. ORCH-5604: a text in three
   quotes after a secret name (TOML's multi-line string, Python's: `password = """<value>"""`, also with `'''`) is
   judged as the value it holds, closed on its line or left open; when the three quotes open a block at the end of
   the name's line, each line of the block up to its closing quotes is judged that way and reported on its own
@@ -348,6 +357,8 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   result (`PASS: foo() works`) unless a piece inside it mixes letters and digits (`PASS: f(<password>)`). A doc comment line of a code
   file (`///`, `//!`, a closed `/** ... */`) is documentation: only the token patterns and the stored-key check
   read it; a `/**` that is never closed is no comment.
+  ORCH-6067: a line of a program file named in a note (`secretrun.py:412`, `mcpoauth.py:120-188`: a code extension,
+  up to 5 digits right after the colon, only closing punctuation behind) is no value.
   In program code only a literal counts. A text that quotes program code
   is read as the code file would be, in four narrow places: the parameters of a named function on its line
   (`fn mac(secret: &[u8])`), a value that is a type (`&[u8]`, `Option<String>`, `[u8; 32]`, `auth::Token`), a call

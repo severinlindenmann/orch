@@ -231,9 +231,31 @@ def tickets(root: Path) -> list[dict]:
 def loop_tickets(root: Path) -> list[dict]:
     """What a scheduler pass needs: every ticket that is not finished, and the finished ones with this add-on's
     data (a repeat goes on after its ticket was finished). ORCH-5741: a pass read every ticket six times."""
-    rows = _listed(root)
+    with _one_look():
+        rows = _listed(root)
+        mine = _listed(root, "--all", "--ext", "automation")
     seen = {t["id"] for t in rows}
-    return rows + [t for t in _listed(root, "--all", "--ext", "automation") if t["id"] not in seen]
+    return rows + [t for t in mine if t["id"] not in seen]
+
+
+def _one_look():
+    """Both lists from one look at the ticket files (ORCH-5790)."""
+    try:
+        from orch import ticketindex
+
+        return ticketindex.reuse()
+    except (ImportError, AttributeError):  # no orch in this Python, or an older one
+        return contextlib.nullcontext()
+
+
+def line_stands(root: Path) -> bool:
+    """Core is sure that no start in the line for a free helper place could go now (ORCH-5790); False also when
+    it cannot be asked in this process."""
+    reads = _core_reads(root)
+    try:
+        return reads is not None and hasattr(reads, "line_stands") and reads.line_stands(Path(root)) is True
+    except Exception:  # noqa: BLE001 - cannot tell: the command looks
+        return False
 
 
 def ticket_states(root: Path) -> list[dict]:
@@ -261,6 +283,25 @@ def addon_on(root: Path, name: str) -> bool | None:
 def is_active(root: Path) -> bool | None:
     """Is this add-on turned on here? None = could not find out (keep running)."""
     return addon_on(root, "automation")
+
+
+def closed_to_loop(t: dict) -> bool:
+    """ORCH-5916: would core refuse the loop's own write because the ticket is closed? Such a refusal is final until a
+    person opens the ticket, so the loop does not ask (it would ask again on every pass). As in core: on a done
+    ticket the add-on still keeps up its own ext block, on a dropped one nothing. Only for the loop's own passes:
+    a person's or helper's command is core's to decide (switching a repeat off works on a closed ticket)."""
+    status = t.get("status")
+    return status == "dropped" or (
+        status == "done" and not isinstance((t.get("ext") or {}).get("automation"), dict)
+    )
+
+
+def take_back(root: Path, t: dict, q: dict, reason: str):
+    """The loop's `orch ask <id> --take-back`, or None without asking when the ticket is closed to it. Core lets
+    who asked settle its own open question on a closed ticket too (ORCH-4727)."""
+    if closed_to_loop(t) and q.get("asked_by") != BY:
+        return None
+    return call(root, "ask", t["id"], "--take-back", str(q.get("id")), reason)
 
 
 def set_ext(root: Path, t: dict, remove: tuple = (), by: str | None = None, **changes) -> bool:
