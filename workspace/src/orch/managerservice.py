@@ -196,9 +196,16 @@ TASKS = {
             "watcher",
             "Helper watcher",
             ownpasses.WATCHER_EVERY,
-            "Starts the tickets that are ready, reminds a helper that stopped, starts it fresh when that does "
-            "not help and ends sessions that are finished. It uses no AI itself and goes on while the "
+            "Starts the tickets that are ready, reminds a helper that stopped, starts it fresh when that "
+            "does not help and ends sessions that are finished. It uses no AI itself and goes on while the "
             "Manager is off.",
+        ),
+        _role(
+            "reviewer",
+            "Reviewer",
+            ownpasses.REVIEWER_EVERY,
+            "Checks finished work in Review and accepts it for you, sends it back or leaves it to you, as "
+            "you set it in Settings. It goes on while the Manager is off.",
         ),
     )
 }

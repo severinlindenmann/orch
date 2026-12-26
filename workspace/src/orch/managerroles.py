@@ -23,7 +23,7 @@ from pathlib import Path
 from orch import config, ownpasses
 from orch.errors import Refused
 
-TASK = {"watcher": "helpers"}  # the pass and the id of its task
+TASK = {"watcher": "helpers", "reviewer": "reviewer"}  # the pass and the id of its task
 
 
 def _switched_on(root: Path, name: str) -> list[str]:
@@ -39,46 +39,49 @@ def repeat_runs(root: Path, name: str) -> bool:
 
 
 def stopped(root: Path, name: str) -> bool:
-    """A person switched the role off here and nobody turned it on since: no pass of it does anything."""
-    return config.role_off(root, name) is not None and not ownpasses.wanted(root, name)
+    """A person switched the role off here and nobody turned it on since (that takes the mark away,
+    config._set_switch): no pass of it does anything, whatever the workspace's file says."""
+    return config.role_off(root, name) is not None
 
 
 def said_off(root: Path, name: str) -> bool:
-    """Off holds here whatever comes: a person said it, or no repeat is known that could run the role."""
-    return config.role_off(root, name) is not None or name not in ownpasses.by_repeats(root)
+    """Off is kept here whole: marked, and no switch of the role left that a file could bring back."""
+    here = config.switches_here(root)
+    return stopped(root, name) and not any(k in here for k in config.ROLE_SWITCHES[name])
 
 
 def on(root: Path, name: str) -> bool:
-    return ownpasses.wanted(root, name) or (not stopped(root, name) and repeat_runs(root, name))
+    return not stopped(root, name) and (ownpasses.wanted(root, name) or repeat_runs(root, name))
 
 
 def switch(root: Path, on: bool, by: str, name: str) -> None:
     """The caller has checked that the owner asks (managerrights.set_level)."""
-    if not on:
-        here = config.switches_here(root)
-        had = [k for k in _switched_on(root, name) if k in here]
-        config.set_role_off(root, name, had)  # first: from here on nothing of it runs, whatever fails below
-        _set(root, had, False, by)
-        return
     had = config.role_off(root, name) or []
-    if not had and name in ownpasses.by_repeats(root):
-        # its repeat may be all that ran it: that goes on, with no more rights than before
+    if not on:
+        here = [k for k in config.switches_here(root) if k in config.ROLE_SWITCHES[name]]
+        now = [k for k in _switched_on(root, name) if k in here]
+        # marked first: from here on nothing of it runs, whatever fails below
+        config.set_role_off(root, name, had + [k for k in now if k not in had])
+        _set(root, here, False, by)  # also one the file has off just now: sync could bring it back
+        return
+    by_repeat = not had and name in ownpasses.by_repeats(root)  # its repeat may be all that ran it
+    want = [] if by_repeat else [k for k in had if k != "away"] or [config.ROLE_SWITCHES[name][0]]
+    came = [k for k in _switched_on(root, name) if k not in config.switches_here(root) and k not in want]
+    if came:
+        names = " and ".join(f"“{ownpasses.SWITCHES[k][1]}”" for k in came)
+        raise Refused(
+            f"{names} came turned on with this workspace's files. Say first if you want that here: "
+            f"{ownpasses._turn_on([f'workflow.{k}' for k in came])} (or off)"
+        )
+    if by_repeat:  # that goes on, with no more rights than before
         if not ownpasses.runs_here(root):
             raise Refused(
                 "A repeat of this workspace runs it, and automation is not running. Start it: orch start"
             )
+        config.set_role_off(root, name, None)
         if repeat_runs(root, name):
-            config.set_role_off(root, name, None)
             return
-    want = [k for k in had if k != "away"] or [config.ROLE_SWITCHES[name][0]]
-    came = [k for k in _switched_on(root, name) if k not in config.switches_here(root) and k not in want]
-    if came:
-        names = " and ".join(f"“{ownpasses.SWITCHES[k][1]}”" for k in came)
-        keys = [f"workflow.{k}" for k in came]
-        raise Refused(
-            f"{names} came turned on with this workspace's files. Say first if you want that here: "
-            f"{ownpasses._turn_on(keys)} (or off)"
-        )
+        want = [config.ROLE_SWITCHES[name][0]]
     _set(root, want, True, by)
 
 

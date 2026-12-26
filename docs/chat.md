@@ -170,9 +170,10 @@ what it used today, and its tasks with what each may do by itself: Off, Tells me
 you set the most it may use a day; without a limit it uses no AI and only tells you what it finds. While it is on,
 Home shows a short report.
 
-The **Helper watcher** is one of its tasks with one switch, Off or Alone. It is the same switch as "Start tickets by
-themselves" in Settings, and it works also while the Manager is off. Off stops it on this computer, also when a repeat
-runs it; Alone gives back what was on.
+The **Helper watcher** and the **Reviewer** are tasks with one switch, Off or Alone. They are the same switches as in
+Settings ("Start tickets by themselves"; for the Reviewer the ones under Review), and both work also while the Manager
+is off. Off stops the task on this computer, also when a repeat runs it. Alone gives back what was on before, except
+"Away for the night"; the first time it turns on only "Accept small finished work for me".
 
 **Talk to it:** press **Talk to it** on its page (needs the Live page), or open **Live**, press **New** and choose **Manager**. Write in **Message the Manager**. It uses
 paid helper time, which counts under the Manager's limit for the day when you set one.

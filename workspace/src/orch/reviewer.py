@@ -955,12 +955,22 @@ def _send_back(root: Path, tid: str, why: str) -> dict:
 
 def run(root: Path, dry_run: bool = False, facts_of=None) -> dict:
     """One pass: {"off", "paused", "actions": [{ticket, key, verdict, why, done}]}. dry_run only says it."""
-    from orch import autoreview
+    res = _run(root, dry_run, facts_of)
+    if not (dry_run or res["off"] or res["paused"]):
+        from orch import ownpasses
+
+        ownpasses.note_ran(root, "reviewer")
+    return res
+
+
+def _run(root: Path, dry_run: bool, facts_of) -> dict:
+    from orch import autoreview, managerroles
 
     facts_of = facts_of or pr_facts
     answers_on = config.reviewer_answers_on(root)
     plain, auto, away = config.reviewer_on(root), autoreview.active(root), autoreview.away(root)
-    if not plain and not answers_on and not auto:
+    # a person switched the role off here (ORCH-4699): then a repeat's pass does nothing either
+    if (not plain and not answers_on and not auto) or managerroles.stopped(root, "reviewer"):
         return {"off": True, "paused": False, "actions": [], "answers": []}
     if brake.paused(root) is not None:
         return {"off": False, "paused": True, "actions": [], "answers": []}

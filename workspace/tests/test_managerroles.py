@@ -19,6 +19,7 @@ from orch import (
     managerview,
     ownpasses,
     procs,
+    reviewer,
     tend,
     tickets,
 )
@@ -239,6 +240,32 @@ def test_switched_off_it_stays_off_whoever_ran_it(proj, clock, passes, name, man
     assert passes == [] and _level(proj, name) == "off"
 
 
+@every_role
+def test_off_holds_when_the_file_said_off_for_a_moment_and_sync_brings_it_back(proj, clock, passes, name):
+    _turn_on(proj, name)
+    config.set_key(proj, "workflow", FIRST[name], False)  # another computer turned it off for all
+    assert _level(proj, name) == "off"
+    _off(proj, name)  # and the person here says off as well
+    config.set_key(proj, "workflow", FIRST[name], True)
+    clock.minutes(30)
+    clock.minutes(30, name)
+    assert passes == [] and _level(proj, name) == "off" and config.switches_here(proj) == []
+
+
+@every_role
+def test_on_never_takes_along_a_switch_that_came_with_the_files(proj, clock, passes, name):
+    clock.minutes(1, name)
+    _off(proj, name)
+    other = config.ROLE_SWITCHES[name][-1]  # for the watcher: the one switch, with a repeat that would use it
+    config.set_key(proj, "workflow", other, True)
+    with pytest.raises(Refused, match="came turned on"):
+        _alone(proj, name)
+    assert _level(proj, name) == "off" and config.switches_here(proj) == []
+    passes.clear()
+    clock.minutes(30, name)
+    assert passes == []
+
+
 def test_a_repeat_alone_goes_on_after_off_and_on_with_no_right_more(proj, clock, passes):
     """`orch run tend` as a repeat, with "Start tickets by themselves" off: On must not turn that on."""
     clock.minutes(1, "watcher")
@@ -295,6 +322,56 @@ def test_paused_nothing_runs_and_the_switch_is_kept(proj, clock, passes, name):
     assert passes == [] and _level(proj, name) == "alone"
 
 
+def _review(root):
+    """Which of the Reviewer's switches are on here."""
+    here = config.switches_here(root)
+    return [k for k in managerroles._switched_on(root, "reviewer") if k in here]
+
+
+def test_the_reviewer_comes_back_with_exactly_the_switches_it_had(proj, clock, passes):
+    for key in ("reviewer", "reviewer_answers"):
+        _turn_on(proj, "reviewer", key)
+    config.set_reviewer_kinds(proj, "small_bug")
+    _off(proj, "reviewer")
+    assert _review(proj) == [] and not any(
+        f(proj)
+        for f in (config.reviewer_on, config.auto_reviewer_on, config.away_on, config.reviewer_answers_on)
+    )
+    _off(proj, "reviewer")  # a second Off forgets nothing
+    _alone(proj, "reviewer")
+    assert _review(proj) == ["reviewer", "reviewer_answers"]
+    assert config.reviewer_kinds(proj) == ["small_bug"] and config.reviewer_mode(proj) == "accept"
+    clock.minutes(1)
+    assert _count(passes, "reviewer") == 1
+
+
+def test_the_first_on_gives_the_smallest_reviewer(proj):
+    _alone(proj, "reviewer")
+    assert _review(proj) == ["reviewer"]
+
+
+def test_away_for_the_night_never_comes_back_by_itself(proj):
+    for key in ("auto_reviewer", "away"):
+        _turn_on(proj, "reviewer", key)
+    _off(proj, "reviewer")
+    _alone(proj, "reviewer")
+    assert _review(proj) == ["auto_reviewer"]
+
+
+def test_on_names_what_came_with_the_files_and_turns_nothing_on(proj):
+    config.set_key(proj, "workflow", "away", True)
+    with pytest.raises(Refused, match="Away for the night.*orch config set workflow.away on"):
+        _alone(proj, "reviewer")
+    assert _review(proj) == [] and _level(proj, "reviewer") == "off"
+
+
+def test_a_change_on_the_manager_page_stands_with_the_other_rule_changes(proj, run):
+    _turn_on(proj, "reviewer")
+    _off(proj, "reviewer")
+    rows = json.loads(run("config", "changes", "--json")[1])
+    assert "The Reviewer: off" in json.dumps(rows)
+
+
 # ---- what the page and the commands say ----
 
 
@@ -328,3 +405,11 @@ def test_the_watchers_pass_says_that_it_is_switched_off(proj, run, clock, monkey
     code, out, _ = run("run", "tend")
     assert code == 0 and "orch manager may helpers alone" in out
     assert tend.run(proj, dry_run=True)["off"] is True
+
+
+def test_the_reviewers_pass_of_a_repeat_is_held_too(proj, monkeypatch):
+    _turn_on(proj, "reviewer")
+    _off(proj, "reviewer")
+    config.set_key(proj, "workflow", "auto_reviewer", True)  # sync, or a helper
+    monkeypatch.setattr(reviewer, "decide", lambda *a, **k: pytest.fail("the pass ran"))
+    assert reviewer.run(proj)["off"] is True
