@@ -526,7 +526,7 @@ def _reads(root: Path, t: dict | None, wish: dict) -> dict:
 
 def _words(root: Path, t: dict | None, wish: dict) -> str:
     files = _files(root, t["id"])[1] if t is not None else ""
-    return "\n".join([*tickets._labels(_reads(root, t, wish)), files])
+    return "\n".join([*tickets.labels(_reads(root, t, wish)), files])
 
 
 def _about(act: Action, t: dict | None) -> dict | None:

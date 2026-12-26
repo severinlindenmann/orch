@@ -5876,7 +5876,7 @@ _REQUEST_RES = (
 )
 
 
-def _labels(value, key: str = "") -> list[str]:
+def labels(value, key: str = "") -> list[str]:
     """Every text of an add-on action (keys too), except the machine-only fields."""
     if isinstance(value, str):
         return [value]
@@ -5885,10 +5885,10 @@ def _labels(value, key: str = "") -> list[str]:
         for k, v in value.items():
             if str(k).lower() in _MACHINE_KEYS and isinstance(v, str) and _MACHINE_VALUE_RE.fullmatch(v):
                 continue  # a machine-only token; natural language and nested data are still scanned
-            out += [str(k), *_labels(v, str(k))]
+            out += [str(k), *labels(v, str(k))]
         return out
     if isinstance(value, list):
-        return [x for v in value for x in _labels(v, key)]
+        return [x for v in value for x in labels(v, key)]
     return []
 
 
@@ -6066,7 +6066,7 @@ def ask(
         *([if_wait] if if_wait else []),
         *(facts or []),
         *(ideas or []),
-        *_labels(act),
+        *labels(act),
     ):
         if asks_for_secret(part):
             with contextlib.suppress(Exception):  # the attempt stays visible in the history
