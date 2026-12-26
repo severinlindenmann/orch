@@ -163,6 +163,9 @@ actor MockRelay: RelayAPI {
             names = Dictionary(uniqueKeysWithValues: MockBig.names.map { ($0.id, $0.name) })
             all = MockBig.questions(); updateLog = MockBig.updates(); received = MockBig.messages(); sentMessages = []
         }
+        if UserDefaults.standard.bool(forKey: "mockReal") {   // ORCH-5929: tickets shaped like real ones (with mockBig)
+            all = MockReal.questions(); updateLog = MockReal.updates(); received = MockReal.messages(); sentMessages = []
+        }
         #endif
         if UserDefaults.standard.bool(forKey: "mockMemo") { received.append(Self.memo) }
         if UserDefaults.standard.bool(forKey: "mockLong") { received.append(Self.longReport) }   // draft A Details shots (ORCH-2537)
@@ -986,6 +989,7 @@ actor MockRelay: RelayAPI {
             var d = Data("RIFF".utf8) + le(36 + n, 4) + Data("WAVEfmt ".utf8) + le(16, 4) + le(1, 2) + le(1, 2)
             d += le(8000, 4) + le(8000, 4) + le(1, 2) + le(8, 2) + Data("data".utf8) + le(n, 4)
             return d + Data(repeating: 128, count: Int(n))
+        case .video where UserDefaults.standard.bool(forKey: "mockReal"): return MockReal.clip
         case .text: return Data("The hall opens at eight.\nThe stand is number twelve.\n".utf8)
         default: return Data(repeating: 80, count: 18_000)
         }
