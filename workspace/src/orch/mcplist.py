@@ -302,12 +302,14 @@ def off_here(root: Path) -> set[str]:
 
 def set_off(root: Path, name: str, off: bool) -> bool:
     """Turn one server of orch's list off (or on again) for every helper tool here. True when it changed."""
-    rec = _record(root)
-    now = off_here(root)
-    if (name in now) == off:
-        return False
-    rec["off"] = sorted(now | {name} if off else now - {name})
-    _write_record(root, rec)
+    if (name in off_here(root)) == off:
+        return False  # nothing to change: no write, no key folder made for it
+    with _record_lock(root):  # read and write as one step: an OK given at the same moment stays
+        rec, now = _record(root), off_here(root)
+        if (name in now) == off:
+            return False
+        rec["off"] = sorted(now | {name} if off else now - {name})
+        _write_record(root, rec)
     return True
 
 
