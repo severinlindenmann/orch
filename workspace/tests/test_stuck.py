@@ -76,6 +76,20 @@ def test_finish_hint_says_nothing_for_a_pull_request_github_calls_merged(proj, m
         assert bool(stuck.finish_hint(proj, t)) is hint
 
 
+def test_a_look_reads_the_pull_request_looked_at_longest_ago_first(proj, monkeypatch):
+    """ORCH-6208: with more pull requests than fit in CHECK_EVERY, the same first ones were read each time."""
+    from orch import stuck
+
+    urls = [f"https://github.com/o/r/pull/{n}" for n in range(100, 100 + stuck.MAX_PULLS * 3)]
+    monkeypatch.setattr(stuck, "_left_open", lambda root, ts: [({}, "gone", u) for u in urls])
+    asked = []
+    seen = {"state": "OPEN", "head": "a", "green": False}
+    monkeypatch.setattr(stuck.ghmerge, "checks", lambda u: asked.append(u) or seen)
+    for i in range(3):  # each look so late that every earlier answer is old again
+        assert stuck.look(proj, [], now=1_000_000 + i * (stuck.CHECK_EVERY + 1)) == stuck.MAX_PULLS
+    assert sorted(asked) == urls
+
+
 PR, PR2 = "https://github.com/acme/app/pull/7", "https://github.com/acme/app/pull/8"
 
 

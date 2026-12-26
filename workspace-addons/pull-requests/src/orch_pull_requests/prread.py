@@ -1,7 +1,8 @@
 """Read pull requests from GitHub with the person's own `gh` (read-only: one GraphQL query per repository).
 
 One call answers the repository's open pull requests (newest first, up to OPEN_MAX) with their checks and merge
-state, plus the linked pull requests by number (aliased into the same query, the newest LINKED_MAX), plus whether
+state, plus the linked pull requests by number (aliased into the same query, the newest LINKED_MAX; older ones take
+turns in a second call without the open list, poll.take_turn), plus whether
 this login may change the repository (its own project, not one a ticket only names). Nothing is ever written to
 GitHub here, so the hourly write limit (orch.ghlimit) is not touched.
 """
@@ -37,12 +38,15 @@ class GhError(Exception):
     """GitHub could not be read; the text is one plain sentence for the person."""
 
 
-def query(numbers: list[int]) -> str:
+def query(numbers: list[int], with_open: bool = True) -> str:
     linked = " ".join(f"p{n}: pullRequest(number: {n}) {{ {FIELDS} }}" for n in numbers[:LINKED_MAX])
+    listed = (
+        f"open: pullRequests(states: OPEN, first: {OPEN_MAX}, orderBy: {{field: UPDATED_AT, direction: DESC}}) "
+        f"{{ nodes {{ {FIELDS} }} }} "
+    )
     return (
         "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { viewerPermission "
-        f"open: pullRequests(states: OPEN, first: {OPEN_MAX}, orderBy: {{field: UPDATED_AT, direction: DESC}}) "
-        f"{{ nodes {{ {FIELDS} }} }} {linked} }} }}"
+        f"{listed if with_open else ''}{linked} }} }}"
     )
 
 
@@ -94,18 +98,29 @@ def _only_linked(errs) -> bool:
     return True
 
 
-def fetch(repo: str, numbers: list[int] | None = None, run=_gh) -> dict:
+def fetch(repo: str, numbers: list[int] | None = None, run=_gh, with_open: bool = True) -> dict:
     """{"open": [row], "linked": {number: row}, "own": bool} for one repository. Raises GhError.
 
     "own" is true when this login may change the repository: its open pull requests belong on the page. Another
-    project's repository (read only for this login) shows only the pull requests a ticket links (ORCH-2633)."""
+    project's repository (read only for this login) shows only the pull requests a ticket links (ORCH-2633). with_open=False: only the numbers, "open" is empty."""
     if not REPO_RE.fullmatch(repo or ""):
         raise GhError("That is not a GitHub repository name.")
     owner, name = repo.split("/", 1)
     # newest first: past LINKED_MAX the oldest links are left out, never the pull requests just opened (#2662)
     nums = sorted({int(n) for n in numbers or [] if isinstance(n, int) and 0 < n < 10**9}, reverse=True)
     # -f, never -F: -F would turn an owner or name such as 1234, true or null into a number or a JSON value
-    got = run(["api", "graphql", "-f", f"query={query(nums)}", "-f", f"owner={owner}", "-f", f"name={name}"])
+    got = run(
+        [
+            "api",
+            "graphql",
+            "-f",
+            f"query={query(nums, with_open)}",
+            "-f",
+            f"owner={owner}",
+            "-f",
+            f"name={name}",
+        ]
+    )
     try:
         data = json.loads(got.stdout)
     except ValueError:

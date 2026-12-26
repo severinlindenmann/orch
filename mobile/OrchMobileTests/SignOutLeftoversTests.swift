@@ -85,15 +85,15 @@ final class SignOutLeftoversTests: XCTestCase {
     }
 
     func testSharedDropsAreKeptOutOfBackupsAlsoInAFolderFromBefore() throws {
-        let root = dir.appendingPathComponent("drops")
-        try fm.createDirectory(at: root, withIntermediateDirectories: true)
-        try Data("ph_1".utf8).write(to: root.appendingPathComponent(".phone"))   // made by an older version, not marked
-        SharedDropStore(root: root).setPairedPhone("ph_1")
-        XCTAssertEqual(try excluded(root), true)
-        try fm.removeItem(at: root)
-        let store = SharedDropStore(root: root)
+        let drops = dir.appendingPathComponent("drops")
+        try fm.createDirectory(at: drops, withIntermediateDirectories: true)
+        try Data("ph_1".utf8).write(to: drops.appendingPathComponent(".phone"))   // made by an older version, not marked
+        SharedDropStore(root: drops).setPairedPhone("ph_1")
+        XCTAssertEqual(try excluded(drops), true)
+        try fm.removeItem(at: drops)
+        let store = SharedDropStore(root: drops)
         store.setPairedPhone("ph_2")
         _ = try store.write(files: [], text: "a note")
-        XCTAssertEqual(try excluded(root), true)
+        XCTAssertEqual(try excluded(drops), true)
     }
 }

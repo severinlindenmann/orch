@@ -173,6 +173,7 @@ published files are end-to-end encrypted.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/severinlindenmann/orch/main/install.sh | sh   # macOS and Linux
+# open a new terminal, so it finds orch
 cd my-project
 orch init --recommended      # tickets, plus five add-ons such as the dashboard (shows what it adds, asks first)
 orch start                   # opens the dashboard in your browser
@@ -182,10 +183,23 @@ orch works with an agent tool you already have (Claude Code, Codex, Copilot or a
 [Pick an agent](docs/agents.md#pick-an-agent).
 
 Windows (PowerShell): `irm https://raw.githubusercontent.com/severinlindenmann/orch/main/install.ps1 | iex`.
-No admin rights and no git needed. orch is a plain Python tool: it never installs or needs an `.exe` or a Mac app.
+No admin rights and no git needed, with one exception: orch uses tmux on macOS and Linux. The installer gets it with
+Homebrew on a Mac (without Homebrew, [install that first](https://brew.sh)) or with apt or dnf on Linux, which asks
+for your admin password.
+orch is a plain Python tool: it never installs or needs an `.exe` or a Mac app.
 Then just tell your agent what you want: it makes the ticket itself.
 
 **New here?** [orch in 5 minutes with Claude Code](docs/setup-guide.md) shows every step with a picture.
+
+Or see a first ticket with proof by hand, in a minute (`MP-1` is the name `orch ticket new` prints):
+
+```sh
+orch ticket new "Write a welcome note"
+orch check add MP-1 "Write the note"
+echo "Welcome!" > note.md
+orch check done MP-1 c1 --file note.md      # done only counts with proof: here the file
+orch ticket show MP-1
+```
 
 <p align="center"><img src="docs/images/readme/orch-terminal.svg" alt="A terminal: orch init, a new ticket, a task, a question for a person, and orch needs listing what waits for you" width="760"></p>
 
@@ -454,6 +468,7 @@ flowchart LR
 
 orch is one repository with a folder per part: Python for the command and add-ons, Rust for the servers, Swift for
 the phone. Branch from `develop`, test in isolation, open the pull request against `develop`.
+**New here? Start with [CONTRIBUTING.md](CONTRIBUTING.md)**: first issues, build and test, and work written with AI.
 
 <details>
 <summary><b>Show the develop guide</b></summary>
@@ -498,6 +513,8 @@ orch is a **prototype**: it runs every day and is tested, but expect rough edges
 on their own laptop, Windows or Mac, that keeps their own skills, secrets, tools and agent, and works the same for
 marketing, sales, support or development. Workspaces hand each other work over the relay, across teams and companies,
 while every decision that matters stays with a person. Progress: [`docs/CHECKLIST.md`](docs/CHECKLIST.md).
+
+**Want to try it and tell us how it went?** [The guide for first testers](docs/try-orch.md) takes about half an hour.
 
 ## License
 
