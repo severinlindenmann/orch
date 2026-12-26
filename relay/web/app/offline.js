@@ -1,14 +1,14 @@
 /* offline (ORCH-4142, proposal of ORCH-4137 section 5.2): the installed app. The worker (/app/sw.js), notifications
    with Web Push, the Needs you count on the app icon, a copy of the lists for a start without a connection, and the
-   outbox: a text written offline waits here with its proof made when it was written and goes out when the connection
-   is back (the relay takes it up to 24 hours later, once). A shared computer keeps none of it; sign-out and a cut
+   outbox: every text waits here until the relay has it (up to 24 hours), so none is lost to a bad line, and goes out
+   once; the words typed but not sent stay here too. A shared computer keeps none of it; sign-out and a cut
    wipe all of it, the notification address on the relay included. */
   const SNAPDB = 'orch.relay.snap', OUTDB = 'orch.relay.outbox', PUSHDB = 'orch.relay.push';
   const NOTIFY_NO = 'orch.app.notify-no';
   const OUTBOX_MAX_S = 24 * 3600;
   const SNAP_V = 1;
   const OFFLINE = { offline: true }; // meWeb: the relay could not be reached (not: signed out)
-  const P = { reg: null, me: null, subOn: false, out: [], flushing: false, offline: false, snapAt: 0, pushState: '', badge: -1, open: null };
+  const P = { reg: null, me: null, subOn: false, out: [], flushing: false, sent: [], gone: new Set(), offline: false, snapAt: 0, pushState: '', badge: -1, open: null };
   const swOk = () => 'serviceWorker' in navigator && window.isSecureContext;
   const pushOk = () => swOk() && 'PushManager' in window && 'Notification' in window;
   const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -157,7 +157,7 @@
     Object.assign(D, { ws: s.ws || [], tickets: s.tickets || [], questions: s.questions || [], messages: s.messages || [], loaded: true });
     const kept = await feedLoad(DEV.id); if (kept) feedRestore(kept);
     P.offline = true; setState('app');
-    await outboxRead();
+    draftsLoad(); await outboxRead();
     render();
     toast('No connection. You see what this device kept; texts you write go out when it is back.');
     offlineWait();
@@ -181,55 +181,129 @@
     window.addEventListener('online', again, { once: true });
   }
 
-  // ---- the outbox ----
+  // ---- the outbox: every text goes through it, so a hanging, lost or reloaded send is the same as no connection ----
+  // P.out is what waits, oldest first; the browser's store keeps a copy (not on a shared computer, not for an old
+  // browser link). A text is signed and proved when it goes out; its client id makes a second try the same text.
   const outDb = (mode, fn) => dbStore(OUTDB, mode, fn);
+  const outKept = () => !!(DEV && DEV.web && !SHARED);
   async function outboxRead() {
-    if (!DEV || !DEV.web || SHARED) { P.out = []; return; }
+    if (!outKept()) return;
     const all = await outDb('readonly', (o) => o.getAll()).catch(() => []);
-    P.out = (all || []).filter((x) => x && x.dev === DEV.id).sort((a, b) => a.at - b.at);
+    const more = (all || []).filter((x) => x && x.dev === DEV.id && !P.out.some((y) => y.cid === x.cid));
+    P.out = [...P.out, ...more.map((x) => ({ ...x, waits: true }))].sort((a, b) => a.at - b.at);
   }
-  // A text that could not go out for lack of a connection: kept with its proof (made now) for up to 24 hours.
-  // Files need the connection (they are uploaded first), so only words wait.
-  async function outboxQueue(req, files) {
-    if (!DEV || !DEV.web || SHARED || !DKEY || files.length) return false;
-    const body = JSON.stringify(req), bytes = enc(body);
-    const proof = await proofFor('POST', '/v1/phone/send', bytes);
-    if (!proof) return false;
-    const item = { cid: req.client_id, dev: DEV.id, at: Date.now(), t: Number(proof.split('.')[0]), to: req.to, ticket: req.ticket || null, text: req.text || '', body, proof };
-    try { await outDb('readwrite', (o) => o.put(item, item.cid)); } catch (_) { return false; }
-    await outboxRead();
-    return true;
+  // Puts a text into the outbox and starts sending. convo: the chat whose box gets the words back if they are refused.
+  const picked = new Map(); // cid -> the files picked for a text, held by this page until the relay has the text
+  async function outboxAdd(req, files, convo, staged) {
+    const it = { cid: req.client_id, dev: DEV.id, at: Date.now(), to: req.to, ticket: req.ticket || null, text: req.text || '', req, files, convo: convo || null, waits: P.offline };
+    if (staged && staged.length) picked.set(it.cid, staged);
+    P.out.push(it);
+    if (outKept()) await outDb('readwrite', (o) => o.put(it, it.cid)).catch(() => { /* full or private: it waits in this page */ });
+    outboxFlush();
+    return it.cid;
   }
-  const isNetErr = (x) => x instanceof TypeError || (typeof navigator.onLine === 'boolean' && !navigator.onLine);
+  function outDrop(it) {
+    P.out = P.out.filter((x) => x.cid !== it.cid);
+    return outKept() ? outDb('readwrite', (o) => o.delete(it.cid)).catch(() => {}) : null;
+  }
+  // How the first try of a text ended: 'sent', 'queued' (it waits) or 'refused' (the page has said so).
+  const outWait = new Map();
+  const outcome = (id) => new Promise((ok) => {
+    const it = P.out.find((x) => x.cid === id);
+    if (!it) return ok(P.gone.has(id) ? 'refused' : 'sent');
+    return it.waits ? ok('queued') : outWait.set(id, ok);
+  });
+  const outSay = (id, how) => { const ok = outWait.get(id); outWait.delete(id); if (ok) ok(how); };
+  // The lines of texts on their way in one chat; one that went out stays as Sent until the relay's list shows it.
+  function outLines(to, ticket) {
+    const here = (o) => o.to === to && (o.ticket || null) === (ticket || null);
+    const there = (o) => D.messages.some((m) => m.client_id === o.cid); // the relay has it, only its answer was lost: its own list shows it
+    const line = (o) => ({ k: 'me', at: new Date(Math.min(o.at + SKEW, relayNow())).toISOString(), text: o.text, files: o.req && o.req.attachments, location: o.req && o.req.location });
+    return [...P.sent.filter(here).map((o) => ({ ...line(o), id: o.id })), ...P.out.filter((o) => here(o) && !there(o)).map((o) => ({ ...line(o), id: 'out:' + o.cid, queued: true, waits: o.waits }))];
+  }
+  const isNetErr = (x) => !x.status && (x instanceof TypeError || (typeof navigator.onLine === 'boolean' && !navigator.onLine));
   async function outboxFlush() {
-    if (P.flushing || P.offline || !DEV || !DEV.web || SHARED) return;
-    await outboxRead();
-    if (!P.out.length) return;
+    if (P.flushing || P.offline || !DEV || !P.out.length) return;
     P.flushing = true;
-    let sent = 0;
-    const gone = [];
+    const dev = DEV, back = [];
+    let late = 0, sent = 0;
     try {
-      for (const it of P.out) {
-        if (Date.now() / 1000 - it.t > OUTBOX_MAX_S) { gone.push(it); await outDb('readwrite', (o) => o.delete(it.cid)).catch(() => {}); continue; }
-        const r = await fetch('/v1/phone/send', { method: 'POST', headers: webHeaders({ 'Content-Type': 'application/json', 'X-Orch-Proof': it.proof, 'X-Orch-Queued': '1' }), body: it.body, credentials: 'same-origin', cache: 'no-store', referrerPolicy: 'no-referrer' }).catch(() => null);
-        if (!r || r.status >= 500 || r.status === 429) break; // still no way through: the next try
-        if (r.status === 401) throw new Cut();
-        if (!r.ok) gone.push(it); else sent += 1;
-        await outDb('readwrite', (o) => o.delete(it.cid)).catch(() => {});
+      while (P.out.length && DEV === dev) {
+        const it = P.out[0];
+        let why = Date.now() - it.at > OUTBOX_MAX_S * 1000 ? 'It waited more than a day.' : '';
+        if (!why) {
+          try {
+            const { envelope, ...req } = it.req || JSON.parse(it.body); // body: kept by a page from before ORCH-5839
+            const r = await api('POST', '/v1/phone/send', DKEY ? await signedText(req, it.files || [], Math.min(it.at + SKEW, relayNow())) : req);
+            if (DEV !== dev) return;
+            P.sent = [...P.sent, { ...it, id: (r && r.id) || 'out:' + it.cid }].slice(-50);
+            sent += 1; if (it.waits) late += 1;
+          } catch (x) {
+            if (x instanceof Cut) throw x;
+            if (DEV !== dev) return;
+            if (isNetErr(x) || x.status >= 500 || x.status === 429 || x.status === 408) { // no way through now: the next try
+              for (const o of P.out) { o.waits = true; outSay(o.cid, 'queued'); }
+              break;
+            }
+            why = x.code === 'missing_signature' || x.code === 'key_needed' ? NOKEY_SEND : x.message || 'The relay did not take it.';
+          }
+        }
+        await outDrop(it);
+        const held = picked.get(it.cid); picked.delete(it.cid);
+        if (why) {
+          back.push({ it, why, held }); P.gone.add(it.cid);
+          if (it.convo) draftBack(it.convo, it.text);
+          // back to be sent again, so they go up again too
+          if (it.convo && held) V.files[it.convo] = [...held.map(({ blob, ...s }) => s), ...(V.files[it.convo] || [])];
+        }
+        outSay(it.cid, why ? 'refused' : 'sent');
       }
-    } catch (x) { if (x instanceof Cut) { P.flushing = false; return cut(); } } finally { P.flushing = false; }
-    await outboxRead();
-    // one line for both: the page shows one line at a time, so "was sent" must not cover a text that was lost
-    const lost = !gone.length ? '' : gone.length === 1 ? `A text could not be sent: “${firstLine(gone[0].text).slice(0, 60)}”. Write it again.` : `${gone.length} texts could not be sent. Write them again.`;
-    const went = !sent ? '' : sent === 1 ? 'Your waiting text was sent.' : `Your ${sent} waiting texts were sent.`;
-    if (lost || went) toast([went, lost].filter(Boolean).join(' '), !!lost);
+    } catch (x) { if (x instanceof Cut) { P.flushing = false; return cut(); } throw x; } finally { P.flushing = false; }
+    // one line for both: the page shows one at a time, so "was sent" never covers a text that came back
+    const said = [];
+    if (late) said.push(late === 1 ? 'Your waiting text was sent.' : `Your ${late} waiting texts were sent.`);
+    if (back.length === 1) {
+      const { it, why, held } = back[0];
+      const lost = !held && it.req && it.req.attachments; // a page loaded again no longer holds the files
+      said.push(`${it.text ? `A text could not be sent: “${firstLine(it.text).slice(0, 60)}”.` : 'A file could not be sent.'} ${why}${it.convo && (it.text || held) ? ' It is back in its message box.' : ''}${lost ? ' Pick the file again.' : ''}`);
+    }
+    else if (back.length) said.push(`${back.length} texts could not be sent. ${back[0].why} They are back in their message boxes.`);
+    if (said.length) toast(said.join(' '), !!back.length);
     if (sent) refresh(); else render();
   }
+
+  // ---- words typed but not sent: one draft per chat, kept in this browser (not on a shared computer) ----
+  const DRAFTS = 'orch.app.drafts';
+  const DBOX = '[data-composer] [name=text]', NBOX = '#new-text';
+  let drafts = {}; // chat (V.kind:V.id) -> {text, mentions}
+  function draftsLoad() {
+    let k = null; try { k = outKept() ? JSON.parse(lsGet(DRAFTS) || 'null') : null; } catch (_) { /* unreadable: none */ }
+    if (k && k.dev === DEV.id && k.chats) drafts = { ...k.chats, ...drafts };
+  }
+  function draftsSave() { if (outKept()) lsSet(DRAFTS, Object.keys(drafts).length ? JSON.stringify({ dev: DEV.id, chats: drafts }) : null); }
+  function draftsForget() { picked.clear(); drafts = {}; V.files = {}; V.up = {}; P.sent = []; P.gone.clear(); outWait.clear(); lsSet(DRAFTS, null); }
+  function draftPut(convo, text) {
+    const d = drafts[convo], mentions = (d && d.mentions) || [];
+    if (text || mentions.length) drafts[convo] = { text, mentions }; else delete drafts[convo];
+    draftsSave();
+  }
+  const draftBox = () => $(V.kind === 'new' ? NBOX : DBOX);
+  function draftKeep() { const b = draftBox(); if (b && V.shown === V.kind + ':' + V.id) draftPut(V.shown, b.value); }
+  function draftShow() { const b = draftBox(), d = drafts[V.kind + ':' + V.id]; if (b && d && !b.value) b.value = d.text; }
+  // A text that came back, or words spoken into a chat that is no longer open: in front of what is typed there.
+  function draftBack(convo, text) {
+    if (!text) return;
+    const b = V.shown === convo ? draftBox() : null, now = b ? b.value : (drafts[convo] || {}).text;
+    draftPut(convo, text + (now ? '\n' + now : ''));
+    if (b) { b.value = drafts[convo].text; growBox(); }
+  }
+  function draftSent(convo, text) { const d = drafts[convo]; if (d && d.text.trim() === text) { delete drafts[convo]; draftsSave(); } }
+  const upWords = (n) => (n.pictures === n.all ? (n.all === 1 ? 'Your picture is going up…' : `Your ${n.all} pictures are going up…`) : n.all === 1 ? 'Your file is going up…' : `Your ${n.all} files are going up…`);
   window.addEventListener('online', () => { outboxFlush(); });
 
   // ---- nothing behind: sign-out, a cut, or the shared-computer mark ----
   async function offlineForget() {
-    clearInterval(offlineWait.t);
+    clearInterval(offlineWait.t); lsSet(DRAFTS, null);
     P.out = []; P.snapAt = 0; P.pushState = ''; P.badge = -1; P.me = null; P.open = null;
     await swGone();
     // the feed and the key stores too: emptied by their own modules, deleted here so not even their names stay

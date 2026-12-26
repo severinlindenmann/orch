@@ -40,7 +40,7 @@ test('refresh and the click answers both note the run of the dashboard', () => {
 
 function passEnv() {
   const src = read('../src/orch_dashboard/web/pages/settings.js');
-  const maps = /const framePasses = new Map\(\), framePassAsks = new Map\(\), framePassFailed = new Map\(\), frameFresh = new Map\(\);\nlet frameGen = 0;/.exec(src)[0];
+  const maps = /const framePasses = new Map\(\), framePassAsks = new Map\(\), framePassFailed = new Map\(\), frameFresh = new Map\(\);\nconst framePassTimers[^\n]*\nlet frameGen = 0;/.exec(src)[0];
   const fp = /function framePass\(name\) \{[\s\S]*?\n\}\n/.exec(src)[0];
   const forget = /function framesForget\(\) \{[\s\S]*?\n\}\n/.exec(src)[0];
   const env = {calls:0, renders:0, ok:false, removed:0};
@@ -52,8 +52,8 @@ function passEnv() {
     const answer = () => env.ok ? Promise.resolve({ok:true, json:() => ({pass, file:'f'.repeat(43)})}) : Promise.reject(new Error('down'));
     return env.hold ? new Promise(done => env.held.push(() => done(answer()))).then(r => r) : answer();
   };
-  env.api = new Function('fetch', 'render', 'frameChanNew', 'frameRetries', 'frameShown', 'let frameKeep = {id:"insights"};\n' + maps + '\n' + fp + '\n' + forget +
-    '\nreturn {framePass, framesForget, framePasses, kept: () => frameKeep, asks: framePassAsks};')(fetch, () => { env.renders++; }, () => 'c'.repeat(32), new Map(), () => env.frame);
+  env.api = new Function('fetch', 'render', 'frameChanNew', 'frameRetries', 'frameShown', 'setTimeout', 'clearTimeout', 'route', 'let frameKeep = {id:"insights"};\n' + maps + '\n' + fp + '\n' + forget +
+    '\nreturn {framePass, framesForget, framePasses, kept: () => frameKeep, asks: framePassAsks};')(fetch, () => { env.renders++; }, () => 'c'.repeat(32), new Map(), () => env.frame, () => {}, () => {}, () => ({kind:'page', id:'insights'}));
   env.settle = () => Promise.all([...env.api.asks.values()]);
   return env;
 }
@@ -72,7 +72,7 @@ test('a pass asked for while the dashboard was down is asked for again once it i
   assert.equal(env.api.framePass('insights'), null);
   await env.settle();
   assert.equal(env.calls, 2);
-  assert.equal(env.renders, 1);  // drawn again with the new pass: the frame loads
+  assert.equal(env.renders, 2);  // once to say the ask failed (ORCH-4802), once with the new pass: the frame loads
   assert.equal(env.api.framePass('insights').pass, 'p'.repeat(43));
 });
 
@@ -99,7 +99,7 @@ function retryEnv() {
   env.frame = {isConnected:true, contentWindow:{}, classes, classList:{add:c => classes.add(c), remove:c => classes.delete(c)}, getAttribute:() => '/addon/insights/#orch-frame=x',
     before:n => env.skeletons.push(n), replaceWith:() => { env.replaced++; }};
   const document = {querySelector:() => env.skeletons[0] || null, querySelectorAll:() => ({forEach:f => { env.skeletons.splice(0).forEach(f); }})};
-  env.painted = new Function('globalThis', 'snapshot', 'frameShown', 'route', 'pageFrame', 'setTimeout', 'document', 'framesLoaded', 'skeletonFor', chunk + '\nreturn framePainted;')(
+  env.painted = new Function('globalThis', 'snapshot', 'frameShown', 'route', 'pageFrame', 'setTimeout', 'document', 'framesLoaded', 'frameWait', chunk + '\nreturn framePainted;')(
     {addEventListener:(n, f) => { if (n === 'message') env.listener = f; }}, false, () => env.frame,
     () => ({kind:'page', id:'insights', path:'', hash:env.hash}), () => ({}), f => env.timers.push(f), document, env.loaded,
     () => ({dataset:{}, remove() {}}));

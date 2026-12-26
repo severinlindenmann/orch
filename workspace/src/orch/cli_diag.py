@@ -127,7 +127,7 @@ def dispatch(args, root: Path) -> bool:
         return False
     from orch import tickets
 
-    _check_id(getattr(args, "ticket", None), "ticket", tickets._ID_RE)
+    _check_id(getattr(args, "ticket", None), "ticket", tickets.ID_RE)
     _check_id(getattr(args, "run", None), "run", __import__("re").compile(r"r_[A-Za-z0-9]{1,32}"))
     if args.sub == "inspect":
         res = inspect(root, args.ticket, args.run)

@@ -1566,7 +1566,7 @@ def _still_open(root: Path, tid: str, items: list[dict]) -> str:
         return ""
     with contextlib.suppress(Refused, OSError, ValueError, KeyError):
         t = tickets.load(root, tid)
-        ids = set(tickets._open_questions(t))
+        ids = set(tickets.open_questions(t))
         old = [q for q in t["questions"] if q["id"] in ids and str(q.get("asked_at") or "") < max(times)]
         if old:
             rows = "\n".join(f"- {q['id']}: {clean(' '.join(str(q['text']).split()))}" for q in old)
@@ -2727,7 +2727,7 @@ def _resume_asker(root: Path, tid: str, q: dict) -> str | None:
     """The agent to start again after this answer, or None when the answer starts nothing."""
     ticket = history.shown_ticket(root, tickets.load(root, tid))  # every person field as proven here
     asker = _asker(root, ticket, q["id"]) if q.get("kind") in (None, "plain") else None
-    if not asker or ticket.get("status") in ("done", "dropped") or tickets._open_questions(ticket):
+    if not asker or ticket.get("status") in ("done", "dropped") or tickets.open_questions(ticket):
         return None  # tickets.answer left it Ready (not Working): nobody works on it
     return asker
 
@@ -3541,7 +3541,12 @@ def _slot_items(root: Path, tid: str, f: os.DirEntry, now: float) -> list[dict]:
     hit = _SLOT_ITEMS.get(f.path)
     if hit is not None and hit[0] == sig and now - st.st_mtime_ns / 1e9 > SETTLED_SECONDS:
         return hit[1]
-    items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
+    try:
+        with open(f.path, "rb") as fh:  # nearly every file names no slot: seen without reading its lines
+            some = b"slots" in fh.read()
+    except OSError:
+        some = False
+    items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"] if some else []
     _SLOT_ITEMS[f.path] = (sig, items)
     return items
 
@@ -3551,12 +3556,13 @@ _QUEUED: dict[str, tuple[tuple, float, list[tuple[str, str, list[dict]]]]] = {}
 QUEUED_SECONDS = 120.0  # a folder that never moves is looked through again after this long all the same
 
 
-def _queued(root: Path) -> list[tuple[str, str, list[dict]]]:
+def _queued(root: Path, only: set[str] | None = None) -> list[tuple[str, str, list[dict]]]:
     """(ticket id, pending file, its undelivered starts that wait for a slot) of every ticket that has one.
     ORCH-5790: every pending file is written as a new one put in the old one's place (runs._atomic), so the
     folder's own time moves with each write. While it stands still the answer is the last one: at rest the
     time and size of 4,500 files were taken once per waiting ticket and per page request. Windows looks
-    through the files each time, as before."""
+    through the files each time, as before. `only`: a command of its own process has no last answer, so it
+    names the tickets it asks about and the files of all others stay closed."""
     folder, now = os.fspath(runs.run_dir(root) / "pending"), time.time()
     sig = None
     if os.name != "nt":
@@ -3568,6 +3574,9 @@ def _queued(root: Path) -> list[tuple[str, str, list[dict]]]:
     if sig is not None and hit is not None and hit[0] == sig and 0 <= now - hit[1] < QUEUED_SECONDS:
         return hit[2]
     files = _pending_files(root)
+    if only is not None:
+        mine = ((f.name[: -len(".jsonl")], f) for f in files)
+        return [(t, f.path, i) for t, f in mine if t in only and (i := _slot_items(root, t, f, now))]
     if len(_SLOT_ITEMS) > 4 * len(files) + 1000:  # files that went away (another workspace, pruned runs)
         _SLOT_ITEMS.clear()
     out = []
@@ -3594,13 +3603,15 @@ def _pending_files(root: Path) -> list[os.DirEntry]:
         return []
 
 
-def waiting_line(root: Path, closed: list[str] | None = None) -> list[tuple[str, str]]:
+def waiting_line(
+    root: Path, closed: list[str] | None = None, only: set[str] | None = None
+) -> list[tuple[str, str]]:
     """Tickets whose live start waits for a free slot, in the order they start: priority (high, normal,
     low; _line_rank), then the ticket's own priority (two repairs at high: the more important ticket first),
     then the oldest first. [(ticket id, priority)]. A Done or Dropped ticket is never in it; `closed`
-    collects those."""
+    collects those. `only`: these tickets and no others (an answer kept from before may name more)."""
     waiting = []
-    for tid, path, items in _queued(root):
+    for tid, path, items in _queued(root, only):
         if runs.snapshot(root, tid).held:
             continue
         if _status(root, tid) in ("done", "dropped"):
@@ -3731,14 +3742,20 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
 def line_status(root: Path) -> dict | None:
     """For Home (ORCH-266): the tickets waiting in line and why none starts now, or None when nothing waits.
     {"waiting": [ticket ids in start order], "why": plain reason or None, "limit": the helper limit when
-    that is what holds them}. The short pause between two starts is not a reason: it passes within seconds."""
+    that is what holds them, "stands": since when nobody started although a place is free (standstill.line) or
+    None}. The short pause between two starts is not a reason: it passes within seconds."""
     waiting = [tid for tid, _ in waiting_line(root)]
     if not waiting:
         return None
+    from orch import standstill
+
     hold = line_why(root, waiting[0])
     if hold and hold.why == JUST_STARTING:
-        return {"waiting": waiting, "why": line_hold(root, waiting[0]), "limit": None}
-    return {"waiting": waiting, "why": hold.why if hold else None, "limit": hold.limit if hold else None}
+        why, limit = line_hold(root, waiting[0]), None
+    else:
+        why, limit = (hold.why, hold.limit) if hold else (None, None)
+    stands = None if limit else standstill.line(root, waiting, why)
+    return {"waiting": waiting, "why": why, "limit": limit, "stands": stands}
 
 
 def hold_text(rec: dict) -> str | None:

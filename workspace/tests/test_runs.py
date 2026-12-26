@@ -1003,7 +1003,7 @@ def test_a_busy_ticket_is_named_by_its_key_with_the_way_out(proj, new_ticket, mo
     run_lock = runs.run_dir(proj) / "tickets" / f"{tid}.lock"
     run_lock.parent.mkdir(parents=True, exist_ok=True)
     for lock, hold in (
-        (tickets.tickets_dir(proj) / f".lock-{tid}", tickets._locked),
+        (tickets.tickets_dir(proj) / f".lock-{tid}", tickets.locked),
         (run_lock, runs.locked),
     ):
         lock.write_text("not a holder", encoding="utf-8")

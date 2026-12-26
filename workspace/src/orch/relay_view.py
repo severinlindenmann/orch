@@ -161,7 +161,7 @@ def _sent_path(root: Path, log: tuple = SENT_LOG) -> Path | None:
 
 def _logs_lock(root: Path):
     """One writer at a time for the sent and not-sent logs: each is rewritten whole (ORCH-5122)."""
-    return tickets._locked(root, "relay-sent")
+    return tickets.locked(root, "relay-sent")
 
 
 def _asks(text) -> bool:

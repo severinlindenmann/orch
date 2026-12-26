@@ -440,7 +440,7 @@ def _hold(root: Path, wid: str, tid: str, raw: str, reasons: list[str], by: str)
     wait = t.get("waiting_on") if isinstance(t.get("waiting_on"), dict) else None
     shown = shown_text(raw)
     cut = len(clean_untrusted(str(raw), SHOWN_MAX + 1)) > SHOWN_MAX
-    show = not tickets._asks_for_secret(shown)
+    show = not tickets.asks_for_secret(shown)
     try:
         _, q = tickets.ask(
             root, tid, _card_text(wid, shown, cut, reasons, show), [RELEASE, DROP], None, by, kind=KIND

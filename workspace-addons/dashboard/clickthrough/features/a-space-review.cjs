@@ -64,8 +64,8 @@ module.exports = {
     await page.waitForTimeout(600);
     const moves = await page.evaluate(() => window.__moves.splice(0));
     must(moves.some(m => /review-ticket/.test(m.cls) && m.to.opacity === 0), 'Close does not take the ticket back the way it came: ' + JSON.stringify(moves));
-    const closed = await place();
-    must(closed.at > 40 && Math.abs(closed.now - closed.at) <= 2, 'closing the ticket moved the page: ' + JSON.stringify(closed));
+    const closed = await place();  // ORCH-4802 made the card shorter: at 420 px the page ends sooner
+    must(closed.at > 20 && Math.abs(closed.now - closed.at) <= 2, 'closing the ticket moved the page: ' + JSON.stringify(closed));
     await page.setViewportSize({ width: 1280, height: 900 });
 
     // the Work tab: one line in the head, "Asks you" on the ticket's row, no Needs you list
