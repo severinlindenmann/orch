@@ -358,3 +358,39 @@ def test_helper_change_with_based_on_is_refused_after_the_person_edited(cli, vau
     code, d2 = jrun(cli, "notes", "write", "Mine", "--text", "helper", "--change", "--based-on", d["version"])
     assert code == 2 and "changed since you read it" in d2["error"]
     assert note.read_text(encoding="utf-8") == "typed by the person"
+
+
+def test_a_busy_settings_file_on_windows_is_waited_out_not_called_broken(tmp_path, monkeypatch):
+    """Windows: the page server and a helper's CLI use the same files. A reader holding settings.json makes the
+    replace refuse for a moment, and a writer swapping it makes the open refuse: both are waited out, so a save
+    does not fail and a read never says "Fix or delete it" about a good file."""
+    import os
+    from pathlib import Path
+
+    from orch_personal import store
+
+    monkeypatch.setattr(store, "_FILE_BUSY", True)
+    real_replace, replaces = os.replace, []
+
+    def busy_replace(src, dst, **kw):
+        replaces.append(dst)
+        if len(replaces) < 3:
+            raise PermissionError(13, "The process cannot access the file", str(dst))
+        return real_replace(src, dst, **kw)
+
+    monkeypatch.setattr(os, "replace", busy_replace)
+    store.add_part(tmp_path, "notes")
+    assert len(replaces) == 3
+    monkeypatch.setattr(os, "replace", real_replace)
+
+    real_read, reads = Path.read_text, []
+
+    def busy_read(self, *a, **kw):
+        if self.name == "settings.json":
+            reads.append(self)
+            if len(reads) < 3:
+                raise PermissionError(13, "The process cannot access the file", str(self))
+        return real_read(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_text", busy_read)
+    assert "notes" in store.settings(tmp_path)["parts"] and len(reads) == 3
