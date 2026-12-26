@@ -22,9 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import re
-import tempfile
 import time
 from pathlib import Path
 
@@ -83,14 +81,7 @@ def _read(root: Path) -> dict:
 
 
 def _write(root: Path, data: dict) -> None:
-    d = store.folder(root)
-    d.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=".checks-", suffix=".json")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=1)
-    from orch import procs
-
-    procs.replace(tmp, _file(root))
+    store._write_file(_file(root), data, ".checks-")
 
 
 # -- what GitHub shows -----------------------------------------------------------------------------------------

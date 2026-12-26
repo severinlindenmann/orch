@@ -230,3 +230,24 @@ def test_a_time_that_is_not_text_is_no_time():
     from orch_automation.cron import parse
 
     assert parse(1234) is None and parse(["2026"]) is None  # ORCH-3796: TypeError ended the pass
+
+
+def test_write_blocks_leaves_no_temp_file_when_the_replace_fails(tmp_path, monkeypatch):
+    """ORCH-5596: Windows refuses the replace while another program holds local-blocks.json."""
+    import pytest
+
+    from orch_automation import runner, syncapproval
+
+    def busy(*a, **k):
+        raise PermissionError(5, "Access is denied")
+
+    folder = tmp_path / ".orch" / "addons" / "automation"
+    monkeypatch.setattr(runner, "_replace", busy)
+    with pytest.raises(PermissionError):
+        syncapproval._write_blocks(tmp_path, "t_abcdef", {"every": "day"})
+    assert [p.name for p in folder.iterdir() if p.is_file() and not p.name.endswith(".lock")] == []
+    monkeypatch.undo()
+    syncapproval._write_blocks(tmp_path, "t_abcdef", {"every": "day"})
+    assert [p.name for p in folder.iterdir() if p.is_file() and not p.name.endswith(".lock")] == [
+        "local-blocks.json"
+    ]
