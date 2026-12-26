@@ -8,6 +8,8 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 ADDONS_YML = (ROOT / ".github" / "workflows" / "addons.yml").read_text(encoding="utf-8")
 
@@ -585,3 +587,11 @@ def test_every_contract_a_server_or_the_phone_app_reads_goes_to_github():
             if not light.github_only([rel]):
                 missed.append(f"{rel} (named as contracts/{m})")
     assert not missed, "add to SERVER_CONTRACTS in scripts/ci_light.py:\n" + "\n".join(missed)
+
+
+def test_a_group_only_github_can_check_does_not_wait_for_a_test_slot(monkeypatch):
+    """ORCH-6238: on 25-26 Dec such groups waited up to 6.7 minutes for a slot and then ran nothing."""
+    monkeypatch.delenv("ORCH_CHECK_GITHUB_ONLY", raising=False)
+    monkeypatch.setattr(light, "changed", lambda base: ["relay/src/main.rs"])
+    monkeypatch.setattr(light, "host_slot", lambda first=False: pytest.fail("waited for a test slot"))
+    assert light.main(["--group", "--base", "x"]) == light.GITHUB_ONLY_EXIT
