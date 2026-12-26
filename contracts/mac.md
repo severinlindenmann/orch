@@ -109,6 +109,9 @@ Mac** (`to: "ph_…"` of a `computer` device) or back. It has no `chat`, no `seq
 event and no phone push, and it is never in the feed (`/v1/feed`). The relay stores it in its own table (`mac_msgs`),
 never with the chat rows, and deletes the row when it is done and after 24 h at the latest.
 
+Commands run on a computer in a customer's network are their own message types, `reach` and `reach_result`
+(`reach.md`). Nothing in this file changes for them.
+
 | Type | From, to | Signed with | What |
 |---|---|---|---|
 | `mac` | workspace → Mac | the workspace's Ed25519 key (`sig_v` 1, purpose `msg`) | a request: one action |
